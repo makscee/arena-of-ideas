@@ -79,7 +79,7 @@ impl From<&PortraitMaterial> for PortraitKey {
 
 impl Material for PortraitMaterial {
     fn fragment_shader() -> ShaderRef {
-        "shaders/portraits/ember.wgsl".into()
+        "shaders/portraits/knight.wgsl".into()
     }
 
     fn alpha_mode(&self) -> AlphaMode {

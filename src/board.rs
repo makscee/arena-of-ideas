@@ -11,7 +11,7 @@ use crate::{
         CARD_TEX_H, CARD_TEX_W, CardFaceCamera, CardFonts, PORT_CENTER_Y, PORT_H, PORT_W,
         spawn_card_face,
     },
-    cards::{CardDef, ENEMY_TEAM, starter_cards},
+    cards::{CardDef, ENEMY_TEAM, foundation_cards},
     layout::{
         self, CAM_Z, ENEMY_ROW_Y, LANE_H, LANE_W, LANES, PX_PER_UNIT, TRAY_SCALE, YOU_ROW_Y,
         lane_x, to_world, to_world_at, tray_x,
@@ -300,7 +300,7 @@ pub fn setup_board(
     ));
     let port_center_y = CARD_H * (0.5 - PORT_CENTER_Y / CARD_TEX_H as f32);
 
-    let defs = starter_cards();
+    let defs = foundation_cards();
     let tray_count = defs.len();
     let mut spawns: Vec<(usize, Side, Slot, usize)> = (0..defs.len())
         .map(|i| (i, Side::You, Slot::Tray(i), i))

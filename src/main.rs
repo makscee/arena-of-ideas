@@ -2,10 +2,12 @@
 mod battle;
 mod board;
 mod card_ui;
+#[allow(dead_code)] // the ideas as data are read by the engine from slice 4 on
 mod cards;
 mod hud;
 mod layout;
 mod materials;
+mod portraits;
 mod rich_text;
 mod walk;
 
@@ -35,9 +37,11 @@ use materials::{
 /// - `--screenshot PATH`: the board as it opens.
 /// - `--walk N`: fill your lanes from the tray, play N beats (`999` plays to the end).
 /// - `--reset`: after the walk, press Reset.
-/// - `--drag hold|swap`: drag Ember from the tray into lane 1, then carry Mirror over it
-///   (`hold` shoots mid-drag; `swap` drops it, sending Ember back to the tray).
-/// - `--drag inspect`: click the enemy's Blightbloom to inspect it.
+/// - `--drag hold|swap`: drag Captain from the tray into lane 1, then carry Reaper over it
+///   (`hold` shoots mid-drag; `swap` drops it, sending Captain back to the tray).
+/// - `--drag inspect`: click the enemy's Lich to inspect it.
+/// - `--settle N`: wait N frames before the shot (default 50), e.g. to edit a portrait
+///   shader meanwhile and see it hot-reload.
 #[derive(Resource)]
 struct AutoRun {
     path: PathBuf,
@@ -57,12 +61,14 @@ fn parse_cli() -> Option<AutoRun> {
     let mut walk = None;
     let mut reset = false;
     let mut drag = None;
+    let mut settle = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--screenshot" => path = args.next().map(PathBuf::from),
             "--walk" => walk = args.next().and_then(|s| s.parse().ok()),
             "--reset" => reset = true,
             "--drag" => drag = args.next(),
+            "--settle" => settle = args.next().and_then(|s| s.parse().ok()),
             _ => {}
         }
     }
@@ -73,7 +79,7 @@ fn parse_cli() -> Option<AutoRun> {
         drag,
         frame: 0,
         stepped: 0,
-        settle: 50,
+        settle: settle.unwrap_or(50),
         taken: false,
         exit_countdown: 15,
     })
@@ -147,7 +153,8 @@ fn cursor_to(window: &mut Window, design: Vec2) {
 
 /// Scripted drag: (start frame, from, to, release at the end?).
 fn drag_script(mode: &str) -> Vec<(u32, Vec2, Vec2, bool)> {
-    let tray = |i| Vec2::new(layout::tray_x(i, 6), layout::MID_Y);
+    let n = cards::foundation_cards().len();
+    let tray = |i| Vec2::new(layout::tray_x(i, n), layout::MID_Y);
     let lane0 = Vec2::new(layout::lane_x(0), layout::YOU_ROW_Y);
     if mode == "inspect" {
         let enemy = Vec2::new(layout::lane_x(1), layout::ENEMY_ROW_Y);
