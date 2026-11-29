@@ -1,4 +1,7 @@
-use bevy::prelude::*;
+use bevy::{
+    diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin},
+    prelude::*,
+};
 
 use crate::{
     card_ui::{CARD_TEX_H, CARD_TEX_W, CardFonts, spawn_card_face_texture},
@@ -11,10 +14,22 @@ use crate::{
 /// Physical card dimensions in 3D world units (exact 5:7 ratio).
 pub const CARD_W: f32 = 2.50;
 pub const CARD_H: f32 = 3.50;
-const REST_Z: f32 = 0.08;
+
+/// Z-plane layout with guaranteed clearance for maximum 3D tilt:
+/// Card diagonal half-length is ~2.15; at 0.22 rad tilt, max corner dip is ~0.47.
+/// Keeping the desk at -0.80 guarantees tilted edges never clip behind the backdrop.
+const CAM_Z: f32 = 15.2;
+const DESK_Z: f32 = -0.80;
+const SHADOW_Z: f32 = -0.78;
+const REST_Z: f32 = 0.0;
+const HOVER_Z: f32 = 0.48;
+const DRAG_Z: f32 = 1.15;
 
 #[derive(Component)]
 pub struct TableCamera;
+
+#[derive(Component)]
+pub struct FpsText;
 
 #[derive(Component)]
 pub struct CardEntity {
@@ -23,10 +38,11 @@ pub struct CardEntity {
     pub target_pos: Vec2,
     pub current_pos: Vec2,
     pub current_z: f32,
+    pub rest_layer: f32,
     pub current_scale: f32,
     pub tilt: Vec2,
     pub energy: f32,
-    pub velocity: Vec2,
+    pub smooth_velocity: Vec2,
     pub is_dual: bool,
     pub surface_mat: Handle<CardSurfaceMaterial>,
     pub portrait_mat: Handle<PortraitMaterial>,
@@ -39,6 +55,7 @@ pub struct TableInteraction {
     pub hovered: Option<Entity>,
     pub inspected: Option<Entity>,
     pub dragging: Option<DragState>,
+    pub next_layer: u32,
 }
 
 pub struct DragState {
@@ -72,17 +89,17 @@ pub fn setup_table(
             fov: 32.0_f32.to_radians(),
             ..default()
         }),
-        Transform::from_xyz(0.0, 0.0, 15.2).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(0.0, 0.0, CAM_Z).looking_at(Vec3::ZERO, Vec3::Y),
         TableCamera,
     ));
 
-    // Matte dark charcoal-walnut desk surface
-    let desk_mesh = meshes.add(Rectangle::new(32.0, 20.0));
+    // Matte dark charcoal-walnut desk surface (recessed behind REST_Z so tilted edges never clip)
+    let desk_mesh = meshes.add(Rectangle::new(38.0, 26.0));
     let desk_mat = desk_mats.add(DeskMaterial { params: Vec4::ZERO });
     commands.spawn((
         Mesh3d(desk_mesh),
         MeshMaterial3d(desk_mat),
-        Transform::from_xyz(0.0, 0.0, 0.0),
+        Transform::from_xyz(0.0, 0.0, DESK_Z),
     ));
 
     // Shared card meshes
@@ -134,25 +151,27 @@ pub fn setup_table(
             .spawn((
                 Mesh3d(shadow_mesh.clone()),
                 MeshMaterial3d(shadow_mat.clone()),
-                Transform::from_xyz(home.x + 0.04, home.y - 0.07, 0.01),
+                Transform::from_xyz(home.x + 0.05, home.y - 0.08, SHADOW_Z),
             ))
             .id();
 
+        let rest_layer = (i as f32) * 0.003;
         commands
             .spawn((
                 Mesh3d(card_mesh.clone()),
                 MeshMaterial3d(surface_mat.clone()),
-                Transform::from_xyz(home.x, home.y, REST_Z),
+                Transform::from_xyz(home.x, home.y, REST_Z + rest_layer),
                 CardEntity {
                     index: i,
                     home_pos: home,
                     target_pos: home,
                     current_pos: home,
-                    current_z: REST_Z,
+                    current_z: REST_Z + rest_layer,
+                    rest_layer,
                     current_scale: 1.0,
                     tilt: Vec2::ZERO,
                     energy: 0.0,
-                    velocity: Vec2::ZERO,
+                    smooth_velocity: Vec2::ZERO,
                     is_dual: def.is_combined(),
                     surface_mat,
                     portrait_mat: portrait_mat.clone(),
@@ -169,6 +188,26 @@ pub fn setup_table(
                 ));
             });
     }
+
+    // Subtle FPS & frame-time counter (top-left)
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(12.0),
+            left: Val::Px(16.0),
+            ..default()
+        },
+        children![(
+            Text::new("-- FPS"),
+            TextFont {
+                font: fonts.serif_bold.clone(),
+                font_size: 15.0,
+                ..default()
+            },
+            TextColor(Color::srgba(0.86, 0.81, 0.72, 0.72)),
+            FpsText,
+        )],
+    ));
 
     // Minimal, unobtrusive bottom hint bar (rendered on main window camera)
     commands.spawn((
@@ -260,27 +299,21 @@ pub fn handle_table_input(
         }
     }
 
-    let cursor_plane = cursor_on_plane_z(camera, cam_gt, window, REST_Z);
-
-    // Hit-test topmost card under cursor
-    let mut hit_entity: Option<(Entity, f32)> = None;
-    if let Some(world_pt) = cursor_plane {
-        for (entity, card) in &cards {
-            let half = Vec2::new(CARD_W * 0.5, CARD_H * 0.5) * card.current_scale;
-            let pt = if state.inspected == Some(entity) {
-                cursor_on_plane_z(camera, cam_gt, window, card.current_z).unwrap_or(world_pt)
-            } else {
-                world_pt
-            };
-            let delta = (pt - card.current_pos).abs();
-            if delta.x <= half.x && delta.y <= half.y {
-                if hit_entity.is_none_or(|(_, best_z)| card.current_z > best_z) {
-                    hit_entity = Some((entity, card.current_z));
-                }
+    // Hit-test topmost card under cursor (intersect each card at its actual Z plane)
+    let mut hit_entity: Option<(Entity, f32, Vec2)> = None;
+    for (entity, card) in &cards {
+        let Some(pt) = cursor_on_plane_z(camera, cam_gt, window, card.current_z) else {
+            continue;
+        };
+        let half = Vec2::new(CARD_W * 0.5, CARD_H * 0.5) * card.current_scale;
+        let delta = (pt - card.current_pos).abs();
+        if delta.x <= half.x && delta.y <= half.y {
+            if hit_entity.is_none_or(|(_, best_z, _)| card.current_z > best_z) {
+                hit_entity = Some((entity, card.current_z, pt));
             }
         }
     }
-    state.hovered = hit_entity.map(|(e, _)| e);
+    state.hovered = hit_entity.map(|(e, _, _)| e);
 
     // Mouse press: start potential drag or close inspect on empty desk
     if mouse.just_pressed(MouseButton::Left) {
@@ -290,30 +323,33 @@ pub fn handle_table_input(
                 return;
             }
         }
-        if let (Some(entity), Some(world_pt)) = (state.hovered, cursor_plane) {
+        if let Some((entity, _, hit_pt)) = hit_entity {
             if state.inspected == Some(entity) {
                 // Clicking the inspected card again returns it to the desk
                 state.inspected = None;
-            } else if let Ok((_, card)) = cards.get(entity) {
+            } else if let Ok((_, mut card)) = cards.get_mut(entity) {
+                state.next_layer += 1;
+                card.rest_layer = (state.next_layer as f32) * 0.003;
                 state.dragging = Some(DragState {
                     entity,
-                    grab_offset: card.current_pos - world_pt,
-                    start_cursor: world_pt,
+                    grab_offset: card.current_pos - hit_pt,
+                    start_cursor: hit_pt,
                     moved_far: false,
                 });
             }
         }
     }
 
-    // Active drag update
+    // Active drag update: project cursor onto the card's actual current Z plane
+    // so the grabbed point stays pixel-locked under the cursor at every Z height.
     if let Some(ref mut drag) = state.dragging {
-        if let Some(world_pt) = cursor_plane {
-            if (world_pt - drag.start_cursor).length() > 0.14 {
-                drag.moved_far = true;
-            }
-            if drag.moved_far {
-                if let Ok((_, mut card)) = cards.get_mut(drag.entity) {
-                    card.target_pos = world_pt + drag.grab_offset;
+        if let Ok((_, mut card)) = cards.get_mut(drag.entity) {
+            if let Some(drag_pt) = cursor_on_plane_z(camera, cam_gt, window, card.current_z) {
+                if (drag_pt - drag.start_cursor).length() > 0.08 {
+                    drag.moved_far = true;
+                }
+                if drag.moved_far {
+                    card.target_pos = drag_pt + drag.grab_offset;
                 }
             }
         }
@@ -338,10 +374,12 @@ pub fn animate_cards(
     mut portrait_mats: ResMut<Assets<PortraitMaterial>>,
     mut shadow_mats: ResMut<Assets<ShadowMaterial>>,
 ) {
-    let dt = time.delta_secs().clamp(0.001, 0.05);
+    let dt = time.delta_secs().clamp(0.0005, 0.05);
     let elapsed = time.elapsed_secs();
-    let smooth = 1.0 - (-14.0 * dt).exp();
-    let tilt_smooth = 1.0 - (-12.0 * dt).exp();
+    let pos_smooth = 1.0 - (-24.0 * dt).exp();
+    let z_smooth = 1.0 - (-26.0 * dt).exp();
+    let tilt_smooth = 1.0 - (-20.0 * dt).exp();
+    let vel_smooth = 1.0 - (-18.0 * dt).exp();
 
     let cursor_ray = windows.single().ok().and_then(|w| {
         let (cam, gt) = cam_q.single().ok()?;
@@ -364,11 +402,11 @@ pub fn animate_cards(
         let goal_z = if is_inspected {
             5.6
         } else if is_dragged {
-            0.95
+            DRAG_Z
         } else if is_hovered {
-            0.34
+            HOVER_Z
         } else {
-            REST_Z + (card.index as f32) * 0.002
+            REST_Z + card.rest_layer
         };
         let goal_scale = if is_inspected {
             1.15
@@ -381,17 +419,23 @@ pub fn animate_cards(
         };
 
         let prev_pos = card.current_pos;
-        card.current_pos = card.current_pos.lerp(goal_pos, smooth);
-        card.velocity = (card.current_pos - prev_pos) / dt;
-        card.current_z += (goal_z - card.current_z) * smooth;
-        card.current_scale += (goal_scale - card.current_scale) * smooth;
+        if is_dragged {
+            // Instant 1:1 tracking while dragging for zero rubber-band lag
+            card.current_pos = goal_pos;
+        } else {
+            card.current_pos = card.current_pos.lerp(goal_pos, pos_smooth);
+        }
+        let raw_vel = (card.current_pos - prev_pos) / dt;
+        card.smooth_velocity = card.smooth_velocity.lerp(raw_vel, vel_smooth);
+        card.current_z += (goal_z - card.current_z) * z_smooth;
+        card.current_scale += (goal_scale - card.current_scale) * z_smooth;
 
         // Compute normalized tilt (-1..1) from cursor position on card or drag inertia
         let mut goal_tilt = Vec2::ZERO;
         if is_dragged {
             goal_tilt = Vec2::new(
-                (card.velocity.x * 0.045).clamp(-0.9, 0.9),
-                (card.velocity.y * 0.045).clamp(-0.9, 0.9),
+                (card.smooth_velocity.x * 0.032).clamp(-0.85, 0.85),
+                (card.smooth_velocity.y * 0.032).clamp(-0.85, 0.85),
             );
         } else if is_hovered || is_inspected {
             if let Some((w, cam, gt)) = cursor_ray {
@@ -409,14 +453,14 @@ pub fn animate_cards(
         let goal_energy = if is_inspected || is_dragged {
             1.0
         } else if is_hovered {
-            0.78
+            0.80
         } else {
             0.0
         };
-        card.energy += (goal_energy - card.energy) * (1.0 - (-8.0 * dt).exp());
+        card.energy += (goal_energy - card.energy) * (1.0 - (-12.0 * dt).exp());
 
         // True 3D perspective tilt + gentle idle breathing micro-float on inspected card
-        let max_angle = if is_inspected { 0.24 } else { 0.20 };
+        let max_angle = if is_inspected { 0.24 } else { 0.21 };
         let yaw = card.tilt.x * max_angle;
         let pitch = -card.tilt.y * max_angle;
         let idle_z_lift = if is_inspected {
@@ -448,21 +492,38 @@ pub fn animate_cards(
             pmat.params = Vec4::new(elapsed, card.energy, card.tilt.x, card.tilt.y);
         }
 
-        // Update dynamic desk shadow directly below the card
+        // Project shadow accurately onto SHADOW_Z along the camera ray so it stays grounded
+        // right beneath the card even near desk corners.
         let lift = (card.current_z - REST_Z).max(0.0);
+        let proj = (CAM_Z - SHADOW_Z) / (CAM_Z - card.current_z).max(1.0);
         if let Ok(mut stf) = shadows.get_mut(card.shadow_entity) {
-            let offset_scale = 1.0 + lift * 0.45;
-            stf.translation = Vec3::new(
-                card.current_pos.x + 0.05 * offset_scale,
-                card.current_pos.y - 0.08 * offset_scale,
-                0.01 + (card.index as f32) * 0.0005,
-            );
-            stf.scale = Vec3::splat(card.current_scale * (1.0 + lift * 0.06));
+            let offset_scale = 1.0 + lift * 0.55;
+            let s_xy = card.current_pos * proj + Vec2::new(0.05, -0.08) * offset_scale;
+            stf.translation = Vec3::new(s_xy.x, s_xy.y, SHADOW_Z + (card.index as f32) * 0.0005);
+            stf.scale = Vec3::splat(card.current_scale * proj * (1.0 + lift * 0.04));
         }
         if let Some(smat) = shadow_mats.get_mut(&card.shadow_mat) {
             let softness = (0.07 + lift * 0.035).min(0.24);
             let opacity = (0.62 - lift * 0.07).clamp(0.18, 0.62);
             smat.params = Vec4::new(softness, opacity, 0.0, 0.0);
         }
+    }
+}
+
+pub fn update_fps_text(
+    diagnostics: Res<DiagnosticsStore>,
+    mut q: Query<&mut Text, With<FpsText>>,
+) {
+    let Ok(mut text) = q.single_mut() else {
+        return;
+    };
+    let fps = diagnostics
+        .get(&FrameTimeDiagnosticsPlugin::FPS)
+        .and_then(|d| d.smoothed());
+    let ms = diagnostics
+        .get(&FrameTimeDiagnosticsPlugin::FRAME_TIME)
+        .and_then(|d| d.smoothed());
+    if let (Some(fps), Some(ms)) = (fps, ms) {
+        text.0 = format!("{fps:.0} FPS · {ms:.1} ms");
     }
 }
