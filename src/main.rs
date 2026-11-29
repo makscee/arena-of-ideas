@@ -8,6 +8,7 @@ mod hud;
 mod layout;
 mod materials;
 mod portraits;
+mod presets;
 mod replay;
 mod rich_text;
 
@@ -15,14 +16,14 @@ use std::path::PathBuf;
 
 use bevy::{
     app::AppExit,
-    diagnostic::FrameTimeDiagnosticsPlugin,
+    diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin},
     prelude::*,
     render::view::screenshot::{Screenshot, save_to_disk},
     window::WindowResolution,
 };
 
 use bevy::input::ButtonInput;
-use aura_ui::{setup_aura_ui, update_aura_ui};
+use aura_ui::{AuraCap, AuraTab, TeamBanner, setup_aura_ui, update_aura_ui};
 use battle::Side;
 use board::{
     Board, BoardAction, animate_cards, apply_board_actions, handle_board_input, run_battle,
@@ -34,13 +35,59 @@ use materials::{
     CardFrameMaterial, CardSurfaceMaterial, DeskMaterial, PortraitMaterial, ShadowMaterial,
     SocketMaterial,
 };
+use presets::PRESETS;
+
+#[derive(Clone, Copy)]
+enum HoverTarget {
+    AuraTab(Side, usize, usize),
+    AuraCap(Side, usize),
+    TeamBanner(Side, usize),
+}
+
+fn parse_hover_aura(s: &str) -> Option<HoverTarget> {
+    let (side, rest) = match s.strip_prefix('e').or_else(|| s.strip_prefix('E')) {
+        Some(r) => (Side::Enemy, r),
+        None => (
+            Side::You,
+            s.strip_prefix('y').or_else(|| s.strip_prefix('Y')).unwrap_or(s),
+        ),
+    };
+    let (lane_s, slot_s) = match rest.split_once(':') {
+        Some((l, sl)) => (l, Some(sl)),
+        None => (rest, None),
+    };
+    let lane: usize = lane_s.parse().ok()?;
+    if !(1..=layout::LANES).contains(&lane) {
+        return None;
+    }
+    match slot_s {
+        Some("cap") => Some(HoverTarget::AuraCap(side, lane - 1)),
+        Some(n) => Some(HoverTarget::AuraTab(side, lane - 1, n.parse().ok()?)),
+        None => Some(HoverTarget::AuraTab(side, lane - 1, 0)),
+    }
+}
+
+fn parse_hover_banner(s: &str) -> Option<HoverTarget> {
+    let (side, rest) = match s.strip_prefix('e').or_else(|| s.strip_prefix('E')) {
+        Some(r) => (Side::Enemy, r),
+        None => (
+            Side::You,
+            s.strip_prefix('y').or_else(|| s.strip_prefix('Y')).unwrap_or(s),
+        ),
+    };
+    let slot: usize = rest.parse().ok()?;
+    Some(HoverTarget::TeamBanner(side, slot))
+}
 
 /// Scripted captures for checking the walk without a mouse:
 /// - `--screenshot PATH`: the board as it opens.
-/// - `--walk N`: fill your lanes from the tray, play N beats (`999` plays to the end).
+/// - `--preset SLUG`: load an encounter preset (`standard|vanguard|pack|stress`).
+/// - `--walk N`: fill your lanes from the tray (if empty), play N beats (`999` plays to the end).
 /// - `--team "A,B,C,D,E"`: with `--walk`, put these cards in lanes 1–5 (blank skips a lane).
 /// - `--mid`: with `--walk`, shoot just after the last beat lands, mid-flight.
 /// - `--fan N` / `--fan eN`: after the walk, fan your (or the enemy's) lane N stack.
+/// - `--hover-aura [y|e]N[:0|1|cap]`: move the cursor onto that lane's aura tab or `+N auras` cap.
+/// - `--hover-banner [y|e]S`: move the cursor onto that Team Flank banner (0-indexed).
 /// - `--reset`: after the walk, press Reset.
 /// - `--drag hold|swap`: drag Captain from the tray into lane 1, then carry Reaper over it
 ///   (`hold` shoots mid-drag; `swap` drops it, sending Captain back to the tray).
@@ -50,11 +97,14 @@ use materials::{
 #[derive(Resource)]
 struct AutoRun {
     path: PathBuf,
+    preset: Option<usize>,
+    preset_loaded: bool,
     walk: Option<u32>,
     reset: bool,
     team: Option<Vec<String>>,
     mid: bool,
     fan: Option<(Side, usize)>,
+    hover: Option<HoverTarget>,
     drag: Option<String>,
     frame: u32,
     stepped: u32,
@@ -66,16 +116,19 @@ struct AutoRun {
 fn parse_cli() -> Option<AutoRun> {
     let mut args = std::env::args().skip(1);
     let mut path = None;
+    let mut preset = None;
     let mut walk = None;
     let mut reset = false;
     let mut team = None;
     let mut mid = false;
     let mut fan = None;
+    let mut hover = None;
     let mut drag = None;
     let mut settle = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--screenshot" => path = args.next().map(PathBuf::from),
+            "--preset" => preset = args.next().and_then(|s| presets::preset_by_slug(&s)),
             "--walk" => walk = args.next().and_then(|s| s.parse().ok()),
             "--reset" => reset = true,
             "--team" => {
@@ -94,6 +147,8 @@ fn parse_cli() -> Option<AutoRun> {
                     (1..=layout::LANES).contains(&lane).then_some((side, lane - 1))
                 })
             }
+            "--hover-aura" => hover = args.next().and_then(|s| parse_hover_aura(&s)),
+            "--hover-banner" => hover = args.next().and_then(|s| parse_hover_banner(&s)),
             "--drag" => drag = args.next(),
             "--settle" => settle = args.next().and_then(|s| s.parse().ok()),
             _ => {}
@@ -101,11 +156,14 @@ fn parse_cli() -> Option<AutoRun> {
     }
     path.map(|path| AutoRun {
         path,
+        preset,
+        preset_loaded: false,
         walk,
         reset,
         team,
         mid,
         fan,
+        hover,
         drag,
         frame: 0,
         stepped: 0,
@@ -198,17 +256,29 @@ fn drag_script(mode: &str) -> Vec<(u32, Vec2, Vec2, bool)> {
     ]
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn drive_auto_run(
     mut commands: Commands,
     mut auto: ResMut<AutoRun>,
     board: Res<Board>,
+    diagnostics: Res<DiagnosticsStore>,
     mut windows: Query<&mut Window>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
+    tabs: Query<(&AuraTab, &UiGlobalTransform)>,
+    caps: Query<(&AuraCap, &UiGlobalTransform)>,
+    banners: Query<(&TeamBanner, &UiGlobalTransform)>,
     mut actions: MessageWriter<BoardAction>,
     mut exit: MessageWriter<AppExit>,
 ) {
     auto.frame += 1;
+    if let Some(idx) = auto.preset
+        && !auto.preset_loaded
+        && auto.frame >= 5
+    {
+        auto.preset_loaded = true;
+        actions.write(BoardAction::LoadPreset(idx));
+        return;
+    }
     if let Some(mode) = auto.drag.clone() {
         const STEPS: u32 = 24;
         let f = auto.frame;
@@ -235,7 +305,12 @@ fn drive_auto_run(
     if let Some(beats) = auto.walk {
         match auto.frame {
             10 => {
-                actions.write(BoardAction::AutoPlace(auto.team.clone()));
+                let preset_places = auto
+                    .preset
+                    .is_some_and(|i| PRESETS[i].you.iter().any(|s| s.is_some()));
+                if auto.team.is_some() || !preset_places {
+                    actions.write(BoardAction::AutoPlace(auto.team.clone()));
+                }
                 return;
             }
             30 => {
@@ -268,10 +343,42 @@ fn drive_auto_run(
             _ => return,
         }
     }
+    if let Some(target) = auto.hover
+        && let Ok(mut window) = windows.single_mut()
+    {
+        let phys = match target {
+            HoverTarget::AuraTab(side, lane, slot) => tabs
+                .iter()
+                .find(|(t, _)| t.side == side && t.lane == lane && t.slot == slot)
+                .map(|(_, gt)| gt.translation),
+            HoverTarget::AuraCap(side, lane) => caps
+                .iter()
+                .find(|(c, _)| c.side == side && c.lane == lane)
+                .map(|(_, gt)| gt.translation),
+            HoverTarget::TeamBanner(side, slot) => banners
+                .iter()
+                .find(|(b, _)| b.side == side && b.slot == slot)
+                .map(|(_, gt)| gt.translation),
+        };
+        if let Some(p) = phys {
+            let sf = window.scale_factor();
+            window.set_cursor_position(Some(p / sf));
+        }
+    }
     if auto.settle > 0 {
         auto.settle -= 1;
     } else if !auto.taken {
         auto.taken = true;
+        if let (Some(fps), Some(ms)) = (
+            diagnostics
+                .get(&FrameTimeDiagnosticsPlugin::FPS)
+                .and_then(|d| d.smoothed()),
+            diagnostics
+                .get(&FrameTimeDiagnosticsPlugin::FRAME_TIME)
+                .and_then(|d| d.smoothed()),
+        ) {
+            eprintln!("capture_perf: fps={fps:.1} frame_ms={ms:.2}");
+        }
         commands
             .spawn(Screenshot::primary_window())
             .observe(save_to_disk(auto.path.clone()));

@@ -182,6 +182,7 @@ pub fn spawn_idea_text(
 }
 
 /// Spawns an offscreen 640×896 render target + Bevy UI hierarchy for a single card face.
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_card_face(
     commands: &mut Commands,
     images: &mut Assets<Image>,
@@ -190,6 +191,7 @@ pub fn spawn_card_face(
     def: &CardDef,
     copied: Option<&CopiedIdea>,
     order: isize,
+    initial_frames: u8,
 ) -> CardFace {
     let size = Extent3d {
         width: CARD_TEX_W,
@@ -217,7 +219,7 @@ pub fn spawn_card_face(
             },
             RenderTarget::Image(image_handle.clone().into()),
             CardFaceCamera {
-                frames_remaining: 45,
+                frames_remaining: initial_frames,
             },
         ))
         .id();
