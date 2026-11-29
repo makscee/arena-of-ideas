@@ -107,7 +107,7 @@ fn placeholders() -> Vec<UnitSpec> {
 fn placeholder_teams() -> (Team, Team) {
     let c = placeholders();
     let you: Team = std::array::from_fn(|i| Some(c[i].clone()));
-    // The walk's enemy (cards::ENEMY_TEAM): Ember, Blightbloom, Spore, Aegis, empty.
+    // The slice-1 walk's enemy shape: Ember, Blightbloom, Spore, Aegis, empty.
     let enemy: Team = [
         Some(c[1].clone()),
         Some(c[5].clone()),

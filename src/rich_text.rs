@@ -1,8 +1,8 @@
 //! Card copy markup → styled runs for native Bevy `TextSpan`s (Council R4 rich text).
 //!
 //! Plain text with bracketed runs: `[t:On strike:]` trigger, `[d:1 damage]` damage,
-//! `[p:+2 PWR]` power, `[la:SHIELD ×1]` lane aura, `[ta:HOLLOW OATH]` team aura,
-//! `[c:↳ Inherited from Ember]` copied/inherited line.
+//! `[p:+2 PWR]` power, `[la:SHIELD ×1]` lane aura, `[ta:VENGEANCE]` team aura,
+//! `[c:↳ Inherited from Knight]` copied/inherited line.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Style {

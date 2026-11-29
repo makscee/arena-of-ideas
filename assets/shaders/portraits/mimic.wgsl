@@ -1,6 +1,6 @@
 #import bevy_pbr::forward_io::VertexOutput
 
-// Mirror (Cobalt) — Rotating SDF prism rings & cyan/cobalt interference arcs.
+// Mimic (Cobalt) — Rotating SDF prism rings & cyan/cobalt interference arcs: a mind that mirrors.
 // Edit this file while the app is running to hot-reload the portrait live.
 
 struct PortraitUniforms {

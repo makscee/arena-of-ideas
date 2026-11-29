@@ -230,7 +230,7 @@ pub fn spawn_card_face(
             root.spawn(absolute(280.0, 470.0, 80.0, 72.0))
                 .with_child(badge_text(def.tier.roman().to_string(), fonts.font(&fonts.serif_bold, 28.0)));
 
-            // Fusion lineage either side of the crest: `SPORE [III] HOLLOW`
+            // Fusion lineage either side of the crest: `MIMIC [III] NECROMANCER`
             if let Some((left, right)) = def.lineage.and_then(|l| l.split_once(" × ")) {
                 for (x, name) in [(100.0, left), (360.0, right)] {
                     root.spawn(absolute(x, 490.0, 180.0, 32.0)).with_child((

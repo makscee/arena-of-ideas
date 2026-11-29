@@ -181,6 +181,7 @@ name = "arena-of-ideas"
 version = "0.6.0"
 dependencies = [
  "bevy",
+ "naga",
 ]
 
 [[package]]

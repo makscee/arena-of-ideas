@@ -24,9 +24,11 @@ pub const YOU_ROW_Y: f32 = 753.0;
 /// The brass midline between the rows; the prep tray sits on it.
 pub const MID_Y: f32 = (ENEMY_ROW_Y + YOU_ROW_Y) * 0.5;
 
-/// Prep tray: placeholder cards wait half-size between the rows.
+/// Prep tray: the Foundation cards wait half-size between the rows.
 pub const TRAY_SCALE: f32 = 0.52;
 pub const TRAY_PITCH: f32 = 134.0;
+/// The tray stays between the gutters; a long hand overlaps a little, like a fanned hand.
+pub const TRAY_SPAN: f32 = DESIGN_W - 2.0 * GUTTER - LANE_W * TRAY_SCALE;
 
 /// Vertical field of view is fitted per frame; the camera stays at this distance.
 pub const CAM_Z: f32 = 18.8;
@@ -36,7 +38,12 @@ pub fn lane_x(lane: usize) -> f32 {
 }
 
 pub fn tray_x(slot: usize, count: usize) -> f32 {
-    DESIGN_W * 0.5 + (slot as f32 - (count as f32 - 1.0) * 0.5) * TRAY_PITCH
+    let pitch = if count > 1 {
+        TRAY_PITCH.min(TRAY_SPAN / (count as f32 - 1.0))
+    } else {
+        TRAY_PITCH
+    };
+    DESIGN_W * 0.5 + (slot as f32 - (count as f32 - 1.0) * 0.5) * pitch
 }
 
 /// Design pixel → world position on the rest plane (z = 0).
@@ -77,6 +84,17 @@ mod tests {
         const GAP: f32 = (YOU_ROW_Y - LANE_H * 0.5) - (ENEMY_ROW_Y + LANE_H * 0.5);
         const { assert!(GAP > LANE_H * TRAY_SCALE, "tray cards must fit between rows") };
         const { assert!(YOU_ROW_Y + LANE_H * 0.5 < DESIGN_H - 120.0, "dock stays clear") };
+    }
+
+    #[test]
+    fn a_full_hand_of_12_stays_between_the_gutters() {
+        let half = LANE_W * TRAY_SCALE * 0.5;
+        assert!(tray_x(0, 12) - half >= GUTTER - 1e-3);
+        assert!(tray_x(11, 12) + half <= DESIGN_W - GUTTER + 1e-3);
+        assert!(
+            (tray_x(1, 6) - tray_x(0, 6) - TRAY_PITCH).abs() < 1e-4,
+            "short hands keep the pitch"
+        );
     }
 
     #[test]
