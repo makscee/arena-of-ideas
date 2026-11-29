@@ -8,11 +8,11 @@ use bevy::prelude::*;
 
 use crate::{
     battle::{AuraScope, Side},
-    board::{AuraPop, Board, LANCE_SECS, PEEK, POP_SECS, SHOWN_BURIED, row_y},
+    board::{AuraPop, Board, BoardAction, LANCE_SECS, PEEK, POP_SECS, SHOWN_BURIED, row_y},
     card_ui::CardFonts,
-    cards::{AuraDef, aura_named},
     hud::Stage,
     layout::{LANE_H, LANE_W, LANES, MID_Y, lane_x},
+    presets::{AuraVisual, aura_visual},
     replay::{AuraView, charge_label, side_idx},
     rich_text,
 };
@@ -23,7 +23,7 @@ const BRASS_DIM: Color = Color::srgba(0.80, 0.67, 0.42, 0.45);
 const MUTED: Color = Color::srgba(0.86, 0.80, 0.69, 0.62);
 const FAINT: Color = Color::srgba(0.86, 0.80, 0.69, 0.32);
 const EMBER: Color = Color::srgb(0.93, 0.48, 0.20);
-const INK: Color = Color::srgba(0.075, 0.058, 0.045, 0.96);
+const INK: Color = Color::srgba(0.075, 0.058, 0.045, 0.99);
 const DARK_TEXT: Color = Color::srgb(0.13, 0.09, 0.04);
 
 /// Tabs shown under a stack before the `+N auras` cap; banners per Team Flank.
@@ -31,10 +31,10 @@ const SHOWN_TABS: usize = 2;
 const SHOWN_BANNERS: usize = 3;
 const LANCES: usize = 4;
 
-const TAB_H: f32 = 26.0;
+const TAB_H: f32 = 24.0;
 const POP_W: f32 = 214.0;
 /// Pop-out tops in the middle band: under the enemy row, over yours.
-const POP_TOP: [f32; 2] = [498.0, 434.0];
+const POP_TOP: [f32; 2] = [498.0, 438.0];
 const POP_H: f32 = 92.0;
 
 /// The tab rows hang under each card: [You, Enemy].
@@ -46,7 +46,7 @@ fn card_top(side: Side) -> f32 {
     row_y(side) - LANE_H * 0.5
 }
 
-fn accent(def: Option<&AuraDef>) -> Color {
+fn accent(def: Option<AuraVisual>) -> Color {
     def.map_or(BRASS, |d| {
         let a = d.color.accent_linear();
         Color::linear_rgb(a.x, a.y, a.z)
@@ -58,18 +58,32 @@ fn plain(markup: &str) -> String {
 }
 
 /// A tab under a lane: hovering it pops its aura out.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub struct AuraTab {
-    side: Side,
-    lane: usize,
-    slot: usize,
+    pub side: Side,
+    pub lane: usize,
+    pub slot: usize,
+}
+
+/// The `+N auras` cap chip under a lane: hovering it pops out a summary of hidden auras.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub struct AuraCap {
+    pub side: Side,
+    pub lane: usize,
+}
+
+/// The `+N more` cap chip over a deep stack: clicking it fans the stack.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub struct StackMoreChip {
+    pub side: Side,
+    pub lane: usize,
 }
 
 /// A Team Flank banner: hovering it expands it.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub struct TeamBanner {
-    side: Side,
-    slot: usize,
+    pub side: Side,
+    pub slot: usize,
 }
 
 struct Label {
@@ -81,6 +95,7 @@ struct PopUi {
     root: Entity,
     title: Entity,
     badge: Label,
+    charges_row: Entity,
     before: Entity,
     arrow: Entity,
     after: Entity,
@@ -168,15 +183,17 @@ pub fn setup_aura_ui(mut commands: Commands, fonts: Res<CardFonts>, stage: Singl
         for side in [Side::You, Side::Enemy] {
             for lane in 0..LANES {
                 let left = lane_x(lane) - LANE_W * 0.5;
-                // Tabs and the cap share one row tucked under the card.
+                // Tabs and the cap share one wrapped row tucked strictly within `LANE_W`.
                 let mut tabs = [(Entity::PLACEHOLDER, Entity::PLACEHOLDER, Entity::PLACEHOLDER); SHOWN_TABS];
                 let mut cap = None;
                 stage
                     .spawn(Node {
-                        column_gap: Val::Px(4.0),
+                        flex_wrap: FlexWrap::Wrap,
+                        align_items: AlignItems::FlexStart,
+                        column_gap: Val::Px(3.0),
+                        row_gap: Val::Px(3.0),
                         width: Val::Px(LANE_W),
-                        height: Val::Px(TAB_H),
-                        padding: UiRect::left(Val::Px(6.0)),
+                        padding: UiRect::horizontal(Val::Px(2.0)),
                         ..abs(left, tab_top(side))
                     })
                     .with_children(|row| {
@@ -185,9 +202,11 @@ pub fn setup_aura_ui(mut commands: Commands, fonts: Res<CardFonts>, stage: Singl
                             let node = row
                                 .spawn((
                                     Node {
+                                        display: Display::None,
                                         align_items: AlignItems::Center,
-                                        column_gap: Val::Px(4.0),
-                                        padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
+                                        height: Val::Px(TAB_H),
+                                        column_gap: Val::Px(3.0),
+                                        padding: UiRect::axes(Val::Px(5.0), Val::Px(2.0)),
                                         border: UiRect::new(
                                             Val::Px(1.5),
                                             Val::Px(1.5),
@@ -204,9 +223,9 @@ pub fn setup_aura_ui(mut commands: Commands, fonts: Res<CardFonts>, stage: Singl
                                     Visibility::Hidden,
                                 ))
                                 .with_children(|t| {
-                                    glyph = t.spawn(text("◈", fonts.font(&fonts.symbols, 11.0), BRASS)).id();
+                                    glyph = t.spawn(text("◈", fonts.font(&fonts.symbols, 10.0), BRASS)).id();
                                     label = t
-                                        .spawn(text("", fonts.font(&fonts.serif_bold, 13.0), PARCHMENT))
+                                        .spawn(text("", fonts.font(&fonts.serif_bold, 11.0), PARCHMENT))
                                         .id();
                                 })
                                 .id();
@@ -216,28 +235,37 @@ pub fn setup_aura_ui(mut commands: Commands, fonts: Res<CardFonts>, stage: Singl
                         let node = row
                             .spawn((
                                 Node {
+                                    display: Display::None,
                                     align_items: AlignItems::Center,
-                                    padding: UiRect::axes(Val::Px(7.0), Val::Px(2.0)),
+                                    height: Val::Px(TAB_H),
+                                    padding: UiRect::axes(Val::Px(5.0), Val::Px(2.0)),
                                     border: UiRect::all(Val::Px(1.0)),
                                     border_radius: BorderRadius::bottom(Val::Px(6.0)),
                                     ..default()
                                 },
-                                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
+                                BackgroundColor(Color::srgba(0.06, 0.045, 0.035, 0.88)),
                                 BorderColor::all(BRASS_DIM),
+                                Interaction::None,
+                                AuraCap { side, lane },
                                 Visibility::Hidden,
                             ))
                             .with_children(|c| {
-                                t = c.spawn(text("", fonts.font(&fonts.serif_bold, 12.0), MUTED)).id();
+                                t = c.spawn(text("", fonts.font(&fonts.serif_bold, 10.5), BRASS)).id();
                             })
                             .id();
                         cap = Some(Label { node, text: t });
                     });
 
                 let more = chip(stage, &fonts, 12.0);
+                stage.commands_mut().entity(more.node).insert((
+                    Button,
+                    StackMoreChip { side, lane },
+                ));
                 let tether = [bar(stage), bar(stage), bar(stage)];
 
                 // The pop-out: name and BLOCKED badge, `before → after` charges, reminder.
-                let (mut title, mut before, mut arrow, mut after, mut reminder) = (
+                let (mut title, mut charges_row, mut before, mut arrow, mut after, mut reminder) = (
+                    Entity::PLACEHOLDER,
                     Entity::PLACEHOLDER,
                     Entity::PLACEHOLDER,
                     Entity::PLACEHOLDER,
@@ -296,16 +324,18 @@ pub fn setup_aura_ui(mut commands: Commands, fonts: Res<CardFonts>, stage: Singl
                                 .id();
                             badge = Some(Label { node, text: bt });
                         });
-                        p.spawn(Node {
-                            align_items: AlignItems::Baseline,
-                            column_gap: Val::Px(8.0),
-                            ..default()
-                        })
-                        .with_children(|row| {
-                            before = row.spawn(text("", fonts.font(&fonts.serif_regular, 26.0), PARCHMENT)).id();
-                            arrow = row.spawn(text("→", fonts.font(&fonts.symbols, 16.0), MUTED)).id();
-                            after = row.spawn(text("", fonts.font(&fonts.serif_regular, 26.0), PARCHMENT)).id();
-                        });
+                        charges_row = p
+                            .spawn(Node {
+                                align_items: AlignItems::Baseline,
+                                column_gap: Val::Px(8.0),
+                                ..default()
+                            })
+                            .with_children(|row| {
+                                before = row.spawn(text("", fonts.font(&fonts.serif_regular, 26.0), PARCHMENT)).id();
+                                arrow = row.spawn(text("→", fonts.font(&fonts.symbols, 16.0), MUTED)).id();
+                                after = row.spawn(text("", fonts.font(&fonts.serif_regular, 26.0), PARCHMENT)).id();
+                            })
+                            .id();
                         reminder = p
                             .spawn((
                                 text("", fonts.font(&fonts.serif_regular, 12.0), MUTED),
@@ -323,6 +353,7 @@ pub fn setup_aura_ui(mut commands: Commands, fonts: Res<CardFonts>, stage: Singl
                         root,
                         title,
                         badge: badge.unwrap(),
+                        charges_row,
                         before,
                         arrow,
                         after,
@@ -492,10 +523,13 @@ pub fn setup_aura_ui(mut commands: Commands, fonts: Res<CardFonts>, stage: Singl
     });
 }
 
-/// What one pop-out or banner shows right now.
-struct Shown<'a> {
-    view: &'a AuraView,
-    pop: Option<&'a AuraPop>,
+/// What one lane pop-out shows right now: a single aura or the `+N auras` overflow summary.
+enum Shown<'a> {
+    One {
+        view: &'a AuraView,
+        pop: Option<&'a AuraPop>,
+    },
+    Overflow(&'a [AuraView]),
 }
 
 fn pop_for<'a>(board: &'a Board, scope: AuraScope, name: &str) -> Option<&'a AuraPop> {
@@ -538,7 +572,10 @@ pub fn update_aura_ui(
     board: Res<Board>,
     refs: Res<AuraRefs>,
     tabs: Query<(&Interaction, &AuraTab)>,
+    caps: Query<(&Interaction, &AuraCap)>,
+    more_chips: Query<(&Interaction, &StackMoreChip)>,
     banners_q: Query<(&Interaction, &TeamBanner)>,
+    mut actions: MessageWriter<BoardAction>,
     mut texts: Query<&mut Text>,
     mut colors: Query<&mut TextColor>,
     mut vis: Query<&mut Visibility>,
@@ -554,10 +591,19 @@ pub fn update_aura_ui(
         .iter()
         .find(|(i, _)| **i != Interaction::None)
         .map(|(_, t)| *t);
+    let hovered_cap = caps
+        .iter()
+        .find(|(i, _)| **i != Interaction::None)
+        .map(|(_, c)| *c);
     let hovered_banner = banners_q
         .iter()
         .find(|(i, _)| **i != Interaction::None)
         .map(|(_, b)| *b);
+    for (interaction, chip) in &more_chips {
+        if *interaction == Interaction::Pressed && fight {
+            actions.write(BoardAction::Fan(chip.side, chip.lane));
+        }
+    }
 
     for side in [Side::You, Side::Enemy] {
         let s = side_idx(side);
@@ -566,16 +612,18 @@ pub fn update_aura_ui(
             let scope = AuraScope::Lane { side, lane };
             let auras: &[AuraView] = if fight { &board.table.lane_auras[s][lane] } else { &[] };
 
-            // Tabs and the cap.
+            // Tabs and the cap (hidden while a stack fan is open so nothing cuts across it).
             for (slot, (node, glyph, label)) in ui.tabs.iter().enumerate() {
-                let Some(a) = auras.get(slot) else {
+                let Some(a) = auras.get(slot).filter(|_| !fanned) else {
                     w.show(*node, false);
+                    w.nodes.push((*node, Box::new(|n: &mut Node| n.display = Display::None)));
                     continue;
                 };
-                let def = aura_named(&a.name);
+                let def = aura_visual(&a.name);
                 let ink = accent(def);
                 let dim = if a.spent { 0.35 } else { 1.0 };
                 w.show(*node, true);
+                w.nodes.push((*node, Box::new(|n: &mut Node| n.display = Display::Flex)));
                 w.text(
                     *label,
                     match a.charges {
@@ -590,41 +638,80 @@ pub fn update_aura_ui(
                 w.borders.push((*node, ink.with_alpha(if lit { 1.0 } else { 0.7 * dim })));
                 w.bgs.push((
                     *node,
-                    if lit { Color::srgba(0.16, 0.12, 0.08, 0.98) } else { INK.with_alpha(0.96 * dim.max(0.6)) },
+                    if lit { Color::srgba(0.16, 0.12, 0.08, 0.99) } else { INK.with_alpha(0.99 * dim.max(0.6)) },
                 ));
             }
             let extra = auras.len().saturating_sub(SHOWN_TABS);
-            w.show(ui.cap.node, extra > 0);
-            if extra > 0 {
+            let show_cap = extra > 0 && !fanned;
+            w.show(ui.cap.node, show_cap);
+            w.nodes.push((
+                ui.cap.node,
+                Box::new(move |n: &mut Node| {
+                    n.display = if show_cap { Display::Flex } else { Display::None }
+                }),
+            ));
+            if show_cap {
+                let cap_lit = hovered_cap.is_some_and(|c| c.side == side && c.lane == lane);
                 w.text(ui.cap.text, format!("+{extra} auras"));
+                w.borders.push((ui.cap.node, if cap_lit { BRASS } else { BRASS_DIM }));
+                w.bgs.push((
+                    ui.cap.node,
+                    if cap_lit {
+                        Color::srgba(0.16, 0.12, 0.08, 0.99)
+                    } else {
+                        Color::srgba(0.06, 0.045, 0.035, 0.94)
+                    },
+                ));
             }
 
-            // `+N more` over a stack deeper than its shown headers.
-            let depth = if fight { board.table.stack(side, lane).len() } else { 0 };
-            let hidden = depth.saturating_sub(1 + SHOWN_BURIED);
-            let show_more = hidden > 0 && board.fanned != Some((side, lane));
-            w.show(ui.more.node, show_more);
-            if show_more {
-                w.text(ui.more.text, format!("+{hidden} more"));
-                let top = (card_top(side) - PEEK * SHOWN_BURIED as f32 - 26.0).max(4.0);
-                w.place(ui.more.node, lane_x(lane) - LANE_W * 0.5 + 6.0, top);
-            }
-
-            // Pop-out: the aura a beat just used, else the hovered tab's.
+            // Pop-out: explicit hover wins immediately, else the aura a beat just used.
+            let from_hover = hovered_tab
+                .filter(|t| t.side == side && t.lane == lane)
+                .and_then(|t| auras.get(t.slot))
+                .map(|v| Shown::One { view: v, pop: None })
+                .or_else(|| {
+                    hovered_cap
+                        .filter(|c| c.side == side && c.lane == lane && auras.len() > SHOWN_TABS)
+                        .map(|_| Shown::Overflow(&auras[SHOWN_TABS..]))
+                });
             let from_beat = board
                 .pops
                 .iter()
                 .rev()
                 .find(|p| p.scope == scope)
-                .and_then(|p| auras.iter().find(|a| a.name == p.aura).map(|v| Shown { view: v, pop: Some(p) }));
-            let shown = from_beat.or_else(|| {
-                hovered_tab
-                    .filter(|t| t.side == side && t.lane == lane)
-                    .and_then(|t| auras.get(t.slot))
-                    .map(|v| Shown { view: v, pop: None })
-            });
+                .and_then(|p| {
+                    auras
+                        .iter()
+                        .find(|a| a.name == p.aura)
+                        .map(|v| Shown::One { view: v, pop: Some(p) })
+                });
+            let shown = from_hover.or(from_beat);
             let pop = &ui.pop;
             let on = shown.is_some() && !fanned;
+
+            // `+N more` over a stack deeper than its shown headers (clickable to fan;
+            // yields while a pop-out is open above this lane so the two never collide).
+            let depth = if fight { board.table.stack(side, lane).len() } else { 0 };
+            let hidden = depth.saturating_sub(1 + SHOWN_BURIED);
+            let show_more = hidden > 0 && !fanned && !(side == Side::You && on);
+            w.show(ui.more.node, show_more);
+            if show_more {
+                w.text(ui.more.text, format!("+{hidden} more"));
+                let top = (card_top(side) - PEEK * SHOWN_BURIED as f32 - 26.0).max(4.0);
+                w.place(ui.more.node, lane_x(lane) - LANE_W * 0.5 + 6.0, top);
+                let more_lit = more_chips
+                    .iter()
+                    .any(|(i, c)| c.side == side && c.lane == lane && *i != Interaction::None);
+                w.bgs.push((
+                    ui.more.node,
+                    if more_lit {
+                        Color::srgba(0.18, 0.13, 0.08, 0.99)
+                    } else {
+                        INK
+                    },
+                ));
+            }
+
             w.show(pop.root, on);
             for t in &pop.tether {
                 w.show(*t, on);
@@ -633,41 +720,71 @@ pub fn update_aura_ui(
                 w.show(pop.badge.node, false);
                 continue;
             };
-            let def = aura_named(&shown.view.name);
-            let ink = accent(def);
-            w.borders.push((pop.root, ink));
-            w.text(pop.title, format!("◈ {}", shown.view.name.to_uppercase()));
-            w.colors.push((pop.title, ink));
-            let blocked = shown.pop.and_then(|p| p.blocked);
-            w.show(pop.badge.node, blocked.is_some());
-            if let Some(b) = blocked {
-                w.text(pop.badge.text, format!("BLOCKED {b}"));
-            }
-            let (before, after, spent) = match shown.pop {
-                Some(p) => (p.before.or(p.after), p.after, p.spent),
-                None => (shown.view.charges, shown.view.charges, shown.view.spent),
+            // On a stacked Your lane, lift the pop-out into the clear band above the buried headers.
+            let pop_top = if side == Side::You && depth > 1 {
+                436.0
+            } else {
+                POP_TOP[s]
             };
-            let changed = before != after;
-            w.text(pop.before, charge_label(before));
-            w.show(pop.arrow, changed);
-            w.show(pop.after, changed);
-            w.text(pop.after, charge_label(after));
-            w.colors.push((pop.before, if changed { MUTED } else { PARCHMENT }));
-            w.colors.push((pop.after, if spent { FAINT } else { PARCHMENT }));
-            w.text(
-                pop.reminder,
-                if spent {
-                    "Spent · leaves the lane".to_string()
-                } else {
-                    def.map_or(String::new(), |d| plain(d.text))
-                },
-            );
-            // Pops in over a moment, fades out at the end.
-            let (scale, alpha) = shown.pop.map_or((1.0, 1.0), |p| {
-                let age = POP_SECS + 0.6 - p.ttl;
-                let k = (age / 0.16).clamp(0.0, 1.0);
-                (0.86 + 0.14 * k, (p.ttl / 0.3).clamp(0.0, 1.0))
-            });
+            w.place(pop.root, lane_x(lane) - POP_W * 0.5, pop_top);
+            let (scale, alpha) = match shown {
+                Shown::One { view, pop: beat_pop } => {
+                    w.nodes.push((pop.charges_row, Box::new(|n: &mut Node| n.display = Display::Flex)));
+                    let def = aura_visual(&view.name);
+                    let ink = accent(def);
+                    w.borders.push((pop.root, ink));
+                    w.text(pop.title, format!("◈ {}", view.name.to_uppercase()));
+                    w.colors.push((pop.title, ink));
+                    let blocked = beat_pop.and_then(|p| p.blocked);
+                    w.show(pop.badge.node, blocked.is_some());
+                    if let Some(b) = blocked {
+                        w.text(pop.badge.text, format!("BLOCKED {b}"));
+                    }
+                    let (before, after, spent) = match beat_pop {
+                        Some(p) => (p.before.or(p.after), p.after, p.spent),
+                        None => (view.charges, view.charges, view.spent),
+                    };
+                    let changed = before != after;
+                    w.text(pop.before, charge_label(before));
+                    w.show(pop.arrow, changed);
+                    w.show(pop.after, changed);
+                    w.text(pop.after, charge_label(after));
+                    w.colors.push((pop.before, if changed { MUTED } else { PARCHMENT }));
+                    w.colors.push((pop.after, if spent { FAINT } else { PARCHMENT }));
+                    w.text(
+                        pop.reminder,
+                        if spent {
+                            "Spent · leaves the lane".to_string()
+                        } else {
+                            def.map_or(String::new(), |d| plain(d.text))
+                        },
+                    );
+                    beat_pop.map_or((1.0, 1.0), |p| {
+                        let age = POP_SECS + 0.6 - p.ttl;
+                        let k = (age / 0.16).clamp(0.0, 1.0);
+                        (0.86 + 0.14 * k, (p.ttl / 0.3).clamp(0.0, 1.0))
+                    })
+                }
+                Shown::Overflow(rest) => {
+                    w.nodes.push((pop.charges_row, Box::new(|n: &mut Node| n.display = Display::None)));
+                    w.borders.push((pop.root, BRASS));
+                    w.text(pop.title, format!("+{0} MORE AURAS", rest.len()));
+                    w.colors.push((pop.title, BRASS));
+                    w.show(pop.badge.node, false);
+                    let lines: Vec<String> = rest
+                        .iter()
+                        .map(|a| {
+                            let ch = a.charges.map_or(String::new(), |n| format!(" ×{n}"));
+                            let note = aura_visual(&a.name)
+                                .map(|d| plain(d.text))
+                                .unwrap_or_default();
+                            format!("• {}{ch} — {note}", a.name.to_uppercase())
+                        })
+                        .collect();
+                    w.text(pop.reminder, lines.join("\n"));
+                    (1.0, 1.0)
+                }
+            };
             w.tfs.push((
                 pop.root,
                 UiTransform {
@@ -675,11 +792,11 @@ pub fn update_aura_ui(
                     ..UiTransform::IDENTITY
                 },
             ));
-            w.bgs.push((pop.root, INK.with_alpha(0.96 * alpha)));
+            w.bgs.push((pop.root, INK.with_alpha(0.99 * alpha)));
 
             // Brass tether down the lane's right gutter, from the pop-out to its tab.
             let x = lane_x(lane) + LANE_W * 0.5 + 10.0;
-            let pop_y = POP_TOP[s] + POP_H * 0.5;
+            let pop_y = pop_top + POP_H * 0.5;
             let tab_y = tab_top(side) + TAB_H * 0.5;
             let (y0, y1) = (pop_y.min(tab_y), pop_y.max(tab_y));
             let line = BRASS.with_alpha(alpha);
@@ -708,7 +825,7 @@ pub fn update_aura_ui(
                 continue;
             };
             w.nodes.push((ui.node, Box::new(|n: &mut Node| n.display = Display::Flex)));
-            let def = aura_named(&a.name);
+            let def = aura_visual(&a.name);
             let ink = accent(def);
             let pop = pop_for(&board, scope, &a.name);
             let hover = hovered_banner.is_some_and(|b| b.side == side && b.slot == slot);

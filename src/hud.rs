@@ -4,12 +4,13 @@
 use bevy::{camera::RenderTarget, prelude::*};
 
 use crate::{
+    battle::{Outcome, Side},
     board::{Board, BoardAction, BoardCard, MAX_LIVES, Phase, TableCamera, lane_occupancy},
     card_ui::{CardFaceCamera, CardFonts, card_target},
     layout::{
         self, DESIGN_H, DESIGN_W, ENEMY_ROW_Y, GUTTER, LANE_W, LANES, MID_Y, YOU_ROW_Y, lane_x,
     },
-    battle::{Outcome, Side},
+    presets::{PRESETS, PresetKind},
 };
 
 const PARCHMENT: Color = Color::srgb(0.93, 0.89, 0.80);
@@ -34,6 +35,9 @@ pub enum DockButton {
     Reset,
 }
 
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub struct PresetButton(pub usize);
+
 /// Entities the HUD rewrites as the board changes.
 #[derive(Resource)]
 pub struct HudRefs {
@@ -48,6 +52,7 @@ pub struct HudRefs {
     result_title: Entity,
     result_sub: Entity,
     dock_labels: Vec<(DockButton, Entity, Entity)>,
+    preset_labels: Vec<(usize, Entity, Entity, Entity)>,
     hint: Entity,
 }
 
@@ -99,6 +104,7 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
     let mut socket_labels = [[Entity::PLACEHOLDER; LANES]; 2];
     let mut lives = [(Entity::PLACEHOLDER, Entity::PLACEHOLDER); 2];
     let mut dock_labels = Vec::new();
+    let mut preset_labels = Vec::new();
     let (mut log_round, mut log_lane, mut log_title, mut log_detail, mut log_history) = (
         Entity::PLACEHOLDER,
         Entity::PLACEHOLDER,
@@ -203,6 +209,117 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
                             TextLayout::new_with_linebreak(LineBreak::WordBoundary),
                         ))
                         .id();
+                });
+
+            // Right gutter (below YOU lives): quick playtest encounter presets.
+            stage
+                .spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(6.0),
+                        padding: UiRect::all(Val::Px(12.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        border_radius: BorderRadius::all(Val::Px(5.0)),
+                        ..abs_node(
+                            DESIGN_W - GUTTER + 18.0,
+                            YOU_ROW_Y - 157.0 + 78.0,
+                            262.0,
+                            238.0,
+                        )
+                    },
+                    BackgroundColor(PANEL),
+                    BorderColor::all(BRASS_DIM),
+                    BoxShadow::new(
+                        Color::srgba(0.0, 0.0, 0.0, 0.55),
+                        Val::Px(0.0),
+                        Val::Px(6.0),
+                        Val::Px(0.0),
+                        Val::Px(18.0),
+                    ),
+                ))
+                .with_children(|panel| {
+                    panel
+                        .spawn(Node {
+                            justify_content: JustifyContent::SpaceBetween,
+                            align_items: AlignItems::Center,
+                            margin: UiRect::bottom(Val::Px(2.0)),
+                            ..default()
+                        })
+                        .with_children(|row| {
+                            row.spawn(text(
+                                "ENCOUNTER PRESETS",
+                                fonts.font(&fonts.serif_bold, 12.0),
+                                BRASS,
+                            ));
+                            row.spawn(text("1–4", fonts.font(&fonts.serif_bold, 11.0), MUTED));
+                        });
+                    for (idx, preset) in PRESETS.iter().enumerate() {
+                        let (mut key_e, mut name_e, mut sub_e) = (
+                            Entity::PLACEHOLDER,
+                            Entity::PLACEHOLDER,
+                            Entity::PLACEHOLDER,
+                        );
+                        panel
+                            .spawn((
+                                Button,
+                                PresetButton(idx),
+                                Node {
+                                    align_items: AlignItems::Center,
+                                    column_gap: Val::Px(9.0),
+                                    padding: UiRect::axes(Val::Px(9.0), Val::Px(6.0)),
+                                    border: UiRect::all(Val::Px(1.0)),
+                                    border_radius: BorderRadius::all(Val::Px(4.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(Color::NONE),
+                                BorderColor::all(BRASS_DIM),
+                            ))
+                            .with_children(|btn| {
+                                btn.spawn((
+                                    Node {
+                                        width: Val::Px(20.0),
+                                        height: Val::Px(20.0),
+                                        justify_content: JustifyContent::Center,
+                                        align_items: AlignItems::Center,
+                                        border: UiRect::all(Val::Px(1.0)),
+                                        border_radius: BorderRadius::all(Val::Px(3.0)),
+                                        ..default()
+                                    },
+                                    BorderColor::all(BRASS_DIM),
+                                ))
+                                .with_children(|k| {
+                                    key_e = k
+                                        .spawn(text(
+                                            format!("{}", idx + 1),
+                                            fonts.font(&fonts.serif_bold, 11.0),
+                                            BRASS,
+                                        ))
+                                        .id();
+                                });
+                                btn.spawn(Node {
+                                    flex_direction: FlexDirection::Column,
+                                    row_gap: Val::Px(1.0),
+                                    ..default()
+                                })
+                                .with_children(|col| {
+                                    name_e = col
+                                        .spawn(text(
+                                            preset.name,
+                                            fonts.font(&fonts.serif_bold, 13.5),
+                                            PARCHMENT,
+                                        ))
+                                        .id();
+                                    sub_e = col
+                                        .spawn(text(
+                                            preset.subtitle,
+                                            fonts.font(&fonts.serif_regular, 11.0),
+                                            MUTED,
+                                        ))
+                                        .id();
+                                });
+                            });
+                        preset_labels.push((idx, key_e, name_e, sub_e));
+                    }
                 });
 
             // Empty-socket labels on every lane.
@@ -340,6 +457,7 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
         result_title,
         result_sub,
         dock_labels,
+        preset_labels,
         hint,
     });
 }
@@ -390,6 +508,7 @@ pub fn fit_stage(
 pub fn dock_buttons(
     board: Res<Board>,
     buttons: Query<(&Interaction, &DockButton), Changed<Interaction>>,
+    presets: Query<(&Interaction, &PresetButton), Changed<Interaction>>,
     mut actions: MessageWriter<BoardAction>,
 ) {
     for (interaction, button) in &buttons {
@@ -403,6 +522,11 @@ pub fn dock_buttons(
             DockButton::Speed => BoardAction::ToggleSpeed,
             DockButton::Reset => BoardAction::Reset,
         });
+    }
+    for (interaction, preset) in &presets {
+        if *interaction == Interaction::Pressed {
+            actions.write(BoardAction::LoadPreset(preset.0));
+        }
     }
 }
 
@@ -424,16 +548,21 @@ fn primary_button(board: &Board) -> DockButton {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update_hud(
     board: Res<Board>,
     refs: Res<HudRefs>,
     cards: Query<(Entity, &BoardCard)>,
     interactions: Query<(&Interaction, &DockButton)>,
+    preset_interactions: Query<(&Interaction, &PresetButton)>,
     mut texts: Query<&mut Text>,
     mut colors: Query<&mut TextColor>,
     mut visibility: Query<&mut Visibility>,
     mut backgrounds: Query<(&mut BackgroundColor, &mut BorderColor, &DockButton)>,
+    mut preset_bgs: Query<
+        (&mut BackgroundColor, &mut BorderColor, &PresetButton),
+        Without<DockButton>,
+    >,
     children: Query<&Children>,
 ) {
     let mut set_text = |e: Entity, s: &str| {
@@ -459,13 +588,22 @@ pub fn update_hud(
     };
     let (title, detail, hurt) = match (board.phase, board.log.last()) {
         (Phase::Prep, _) => {
+            let preset = &PRESETS[board.preset];
             set_text(refs.log_round, "BEAT LOG");
-            set_text(refs.log_lane, "");
-            (
-                "Set your lanes".to_string(),
-                "Drag cards from the tray into your five lanes, then Fight.".to_string(),
-                false,
-            )
+            set_text(
+                refs.log_lane,
+                if preset.kind == PresetKind::Standard {
+                    ""
+                } else {
+                    preset.name
+                },
+            );
+            let title = if preset.kind == PresetKind::Standard {
+                "Set your lanes".to_string()
+            } else {
+                format!("Preset · {}", preset.name)
+            };
+            (title, preset.prep_note.to_string(), false)
         }
         (_, None) => {
             set_text(refs.log_round, &round);
@@ -587,6 +725,41 @@ pub fn update_hud(
             bg.0 = want_bg;
         }
         let want_border = BorderColor::all(if *button == primary { BRASS } else { BRASS_DIM });
+        if *border != want_border {
+            *border = want_border;
+        }
+    }
+
+    // Encounter presets panel
+    for &(idx, key_e, name_e, sub_e) in &refs.preset_labels {
+        let active = idx == board.preset;
+        let name_ink = if active { BRASS } else { PARCHMENT };
+        let key_ink = if active { PARCHMENT } else { BRASS };
+        let sub_ink = if active { PARCHMENT.with_alpha(0.78) } else { MUTED };
+        for (e, ink) in [(key_e, key_ink), (name_e, name_ink), (sub_e, sub_ink)] {
+            if let Ok(mut c) = colors.get_mut(e)
+                && c.0 != ink
+            {
+                c.0 = ink;
+            }
+        }
+    }
+    for (mut bg, mut border, preset) in &mut preset_bgs {
+        let active = preset.0 == board.preset;
+        let hovered = preset_interactions
+            .iter()
+            .any(|(i, p)| p.0 == preset.0 && *i != Interaction::None);
+        let want_bg = if active {
+            Color::srgba(0.80, 0.62, 0.27, 0.22)
+        } else if hovered {
+            Color::srgba(1.0, 0.9, 0.7, 0.09)
+        } else {
+            Color::srgba(0.0, 0.0, 0.0, 0.18)
+        };
+        if bg.0 != want_bg {
+            bg.0 = want_bg;
+        }
+        let want_border = BorderColor::all(if active || hovered { BRASS } else { BRASS_DIM });
         if *border != want_border {
             *border = want_border;
         }

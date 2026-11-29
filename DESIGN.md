@@ -44,7 +44,7 @@ One 1920×1080 design space: the 3D camera's FOV and the UI scale follow the win
 - **Sockets:** every lane is a solid recessed groove with corner L-brackets (no dashed borders); empty ones read `LANE n · EMPTY`. A socket glows brass while a carried card is over it.
 - **Contact shadows** sit behind each card on the desk, so resting bottom aura tabs stay vivid.
 - **Left gutter, Team Flank:** `ENEMY · TEAM AURAS` and `YOU · TEAM AURAS`, with collapsed `✦` parchment banners that lift and expand on hover or trigger.
-- **Right gutter:** lives per side (`3 / 3 Lives ◆◆◆`) and one Battle Beat Log (round, who and what fired, what it did, then the three beats before it).
+- **Right gutter:** lives per side (`3 / 3 Lives ◆◆◆`), one Battle Beat Log (round, who and what fired, what it did, then the three beats before it), and an Encounter Presets panel (`1–4`: Standard, Vanguard, Pack & Crypt, Heavy Stack stress test).
 - **Playback (`replay.rs`):** Fight runs the engine once; its trace plays back beat by beat (each round start, strike, idea that fires, fatigue). A strike tilts and lunges the striker, draws a lance between the stacks (ember on a hit, brass when an aura stopped it, with a deflection ring and a `−n` chip). An idea lifts and glows its card; summons drop onto their stack; a copied idea re-renders in cobalt-indigo with `↳ Copied from …` or `Inherited from …`; buffed PWR gets an emerald halo.
 - **Bottom dock:** Fight / Pause / Step / 1×–2× Speed / Reset. The gold button is what Space does next.
 
@@ -65,7 +65,7 @@ One 1920×1080 design space: the 3D camera's FOV and the UI scale follow the win
 | The 12 foundation cards (below) as `CardDef`s with their aura defs and copy, 15 hot-reloading WGSL portraits (12 cards and 3 tokens), the tray of 12 and an enemy lineup on the walk's table; `CardDef::unit_spec()` hands each card to the engine | 2 |
 | Headless engine `src/battle.rs`: stacks, auras, triggers, idea copy, fatigue, a `BattleEvent` trace | 3 |
 | The engine on the board (the stub is gone): stacks with buried headers, `+N more` and a fan, lane-aura tabs and pop-outs with tethers, Team Flank banners, beat choreography and the Beat Log; the engine gaps below closed | 4 |
-| Presets, heavy-stack stress, Retina captures, 60 FPS | 5 |
+| Quick encounter presets (`Standard`, `Vanguard`, `Pack & Crypt`, `Heavy Stack` stress test exercising `+N more` and `+N auras` live), clickable `+N more` and hoverable `+N auras` pop-outs, Retina m4 captures, 60 FPS check | 5 |
 
 ## Foundation cards (`src/cards.rs`, slice 2)
 

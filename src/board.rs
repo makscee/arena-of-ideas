@@ -29,6 +29,7 @@ use crate::{
         CardFrameMaterial, CardSurfaceMaterial, DeskMaterial, PortraitMaterial, ShadowMaterial,
         SocketMaterial,
     },
+    presets::{self, PRESETS},
     replay::{self, Beat, BeatKind, BeatText, Table, side_idx},
 };
 
@@ -190,6 +191,8 @@ pub const LANCE_SECS: f32 = 0.55;
 pub struct Board {
     pub defs: Vec<CardDef>,
     tokens: Vec<CardDef>,
+    /// Active playtest encounter preset (index into `presets::PRESETS`).
+    pub preset: usize,
     pub phase: Phase,
     pub playing: bool,
     pub speed: f32,
@@ -218,6 +221,7 @@ pub struct Board {
     next_layer: u32,
     next_face_order: isize,
     spawns: Vec<PendingSpawn>,
+    enemy_spawns: Vec<(usize, usize)>,
     ideas: Vec<(Entity, Option<CopiedIdea>)>,
 }
 
@@ -238,6 +242,7 @@ impl Board {
         Self {
             defs,
             tokens: TOKENS.iter().map(|&t| token_card(t)).collect(),
+            preset: 0,
             phase: Phase::Prep,
             playing: true,
             speed: 1.0,
@@ -261,6 +266,7 @@ impl Board {
             next_layer: 0,
             next_face_order: -200,
             spawns: Vec::new(),
+            enemy_spawns: Vec::new(),
             ideas: Vec::new(),
         }
     }
@@ -318,9 +324,11 @@ pub enum BoardAction {
     Step,
     ToggleSpeed,
     Reset,
+    /// Loads a playtest encounter preset (resets to prep with that preset's teams).
+    LoadPreset(usize),
     /// Fills your lanes from the tray: the named cards in order, else the first five.
     AutoPlace(Option<Vec<String>>),
-    /// Fans out a stack (used by `--fan`).
+    /// Fans out a stack (used by `--fan` and clicking `+N more`).
     Fan(Side, usize),
 }
 
@@ -351,6 +359,7 @@ struct NewCard<'a> {
     tray_slot: usize,
     copied: Option<&'a CopiedIdea>,
     face_order: isize,
+    initial_frames: u8,
     layer: f32,
     pwr: i32,
     hp: i32,
@@ -369,6 +378,7 @@ impl CardSpawner<'_, '_> {
             def,
             c.copied,
             c.face_order,
+            c.initial_frames,
         );
         let surface_mat = self.surface_mats.add(CardSurfaceMaterial {
             state: Vec4::new(0.0, 0.0, 0.0, if def.is_combined() { 1.0 } else { 0.0 }),
@@ -543,6 +553,7 @@ pub fn setup_board(
                 tray_slot,
                 copied: None,
                 face_order: -20 - n as isize,
+                initial_frames: 45,
                 layer: n as f32 * 0.003,
                 pwr: def.pwr as i32,
                 hp: def.hp as i32,
@@ -620,6 +631,19 @@ pub fn handle_board_input(
     if keys.just_pressed(KeyCode::Escape) {
         board.inspected = None;
         board.fanned = None;
+    }
+    for (idx, key) in [
+        KeyCode::Digit1,
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if keys.just_pressed(key) && idx < PRESETS.len() {
+            actions.write(BoardAction::LoadPreset(idx));
+        }
     }
 
     let Ok(window) = windows.single() else {
@@ -823,12 +847,78 @@ pub fn apply_board_actions(
                     &mut face_cams,
                 );
             }
+            BoardAction::LoadPreset(idx) if idx < PRESETS.len() => {
+                load_preset(
+                    idx,
+                    &mut commands,
+                    &mut board,
+                    &mut cards,
+                    &mut texts,
+                    &mut visibility,
+                    &mut face_cams,
+                );
+            }
             BoardAction::Fan(side, lane) if board.in_fight() => {
                 if !board.table.stack(side, lane).is_empty() {
                     board.fanned = Some((side, lane));
                 }
             }
             _ => {}
+        }
+    }
+}
+
+fn load_preset(
+    idx: usize,
+    commands: &mut Commands,
+    board: &mut Board,
+    cards: &mut Query<(Entity, &mut BoardCard)>,
+    texts: &mut Query<&mut Text>,
+    visibility: &mut Query<&mut Visibility, Without<BoardCard>>,
+    face_cams: &mut Query<(&mut Camera, &mut CardFaceCamera)>,
+) {
+    reset(commands, board, cards, texts, visibility, face_cams);
+    board.preset = idx;
+    board.lives = [MAX_LIVES; 2];
+    board.dragging = None;
+    board.drop_lane = None;
+    board.enemy_spawns.clear();
+
+    let preset = &PRESETS[idx];
+
+    // Despawn previous enemy cards; reset all of your cards to their tray slots first.
+    for (entity, mut card) in cards.iter_mut() {
+        if card.summoned {
+            continue;
+        }
+        if card.side == Side::Enemy {
+            for e in [entity, card.shadow_entity, card.face_camera, card.face_root] {
+                commands.entity(e).despawn();
+            }
+            continue;
+        }
+        card.slot = Slot::Tray(card.tray_slot);
+    }
+
+    // Place your preset lineup (if any) into lanes 1–5.
+    for (lane, name) in preset.you.iter().enumerate() {
+        let Some(name) = name else { continue };
+        let Some(def_idx) = board.defs.iter().position(|d| d.name == *name) else {
+            continue;
+        };
+        if let Some((_, mut card)) = cards
+            .iter_mut()
+            .find(|(_, c)| c.side == Side::You && !c.summoned && c.def == def_idx)
+        {
+            card.slot = Slot::Lane(Side::You, lane);
+        }
+    }
+
+    // Queue the preset's enemy lineup to spawn immediately in `spawn_summons`.
+    for (lane, name) in preset.enemy.iter().enumerate() {
+        let Some(name) = name else { continue };
+        if let Some(def_idx) = board.defs.iter().position(|d| d.name == *name) {
+            board.enemy_spawns.push((def_idx, lane));
         }
     }
 }
@@ -846,6 +936,7 @@ fn start_fight(board: &mut Board, cards: &mut Query<(Entity, &mut BoardCard)>) {
         board.flash_hint("Drag at least one card into your lanes first");
         return;
     }
+    presets::apply_encounter_modifiers(board.preset, &mut teams);
     let fight = battle::fight(&teams[0], &teams[1]);
     board.table = Table::new(&fight.events);
     board.beats = replay::beats(&fight.events);
@@ -1190,7 +1281,7 @@ fn set_stats(
     }
 }
 
-/// Puts summoned units on the table as real cards, and re-renders copied ideas.
+/// Puts summoned units and preset enemy lineups on the table as real cards, and re-renders copied ideas.
 pub fn spawn_summons(
     mut spawner: CardSpawner,
     meshes: Res<CardMeshes>,
@@ -1199,6 +1290,32 @@ pub fn spawn_summons(
     cards: Query<&BoardCard>,
     mut face_cams: Query<(&mut Camera, &mut CardFaceCamera)>,
 ) {
+    for (def_idx, lane) in std::mem::take(&mut board.enemy_spawns) {
+        let Some(def) = board.defs.get(def_idx).cloned() else {
+            continue;
+        };
+        board.next_face_order -= 1;
+        board.next_layer += 1;
+        spawner.spawn(
+            &meshes,
+            &fonts,
+            NewCard {
+                def_idx,
+                def: &def,
+                side: Side::Enemy,
+                slot: Slot::Lane(Side::Enemy, lane),
+                tray_slot: 0,
+                copied: None,
+                face_order: board.next_face_order,
+                initial_frames: 30,
+                layer: board.next_layer as f32 * 0.003,
+                pwr: def.pwr as i32,
+                hp: def.hp as i32,
+                summon: None,
+            },
+        );
+    }
+
     for s in std::mem::take(&mut board.spawns) {
         board.next_face_order -= 1;
         board.next_layer += 1;
@@ -1213,6 +1330,7 @@ pub fn spawn_summons(
                 tray_slot: usize::MAX,
                 copied: s.copied.as_ref(),
                 face_order: board.next_face_order,
+                initial_frames: 8,
                 layer: board.next_layer as f32 * 0.003,
                 pwr: s.pwr,
                 hp: s.hp,
