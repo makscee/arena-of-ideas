@@ -1,0 +1,19 @@
+[package]
+name = "arena-of-ideas"
+version = "0.6.0"
+edition = "2024"
+description = "Arena of Ideas — shader-driven collectible unit cards"
+
+[dependencies]
+bevy = { version = "0.18", features = ["file_watcher"] }
+
+[features]
+default = []
+fast-dev = ["bevy/dynamic_linking"]
+
+# Keep dev builds fast to run while incremental app edits stay quick to compile.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
