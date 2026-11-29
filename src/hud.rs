@@ -9,7 +9,7 @@ use crate::{
     layout::{
         self, DESIGN_H, DESIGN_W, ENEMY_ROW_Y, GUTTER, LANE_W, LANES, MID_Y, YOU_ROW_Y, lane_x,
     },
-    walk::{Outcome, Side},
+    battle::{Outcome, Side},
 };
 
 const PARCHMENT: Color = Color::srgb(0.93, 0.89, 0.80);
@@ -66,9 +66,6 @@ fn text(s: impl Into<String>, font: TextFont, color: Color) -> impl Bundle {
     (Text::new(s), font, TextColor(color))
 }
 
-fn span(s: impl Into<String>, font: TextFont, color: Color) -> impl Bundle {
-    (TextSpan::new(s), font, TextColor(color))
-}
 
 /// A small-caps style header with a brass rule running toward the board.
 fn gutter_header(parent: &mut ChildSpawnerCommands, fonts: &CardFonts, label: &str, top: f32, right_side: bool) {
@@ -119,25 +116,12 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
     commands
         .spawn((Stage, abs_node(0.0, 0.0, DESIGN_W, DESIGN_H)))
         .with_children(|stage| {
-            // Left Team Flank: one banner column per row; team auras arrive with the engine.
+            // Left Team Flank headers; the banners under them live in `aura_ui`.
             for (label, top) in [
                 ("ENEMY · TEAM AURAS", ENEMY_ROW_Y - 157.0),
                 ("YOU · TEAM AURAS", YOU_ROW_Y - 157.0),
             ] {
                 gutter_header(stage, &fonts, label, top, false);
-                stage
-                    .spawn((
-                        Node {
-                            border: UiRect::all(Val::Px(1.0)),
-                            border_radius: BorderRadius::all(Val::Px(4.0)),
-                            align_items: AlignItems::Center,
-                            padding: UiRect::horizontal(Val::Px(14.0)),
-                            ..abs_node(44.0, top + 36.0, 236.0, 38.0)
-                        },
-                        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.28)),
-                        BorderColor::all(Color::srgba(0.80, 0.67, 0.42, 0.22)),
-                    ))
-                    .with_child(text("No team auras", fonts.font(&fonts.serif_regular, 14.0), FAINT));
             }
 
             // Right gutter: lives per side.
@@ -169,7 +153,8 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
                         padding: UiRect::all(Val::Px(14.0)),
                         border: UiRect::all(Val::Px(1.0)),
                         border_radius: BorderRadius::all(Val::Px(5.0)),
-                        ..abs_node(DESIGN_W - GUTTER + 18.0, MID_Y - 130.0, 262.0, 212.0)
+                        overflow: Overflow::clip(),
+                        ..abs_node(DESIGN_W - GUTTER + 18.0, MID_Y - 142.0, 262.0, 222.0)
                     },
                     BackgroundColor(PANEL),
                     BorderColor::all(BRASS_DIM),
@@ -206,12 +191,10 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
                             .spawn(text("", fonts.font(&fonts.serif_bold, 16.0), PARCHMENT))
                             .id();
                         log_detail = entry
-                            .spawn(text("", fonts.font(&fonts.serif_regular, 14.0), EMBER))
-                            .with_children(|t| {
-                                t.spawn(span("", fonts.font(&fonts.serif_regular, 14.0), MUTED));
-                                t.spawn(span("", fonts.font(&fonts.symbols, 12.0), MUTED));
-                                t.spawn(span("", fonts.font(&fonts.serif_regular, 14.0), MUTED));
-                            })
+                            .spawn((
+                                text("", fonts.font(&fonts.serif_regular, 14.0), EMBER),
+                                TextLayout::new_with_linebreak(LineBreak::WordBoundary),
+                            ))
                             .id();
                     });
                     log_history = log
@@ -384,11 +367,14 @@ pub fn fit_stage(
         }
     if (ui_scale.0 - k).abs() > 1e-5 {
         ui_scale.0 = k;
-        for mut target in &mut face_targets {
-            if let RenderTarget::Image(img) = target.as_ref() {
-                let handle = img.handle.clone();
-                *target = card_target(handle, k);
-            }
+    }
+    // Every face, including a summon's spawned mid-fight, renders at the stage's scale.
+    for mut target in &mut face_targets {
+        if let RenderTarget::Image(img) = target.as_ref()
+            && (img.scale_factor - 1.0 / k).abs() > 1e-5
+        {
+            let handle = img.handle.clone();
+            *target = card_target(handle, k);
         }
     }
     if let Ok(mut node) = stage.single_mut() {
@@ -445,7 +431,6 @@ pub fn update_hud(
     cards: Query<(Entity, &BoardCard)>,
     interactions: Query<(&Interaction, &DockButton)>,
     mut texts: Query<&mut Text>,
-    mut spans: Query<&mut TextSpan>,
     mut colors: Query<&mut TextColor>,
     mut visibility: Query<&mut Visibility>,
     mut backgrounds: Query<(&mut BackgroundColor, &mut BorderColor, &DockButton)>,
@@ -466,62 +451,50 @@ pub fn update_hud(
         set_text(*gems, &g);
     }
 
-    // Beat Log
-    match (board.phase, board.log.last()) {
-        (Phase::Prep, _) | (_, None) => {
+    // Beat Log: the beat that just landed, then the three before it.
+    let round = if board.table.round == 0 {
+        "START OF BATTLE".to_string()
+    } else {
+        format!("ROUND {}", board.table.round)
+    };
+    let (title, detail, hurt) = match (board.phase, board.log.last()) {
+        (Phase::Prep, _) => {
             set_text(refs.log_round, "BEAT LOG");
             set_text(refs.log_lane, "");
-            if board.phase == Phase::Prep {
-                set_text(refs.log_title, "Set your lanes");
-                set_text(refs.log_detail, "Drag cards from the tray into your five lanes, then Fight.");
-            } else {
-                set_text(refs.log_title, "Start of battle");
-                set_text(refs.log_detail, "");
-            }
-            for (i, s) in ["", "", ""].iter().enumerate() {
-                set_detail_span(&children, &mut spans, refs.log_detail, i, s);
-            }
-            set_text(refs.log_history, "");
+            (
+                "Set your lanes".to_string(),
+                "Drag cards from the tray into your five lanes, then Fight.".to_string(),
+                false,
+            )
+        }
+        (_, None) => {
+            set_text(refs.log_round, &round);
+            set_text(refs.log_lane, "");
+            ("The teams take the table".to_string(), String::new(), false)
         }
         (_, Some(last)) => {
-            set_text(refs.log_round, &format!("ROUND {}", last.round));
-            set_text(
-                refs.log_lane,
-                &format!("{} · LANE {} STRIKE", last.side.label().to_uppercase(), last.lane + 1),
-            );
-            set_text(refs.log_title, &format!("{} strikes {}", last.attacker, last.target));
-            set_text(refs.log_detail, &format!("{} damage", last.damage));
-            let tail = if last.hp_after == 0 {
-                format!(" 0, {} falls", last.target)
-            } else {
-                format!(" {}", last.hp_after)
-            };
-            for (i, s) in [format!(" · HP {} ", last.hp_before), "→".into(), tail]
-                .iter()
-                .enumerate()
-            {
-                set_detail_span(&children, &mut spans, refs.log_detail, i, s);
-            }
-            let history: Vec<String> = board
-                .log
-                .iter()
-                .rev()
-                .skip(1)
-                .take(3)
-                .map(|l| {
-                    let fell = if l.hp_after == 0 { ", falls" } else { "" };
-                    format!("R{} · {} hits {} for {}{fell}", l.round, l.attacker, l.target, l.damage)
-                })
-                .collect();
-            set_text(refs.log_history, &history.join("\n"));
+            set_text(refs.log_round, &round);
+            set_text(refs.log_lane, &last.kicker);
+            (last.title.clone(), last.detail.join("\n"), last.hurt)
         }
-    }
-
-    let detail_ink = if board.log.is_empty() { MUTED } else { EMBER };
+    };
+    set_text(refs.log_title, &title);
+    set_text(refs.log_detail, &detail);
+    let history: Vec<&str> = board
+        .log
+        .iter()
+        .rev()
+        .skip(1)
+        .take(3)
+        .map(|l| l.summary.as_str())
+        .collect();
+    set_text(refs.log_history, &history.join("\n"));
+    let detail_ink = if hurt { EMBER } else { MUTED };
     if let Ok(mut c) = colors.get_mut(refs.log_detail)
-        && c.0 != detail_ink {
-            c.0 = detail_ink;
-        }
+        && c.0 != detail_ink
+    {
+        c.0 = detail_ink;
+    }
 
     // Empty sockets
     let occ = lane_occupancy(&board, &cards);
@@ -553,6 +526,7 @@ pub fn update_hud(
         let (title, color, sub) = match outcome {
             Outcome::Victory => ("VICTORY", BRASS, "The enemy loses a life · your team returns intact"),
             Outcome::Defeat => ("DEFEAT", LIFE_RED, "You lose a life · your team returns intact"),
+            Outcome::Draw => ("DRAW", MUTED, "No one loses a life · your team returns intact"),
         };
         set_text(refs.result_title, title);
         let run_over = board.lives.contains(&0);
@@ -633,18 +607,4 @@ pub fn update_hud(
                 col.0 = c;
             }
     }
-}
-
-fn set_detail_span(
-    children: &Query<&Children>,
-    spans: &mut Query<&mut TextSpan>,
-    root: Entity,
-    i: usize,
-    s: &str,
-) {
-    if let Some(&child) = children.get(root).ok().and_then(|c| c.get(i))
-        && let Ok(mut span) = spans.get_mut(child)
-            && span.0 != s {
-                span.0 = s.to_string();
-            }
 }

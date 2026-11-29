@@ -220,6 +220,8 @@ pub struct AuraDef {
     pub name: &'static str,
     pub kind: AuraKind,
     pub effect: AuraEffect,
+    /// Ink of its tab or banner: the color of the cards that make it.
+    pub color: CardColor,
     /// Reminder copy (rich-text markup) for the aura's tab or banner.
     pub text: &'static str,
 }
@@ -230,6 +232,7 @@ pub const AURAS: [AuraDef; 3] = [
         name: "Shield",
         kind: AuraKind::Lane,
         effect: AuraEffect::BlockNextStrike,
+        color: CardColor::Gold,
         text: "Blocks the next strike on a unit in this lane. Uses 1 charge.",
     },
     AuraDef {
@@ -237,6 +240,7 @@ pub const AURAS: [AuraDef; 3] = [
         name: "Armor",
         kind: AuraKind::Team,
         effect: AuraEffect::ReduceStrikes { by: 1, min: 1 },
+        color: CardColor::Gold,
         text: "Strikes on your units deal [d:1 less damage] (min 1).",
     },
     AuraDef {
@@ -247,9 +251,15 @@ pub const AURAS: [AuraDef; 3] = [
             pwr: 1,
             limit: Limit::OncePerRound,
         },
+        color: CardColor::Violet,
         text: "[t:When one of your units dies (once per round):] your units gain [p:+1 PWR].",
     },
 ];
+
+/// An aura by the name the engine gives it.
+pub fn aura_named(name: &str) -> Option<&'static AuraDef> {
+    AURAS.iter().find(|a| a.name == name)
+}
 
 pub fn aura(id: AuraId) -> &'static AuraDef {
     AURAS
@@ -289,6 +299,7 @@ impl CardDef {
 
     /// Only a printed idea that copies nothing itself can be copied or inherited, so copies
     /// never chain (no Lich-vs-Lich Skeleton trading). Tokens have no idea to pass on.
+    #[cfg(test)]
     pub fn is_copyable(&self) -> bool {
         !self.abilities.is_empty()
             && self.abilities.iter().all(|a| {

@@ -63,7 +63,24 @@ impl CardFaceCamera {
 pub struct CardFace {
     pub image: Handle<Image>,
     pub camera: Entity,
+    /// The face's UI root (despawned with a summoned card).
+    pub root: Entity,
     pub hp_text: Entity,
+    pub pwr_text: Entity,
+    /// Emerald `▲` halo ring around PWR, shown while PWR is buffed.
+    pub pwr_halo: Entity,
+    /// Holds the idea text; its children are respawned when the idea is copied.
+    pub idea_box: Entity,
+}
+
+/// An idea a card took from another: shown in cobalt-indigo with where it came from.
+#[derive(Debug, Clone)]
+pub struct CopiedIdea {
+    /// The source card's copy (rich-text markup).
+    pub text: String,
+    pub from: String,
+    /// Inherited by a summon (`Inherited from …`) rather than copied (`Copied from …`).
+    pub inherited: bool,
 }
 
 const INK_DARK: Color = Color::srgb(0.11, 0.095, 0.08);
@@ -73,6 +90,7 @@ const BADGE_SHADOW: Color = Color::srgba(0.05, 0.03, 0.02, 0.7);
 const EMBER: Color = Color::srgb(0.80, 0.31, 0.07);
 const AMBER: Color = Color::srgb(0.70, 0.43, 0.04);
 const COBALT_INDIGO: Color = Color::srgb(0.20, 0.25, 0.62);
+const EMERALD_HALO: Color = Color::srgb(0.20, 0.78, 0.45);
 
 fn absolute(left: f32, top: f32, width: f32, height: f32) -> Node {
     Node {
@@ -99,35 +117,45 @@ fn badge_text(text: String, font: TextFont) -> impl Bundle {
     )
 }
 
-/// Spawns the card's idea text as native `TextSpan` runs (R4 rich text).
-fn spawn_idea_text(parent: &mut ChildSpawnerCommands, def: &CardDef, fonts: &CardFonts) {
-    const BODY: f32 = 42.0;
+/// Spawns the card's idea text as native `TextSpan` runs (R4 rich text). A copied idea is
+/// set in cobalt-indigo throughout, with a `↳ Copied from …` line under it.
+pub fn spawn_idea_text(
+    parent: &mut ChildSpawnerCommands,
+    def: &CardDef,
+    copied: Option<&CopiedIdea>,
+    fonts: &CardFonts,
+) {
+    let body_size = if copied.is_some() { 38.0 } else { 42.0 };
     let accent = def.primary.accent_linear();
     let aura_ink = Color::linear_rgb(accent.x * 0.62, accent.y * 0.62, accent.z * 0.62);
-    let runs = rich_text::parse(def.idea_text);
+    let source = copied.map_or(def.idea_text, |c| c.text.as_str());
+    let runs = rich_text::parse(source);
+    let ink = |c: Color| if copied.is_some() { COBALT_INDIGO } else { c };
+    let body = body_size;
 
     parent
         .spawn((
             Text::default(),
-            fonts.font(&fonts.serif_regular, BODY),
-            TextColor(INK_DARK),
+            fonts.font(&fonts.serif_regular, body),
+            TextColor(ink(INK_DARK)),
             TextLayout::new_with_justify(Justify::Center),
         ))
         .with_children(|text| {
             for run in runs {
                 let (font, size, color) = match run.style {
-                    Style::Plain => (&fonts.serif_regular, BODY, INK_DARK),
-                    Style::Trigger => (&fonts.serif_bold, BODY, INK_DARK),
-                    Style::Damage => (&fonts.serif_regular, BODY, EMBER),
-                    Style::Power => (&fonts.serif_bold, BODY, AMBER),
-                    Style::LaneAura | Style::TeamAura => (&fonts.serif_bold, BODY * 0.85, aura_ink),
-                    Style::Copied => (&fonts.serif_regular, BODY * 0.92, COBALT_INDIGO),
+                    Style::Plain => (&fonts.serif_regular, body, INK_DARK),
+                    Style::Trigger => (&fonts.serif_bold, body, INK_DARK),
+                    Style::Damage => (&fonts.serif_regular, body, EMBER),
+                    Style::Power => (&fonts.serif_bold, body, AMBER),
+                    Style::LaneAura | Style::TeamAura => (&fonts.serif_bold, body * 0.85, aura_ink),
+                    Style::Copied => (&fonts.serif_regular, body * 0.92, COBALT_INDIGO),
                 };
+                let color = ink(color);
                 if let Some(glyph) = run.style.glyph() {
                     // Glyph + narrow no-break space, so the mark never separates from its name.
                     text.spawn((
                         TextSpan::new(format!("{glyph}\u{202F}")),
-                        fonts.font(&fonts.symbols, BODY * 0.72),
+                        fonts.font(&fonts.symbols, body * 0.72),
                         TextColor(color),
                     ));
                 }
@@ -135,6 +163,19 @@ fn spawn_idea_text(parent: &mut ChildSpawnerCommands, def: &CardDef, fonts: &Car
                     TextSpan::new(run.text),
                     fonts.font(font, size),
                     TextColor(color),
+                ));
+            }
+            if let Some(c) = copied {
+                text.spawn((
+                    TextSpan::new("\n↳\u{202F}"),
+                    fonts.font(&fonts.symbols, body * 0.66),
+                    TextColor(COBALT_INDIGO),
+                ));
+                let how = if c.inherited { "Inherited from" } else { "Copied from" };
+                text.spawn((
+                    TextSpan::new(format!("{how} {}", c.from)),
+                    fonts.font(&fonts.serif_regular, body * 0.8),
+                    TextColor(COBALT_INDIGO),
                 ));
             }
         });
@@ -147,6 +188,7 @@ pub fn spawn_card_face(
     frame_materials: &mut Assets<CardFrameMaterial>,
     fonts: &CardFonts,
     def: &CardDef,
+    copied: Option<&CopiedIdea>,
     order: isize,
 ) -> CardFace {
     let size = Extent3d {
@@ -193,7 +235,10 @@ pub fn spawn_card_face(
     });
 
     let mut hp_text = Entity::PLACEHOLDER;
-    commands
+    let mut pwr_text = Entity::PLACEHOLDER;
+    let mut pwr_halo = Entity::PLACEHOLDER;
+    let mut idea_box = Entity::PLACEHOLDER;
+    let root = commands
         .spawn((
             UiTargetCamera(camera),
             Node {
@@ -217,8 +262,41 @@ pub fn spawn_card_face(
             ));
 
             // PWR on the sword-diamond, HP on the heater shield (header right)
+            // Buffed PWR: an emerald halo ring with a small ▲ (hidden until a buff lands).
+            pwr_halo = root
+                .spawn((
+                    Node {
+                        border: UiRect::all(Val::Px(6.0)),
+                        border_radius: BorderRadius::all(Val::Percent(50.0)),
+                        ..absolute(396.0, 21.0, 100.0, 100.0)
+                    },
+                    BorderColor::all(EMERALD_HALO),
+                    BoxShadow::new(
+                        EMERALD_HALO.with_alpha(0.55),
+                        Val::Px(0.0),
+                        Val::Px(0.0),
+                        Val::Px(2.0),
+                        Val::Px(10.0),
+                    ),
+                    Visibility::Hidden,
+                ))
+                .with_child((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        top: Val::Px(84.0),
+                        ..default()
+                    },
+                    Text::new("▲"),
+                    fonts.font(&fonts.symbols, 22.0),
+                    TextColor(EMERALD_HALO),
+                ))
+                .id();
             root.spawn(absolute(401.0, 26.0, 90.0, 90.0))
-                .with_child(badge_text(def.pwr.to_string(), fonts.font(&fonts.serif_bold, 46.0)));
+                .with_children(|n| {
+                    pwr_text = n
+                        .spawn(badge_text(def.pwr.to_string(), fonts.font(&fonts.serif_bold, 46.0)))
+                        .id();
+                });
             root.spawn(absolute(508.0, 26.0, 90.0, 90.0))
                 .with_children(|n| {
                     hp_text = n
@@ -241,8 +319,10 @@ pub fn spawn_card_face(
                 }
             }
 
-            root.spawn(absolute(74.0, 556.0, 492.0, 268.0))
-                .with_children(|n| spawn_idea_text(n, def, fonts));
+            idea_box = root
+                .spawn(absolute(74.0, 556.0, 492.0, 268.0))
+                .with_children(|n| spawn_idea_text(n, def, copied, fonts))
+                .id();
 
             // Creator credit in the gap of the bottom frame
             root.spawn(absolute(190.0, 856.0, 260.0, 30.0)).with_child((
@@ -250,12 +330,17 @@ pub fn spawn_card_face(
                 fonts.font(&fonts.serif_regular, 20.0),
                 TextColor(INK_MUTED),
             ));
-        });
+        })
+        .id();
 
     CardFace {
         image: image_handle,
         camera,
+        root,
         hp_text,
+        pwr_text,
+        pwr_halo,
+        idea_box,
     }
 }
 

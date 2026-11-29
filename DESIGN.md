@@ -35,7 +35,7 @@ Card copy is authored in a small markup (`src/rich_text.rs`) and rendered as spa
 
 Glyph and name are joined by a narrow no-break space. No underlines, no strikethrough, no OpenType small-caps. Destinations are explicit (`to my lane`, `to your team`). PT Serif lacks the marks, so they come from DejaVu Sans Bold.
 
-## The Board (16:9, `layout.rs`, `board.rs`, `hud.rs`)
+## The Board (16:9, `layout.rs`, `board.rs`, `hud.rs`, `aura_ui.rs`)
 
 One 1920×1080 design space: the 3D camera's FOV and the UI scale follow the window, so every lane sits at its design pixel at any size (letterboxed when the window isn't 16:9).
 
@@ -44,7 +44,8 @@ One 1920×1080 design space: the 3D camera's FOV and the UI scale follow the win
 - **Sockets:** every lane is a solid recessed groove with corner L-brackets (no dashed borders); empty ones read `LANE n · EMPTY`. A socket glows brass while a carried card is over it.
 - **Contact shadows** sit behind each card on the desk, so resting bottom aura tabs stay vivid.
 - **Left gutter, Team Flank:** `ENEMY · TEAM AURAS` and `YOU · TEAM AURAS`, with collapsed `✦` parchment banners that lift and expand on hover or trigger.
-- **Right gutter:** lives per side (`3 / 3 Lives ◆◆◆`) and one Battle Beat Log (round, lane, the current strike with its damage and HP change, then the recent beats).
+- **Right gutter:** lives per side (`3 / 3 Lives ◆◆◆`) and one Battle Beat Log (round, who and what fired, what it did, then the three beats before it).
+- **Playback (`replay.rs`):** Fight runs the engine once; its trace plays back beat by beat (each round start, strike, idea that fires, fatigue). A strike tilts and lunges the striker, draws a lance between the stacks (ember on a hit, brass when an aura stopped it, with a deflection ring and a `−n` chip). An idea lifts and glows its card; summons drop onto their stack; a copied idea re-renders in cobalt-indigo with `↳ Copied from …` or `Inherited from …`; buffed PWR gets an emerald halo.
 - **Bottom dock:** Fight / Pause / Step / 1×–2× Speed / Reset. The gold button is what Space does next.
 
 ## Battle Rules
@@ -60,10 +61,10 @@ One 1920×1080 design space: the 3D camera's FOV and the UI scale follow the win
 
 | Part | Slice |
 |---|---|
-| R4 card anatomy, rich text, 16:9 board, dock, Beat Log, lives, drag → Fight → Reset walk on a stub engine (`walk.rs`: plain PWR/HP strikes on the cadence above) | 1 |
+| R4 card anatomy, rich text, 16:9 board, dock, Beat Log, lives, drag → Fight → Reset walk | 1 |
 | The 12 foundation cards (below) as `CardDef`s with their aura defs and copy, 15 hot-reloading WGSL portraits (12 cards and 3 tokens), the tray of 12 and an enemy lineup on the walk's table; `CardDef::unit_spec()` hands each card to the engine | 2 |
-| Headless engine `src/battle.rs`: stacks, auras, triggers, idea copy, fatigue, a `BattleEvent` trace (off the board until slice 4) | 3 |
-| Stacks and auras on the board, team aura banners, choreography | 4 |
+| Headless engine `src/battle.rs`: stacks, auras, triggers, idea copy, fatigue, a `BattleEvent` trace | 3 |
+| The engine on the board (the stub is gone): stacks with buried headers, `+N more` and a fan, lane-aura tabs and pop-outs with tethers, Team Flank banners, beat choreography and the Beat Log; the engine gaps below closed | 4 |
 | Presets, heavy-stack stress, Retina captures, 60 FPS | 5 |
 
 ## Foundation cards (`src/cards.rs`, slice 2)
@@ -97,8 +98,9 @@ Rulings:
 - A dying unit's own On death resolves before ally-death and enemy-death ideas.
 - Only printed ideas can be copied: never a token's, and never a copy idea (Mimic, Apprentice, Lich). With nothing copyable, Lich summons a plain Skeleton and Mimic or Apprentice keep their own idea. This, once-per-round limits and the 3-round summon window are what close every loop.
 - Team auras last the battle unless the card says "while I live". SHIELD applies before ARMOR; both affect strikes only (Archer's damage goes through).
+- Two Necromancers each raise their own Skeleton (each once per round). Same-name team auras don't stack: a second Captain adds an owner, and ARMOR lasts while either lives.
 
-Engine gaps for slice 4 (`unit_spec()` skips or approximates these today): round windows (rounds 1–3) and once-per-round limits; an enemy-death trigger (Lich); summoning into the dead ally's lane (Necromancer); copy replacing the copier's idea (the engine appends); the printed-only copy rule; "while I live" team auras (Captain); ARMOR's min 1 (the engine floors at 0).
+Every card plays exactly as printed: slice 4 closed the engine gaps (round windows and once-per-round limits, enemy-death triggers, summoning into an ally's lane and in front of me, copy that replaces, printed-only copies, "while I live" team auras, ARMOR's min 1), each with an engine test in `src/battle/tests.rs`.
 
 ## The Five Colors (Fluid Philosophical Pie)
 

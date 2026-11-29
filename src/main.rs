@@ -1,15 +1,15 @@
-#[allow(dead_code)] // the board wires it in with slice 4
+mod aura_ui;
+#[allow(dead_code)] // the engine's wider vocabulary (Empower, Thorns, Buff…) is exercised by its tests
 mod battle;
 mod board;
 mod card_ui;
-#[allow(dead_code)] // the ideas as data are read by the engine from slice 4 on
 mod cards;
 mod hud;
 mod layout;
 mod materials;
 mod portraits;
+mod replay;
 mod rich_text;
-mod walk;
 
 use std::path::PathBuf;
 
@@ -22,9 +22,11 @@ use bevy::{
 };
 
 use bevy::input::ButtonInput;
+use aura_ui::{setup_aura_ui, update_aura_ui};
+use battle::Side;
 use board::{
     Board, BoardAction, animate_cards, apply_board_actions, handle_board_input, run_battle,
-    setup_board, update_fps_text,
+    setup_board, spawn_summons, update_fps_text,
 };
 use card_ui::park_rendered_card_cameras;
 use hud::{dock_buttons, fit_stage, setup_hud, update_hud};
@@ -36,6 +38,9 @@ use materials::{
 /// Scripted captures for checking the walk without a mouse:
 /// - `--screenshot PATH`: the board as it opens.
 /// - `--walk N`: fill your lanes from the tray, play N beats (`999` plays to the end).
+/// - `--team "A,B,C,D,E"`: with `--walk`, put these cards in lanes 1–5 (blank skips a lane).
+/// - `--mid`: with `--walk`, shoot just after the last beat lands, mid-flight.
+/// - `--fan N` / `--fan eN`: after the walk, fan your (or the enemy's) lane N stack.
 /// - `--reset`: after the walk, press Reset.
 /// - `--drag hold|swap`: drag Captain from the tray into lane 1, then carry Reaper over it
 ///   (`hold` shoots mid-drag; `swap` drops it, sending Captain back to the tray).
@@ -47,6 +52,9 @@ struct AutoRun {
     path: PathBuf,
     walk: Option<u32>,
     reset: bool,
+    team: Option<Vec<String>>,
+    mid: bool,
+    fan: Option<(Side, usize)>,
     drag: Option<String>,
     frame: u32,
     stepped: u32,
@@ -60,6 +68,9 @@ fn parse_cli() -> Option<AutoRun> {
     let mut path = None;
     let mut walk = None;
     let mut reset = false;
+    let mut team = None;
+    let mut mid = false;
+    let mut fan = None;
     let mut drag = None;
     let mut settle = None;
     while let Some(arg) = args.next() {
@@ -67,6 +78,22 @@ fn parse_cli() -> Option<AutoRun> {
             "--screenshot" => path = args.next().map(PathBuf::from),
             "--walk" => walk = args.next().and_then(|s| s.parse().ok()),
             "--reset" => reset = true,
+            "--team" => {
+                team = args
+                    .next()
+                    .map(|s| s.split(',').map(|n| n.trim().to_string()).collect())
+            }
+            "--mid" => mid = true,
+            "--fan" => {
+                fan = args.next().and_then(|s| {
+                    let (side, n) = match s.strip_prefix('e') {
+                        Some(n) => (Side::Enemy, n),
+                        None => (Side::You, s.as_str()),
+                    };
+                    let lane: usize = n.parse().ok()?;
+                    (1..=layout::LANES).contains(&lane).then_some((side, lane - 1))
+                })
+            }
             "--drag" => drag = args.next(),
             "--settle" => settle = args.next().and_then(|s| s.parse().ok()),
             _ => {}
@@ -76,10 +103,13 @@ fn parse_cli() -> Option<AutoRun> {
         path,
         walk,
         reset,
+        team,
+        mid,
+        fan,
         drag,
         frame: 0,
         stepped: 0,
-        settle: settle.unwrap_or(50),
+        settle: settle.unwrap_or(if mid { 4 } else { 50 }),
         taken: false,
         exit_countdown: 15,
     })
@@ -107,7 +137,7 @@ fn main() {
     ))
     .insert_resource(ClearColor(Color::srgb(0.02, 0.016, 0.014)))
     .add_message::<BoardAction>()
-    .add_systems(Startup, (setup_board, setup_hud).chain())
+    .add_systems(Startup, (setup_board, setup_hud, setup_aura_ui).chain())
     .add_systems(
         Update,
         (
@@ -118,8 +148,10 @@ fn main() {
                 handle_board_input,
                 apply_board_actions,
                 run_battle,
+                spawn_summons,
                 animate_cards,
                 update_hud,
+                update_aura_ui,
             )
                 .chain(),
             update_fps_text,
@@ -203,7 +235,7 @@ fn drive_auto_run(
     if let Some(beats) = auto.walk {
         match auto.frame {
             10 => {
-                actions.write(BoardAction::AutoPlace);
+                actions.write(BoardAction::AutoPlace(auto.team.clone()));
                 return;
             }
             30 => {
@@ -214,7 +246,9 @@ fn drive_auto_run(
             f if f > 30 => {
                 let (played, total) = board.beat_count();
                 let more = auto.stepped < beats && (played as u32) < total as u32;
-                if more || board.beat_in_flight() {
+                // `--mid` shoots as the last beat lands, before its flight ends.
+                let flying = board.beat_in_flight() && !(auto.mid && !more && board.beat_landed());
+                if more || flying {
                     if more && !board.beat_in_flight() {
                         actions.write(BoardAction::Step);
                         auto.stepped += 1;
@@ -224,6 +258,10 @@ fn drive_auto_run(
                 if auto.reset {
                     auto.reset = false;
                     actions.write(BoardAction::Reset);
+                    return;
+                }
+                if let Some((side, lane)) = auto.fan.take() {
+                    actions.write(BoardAction::Fan(side, lane));
                     return;
                 }
             }
