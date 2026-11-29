@@ -3,6 +3,8 @@
 struct CardSurfaceUniforms {
     // xy = tilt (-1..1), z = hover energy (0..1), w = is_dual (0 or 1)
     state: vec4<f32>,
+    // x = hit flash (0..1)
+    fx: vec4<f32>,
 };
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(0)
@@ -38,6 +40,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let glint_strength = (0.045 + 0.075 * energy) * (1.0 + 0.45 * is_dual);
     let tint = mix(vec3<f32>(1.0, 0.96, 0.86), vec3<f32>(1.0, 0.92, 0.72), is_dual);
     col += tint * band * glint_strength;
+
+    // Hit flash: a burnt-ember wash that fades out after a strike lands
+    col = mix(col, vec3<f32>(0.95, 0.32, 0.08), u.fx.x * 0.45);
 
     return vec4<f32>(col, sample.a);
 }
