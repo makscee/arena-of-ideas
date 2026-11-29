@@ -1,17 +1,26 @@
-//! The 16:9 tabletop: walnut desk, 5×2 lane sockets, the prep tray, drag-to-lane,
-//! and beat-by-beat playback of the stub battle (`walk.rs`).
+//! The 16:9 tabletop: walnut desk, 5×2 lane sockets, the prep tray, drag-to-lane, and
+//! beat-by-beat playback of the battle engine's trace (`battle.rs` → `replay.rs`).
+//!
+//! The board keeps a [`Table`] mirror of the fight. Each beat's events land on it at the
+//! beat's impact; cards then reconcile against it: stacks (top card full size, two buried
+//! headers peeking above), summoned cards, HP/PWR, copied ideas. Overlays (aura tabs and
+//! pop-outs, team banners, strike lances) read the same table in `aura_ui.rs`.
+
+use std::collections::HashMap;
 
 use bevy::{
     diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin},
+    ecs::system::SystemParam,
     prelude::*,
 };
 
 use crate::{
+    battle::{self, AuraScope, BattleEvent, Outcome, Side, UnitId},
     card_ui::{
-        CARD_TEX_H, CARD_TEX_W, CardFaceCamera, CardFonts, PORT_CENTER_Y, PORT_H, PORT_W,
-        spawn_card_face,
+        CARD_TEX_H, CARD_TEX_W, CardFaceCamera, CardFonts, CopiedIdea, PORT_CENTER_Y, PORT_H,
+        PORT_W, spawn_card_face, spawn_idea_text,
     },
-    cards::{CardDef, ENEMY_TEAM, foundation_cards},
+    cards::{CardDef, ENEMY_TEAM, TOKENS, foundation_cards, token_card},
     layout::{
         self, CAM_Z, ENEMY_ROW_Y, LANE_H, LANE_W, LANES, PX_PER_UNIT, TRAY_SCALE, YOU_ROW_Y,
         lane_x, to_world, to_world_at, tray_x,
@@ -20,27 +29,43 @@ use crate::{
         CardFrameMaterial, CardSurfaceMaterial, DeskMaterial, PortraitMaterial, ShadowMaterial,
         SocketMaterial,
     },
-    walk::{self, Battle, Fighter, Lineup, Outcome, Side},
+    replay::{self, Beat, BeatKind, BeatText, Table, side_idx},
 };
 
 /// Card size in world units: one lane, 5:7.
 pub const CARD_W: f32 = LANE_W / PX_PER_UNIT;
 pub const CARD_H: f32 = CARD_W * 7.0 / 5.0;
 
+/// How far each buried unit's header peeks above the one in front (design px).
+pub const PEEK: f32 = 32.0;
+/// Buried headers shown per stack; deeper units hide behind them under a `+N more` cap.
+pub const SHOWN_BURIED: usize = 2;
+/// Most cards a fanned stack lays out at once (the top ones).
+const FAN_MAX: usize = 9;
+
 /// Depths: the desk sits well behind the rest plane so tilted cards never clip into it.
 const DESK_Z: f32 = -0.80;
 const SOCKET_Z: f32 = -0.792;
 const SHADOW_Z: f32 = -0.784;
 const REST_Z: f32 = 0.0;
+const BURIED_Z: f32 = 0.05;
 const HOVER_Z: f32 = 0.40;
 const DRAG_Z: f32 = 1.10;
 const LUNGE_Z: f32 = 0.75;
+const FAN_Z: f32 = 2.4;
+const FAN_SCALE: f32 = 0.74;
 const INSPECT_Z: f32 = 5.0;
 const INSPECT_SCALE: f32 = 1.9;
 
-/// Seconds per beat at 1× speed, and when a strike lands within it.
-const BEAT_SECS: f32 = 0.9;
-const IMPACT_AT: f32 = 0.42;
+/// Seconds per beat at 1× speed, and when within it the beat lands.
+const STRIKE_SECS: f32 = 0.9;
+const STRIKE_IMPACT: f32 = 0.42;
+const IDEA_SECS: f32 = 0.75;
+const IDEA_LAND: f32 = 0.3;
+const ROUND_SECS: f32 = 0.45;
+const FATIGUE_SECS: f32 = 0.7;
+/// How long a pop-out or a lifted banner stays after its beat lands.
+pub const POP_SECS: f32 = 1.5;
 
 #[derive(Component)]
 pub struct TableCamera;
@@ -55,14 +80,15 @@ pub enum Slot {
     Lane(Side, usize),
 }
 
+pub fn row_y(side: Side) -> f32 {
+    if side == Side::You { YOU_ROW_Y } else { ENEMY_ROW_Y }
+}
+
 impl Slot {
     pub fn design_pos(self, tray_count: usize) -> Vec2 {
         match self {
             Slot::Tray(i) => Vec2::new(tray_x(i, tray_count), layout::MID_Y),
-            Slot::Lane(side, lane) => Vec2::new(
-                lane_x(lane),
-                if side == Side::You { YOU_ROW_Y } else { ENEMY_ROW_Y },
-            ),
+            Slot::Lane(side, lane) => Vec2::new(lane_x(lane), row_y(side)),
         }
     }
 
@@ -80,8 +106,15 @@ pub struct BoardCard {
     pub side: Side,
     pub tray_slot: usize,
     pub slot: Slot,
-    pub hp: u8,
+    pub pwr: i32,
+    pub hp: i32,
     pub alive: bool,
+    /// The engine unit this card shows while a battle is on the table.
+    pub unit: Option<UnitId>,
+    /// Summoned during the fight; gone again on Reset.
+    pub summoned: bool,
+    /// Shows a copied or inherited idea.
+    pub copied: bool,
     current_pos: Vec2,
     current_z: f32,
     current_scale: f32,
@@ -90,6 +123,8 @@ pub struct BoardCard {
     energy: f32,
     flash: f32,
     shake: f32,
+    /// An idea line fired: a short lift and glow.
+    pulse: f32,
     smooth_velocity: Vec2,
     lunge: Option<Lunge>,
     is_dual: bool,
@@ -98,7 +133,11 @@ pub struct BoardCard {
     shadow_entity: Entity,
     shadow_mat: Handle<ShadowMaterial>,
     pub face_camera: Entity,
+    face_root: Entity,
     pub hp_text: Entity,
+    pwr_text: Entity,
+    pwr_halo: Entity,
+    idea_box: Entity,
 }
 
 #[derive(Clone, Copy)]
@@ -122,47 +161,83 @@ pub enum Phase {
     Done(Outcome),
 }
 
-/// One played beat, as the Beat Log shows it.
+/// An aura popping out over its lane (or a team banner lifting) after a beat used it.
 #[derive(Debug, Clone)]
-pub struct LogLine {
-    pub round: u32,
-    pub side: Side,
-    pub lane: usize,
-    pub attacker: &'static str,
-    pub target: &'static str,
-    pub damage: u8,
-    pub hp_before: u8,
-    pub hp_after: u8,
+pub struct AuraPop {
+    pub scope: AuraScope,
+    pub aura: String,
+    pub before: Option<u32>,
+    pub after: Option<u32>,
+    pub spent: bool,
+    /// Damage it stopped on this beat's strike (`BLOCKED n`).
+    pub blocked: Option<i32>,
+    pub ttl: f32,
 }
+
+/// A strike's lance from attacker to target (design px), and the flash where it lands.
+#[derive(Debug, Clone)]
+pub struct Lance {
+    pub from: Vec2,
+    pub to: Vec2,
+    pub blocked: bool,
+    pub damage: i32,
+    pub t: f32,
+}
+
+pub const LANCE_SECS: f32 = 0.55;
 
 #[derive(Resource)]
 pub struct Board {
     pub defs: Vec<CardDef>,
+    tokens: Vec<CardDef>,
     pub phase: Phase,
     pub playing: bool,
     pub speed: f32,
     /// Run lives: [You, Enemy].
     pub lives: [u8; 2],
-    pub log: Vec<LogLine>,
+    /// Played beats as the Beat Log tells them, newest last.
+    pub log: Vec<BeatText>,
     pub hint: Option<(String, f32)>,
     pub hovered: Option<Entity>,
     pub inspected: Option<Entity>,
+    /// A stack laid out across the middle to read every unit in it.
+    pub fanned: Option<(Side, usize)>,
     pub dragging: Option<DragState>,
     pub drop_lane: Option<usize>,
-    battle: Option<Battle>,
+    /// The fight's mirror, built up beat by beat.
+    pub table: Table,
+    pub pops: Vec<AuraPop>,
+    pub lances: Vec<Lance>,
+    battle: Option<battle::Battle>,
+    beats: Vec<Beat>,
+    units: HashMap<UnitId, Entity>,
     /// Lane → card for each side, frozen when the fight starts: [You, Enemy].
     fighters: [[Option<Entity>; LANES]; 2],
     next_beat: usize,
     in_flight: Option<InFlight>,
     next_layer: u32,
+    next_face_order: isize,
+    spawns: Vec<PendingSpawn>,
+    ideas: Vec<(Entity, Option<CopiedIdea>)>,
 }
 
 pub const MAX_LIVES: u8 = 3;
+
+struct PendingSpawn {
+    unit: UnitId,
+    def: CardDef,
+    side: Side,
+    lane: usize,
+    pwr: i32,
+    hp: i32,
+    copied: Option<CopiedIdea>,
+}
 
 impl Board {
     fn new(defs: Vec<CardDef>) -> Self {
         Self {
             defs,
+            tokens: TOKENS.iter().map(|&t| token_card(t)).collect(),
             phase: Phase::Prep,
             playing: true,
             speed: 1.0,
@@ -171,26 +246,49 @@ impl Board {
             hint: None,
             hovered: None,
             inspected: None,
+            fanned: None,
             dragging: None,
             drop_lane: None,
+            table: Table::default(),
+            pops: Vec::new(),
+            lances: Vec::new(),
             battle: None,
+            beats: Vec::new(),
+            units: HashMap::new(),
             fighters: [[None; LANES]; 2],
             next_beat: 0,
             in_flight: None,
             next_layer: 0,
+            next_face_order: -200,
+            spawns: Vec::new(),
+            ideas: Vec::new(),
         }
     }
 
     pub fn beat_count(&self) -> (usize, usize) {
-        (self.next_beat, self.battle.as_ref().map_or(0, |b| b.beats.len()))
+        (self.next_beat, self.beats.len())
     }
 
     pub fn beat_in_flight(&self) -> bool {
         self.in_flight.is_some()
     }
 
+    /// The beat in flight has landed (its events are on the table).
+    pub fn beat_landed(&self) -> bool {
+        self.in_flight.is_some_and(|f| f.landed)
+    }
+
     fn flash_hint(&mut self, text: &str) {
         self.hint = Some((text.to_string(), 2.5));
+    }
+
+    /// A card def by the name the engine uses (a foundation card or a token).
+    fn def_named(&self, name: &str) -> Option<&CardDef> {
+        self.defs.iter().chain(&self.tokens).find(|d| d.name == name)
+    }
+
+    pub fn in_fight(&self) -> bool {
+        self.phase != Phase::Prep
     }
 }
 
@@ -207,50 +305,169 @@ pub struct DragState {
 struct InFlight {
     beat: usize,
     elapsed: f32,
+    dur: f32,
+    land_at: f32,
     landed: bool,
 }
 
 /// What the dock buttons and keys ask the board to do.
-#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Message, Debug, Clone, PartialEq, Eq)]
 pub enum BoardAction {
     Fight,
     TogglePause,
     Step,
     ToggleSpeed,
     Reset,
-    /// Fills your lanes from the tray in order (used by `--walk`).
-    AutoPlace,
+    /// Fills your lanes from the tray: the named cards in order, else the first five.
+    AutoPlace(Option<Vec<String>>),
+    /// Fans out a stack (used by `--fan`).
+    Fan(Side, usize),
 }
 
-fn side_idx(side: Side) -> usize {
-    match side {
-        Side::You => 0,
-        Side::Enemy => 1,
+/// Everything needed to put a card on the table: shared meshes plus the asset stores.
+#[derive(Resource, Clone)]
+pub struct CardMeshes {
+    card: Handle<Mesh>,
+    shadow: Handle<Mesh>,
+    portrait: Handle<Mesh>,
+}
+
+#[derive(SystemParam)]
+pub struct CardSpawner<'w, 's> {
+    commands: Commands<'w, 's>,
+    asset_server: Res<'w, AssetServer>,
+    images: ResMut<'w, Assets<Image>>,
+    frame_mats: ResMut<'w, Assets<CardFrameMaterial>>,
+    surface_mats: ResMut<'w, Assets<CardSurfaceMaterial>>,
+    portrait_mats: ResMut<'w, Assets<PortraitMaterial>>,
+    shadow_mats: ResMut<'w, Assets<ShadowMaterial>>,
+}
+
+struct NewCard<'a> {
+    def_idx: usize,
+    def: &'a CardDef,
+    side: Side,
+    slot: Slot,
+    tray_slot: usize,
+    copied: Option<&'a CopiedIdea>,
+    face_order: isize,
+    layer: f32,
+    pwr: i32,
+    hp: i32,
+    /// A summon: tied to its engine unit, dropped onto its stack from above.
+    summon: Option<UnitId>,
+}
+
+impl CardSpawner<'_, '_> {
+    fn spawn(&mut self, meshes: &CardMeshes, fonts: &CardFonts, c: NewCard) -> Entity {
+        let def = c.def;
+        let face = spawn_card_face(
+            &mut self.commands,
+            &mut self.images,
+            &mut self.frame_mats,
+            fonts,
+            def,
+            c.copied,
+            c.face_order,
+        );
+        let surface_mat = self.surface_mats.add(CardSurfaceMaterial {
+            state: Vec4::new(0.0, 0.0, 0.0, if def.is_combined() { 1.0 } else { 0.0 }),
+            fx: Vec4::ZERO,
+            face_texture: face.image,
+        });
+        let portrait_mat = self.portrait_mats.add(PortraitMaterial {
+            params: Vec4::ZERO,
+            shader: self.asset_server.load(def.shader_path),
+        });
+        let shadow_mat = self.shadow_mats.add(ShadowMaterial {
+            params: Vec4::new(0.08, 0.58, 0.0, 0.0),
+        });
+        let home = to_world(c.slot.design_pos(TRAY_COUNT));
+        let (start_z, start_scale) = match c.summon {
+            Some(_) => (DRAG_Z, 1.18),
+            None => (REST_Z + c.layer, c.slot.scale()),
+        };
+        let shadow_entity = self
+            .commands
+            .spawn((
+                Mesh3d(meshes.shadow.clone()),
+                MeshMaterial3d(shadow_mat.clone()),
+                Transform::from_xyz(home.x, home.y, SHADOW_Z),
+            ))
+            .id();
+        let port_center_y = CARD_H * (0.5 - PORT_CENTER_Y / CARD_TEX_H as f32);
+        self.commands
+            .spawn((
+                Mesh3d(meshes.card.clone()),
+                MeshMaterial3d(surface_mat.clone()),
+                Transform::from_xyz(home.x, home.y, REST_Z + c.layer)
+                    .with_scale(Vec3::splat(c.slot.scale())),
+                BoardCard {
+                    def: c.def_idx,
+                    side: c.side,
+                    tray_slot: c.tray_slot,
+                    slot: c.slot,
+                    pwr: c.pwr,
+                    hp: c.hp,
+                    alive: true,
+                    unit: c.summon,
+                    summoned: c.summon.is_some(),
+                    copied: c.copied.is_some(),
+                    current_pos: home,
+                    current_z: start_z,
+                    current_scale: start_scale,
+                    rest_layer: c.layer,
+                    tilt: Vec2::ZERO,
+                    energy: 0.0,
+                    flash: 0.0,
+                    shake: 0.0,
+                    pulse: if c.summon.is_some() { 1.0 } else { 0.0 },
+                    smooth_velocity: Vec2::ZERO,
+                    lunge: None,
+                    is_dual: def.is_combined(),
+                    surface_mat,
+                    portrait_mat: portrait_mat.clone(),
+                    shadow_entity,
+                    shadow_mat,
+                    face_camera: face.camera,
+                    face_root: face.root,
+                    hp_text: face.hp_text,
+                    pwr_text: face.pwr_text,
+                    pwr_halo: face.pwr_halo,
+                    idea_box: face.idea_box,
+                },
+            ))
+            .with_children(|card| {
+                // Live WGSL portrait recessed behind the beveled aperture for real parallax.
+                card.spawn((
+                    Mesh3d(meshes.portrait.clone()),
+                    MeshMaterial3d(portrait_mat),
+                    Transform::from_xyz(0.0, port_center_y, -0.022),
+                ));
+            })
+            .id()
     }
 }
 
+/// Cards in the prep tray (the Foundation set).
+const TRAY_COUNT: usize = 12;
+
 #[allow(clippy::too_many_arguments)]
 pub fn setup_board(
-    mut commands: Commands,
-    asset_server: Res<AssetServer>,
+    mut spawner: CardSpawner,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut images: ResMut<Assets<Image>>,
-    mut frame_mats: ResMut<Assets<CardFrameMaterial>>,
-    mut surface_mats: ResMut<Assets<CardSurfaceMaterial>>,
-    mut portrait_mats: ResMut<Assets<PortraitMaterial>>,
     mut desk_mats: ResMut<Assets<DeskMaterial>>,
-    mut shadow_mats: ResMut<Assets<ShadowMaterial>>,
     mut socket_mats: ResMut<Assets<SocketMaterial>>,
 ) {
     let fonts = CardFonts {
-        serif_regular: asset_server.load("fonts/PTSerif-Regular.ttf"),
-        serif_bold: asset_server.load("fonts/PTSerif-Bold.ttf"),
-        symbols: asset_server.load("fonts/DejaVuSans-Bold.ttf"),
+        serif_regular: spawner.asset_server.load("fonts/PTSerif-Regular.ttf"),
+        serif_bold: spawner.asset_server.load("fonts/PTSerif-Bold.ttf"),
+        symbols: spawner.asset_server.load("fonts/DejaVuSans-Bold.ttf"),
     };
-    commands.insert_resource(fonts.clone());
+    spawner.commands.insert_resource(fonts.clone());
 
     // Perspective camera looking straight down at the desk; `fit_stage` fits its FOV.
-    commands.spawn((
+    spawner.commands.spawn((
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection {
             fov: layout::fit_fov(Vec2::new(1600.0, 900.0)),
@@ -261,7 +478,7 @@ pub fn setup_board(
     ));
 
     let desk_px_per_unit = PX_PER_UNIT * CAM_Z / (CAM_Z - DESK_Z);
-    commands.spawn((
+    spawner.commands.spawn((
         Mesh3d(meshes.add(Rectangle::new(40.0, 26.0))),
         MeshMaterial3d(desk_mats.add(DeskMaterial {
             params: Vec4::new(desk_px_per_unit, 0.0, 0.0, 0.0),
@@ -282,7 +499,7 @@ pub fn setup_board(
                 params: Vec4::new(socket_px.x, socket_px.y, 0.0, 0.0),
             });
             let pos = to_world_at(Slot::Lane(side, lane).design_pos(0), SOCKET_Z);
-            commands.spawn((
+            spawner.commands.spawn((
                 Mesh3d(socket_mesh.clone()),
                 MeshMaterial3d(mat.clone()),
                 Transform::from_xyz(pos.x, pos.y, SOCKET_Z),
@@ -291,17 +508,19 @@ pub fn setup_board(
         }
     }
 
-    let card_mesh = meshes.add(Rectangle::new(CARD_W, CARD_H));
-    let shadow_mesh = meshes.add(Rectangle::new(CARD_W * 1.28, CARD_H * 1.22));
-    // Portrait quad a little larger than the aperture so tilting never shows a gap.
-    let port_mesh = meshes.add(Rectangle::new(
-        CARD_W * (PORT_W + 20.0) / CARD_TEX_W as f32,
-        CARD_H * (PORT_H + 20.0) / CARD_TEX_H as f32,
-    ));
-    let port_center_y = CARD_H * (0.5 - PORT_CENTER_Y / CARD_TEX_H as f32);
+    let card_meshes = CardMeshes {
+        card: meshes.add(Rectangle::new(CARD_W, CARD_H)),
+        shadow: meshes.add(Rectangle::new(CARD_W * 1.28, CARD_H * 1.22)),
+        // Portrait quad a little larger than the aperture so tilting never shows a gap.
+        portrait: meshes.add(Rectangle::new(
+            CARD_W * (PORT_W + 20.0) / CARD_TEX_W as f32,
+            CARD_H * (PORT_H + 20.0) / CARD_TEX_H as f32,
+        )),
+    };
+    spawner.commands.insert_resource(card_meshes.clone());
 
     let defs = foundation_cards();
-    let tray_count = defs.len();
+    debug_assert_eq!(defs.len(), TRAY_COUNT);
     let mut spawns: Vec<(usize, Side, Slot, usize)> = (0..defs.len())
         .map(|i| (i, Side::You, Slot::Tray(i), i))
         .collect();
@@ -313,80 +532,28 @@ pub fn setup_board(
 
     for (n, (def_idx, side, slot, tray_slot)) in spawns.into_iter().enumerate() {
         let def = &defs[def_idx];
-        let face = spawn_card_face(
-            &mut commands,
-            &mut images,
-            &mut frame_mats,
+        spawner.spawn(
+            &card_meshes,
             &fonts,
-            def,
-            -20 - n as isize,
+            NewCard {
+                def_idx,
+                def,
+                side,
+                slot,
+                tray_slot,
+                copied: None,
+                face_order: -20 - n as isize,
+                layer: n as f32 * 0.003,
+                pwr: def.pwr as i32,
+                hp: def.hp as i32,
+                summon: None,
+            },
         );
-        let surface_mat = surface_mats.add(CardSurfaceMaterial {
-            state: Vec4::new(0.0, 0.0, 0.0, if def.is_combined() { 1.0 } else { 0.0 }),
-            fx: Vec4::ZERO,
-            face_texture: face.image,
-        });
-        let portrait_mat = portrait_mats.add(PortraitMaterial {
-            params: Vec4::ZERO,
-            shader: asset_server.load(def.shader_path),
-        });
-        let shadow_mat = shadow_mats.add(ShadowMaterial {
-            params: Vec4::new(0.08, 0.58, 0.0, 0.0),
-        });
-        let home = to_world(slot.design_pos(tray_count));
-        let shadow_entity = commands
-            .spawn((
-                Mesh3d(shadow_mesh.clone()),
-                MeshMaterial3d(shadow_mat.clone()),
-                Transform::from_xyz(home.x, home.y, SHADOW_Z),
-            ))
-            .id();
-        let rest_layer = n as f32 * 0.003;
-        commands
-            .spawn((
-                Mesh3d(card_mesh.clone()),
-                MeshMaterial3d(surface_mat.clone()),
-                Transform::from_xyz(home.x, home.y, REST_Z + rest_layer)
-                    .with_scale(Vec3::splat(slot.scale())),
-                BoardCard {
-                    def: def_idx,
-                    side,
-                    tray_slot,
-                    slot,
-                    hp: def.hp,
-                    alive: true,
-                    current_pos: home,
-                    current_z: REST_Z + rest_layer,
-                    current_scale: slot.scale(),
-                    rest_layer,
-                    tilt: Vec2::ZERO,
-                    energy: 0.0,
-                    flash: 0.0,
-                    shake: 0.0,
-                    smooth_velocity: Vec2::ZERO,
-                    lunge: None,
-                    is_dual: def.is_combined(),
-                    surface_mat,
-                    portrait_mat: portrait_mat.clone(),
-                    shadow_entity,
-                    shadow_mat,
-                    face_camera: face.camera,
-                    hp_text: face.hp_text,
-                },
-            ))
-            .with_children(|card| {
-                // Live WGSL portrait recessed behind the beveled aperture for real parallax.
-                card.spawn((
-                    Mesh3d(port_mesh.clone()),
-                    MeshMaterial3d(portrait_mat),
-                    Transform::from_xyz(0.0, port_center_y, -0.022),
-                ));
-            });
     }
 
-    commands.insert_resource(Board::new(defs));
+    spawner.commands.insert_resource(Board::new(defs));
 
-    commands.spawn((
+    spawner.commands.spawn((
         Node {
             position_type: PositionType::Absolute,
             top: Val::Px(8.0),
@@ -452,6 +619,7 @@ pub fn handle_board_input(
     }
     if keys.just_pressed(KeyCode::Escape) {
         board.inspected = None;
+        board.fanned = None;
     }
 
     let Ok(window) = windows.single() else {
@@ -464,7 +632,7 @@ pub fn handle_board_input(
     // Topmost living card under the cursor, tested at each card's own depth.
     let mut hit: Option<(Entity, f32, Vec2)> = None;
     for (entity, card) in &cards {
-        if !card.alive || !card_visible(&board, card) {
+        if !card.alive || !card_visible(&board, card) || card.current_scale < 0.05 {
             continue;
         }
         let Some(pt) = cursor_on_plane_z(camera, cam_gt, window, card.current_z) else {
@@ -479,16 +647,44 @@ pub fn handle_board_input(
     board.hovered = hit.map(|(e, _, _)| e);
 
     if mouse.just_pressed(MouseButton::Left) {
-        if let Some(inspected) = board.inspected {
-            board.inspected = None;
-            if board.hovered == Some(inspected) || board.hovered.is_none() {
-                return;
+        // A click closes what is open: the inspected card, or the fan (a card in the fan
+        // is inspected from there).
+        if let Some(inspected) = board.inspected.take()
+            && (board.hovered == Some(inspected) || board.hovered.is_none() || board.fanned.is_none())
+        {
+            return;
+        }
+        if let Some(fan) = board.fanned {
+            let in_fan = hit
+                .and_then(|(e, _, _)| cards.get(e).ok())
+                .and_then(|(_, c)| c.unit)
+                .and_then(|id| board.table.place_of(id))
+                .is_some_and(|(s, l, _)| (s, l) == fan);
+            if in_fan {
+                board.inspected = hit.map(|(e, _, _)| e);
+            } else {
+                board.fanned = None;
             }
+            return;
         }
         if let Some((entity, _, pt)) = hit {
             let can_drag = board.phase == Phase::Prep
                 && cards.get(entity).is_ok_and(|(_, c)| c.side == Side::You);
             if let Ok((_, mut card)) = cards.get_mut(entity) {
+                if !can_drag {
+                    // In a fight, a stack of two or more fans out; one card is inspected.
+                    let stack = card
+                        .unit
+                        .and_then(|id| board.table.place_of(id))
+                        .map(|(s, l, _)| (s, l));
+                    match stack {
+                        Some((s, l)) if board.table.stack(s, l).len() > 1 => {
+                            board.fanned = Some((s, l));
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
                 board.next_layer += 1;
                 card.rest_layer = board.next_layer as f32 * 0.003;
                 board.dragging = Some(DragState {
@@ -505,16 +701,17 @@ pub fn handle_board_input(
     let mut drop_lane = None;
     if let Some(drag) = board.dragging.as_mut()
         && let Ok((_, mut card)) = cards.get_mut(drag.entity)
-            && let Some(pt) = cursor_on_plane_z(camera, cam_gt, window, card.current_z) {
-                if drag.draggable && (pt - drag.start_cursor).length() > 0.08 {
-                    drag.moved_far = true;
-                }
-                if drag.moved_far {
-                    // Full size while carried, so you see exactly what lands in the lane.
-                    card.current_pos = pt + drag.grab_offset;
-                    drop_lane = your_lane_at(card.current_pos);
-                }
-            }
+        && let Some(pt) = cursor_on_plane_z(camera, cam_gt, window, card.current_z)
+    {
+        if drag.draggable && (pt - drag.start_cursor).length() > 0.08 {
+            drag.moved_far = true;
+        }
+        if drag.moved_far {
+            // Full size while carried, so you see exactly what lands in the lane.
+            card.current_pos = pt + drag.grab_offset;
+            drop_lane = your_lane_at(card.current_pos);
+        }
+    }
     board.drop_lane = drop_lane;
 
     if mouse.just_released(MouseButton::Left) {
@@ -557,36 +754,53 @@ fn drop_card(cards: &mut Query<(Entity, &mut BoardCard)>, entity: Entity, lane: 
 }
 
 fn card_visible(board: &Board, card: &BoardCard) -> bool {
-    // Tray cards sit out of the fight.
-    board.phase == Phase::Prep || matches!(card.slot, Slot::Lane(..))
+    // Tray cards sit out of the fight; in a fight only cards the engine knows play.
+    match board.phase {
+        Phase::Prep => true,
+        _ => card.unit.is_some(),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn apply_board_actions(
     mut actions: MessageReader<BoardAction>,
+    mut commands: Commands,
     mut board: ResMut<Board>,
     mut cards: Query<(Entity, &mut BoardCard)>,
     mut texts: Query<&mut Text>,
+    mut visibility: Query<&mut Visibility, Without<BoardCard>>,
     mut face_cams: Query<(&mut Camera, &mut CardFaceCamera)>,
 ) {
     for action in actions.read() {
-        match *action {
-            BoardAction::AutoPlace if board.phase == Phase::Prep => {
-                let mut mine: Vec<(Entity, usize)> = cards
+        match action.clone() {
+            BoardAction::AutoPlace(names) if board.phase == Phase::Prep => {
+                let mut mine: Vec<(Entity, usize, usize)> = cards
                     .iter()
-                    .filter(|(_, c)| c.side == Side::You)
-                    .map(|(e, c)| (e, c.tray_slot))
+                    .filter(|(_, c)| c.side == Side::You && !c.summoned)
+                    .map(|(e, c)| (e, c.tray_slot, c.def))
                     .collect();
-                mine.sort_by_key(|(_, t)| *t);
-                for (i, (e, t)) in mine.into_iter().enumerate() {
-                    cards.get_mut(e).unwrap().1.slot = if i < LANES {
-                        Slot::Lane(Side::You, i)
+                mine.sort_by_key(|(_, t, _)| *t);
+                let lane_of = |def: usize| -> Option<usize> {
+                    match &names {
+                        Some(names) => names
+                            .iter()
+                            .position(|n| n.eq_ignore_ascii_case(board.defs[def].name)),
+                        None => None,
+                    }
+                };
+                for (i, (e, t, def)) in mine.into_iter().enumerate() {
+                    let lane = if names.is_some() {
+                        lane_of(def)
                     } else {
-                        Slot::Tray(t)
+                        (i < LANES).then_some(i)
+                    };
+                    cards.get_mut(e).unwrap().1.slot = match lane {
+                        Some(l) if l < LANES => Slot::Lane(Side::You, l),
+                        _ => Slot::Tray(t),
                     };
                 }
             }
-            BoardAction::Fight if board.phase == Phase::Prep => start_fight(&mut board, &cards),
+            BoardAction::Fight if board.phase == Phase::Prep => start_fight(&mut board, &mut cards),
             BoardAction::TogglePause if board.phase == Phase::Battle => {
                 board.playing = !board.playing;
             }
@@ -600,39 +814,63 @@ pub fn apply_board_actions(
                 board.speed = if board.speed > 1.5 { 1.0 } else { 2.0 };
             }
             BoardAction::Reset => {
-                reset(&mut board, &mut cards, &mut texts, &mut face_cams);
+                reset(
+                    &mut commands,
+                    &mut board,
+                    &mut cards,
+                    &mut texts,
+                    &mut visibility,
+                    &mut face_cams,
+                );
+            }
+            BoardAction::Fan(side, lane) if board.in_fight() => {
+                if !board.table.stack(side, lane).is_empty() {
+                    board.fanned = Some((side, lane));
+                }
             }
             _ => {}
         }
     }
 }
 
-fn start_fight(board: &mut Board, cards: &Query<(Entity, &mut BoardCard)>) {
+fn start_fight(board: &mut Board, cards: &mut Query<(Entity, &mut BoardCard)>) {
     let mut fighters = [[None; LANES]; 2];
-    let mut lineups: [Lineup; 2] = [[None; LANES]; 2];
+    let mut teams: [battle::Team; 2] = Default::default();
     for (entity, card) in cards.iter() {
         if let Slot::Lane(side, lane) = card.slot {
-            let def = &board.defs[card.def];
             fighters[side_idx(side)][lane] = Some(entity);
-            lineups[side_idx(side)][lane] = Some(Fighter {
-                card: card.def,
-                pwr: def.pwr,
-                hp: def.hp,
-            });
+            teams[side_idx(side)][lane] = Some(board.defs[card.def].unit_spec());
         }
     }
-    if lineups[0].iter().all(|f| f.is_none()) {
+    if teams[0].iter().all(|f| f.is_none()) {
         board.flash_hint("Drag at least one card into your lanes first");
         return;
     }
-    board.battle = Some(walk::simulate(lineups[0], lineups[1]));
+    let fight = battle::fight(&teams[0], &teams[1]);
+    board.table = Table::new(&fight.events);
+    board.beats = replay::beats(&fight.events);
+    board.units.clear();
+    for e in &fight.events[..replay::setup_len(&fight.events)] {
+        if let BattleEvent::Placed { unit, .. } = e
+            && let Some(entity) = fighters[side_idx(unit.side)][unit.lane]
+        {
+            board.units.insert(unit.id, entity);
+            if let Ok((_, mut c)) = cards.get_mut(entity) {
+                c.unit = Some(unit.id);
+            }
+        }
+    }
+    board.battle = Some(fight);
     board.fighters = fighters;
     board.phase = Phase::Battle;
     board.playing = true;
     board.next_beat = 0;
     board.in_flight = None;
     board.log.clear();
+    board.pops.clear();
+    board.lances.clear();
     board.inspected = None;
+    board.fanned = None;
     board.dragging = None;
 }
 
@@ -640,35 +878,62 @@ fn launch_beat(board: &mut Board, cards: &mut Query<(Entity, &mut BoardCard)>) {
     let Some(battle) = board.battle.as_ref() else {
         return;
     };
-    let Some(beat) = battle.beats.get(board.next_beat) else {
+    let Some(beat) = board.beats.get(board.next_beat) else {
         return;
     };
-    let attacker = board.fighters[side_idx(beat.side)][beat.lane];
-    let target = board.fighters[side_idx(beat.side.other())][beat.target_lane];
-    let (Some(attacker), Some(target)) = (attacker, target) else {
-        return;
+    let speed = board.speed;
+    let (dur, land_at) = match beat.kind {
+        BeatKind::Strike => (STRIKE_SECS, STRIKE_SECS * STRIKE_IMPACT),
+        BeatKind::Idea => (IDEA_SECS, IDEA_LAND),
+        BeatKind::Round => (ROUND_SECS, 0.0),
+        BeatKind::Fatigue => (FATIGUE_SECS, 0.25),
+        BeatKind::End => (0.25, 0.0),
     };
-    let toward = cards.get(target).map(|(_, c)| c.current_pos).unwrap_or_default();
-    if let Ok((_, mut a)) = cards.get_mut(attacker) {
-        a.lunge = Some(Lunge {
-            toward,
-            t: 0.0,
-            dur: BEAT_SECS * 0.62 / board.speed,
-        });
+    match &battle.events[beat.range.start] {
+        BattleEvent::Strike {
+            attacker, target, ..
+        } => {
+            let toward = board
+                .units
+                .get(&target.id)
+                .and_then(|&t| cards.get(t).ok())
+                .map(|(_, c)| c.current_pos);
+            if let (Some(&a), Some(toward)) = (board.units.get(&attacker.id), toward)
+                && let Ok((_, mut a)) = cards.get_mut(a)
+            {
+                a.lunge = Some(Lunge {
+                    toward,
+                    t: 0.0,
+                    dur: STRIKE_SECS * 0.62 / speed,
+                });
+            }
+        }
+        BattleEvent::Triggered { unit, .. } => {
+            if let Some(&e) = board.units.get(&unit.id)
+                && let Ok((_, mut c)) = cards.get_mut(e)
+            {
+                c.pulse = 1.0;
+            }
+        }
+        _ => {}
     }
     board.in_flight = Some(InFlight {
         beat: board.next_beat,
         elapsed: 0.0,
+        dur,
+        land_at,
         landed: false,
     });
     board.next_beat += 1;
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn run_battle(
     time: Res<Time>,
     mut board: ResMut<Board>,
     mut cards: Query<(Entity, &mut BoardCard)>,
     mut texts: Query<&mut Text>,
+    mut visibility: Query<&mut Visibility, Without<BoardCard>>,
     mut face_cams: Query<(&mut Camera, &mut CardFaceCamera)>,
 ) {
     let dt = time.delta_secs().min(0.05);
@@ -678,6 +943,15 @@ pub fn run_battle(
             board.hint = None;
         }
     }
+    let fx_dt = dt * board.speed;
+    board.pops.retain_mut(|p| {
+        p.ttl -= fx_dt;
+        p.ttl > 0.0
+    });
+    board.lances.retain_mut(|l| {
+        l.t += fx_dt;
+        l.t < LANCE_SECS
+    });
     if board.phase != Phase::Battle {
         return;
     }
@@ -690,77 +964,319 @@ pub fn run_battle(
     };
     flight.elapsed += dt * board.speed;
 
-    let beat = board.battle.as_ref().unwrap().beats[flight.beat].clone();
-    if !flight.landed && flight.elapsed >= BEAT_SECS * IMPACT_AT {
+    if !flight.landed && flight.elapsed >= flight.land_at {
         flight.landed = true;
-        let attacker = board.fighters[side_idx(beat.side)][beat.lane].unwrap();
-        let target = board.fighters[side_idx(beat.side.other())][beat.target_lane].unwrap();
-        let attacker_name = board.defs[cards.get(attacker).unwrap().1.def].name;
-        let (_, mut t) = cards.get_mut(target).unwrap();
-        t.hp = beat.hp_after;
-        t.flash = 1.0;
-        t.shake = 1.0;
-        if beat.killed() {
-            t.alive = false;
-        }
-        set_hp(&t, &mut texts, &mut face_cams);
-        let target_name = board.defs[t.def].name;
-        board.log.push(LogLine {
-            round: beat.round,
-            side: beat.side,
-            lane: beat.lane,
-            attacker: attacker_name,
-            target: target_name,
-            damage: beat.damage,
-            hp_before: beat.hp_before,
-            hp_after: beat.hp_after,
-        });
+        land_beat(
+            &mut board,
+            flight.beat,
+            &mut cards,
+            &mut texts,
+            &mut visibility,
+            &mut face_cams,
+        );
     }
 
-    if flight.elapsed >= BEAT_SECS {
+    if flight.elapsed >= flight.dur {
         board.in_flight = None;
-        let battle = board.battle.as_ref().unwrap();
-        if board.next_beat >= battle.beats.len() {
-            let outcome = battle.outcome;
+        if board.next_beat >= board.beats.len() {
+            let outcome = board.battle.as_ref().map_or(Outcome::Draw, |b| b.outcome);
             board.phase = Phase::Done(outcome);
             let loser = match outcome {
-                Outcome::Victory => 1,
-                Outcome::Defeat => 0,
+                Outcome::Victory => Some(1),
+                Outcome::Defeat => Some(0),
+                Outcome::Draw => None,
             };
-            board.lives[loser] = board.lives[loser].saturating_sub(1);
+            if let Some(l) = loser {
+                board.lives[l] = board.lives[l].saturating_sub(1);
+            }
         }
     } else {
         board.in_flight = Some(flight);
     }
 }
 
-fn set_hp(
-    card: &BoardCard,
+/// Applies one beat's events to the table and the cards, and starts its effects.
+fn land_beat(
+    board: &mut Board,
+    beat_idx: usize,
+    cards: &mut Query<(Entity, &mut BoardCard)>,
     texts: &mut Query<&mut Text>,
+    visibility: &mut Query<&mut Visibility, Without<BoardCard>>,
     face_cams: &mut Query<(&mut Camera, &mut CardFaceCamera)>,
 ) {
-    if let Ok(mut text) = texts.get_mut(card.hp_text) {
-        text.0 = card.hp.to_string();
+    let Some(battle) = board.battle.take() else {
+        return;
+    };
+    let beat = board.beats[beat_idx].clone();
+    let events = &battle.events[beat.range.clone()];
+    board.table.purge_spent();
+    let blocked: Vec<(AuraScope, String, i32)> = events
+        .iter()
+        .filter_map(|e| match e {
+            BattleEvent::Prevented {
+                scope,
+                aura,
+                prevented,
+            } => Some((*scope, aura.clone(), *prevented)),
+            _ => None,
+        })
+        .collect();
+
+    for e in events {
+        board.table.apply(e);
+        match e {
+            BattleEvent::Strike {
+                attacker,
+                target,
+                damage,
+            } => {
+                // Between the two stacks' resting places (the attacker is mid-lunge).
+                let home = |u: &battle::UnitRef| Vec2::new(lane_x(u.lane), row_y(u.side));
+                let stopped: i32 = blocked.iter().map(|b| b.2).sum();
+                board.lances.push(Lance {
+                    from: home(attacker),
+                    to: home(target),
+                    blocked: !blocked.is_empty(),
+                    damage: (damage - stopped).max(0),
+                    t: 0.0,
+                });
+            }
+            BattleEvent::Damaged { unit, hp_after, .. } => {
+                if let Some(&ent) = board.units.get(&unit.id)
+                    && let Ok((_, mut c)) = cards.get_mut(ent)
+                {
+                    c.hp = *hp_after;
+                    c.flash = 1.0;
+                    c.shake = 1.0;
+                    set_stats(&c, texts, visibility, face_cams, board.base_pwr(&c));
+                }
+            }
+            BattleEvent::Died { unit, .. } => {
+                if let Some(&ent) = board.units.get(&unit.id)
+                    && let Ok((_, mut c)) = cards.get_mut(ent)
+                {
+                    c.alive = false;
+                }
+            }
+            BattleEvent::Buffed {
+                unit,
+                pwr_after,
+                hp_after,
+                ..
+            } => {
+                if let Some(&ent) = board.units.get(&unit.id)
+                    && let Ok((_, mut c)) = cards.get_mut(ent)
+                {
+                    c.pwr = *pwr_after;
+                    c.hp = *hp_after;
+                    c.pulse = c.pulse.max(0.6);
+                    set_stats(&c, texts, visibility, face_cams, board.base_pwr(&c));
+                }
+            }
+            BattleEvent::Summoned {
+                unit,
+                pwr,
+                hp,
+                inherited_from,
+                ..
+            } => {
+                if let Some(def) = board.def_named(&unit.name).cloned() {
+                    let copied = inherited_from.as_ref().and_then(|from| {
+                        board.def_named(from).map(|src| CopiedIdea {
+                            text: src.idea_text.to_string(),
+                            from: from.clone(),
+                            inherited: true,
+                        })
+                    });
+                    board.spawns.push(PendingSpawn {
+                        unit: unit.id,
+                        def,
+                        side: unit.side,
+                        lane: unit.lane,
+                        pwr: *pwr,
+                        hp: *hp,
+                        copied,
+                    });
+                }
+            }
+            BattleEvent::IdeaCopied { unit, from, .. } => {
+                if let (Some(&ent), Some(src)) = (board.units.get(&unit.id), board.def_named(from))
+                {
+                    let copied = CopiedIdea {
+                        text: src.idea_text.to_string(),
+                        from: from.clone(),
+                        inherited: false,
+                    };
+                    board.ideas.push((ent, Some(copied)));
+                    if let Ok((_, mut c)) = cards.get_mut(ent) {
+                        c.copied = true;
+                    }
+                }
+            }
+            BattleEvent::AuraAdded { scope, aura, .. }
+            | BattleEvent::AuraUsed { scope, aura, .. }
+            | BattleEvent::AuraSpent { scope, aura }
+            | BattleEvent::AuraEnded { scope, aura, .. } => {
+                let view = board
+                    .table
+                    .auras(*scope)
+                    .iter()
+                    .rev()
+                    .find(|a| &a.name == aura)
+                    .cloned();
+                let blocked = blocked
+                    .iter()
+                    .find(|b| b.0 == *scope && &b.1 == aura)
+                    .map(|b| b.2);
+                board.pops.retain(|p| !(p.scope == *scope && &p.aura == aura));
+                board.pops.push(AuraPop {
+                    scope: *scope,
+                    aura: aura.clone(),
+                    before: view.as_ref().and_then(|v| v.before),
+                    after: view.as_ref().and_then(|v| v.charges),
+                    spent: view.as_ref().is_none_or(|v| v.spent),
+                    blocked,
+                    ttl: POP_SECS + 0.6,
+                });
+            }
+            BattleEvent::Fatigue { .. } => {
+                for (_, mut c) in cards.iter_mut() {
+                    if c.unit.is_some() && c.alive {
+                        c.shake = 0.6;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    board.log.push(replay::describe(&battle.events, &beat));
+    board.battle = Some(battle);
+}
+
+impl Board {
+    /// PWR before buffs: the engine's base for a unit in the fight, else the printed one.
+    fn base_pwr(&self, c: &BoardCard) -> i32 {
+        c.unit
+            .and_then(|id| self.table.units.get(&id))
+            .map_or(self.defs[c.def].pwr as i32, |u| u.base_pwr)
+    }
+}
+
+/// Writes a card's HP and PWR onto its face (emerald halo while PWR is above its base).
+fn set_stats(
+    card: &BoardCard,
+    texts: &mut Query<&mut Text>,
+    visibility: &mut Query<&mut Visibility, Without<BoardCard>>,
+    face_cams: &mut Query<(&mut Camera, &mut CardFaceCamera)>,
+    base_pwr: i32,
+) {
+    for (e, v) in [(card.hp_text, card.hp), (card.pwr_text, card.pwr)] {
+        if let Ok(mut text) = texts.get_mut(e) {
+            let s = v.to_string();
+            if text.0 != s {
+                text.0 = s;
+            }
+        }
+    }
+    if let Ok(mut vis) = visibility.get_mut(card.pwr_halo) {
+        *vis = if card.pwr > base_pwr {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
     }
     if let Ok((mut cam, mut tracker)) = face_cams.get_mut(card.face_camera) {
         tracker.wake(&mut cam);
     }
 }
 
+/// Puts summoned units on the table as real cards, and re-renders copied ideas.
+pub fn spawn_summons(
+    mut spawner: CardSpawner,
+    meshes: Res<CardMeshes>,
+    fonts: Res<CardFonts>,
+    mut board: ResMut<Board>,
+    cards: Query<&BoardCard>,
+    mut face_cams: Query<(&mut Camera, &mut CardFaceCamera)>,
+) {
+    for s in std::mem::take(&mut board.spawns) {
+        board.next_face_order -= 1;
+        board.next_layer += 1;
+        let entity = spawner.spawn(
+            &meshes,
+            &fonts,
+            NewCard {
+                def_idx: 0,
+                def: &s.def,
+                side: s.side,
+                slot: Slot::Lane(s.side, s.lane),
+                tray_slot: usize::MAX,
+                copied: s.copied.as_ref(),
+                face_order: board.next_face_order,
+                layer: board.next_layer as f32 * 0.003,
+                pwr: s.pwr,
+                hp: s.hp,
+                summon: Some(s.unit),
+            },
+        );
+        board.units.insert(s.unit, entity);
+    }
+
+    for (entity, copied) in std::mem::take(&mut board.ideas) {
+        let Ok(card) = cards.get(entity) else {
+            continue;
+        };
+        let def = if card.summoned {
+            // A summoned card's def lives with the token list.
+            card.unit
+                .and_then(|id| board.table.units.get(&id))
+                .and_then(|u| board.def_named(&u.name))
+                .cloned()
+        } else {
+            board.defs.get(card.def).cloned()
+        };
+        let Some(def) = def else { continue };
+        let fonts = fonts.clone();
+        spawner
+            .commands
+            .entity(card.idea_box)
+            .despawn_related::<Children>()
+            .with_children(|n| spawn_idea_text(n, &def, copied.as_ref(), &fonts));
+        if let Ok((mut cam, mut tracker)) = face_cams.get_mut(card.face_camera) {
+            tracker.wake(&mut cam);
+        }
+    }
+}
+
 fn reset(
+    commands: &mut Commands,
     board: &mut Board,
     cards: &mut Query<(Entity, &mut BoardCard)>,
     texts: &mut Query<&mut Text>,
+    visibility: &mut Query<&mut Visibility, Without<BoardCard>>,
     face_cams: &mut Query<(&mut Camera, &mut CardFaceCamera)>,
 ) {
-    for (_, mut card) in cards.iter_mut() {
-        let full = board.defs[card.def].hp;
+    for (entity, mut card) in cards.iter_mut() {
+        if card.summoned {
+            for e in [entity, card.shadow_entity, card.face_camera, card.face_root] {
+                commands.entity(e).despawn();
+            }
+            continue;
+        }
+        let def = &board.defs[card.def];
         card.alive = true;
+        card.unit = None;
         card.lunge = None;
         card.flash = 0.0;
-        if card.hp != full {
-            card.hp = full;
-            set_hp(&card, texts, face_cams);
+        card.pulse = 0.0;
+        if card.copied {
+            card.copied = false;
+            board.ideas.push((entity, None));
+        }
+        if card.hp != def.hp as i32 || card.pwr != def.pwr as i32 {
+            card.hp = def.hp as i32;
+            card.pwr = def.pwr as i32;
+            set_stats(&card, texts, visibility, face_cams, def.pwr as i32);
         }
     }
     if board.lives.contains(&0) {
@@ -768,17 +1284,27 @@ fn reset(
     }
     board.phase = Phase::Prep;
     board.battle = None;
+    board.beats.clear();
+    board.table = Table::default();
+    board.units.clear();
+    board.spawns.clear();
     board.fighters = [[None; LANES]; 2];
     board.next_beat = 0;
     board.in_flight = None;
     board.playing = true;
     board.log.clear();
+    board.pops.clear();
+    board.lances.clear();
     board.inspected = None;
+    board.fanned = None;
 }
 
 /// Lane → is a living card resting there right now ([You, Enemy]); a carried card
 /// no longer holds its lane.
 pub fn lane_occupancy(board: &Board, cards: &Query<(Entity, &BoardCard)>) -> [[bool; LANES]; 2] {
+    if board.in_fight() {
+        return std::array::from_fn(|s| std::array::from_fn(|l| !board.table.stacks[s][l].is_empty()));
+    }
     let carried = board
         .dragging
         .as_ref()
@@ -787,11 +1313,52 @@ pub fn lane_occupancy(board: &Board, cards: &Query<(Entity, &BoardCard)>) -> [[b
     let mut occ = [[false; LANES]; 2];
     for (entity, card) in cards {
         if let Slot::Lane(side, lane) = card.slot
-            && card.alive && Some(entity) != carried {
-                occ[side_idx(side)][lane] = true;
-            }
+            && card.alive
+            && Some(entity) != carried
+        {
+            occ[side_idx(side)][lane] = true;
+        }
     }
     occ
+}
+
+/// Where a card belongs right now: design position, depth for stacking, scale, hidden.
+struct Rest {
+    pos: Vec2,
+    z: f32,
+    scale: f32,
+}
+
+fn rest_of(board: &Board, card: &BoardCard, tray_count: usize) -> Rest {
+    let base = Rest {
+        pos: card.slot.design_pos(tray_count),
+        z: REST_Z + card.rest_layer,
+        scale: card.slot.scale(),
+    };
+    if !board.in_fight() {
+        return base;
+    }
+    let Some((side, lane, depth)) = card.unit.and_then(|id| board.table.place_of(id)) else {
+        return base;
+    };
+    if board.fanned == Some((side, lane)) && depth < FAN_MAX {
+        let n = board.table.stack(side, lane).len().min(FAN_MAX);
+        let span = (layout::DESIGN_W - 2.0 * layout::GUTTER - 120.0).min(196.0 * (n as f32 - 1.0));
+        let step = if n > 1 { span / (n as f32 - 1.0) } else { 0.0 };
+        // Top unit on the left, the bottom of the stack on the right.
+        let x = layout::DESIGN_W * 0.5 - span * 0.5 + depth as f32 * step;
+        return Rest {
+            pos: Vec2::new(x, layout::MID_Y),
+            z: FAN_Z - depth as f32 * 0.04,
+            scale: FAN_SCALE,
+        };
+    }
+    let shown = depth.min(SHOWN_BURIED);
+    Rest {
+        pos: Vec2::new(lane_x(lane), row_y(side) - PEEK * shown as f32),
+        z: REST_Z + card.rest_layer * 0.1 - BURIED_Z * depth as f32,
+        scale: 1.0,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -814,7 +1381,7 @@ pub fn animate_cards(
     let z_smooth = 1.0 - (-22.0 * dt).exp();
     let tilt_smooth = 1.0 - (-20.0 * dt).exp();
     let vel_smooth = 1.0 - (-18.0 * dt).exp();
-    let tray_count = board.defs.len();
+    let tray_count = TRAY_COUNT;
     let cursor = windows.single().ok().zip(cam_q.single().ok());
 
     for (entity, mut card, mut tf, mut vis) in &mut cards {
@@ -823,11 +1390,17 @@ pub fn animate_cards(
             .dragging
             .as_ref()
             .is_some_and(|d| d.entity == entity && d.moved_far);
-        let hovered = board.hovered == Some(entity) && board.phase != Phase::Battle;
+        let hovered = board.hovered == Some(entity) && board.phase == Phase::Prep;
         let in_play = card_visible(&board, &card);
         let gone = !card.alive || !in_play;
+        let rest = rest_of(&board, &card, tray_count);
+        let fanned = rest.z >= FAN_Z - 1.0;
 
-        let home = to_world(card.slot.design_pos(tray_count));
+        let home = if fanned {
+            to_world_at(rest.pos, rest.z)
+        } else {
+            to_world(rest.pos)
+        };
         let mut goal_pos = if inspected { Vec2::ZERO } else { home };
         let mut goal_z = if inspected {
             INSPECT_Z
@@ -836,7 +1409,7 @@ pub fn animate_cards(
         } else if hovered {
             HOVER_Z
         } else {
-            REST_Z + card.rest_layer
+            rest.z + card.pulse * 0.25
         };
         let mut goal_scale = if gone {
             0.0
@@ -845,12 +1418,12 @@ pub fn animate_cards(
         } else if dragged {
             1.0
         } else {
-            card.slot.scale() * if hovered { 1.04 } else { 1.0 }
+            rest.scale * if hovered { 1.04 } else { 1.0 } * (1.0 + card.pulse * 0.04)
         };
 
         // Strike lunge: out toward the target and back, lifted over the other cards.
         if let Some(mut lunge) = card.lunge {
-            lunge.t += dt;
+            lunge.t += dt * board.speed;
             let k = (lunge.t / lunge.dur).clamp(0.0, 1.0);
             let reach = (std::f32::consts::PI * k).sin();
             let toward = lunge.toward - home;
@@ -874,6 +1447,7 @@ pub fn animate_cards(
         card.current_scale += (goal_scale - card.current_scale) * z_smooth;
         card.flash = (card.flash - dt * 2.6).max(0.0);
         card.shake = (card.shake - dt * 4.0).max(0.0);
+        card.pulse = (card.pulse - dt * 2.2 * board.speed).max(0.0);
 
         let hidden = gone && card.current_scale < 0.03;
         *vis = if hidden {
@@ -885,23 +1459,29 @@ pub fn animate_cards(
         let mut goal_tilt = Vec2::ZERO;
         if dragged {
             goal_tilt = (card.smooth_velocity * 0.032).clamp(Vec2::splat(-0.85), Vec2::splat(0.85));
+        } else if let Some(lunge) = card.lunge {
+            // Tilt into the strike, leaning toward the target.
+            let toward = (lunge.toward - home).normalize_or_zero();
+            let k = (lunge.t / lunge.dur).clamp(0.0, 1.0);
+            goal_tilt = toward * 0.8 * (std::f32::consts::PI * k).sin();
         } else if (hovered || inspected)
             && let Some((w, (cam, gt))) = cursor
-                && let Some(pt) = cursor_on_plane_z(cam, gt, w, card.current_z) {
-                    let half = Vec2::new(CARD_W, CARD_H) * 0.5 * card.current_scale;
-                    let rel = (pt - card.current_pos) / half;
-                    if rel.x.abs() <= 1.35 && rel.y.abs() <= 1.35 {
-                        goal_tilt = rel.clamp(Vec2::splat(-1.0), Vec2::splat(1.0));
-                    }
-                }
+            && let Some(pt) = cursor_on_plane_z(cam, gt, w, card.current_z)
+        {
+            let half = Vec2::new(CARD_W, CARD_H) * 0.5 * card.current_scale;
+            let rel = (pt - card.current_pos) / half;
+            if rel.x.abs() <= 1.35 && rel.y.abs() <= 1.35 {
+                goal_tilt = rel.clamp(Vec2::splat(-1.0), Vec2::splat(1.0));
+            }
+        }
         card.tilt = card.tilt.lerp(goal_tilt, tilt_smooth);
 
-        let goal_energy = if inspected || dragged || card.lunge.is_some() {
+        let goal_energy = if inspected || dragged || card.lunge.is_some() || fanned {
             1.0
         } else if hovered {
             0.8
         } else {
-            0.0
+            card.pulse
         };
         card.energy += (goal_energy - card.energy) * (1.0 - (-12.0 * dt).exp());
 
@@ -958,12 +1538,13 @@ pub fn animate_cards(
             0.0
         };
         if let Some(mat) = socket_mats.get_mut(&socket.mat)
-            && (mat.params.z - hl).abs() > 1e-3 {
-                mat.params.z += (hl - mat.params.z) * (1.0 - (-16.0 * dt).exp());
-                if (mat.params.z - hl).abs() < 0.01 {
-                    mat.params.z = hl;
-                }
+            && (mat.params.z - hl).abs() > 1e-3
+        {
+            mat.params.z += (hl - mat.params.z) * (1.0 - (-16.0 * dt).exp());
+            if (mat.params.z - hl).abs() < 0.01 {
+                mat.params.z = hl;
             }
+        }
     }
 }
 

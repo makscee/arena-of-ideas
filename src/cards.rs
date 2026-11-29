@@ -220,6 +220,8 @@ pub struct AuraDef {
     pub name: &'static str,
     pub kind: AuraKind,
     pub effect: AuraEffect,
+    /// Ink of its tab or banner: the color of the cards that make it.
+    pub color: CardColor,
     /// Reminder copy (rich-text markup) for the aura's tab or banner.
     pub text: &'static str,
 }
@@ -230,6 +232,7 @@ pub const AURAS: [AuraDef; 3] = [
         name: "Shield",
         kind: AuraKind::Lane,
         effect: AuraEffect::BlockNextStrike,
+        color: CardColor::Gold,
         text: "Blocks the next strike on a unit in this lane. Uses 1 charge.",
     },
     AuraDef {
@@ -237,6 +240,7 @@ pub const AURAS: [AuraDef; 3] = [
         name: "Armor",
         kind: AuraKind::Team,
         effect: AuraEffect::ReduceStrikes { by: 1, min: 1 },
+        color: CardColor::Gold,
         text: "Strikes on your units deal [d:1 less damage] (min 1).",
     },
     AuraDef {
@@ -247,9 +251,15 @@ pub const AURAS: [AuraDef; 3] = [
             pwr: 1,
             limit: Limit::OncePerRound,
         },
+        color: CardColor::Violet,
         text: "[t:When one of your units dies (once per round):] your units gain [p:+1 PWR].",
     },
 ];
+
+/// An aura by the name the engine gives it.
+pub fn aura_named(name: &str) -> Option<&'static AuraDef> {
+    AURAS.iter().find(|a| a.name == name)
+}
 
 pub fn aura(id: AuraId) -> &'static AuraDef {
     AURAS
@@ -289,6 +299,7 @@ impl CardDef {
 
     /// Only a printed idea that copies nothing itself can be copied or inherited, so copies
     /// never chain (no Lich-vs-Lich Skeleton trading). Tokens have no idea to pass on.
+    #[cfg(test)]
     pub fn is_copyable(&self) -> bool {
         !self.abilities.is_empty()
             && self.abilities.iter().all(|a| {
@@ -616,18 +627,34 @@ pub const TOKENS: [Token; 3] = [Token::Wolf, Token::Dragon, Token::Skeleton];
 // The engine's view (src/battle.rs)
 // ---------------------------------------------------------------------------
 
-fn engine_aura(id: AuraId, charges: Option<u32>) -> engine::AuraSpec {
+fn engine_aura(id: AuraId, charges: Option<u32>, while_alive: bool) -> engine::AuraSpec {
     let def = aura(id);
-    let hooks = match def.effect {
-        AuraEffect::BlockNextStrike => vec![engine::AuraHook::Absorb],
-        AuraEffect::ReduceStrikes { by, .. } => vec![engine::AuraHook::Reduce(by as i32)],
-        AuraEffect::PwrWhenOneDies { pwr, .. } => vec![engine::AuraHook::Rally {
-            when: engine::AuraWhen::AllyDeath,
-            pwr: pwr as i32,
-            hp: 0,
-        }],
+    let (hooks, once) = match def.effect {
+        AuraEffect::BlockNextStrike => (vec![engine::AuraHook::Absorb], false),
+        AuraEffect::ReduceStrikes { by, min } => (
+            vec![engine::AuraHook::Reduce {
+                by: by as i32,
+                min: min as i32,
+            }],
+            false,
+        ),
+        AuraEffect::PwrWhenOneDies { pwr, limit } => (
+            vec![engine::AuraHook::Rally {
+                when: engine::AuraWhen::AllyDeath,
+                pwr: pwr as i32,
+                hp: 0,
+            }],
+            limit == Limit::OncePerRound,
+        ),
     };
-    engine::AuraSpec::new(def.name, charges, hooks)
+    let mut spec = engine::AuraSpec::new(def.name, charges, hooks);
+    if while_alive {
+        spec = spec.while_alive();
+    }
+    if once {
+        spec = spec.once_per_round();
+    }
+    spec
 }
 
 fn engine_trigger(t: Trigger) -> Option<engine::Trigger> {
@@ -637,7 +664,7 @@ fn engine_trigger(t: Trigger) -> Option<engine::Trigger> {
         Trigger::StartOfRounds { .. } => engine::Trigger::StartOfRound,
         Trigger::OnDeath => engine::Trigger::OnDeath,
         Trigger::AllyDies => engine::Trigger::AllyDeath,
-        Trigger::EnemyDies => return None,
+        Trigger::EnemyDies => engine::Trigger::EnemyDeath,
     })
 }
 
@@ -651,11 +678,8 @@ pub fn token_spec(token: Token, strikes_twice: bool) -> engine::UnitSpec {
 }
 
 impl CardDef {
-    /// The card as the battle engine reads it today. Where the engine can't yet say what the
-    /// card says, this is the closest line it has, and `DESIGN.md` → "Foundation cards" lists
-    /// the gap for slice 4 (round windows, once per round, enemy deaths, summoning into the
-    /// dead ally's lane, copy-replaces, "while I live", Armor's min 1). Lich's line has no
-    /// engine trigger yet and is left out.
+    /// The card as the battle engine reads it: every line of its idea, with its round
+    /// window and once-per-round limit. Rulings that sit outside one card live in `DESIGN.md`.
     pub fn unit_spec(&self) -> engine::UnitSpec {
         let mut spec = engine::UnitSpec::new(self.name, self.pwr as i32, self.hp as i32);
         for a in self.abilities {
@@ -669,11 +693,11 @@ impl CardDef {
             let effect = match a.effect {
                 Effect::StrikesTwice => unreachable!("handled above"),
                 Effect::AddLaneAura { aura, charges } => engine::Effect::AddLaneAura {
-                    aura: engine_aura(aura, Some(charges as u32)),
+                    aura: engine_aura(aura, Some(charges as u32), false),
                     place: engine::LanePlace::Mine,
                 },
-                Effect::AddTeamAura { aura, .. } => engine::Effect::AddTeamAura {
-                    aura: engine_aura(aura, None),
+                Effect::AddTeamAura { aura, while_alive } => engine::Effect::AddTeamAura {
+                    aura: engine_aura(aura, None, while_alive),
                     place: engine::TeamPlace::Mine,
                 },
                 Effect::DamageOppositeEnemy { amount } => engine::Effect::Damage {
@@ -682,21 +706,36 @@ impl CardDef {
                 },
                 Effect::Summon {
                     token,
+                    place,
                     copy_idea,
                     strikes_twice,
-                    ..
                 } => engine::Effect::Summon {
                     unit: Box::new(token_spec(token, strikes_twice)),
-                    inherit: copy_idea,
+                    inherit: if copy_idea {
+                        engine::Inherit::Printed
+                    } else {
+                        engine::Inherit::No
+                    },
+                    at: match place {
+                        Place::InFrontOfMe | Place::InMyLane => engine::SummonAt::MyLane,
+                        Place::InItsLane => engine::SummonAt::SubjectLane,
+                    },
                 },
                 Effect::CopyIdea { from } => engine::Effect::CopyIdea {
                     from: match from {
                         CopyFrom::OppositeEnemy => engine::Target::Opposite,
                         CopyFrom::DeadAlly => engine::Target::Subject,
                     },
+                    mode: engine::CopyMode::ReplacePrinted,
                 },
             };
             spec = spec.with(trigger, effect);
+            if let Trigger::StartOfRounds { first, last } = a.trigger {
+                spec = spec.rounds(first, last);
+            }
+            if a.limit == Limit::OncePerRound {
+                spec = spec.once_per_round();
+            }
         }
         spec
     }
@@ -930,10 +969,10 @@ mod tests {
         let spec = |n: &str| by_name(n).unit_spec();
         assert_eq!(spec("Dual Wielder").strikes, 2);
         assert_eq!(spec("Knight").abilities.len(), 1);
-        assert!(
-            spec("Lich").abilities.is_empty(),
-            "no enemy-death trigger in the engine yet"
-        );
+        let lich = spec("Lich");
+        assert_eq!(lich.abilities[0].trigger, engine::Trigger::EnemyDeath);
+        assert!(lich.abilities[0].once_per_round);
+        assert_eq!(spec("Beastmaster").abilities[0].rounds, Some((1, 3)));
         match &spec("Pack Leader").abilities[0].effect {
             engine::Effect::Summon { unit, .. } => {
                 assert_eq!((unit.name.as_str(), unit.strikes), ("Wolf", 2))

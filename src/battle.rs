@@ -103,12 +103,30 @@ impl UnitSpec {
             trigger,
             effect,
             inherited_from: None,
+            rounds: None,
+            once_per_round: false,
         });
         self
     }
 
     pub fn strikes(mut self, n: u32) -> Self {
         self.strikes = n.max(1);
+        self
+    }
+
+    /// Limits the last line to rounds `first..=last` (`Start of rounds 1–3`).
+    pub fn rounds(mut self, first: u32, last: u32) -> Self {
+        if let Some(a) = self.abilities.last_mut() {
+            a.rounds = Some((first, last));
+        }
+        self
+    }
+
+    /// The last line fires at most once per round (Start of battle counts as round 1).
+    pub fn once_per_round(mut self) -> Self {
+        if let Some(a) = self.abilities.last_mut() {
+            a.once_per_round = true;
+        }
         self
     }
 }
@@ -121,6 +139,34 @@ pub struct Ability {
     /// Set on a line a unit copied or inherited: the card the line first came from
     /// (shown in cobalt-indigo ink as `↳ Inherited from …`).
     pub inherited_from: Option<String>,
+    /// Fires only in rounds `first..=last` (for `StartOfRound` lines).
+    pub rounds: Option<(u32, u32)>,
+    /// Fires at most once per round; Start of battle shares round 1's use.
+    pub once_per_round: bool,
+}
+
+impl Ability {
+    /// A copy idea: it takes another unit's idea, so it can never be copied itself.
+    fn is_copy(&self) -> bool {
+        matches!(
+            self.effect,
+            Effect::CopyIdea { .. }
+                | Effect::Summon {
+                    inherit: Inherit::Any | Inherit::Printed,
+                    ..
+                }
+        )
+    }
+}
+
+/// A unit's idea as others may copy it under the printed-only rule: its own printed lines,
+/// when it has any and none of them is a copy idea. Tokens and copies give nothing.
+pub fn printed_idea(lines: &[Ability]) -> &[Ability] {
+    let printed = !lines.is_empty()
+        && lines
+            .iter()
+            .all(|a| a.inherited_from.is_none() && !a.is_copy());
+    if printed { lines } else { &[] }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,6 +179,8 @@ pub enum Trigger {
     OnDeath,
     /// When another unit on this unit's side dies. The dead ally is the subject.
     AllyDeath,
+    /// When a unit on the other side dies. The dead enemy is the subject.
+    EnemyDeath,
 }
 
 /// Who an effect lands on, seen from the unit whose line fires.
@@ -177,11 +225,12 @@ pub enum Effect {
         pwr: i32,
         hp: i32,
     },
-    /// Drops a unit on top of my lane's stack. `inherit` also gives it the subject's idea
+    /// Drops a unit on top of a stack (`at`). `inherit` also gives it the subject's idea
     /// (my own idea when there is no subject).
     Summon {
         unit: Box<UnitSpec>,
-        inherit: bool,
+        inherit: Inherit,
+        at: SummonAt,
     },
     AddLaneAura {
         aura: AuraSpec,
@@ -191,10 +240,41 @@ pub enum Effect {
         aura: AuraSpec,
         place: TeamPlace,
     },
-    /// Appends the target's idea lines to mine, marked as inherited.
+    /// Takes the target's idea lines, marked as inherited (`mode` says how).
     CopyIdea {
         from: Target,
+        mode: CopyMode,
     },
+}
+
+/// What idea a summon brings along.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Inherit {
+    /// A plain unit.
+    No,
+    /// Every line of the subject's idea, copies included.
+    Any,
+    /// The subject's printed idea only ([`printed_idea`]); a plain unit when there is none.
+    /// Its Start of battle lines fire at once.
+    Printed,
+}
+
+/// Which stack a summon drops onto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SummonAt {
+    /// My lane, on top: "in front of me" while I live, or where I fell.
+    MyLane,
+    /// The lane of the trigger's subject on my side (the dead ally's lane).
+    SubjectLane,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyMode {
+    /// Adds every target line to mine, up to [`MAX_LINES`].
+    Append,
+    /// The target's printed idea ([`printed_idea`]) replaces mine, and its Start of battle
+    /// lines fire at once. With nothing copyable I keep my own idea.
+    ReplacePrinted,
 }
 
 /// An open-ended aura: a name, optional charges, and what it does.
@@ -204,6 +284,12 @@ pub struct AuraSpec {
     /// `None` is permanent. `Some(n)` spends one charge each time the aura is used.
     pub charges: Option<u32>,
     pub hooks: Vec<AuraHook>,
+    /// Ends when the unit that added it dies ("while I live"). The same aura added again by
+    /// another unit merges: it lasts while any of its owners lives, or for good once any
+    /// adder gave it without the limit.
+    pub while_alive: bool,
+    /// Its rallies act at most once per round.
+    pub once_per_round: bool,
 }
 
 impl AuraSpec {
@@ -212,7 +298,19 @@ impl AuraSpec {
             name: name.into(),
             charges,
             hooks,
+            while_alive: false,
+            once_per_round: false,
         }
+    }
+
+    pub fn while_alive(mut self) -> Self {
+        self.while_alive = true;
+        self
+    }
+
+    pub fn once_per_round(mut self) -> Self {
+        self.once_per_round = true;
+        self
     }
 }
 
@@ -221,8 +319,8 @@ impl AuraSpec {
 pub enum AuraHook {
     /// Shield: a strike on a covered unit deals no damage.
     Absorb,
-    /// A strike on a covered unit deals `n` less.
-    Reduce(i32),
+    /// A strike on a covered unit deals `by` less, never below `min` (a blocked strike stays 0).
+    Reduce { by: i32, min: i32 },
     /// A covered unit's strikes deal `n` more.
     Empower(i32),
     /// A unit striking a covered unit takes `n` damage back.
@@ -356,6 +454,12 @@ pub enum BattleEvent {
         scope: AuraScope,
         aura: String,
     },
+    /// A "while I live" aura left with its last owner.
+    AuraEnded {
+        scope: AuraScope,
+        aura: String,
+        owner: UnitRef,
+    },
     IdeaCopied {
         unit: UnitRef,
         from: String,
@@ -399,6 +503,8 @@ struct Unit {
     hp: i32,
     strikes: u32,
     abilities: Vec<Ability>,
+    /// The round each line last fired, for once-per-round lines (parallel to `abilities`).
+    fired: Vec<Option<u32>>,
 }
 
 #[derive(Debug, Clone)]
@@ -406,6 +512,10 @@ struct Aura {
     name: String,
     charges: Option<u32>,
     hooks: Vec<AuraHook>,
+    /// Units keeping a "while I live" aura up; empty for a lasting one.
+    owners: Vec<UnitId>,
+    once_per_round: bool,
+    fired: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -430,6 +540,7 @@ struct Snap {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)] // short-lived queue entries; boxing buys nothing here
 enum Job {
     Line {
         source: Snap,
@@ -510,6 +621,7 @@ impl Sim {
             pwr: spec.pwr.max(0),
             hp: spec.hp.max(1),
             strikes: spec.strikes.max(1),
+            fired: vec![None; abilities.len()],
             abilities,
         }
     }
@@ -676,8 +788,12 @@ impl Sim {
     }
 
     fn queue_lines(&mut self, source: &Snap, trigger: Trigger, subject: Option<&Snap>) {
+        let round = self.round;
         for (line, ability) in source.abilities.iter().enumerate() {
-            if ability.trigger == trigger {
+            let in_window = ability
+                .rounds
+                .is_none_or(|(a, b)| (a..=b).contains(&round.max(1)));
+            if ability.trigger == trigger && in_window {
                 self.queue.push_back(Job::Line {
                     source: source.clone(),
                     line,
@@ -754,6 +870,20 @@ impl Sim {
             return;
         }
         let (side, lane) = live.map_or((source.r.side, source.r.lane), |(s, l, _)| (s, l));
+        if live.is_some() {
+            let limit_round = self.round.max(1);
+            let u = self.unit_mut(source.r.id).expect("live");
+            // A line the unit no longer has (its idea was replaced) fizzles.
+            if u.abilities.get(line) != Some(&ability) {
+                return;
+            }
+            if ability.once_per_round {
+                if u.fired[line] == Some(limit_round) {
+                    return;
+                }
+                u.fired[line] = Some(limit_round);
+            }
+        }
         let me = UnitRef {
             side,
             lane,
@@ -799,12 +929,16 @@ impl Sim {
                     self.buff(id, pwr, hp);
                 }
             }
-            Effect::Summon { unit, inherit } => {
-                let idea = if inherit {
-                    let from = subject.as_ref().unwrap_or(&source);
-                    inherited(&from.abilities, &from.r.name)
-                } else {
-                    Vec::new()
+            Effect::Summon { unit, inherit, at } => {
+                let from = subject.as_ref().unwrap_or(&source);
+                let idea = match inherit {
+                    Inherit::No => Vec::new(),
+                    Inherit::Any => inherited(&from.abilities, &from.r.name),
+                    Inherit::Printed => inherited(printed_idea(&from.abilities), &from.r.name),
+                };
+                let lane = match at {
+                    SummonAt::MyLane => lane,
+                    SummonAt::SubjectLane => subject.as_ref().map_or(lane, |s| s.r.lane),
                 };
                 let origin = idea.first().and_then(|a| a.inherited_from.clone());
                 let new = self.spawn(&unit, idea);
@@ -816,23 +950,27 @@ impl Sim {
                     hp: new.hp,
                     inherited_from: origin,
                 });
+                let snap = self.snap(side, lane, &new);
                 self.rows[side.idx()].lanes[lane].push(new);
+                if inherit == Inherit::Printed {
+                    self.queue_lines(&snap, Trigger::StartOfBattle, None);
+                }
             }
             Effect::AddLaneAura { aura, place } => {
                 let at = match place {
                     LanePlace::Mine => side,
                     LanePlace::Opposite => side.other(),
                 };
-                self.add_aura(AuraScope::Lane { side: at, lane }, aura);
+                self.add_aura(AuraScope::Lane { side: at, lane }, aura, me.id);
             }
             Effect::AddTeamAura { aura, place } => {
                 let at = match place {
                     TeamPlace::Mine => side,
                     TeamPlace::Theirs => side.other(),
                 };
-                self.add_aura(AuraScope::Team { side: at }, aura);
+                self.add_aura(AuraScope::Team { side: at }, aura, me.id);
             }
-            Effect::CopyIdea { from } => {
+            Effect::CopyIdea { from, mode } => {
                 if live.is_none() {
                     return;
                 }
@@ -844,6 +982,26 @@ impl Sim {
                     }),
                 };
                 let Some(from) = from else { return };
+                if mode == CopyMode::ReplacePrinted {
+                    let copied = inherited(printed_idea(&from.abilities), &from.r.name);
+                    if copied.is_empty() {
+                        return;
+                    }
+                    let lines = copied.len().min(MAX_LINES);
+                    let Some(u) = self.unit_mut(me.id) else {
+                        return;
+                    };
+                    u.abilities = copied.into_iter().take(lines).collect();
+                    u.fired = vec![None; lines];
+                    let snap = self.snap(side, lane, self.unit(me.id).expect("live"));
+                    self.events.push(BattleEvent::IdeaCopied {
+                        unit: me,
+                        from: from.r.name,
+                        lines,
+                    });
+                    self.queue_lines(&snap, Trigger::StartOfBattle, None);
+                    return;
+                }
                 let copied = inherited(&from.abilities, &from.r.name);
                 let Some(u) = self.unit_mut(me.id) else {
                     return;
@@ -851,6 +1009,7 @@ impl Sim {
                 let room = MAX_LINES.saturating_sub(u.abilities.len());
                 let lines = copied.len().min(room);
                 u.abilities.extend(copied.into_iter().take(lines));
+                u.fired.resize(u.abilities.len(), None);
                 self.events.push(BattleEvent::IdeaCopied {
                     unit: me,
                     from: from.r.name,
@@ -880,6 +1039,18 @@ impl Sim {
         if ids.is_empty() {
             return;
         }
+        let round = self.round.max(1);
+        let a = self
+            .auras_mut(scope)
+            .iter_mut()
+            .find(|a| a.name == aura)
+            .expect("checked above");
+        if a.once_per_round {
+            if a.fired == Some(round) {
+                return;
+            }
+            a.fired = Some(round);
+        }
         self.use_aura(scope, aura);
         for id in ids {
             self.buff(id, pwr, hp);
@@ -888,7 +1059,9 @@ impl Sim {
 
     // --- auras -------------------------------------------------------------------------------
 
-    fn add_aura(&mut self, scope: AuraScope, spec: AuraSpec) {
+    /// Adds an aura, or merges it into the same-named one already there: charges stack, a
+    /// permanent aura stays one aura (two Captains give one Armor), owners pool.
+    fn add_aura(&mut self, scope: AuraScope, spec: AuraSpec, by: UnitId) {
         let auras = self.auras_mut(scope);
         let (before, after) = match auras.iter_mut().find(|a| a.name == spec.name) {
             Some(a) => {
@@ -897,6 +1070,11 @@ impl Sim {
                     (Some(x), Some(y)) => Some(x + y),
                     _ => None,
                 };
+                if !spec.while_alive {
+                    a.owners.clear();
+                } else if !a.owners.is_empty() && !a.owners.contains(&by) {
+                    a.owners.push(by);
+                }
                 (before, a.charges)
             }
             None => {
@@ -904,6 +1082,9 @@ impl Sim {
                     name: spec.name.clone(),
                     charges: spec.charges,
                     hooks: spec.hooks,
+                    owners: if spec.while_alive { vec![by] } else { Vec::new() },
+                    once_per_round: spec.once_per_round,
+                    fired: None,
                 });
                 (Some(0).filter(|_| spec.charges.is_some()), spec.charges)
             }
@@ -998,6 +1179,7 @@ impl Sim {
             unit: snap.r.clone(),
             height,
         });
+        self.end_owned_auras(&snap.r);
         self.queue_lines(&snap, Trigger::OnDeath, Some(&snap));
         let allies: Vec<Snap> = (0..LANES)
             .flat_map(|l| self.rows[side.idx()].lanes[l].iter().map(move |u| (l, u)))
@@ -1008,6 +1190,42 @@ impl Sim {
         }
         for scope in Self::cover(side, lane) {
             self.queue_rallies(scope, AuraWhen::AllyDeath);
+        }
+        let foes: Vec<Snap> = (0..LANES)
+            .flat_map(|l| self.rows[side.other().idx()].lanes[l].iter().map(move |u| (l, u)))
+            .map(|(l, u)| self.snap(side.other(), l, u))
+            .collect();
+        for foe in foes {
+            self.queue_lines(&foe, Trigger::EnemyDeath, Some(&snap));
+        }
+    }
+
+    /// Ends the "while I live" auras whose last owner just died.
+    fn end_owned_auras(&mut self, dead: &UnitRef) {
+        let mut scopes = vec![AuraScope::Team { side: Side::You }, AuraScope::Team { side: Side::Enemy }];
+        for side in [Side::You, Side::Enemy] {
+            scopes.extend((0..LANES).map(|lane| AuraScope::Lane { side, lane }));
+        }
+        for scope in scopes {
+            let mut ended = Vec::new();
+            self.auras_mut(scope).retain_mut(|a| {
+                if !a.owners.contains(&dead.id) {
+                    return true;
+                }
+                a.owners.retain(|&o| o != dead.id);
+                if a.owners.is_empty() {
+                    ended.push(a.name.clone());
+                    return false;
+                }
+                true
+            });
+            for aura in ended {
+                self.events.push(BattleEvent::AuraEnded {
+                    scope,
+                    aura,
+                    owner: dead.clone(),
+                });
+            }
         }
     }
 
@@ -1101,8 +1319,8 @@ impl Sim {
                             damage = 0;
                             used = true;
                         }
-                        AuraHook::Reduce(n) if damage > 0 => {
-                            damage = (damage - n).max(0);
+                        AuraHook::Reduce { by, min } if damage > min => {
+                            damage = (damage - by).max(min);
                             used = true;
                         }
                         AuraHook::Thorns(n) => {
@@ -1263,6 +1481,9 @@ impl fmt::Display for BattleEvent {
                 _ => write!(f, "{aura} on {scope} acts"),
             },
             AuraSpent { scope, aura } => write!(f, "{aura} on {scope} is spent"),
+            AuraEnded { scope, aura, owner } => {
+                write!(f, "{aura} on {scope} ends with {}", owner.name)
+            }
             IdeaCopied { unit, from, lines } => {
                 write!(f, "{unit} copies {lines} line(s) of {from}'s idea")
             }
