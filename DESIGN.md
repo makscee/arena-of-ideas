@@ -62,7 +62,7 @@ One 1920×1080 design space: the 3D camera's FOV and the UI scale follow the win
 |---|---|
 | R4 card anatomy, rich text, 16:9 board, dock, Beat Log, lives, drag → Fight → Reset walk on a stub engine (`walk.rs`: plain PWR/HP strikes on the cadence above) | 1 |
 | Foundation cards Maks picks and tunes | 2 |
-| Headless engine: stacks, auras, triggers, idea copy, fatigue | 3 |
+| Headless engine `src/battle.rs`: stacks, auras, triggers, idea copy, fatigue, a `BattleEvent` trace (off the board until slice 4) | 3 |
 | Stacks and auras on the board, team aura banners, choreography | 4 |
 | Presets, heavy-stack stress, Retina captures, 60 FPS | 5 |
 

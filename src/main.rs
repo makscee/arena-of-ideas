@@ -1,3 +1,5 @@
+#[allow(dead_code)] // the board wires it in with slice 4
+mod battle;
 mod board;
 mod card_ui;
 mod cards;
