@@ -1,7 +1,11 @@
+mod board;
 mod card_ui;
 mod cards;
+mod hud;
+mod layout;
 mod materials;
-mod table;
+mod rich_text;
+mod walk;
 
 use std::path::PathBuf;
 
@@ -13,46 +17,61 @@ use bevy::{
     window::WindowResolution,
 };
 
+use bevy::input::ButtonInput;
+use board::{
+    Board, BoardAction, animate_cards, apply_board_actions, handle_board_input, run_battle,
+    setup_board, update_fps_text,
+};
 use card_ui::park_rendered_card_cameras;
+use hud::{dock_buttons, fit_stage, setup_hud, update_hud};
 use materials::{
     CardFrameMaterial, CardSurfaceMaterial, DeskMaterial, PortraitMaterial, ShadowMaterial,
-};
-use table::{
-    TableInteraction, animate_cards, handle_table_input, setup_table, update_fps_text,
+    SocketMaterial,
 };
 
+/// Scripted captures for checking the walk without a mouse:
+/// - `--screenshot PATH`: the board as it opens.
+/// - `--walk N`: fill your lanes from the tray, play N beats (`999` plays to the end).
+/// - `--reset`: after the walk, press Reset.
+/// - `--drag hold|swap`: drag Ember from the tray into lane 1, then carry Mirror over it
+///   (`hold` shoots mid-drag; `swap` drops it, sending Ember back to the tray).
+/// - `--drag inspect`: click the enemy's Blightbloom to inspect it.
 #[derive(Resource)]
-struct AutoScreenshot {
+struct AutoRun {
     path: PathBuf,
-    inspect_index: Option<usize>,
-    countdown: u32,
+    walk: Option<u32>,
+    reset: bool,
+    drag: Option<String>,
+    frame: u32,
+    stepped: u32,
+    settle: u32,
     taken: bool,
     exit_countdown: u32,
 }
 
-fn parse_cli() -> Option<AutoScreenshot> {
+fn parse_cli() -> Option<AutoRun> {
     let mut args = std::env::args().skip(1);
-    let mut path: Option<PathBuf> = None;
-    let mut inspect_index: Option<usize> = None;
+    let mut path = None;
+    let mut walk = None;
+    let mut reset = false;
+    let mut drag = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--screenshot" => {
-                if let Some(p) = args.next() {
-                    path = Some(PathBuf::from(p));
-                }
-            }
-            "--inspect" => {
-                if let Some(n) = args.next().and_then(|s| s.parse::<usize>().ok()) {
-                    inspect_index = Some(n);
-                }
-            }
+            "--screenshot" => path = args.next().map(PathBuf::from),
+            "--walk" => walk = args.next().and_then(|s| s.parse().ok()),
+            "--reset" => reset = true,
+            "--drag" => drag = args.next(),
             _ => {}
         }
     }
-    path.map(|p| AutoScreenshot {
-        path: p,
-        inspect_index,
-        countdown: 50,
+    path.map(|path| AutoRun {
+        path,
+        walk,
+        reset,
+        drag,
+        frame: 0,
+        stepped: 0,
+        settle: 50,
         taken: false,
         exit_countdown: 15,
     })
@@ -63,8 +82,8 @@ fn main() {
 
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
-            title: "Arena of Ideas — Card Table".into(),
-            resolution: WindowResolution::new(1440, 920),
+            title: "Arena of Ideas — Tabletop".into(),
+            resolution: WindowResolution::new(1600, 900),
             ..default()
         }),
         ..default()
@@ -76,15 +95,25 @@ fn main() {
         MaterialPlugin::<PortraitMaterial>::default(),
         MaterialPlugin::<DeskMaterial>::default(),
         MaterialPlugin::<ShadowMaterial>::default(),
+        MaterialPlugin::<SocketMaterial>::default(),
     ))
-    .insert_resource(ClearColor(Color::srgb(0.03, 0.028, 0.03)))
-    .init_resource::<TableInteraction>()
-    .add_systems(Startup, setup_table)
+    .insert_resource(ClearColor(Color::srgb(0.02, 0.016, 0.014)))
+    .add_message::<BoardAction>()
+    .add_systems(Startup, (setup_board, setup_hud).chain())
     .add_systems(
         Update,
         (
+            fit_stage,
             park_rendered_card_cameras,
-            (handle_table_input, animate_cards).chain(),
+            (
+                dock_buttons,
+                handle_board_input,
+                apply_board_actions,
+                run_battle,
+                animate_cards,
+                update_hud,
+            )
+                .chain(),
             update_fps_text,
             manual_screenshot,
         ),
@@ -92,7 +121,7 @@ fn main() {
 
     if let Some(auto) = parse_cli() {
         app.insert_resource(auto)
-            .add_systems(Update, drive_auto_screenshot);
+            .add_systems(Update, drive_auto_run.before(handle_board_input));
     }
 
     app.run();
@@ -102,32 +131,99 @@ fn manual_screenshot(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>) {
     if keys.just_pressed(KeyCode::F12) {
         commands
             .spawn(Screenshot::primary_window())
-            .observe(save_to_disk("card_table_capture.png"));
+            .observe(save_to_disk("tabletop_capture.png"));
     }
 }
 
-fn drive_auto_screenshot(
+/// Puts the cursor at a design-space point, through the same fit as the stage.
+fn cursor_to(window: &mut Window, design: Vec2) {
+    let win = Vec2::new(window.width(), window.height());
+    let k = layout::fit_scale(win);
+    let offset = (win - Vec2::new(layout::DESIGN_W, layout::DESIGN_H) * k) * 0.5;
+    window.set_cursor_position(Some(offset + design * k));
+}
+
+/// Scripted drag: (start frame, from, to, release at the end?).
+fn drag_script(mode: &str) -> Vec<(u32, Vec2, Vec2, bool)> {
+    let tray = |i| Vec2::new(layout::tray_x(i, 6), layout::MID_Y);
+    let lane0 = Vec2::new(layout::lane_x(0), layout::YOU_ROW_Y);
+    if mode == "inspect" {
+        let enemy = Vec2::new(layout::lane_x(1), layout::ENEMY_ROW_Y);
+        return vec![(20, enemy, enemy, true)];
+    }
+    vec![
+        (20, tray(1), lane0, true),
+        (70, tray(2), lane0 + Vec2::new(10.0, -20.0), mode == "swap"),
+    ]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drive_auto_run(
     mut commands: Commands,
-    mut auto: ResMut<AutoScreenshot>,
-    mut interaction: ResMut<TableInteraction>,
-    cards: Query<(Entity, &table::CardEntity)>,
+    mut auto: ResMut<AutoRun>,
+    board: Res<Board>,
+    mut windows: Query<&mut Window>,
+    mut mouse: ResMut<ButtonInput<MouseButton>>,
+    mut actions: MessageWriter<BoardAction>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    if !auto.taken {
-        if let Some(target_idx) = auto.inspect_index {
-            if interaction.inspected.is_none() {
-                for (e, c) in &cards {
-                    if c.index == target_idx {
-                        interaction.inspected = Some(e);
-                        break;
-                    }
-                }
+    auto.frame += 1;
+    if let Some(mode) = auto.drag.clone() {
+        const STEPS: u32 = 24;
+        let f = auto.frame;
+        let Ok(mut window) = windows.single_mut() else {
+            return;
+        };
+        let script = drag_script(&mode);
+        let end = script.last().map_or(0, |s| s.0 + STEPS + 2);
+        for (start, from, to, release) in script {
+            if f == start {
+                cursor_to(&mut window, from);
+                mouse.press(MouseButton::Left);
+            } else if f > start && f <= start + STEPS {
+                let t = (f - start) as f32 / STEPS as f32;
+                cursor_to(&mut window, from.lerp(to, t));
+            } else if f == start + STEPS + 1 && release {
+                mouse.release(MouseButton::Left);
             }
         }
-        if auto.countdown > 0 {
-            auto.countdown -= 1;
+        if f <= end {
             return;
         }
+    }
+    if let Some(beats) = auto.walk {
+        match auto.frame {
+            10 => {
+                actions.write(BoardAction::AutoPlace);
+                return;
+            }
+            30 => {
+                actions.write(BoardAction::Fight);
+                actions.write(BoardAction::TogglePause);
+                return;
+            }
+            f if f > 30 => {
+                let (played, total) = board.beat_count();
+                let more = auto.stepped < beats && (played as u32) < total as u32;
+                if more || board.beat_in_flight() {
+                    if more && !board.beat_in_flight() {
+                        actions.write(BoardAction::Step);
+                        auto.stepped += 1;
+                    }
+                    return;
+                }
+                if auto.reset {
+                    auto.reset = false;
+                    actions.write(BoardAction::Reset);
+                    return;
+                }
+            }
+            _ => return,
+        }
+    }
+    if auto.settle > 0 {
+        auto.settle -= 1;
+    } else if !auto.taken {
         auto.taken = true;
         commands
             .spawn(Screenshot::primary_window())

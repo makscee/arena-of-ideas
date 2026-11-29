@@ -1,38 +1,154 @@
 use bevy::{
     asset::RenderAssetUsages,
-    camera::RenderTarget,
+    camera::{ImageRenderTarget, RenderTarget},
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
 };
 
-use crate::{cards::CardDef, materials::CardFrameMaterial};
+use crate::{
+    cards::CardDef,
+    materials::CardFrameMaterial,
+    rich_text::{self, Style},
+};
 
 pub const CARD_TEX_W: u32 = 640;
 pub const CARD_TEX_H: u32 = 896;
+
+/// Aperture rectangle on the 640×896 face (matches `card_frame.wgsl`).
+pub const PORT_CENTER_Y: f32 = 300.0;
+pub const PORT_W: f32 = 524.0;
+pub const PORT_H: f32 = 340.0;
 
 #[derive(Resource, Clone)]
 pub struct CardFonts {
     pub serif_regular: Handle<Font>,
     pub serif_bold: Handle<Font>,
+    /// DejaVu Sans Bold: the `◈ ✦ ◆ ◇ ▲ ↺` glyphs PT Serif lacks.
+    pub symbols: Handle<Font>,
 }
 
-/// Marker for offscreen card-face cameras; kept active briefly so fonts finish loading,
-/// then parked cleanly so idle GPU cost is zero.
+impl CardFonts {
+    /// Bevy 0.18 resolves a face by family + weight, so bold faces must ask for bold.
+    pub fn font(&self, face: &Handle<Font>, size: f32) -> TextFont {
+        let weight = if *face == self.serif_regular {
+            FontWeight::NORMAL
+        } else {
+            FontWeight::BOLD
+        };
+        TextFont {
+            font: face.clone(),
+            font_size: size,
+            weight,
+            ..default()
+        }
+    }
+}
+
+/// Offscreen card-face camera. It renders while `frames_remaining > 0`
+/// (fonts loading at startup, or a stat change), then parks so idle cost is zero.
 #[derive(Component)]
 pub struct CardFaceCamera {
     pub frames_remaining: u8,
 }
 
-/// Spawns an offscreen 640×896 render target + Bevy UI hierarchy for a single card face,
-/// returning the `Handle<Image>` sampled by the 3D card mesh.
-pub fn spawn_card_face_texture(
+impl CardFaceCamera {
+    /// Re-renders the face for a few frames (after its text changed).
+    pub fn wake(&mut self, camera: &mut Camera) {
+        self.frames_remaining = 4;
+        camera.is_active = true;
+    }
+}
+
+/// Entities of one rendered face that change during a battle.
+pub struct CardFace {
+    pub image: Handle<Image>,
+    pub camera: Entity,
+    pub hp_text: Entity,
+}
+
+const INK_DARK: Color = Color::srgb(0.11, 0.095, 0.08);
+const INK_MUTED: Color = Color::srgb(0.72, 0.66, 0.56);
+const BADGE_IVORY: Color = Color::srgb(0.98, 0.95, 0.88);
+const BADGE_SHADOW: Color = Color::srgba(0.05, 0.03, 0.02, 0.7);
+const EMBER: Color = Color::srgb(0.80, 0.31, 0.07);
+const AMBER: Color = Color::srgb(0.70, 0.43, 0.04);
+const COBALT_INDIGO: Color = Color::srgb(0.20, 0.25, 0.62);
+
+fn absolute(left: f32, top: f32, width: f32, height: f32) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(left),
+        top: Val::Px(top),
+        width: Val::Px(width),
+        height: Val::Px(height),
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        ..default()
+    }
+}
+
+fn badge_text(text: String, font: TextFont) -> impl Bundle {
+    (
+        Text::new(text),
+        font,
+        TextColor(BADGE_IVORY),
+        TextShadow {
+            offset: Vec2::new(0.0, 2.5),
+            color: BADGE_SHADOW,
+        },
+    )
+}
+
+/// Spawns the card's idea text as native `TextSpan` runs (R4 rich text).
+fn spawn_idea_text(parent: &mut ChildSpawnerCommands, def: &CardDef, fonts: &CardFonts) {
+    const BODY: f32 = 42.0;
+    let accent = def.primary.accent_linear();
+    let aura_ink = Color::linear_rgb(accent.x * 0.62, accent.y * 0.62, accent.z * 0.62);
+    let runs = rich_text::parse(def.idea_text);
+
+    parent
+        .spawn((
+            Text::default(),
+            fonts.font(&fonts.serif_regular, BODY),
+            TextColor(INK_DARK),
+            TextLayout::new_with_justify(Justify::Center),
+        ))
+        .with_children(|text| {
+            for run in runs {
+                let (font, size, color) = match run.style {
+                    Style::Plain => (&fonts.serif_regular, BODY, INK_DARK),
+                    Style::Trigger => (&fonts.serif_bold, BODY, INK_DARK),
+                    Style::Damage => (&fonts.serif_regular, BODY, EMBER),
+                    Style::Power => (&fonts.serif_bold, BODY, AMBER),
+                    Style::LaneAura | Style::TeamAura => (&fonts.serif_bold, BODY * 0.85, aura_ink),
+                    Style::Copied => (&fonts.serif_regular, BODY * 0.92, COBALT_INDIGO),
+                };
+                if let Some(glyph) = run.style.glyph() {
+                    // Glyph + narrow no-break space, so the mark never separates from its name.
+                    text.spawn((
+                        TextSpan::new(format!("{glyph}\u{202F}")),
+                        fonts.font(&fonts.symbols, BODY * 0.72),
+                        TextColor(color),
+                    ));
+                }
+                text.spawn((
+                    TextSpan::new(run.text),
+                    fonts.font(font, size),
+                    TextColor(color),
+                ));
+            }
+        });
+}
+
+/// Spawns an offscreen 640×896 render target + Bevy UI hierarchy for a single card face.
+pub fn spawn_card_face(
     commands: &mut Commands,
     images: &mut Assets<Image>,
     frame_materials: &mut Assets<CardFrameMaterial>,
     fonts: &CardFonts,
     def: &CardDef,
     order: isize,
-) -> Handle<Image> {
+) -> CardFace {
     let size = Extent3d {
         width: CARD_TEX_W,
         height: CARD_TEX_H,
@@ -49,7 +165,7 @@ pub fn spawn_card_face_texture(
         TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
     let image_handle = images.add(image);
 
-    let cam_entity = commands
+    let camera = commands
         .spawn((
             Camera2d,
             Camera {
@@ -64,11 +180,9 @@ pub fn spawn_card_face_texture(
         ))
         .id();
 
-    let color_left = def.primary.ink_linear();
-    let color_right = def.secondary.unwrap_or(def.primary).ink_linear();
     let frame_mat = frame_materials.add(CardFrameMaterial {
-        color_left,
-        color_right,
+        color_left: def.primary.ink_linear(),
+        color_right: def.secondary.unwrap_or(def.primary).ink_linear(),
         accent: def.primary.accent_linear(),
         flags: Vec4::new(
             if def.is_combined() { 1.0 } else { 0.0 },
@@ -78,14 +192,10 @@ pub fn spawn_card_face_texture(
         ),
     });
 
-    let ink_dark = Color::srgb(0.11, 0.095, 0.08);
-    let ink_muted = Color::srgb(0.70, 0.65, 0.56);
-    let badge_ivory = Color::srgb(0.97, 0.94, 0.87);
-    let badge_shadow = Color::srgba(0.05, 0.03, 0.02, 0.65);
-
+    let mut hp_text = Entity::PLACEHOLDER;
     commands
         .spawn((
-            UiTargetCamera(cam_entity),
+            UiTargetCamera(camera),
             Node {
                 width: Val::Px(CARD_TEX_W as f32),
                 height: Val::Px(CARD_TEX_H as f32),
@@ -95,187 +205,61 @@ pub fn spawn_card_face_texture(
             MaterialNode(frame_mat),
         ))
         .with_children(|root| {
-            // 1. Header Title (left-aligned inside header band y: 42..120)
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(64.0),
-                    top: Val::Px(40.0),
-                    width: Val::Px(430.0),
-                    height: Val::Px(80.0),
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                children![(
-                    Text::new(def.name),
-                    TextFont {
-                        font: fonts.serif_bold.clone(),
-                        font_size: 50.0,
-                        ..default()
-                    },
-                    TextColor(ink_dark),
-                )],
+            // Name, left in the header band
+            root.spawn(Node {
+                justify_content: JustifyContent::FlexStart,
+                ..absolute(62.0, 36.0, 330.0, 80.0)
+            })
+            .with_child((
+                Text::new(def.name),
+                fonts.font(&fonts.serif_bold, 47.0),
+                TextColor(INK_DARK),
             ));
 
-            // 2. Top-Right Tier Roman Numeral (centered on octagon at 552, 81)
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(502.0),
-                    top: Val::Px(29.0),
-                    width: Val::Px(100.0),
-                    height: Val::Px(100.0),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                children![(
-                    Text::new(def.tier.roman()),
-                    TextFont {
-                        font: fonts.serif_bold.clone(),
-                        font_size: 48.0,
-                        ..default()
-                    },
-                    TextColor(badge_ivory),
-                    TextShadow {
-                        offset: Vec2::new(0.0, 2.0),
-                        color: badge_shadow,
-                    },
-                )],
-            ));
+            // PWR on the sword-diamond, HP on the heater shield (header right)
+            root.spawn(absolute(401.0, 26.0, 90.0, 90.0))
+                .with_child(badge_text(def.pwr.to_string(), fonts.font(&fonts.serif_bold, 46.0)));
+            root.spawn(absolute(508.0, 26.0, 90.0, 90.0))
+                .with_children(|n| {
+                    hp_text = n
+                        .spawn(badge_text(def.hp.to_string(), fonts.font(&fonts.serif_bold, 46.0)))
+                        .id();
+                });
 
-            // 3. Combined card lineage on divider bar (y: 506..550) — omitted on mono-color cards
-            if let Some(lineage) = def.lineage {
-                root.spawn((
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Px(150.0),
-                        top: Val::Px(506.0),
-                        width: Val::Px(340.0),
-                        height: Val::Px(44.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    children![(
-                        Text::new(lineage),
-                        TextFont {
-                            font: fonts.serif_bold.clone(),
-                            font_size: 22.0,
-                            ..default()
-                        },
-                        TextColor(Color::srgb(0.16, 0.13, 0.09)),
-                    )],
-                ));
+            // Tier crest numeral on the divider
+            root.spawn(absolute(280.0, 470.0, 80.0, 72.0))
+                .with_child(badge_text(def.tier.roman().to_string(), fonts.font(&fonts.serif_bold, 28.0)));
+
+            // Fusion lineage either side of the crest: `SPORE [III] HOLLOW`
+            if let Some((left, right)) = def.lineage.and_then(|l| l.split_once(" × ")) {
+                for (x, name) in [(100.0, left), (360.0, right)] {
+                    root.spawn(absolute(x, 490.0, 180.0, 32.0)).with_child((
+                        Text::new(name),
+                        fonts.font(&fonts.serif_bold, 19.0),
+                        TextColor(Color::srgb(0.24, 0.19, 0.12)),
+                    ));
+                }
             }
 
-            // 4. Lower Idea Text Box — generous, mobile-legible human-readable mechanic
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(78.0),
-                    top: Val::Px(572.0),
-                    width: Val::Px(484.0),
-                    height: Val::Px(204.0),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                children![(
-                    Text::new(def.idea_text),
-                    TextFont {
-                        font: fonts.serif_regular.clone(),
-                        font_size: 40.0,
-                        ..default()
-                    },
-                    TextLayout::new_with_justify(Justify::Center),
-                    TextColor(ink_dark),
-                )],
-            ));
+            root.spawn(absolute(74.0, 556.0, 492.0, 268.0))
+                .with_children(|n| spawn_idea_text(n, def, fonts));
 
-            // 5. Bottom-Left PWR Numeral (centered on amber sword-diamond at 92, 810)
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(32.0),
-                    top: Val::Px(746.0),
-                    width: Val::Px(120.0),
-                    height: Val::Px(120.0),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                children![(
-                    Text::new(def.pwr.to_string()),
-                    TextFont {
-                        font: fonts.serif_bold.clone(),
-                        font_size: 66.0,
-                        ..default()
-                    },
-                    TextColor(badge_ivory),
-                    TextShadow {
-                        offset: Vec2::new(0.0, 3.0),
-                        color: badge_shadow,
-                    },
-                )],
-            ));
-
-            // 6. Bottom-Right HP Numeral (centered on ruby shield at 548, 810)
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(488.0),
-                    top: Val::Px(742.0),
-                    width: Val::Px(120.0),
-                    height: Val::Px(120.0),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                children![(
-                    Text::new(def.hp.to_string()),
-                    TextFont {
-                        font: fonts.serif_bold.clone(),
-                        font_size: 66.0,
-                        ..default()
-                    },
-                    TextColor(badge_ivory),
-                    TextShadow {
-                        offset: Vec2::new(0.0, 3.0),
-                        color: badge_shadow,
-                    },
-                )],
-            ));
-
-            // 7. Bottom-Center Creator Credit (sits cleanly in interrupted brass footer)
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(190.0),
-                    top: Val::Px(847.0),
-                    width: Val::Px(260.0),
-                    height: Val::Px(34.0),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                children![(
-                    Text::new(def.author),
-                    TextFont {
-                        font: fonts.serif_regular.clone(),
-                        font_size: 22.0,
-                        ..default()
-                    },
-                    TextColor(ink_muted),
-                )],
+            // Creator credit in the gap of the bottom frame
+            root.spawn(absolute(190.0, 856.0, 260.0, 30.0)).with_child((
+                Text::new(def.author),
+                fonts.font(&fonts.serif_regular, 20.0),
+                TextColor(INK_MUTED),
             ));
         });
 
-    image_handle
+    CardFace {
+        image: image_handle,
+        camera,
+        hp_text,
+    }
 }
 
-/// Deactivates the offscreen card-face UI cameras once fonts & frame shader have rendered,
-/// keeping runtime performance silky smooth.
+/// Parks offscreen card-face cameras once their frames have rendered.
 pub fn park_rendered_card_cameras(mut q: Query<(&mut Camera, &mut CardFaceCamera)>) {
     for (mut cam, mut tracker) in &mut q {
         if tracker.frames_remaining > 0 {
@@ -285,4 +269,13 @@ pub fn park_rendered_card_cameras(mut q: Query<(&mut Camera, &mut CardFaceCamera
             }
         }
     }
+}
+
+/// `UiScale` fits the overlay to the window but applies to every UI camera; card faces
+/// cancel it through their image target's scale factor so they always lay out at 640×896.
+pub fn card_target(image: Handle<Image>, ui_scale: f32) -> RenderTarget {
+    RenderTarget::Image(ImageRenderTarget {
+        handle: image,
+        scale_factor: 1.0 / ui_scale,
+    })
 }

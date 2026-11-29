@@ -6,29 +6,27 @@ Previous milestones are preserved in git history:
 - `v4-final` — Rust / Bevy / SpacetimeDB
 - `v5-final` — TypeScript / web-first battle kernel & mobile client
 
-## Milestone 0: The Card Table
+## Milestone 1: The 5-Lane Tabletop
 
-Before building a battle loop or meta-systems, v6 starts by settling the **Unit Card** itself as a tactile, collectible physical artifact with a live hot-reloading WGSL shader portrait.
-
-See [DESIGN.md](DESIGN.md) for the settled card specification.
+A 16:9 walnut table with 5 lanes per side: set your lanes in prep, then watch the fight play out beat by beat. Cards and the battle engine are placeholders for now (see [DESIGN.md](DESIGN.md), *What is live*).
 
 ## Run
 
 > **Build host (R6):** Always run Rust / Bevy builds and tests on **`m4`** (`ssh m4`), never on `m1`.
 
 ```sh
-cargo run
+CARGO_TARGET_DIR=~/Work/cache/arena-target cargo run
 ```
 
-For faster incremental rebuilds while iterating on Rust code:
-
-```sh
-cargo run --features fast-dev
-```
+For faster incremental rebuilds while iterating on Rust code, add `--features fast-dev`.
 
 ## Controls
 
-- **Hover** a card to tilt it in 3D and wake up its portrait shader
-- **Drag** a card to pick it up and move it around the desk
-- **Click** a card (or press **1–6**) to inspect it up close; **Click** empty desk or **Esc** to return
+- **Drag** a card from the tray (between the rows) into one of your lanes; drop on a filled lane to swap, anywhere else to send it back
+- **Fight** or **Space** starts the battle; **Space** pauses, **→** steps one beat, **1×/2× Speed** in the dock
+- **Reset** or **R** returns to prep with your lineup intact
+- **Click** a card to inspect it up close; **Click** again or **Esc** to put it back
 - **Edit** any file in `assets/shaders/portraits/*.wgsl` while the app is open to see the portrait hot-reload live
+- **F12** saves a screenshot
+
+Scripted captures (no mouse needed): `cargo run -- --screenshot out.png [--walk N] [--reset] [--drag hold|swap|inspect]`.

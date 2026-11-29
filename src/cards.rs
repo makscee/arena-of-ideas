@@ -80,6 +80,7 @@ pub struct CardDef {
     pub secondary: Option<CardColor>,
     /// Parent names shown on the divider for combined cards (e.g. "SPORE × HOLLOW").
     pub lineage: Option<&'static str>,
+    /// Card copy in the `rich_text` markup.
     pub idea_text: &'static str,
     pub pwr: u8,
     pub hp: u8,
@@ -94,7 +95,7 @@ impl CardDef {
     }
 }
 
-/// Starter showcase on Milestone 0's Card Table:
+/// Placeholder cards for the walk (real Foundation cards are slice 2):
 /// all 5 base colors plus Blightbloom (the combined fusion of Spore × Hollow).
 pub fn starter_cards() -> Vec<CardDef> {
     vec![
@@ -104,7 +105,7 @@ pub fn starter_cards() -> Vec<CardDef> {
             primary: CardColor::Gold,
             secondary: None,
             lineage: None,
-            idea_text: "The first hit I take each turn deals 0 damage.",
+            idea_text: "[t:Start of round:] Add [la:Shield ×1] to my lane.",
             pwr: 1,
             hp: 5,
             author: "by @maks",
@@ -117,7 +118,7 @@ pub fn starter_cards() -> Vec<CardDef> {
             primary: CardColor::Crimson,
             secondary: None,
             lineage: None,
-            idea_text: "Hits twice, but deals 1 damage to itself each time.",
+            idea_text: "[t:On strike:] Strike twice. Take [d:1 damage] per strike.",
             pwr: 3,
             hp: 2,
             author: "by @maks",
@@ -130,7 +131,7 @@ pub fn starter_cards() -> Vec<CardDef> {
             primary: CardColor::Cobalt,
             secondary: None,
             lineage: None,
-            idea_text: "At the start of battle, copy the ability of the enemy across from me.",
+            idea_text: "[t:Start of battle:] Copy the opposite enemy's [t:idea].",
             pwr: 2,
             hp: 4,
             author: "by @alex",
@@ -143,7 +144,7 @@ pub fn starter_cards() -> Vec<CardDef> {
             primary: CardColor::Emerald,
             secondary: None,
             lineage: None,
-            idea_text: "When I die, sprout a 1/1 Spore in my place.",
+            idea_text: "[t:On death:] Summon a 1/1 Spore here.",
             pwr: 1,
             hp: 3,
             author: "by @kai",
@@ -156,7 +157,7 @@ pub fn starter_cards() -> Vec<CardDef> {
             primary: CardColor::Violet,
             secondary: None,
             lineage: None,
-            idea_text: "Whenever any ally dies, I gain +2 Power.",
+            idea_text: "[t:When an ally dies:] Gain [p:+2 PWR] and add [ta:Hollow Oath].",
             pwr: 2,
             hp: 4,
             author: "by @vera",
@@ -169,7 +170,7 @@ pub fn starter_cards() -> Vec<CardDef> {
             primary: CardColor::Emerald,
             secondary: Some(CardColor::Violet),
             lineage: Some("SPORE × HOLLOW"),
-            idea_text: "When an ally dies, sprout a 2/2 Spore with its ability.",
+            idea_text: "[t:When an ally dies:] Summon a 2/2 Spore with its [t:idea].",
             pwr: 2,
             hp: 5,
             author: "by @maks",
@@ -178,6 +179,9 @@ pub fn starter_cards() -> Vec<CardDef> {
         },
     ]
 }
+
+/// The walk's fixed enemy team, by index into `starter_cards()`; lane 5 stays empty.
+pub const ENEMY_TEAM: [Option<usize>; 5] = [Some(1), Some(5), Some(3), Some(0), None];
 
 #[cfg(test)]
 mod tests {
@@ -202,5 +206,20 @@ mod tests {
             .collect();
         assert_eq!(single_colors.len(), 5);
         assert!(cards.iter().any(|c| c.is_combined() && c.lineage.is_some()));
+    }
+
+    #[test]
+    fn card_copy_is_valid_markup() {
+        for c in starter_cards() {
+            let text = crate::rich_text::plain_text(c.idea_text);
+            assert!(!text.contains('['), "{}: unparsed markup in {text:?}", c.name);
+        }
+    }
+
+    #[test]
+    fn enemy_team_points_at_real_cards() {
+        let n = starter_cards().len();
+        assert!(ENEMY_TEAM.iter().flatten().all(|&i| i < n));
+        assert!(ENEMY_TEAM.iter().any(|s| s.is_none()), "one empty socket stays visible");
     }
 }
