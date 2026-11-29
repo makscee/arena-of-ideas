@@ -69,13 +69,15 @@ fn placeholders() -> Vec<UnitSpec> {
             Trigger::StartOfBattle,
             Effect::CopyIdea {
                 from: Target::Opposite,
+                mode: CopyMode::Append,
             },
         ),
         u("Spore", 1, 3).with(
             Trigger::OnDeath,
             Effect::Summon {
                 unit: Box::new(spore_seed),
-                inherit: false,
+                inherit: Inherit::No,
+                at: SummonAt::MyLane,
             },
         ),
         u("Hollow", 2, 4)
@@ -98,7 +100,8 @@ fn placeholders() -> Vec<UnitSpec> {
             Trigger::AllyDeath,
             Effect::Summon {
                 unit: Box::new(u("Spore", 2, 2)),
-                inherit: true,
+                inherit: Inherit::Any,
+                at: SummonAt::MyLane,
             },
         ),
     ]
@@ -237,7 +240,8 @@ fn base_with_guard() -> UnitSpec {
         Trigger::StartOfBattle,
         Effect::Summon {
             unit: Box::new(u("Guard", 1, 3)),
-            inherit: false,
+            inherit: Inherit::No,
+                at: SummonAt::MyLane,
         },
     )
 }
@@ -288,7 +292,8 @@ fn every_buried_unit_still_triggers() {
             Trigger::StartOfBattle,
             Effect::Summon {
                 unit: Box::new(u("Sprout", 1, 1)),
-                inherit: false,
+                inherit: Inherit::No,
+                at: SummonAt::MyLane,
             },
         )
         .with(
@@ -333,7 +338,8 @@ fn on_death_summons_land_in_the_lane_it_died_in() {
         Trigger::OnDeath,
         Effect::Summon {
             unit: Box::new(u("Spore", 1, 1)),
-            inherit: false,
+            inherit: Inherit::No,
+                at: SummonAt::MyLane,
         },
     );
     let b = fight(&lanes([(3, u("Hitter", 1, 30))]), &lanes([(2, spore)]));
@@ -442,7 +448,8 @@ fn lane_auras_linger_on_an_empty_lane() {
             Trigger::OnDeath,
             Effect::Summon {
                 unit: Box::new(u("Heir", 1, 5)),
-                inherit: false,
+                inherit: Inherit::No,
+                at: SummonAt::MyLane,
             },
         );
     let b = fight(&lanes([(0, warden)]), &lanes([(0, u("Hitter", 4, 50))]));
@@ -511,7 +518,7 @@ fn team_auras_cover_the_whole_row() {
     let hex = u("Hex", 1, 99).with(
         Trigger::StartOfBattle,
         Effect::AddTeamAura {
-            aura: AuraSpec::new("Ward", None, vec![AuraHook::Reduce(1)]),
+            aura: AuraSpec::new("Ward", None, vec![AuraHook::Reduce { by: 1, min: 0 }]),
             place: TeamPlace::Theirs,
         },
     );
@@ -791,6 +798,7 @@ fn copying_stops_at_the_line_cap() {
             Trigger::StartOfRound,
             Effect::CopyIdea {
                 from: Target::Opposite,
+                mode: CopyMode::Append,
             },
         );
         m = m.with(
@@ -849,7 +857,8 @@ fn a_zero_damage_round_starts_fatigue_early_and_it_only_hits_the_top() {
         Trigger::StartOfBattle,
         Effect::Summon {
             unit: Box::new(u("Guard", 0, 3)),
-            inherit: false,
+            inherit: Inherit::No,
+                at: SummonAt::MyLane,
         },
     );
     let b = fight(&lanes([(0, base)]), &lanes([(0, u("Pacifist", 0, 10))]));
@@ -870,7 +879,8 @@ fn an_in_step_loop_hits_the_chain_cap() {
         Trigger::OnDeath,
         Effect::Summon {
             unit: Box::new(u("Seed", 0, 1)),
-            inherit: true,
+            inherit: Inherit::Any,
+                at: SummonAt::MyLane,
         },
     );
     let scourge = u("Scourge", 0, 100).with(
@@ -897,7 +907,8 @@ fn endless_spores_still_end() {
         Trigger::OnDeath,
         Effect::Summon {
             unit: Box::new(u("Spore", 1, 1)),
-            inherit: true,
+            inherit: Inherit::Any,
+                at: SummonAt::MyLane,
         },
     );
     let team: Team = std::array::from_fn(|_| Some(spore.clone()));
@@ -950,4 +961,271 @@ fn sample_trace_of_the_walk_teams() {
         b.events.last(),
         Some(BattleEvent::BattleEnd { .. })
     ));
+}
+
+// --- the foundation cards' rulings (DESIGN.md → "Foundation cards") ---------------------------
+
+fn card(name: &str) -> UnitSpec {
+    crate::cards::foundation_cards()
+        .into_iter()
+        .find(|c| c.name == name)
+        .unwrap_or_else(|| panic!("no card {name}"))
+        .unit_spec()
+}
+
+/// Hits every top on the other side for 1 at the start of each round (kills on cue).
+fn bomber() -> UnitSpec {
+    u("Bomber", 0, 99).with(
+        Trigger::StartOfRound,
+        Effect::Damage {
+            to: Target::EnemyTops,
+            amount: 1,
+        },
+    )
+}
+
+/// (round, side, lane, height, name) of every summon.
+fn summons(b: &Battle) -> Vec<(u32, Side, usize, usize, String)> {
+    let mut round = 0;
+    let mut out = Vec::new();
+    for e in &b.events {
+        match e {
+            BattleEvent::RoundStart { round: r, .. } => round = *r,
+            BattleEvent::Summoned { unit, height, .. } => {
+                out.push((round, unit.side, unit.lane, *height, unit.name.clone()))
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+#[test]
+fn beastmaster_summons_in_rounds_1_to_3_only() {
+    let b = fight(
+        &lanes([(0, card("Beastmaster"))]),
+        &lanes([(0, u("Dummy", 0, 99))]),
+    );
+    let wolves = summons(&b);
+    assert_eq!(
+        wolves.iter().map(|s| (s.0, s.3)).collect::<Vec<_>>(),
+        vec![(1, 1), (2, 2), (3, 3)],
+        "one Wolf in front each round 1–3, stacking up:\n{}",
+        b.log().join("\n")
+    );
+}
+
+#[test]
+fn pack_leader_wolves_strike_twice() {
+    let b = fight(
+        &lanes([(0, card("Pack Leader"))]),
+        &lanes([(0, u("Dummy", 0, 99))]),
+    );
+    let r1: Vec<_> = strikes(&b)
+        .into_iter()
+        .filter(|s| s.0 == 1 && s.1 == Side::You)
+        .collect();
+    assert_eq!(r1.len(), 2, "the round-1 Wolf strikes twice");
+}
+
+#[test]
+fn necromancer_raises_once_per_round_in_the_dead_allys_lane() {
+    let you = lanes([
+        (0, card("Necromancer")),
+        (1, u("A", 0, 1)),
+        (2, u("B", 0, 1)),
+    ]);
+    let b = fight(&you, &lanes([(3, bomber())]));
+    let raised = summons(&b);
+    let r1: Vec<_> = raised.iter().filter(|s| s.0 == 1).collect();
+    assert_eq!(r1.len(), 1, "A and B die together; one Skeleton:\n{}", b.log().join("\n"));
+    assert_eq!((r1[0].1, r1[0].2, r1[0].4.as_str()), (Side::You, 1, "Skeleton"));
+    assert!(raised.iter().any(|s| s.0 == 2), "the limit resets next round");
+}
+
+#[test]
+fn two_necromancers_each_raise_their_own_skeleton() {
+    let you = lanes([
+        (0, card("Necromancer")),
+        (2, u("A", 0, 1)),
+        (4, card("Necromancer")),
+    ]);
+    let b = fight(&you, &lanes([(3, bomber())]));
+    let r1: Vec<_> = summons(&b)
+        .into_iter()
+        .filter(|s| s.0 == 1)
+        .map(|s| (s.2, s.3))
+        .collect();
+    assert_eq!(r1, vec![(2, 0), (2, 1)], "two Skeletons stack in lane 3");
+}
+
+#[test]
+fn dragon_egg_hatches_in_its_lane() {
+    let b = fight(
+        &lanes([(2, card("Dragon Egg"))]),
+        &lanes([(2, u("Hitter", 2, 99))]),
+    );
+    assert!(b.events.iter().any(|e| matches!(e,
+        BattleEvent::Summoned { unit, height: 0, pwr: 3, hp: 2, .. }
+            if unit.name == "Dragon" && unit.lane == 2)));
+}
+
+#[test]
+fn lich_raises_a_skeleton_in_front_with_the_printed_idea_which_fires_at_once() {
+    let b = fight(
+        &lanes([(0, card("Lich"))]),
+        &lanes([(0, card("Archer")), (1, u("Wall", 0, 50))]),
+    );
+    assert!(b.events.iter().any(|e| matches!(e,
+        BattleEvent::Summoned { unit, height: 1, inherited_from: Some(from), .. }
+            if unit.name == "Skeleton" && unit.lane == 0 && from == "Archer")));
+    let raised = pos(&b, |e| matches!(e, BattleEvent::Summoned { .. }));
+    assert!(
+        b.events[raised..].iter().any(|e| matches!(e,
+            BattleEvent::Damaged { unit, cause: Cause::Ability, .. } if unit.name == "Wall")),
+        "the Skeleton's copied Start of battle line fires at once:\n{}",
+        b.log().join("\n")
+    );
+}
+
+#[test]
+fn only_printed_ideas_are_copied() {
+    // Lich killing a Mimic (a copy idea) raises a plain Skeleton.
+    let b = fight(
+        &lanes([(0, u("Brute", 9, 99)), (1, card("Lich"))]),
+        &lanes([(0, card("Mimic")), (1, u("Wall", 0, 50))]),
+    );
+    assert!(b.events.iter().any(|e| matches!(e,
+        BattleEvent::Summoned { unit, inherited_from: None, .. } if unit.name == "Skeleton")));
+    // Mimic facing a Lich, or another Mimic, keeps its own idea.
+    for foe in ["Lich", "Mimic"] {
+        let b = fight(&lanes([(0, card("Mimic"))]), &lanes([(0, card(foe))]));
+        assert_eq!(
+            count(&b, |e| matches!(e, BattleEvent::IdeaCopied { .. })),
+            0,
+            "{foe}"
+        );
+    }
+}
+
+#[test]
+fn mimic_replaces_its_idea_and_a_copied_start_of_battle_fires_at_once() {
+    let b = fight(&lanes([(0, card("Mimic"))]), &lanes([(0, card("Knight"))]));
+    assert!(b.events.iter().any(|e| matches!(e,
+        BattleEvent::IdeaCopied { unit, from, lines: 1 } if unit.name == "Mimic" && from == "Knight")));
+    assert!(b.events.iter().any(|e| matches!(e,
+        BattleEvent::AuraAdded { scope: AuraScope::Lane { side: Side::You, lane: 0 }, charges_after: Some(2), .. })));
+    assert_eq!(
+        count(&b, |e| matches!(e, BattleEvent::Triggered { unit, inherited_from: None, .. }
+            if unit.name == "Mimic")),
+        1,
+        "its own copy line fires once, then the idea is Knight's"
+    );
+}
+
+#[test]
+fn apprentice_copies_the_first_dead_ally_then_keeps_that_idea() {
+    let you = lanes([
+        (0, card("Apprentice")),
+        (1, card("Knight")),
+        (2, card("Archer")),
+    ]);
+    let b = fight(&you, &lanes([(3, bomber())]));
+    let copies: Vec<&str> = b
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            BattleEvent::IdeaCopied { unit, from, .. } if unit.name == "Apprentice" => {
+                Some(from.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(copies.len(), 1, "{}", b.log().join("\n"));
+    let copied = pos(&b, |e| matches!(e, BattleEvent::IdeaCopied { .. }));
+    assert!(b.events[copied..].iter().any(|e| matches!(e,
+        BattleEvent::AuraAdded { scope: AuraScope::Lane { side: Side::You, lane: 0 }, .. }
+            | BattleEvent::Damaged { cause: Cause::Ability, .. })),
+        "the copied Start of battle line fires at once");
+}
+
+#[test]
+fn armor_keeps_a_strike_at_least_1_and_ends_with_the_captain() {
+    let you = lanes([(0, card("Captain")), (1, u("Private", 0, 40))]);
+    let enemy = lanes([(0, u("Brute", 3, 99)), (1, u("Poker", 1, 99))]);
+    let b = fight(&you, &enemy);
+    let hits: Vec<(String, i32)> = b
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            BattleEvent::Damaged {
+                unit,
+                amount,
+                cause: Cause::Strike,
+                ..
+            } if unit.side == Side::You => Some((unit.name.clone(), *amount)),
+            _ => None,
+        })
+        .take(3)
+        .collect();
+    assert_eq!(
+        hits,
+        vec![("Captain".into(), 2), ("Private".into(), 1), ("Captain".into(), 2)],
+        "3 → 2, and 1 stays 1"
+    );
+    let ended = pos(&b, |e| matches!(e, BattleEvent::AuraEnded { aura, .. } if aura == "Armor"));
+    assert!(b.events[ended..].iter().any(|e| matches!(e,
+        BattleEvent::Damaged { unit, amount: 3, cause: Cause::Strike, .. } if unit.name == "Private")));
+}
+
+#[test]
+fn two_captains_give_one_armor_that_lasts_while_either_lives() {
+    let you = lanes([(0, card("Captain")), (1, card("Captain")), (4, u("Private", 0, 90))]);
+    let enemy = lanes([(0, u("Brute", 9, 99))]);
+    let b = fight(&you, &enemy);
+    let first = pos(&b, |e| matches!(e, BattleEvent::Died { unit, .. } if unit.name == "Captain"));
+    // Still one Armor reducing by 1 after the first Captain falls.
+    assert!(!b.events[..=first + 1].iter().any(|e| matches!(e, BattleEvent::AuraEnded { .. })));
+    assert_eq!(count(&b, |e| matches!(e, BattleEvent::AuraEnded { .. })), 1);
+    assert!(b.events.iter().all(|e| !matches!(e,
+        BattleEvent::Prevented { prevented, .. } if *prevented > 1)), "no double Armor");
+}
+
+#[test]
+fn vengeance_rallies_once_per_round_and_two_reapers_do_not_double_it() {
+    let you = lanes([
+        (0, card("Reaper")),
+        (1, u("A", 0, 1)),
+        (2, u("B", 0, 1)),
+        (3, card("Reaper")),
+    ]);
+    let b = fight(&you, &lanes([(4, bomber())]));
+    let r2 = pos(&b, |e| matches!(e, BattleEvent::RoundStart { round: 2, .. }));
+    let rallies = b.events[..r2]
+        .iter()
+        .filter(|e| matches!(e, BattleEvent::AuraUsed { aura, .. } if aura == "Vengeance"))
+        .count();
+    assert_eq!(rallies, 1, "{}", b.log().join("\n"));
+}
+
+#[test]
+fn start_of_battle_goes_lane_by_lane_yours_first() {
+    // Your Archer in lane 1 fires before the enemy Knight across from it shields;
+    // ability damage goes past Shield anyway.
+    let b = fight(&lanes([(0, card("Archer"))]), &lanes([(0, card("Knight"))]));
+    let archer = pos(&b, |e| matches!(e, BattleEvent::Triggered { unit, .. } if unit.name == "Archer"));
+    let knight = pos(&b, |e| matches!(e, BattleEvent::Triggered { unit, .. } if unit.name == "Knight"));
+    assert!(archer < knight);
+    assert!(b.events.iter().any(|e| matches!(e,
+        BattleEvent::Damaged { unit, hp_after: 1, cause: Cause::Ability, .. } if unit.name == "Knight")));
+}
+
+#[test]
+fn shield_blocks_before_armor_so_armor_is_not_used() {
+    let you = lanes([(0, card("Knight")), (1, card("Captain"))]);
+    let b = fight(&you, &lanes([(0, u("Brute", 3, 99))]));
+    let first_hit = pos(&b, |e| matches!(e, BattleEvent::Strike { attacker, .. } if attacker.side == Side::Enemy));
+    let next = &b.events[first_hit..first_hit + 4];
+    assert!(next.iter().any(|e| matches!(e, BattleEvent::Prevented { aura, prevented: 3, .. } if aura == "Shield")));
+    assert!(!next.iter().any(|e| matches!(e, BattleEvent::Prevented { aura, .. } if aura == "Armor")));
 }
