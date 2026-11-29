@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use bevy::{
     app::AppExit,
+    diagnostic::FrameTimeDiagnosticsPlugin,
     prelude::*,
     render::view::screenshot::{Screenshot, save_to_disk},
     window::WindowResolution,
@@ -16,7 +17,9 @@ use card_ui::park_rendered_card_cameras;
 use materials::{
     CardFrameMaterial, CardSurfaceMaterial, DeskMaterial, PortraitMaterial, ShadowMaterial,
 };
-use table::{TableInteraction, animate_cards, handle_table_input, setup_table};
+use table::{
+    TableInteraction, animate_cards, handle_table_input, setup_table, update_fps_text,
+};
 
 #[derive(Resource)]
 struct AutoScreenshot {
@@ -67,6 +70,7 @@ fn main() {
         ..default()
     }))
     .add_plugins((
+        FrameTimeDiagnosticsPlugin::default(),
         UiMaterialPlugin::<CardFrameMaterial>::default(),
         MaterialPlugin::<CardSurfaceMaterial>::default(),
         MaterialPlugin::<PortraitMaterial>::default(),
@@ -80,8 +84,8 @@ fn main() {
         Update,
         (
             park_rendered_card_cameras,
-            handle_table_input,
-            animate_cards,
+            (handle_table_input, animate_cards).chain(),
+            update_fps_text,
             manual_screenshot,
         ),
     );
