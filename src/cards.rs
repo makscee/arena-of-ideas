@@ -668,6 +668,16 @@ fn engine_trigger(t: Trigger) -> Option<engine::Trigger> {
     })
 }
 
+/// The card a summoned unit shows: its token, saying "Strikes twice." when it does
+/// (a Pack Leader's Wolf; a Beastmaster's stays blank).
+pub fn summon_card(name: &str, strikes: u32) -> Option<CardDef> {
+    let mut def = TOKENS.map(token_card).into_iter().find(|d| d.name == name)?;
+    if strikes >= 2 {
+        def.idea_text = "Strikes twice.";
+    }
+    Some(def)
+}
+
 pub fn token_spec(token: Token, strikes_twice: bool) -> engine::UnitSpec {
     let c = token_card(token);
     engine::UnitSpec::new(c.name, c.pwr as i32, c.hp as i32).strikes(if strikes_twice {
@@ -1005,5 +1015,27 @@ mod tests {
             "one empty socket stays visible"
         );
         assert_eq!(foundation_cards()[ENEMY_TEAM[1].unwrap()].name, "Lich");
+    }
+
+    #[test]
+    fn a_pack_leader_wolf_says_it_strikes_twice_and_a_beastmaster_wolf_stays_blank() {
+        let spec = |n: &str| by_name(n).unit_spec();
+        let summoned_wolf = |leader: &str| -> CardDef {
+            let you: engine::Team = [Some(spec(leader)), None, None, None, None];
+            let dummy = engine::UnitSpec::new("Dummy", 0, 99);
+            let enemy: engine::Team = [Some(dummy), None, None, None, None];
+            let b = engine::fight(&you, &enemy);
+            b.events
+                .iter()
+                .find_map(|e| match e {
+                    engine::BattleEvent::Summoned { unit, strikes, .. } if unit.name == "Wolf" => {
+                        summon_card(&unit.name, *strikes)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{leader} summons a Wolf"))
+        };
+        assert_eq!(summoned_wolf("Pack Leader").idea_text, "Strikes twice.");
+        assert_eq!(summoned_wolf("Beastmaster").idea_text, "");
     }
 }

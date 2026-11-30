@@ -435,6 +435,8 @@ pub enum BattleEvent {
         hp: i32,
         /// Where the inherited idea came from, when it inherited one.
         inherited_from: Option<String>,
+        /// Strikes per turn (a Pack Leader's Wolf strikes twice).
+        strikes: u32,
     },
     AuraAdded {
         scope: AuraScope,
@@ -949,6 +951,7 @@ impl Sim {
                     pwr: new.pwr,
                     hp: new.hp,
                     inherited_from: origin,
+                    strikes: new.strikes,
                 });
                 let snap = self.snap(side, lane, &new);
                 self.rows[side.idx()].lanes[lane].push(new);
@@ -1449,12 +1452,16 @@ impl fmt::Display for BattleEvent {
                 pwr,
                 hp,
                 inherited_from,
+                strikes,
             } => {
                 write!(
                     f,
                     "{unit} {pwr}/{hp} is summoned on top (stack {})",
                     height + 1
                 )?;
+                if *strikes > 1 {
+                    write!(f, ", strikes {strikes}×")?;
+                }
                 match inherited_from {
                     Some(from) => write!(f, " with {from}'s idea"),
                     None => Ok(()),
