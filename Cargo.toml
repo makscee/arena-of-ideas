@@ -7,6 +7,10 @@ description = "Arena of Ideas — shader-driven collectible unit cards"
 [dependencies]
 bevy = { version = "0.18", features = ["file_watcher"] }
 
+[dev-dependencies]
+# Same naga as Bevy's wgpu: the tests parse and validate every portrait shader.
+naga = { version = "27", features = ["wgsl-in"] }
+
 [features]
 default = []
 fast-dev = ["bevy/dynamic_linking"]

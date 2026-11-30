@@ -4,7 +4,7 @@ struct CardFrameUniforms {
     color_left: vec4<f32>,
     color_right: vec4<f32>,
     accent: vec4<f32>,
-    // x = is_dual (0 or 1), y = emblem_kind (0..4), z = seed, w = unused
+    // x = is_dual (0 or 1), y = color index (0..4), z = paper seed, w = unused
     flags: vec4<f32>,
 };
 
@@ -101,194 +101,159 @@ fn paper_color(px: vec2<f32>, base: vec3<f32>) -> vec3<f32> {
     return base * (1.0 + fine * 0.035 + fiber * 0.030 + cloud * 0.045);
 }
 
+// Council R4 anatomy on a 640 x 896 (5:7) face, y down:
+//   header band y 36..116 (name left, PWR sword-diamond + HP heater shield right)
+//   recessed shader aperture y 130..470
+//   divider ribbon y 486..526 with the tier crest centred on it
+//   idea text box y 542..838, creator credit at y 871 in the gap of the double frame
+const HDR_C: vec2<f32> = vec2<f32>(320.0, 76.0);
+const PORT_C: vec2<f32> = vec2<f32>(320.0, 300.0);
+const PORT_HALF: vec2<f32> = vec2<f32>(262.0, 170.0);
+const DIV_C: vec2<f32> = vec2<f32>(320.0, 506.0);
+const BOX_C: vec2<f32> = vec2<f32>(320.0, 690.0);
+const PWR_C: vec2<f32> = vec2<f32>(446.0, 72.0);
+const HP_C: vec2<f32> = vec2<f32>(553.0, 74.0);
+
+fn fill(d: f32) -> f32 {
+    return 1.0 - smoothstep(-1.0, 1.0, d);
+}
+
+fn stroke(d: f32, w: f32) -> f32 {
+    return 1.0 - smoothstep(w * 0.5, w * 0.5 + 1.4, abs(d));
+}
+
 @fragment
 fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     let uv = in.uv;
     let px = uv * vec2<f32>(W, H);
     let center = vec2<f32>(W * 0.5, H * 0.5);
 
-    // 1. Outer card silhouette
+    // 1. Rounded SDF outer stock
     let d_card = sd_rounded_box(px - center, vec2<f32>(W * 0.5 - 2.0, H * 0.5 - 2.0), 28.0);
     let card_alpha = 1.0 - smoothstep(-1.2, 1.2, d_card);
     if (card_alpha <= 0.001) {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
 
-    // 2. Marbled inked card stock border (1-color or smooth dual-color fusion)
+    // 2. Marbled ink stock (one color, or two colors flowing left -> right on fusions)
     let warp_a = fbm(px * 0.0085 + vec2<f32>(u.flags.z * 3.7, 1.9));
     let warp_b = fbm(px * 0.014 + vec2<f32>(warp_a * 2.4, -warp_a * 1.8));
     let blend_t = smoothstep(0.28, 0.72, uv.x + (warp_b - 0.5) * 0.22);
     let ink_base = mix(u.color_left.rgb, u.color_right.rgb, blend_t * u.flags.x);
-    let marble_shade = 0.72 + 0.50 * warp_b;
+    let marble_shade = 0.70 + 0.52 * warp_b;
     let grain = (hash21(px * 0.85) - 0.5) * 0.03;
     var col = ink_base * marble_shade + vec3<f32>(grain);
+    col = mix(col, col * 0.6, smoothstep(-22.0, -2.0, d_card) * 0.55);
 
-    // Subtle dark edge vignette around the outer card perimeter
-    let edge_shade = smoothstep(-24.0, -2.0, d_card);
-    col = mix(col, col * 0.62, edge_shade * 0.55);
-
-    // Antique brass & archival paper palette (authored in sRGB, converted to linear)
-    let brass_light = srgb(vec3<f32>(0.85, 0.74, 0.49));
+    // Antique brass & archival paper palette (authored in sRGB)
+    let brass_light = srgb(vec3<f32>(0.88, 0.77, 0.52));
     let brass_mid = srgb(vec3<f32>(0.68, 0.56, 0.33));
-    let brass_dark = srgb(vec3<f32>(0.34, 0.27, 0.15));
-    let brass_grad = mix(brass_light, brass_mid, clamp(uv.y * 0.7 + uv.x * 0.3, 0.0, 1.0));
-    let paper_ivory = srgb(vec3<f32>(0.92, 0.89, 0.82));
-    let paper_warm = srgb(vec3<f32>(0.89, 0.85, 0.77));
+    let brass_dark = srgb(vec3<f32>(0.30, 0.23, 0.12));
+    // Directional bevel: lit from the top-left lamp, falling off to the bottom-right
+    let light_t = clamp(uv.y * 0.65 + uv.x * 0.35, 0.0, 1.0);
+    let brass_grad = mix(brass_light, brass_mid, light_t);
+    let paper_ivory = srgb(vec3<f32>(0.93, 0.90, 0.83));
+    let paper_warm = srgb(vec3<f32>(0.89, 0.85, 0.76));
 
-    // 3. Outer architectural double brass frame (cleanly interrupted behind bottom-center creator credit)
-    let d_outer = sd_chamfer_box(px - center, vec2<f32>(W * 0.5 - 24.0, H * 0.5 - 24.0), 12.0);
-    let d_inner = sd_chamfer_box(px - center, vec2<f32>(W * 0.5 - 33.0, H * 0.5 - 33.0), 10.0);
-    let credit_gap = 1.0 - (step(842.0, px.y) * (1.0 - smoothstep(76.0, 92.0, abs(px.x - 320.0))));
-    let outer_stroke = (1.0 - smoothstep(0.8, 2.2, abs(d_outer))) * credit_gap;
-    let inner_stroke = (1.0 - smoothstep(0.6, 1.8, abs(d_inner))) * credit_gap;
-    col = mix(col, brass_grad, outer_stroke * 0.92);
-    col = mix(col, brass_grad * 0.88, inner_stroke * 0.72);
+    // 3. Beveled double antique-brass frame, interrupted behind the creator credit
+    let credit_gap = 1.0 - step(850.0, px.y) * (1.0 - smoothstep(78.0, 92.0, abs(px.x - 320.0)));
+    let d_outer = sd_chamfer_box(px - center, vec2<f32>(W * 0.5 - 18.0, H * 0.5 - 18.0), 12.0);
+    let d_inner = sd_chamfer_box(px - center, vec2<f32>(W * 0.5 - 27.0, H * 0.5 - 27.0), 10.0);
+    // Shadow side of each line sits toward the card centre, so the rails read as raised.
+    col = mix(col, brass_dark * 0.6, stroke(d_outer + 2.2, 1.6) * 0.55 * credit_gap);
+    col = mix(col, brass_grad, stroke(d_outer, 3.0) * credit_gap);
+    col = mix(col, brass_dark * 0.6, stroke(d_inner + 1.8, 1.2) * 0.45 * credit_gap);
+    col = mix(col, brass_grad * 0.9, stroke(d_inner, 1.8) * 0.85 * credit_gap);
 
-    // 4. Header parchment bar (y: 42..120, x: 46..562)
-    let hdr_center = vec2<f32>(304.0, 81.0);
-    let d_hdr = sd_chamfer_box(px - hdr_center, vec2<f32>(258.0, 39.0), 8.0);
-    let hdr_fill = 1.0 - smoothstep(-1.0, 1.0, d_hdr);
-    let hdr_paper = paper_color(px, paper_ivory);
-    let hdr_inner_vig = smoothstep(-14.0, 0.0, d_hdr) * 0.08;
-    col = mix(col, hdr_paper * (1.0 - hdr_inner_vig), hdr_fill);
-    let hdr_border = 1.0 - smoothstep(0.8, 2.2, abs(d_hdr));
-    col = mix(col, brass_dark, (1.0 - smoothstep(1.8, 3.6, abs(d_hdr))) * 0.55);
-    col = mix(col, brass_grad, hdr_border);
+    // 4. Header parchment band
+    let d_hdr = sd_chamfer_box(px - HDR_C, vec2<f32>(266.0, 40.0), 8.0);
+    col = mix(col, brass_dark, (1.0 - smoothstep(1.6, 4.0, abs(d_hdr))) * 0.55);
+    col = mix(col, paper_color(px, paper_ivory) * (1.0 - smoothstep(-14.0, 0.0, d_hdr) * 0.08), fill(d_hdr));
+    col = mix(col, brass_grad, stroke(d_hdr, 2.4));
 
-    // 5. Divider ribbon (y: 506..550, x: 46..594)
-    let div_center = vec2<f32>(320.0, 528.0);
-    let d_div = sd_chamfer_box(px - div_center, vec2<f32>(274.0, 22.0), 10.0);
-    let div_fill = 1.0 - smoothstep(-1.0, 1.0, d_div);
-    let div_paper = paper_color(px, paper_warm);
-    col = mix(col, div_paper, div_fill);
-    let div_border = 1.0 - smoothstep(0.7, 2.0, abs(d_div));
-    col = mix(col, brass_grad, div_border * 0.95);
-
-    // Subtle decorative hairline ticks inside divider
-    let div_mid_y = abs(px.y - 528.0);
+    // 5. Divider ribbon
+    let d_div = sd_chamfer_box(px - DIV_C, vec2<f32>(266.0, 20.0), 9.0);
+    col = mix(col, paper_color(px, paper_warm), fill(d_div));
+    col = mix(col, brass_grad, stroke(d_div, 2.2));
+    let rule = 1.0 - smoothstep(0.5, 1.5, abs(px.y - DIV_C.y));
     if (u.flags.x > 0.5) {
-        // Dual-color fusion: fine brass rules flanking centered lineage text
-        let left_rule = step(74.0, px.x) * step(px.x, 178.0) * (1.0 - smoothstep(0.5, 1.6, div_mid_y));
-        let right_rule = step(462.0, px.x) * step(px.x, 566.0) * (1.0 - smoothstep(0.5, 1.6, div_mid_y));
-        col = mix(col, brass_mid, (left_rule + right_rule) * 0.75);
+        // Fusion: parent names sit left and right of the crest; short rules toward the ends.
+        let rules = step(70.0, px.x) * step(px.x, 100.0) + step(540.0, px.x) * step(px.x, 570.0);
+        col = mix(col, brass_mid, rules * rule * 0.8);
     } else {
-        // Mono-color card: clean hairline + centered geometric color emblem (no "Idea" text)
-        let left_rule = step(74.0, px.x) * step(px.x, 286.0) * (1.0 - smoothstep(0.5, 1.6, div_mid_y));
-        let right_rule = step(354.0, px.x) * step(px.x, 566.0) * (1.0 - smoothstep(0.5, 1.6, div_mid_y));
-        col = mix(col, brass_mid, (left_rule + right_rule) * 0.78);
-
-        let ep = px - vec2<f32>(320.0, 528.0);
-        let d_emblem = sd_diamond(ep, 11.0);
-        let emb_fill = 1.0 - smoothstep(-1.0, 1.0, d_emblem);
-        let emb_rim = 1.0 - smoothstep(0.6, 1.8, abs(d_emblem));
-        col = mix(col, u.accent.rgb, emb_fill * 0.95);
-        col = mix(col, brass_dark, emb_rim * 0.85);
-        // Inner star dot
-        let d_dot = length(ep) - 3.2;
-        col = mix(col, paper_ivory, (1.0 - smoothstep(-0.8, 0.8, d_dot)) * 0.9);
+        // Mono: hairlines with two small gem diamonds flanking the crest.
+        let rules = step(76.0, px.x) * step(px.x, 278.0) + step(362.0, px.x) * step(px.x, 564.0);
+        col = mix(col, brass_mid, rules * rule * 0.8);
+        for (var side = -1.0; side < 2.0; side += 2.0) {
+            let gp = px - vec2<f32>(320.0 + side * 70.0, DIV_C.y);
+            let d_gem = sd_diamond(gp, 8.0);
+            col = mix(col, u.accent.rgb, fill(d_gem));
+            col = mix(col, brass_dark, stroke(d_gem, 1.4) * 0.8);
+        }
     }
 
-    // 6. Lower Idea paper box (y: 562..834, x: 46..594)
-    let box_center = vec2<f32>(320.0, 698.0);
-    let d_box = sd_chamfer_box(px - box_center, vec2<f32>(274.0, 136.0), 10.0);
-    let box_fill = 1.0 - smoothstep(-1.0, 1.0, d_box);
-    let box_paper = paper_color(px, paper_ivory);
-    let box_vig = smoothstep(-28.0, 0.0, d_box) * 0.065;
-    col = mix(col, box_paper * (1.0 - box_vig), box_fill);
-    let box_border = 1.0 - smoothstep(0.8, 2.2, abs(d_box));
-    col = mix(col, brass_dark, (1.0 - smoothstep(2.0, 3.8, abs(d_box))) * 0.45);
-    col = mix(col, brass_grad, box_border);
+    // 6. Idea text box
+    let d_box = sd_chamfer_box(px - BOX_C, vec2<f32>(266.0, 148.0), 10.0);
+    col = mix(col, brass_dark, (1.0 - smoothstep(2.0, 4.0, abs(d_box))) * 0.45);
+    col = mix(col, paper_color(px, paper_ivory) * (1.0 - smoothstep(-28.0, 0.0, d_box) * 0.065), fill(d_box));
+    col = mix(col, brass_grad, stroke(d_box, 2.4));
+    col = mix(col, brass_mid, stroke(sd_chamfer_box(px - BOX_C, vec2<f32>(257.0, 139.0), 7.0), 1.0) * 0.35);
 
-    // Fine recessed inner hairline inside lower box
-    let d_box_in = sd_chamfer_box(px - box_center, vec2<f32>(265.0, 127.0), 7.0);
-    let box_in_stroke = 1.0 - smoothstep(0.4, 1.4, abs(d_box_in));
-    col = mix(col, brass_mid, box_in_stroke * 0.35);
-
-    // 7. Portrait recessed chamfered aperture (x: 50..590, y: 136..490)
-    let port_center = vec2<f32>(320.0, 313.0);
-    let port_half = vec2<f32>(270.0, 177.0);
-    let d_port = sd_chamfer_box(px - port_center, port_half, 36.0);
-
-    // Brass outer rim + dark recessed bezel around the aperture
-    let port_outer_brass = 1.0 - smoothstep(0.0, 3.2, abs(d_port - 4.5));
-    let port_bevel_band = (1.0 - smoothstep(-1.0, 1.0, d_port - 4.0)) * smoothstep(-1.0, 1.0, d_port);
-    let port_inner_edge = 1.0 - smoothstep(0.5, 1.8, abs(d_port));
-    col = mix(col, vec3<f32>(0.09, 0.08, 0.07), port_bevel_band * 0.92);
-    col = mix(col, brass_grad, port_outer_brass * 0.95);
-    col = mix(col, brass_light * 0.9, port_inner_edge * 0.7);
-
-    // Cut out alpha = 0 inside the chamfered aperture so the recessed live WGSL shader shines through!
+    // 7. Deeply recessed chamfered aperture: brass lip, then an inner wall shaded by the lamp
+    let d_port = sd_chamfer_box(px - PORT_C, PORT_HALF, 30.0);
+    let wall = (1.0 - smoothstep(-1.0, 1.0, d_port - 12.0)) * smoothstep(-1.0, 1.0, d_port);
+    let to_c = normalize((px - PORT_C) / PORT_HALF + vec2<f32>(1e-4));
+    // Top & left walls face away from the lamp (dark); bottom & right walls catch it.
+    let lit = clamp(0.5 + 0.5 * dot(to_c, vec2<f32>(0.35, 0.94)), 0.0, 1.0);
+    let wall_col = mix(vec3<f32>(0.012, 0.010, 0.009), brass_dark * 0.9, lit * smoothstep(12.0, 0.0, d_port));
+    col = mix(col, wall_col, wall);
+    col = mix(col, brass_grad, stroke(d_port - 12.5, 2.6));
+    col = mix(col, brass_light * 0.75, stroke(d_port, 1.0) * 0.6);
     let hole_mask = smoothstep(-1.2, 1.2, d_port);
 
-    // 8. Top-Right Tier Octagonal Crest (center: 552, 81)
-    let tier_p = px - vec2<f32>(552.0, 81.0);
-    let d_tier_shadow = sd_octagon(tier_p - vec2<f32>(2.0, 5.0), 50.0);
-    col = mix(col, col * 0.45, (1.0 - smoothstep(-2.0, 10.0, d_tier_shadow)) * 0.65);
+    // 8. Tier crest centred on the divider
+    let tp = px - DIV_C;
+    col = mix(col, col * 0.45, (1.0 - smoothstep(-2.0, 8.0, sd_octagon(tp - vec2<f32>(1.5, 3.5), 31.0))) * 0.6);
+    let d_tier = sd_octagon(tp, 30.0);
+    let tier_shade = mix(srgb(vec3<f32>(0.60, 0.49, 0.29)), srgb(vec3<f32>(0.30, 0.23, 0.12)), clamp((tp.y + 30.0) / 60.0, 0.0, 1.0));
+    col = mix(col, tier_shade, fill(d_tier));
+    col = mix(col, brass_light, stroke(d_tier, 2.4));
+    col = mix(col, brass_light * 0.8, stroke(d_tier + 5.5, 1.2) * 0.8);
 
-    let d_tier = sd_octagon(tier_p, 49.0);
-    let tier_fill = 1.0 - smoothstep(-1.0, 1.0, d_tier);
-    let tier_shade = mix(srgb(vec3<f32>(0.58, 0.48, 0.29)), srgb(vec3<f32>(0.34, 0.27, 0.15)), clamp((tier_p.y + 48.0) / 96.0, 0.0, 1.0));
-    col = mix(col, tier_shade, tier_fill);
-    let tier_outer_rim = 1.0 - smoothstep(0.8, 2.6, abs(d_tier));
-    let tier_inner_rim = 1.0 - smoothstep(0.7, 2.0, abs(d_tier + 7.5));
-    col = mix(col, brass_light, tier_outer_rim * 0.96);
-    col = mix(col, brass_light * 0.85, tier_inner_rim * 0.85);
+    // 9. PWR sword-diamond: amber diamond, sword behind with its pommel turned down-left (away from HP)
+    let pp = px - PWR_C;
+    let blade = sd_segment(pp, vec2<f32>(-30.0, 30.0), vec2<f32>(50.0, -50.0)) - 5.5;
+    let guard = sd_segment(pp, vec2<f32>(-43.0, 17.0), vec2<f32>(-17.0, 43.0)) - 4.2;
+    let grip = sd_segment(pp, vec2<f32>(-30.0, 30.0), vec2<f32>(-46.0, 46.0)) - 3.4;
+    let pommel = length(pp - vec2<f32>(-50.0, 50.0)) - 6.0;
+    let d_sword = min(min(blade, guard), min(grip, pommel));
+    col = mix(col, col * 0.5, (1.0 - smoothstep(-1.0, 6.0, d_sword - 2.0)) * 0.45);
+    let sword_fill = fill(d_sword);
+    col = mix(col, brass_light * 0.94, sword_fill);
+    col = mix(col, brass_dark, stroke(d_sword, 1.4) * 0.8);
 
-    // 9. Bottom-Left PWR Badge: Angular Burnished Amber-Brass Diamond + Sword Pommel (center: 92, 810)
-    let pwr_c = vec2<f32>(92.0, 810.0);
-    let pwr_p = px - pwr_c;
-
-    // Sword silhouette behind top-right of diamond
-    let sw_blade = sd_segment(pwr_p, vec2<f32>(-46.0, 46.0), vec2<f32>(50.0, -50.0)) - 6.5;
-    let sw_guard = sd_segment(pwr_p, vec2<f32>(18.0, -48.0), vec2<f32>(48.0, -18.0)) - 4.8;
-    let sw_pommel = length(pwr_p - vec2<f32>(52.0, -52.0)) - 7.0;
-    let d_sword = min(min(sw_blade, sw_guard), sw_pommel);
-    let sword_shadow = 1.0 - smoothstep(-1.0, 7.0, d_sword - 2.0);
-    col = mix(col, col * 0.5, sword_shadow * 0.45);
-    let sword_fill = 1.0 - smoothstep(-1.0, 1.0, d_sword);
-    col = mix(col, brass_light * 0.92, sword_fill);
-    col = mix(col, brass_dark, (1.0 - smoothstep(0.6, 1.8, abs(d_sword))) * 0.75);
-
-    // Diamond shadow & body
-    let d_pwr_sh = sd_diamond(pwr_p - vec2<f32>(2.0, 5.0), 63.0);
-    col = mix(col, col * 0.42, (1.0 - smoothstep(-2.0, 12.0, d_pwr_sh)) * 0.7);
-    let d_pwr = sd_diamond(pwr_p, 63.0);
-    let pwr_fill = 1.0 - smoothstep(-1.0, 1.0, d_pwr);
-    let pwr_grad = mix(
-        srgb(vec3<f32>(0.82, 0.52, 0.17)),
-        srgb(vec3<f32>(0.46, 0.23, 0.05)),
-        clamp((pwr_p.y + 56.0) / 112.0, 0.0, 1.0)
-    );
-    // Subtle bevel highlight on upper facets
-    let pwr_facet = smoothstep(20.0, -40.0, pwr_p.x + pwr_p.y) * 0.10;
+    col = mix(col, col * 0.42, (1.0 - smoothstep(-2.0, 10.0, sd_diamond(pp - vec2<f32>(2.0, 4.0), 44.0))) * 0.7);
+    let d_pwr = sd_diamond(pp, 43.0);
+    let pwr_fill = fill(d_pwr);
+    let pwr_grad = mix(srgb(vec3<f32>(0.85, 0.55, 0.18)), srgb(vec3<f32>(0.46, 0.22, 0.05)), clamp((pp.y + 40.0) / 80.0, 0.0, 1.0));
+    let pwr_facet = smoothstep(14.0, -28.0, pp.x + pp.y) * 0.10;
     col = mix(col, pwr_grad + vec3<f32>(pwr_facet), pwr_fill);
-    let pwr_rim = 1.0 - smoothstep(0.9, 2.8, abs(d_pwr));
-    let pwr_in = 1.0 - smoothstep(0.6, 1.8, abs(d_pwr + 7.5));
-    col = mix(col, brass_light, pwr_rim * 0.96);
-    col = mix(col, srgb(vec3<f32>(0.96, 0.80, 0.48)), pwr_in * 0.55);
+    col = mix(col, brass_light, stroke(d_pwr, 2.6));
+    col = mix(col, srgb(vec3<f32>(0.97, 0.82, 0.50)), stroke(d_pwr + 5.5, 1.2) * 0.55);
 
-    // 10. Bottom-Right HP Badge: Sturdy Crimson-Ruby Heater Shield (center: 548, 810)
-    let hp_c = vec2<f32>(548.0, 810.0);
-    let hp_p = px - hp_c;
-    let d_hp_sh = sd_shield(hp_p - vec2<f32>(2.0, 5.0), 60.0);
-    col = mix(col, col * 0.42, (1.0 - smoothstep(-2.0, 12.0, d_hp_sh)) * 0.7);
-
-    let d_hp = sd_shield(hp_p, 60.0);
-    let hp_fill = 1.0 - smoothstep(-1.0, 1.0, d_hp);
-    let hp_grad = mix(
-        srgb(vec3<f32>(0.64, 0.13, 0.18)),
-        srgb(vec3<f32>(0.34, 0.05, 0.09)),
-        clamp((hp_p.y + 48.0) / 100.0, 0.0, 1.0)
-    );
-    let hp_sheen = smoothstep(30.0, -38.0, hp_p.x + hp_p.y) * 0.08;
+    // 10. HP crimson heater shield
+    let hp = px - HP_C;
+    col = mix(col, col * 0.42, (1.0 - smoothstep(-2.0, 10.0, sd_shield(hp - vec2<f32>(2.0, 4.0), 43.0))) * 0.7);
+    let d_hp = sd_shield(hp, 42.0);
+    let hp_fill = fill(d_hp);
+    let hp_grad = mix(srgb(vec3<f32>(0.66, 0.13, 0.17)), srgb(vec3<f32>(0.33, 0.05, 0.08)), clamp((hp.y + 36.0) / 72.0, 0.0, 1.0));
+    let hp_sheen = smoothstep(20.0, -28.0, hp.x + hp.y) * 0.08;
     col = mix(col, hp_grad + vec3<f32>(hp_sheen, hp_sheen * 0.3, hp_sheen * 0.3), hp_fill);
-    let hp_rim = 1.0 - smoothstep(0.9, 2.8, abs(d_hp));
-    let hp_in = 1.0 - smoothstep(0.6, 1.8, abs(d_hp + 6.5));
-    col = mix(col, brass_light, hp_rim * 0.96);
-    col = mix(col, srgb(vec3<f32>(0.88, 0.44, 0.44)), hp_in * 0.45);
+    col = mix(col, brass_light, stroke(d_hp, 2.6));
+    col = mix(col, srgb(vec3<f32>(0.90, 0.46, 0.46)), stroke(d_hp + 5.0, 1.2) * 0.45);
 
-    // Keep alpha opaque everywhere on badges/frame, transparent outside card & inside portrait hole
-    let badge_opaque = max(max(tier_fill, max(pwr_fill, sword_fill)), hp_fill);
+    // Opaque everywhere on the stock and badges; transparent outside and inside the aperture.
+    let badge_opaque = max(max(pwr_fill, sword_fill), hp_fill);
     let final_alpha = clamp(max(card_alpha * hole_mask, badge_opaque), 0.0, 1.0);
     return vec4<f32>(col, final_alpha);
 }
