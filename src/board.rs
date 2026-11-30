@@ -20,7 +20,7 @@ use crate::{
         CARD_TEX_H, CARD_TEX_W, CardFaceCamera, CardFonts, CopiedIdea, PORT_CENTER_Y, PORT_H,
         PORT_W, spawn_card_face, spawn_idea_text,
     },
-    cards::{CardDef, ENEMY_TEAM, TOKENS, foundation_cards, token_card},
+    cards::{CardDef, ENEMY_TEAM, TOKENS, foundation_cards, summon_card, token_card},
     layout::{
         self, CAM_Z, ENEMY_ROW_Y, LANE_H, LANE_W, LANES, PX_PER_UNIT, TRAY_SCALE, YOU_ROW_Y,
         lane_x, to_world, to_world_at, tray_x,
@@ -1169,9 +1169,12 @@ fn land_beat(
                 pwr,
                 hp,
                 inherited_from,
+                strikes,
                 ..
             } => {
-                if let Some(def) = board.def_named(&unit.name).cloned() {
+                let def = summon_card(&unit.name, *strikes)
+                    .or_else(|| board.def_named(&unit.name).cloned());
+                if let Some(def) = def {
                     let copied = inherited_from.as_ref().and_then(|from| {
                         board.def_named(from).map(|src| CopiedIdea {
                             text: src.idea_text.to_string(),
