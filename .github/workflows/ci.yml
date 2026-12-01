@@ -50,8 +50,12 @@ jobs:
       - run: npx playwright install ${{ runner.environment == 'github-hosted' && '--with-deps' || '' }} chromium
       - run: npm run mvp:bot -- --runs 50
       - run: npm run mvp:phone
+      # Screenshots are a nice-to-have: GitHub refuses artifact uploads on
+      # this account (unpaid invoice, makscee/factory#284), so an upload
+      # failure must not fail the job.
       - uses: actions/upload-artifact@v4
         if: always()
+        continue-on-error: true
         with:
           name: mvp-phone-shots
           path: e2e/.shots/mvp
