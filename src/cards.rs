@@ -26,20 +26,7 @@ pub enum CardColor {
 }
 
 impl CardColor {
-    /// Deep archival print ink for the card's marbled outer border (linear RGBA).
-    pub fn ink_linear(self) -> Vec4 {
-        let c = match self {
-            CardColor::Gold => Color::srgb(0.45, 0.34, 0.14),
-            CardColor::Crimson => Color::srgb(0.46, 0.11, 0.12),
-            CardColor::Cobalt => Color::srgb(0.11, 0.22, 0.42),
-            CardColor::Emerald => Color::srgb(0.08, 0.31, 0.20),
-            CardColor::Violet => Color::srgb(0.28, 0.11, 0.39),
-        };
-        let lin = c.to_linear();
-        Vec4::new(lin.red, lin.green, lin.blue, 1.0)
-    }
-
-    /// Rich gem accent used for the mono-color divider emblem (linear RGBA).
+    /// Rich gem accent used for aura tabs and banners (linear RGBA).
     pub fn accent_linear(self) -> Vec4 {
         let c = match self {
             CardColor::Gold => Color::srgb(0.84, 0.66, 0.24),
@@ -52,13 +39,13 @@ impl CardColor {
         Vec4::new(lin.red, lin.green, lin.blue, 1.0)
     }
 
-    pub fn index(self) -> f32 {
+    pub fn id(self) -> &'static str {
         match self {
-            CardColor::Gold => 0.0,
-            CardColor::Crimson => 1.0,
-            CardColor::Cobalt => 2.0,
-            CardColor::Emerald => 3.0,
-            CardColor::Violet => 4.0,
+            CardColor::Gold => "gold",
+            CardColor::Crimson => "crimson",
+            CardColor::Cobalt => "cobalt",
+            CardColor::Emerald => "emerald",
+            CardColor::Violet => "violet",
         }
     }
 }
@@ -288,7 +275,7 @@ pub struct CardDef {
     pub pwr: u8,
     pub hp: u8,
     pub author: &'static str,
-    pub shader_path: &'static str,
+    pub recipe_id: &'static str,
     pub paper_seed: f32,
 }
 
@@ -326,7 +313,7 @@ const fn card(
     hp: u8,
     idea_text: &'static str,
     abilities: &'static [Ability],
-    shader_path: &'static str,
+    recipe_id: &'static str,
     paper_seed: f32,
 ) -> CardDef {
     CardDef {
@@ -340,7 +327,7 @@ const fn card(
         pwr,
         hp,
         author: BY,
-        shader_path,
+        recipe_id,
         paper_seed,
     }
 }
@@ -378,7 +365,7 @@ pub fn foundation_cards() -> Vec<CardDef> {
                     },
                 )]
             },
-            "shaders/portraits/knight.wgsl",
+            "knight",
             1.7,
         ),
         // Team auras
@@ -398,7 +385,7 @@ pub fn foundation_cards() -> Vec<CardDef> {
                     },
                 )]
             },
-            "shaders/portraits/captain.wgsl",
+            "captain",
             2.9,
         ),
         card(
@@ -417,7 +404,7 @@ pub fn foundation_cards() -> Vec<CardDef> {
                     },
                 )]
             },
-            "shaders/portraits/reaper.wgsl",
+            "reaper",
             3.8,
         ),
         // Summon onto a stack; works while covered
@@ -434,7 +421,7 @@ pub fn foundation_cards() -> Vec<CardDef> {
                     summon(Token::Wolf, Place::InFrontOfMe),
                 )]
             },
-            "shaders/portraits/beastmaster.wgsl",
+            "beastmaster",
             5.1,
         ),
         // On death
@@ -451,7 +438,7 @@ pub fn foundation_cards() -> Vec<CardDef> {
                     summon(Token::Dragon, Place::InMyLane),
                 )]
             },
-            "shaders/portraits/dragon_egg.wgsl",
+            "dragon_egg",
             6.4,
         ),
         // Ally death
@@ -468,7 +455,7 @@ pub fn foundation_cards() -> Vec<CardDef> {
                     summon(Token::Skeleton, Place::InItsLane),
                 )]
             },
-            "shaders/portraits/necromancer.wgsl",
+            "necromancer",
             7.2,
         ),
         // Copy an idea
@@ -487,7 +474,7 @@ pub fn foundation_cards() -> Vec<CardDef> {
                     },
                 )]
             },
-            "shaders/portraits/mimic.wgsl",
+            "mimic",
             7.9,
         ),
         card(
@@ -505,7 +492,7 @@ pub fn foundation_cards() -> Vec<CardDef> {
                     },
                 )]
             },
-            "shaders/portraits/apprentice.wgsl",
+            "apprentice",
             9.3,
         ),
         // Multi-strike / tempo
@@ -517,7 +504,7 @@ pub fn foundation_cards() -> Vec<CardDef> {
             2,
             "[t:Strikes twice.]",
             const { &[ability(Trigger::Passive, Effect::StrikesTwice)] },
-            "shaders/portraits/dual_wielder.wgsl",
+            "dual_wielder",
             4.3,
         ),
         card(
@@ -533,7 +520,7 @@ pub fn foundation_cards() -> Vec<CardDef> {
                     Effect::DamageOppositeEnemy { amount: 1 },
                 )]
             },
-            "shaders/portraits/archer.wgsl",
+            "archer",
             10.6,
         ),
         // Fusions
@@ -558,7 +545,7 @@ pub fn foundation_cards() -> Vec<CardDef> {
                         },
                     )]
                 },
-                "shaders/portraits/lich.wgsl",
+                "lich",
                 19.4,
             )
         },
@@ -583,7 +570,7 @@ pub fn foundation_cards() -> Vec<CardDef> {
                         },
                     )]
                 },
-                "shaders/portraits/pack_leader.wgsl",
+                "pack_leader",
                 21.8,
             )
         },
@@ -592,33 +579,12 @@ pub fn foundation_cards() -> Vec<CardDef> {
 
 /// A token's card: no idea of its own, so nothing to copy or inherit.
 pub fn token_card(token: Token) -> CardDef {
-    let (name, color, pwr, hp, shader, seed) = match token {
-        Token::Wolf => (
-            "Wolf",
-            CardColor::Emerald,
-            1,
-            1,
-            "shaders/portraits/wolf.wgsl",
-            12.5,
-        ),
-        Token::Dragon => (
-            "Dragon",
-            CardColor::Emerald,
-            3,
-            2,
-            "shaders/portraits/dragon.wgsl",
-            13.7,
-        ),
-        Token::Skeleton => (
-            "Skeleton",
-            CardColor::Violet,
-            1,
-            1,
-            "shaders/portraits/skeleton.wgsl",
-            14.9,
-        ),
+    let (name, color, pwr, hp, recipe_id, seed) = match token {
+        Token::Wolf => ("Wolf", CardColor::Emerald, 1, 1, "wolf", 12.5),
+        Token::Dragon => ("Dragon", CardColor::Emerald, 3, 2, "dragon", 13.7),
+        Token::Skeleton => ("Skeleton", CardColor::Violet, 1, 1, "skeleton", 14.9),
     };
-    card(name, Tier::One, color, pwr, hp, "", &[], shader, seed)
+    card(name, Tier::One, color, pwr, hp, "", &[], recipe_id, seed)
 }
 
 pub const TOKENS: [Token; 3] = [Token::Wolf, Token::Dragon, Token::Skeleton];
@@ -960,16 +926,19 @@ mod tests {
     }
 
     #[test]
-    fn every_card_and_token_has_a_portrait_shader() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    fn every_card_and_token_has_a_portrait_recipe() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/cards/recipes.json");
+        let raw = std::fs::read_to_string(&path).expect("read assets/cards/recipes.json");
+        let catalog: crate::card_ui::RecipeCatalog =
+            serde_json::from_str(&raw).expect("parse assets/cards/recipes.json");
         let cards = foundation_cards().into_iter().chain(TOKENS.map(token_card));
         for c in cards {
-            assert!(
-                root.join(c.shader_path).is_file(),
-                "{}: {}",
-                c.name,
-                c.shader_path
-            );
+            let rec = catalog
+                .cards
+                .get(c.recipe_id)
+                .unwrap_or_else(|| panic!("{}: missing recipe '{}'", c.name, c.recipe_id));
+            arena_card_render::recipe::lint_recipe(rec)
+                .unwrap_or_else(|errs| panic!("{}: lint failed: {}", c.name, errs.join("; ")));
         }
     }
 

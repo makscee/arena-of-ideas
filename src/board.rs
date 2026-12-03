@@ -16,19 +16,13 @@ use bevy::{
 
 use crate::{
     battle::{self, AuraScope, BattleEvent, Outcome, Side, UnitId},
-    card_ui::{
-        CARD_TEX_H, CARD_TEX_W, CardFaceCamera, CardFonts, CopiedIdea, PORT_CENTER_Y, PORT_H,
-        PORT_W, spawn_card_face, spawn_idea_text,
-    },
+    card_ui::{CardArtEngine, CardFonts, CopiedIdea, RenderedCardFace},
     cards::{CardDef, ENEMY_TEAM, TOKENS, foundation_cards, summon_card, token_card},
     layout::{
         self, CAM_Z, ENEMY_ROW_Y, LANE_H, LANE_W, LANES, PX_PER_UNIT, TRAY_SCALE, YOU_ROW_Y,
         lane_x, to_world, to_world_at, tray_x,
     },
-    materials::{
-        CardFrameMaterial, CardSurfaceMaterial, DeskMaterial, PortraitMaterial, ShadowMaterial,
-        SocketMaterial,
-    },
+    materials::{CardSurfaceMaterial, DeskMaterial, ShadowMaterial, SocketMaterial},
     presets::{self, PRESETS},
     replay::{self, Beat, BeatKind, BeatText, Table, side_idx},
 };
@@ -116,6 +110,10 @@ pub struct BoardCard {
     pub summoned: bool,
     /// Shows a copied or inherited idea.
     pub copied: bool,
+    copied_idea: Option<CopiedIdea>,
+    pwr_buffed: bool,
+    face_dirty: bool,
+    art_generation: u64,
     current_pos: Vec2,
     current_z: f32,
     current_scale: f32,
@@ -130,15 +128,9 @@ pub struct BoardCard {
     lunge: Option<Lunge>,
     is_dual: bool,
     surface_mat: Handle<CardSurfaceMaterial>,
-    portrait_mat: Handle<PortraitMaterial>,
     shadow_entity: Entity,
     shadow_mat: Handle<ShadowMaterial>,
-    pub face_camera: Entity,
-    face_root: Entity,
-    pub hp_text: Entity,
-    pwr_text: Entity,
-    pwr_halo: Entity,
-    idea_box: Entity,
+    face: RenderedCardFace,
 }
 
 #[derive(Clone, Copy)]
@@ -219,7 +211,6 @@ pub struct Board {
     next_beat: usize,
     in_flight: Option<InFlight>,
     next_layer: u32,
-    next_face_order: isize,
     spawns: Vec<PendingSpawn>,
     enemy_spawns: Vec<(usize, usize)>,
     ideas: Vec<(Entity, Option<CopiedIdea>)>,
@@ -264,7 +255,6 @@ impl Board {
             next_beat: 0,
             in_flight: None,
             next_layer: 0,
-            next_face_order: -200,
             spawns: Vec::new(),
             enemy_spawns: Vec::new(),
             ideas: Vec::new(),
@@ -337,17 +327,15 @@ pub enum BoardAction {
 pub struct CardMeshes {
     card: Handle<Mesh>,
     shadow: Handle<Mesh>,
-    portrait: Handle<Mesh>,
 }
 
 #[derive(SystemParam)]
 pub struct CardSpawner<'w, 's> {
     commands: Commands<'w, 's>,
     asset_server: Res<'w, AssetServer>,
+    art: Res<'w, CardArtEngine>,
     images: ResMut<'w, Assets<Image>>,
-    frame_mats: ResMut<'w, Assets<CardFrameMaterial>>,
     surface_mats: ResMut<'w, Assets<CardSurfaceMaterial>>,
-    portrait_mats: ResMut<'w, Assets<PortraitMaterial>>,
     shadow_mats: ResMut<'w, Assets<ShadowMaterial>>,
 }
 
@@ -358,8 +346,6 @@ struct NewCard<'a> {
     slot: Slot,
     tray_slot: usize,
     copied: Option<&'a CopiedIdea>,
-    face_order: isize,
-    initial_frames: u8,
     layer: f32,
     pwr: i32,
     hp: i32,
@@ -368,26 +354,15 @@ struct NewCard<'a> {
 }
 
 impl CardSpawner<'_, '_> {
-    fn spawn(&mut self, meshes: &CardMeshes, fonts: &CardFonts, c: NewCard) -> Entity {
+    fn spawn(&mut self, meshes: &CardMeshes, c: NewCard) -> Entity {
         let def = c.def;
-        let face = spawn_card_face(
-            &mut self.commands,
-            &mut self.images,
-            &mut self.frame_mats,
-            fonts,
-            def,
-            c.copied,
-            c.face_order,
-            c.initial_frames,
-        );
+        let face = self
+            .art
+            .spawn_face(&mut self.images, def, c.pwr, c.hp, false, c.copied);
         let surface_mat = self.surface_mats.add(CardSurfaceMaterial {
             state: Vec4::new(0.0, 0.0, 0.0, if def.is_combined() { 1.0 } else { 0.0 }),
             fx: Vec4::ZERO,
-            face_texture: face.image,
-        });
-        let portrait_mat = self.portrait_mats.add(PortraitMaterial {
-            params: Vec4::ZERO,
-            shader: self.asset_server.load(def.shader_path),
+            face_texture: face.image.clone(),
         });
         let shadow_mat = self.shadow_mats.add(ShadowMaterial {
             params: Vec4::new(0.08, 0.58, 0.0, 0.0),
@@ -405,7 +380,6 @@ impl CardSpawner<'_, '_> {
                 Transform::from_xyz(home.x, home.y, SHADOW_Z),
             ))
             .id();
-        let port_center_y = CARD_H * (0.5 - PORT_CENTER_Y / CARD_TEX_H as f32);
         self.commands
             .spawn((
                 Mesh3d(meshes.card.clone()),
@@ -423,6 +397,10 @@ impl CardSpawner<'_, '_> {
                     unit: c.summon,
                     summoned: c.summon.is_some(),
                     copied: c.copied.is_some(),
+                    copied_idea: c.copied.cloned(),
+                    pwr_buffed: false,
+                    face_dirty: false,
+                    art_generation: self.art.reload_generation,
                     current_pos: home,
                     current_z: start_z,
                     current_scale: start_scale,
@@ -436,25 +414,11 @@ impl CardSpawner<'_, '_> {
                     lunge: None,
                     is_dual: def.is_combined(),
                     surface_mat,
-                    portrait_mat: portrait_mat.clone(),
                     shadow_entity,
                     shadow_mat,
-                    face_camera: face.camera,
-                    face_root: face.root,
-                    hp_text: face.hp_text,
-                    pwr_text: face.pwr_text,
-                    pwr_halo: face.pwr_halo,
-                    idea_box: face.idea_box,
+                    face,
                 },
             ))
-            .with_children(|card| {
-                // Live WGSL portrait recessed behind the beveled aperture for real parallax.
-                card.spawn((
-                    Mesh3d(meshes.portrait.clone()),
-                    MeshMaterial3d(portrait_mat),
-                    Transform::from_xyz(0.0, port_center_y, -0.022),
-                ));
-            })
             .id()
     }
 }
@@ -521,11 +485,6 @@ pub fn setup_board(
     let card_meshes = CardMeshes {
         card: meshes.add(Rectangle::new(CARD_W, CARD_H)),
         shadow: meshes.add(Rectangle::new(CARD_W * 1.28, CARD_H * 1.22)),
-        // Portrait quad a little larger than the aperture so tilting never shows a gap.
-        portrait: meshes.add(Rectangle::new(
-            CARD_W * (PORT_W + 20.0) / CARD_TEX_W as f32,
-            CARD_H * (PORT_H + 20.0) / CARD_TEX_H as f32,
-        )),
     };
     spawner.commands.insert_resource(card_meshes.clone());
 
@@ -544,7 +503,6 @@ pub fn setup_board(
         let def = &defs[def_idx];
         spawner.spawn(
             &card_meshes,
-            &fonts,
             NewCard {
                 def_idx,
                 def,
@@ -552,8 +510,6 @@ pub fn setup_board(
                 slot,
                 tray_slot,
                 copied: None,
-                face_order: -20 - n as isize,
-                initial_frames: 45,
                 layer: n as f32 * 0.003,
                 pwr: def.pwr as i32,
                 hp: def.hp as i32,
@@ -791,9 +747,6 @@ pub fn apply_board_actions(
     mut commands: Commands,
     mut board: ResMut<Board>,
     mut cards: Query<(Entity, &mut BoardCard)>,
-    mut texts: Query<&mut Text>,
-    mut visibility: Query<&mut Visibility, Without<BoardCard>>,
-    mut face_cams: Query<(&mut Camera, &mut CardFaceCamera)>,
 ) {
     for action in actions.read() {
         match action.clone() {
@@ -838,25 +791,10 @@ pub fn apply_board_actions(
                 board.speed = if board.speed > 1.5 { 1.0 } else { 2.0 };
             }
             BoardAction::Reset => {
-                reset(
-                    &mut commands,
-                    &mut board,
-                    &mut cards,
-                    &mut texts,
-                    &mut visibility,
-                    &mut face_cams,
-                );
+                reset(&mut commands, &mut board, &mut cards);
             }
             BoardAction::LoadPreset(idx) if idx < PRESETS.len() => {
-                load_preset(
-                    idx,
-                    &mut commands,
-                    &mut board,
-                    &mut cards,
-                    &mut texts,
-                    &mut visibility,
-                    &mut face_cams,
-                );
+                load_preset(idx, &mut commands, &mut board, &mut cards);
             }
             BoardAction::Fan(side, lane) if board.in_fight() => {
                 if !board.table.stack(side, lane).is_empty() {
@@ -873,11 +811,8 @@ fn load_preset(
     commands: &mut Commands,
     board: &mut Board,
     cards: &mut Query<(Entity, &mut BoardCard)>,
-    texts: &mut Query<&mut Text>,
-    visibility: &mut Query<&mut Visibility, Without<BoardCard>>,
-    face_cams: &mut Query<(&mut Camera, &mut CardFaceCamera)>,
 ) {
-    reset(commands, board, cards, texts, visibility, face_cams);
+    reset(commands, board, cards);
     board.preset = idx;
     board.lives = [MAX_LIVES; 2];
     board.dragging = None;
@@ -892,7 +827,7 @@ fn load_preset(
             continue;
         }
         if card.side == Side::Enemy {
-            for e in [entity, card.shadow_entity, card.face_camera, card.face_root] {
+            for e in [entity, card.shadow_entity] {
                 commands.entity(e).despawn();
             }
             continue;
@@ -1018,14 +953,10 @@ fn launch_beat(board: &mut Board, cards: &mut Query<(Entity, &mut BoardCard)>) {
     board.next_beat += 1;
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn run_battle(
     time: Res<Time>,
     mut board: ResMut<Board>,
     mut cards: Query<(Entity, &mut BoardCard)>,
-    mut texts: Query<&mut Text>,
-    mut visibility: Query<&mut Visibility, Without<BoardCard>>,
-    mut face_cams: Query<(&mut Camera, &mut CardFaceCamera)>,
 ) {
     let dt = time.delta_secs().min(0.05);
     if let Some((_, left)) = board.hint.as_mut() {
@@ -1057,14 +988,7 @@ pub fn run_battle(
 
     if !flight.landed && flight.elapsed >= flight.land_at {
         flight.landed = true;
-        land_beat(
-            &mut board,
-            flight.beat,
-            &mut cards,
-            &mut texts,
-            &mut visibility,
-            &mut face_cams,
-        );
+        land_beat(&mut board, flight.beat, &mut cards);
     }
 
     if flight.elapsed >= flight.dur {
@@ -1091,9 +1015,6 @@ fn land_beat(
     board: &mut Board,
     beat_idx: usize,
     cards: &mut Query<(Entity, &mut BoardCard)>,
-    texts: &mut Query<&mut Text>,
-    visibility: &mut Query<&mut Visibility, Without<BoardCard>>,
-    face_cams: &mut Query<(&mut Camera, &mut CardFaceCamera)>,
 ) {
     let Some(battle) = board.battle.take() else {
         return;
@@ -1139,7 +1060,8 @@ fn land_beat(
                     c.hp = *hp_after;
                     c.flash = 1.0;
                     c.shake = 1.0;
-                    set_stats(&c, texts, visibility, face_cams, board.base_pwr(&c));
+                    let base = board.base_pwr(&c);
+                    mark_stats_dirty(&mut c, base);
                 }
             }
             BattleEvent::Died { unit, .. } => {
@@ -1161,7 +1083,8 @@ fn land_beat(
                     c.pwr = *pwr_after;
                     c.hp = *hp_after;
                     c.pulse = c.pulse.max(0.6);
-                    set_stats(&c, texts, visibility, face_cams, board.base_pwr(&c));
+                    let base = board.base_pwr(&c);
+                    mark_stats_dirty(&mut c, base);
                 }
             }
             BattleEvent::Summoned {
@@ -1256,52 +1179,26 @@ impl Board {
     }
 }
 
-/// Writes a card's HP and PWR onto its face (emerald halo while PWR is above its base).
-fn set_stats(
-    card: &BoardCard,
-    texts: &mut Query<&mut Text>,
-    visibility: &mut Query<&mut Visibility, Without<BoardCard>>,
-    face_cams: &mut Query<(&mut Camera, &mut CardFaceCamera)>,
-    base_pwr: i32,
-) {
-    for (e, v) in [(card.hp_text, card.hp), (card.pwr_text, card.pwr)] {
-        if let Ok(mut text) = texts.get_mut(e) {
-            let s = v.to_string();
-            if text.0 != s {
-                text.0 = s;
-            }
-        }
-    }
-    if let Ok(mut vis) = visibility.get_mut(card.pwr_halo) {
-        *vis = if card.pwr > base_pwr {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-    }
-    if let Ok((mut cam, mut tracker)) = face_cams.get_mut(card.face_camera) {
-        tracker.wake(&mut cam);
-    }
+/// Marks a card's rendered face dirty when its HP, PWR, or buff halo changed.
+fn mark_stats_dirty(card: &mut BoardCard, base_pwr: i32) {
+    card.pwr_buffed = card.pwr > base_pwr;
+    card.face_dirty = true;
 }
 
-/// Puts summoned units and preset enemy lineups on the table as real cards, and re-renders copied ideas.
+/// Puts summoned units and preset enemy lineups on the table as real cards, and queues copied-idea rebakes.
 pub fn spawn_summons(
     mut spawner: CardSpawner,
     meshes: Res<CardMeshes>,
-    fonts: Res<CardFonts>,
     mut board: ResMut<Board>,
-    cards: Query<&BoardCard>,
-    mut face_cams: Query<(&mut Camera, &mut CardFaceCamera)>,
+    mut cards: Query<&mut BoardCard>,
 ) {
     for (def_idx, lane) in std::mem::take(&mut board.enemy_spawns) {
         let Some(def) = board.defs.get(def_idx).cloned() else {
             continue;
         };
-        board.next_face_order -= 1;
         board.next_layer += 1;
         spawner.spawn(
             &meshes,
-            &fonts,
             NewCard {
                 def_idx,
                 def: &def,
@@ -1309,8 +1206,6 @@ pub fn spawn_summons(
                 slot: Slot::Lane(Side::Enemy, lane),
                 tray_slot: 0,
                 copied: None,
-                face_order: board.next_face_order,
-                initial_frames: 30,
                 layer: board.next_layer as f32 * 0.003,
                 pwr: def.pwr as i32,
                 hp: def.hp as i32,
@@ -1320,11 +1215,9 @@ pub fn spawn_summons(
     }
 
     for s in std::mem::take(&mut board.spawns) {
-        board.next_face_order -= 1;
         board.next_layer += 1;
         let entity = spawner.spawn(
             &meshes,
-            &fonts,
             NewCard {
                 def_idx: 0,
                 def: &s.def,
@@ -1332,8 +1225,6 @@ pub fn spawn_summons(
                 slot: Slot::Lane(s.side, s.lane),
                 tray_slot: usize::MAX,
                 copied: s.copied.as_ref(),
-                face_order: board.next_face_order,
-                initial_frames: 8,
                 layer: board.next_layer as f32 * 0.003,
                 pwr: s.pwr,
                 hp: s.hp,
@@ -1344,27 +1235,9 @@ pub fn spawn_summons(
     }
 
     for (entity, copied) in std::mem::take(&mut board.ideas) {
-        let Ok(card) = cards.get(entity) else {
-            continue;
-        };
-        let def = if card.summoned {
-            // A summoned card's def lives with the token list.
-            card.unit
-                .and_then(|id| board.table.units.get(&id))
-                .and_then(|u| board.def_named(&u.name))
-                .cloned()
-        } else {
-            board.defs.get(card.def).cloned()
-        };
-        let Some(def) = def else { continue };
-        let fonts = fonts.clone();
-        spawner
-            .commands
-            .entity(card.idea_box)
-            .despawn_related::<Children>()
-            .with_children(|n| spawn_idea_text(n, &def, copied.as_ref(), &fonts));
-        if let Ok((mut cam, mut tracker)) = face_cams.get_mut(card.face_camera) {
-            tracker.wake(&mut cam);
+        if let Ok(mut card) = cards.get_mut(entity) {
+            card.copied_idea = copied;
+            card.face_dirty = true;
         }
     }
 }
@@ -1373,13 +1246,10 @@ fn reset(
     commands: &mut Commands,
     board: &mut Board,
     cards: &mut Query<(Entity, &mut BoardCard)>,
-    texts: &mut Query<&mut Text>,
-    visibility: &mut Query<&mut Visibility, Without<BoardCard>>,
-    face_cams: &mut Query<(&mut Camera, &mut CardFaceCamera)>,
 ) {
     for (entity, mut card) in cards.iter_mut() {
         if card.summoned {
-            for e in [entity, card.shadow_entity, card.face_camera, card.face_root] {
+            for e in [entity, card.shadow_entity] {
                 commands.entity(e).despawn();
             }
             continue;
@@ -1392,12 +1262,13 @@ fn reset(
         card.pulse = 0.0;
         if card.copied {
             card.copied = false;
-            board.ideas.push((entity, None));
+            card.copied_idea = None;
+            card.face_dirty = true;
         }
-        if card.hp != def.hp as i32 || card.pwr != def.pwr as i32 {
+        if card.hp != def.hp as i32 || card.pwr != def.pwr as i32 || card.pwr_buffed {
             card.hp = def.hp as i32;
             card.pwr = def.pwr as i32;
-            set_stats(&card, texts, visibility, face_cams, def.pwr as i32);
+            mark_stats_dirty(&mut card, def.pwr as i32);
         }
     }
     if board.lives.contains(&0) {
@@ -1488,22 +1359,26 @@ pub fn animate_cards(
     windows: Query<&Window>,
     cam_q: Query<(&Camera, &GlobalTransform), With<TableCamera>>,
     board: Res<Board>,
+    mut art: ResMut<CardArtEngine>,
+    mut images: ResMut<Assets<Image>>,
     mut cards: Query<(Entity, &mut BoardCard, &mut Transform, &mut Visibility)>,
     mut shadows: Query<(&mut Transform, &mut Visibility), Without<BoardCard>>,
     sockets: Query<&LaneSocket>,
     mut surface_mats: ResMut<Assets<CardSurfaceMaterial>>,
-    mut portrait_mats: ResMut<Assets<PortraitMaterial>>,
     mut shadow_mats: ResMut<Assets<ShadowMaterial>>,
     mut socket_mats: ResMut<Assets<SocketMaterial>>,
 ) {
     let dt = time.delta_secs().clamp(0.0005, 0.05);
     let elapsed = time.elapsed_secs();
+    art.poll_hot_reload(dt);
+    let art_gen = art.reload_generation;
     let pos_smooth = 1.0 - (-18.0 * dt).exp();
     let z_smooth = 1.0 - (-22.0 * dt).exp();
     let tilt_smooth = 1.0 - (-20.0 * dt).exp();
     let vel_smooth = 1.0 - (-18.0 * dt).exp();
     let tray_count = TRAY_COUNT;
     let cursor = windows.single().ok().zip(cam_q.single().ok());
+    let mut portrait_budget = 2usize;
 
     for (entity, mut card, mut tf, mut vis) in &mut cards {
         let inspected = board.inspected == Some(entity);
@@ -1627,8 +1502,56 @@ pub fn animate_cards(
             );
             mat.fx.x = card.flash;
         }
-        if let Some(pmat) = portrait_mats.get_mut(&card.portrait_mat) {
-            pmat.params = Vec4::new(elapsed, card.energy, card.tilt.x, card.tilt.y);
+
+        // Re-bake static chrome on stat/buff/copied-idea change or live JSON hot-reload;
+        // otherwise smoothly refresh live portrait animations within a per-frame CPU budget.
+        let need_rebake = card.face_dirty || card.art_generation != art_gen;
+        if need_rebake {
+            let def = if card.summoned {
+                card.unit
+                    .and_then(|id| board.table.units.get(&id))
+                    .and_then(|u| board.def_named(&u.name))
+            } else {
+                board.defs.get(card.def)
+            };
+            if let Some(def) = def {
+                let pwr = card.pwr;
+                let hp = card.hp;
+                let pwr_buffed = card.pwr_buffed;
+                let copied = card.copied_idea.clone();
+                let tilt_arr = [card.tilt.x, card.tilt.y];
+                art.rebake_face(
+                    &mut card.face,
+                    &mut images,
+                    def,
+                    pwr,
+                    hp,
+                    pwr_buffed,
+                    copied.as_ref(),
+                    tilt_arr,
+                    elapsed,
+                );
+            }
+            card.face_dirty = false;
+            card.art_generation = art_gen;
+        } else if !hidden {
+            let since = elapsed - card.face.last_render_t;
+            let focus = inspected || hovered || dragged || fanned;
+            let in_tray = matches!(card.slot, Slot::Tray(_));
+            let interval = if focus {
+                1.0 / 30.0
+            } else if in_tray {
+                1.0 / 6.0
+            } else {
+                1.0 / 16.0
+            };
+            if since >= interval && (focus || portrait_budget > 0) {
+                let tilt_arr = [card.tilt.x, card.tilt.y];
+                art.refresh_portrait(&mut card.face, &mut images, tilt_arr, elapsed);
+                if !focus {
+                    portrait_budget = portrait_budget.saturating_sub(1);
+                }
+            }
         }
 
         // Shadow projected onto its depth along the camera ray, so it stays under the card.
