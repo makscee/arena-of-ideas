@@ -1,23 +1,28 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use arena_card_render::badges::{H, W};
+use arena_card_render::frame::{
+    CachedUnitChrome, bake_unit_chrome_cached, composite_unit_recipe_into,
+};
+use arena_card_render::recipe::{PortraitRecipe, lint_recipe};
+use arena_card_render::schema::{PaletteFile, PortraitScene, RichRun, UnitCardSpec};
+use arena_card_render::text::FontPack;
 use bevy::{
     asset::RenderAssetUsages,
-    camera::{ImageRenderTarget, RenderTarget},
     prelude::*,
-    render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
+use serde::Deserialize;
 
 use crate::{
     cards::CardDef,
-    materials::CardFrameMaterial,
     rich_text::{self, Style},
 };
 
-pub const CARD_TEX_W: u32 = 640;
-pub const CARD_TEX_H: u32 = 896;
-
-/// Aperture rectangle on the 640×896 face (matches `card_frame.wgsl`).
-pub const PORT_CENTER_Y: f32 = 300.0;
-pub const PORT_W: f32 = 524.0;
-pub const PORT_H: f32 = 340.0;
+pub const CARD_TEX_W: u32 = W as u32;
+pub const CARD_TEX_H: u32 = H as u32;
 
 #[derive(Resource, Clone)]
 pub struct CardFonts {
@@ -44,35 +49,6 @@ impl CardFonts {
     }
 }
 
-/// Offscreen card-face camera. It renders while `frames_remaining > 0`
-/// (fonts loading at startup, or a stat change), then parks so idle cost is zero.
-#[derive(Component)]
-pub struct CardFaceCamera {
-    pub frames_remaining: u8,
-}
-
-impl CardFaceCamera {
-    /// Re-renders the face for a few frames (after its text changed).
-    pub fn wake(&mut self, camera: &mut Camera) {
-        self.frames_remaining = 4;
-        camera.is_active = true;
-    }
-}
-
-/// Entities of one rendered face that change during a battle.
-pub struct CardFace {
-    pub image: Handle<Image>,
-    pub camera: Entity,
-    /// The face's UI root (despawned with a summoned card).
-    pub root: Entity,
-    pub hp_text: Entity,
-    pub pwr_text: Entity,
-    /// Emerald `▲` halo ring around PWR, shown while PWR is buffed.
-    pub pwr_halo: Entity,
-    /// Holds the idea text; its children are respawned when the idea is copied.
-    pub idea_box: Entity,
-}
-
 /// An idea a card took from another: shown in cobalt-indigo with where it came from.
 #[derive(Debug, Clone)]
 pub struct CopiedIdea {
@@ -83,286 +59,349 @@ pub struct CopiedIdea {
     pub inherited: bool,
 }
 
-const INK_DARK: Color = Color::srgb(0.11, 0.095, 0.08);
-const INK_MUTED: Color = Color::srgb(0.72, 0.66, 0.56);
-const BADGE_IVORY: Color = Color::srgb(0.98, 0.95, 0.88);
-const BADGE_SHADOW: Color = Color::srgba(0.05, 0.03, 0.02, 0.7);
-const EMBER: Color = Color::srgb(0.80, 0.31, 0.07);
-const AMBER: Color = Color::srgb(0.70, 0.43, 0.04);
-const COBALT_INDIGO: Color = Color::srgb(0.20, 0.25, 0.62);
-const EMERALD_HALO: Color = Color::srgb(0.20, 0.78, 0.45);
+#[derive(Debug, Clone, Deserialize)]
+pub struct RecipeCatalog {
+    pub cards: HashMap<String, PortraitRecipe>,
+    #[serde(default)]
+    #[allow(dead_code)] // validated by portraits::tests and ready for full-card aura rendering
+    pub auras: HashMap<String, PortraitRecipe>,
+}
 
-fn absolute(left: f32, top: f32, width: f32, height: f32) -> Node {
-    Node {
-        position_type: PositionType::Absolute,
-        left: Val::Px(left),
-        top: Val::Px(top),
-        width: Val::Px(width),
-        height: Val::Px(height),
-        justify_content: JustifyContent::Center,
-        align_items: AlignItems::Center,
-        ..default()
+/// Cached CPU card face backed by `arena_card_render` — bakes chrome once and composites
+/// only the 516×332 portrait window directly into the Bevy `Image` buffer on animation/tilt.
+pub struct RenderedCardFace {
+    pub image: Handle<Image>,
+    pub chrome: CachedUnitChrome,
+    pub spec: UnitCardSpec,
+    pub recipe: PortraitRecipe,
+    pub last_render_t: f32,
+}
+
+/// Shared fonts, palettes, and portrait recipes for rendering every Unit, Fusion, and Aura card
+/// identically across Native Bevy and Browser WASM, with live JSON hot-reload.
+#[derive(Resource)]
+pub struct CardArtEngine {
+    pub palettes: PaletteFile,
+    pub catalog: RecipeCatalog,
+    bold_bytes: Vec<u8>,
+    reg_bytes: Vec<u8>,
+    sym_bytes: Vec<u8>,
+    assets_root: PathBuf,
+    recipes_mtime: Option<SystemTime>,
+    palettes_mtime: Option<SystemTime>,
+    reload_timer: f32,
+    pub reload_generation: u64,
+}
+
+fn find_assets_root() -> PathBuf {
+    let local = PathBuf::from("assets");
+    if local.join("cards/recipes.json").is_file() {
+        return local;
+    }
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("assets")
+}
+
+fn mtime(p: &Path) -> Option<SystemTime> {
+    std::fs::metadata(p).ok()?.modified().ok()
+}
+
+fn dummy_scene(recipe: &PortraitRecipe) -> PortraitScene {
+    PortraitScene {
+        camera: recipe.form.camera,
+        composition: Default::default(),
+        fill: 0.70,
+        wire_primary: false,
+        parts: Vec::new(),
+        effects: Vec::new(),
     }
 }
 
-fn badge_text(text: String, font: TextFont) -> impl Bundle {
-    (
-        Text::new(text),
-        font,
-        TextColor(BADGE_IVORY),
-        TextShadow {
-            offset: Vec2::new(0.0, 2.5),
-            color: BADGE_SHADOW,
-        },
-    )
-}
-
-/// Spawns the card's idea text as native `TextSpan` runs (R4 rich text). A copied idea is
-/// set in cobalt-indigo throughout, with a `↳ Copied from …` line under it.
-pub fn spawn_idea_text(
-    parent: &mut ChildSpawnerCommands,
-    def: &CardDef,
-    copied: Option<&CopiedIdea>,
-    fonts: &CardFonts,
-) {
-    let body_size = if copied.is_some() { 38.0 } else { 42.0 };
-    let accent = def.primary.accent_linear();
-    let aura_ink = Color::linear_rgb(accent.x * 0.62, accent.y * 0.62, accent.z * 0.62);
+fn to_rich_runs(def: &CardDef, copied: Option<&CopiedIdea>) -> Vec<RichRun> {
     let source = copied.map_or(def.idea_text, |c| c.text.as_str());
-    let runs = rich_text::parse(source);
-    let ink = |c: Color| if copied.is_some() { COBALT_INDIGO } else { c };
-    let body = body_size;
-
-    parent
-        .spawn((
-            Text::default(),
-            fonts.font(&fonts.serif_regular, body),
-            TextColor(ink(INK_DARK)),
-            TextLayout::new_with_justify(Justify::Center),
-        ))
-        .with_children(|text| {
-            for run in runs {
-                let (font, size, color) = match run.style {
-                    Style::Plain => (&fonts.serif_regular, body, INK_DARK),
-                    Style::Trigger => (&fonts.serif_bold, body, INK_DARK),
-                    Style::Damage => (&fonts.serif_regular, body, EMBER),
-                    Style::Power => (&fonts.serif_bold, body, AMBER),
-                    Style::LaneAura | Style::TeamAura => (&fonts.serif_bold, body * 0.85, aura_ink),
-                    Style::Copied => (&fonts.serif_regular, body * 0.92, COBALT_INDIGO),
-                };
-                let color = ink(color);
-                if let Some(glyph) = run.style.glyph() {
-                    // Glyph + narrow no-break space, so the mark never separates from its name.
-                    text.spawn((
-                        TextSpan::new(format!("{glyph}\u{202F}")),
-                        fonts.font(&fonts.symbols, body * 0.72),
-                        TextColor(color),
-                    ));
-                }
-                text.spawn((
-                    TextSpan::new(run.text),
-                    fonts.font(font, size),
-                    TextColor(color),
-                ));
+    let parsed = rich_text::parse(source);
+    let mut out = Vec::with_capacity(parsed.len() + 2);
+    for r in parsed {
+        let style = if copied.is_some() {
+            "copied"
+        } else {
+            match r.style {
+                Style::Plain => "plain",
+                Style::Trigger => "bold",
+                Style::Damage => "damage",
+                Style::Power => "power",
+                Style::LaneAura | Style::TeamAura => "aura",
+                Style::Copied => "copied",
             }
-            if let Some(c) = copied {
-                text.spawn((
-                    TextSpan::new("\n↳\u{202F}"),
-                    fonts.font(&fonts.symbols, body * 0.66),
-                    TextColor(COBALT_INDIGO),
-                ));
-                let how = if c.inherited { "Inherited from" } else { "Copied from" };
-                text.spawn((
-                    TextSpan::new(format!("{how} {}", c.from)),
-                    fonts.font(&fonts.serif_regular, body * 0.8),
-                    TextColor(COBALT_INDIGO),
-                ));
-            }
+        };
+        let t = match r.style.glyph() {
+            Some(g) => format!("{g}\u{00A0}{}", r.text),
+            None => r.text,
+        };
+        out.push(RichRun {
+            t,
+            style: style.to_string(),
+            color: Some(def.primary.id().to_string()),
         });
+    }
+    if let Some(c) = copied {
+        let how = if c.inherited {
+            "Inherited from"
+        } else {
+            "Copied from"
+        };
+        out.push(RichRun {
+            t: format!("\n↳\u{00A0}{how} {}", c.from),
+            style: "copied".to_string(),
+            color: None,
+        });
+    }
+    out
 }
 
-/// Spawns an offscreen 640×896 render target + Bevy UI hierarchy for a single card face.
-#[allow(clippy::too_many_arguments)]
-pub fn spawn_card_face(
-    commands: &mut Commands,
-    images: &mut Assets<Image>,
-    frame_materials: &mut Assets<CardFrameMaterial>,
-    fonts: &CardFonts,
+fn build_unit_spec(
     def: &CardDef,
+    pwr: i32,
+    hp: i32,
+    pwr_buffed: bool,
     copied: Option<&CopiedIdea>,
-    order: isize,
-    initial_frames: u8,
-) -> CardFace {
-    let size = Extent3d {
-        width: CARD_TEX_W,
-        height: CARD_TEX_H,
-        depth_or_array_layers: 1,
-    };
-    let mut image = Image::new_fill(
-        size,
-        TextureDimension::D2,
-        &[0, 0, 0, 0],
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::default(),
-    );
-    image.texture_descriptor.usage =
-        TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
-    let image_handle = images.add(image);
-
-    let camera = commands
-        .spawn((
-            Camera2d,
-            Camera {
-                order,
-                clear_color: ClearColorConfig::Custom(Color::NONE),
-                ..default()
-            },
-            RenderTarget::Image(image_handle.clone().into()),
-            CardFaceCamera {
-                frames_remaining: initial_frames,
-            },
-        ))
-        .id();
-
-    let frame_mat = frame_materials.add(CardFrameMaterial {
-        color_left: def.primary.ink_linear(),
-        color_right: def.secondary.unwrap_or(def.primary).ink_linear(),
-        accent: def.primary.accent_linear(),
-        flags: Vec4::new(
-            if def.is_combined() { 1.0 } else { 0.0 },
-            def.primary.index(),
-            def.paper_seed,
-            0.0,
-        ),
+) -> UnitCardSpec {
+    let lineage = def.lineage.and_then(|l| {
+        let (a, b) = l.split_once(" × ")?;
+        Some([a.to_string(), b.to_string()])
     });
-
-    let mut hp_text = Entity::PLACEHOLDER;
-    let mut pwr_text = Entity::PLACEHOLDER;
-    let mut pwr_halo = Entity::PLACEHOLDER;
-    let mut idea_box = Entity::PLACEHOLDER;
-    let root = commands
-        .spawn((
-            UiTargetCamera(camera),
-            Node {
-                width: Val::Px(CARD_TEX_W as f32),
-                height: Val::Px(CARD_TEX_H as f32),
-                position_type: PositionType::Relative,
-                ..default()
-            },
-            MaterialNode(frame_mat),
-        ))
-        .with_children(|root| {
-            // Name, left in the header band
-            root.spawn(Node {
-                justify_content: JustifyContent::FlexStart,
-                ..absolute(62.0, 36.0, 330.0, 80.0)
-            })
-            .with_child((
-                Text::new(def.name),
-                fonts.font(&fonts.serif_bold, 47.0),
-                TextColor(INK_DARK),
-            ));
-
-            // PWR on the sword-diamond, HP on the heater shield (header right)
-            // Buffed PWR: an emerald halo ring with a small ▲ (hidden until a buff lands).
-            pwr_halo = root
-                .spawn((
-                    Node {
-                        border: UiRect::all(Val::Px(6.0)),
-                        border_radius: BorderRadius::all(Val::Percent(50.0)),
-                        ..absolute(396.0, 21.0, 100.0, 100.0)
-                    },
-                    BorderColor::all(EMERALD_HALO),
-                    BoxShadow::new(
-                        EMERALD_HALO.with_alpha(0.55),
-                        Val::Px(0.0),
-                        Val::Px(0.0),
-                        Val::Px(2.0),
-                        Val::Px(10.0),
-                    ),
-                    Visibility::Hidden,
-                ))
-                .with_child((
-                    Node {
-                        position_type: PositionType::Absolute,
-                        top: Val::Px(84.0),
-                        ..default()
-                    },
-                    Text::new("▲"),
-                    fonts.font(&fonts.symbols, 22.0),
-                    TextColor(EMERALD_HALO),
-                ))
-                .id();
-            root.spawn(absolute(401.0, 26.0, 90.0, 90.0))
-                .with_children(|n| {
-                    pwr_text = n
-                        .spawn(badge_text(def.pwr.to_string(), fonts.font(&fonts.serif_bold, 46.0)))
-                        .id();
-                });
-            root.spawn(absolute(508.0, 26.0, 90.0, 90.0))
-                .with_children(|n| {
-                    hp_text = n
-                        .spawn(badge_text(def.hp.to_string(), fonts.font(&fonts.serif_bold, 46.0)))
-                        .id();
-                });
-
-            // Tier crest numeral on the divider
-            root.spawn(absolute(280.0, 470.0, 80.0, 72.0))
-                .with_child(badge_text(def.tier.roman().to_string(), fonts.font(&fonts.serif_bold, 28.0)));
-
-            // Fusion lineage either side of the crest: `MIMIC [III] NECROMANCER`
-            if let Some((left, right)) = def.lineage.and_then(|l| l.split_once(" × ")) {
-                for (x, name) in [(100.0, left), (360.0, right)] {
-                    root.spawn(absolute(x, 490.0, 180.0, 32.0)).with_child((
-                        Text::new(name),
-                        fonts.font(&fonts.serif_bold, 19.0),
-                        TextColor(Color::srgb(0.24, 0.19, 0.12)),
-                    ));
-                }
-            }
-
-            idea_box = root
-                .spawn(absolute(74.0, 556.0, 492.0, 268.0))
-                .with_children(|n| spawn_idea_text(n, def, copied, fonts))
-                .id();
-
-            // Creator credit in the gap of the bottom frame
-            root.spawn(absolute(190.0, 856.0, 260.0, 30.0)).with_child((
-                Text::new(def.author),
-                fonts.font(&fonts.serif_regular, 20.0),
-                TextColor(INK_MUTED),
-            ));
+    let seam_angle_deg = if def.is_combined() {
+        // Distinct arbitrary split angles for each Fusion (Lich vertical 0°, Pack Leader diagonal 28°)
+        Some(if def.recipe_id == "pack_leader" {
+            28.0
+        } else {
+            0.0
         })
-        .id();
-
-    CardFace {
-        image: image_handle,
-        camera,
-        root,
-        hp_text,
-        pwr_text,
-        pwr_halo,
-        idea_box,
+    } else {
+        None
+    };
+    UnitCardSpec {
+        id: def.recipe_id.to_string(),
+        name: def.name.to_string(),
+        color: def.primary.id().to_string(),
+        secondary: def.secondary.map(|c| c.id().to_string()),
+        lineage,
+        tier: def.tier.roman().to_string(),
+        pwr: pwr.clamp(0, 99) as u8,
+        hp: hp.clamp(0, 99) as u8,
+        pwr_buffed,
+        author: Some(def.author.to_string()),
+        portrait: def.recipe_id.to_string(),
+        seed_offset: def.paper_seed,
+        default_seam: 0,
+        seam_angle_deg,
+        idea: to_rich_runs(def, copied),
     }
 }
 
-/// Parks offscreen card-face cameras once their frames have rendered.
-pub fn park_rendered_card_cameras(mut q: Query<(&mut Camera, &mut CardFaceCamera)>) {
-    for (mut cam, mut tracker) in &mut q {
-        if tracker.frames_remaining > 0 {
-            tracker.frames_remaining -= 1;
-            if tracker.frames_remaining == 0 {
-                cam.is_active = false;
-            }
+impl CardArtEngine {
+    pub fn load_default() -> Self {
+        let root = find_assets_root();
+        let pal_path = root.join("cards/palettes.json");
+        let rec_path = root.join("cards/recipes.json");
+        let palettes: PaletteFile = serde_json::from_str(
+            &std::fs::read_to_string(&pal_path).expect("read assets/cards/palettes.json"),
+        )
+        .expect("parse assets/cards/palettes.json");
+        let catalog: RecipeCatalog = serde_json::from_str(
+            &std::fs::read_to_string(&rec_path).expect("read assets/cards/recipes.json"),
+        )
+        .expect("parse assets/cards/recipes.json");
+        let bold_bytes =
+            std::fs::read(root.join("fonts/PTSerif-Bold.ttf")).expect("read PTSerif-Bold.ttf");
+        let reg_bytes = std::fs::read(root.join("fonts/PTSerif-Regular.ttf"))
+            .expect("read PTSerif-Regular.ttf");
+        let sym_bytes = std::fs::read(root.join("fonts/DejaVuSans-Bold.ttf"))
+            .expect("read DejaVuSans-Bold.ttf");
+        // Validate fonts once up front.
+        FontPack::from_bytes(&bold_bytes, &reg_bytes, &sym_bytes).expect("valid font pack");
+
+        Self {
+            palettes,
+            catalog,
+            bold_bytes,
+            reg_bytes,
+            sym_bytes,
+            recipes_mtime: mtime(&rec_path),
+            palettes_mtime: mtime(&pal_path),
+            assets_root: root,
+            reload_timer: 0.0,
+            reload_generation: 0,
         }
     }
-}
 
-/// `UiScale` fits the overlay to the window but applies to every UI camera; card faces
-/// cancel it through their image target's scale factor so they always lay out at 640×896.
-pub fn card_target(image: Handle<Image>, ui_scale: f32) -> RenderTarget {
-    RenderTarget::Image(ImageRenderTarget {
-        handle: image,
-        scale_factor: 1.0 / ui_scale,
-    })
+    fn fonts(&self) -> FontPack<'_> {
+        FontPack::from_bytes(&self.bold_bytes, &self.reg_bytes, &self.sym_bytes)
+            .expect("fonts validated at load")
+    }
+
+    pub fn recipe_for(&self, recipe_id: &str) -> PortraitRecipe {
+        self.catalog
+            .cards
+            .get(recipe_id)
+            .or_else(|| self.catalog.cards.values().next())
+            .expect("recipe catalog is non-empty")
+            .clone()
+    }
+
+    /// Bakes a card's 640×896 chrome + initial portrait into a new Bevy `Image`.
+    pub fn spawn_face(
+        &self,
+        images: &mut Assets<Image>,
+        def: &CardDef,
+        pwr: i32,
+        hp: i32,
+        pwr_buffed: bool,
+        copied: Option<&CopiedIdea>,
+    ) -> RenderedCardFace {
+        let recipe = self.recipe_for(def.recipe_id);
+        let spec = build_unit_spec(def, pwr, hp, pwr_buffed, copied);
+        let fonts = self.fonts();
+        let chrome = bake_unit_chrome_cached(
+            &spec,
+            &dummy_scene(&recipe),
+            &self.palettes,
+            &fonts,
+            None,
+            recipe.seed as f32 * 0.01,
+        );
+        let mut rgba = chrome.base_rgba.clone();
+        let _ = composite_unit_recipe_into(
+            &mut rgba,
+            &chrome,
+            &spec,
+            &recipe,
+            &self.palettes,
+            [0.0, 0.0],
+            0.0,
+        );
+        let image = Image::new(
+            Extent3d {
+                width: CARD_TEX_W,
+                height: CARD_TEX_H,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            rgba,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        );
+        let handle = images.add(image);
+        RenderedCardFace {
+            image: handle,
+            chrome,
+            spec,
+            recipe,
+            last_render_t: 0.0,
+        }
+    }
+
+    /// Re-bakes chrome when stats, buffs, copied idea, or hot-reloaded recipes change.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rebake_face(
+        &self,
+        face: &mut RenderedCardFace,
+        images: &mut Assets<Image>,
+        def: &CardDef,
+        pwr: i32,
+        hp: i32,
+        pwr_buffed: bool,
+        copied: Option<&CopiedIdea>,
+        tilt: [f32; 2],
+        time_s: f32,
+    ) {
+        face.recipe = self.recipe_for(def.recipe_id);
+        face.spec = build_unit_spec(def, pwr, hp, pwr_buffed, copied);
+        let fonts = self.fonts();
+        face.chrome = bake_unit_chrome_cached(
+            &face.spec,
+            &dummy_scene(&face.recipe),
+            &self.palettes,
+            &fonts,
+            None,
+            face.recipe.seed as f32 * 0.01,
+        );
+        if let Some(img) = images.get_mut(&face.image)
+            && let Some(data) = img.data.as_mut()
+            && data.len() == face.chrome.base_rgba.len()
+        {
+            data.copy_from_slice(&face.chrome.base_rgba);
+            let _ = composite_unit_recipe_into(
+                data,
+                &face.chrome,
+                &face.spec,
+                &face.recipe,
+                &self.palettes,
+                tilt,
+                time_s,
+            );
+            face.last_render_t = time_s;
+        }
+    }
+
+    /// Fast zero-allocation portrait-only refresh for live animation & 3D tilt parallax.
+    pub fn refresh_portrait(
+        &self,
+        face: &mut RenderedCardFace,
+        images: &mut Assets<Image>,
+        tilt: [f32; 2],
+        time_s: f32,
+    ) {
+        if let Some(img) = images.get_mut(&face.image)
+            && let Some(data) = img.data.as_mut()
+        {
+            let _ = composite_unit_recipe_into(
+                data,
+                &face.chrome,
+                &face.spec,
+                &face.recipe,
+                &self.palettes,
+                tilt,
+                time_s,
+            );
+            face.last_render_t = time_s;
+        }
+    }
+
+    /// Checks `assets/cards/{recipes,palettes}.json` every 0.4s for live hot-reload.
+    pub fn poll_hot_reload(&mut self, dt: f32) -> bool {
+        self.reload_timer += dt;
+        if self.reload_timer < 0.4 {
+            return false;
+        }
+        self.reload_timer = 0.0;
+        let rec_path = self.assets_root.join("cards/recipes.json");
+        let pal_path = self.assets_root.join("cards/palettes.json");
+        let rm = mtime(&rec_path);
+        let pm = mtime(&pal_path);
+        if rm == self.recipes_mtime && pm == self.palettes_mtime {
+            return false;
+        }
+        self.recipes_mtime = rm;
+        self.palettes_mtime = pm;
+        let mut changed = false;
+        if let Ok(raw) = std::fs::read_to_string(&pal_path)
+            && let Ok(parsed) = serde_json::from_str::<PaletteFile>(&raw)
+        {
+            self.palettes = parsed;
+            changed = true;
+        }
+        if let Ok(raw) = std::fs::read_to_string(&rec_path)
+            && let Ok(parsed) = serde_json::from_str::<RecipeCatalog>(&raw)
+        {
+            let all_ok = parsed.cards.values().all(|r| lint_recipe(r).is_ok());
+            if all_ok {
+                self.catalog = parsed;
+                changed = true;
+            }
+        }
+        if changed {
+            self.reload_generation += 1;
+        }
+        changed
+    }
 }

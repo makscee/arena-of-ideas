@@ -29,12 +29,9 @@ use board::{
     Board, BoardAction, animate_cards, apply_board_actions, handle_board_input, run_battle,
     setup_board, spawn_summons, update_fps_text,
 };
-use card_ui::park_rendered_card_cameras;
+use card_ui::CardArtEngine;
 use hud::{dock_buttons, fit_stage, setup_hud, update_hud};
-use materials::{
-    CardFrameMaterial, CardSurfaceMaterial, DeskMaterial, PortraitMaterial, ShadowMaterial,
-    SocketMaterial,
-};
+use materials::{CardSurfaceMaterial, DeskMaterial, ShadowMaterial, SocketMaterial};
 use presets::PRESETS;
 
 #[derive(Clone, Copy)]
@@ -186,21 +183,19 @@ fn main() {
     }))
     .add_plugins((
         FrameTimeDiagnosticsPlugin::default(),
-        UiMaterialPlugin::<CardFrameMaterial>::default(),
         MaterialPlugin::<CardSurfaceMaterial>::default(),
-        MaterialPlugin::<PortraitMaterial>::default(),
         MaterialPlugin::<DeskMaterial>::default(),
         MaterialPlugin::<ShadowMaterial>::default(),
         MaterialPlugin::<SocketMaterial>::default(),
     ))
     .insert_resource(ClearColor(Color::srgb(0.02, 0.016, 0.014)))
+    .insert_resource(CardArtEngine::load_default())
     .add_message::<BoardAction>()
     .add_systems(Startup, (setup_board, setup_hud, setup_aura_ui).chain())
     .add_systems(
         Update,
         (
             fit_stage,
-            park_rendered_card_cameras,
             (
                 dock_buttons,
                 handle_board_input,

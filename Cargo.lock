@@ -178,10 +178,22 @@ dependencies = [
 
 [[package]]
 name = "arena-of-ideas"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
+ "arena_card_render",
  "bevy",
- "naga",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "arena_card_render"
+version = "0.4.0"
+dependencies = [
+ "ab_glyph",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]

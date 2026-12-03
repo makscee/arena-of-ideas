@@ -5,22 +5,21 @@ Visual target: the full 16:9 board and a 1:1 detail slice (links on the mission 
 
 ## Core Vision
 
-Arena of Ideas begins with the **Unit Card** itself: a physical archival-print card whose portrait is a live, unconstrained **WGSL shader** and whose text is the **idea**, written in the simplest, most human-readable way someone actually pitched it.
+Arena of Ideas begins with the **Unit Card** itself: a dark-fantasy `2×2` pixel-art ordered dot-dither card rendered bit-identically across Native Bevy and Browser WASM by the pure-Rust `arena_card_render` crate (`crates/arena_card_render/`), whose portrait is a declarative 6-stage procedural recipe (`assets/cards/recipes.json`) with live time modulation and whose text is the **idea**, written in the simplest, most human-readable way someone actually pitched it.
 
 Both regular cards and combined dual-color cards are creative human/community designs (never automatic math-blending).
 
-## Card Anatomy (5:7, `card_frame.wgsl` + `card_ui.rs`)
+## Card Anatomy (5:7, `crates/arena_card_render/` + `src/card_ui.rs`)
 
-The face renders once into a 640×896 texture (offscreen Bevy UI over the frame shader) and is re-rendered only when a stat changes.
+Each card's static chrome (`640×896` RGBA8) is baked once into a cached `CachedUnitChrome` buffer (and re-baked only on stat, buff, copied-idea, or hot-reload changes). Only the `516×332` portrait aperture re-composites in-place for live animations and 3D tilt parallax, uploaded directly to `CardSurfaceMaterial` for directional studio tilt sheen and combat hit flash.
 
-- **Stock:** rounded SDF outer card, marbled ink in one color, or two colors flowing left → right on fusions (warm antique gilt Gold on Knight).
-- **Frame:** beveled, directional double antique-brass rail, lit from the top-left lamp; the rail breaks at the bottom centre for the creator credit (`by @handle`).
-- **Header band:** bold serif **Name** on the left; on the right, enlarged and spaced, the **PWR sword-diamond** (amber diamond, sword behind it with the pommel turned down-left, away from HP) and the crimson **HP heater shield**. A buffed PWR gets an emerald `▲` halo ring (arrives with the engine's buffs).
-- **Aperture:** deeply recessed, chamfered window for the live WGSL portrait (`uv`, `time`, `tilt`, `energy`); the inner walls are shaded by the lamp (top and left in shadow) and the portrait quad sits behind the face for real parallax.
-- **Divider:** a brass ribbon with the **tier crest** (`I`, `II`, `III`) at its centre. Mono-color cards flank it with two small gem diamonds in their color; fusions put the parents either side: `MIMIC [III] NECROMANCER`. Never the words "Idea" or "Fusion".
-- **Idea box:** generous serif copy, legible at board scale.
+- **Stock & Chrome:** rounded SDF card silhouette with crisp `2×2` Bayer/checkerboard dot-dithered borders and per-color architectural ornament (`assets/cards/palettes.json`). Dual-color fusions use an arbitrary-angle `FusionSeam` (`0°..360°`) snapped to the `2×2` grid anchored at the portrait center, mirrored locally onto the Tier octagon with color-locked recessed origin nameplates (`MIMIC ◆ III ◆ NECROMANCER`).
+- **Header band:** bold PT Serif **Name** on the left (auto-fitted); on the right, the **PWR sword-diamond** (amber diamond; gains an emerald `▲` halo ring when buffed in battle) and crimson **HP heater shield**.
+- **Aperture (`516×332` @ `2×2` logical dot cells):** 6-stage procedural portrait pipeline (`Background → Base Forms (10 clean 2.5D SDF/calligraphic/botanical/orthographic/optical paradigms + 11 3D mesh archetypes) → Deformers → 10 Fill Shaders (BayerDots, Enamel, Engrave, SoftWax, RimVoid, …) → Mask-Aware Particles → Post-FX`) plus declarative Stage 7 `time_mods` (`sin`, `cos`, `sin01`, `pulse`, `linear`), hot-reloaded live from `assets/cards/recipes.json`. Every recipe is gated by `lint_recipe` and a 30fps temporal continuity test (`src/portraits.rs`).
+- **Divider:** center **tier crest** (`I`, `II`, `III`) flanked by mono-color emblems or color-locked fusion parent plates. Never the words "Idea" or "Fusion".
+- **Idea box:** adaptive PT Serif copy on warm archival parchment, legible at full and stacked lane scale.
 
-### Rich text (native Bevy `TextSpan`)
+### Rich text (`src/rich_text.rs` → `arena_card_render::text`)
 
 Card copy is authored in a small markup (`src/rich_text.rs`) and rendered as spans:
 

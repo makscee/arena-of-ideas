@@ -1,35 +1,10 @@
 use bevy::{
-    mesh::MeshVertexBufferLayoutRef,
-    pbr::{MaterialPipeline, MaterialPipelineKey},
     prelude::*,
-    render::render_resource::{
-        AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError,
-    },
+    render::render_resource::AsBindGroup,
     shader::ShaderRef,
 };
 
-/// Procedural archival paper, marbled border, chamfered brass frame & badges rendered
-/// onto each card's offscreen high-res texture.
-#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
-pub struct CardFrameMaterial {
-    #[uniform(0)]
-    pub color_left: Vec4,
-    #[uniform(0)]
-    pub color_right: Vec4,
-    #[uniform(0)]
-    pub accent: Vec4,
-    /// x = is_dual (0 or 1), y = emblem_kind (0..4), z = paper_seed, w = unused
-    #[uniform(0)]
-    pub flags: Vec4,
-}
-
-impl UiMaterial for CardFrameMaterial {
-    fn fragment_shader() -> ShaderRef {
-        "shaders/card_frame.wgsl".into()
-    }
-}
-
-/// 3D card face sampling the offscreen rendered archival texture + dynamic tilt sheen.
+/// 3D card face sampling the CPU-rendered `arena_card_render` texture + dynamic tilt sheen & hit flash.
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 pub struct CardSurfaceMaterial {
     /// xy = tilt (-1..1), z = hover energy (0..1), w = is_dual (0 or 1)
@@ -50,52 +25,6 @@ impl Material for CardSurfaceMaterial {
 
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Blend
-    }
-}
-
-/// Generic 3D portrait material that specializes per-card to ANY WGSL fragment shader.
-/// Adding a new card shader requires zero Rust boilerplate and hot-reloads live.
-#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
-#[bind_group_data(PortraitKey)]
-pub struct PortraitMaterial {
-    /// x = elapsed time, y = energy (0..1), zw = tilt (-1..1)
-    #[uniform(0)]
-    pub params: Vec4,
-    pub shader: Handle<Shader>,
-}
-
-#[derive(Eq, PartialEq, Hash, Clone)]
-pub struct PortraitKey {
-    pub shader: Handle<Shader>,
-}
-
-impl From<&PortraitMaterial> for PortraitKey {
-    fn from(mat: &PortraitMaterial) -> Self {
-        Self {
-            shader: mat.shader.clone(),
-        }
-    }
-}
-
-impl Material for PortraitMaterial {
-    fn fragment_shader() -> ShaderRef {
-        "shaders/portraits/knight.wgsl".into()
-    }
-
-    fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Opaque
-    }
-
-    fn specialize(
-        _pipeline: &MaterialPipeline,
-        descriptor: &mut RenderPipelineDescriptor,
-        _layout: &MeshVertexBufferLayoutRef,
-        key: MaterialPipelineKey<Self>,
-    ) -> Result<(), SpecializedMeshPipelineError> {
-        if let Some(fragment) = descriptor.fragment.as_mut() {
-            fragment.shader = key.bind_group_data.shader;
-        }
-        Ok(())
     }
 }
 

@@ -1,12 +1,12 @@
 //! Bevy UI overlay in the 1920×1080 design space: left Team Flank, right-gutter Beat Log
 //! and lives, empty-socket labels, the result banner and the bottom control dock.
 
-use bevy::{camera::RenderTarget, prelude::*};
+use bevy::prelude::*;
 
 use crate::{
     battle::{Outcome, Side},
     board::{Board, BoardAction, BoardCard, MAX_LIVES, Phase, TableCamera, lane_occupancy},
-    card_ui::{CardFaceCamera, CardFonts, card_target},
+    card_ui::CardFonts,
     layout::{
         self, DESIGN_H, DESIGN_W, ENEMY_ROW_Y, GUTTER, LANE_W, LANES, MID_Y, YOU_ROW_Y, lane_x,
     },
@@ -462,14 +462,12 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
     });
 }
 
-/// Fits the design space to the window: camera FOV, `UiScale`, the centred stage,
-/// and the card-face cameras' compensating scale factor.
+/// Fits the design space to the window: camera FOV, `UiScale`, and the centred stage.
 pub fn fit_stage(
     windows: Query<&Window>,
     mut ui_scale: ResMut<UiScale>,
     mut projection: Query<&mut Projection, With<TableCamera>>,
     mut stage: Query<&mut Node, With<Stage>>,
-    mut face_targets: Query<&mut RenderTarget, With<CardFaceCamera>>,
 ) {
     let Ok(window) = windows.single() else {
         return;
@@ -485,15 +483,6 @@ pub fn fit_stage(
         }
     if (ui_scale.0 - k).abs() > 1e-5 {
         ui_scale.0 = k;
-    }
-    // Every face, including a summon's spawned mid-fight, renders at the stage's scale.
-    for mut target in &mut face_targets {
-        if let RenderTarget::Image(img) = target.as_ref()
-            && (img.scale_factor - 1.0 / k).abs() > 1e-5
-        {
-            let handle = img.handle.clone();
-            *target = card_target(handle, k);
-        }
     }
     if let Ok(mut node) = stage.single_mut() {
         let left = Val::Px((win.x / k - DESIGN_W) * 0.5);

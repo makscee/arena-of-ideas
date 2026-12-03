@@ -1,0 +1,16 @@
+[package]
+name = "arena_card_render"
+version = "0.4.0"
+edition = "2024"
+description = "Deterministic 2x2 dot-dither card & 6-stage procedural portrait renderer (Native Bevy + Browser WASM)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ab_glyph = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"

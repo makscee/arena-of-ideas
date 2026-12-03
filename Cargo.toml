@@ -1,15 +1,17 @@
+[workspace]
+members = [".", "crates/arena_card_render"]
+
 [package]
 name = "arena-of-ideas"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
-description = "Arena of Ideas — shader-driven collectible unit cards"
+description = "Arena of Ideas — procedural 2x2 dot-dither collectible unit cards & tabletop battle"
 
 [dependencies]
+arena_card_render = { path = "crates/arena_card_render" }
 bevy = { version = "0.18", features = ["file_watcher"] }
-
-[dev-dependencies]
-# Same naga as Bevy's wgpu: the tests parse and validate every portrait shader.
-naga = { version = "27", features = ["wgsl-in"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 
 [features]
 default = []

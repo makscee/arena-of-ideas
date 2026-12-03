@@ -1,0 +1,454 @@
+{
+  "cards": {
+    "knight": {
+      "seed": 111,
+      "pixel_scale": 2,
+      "background": { "kind": "solid_void", "intensity": 0.0, "scale": 1.0, "warp": 0.0 },
+      "form": {
+        "archetype": "bastion_shield",
+        "camera": "front_3q",
+        "yaw": 0.0, "pitch": 0.0, "roll": 0.0,
+        "fill": 0.78, "complexity": 8, "spread": 1.06, "asymmetry": 0.0, "offset_y": 0.02
+      },
+      "deformers": [],
+      "material": { "shader": "enamel", "edge": "double_etch", "tone": "color_tinted", "light_angle": -48.0, "contrast": 1.24, "dither_spread": 0.85, "facet_gradient": true },
+      "particles": [
+        { "type": "deflect_rays", "count": 8, "intensity": 1.1, "speed": 0.9 }
+      ],
+      "post_fx": [
+        { "type": "corner_framing", "style": "cathedral_brackets", "density": 1.0 }
+      ],
+      "time_mods": [
+        { "target": "light_angle", "wave": "sin", "speed": 0.65, "amp": 18.0 }
+      ]
+    },
+    "captain": {
+      "seed": 101,
+      "pixel_scale": 2,
+      "background": { "kind": "sunburst_rays", "intensity": 0.58, "scale": 1.0, "warp": 0.0 },
+      "form": {
+        "archetype": "rose_mandorla",
+        "camera": "front_3q",
+        "yaw": 0.0, "pitch": 0.0, "roll": 0.0,
+        "fill": 0.80, "complexity": 8, "spread": 1.0, "asymmetry": 0.0, "offset_y": 0.0
+      },
+      "deformers": [],
+      "material": { "shader": "engrave", "edge": "top_bevel_only", "tone": "color_tinted", "light_angle": -45.0, "contrast": 1.25, "dither_spread": 0.85, "facet_gradient": true },
+      "particles": [
+        { "type": "gilded_motes", "count": 14, "orbit_r": 0.34, "intensity": 1.0, "speed": 0.65 }
+      ],
+      "post_fx": [
+        { "type": "corner_framing", "style": "cathedral_brackets", "density": 1.0 }
+      ],
+      "time_mods": [
+        { "target": "form_roll", "wave": "linear", "speed": 1.0, "amp": 6.0 },
+        { "target": "light_angle", "wave": "linear", "speed": 1.0, "amp": 20.0 }
+      ]
+    },
+    "reaper": {
+      "seed": 505,
+      "pixel_scale": 2,
+      "background": { "kind": "solid_void", "intensity": 0.0, "scale": 1.0, "warp": 0.0 },
+      "form": {
+        "archetype": "event_horizon",
+        "camera": "front_3q",
+        "yaw": 0.0, "pitch": 0.0, "roll": 0.0,
+        "fill": 0.80, "complexity": 10, "spread": 1.0, "asymmetry": 0.35, "offset_y": 0.0
+      },
+      "deformers": [],
+      "material": { "shader": "rim_void", "edge": "silhouette_only", "tone": "color_tinted", "light_angle": -45.0, "contrast": 1.28, "dither_spread": 0.90, "facet_gradient": true },
+      "particles": [
+        { "type": "whirl_stipple", "arms": 3, "density": 0.90, "twist": 2.4, "inner_vortex": false, "speed": -0.36 }
+      ],
+      "post_fx": [
+        { "type": "corner_framing", "style": "hollow_notches", "density": 0.9 }
+      ],
+      "time_mods": [
+        { "target": "form_asymmetry", "wave": "sin", "speed": 0.65, "amp": 0.16 }
+      ]
+    },
+    "beastmaster": {
+      "seed": 409,
+      "pixel_scale": 2,
+      "background": { "kind": "spore_corners", "intensity": 0.48, "scale": 1.0, "warp": 0.0 },
+      "form": {
+        "archetype": "coral_frond",
+        "camera": "front_3q",
+        "yaw": 0.0, "pitch": 0.0, "roll": 0.0,
+        "fill": 0.72, "complexity": 11, "spread": 1.05, "asymmetry": 0.42, "offset_y": 0.12
+      },
+      "deformers": [],
+      "material": { "shader": "soft_wax", "edge": "none", "tone": "dark_mineral", "light_angle": -52.0, "contrast": 1.28, "dither_spread": 1.05, "facet_gradient": true },
+      "particles": [
+        { "type": "rising_spores", "count": 9, "max_size": 4, "rise": 1.15, "filaments": true, "speed": 0.90 }
+      ],
+      "post_fx": [
+        { "type": "corner_framing", "style": "spore_debris", "density": 1.0 }
+      ],
+      "time_mods": [
+        { "target": "light_angle", "wave": "sin", "speed": 0.80, "amp": 22.0 }
+      ]
+    },
+    "dragon_egg": {
+      "seed": 404,
+      "pixel_scale": 2,
+      "background": { "kind": "spore_corners", "intensity": 0.45, "scale": 1.0, "warp": 0.0 },
+      "form": {
+        "archetype": "phyllotaxis_lotus",
+        "camera": "front_3q",
+        "yaw": 0.0, "pitch": 0.0, "roll": 0.0,
+        "fill": 0.76, "complexity": 12, "spread": 0.92, "asymmetry": 0.0, "offset_y": 0.02
+      },
+      "deformers": [],
+      "material": { "shader": "soft_wax", "edge": "none", "tone": "color_tinted", "light_angle": -48.0, "contrast": 1.24, "dither_spread": 1.0, "facet_gradient": true },
+      "particles": [
+        { "type": "rising_spores", "count": 7, "max_size": 3, "rise": 0.95, "filaments": true, "speed": 0.65 }
+      ],
+      "post_fx": [
+        { "type": "corner_framing", "style": "spore_debris", "density": 0.8 }
+      ],
+      "time_mods": [
+        { "target": "form_fill", "wave": "sin01", "speed": 0.65, "amp": 0.03 },
+        { "target": "form_roll", "wave": "linear", "speed": 1.0, "amp": 4.5 }
+      ]
+    },
+    "necromancer": {
+      "seed": 42,
+      "pixel_scale": 2,
+      "background": { "kind": "void_grid", "intensity": 0.72, "scale": 1.0, "warp": 0.0 },
+      "form": {
+        "archetype": "warped_torus",
+        "camera": "front_3q",
+        "yaw": -8.0, "pitch": 10.0, "roll": 14.0,
+        "fill": 0.76, "complexity": 10, "spread": 1.05, "asymmetry": 0.42, "offset_y": 0.0
+      },
+      "deformers": [
+        { "type": "facet_jitter", "amount": 0.13, "freq": 2.2 },
+        { "type": "radial_warp", "amount": 0.11, "lobes": 3 }
+      ],
+      "material": { "shader": "bayer_dots", "edge": "bright_rim", "tone": "color_tinted", "light_angle": -48.0, "contrast": 1.25, "dither_spread": 0.95, "facet_gradient": true },
+      "particles": [
+        { "type": "whirl_stipple", "arms": 4, "density": 1.25, "twist": 2.9, "inner_vortex": true, "speed": 0.50 }
+      ],
+      "post_fx": [
+        { "type": "corner_framing", "style": "hollow_notches", "density": 1.0 }
+      ],
+      "time_mods": [
+        { "target": "form_roll", "wave": "sin", "speed": 0.45, "amp": 6.0 }
+      ]
+    },
+    "mimic": {
+      "seed": 308,
+      "pixel_scale": 2,
+      "background": { "kind": "void_grid", "intensity": 0.55, "scale": 1.2, "warp": 0.0 },
+      "form": {
+        "archetype": "astrolabe_dial",
+        "camera": "front_3q",
+        "yaw": 0.0, "pitch": 0.0, "roll": 0.0,
+        "fill": 0.80, "complexity": 10, "spread": 1.0, "asymmetry": 0.0, "offset_y": 0.0
+      },
+      "deformers": [],
+      "material": { "shader": "engrave", "edge": "top_bevel_only", "tone": "color_tinted", "light_angle": -45.0, "contrast": 1.22, "dither_spread": 0.85, "facet_gradient": true },
+      "particles": [
+        { "type": "blueprint_ticks", "density": 0.9 }
+      ],
+      "post_fx": [
+        { "type": "corner_framing", "style": "reticle", "density": 1.0 }
+      ],
+      "time_mods": [
+        { "target": "form_roll", "wave": "linear", "speed": 1.0, "amp": -8.0 },
+        { "target": "light_angle", "wave": "linear", "speed": 1.0, "amp": 26.0 }
+      ]
+    },
+    "apprentice": {
+      "seed": 303,
+      "pixel_scale": 2,
+      "background": { "kind": "scan_horizon", "intensity": 0.65, "scale": 1.0, "warp": 0.0 },
+      "form": {
+        "archetype": "machined_array",
+        "camera": "front_3q",
+        "yaw": 0.0, "pitch": 0.0, "roll": 0.0,
+        "fill": 0.78, "complexity": 10, "spread": 1.0, "asymmetry": 0.25, "offset_y": 0.0
+      },
+      "deformers": [],
+      "material": { "shader": "enamel", "edge": "double_etch", "tone": "color_tinted", "light_angle": -45.0, "contrast": 1.25, "dither_spread": 0.80, "facet_gradient": true },
+      "particles": [
+        { "type": "data_rain", "density": 1.05, "block_size": 3, "speed": 0.9 }
+      ],
+      "post_fx": [
+        { "type": "corner_framing", "style": "reticle", "density": 1.0 }
+      ],
+      "time_mods": [
+        { "target": "light_angle", "wave": "sin", "speed": 0.80, "amp": 28.0 }
+      ]
+    },
+    "dual_wielder": {
+      "seed": 202,
+      "pixel_scale": 2,
+      "background": { "kind": "solid_void", "intensity": 0.0, "scale": 1.0, "warp": 0.0 },
+      "form": {
+        "archetype": "twin_slash",
+        "camera": "front_3q",
+        "yaw": 0.0, "pitch": 0.0, "roll": 0.0,
+        "fill": 0.82, "complexity": 9, "spread": 1.05, "asymmetry": 0.45, "offset_y": 0.0
+      },
+      "deformers": [],
+      "material": { "shader": "enamel", "edge": "dark_ink", "tone": "high_contrast", "light_angle": -35.0, "contrast": 1.35, "dither_spread": 0.80, "facet_gradient": true },
+      "particles": [
+        { "type": "ember_sparks", "count": 18, "angle_deg": -28.0, "intensity": 1.1, "speed": 1.15 }
+      ],
+      "post_fx": [
+        { "type": "chromatic_echo", "dx": -3, "dy": 1 }
+      ],
+      "time_mods": [
+        { "target": "light_angle", "wave": "sin", "speed": 0.85, "amp": 20.0 },
+        { "target": "form_roll", "wave": "sin", "speed": 0.75, "amp": 3.0 }
+      ]
+    },
+    "archer": {
+      "seed": 209,
+      "pixel_scale": 2,
+      "background": { "kind": "ember_rift", "intensity": 0.55, "scale": 1.1, "warp": 0.25 },
+      "form": {
+        "archetype": "enso_scar",
+        "camera": "front_3q",
+        "yaw": 0.0, "pitch": 0.0, "roll": 0.0,
+        "fill": 0.80, "complexity": 8, "spread": 1.05, "asymmetry": 0.35, "offset_y": 0.0
+      },
+      "deformers": [],
+      "material": { "shader": "engrave", "edge": "silhouette_only", "tone": "high_contrast", "light_angle": -48.0, "contrast": 1.32, "dither_spread": 0.85, "facet_gradient": true },
+      "particles": [
+        { "type": "ember_sparks", "count": 16, "angle_deg": -32.0, "intensity": 1.0, "speed": 0.75 }
+      ],
+      "post_fx": [],
+      "time_mods": [
+        { "target": "form_fill", "wave": "sin01", "speed": 0.90, "amp": 0.028 },
+        { "target": "contrast", "wave": "pulse", "speed": 1.30, "amp": 0.20 }
+      ]
+    },
+    "lich": {
+      "seed": 404,
+      "pixel_scale": 2,
+      "background": { "kind": "void_grid", "intensity": 0.72, "scale": 1.0, "warp": 0.15 },
+      "form": {
+        "archetype": "jagged_crown",
+        "camera": "top_ring",
+        "yaw": -10.0, "pitch": -6.0, "roll": 0.0,
+        "fill": 0.74, "complexity": 8, "spread": 1.05, "asymmetry": 0.45, "offset_y": 0.04,
+        "extra_layers": [
+          {
+            "archetype": "warped_torus",
+            "complexity": 10, "spread": 1.0, "asymmetry": 0.30,
+            "pos": [0.0, -0.08, -0.30], "rot": [18.0, 0.0, 0.0],
+            "scale": 1.15, "role": "wire", "deform": true
+          }
+        ]
+      },
+      "deformers": [
+        { "type": "facet_jitter", "amount": 0.09, "freq": 2.4 },
+        { "type": "slice_shear", "cuts": 3, "shift": 0.08, "angle_deg": 0.0 }
+      ],
+      "material": { "shader": "bayer_dots", "edge": "bright_rim", "tone": "color_tinted", "light_angle": -45.0, "contrast": 1.28, "dither_spread": 0.92, "facet_gradient": true },
+      "particles": [
+        { "type": "whirl_stipple", "arms": 4, "density": 1.15, "twist": 2.6, "inner_vortex": true, "speed": -0.65 }
+      ],
+      "post_fx": [
+        { "type": "scan_glitch", "bands": 4, "shift_px": 4 },
+        { "type": "corner_framing", "style": "hollow_notches", "density": 1.0 }
+      ],
+      "time_mods": [
+        { "target": "layer2_rot_z", "wave": "linear", "speed": 1.0, "amp": 14.0 },
+        { "target": "form_offset_y", "wave": "sin", "speed": 0.65, "amp": 0.02 }
+      ]
+    },
+    "pack_leader": {
+      "seed": 616,
+      "pixel_scale": 2,
+      "background": { "kind": "ember_rift", "intensity": 0.78, "scale": 1.1, "warp": 0.35 },
+      "form": {
+        "archetype": "fractured_mask",
+        "camera": "front_3q",
+        "yaw": -8.0, "pitch": 6.0, "roll": 0.0,
+        "fill": 0.76, "complexity": 9, "spread": 1.05, "asymmetry": 0.42, "offset_y": 0.0,
+        "extra_layers": [
+          {
+            "archetype": "shard_burst",
+            "complexity": 8, "spread": 1.15, "asymmetry": 0.55,
+            "pos": [0.0, 0.14, -0.36], "rot": [0.0, 0.0, 12.0],
+            "scale": 0.92, "role": "dark_solid", "deform": true
+          }
+        ]
+      },
+      "deformers": [
+        { "type": "facet_jitter", "amount": 0.10, "freq": 2.6 },
+        { "type": "slice_shear", "cuts": 4, "shift": 0.10, "angle_deg": 24.0 }
+      ],
+      "material": { "shader": "stipple_grain", "edge": "double_etch", "tone": "dark_mineral", "light_angle": -40.0, "contrast": 1.32, "dither_spread": 0.88, "facet_gradient": true },
+      "particles": [
+        { "type": "ember_sparks", "count": 22, "angle_deg": -32.0, "intensity": 1.15, "speed": 1.15 }
+      ],
+      "post_fx": [
+        { "type": "slash_gash", "y": 0.52, "slope": -0.24, "thickness": 2.4 },
+        { "type": "corner_framing", "style": "spore_debris", "density": 1.0 }
+      ],
+      "time_mods": [
+        { "target": "slash_y", "wave": "sin", "speed": 1.0, "amp": 0.04 },
+        { "target": "light_angle", "wave": "sin", "speed": 0.85, "amp": 24.0 }
+      ]
+    },
+    "wolf": {
+      "seed": 818,
+      "pixel_scale": 2,
+      "background": { "kind": "spore_corners", "intensity": 0.50, "scale": 1.0, "warp": 0.0 },
+      "form": {
+        "archetype": "crystal_cluster",
+        "camera": "low_heroic",
+        "yaw": -14.0, "pitch": 12.0, "roll": 0.0,
+        "fill": 0.54, "complexity": 9, "spread": 1.18, "asymmetry": 0.52, "offset_y": 0.12
+      },
+      "deformers": [
+        { "type": "facet_jitter", "amount": 0.08, "freq": 2.5 }
+      ],
+      "material": { "shader": "bayer_dots", "edge": "dark_ink", "tone": "dark_mineral", "light_angle": -52.0, "contrast": 1.28, "dither_spread": 0.92, "facet_gradient": true },
+      "particles": [
+        { "type": "rising_spores", "count": 9, "max_size": 4, "rise": 1.1, "filaments": true, "speed": 0.95 }
+      ],
+      "post_fx": [
+        { "type": "corner_framing", "style": "spore_debris", "density": 1.1 }
+      ],
+      "time_mods": [
+        { "target": "light_angle", "wave": "sin", "speed": 0.65, "amp": 18.0 }
+      ]
+    },
+    "dragon": {
+      "seed": 33,
+      "pixel_scale": 2,
+      "background": { "kind": "sunburst_rays", "intensity": 0.58, "scale": 1.2, "warp": 0.20 },
+      "form": {
+        "archetype": "jagged_crown",
+        "camera": "top_ring",
+        "yaw": -12.0, "pitch": -8.0, "roll": 6.0,
+        "fill": 0.74, "complexity": 9, "spread": 1.08, "asymmetry": 0.62, "offset_y": 0.0
+      },
+      "deformers": [
+        { "type": "twist", "angle_deg": 24.0, "axis": "y" },
+        { "type": "facet_jitter", "amount": 0.10, "freq": 2.6 }
+      ],
+      "material": { "shader": "cross_hatch", "edge": "bright_rim", "tone": "color_tinted", "light_angle": -48.0, "contrast": 1.26, "dither_spread": 0.92, "facet_gradient": true },
+      "particles": [
+        { "type": "orbit_shards", "count": 10, "radius": 0.36, "tilt_deg": 18.0, "speed": 0.60 }
+      ],
+      "post_fx": [
+        { "type": "dither_halo", "radius": 8.0, "intensity": 0.55 }
+      ],
+      "time_mods": [
+        { "target": "form_yaw", "wave": "linear", "speed": 1.0, "amp": 8.0 }
+      ]
+    },
+    "skeleton": {
+      "seed": 88,
+      "pixel_scale": 2,
+      "background": { "kind": "solid_void", "intensity": 0.0, "scale": 1.0, "warp": 0.0 },
+      "form": {
+        "archetype": "fractured_mask",
+        "camera": "front_3q",
+        "yaw": -10.0, "pitch": 6.0, "roll": 4.0,
+        "fill": 0.74, "complexity": 8, "spread": 1.0, "asymmetry": 0.55, "offset_y": 0.0
+      },
+      "deformers": [
+        { "type": "slice_shear", "cuts": 4, "shift": 0.12, "angle_deg": 12.0 },
+        { "type": "facet_jitter", "amount": 0.09, "freq": 2.6 }
+      ],
+      "material": { "shader": "stipple_grain", "edge": "double_etch", "tone": "dark_mineral", "light_angle": -32.0, "contrast": 1.32, "dither_spread": 0.90, "facet_gradient": true },
+      "particles": [
+        { "type": "whirl_stipple", "arms": 3, "density": 0.85, "twist": 2.0, "inner_vortex": false, "speed": 0.28 }
+      ],
+      "post_fx": [
+        { "type": "chromatic_echo", "dx": 2, "dy": -1 },
+        { "type": "corner_framing", "style": "hollow_notches", "density": 1.1 }
+      ],
+      "time_mods": [
+        { "target": "form_offset_y", "wave": "sin", "speed": 0.65, "amp": 0.022 },
+        { "target": "light_angle", "wave": "sin", "speed": 0.75, "amp": 22.0 }
+      ]
+    }
+  },
+  "auras": {
+    "shield": {
+      "seed": 111,
+      "pixel_scale": 2,
+      "background": { "kind": "solid_void", "intensity": 0.0, "scale": 1.0, "warp": 0.0 },
+      "form": {
+        "archetype": "bastion_shield",
+        "camera": "front_3q",
+        "yaw": 0.0, "pitch": 0.0, "roll": 0.0,
+        "fill": 0.78, "complexity": 8, "spread": 1.08, "asymmetry": 0.0, "offset_y": 0.02
+      },
+      "deformers": [],
+      "material": { "shader": "enamel", "edge": "double_etch", "tone": "color_tinted", "light_angle": -48.0, "contrast": 1.24, "dither_spread": 0.85, "facet_gradient": true },
+      "particles": [
+        { "type": "deflect_rays", "count": 10, "intensity": 1.15, "speed": 0.95 }
+      ],
+      "post_fx": [],
+      "time_mods": [
+        { "target": "light_angle", "wave": "sin", "speed": 0.65, "amp": 18.0 }
+      ]
+    },
+    "armor": {
+      "seed": 105,
+      "pixel_scale": 2,
+      "background": { "kind": "sunburst_rays", "intensity": 0.55, "scale": 1.0, "warp": 0.0 },
+      "form": {
+        "archetype": "lathe_vessel",
+        "camera": "low_heroic",
+        "yaw": 0.0, "pitch": 4.0, "roll": 0.0,
+        "fill": 0.80, "complexity": 14, "spread": 1.0, "asymmetry": 0.0, "offset_y": 0.0
+      },
+      "deformers": [],
+      "material": { "shader": "soft_wax", "edge": "silhouette_only", "tone": "color_tinted", "light_angle": -40.0, "contrast": 1.20, "dither_spread": 0.90, "facet_gradient": true },
+      "particles": [
+        { "type": "gilded_motes", "count": 10, "orbit_r": 0.34, "intensity": 0.9, "speed": 0.70 }
+      ],
+      "post_fx": [],
+      "time_mods": [
+        { "target": "form_yaw", "wave": "linear", "speed": 1.0, "amp": 12.0 },
+        { "target": "light_angle", "wave": "sin", "speed": 0.70, "amp": 24.0 }
+      ]
+    },
+    "vengeance": {
+      "seed": 666,
+      "pixel_scale": 2,
+      "background": { "kind": "vortex_well", "intensity": 0.82, "scale": 1.0, "warp": 0.45 },
+      "form": {
+        "archetype": "shard_burst",
+        "camera": "front_3q",
+        "yaw": 10.0, "pitch": -6.0, "roll": 0.0,
+        "fill": 0.78, "complexity": 12, "spread": 1.12, "asymmetry": 0.58, "offset_y": 0.0,
+        "extra_layers": [
+          {
+            "archetype": "void_eye",
+            "complexity": 8, "spread": 0.9, "asymmetry": 0.25,
+            "pos": [0.0, 0.0, 0.22], "rot": [0.0, 0.0, 0.0],
+            "scale": 0.55, "role": "glow", "deform": false
+          }
+        ]
+      },
+      "deformers": [
+        { "type": "facet_jitter", "amount": 0.10, "freq": 2.5 },
+        { "type": "radial_warp", "amount": 0.10, "lobes": 3 }
+      ],
+      "material": { "shader": "obsidian_chrome", "edge": "bright_rim", "tone": "high_contrast", "light_angle": -50.0, "contrast": 1.35, "dither_spread": 0.85, "facet_gradient": true },
+      "particles": [
+        { "type": "whirl_stipple", "arms": 5, "density": 1.3, "twist": 3.0, "inner_vortex": true, "speed": 1.15 }
+      ],
+      "post_fx": [
+        { "type": "chromatic_echo", "dx": 2, "dy": -1 },
+        { "type": "corner_framing", "style": "hollow_notches", "density": 1.1 }
+      ],
+      "time_mods": [
+        { "target": "layer2_rot_z", "wave": "linear", "speed": 1.0, "amp": -20.0 },
+        { "target": "form_roll", "wave": "sin", "speed": 0.55, "amp": 5.0 }
+      ]
+    }
+  }
+}
