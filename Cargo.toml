@@ -5,13 +5,17 @@ members = [".", "crates/arena_card_render"]
 name = "arena-of-ideas"
 version = "0.7.0"
 edition = "2024"
+default-run = "arena-of-ideas"
 description = "Arena of Ideas — procedural 2x2 dot-dither collectible unit cards & tabletop battle"
 
 [dependencies]
 arena_card_render = { path = "crates/arena_card_render" }
 bevy = { version = "0.18", features = ["file_watcher"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+tiny_http = "0.12"
+ureq = { version = "3.5", features = ["json"] }
 
 [features]
 default = []

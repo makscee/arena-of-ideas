@@ -1,6 +1,7 @@
 mod aura_ui;
-#[allow(dead_code)] // the engine's wider vocabulary (Empower, Thorns, Buff…) is exercised by its tests
-mod battle;
+#[allow(unused_imports)]
+pub(crate) use arena_of_ideas::async_pvp;
+pub(crate) use arena_of_ideas::battle;
 mod board;
 mod card_ui;
 mod cards;
@@ -13,8 +14,28 @@ mod presets;
 mod pure_mode;
 mod replay;
 mod rich_text;
-#[allow(dead_code)] // Pure Mode Battle & Run Engine (slice #29); wired into Bevy tabletop in slice #30 & Async PvP in slice #31
-mod run;
+#[allow(unused_imports)]
+pub(crate) use arena_of_ideas::run;
+
+#[cfg(test)]
+#[path = "."]
+mod battle_tests {
+    #[allow(unused_imports)]
+    pub use crate::battle::*;
+    #[path = "battle/tests.rs"]
+    mod tests;
+}
+
+#[cfg(test)]
+#[path = "."]
+mod run_tests {
+    #[allow(unused_imports)]
+    pub use crate::battle::{Outcome, StackedTeam};
+    #[allow(unused_imports)]
+    pub use crate::run::*;
+    #[path = "run/tests.rs"]
+    mod tests;
+}
 
 use std::path::PathBuf;
 

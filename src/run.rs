@@ -291,7 +291,10 @@ impl CardCatalog {
     /// to `[1, max_shop_tier]`, `exact_tier_cards` are all non-fusion cards at `rolled_tier`,
     /// and `fallback_cards` are other non-fusion cards ordered by nearest tier (used only when
     /// `exact_tier_cards.len() < 3`).
-    pub fn discover_candidates(&self, target_tier: u8) -> (u8, Vec<&CatalogCard>, Vec<&CatalogCard>) {
+    pub fn discover_candidates(
+        &self,
+        target_tier: u8,
+    ) -> (u8, Vec<&CatalogCard>, Vec<&CatalogCard>) {
         let cap = self.max_shop_tier();
         let mut rolled_tier = target_tier.clamp(1, cap);
         let mut exact: Vec<&CatalogCard> = self
@@ -333,14 +336,11 @@ impl CardCatalog {
                 } else {
                     return None;
                 };
-                let result_tier = self
-                    .card(&r.result)
-                    .map(|c| c.tier)
-                    .unwrap_or_else(|| {
-                        let ta = self.card(&r.parent_a).map_or(1, |c| c.tier);
-                        let tb = self.card(&r.parent_b).map_or(1, |c| c.tier);
-                        fusion_tier(ta, tb)
-                    });
+                let result_tier = self.card(&r.result).map(|c| c.tier).unwrap_or_else(|| {
+                    let ta = self.card(&r.parent_a).map_or(1, |c| c.tier);
+                    let tb = self.card(&r.parent_b).map_or(1, |c| c.tier);
+                    fusion_tier(ta, tb)
+                });
                 Some(FusionPartner {
                     partner_id: partner_id.to_string(),
                     result_id: r.result.clone(),
@@ -443,9 +443,14 @@ pub struct CardInstance {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CardLocation {
-    Hand { index: usize },
+    Hand {
+        index: usize,
+    },
     /// `height = 0` is the bottom-most protected card; `stack.len() - 1` is the top striker.
-    Board { lane: usize, height: usize },
+    Board {
+        lane: usize,
+        height: usize,
+    },
 }
 
 /// Where to insert a card into a lane's `bottom → top` stack.
@@ -983,10 +988,7 @@ impl RunState {
     /// Free per-slot Freeze toggle. Returns the slot's new frozen state.
     pub fn toggle_freeze_slot(&mut self, slot: usize) -> Result<bool, RunError> {
         self.ensure_prep()?;
-        let entry = self
-            .shop
-            .get_mut(slot)
-            .ok_or(RunError::InvalidSlot(slot))?;
+        let entry = self.shop.get_mut(slot).ok_or(RunError::InvalidSlot(slot))?;
         if entry.sold {
             return Err(RunError::SlotAlreadySold(slot));
         }
@@ -1363,12 +1365,8 @@ impl RunState {
         if a == b {
             return Err(RunError::SameInstance);
         }
-        let loc_a = self
-            .find_instance(a)
-            .ok_or(RunError::InstanceNotFound(a))?;
-        let loc_b = self
-            .find_instance(b)
-            .ok_or(RunError::InstanceNotFound(b))?;
+        let loc_a = self.find_instance(a).ok_or(RunError::InstanceNotFound(a))?;
+        let loc_b = self.find_instance(b).ok_or(RunError::InstanceNotFound(b))?;
         let inst_a = self.instance(a).expect("found").clone();
         let inst_b = self.instance(b).expect("found").clone();
         if !inst_a.awoken {
@@ -1545,6 +1543,3 @@ impl RunState {
         Ok(self.round)
     }
 }
-
-#[cfg(test)]
-mod tests;
