@@ -1,0 +1,56 @@
+{
+  "cards": {
+    "reaper": {
+      "subject": {
+        "yaw": 10.0,
+        "pitch": 4.0,
+        "scale": 1.02,
+        "pan_x": -0.05,
+        "pan_y": 0.04,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.2,
+        "bypass": false
+      },
+      "world": {
+        "mode": "eclipse_sea",
+        "horizon": 0.5,
+        "density": 0.96,
+        "backlight": 0.78,
+        "bypass": false
+      },
+      "light": {
+        "lx": 0.6,
+        "ly": 0.62,
+        "crush": 0.44,
+        "rim": 1.05,
+        "emitter": "eyes",
+        "emit_int": 1.05,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.11,
+          "edge_bias": 0.92,
+          "burn": 0.3,
+          "bypass": false
+        }
+      ],
+      "print": {
+        "mode": "stipple",
+        "pitch": 1.4,
+        "cut": 0.04,
+        "weight": 1.08,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "abyssal_zine",
+        "split": 0.14,
+        "bloom": 0.36,
+        "dust": 0.32,
+        "bypass": false
+      }
+    }
+  }
+}

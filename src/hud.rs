@@ -7,6 +7,7 @@ use crate::{
     battle::{Outcome, Side},
     board::{Board, BoardAction, BoardCard, MAX_LIVES, Phase, TableCamera, lane_occupancy},
     card_ui::CardFonts,
+    forge_ui::ForgeStudio,
     layout::{
         self, DESIGN_H, DESIGN_W, ENEMY_ROW_Y, GUTTER, LANE_W, LANES, MID_Y, YOU_ROW_Y, lane_x,
     },
@@ -33,6 +34,7 @@ pub enum DockButton {
     Step,
     Speed,
     Reset,
+    Forge,
 }
 
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
@@ -399,6 +401,7 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
                             (DockButton::Step, "▶❚", "Step"),
                             (DockButton::Speed, "", "1× Speed"),
                             (DockButton::Reset, "↺", "Reset"),
+                            (DockButton::Forge, "✦", "Forge (F)"),
                         ] {
                             let mut glyph_e = Entity::PLACEHOLDER;
                             let mut label_e = Entity::PLACEHOLDER;
@@ -496,21 +499,29 @@ pub fn fit_stage(
 
 pub fn dock_buttons(
     board: Res<Board>,
+    mut forge: ResMut<ForgeStudio>,
     buttons: Query<(&Interaction, &DockButton), Changed<Interaction>>,
     presets: Query<(&Interaction, &PresetButton), Changed<Interaction>>,
     mut actions: MessageWriter<BoardAction>,
 ) {
+    if forge.open {
+        return;
+    }
     for (interaction, button) in &buttons {
         if *interaction != Interaction::Pressed || !button_enabled(&board, *button) {
             continue;
         }
-        actions.write(match button {
-            DockButton::Fight => BoardAction::Fight,
-            DockButton::Pause => BoardAction::TogglePause,
-            DockButton::Step => BoardAction::Step,
-            DockButton::Speed => BoardAction::ToggleSpeed,
-            DockButton::Reset => BoardAction::Reset,
-        });
+        match button {
+            DockButton::Forge => {
+                forge.open = true;
+                forge.dirty = true;
+            }
+            DockButton::Fight => { actions.write(BoardAction::Fight); }
+            DockButton::Pause => { actions.write(BoardAction::TogglePause); }
+            DockButton::Step => { actions.write(BoardAction::Step); }
+            DockButton::Speed => { actions.write(BoardAction::ToggleSpeed); }
+            DockButton::Reset => { actions.write(BoardAction::Reset); }
+        }
     }
     for (interaction, preset) in &presets {
         if *interaction == Interaction::Pressed {
@@ -523,7 +534,7 @@ fn button_enabled(board: &Board, button: DockButton) -> bool {
     match button {
         DockButton::Fight => board.phase == Phase::Prep,
         DockButton::Pause | DockButton::Step => board.phase == Phase::Battle,
-        DockButton::Speed => true,
+        DockButton::Speed | DockButton::Forge => true,
         DockButton::Reset => board.phase != Phase::Prep,
     }
 }
@@ -756,7 +767,7 @@ pub fn update_hud(
 
     // Dock hint (a flashed warning wins over the phase hint)
     let phase_hint = match board.phase {
-        Phase::Prep => "Drag cards into your lanes · Space to fight",
+        Phase::Prep => "Drag cards to lanes · Space fights · F opens Forge",
         Phase::Battle => "Space pauses · → steps one beat",
         Phase::Done(_) => "R or Reset returns to prep",
     };

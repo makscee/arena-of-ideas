@@ -4,6 +4,7 @@ mod battle;
 mod board;
 mod card_ui;
 mod cards;
+mod forge_ui;
 mod hud;
 mod layout;
 mod materials;
@@ -30,6 +31,7 @@ use board::{
     setup_board, spawn_summons, update_fps_text,
 };
 use card_ui::CardArtEngine;
+use forge_ui::{ForgeStudio, handle_forge_input, setup_forge_ui, update_forge_ui};
 use hud::{dock_buttons, fit_stage, setup_hud, update_hud};
 use materials::{CardSurfaceMaterial, DeskMaterial, ShadowMaterial, SocketMaterial};
 use presets::PRESETS;
@@ -103,6 +105,7 @@ struct AutoRun {
     fan: Option<(Side, usize)>,
     hover: Option<HoverTarget>,
     drag: Option<String>,
+    open_forge: bool,
     frame: u32,
     stepped: u32,
     settle: u32,
@@ -121,6 +124,7 @@ fn parse_cli() -> Option<AutoRun> {
     let mut fan = None;
     let mut hover = None;
     let mut drag = None;
+    let mut open_forge = false;
     let mut settle = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -147,6 +151,7 @@ fn parse_cli() -> Option<AutoRun> {
             "--hover-aura" => hover = args.next().and_then(|s| parse_hover_aura(&s)),
             "--hover-banner" => hover = args.next().and_then(|s| parse_hover_banner(&s)),
             "--drag" => drag = args.next(),
+            "--forge" => open_forge = true,
             "--settle" => settle = args.next().and_then(|s| s.parse().ok()),
             _ => {}
         }
@@ -162,6 +167,7 @@ fn parse_cli() -> Option<AutoRun> {
         fan,
         hover,
         drag,
+        open_forge,
         frame: 0,
         stepped: 0,
         settle: settle.unwrap_or(if mid { 4 } else { 50 }),
@@ -191,12 +197,13 @@ fn main() {
     .insert_resource(ClearColor(Color::srgb(0.02, 0.016, 0.014)))
     .insert_resource(CardArtEngine::load_default())
     .add_message::<BoardAction>()
-    .add_systems(Startup, (setup_board, setup_hud, setup_aura_ui).chain())
+    .add_systems(Startup, (setup_board, setup_hud, setup_aura_ui, setup_forge_ui).chain())
     .add_systems(
         Update,
         (
             fit_stage,
             (
+                handle_forge_input,
                 dock_buttons,
                 handle_board_input,
                 apply_board_actions,
@@ -205,6 +212,7 @@ fn main() {
                 animate_cards,
                 update_hud,
                 update_aura_ui,
+                update_forge_ui,
             )
                 .chain(),
             update_fps_text,
@@ -255,6 +263,7 @@ fn drag_script(mode: &str) -> Vec<(u32, Vec2, Vec2, bool)> {
 fn drive_auto_run(
     mut commands: Commands,
     mut auto: ResMut<AutoRun>,
+    mut forge: ResMut<ForgeStudio>,
     board: Res<Board>,
     diagnostics: Res<DiagnosticsStore>,
     mut windows: Query<&mut Window>,
@@ -266,6 +275,10 @@ fn drive_auto_run(
     mut exit: MessageWriter<AppExit>,
 ) {
     auto.frame += 1;
+    if auto.open_forge && !forge.open && auto.frame >= 4 {
+        forge.open = true;
+        forge.dirty = true;
+    }
     if let Some(idx) = auto.preset
         && !auto.preset_loaded
         && auto.frame >= 5

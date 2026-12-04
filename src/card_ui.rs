@@ -3,18 +3,21 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use arena_card_render::badges::{H, W};
+use arena_card_render::forge::{ForgeChain, ForgeMesh, ForgeSession};
 use arena_card_render::frame::{
-    CachedUnitChrome, bake_unit_chrome_cached, composite_unit_recipe_into,
+    CachedUnitChrome, bake_unit_chrome_cached, composite_unit_forge_into,
+    composite_unit_recipe_into,
 };
 use arena_card_render::recipe::{PortraitRecipe, lint_recipe};
 use arena_card_render::schema::{PaletteFile, PortraitScene, RichRun, UnitCardSpec};
 use arena_card_render::text::FontPack;
+use arena_card_render::theme::UiTokens;
 use bevy::{
     asset::RenderAssetUsages,
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     cards::CardDef,
@@ -67,6 +70,12 @@ pub struct RecipeCatalog {
     pub auras: HashMap<String, PortraitRecipe>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ForgeCatalog {
+    #[serde(default)]
+    pub cards: HashMap<String, ForgeChain>,
+}
+
 /// Cached CPU card face backed by `arena_card_render` — bakes chrome once and composites
 /// only the 516×332 portrait window directly into the Bevy `Image` buffer on animation/tilt.
 pub struct RenderedCardFace {
@@ -74,6 +83,8 @@ pub struct RenderedCardFace {
     pub chrome: CachedUnitChrome,
     pub spec: UnitCardSpec,
     pub recipe: PortraitRecipe,
+    pub forge_chain: Option<ForgeChain>,
+    pub forge_session: Option<ForgeSession>,
     pub last_render_t: f32,
 }
 
@@ -83,12 +94,15 @@ pub struct RenderedCardFace {
 pub struct CardArtEngine {
     pub palettes: PaletteFile,
     pub catalog: RecipeCatalog,
+    pub forge_catalog: ForgeCatalog,
+    pub ui_tokens: UiTokens,
     bold_bytes: Vec<u8>,
     reg_bytes: Vec<u8>,
     sym_bytes: Vec<u8>,
     assets_root: PathBuf,
     recipes_mtime: Option<SystemTime>,
     palettes_mtime: Option<SystemTime>,
+    forge_mtime: Option<SystemTime>,
     reload_timer: f32,
     pub reload_generation: u64,
 }
@@ -203,6 +217,8 @@ impl CardArtEngine {
         let root = find_assets_root();
         let pal_path = root.join("cards/palettes.json");
         let rec_path = root.join("cards/recipes.json");
+        let forge_path = root.join("cards/forge_recipes.json");
+        let tokens_path = root.join("ui_tokens.json");
         let palettes: PaletteFile = serde_json::from_str(
             &std::fs::read_to_string(&pal_path).expect("read assets/cards/palettes.json"),
         )
@@ -211,6 +227,14 @@ impl CardArtEngine {
             &std::fs::read_to_string(&rec_path).expect("read assets/cards/recipes.json"),
         )
         .expect("parse assets/cards/recipes.json");
+        let forge_catalog: ForgeCatalog = std::fs::read_to_string(&forge_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let ui_tokens: UiTokens = std::fs::read_to_string(&tokens_path)
+            .ok()
+            .and_then(|s| UiTokens::from_json(&s).ok())
+            .unwrap_or_else(UiTokens::load_default);
         let bold_bytes =
             std::fs::read(root.join("fonts/PTSerif-Bold.ttf")).expect("read PTSerif-Bold.ttf");
         let reg_bytes = std::fs::read(root.join("fonts/PTSerif-Regular.ttf"))
@@ -223,15 +247,87 @@ impl CardArtEngine {
         Self {
             palettes,
             catalog,
+            forge_catalog,
+            ui_tokens,
             bold_bytes,
             reg_bytes,
             sym_bytes,
             recipes_mtime: mtime(&rec_path),
             palettes_mtime: mtime(&pal_path),
+            forge_mtime: mtime(&forge_path),
             assets_root: root,
             reload_timer: 0.0,
             reload_generation: 0,
         }
+    }
+
+    pub fn make_forge_session(&self, chain: &ForgeChain) -> ForgeSession {
+        let mut session = ForgeSession::new(self.ui_tokens.clone());
+        if let Some(rel) = chain.subject.mesh_path.as_deref() {
+            let p = self.assets_root.join(rel);
+            if let Ok(bytes) = std::fs::read(&p)
+                && let Ok(mesh) = ForgeMesh::from_glb_bytes(&bytes)
+            {
+                session.set_custom_mesh(mesh);
+            }
+        }
+        session
+    }
+
+    pub fn forge_chain_for(&self, recipe_id: &str) -> Option<ForgeChain> {
+        self.forge_catalog.cards.get(recipe_id).cloned()
+    }
+
+    /// Updates a card's Forge chain in memory and triggers live board refresh.
+    pub fn set_forge_chain_live(&mut self, recipe_id: &str, chain: ForgeChain) {
+        self.forge_catalog.cards.insert(recipe_id.to_string(), chain);
+        self.reload_generation += 1;
+    }
+
+    /// Saves `assets/cards/forge_recipes.json` to disk and updates live cards on the board.
+    pub fn save_forge_chain(&mut self, recipe_id: &str, chain: ForgeChain) -> Result<PathBuf, String> {
+        self.forge_catalog.cards.insert(recipe_id.to_string(), chain);
+        let path = self.assets_root.join("cards/forge_recipes.json");
+        let json = serde_json::to_string_pretty(&self.forge_catalog)
+            .map_err(|e| format!("serialize forge_recipes.json: {e}"))?;
+        std::fs::write(&path, json).map_err(|e| format!("write {}: {e}", path.display()))?;
+        self.forge_mtime = mtime(&path);
+        self.reload_generation += 1;
+        Ok(path)
+    }
+
+    /// Bakes a preview card's chrome once for the In-Game Forge card slot.
+    pub fn bake_preview_chrome(&self, def: &CardDef) -> CachedUnitChrome {
+        let recipe = self.recipe_for(def.recipe_id);
+        let spec = build_unit_spec(def, def.pwr as i32, def.hp as i32, false, None);
+        let fonts = self.fonts();
+        bake_unit_chrome_cached(
+            &spec,
+            &dummy_scene(&recipe),
+            &self.palettes,
+            &fonts,
+            None,
+            recipe.seed as f32 * 0.01,
+        )
+    }
+
+    fn render_forge_tilted(
+        session: &mut ForgeSession,
+        base: &ForgeChain,
+        tilt: [f32; 2],
+        time_s: f32,
+    ) -> Vec<u8> {
+        // Subtle 3D parallax on tilt; quantized slightly so resting cards hit the 3D cache cleanly.
+        let mut chain = base.clone();
+        let ty = (tilt[0] * 14.0).clamp(-16.0, 16.0);
+        let tp = (tilt[1] * 10.0).clamp(-12.0, 12.0);
+        if ty.abs() > 0.25 || tp.abs() > 0.25 {
+            chain.subject.yaw += (ty * 2.0).round() * 0.5;
+            chain.subject.pitch += (tp * 2.0).round() * 0.5;
+        }
+        // Pass 0.0 time for steady tabletop pose so WorldBuf stays cached at ~1-2ms
+        let _ = time_s;
+        session.render_rgba(&chain, 0.0).0.to_vec()
     }
 
     fn fonts(&self) -> FontPack<'_> {
@@ -270,15 +366,22 @@ impl CardArtEngine {
             recipe.seed as f32 * 0.01,
         );
         let mut rgba = chrome.base_rgba.clone();
-        let _ = composite_unit_recipe_into(
-            &mut rgba,
-            &chrome,
-            &spec,
-            &recipe,
-            &self.palettes,
-            [0.0, 0.0],
-            0.0,
-        );
+        let forge_chain = self.forge_chain_for(def.recipe_id);
+        let mut forge_session = forge_chain.as_ref().map(|c| self.make_forge_session(c));
+        if let (Some(chain), Some(session)) = (forge_chain.as_ref(), forge_session.as_mut()) {
+            let portrait = Self::render_forge_tilted(session, chain, [0.0, 0.0], 0.0);
+            let _ = composite_unit_forge_into(&mut rgba, &chrome, &portrait);
+        } else {
+            let _ = composite_unit_recipe_into(
+                &mut rgba,
+                &chrome,
+                &spec,
+                &recipe,
+                &self.palettes,
+                [0.0, 0.0],
+                0.0,
+            );
+        }
         let image = Image::new(
             Extent3d {
                 width: CARD_TEX_W,
@@ -296,6 +399,8 @@ impl CardArtEngine {
             chrome,
             spec,
             recipe,
+            forge_chain,
+            forge_session,
             last_render_t: 0.0,
         }
     }
@@ -315,6 +420,15 @@ impl CardArtEngine {
         time_s: f32,
     ) {
         face.recipe = self.recipe_for(def.recipe_id);
+        face.forge_chain = self.forge_chain_for(def.recipe_id);
+        if let Some(chain) = face.forge_chain.as_ref() {
+            let needs_new = face.forge_session.is_none() || chain.subject.mesh_path.is_some();
+            if needs_new {
+                face.forge_session = Some(self.make_forge_session(chain));
+            }
+        } else {
+            face.forge_session = None;
+        }
         face.spec = build_unit_spec(def, pwr, hp, pwr_buffed, copied);
         let fonts = self.fonts();
         face.chrome = bake_unit_chrome_cached(
@@ -330,15 +444,22 @@ impl CardArtEngine {
             && data.len() == face.chrome.base_rgba.len()
         {
             data.copy_from_slice(&face.chrome.base_rgba);
-            let _ = composite_unit_recipe_into(
-                data,
-                &face.chrome,
-                &face.spec,
-                &face.recipe,
-                &self.palettes,
-                tilt,
-                time_s,
-            );
+            if let (Some(chain), Some(session)) =
+                (face.forge_chain.as_ref(), face.forge_session.as_mut())
+            {
+                let portrait = Self::render_forge_tilted(session, chain, tilt, time_s);
+                let _ = composite_unit_forge_into(data, &face.chrome, &portrait);
+            } else {
+                let _ = composite_unit_recipe_into(
+                    data,
+                    &face.chrome,
+                    &face.spec,
+                    &face.recipe,
+                    &self.palettes,
+                    tilt,
+                    time_s,
+                );
+            }
             face.last_render_t = time_s;
         }
     }
@@ -354,20 +475,27 @@ impl CardArtEngine {
         if let Some(img) = images.get_mut(&face.image)
             && let Some(data) = img.data.as_mut()
         {
-            let _ = composite_unit_recipe_into(
-                data,
-                &face.chrome,
-                &face.spec,
-                &face.recipe,
-                &self.palettes,
-                tilt,
-                time_s,
-            );
+            if let (Some(chain), Some(session)) =
+                (face.forge_chain.as_ref(), face.forge_session.as_mut())
+            {
+                let portrait = Self::render_forge_tilted(session, chain, tilt, time_s);
+                let _ = composite_unit_forge_into(data, &face.chrome, &portrait);
+            } else {
+                let _ = composite_unit_recipe_into(
+                    data,
+                    &face.chrome,
+                    &face.spec,
+                    &face.recipe,
+                    &self.palettes,
+                    tilt,
+                    time_s,
+                );
+            }
             face.last_render_t = time_s;
         }
     }
 
-    /// Checks `assets/cards/{recipes,palettes}.json` every 0.4s for live hot-reload.
+    /// Checks `assets/cards/{recipes,palettes,forge_recipes}.json` every 0.4s for live hot-reload.
     pub fn poll_hot_reload(&mut self, dt: f32) -> bool {
         self.reload_timer += dt;
         if self.reload_timer < 0.4 {
@@ -376,13 +504,16 @@ impl CardArtEngine {
         self.reload_timer = 0.0;
         let rec_path = self.assets_root.join("cards/recipes.json");
         let pal_path = self.assets_root.join("cards/palettes.json");
+        let forge_path = self.assets_root.join("cards/forge_recipes.json");
         let rm = mtime(&rec_path);
         let pm = mtime(&pal_path);
-        if rm == self.recipes_mtime && pm == self.palettes_mtime {
+        let fm = mtime(&forge_path);
+        if rm == self.recipes_mtime && pm == self.palettes_mtime && fm == self.forge_mtime {
             return false;
         }
         self.recipes_mtime = rm;
         self.palettes_mtime = pm;
+        self.forge_mtime = fm;
         let mut changed = false;
         if let Ok(raw) = std::fs::read_to_string(&pal_path)
             && let Ok(parsed) = serde_json::from_str::<PaletteFile>(&raw)
@@ -398,6 +529,12 @@ impl CardArtEngine {
                 self.catalog = parsed;
                 changed = true;
             }
+        }
+        if let Ok(raw) = std::fs::read_to_string(&forge_path)
+            && let Ok(parsed) = serde_json::from_str::<ForgeCatalog>(&raw)
+        {
+            self.forge_catalog = parsed;
+            changed = true;
         }
         if changed {
             self.reload_generation += 1;

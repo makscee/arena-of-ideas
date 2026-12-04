@@ -638,6 +638,42 @@ pub fn composite_unit_recipe_into(
     Ok(())
 }
 
+/// Zero-allocation in-place composite of a 516×332 RGBA8 Portrait Forge v2 render
+/// into an existing 640×896 card chrome buffer, clipped cleanly to the card's SDF aperture.
+pub fn composite_unit_forge_into(
+    dst_rgba: &mut [u8],
+    cached: &CachedUnitChrome,
+    portrait_rgba: &[u8],
+) -> Result<(), String> {
+    if dst_rgba.len() != W * H * 4 {
+        return Err(format!("expected {} card RGBA bytes, got {}", W * H * 4, dst_rgba.len()));
+    }
+    let (ax0, ay0, pw, ph) = (62usize, 136usize, 516usize, 332usize);
+    if portrait_rgba.len() != pw * ph * 4 {
+        return Err(format!(
+            "expected {} portrait RGBA bytes, got {}",
+            pw * ph * 4,
+            portrait_rgba.len()
+        ));
+    }
+    for py in 0..ph {
+        let src_row = py * pw * 4;
+        let dst_row = (ay0 + py) * W;
+        for px in 0..pw {
+            let idx = dst_row + ax0 + px;
+            if cached.d_port[idx] < 0.0 {
+                let so = src_row + px * 4;
+                let doff = idx * 4;
+                dst_rgba[doff] = portrait_rgba[so];
+                dst_rgba[doff + 1] = portrait_rgba[so + 1];
+                dst_rgba[doff + 2] = portrait_rgba[so + 2];
+                dst_rgba[doff + 3] = 255;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Fast cached composite for Unit & Dual-Color Fusion cards using the 6-Stage PortraitRecipe engine!
 pub fn composite_unit_recipe(
     cached: &CachedUnitChrome,
