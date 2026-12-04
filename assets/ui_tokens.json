@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "surfaces": {
+    "plate_top": "#131119",
+    "plate_bottom": "#0b0a0f",
+    "well": "#060508",
+    "raised": "#16141d",
+    "distort_top": "#191119",
+    "distort_bottom": "#0b080d"
+  },
+  "inks": {
+    "hi": "#ece8f3",
+    "mid": "#a79fb6",
+    "dim": "#6f677f",
+    "brass": "#b89860",
+    "brass_dim": "rgba(184, 152, 96, 0.28)",
+    "line": "rgba(236, 232, 243, 0.11)",
+    "line_strong": "rgba(236, 232, 243, 0.22)",
+    "distort_accent": "#ff4d7d"
+  },
+  "typography": {
+    "serif": "\"Iowan Old Style\", \"Palatino Linotype\", \"PT Serif\", Georgia, serif",
+    "mono": "ui-monospace, \"SFMono-Regular\", Menlo, Monaco, Consolas, monospace",
+    "min_px": 9,
+    "body_px": 11,
+    "module_title_px": 13,
+    "brand_px": 16
+  },
+  "geometry": {
+    "plate_radius_px": 6,
+    "chamfer_px": 7,
+    "dial_size_px": 46,
+    "dial_ticks": 9,
+    "lamp_orb_px": 72,
+    "portrait_width": 516,
+    "portrait_height": 332
+  },
+  "ramps": [
+    {
+      "id": "abyssal_zine",
+      "name": "Abyssal Zine",
+      "accent": "#9a5cff",
+      "accent_hi": "#dcff96",
+      "stops": [
+        [0.00, [3, 2, 6]],
+        [0.18, [34, 14, 86]],
+        [0.48, [126, 56, 238]],
+        [0.76, [232, 112, 240]],
+        [1.00, [224, 255, 152]]
+      ]
+    },
+    {
+      "id": "eclipse_burn",
+      "name": "Eclipse Burn",
+      "accent": "#ff2b68",
+      "accent_hi": "#ff9668",
+      "stops": [
+        [0.00, [3, 2, 7]],
+        [0.20, [36, 16, 118]],
+        [0.46, [124, 38, 228]],
+        [0.74, [255, 28, 84]],
+        [1.00, [255, 166, 118]]
+      ]
+    },
+    {
+      "id": "blood_wire",
+      "name": "Blood Wire",
+      "accent": "#e5192c",
+      "accent_hi": "#ff8a7a",
+      "stops": [
+        [0.00, [2, 0, 1]],
+        [0.24, [88, 6, 14]],
+        [0.56, [218, 12, 28]],
+        [0.82, [255, 42, 42]],
+        [1.00, [255, 168, 152]]
+      ]
+    },
+    {
+      "id": "bone_mono",
+      "name": "Bone Mono",
+      "accent": "#b8d4e0",
+      "accent_hi": "#eef9ff",
+      "stops": [
+        [0.00, [3, 3, 5]],
+        [0.25, [52, 58, 66]],
+        [0.60, [168, 184, 194]],
+        [1.00, [238, 248, 252]]
+      ]
+    },
+    {
+      "id": "phosphor",
+      "name": "Phosphor Blight",
+      "accent": "#3cb852",
+      "accent_hi": "#a4ff9e",
+      "stops": [
+        [0.00, [2, 5, 3]],
+        [0.26, [16, 58, 26]],
+        [0.62, [54, 144, 68]],
+        [1.00, [146, 240, 134]]
+      ]
+    },
+    {
+      "id": "gilded_ash",
+      "name": "Gilded Ash",
+      "accent": "#d89b38",
+      "accent_hi": "#fff0be",
+      "stops": [
+        [0.00, [4, 3, 2]],
+        [0.26, [84, 48, 14]],
+        [0.62, [208, 146, 48]],
+        [1.00, [255, 240, 190]]
+      ]
+    }
+  ]
+}

@@ -110,3 +110,12 @@ Each color represents a mindset, visual mood, and loose mechanical pull, never a
 3. **Cobalt** — *Mind, Mirror, Precision* (copying, disruption, timing, rule-bending)
 4. **Emerald** — *Growth, Wild, Abundance* (scaling, summoning, multiplying, evolution)
 5. **Violet** — *Void, Pact, Entropy* (death triggers, sacrifice, drain, decay, power at a price)
+
+## Portrait Forge v2 & Shared UI Grammar (Settled 2026-12-04)
+
+Approved on the Reaper vertical slice (`crates/arena_card_render/src/forge.rs`, `src/theme.rs`, `assets/ui_tokens.json`):
+
+- **Signal chain (5 Core + Stackable Distort):** `Subject` (smooth-normal 3D mesh, 2k–15k tris, ready for imported `.glb` assets + framing/thorns/twist/decay) → **`3D SurfaceBuf` prefix cache** → `World` (cached depth/tone backdrop: `EclipseSea`, `PhosphorDrift`, `Cathedral`, `Vortex`, `Void`) → `Light` (Lamp Orb key/rim, aggressive **Black Crush** into pitch black, `SoulEyes` / `GodRay` / `Blade` emitters) → `Distort[0..N]` (`FieldWarp`, `ScanTear`, `EchoCascade`, `Scatter`) → `Print` (full `516×332` graphic surfaces with zero cartoon outlines: `Stipple`, `Halftone`, `TopoContour`, `Mezzotint`, `Filaments`) → `Grade` (2–3 tone risograph false-color ramps on pitch black, `ChromaSplit`, `Bloom`, `FilmDust`).
+- **Bit-identical Native + WASM:** `ForgeSession` (native Bevy) and `WasmForgeSession` (`wasm32`) run the exact same deterministic Rust chain, reusing cached `SurfaceBuf` and `WorldBuf` so 2.5D edits cost zero 3D work.
+- **DAW-plugin UI & single-source tokens:** Every node exposes only bespoke high-impact instrument controls (Lamp Orb, 9-tick engraved Brass Dials, visual mode/ramp swatches, bypass LEDs, `+ Distort` stacker). All obsidian/brass surfaces, inks, typography, chamfer geometry, and risograph ramps live once in `assets/ui_tokens.json` (`theme::UiTokens` for Bevy + `to_css_vars()` for Web Codex, Browser Forge, and Website).
+

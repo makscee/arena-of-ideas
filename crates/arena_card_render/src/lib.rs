@@ -2,6 +2,7 @@ pub mod aura;
 pub mod badges;
 pub mod bevy_bridge;
 pub mod deform;
+pub mod forge;
 pub mod frame;
 pub mod mesh;
 pub mod portrait;
@@ -11,6 +12,7 @@ pub mod schema;
 pub mod seam;
 pub mod surface;
 pub mod text;
+pub mod theme;
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
@@ -371,5 +373,49 @@ impl WasmCardStudio {
             &rec, w.clamp(64, 1024), h.clamp(64, 1024), cp1, cp2, spec, [tilt_x, tilt_y], time_s, max_stage,
         );
         Ok(portrait_v2::rgb_to_rgba8(&rgb))
+    }
+}
+
+/// ============================================================================
+/// PORTRAIT FORGE v2 WASM SESSION (5 Core + Stackable Distort, 3D + World cached)
+/// ============================================================================
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub struct WasmForgeSession {
+    session: forge::ForgeSession,
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+impl WasmForgeSession {
+    #[wasm_bindgen(constructor)]
+    pub fn new(ui_tokens_json: Option<String>) -> Result<WasmForgeSession, JsValue> {
+        let tokens = match ui_tokens_json {
+            Some(ref s) if !s.trim().is_empty() => theme::UiTokens::from_json(s)
+                .map_err(|e| JsValue::from_str(&format!("ui_tokens_json: {e}")))?,
+            _ => theme::UiTokens::load_default(),
+        };
+        Ok(WasmForgeSession {
+            session: forge::ForgeSession::new(tokens),
+        })
+    }
+
+    pub fn reaper_patches_json(&self) -> String {
+        serde_json::to_string(&forge::reaper_patches()).unwrap_or_else(|_| "[]".into())
+    }
+
+    pub fn css_vars(&self, active_ramp_id: Option<String>) -> String {
+        theme::UiTokens::load_default().to_css_vars(active_ramp_id.as_deref())
+    }
+
+    pub fn render_chain(&mut self, chain_json: &str, time_s: f32, inspect_normals: bool) -> Result<Vec<u8>, JsValue> {
+        let chain: forge::ForgeChain = serde_json::from_str(chain_json)
+            .map_err(|e| JsValue::from_str(&format!("chain_json: {e}")))?;
+        if inspect_normals {
+            Ok(self.session.render_normals_rgba(&chain, time_s).to_vec())
+        } else {
+            Ok(self.session.render_rgba(&chain, time_s).0.to_vec())
+        }
     }
 }
