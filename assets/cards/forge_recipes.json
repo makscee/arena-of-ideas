@@ -2,52 +2,270 @@
   "cards": {
     "reaper": {
       "subject": {
-        "yaw": 10.0,
-        "pitch": 4.0,
-        "scale": 1.02,
-        "pan_x": -0.05,
-        "pan_y": 0.04,
+        "plate_path": "plates/reaper.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
         "twist": 0.0,
         "thorns": 0.0,
-        "decay": 0.2,
+        "decay": 0.0,
         "bypass": false
       },
       "world": {
         "mode": "eclipse_sea",
         "horizon": 0.5,
-        "density": 0.96,
-        "backlight": 0.78,
-        "bypass": false
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
       },
       "light": {
-        "lx": 0.6,
-        "ly": 0.62,
-        "crush": 0.44,
-        "rim": 1.05,
-        "emitter": "eyes",
-        "emit_int": 1.05,
+        "lx": 0.78,
+        "ly": 0.8,
+        "crush": 0.2,
+        "rim": 0.88,
+        "emitter": "off",
+        "emit_int": 0.0,
         "bypass": false
       },
       "distort": [
         {
           "type": "scatter",
-          "spread": 0.11,
-          "edge_bias": 0.92,
-          "burn": 0.3,
+          "spread": 0.1,
+          "edge_bias": 0.9,
+          "burn": 0.16,
           "bypass": false
         }
       ],
       "print": {
         "mode": "stipple",
-        "pitch": 1.4,
+        "pitch": 1.5,
         "cut": 0.04,
         "weight": 1.08,
         "bypass": false
       },
       "grade": {
         "ramp": "abyssal_zine",
-        "split": 0.14,
+        "split": 0.18,
         "bloom": 0.36,
+        "dust": 0.32,
+        "bypass": false
+      }
+    },
+    "cultist": {
+      "subject": {
+        "plate_path": "plates/cultist.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "eclipse_sea",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.62,
+        "ly": 0.66,
+        "crush": 0.22,
+        "rim": 0.9,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.1,
+          "edge_bias": 0.9,
+          "burn": 0.16,
+          "bypass": false
+        }
+      ],
+      "print": {
+        "mode": "stipple",
+        "pitch": 1.5,
+        "cut": 0.04,
+        "weight": 1.08,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "abyssal_zine",
+        "split": 0.18,
+        "bloom": 0.36,
+        "dust": 0.32,
+        "bypass": false
+      }
+    },
+    "necromancer": {
+      "subject": {
+        "plate_path": "plates/necromancer.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "eclipse_sea",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.5,
+        "ly": 0.72,
+        "crush": 0.2,
+        "rim": 0.9,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.1,
+          "edge_bias": 0.9,
+          "burn": 0.16,
+          "bypass": false
+        }
+      ],
+      "print": {
+        "mode": "stipple",
+        "pitch": 1.5,
+        "cut": 0.04,
+        "weight": 1.08,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "abyssal_zine",
+        "split": 0.18,
+        "bloom": 0.36,
+        "dust": 0.32,
+        "bypass": false
+      }
+    },
+    "vampire": {
+      "subject": {
+        "plate_path": "plates/vampire.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "eclipse_sea",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.5,
+        "ly": 0.68,
+        "crush": 0.2,
+        "rim": 0.92,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.1,
+          "edge_bias": 0.9,
+          "burn": 0.16,
+          "bypass": false
+        }
+      ],
+      "print": {
+        "mode": "stipple",
+        "pitch": 1.5,
+        "cut": 0.04,
+        "weight": 1.08,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "abyssal_zine",
+        "split": 0.18,
+        "bloom": 0.38,
+        "dust": 0.32,
+        "bypass": false
+      }
+    },
+    "skeleton": {
+      "subject": {
+        "plate_path": "plates/skeleton.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "eclipse_sea",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.5,
+        "ly": 0.52,
+        "crush": 0.22,
+        "rim": 0.9,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.1,
+          "edge_bias": 0.9,
+          "burn": 0.16,
+          "bypass": false
+        }
+      ],
+      "print": {
+        "mode": "stipple",
+        "pitch": 1.5,
+        "cut": 0.04,
+        "weight": 1.08,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "abyssal_zine",
+        "split": 0.18,
+        "bloom": 0.34,
         "dust": 0.32,
         "bypass": false
       }
@@ -384,6 +602,60 @@
         "split": 0.28,
         "bloom": 0.24,
         "dust": 0.36,
+        "bypass": false
+      }
+    },
+    "vengeance": {
+      "subject": {
+        "plate_path": "plates/vengeance.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "eclipse_sea",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.5,
+        "ly": 0.56,
+        "crush": 0.18,
+        "rim": 0.95,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.1,
+          "edge_bias": 0.9,
+          "burn": 0.16,
+          "bypass": false
+        }
+      ],
+      "print": {
+        "mode": "stipple",
+        "pitch": 1.5,
+        "cut": 0.04,
+        "weight": 1.08,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "abyssal_zine",
+        "split": 0.18,
+        "bloom": 0.38,
+        "dust": 0.32,
         "bypass": false
       }
     }
