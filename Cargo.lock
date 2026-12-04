@@ -182,6 +182,7 @@ version = "0.7.0"
 dependencies = [
  "arena_card_render",
  "bevy",
+ "png",
  "rusqlite",
  "serde",
  "serde_json",
@@ -194,6 +195,7 @@ name = "arena_card_render"
 version = "0.4.0"
 dependencies = [
  "ab_glyph",
+ "png",
  "serde",
  "serde_json",
  "wasm-bindgen",

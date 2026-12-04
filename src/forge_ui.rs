@@ -7,7 +7,7 @@ use std::time::Instant;
 use arena_card_render::badges::{H as CARD_H, W as CARD_W};
 use arena_card_render::forge::{
     DistortNode, EmitterMode, FORGE_H, FORGE_W, ForgeChain, ForgePatch, ForgeSession, PrintMode,
-    WarpMode, WorldMode, reaper_patches,
+    WarpMode, WorldMode, color_starter_chain, color_starter_patches,
 };
 use arena_card_render::frame::{CachedUnitChrome, composite_unit_forge_into};
 use arena_card_render::theme::{UiTokens, parse_hex_srgba};
@@ -22,7 +22,7 @@ use bevy::{
 
 use crate::{
     card_ui::{CardArtEngine, CardFonts},
-    cards::{CardDef, starter_cards},
+    cards::{CardColor, CardDef, TOKENS, starter_cards, token_card},
     layout::{DESIGN_H, DESIGN_W},
 };
 
@@ -247,12 +247,66 @@ pub enum ModuleSlot {
     ActiveDistort,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForgeFilter {
+    Gold,
+    Crimson,
+    Cobalt,
+    Emerald,
+    Violet,
+    Fusions,
+    Tokens,
+}
+
+impl ForgeFilter {
+    const ALL: [Self; 7] = [
+        Self::Gold,
+        Self::Crimson,
+        Self::Cobalt,
+        Self::Emerald,
+        Self::Violet,
+        Self::Fusions,
+        Self::Tokens,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Gold => "Gold",
+            Self::Crimson => "Crimson",
+            Self::Cobalt => "Cobalt",
+            Self::Emerald => "Emerald",
+            Self::Violet => "Violet",
+            Self::Fusions => "Fusions",
+            Self::Tokens => "Tokens",
+        }
+    }
+
+    fn matches(self, card: &CardDef, is_token: bool) -> bool {
+        if is_token {
+            return self == Self::Tokens;
+        }
+        if card.secondary.is_some() {
+            return self == Self::Fusions;
+        }
+        match self {
+            Self::Gold => card.primary == CardColor::Gold,
+            Self::Crimson => card.primary == CardColor::Crimson,
+            Self::Cobalt => card.primary == CardColor::Cobalt,
+            Self::Emerald => card.primary == CardColor::Emerald,
+            Self::Violet => card.primary == CardColor::Violet,
+            Self::Fusions | Self::Tokens => false,
+        }
+    }
+}
+
 #[derive(Component, Clone)]
 pub enum ForgeBtn {
     Close,
     Save,
     Inspect,
     ResetPose,
+    ColorStarter,
+    SetFilter(ForgeFilter),
     SelectCard(usize),
     LoadPatch(usize),
     WorldMode(WorldMode),
@@ -323,6 +377,8 @@ enum DragMode {
 pub struct ForgeStudio {
     pub open: bool,
     pub cards: Vec<CardDef>,
+    pub token_start: usize,
+    pub filter: ForgeFilter,
     pub card_idx: usize,
     pub patches: Vec<ForgePatch>,
     pub active_patch: Option<usize>,
@@ -356,15 +412,20 @@ pub fn setup_forge_ui(
     art: Res<CardArtEngine>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    let cards = starter_cards();
+    let mut cards = starter_cards();
+    let token_start = cards.len();
+    cards.extend(TOKENS.map(token_card));
     let card_idx = cards
         .iter()
         .position(|c| c.recipe_id == "reaper")
         .unwrap_or(0);
-    let patches = reaper_patches();
+    let patches = color_starter_patches();
     let initial_chain = art
         .forge_chain_for(cards[card_idx].recipe_id)
-        .unwrap_or_else(|| patches[0].chain.clone());
+        .unwrap_or_else(|| {
+            let c = &cards[card_idx];
+            color_starter_chain(c.primary.id(), c.secondary.map(|s| s.id()), None)
+        });
 
     let portrait_img = images.add(Image::new(
         Extent3d {
@@ -411,6 +472,8 @@ pub fn setup_forge_ui(
     commands.insert_resource(ForgeStudio {
         open: false,
         cards: cards.clone(),
+        token_start,
+        filter: ForgeFilter::Violet,
         card_idx,
         patches: patches.clone(),
         active_patch: Some(0),
@@ -702,17 +765,39 @@ pub fn setup_forge_ui(
                                 ));
                             });
 
-                            // Quick Card Switcher (foundation roster)
+                            // Color-grouped Card Browser (Filter Tabs + Filtered Cards)
                             top.spawn(Node {
+                                flex_direction: FlexDirection::Column,
+                                row_gap: Val::Px(4.0),
                                 align_items: AlignItems::Center,
-                                column_gap: Val::Px(4.0),
-                                flex_wrap: FlexWrap::Wrap,
+                                flex_grow: 1.0,
                                 ..default()
                             })
-                            .with_children(|row| {
-                                for (i, c) in cards.iter().enumerate() {
-                                    spawn_pill(row, ForgeBtn::SelectCard(i), c.name);
-                                }
+                            .with_children(|picker| {
+                                picker
+                                    .spawn(Node {
+                                        align_items: AlignItems::Center,
+                                        column_gap: Val::Px(4.0),
+                                        flex_wrap: FlexWrap::Wrap,
+                                        ..default()
+                                    })
+                                    .with_children(|tabs| {
+                                        for f in ForgeFilter::ALL {
+                                            spawn_pill(tabs, ForgeBtn::SetFilter(f), f.label());
+                                        }
+                                    });
+                                picker
+                                    .spawn(Node {
+                                        align_items: AlignItems::Center,
+                                        column_gap: Val::Px(4.0),
+                                        flex_wrap: FlexWrap::Wrap,
+                                        ..default()
+                                    })
+                                    .with_children(|row| {
+                                        for (i, c) in cards.iter().enumerate() {
+                                            spawn_pill(row, ForgeBtn::SelectCard(i), c.name);
+                                        }
+                                    });
                             });
 
                             top.spawn(Node {
@@ -721,6 +806,7 @@ pub fn setup_forge_ui(
                                 ..default()
                             })
                             .with_children(|actions| {
+                                spawn_pill(actions, ForgeBtn::ColorStarter, "Color Preset");
                                 spawn_pill(actions, ForgeBtn::Inspect, "Normals");
                                 spawn_pill(actions, ForgeBtn::ResetPose, "Reset");
                                 spawn_pill(actions, ForgeBtn::Save, "Save JSON");
@@ -1180,6 +1266,7 @@ pub fn setup_forge_ui(
                                     })
                                     .with_children(|modes| {
                                         spawn_pill(modes, ForgeBtn::PrintMode(PrintMode::Stipple), "Stipple");
+                                        spawn_pill(modes, ForgeBtn::PrintMode(PrintMode::Dither), "1-Bit Dither");
                                         spawn_pill(modes, ForgeBtn::PrintMode(PrintMode::Halftone), "Halftone");
                                         spawn_pill(modes, ForgeBtn::PrintMode(PrintMode::Contour), "Contour");
                                         spawn_pill(modes, ForgeBtn::PrintMode(PrintMode::Mezzotint), "Mezzotint");
@@ -1215,6 +1302,7 @@ pub fn setup_forge_ui(
                                     m.spawn(Node {
                                         display: Display::Grid,
                                         grid_template_columns: vec![
+                                            RepeatedGridTrack::fr(1, 1.0),
                                             RepeatedGridTrack::fr(1, 1.0),
                                             RepeatedGridTrack::fr(1, 1.0),
                                             RepeatedGridTrack::fr(1, 1.0),
@@ -1434,24 +1522,65 @@ pub fn handle_forge_input(
                     }
                 }
             }
+            ForgeBtn::ColorStarter => {
+                let c = forge.active_card().clone();
+                let mut starter = color_starter_chain(
+                    c.primary.id(),
+                    c.secondary.map(|s| s.id()),
+                    None,
+                );
+                // Keep any existing subject mesh/plate path on the card
+                starter.subject.mesh_path = forge.chain.subject.mesh_path.clone();
+                starter.subject.plate_path = forge.chain.subject.plate_path.clone();
+                forge.chain = starter;
+                forge.active_patch = None;
+                forge.active_distort = 0;
+                forge.dirty = true;
+                forge.status_msg = format!("Applied {} color starter to {}", c.primary.id(), c.name);
+            }
+            ForgeBtn::SetFilter(f) => {
+                forge.filter = *f;
+            }
             ForgeBtn::SelectCard(idx) => {
                 if *idx < forge.cards.len() {
                     forge.card_idx = *idx;
-                    let id = forge.cards[*idx].recipe_id;
-                    if let Some(existing) = art.forge_chain_for(id) {
+                    let c = forge.cards[*idx].clone();
+                    if let Some(existing) = art.forge_chain_for(c.recipe_id) {
                         forge.chain = existing;
+                        forge.active_patch = None;
+                    } else {
+                        let mut starter = color_starter_chain(
+                            c.primary.id(),
+                            c.secondary.map(|s| s.id()),
+                            None,
+                        );
+                        let (mesh_p, plate_p) = art.discover_subject_paths(c.recipe_id);
+                        starter.subject.mesh_path = mesh_p;
+                        starter.subject.plate_path = plate_p;
+                        forge.chain = starter;
                         forge.active_patch = None;
                     }
                     forge.session = art.make_forge_session(&forge.chain);
                     forge.active_distort = 0;
                     forge.card_chrome_dirty = true;
                     forge.dirty = true;
-                    forge.status_msg = format!("Editing {}", forge.cards[*idx].name);
+                    let src = if forge.chain.subject.mesh_path.is_some() {
+                        "GLB mesh"
+                    } else if forge.chain.subject.plate_path.is_some() {
+                        "2.5D plate"
+                    } else {
+                        "draft (no mesh/plate yet)"
+                    };
+                    forge.status_msg = format!("Editing {} ({src})", c.name);
                 }
             }
             ForgeBtn::LoadPatch(idx) => {
                 if let Some(p) = forge.patches.get(*idx).cloned() {
+                    let prev_mesh = forge.chain.subject.mesh_path.clone();
+                    let prev_plate = forge.chain.subject.plate_path.clone();
                     forge.chain = p.chain;
+                    forge.chain.subject.mesh_path = prev_mesh;
+                    forge.chain.subject.plate_path = prev_plate;
                     forge.active_patch = Some(*idx);
                     forge.active_distort = 0;
                     forge.dirty = true;
@@ -1770,7 +1899,26 @@ pub fn update_forge_ui(
         && let Ok(mut t) = texts.get_mut(e)
     {
         let c = forge.active_card();
-        let next = format!("{} · {} · {:.1}ms ({} tris)", c.name, c.primary.id(), forge.last_render_ms, forge.last_tris);
+        let saved_tag = if art.forge_chain_for(c.recipe_id).is_some() {
+            "Saved"
+        } else {
+            "Draft"
+        };
+        let src_info = if forge.session.has_relief_plate() {
+            "2.5D plate".to_string()
+        } else {
+            format!("{} tris", forge.last_tris)
+        };
+        let next = format!(
+            "{} · {} [{}] · {}/{} forged · {:.1}ms ({})",
+            c.name,
+            c.primary.id(),
+            saved_tag,
+            art.forge_saved_count(),
+            forge.cards.len(),
+            forge.last_render_ms,
+            src_info
+        );
         if t.0 != next {
             t.0 = next;
         }
@@ -1929,9 +2077,20 @@ pub fn update_forge_ui(
         }
     }
 
-    // Active button borders / fills
+    // Active button borders / fills + filtered card visibility
     for (e, btn) in &ui.btns_q {
+        if let ForgeBtn::SelectCard(i) = btn
+            && let Some(card) = forge.cards.get(*i)
+            && let Ok(mut n) = nodes.get_mut(e)
+        {
+            let show = forge.filter.matches(card, *i >= forge.token_start);
+            let want = if show { Display::Flex } else { Display::None };
+            if n.display != want {
+                n.display = want;
+            }
+        }
         let active = match btn {
+            ForgeBtn::SetFilter(f) => *f == forge.filter,
             ForgeBtn::SelectCard(i) => *i == forge.card_idx,
             ForgeBtn::LoadPatch(i) => forge.active_patch == Some(*i),
             ForgeBtn::WorldMode(m) => forge.chain.world.mode == *m,
@@ -1944,7 +2103,14 @@ pub fn update_forge_ui(
             _ => false,
         };
         if let Ok(mut b) = borders.get_mut(e) {
-            *b = BorderColor::all(if active { c_accent } else { c_line });
+            let saved_card = matches!(btn, ForgeBtn::SelectCard(i) if forge.cards.get(*i).is_some_and(|c| art.forge_chain_for(c.recipe_id).is_some()));
+            *b = BorderColor::all(if active {
+                c_accent
+            } else if saved_card {
+                hex_color(&tokens.inks.brass, Color::srgb(0.72, 0.60, 0.38))
+            } else {
+                c_line
+            });
         }
         if let Ok(mut bg) = bgs.get_mut(e) {
             bg.0 = if active {
