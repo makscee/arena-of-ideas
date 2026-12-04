@@ -119,3 +119,50 @@ Approved on the Reaper vertical slice (`crates/arena_card_render/src/forge.rs`, 
 - **Bit-identical Native + WASM:** `ForgeSession` (native Bevy) and `WasmForgeSession` (`wasm32`) run the exact same deterministic Rust chain, reusing cached `SurfaceBuf` and `WorldBuf` so 2.5D edits cost zero 3D work.
 - **DAW-plugin UI & single-source tokens:** Every node exposes only bespoke high-impact instrument controls (Lamp Orb, 9-tick engraved Brass Dials, visual mode/ramp swatches, bypass LEDs, `+ Distort` stacker). All obsidian/brass surfaces, inks, typography, chamfer geometry, and risograph ramps live once in `assets/ui_tokens.json` (`theme::UiTokens` for Bevy + `to_css_vars()` for Web Codex, Browser Forge, and Website).
 
+## Pure Mode — 12-Round Run Spec (Settled, mission games#26)
+
+Milestone 2 (Vertical Slice #1) builds **Pure Mode** on top of the walnut 5-lane tabletop (`makscee/games#26`).
+
+### Strategic Framing
+
+- **Pure Mode (Vertical Slice #1):** Standalone, zero-collection-required 12-round async auto-battler run with a shared shop of stock cards. Earns currency for booster packs later.
+- **Collection / World Mode (Layer #2, parked):** Booster packs, MMO exploration/co-op, mutated card rolls, and constructed deckbuilding. Both modes share one deterministic battle engine and clean card definitions so Layer #2 plugs in without breaking Pure Mode.
+
+### 1. Combat (5 Lanes + 10 Battle HP + Unlimited Stacking)
+
+- **Strict 5-lane beats:** Deterministic left-to-right beats (`1 → 5`), with the first mover flipping each combat round.
+- **Per-fight Battle HP & Run Lives:** Each side starts every fight at **10 Battle HP**; players have **3 Run Lives** across the 12-round run (a defeat costs 1 Run Life). Unopposed lanes strike the enemy's Battle HP directly — **no diagonal unit attacks**. A fight ends when either player hits **0 Battle HP** (with escalating anti-stall fatigue if needed).
+- **Player-controlled lane stacking (`above` / `below`):** During prep, players freely stack cards in any of the 5 lanes with **no hard stack depth cap** (naturally balanced by Tier Budget and unopposed-lane Battle HP pressure).
+  - Only the **top** card strikes and takes direct hits; every card **below** it stays protected and still triggers its idea. When the top card dies, the card directly below steps up immediately.
+  - `◈` **Lane Auras** live on the lane and linger even on empty lanes.
+  - **Intuitive stack peeking:** Visual peeking matches `above` / `below` directly — the top striker sits in front and visually above, while cards `below` cascade downward behind it with legible buried-card strips (plus a clickable `+N below` fan cap so deep stacks never break the layout).
+- **4 clean spatial directions:** Cards can reference `left`, `right`, `above`, `below` (plus `opposite enemy`, `my lane`, `ally`). No gimmicky lane-linking or wiring mechanics — spatial placement and beat order are the combo engine.
+
+### 2. 12-Round Run Loop, Economy & 10-Card Hand
+
+- **Run length:** 12 rounds (`Round 12` = Crown Fight vs. Today's Champion).
+- **Gold economy (HS BG-style, starting at 4g):** Starts at `4g` on Round 1, climbing `+1g` per round up to `10g` (Rounds 7–12). **Buy** = `3g`, **Sell** = `1g`, **Reroll** = `1g`, **Freeze shop** = free.
+- **10-card Hand (replaces tray):** Holds up to 10 cards. Cards drag freely between the Hand and any of the 5 lanes (above/below) during prep.
+- **Automatic Shop Tier unlocks by round:** No manual shop level-up button — all gold goes into buying and rerolling. Tiers unlock automatically at **R1 (Tier I)**, **R3 (Tier II)**, **R6 (Tier III)**, **R9 (Tier IV)**, capped at the current card pool.
+- **Round-scaling Tier Budget:** Caps the total Tier sum active on the board (`Tier I = 1★`, `Tier II = 2★`, `Tier III = 3★`, `Tier IV = 4★`), starting at **2★ on Round 1** and climbing **+1★ per round** to **12★ on Rounds 11–12**.
+
+### 3. Awaken, Curated Fusions & Reward Picks
+
+- **Awaken (3 copies → 1 Awoken card):**
+  - Holding 3 non-Awoken copies of the same card across Hand and Board merges them into 1 **Awoken** card.
+  - **Doubling upgrade:** Awakening doubles the card's key stats and effect numbers.
+  - **Tier Budget compression:** An Awoken card keeps its **base Tier Budget cost** (e.g., Awoken Tier I still costs `1★`).
+  - **Awakening Reward:** Awakening a Tier `T` card grants a **Reward Pick (Discover 1 of 3)** of Tier `T + 1` (capped at the available pool).
+- **Curated Fusion (`Awoken + Awoken → Bespoke Dual-Color Card`):**
+  - **Fusion Tier formula:** `max(parent_a.tier, parent_b.tier) + 1` (e.g., `I × I → II`, `I × II → III`, `II × II → III`).
+  - **Fusion Reward:** Fusing into a Tier `F` card grants a **Reward Pick (Discover 1 of 3)** of Tier `F` (same tier as the fusion, capped at pool).
+  - **Curated & community-expanded:** Only designed pairs fuse; holding an Awoken card highlights known fusion partners in the shop and hand. Dragging two Awoken cards with no recipe yet surfaces an **"Undiscovered pair — pitch this fusion!"** hook. Dual-color fusions are Fusion-only (never sold raw in the shop).
+
+### 4. Async PvP, Daily Champion & Live Top-3 Contenders
+
+- **Locked 24h Daily Champion:** Inspectable from Round 1 so players can plan counters across all 12 rounds (never switches mid-run).
+- **Rounds 1–11:** Blind same-round async ghosts matching Round / Tier Budget (the next opponent's team is never shown before clicking Fight).
+- **Round 12 Crown Fight:** Face Today's Champion.
+- **Live Contenders & Top 3:** Beating Today's Champion enters your final board into today's Contender Pool and immediately simulates your live standing against existing contenders. Once Today's Champion has been beaten, the **Top 3 Contenders** for tomorrow's Crown are visible as a live dynamic bar to beat; a nightly tournament crowns tomorrow's Champion.
+
+

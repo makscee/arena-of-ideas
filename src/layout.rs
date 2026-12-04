@@ -24,11 +24,27 @@ pub const YOU_ROW_Y: f32 = 753.0;
 /// The brass midline between the rows; the prep tray sits on it.
 pub const MID_Y: f32 = (ENEMY_ROW_Y + YOU_ROW_Y) * 0.5;
 
-/// Prep tray: the Foundation cards wait half-size between the rows.
+/// Prep tray: the Foundation cards wait half-size between the rows (legacy preset mode).
 pub const TRAY_SCALE: f32 = 0.52;
 pub const TRAY_PITCH: f32 = 134.0;
 /// The tray stays between the gutters; a long hand overlaps a little, like a fanned hand.
 pub const TRAY_SPAN: f32 = DESIGN_W - 2.0 * GUTTER - LANE_W * TRAY_SCALE;
+
+/// Pure Mode Prep layout: Shop top, Your 5 lanes middle, 10-card Hand bottom.
+pub const SHOP_Y: f32 = 228.0;
+pub const SHOP_SCALE: f32 = 0.72;
+pub const YOU_PREP_Y: f32 = 532.0;
+pub const PREP_LANE_SCALE: f32 = 0.84;
+pub const HAND_Y: f32 = 872.0;
+pub const HAND_SCALE: f32 = 0.55;
+pub const HAND_PITCH: f32 = 128.0;
+pub const HAND_SPAN: f32 = DESIGN_W - 2.0 * GUTTER - LANE_W * HAND_SCALE;
+
+/// Right-gutter Sell drop zone during Pure Mode Prep (left, top, width, height).
+pub const SELL_LEFT: f32 = DESIGN_W - GUTTER + 18.0;
+pub const SELL_TOP: f32 = 770.0;
+pub const SELL_W: f32 = 262.0;
+pub const SELL_H: f32 = 166.0;
 
 /// Vertical field of view is fitted per frame; the camera stays at this distance.
 pub const CAM_Z: f32 = 18.8;
@@ -44,6 +60,24 @@ pub fn tray_x(slot: usize, count: usize) -> f32 {
         TRAY_PITCH
     };
     DESIGN_W * 0.5 + (slot as f32 - (count as f32 - 1.0) * 0.5) * pitch
+}
+
+/// X coordinate for slot `slot` of a `count`-card Pure Mode Hand (up to 10 cards).
+pub fn hand_x(slot: usize, count: usize) -> f32 {
+    let pitch = if count > 1 {
+        HAND_PITCH.min(HAND_SPAN / (count as f32 - 1.0))
+    } else {
+        HAND_PITCH
+    };
+    DESIGN_W * 0.5 + (slot as f32 - (count as f32 - 1.0) * 0.5) * pitch
+}
+
+/// Design point inside the Pure Mode right-gutter Sell zone.
+pub fn in_sell_zone(design: Vec2) -> bool {
+    design.x >= SELL_LEFT
+        && design.x <= SELL_LEFT + SELL_W
+        && design.y >= SELL_TOP
+        && design.y <= SELL_TOP + SELL_H
 }
 
 /// Design pixel → world position on the rest plane (z = 0).
@@ -111,5 +145,20 @@ mod tests {
         // A narrower window letterboxes vertically instead of cropping lanes.
         let narrow = fit_fov(Vec2::new(1200.0, 900.0));
         assert!(narrow > fov);
+    }
+
+    #[test]
+    fn pure_mode_prep_bands_do_not_overlap_and_fit_10_hand() {
+        let shop_bottom = SHOP_Y + LANE_H * SHOP_SCALE * 0.5;
+        let lane_top = YOU_PREP_Y - LANE_H * PREP_LANE_SCALE * 0.5;
+        let lane_bottom = YOU_PREP_Y + LANE_H * PREP_LANE_SCALE * 0.5 + 48.0; // 2 buried peeks
+        let hand_top = HAND_Y - LANE_H * HAND_SCALE * 0.5;
+        let hand_bottom = HAND_Y + LANE_H * HAND_SCALE * 0.5;
+        assert!(shop_bottom + 24.0 < lane_top, "shop {shop_bottom} vs lane {lane_top}");
+        assert!(lane_bottom + 20.0 < hand_top, "lane {lane_bottom} vs hand {hand_top}");
+        assert!(hand_bottom < DESIGN_H - 80.0, "hand {hand_bottom} vs dock");
+        let half = LANE_W * HAND_SCALE * 0.5;
+        assert!(hand_x(0, 10) - half >= GUTTER - 1e-3);
+        assert!(hand_x(9, 10) + half <= DESIGN_W - GUTTER + 1e-3);
     }
 }

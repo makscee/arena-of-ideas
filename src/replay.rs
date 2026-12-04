@@ -43,7 +43,7 @@ pub fn beats(events: &[BattleEvent]) -> Vec<Beat> {
         let kind = match e {
             BattleEvent::RoundStart { .. } => Some(BeatKind::Round),
             BattleEvent::Fatigue { .. } => Some(BeatKind::Fatigue),
-            BattleEvent::Strike { .. } => Some(BeatKind::Strike),
+            BattleEvent::Strike { .. } | BattleEvent::FaceStrike { .. } => Some(BeatKind::Strike),
             BattleEvent::Triggered { .. } => Some(BeatKind::Idea),
             BattleEvent::BattleEnd { .. } => Some(BeatKind::End),
             _ => None,
@@ -87,14 +87,29 @@ pub struct AuraView {
     pub spent: bool,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Table {
     pub round: u32,
+    /// Per-fight Battle HP: [You, Enemy] (Pure Mode starts at 10/10).
+    pub battle_hp: [i32; 2],
     /// Stacks, bottom → top: [You, Enemy][lane].
     pub stacks: [[Vec<UnitId>; LANES]; 2],
     pub units: BTreeMap<UnitId, UnitView>,
     pub lane_auras: [[Vec<AuraView>; LANES]; 2],
     pub team_auras: [Vec<AuraView>; 2],
+}
+
+impl Default for Table {
+    fn default() -> Self {
+        Self {
+            round: 0,
+            battle_hp: [crate::battle::STARTING_BATTLE_HP; 2],
+            stacks: Default::default(),
+            units: BTreeMap::new(),
+            lane_auras: Default::default(),
+            team_auras: Default::default(),
+        }
+    }
 }
 
 pub fn side_idx(side: Side) -> usize {
@@ -258,6 +273,16 @@ impl Table {
                     a.spent = true;
                 }
             }
+            FaceStrike {
+                defender,
+                hp_after,
+                ..
+            } => {
+                self.battle_hp[side_idx(*defender)] = *hp_after;
+            }
+            FatigueFace { side, hp_after, .. } => {
+                self.battle_hp[side_idx(*side)] = *hp_after;
+            }
             Fatigue { .. }
             | Strike { .. }
             | Prevented { .. }
@@ -378,6 +403,18 @@ fn consequence(e: &BattleEvent) -> Option<(String, bool)> {
         }
         IdeaCopied { unit, from, .. } => (format!("{} takes {from}'s idea", unit.name), false),
         ChainCapped { dropped, .. } => (format!("Chain limit: {dropped} more fizzle"), false),
+        FatigueFace {
+            side,
+            amount,
+            hp_before,
+            hp_after,
+        } => (
+            format!(
+                "{} Battle HP −{amount} ({hp_before} → {hp_after})",
+                side.label()
+            ),
+            true,
+        ),
         _ => return None,
     })
 }
@@ -437,6 +474,29 @@ pub fn describe(events: &[BattleEvent], beat: &Beat) -> BeatText {
                 summary,
             }
         }
+        BattleEvent::FaceStrike {
+            attacker,
+            defender,
+            damage,
+            hp_before,
+            hp_after,
+        } => BeatText {
+            kicker: format!(
+                "{} · LANE {} DIRECT HIT",
+                attacker.side.label().to_uppercase(),
+                attacker.lane + 1
+            ),
+            title: format!("{} strikes {} HP", attacker.name, defender.label()),
+            detail: vec![format!(
+                "−{damage} Battle HP · {hp_before} → {hp_after}"
+            )],
+            hurt: true,
+            summary: format!(
+                "{} hits {} HP for {damage} ({hp_before}→{hp_after})",
+                attacker.name,
+                defender.label()
+            ),
+        },
         BattleEvent::Triggered { unit, trigger, .. } => BeatText {
             kicker: format!(
                 "{} · LANE {} IDEA",
