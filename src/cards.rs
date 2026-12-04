@@ -8,8 +8,6 @@
 //! for the deterministic battle/run engine (`src/battle.rs`, `src/run.rs`, `src/pure_mode.rs`).
 //! Full Pure Mode combat rulings live in `DESIGN.md` → "Pure Mode Starter Card Set".
 
-use bevy::prelude::*;
-
 use crate::{battle as engine, run};
 
 /// The five philosophical colors of Arena of Ideas.
@@ -29,17 +27,15 @@ pub enum CardColor {
 }
 
 impl CardColor {
-    /// Rich gem accent used for aura tabs and banners (linear RGBA).
-    pub fn accent_linear(self) -> Vec4 {
-        let c = match self {
-            CardColor::Gold => Color::srgb(0.84, 0.66, 0.24),
-            CardColor::Crimson => Color::srgb(0.82, 0.20, 0.18),
-            CardColor::Cobalt => Color::srgb(0.22, 0.56, 0.88),
-            CardColor::Emerald => Color::srgb(0.18, 0.68, 0.38),
-            CardColor::Violet => Color::srgb(0.62, 0.26, 0.84),
-        };
-        let lin = c.to_linear();
-        Vec4::new(lin.red, lin.green, lin.blue, 1.0)
+    /// Rich gem accent used for aura tabs and banners (sRGB `[r, g, b]`).
+    pub fn accent_srgb(self) -> [f32; 3] {
+        match self {
+            CardColor::Gold => [0.84, 0.66, 0.24],
+            CardColor::Crimson => [0.82, 0.20, 0.18],
+            CardColor::Cobalt => [0.22, 0.56, 0.88],
+            CardColor::Emerald => [0.18, 0.68, 0.38],
+            CardColor::Violet => [0.62, 0.26, 0.84],
+        }
     }
 
     pub fn id(self) -> &'static str {
@@ -2592,9 +2588,14 @@ mod tests {
 
     #[test]
     fn every_starter_card_token_and_aura_has_a_linted_portrait_recipe() {
+        #[derive(serde::Deserialize)]
+        struct RecipeCatalogFile {
+            cards: HashMap<String, arena_card_render::recipe::PortraitRecipe>,
+            auras: HashMap<String, arena_card_render::recipe::PortraitRecipe>,
+        }
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/cards/recipes.json");
         let raw = std::fs::read_to_string(&path).expect("read assets/cards/recipes.json");
-        let catalog: crate::card_ui::RecipeCatalog =
+        let catalog: RecipeCatalogFile =
             serde_json::from_str(&raw).expect("parse assets/cards/recipes.json");
         let cards = starter_cards().into_iter().chain(TOKENS.map(token_card));
         for c in cards {

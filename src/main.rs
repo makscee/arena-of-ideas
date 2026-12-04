@@ -4,7 +4,7 @@ pub(crate) use arena_of_ideas::async_pvp;
 pub(crate) use arena_of_ideas::battle;
 mod board;
 mod card_ui;
-mod cards;
+pub(crate) use arena_of_ideas::cards;
 mod forge_ui;
 mod hud;
 mod layout;
@@ -13,7 +13,7 @@ mod portraits;
 mod presets;
 mod pure_mode;
 mod replay;
-mod rich_text;
+pub(crate) use arena_of_ideas::rich_text;
 #[allow(unused_imports)]
 pub(crate) use arena_of_ideas::run;
 
@@ -157,8 +157,34 @@ struct AutoRun {
     exit_countdown: u32,
 }
 
-fn parse_cli() -> Option<AutoRun> {
+/// Async PvP client configuration read from CLI flags (`--pvp-url`, `--player-tag`) or env vars
+/// (`ARENA_PVP_URL`, `ARENA_PLAYER_TAG`). Defaults smoothly to local offline mode when unset.
+#[derive(Resource, Clone, Debug)]
+pub struct PvpLaunchConfig {
+    pub server_url: Option<String>,
+    pub player_tag: String,
+}
+
+impl Default for PvpLaunchConfig {
+    fn default() -> Self {
+        Self {
+            server_url: None,
+            player_tag: "You".to_string(),
+        }
+    }
+}
+
+fn parse_cli() -> (PvpLaunchConfig, Option<AutoRun>) {
     let mut args = std::env::args().skip(1);
+    let mut server_url = std::env::var("ARENA_PVP_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let mut player_tag = std::env::var("ARENA_PLAYER_TAG")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "You".to_string());
     let mut path = None;
     let mut preset = None;
     let mut round = None;
@@ -185,6 +211,17 @@ fn parse_cli() -> Option<AutoRun> {
     let mut settle = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--pvp-url" => {
+                server_url = args
+                    .next()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+            }
+            "--player-tag" => {
+                if let Some(tag) = args.next().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+                    player_tag = tag;
+                }
+            }
             "--screenshot" => path = args.next().map(PathBuf::from),
             "--preset" => preset = args.next().and_then(|s| presets::preset_by_slug(&s)),
             "--round" => round = args.next().and_then(|s| s.parse().ok()),
@@ -236,7 +273,7 @@ fn parse_cli() -> Option<AutoRun> {
             _ => {}
         }
     }
-    path.map(|path| AutoRun {
+    let auto = path.map(|path| AutoRun {
         path,
         preset,
         preset_loaded: false,
@@ -267,10 +304,18 @@ fn parse_cli() -> Option<AutoRun> {
         settle: settle.unwrap_or(if mid { 4 } else { 50 }),
         taken: false,
         exit_countdown: 15,
-    })
+    });
+    (
+        PvpLaunchConfig {
+            server_url,
+            player_tag,
+        },
+        auto,
+    )
 }
 
 fn main() {
+    let (pvp_config, auto_run) = parse_cli();
     let mut app = App::new();
 
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -289,6 +334,7 @@ fn main() {
         MaterialPlugin::<SocketMaterial>::default(),
     ))
     .insert_resource(ClearColor(Color::srgb(0.02, 0.016, 0.014)))
+    .insert_resource(pvp_config)
     .insert_resource(CardArtEngine::load_default())
     .add_message::<BoardAction>()
     .add_systems(Startup, (setup_board, setup_hud, setup_aura_ui, setup_forge_ui).chain())
@@ -314,7 +360,7 @@ fn main() {
         ),
     );
 
-    if let Some(auto) = parse_cli() {
+    if let Some(auto) = auto_run {
         app.insert_resource(auto)
             .add_systems(Update, drive_auto_run.before(handle_board_input));
     }
