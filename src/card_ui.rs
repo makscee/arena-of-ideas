@@ -430,20 +430,20 @@ impl CardArtEngine {
         // Quantized cleanly so resting cards hit the cached 3D SurfaceBuf at ~1ms.
         let mut chain = base.clone();
         let (yaw_gain, pitch_gain) = if base.subject.scene_plate || base.subject.fg_cutout {
-            (26.0, 18.0)
+            (9.5, 6.5)
         } else if base.subject.mesh_path.is_some() {
-            (32.0, 20.0)
+            (11.0, 7.0)
         } else {
-            (18.0, 13.0)
+            (11.0, 7.5)
         };
-        let ty = (tilt[0] * yaw_gain).clamp(-30.0, 30.0);
-        let tp = (tilt[1] * pitch_gain).clamp(-22.0, 22.0);
-        if ty.abs() > 0.20 || tp.abs() > 0.20 {
-            chain.subject.yaw += (ty * 2.0).round() * 0.5;
-            chain.subject.pitch += (tp * 2.0).round() * 0.5;
-            // Sweep Lamp Orb subtly with card tilt so rim & relief speculars glide across 3D depth
-            chain.light.lx = (chain.light.lx + tilt[0] * 0.36).clamp(-1.05, 1.05);
-            chain.light.ly = (chain.light.ly - tilt[1] * 0.28).clamp(-1.05, 1.05);
+        let ty = (tilt[0] * yaw_gain).clamp(-14.0, 14.0);
+        let tp = (tilt[1] * pitch_gain).clamp(-10.0, 10.0);
+        if ty.abs() > 0.15 || tp.abs() > 0.15 {
+            chain.subject.yaw += (ty * 4.0).round() * 0.25;
+            chain.subject.pitch += (tp * 4.0).round() * 0.25;
+            // Subtle Lamp Orb sweep so rim & relief speculars glide gently with card tilt
+            chain.light.lx = (chain.light.lx + tilt[0] * 0.18).clamp(-1.05, 1.05);
+            chain.light.ly = (chain.light.ly - tilt[1] * 0.14).clamp(-1.05, 1.05);
         }
         let _ = time_s;
         session.render_rgba(&chain, 0.0).0.to_vec()
