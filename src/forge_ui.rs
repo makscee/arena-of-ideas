@@ -1807,19 +1807,21 @@ pub fn handle_forge_input(
                                 forge.chain.subject.scale = 1.08;
                                 forge.chain.subject.pan_x = 0.56;
                                 forge.chain.subject.pan_y = 0.14;
-                                forge.chain.world.backlight = 0.90;
-                                forge.chain.light.lx = 0.48;
-                                forge.chain.light.ly = 0.72;
-                                forge.chain.light.crush = 0.46;
-                                forge.chain.light.rim = 1.35;
+                                // Backlit monolith: pitch-black front silhouette + golden sun rim from behind
+                                forge.chain.world.backlight = 1.05;
+                                forge.chain.light.lx = 0.08;
+                                forge.chain.light.ly = 0.22;
+                                forge.chain.light.crush = 0.68;
+                                forge.chain.light.rim = 1.45;
                             } else if id == "captain" {
                                 forge.chain.subject.scale = 1.42;
                                 forge.chain.subject.pan_x = -0.32;
                                 forge.chain.subject.pan_y = 0.36;
-                                forge.chain.world.backlight = 0.65;
-                                forge.chain.light.lx = 0.66;
-                                forge.chain.light.ly = 0.62;
-                                forge.chain.light.crush = 0.28;
+                                // Side-lit golden armor: dark ink shadow left, sharp warm firelight right
+                                forge.chain.world.backlight = 0.55;
+                                forge.chain.light.lx = 0.88;
+                                forge.chain.light.ly = 0.45;
+                                forge.chain.light.crush = 0.34;
                                 forge.chain.light.rim = 1.25;
                             } else {
                                 forge.chain.subject.scale = 1.0;
@@ -2505,14 +2507,14 @@ pub fn update_forge_ui(
         let mut chain = forge.chain.clone();
         if forge.hover_tilt.length_squared() > 0.0004 {
             let (yg, pg) = if chain.subject.mesh_path.is_some() {
-                (32.0, 20.0)
+                (11.0, 7.0)
             } else {
-                (26.0, 18.0)
+                (9.5, 6.5)
             };
             chain.subject.yaw = (chain.subject.yaw + forge.hover_tilt.x * yg).clamp(-75.0, 75.0);
             chain.subject.pitch = (chain.subject.pitch + forge.hover_tilt.y * pg).clamp(-45.0, 45.0);
-            chain.light.lx = (chain.light.lx + forge.hover_tilt.x * 0.36).clamp(-1.05, 1.05);
-            chain.light.ly = (chain.light.ly - forge.hover_tilt.y * 0.28).clamp(-1.05, 1.05);
+            chain.light.lx = (chain.light.lx + forge.hover_tilt.x * 0.18).clamp(-1.05, 1.05);
+            chain.light.ly = (chain.light.ly - forge.hover_tilt.y * 0.14).clamp(-1.05, 1.05);
         }
         let inspect = forge.inspect_normals;
         let (rgba, tris) = if inspect {

@@ -473,6 +473,39 @@ impl ForgeMesh {
                     role.push(ROLE_BONE);
                 }
 
+                // Optional baked vertex AO from COLOR_0 (R channel, u8/u16/f32 VEC3 or VEC4)
+                if let Some(c_idx) = attrs.get("COLOR_0").and_then(|v| v.as_u64())
+                    && let Ok((c_slice, c_count, c_stride, c_ct)) = read_view(c_idx as usize)
+                    && c_count == v_count
+                {
+                    let acc_type = accessors
+                        .get(c_idx as usize)
+                        .and_then(|a| a.get("type"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("VEC4");
+                    let comps = if acc_type == "VEC3" { 3usize } else { 4usize };
+                    let elem = match c_ct {
+                        5121 => 1usize,
+                        5123 => 2usize,
+                        5126 => 4usize,
+                        _ => 0usize,
+                    };
+                    if elem > 0 {
+                        let cstep = if c_stride > 0 { c_stride } else { comps * elem };
+                        for i in 0..v_count {
+                            let o = i * cstep;
+                            if o + elem > c_slice.len() { break; }
+                            let v_ao = match c_ct {
+                                5121 => c_slice[o] as f32 / 255.0,
+                                5123 => u16::from_le_bytes(c_slice[o..o + 2].try_into().unwrap()) as f32 / 65535.0,
+                                5126 => f32::from_le_bytes(c_slice[o..o + 4].try_into().unwrap()),
+                                _ => 0.86,
+                            };
+                            ao[base_v as usize + i] = v_ao.clamp(0.03, 1.0);
+                        }
+                    }
+                }
+
                 if let Some(n_idx) = attrs.get("NORMAL").and_then(|v| v.as_u64())
                     && let Ok((n_slice, n_count, n_stride, 5126)) = read_view(n_idx as usize)
                     && n_count == v_count
@@ -1327,15 +1360,15 @@ impl ForgeSession {
 
             if s.fg_cutout {
                 // Option A: 2-Layer 3D Diorama foreground tonal cutout (R=lum, G=nx, B=ny, A=smooth alpha).
-                // Shifts opposite to `bg_plate` for deep, artifact-free stereo parallax with bilinear AA edges.
-                let inv_scale = 0.88 / s.scale.clamp(0.45, 2.0);
+                // Subtle, tactile shadow-box stereo parallax opposite `bg_plate` with bilinear AA edges.
+                let inv_scale = 0.94 / s.scale.clamp(0.45, 2.0);
                 let (cov_x, cov_y) = if aspect_plate > aspect_forge {
                     (aspect_forge / aspect_plate, 1.0)
                 } else {
                     (1.0, aspect_plate / aspect_forge)
                 };
-                let vx_fg = (yaw_rad.sin() * 0.080).clamp(-0.075, 0.075);
-                let vy_fg = (pitch_rad.sin() * 0.080).clamp(-0.075, 0.075);
+                let vx_fg = (yaw_rad.sin() * 0.055).clamp(-0.035, 0.035);
+                let vy_fg = (pitch_rad.sin() * 0.055).clamp(-0.035, 0.035);
                 let pwi = plate.width;
                 let phi = plate.height;
                 let raw = &plate.raw_rgba;
@@ -1345,7 +1378,7 @@ impl ForgeSession {
                     let ny_scr = (py as f32 + 0.5) / FORGE_H as f32 - 0.5;
                     for px in 0..FORGE_W {
                         let nx_scr = (px as f32 + 0.5) / FORGE_W as f32 - 0.5;
-                        let persp = 1.0 + nx_scr * yaw_rad.sin() * 0.14;
+                        let persp = 1.0 + nx_scr * yaw_rad.sin() * 0.04;
                         let mut u = 0.5 + (nx_scr - s.pan_x * 0.25) * inv_scale * cov_x * persp - vx_fg;
                         let v = 0.5 + (ny_scr - s.pan_y * 0.25) * inv_scale * cov_y - vy_fg;
                         if s.twist.abs() > 0.005 {
@@ -1428,15 +1461,15 @@ impl ForgeSession {
                 // Full-bleed 2.5D scene plate with 14-step Raymarched Parallax Occlusion Mapping (POM)
                 // + 4-step binary refinement + cliff disocclusion fix so rotating/tilting a card
                 // turns the portrait into a genuine recessed 3D shadow-box diorama!
-                let inv_scale = 0.90 / s.scale.clamp(0.45, 2.0);
+                let inv_scale = 0.94 / s.scale.clamp(0.45, 2.0);
                 let (cov_x, cov_y) = if aspect_plate > aspect_forge {
                     (aspect_forge / aspect_plate, 1.0)
                 } else {
                     (1.0, aspect_plate / aspect_forge)
                 };
-                // Strong 3D view slant across the [0..1] depth volume (~±48px foreground-vs-sky travel at ±26°)
-                let vx = (yaw_rad.sin() * 0.21).clamp(-0.14, 0.14);
-                let vy = (pitch_rad.sin() * 0.21).clamp(-0.14, 0.14);
+                // Subtle 3D view slant across the [0..1] depth volume
+                let vx = (yaw_rad.sin() * 0.11).clamp(-0.06, 0.06);
+                let vy = (pitch_rad.sin() * 0.11).clamp(-0.06, 0.06);
                 let do_pom = vx.abs() + vy.abs() > 0.001;
                 let pwi = plate.width;
                 let phi = plate.height;
@@ -1656,8 +1689,12 @@ impl ForgeSession {
         let pitch = s.pitch.to_radians();
         let (sy, cy) = yaw.sin_cos();
         let (sp, cp) = pitch.sin_cos();
-        let cam_z = 3.85f32;
-        let focal = 460.0 * s.scale;
+        // Longer telephoto focal distance for custom GLB scenes avoids close-up fisheye distortion
+        let (cam_z, focal) = if self.custom_mesh && self.bg_plate.is_some() {
+            (5.8f32, 705.0 * s.scale)
+        } else {
+            (3.85f32, 460.0 * s.scale)
+        };
         let cx = FORGE_W as f32 * 0.5 + s.pan_x * FORGE_W as f32 * 0.25;
         let cy_scr = FORGE_H as f32 * 0.52 + s.pan_y * FORGE_H as f32 * 0.25;
 
@@ -1781,9 +1818,9 @@ impl ForgeSession {
             } else {
                 (1.0, aspect_plate / aspect_forge)
             };
-            let inv_scale = 0.86f32;
-            let vx_bg = (yaw_rad.sin() * 0.088).clamp(-0.068, 0.068);
-            let vy_bg = (pitch_rad.sin() * 0.088).clamp(-0.068, 0.068);
+            let inv_scale = 0.94f32;
+            let vx_bg = (yaw_rad.sin() * 0.045).clamp(-0.028, 0.028);
+            let vy_bg = (pitch_rad.sin() * 0.045).clamp(-0.028, 0.028);
             let (lx, ly) = if light.bypass { (0.35, 0.55) } else { (light.lx, light.ly) };
             let r2 = lx * lx + ly * ly;
             let lz = (1.0 - r2).max(0.05).sqrt();
@@ -1994,9 +2031,12 @@ impl ForgeSession {
                 }
 
                 let (c_bg, c_bg_h) = if has_bg_plate {
-                    let floor = crush * 0.22;
+                    // When a 3D .glb mesh sits over a clean bg plate, keep the bg plate's own tonal
+                    // calibration steady so crushing the 3D mesh into deep ink never crushes the sky/spears.
+                    let bg_crush = if self.custom_mesh { 0.22 } else { crush };
+                    let floor = bg_crush * 0.22;
                     let mut bl = ((bg_l - floor) / (1.0 - floor - 0.03).max(0.20)).clamp(0.0, 1.25);
-                    bl = bl.powf(0.80 + crush * 0.55).min(1.20);
+                    bl = bl.powf(0.80 + bg_crush * 0.55).min(1.20);
                     let bh = ((bl - 0.32).max(0.0) * 1.15).clamp(0.0, 1.0);
                     (bl, bh)
                 } else {
@@ -2037,23 +2077,39 @@ impl ForgeSession {
                     let diff = ndl.max(0.0);
                     let rim = fresnel * (rim_amt * (0.45 + 0.55 * (ndl * 0.65 + 0.35).max(0.0)) + w_back * (0.50 + bg_l * 0.78));
 
-                    let (mat_gain, spec) = match r_val {
-                        ROLE_BONE => {
-                            let hdot = (fnx * ldx * 0.5 + fny * ldy * 0.5 + fnz * (ldz + 1.0) * 0.5).max(0.0);
-                            (1.32, hdot.powi(12) * 0.36)
-                        }
-                        ROLE_BLADE => {
-                            let hl = (ldx * ldx + ldy * ldy + (ldz + 1.0) * (ldz + 1.0)).sqrt().max(1e-6);
-                            let ndh = ((fnx * ldx + fny * ldy + fnz * (ldz + 1.0)) / hl).max(0.0);
-                            (1.28, ndh.powi(22) * 0.76)
-                        }
-                        ROLE_HOOD => (0.78, 0.0),
-                        ROLE_THORN => (1.48, 0.24),
-                        _ => (1.0, 0.0),
+                    let (mut fg_l, mut fg_h) = if has_bg_plate && self.custom_mesh {
+                        // Scene-matched dark-fantasy chiaroscuro for 3D .glb meshes over clean BG plates:
+                        // relies on baked vertex cavity AO, deep ink shadows, sharp metallic glints,
+                        // and physical background-luminance rim wrap so the 3D sculpt sits inside the scene.
+                        let hl = (ldx * ldx + ldy * ldy + (ldz + 1.0) * (ldz + 1.0)).sqrt().max(1e-6);
+                        let ndh = ((fnx * ldx + fny * ldy + fnz * (ldz + 1.0)) / hl).max(0.0);
+                        let spec = ndh.powi(26) * 0.42;
+                        let key = (diff.powf(1.35) * 0.88 + spec) * (0.05 + 0.95 * ao);
+                        let env_rim = fresnel.powf(1.15)
+                            * (w_back * (0.18 + bg_l * 0.92) + rim_amt * 0.34 * (ndl * 0.5 + 0.5).max(0.0))
+                            * (0.18 + 0.82 * ao);
+                        (key + env_rim, (spec * 0.55 + env_rim * 0.45).min(1.0))
+                    } else {
+                        let (mat_gain, spec) = match r_val {
+                            ROLE_BONE => {
+                                let hdot = (fnx * ldx * 0.5 + fny * ldy * 0.5 + fnz * (ldz + 1.0) * 0.5).max(0.0);
+                                (1.32, hdot.powi(12) * 0.36)
+                            }
+                            ROLE_BLADE => {
+                                let hl = (ldx * ldx + ldy * ldy + (ldz + 1.0) * (ldz + 1.0)).sqrt().max(1e-6);
+                                let ndh = ((fnx * ldx + fny * ldy + fnz * (ldz + 1.0)) / hl).max(0.0);
+                                (1.28, ndh.powi(22) * 0.76)
+                            }
+                            ROLE_HOOD => (0.78, 0.0),
+                            ROLE_THORN => (1.48, 0.24),
+                            _ => (1.0, 0.0),
+                        };
+                        (
+                            (diff * mat_gain + spec) * (0.24 + 0.76 * ao) + rim * (0.38 + 0.62 * ao),
+                            spec * 0.35 + rim * 0.15,
+                        )
                     };
-
-                    let mut fg_l = (diff * mat_gain + spec) * (0.24 + 0.76 * ao) + rim * (0.38 + 0.62 * ao);
-                    let mut fg_h = spec * 0.35 + rim * 0.15;
+                    let mat_gain = if has_bg_plate && self.custom_mesh { 0.88 } else { 1.0 };
 
                     match emit_mode {
                         EmitterMode::Eyes if emit_int > 0.01 => {
