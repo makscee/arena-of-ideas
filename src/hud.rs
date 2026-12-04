@@ -3,24 +3,26 @@
 //! interactive modals (Discover 1-of-3, Today's Champion inspect, Undiscovered-pair Pitch, Top-3
 //! Contenders stub), and the bottom control dock.
 
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, prelude::*};
 
 use crate::{
     battle::{Outcome, Side},
     board::{Board, BoardAction, BoardCard, DropTarget, MAX_LIVES, Phase, TableCamera, lane_occupancy},
-    card_ui::CardFonts,
+    card_ui::{CardArtEngine, CardFonts},
     forge_ui::ForgeStudio,
     layout::{
-        self, DESIGN_H, DESIGN_W, ENEMY_ROW_Y, GUTTER, LANE_W, LANES, MID_Y, PREP_LANE_SCALE,
-        SELL_H, SELL_LEFT, SELL_TOP, SELL_W, YOU_PREP_Y, YOU_ROW_Y, lane_x,
+        self, DESIGN_H, DESIGN_W, ENEMY_ROW_Y, GUTTER, HAND_HEADER_H, HAND_HEADER_TOP, LANE_W,
+        LANES, MID_Y, PREP_LANE_SCALE, SELL_H, SELL_LEFT, SELL_TOP, SELL_W, SHOP_CHIP_H,
+        SHOP_CHIP_TOP, YOU_PREP_Y, YOU_ROW_Y, lane_x,
     },
     presets::{PRESETS, PresetKind},
     pure_mode::{
-        self, BUY_COST, CURATED_FUSIONS, DiscoverReason, MAX_HAND, MAX_ROUNDS, SHOP_SLOTS,
-        STARTING_BATTLE_HP, daily_champion, fusion_partners_for, next_shop_tier_unlock,
-        opponent_for_round, tier_cost, tier_roman, top3_contenders,
+        self, BUY_COST, CURATED_FUSIONS, MAX_HAND, MAX_ROUNDS, SHOP_SLOTS, STARTING_BATTLE_HP,
+        daily_champion, fusion_partners_for, next_shop_tier_unlock, opponent_for_round, tier_cost,
+        tier_roman, top3_contenders,
     },
     rich_text,
+    run::{DiscoverReason, RunStatus},
 };
 
 const PARCHMENT: Color = Color::srgb(0.93, 0.89, 0.80);
@@ -60,6 +62,7 @@ pub enum PureButton {
     Freeze,
     Champion,
     Top3,
+    OpenDiscover,
     BuyShop(usize),
     DiscoverChoice(usize),
     SubmitPitch,
@@ -68,9 +71,24 @@ pub enum PureButton {
 }
 
 struct DiscoverChoiceUi {
-    title: Entity,
-    meta: Entity,
-    idea: Entity,
+    btn: Entity,
+    image: Entity,
+    cta: Entity,
+}
+
+/// Caches the 3 rendered `arena_card_render` textures currently displayed in the Discover modal.
+#[derive(Resource, Default)]
+pub struct DiscoverCardCache {
+    pub rendered_ids: Vec<String>,
+    pub images: Vec<Handle<Image>>,
+}
+
+#[derive(SystemParam)]
+pub struct DiscoverCardPainter<'w, 's> {
+    art: Res<'w, CardArtEngine>,
+    images: ResMut<'w, Assets<Image>>,
+    cache: ResMut<'w, DiscoverCardCache>,
+    img_nodes: Query<'w, 's, &'static mut ImageNode>,
 }
 
 struct ContenderRowUi {
@@ -110,8 +128,12 @@ pub struct HudRefs {
     preset_panel: Entity,
     preset_labels: Vec<(usize, Entity, Entity, Entity)>,
     hint: Entity,
-    // Pure Mode top bar & shop/hand chrome
+    // Pure Mode top bar, battle gutter pill & shop/hand chrome
     pure_top_bar: Entity,
+    pure_battle_pill: Entity,
+    pure_battle_pill_text: Entity,
+    pure_claim_btn: Entity,
+    pure_claim_btn_text: Entity,
     pure_round_text: Entity,
     pure_tier_text: Entity,
     pure_gold_text: Entity,
@@ -122,6 +144,7 @@ pub struct HudRefs {
     pure_shop_chips: [(Entity, Entity); SHOP_SLOTS],
     pure_hand_bar: Entity,
     pure_hand_text: Entity,
+    pure_hand_hint_text: Entity,
     pure_left_panel: Entity,
     pure_fusion_list: Entity,
     pure_sell_zone: Entity,
@@ -133,6 +156,7 @@ pub struct HudRefs {
     discover_title: Entity,
     discover_sub: Entity,
     discover_choices: [DiscoverChoiceUi; 3],
+    discover_defer_text: Entity,
     champion_modal: Entity,
     champion_lane_texts: [Entity; LANES],
     pitch_modal: Entity,
@@ -263,11 +287,19 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
 
     let (
         mut pure_top_bar,
+        mut pure_battle_pill,
+        mut pure_battle_pill_text,
+        mut pure_claim_btn,
+        mut pure_claim_btn_text,
         mut pure_round_text,
         mut pure_tier_text,
         mut pure_gold_text,
         mut pure_budget_text,
     ) = (
+        Entity::PLACEHOLDER,
+        Entity::PLACEHOLDER,
+        Entity::PLACEHOLDER,
+        Entity::PLACEHOLDER,
         Entity::PLACEHOLDER,
         Entity::PLACEHOLDER,
         Entity::PLACEHOLDER,
@@ -280,12 +312,17 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
         Entity::PLACEHOLDER,
     );
     let mut pure_shop_chips = [(Entity::PLACEHOLDER, Entity::PLACEHOLDER); SHOP_SLOTS];
-    let (mut pure_hand_bar, mut pure_hand_text) = (Entity::PLACEHOLDER, Entity::PLACEHOLDER);
+    let (mut pure_hand_bar, mut pure_hand_text, mut pure_hand_hint_text) = (
+        Entity::PLACEHOLDER,
+        Entity::PLACEHOLDER,
+        Entity::PLACEHOLDER,
+    );
     let (mut pure_left_panel, mut pure_fusion_list) = (Entity::PLACEHOLDER, Entity::PLACEHOLDER);
     let (mut pure_sell_zone, mut pure_sell_title) = (Entity::PLACEHOLDER, Entity::PLACEHOLDER);
     let (mut pure_drop_banner, mut pure_drop_banner_text) = (Entity::PLACEHOLDER, Entity::PLACEHOLDER);
 
-    let (mut discover_modal, mut discover_title, mut discover_sub) = (
+    let (mut discover_modal, mut discover_title, mut discover_sub, mut discover_defer_text) = (
+        Entity::PLACEHOLDER,
         Entity::PLACEHOLDER,
         Entity::PLACEHOLDER,
         Entity::PLACEHOLDER,
@@ -633,8 +670,70 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
                         ..default()
                     })
                     .with_children(|right| {
+                        pure_claim_btn = right
+                            .spawn((
+                                Button,
+                                PureButton::OpenDiscover,
+                                Node {
+                                    display: Display::None,
+                                    align_items: AlignItems::Center,
+                                    justify_content: JustifyContent::Center,
+                                    padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
+                                    border: UiRect::all(Val::Px(1.0)),
+                                    border_radius: BorderRadius::all(Val::Px(4.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(GOLD_BTN),
+                                BorderColor::all(BRASS),
+                                Visibility::Hidden,
+                            ))
+                            .with_children(|b| {
+                                pure_claim_btn_text = b
+                                    .spawn(text(
+                                        "★ Claim Reward",
+                                        fonts.font(&fonts.serif_bold, 13.0),
+                                        DARK_INK,
+                                    ))
+                                    .id();
+                            })
+                            .id();
                         pure_btn(right, &fonts, PureButton::Champion, "Today's Champion (C)", false);
                         pure_btn(right, &fonts, PureButton::Top3, "Top 3 (T)", false);
+                    });
+                })
+                .id();
+
+            // Compact Pure Mode Battle gutter pill (keeps top 0..92px clear for Enemy upward-peeking stacks!)
+            pure_battle_pill = stage
+                .spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        justify_content: JustifyContent::Center,
+                        row_gap: Val::Px(4.0),
+                        padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                        ..abs_node(26.0, 14.0, 266.0, 62.0)
+                    },
+                    BackgroundColor(PANEL),
+                    BorderColor::all(BRASS_DIM),
+                    Visibility::Hidden,
+                ))
+                .with_children(|col| {
+                    pure_battle_pill_text = col
+                        .spawn(text(
+                            "ROUND 1 / 12 · 2★ BUDGET",
+                            fonts.font(&fonts.serif_bold, 13.5),
+                            BRASS,
+                        ))
+                        .id();
+                    col.spawn(Node {
+                        column_gap: Val::Px(6.0),
+                        ..default()
+                    })
+                    .with_children(|r| {
+                        pure_btn(r, &fonts, PureButton::Champion, "Champion (C)", false);
+                        pure_btn(r, &fonts, PureButton::Top3, "Top 3 (T)", false);
                     });
                 })
                 .id();
@@ -705,7 +804,7 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
                             justify_content: JustifyContent::Center,
                             border: UiRect::all(Val::Px(1.0)),
                             border_radius: BorderRadius::all(Val::Px(4.0)),
-                            ..abs_node(lane_x(slot_idx) - 82.0, 346.0, 164.0, 26.0)
+                            ..abs_node(lane_x(slot_idx) - 82.0, SHOP_CHIP_TOP, 164.0, SHOP_CHIP_H)
                         },
                         BackgroundColor(PANEL),
                         BorderColor::all(BRASS_DIM),
@@ -727,7 +826,7 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
                         justify_content: JustifyContent::SpaceBetween,
                         padding: UiRect::axes(Val::Px(12.0), Val::Px(3.0)),
                         border: UiRect::bottom(Val::Px(1.0)),
-                        ..abs_node(GUTTER, 750.0, DESIGN_W - 2.0 * GUTTER, 26.0)
+                        ..abs_node(GUTTER, HAND_HEADER_TOP, DESIGN_W - 2.0 * GUTTER, HAND_HEADER_H)
                     },
                     BorderColor::all(BRASS_DIM),
                 ))
@@ -735,11 +834,13 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
                     pure_hand_text = row
                         .spawn(text("HAND 0 / 10", fonts.font(&fonts.serif_bold, 13.0), BRASS))
                         .id();
-                    row.spawn(text(
-                        "Drag freely between Hand & lanes · Top half = ABOVE · Bottom half = BELOW · Drag ★ onto ★ = FUSE",
-                        fonts.font(&fonts.serif_regular, 12.0),
-                        MUTED,
-                    ));
+                    pure_hand_hint_text = row
+                        .spawn(text(
+                            "Drag freely between Hand & lanes · Top half = ABOVE · Bottom half = BELOW · Drag ★ onto ★ = FUSE",
+                            fonts.font(&fonts.serif_regular, 12.0),
+                            MUTED,
+                        ))
+                        .id();
                 })
                 .id();
 
@@ -794,19 +895,20 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
                 })
                 .id();
 
-            // Drop target banner while dragging a card in Pure Mode Prep
+            // Drop target banner while dragging a card in Pure Mode Prep (sits cleanly between Prep lanes and Hand)
             pure_drop_banner = stage
                 .spawn((
                     Node {
                         align_items: AlignItems::Center,
                         justify_content: JustifyContent::Center,
-                        padding: UiRect::axes(Val::Px(14.0), Val::Px(4.0)),
+                        padding: UiRect::axes(Val::Px(16.0), Val::Px(4.0)),
                         border: UiRect::all(Val::Px(1.5)),
                         border_radius: BorderRadius::all(Val::Px(5.0)),
-                        ..abs_node(DESIGN_W * 0.5 - 190.0, 376.0, 380.0, 26.0)
+                        ..abs_node(DESIGN_W * 0.5 - 260.0, 728.0, 520.0, 26.0)
                     },
                     BackgroundColor(MODAL_BG),
                     BorderColor::all(BRASS),
+                    ZIndex(20),
                     Visibility::Hidden,
                 ))
                 .with_children(|b| {
@@ -940,7 +1042,7 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
                 });
 
             // -----------------------------------------------------------------
-            // Modal 1: Discover 1-of-3 Reward Pick (Awaken T+1 or Fusion F)
+            // Modal 1: Discover 1-of-3 Reward Pick (full rendered arena_card_render cards)
             // -----------------------------------------------------------------
             discover_modal = stage
                 .spawn((
@@ -958,8 +1060,8 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
                         Node {
                             flex_direction: FlexDirection::Column,
                             align_items: AlignItems::Center,
-                            row_gap: Val::Px(18.0),
-                            padding: UiRect::all(Val::Px(28.0)),
+                            row_gap: Val::Px(16.0),
+                            padding: UiRect::all(Val::Px(26.0)),
                             width: Val::Px(960.0),
                             border: UiRect::all(Val::Px(2.0)),
                             border_radius: BorderRadius::all(Val::Px(10.0)),
@@ -976,59 +1078,71 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
                             .spawn(text("", fonts.font(&fonts.serif_regular, 14.5), MUTED))
                             .id();
                         card.spawn(Node {
-                            column_gap: Val::Px(18.0),
+                            justify_content: JustifyContent::Center,
+                            column_gap: Val::Px(22.0),
                             width: Val::Percent(100.0),
                             ..default()
                         })
                         .with_children(|row| {
                             for idx in 0..3 {
-                                let (mut t, mut m, mut i) = (
-                                    Entity::PLACEHOLDER,
-                                    Entity::PLACEHOLDER,
-                                    Entity::PLACEHOLDER,
-                                );
-                                row.spawn((
-                                    Button,
-                                    PureButton::DiscoverChoice(idx),
-                                    Node {
-                                        flex_direction: FlexDirection::Column,
-                                        justify_content: JustifyContent::SpaceBetween,
-                                        row_gap: Val::Px(10.0),
-                                        padding: UiRect::all(Val::Px(18.0)),
-                                        width: Val::Px(286.0),
-                                        min_height: Val::Px(240.0),
-                                        border: UiRect::all(Val::Px(1.5)),
-                                        border_radius: BorderRadius::all(Val::Px(8.0)),
-                                        ..default()
-                                    },
-                                    BackgroundColor(Color::srgba(0.11, 0.085, 0.062, 0.98)),
-                                    BorderColor::all(BRASS),
-                                ))
-                                .with_children(|c| {
-                                    t = c
-                                        .spawn(text("", fonts.font(&fonts.serif_bold, 20.0), PARCHMENT))
-                                        .id();
-                                    m = c
-                                        .spawn(text("", fonts.font(&fonts.serif_bold, 13.5), BRASS))
-                                        .id();
-                                    i = c
-                                        .spawn((
-                                            text("", fonts.font(&fonts.serif_regular, 14.0), MUTED),
-                                            TextLayout::new_with_linebreak(LineBreak::WordBoundary),
-                                        ))
-                                        .id();
-                                    c.spawn(text(
-                                        "Click to add to Hand →",
-                                        fonts.font(&fonts.serif_bold, 13.0),
-                                        GOLD_BTN,
-                                    ));
-                                });
+                                let (mut img_e, mut cta_e) =
+                                    (Entity::PLACEHOLDER, Entity::PLACEHOLDER);
+                                let btn_e = row
+                                    .spawn((
+                                        Button,
+                                        PureButton::DiscoverChoice(idx),
+                                        Node {
+                                            flex_direction: FlexDirection::Column,
+                                            align_items: AlignItems::Center,
+                                            row_gap: Val::Px(10.0),
+                                            padding: UiRect::all(Val::Px(10.0)),
+                                            border: UiRect::all(Val::Px(1.5)),
+                                            border_radius: BorderRadius::all(Val::Px(8.0)),
+                                            ..default()
+                                        },
+                                        BackgroundColor(Color::srgba(0.10, 0.075, 0.055, 0.96)),
+                                        BorderColor::all(BRASS_DIM),
+                                    ))
+                                    .with_children(|c| {
+                                        img_e = c
+                                            .spawn((
+                                                Node {
+                                                    width: Val::Px(260.0),
+                                                    height: Val::Px(364.0),
+                                                    ..default()
+                                                },
+                                                ImageNode::default(),
+                                            ))
+                                            .id();
+                                        cta_e = c
+                                            .spawn(text(
+                                                "Click to add to Hand →",
+                                                fonts.font(&fonts.serif_bold, 13.5),
+                                                GOLD_BTN,
+                                            ))
+                                            .id();
+                                    })
+                                    .id();
                                 discover_choices.push(DiscoverChoiceUi {
-                                    title: t,
-                                    meta: m,
-                                    idea: i,
+                                    btn: btn_e,
+                                    image: img_e,
+                                    cta: cta_e,
                                 });
                             }
+                        });
+                        card.spawn(Node {
+                            justify_content: JustifyContent::Center,
+                            margin: UiRect::top(Val::Px(2.0)),
+                            ..default()
+                        })
+                        .with_children(|foot| {
+                            discover_defer_text = pure_btn(
+                                foot,
+                                &fonts,
+                                PureButton::CloseModal,
+                                "Defer · Check Board / Make Hand Room (Esc)",
+                                false,
+                            );
                         });
                     });
                 })
@@ -1310,6 +1424,7 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
     let discover_choices: [DiscoverChoiceUi; 3] = discover_choices.try_into().ok().unwrap();
     let top3_rows: [ContenderRowUi; 3] = top3_rows.try_into().ok().unwrap();
 
+    commands.insert_resource(DiscoverCardCache::default());
     commands.insert_resource(HudRefs {
         flank_headers,
         enemy_header_text,
@@ -1331,6 +1446,10 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
         preset_labels,
         hint,
         pure_top_bar,
+        pure_battle_pill,
+        pure_battle_pill_text,
+        pure_claim_btn,
+        pure_claim_btn_text,
         pure_round_text,
         pure_tier_text,
         pure_gold_text,
@@ -1341,6 +1460,7 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
         pure_shop_chips,
         pure_hand_bar,
         pure_hand_text,
+        pure_hand_hint_text,
         pure_left_panel,
         pure_fusion_list,
         pure_sell_zone,
@@ -1351,6 +1471,7 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
         discover_title,
         discover_sub,
         discover_choices,
+        discover_defer_text,
         champion_modal,
         champion_lane_texts,
         pitch_modal,
@@ -1415,6 +1536,7 @@ pub fn dock_buttons(
             PureButton::Freeze => { actions.write(BoardAction::ToggleFreeze); }
             PureButton::Champion => { actions.write(BoardAction::ToggleChampion); }
             PureButton::Top3 => { actions.write(BoardAction::ToggleTop3); }
+            PureButton::OpenDiscover => { actions.write(BoardAction::OpenDiscover); }
             PureButton::BuyShop(slot) => { actions.write(BoardAction::BuyShop(slot)); }
             PureButton::DiscoverChoice(choice) => { actions.write(BoardAction::PickDiscover(choice)); }
             PureButton::SubmitPitch => { actions.write(BoardAction::SubmitPitch); }
@@ -1435,8 +1557,8 @@ pub fn dock_buttons(
                 forge.dirty = true;
             }
             DockButton::Fight => {
-                if board.pure.active && matches!(board.phase, Phase::Done(_)) {
-                    if board.pure.run_over || board.pure.round >= MAX_ROUNDS {
+                if board.pure_active && matches!(board.phase, Phase::Done(_)) {
+                    if board.run.status() != RunStatus::InProgress {
                         actions.write(BoardAction::NewRun);
                     } else {
                         actions.write(BoardAction::NextRound);
@@ -1449,7 +1571,7 @@ pub fn dock_buttons(
             DockButton::Step => { actions.write(BoardAction::Step); }
             DockButton::Speed => { actions.write(BoardAction::ToggleSpeed); }
             DockButton::Reset => {
-                if board.pure.active {
+                if board.pure_active {
                     actions.write(BoardAction::NewRun);
                 } else {
                     actions.write(BoardAction::Reset);
@@ -1467,11 +1589,11 @@ pub fn dock_buttons(
 fn button_enabled(board: &Board, button: DockButton) -> bool {
     match button {
         DockButton::Fight => {
-            board.phase == Phase::Prep || (board.pure.active && matches!(board.phase, Phase::Done(_)))
+            board.phase == Phase::Prep || (board.pure_active && matches!(board.phase, Phase::Done(_)))
         }
         DockButton::Pause | DockButton::Step => board.phase == Phase::Battle,
         DockButton::Speed | DockButton::Forge => true,
-        DockButton::Reset => board.pure.active || board.phase != Phase::Prep,
+        DockButton::Reset => board.pure_active || board.phase != Phase::Prep,
     }
 }
 
@@ -1479,7 +1601,7 @@ fn primary_button(board: &Board) -> DockButton {
     match board.phase {
         Phase::Prep => DockButton::Fight,
         Phase::Battle => DockButton::Pause,
-        Phase::Done(_) if board.pure.active => DockButton::Fight,
+        Phase::Done(_) if board.pure_active => DockButton::Fight,
         Phase::Done(_) => DockButton::Reset,
     }
 }
@@ -1488,6 +1610,7 @@ fn primary_button(board: &Board) -> DockButton {
 pub fn update_hud(
     board: Res<Board>,
     refs: Res<HudRefs>,
+    mut discover_painter: DiscoverCardPainter,
     cards: Query<(Entity, &BoardCard)>,
     interactions: Query<(&Interaction, &DockButton)>,
     preset_interactions: Query<(&Interaction, &PresetButton)>,
@@ -1533,15 +1656,19 @@ pub fn update_hud(
         }
     };
 
-    let pure = board.pure.active;
+    let pure = board.pure_active;
     let pure_prep = board.pure_prep();
+    let pure_battle = pure && !pure_prep;
     let modal = board.modal_open();
 
     // Flank headers hidden in Pure Mode Prep (replaced by left Pure Mode guide).
     for h in refs.flank_headers {
         set_vis(h, !pure_prep);
     }
-    set_vis(refs.pure_top_bar, pure);
+    // In Pure Mode Battle, hide wide center top bar so Enemy upward-peeking buried headers
+    // & `+N more` chip have 100% unobstructed space, and show the compact left-gutter battle pill.
+    set_vis(refs.pure_top_bar, pure_prep);
+    set_vis(refs.pure_battle_pill, pure_battle);
     set_vis(refs.pure_shop_bar, pure_prep);
     set_vis(refs.pure_hand_bar, pure_prep);
     set_vis(refs.pure_left_panel, pure_prep);
@@ -1550,13 +1677,14 @@ pub fn update_hud(
 
     // Enemy right-gutter header label
     if pure {
-        let opp = opponent_for_round(&board.defs, board.pure.round);
-        let label = if board.pure.round == MAX_ROUNDS {
+        let round = board.run.round();
+        let opp = opponent_for_round(&board.defs, round);
+        let label = if board.run.is_crown_round() {
             "CROWN · ARCHON MIRA".to_string()
         } else if board.in_fight() {
             opp.name.to_uppercase()
         } else {
-            format!("BLIND R{} GHOST", board.pure.round)
+            format!("BLIND R{round} GHOST")
         };
         set_text(refs.enemy_header_text, &label);
     } else {
@@ -1579,11 +1707,19 @@ pub fn update_hud(
         }
     }
 
-    // Lives
+    // Lives (Polish #1: hide "Blind Ghost ?" sub-label during active combat once ghost is revealed!)
     for (i, (count, gems)) in refs.lives.iter().enumerate() {
         if pure && i == 1 {
-            set_text(*count, if board.pure.round == MAX_ROUNDS { "Crown Fight" } else { "Blind Ghost" });
-            set_text(*gems, if board.pure.round == MAX_ROUNDS { "★" } else { "?" });
+            if board.run.is_crown_round() {
+                set_text(*count, "Crown Fight");
+                set_text(*gems, "★");
+            } else if board.in_fight() {
+                set_text(*count, "");
+                set_text(*gems, "");
+            } else {
+                set_text(*count, "Blind Ghost");
+                set_text(*gems, "?");
+            }
             continue;
         }
         let n = board.lives[i];
@@ -1592,24 +1728,41 @@ pub fn update_hud(
         set_text(*gems, &g);
     }
 
-    // Pure Mode Top Bar + Shop + Hand + Sell highlight
+    // Pure Mode Top Bar + Battle Gutter Pill + Shop + Hand + Sell highlight
     if pure {
-        let r = board.pure.round;
-        let round_str = if r == MAX_ROUNDS {
+        let r = board.run.round();
+        let used = board.board_budget_used();
+        let budget = board.run.tier_budget();
+        let round_str = if board.run.is_crown_round() {
             format!("ROUND {r} / {MAX_ROUNDS} · CROWN FIGHT")
         } else {
             format!("ROUND {r} / {MAX_ROUNDS}")
         };
         set_text(refs.pure_round_text, &round_str);
+        set_text(
+            refs.pure_battle_pill_text,
+            &format!("R{r}/{MAX_ROUNDS} · {used}★/{budget}★ BUDGET"),
+        );
 
-        let unlocked = board.pure.unlocked_tier();
-        let eff = board.pure.effective_tier(&board.defs);
+        let unlocked = board.run.unlocked_shop_tier();
+        let eff = board.run.effective_shop_tier();
         let tier_str = match next_shop_tier_unlock(r) {
             Some((next_t, next_r)) if eff < unlocked => {
-                format!("SHOP T{} (Pool Cap T{}) · T{} at R{}", tier_roman(unlocked), tier_roman(eff), tier_roman(next_t), next_r)
+                format!(
+                    "SHOP T{} (Pool Cap T{}) · T{} at R{}",
+                    tier_roman(unlocked),
+                    tier_roman(eff),
+                    tier_roman(next_t),
+                    next_r
+                )
             }
             Some((next_t, next_r)) => {
-                format!("SHOP TIER {} · T{} at R{}", tier_roman(unlocked), tier_roman(next_t), next_r)
+                format!(
+                    "SHOP TIER {} · T{} at R{}",
+                    tier_roman(unlocked),
+                    tier_roman(next_t),
+                    next_r
+                )
             }
             None if eff < unlocked => {
                 format!("SHOP TIER {} (Pool Cap T{})", tier_roman(unlocked), tier_roman(eff))
@@ -1617,20 +1770,39 @@ pub fn update_hud(
             None => format!("SHOP TIER {}", tier_roman(unlocked)),
         };
         set_text(refs.pure_tier_text, &tier_str);
-        set_text(refs.pure_gold_text, &format!("GOLD {}g", board.pure.gold));
-
-        let used = board.board_budget_used(&cards);
-        let budget = board.pure.budget();
+        set_text(refs.pure_gold_text, &format!("GOLD {}g", board.run.gold()));
         set_text(refs.pure_budget_text, &format!("BUDGET {used}★ / {budget}★"));
         set_color(
             refs.pure_budget_text,
             if used >= budget { EMBER } else { EMERALD },
         );
 
-        set_vis(refs.pure_freeze_badge, pure_prep && board.pure.frozen);
+        // Deferred Discover reward claim button in top bar
+        let pending_discovers = board.run.pending_discovers().len();
+        let show_claim = pure_prep && pending_discovers > 0 && !board.ui.discover_open;
+        set_vis(refs.pure_claim_btn, show_claim);
+        if let Ok(mut n) = nodes.get_mut(refs.pure_claim_btn) {
+            let want = if show_claim { Display::Flex } else { Display::None };
+            if n.display != want {
+                n.display = want;
+            }
+        }
+        if show_claim {
+            set_text(
+                refs.pure_claim_btn_text,
+                &if pending_discovers > 1 {
+                    format!("★ Claim Reward ({pending_discovers})")
+                } else {
+                    "★ Claim Reward".to_string()
+                },
+            );
+        }
+
+        let shop_frozen = board.run.is_shop_frozen();
+        set_vis(refs.pure_freeze_badge, pure_prep && shop_frozen);
         set_text(
             refs.pure_freeze_btn_text,
-            if board.pure.frozen {
+            if shop_frozen {
                 "Unfreeze (Z)"
             } else {
                 "Freeze · Free (Z)"
@@ -1638,24 +1810,68 @@ pub fn update_hud(
         );
         set_text(
             refs.pure_hand_text,
-            &format!("HAND {} / {MAX_HAND}", board.you_hand.len()),
+            &format!("HAND {} / {MAX_HAND}", board.run.hand().len()),
         );
 
-        let owned_awoken = board.owned_awoken_names(&cards);
+        let owned_awoken = board.owned_awoken_names();
+        // Hand partner hints (shows ready-to-fuse or partner-in-hand summary!)
+        let mut ready_pairs: Vec<String> = Vec::new();
+        let mut hand_partners: Vec<String> = Vec::new();
+        for inst in board.run.hand() {
+            for &aw in &owned_awoken {
+                if let Some(recipe) = board.run.catalog().lookup_fusion(aw, &inst.card_id) {
+                    if inst.awoken {
+                        let s = format!("★{} × ★{} → {}", aw, inst.card_id, recipe.result);
+                        if !ready_pairs.contains(&s) {
+                            ready_pairs.push(s);
+                        }
+                    } else {
+                        let s = format!("{} (w/ ★{} → {})", inst.card_id, aw, recipe.result);
+                        if !hand_partners.contains(&s) {
+                            hand_partners.push(s);
+                        }
+                    }
+                }
+            }
+        }
+        if !ready_pairs.is_empty() {
+            set_text(
+                refs.pure_hand_hint_text,
+                &format!("✦ READY TO FUSE (drag ★ onto ★): {}", ready_pairs.join(" · ")),
+            );
+            set_color(refs.pure_hand_hint_text, GOLD_BTN);
+        } else if !hand_partners.is_empty() {
+            set_text(
+                refs.pure_hand_hint_text,
+                &format!("✦ PARTNER IN HAND: {}", hand_partners.join(" · ")),
+            );
+            set_color(refs.pure_hand_hint_text, BRASS);
+        } else {
+            set_text(
+                refs.pure_hand_hint_text,
+                "Drag freely between Hand & lanes · Top half = ABOVE · Bottom half = BELOW · Drag ★ onto ★ = FUSE",
+            );
+            set_color(refs.pure_hand_hint_text, MUTED);
+        }
+
         // Shop slot chips (Buy 3g, Sold, or Fusion Partner hint!)
+        let shop = board.run.shop();
         for (slot_idx, &(btn_e, label_e)) in refs.pure_shop_chips.iter().enumerate() {
             set_vis(btn_e, pure_prep && !modal && board.inspected.is_none());
             if !pure_prep {
                 continue;
             }
-            let Some(offer) = board.pure.shop.get(slot_idx) else {
+            let Some(offer) = shop.get(slot_idx) else {
                 continue;
             };
             if offer.sold {
                 set_text(label_e, "SOLD");
                 set_color(label_e, FAINT);
-            } else {
-                let def = &board.defs[offer.def_idx];
+                if let Ok((mut bg, mut border)) = plain_bgs.get_mut(btn_e) {
+                    bg.0 = PANEL;
+                    *border = BorderColor::all(BRASS_DIM);
+                }
+            } else if let Some(def) = board.def_named(&offer.card_id) {
                 let partner_res = fusion_partners_for(def.name)
                     .into_iter()
                     .find(|(partner, _)| owned_awoken.contains(partner))
@@ -1663,12 +1879,20 @@ pub fn update_hud(
                 if let Some(res) = partner_res {
                     set_text(label_e, &format!("✦ {BUY_COST}g → {res}"));
                     set_color(label_e, GOLD_BTN);
+                    if let Ok((mut bg, mut border)) = plain_bgs.get_mut(btn_e) {
+                        bg.0 = Color::srgba(0.20, 0.15, 0.06, 0.96);
+                        *border = BorderColor::all(GOLD_BTN);
+                    }
                 } else {
                     set_text(label_e, &format!("BUY {BUY_COST}g · {}★", tier_cost(def.tier)));
                     set_color(
                         label_e,
-                        if board.pure.gold >= BUY_COST { BRASS } else { MUTED },
+                        if board.run.gold() >= BUY_COST { BRASS } else { MUTED },
                     );
+                    if let Ok((mut bg, mut border)) = plain_bgs.get_mut(btn_e) {
+                        bg.0 = PANEL;
+                        *border = BorderColor::all(BRASS_DIM);
+                    }
                 }
             }
         }
@@ -1707,21 +1931,65 @@ pub fn update_hud(
         }
         set_color(refs.pure_sell_title, if over_sell { EMBER } else { BRASS });
 
-        // Drag drop target banner (ABOVE / BELOW / FUSE / SELL)
-        let drop_msg = if pure_prep {
+        // Drag drop target banner (ABOVE / BELOW / Live FUSE preview / UNDISCOVERED / SELL)
+        let drop_info: Option<(String, Color)> = if pure_prep {
             match board.drop_target {
-                Some(DropTarget::LaneAbove(l)) => Some(format!("▲ LANE {} · DROP ABOVE (TOP STRIKER)", l + 1)),
-                Some(DropTarget::LaneBelow(l)) => Some(format!("▼ LANE {} · TUCK BELOW (PROTECTED)", l + 1)),
-                Some(DropTarget::Fuse(_)) => Some("✦ RELEASE TO FUSE AWOKEN PAIR".to_string()),
-                Some(DropTarget::Sell) => Some("RELEASE TO SELL CARD (+1g)".to_string()),
+                Some(DropTarget::LaneAbove(l)) => Some((
+                    format!("▲ LANE {} · DROP ABOVE (FRONT STRIKER)", l + 1),
+                    BRASS,
+                )),
+                Some(DropTarget::LaneBelow(l)) => Some((
+                    format!("▼ LANE {} · TUCK BELOW (PROTECTED BEHIND)", l + 1),
+                    BRASS,
+                )),
+                Some(DropTarget::Fuse(other_ent)) => {
+                    let dragged_name = board
+                        .dragging
+                        .as_ref()
+                        .and_then(|d| cards.get(d.entity).ok())
+                        .map(|(_, c)| board.defs[c.def].name);
+                    let other_name = cards.get(other_ent).ok().map(|(_, c)| board.defs[c.def].name);
+                    match (dragged_name, other_name) {
+                        (Some(a), Some(b)) => {
+                            if let Some(recipe) = board.run.catalog().lookup_fusion(a, b) {
+                                let res_tier = board
+                                    .run
+                                    .catalog()
+                                    .card(&recipe.result)
+                                    .map_or(2, |c| c.tier);
+                                Some((
+                                    format!(
+                                        "✦ FUSE: {a} × {b} → {} (Tier {}) · +Discover!",
+                                        recipe.result,
+                                        tier_roman(res_tier)
+                                    ),
+                                    GOLD_BTN,
+                                ))
+                            } else {
+                                Some((
+                                    format!(
+                                        "✦ UNDISCOVERED PAIR ({a} × {b}) — Release to pitch this fusion!"
+                                    ),
+                                    EMBER,
+                                ))
+                            }
+                        }
+                        _ => Some(("✦ RELEASE TO FUSE AWOKEN PAIR".to_string(), GOLD_BTN)),
+                    }
+                }
+                Some(DropTarget::Sell) => Some(("RELEASE TO SELL CARD (+1g)".to_string(), EMBER)),
                 _ => None,
             }
         } else {
             None
         };
-        set_vis(refs.pure_drop_banner, drop_msg.is_some());
-        if let Some(msg) = drop_msg {
+        set_vis(refs.pure_drop_banner, drop_info.is_some());
+        if let Some((msg, col)) = drop_info {
             set_text(refs.pure_drop_banner_text, &msg);
+            set_color(refs.pure_drop_banner_text, col);
+            if let Ok((_, mut border)) = plain_bgs.get_mut(refs.pure_drop_banner) {
+                *border = BorderColor::all(col);
+            }
         }
     }
 
@@ -1733,8 +2001,11 @@ pub fn update_hud(
     };
     let (title, detail, hurt) = match (board.phase, board.log.last()) {
         (Phase::Prep, _) if pure => {
-            set_text(refs.log_round, &format!("ROUND {} PREP", board.pure.round));
-            set_text(refs.log_lane, if board.pure.round == MAX_ROUNDS { "CROWN" } else { "PURE MODE" });
+            set_text(refs.log_round, &format!("ROUND {} PREP", board.run.round()));
+            set_text(
+                refs.log_lane,
+                if board.run.is_crown_round() { "CROWN" } else { "PURE MODE" },
+            );
             (
                 "Build your 5 lanes".to_string(),
                 "Buy from Shop (3g), stack ABOVE/BELOW within Tier Budget, then Fight.".to_string(),
@@ -1810,39 +2081,47 @@ pub fn update_hud(
     let show_result = matches!(board.phase, Phase::Done(_)) && !modal;
     set_vis(refs.result, show_result);
     if let Phase::Done(outcome) = board.phase {
+        let r = board.run.round();
         let (title, color, sub) = if pure {
-            if board.pure.run_over {
+            if board.run_over() {
                 ("RUN OVER", LIFE_RED, "0 Run Lives left · Press Space or New Run to play again".to_string())
-            } else if board.pure.round == MAX_ROUNDS && outcome == Outcome::Victory {
+            } else if board.run.status() == RunStatus::CrownVictory {
                 ("CROWN VICTORY!", GOLD_BTN, "Today's Champion defeated! Press T for Top-3 Contenders".to_string())
+            } else if board.run.is_crown_round() {
+                let title = if outcome == Outcome::Defeat { "CROWN DEFEAT" } else { "CROWN DRAW" };
+                let color = if outcome == Outcome::Defeat { LIFE_RED } else { MUTED };
+                (
+                    title,
+                    color,
+                    format!(
+                        "{} / {MAX_LIVES} Run Lives left · Press Space for Crown Rematch (10g, 12★)",
+                        board.lives[0]
+                    ),
+                )
             } else {
+                let next_r = (r + 1).min(MAX_ROUNDS);
                 match outcome {
                     Outcome::Victory => (
                         "ROUND VICTORY",
                         BRASS,
                         format!(
-                            "Enemy Battle HP reached 0 · Next Round → R{} ({}g, {}★ budget)",
-                            (board.pure.round + 1).min(MAX_ROUNDS),
-                            pure_mode::round_gold(board.pure.round + 1),
-                            pure_mode::tier_budget(board.pure.round + 1),
+                            "Enemy Battle HP reached 0 · Next Round → R{next_r} ({}g, {}★ budget)",
+                            pure_mode::round_gold(next_r),
+                            pure_mode::tier_budget(next_r),
                         ),
                     ),
                     Outcome::Defeat => (
                         "ROUND DEFEAT",
                         LIFE_RED,
                         format!(
-                            "You lose 1 Run Life ({} / {MAX_LIVES} left) · Next Round → R{}",
+                            "You lose 1 Run Life ({} / {MAX_LIVES} left) · Next Round → R{next_r}",
                             board.lives[0],
-                            (board.pure.round + 1).min(MAX_ROUNDS),
                         ),
                     ),
                     Outcome::Draw => (
                         "DRAW",
                         MUTED,
-                        format!(
-                            "No Run Life lost · Next Round → R{}",
-                            (board.pure.round + 1).min(MAX_ROUNDS),
-                        ),
+                        format!("No Run Life lost · Next Round → R{next_r}"),
                     ),
                 }
             }
@@ -1868,31 +2147,37 @@ pub fn update_hud(
     // -------------------------------------------------------------------------
     // Interactive Modals
     // -------------------------------------------------------------------------
-    // 1. Discover 1 of 3
-    set_vis(refs.discover_modal, pure && board.pure.discover.is_some());
-    if let Some(prompt) = board.pure.discover.as_ref() {
+    // 1. Discover 1 of 3 (full rendered `arena_card_render` cards + full-hand handling!)
+    let show_discover = board.discover_modal_visible();
+    set_vis(refs.discover_modal, show_discover);
+    if show_discover && let Some(prompt) = board.run.current_discover() {
+        let bonus_note = if prompt.bonus_gold > 0 {
+            format!(" + {}g bonus", prompt.bonus_gold)
+        } else {
+            String::new()
+        };
         let (title, sub) = match &prompt.reason {
-            DiscoverReason::Awaken { card_name, from_tier } => (
+            DiscoverReason::Awaken { card_id, from_tier } => (
                 format!(
-                    "★ AWAKEN REWARD · DISCOVER 1 OF 3 (TIER {})",
+                    "★ AWAKEN REWARD · DISCOVER 1 OF 3 (TIER {}){bonus_note}",
                     tier_roman(prompt.target_tier)
                 ),
                 format!(
-                    "Awakened {} (Tier {} → doubled stats, still {}★) · Pool rolled at Tier {}",
-                    card_name,
+                    "Awakened {} (Tier {} → upgraded, still {}★) · Pool rolled at Tier {}",
+                    card_id,
                     tier_roman(*from_tier),
                     from_tier,
                     tier_roman(prompt.rolled_tier),
                 ),
             ),
-            DiscoverReason::Fusion { card_name, fusion_tier } => (
+            DiscoverReason::Fusion { card_id, fusion_tier } => (
                 format!(
-                    "✦ FUSION REWARD · DISCOVER 1 OF 3 (TIER {})",
+                    "✦ FUSION REWARD · DISCOVER 1 OF 3 (TIER {}){bonus_note}",
                     tier_roman(*fusion_tier)
                 ),
                 format!(
-                    "Fused {} (Tier {}) · Same-tier reward rolled at Tier {} (pool cap)",
-                    card_name,
+                    "Fused {} (Tier {}) · Reward rolled at Tier {}{bonus_note}",
+                    card_id,
                     tier_roman(*fusion_tier),
                     tier_roman(prompt.rolled_tier),
                 ),
@@ -1900,27 +2185,75 @@ pub fn update_hud(
         };
         set_text(refs.discover_title, &title);
         set_text(refs.discover_sub, &sub);
+
+        // Bake full rendered `arena_card_render` faces whenever the current choices change.
+        if discover_painter.cache.rendered_ids != prompt.choices {
+            discover_painter.cache.rendered_ids = prompt.choices.clone();
+            discover_painter.cache.images.clear();
+            for card_id in &prompt.choices {
+                if let Some(def) = board.def_named(card_id) {
+                    let face = discover_painter.art.spawn_face(
+                        &mut discover_painter.images,
+                        def,
+                        def.pwr as i32,
+                        def.hp as i32,
+                        false,
+                        false,
+                        None,
+                    );
+                    discover_painter.cache.images.push(face.image);
+                }
+            }
+        }
+
+        let hand_full = board.run.hand().len() >= MAX_HAND;
+        set_text(
+            refs.discover_defer_text,
+            if hand_full {
+                "Hand Full (10/10) · Defer to Place or Sell a Card first (Esc)"
+            } else {
+                "Defer · Inspect Board First (Esc)"
+            },
+        );
         for (i, ui) in refs.discover_choices.iter().enumerate() {
-            let def = &board.defs[prompt.choices[i]];
-            set_text(ui.title, def.name);
-            set_text(
-                ui.meta,
-                &format!(
-                    "Tier {} ({}★) · {} · {}/{}",
-                    def.tier.roman(),
-                    tier_cost(def.tier),
-                    def.primary.id().to_uppercase(),
-                    def.pwr,
-                    def.hp
-                ),
-            );
-            set_text(ui.idea, &plain(def.idea_text));
+            let Some(card_id) = prompt.choices.get(i) else {
+                set_vis(ui.btn, false);
+                continue;
+            };
+            set_vis(ui.btn, true);
+            if let Some(handle) = discover_painter.cache.images.get(i)
+                && let Ok(mut img_node) = discover_painter.img_nodes.get_mut(ui.image)
+                && img_node.image != *handle
+            {
+                img_node.image = handle.clone();
+            }
+            // Check if picking this card completes a 3-copy Awaken (allowed even at 10/10 Hand!).
+            let copies_owned = board
+                .run
+                .hand()
+                .iter()
+                .chain(board.run.board().iter().flatten())
+                .filter(|c| !c.awoken && c.card_id == *card_id)
+                .count();
+            if copies_owned >= 2 {
+                set_text(ui.cta, "★ Pick → Triggers 3-Copy Awaken!");
+                set_color(ui.cta, GOLD_BTN);
+            } else if hand_full {
+                set_text(ui.cta, "Hand Full (10/10) — Defer first");
+                set_color(ui.cta, EMBER);
+            } else if prompt.bonus_gold > 0 {
+                set_text(ui.cta, &format!("Click to Pick (+{}g) →", prompt.bonus_gold));
+                set_color(ui.cta, GOLD_BTN);
+            } else {
+                set_text(ui.cta, "Click to add to Hand →");
+                set_color(ui.cta, GOLD_BTN);
+            }
         }
     }
 
     // 2. Today's Champion Inspect
-    set_vis(refs.champion_modal, pure && board.pure.champion_open);
-    if pure && board.pure.champion_open {
+    set_vis(refs.champion_modal, pure && board.ui.champion_open);
+    if pure && board.ui.champion_open {
         let champ = daily_champion(&board.defs);
         for (lane, &text_e) in refs.champion_lane_texts.iter().enumerate() {
             let stack = &champ.lanes[lane];
@@ -1934,7 +2267,7 @@ pub fn update_hud(
                 for (depth, gu) in stack.iter().rev().enumerate() {
                     let def = &board.defs[gu.def_idx];
                     let (pwr, hp) = def.stats_for(gu.awoken);
-                    let pos = if depth == 0 { "▲ ABOVE (TOP)" } else { "▼ BELOW" };
+                    let pos = if depth == 0 { "▲ FRONT (ABOVE)" } else { "▼ BEHIND (BELOW)" };
                     let star = if gu.awoken { "★ " } else { "" };
                     lines.push(format!(
                         "{pos}\n{star}{} ({}★) · {}/{}\n{}",
@@ -1951,8 +2284,8 @@ pub fn update_hud(
     }
 
     // 3. Undiscovered Pair Pitch Modal
-    set_vis(refs.pitch_modal, pure && board.pure.pitch.is_some());
-    if let Some(pitch) = board.pure.pitch.as_ref() {
+    set_vis(refs.pitch_modal, pure && board.ui.pitch.is_some());
+    if let Some(pitch) = board.ui.pitch.as_ref() {
         let body = if pitch.pitched {
             format!(
                 "Pitch recorded (stub) for {} × {}!\nCommunity fusion pitches will feed the curated fusion graph.",
@@ -1972,19 +2305,19 @@ pub fn update_hud(
     }
 
     // 4. Top-3 Contenders Modal
-    set_vis(refs.top3_modal, pure && board.pure.top3_open);
-    if pure && board.pure.top3_open {
+    set_vis(refs.top3_modal, pure && board.ui.top3_open);
+    if pure && board.ui.top3_open {
         set_text(
             refs.top3_title,
-            if board.pure.champion_beaten {
+            if board.ui.champion_beaten {
                 "CROWN VICTORY! · LIVE TOP-3 CONTENDERS (STUB)"
             } else {
                 "TOP-3 CONTENDERS FOR TOMORROW'S CROWN (STUB)"
             },
         );
         let rows = top3_contenders(
-            board.pure.champion_beaten,
-            &board.pure.your_victory_summary,
+            board.ui.champion_beaten,
+            &board.ui.your_victory_summary,
             board.lives[0],
         );
         for (ui, entry) in refs.top3_rows.iter().zip(rows.iter()) {
@@ -2011,14 +2344,17 @@ pub fn update_hud(
         match button {
             DockButton::Fight => {
                 if pure && matches!(board.phase, Phase::Done(_)) {
-                    if board.pure.run_over || board.pure.round >= MAX_ROUNDS {
+                    if board.run.status() != RunStatus::InProgress {
                         set_text(*glyph, "↺");
                         set_text(*label, "Play Again");
+                    } else if board.run.is_crown_round() {
+                        set_text(*glyph, "★");
+                        set_text(*label, "Crown Rematch");
                     } else {
                         set_text(*glyph, "▶");
                         set_text(*label, "Next Round");
                     }
-                } else if pure && board.pure.round == MAX_ROUNDS {
+                } else if pure && board.run.is_crown_round() {
                     set_text(*glyph, "★");
                     set_text(*label, "Crown Fight");
                 } else {
@@ -2103,9 +2439,12 @@ pub fn update_hud(
 
     // Dock hint
     let phase_hint = match board.phase {
-        Phase::Prep if pure => "Click Shop to buy (3g) · E rerolls · Z freezes · C Champion · Space fights",
+        Phase::Prep if pure => "Shop (3g) · E reroll · Z freeze · C Champion · Space fight",
         Phase::Prep => "Drag cards to lanes · Space fights · F opens Forge",
         Phase::Battle => "Space pauses · → steps one beat",
+        Phase::Done(_) if pure && board.run.status() != RunStatus::InProgress => {
+            "Space or R starts a New Run"
+        }
         Phase::Done(_) if pure => "Space advances to Next Round · R starts New Run",
         Phase::Done(_) => "R or Reset returns to prep",
     };

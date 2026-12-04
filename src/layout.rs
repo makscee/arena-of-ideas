@@ -30,12 +30,17 @@ pub const TRAY_PITCH: f32 = 134.0;
 /// The tray stays between the gutters; a long hand overlaps a little, like a fanned hand.
 pub const TRAY_SPAN: f32 = DESIGN_W - 2.0 * GUTTER - LANE_W * TRAY_SCALE;
 
-/// Pure Mode Prep layout: Shop top, Your 5 lanes middle, 10-card Hand bottom.
-pub const SHOP_Y: f32 = 228.0;
+/// Pure Mode Prep layout: Shop top, Your 5 lanes middle (with upward buried-header peek room),
+/// and 10-card Hand bottom.
+pub const SHOP_Y: f32 = 226.0;
 pub const SHOP_SCALE: f32 = 0.72;
-pub const YOU_PREP_Y: f32 = 532.0;
+pub const SHOP_CHIP_TOP: f32 = 342.0;
+pub const SHOP_CHIP_H: f32 = 26.0;
+pub const YOU_PREP_Y: f32 = 594.0;
 pub const PREP_LANE_SCALE: f32 = 0.84;
-pub const HAND_Y: f32 = 872.0;
+pub const HAND_HEADER_TOP: f32 = 758.0;
+pub const HAND_HEADER_H: f32 = 26.0;
+pub const HAND_Y: f32 = 890.0;
 pub const HAND_SCALE: f32 = 0.55;
 pub const HAND_PITCH: f32 = 128.0;
 pub const HAND_SPAN: f32 = DESIGN_W - 2.0 * GUTTER - LANE_W * HAND_SCALE;
@@ -150,12 +155,31 @@ mod tests {
     #[test]
     fn pure_mode_prep_bands_do_not_overlap_and_fit_10_hand() {
         let shop_bottom = SHOP_Y + LANE_H * SHOP_SCALE * 0.5;
-        let lane_top = YOU_PREP_Y - LANE_H * PREP_LANE_SCALE * 0.5;
-        let lane_bottom = YOU_PREP_Y + LANE_H * PREP_LANE_SCALE * 0.5 + 48.0; // 2 buried peeks
+        let shop_chip_bottom = SHOP_CHIP_TOP + SHOP_CHIP_H;
+        assert!(
+            shop_bottom <= SHOP_CHIP_TOP + 4.0,
+            "shop cards {shop_bottom} must sit above shop chips {SHOP_CHIP_TOP}"
+        );
+        // Upward card-header peeking (2 buried headers @ 28px each + 26px `+N more` chip above).
+        let lane_front_top = YOU_PREP_Y - LANE_H * PREP_LANE_SCALE * 0.5;
+        let lane_peek_top = lane_front_top - 2.0 * 28.0;
+        let more_chip_top = lane_peek_top - 26.0;
+        let lane_bottom = YOU_PREP_Y + LANE_H * PREP_LANE_SCALE * 0.5;
         let hand_top = HAND_Y - LANE_H * HAND_SCALE * 0.5;
         let hand_bottom = HAND_Y + LANE_H * HAND_SCALE * 0.5;
-        assert!(shop_bottom + 24.0 < lane_top, "shop {shop_bottom} vs lane {lane_top}");
-        assert!(lane_bottom + 20.0 < hand_top, "lane {lane_bottom} vs hand {hand_top}");
+        assert!(
+            shop_chip_bottom + 6.0 < more_chip_top,
+            "shop chips {shop_chip_bottom} vs upward peek +N more {more_chip_top} (peek top {lane_peek_top})"
+        );
+        assert!(
+            lane_bottom + 20.0 < HAND_HEADER_TOP,
+            "lane bottom {lane_bottom} vs hand header {HAND_HEADER_TOP}"
+        );
+        assert!(
+            HAND_HEADER_TOP + HAND_HEADER_H + 10.0 < hand_top,
+            "hand header bottom {} vs hand cards {hand_top}",
+            HAND_HEADER_TOP + HAND_HEADER_H
+        );
         assert!(hand_bottom < DESIGN_H - 80.0, "hand {hand_bottom} vs dock");
         let half = LANE_W * HAND_SCALE * 0.5;
         assert!(hand_x(0, 10) - half >= GUTTER - 1e-3);

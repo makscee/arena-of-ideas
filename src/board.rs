@@ -2,7 +2,7 @@
 //! unlimited `above`/`below` lane stacking + Awaken/Fusion/Discover, and beat-by-beat playback
 //! of the battle engine's trace (`battle.rs` → `replay.rs`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bevy::{
     diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin},
@@ -11,9 +11,9 @@ use bevy::{
 };
 
 use crate::{
-    battle::{self, AuraScope, BattleEvent, Outcome, Side, StackedTeam, UnitId},
+    battle::{self, AuraScope, BattleEvent, Outcome, Side, UnitId},
     card_ui::{CardArtEngine, CardFonts, CopiedIdea, RenderedCardFace},
-    cards::{CardDef, TOKENS, summon_card, token_card},
+    cards::{CardDef, TOKENS, starter_run_catalog, summon_card, token_card},
     forge_ui::ForgeStudio,
     layout::{
         self, CAM_Z, ENEMY_ROW_Y, HAND_SCALE, HAND_Y, LANE_H, LANE_W, LANES, PREP_LANE_SCALE,
@@ -23,21 +23,21 @@ use crate::{
     materials::{CardSurfaceMaterial, DeskMaterial, ShadowMaterial, SocketMaterial},
     presets::{self, PRESETS},
     pure_mode::{
-        self, BUY_COST, DiscoverReason, MAX_HAND, MAX_ROUNDS, PitchPrompt, PureRun, SELL_VALUE,
-        SHOP_SLOTS, build_discover, lookup_fusion, opponent_for_round, pure_card_defs,
-        tier_cost, tier_num, unit_spec_for,
+        self, BUY_COST, MAX_ROUNDS, PitchPrompt, SELL_VALUE, SHOP_SLOTS, opponent_for_round,
+        pure_card_defs,
     },
     replay::{self, Beat, BeatKind, BeatText, Table, side_idx},
+    run::{self, FusionOutcome, InstanceId, RunError, RunState, RunStatus, StackInsert},
 };
 
 /// Card size in world units: one lane, 5:7.
 pub const CARD_W: f32 = LANE_W / PX_PER_UNIT;
 pub const CARD_H: f32 = CARD_W * 7.0 / 5.0;
 
-/// How far each buried (`below`) unit peeks downward beneath the card above it (design px).
-pub const PEEK: f32 = 20.0;
-pub const PEEK_PREP: f32 = 22.0;
-/// Buried cards peeking below Top before collapsing under a clickable `+N below` cap.
+/// How far each buried (`below`) unit's header peeks upward above the card in front (design px).
+pub const PEEK: f32 = 32.0;
+pub const PEEK_PREP: f32 = 28.0;
+/// Buried card headers shown peeking above the front card before collapsing into `+N more`.
 pub const SHOWN_BURIED: usize = 2;
 /// Most cards a fanned stack lays out at once (top first).
 const FAN_MAX: usize = 9;
@@ -131,6 +131,8 @@ pub struct BoardCard {
     pub pwr: i32,
     pub hp: i32,
     pub alive: bool,
+    /// Pure Mode `RunState` card instance identity (for Hand and Board cards).
+    pub instance: Option<InstanceId>,
     /// The engine unit this card shows while a battle is on the table.
     pub unit: Option<UnitId>,
     /// Summoned during the fight; gone again after the fight.
@@ -207,12 +209,44 @@ pub struct Lance {
 
 pub const LANCE_SECS: f32 = 0.55;
 
+/// Tabletop-only Pure Mode overlay & UI state (all rules & economy live in `Board::run`).
+#[derive(Debug, Clone)]
+pub struct PureUiState {
+    pub champion_open: bool,
+    pub top3_open: bool,
+    pub discover_open: bool,
+    pub pitch: Option<PitchPrompt>,
+    pub pitches_logged: Vec<(String, String)>,
+    pub champion_beaten: bool,
+    pub your_victory_summary: String,
+    pub seed: u64,
+}
+
+impl Default for PureUiState {
+    fn default() -> Self {
+        Self {
+            champion_open: false,
+            top3_open: false,
+            discover_open: false,
+            pitch: None,
+            pitches_logged: Vec::new(),
+            champion_beaten: false,
+            your_victory_summary: String::new(),
+            seed: 0xA2E4_0027,
+        }
+    }
+}
+
 #[derive(Resource)]
 pub struct Board {
     pub defs: Vec<CardDef>,
     tokens: Vec<CardDef>,
-    /// Pure Mode 12-round run state (active by default; deactivated if `--preset` is loaded).
-    pub pure: PureRun,
+    /// True in Pure Mode (default); false when a legacy Milestone 1 `--preset` is loaded.
+    pub pure_active: bool,
+    /// Deterministic Pure Mode 12-round Run Engine (`src/run.rs` + `starter_run_catalog()`).
+    pub run: RunState,
+    /// Pure Mode overlay visibility and pitch state.
+    pub ui: PureUiState,
     /// Active legacy playtest encounter preset (index into `presets::PRESETS`).
     pub preset: usize,
     pub phase: Phase,
@@ -220,6 +254,8 @@ pub struct Board {
     pub speed: f32,
     /// Run lives: [You, Enemy].
     pub lives: [u8; 2],
+    /// Post-battle lives/status from `RunState::fight_round` committed once replay finishes.
+    pending_post_battle: Option<(u8, RunStatus)>,
     /// Played beats as the Beat Log tells them, newest last.
     pub log: Vec<BeatText>,
     pub hint: Option<(String, f32)>,
@@ -230,14 +266,15 @@ pub struct Board {
     pub dragging: Option<DragState>,
     pub drop_lane: Option<usize>,
     pub drop_target: Option<DropTarget>,
-    pending_fuse: Option<(Entity, Entity)>,
-    pending_awaken_checks: Vec<usize>,
-    /// Pure Mode ordered player Hand (up to `MAX_HAND` = 10).
+    pending_drop: Option<(Entity, DropTarget)>,
+    /// Live mapping from `RunState` instance IDs to Bevy `BoardCard` entities.
+    instances: HashMap<InstanceId, Entity>,
+    /// Pure Mode ordered player Hand (up to `MAX_HAND` = 10), mirrored from `run.hand()`.
     pub you_hand: Vec<Entity>,
-    /// Pure Mode ordered player lane stacks (bottom → top, unlimited depth).
+    /// Pure Mode ordered player lane stacks (bottom → top, unlimited depth), mirrored from `run.board()`.
     pub you_lanes: [Vec<Entity>; LANES],
-    /// Pure Mode shop slot card entities.
-    pub shop_entities: [Option<Entity>; SHOP_SLOTS],
+    /// Pure Mode shop slot card entities + their displayed `card_id`.
+    pub shop_entities: [Option<(Entity, String)>; SHOP_SLOTS],
     /// Enemy lane stacks during a fight (bottom → top).
     pub enemy_lanes: [Vec<Entity>; LANES],
     /// The fight's mirror, built up beat by beat.
@@ -268,16 +305,20 @@ struct PendingSpawn {
 
 impl Board {
     fn new(defs: Vec<CardDef>) -> Self {
-        let pure = PureRun::new(&defs, 0xA2E4_0027);
+        let ui = PureUiState::default();
+        let run = RunState::new(starter_run_catalog(), ui.seed);
         Self {
             defs,
             tokens: TOKENS.iter().map(|&t| token_card(t)).collect(),
-            pure,
+            pure_active: true,
+            run,
+            ui,
             preset: 0,
             phase: Phase::Prep,
             playing: true,
             speed: 1.0,
             lives: [MAX_LIVES; 2],
+            pending_post_battle: None,
             log: Vec::new(),
             hint: None,
             hovered: None,
@@ -286,11 +327,11 @@ impl Board {
             dragging: None,
             drop_lane: None,
             drop_target: None,
-            pending_fuse: None,
-            pending_awaken_checks: Vec::new(),
+            pending_drop: None,
+            instances: HashMap::new(),
             you_hand: Vec::new(),
             you_lanes: Default::default(),
-            shop_entities: [None; SHOP_SLOTS],
+            shop_entities: Default::default(),
             enemy_lanes: Default::default(),
             table: Table::default(),
             pops: Vec::new(),
@@ -335,65 +376,56 @@ impl Board {
             .find(|d| d.name == clean)
     }
 
+    pub fn def_index_named(&self, name: &str) -> Option<usize> {
+        self.defs.iter().position(|d| d.name == name)
+    }
+
     pub fn in_fight(&self) -> bool {
         self.phase != Phase::Prep
     }
 
     pub fn pure_prep(&self) -> bool {
-        self.pure.active && self.phase == Phase::Prep
+        self.pure_active && self.phase == Phase::Prep
+    }
+
+    pub fn discover_modal_visible(&self) -> bool {
+        self.pure_active && self.ui.discover_open && self.run.current_discover().is_some()
     }
 
     pub fn modal_open(&self) -> bool {
-        self.pure.active
-            && (self.pure.discover.is_some()
-                || self.pure.pitch.is_some()
-                || self.pure.champion_open
-                || self.pure.top3_open)
+        self.pure_active
+            && (self.discover_modal_visible()
+                || self.ui.pitch.is_some()
+                || self.ui.champion_open
+                || self.ui.top3_open)
     }
 
-    /// Active Tier Budget sum on your 5 lanes (Awoken keeps base Tier cost).
-    pub fn board_budget_used(&self, cards: &Query<(Entity, &BoardCard)>) -> u32 {
-        self.you_lanes
-            .iter()
-            .flatten()
-            .filter_map(|&e| cards.get(e).ok())
-            .map(|(_, c)| tier_cost(self.defs[c.def].tier))
-            .sum()
+    pub fn run_over(&self) -> bool {
+        self.run.status() == RunStatus::Defeated
     }
 
-    /// Active Tier Budget sum (mutable-query variant).
-    fn board_budget_used_mut(&self, cards: &Query<(Entity, &mut BoardCard)>) -> u32 {
-        self.you_lanes
-            .iter()
-            .flatten()
-            .filter_map(|&e| cards.get(e).ok())
-            .map(|(_, c)| tier_cost(self.defs[c.def].tier))
-            .sum()
+    /// Active Tier Budget sum on your 5 lanes (driven directly by `RunState`).
+    pub fn board_budget_used(&self) -> u32 {
+        self.run.board_budget_used()
     }
 
-    /// Names of Awoken base cards currently owned by the player (Hand + Board).
-    pub fn owned_awoken_names(&self, cards: &Query<(Entity, &BoardCard)>) -> Vec<&str> {
-        self.you_hand
-            .iter()
-            .chain(self.you_lanes.iter().flatten())
-            .filter_map(|&e| cards.get(e).ok())
-            .filter(|(_, c)| c.awoken && !self.defs[c.def].is_combined())
-            .map(|(_, c)| self.defs[c.def].name)
-            .collect()
+    /// Names of Awoken base cards currently owned by the player (Hand + Board), via `RunState`.
+    pub fn owned_awoken_names(&self) -> Vec<&str> {
+        self.run.owned_awoken_card_ids()
     }
 
     /// Stack depth of a lane right now (both Prep and Battle).
     pub fn lane_stack_len(&self, side: Side, lane: usize) -> usize {
         if self.in_fight() {
             self.table.stack(side, lane).len()
-        } else if self.pure.active && side == Side::You {
+        } else if self.pure_active && side == Side::You {
             self.you_lanes[lane].len()
         } else {
             0
         }
     }
 
-    /// Depth from top (0 = Top/Above) for an entity in your Prep lane stacks.
+    /// Depth from top (0 = front striker) for an entity in your Prep lane stacks.
     pub fn prep_depth_of(&self, entity: Entity) -> Option<(usize, usize)> {
         for (lane, stack) in self.you_lanes.iter().enumerate() {
             if let Some(pos) = stack.iter().position(|&e| e == entity) {
@@ -408,7 +440,7 @@ impl Board {
         if self.in_fight() {
             self.table.battle_hp
         } else {
-            self.pure.battle_hp
+            [pure_mode::STARTING_BATTLE_HP; 2]
         }
     }
 }
@@ -437,6 +469,8 @@ pub enum BoardAction {
     TogglePause,
     Step,
     ToggleSpeed,
+    /// Sets playback speed directly (used by `--fast` CLI screenshot captures).
+    SetSpeed(u8),
     Reset,
     /// Advance to the next round in Pure Mode (after a fight).
     NextRound,
@@ -450,13 +484,15 @@ pub enum BoardAction {
     ToggleFreeze,
     /// Pick choice `0..3` from the Discover 1-of-3 reward modal.
     PickDiscover(usize),
+    /// Reopen a deferred Discover 1-of-3 reward modal (e.g. after clearing Hand space).
+    OpenDiscover,
     /// Toggle Today's Champion inspect overlay (available from Round 1).
     ToggleChampion,
     /// Toggle Top-3 Contenders overlay.
     ToggleTop3,
     /// Submit stub pitch for an undiscovered Awoken × Awoken pair.
     SubmitPitch,
-    /// Close active overlays (Champion / Top 3 / Pitch).
+    /// Close active overlays (Champion / Top 3 / Pitch / defer Discover).
     CloseModals,
     /// Loads a legacy Milestone 1 playtest encounter preset.
     LoadPreset(usize),
@@ -468,6 +504,7 @@ pub enum BoardAction {
     JumpRound(u32),
     DemoStack,
     DemoAwaken,
+    DemoPartners,
     DemoFuse { curated: bool },
     DemoCrown,
 }
@@ -502,10 +539,14 @@ struct NewCard<'a> {
     hp: i32,
     pure_prep: bool,
     hand_count: usize,
+    /// Pure Mode `RunState` card instance identity (for Hand/Board player cards).
+    instance: Option<InstanceId>,
     /// Battle unit id bound to this card (pre-placed enemy ghost or mid-battle summon).
     unit: Option<UnitId>,
     /// True only for mid-battle summoned tokens (dropped from above, despawned after fight).
     is_summon: bool,
+    /// Optional initial highlight pulse (e.g., freshly awakened or fused card).
+    pulse: f32,
 }
 
 impl CardSpawner<'_, '_> {
@@ -520,10 +561,10 @@ impl CardSpawner<'_, '_> {
             c.awoken,
             c.copied,
         );
-        let is_dual = def.is_combined() || c.awoken;
+        let is_dual = def.is_combined();
         let surface_mat = self.surface_mats.add(CardSurfaceMaterial {
             state: Vec4::new(0.0, 0.0, 0.0, if is_dual { 1.0 } else { 0.0 }),
-            fx: Vec4::ZERO,
+            fx: Vec4::new(0.0, if c.awoken { 1.0 } else { 0.0 }, 0.0, 0.0),
             face_texture: face.image.clone(),
         });
         let shadow_mat = self.shadow_mats.add(ShadowMaterial {
@@ -559,6 +600,7 @@ impl CardSpawner<'_, '_> {
                     pwr: c.pwr,
                     hp: c.hp,
                     alive: true,
+                    instance: c.instance,
                     unit: c.unit,
                     summoned: c.is_summon,
                     copied: c.copied.is_some(),
@@ -574,7 +616,7 @@ impl CardSpawner<'_, '_> {
                     energy: 0.0,
                     flash: 0.0,
                     shake: 0.0,
-                    pulse: if c.is_summon { 1.0 } else { 0.0 },
+                    pulse: if c.is_summon { 1.0 } else { c.pulse },
                     smooth_velocity: Vec2::ZERO,
                     lunge: None,
                     is_dual,
@@ -680,18 +722,22 @@ pub fn setup_board(
 }
 
 fn spawn_shop_cards(spawner: &mut CardSpawner, meshes: &CardMeshes, board: &mut Board) {
-    let offers = board.pure.shop.clone();
+    let offers = board.run.shop().to_vec();
     for (slot_idx, offer) in offers.iter().enumerate().take(SHOP_SLOTS) {
         if offer.sold {
             board.shop_entities[slot_idx] = None;
             continue;
         }
-        let def = board.defs[offer.def_idx].clone();
+        let Some(def_idx) = board.def_index_named(&offer.card_id) else {
+            board.shop_entities[slot_idx] = None;
+            continue;
+        };
+        let def = board.defs[def_idx].clone();
         board.next_layer += 1;
         let entity = spawner.spawn(
             meshes,
             NewCard {
-                def_idx: offer.def_idx,
+                def_idx,
                 def: &def,
                 side: Side::You,
                 slot: Slot::Shop(slot_idx),
@@ -702,12 +748,14 @@ fn spawn_shop_cards(spawner: &mut CardSpawner, meshes: &CardMeshes, board: &mut 
                 pwr: def.pwr as i32,
                 hp: def.hp as i32,
                 pure_prep: true,
-                hand_count: board.you_hand.len(),
+                hand_count: board.run.hand().len(),
+                instance: None,
                 unit: None,
                 is_summon: false,
+                pulse: 0.0,
             },
         );
-        board.shop_entities[slot_idx] = Some(entity);
+        board.shop_entities[slot_idx] = Some((entity, offer.card_id.clone()));
     }
 }
 
@@ -717,11 +765,8 @@ fn despawn_shop_cards(
     cards: &Query<(Entity, &mut BoardCard)>,
 ) {
     for slot in &mut board.shop_entities {
-        if let Some(entity) = slot.take() {
-            if let Ok((_, card)) = cards.get(entity) {
-                spawner.commands.entity(card.shadow_entity).despawn();
-            }
-            spawner.commands.entity(entity).despawn();
+        if let Some((entity, _)) = slot.take() {
+            despawn_card_entity(spawner, entity, cards);
         }
     }
 }
@@ -737,17 +782,157 @@ fn despawn_card_entity(
     spawner.commands.entity(entity).despawn();
 }
 
-fn sync_player_slots(board: &mut Board, cards: &mut Query<(Entity, &mut BoardCard)>) {
-    for (idx, &entity) in board.you_hand.iter().enumerate() {
-        if let Ok((_, mut card)) = cards.get_mut(entity) {
-            card.slot = Slot::Hand(idx);
+/// Reconciles all Pure Mode Bevy card entities (Hand, 5-lane stacks, and Shop) against
+/// `board.run` (`RunState`), preserving live entity spring positions for surviving instances
+/// and despawning consumed/sold cards cleanly in the same frame.
+fn reconcile_run_entities(
+    spawner: &mut CardSpawner,
+    meshes: &CardMeshes,
+    board: &mut Board,
+    cards: &mut Query<(Entity, &mut BoardCard)>,
+    pulse_ids: &[InstanceId],
+) {
+    if !board.pure_active {
+        return;
+    }
+    let mut keep_ids: HashSet<InstanceId> = HashSet::new();
+    let hand_snapshot: Vec<run::CardInstance> = board.run.hand().to_vec();
+    let board_snapshot: [Vec<run::CardInstance>; LANES] = board.run.board().clone();
+    let hand_count = hand_snapshot.len().max(1);
+    let pure_prep = board.pure_prep();
+
+    let mut ensure_instance = |inst: &run::CardInstance,
+                               slot: Slot,
+                               board: &mut Board,
+                               cards: &mut Query<(Entity, &mut BoardCard)>|
+     -> Option<Entity> {
+        keep_ids.insert(inst.id);
+        let def_idx = board.def_index_named(&inst.card_id)?;
+        let def = board.defs[def_idx].clone();
+        let (pwr, hp) = def.stats_for(inst.awoken);
+        let should_pulse = pulse_ids.contains(&inst.id);
+        if let Some(&entity) = board.instances.get(&inst.id) {
+            if let Ok((_, mut card)) = cards.get_mut(entity) {
+                card.slot = slot;
+                card.alive = true;
+                if card.def != def_idx || card.awoken != inst.awoken {
+                    card.def = def_idx;
+                    card.awoken = inst.awoken;
+                    card.pwr = pwr;
+                    card.hp = hp;
+                    card.pwr_buffed = inst.awoken;
+                    card.is_dual = def.is_combined();
+                    card.face_dirty = true;
+                }
+                if should_pulse {
+                    card.pulse = 1.0;
+                }
+            }
+            return Some(entity);
+        }
+        board.next_layer += 1;
+        let entity = spawner.spawn(
+            meshes,
+            NewCard {
+                def_idx,
+                def: &def,
+                side: Side::You,
+                slot,
+                tray_slot: 0,
+                awoken: inst.awoken,
+                copied: None,
+                layer: board.next_layer as f32 * 0.002,
+                pwr,
+                hp,
+                pure_prep,
+                hand_count,
+                instance: Some(inst.id),
+                unit: None,
+                is_summon: false,
+                pulse: if should_pulse || inst.awoken || def.is_combined() {
+                    1.0
+                } else {
+                    0.0
+                },
+            },
+        );
+        board.instances.insert(inst.id, entity);
+        Some(entity)
+    };
+
+    let mut next_hand = Vec::with_capacity(hand_snapshot.len());
+    for (idx, inst) in hand_snapshot.iter().enumerate() {
+        if let Some(e) = ensure_instance(inst, Slot::Hand(idx), board, cards) {
+            next_hand.push(e);
         }
     }
-    for (lane, stack) in board.you_lanes.iter().enumerate() {
-        for &entity in stack {
-            if let Ok((_, mut card)) = cards.get_mut(entity) {
-                card.slot = Slot::Lane(Side::You, lane);
+    let mut next_lanes: [Vec<Entity>; LANES] = Default::default();
+    for (lane, stack) in board_snapshot.iter().enumerate() {
+        for inst in stack {
+            if let Some(e) = ensure_instance(inst, Slot::Lane(Side::You, lane), board, cards) {
+                next_lanes[lane].push(e);
             }
+        }
+    }
+
+    // Despawn any card instances no longer present in `RunState` (consumed by Awaken/Fusion or Sold).
+    let stale: Vec<(InstanceId, Entity)> = board
+        .instances
+        .iter()
+        .filter(|(id, _)| !keep_ids.contains(id))
+        .map(|(&id, &e)| (id, e))
+        .collect();
+    for (id, entity) in stale {
+        board.instances.remove(&id);
+        despawn_card_entity(spawner, entity, cards);
+    }
+
+    board.you_hand = next_hand;
+    board.you_lanes = next_lanes;
+
+    // Reconcile shop card entities against `board.run.shop()`.
+    let shop = board.run.shop().to_vec();
+    for slot_idx in 0..SHOP_SLOTS {
+        let want = shop
+            .get(slot_idx)
+            .filter(|s| !s.sold)
+            .map(|s| s.card_id.as_str());
+        let have = board.shop_entities[slot_idx]
+            .as_ref()
+            .map(|(_, id)| id.as_str());
+        if want == have {
+            continue;
+        }
+        if let Some((old_ent, _)) = board.shop_entities[slot_idx].take() {
+            despawn_card_entity(spawner, old_ent, cards);
+        }
+        if let Some(card_id) = want
+            && let Some(def_idx) = board.def_index_named(card_id)
+        {
+            let def = board.defs[def_idx].clone();
+            board.next_layer += 1;
+            let entity = spawner.spawn(
+                meshes,
+                NewCard {
+                    def_idx,
+                    def: &def,
+                    side: Side::You,
+                    slot: Slot::Shop(slot_idx),
+                    tray_slot: slot_idx,
+                    awoken: false,
+                    copied: None,
+                    layer: board.next_layer as f32 * 0.002,
+                    pwr: def.pwr as i32,
+                    hp: def.hp as i32,
+                    pure_prep,
+                    hand_count,
+                    instance: None,
+                    unit: None,
+                    is_summon: false,
+                    pulse: 0.0,
+                },
+            );
+            board.shop_entities[slot_idx] = Some((entity, card_id.to_string()));
         }
     }
 }
@@ -782,9 +967,12 @@ fn your_lane_at(world: Vec2, pure_prep: bool) -> Option<usize> {
     let scale = if pure_prep { PREP_LANE_SCALE } else { 1.0 };
     (0..LANES).find(|&lane| {
         let c = to_world(Slot::Lane(Side::You, lane).design_pos(0, 1, pure_prep));
-        let d = (world - c).abs();
-        d.x <= (LANE_W * scale * 0.5 + 20.0) / PX_PER_UNIT
-            && d.y <= (LANE_H * scale * 0.5 + 52.0) / PX_PER_UNIT
+        let dx = (world.x - c.x).abs();
+        let dy = world.y - c.y; // +y is up in world space (where buried headers peek upward)
+        let half_x = (LANE_W * scale * 0.5 + 20.0) / PX_PER_UNIT;
+        let half_y_down = (LANE_H * scale * 0.5 + 24.0) / PX_PER_UNIT;
+        let half_y_up = (LANE_H * scale * 0.5 + if pure_prep { 68.0 } else { 52.0 }) / PX_PER_UNIT;
+        dx <= half_x && dy >= -half_y_down && dy <= half_y_up
     })
 }
 
@@ -852,7 +1040,7 @@ pub fn handle_board_input(
         board.fanned = None;
         return;
     }
-    if board.pure.active {
+    if board.pure_active {
         if keys.just_pressed(KeyCode::KeyC) {
             actions.write(BoardAction::ToggleChampion);
         }
@@ -876,10 +1064,12 @@ pub fn handle_board_input(
         actions.write(match board.phase {
             Phase::Prep => BoardAction::Fight,
             Phase::Battle => BoardAction::TogglePause,
-            Phase::Done(_) if board.pure.active && !board.pure.run_over && board.pure.round < MAX_ROUNDS => {
+            Phase::Done(_)
+                if board.pure_active && board.run.status() == RunStatus::InProgress =>
+            {
                 BoardAction::NextRound
             }
-            Phase::Done(_) if board.pure.active => BoardAction::NewRun,
+            Phase::Done(_) if board.pure_active => BoardAction::NewRun,
             Phase::Done(_) => BoardAction::Reset,
         });
     }
@@ -887,13 +1077,13 @@ pub fn handle_board_input(
         actions.write(BoardAction::Step);
     }
     if keys.just_pressed(KeyCode::KeyR) {
-        if board.pure.active {
+        if board.pure_active {
             actions.write(BoardAction::NewRun);
         } else {
             actions.write(BoardAction::Reset);
         }
     }
-    if !board.pure.active {
+    if !board.pure_active {
         for (idx, key) in [
             KeyCode::Digit1,
             KeyCode::Digit2,
@@ -1045,7 +1235,8 @@ pub fn handle_board_input(
                 board.inspected = Some(drag.entity);
             } else if board.pure_prep() {
                 if let Some(target) = drop_target {
-                    apply_pure_drop(&mut board, &mut cards, drag.entity, target);
+                    // Handled synchronously in `apply_board_actions` later in this same frame.
+                    board.pending_drop = Some((drag.entity, target));
                 }
             } else {
                 drop_card_legacy(&mut cards, drag.entity, drop_lane);
@@ -1082,83 +1273,127 @@ fn drop_card_legacy(cards: &mut Query<(Entity, &mut BoardCard)>, entity: Entity,
     cards.get_mut(entity).unwrap().1.slot = to;
 }
 
-/// Pure Mode drop handling: unlimited `above`/`below` lane stacking within Tier Budget,
-/// free Hand↔Board moves, Sell (+1g), and Awoken+Awoken Fusion / Undiscovered-pair pitch.
-fn apply_pure_drop(
+/// Pure Mode drop handling driven by `RunState`: unlimited `above`/`below` lane stacking
+/// within Tier Budget, free Hand↔Board moves, Sell (+1g), and Awoken+Awoken Fusion / Pitch hook.
+fn execute_pure_drop(
+    spawner: &mut CardSpawner,
+    meshes: &CardMeshes,
     board: &mut Board,
     cards: &mut Query<(Entity, &mut BoardCard)>,
     entity: Entity,
     target: DropTarget,
 ) {
+    let Ok((_, card)) = cards.get(entity) else {
+        return;
+    };
+    let Some(inst_id) = card.instance else {
+        return;
+    };
+    let card_name = board.defs[card.def].name.to_string();
     match target {
         DropTarget::LaneAbove(lane) | DropTarget::LaneBelow(lane) => {
-            let Ok((_, card)) = cards.get(entity) else {
-                return;
-            };
-            let from_hand = board.you_hand.contains(&entity);
-            let cost = tier_cost(board.defs[card.def].tier);
-            if from_hand {
-                let used = board.board_budget_used_mut(cards);
-                if used + cost > board.pure.budget() {
-                    board.flash_hint(format!(
-                        "Over Tier Budget ({}★ > {}★) — move a card to Hand or wait for next round",
-                        used + cost,
-                        board.pure.budget()
-                    ));
-                    return;
-                }
-            }
-            board.you_hand.retain(|&e| e != entity);
-            for stack in &mut board.you_lanes {
-                stack.retain(|&e| e != entity);
-            }
-            match target {
-                DropTarget::LaneAbove(_) => board.you_lanes[lane].push(entity),
+            let pos = match target {
+                DropTarget::LaneAbove(_) => StackInsert::Top,
                 DropTarget::LaneBelow(_) => {
-                    if board.you_lanes[lane].is_empty() {
-                        board.you_lanes[lane].push(entity);
+                    let len = board.run.lane(lane).map_or(0, |s| s.len());
+                    if len == 0 {
+                        StackInsert::Top
                     } else {
-                        let below_top = board.you_lanes[lane].len() - 1;
-                        board.you_lanes[lane].insert(below_top, entity);
+                        StackInsert::Below(len - 1)
                     }
                 }
                 _ => unreachable!(),
+            };
+            let res = match board.run.find_instance(inst_id) {
+                Some(run::CardLocation::Hand { .. }) => {
+                    board.run.place_from_hand(inst_id, lane, pos)
+                }
+                Some(run::CardLocation::Board { .. }) => {
+                    board.run.move_on_board(inst_id, lane, pos)
+                }
+                None => return,
+            };
+            match res {
+                Ok(_) => reconcile_run_entities(spawner, meshes, board, cards, &[]),
+                Err(RunError::OverTierBudget { used, cost, limit }) => {
+                    board.flash_hint(format!(
+                        "Over Tier Budget ({}★ > {limit}★) — move a card to Hand or wait for next round",
+                        used + cost
+                    ));
+                }
+                Err(e) => board.flash_hint(e.to_string()),
             }
-            sync_player_slots(board, cards);
         }
         DropTarget::Hand => {
-            if board.you_hand.contains(&entity) {
+            if matches!(board.run.find_instance(inst_id), Some(run::CardLocation::Hand { .. })) {
                 return;
             }
-            if board.you_hand.len() >= MAX_HAND {
-                board.flash_hint("Hand is full (10 / 10) — sell or place a card first");
-                return;
-            }
-            for stack in &mut board.you_lanes {
-                stack.retain(|&e| e != entity);
-            }
-            board.you_hand.push(entity);
-            sync_player_slots(board, cards);
-        }
-        DropTarget::Sell => {
-            // Mark alive = false and let `apply_board_actions` despawn cleanly this frame.
-            if let Ok((_, mut card)) = cards.get_mut(entity) {
-                let name = board.defs[card.def].name;
-                board.you_hand.retain(|&e| e != entity);
-                for stack in &mut board.you_lanes {
-                    stack.retain(|&e| e != entity);
+            match board.run.return_to_hand(inst_id) {
+                Ok(_) => reconcile_run_entities(spawner, meshes, board, cards, &[]),
+                Err(RunError::HandFull { max }) => {
+                    board.flash_hint(format!(
+                        "Hand is full ({max} / {max}) — sell or place a card first"
+                    ));
                 }
-                card.alive = false;
-                card.slot = Slot::Tray(usize::MAX);
-                board.pure.gold += SELL_VALUE;
-                board.flash_hint(format!("Sold {name} for +{SELL_VALUE}g ({}g)", board.pure.gold));
-                sync_player_slots(board, cards);
+                Err(e) => board.flash_hint(e.to_string()),
             }
         }
+        DropTarget::Sell => match board.run.sell(inst_id) {
+            Ok(gold) => {
+                reconcile_run_entities(spawner, meshes, board, cards, &[]);
+                board.flash_hint(format!("Sold {card_name} for +{SELL_VALUE}g ({gold}g)"));
+            }
+            Err(e) => board.flash_hint(e.to_string()),
+        },
         DropTarget::Fuse(other) => {
-            // Queue the fusion for `apply_board_actions` (runs next in the same frame!).
-            board.pending_fuse = Some((entity, other));
+            let Some(other_id) = cards.get(other).ok().and_then(|(_, c)| c.instance) else {
+                return;
+            };
+            execute_fuse(spawner, meshes, board, cards, inst_id, other_id);
         }
+    }
+}
+
+fn execute_fuse(
+    spawner: &mut CardSpawner,
+    meshes: &CardMeshes,
+    board: &mut Board,
+    cards: &mut Query<(Entity, &mut BoardCard)>,
+    a: InstanceId,
+    b: InstanceId,
+) {
+    match board.run.fuse(a, b) {
+        Ok(FusionOutcome::Fused {
+            result_id,
+            card_id,
+            result_tier,
+            discover,
+            ..
+        }) => {
+            reconcile_run_entities(spawner, meshes, board, cards, &[result_id]);
+            board.ui.discover_open = true;
+            let bonus = if discover.bonus_gold > 0 {
+                format!(" + {}g bonus", discover.bonus_gold)
+            } else {
+                String::new()
+            };
+            board.flash_hint(format!(
+                "✦ FUSED {card_id} (Tier {})! Discover a Tier {} card{bonus}!",
+                pure_mode::tier_roman(result_tier),
+                pure_mode::tier_roman(discover.rolled_tier),
+            ));
+        }
+        Ok(FusionOutcome::UndiscoveredPair { a, b }) => {
+            board.ui.pitch = Some(PitchPrompt {
+                parent_a: a.clone(),
+                parent_b: b.clone(),
+                pitched: false,
+            });
+            board.flash_hint(format!(
+                "Undiscovered pair ({a} × {b}) — pitch this fusion!"
+            ));
+        }
+        Err(e) => board.flash_hint(e.to_string()),
     }
 }
 
@@ -1168,7 +1403,7 @@ fn card_visible(board: &Board, card: &BoardCard) -> bool {
     }
     match board.phase {
         Phase::Prep => {
-            if board.pure.active {
+            if board.pure_active {
                 matches!(
                     card.slot,
                     Slot::Shop(_) | Slot::Hand(_) | Slot::Lane(Side::You, _)
@@ -1181,185 +1416,6 @@ fn card_visible(board: &Board, card: &BoardCard) -> bool {
     }
 }
 
-/// Checks if the player holds 3 non-Awoken copies of `def_idx` across Board + Hand.
-/// If so, merges them into 1 Awoken card (doubled stats, base Tier cost) and opens a
-/// `T + 1` Discover-1-of-3 reward modal!
-fn check_awaken(
-    spawner: &mut CardSpawner,
-    board: &mut Board,
-    cards: &mut Query<(Entity, &mut BoardCard)>,
-    def_idx: usize,
-) -> bool {
-    if board.defs[def_idx].is_combined() {
-        return false;
-    }
-    let mut matches: Vec<Entity> = Vec::new();
-    for &e in board.you_lanes.iter().flatten().chain(&board.you_hand) {
-        if let Ok((_, c)) = cards.get(e)
-            && c.alive
-            && c.def == def_idx
-            && !c.awoken
-        {
-            matches.push(e);
-        }
-    }
-    if matches.len() < 3 {
-        return false;
-    }
-    let keep = matches[0];
-    let consume = [matches[1], matches[2]];
-    for e in consume {
-        board.you_hand.retain(|&x| x != e);
-        for stack in &mut board.you_lanes {
-            stack.retain(|&x| x != e);
-        }
-        despawn_card_entity(spawner, e, cards);
-    }
-    let def = board.defs[def_idx].clone();
-    let (aw_pwr, aw_hp) = def.stats_for(true);
-    if let Ok((_, mut card)) = cards.get_mut(keep) {
-        card.awoken = true;
-        card.pwr = aw_pwr;
-        card.hp = aw_hp;
-        card.pwr_buffed = true;
-        card.is_dual = true;
-        card.pulse = 1.0;
-        card.face_dirty = true;
-    }
-    sync_player_slots(board, cards);
-    let from_tier = tier_num(def.tier);
-    let target_tier = from_tier + 1;
-    let prompt = build_discover(
-        &board.defs,
-        DiscoverReason::Awaken {
-            card_name: def.name.into(),
-            from_tier,
-        },
-        target_tier,
-        &mut board.pure.rng,
-    );
-    board.pure.discover = Some(prompt);
-    board.flash_hint(format!(
-        "★ AWOKEN! {} ({}/{}, still {}★) · Discover a Tier {} card!",
-        def.name,
-        aw_pwr,
-        aw_hp,
-        tier_cost(def.tier),
-        pure_mode::tier_roman(target_tier),
-    ));
-    true
-}
-
-fn spawn_owned_card(
-    spawner: &mut CardSpawner,
-    meshes: &CardMeshes,
-    board: &mut Board,
-    def_idx: usize,
-    awoken: bool,
-    target_lane: Option<usize>,
-) -> Entity {
-    let def = board.defs[def_idx].clone();
-    let (pwr, hp) = def.stats_for(awoken);
-    let slot = match target_lane {
-        Some(lane) => Slot::Lane(Side::You, lane),
-        None => Slot::Hand(board.you_hand.len()),
-    };
-    board.next_layer += 1;
-    let entity = spawner.spawn(
-        meshes,
-        NewCard {
-            def_idx,
-            def: &def,
-            side: Side::You,
-            slot,
-            tray_slot: 0,
-            awoken,
-            copied: None,
-            layer: board.next_layer as f32 * 0.002,
-            pwr,
-            hp,
-            pure_prep: board.pure_prep(),
-            hand_count: (board.you_hand.len() + 1).max(1),
-            unit: None,
-            is_summon: false,
-        },
-    );
-    match target_lane {
-        Some(lane) => board.you_lanes[lane].push(entity),
-        None => board.you_hand.push(entity),
-    }
-    entity
-}
-
-fn try_fuse_pair(
-    spawner: &mut CardSpawner,
-    meshes: &CardMeshes,
-    board: &mut Board,
-    cards: &mut Query<(Entity, &mut BoardCard)>,
-    a: Entity,
-    b: Entity,
-) {
-    let (Ok((_, ca)), Ok((_, cb))) = (cards.get(a), cards.get(b)) else {
-        return;
-    };
-    if !ca.awoken || !cb.awoken {
-        return;
-    }
-    let name_a = board.defs[ca.def].name.to_string();
-    let name_b = board.defs[cb.def].name.to_string();
-    let target_lane = board
-        .you_lanes
-        .iter()
-        .position(|s| s.contains(&b));
-    let Some(recipe) = lookup_fusion(&name_a, &name_b) else {
-        board.pure.pitch = Some(PitchPrompt {
-            parent_a: name_a.clone(),
-            parent_b: name_b.clone(),
-            pitched: false,
-        });
-        board.flash_hint(format!(
-            "Undiscovered pair ({name_a} × {name_b}) — pitch this fusion!"
-        ));
-        return;
-    };
-    let Some(res_idx) = board.defs.iter().position(|d| d.name == recipe.result) else {
-        return;
-    };
-    for e in [a, b] {
-        board.you_hand.retain(|&x| x != e);
-        for stack in &mut board.you_lanes {
-            stack.retain(|&x| x != e);
-        }
-        despawn_card_entity(spawner, e, cards);
-    }
-    // Place fused card on target lane if within Tier Budget, otherwise cleanly into Hand.
-    let res_cost = tier_cost(board.defs[res_idx].tier);
-    let place_lane = target_lane.filter(|_| {
-        board.board_budget_used_mut(cards) + res_cost <= board.pure.budget()
-    });
-    let fused = spawn_owned_card(spawner, meshes, board, res_idx, false, place_lane);
-    if let Ok((_, mut fc)) = cards.get_mut(fused) {
-        fc.pulse = 1.0;
-    }
-    sync_player_slots(board, cards);
-    let prompt = build_discover(
-        &board.defs,
-        DiscoverReason::Fusion {
-            card_name: recipe.result.into(),
-            fusion_tier: recipe.result_tier,
-        },
-        recipe.result_tier,
-        &mut board.pure.rng,
-    );
-    board.pure.discover = Some(prompt);
-    board.flash_hint(format!(
-        "✦ FUSED {} (Tier {})! Discover a Tier {} card!",
-        recipe.result,
-        pure_mode::tier_roman(recipe.result_tier),
-        pure_mode::tier_roman(recipe.result_tier),
-    ));
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn apply_board_actions(
     mut actions: MessageReader<BoardAction>,
@@ -1368,109 +1424,143 @@ pub fn apply_board_actions(
     mut board: ResMut<Board>,
     mut cards: Query<(Entity, &mut BoardCard)>,
 ) {
-    // Clean up any cards sold via drag drop in `handle_board_input`.
-    let dead_sold: Vec<(Entity, Entity)> = cards
-        .iter()
-        .filter(|(_, c)| !c.alive && c.slot == Slot::Tray(usize::MAX))
-        .map(|(e, c)| (e, c.shadow_entity))
-        .collect();
-    for (e, s) in dead_sold {
-        spawner.commands.entity(s).despawn();
-        spawner.commands.entity(e).despawn();
-    }
-
-    // Process deferred Awaken checks & Awoken+Awoken fusions (runs after previous frame's
-    // Commands::spawn flushed so newly spawned cards are live in `cards` query).
-    let awaken_checks = std::mem::take(&mut board.pending_awaken_checks);
-    for def_idx in awaken_checks {
-        check_awaken(&mut spawner, &mut board, &mut cards, def_idx);
-    }
-
-    if let Some((a, b)) = board.pending_fuse.take() {
-        try_fuse_pair(&mut spawner, &meshes, &mut board, &mut cards, a, b);
+    if let Some((entity, target)) = board.pending_drop.take() {
+        execute_pure_drop(&mut spawner, &meshes, &mut board, &mut cards, entity, target);
     }
 
     for action in actions.read().cloned().collect::<Vec<_>>() {
         match action {
             BoardAction::BuyShop(slot_idx) if board.pure_prep() => {
-                if slot_idx >= board.pure.shop.len() || board.pure.shop[slot_idx].sold {
-                    continue;
+                let card_name = board
+                    .run
+                    .shop()
+                    .get(slot_idx)
+                    .map(|s| s.card_id.clone())
+                    .unwrap_or_default();
+                match board.run.buy(slot_idx) {
+                    Ok(outcome) => {
+                        let pulse = outcome
+                            .awakened
+                            .as_ref()
+                            .map(|a| vec![a.result_id])
+                            .unwrap_or_default();
+                        reconcile_run_entities(&mut spawner, &meshes, &mut board, &mut cards, &pulse);
+                        if let Some(aw) = outcome.awakened {
+                            board.ui.discover_open = true;
+                            let def_info = board.def_named(&aw.card_id).map(|d| {
+                                let (p, h) = d.stats_for(true);
+                                (p, h, d.tier.num())
+                            });
+                            if let Some((p, h, t)) = def_info {
+                                board.flash_hint(format!(
+                                    "★ AWOKEN! {} ({p}/{h}, still {t}★) · Discover a Tier {} card!",
+                                    aw.card_id,
+                                    pure_mode::tier_roman(aw.discover.target_tier),
+                                ));
+                            }
+                        } else {
+                            let g = board.run.gold();
+                            board.flash_hint(format!(
+                                "Bought {card_name} (−{BUY_COST}g · {g}g left)"
+                            ));
+                        }
+                    }
+                    Err(RunError::InsufficientGold { have, need }) => {
+                        board.flash_hint(format!("Need {need}g to buy (have {have}g)"));
+                    }
+                    Err(RunError::HandFull { max }) => {
+                        board.flash_hint(format!(
+                            "Hand is full ({max} / {max}) — place or sell a card first"
+                        ));
+                    }
+                    Err(e) => board.flash_hint(e.to_string()),
                 }
-                if board.pure.gold < BUY_COST {
-                    let g = board.pure.gold;
-                    board.flash_hint(format!("Need {BUY_COST}g to buy (have {g}g)"));
-                    continue;
-                }
-                if board.you_hand.len() >= MAX_HAND {
-                    board.flash_hint("Hand is full (10 / 10) — place or sell a card first");
-                    continue;
-                }
-                let def_idx = board.pure.shop[slot_idx].def_idx;
-                board.pure.gold -= BUY_COST;
-                board.pure.shop[slot_idx].sold = true;
-                if let Some(shop_ent) = board.shop_entities[slot_idx].take() {
-                    despawn_card_entity(&mut spawner, shop_ent, &cards);
-                }
-                let name = board.defs[def_idx].name;
-                spawn_owned_card(&mut spawner, &meshes, &mut board, def_idx, false, None);
-                sync_player_slots(&mut board, &mut cards);
-                board.pending_awaken_checks.push(def_idx);
-                let g = board.pure.gold;
-                board.flash_hint(format!("Bought {name} (−{BUY_COST}g · {g}g left)"));
             }
-            BoardAction::RerollShop if board.pure_prep() => {
-                let defs = board.defs.clone();
-                if board.pure.reroll(&defs) {
-                    despawn_shop_cards(&mut spawner, &mut board, &cards);
-                    spawn_shop_cards(&mut spawner, &meshes, &mut board);
-                    let g = board.pure.gold;
+            BoardAction::RerollShop if board.pure_prep() => match board.run.reroll() {
+                Ok(()) => {
+                    reconcile_run_entities(&mut spawner, &meshes, &mut board, &mut cards, &[]);
+                    let g = board.run.gold();
                     board.flash_hint(format!("Rerolled shop (−1g · {g}g left)"));
-                } else {
+                }
+                Err(RunError::InsufficientGold { .. }) => {
                     board.flash_hint("Need 1g to reroll");
                 }
-            }
+                Err(e) => board.flash_hint(e.to_string()),
+            },
             BoardAction::ToggleFreeze if board.pure_prep() => {
-                board.pure.toggle_freeze();
-                let msg = if board.pure.frozen {
-                    "Shop frozen (free) — preserved into next round"
-                } else {
-                    "Shop unfrozen"
-                };
-                board.flash_hint(msg);
-            }
-            BoardAction::PickDiscover(choice_idx) if board.pure.active => {
-                let Some(prompt) = board.pure.discover.take() else {
-                    continue;
-                };
-                let idx = choice_idx.min(2);
-                let def_idx = prompt.choices[idx];
-                if board.you_hand.len() >= MAX_HAND {
-                    board.flash_hint("Hand full — reward skipped");
-                    continue;
-                }
-                let name = board.defs[def_idx].name;
-                spawn_owned_card(&mut spawner, &meshes, &mut board, def_idx, false, None);
-                sync_player_slots(&mut board, &mut cards);
-                board.pending_awaken_checks.push(def_idx);
-                board.flash_hint(format!("Discovered {name} → added to Hand"));
-            }
-            BoardAction::ToggleChampion if board.pure.active => {
-                board.pure.champion_open = !board.pure.champion_open;
-                if board.pure.champion_open {
-                    board.pure.top3_open = false;
+                if let Ok(frozen) = board.run.toggle_freeze_shop() {
+                    let msg = if frozen {
+                        "Shop frozen (free) — preserved into next round"
+                    } else {
+                        "Shop unfrozen"
+                    };
+                    board.flash_hint(msg);
                 }
             }
-            BoardAction::ToggleTop3 if board.pure.active => {
-                board.pure.top3_open = !board.pure.top3_open;
-                if board.pure.top3_open {
-                    board.pure.champion_open = false;
+            BoardAction::PickDiscover(choice_idx) if board.pure_active => {
+                let picked_name = board
+                    .run
+                    .current_discover()
+                    .and_then(|p| p.choices.get(choice_idx).cloned())
+                    .unwrap_or_default();
+                let bonus_gold = board
+                    .run
+                    .current_discover()
+                    .map_or(0, |p| p.bonus_gold);
+                match board.run.pick_discover(choice_idx) {
+                    Ok(outcome) => {
+                        let pulse = outcome
+                            .awakened
+                            .as_ref()
+                            .map(|a| vec![a.result_id])
+                            .unwrap_or_default();
+                        reconcile_run_entities(&mut spawner, &meshes, &mut board, &mut cards, &pulse);
+                        board.ui.discover_open = board.run.current_discover().is_some();
+                        if let Some(aw) = outcome.awakened {
+                            board.flash_hint(format!(
+                                "★ CHAIN AWOKEN {}! Discover another reward!",
+                                aw.card_id
+                            ));
+                        } else if bonus_gold > 0 {
+                            board.flash_hint(format!(
+                                "Discovered {picked_name} (+{bonus_gold}g bonus) → added to Hand"
+                            ));
+                        } else {
+                            board.flash_hint(format!("Discovered {picked_name} → added to Hand"));
+                        }
+                    }
+                    Err(RunError::HandFull { max }) => {
+                        board.flash_hint(format!(
+                            "Hand full ({max}/{max}) — Defer modal, place/sell a card, then Claim Reward"
+                        ));
+                    }
+                    Err(e) => board.flash_hint(e.to_string()),
                 }
             }
-            BoardAction::SubmitPitch if board.pure.active => {
-                if let Some(pitch) = board.pure.pitch.as_mut() {
+            BoardAction::OpenDiscover if board.pure_active => {
+                if board.run.current_discover().is_some() {
+                    board.ui.discover_open = true;
+                    board.ui.champion_open = false;
+                    board.ui.top3_open = false;
+                }
+            }
+            BoardAction::ToggleChampion if board.pure_active => {
+                board.ui.champion_open = !board.ui.champion_open;
+                if board.ui.champion_open {
+                    board.ui.top3_open = false;
+                }
+            }
+            BoardAction::ToggleTop3 if board.pure_active => {
+                board.ui.top3_open = !board.ui.top3_open;
+                if board.ui.top3_open {
+                    board.ui.champion_open = false;
+                }
+            }
+            BoardAction::SubmitPitch if board.pure_active => {
+                if let Some(pitch) = board.ui.pitch.as_mut() {
                     pitch.pitched = true;
                     let pair = (pitch.parent_a.clone(), pitch.parent_b.clone());
-                    board.pure.pitches_logged.push(pair.clone());
+                    board.ui.pitches_logged.push(pair.clone());
                     board.flash_hint(format!(
                         "Pitch logged (stub): {} × {} — thank you!",
                         pair.0, pair.1
@@ -1478,12 +1568,15 @@ pub fn apply_board_actions(
                 }
             }
             BoardAction::CloseModals => {
-                board.pure.champion_open = false;
-                board.pure.top3_open = false;
-                board.pure.pitch = None;
+                board.ui.champion_open = false;
+                board.ui.top3_open = false;
+                board.ui.pitch = None;
+                board.ui.discover_open = false;
             }
-            BoardAction::NextRound if board.pure.active && matches!(board.phase, Phase::Done(_)) => {
-                if board.pure.run_over {
+            BoardAction::NextRound
+                if board.pure_active && matches!(board.phase, Phase::Done(_)) =>
+            {
+                if board.run.status() != RunStatus::InProgress {
                     new_pure_run(&mut spawner, &meshes, &mut board, &mut cards);
                 } else {
                     advance_pure_round(&mut spawner, &meshes, &mut board, &mut cards);
@@ -1493,14 +1586,14 @@ pub fn apply_board_actions(
                 new_pure_run(&mut spawner, &meshes, &mut board, &mut cards);
             }
             BoardAction::AutoPlace(names) if board.phase == Phase::Prep => {
-                if board.pure.active {
-                    auto_place_pure(&mut board, &mut cards);
+                if board.pure_active {
+                    auto_place_pure(&mut spawner, &meshes, &mut board, &mut cards);
                 } else {
                     auto_place_legacy(&mut board, &mut cards, names);
                 }
             }
             BoardAction::Fight if board.phase == Phase::Prep => {
-                if board.pure.active {
+                if board.pure_active {
                     start_pure_fight(&mut spawner, &meshes, &mut board, &mut cards);
                 } else {
                     start_legacy_fight(&mut board, &mut cards);
@@ -1518,8 +1611,11 @@ pub fn apply_board_actions(
             BoardAction::ToggleSpeed => {
                 board.speed = if board.speed > 1.5 { 1.0 } else { 2.0 };
             }
+            BoardAction::SetSpeed(s) => {
+                board.speed = (s as f32).clamp(1.0, 16.0);
+            }
             BoardAction::Reset => {
-                if board.pure.active {
+                if board.pure_active {
                     return_to_pure_prep(&mut spawner, &meshes, &mut board, &mut cards);
                 } else {
                     reset_legacy(&mut spawner.commands, &mut board, &mut cards);
@@ -1533,18 +1629,20 @@ pub fn apply_board_actions(
                     board.fanned = Some((side, lane));
                 }
             }
-            BoardAction::JumpRound(r) if board.pure.active => {
+            BoardAction::JumpRound(r) if board.pure_active => {
                 return_to_pure_prep(&mut spawner, &meshes, &mut board, &mut cards);
-                let defs = board.defs.clone();
-                board.pure.jump_to_round(&defs, r);
+                board.run.jump_to_round(r);
                 despawn_shop_cards(&mut spawner, &mut board, &cards);
-                spawn_shop_cards(&mut spawner, &meshes, &mut board);
+                reconcile_run_entities(&mut spawner, &meshes, &mut board, &mut cards, &[]);
             }
             BoardAction::DemoStack => {
                 setup_demo_stack(&mut spawner, &meshes, &mut board, &mut cards);
             }
             BoardAction::DemoAwaken => {
                 setup_demo_awaken(&mut spawner, &meshes, &mut board, &mut cards);
+            }
+            BoardAction::DemoPartners => {
+                setup_demo_partners(&mut spawner, &meshes, &mut board, &mut cards);
             }
             BoardAction::DemoFuse { curated } => {
                 setup_demo_fuse(&mut spawner, &meshes, &mut board, &mut cards, curated);
@@ -1557,22 +1655,24 @@ pub fn apply_board_actions(
     }
 }
 
-fn auto_place_pure(board: &mut Board, cards: &mut Query<(Entity, &mut BoardCard)>) {
-    let hand = board.you_hand.clone();
+fn auto_place_pure(
+    spawner: &mut CardSpawner,
+    meshes: &CardMeshes,
+    board: &mut Board,
+    cards: &mut Query<(Entity, &mut BoardCard)>,
+) {
+    let hand_ids: Vec<InstanceId> = board.run.hand().iter().map(|c| c.id).collect();
     let mut lane = 0usize;
-    for entity in hand {
-        let Ok((_, card)) = cards.get(entity) else {
-            continue;
-        };
-        let cost = tier_cost(board.defs[card.def].tier);
-        if board.board_budget_used_mut(cards) + cost > board.pure.budget() {
-            continue;
+    for id in hand_ids {
+        if board
+            .run
+            .place_from_hand(id, lane % LANES, StackInsert::Top)
+            .is_ok()
+        {
+            lane += 1;
         }
-        board.you_hand.retain(|&e| e != entity);
-        board.you_lanes[lane % LANES].push(entity);
-        lane += 1;
     }
-    sync_player_slots(board, cards);
+    reconcile_run_entities(spawner, meshes, board, cards, &[]);
 }
 
 fn auto_place_legacy(
@@ -1619,10 +1719,13 @@ fn clear_all_cards(
     board.you_hand.clear();
     board.you_lanes = Default::default();
     board.enemy_lanes = Default::default();
-    board.shop_entities = [None; SHOP_SLOTS];
+    board.shop_entities = Default::default();
+    board.instances.clear();
     board.units.clear();
     board.spawns.clear();
     board.ideas.clear();
+    board.pending_drop = None;
+    board.pending_post_battle = None;
 }
 
 fn new_pure_run(
@@ -1632,9 +1735,13 @@ fn new_pure_run(
     cards: &mut Query<(Entity, &mut BoardCard)>,
 ) {
     clear_all_cards(spawner, board, cards);
-    let next_seed = board.pure.rng.wrapping_add(0x1337);
-    let defs = board.defs.clone();
-    board.pure = PureRun::new(&defs, next_seed);
+    let next_seed = board.ui.seed.wrapping_add(0x1337);
+    board.pure_active = true;
+    board.ui = PureUiState {
+        seed: next_seed,
+        ..PureUiState::default()
+    };
+    board.run = RunState::new(starter_run_catalog(), next_seed);
     board.phase = Phase::Prep;
     board.lives = [MAX_LIVES; 2];
     board.battle = None;
@@ -1652,7 +1759,7 @@ fn new_pure_run(
     board.drop_lane = None;
     board.drop_target = None;
     spawn_shop_cards(spawner, meshes, board);
-    board.flash_hint("New 12-Round Pure Mode run · 4g · 2★ Budget · 10 Battle HP · 3 Lives");
+    board.flash_hint("New Pure Mode run · 4g · 2★ Budget · 3 Lives");
 }
 
 fn return_to_pure_prep(
@@ -1686,12 +1793,12 @@ fn return_to_pure_prep(
             card.face_dirty = true;
         }
     }
+    board.run.return_to_prep();
     board.enemy_lanes = Default::default();
     board.phase = Phase::Prep;
     board.battle = None;
     board.beats.clear();
     board.table = Table::default();
-    board.pure.battle_hp = [pure_mode::STARTING_BATTLE_HP; 2];
     board.units.clear();
     board.spawns.clear();
     board.next_beat = 0;
@@ -1702,6 +1809,7 @@ fn return_to_pure_prep(
     board.lances.clear();
     board.inspected = None;
     board.fanned = None;
+    board.pending_post_battle = None;
     if board.shop_entities.iter().all(|s| s.is_none()) {
         spawn_shop_cards(spawner, meshes, board);
     }
@@ -1713,28 +1821,37 @@ fn advance_pure_round(
     board: &mut Board,
     cards: &mut Query<(Entity, &mut BoardCard)>,
 ) {
-    return_to_pure_prep(spawner, meshes, board, cards);
-    let defs = board.defs.clone();
-    if board.pure.advance_round(&defs) {
-        despawn_shop_cards(spawner, board, cards);
-        spawn_shop_cards(spawner, meshes, board);
-        let note = if board.pure.round == MAX_ROUNDS {
-            format!(
-                "ROUND 12 CROWN FIGHT! {}g · {}★ Budget · Facing Today's Champion!",
-                board.pure.gold,
-                board.pure.budget()
-            )
-        } else {
-            format!(
-                "Round {} / {MAX_ROUNDS} · {}g · {}★ Budget · Shop T{}",
-                board.pure.round,
-                board.pure.gold,
-                board.pure.budget(),
-                board.pure.unlocked_tier()
-            )
-        };
-        board.flash_hint(note);
+    // Advance the authoritative RunState first (preserves frozen slots, climbs gold/budget, supports Crown rematch).
+    let prev_round = board.run.round();
+    if let Err(e) = board.run.advance_round() {
+        board.flash_hint(e.to_string());
+        return;
     }
+    return_to_pure_prep(spawner, meshes, board, cards);
+    reconcile_run_entities(spawner, meshes, board, cards, &[]);
+    let r = board.run.round();
+    let note = if r == MAX_ROUNDS && prev_round == MAX_ROUNDS {
+        format!(
+            "CROWN REMATCH! {}g · {}★ Budget · {} Run Lives left",
+            board.run.gold(),
+            board.run.tier_budget(),
+            board.run.lives(),
+        )
+    } else if r == MAX_ROUNDS {
+        format!(
+            "ROUND 12 CROWN FIGHT! {}g · {}★ Budget · Facing Today's Champion!",
+            board.run.gold(),
+            board.run.tier_budget()
+        )
+    } else {
+        format!(
+            "Round {r} / {MAX_ROUNDS} · {}g · {}★ Budget · Shop T{}",
+            board.run.gold(),
+            board.run.tier_budget(),
+            board.run.unlocked_shop_tier()
+        )
+    };
+    board.flash_hint(note);
 }
 
 fn start_pure_fight(
@@ -1743,23 +1860,24 @@ fn start_pure_fight(
     board: &mut Board,
     cards: &mut Query<(Entity, &mut BoardCard)>,
 ) {
-    let mut you_team: StackedTeam = Default::default();
-    for (lane, lane_team) in you_team.iter_mut().enumerate() {
-        for &entity in &board.you_lanes[lane] {
-            if let Ok((_, card)) = cards.get(entity) {
-                lane_team.push(unit_spec_for(&board.defs[card.def], card.awoken));
-            }
-        }
-    }
-    if you_team.iter().all(|s| s.is_empty()) {
+    if board.run.board().iter().all(|s| s.is_empty()) {
         board.flash_hint("Buy cards from the Shop and drag at least one into your lanes first");
         return;
     }
 
-    // Run deterministic Pure Mode battle first so we have exact UnitIds before spawning enemy cards.
-    let ghost = opponent_for_round(&board.defs, board.pure.round);
+    // Run deterministic Pure Mode battle through `RunState::fight_round` so RunState stays authoritative.
+    let ghost = opponent_for_round(&board.defs, board.run.round());
     let enemy_team = ghost.to_stacked_team(&board.defs);
-    let fight = battle::fight_pure(&you_team, &enemy_team);
+    let report = match board.run.fight_round(&enemy_team) {
+        Ok(r) => r,
+        Err(e) => {
+            board.flash_hint(e.to_string());
+            return;
+        }
+    };
+    let fight = report.battle;
+    board.lives[0] = report.lives_before;
+    board.pending_post_battle = Some((report.lives_after, report.status_after));
     board.table = Table::new(&fight.events);
     board.beats = replay::beats(&fight.events);
     board.units.clear();
@@ -1807,8 +1925,10 @@ fn start_pure_fight(
                     hp,
                     pure_prep: false,
                     hand_count: 1,
+                    instance: None,
                     unit: uid,
                     is_summon: false,
+                    pulse: 0.0,
                 },
             );
             if let Some(uid) = uid {
@@ -1831,8 +1951,10 @@ fn start_pure_fight(
     board.dragging = None;
     board.drop_lane = None;
     board.drop_target = None;
-    board.pure.champion_open = false;
-    board.pure.top3_open = false;
+    board.ui.champion_open = false;
+    board.ui.top3_open = false;
+    board.ui.discover_open = false;
+    board.hint = None;
 }
 
 fn load_preset(
@@ -1843,7 +1965,7 @@ fn load_preset(
     cards: &mut Query<(Entity, &mut BoardCard)>,
 ) {
     clear_all_cards(spawner, board, cards);
-    board.pure.active = false;
+    board.pure_active = false;
     board.preset = idx;
     board.phase = Phase::Prep;
     board.lives = [MAX_LIVES; 2];
@@ -1888,8 +2010,10 @@ fn load_preset(
                 hp: def.hp as i32,
                 pure_prep: false,
                 hand_count: 1,
+                instance: None,
                 unit: None,
                 is_summon: false,
+                pulse: 0.0,
             },
         );
     }
@@ -1915,8 +2039,10 @@ fn load_preset(
                 hp: def.hp as i32,
                 pure_prep: false,
                 hand_count: 1,
+                instance: None,
                 unit: None,
                 is_summon: false,
+                pulse: 0.0,
             },
         );
     }
@@ -1964,11 +2090,16 @@ fn start_legacy_fight(board: &mut Board, cards: &mut Query<(Entity, &mut BoardCa
 }
 
 // ---------------------------------------------------------------------------
-// Scripted CLI demo builders (for headless m4 captures & automated walk)
+// Scripted CLI demo builders (driven cleanly through `RunState` + starter catalog)
 // ---------------------------------------------------------------------------
 
-fn def_by_name(defs: &[CardDef], name: &str) -> usize {
-    defs.iter().position(|d| d.name == name).unwrap_or(0)
+fn grant_and_place(board: &mut Board, name: &str, awoken: bool, lane: Option<usize>) -> Option<InstanceId> {
+    let outcome = board.run.grant_card(name, awoken).ok()?;
+    let id = outcome.instance_id;
+    if let Some(l) = lane {
+        let _ = board.run.place_from_hand(id, l, StackInsert::Top);
+    }
+    Some(id)
 }
 
 fn setup_demo_stack(
@@ -1978,24 +2109,19 @@ fn setup_demo_stack(
     cards: &mut Query<(Entity, &mut BoardCard)>,
 ) {
     new_pure_run(spawner, meshes, board, cards);
-    let defs = board.defs.clone();
-    board.pure.jump_to_round(&defs, 5); // 8g, 6★ budget, Shop T2
-    despawn_shop_cards(spawner, board, cards);
-    spawn_shop_cards(spawner, meshes, board);
+    board.run.jump_to_round(5); // 8g, 6★ budget, Shop T2
     // Stack 4 cards in Lane 1 (bottom→top: Knight, Dragon Egg, Archer, Dual Wielder = 4★),
     // plus Captain (2★) in Lane 3 = 6★ total (exact Round 5 Tier Budget!).
     for name in ["Knight", "Dragon Egg", "Archer", "Dual Wielder"] {
-        let idx = def_by_name(&board.defs, name);
-        spawn_owned_card(spawner, meshes, board, idx, false, Some(0));
+        grant_and_place(board, name, false, Some(0));
     }
-    let cap = def_by_name(&board.defs, "Captain");
-    spawn_owned_card(spawner, meshes, board, cap, false, Some(2));
+    grant_and_place(board, "Captain", false, Some(2));
     // Also place 3 cards in Hand to show Hand + Board together.
     for name in ["Reaper", "Beastmaster", "Mimic"] {
-        let idx = def_by_name(&board.defs, name);
-        spawn_owned_card(spawner, meshes, board, idx, false, None);
+        grant_and_place(board, name, false, None);
     }
-    sync_player_slots(board, cards);
+    reconcile_run_entities(spawner, meshes, board, cards, &[]);
+    board.flash_hint("Round 5 · 4-card Lane 1 stack · click +1 more or right-click to fan");
 }
 
 fn setup_demo_awaken(
@@ -2005,13 +2131,39 @@ fn setup_demo_awaken(
     cards: &mut Query<(Entity, &mut BoardCard)>,
 ) {
     new_pure_run(spawner, meshes, board, cards);
-    let k = def_by_name(&board.defs, "Knight");
-    spawn_owned_card(spawner, meshes, board, k, false, Some(0));
-    spawn_owned_card(spawner, meshes, board, k, false, None);
-    spawn_owned_card(spawner, meshes, board, k, false, None);
-    sync_player_slots(board, cards);
-    // Checked next frame once Commands::spawn has flushed!
-    board.pending_awaken_checks.push(k);
+    // Place 1 Knight on Lane 1, grant 2 more -> synchronous 3-copy Awaken + T2 Discover-1-of-3!
+    grant_and_place(board, "Knight", false, Some(0));
+    let _ = board.run.grant_card("Knight", false);
+    if let Ok(outcome) = board.run.grant_card("Knight", false)
+        && let Some(aw) = outcome.awakened
+    {
+        board.ui.discover_open = true;
+        reconcile_run_entities(spawner, meshes, board, cards, &[aw.result_id]);
+        board.flash_hint("3× Knight → ★ Knight (2× stats) · Pick 1-of-3 Tier II reward!");
+        return;
+    }
+    reconcile_run_entities(spawner, meshes, board, cards, &[]);
+}
+
+fn setup_demo_partners(
+    spawner: &mut CardSpawner,
+    meshes: &CardMeshes,
+    board: &mut Board,
+    cards: &mut Query<(Entity, &mut BoardCard)>,
+) {
+    new_pure_run(spawner, meshes, board, cards);
+    board.run.jump_to_round(4); // 7g, 5★ budget
+    // Owned Awoken Knight on Lane 1 + Awoken Squire on Lane 2, Awoken Archer (ready partner!) in Hand,
+    // plus Archer & Druid in Shop to showcase Awoken gilt + Partner Hints in BOTH Shop and Hand!
+    grant_and_place(board, "Knight", true, Some(0));
+    grant_and_place(board, "Squire", true, Some(1));
+    grant_and_place(board, "Archer", true, None);
+    grant_and_place(board, "Druid", false, None);
+    grant_and_place(board, "Hexer", false, None);
+    board.run.set_shop_slot(0, "Archer");
+    board.run.set_shop_slot(2, "Druid");
+    reconcile_run_entities(spawner, meshes, board, cards, &[]);
+    board.flash_hint("★ Knight & ★ Squire on board · drag ★ Archer onto ★ Knight → Vanguard!");
 }
 
 fn setup_demo_fuse(
@@ -2022,17 +2174,16 @@ fn setup_demo_fuse(
     curated: bool,
 ) {
     new_pure_run(spawner, meshes, board, cards);
-    let defs = board.defs.clone();
-    board.pure.jump_to_round(&defs, 4); // 7g, 5★ budget
-    despawn_shop_cards(spawner, board, cards);
-    spawn_shop_cards(spawner, meshes, board);
-    let a_name = "Knight";
+    board.run.jump_to_round(4); // 7g, 5★ budget
     let b_name = if curated { "Archer" } else { "Dragon Egg" };
-    let a = spawn_owned_card(spawner, meshes, board, def_by_name(&board.defs, a_name), true, Some(0));
-    let b = spawn_owned_card(spawner, meshes, board, def_by_name(&board.defs, b_name), true, None);
-    sync_player_slots(board, cards);
-    // Resolved next frame once Commands::spawn has flushed!
-    board.pending_fuse = Some((b, a));
+    let Some(a_id) = grant_and_place(board, "Knight", true, Some(0)) else {
+        return;
+    };
+    let Some(b_id) = grant_and_place(board, b_name, true, None) else {
+        return;
+    };
+    reconcile_run_entities(spawner, meshes, board, cards, &[]);
+    execute_fuse(spawner, meshes, board, cards, b_id, a_id);
 }
 
 fn setup_demo_crown(
@@ -2042,31 +2193,28 @@ fn setup_demo_crown(
     cards: &mut Query<(Entity, &mut BoardCard)>,
 ) {
     new_pure_run(spawner, meshes, board, cards);
-    let defs = board.defs.clone();
-    board.pure.jump_to_round(&defs, MAX_ROUNDS); // Round 12 Crown Fight, 10g, 12★ budget
-    despawn_shop_cards(spawner, board, cards);
-    spawn_shop_cards(spawner, meshes, board);
-    // Build a 12★ counter-board exploiting Champion's open Lane 5:
-    // Lane 1: Awoken Knight (1★) + Pack Leader (3★)
-    // Lane 2: Awoken Captain (2★)
-    // Lane 3: Vanguard Bow (2★)
-    // Lane 4: Awoken Dual Wielder (1★) + Awoken Archer (1★)
-    // Lane 5: Awoken Dual Wielder (1★) + Awoken Dual Wielder (1★) — straight unopposed face hits!
+    board.run.jump_to_round(MAX_ROUNDS); // Round 12 Crown Fight, 10g, 12★ budget
+    // Build a 12★ counter-board using real Slice 2 cards & fusions exploiting Champion's open Lanes 4 & 5:
+    // Lane 1: Awoken Knight (1★) + Pack Leader (3★) = 4★
+    // Lane 2: Awoken Captain (2★) = 2★
+    // Lane 3: Vanguard (2★) = 2★
+    // Lane 4: Awoken Archer (1★) + Awoken Dual Wielder (1★) = 2★ (unopposed face hits!)
+    // Lane 5: Awoken Dual Wielder (1★) + Awoken Dual Wielder (1★) = 2★ (unopposed face hits!)
     let placements: [(usize, &str, bool); 8] = [
         (0, "Knight", true),
         (0, "Pack Leader", false),
         (1, "Captain", true),
-        (2, "Vanguard Bow", false),
+        (2, "Vanguard", false),
         (3, "Archer", true),
         (3, "Dual Wielder", true),
         (4, "Dual Wielder", true),
         (4, "Dual Wielder", true),
     ];
     for (lane, name, awoken) in placements {
-        let idx = def_by_name(&board.defs, name);
-        spawn_owned_card(spawner, meshes, board, idx, awoken, Some(lane));
+        grant_and_place(board, name, awoken, Some(lane));
     }
-    sync_player_slots(board, cards);
+    reconcile_run_entities(spawner, meshes, board, cards, &[]);
+    board.flash_hint("Round 12 Crown Fight · 12★ counter-board vs Archon Mira");
 }
 
 // ---------------------------------------------------------------------------
@@ -2183,26 +2331,24 @@ pub fn run_battle(
         if board.next_beat >= board.beats.len() {
             let outcome = board.battle.as_ref().map_or(Outcome::Draw, |b| b.outcome);
             board.phase = Phase::Done(outcome);
-            if board.pure.active {
-                if outcome == Outcome::Defeat {
-                    board.lives[0] = board.lives[0].saturating_sub(1);
-                    if board.lives[0] == 0 {
-                        board.pure.run_over = true;
+            if board.pure_active {
+                if let Some((lives_after, status_after)) = board.pending_post_battle.take() {
+                    board.lives[0] = lives_after;
+                    if status_after == RunStatus::CrownVictory {
+                        board.ui.champion_beaten = true;
+                        let summary: Vec<String> = board
+                            .you_lanes
+                            .iter()
+                            .filter_map(|s| s.last())
+                            .filter_map(|&e| cards.get(e).ok())
+                            .map(|(_, c)| {
+                                let n = board.defs[c.def].name;
+                                if c.awoken { format!("★{n}") } else { n.to_string() }
+                            })
+                            .collect();
+                        board.ui.your_victory_summary = summary.join(" / ");
+                        board.ui.top3_open = true;
                     }
-                } else if outcome == Outcome::Victory && board.pure.round == MAX_ROUNDS {
-                    board.pure.champion_beaten = true;
-                    let summary: Vec<String> = board
-                        .you_lanes
-                        .iter()
-                        .filter_map(|s| s.last())
-                        .filter_map(|&e| cards.get(e).ok())
-                        .map(|(_, c)| {
-                            let n = board.defs[c.def].name;
-                            if c.awoken { format!("★{n}") } else { n.to_string() }
-                        })
-                        .collect();
-                    board.pure.your_victory_summary = summary.join(" / ");
-                    board.pure.top3_open = true;
                 }
             } else {
                 let loser = match outcome {
@@ -2266,12 +2412,10 @@ fn land_beat(
                 attacker,
                 defender,
                 damage,
-                hp_after,
                 ..
             } => {
                 let from = Vec2::new(lane_x(attacker.lane), row_y(attacker.side));
                 let to = Vec2::new(lane_x(attacker.lane), row_y(*defender));
-                board.pure.battle_hp[side_idx(*defender)] = *hp_after;
                 board.lances.push(Lance {
                     from,
                     to,
@@ -2281,8 +2425,41 @@ fn land_beat(
                     t: 0.0,
                 });
             }
-            BattleEvent::FatigueFace { side, hp_after, .. } => {
-                board.pure.battle_hp[side_idx(*side)] = *hp_after;
+            BattleEvent::PlayerDamaged {
+                side,
+                amount,
+                source,
+                ..
+            } => {
+                let from = Vec2::new(lane_x(source.lane), row_y(source.side));
+                let to = Vec2::new(lane_x(source.lane), row_y(*side));
+                board.lances.push(Lance {
+                    from,
+                    to,
+                    blocked: false,
+                    face: true,
+                    damage: *amount,
+                    t: 0.0,
+                });
+                if let Some(&ent) = board.units.get(&source.id)
+                    && let Ok((_, mut c)) = cards.get_mut(ent)
+                {
+                    c.pulse = c.pulse.max(0.8);
+                }
+            }
+            BattleEvent::PlayerHealed { amount, source, .. } if *amount > 0 => {
+                if let Some(&ent) = board.units.get(&source.id)
+                    && let Ok((_, mut c)) = cards.get_mut(ent)
+                {
+                    c.pulse = c.pulse.max(0.8);
+                }
+            }
+            BattleEvent::SteppedUp { unit, .. } => {
+                if let Some(&ent) = board.units.get(&unit.id)
+                    && let Ok((_, mut c)) = cards.get_mut(ent)
+                {
+                    c.pulse = c.pulse.max(0.75);
+                }
             }
             BattleEvent::Damaged { unit, hp_after, .. } => {
                 if let Some(&ent) = board.units.get(&unit.id)
@@ -2438,8 +2615,10 @@ pub fn spawn_summons(
                 hp: s.hp,
                 pure_prep: false,
                 hand_count: 1,
+                instance: None,
                 unit: Some(s.unit),
                 is_summon: true,
+                pulse: 1.0,
             },
         );
         board.units.insert(s.unit, entity);
@@ -2553,8 +2732,9 @@ fn rest_of(board: &Board, entity: Entity, card: &BoardCard) -> Rest {
             }
             let shown = depth.min(SHOWN_BURIED);
             return Rest {
-                // Top (depth 0) sits above; buried cards cascade downward (`+PEEK_PREP`) and behind!
-                pos: Vec2::new(lane_x(lane), YOU_PREP_Y + PEEK_PREP * shown as f32),
+                // Upward card-header peeking (Milestone 1): buried cards sit behind & upward so
+                // their actual rendered Name + PWR/HP header bands stay visibly legible above Top.
+                pos: Vec2::new(lane_x(lane), YOU_PREP_Y - PEEK_PREP * shown as f32),
                 z: REST_Z + card.rest_layer * 0.1 - BURIED_Z * depth as f32,
                 scale: PREP_LANE_SCALE,
             };
@@ -2577,8 +2757,8 @@ fn rest_of(board: &Board, entity: Entity, card: &BoardCard) -> Rest {
     }
     let shown = depth.min(SHOWN_BURIED);
     Rest {
-        // Intuitive above/below peeking: Top sits above, buried cards peek downward (`+PEEK`) behind!
-        pos: Vec2::new(lane_x(lane), row_y(side) + PEEK * shown as f32),
+        // Upward card-header peeking (Milestone 1): buried cards peek upward behind the front striker.
+        pos: Vec2::new(lane_x(lane), row_y(side) - PEEK * shown as f32),
         z: REST_Z + card.rest_layer * 0.1 - BURIED_Z * depth as f32,
         scale: 1.0,
     }
@@ -2610,6 +2790,36 @@ pub fn animate_cards(
     let cursor = windows.single().ok().zip(cam_q.single().ok());
     let mut portrait_budget = 2usize;
 
+    // Determine active curated Fusion Partner Hints for Shop, Hand, and Board cards during Prep.
+    let pure_prep = board.pure_prep();
+    let focused_awoken: Vec<String> = if pure_prep {
+        let focus_ent = board
+            .dragging
+            .as_ref()
+            .filter(|d| d.moved_far)
+            .map(|d| d.entity)
+            .or(board.hovered);
+        let from_focus = focus_ent
+            .and_then(|e| cards.get(e).ok())
+            .filter(|(_, c, _, _)| c.awoken && !board.defs[c.def].is_combined())
+            .map(|(_, c, _, _)| vec![board.defs[c.def].name.to_string()]);
+        from_focus.unwrap_or_else(|| {
+            board
+                .run
+                .owned_awoken_card_ids()
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        })
+    } else {
+        Vec::new()
+    };
+    let fuse_target_ent = match board.drop_target {
+        Some(DropTarget::Fuse(other)) => Some(other),
+        _ => None,
+    };
+    let hint_pulse = 0.65 + 0.35 * (elapsed * 4.5).sin().abs();
+
     for (entity, mut card, mut tf, mut vis) in &mut cards {
         let inspected = board.inspected == Some(entity);
         let dragged = board
@@ -2617,6 +2827,21 @@ pub fn animate_cards(
             .as_ref()
             .is_some_and(|d| d.entity == entity && d.moved_far);
         let hovered = board.hovered == Some(entity) && board.phase == Phase::Prep;
+        let is_partner_hint = pure_prep
+            && !dragged
+            && !board.defs[card.def].is_combined()
+            && matches!(
+                card.slot,
+                Slot::Shop(_) | Slot::Hand(_) | Slot::Lane(Side::You, _)
+            )
+            && focused_awoken.iter().any(|aw_name| {
+                board
+                    .run
+                    .catalog()
+                    .lookup_fusion(aw_name, board.defs[card.def].name)
+                    .is_some()
+            });
+        let is_fuse_target = fuse_target_ent == Some(entity);
         let in_play = card_visible(&board, &card);
         let gone = !card.alive || !in_play;
         let rest = rest_of(&board, entity, &card);
@@ -2699,12 +2924,12 @@ pub fn animate_cards(
         }
         card.tilt = card.tilt.lerp(goal_tilt, tilt_smooth);
 
-        let goal_energy = if inspected || dragged || card.lunge.is_some() || fanned {
+        let goal_energy = if inspected || dragged || card.lunge.is_some() || fanned || is_fuse_target {
             1.0
-        } else if hovered {
+        } else if hovered || is_partner_hint {
             0.85
         } else if card.awoken {
-            0.45 + card.pulse * 0.55
+            0.55 + card.pulse * 0.45
         } else {
             card.pulse
         };
@@ -2729,7 +2954,18 @@ pub fn animate_cards(
                 card.energy,
                 if card.is_dual { 1.0 } else { 0.0 },
             );
-            mat.fx.x = card.flash;
+            mat.fx = Vec4::new(
+                card.flash,
+                if card.awoken { 1.0 } else { 0.0 },
+                if is_fuse_target {
+                    1.0
+                } else if is_partner_hint {
+                    hint_pulse
+                } else {
+                    0.0
+                },
+                0.0,
+            );
         }
 
         let need_rebake = card.face_dirty || card.art_generation != art_gen;

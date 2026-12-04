@@ -1806,26 +1806,26 @@ fn engine_aura(id: AuraId, charges: Option<u32>, while_alive: bool) -> engine::A
     spec
 }
 
-fn engine_trigger(t: Trigger) -> Option<engine::Trigger> {
-    Some(match t {
-        Trigger::Passive
-        | Trigger::OnKill
-        | Trigger::OnShieldBlock { .. }
-        | Trigger::OnThornsHit
-        | Trigger::OnFriendlyLaneAuraFired
-        | Trigger::OnArmorReduce => return None,
+fn engine_trigger(t: Trigger) -> engine::Trigger {
+    match t {
+        Trigger::Passive => engine::Trigger::Passive,
         Trigger::StartOfBattle => engine::Trigger::StartOfBattle,
         Trigger::StartOfTurns { .. } | Trigger::StartOfSpecificTurns { .. } => {
             engine::Trigger::StartOfRound
         }
         Trigger::OnUnitStrike => engine::Trigger::OnStrike,
+        Trigger::OnKill => engine::Trigger::OnKill,
         Trigger::OnStepUp => engine::Trigger::OnStepUp,
         Trigger::LeftAllyStrikes => engine::Trigger::LeftStrikes,
         Trigger::RightAllyStrikes => engine::Trigger::RightStrikes,
         Trigger::OnDeath => engine::Trigger::OnDeath,
         Trigger::AllyDies => engine::Trigger::AllyDeath,
         Trigger::EnemyDies => engine::Trigger::EnemyDeath,
-    })
+        Trigger::OnShieldBlock { team_wide } => engine::Trigger::OnShieldBlock { team_wide },
+        Trigger::OnThornsHit => engine::Trigger::OnThornsHit,
+        Trigger::OnFriendlyLaneAuraFired => engine::Trigger::OnFriendlyLaneAuraFired,
+        Trigger::OnArmorReduce => engine::Trigger::OnArmorReduce,
+    }
 }
 
 fn engine_target(scope: Scope) -> engine::Target {
@@ -1837,7 +1837,7 @@ fn engine_target(scope: Scope) -> engine::Target {
         Scope::FrontAllyHere => engine::Target::TopOfMyLane,
         Scope::MyTeam => engine::Target::MyTeam,
         Scope::OppositeEnemy => engine::Target::Opposite,
-        Scope::OppositeEnemyBelow => engine::Target::OppositeLane,
+        Scope::OppositeEnemyBelow => engine::Target::OppositeBelow,
     }
 }
 
@@ -1853,16 +1853,32 @@ pub fn summon_card(name: &str, strikes: u32) -> Option<CardDef> {
 
 pub fn token_spec(token: Token, strikes_twice: bool) -> engine::UnitSpec {
     let c = token_card(token);
-    token_spec_with_stats(token, c.pwr, c.hp, strikes_twice)
+    token_spec_with_stats(token, c.pwr, c.hp, strikes_twice, 0)
 }
 
-fn token_spec_with_stats(token: Token, pwr: u8, hp: u8, strikes_twice: bool) -> engine::UnitSpec {
+fn token_spec_with_stats(
+    token: Token,
+    pwr: u8,
+    hp: u8,
+    strikes_twice: bool,
+    kill_enemy_hp_damage: u8,
+) -> engine::UnitSpec {
     let c = token_card(token);
-    engine::UnitSpec::new(c.name, i32::from(pwr), i32::from(hp)).strikes(if strikes_twice {
-        2
-    } else {
-        1
-    })
+    let mut spec = engine::UnitSpec::new(c.name, i32::from(pwr), i32::from(hp)).strikes(
+        if strikes_twice { 2 } else { 1 },
+    );
+    if kill_enemy_hp_damage > 0 {
+        spec = spec
+            .with(
+                engine::Trigger::OnKill,
+                engine::Effect::DamagePlayer {
+                    to: engine::TeamPlace::Theirs,
+                    amount: i32::from(kill_enemy_hp_damage),
+                },
+            )
+            .once_per_round();
+    }
+    spec
 }
 
 fn push_with_meta(
@@ -1876,11 +1892,23 @@ fn push_with_meta(
     if condition != engine::Condition::Always {
         spec = spec.when(condition);
     }
-    if let Trigger::StartOfTurns { first, last } = a.trigger {
-        spec = spec.rounds(first, last);
+    match a.trigger {
+        Trigger::StartOfTurns { first, last } => {
+            spec = spec.rounds(first, last);
+        }
+        Trigger::StartOfSpecificTurns { first, second } => {
+            spec = spec.specific_rounds(first, second);
+        }
+        _ => {}
     }
-    if a.limit == Limit::OncePerTurn {
-        spec = spec.once_per_round();
+    match a.limit {
+        Limit::Unlimited => {}
+        Limit::OncePerTurn => {
+            spec = spec.once_per_round();
+        }
+        Limit::TwicePerTurn => {
+            spec = spec.max_per_round(2);
+        }
     }
     spec
 }
@@ -1892,20 +1920,81 @@ impl CardDef {
     }
 
     /// Card in base or handcrafted Awoken form as the battle engine reads it.
-    /// Every currently supported Pure Mode trigger/target/effect maps 1-to-1; reactive
-    /// aura-consumption / destroy / steal hooks remain stored losslessly in `CardDef.abilities`
-    /// and `AwokenSpec.abilities` for Slice 4's tabletop/engine pass (see `DESIGN.md`).
+    /// Every Pure Mode trigger, target, passive, and reactive effect maps 1-to-1 into `battle.rs`.
     pub fn unit_spec_awoken(&self, awoken: bool) -> engine::UnitSpec {
         let (pwr, hp) = self.stats_for(awoken);
         let mut spec = engine::UnitSpec::new(self.name, pwr, hp);
-        for a in self.abilities_for(awoken) {
+        let abilities = self.abilities_for(awoken);
+        let mut i = 0;
+        while i < abilities.len() {
+            let a = &abilities[i];
             if let Effect::MultiStrike { times } = a.effect {
                 spec = spec.strikes(u32::from(times));
+                i += 1;
                 continue;
             }
-            let Some(trig) = engine_trigger(a.trigger) else {
+            // Pair `Damage(OppositeEnemy)` + `Damage(OppositeEnemyBelow)` on the same trigger so
+            // the unit below still takes damage even when the front enemy dies (Awoken Archer).
+            if let Effect::Damage {
+                target: Scope::OppositeEnemy,
+                amount: front,
+            } = a.effect
+                && let Some(next) = abilities.get(i + 1)
+                && next.trigger == a.trigger
+                && let Effect::Damage {
+                    target: Scope::OppositeEnemyBelow,
+                    amount: below,
+                } = next.effect
+            {
+                let trig = engine_trigger(a.trigger);
+                spec = push_with_meta(
+                    spec,
+                    trig,
+                    engine::Effect::DamageOppositeAndBelow {
+                        front: i32::from(front),
+                        below: i32::from(below),
+                    },
+                    a,
+                    engine::Condition::Always,
+                );
+                i += 2;
                 continue;
-            };
+            }
+            // Pair `AllyDies` + `EnemyDies` sharing identical `OncePerTurn` effect into a single
+            // shared `AnyDeath (1/turn)` trigger (Awoken Vampire: "When any unit dies (1/turn)").
+            if a.trigger == Trigger::AllyDies
+                && a.limit == Limit::OncePerTurn
+                && let Some(next) = abilities.get(i + 1)
+                && next.trigger == Trigger::EnemyDies
+                && next.limit == Limit::OncePerTurn
+                && next.effect == a.effect
+                && let Effect::StealBattleHp { amount } = a.effect
+            {
+                spec = push_with_meta(
+                    spec,
+                    engine::Trigger::AnyDeath,
+                    engine::Effect::DamagePlayer {
+                        to: engine::TeamPlace::Theirs,
+                        amount: i32::from(amount),
+                    },
+                    a,
+                    engine::Condition::Always,
+                );
+                spec = push_with_meta(
+                    spec,
+                    engine::Trigger::AnyDeath,
+                    engine::Effect::HealPlayer {
+                        to: engine::TeamPlace::Mine,
+                        amount: i32::from(amount),
+                    },
+                    a,
+                    engine::Condition::Always,
+                );
+                i += 2;
+                continue;
+            }
+
+            let trig = engine_trigger(a.trigger);
             match a.effect {
                 Effect::MultiStrike { .. } => unreachable!("handled above"),
                 Effect::AddLaneAura {
@@ -1915,14 +2004,18 @@ impl CardDef {
                 } => {
                     let aura_spec = engine_aura(aura, Some(u32::from(charges)), false);
                     let places: &[engine::LanePlace] = match lane {
-                        LaneTarget::Here | LaneTarget::HereAndLeft => &[engine::LanePlace::Mine],
+                        LaneTarget::Here => &[engine::LanePlace::Mine],
+                        LaneTarget::HereAndLeft => {
+                            &[engine::LanePlace::Mine, engine::LanePlace::Left]
+                        }
                         LaneTarget::HereAndAdjacent => {
                             &[engine::LanePlace::Mine, engine::LanePlace::Adjacent]
                         }
-                        LaneTarget::OppositeEnemy | LaneTarget::OppositeAndRightEnemy => {
-                            &[engine::LanePlace::Opposite]
+                        LaneTarget::OppositeEnemy => &[engine::LanePlace::Opposite],
+                        LaneTarget::OppositeAndRightEnemy => {
+                            &[engine::LanePlace::OppositeAndRight]
                         }
-                        LaneTarget::AttackerLane => &[engine::LanePlace::Opposite],
+                        LaneTarget::AttackerLane => &[engine::LanePlace::AttackerLane],
                     };
                     for &place in places {
                         spec = push_with_meta(
@@ -1937,6 +2030,49 @@ impl CardDef {
                         );
                     }
                 }
+                Effect::RechargeFriendlyAuras {
+                    charges,
+                    lane,
+                    all_lanes,
+                } => {
+                    if all_lanes {
+                        spec = push_with_meta(
+                            spec,
+                            trig,
+                            engine::Effect::RechargeFriendlyAuras {
+                                charges: u32::from(charges),
+                                place: engine::LanePlace::Mine,
+                                all_lanes: true,
+                            },
+                            a,
+                            engine::Condition::Always,
+                        );
+                    } else {
+                        let places: &[engine::LanePlace] = match lane {
+                            LaneTarget::Here => &[engine::LanePlace::Mine],
+                            LaneTarget::HereAndLeft => {
+                                &[engine::LanePlace::Mine, engine::LanePlace::Left]
+                            }
+                            LaneTarget::HereAndAdjacent => {
+                                &[engine::LanePlace::Mine, engine::LanePlace::Adjacent]
+                            }
+                            _ => &[engine::LanePlace::Mine],
+                        };
+                        for &place in places {
+                            spec = push_with_meta(
+                                spec,
+                                trig,
+                                engine::Effect::RechargeFriendlyAuras {
+                                    charges: u32::from(charges),
+                                    place,
+                                    all_lanes: false,
+                                },
+                                a,
+                                engine::Condition::Always,
+                            );
+                        }
+                    }
+                }
                 Effect::AddTeamAura { aura, while_alive } => {
                     spec = push_with_meta(
                         spec,
@@ -1945,6 +2081,24 @@ impl CardDef {
                             aura: engine_aura(aura, None, while_alive),
                             place: engine::TeamPlace::Mine,
                         },
+                        a,
+                        engine::Condition::Always,
+                    );
+                }
+                Effect::ReduceEnemyFaceStrikes { by } => {
+                    spec = push_with_meta(
+                        spec,
+                        engine::Trigger::Passive,
+                        engine::Effect::ReduceEnemyFaceStrikes { by: i32::from(by) },
+                        a,
+                        engine::Condition::Always,
+                    );
+                }
+                Effect::ThornsUsesMyPwr => {
+                    spec = push_with_meta(
+                        spec,
+                        engine::Trigger::Passive,
+                        engine::Effect::ThornsUsesMyPwr,
                         a,
                         engine::Condition::Always,
                     );
@@ -1986,13 +2140,13 @@ impl CardDef {
                         engine::Condition::Always,
                     );
                 }
-                Effect::DamageEnemyPlayerPerDeadAlly { per_dead_ally, .. } => {
+                Effect::DamageEnemyPlayerPerDeadAlly { per_dead_ally, max } => {
                     spec = push_with_meta(
                         spec,
                         trig,
-                        engine::Effect::DamagePlayer {
-                            to: engine::TeamPlace::Theirs,
-                            amount: i32::from(per_dead_ally),
+                        engine::Effect::DamagePlayerPerDeadAlly {
+                            per_dead_ally: i32::from(per_dead_ally),
+                            max: i32::from(max),
                         },
                         a,
                         engine::Condition::Always,
@@ -2036,27 +2190,33 @@ impl CardDef {
                     pwr,
                     enemy_hp_damage,
                 } => {
-                    // Gated by `WhileBuried` so an unburied Cultist never gains free PWR or burn.
                     spec = push_with_meta(
                         spec,
                         trig,
-                        engine::Effect::Buff {
-                            to: engine::Target::Me,
+                        engine::Effect::DestroyAboveAndEmpower {
                             pwr: i32::from(pwr),
-                            hp: 0,
+                            enemy_hp_damage: i32::from(enemy_hp_damage),
                         },
                         a,
                         engine::Condition::WhileBuried,
                     );
+                }
+                Effect::DestroySelf => {
                     spec = push_with_meta(
                         spec,
                         trig,
-                        engine::Effect::DamagePlayer {
-                            to: engine::TeamPlace::Theirs,
-                            amount: i32::from(enemy_hp_damage),
-                        },
+                        engine::Effect::DestroySelf,
                         a,
-                        engine::Condition::WhileBuried,
+                        engine::Condition::Always,
+                    );
+                }
+                Effect::StrikeAgain => {
+                    spec = push_with_meta(
+                        spec,
+                        trig,
+                        engine::Effect::StrikeAgain,
+                        a,
+                        engine::Condition::Always,
                     );
                 }
                 Effect::Summon {
@@ -2067,7 +2227,7 @@ impl CardDef {
                     place,
                     copy_idea,
                     strikes_twice,
-                    ..
+                    kill_enemy_hp_damage,
                 } => {
                     let inherit = if copy_idea {
                         engine::Inherit::Printed
@@ -2092,6 +2252,7 @@ impl CardDef {
                                         pwr,
                                         hp,
                                         strikes_twice,
+                                        kill_enemy_hp_damage,
                                     )),
                                     inherit,
                                     at,
@@ -2103,15 +2264,23 @@ impl CardDef {
                     }
                 }
                 Effect::CopyIdea {
-                    from, keep_mine, ..
+                    from,
+                    steal,
+                    keep_mine,
+                    max_gained,
                 } => {
                     let target = match from {
                         CopyFrom::OppositeEnemy => engine::Target::Opposite,
                         CopyFrom::LeftAlly => engine::Target::Left,
                         CopyFrom::DeadAlly => engine::Target::Subject,
                     };
-                    let mode = if keep_mine {
-                        engine::CopyMode::Append
+                    let mode = if steal {
+                        engine::CopyMode::StealPrinted
+                    } else if keep_mine {
+                        engine::CopyMode::AppendPrinted {
+                            max_gained,
+                            bind_source: from == CopyFrom::LeftAlly,
+                        }
                     } else {
                         engine::CopyMode::ReplacePrinted
                     };
@@ -2127,21 +2296,15 @@ impl CardDef {
                     spec = push_with_meta(
                         spec,
                         trig,
-                        engine::Effect::Damage {
-                            to: engine::Target::Opposite,
+                        engine::Effect::BoundLeftStrikeDamageOpposite {
                             amount: i32::from(amount),
                         },
                         a,
                         engine::Condition::Always,
                     );
                 }
-                // Preserved in `CardDef.abilities` for Slice 4's full Pure Mode engine hookup.
-                Effect::RechargeFriendlyAuras { .. }
-                | Effect::ReduceEnemyFaceStrikes { .. }
-                | Effect::ThornsUsesMyPwr
-                | Effect::DestroySelf
-                | Effect::StrikeAgain => {}
             }
+            i += 1;
         }
         spec
     }

@@ -135,7 +135,7 @@ Milestone 2 (Vertical Slice #1) builds **Pure Mode** on top of the walnut 5-lane
 - **Player-controlled lane stacking (`above` / `below`):** During prep, players freely stack cards in any of the 5 lanes with **no hard stack depth cap** (naturally balanced by Tier Budget and unopposed-lane Battle HP pressure).
   - Only the **top** card strikes and takes direct hits; every card **below** it stays protected and still triggers its idea. When the top card dies, the card directly below steps up immediately.
   - `◈` **Lane Auras** live on the lane and linger even on empty lanes.
-  - **Intuitive stack peeking:** Visual peeking matches `above` / `below` directly — the top striker sits in front and visually above, while cards `below` cascade downward behind it with legible buried-card strips (plus a clickable `+N below` fan cap so deep stacks never break the layout).
+  - **Upward card-header stack peeking (Milestone 1):** Buried cards (`below`) sit behind the front striker peeking **upward** (`PEEK = 32.0` in battle, `PEEK_PREP = 28.0` in prep) so up to 2 buried cards' real rendered **Name + PWR/HP header bands** remain visibly legible above the front card, with a clickable `+N more` fan chip positioned above the topmost peeking header and `◈` lane aura tabs tucked directly underneath the front card. Never flip stacks downward or replace buried headers with bottom text strips.
 - **4 clean spatial directions:** Cards can reference `left`, `right`, `above`, `below` (plus `opposite enemy`, `my lane`, `ally`). No gimmicky lane-linking or wiring mechanics — spatial placement and beat order are the combo engine.
 
 ### 2. 12-Round Run Loop, Economy & 10-Card Hand

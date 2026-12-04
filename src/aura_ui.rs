@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use crate::{
     battle::{AuraScope, Side},
     board::{
-        AuraPop, Board, BoardAction, BoardCard, LANCE_SECS, PEEK, PEEK_PREP, POP_SECS,
+        AuraPop, Board, BoardAction, LANCE_SECS, PEEK, PEEK_PREP, POP_SECS,
         SHOWN_BURIED, row_y,
     },
     card_ui::CardFonts,
@@ -40,9 +40,13 @@ const POP_W: f32 = 214.0;
 const POP_TOP: [f32; 2] = [498.0, 438.0];
 const POP_H: f32 = 92.0;
 
-/// The tab rows hang under each card: [You, Enemy].
-fn tab_top(side: Side, shown_buried: usize) -> f32 {
-    row_y(side) + LANE_H * 0.5 + PEEK * shown_buried as f32 + 4.0
+/// The tab rows hang tucked directly under each front card: [You, Enemy].
+fn tab_top(side: Side) -> f32 {
+    row_y(side) + LANE_H * 0.5 + 2.0
+}
+
+fn card_top(side: Side) -> f32 {
+    row_y(side) - LANE_H * 0.5
 }
 
 fn accent(def: Option<AuraVisual>) -> Color {
@@ -106,7 +110,6 @@ struct LaneUi {
     tabs_row: Entity,
     tabs: [(Entity, Entity, Entity); SHOWN_TABS],
     cap: Label,
-    buried: [Label; SHOWN_BURIED],
     more: Label,
     pop: PopUi,
 }
@@ -195,7 +198,7 @@ pub fn setup_aura_ui(mut commands: Commands, fonts: Res<CardFonts>, stage: Singl
                         row_gap: Val::Px(3.0),
                         width: Val::Px(LANE_W),
                         padding: UiRect::horizontal(Val::Px(2.0)),
-                        ..abs(left, tab_top(side, 0))
+                        ..abs(left, tab_top(side))
                     })
                     .with_children(|row| {
                         for (slot, tab) in tabs.iter_mut().enumerate() {
@@ -258,9 +261,7 @@ pub fn setup_aura_ui(mut commands: Commands, fonts: Res<CardFonts>, stage: Singl
                     })
                     .id();
 
-                let buried: [Label; SHOWN_BURIED] =
-                    std::array::from_fn(|_| chip(stage, &fonts, 11.5));
-                let more = chip(stage, &fonts, 11.5);
+                let more = chip(stage, &fonts, 12.0);
                 stage.commands_mut().entity(more.node).insert((
                     Button,
                     StackMoreChip { side, lane },
@@ -353,7 +354,6 @@ pub fn setup_aura_ui(mut commands: Commands, fonts: Res<CardFonts>, stage: Singl
                     tabs_row,
                     tabs,
                     cap: cap.unwrap(),
-                    buried,
                     more,
                     pop: PopUi {
                         root,
@@ -577,7 +577,6 @@ impl Writes {
 pub fn update_aura_ui(
     board: Res<Board>,
     refs: Res<AuraRefs>,
-    cards: Query<&BoardCard>,
     tabs: Query<(&Interaction, &AuraTab)>,
     caps: Query<(&Interaction, &AuraCap)>,
     more_chips: Query<(&Interaction, &StackMoreChip)>,
@@ -698,68 +697,31 @@ pub fn update_aura_ui(
             let pop = &ui.pop;
             let on = shown.is_some() && !fanned;
 
-            // Buried (`below`) readable footer strips & `+N below` cap chip (both Prep & Battle).
+            // `+N more` chip positioned cleanly ABOVE the topmost upward-peeking buried header
+            // (clickable to fan; yields on Your lane in battle while an aura pop-out is open).
             let depth = board.lane_stack_len(side, lane);
-            let shown_buried = depth.saturating_sub(1).min(SHOWN_BURIED);
-            let lane_scale = if pure_prep && side == Side::You {
-                PREP_LANE_SCALE
-            } else {
-                1.0
-            };
-            let peek = if pure_prep && side == Side::You {
-                PEEK_PREP
-            } else {
-                PEEK
-            };
-            let base_y = if pure_prep && side == Side::You {
-                YOU_PREP_Y
-            } else {
-                row_y(side)
-            };
-            let card_bottom = base_y + LANE_H * lane_scale * 0.5;
-            let strip_left = lane_x(lane) - LANE_W * lane_scale * 0.5 + 4.0;
-            let show_stack_ui = !fanned && !modal && board.inspected.is_none() && (fight || (pure_prep && side == Side::You));
-
-            for b_idx in 0..SHOWN_BURIED {
-                let slot_depth = b_idx + 1;
-                let label_text = if show_stack_ui && depth > slot_depth {
-                    if fight {
-                        let stack = board.table.stack(side, lane);
-                        let uid = stack[stack.len() - 1 - slot_depth];
-                        board.table.units.get(&uid).map(|u| {
-                            format!("▼ {} · {}/{}", u.name, u.pwr, u.hp)
-                        })
-                    } else {
-                        let stack = &board.you_lanes[lane];
-                        let ent = stack[stack.len() - 1 - slot_depth];
-                        cards.get(ent).ok().map(|c| {
-                            let n = board.defs[c.def].name;
-                            let star = if c.awoken { "★" } else { "" };
-                            format!("▼ {star}{n} · {}/{}", c.pwr, c.hp)
-                        })
-                    }
-                } else {
-                    None
-                };
-                let strip = &ui.buried[b_idx];
-                w.show(strip.node, label_text.is_some());
-                if let Some(txt) = label_text {
-                    w.text(strip.text, txt);
-                    w.colors.push((strip.text, PARCHMENT));
-                    w.borders.push((strip.node, BRASS_DIM));
-                    w.bgs.push((strip.node, Color::srgba(0.08, 0.06, 0.045, 0.94)));
-                    let strip_top = card_bottom + peek * (b_idx as f32) + 1.0;
-                    w.place(strip.node, strip_left, strip_top);
-                }
-            }
-
             let hidden = depth.saturating_sub(1 + SHOWN_BURIED);
-            let show_more = hidden > 0 && show_stack_ui;
+            let show_stack_ui = !fanned
+                && !modal
+                && board.inspected.is_none()
+                && (fight || (pure_prep && side == Side::You));
+            let show_more = hidden > 0 && show_stack_ui && !(fight && side == Side::You && on);
             w.show(ui.more.node, show_more);
             if show_more {
-                w.text(ui.more.text, format!("+{hidden} below · fan"));
-                let top = card_bottom + peek * SHOWN_BURIED as f32 + 2.0;
-                w.place(ui.more.node, strip_left, top);
+                w.text(ui.more.text, format!("+{hidden} more"));
+                let (chip_left, chip_top) = if pure_prep && side == Side::You {
+                    let front_top = YOU_PREP_Y - LANE_H * PREP_LANE_SCALE * 0.5;
+                    (
+                        lane_x(lane) - LANE_W * PREP_LANE_SCALE * 0.5 + 6.0,
+                        (front_top - PEEK_PREP * SHOWN_BURIED as f32 - 26.0).max(4.0),
+                    )
+                } else {
+                    (
+                        lane_x(lane) - LANE_W * 0.5 + 6.0,
+                        (card_top(side) - PEEK * SHOWN_BURIED as f32 - 26.0).max(4.0),
+                    )
+                };
+                w.place(ui.more.node, chip_left, chip_top);
                 let more_lit = more_chips
                     .iter()
                     .any(|(i, c)| c.side == side && c.lane == lane && *i != Interaction::None);
@@ -773,8 +735,8 @@ pub fn update_aura_ui(
                 ));
             }
 
-            // Place lane aura tabs cleanly below any peeking buried cards.
-            let tabs_y = tab_top(side, shown_buried) + if hidden > 0 { 22.0 } else { 0.0 };
+            // Lane aura tabs sit tucked directly under the front card (Milestone 1).
+            let tabs_y = tab_top(side);
             w.place(ui.tabs_row, lane_x(lane) - LANE_W * 0.5, tabs_y);
 
             w.show(pop.root, on);
@@ -785,7 +747,12 @@ pub fn update_aura_ui(
                 w.show(pop.badge.node, false);
                 continue;
             };
-            let pop_top = POP_TOP[s];
+            // On a stacked Your lane, lift the pop-out into the clear band above buried headers.
+            let pop_top = if side == Side::You && depth > 1 {
+                436.0
+            } else {
+                POP_TOP[s]
+            };
             w.place(pop.root, lane_x(lane) - POP_W * 0.5, pop_top);
             let (scale, alpha) = match shown {
                 Shown::One { view, pop: beat_pop } => {
@@ -999,7 +966,7 @@ pub fn update_aura_ui(
         let who = if side == Side::You { "YOUR" } else { "ENEMY" };
         w.text(
             caption.text,
-            format!("{who} LANE {} · {n} UNITS · ABOVE (TOP) → BELOW · CLICK TO CLOSE", lane + 1),
+            format!("{who} LANE {} · {n} UNITS · FRONT (ABOVE) → BEHIND (BELOW) · CLICK TO CLOSE", lane + 1),
         );
         w.place(caption.node, 960.0 - 250.0, MID_Y - 150.0);
     }

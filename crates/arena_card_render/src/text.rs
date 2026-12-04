@@ -19,6 +19,10 @@ impl<'a> FontPack<'a> {
     }
 }
 
+pub fn is_symbol_char(ch: char) -> bool {
+    matches!(ch, '◈' | '✦' | '★' | '↳' | '▲')
+}
+
 pub fn measure_str(font: &FontRef, text: &str, size: f32) -> f32 {
     let sf = font.as_scaled(PxScale::from(size));
     let mut w = 0.0f32;
@@ -30,6 +34,43 @@ pub fn measure_str(font: &FontRef, text: &str, size: f32) -> f32 {
         prev = Some(gid);
     }
     w
+}
+
+pub fn measure_str_with_symbols(fonts: &FontPack, base: &FontRef, text: &str, size: f32) -> f32 {
+    let mut total = 0.0;
+    for ch in text.chars() {
+        let (f, sz) = if is_symbol_char(ch) {
+            (&fonts.symbols, size * 0.82)
+        } else {
+            (base, size)
+        };
+        total += measure_str(f, &ch.to_string(), sz);
+    }
+    total
+}
+
+pub fn draw_text_with_symbols(
+    rgba: &mut [u8],
+    fonts: &FontPack,
+    base: &FontRef,
+    text: &str,
+    x: f32,
+    y_baseline: f32,
+    size: f32,
+    col: [u8; 3],
+    symbol_col: Option<[u8; 3]>,
+) {
+    let mut pen_x = x;
+    for ch in text.chars() {
+        let s = ch.to_string();
+        let (f, sz, c) = if is_symbol_char(ch) {
+            (&fonts.symbols, size * 0.82, symbol_col.unwrap_or(col))
+        } else {
+            (base, size, col)
+        };
+        draw_text_alpha(rgba, f, &s, pen_x, y_baseline, sz, c);
+        pen_x += measure_str(f, &s, sz);
+    }
 }
 
 pub fn draw_text_alpha(
@@ -146,7 +187,7 @@ pub fn draw_rich_text_adaptive(
             let mut total = 0.0;
             let base_f = font_for(st);
             for ch in txt.chars() {
-                let (f, sz) = if matches!(ch, '◈' | '✦' | '↳' | '▲') {
+                let (f, sz) = if is_symbol_char(ch) {
                     (&fonts.symbols, size * 0.78)
                 } else {
                     (base_f, size)
@@ -243,7 +284,7 @@ pub fn draw_rich_text_adaptive(
             let mut cx_ch = x;
             for ch in t.text.chars() {
                 let s = ch.to_string();
-                let (f, sz) = if matches!(ch, '◈' | '✦' | '↳' | '▲') {
+                let (f, sz) = if is_symbol_char(ch) {
                     (&fonts.symbols, chosen_sz * 0.78)
                 } else {
                     (base_f, chosen_sz)
