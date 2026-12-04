@@ -18,6 +18,7 @@ use crate::{
     battle::{self, AuraScope, BattleEvent, Outcome, Side, UnitId},
     card_ui::{CardArtEngine, CardFonts, CopiedIdea, RenderedCardFace},
     cards::{CardDef, ENEMY_TEAM, TOKENS, foundation_cards, summon_card, token_card},
+    forge_ui::ForgeStudio,
     layout::{
         self, CAM_Z, ENEMY_ROW_Y, LANE_H, LANE_W, LANES, PX_PER_UNIT, TRAY_SCALE, YOU_ROW_Y,
         lane_x, to_world, to_world_at, tray_x,
@@ -563,15 +564,20 @@ fn your_lane_at(world: Vec2) -> Option<usize> {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn handle_board_input(
     windows: Query<&Window>,
     cam_q: Query<(&Camera, &GlobalTransform), With<TableCamera>>,
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
+    forge: Res<ForgeStudio>,
     mut board: ResMut<Board>,
     mut cards: Query<(Entity, &mut BoardCard)>,
     mut actions: MessageWriter<BoardAction>,
 ) {
+    if forge.open {
+        return;
+    }
     if keys.just_pressed(KeyCode::Space) {
         actions.write(match board.phase {
             Phase::Prep => BoardAction::Fight,

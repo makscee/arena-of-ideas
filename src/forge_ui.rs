@@ -1,0 +1,1924 @@
+//! In-Game Bevy Portrait Forge v2 DAW Overlay (`F` key or `Forge` dock button).
+//! Styled directly from `assets/ui_tokens.json` (`arena_card_render::theme::UiTokens`),
+//! driving the exact same `ForgeSession` engine that renders cards on the tabletop.
+
+use std::time::Instant;
+
+use arena_card_render::badges::{H as CARD_H, W as CARD_W};
+use arena_card_render::forge::{
+    DistortNode, EmitterMode, FORGE_H, FORGE_W, ForgeChain, ForgePatch, ForgeSession, PrintMode,
+    WarpMode, WorldMode, reaper_patches,
+};
+use arena_card_render::frame::{CachedUnitChrome, composite_unit_forge_into};
+use arena_card_render::theme::{UiTokens, parse_hex_srgba};
+use bevy::{
+    asset::RenderAssetUsages,
+    ecs::system::SystemParam,
+    input::mouse::MouseWheel,
+    prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+    ui::UiGlobalTransform,
+};
+
+use crate::{
+    card_ui::{CardArtEngine, CardFonts},
+    cards::{CardDef, foundation_cards},
+    layout::{DESIGN_H, DESIGN_W},
+};
+
+fn hex_color(hex: &str, fallback: Color) -> Color {
+    parse_hex_srgba(hex)
+        .map(|[r, g, b, a]| Color::srgba(r, g, b, a))
+        .unwrap_or(fallback)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForgeParam {
+    Frame,
+    Thorns,
+    Twist,
+    Decay,
+    Yaw,
+    Pitch,
+    Horizon,
+    Density,
+    Backlight,
+    Crush,
+    Rim,
+    EmitInt,
+    PrintPitch,
+    PrintCut,
+    PrintWeight,
+    ChromaSplit,
+    Bloom,
+    FilmDust,
+    DistortA,
+    DistortB,
+    DistortC,
+    DistortD,
+}
+
+impl ForgeParam {
+    fn range(self, distort: Option<&DistortNode>) -> (f32, f32) {
+        match self {
+            Self::Frame => (0.55, 1.55),
+            Self::Thorns => (0.0, 1.0),
+            Self::Twist => (-0.75, 0.75),
+            Self::Decay => (0.0, 1.0),
+            Self::Yaw => (-75.0, 75.0),
+            Self::Pitch => (-45.0, 45.0),
+            Self::Horizon => (0.15, 0.85),
+            Self::Density => (0.15, 1.45),
+            Self::Backlight => (0.0, 1.2),
+            Self::Crush => (0.0, 0.85),
+            Self::Rim => (0.0, 1.6),
+            Self::EmitInt => (0.0, 1.3),
+            Self::PrintPitch => (1.0, 5.5),
+            Self::PrintCut => (-0.35, 0.35),
+            Self::PrintWeight => (0.45, 1.55),
+            Self::ChromaSplit => (0.0, 1.0),
+            Self::Bloom => (0.0, 1.0),
+            Self::FilmDust => (0.0, 1.0),
+            Self::DistortA => match distort {
+                Some(DistortNode::ScanTear { .. }) => (2.0, 18.0),
+                Some(DistortNode::EchoCascade { .. }) => (1.0, 7.0),
+                Some(DistortNode::FieldWarp { .. }) => (0.0, 1.0),
+                Some(DistortNode::Scatter { .. }) => (0.0, 1.0),
+                None => (0.0, 1.0),
+            },
+            Self::DistortB => match distort {
+                Some(DistortNode::ScanTear { .. }) => (0.0, 1.0),
+                Some(DistortNode::EchoCascade { .. }) => (0.1, 1.2),
+                Some(DistortNode::FieldWarp { .. }) => (0.3, 2.2),
+                Some(DistortNode::Scatter { .. }) => (0.0, 1.0),
+                None => (0.0, 1.0),
+            },
+            Self::DistortC => match distort {
+                Some(DistortNode::ScanTear { .. }) => (0.0, 1.0),
+                Some(DistortNode::EchoCascade { .. }) => (-180.0, 180.0),
+                Some(DistortNode::Scatter { .. }) => (0.0, 1.0),
+                _ => (0.0, 1.0),
+            },
+            Self::DistortD => (0.0, 1.0),
+        }
+    }
+
+    fn get(self, c: &ForgeChain, d_idx: usize) -> f32 {
+        match self {
+            Self::Frame => c.subject.scale,
+            Self::Thorns => c.subject.thorns,
+            Self::Twist => c.subject.twist,
+            Self::Decay => c.subject.decay,
+            Self::Yaw => c.subject.yaw,
+            Self::Pitch => c.subject.pitch,
+            Self::Horizon => c.world.horizon,
+            Self::Density => c.world.density,
+            Self::Backlight => c.world.backlight,
+            Self::Crush => c.light.crush,
+            Self::Rim => c.light.rim,
+            Self::EmitInt => c.light.emit_int,
+            Self::PrintPitch => c.print.pitch,
+            Self::PrintCut => c.print.cut,
+            Self::PrintWeight => c.print.weight,
+            Self::ChromaSplit => c.grade.split,
+            Self::Bloom => c.grade.bloom,
+            Self::FilmDust => c.grade.dust,
+            Self::DistortA => match c.distort.get(d_idx) {
+                Some(DistortNode::ScanTear { bands, .. }) => *bands,
+                Some(DistortNode::EchoCascade { count, .. }) => *count,
+                Some(DistortNode::FieldWarp { amount, .. }) => *amount,
+                Some(DistortNode::Scatter { spread, .. }) => *spread,
+                None => 0.0,
+            },
+            Self::DistortB => match c.distort.get(d_idx) {
+                Some(DistortNode::ScanTear { shear, .. }) => *shear,
+                Some(DistortNode::EchoCascade { drift, .. }) => *drift,
+                Some(DistortNode::FieldWarp { scale, .. }) => *scale,
+                Some(DistortNode::Scatter { edge_bias, .. }) => *edge_bias,
+                None => 0.0,
+            },
+            Self::DistortC => match c.distort.get(d_idx) {
+                Some(DistortNode::ScanTear { jagged, .. }) => *jagged,
+                Some(DistortNode::EchoCascade { angle, .. }) => *angle,
+                Some(DistortNode::Scatter { burn, .. }) => *burn,
+                _ => 0.0,
+            },
+            Self::DistortD => match c.distort.get(d_idx) {
+                Some(DistortNode::EchoCascade { heat, .. }) => *heat,
+                _ => 0.0,
+            },
+        }
+    }
+
+    fn set(self, c: &mut ForgeChain, d_idx: usize, val: f32) {
+        let (lo, hi) = self.range(c.distort.get(d_idx));
+        let v = val.clamp(lo, hi);
+        match self {
+            Self::Frame => c.subject.scale = v,
+            Self::Thorns => c.subject.thorns = v,
+            Self::Twist => c.subject.twist = v,
+            Self::Decay => c.subject.decay = v,
+            Self::Yaw => c.subject.yaw = v,
+            Self::Pitch => c.subject.pitch = v,
+            Self::Horizon => c.world.horizon = v,
+            Self::Density => c.world.density = v,
+            Self::Backlight => c.world.backlight = v,
+            Self::Crush => c.light.crush = v,
+            Self::Rim => c.light.rim = v,
+            Self::EmitInt => c.light.emit_int = v,
+            Self::PrintPitch => c.print.pitch = v,
+            Self::PrintCut => c.print.cut = v,
+            Self::PrintWeight => c.print.weight = v,
+            Self::ChromaSplit => c.grade.split = v,
+            Self::Bloom => c.grade.bloom = v,
+            Self::FilmDust => c.grade.dust = v,
+            Self::DistortA => match c.distort.get_mut(d_idx) {
+                Some(DistortNode::ScanTear { bands, .. }) => *bands = v.round(),
+                Some(DistortNode::EchoCascade { count, .. }) => *count = v.round(),
+                Some(DistortNode::FieldWarp { amount, .. }) => *amount = v,
+                Some(DistortNode::Scatter { spread, .. }) => *spread = v,
+                None => {}
+            },
+            Self::DistortB => match c.distort.get_mut(d_idx) {
+                Some(DistortNode::ScanTear { shear, .. }) => *shear = v,
+                Some(DistortNode::EchoCascade { drift, .. }) => *drift = v,
+                Some(DistortNode::FieldWarp { scale, .. }) => *scale = v,
+                Some(DistortNode::Scatter { edge_bias, .. }) => *edge_bias = v,
+                None => {}
+            },
+            Self::DistortC => match c.distort.get_mut(d_idx) {
+                Some(DistortNode::ScanTear { jagged, .. }) => *jagged = v,
+                Some(DistortNode::EchoCascade { angle, .. }) => *angle = v.round(),
+                Some(DistortNode::Scatter { burn, .. }) => *burn = v,
+                _ => {}
+            },
+            Self::DistortD => {
+                if let Some(DistortNode::EchoCascade { heat, .. }) = c.distort.get_mut(d_idx) {
+                    *heat = v;
+                }
+            }
+        }
+    }
+
+    fn format_val(self, v: f32, distort: Option<&DistortNode>) -> String {
+        match self {
+            Self::Frame => format!("{v:.2}×"),
+            Self::Yaw | Self::Pitch => format!("{v:+.0}°"),
+            Self::Twist | Self::PrintCut => format!("{:+.0}", v * 100.0),
+            Self::PrintPitch => format!("{v:.1}px"),
+            Self::DistortA => match distort {
+                Some(DistortNode::ScanTear { .. } | DistortNode::EchoCascade { .. }) => {
+                    format!("{v:.0}")
+                }
+                _ => format!("{:.0}%", v * 100.0),
+            },
+            Self::DistortB => match distort {
+                Some(DistortNode::FieldWarp { .. }) => format!("{v:.1}"),
+                _ => format!("{:.0}%", v * 100.0),
+            },
+            Self::DistortC => match distort {
+                Some(DistortNode::EchoCascade { .. }) => format!("{v:.0}°"),
+                _ => format!("{:.0}%", v * 100.0),
+            },
+            _ => {
+                let (lo, hi) = self.range(distort);
+                let pct = ((v - lo) / (hi - lo).max(1e-5) * 100.0).round();
+                format!("{pct:.0}%")
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DistortKind {
+    ScanTear,
+    EchoCascade,
+    FieldWarp,
+    Scatter,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModuleSlot {
+    Subject,
+    World,
+    Light,
+    Print,
+    Grade,
+    ActiveDistort,
+}
+
+#[derive(Component, Clone)]
+pub enum ForgeBtn {
+    Close,
+    Save,
+    Inspect,
+    ResetPose,
+    SelectCard(usize),
+    LoadPatch(usize),
+    WorldMode(WorldMode),
+    Emitter(EmitterMode),
+    PrintMode(PrintMode),
+    WarpMode(WarpMode),
+    Ramp(String),
+    ToggleBypass(ModuleSlot),
+    AddDistort(DistortKind),
+    SelectDistort(usize),
+    RemoveActiveDistort,
+}
+
+#[derive(Component)]
+pub struct ForgeOverlayRoot;
+
+#[derive(Component)]
+pub struct ForgeHeroWell;
+
+#[derive(Component)]
+pub struct ForgeLampPad;
+
+#[derive(Component)]
+pub struct ForgeLampDot;
+
+#[derive(Component, Clone, Copy)]
+pub struct ForgeSlider(pub ForgeParam);
+
+#[derive(Component, Clone, Copy)]
+pub struct ForgeSliderFill(pub ForgeParam);
+
+#[derive(Component, Clone, Copy)]
+pub struct ForgeSliderVal(pub ForgeParam);
+
+#[derive(Component, Clone, Copy)]
+pub struct ForgeSliderLabel(pub ForgeParam);
+
+#[derive(Component, Clone, Copy)]
+pub struct ForgeDistortRow(pub usize);
+
+#[derive(Component)]
+pub struct ForgeStatusText;
+
+#[derive(Component)]
+pub struct ForgeCardBadge;
+
+#[derive(Component)]
+pub struct ForgeChainText;
+
+#[derive(Component)]
+pub struct ForgeDistortTitle;
+
+#[derive(Component)]
+pub struct ForgeWarpRow;
+
+#[derive(Component, Clone, Copy)]
+pub struct ForgeBypassLed(pub ModuleSlot);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DragMode {
+    None,
+    Orbit,
+    Lamp,
+    Slider(ForgeParam),
+}
+
+#[derive(Resource)]
+pub struct ForgeStudio {
+    pub open: bool,
+    pub cards: Vec<CardDef>,
+    pub card_idx: usize,
+    pub patches: Vec<ForgePatch>,
+    pub active_patch: Option<usize>,
+    pub chain: ForgeChain,
+    pub active_distort: usize,
+    pub inspect_normals: bool,
+    pub dirty: bool,
+    pub card_chrome_dirty: bool,
+    pub status_msg: String,
+    pub last_render_ms: f32,
+    pub last_tris: usize,
+    pub portrait_img: Handle<Image>,
+    pub card_img: Handle<Image>,
+    chrome: Option<CachedUnitChrome>,
+    session: ForgeSession,
+    drag: DragMode,
+    drag_start_pos: Vec2,
+    drag_start_yaw: f32,
+    drag_start_pitch: f32,
+}
+
+impl ForgeStudio {
+    pub fn active_card(&self) -> &CardDef {
+        &self.cards[self.card_idx]
+    }
+}
+
+pub fn setup_forge_ui(
+    mut commands: Commands,
+    fonts: Res<CardFonts>,
+    art: Res<CardArtEngine>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let cards = foundation_cards();
+    let card_idx = cards
+        .iter()
+        .position(|c| c.recipe_id == "reaper")
+        .unwrap_or(0);
+    let patches = reaper_patches();
+    let initial_chain = art
+        .forge_chain_for(cards[card_idx].recipe_id)
+        .unwrap_or_else(|| patches[0].chain.clone());
+
+    let portrait_img = images.add(Image::new(
+        Extent3d {
+            width: FORGE_W as u32,
+            height: FORGE_H as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        vec![0u8; FORGE_W * FORGE_H * 4],
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    ));
+    let card_img = images.add(Image::new(
+        Extent3d {
+            width: CARD_W as u32,
+            height: CARD_H as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        vec![0u8; CARD_W * CARD_H * 4],
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    ));
+
+    let tokens = &art.ui_tokens;
+    let c_plate = hex_color(&tokens.surfaces.plate_bottom, Color::srgb(0.05, 0.04, 0.07));
+    let c_plate_hi = hex_color(&tokens.surfaces.plate_top, Color::srgb(0.08, 0.07, 0.11));
+    let c_well = hex_color(&tokens.surfaces.well, Color::srgb(0.024, 0.02, 0.032));
+    let c_distort = hex_color(&tokens.surfaces.distort_top, Color::srgb(0.10, 0.06, 0.10));
+    let c_ink_hi = hex_color(&tokens.inks.hi, Color::srgb(0.93, 0.91, 0.95));
+    let c_ink_mid = hex_color(&tokens.inks.mid, Color::srgb(0.65, 0.62, 0.71));
+    let c_ink_dim = hex_color(&tokens.inks.dim, Color::srgb(0.44, 0.40, 0.50));
+    let c_brass = hex_color(&tokens.inks.brass, Color::srgb(0.72, 0.60, 0.38));
+    let c_accent = hex_color(
+        tokens.ramps.first().map_or("#9a5cff", |r| r.accent.as_str()),
+        Color::srgb(0.60, 0.36, 1.0),
+    );
+    let c_line = Color::srgba(0.93, 0.91, 0.95, 0.14);
+    let c_brass_dim = Color::srgba(0.72, 0.60, 0.38, 0.34);
+
+    let session = art.make_forge_session(&initial_chain);
+    let chrome = Some(art.bake_preview_chrome(&cards[card_idx]));
+
+    commands.insert_resource(ForgeStudio {
+        open: false,
+        cards: cards.clone(),
+        card_idx,
+        patches: patches.clone(),
+        active_patch: Some(0),
+        chain: initial_chain,
+        active_distort: 0,
+        inspect_normals: false,
+        dirty: true,
+        card_chrome_dirty: false,
+        status_msg: "Drag portrait to orbit · Drag bars or lamp pad to sculpt · F toggles Forge"
+            .into(),
+        last_render_ms: 0.0,
+        last_tris: 0,
+        portrait_img: portrait_img.clone(),
+        card_img: card_img.clone(),
+        chrome,
+        session,
+        drag: DragMode::None,
+        drag_start_pos: Vec2::ZERO,
+        drag_start_yaw: 0.0,
+        drag_start_pitch: 0.0,
+    });
+
+    // Helper closures for clean DAW primitives
+    let spawn_slider = |parent: &mut ChildSpawnerCommands,
+                        param: ForgeParam,
+                        label: &str,
+                        row_marker: Option<usize>,
+                        in_row: bool| {
+        let node = if in_row {
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(3.0),
+                flex_grow: 1.0,
+                flex_basis: Val::Px(0.0),
+                min_width: Val::Px(0.0),
+                ..default()
+            }
+        } else {
+            Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(3.0),
+                width: Val::Percent(100.0),
+                ..default()
+            }
+        };
+        let mut e = parent.spawn(node);
+        if let Some(rm) = row_marker {
+            e.insert(ForgeDistortRow(rm));
+        }
+        e.with_children(|col| {
+            col.spawn(Node {
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                ..default()
+            })
+            .with_children(|hdr| {
+                hdr.spawn((
+                    ForgeSliderLabel(param),
+                    Text::new(label),
+                    fonts.font(&fonts.serif_bold, 11.5),
+                    TextColor(c_ink_mid),
+                ));
+                hdr.spawn((
+                    ForgeSliderVal(param),
+                    Text::new("0%"),
+                    fonts.font(&fonts.serif_regular, 11.5),
+                    TextColor(c_brass),
+                ));
+            });
+            col.spawn((
+                Button,
+                ForgeSlider(param),
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Px(11.0),
+                    border: UiRect::all(Val::Px(1.0)),
+                    border_radius: BorderRadius::all(Val::Px(3.0)),
+                    overflow: Overflow::clip(),
+                    ..default()
+                },
+                BackgroundColor(c_well),
+                BorderColor::all(c_line),
+            ))
+            .with_children(|track| {
+                track.spawn((
+                    ForgeSliderFill(param),
+                    Node {
+                        width: Val::Percent(50.0),
+                        height: Val::Percent(100.0),
+                        ..default()
+                    },
+                    BackgroundColor(c_accent),
+                ));
+            });
+        });
+    };
+
+    let spawn_pill = |parent: &mut ChildSpawnerCommands, btn: ForgeBtn, label: &str| {
+        parent
+            .spawn((
+                Button,
+                btn,
+                Node {
+                    padding: UiRect::axes(Val::Px(9.0), Val::Px(5.0)),
+                    border: UiRect::all(Val::Px(1.0)),
+                    border_radius: BorderRadius::all(Val::Px(4.0)),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(c_well),
+                BorderColor::all(c_line),
+            ))
+            .with_children(|b| {
+                b.spawn((
+                    Text::new(label),
+                    fonts.font(&fonts.serif_bold, 11.5),
+                    TextColor(c_ink_mid),
+                ));
+            });
+    };
+
+    let spawn_mod_header = |parent: &mut ChildSpawnerCommands,
+                            slot: ModuleSlot,
+                            title: &str,
+                            tag: &str,
+                            title_marker: bool,
+                            removable: bool| {
+        parent
+            .spawn(Node {
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                padding: UiRect::bottom(Val::Px(6.0)),
+                border: UiRect::bottom(Val::Px(1.0)),
+                width: Val::Percent(100.0),
+                ..default()
+            })
+            .insert(BorderColor::all(c_line))
+            .with_children(|row| {
+                row.spawn(Node {
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(7.0),
+                    ..default()
+                })
+                .with_children(|left| {
+                    left.spawn((
+                        Button,
+                        ForgeBtn::ToggleBypass(slot),
+                        Node {
+                            width: Val::Px(15.0),
+                            height: Val::Px(15.0),
+                            border: UiRect::all(Val::Px(1.0)),
+                            border_radius: BorderRadius::all(Val::Px(8.0)),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            ..default()
+                        },
+                        BackgroundColor(c_well),
+                        BorderColor::all(c_brass_dim),
+                    ))
+                    .with_children(|pwr| {
+                        pwr.spawn((
+                            ForgeBypassLed(slot),
+                            Node {
+                                width: Val::Px(7.0),
+                                height: Val::Px(7.0),
+                                border_radius: BorderRadius::all(Val::Px(4.0)),
+                                ..default()
+                            },
+                            BackgroundColor(c_accent),
+                        ));
+                    });
+                    let mut t = left.spawn((
+                        Text::new(title),
+                        fonts.font(&fonts.serif_bold, 15.0),
+                        TextColor(c_ink_hi),
+                    ));
+                    if title_marker {
+                        t.insert(ForgeDistortTitle);
+                    }
+                });
+                row.spawn(Node {
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(6.0),
+                    ..default()
+                })
+                .with_children(|right| {
+                    right.spawn((
+                        Text::new(tag),
+                        fonts.font(&fonts.serif_regular, 10.5),
+                        TextColor(c_ink_dim),
+                    ));
+                    if removable {
+                        right
+                            .spawn((
+                                Button,
+                                ForgeBtn::RemoveActiveDistort,
+                                Node {
+                                    padding: UiRect::axes(Val::Px(6.0), Val::Px(1.0)),
+                                    border: UiRect::all(Val::Px(1.0)),
+                                    border_radius: BorderRadius::all(Val::Px(3.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(c_well),
+                                BorderColor::all(c_line),
+                            ))
+                            .with_children(|x| {
+                                x.spawn((
+                                    Text::new("×"),
+                                    fonts.font(&fonts.serif_bold, 12.0),
+                                    TextColor(c_ink_mid),
+                                ));
+                            });
+                    }
+                });
+            });
+    };
+
+    // Root full-screen overlay centered inside 1920×1080 design coordinates
+    commands
+        .spawn((
+            ForgeOverlayRoot,
+            GlobalZIndex(50),
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                top: Val::Px(0.0),
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.02, 0.016, 0.032, 0.90)),
+            Visibility::Hidden,
+        ))
+        .with_children(|overlay| {
+            // Main Obsidian Instrument Shell
+            overlay
+                .spawn((
+                    Node {
+                        width: Val::Px((DESIGN_W - 100.0).min(1820.0)),
+                        height: Val::Px((DESIGN_H - 48.0).min(1020.0)),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(8.0),
+                        padding: UiRect::all(Val::Px(12.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        border_radius: BorderRadius::all(Val::Px(8.0)),
+                        overflow: Overflow::clip(),
+                        ..default()
+                    },
+                    BackgroundColor(c_plate),
+                    BorderColor::all(c_brass_dim),
+                ))
+                .with_children(|shell| {
+                    // 1) TOP BAR: Brand + Card Picker + Save/Inspect/Close
+                    shell
+                        .spawn((
+                            Node {
+                                width: Val::Percent(100.0),
+                                justify_content: JustifyContent::SpaceBetween,
+                                align_items: AlignItems::Center,
+                                column_gap: Val::Px(10.0),
+                                padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
+                                border: UiRect::all(Val::Px(1.0)),
+                                border_radius: BorderRadius::all(Val::Px(6.0)),
+                                ..default()
+                            },
+                            BackgroundColor(c_plate_hi),
+                            BorderColor::all(c_line),
+                        ))
+                        .with_children(|top| {
+                            top.spawn(Node {
+                                align_items: AlignItems::Center,
+                                column_gap: Val::Px(12.0),
+                                ..default()
+                            })
+                            .with_children(|left| {
+                                left.spawn((
+                                    Text::new("PORTRAIT FORGE"),
+                                    fonts.font(&fonts.serif_bold, 19.0),
+                                    TextColor(c_ink_hi),
+                                ));
+                                left.spawn((
+                                    ForgeCardBadge,
+                                    Text::new("Reaper · Violet"),
+                                    fonts.font(&fonts.serif_regular, 13.0),
+                                    TextColor(c_brass),
+                                ));
+                            });
+
+                            // Quick Card Switcher (foundation roster)
+                            top.spawn(Node {
+                                align_items: AlignItems::Center,
+                                column_gap: Val::Px(4.0),
+                                flex_wrap: FlexWrap::Wrap,
+                                ..default()
+                            })
+                            .with_children(|row| {
+                                for (i, c) in cards.iter().enumerate() {
+                                    spawn_pill(row, ForgeBtn::SelectCard(i), c.name);
+                                }
+                            });
+
+                            top.spawn(Node {
+                                align_items: AlignItems::Center,
+                                column_gap: Val::Px(6.0),
+                                ..default()
+                            })
+                            .with_children(|actions| {
+                                spawn_pill(actions, ForgeBtn::Inspect, "Normals");
+                                spawn_pill(actions, ForgeBtn::ResetPose, "Reset");
+                                spawn_pill(actions, ForgeBtn::Save, "Save JSON");
+                                spawn_pill(actions, ForgeBtn::Close, "Close (F)");
+                            });
+                        });
+
+                    // 2) PATCH PRESET STRIP
+                    shell
+                        .spawn((
+                            Node {
+                                width: Val::Percent(100.0),
+                                justify_content: JustifyContent::SpaceBetween,
+                                align_items: AlignItems::Center,
+                                padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
+                                border: UiRect::all(Val::Px(1.0)),
+                                border_radius: BorderRadius::all(Val::Px(6.0)),
+                                ..default()
+                            },
+                            BackgroundColor(c_plate_hi),
+                            BorderColor::all(c_line),
+                        ))
+                        .with_children(|row| {
+                            row.spawn(Node {
+                                align_items: AlignItems::Center,
+                                column_gap: Val::Px(6.0),
+                                ..default()
+                            })
+                            .with_children(|pstrip| {
+                                pstrip.spawn((
+                                    Text::new("PATCHES"),
+                                    fonts.font(&fonts.serif_bold, 11.5),
+                                    TextColor(c_brass),
+                                ));
+                                for (i, p) in patches.iter().enumerate() {
+                                    spawn_pill(pstrip, ForgeBtn::LoadPatch(i), &p.name);
+                                }
+                            });
+
+                            row.spawn((
+                                ForgeStatusText,
+                                Text::new("Ready"),
+                                fonts.font(&fonts.serif_regular, 11.5),
+                                TextColor(c_ink_mid),
+                            ));
+                        });
+
+                    // 3) MAIN BODY: Left Stage + Right 2x3 DAW Rack
+                    shell
+                        .spawn(Node {
+                            width: Val::Percent(100.0),
+                            flex_grow: 1.0,
+                            min_height: Val::Px(0.0),
+                            column_gap: Val::Px(10.0),
+                            ..default()
+                        })
+                        .with_children(|body| {
+                            // LEFT STAGE COLUMN
+                            body.spawn(Node {
+                                width: Val::Px(640.0),
+                                height: Val::Percent(100.0),
+                                flex_direction: FlexDirection::Column,
+                                row_gap: Val::Px(8.0),
+                                ..default()
+                            })
+                            .with_children(|stage| {
+                                // Hero 516x332 interactive canvas
+                                stage
+                                    .spawn((
+                                        Button,
+                                        ForgeHeroWell,
+                                        Node {
+                                            width: Val::Px(640.0),
+                                            height: Val::Px(412.0),
+                                            padding: Val::Px(5.0).into(),
+                                            border: UiRect::all(Val::Px(1.0)),
+                                            border_radius: BorderRadius::all(Val::Px(6.0)),
+                                            justify_content: JustifyContent::Center,
+                                            align_items: AlignItems::Center,
+                                            flex_shrink: 0.0,
+                                            ..default()
+                                        },
+                                        BackgroundColor(c_well),
+                                        BorderColor::all(c_brass_dim),
+                                    ))
+                                    .with_children(|well| {
+                                        well.spawn((
+                                            ImageNode::new(portrait_img.clone()),
+                                            Node {
+                                                width: Val::Percent(100.0),
+                                                height: Val::Percent(100.0),
+                                                ..default()
+                                            },
+                                        ));
+                                    });
+
+                                // Bottom left: Live Card Frame + Signal Chain & Distort Stacker
+                                stage
+                                    .spawn(Node {
+                                        width: Val::Percent(100.0),
+                                        flex_grow: 1.0,
+                                        min_height: Val::Px(0.0),
+                                        column_gap: Val::Px(8.0),
+                                        ..default()
+                                    })
+                                    .with_children(|bot| {
+                                        // Real 640x896 game card preview
+                                        bot.spawn((
+                                            Node {
+                                                width: Val::Px(246.0),
+                                                height: Val::Percent(100.0),
+                                                padding: UiRect::all(Val::Px(6.0)),
+                                                border: UiRect::all(Val::Px(1.0)),
+                                                border_radius: BorderRadius::all(Val::Px(6.0)),
+                                                justify_content: JustifyContent::Center,
+                                                align_items: AlignItems::Center,
+                                                flex_shrink: 0.0,
+                                                ..default()
+                                            },
+                                            BackgroundColor(c_plate_hi),
+                                            BorderColor::all(c_line),
+                                        ))
+                                        .with_children(|slot| {
+                                            slot.spawn((
+                                                ImageNode::new(card_img.clone()),
+                                                Node {
+                                                    width: Val::Px(224.0),
+                                                    height: Val::Px(314.0),
+                                                    ..default()
+                                                },
+                                            ));
+                                        });
+
+                                        // Signal Chain & Stackable Distort Adder
+                                        bot.spawn((
+                                            Node {
+                                                flex_grow: 1.0,
+                                                height: Val::Percent(100.0),
+                                                flex_direction: FlexDirection::Column,
+                                                row_gap: Val::Px(9.0),
+                                                padding: UiRect::all(Val::Px(10.0)),
+                                                border: UiRect::all(Val::Px(1.0)),
+                                                border_radius: BorderRadius::all(Val::Px(6.0)),
+                                                ..default()
+                                            },
+                                            BackgroundColor(c_plate_hi),
+                                            BorderColor::all(c_line),
+                                        ))
+                                        .with_children(|sig| {
+                                            sig.spawn((
+                                                Text::new("SIGNAL CHAIN · 3D PREFIX CACHED"),
+                                                fonts.font(&fonts.serif_bold, 11.5),
+                                                TextColor(c_brass),
+                                            ));
+                                            sig.spawn((
+                                                ForgeChainText,
+                                                Text::new(
+                                                    "Subject | 3D Buf > World > Light > [Scatter] > Print > Grade",
+                                                ),
+                                                fonts.font(&fonts.serif_regular, 12.0),
+                                                TextColor(c_ink_hi),
+                                            ));
+
+                                            sig.spawn((
+                                                Text::new("SELECT DISTORT SLOT (0–3)"),
+                                                fonts.font(&fonts.serif_bold, 11.0),
+                                                TextColor(c_ink_dim),
+                                            ));
+                                            sig.spawn(Node {
+                                                column_gap: Val::Px(5.0),
+                                                flex_wrap: FlexWrap::Wrap,
+                                                row_gap: Val::Px(5.0),
+                                                ..default()
+                                            })
+                                            .with_children(|slots| {
+                                                for idx in 0..4 {
+                                                    spawn_pill(
+                                                        slots,
+                                                        ForgeBtn::SelectDistort(idx),
+                                                        &format!("Slot {}", idx + 1),
+                                                    );
+                                                }
+                                            });
+
+                                            sig.spawn((
+                                                Text::new("STACK + DISTORT NODE"),
+                                                fonts.font(&fonts.serif_bold, 11.0),
+                                                TextColor(c_ink_dim),
+                                            ));
+                                            sig.spawn(Node {
+                                                column_gap: Val::Px(6.0),
+                                                row_gap: Val::Px(6.0),
+                                                flex_wrap: FlexWrap::Wrap,
+                                                ..default()
+                                            })
+                                            .with_children(|add_row| {
+                                                spawn_pill(
+                                                    add_row,
+                                                    ForgeBtn::AddDistort(DistortKind::ScanTear),
+                                                    "+ Scan Tear",
+                                                );
+                                                spawn_pill(
+                                                    add_row,
+                                                    ForgeBtn::AddDistort(DistortKind::EchoCascade),
+                                                    "+ Echo Cascade",
+                                                );
+                                                spawn_pill(
+                                                    add_row,
+                                                    ForgeBtn::AddDistort(DistortKind::FieldWarp),
+                                                    "+ Field Warp",
+                                                );
+                                                spawn_pill(
+                                                    add_row,
+                                                    ForgeBtn::AddDistort(DistortKind::Scatter),
+                                                    "+ Scatter",
+                                                );
+                                            });
+                                        });
+                                    });
+                            });
+
+                            // RIGHT 2x3 DAW INSTRUMENT RACK
+                            body.spawn(Node {
+                                flex_grow: 1.0,
+                                height: Val::Percent(100.0),
+                                min_height: Val::Px(0.0),
+                                display: Display::Grid,
+                                grid_template_columns: vec![
+                                    RepeatedGridTrack::fr(1, 1.0),
+                                    RepeatedGridTrack::fr(1, 1.0),
+                                ],
+                                grid_template_rows: vec![
+                                    RepeatedGridTrack::fr(1, 1.0),
+                                    RepeatedGridTrack::fr(1, 1.0),
+                                    RepeatedGridTrack::fr(1, 1.0),
+                                ],
+                                column_gap: Val::Px(8.0),
+                                row_gap: Val::Px(8.0),
+                                ..default()
+                            })
+                            .with_children(|rack| {
+                                // MODULE 1: SUBJECT (compact 2-column slider grid so all 3 rack rows fit cleanly!)
+                                rack.spawn((
+                                    Node {
+                                        flex_direction: FlexDirection::Column,
+                                        row_gap: Val::Px(7.0),
+                                        padding: UiRect::all(Val::Px(10.0)),
+                                        border: UiRect::all(Val::Px(1.0)),
+                                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(c_plate_hi),
+                                    BorderColor::all(c_line),
+                                ))
+                                .with_children(|m| {
+                                    spawn_mod_header(
+                                        m,
+                                        ModuleSlot::Subject,
+                                        "Subject",
+                                        "3D MESH",
+                                        false,
+                                        false,
+                                    );
+                                    for pair in [
+                                        [(ForgeParam::Frame, "FRAME"), (ForgeParam::Thorns, "THORNS")],
+                                        [(ForgeParam::Twist, "TWIST"), (ForgeParam::Decay, "DECAY")],
+                                        [(ForgeParam::Yaw, "YAW"), (ForgeParam::Pitch, "PITCH")],
+                                    ] {
+                                        m.spawn(Node {
+                                            flex_direction: FlexDirection::Row,
+                                            column_gap: Val::Px(12.0),
+                                            width: Val::Percent(100.0),
+                                            ..default()
+                                        })
+                                        .with_children(|r| {
+                                            spawn_slider(r, pair[0].0, pair[0].1, None, true);
+                                            spawn_slider(r, pair[1].0, pair[1].1, None, true);
+                                        });
+                                    }
+                                });
+
+                                // MODULE 2: WORLD
+                                rack.spawn((
+                                    Node {
+                                        flex_direction: FlexDirection::Column,
+                                        row_gap: Val::Px(8.0),
+                                        padding: UiRect::all(Val::Px(11.0)),
+                                        border: UiRect::all(Val::Px(1.0)),
+                                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(c_plate_hi),
+                                    BorderColor::all(c_line),
+                                ))
+                                .with_children(|m| {
+                                    spawn_mod_header(
+                                        m,
+                                        ModuleSlot::World,
+                                        "World",
+                                        "BACKDROP",
+                                        false,
+                                        false,
+                                    );
+                                    m.spawn(Node {
+                                        column_gap: Val::Px(5.0),
+                                        row_gap: Val::Px(5.0),
+                                        flex_wrap: FlexWrap::Wrap,
+                                        ..default()
+                                    })
+                                    .with_children(|modes| {
+                                        spawn_pill(
+                                            modes,
+                                            ForgeBtn::WorldMode(WorldMode::EclipseSea),
+                                            "Eclipse",
+                                        );
+                                        spawn_pill(
+                                            modes,
+                                            ForgeBtn::WorldMode(WorldMode::PhosphorDrift),
+                                            "Mist",
+                                        );
+                                        spawn_pill(
+                                            modes,
+                                            ForgeBtn::WorldMode(WorldMode::Cathedral),
+                                            "Cathedral",
+                                        );
+                                        spawn_pill(
+                                            modes,
+                                            ForgeBtn::WorldMode(WorldMode::Vortex),
+                                            "Vortex",
+                                        );
+                                        spawn_pill(
+                                            modes,
+                                            ForgeBtn::WorldMode(WorldMode::Void),
+                                            "Void",
+                                        );
+                                    });
+                                    spawn_slider(m, ForgeParam::Horizon, "HORIZON", None, false);
+                                    spawn_slider(m, ForgeParam::Density, "DENSITY", None, false);
+                                    spawn_slider(m, ForgeParam::Backlight, "BACKLIGHT", None, false);
+                                });
+
+                                // MODULE 3: LIGHT (Interactive 2D Lamp Pad + Sliders + Emitters)
+                                rack.spawn((
+                                    Node {
+                                        flex_direction: FlexDirection::Column,
+                                        row_gap: Val::Px(8.0),
+                                        padding: UiRect::all(Val::Px(11.0)),
+                                        border: UiRect::all(Val::Px(1.0)),
+                                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(c_plate_hi),
+                                    BorderColor::all(c_line),
+                                ))
+                                .with_children(|m| {
+                                    spawn_mod_header(
+                                        m,
+                                        ModuleSlot::Light,
+                                        "Light",
+                                        "CHIAROSCURO",
+                                        false,
+                                        false,
+                                    );
+                                    m.spawn(Node {
+                                        column_gap: Val::Px(10.0),
+                                        align_items: AlignItems::Center,
+                                        width: Val::Percent(100.0),
+                                        ..default()
+                                    })
+                                    .with_children(|row| {
+                                        // 2D Lamp Orb Pad
+                                        row.spawn((
+                                            Button,
+                                            ForgeLampPad,
+                                            Node {
+                                                width: Val::Px(104.0),
+                                                height: Val::Px(104.0),
+                                                border: UiRect::all(Val::Px(1.0)),
+                                                border_radius: BorderRadius::all(Val::Px(52.0)),
+                                                flex_shrink: 0.0,
+                                                ..default()
+                                            },
+                                            BackgroundColor(c_well),
+                                            BorderColor::all(c_brass_dim),
+                                        ))
+                                        .with_children(|pad| {
+                                            pad.spawn((
+                                                ForgeLampDot,
+                                                Node {
+                                                    position_type: PositionType::Absolute,
+                                                    left: Val::Px(46.0),
+                                                    top: Val::Px(46.0),
+                                                    width: Val::Px(12.0),
+                                                    height: Val::Px(12.0),
+                                                    border: UiRect::all(Val::Px(2.0)),
+                                                    border_radius: BorderRadius::all(Val::Px(6.0)),
+                                                    ..default()
+                                                },
+                                                BackgroundColor(c_accent),
+                                                BorderColor::all(c_ink_hi),
+                                            ));
+                                        });
+
+                                        row.spawn(Node {
+                                            flex_grow: 1.0,
+                                            flex_direction: FlexDirection::Column,
+                                            row_gap: Val::Px(7.0),
+                                            ..default()
+                                        })
+                                        .with_children(|col| {
+                                            spawn_slider(col, ForgeParam::Crush, "BLACK CRUSH", None, false);
+                                            spawn_slider(col, ForgeParam::Rim, "RIM EDGE", None, false);
+                                            spawn_slider(col, ForgeParam::EmitInt, "EMIT INT", None, false);
+                                        });
+                                    });
+
+                                    m.spawn(Node {
+                                        column_gap: Val::Px(5.0),
+                                        flex_wrap: FlexWrap::Wrap,
+                                        ..default()
+                                    })
+                                    .with_children(|em| {
+                                        spawn_pill(em, ForgeBtn::Emitter(EmitterMode::Eyes), "Soul Eyes");
+                                        spawn_pill(em, ForgeBtn::Emitter(EmitterMode::Godray), "God Ray");
+                                        spawn_pill(em, ForgeBtn::Emitter(EmitterMode::Blade), "Blade");
+                                        spawn_pill(em, ForgeBtn::Emitter(EmitterMode::Off), "Off");
+                                    });
+                                });
+
+                                // MODULE 4: PRINT
+                                rack.spawn((
+                                    Node {
+                                        flex_direction: FlexDirection::Column,
+                                        row_gap: Val::Px(8.0),
+                                        padding: UiRect::all(Val::Px(11.0)),
+                                        border: UiRect::all(Val::Px(1.0)),
+                                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(c_plate_hi),
+                                    BorderColor::all(c_line),
+                                ))
+                                .with_children(|m| {
+                                    spawn_mod_header(
+                                        m,
+                                        ModuleSlot::Print,
+                                        "Print",
+                                        "SURFACE INK",
+                                        false,
+                                        false,
+                                    );
+                                    m.spawn(Node {
+                                        column_gap: Val::Px(5.0),
+                                        row_gap: Val::Px(5.0),
+                                        flex_wrap: FlexWrap::Wrap,
+                                        ..default()
+                                    })
+                                    .with_children(|modes| {
+                                        spawn_pill(modes, ForgeBtn::PrintMode(PrintMode::Stipple), "Stipple");
+                                        spawn_pill(modes, ForgeBtn::PrintMode(PrintMode::Halftone), "Halftone");
+                                        spawn_pill(modes, ForgeBtn::PrintMode(PrintMode::Contour), "Contour");
+                                        spawn_pill(modes, ForgeBtn::PrintMode(PrintMode::Mezzotint), "Mezzotint");
+                                        spawn_pill(modes, ForgeBtn::PrintMode(PrintMode::Filaments), "Filaments");
+                                    });
+                                    spawn_slider(m, ForgeParam::PrintPitch, "PITCH", None, false);
+                                    spawn_slider(m, ForgeParam::PrintCut, "INK CUT", None, false);
+                                    spawn_slider(m, ForgeParam::PrintWeight, "WEIGHT", None, false);
+                                });
+
+                                // MODULE 5: GRADE (6 Visual Risograph Ramp Swatches + Analog Sliders)
+                                rack.spawn((
+                                    Node {
+                                        flex_direction: FlexDirection::Column,
+                                        row_gap: Val::Px(8.0),
+                                        padding: UiRect::all(Val::Px(11.0)),
+                                        border: UiRect::all(Val::Px(1.0)),
+                                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(c_plate_hi),
+                                    BorderColor::all(c_line),
+                                ))
+                                .with_children(|m| {
+                                    spawn_mod_header(
+                                        m,
+                                        ModuleSlot::Grade,
+                                        "Grade",
+                                        "RISOGRAPH",
+                                        false,
+                                        false,
+                                    );
+                                    m.spawn(Node {
+                                        display: Display::Grid,
+                                        grid_template_columns: vec![
+                                            RepeatedGridTrack::fr(1, 1.0),
+                                            RepeatedGridTrack::fr(1, 1.0),
+                                            RepeatedGridTrack::fr(1, 1.0),
+                                        ],
+                                        column_gap: Val::Px(5.0),
+                                        row_gap: Val::Px(5.0),
+                                        width: Val::Percent(100.0),
+                                        ..default()
+                                    })
+                                    .with_children(|rg| {
+                                        for ramp in &tokens.ramps {
+                                            rg.spawn((
+                                                Button,
+                                                ForgeBtn::Ramp(ramp.id.clone()),
+                                                Node {
+                                                    flex_direction: FlexDirection::Column,
+                                                    row_gap: Val::Px(3.0),
+                                                    padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
+                                                    border: UiRect::all(Val::Px(1.0)),
+                                                    border_radius: BorderRadius::all(Val::Px(4.0)),
+                                                    ..default()
+                                                },
+                                                BackgroundColor(c_well),
+                                                BorderColor::all(c_line),
+                                            ))
+                                            .with_children(|rb| {
+                                                // Multi-stop swatch strip
+                                                rb.spawn(Node {
+                                                    width: Val::Percent(100.0),
+                                                    height: Val::Px(6.0),
+                                                    ..default()
+                                                })
+                                                .with_children(|bar| {
+                                                    for &(_, [r, g, b]) in &ramp.stops {
+                                                        bar.spawn((
+                                                            Node {
+                                                                flex_grow: 1.0,
+                                                                height: Val::Percent(100.0),
+                                                                ..default()
+                                                            },
+                                                            BackgroundColor(Color::srgb(
+                                                                r as f32 / 255.0,
+                                                                g as f32 / 255.0,
+                                                                b as f32 / 255.0,
+                                                            )),
+                                                        ));
+                                                    }
+                                                });
+                                                rb.spawn((
+                                                    Text::new(&ramp.name),
+                                                    fonts.font(&fonts.serif_regular, 10.5),
+                                                    TextColor(c_ink_mid),
+                                                ));
+                                            });
+                                        }
+                                    });
+                                    m.spawn(Node {
+                                        flex_direction: FlexDirection::Row,
+                                        column_gap: Val::Px(10.0),
+                                        width: Val::Percent(100.0),
+                                        ..default()
+                                    })
+                                    .with_children(|gsliders| {
+                                        spawn_slider(gsliders, ForgeParam::ChromaSplit, "SPLIT", None, true);
+                                        spawn_slider(gsliders, ForgeParam::Bloom, "BLOOM", None, true);
+                                        spawn_slider(gsliders, ForgeParam::FilmDust, "DUST", None, true);
+                                    });
+                                });
+
+                                // MODULE 6: ACTIVE DISTORT MODULE
+                                rack.spawn((
+                                    Node {
+                                        flex_direction: FlexDirection::Column,
+                                        row_gap: Val::Px(8.0),
+                                        padding: UiRect::all(Val::Px(11.0)),
+                                        border: UiRect::all(Val::Px(1.0)),
+                                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(c_distort),
+                                    BorderColor::all(Color::srgba(1.0, 0.30, 0.49, 0.38)),
+                                ))
+                                .with_children(|m| {
+                                    spawn_mod_header(
+                                        m,
+                                        ModuleSlot::ActiveDistort,
+                                        "Scatter",
+                                        "DISTORT",
+                                        true,
+                                        true,
+                                    );
+                                    m.spawn((
+                                        ForgeWarpRow,
+                                        Node {
+                                            column_gap: Val::Px(5.0),
+                                            display: Display::None,
+                                            ..default()
+                                        },
+                                    ))
+                                    .with_children(|wr| {
+                                        spawn_pill(wr, ForgeBtn::WarpMode(WarpMode::Curl), "Curl Melt");
+                                        spawn_pill(wr, ForgeBtn::WarpMode(WarpMode::Swirl), "Swirl");
+                                        spawn_pill(wr, ForgeBtn::WarpMode(WarpMode::Ripple), "Ripple");
+                                    });
+                                    spawn_slider(m, ForgeParam::DistortA, "SPREAD", Some(0), false);
+                                    spawn_slider(m, ForgeParam::DistortB, "EDGE BIAS", Some(1), false);
+                                    spawn_slider(m, ForgeParam::DistortC, "BURN", Some(2), false);
+                                    spawn_slider(m, ForgeParam::DistortD, "HEAT SHIFT", Some(3), false);
+                                });
+                            });
+                        });
+                });
+        });
+}
+
+fn node_uv(
+    cursor_logical: Vec2,
+    scale_factor: f32,
+    gt: &UiGlobalTransform,
+    comp: &ComputedNode,
+) -> Option<Vec2> {
+    let size = comp.size();
+    if size.x <= 1.0 || size.y <= 1.0 {
+        return None;
+    }
+    let pos_phys = cursor_logical * scale_factor;
+    let center = gt.translation;
+    let min = center - size * 0.5;
+    let uv = (pos_phys - min) / size;
+    Some(uv)
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn handle_forge_input(
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut wheel: MessageReader<MouseWheel>,
+    windows: Query<&Window>,
+    mut forge: ResMut<ForgeStudio>,
+    mut art: ResMut<CardArtEngine>,
+    btns: Query<(&Interaction, &ForgeBtn), Changed<Interaction>>,
+    hero_q: Query<(&Interaction, &UiGlobalTransform, &ComputedNode), With<ForgeHeroWell>>,
+    lamp_q: Query<(&Interaction, &UiGlobalTransform, &ComputedNode), With<ForgeLampPad>>,
+    sliders_q: Query<(&Interaction, &ForgeSlider, &UiGlobalTransform, &ComputedNode)>,
+) {
+    if keys.just_pressed(KeyCode::KeyF) {
+        forge.open = !forge.open;
+        if forge.open {
+            forge.dirty = true;
+        }
+    }
+    if forge.open && keys.just_pressed(KeyCode::Escape) {
+        forge.open = false;
+    }
+    if !forge.open {
+        forge.drag = DragMode::None;
+        return;
+    }
+
+    // 1) Discrete button presses
+    for (interaction, btn) in &btns {
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+        match btn {
+            ForgeBtn::Close => {
+                forge.open = false;
+            }
+            ForgeBtn::Inspect => {
+                forge.inspect_normals = !forge.inspect_normals;
+                forge.dirty = true;
+            }
+            ForgeBtn::ResetPose => {
+                let pose = forge
+                    .active_patch
+                    .and_then(|i| forge.patches.get(i))
+                    .map(|p| (p.chain.subject.yaw, p.chain.subject.pitch, p.chain.subject.scale));
+                if let Some((yaw, pitch, scale)) = pose {
+                    forge.chain.subject.yaw = yaw;
+                    forge.chain.subject.pitch = pitch;
+                    forge.chain.subject.scale = scale;
+                } else {
+                    forge.chain.subject.yaw = 10.0;
+                    forge.chain.subject.pitch = 4.0;
+                    forge.chain.subject.scale = 1.02;
+                }
+                forge.dirty = true;
+            }
+            ForgeBtn::Save => {
+                let id = forge.active_card().recipe_id.to_string();
+                let name = forge.active_card().name;
+                let chain = forge.chain.clone();
+                match art.save_forge_chain(&id, chain) {
+                    Ok(_) => {
+                        forge.status_msg =
+                            format!("Saved {name} → assets/cards/forge_recipes.json (live on board)");
+                    }
+                    Err(e) => {
+                        forge.status_msg = format!("Save error: {e}");
+                    }
+                }
+            }
+            ForgeBtn::SelectCard(idx) => {
+                if *idx < forge.cards.len() {
+                    forge.card_idx = *idx;
+                    let id = forge.cards[*idx].recipe_id;
+                    if let Some(existing) = art.forge_chain_for(id) {
+                        forge.chain = existing;
+                        forge.active_patch = None;
+                    }
+                    forge.session = art.make_forge_session(&forge.chain);
+                    forge.active_distort = 0;
+                    forge.card_chrome_dirty = true;
+                    forge.dirty = true;
+                    forge.status_msg = format!("Editing {}", forge.cards[*idx].name);
+                }
+            }
+            ForgeBtn::LoadPatch(idx) => {
+                if let Some(p) = forge.patches.get(*idx).cloned() {
+                    forge.chain = p.chain;
+                    forge.active_patch = Some(*idx);
+                    forge.active_distort = 0;
+                    forge.dirty = true;
+                    forge.status_msg = format!("Loaded patch · {}", p.name);
+                }
+            }
+            ForgeBtn::WorldMode(m) => {
+                forge.chain.world.mode = *m;
+                forge.active_patch = None;
+                forge.dirty = true;
+            }
+            ForgeBtn::Emitter(e) => {
+                forge.chain.light.emitter = *e;
+                forge.active_patch = None;
+                forge.dirty = true;
+            }
+            ForgeBtn::PrintMode(pm) => {
+                forge.chain.print.mode = *pm;
+                forge.active_patch = None;
+                forge.dirty = true;
+            }
+            ForgeBtn::WarpMode(wm) => {
+                let idx = forge.active_distort;
+                if let Some(DistortNode::FieldWarp { mode, .. }) = forge.chain.distort.get_mut(idx)
+                {
+                    *mode = *wm;
+                    forge.dirty = true;
+                }
+            }
+            ForgeBtn::Ramp(id) => {
+                forge.chain.grade.ramp = id.clone();
+                forge.active_patch = None;
+                forge.dirty = true;
+            }
+            ForgeBtn::ToggleBypass(slot) => {
+                match slot {
+                    ModuleSlot::Subject => forge.chain.subject.bypass = !forge.chain.subject.bypass,
+                    ModuleSlot::World => forge.chain.world.bypass = !forge.chain.world.bypass,
+                    ModuleSlot::Light => forge.chain.light.bypass = !forge.chain.light.bypass,
+                    ModuleSlot::Print => forge.chain.print.bypass = !forge.chain.print.bypass,
+                    ModuleSlot::Grade => forge.chain.grade.bypass = !forge.chain.grade.bypass,
+                    ModuleSlot::ActiveDistort => {
+                        let idx = forge.active_distort;
+                        if let Some(d) = forge.chain.distort.get_mut(idx) {
+                            match d {
+                                DistortNode::ScanTear { bypass, .. }
+                                | DistortNode::EchoCascade { bypass, .. }
+                                | DistortNode::FieldWarp { bypass, .. }
+                                | DistortNode::Scatter { bypass, .. } => *bypass = !*bypass,
+                            }
+                        }
+                    }
+                }
+                forge.dirty = true;
+            }
+            ForgeBtn::AddDistort(kind) => {
+                let node = match kind {
+                    DistortKind::ScanTear => DistortNode::ScanTear {
+                        bands: 6.0,
+                        shear: 0.54,
+                        jagged: 0.56,
+                        bypass: false,
+                    },
+                    DistortKind::EchoCascade => DistortNode::EchoCascade {
+                        count: 4.0,
+                        drift: 0.56,
+                        angle: 48.0,
+                        scale_step: 0.22,
+                        heat: 0.88,
+                        bypass: false,
+                    },
+                    DistortKind::FieldWarp => DistortNode::FieldWarp {
+                        mode: WarpMode::Curl,
+                        amount: 0.26,
+                        scale: 1.0,
+                        bypass: false,
+                    },
+                    DistortKind::Scatter => DistortNode::Scatter {
+                        spread: 0.24,
+                        edge_bias: 0.84,
+                        burn: 0.36,
+                        bypass: false,
+                    },
+                };
+                forge.chain.distort.push(node);
+                forge.active_distort = forge.chain.distort.len().saturating_sub(1);
+                forge.active_patch = None;
+                forge.dirty = true;
+            }
+            ForgeBtn::SelectDistort(idx) => {
+                if *idx < forge.chain.distort.len() {
+                    forge.active_distort = *idx;
+                }
+            }
+            ForgeBtn::RemoveActiveDistort => {
+                let idx = forge.active_distort;
+                if idx < forge.chain.distort.len() {
+                    forge.chain.distort.remove(idx);
+                    forge.active_distort = forge.active_distort.min(forge.chain.distort.len().saturating_sub(1));
+                    forge.dirty = true;
+                }
+            }
+        }
+    }
+
+    // 2) Continuous direct manipulation: portrait orbit, lamp pad, drag sliders
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let sf = window.scale_factor();
+    let cursor = window.cursor_position();
+
+    if mouse.just_released(MouseButton::Left) {
+        forge.drag = DragMode::None;
+    }
+
+    if mouse.just_pressed(MouseButton::Left)
+        && let Some(cpos) = cursor
+    {
+        if let Ok((inter, _, _)) = hero_q.single()
+            && *inter == Interaction::Pressed
+        {
+            forge.drag = DragMode::Orbit;
+            forge.drag_start_pos = cpos;
+            forge.drag_start_yaw = forge.chain.subject.yaw;
+            forge.drag_start_pitch = forge.chain.subject.pitch;
+        } else if let Ok((inter, _, _)) = lamp_q.single()
+            && *inter == Interaction::Pressed
+        {
+            forge.drag = DragMode::Lamp;
+        } else {
+            for (inter, slider, _, _) in &sliders_q {
+                if *inter == Interaction::Pressed {
+                    forge.drag = DragMode::Slider(slider.0);
+                    break;
+                }
+            }
+        }
+    }
+
+    if mouse.pressed(MouseButton::Left)
+        && let Some(cpos) = cursor
+    {
+        match forge.drag {
+            DragMode::None => {}
+            DragMode::Orbit => {
+                let d = cpos - forge.drag_start_pos;
+                forge.chain.subject.yaw = (forge.drag_start_yaw + d.x * 0.40).clamp(-75.0, 75.0);
+                forge.chain.subject.pitch = (forge.drag_start_pitch + d.y * 0.30).clamp(-45.0, 45.0);
+                forge.dirty = true;
+            }
+            DragMode::Lamp => {
+                if let Ok((_, gt, comp)) = lamp_q.single()
+                    && let Some(uv) = node_uv(cpos, sf, gt, comp)
+                {
+                    let mut nx = (uv.x - 0.5) * 2.15;
+                    let mut ny = -(uv.y - 0.5) * 2.15;
+                    let l = nx.hypot(ny);
+                    if l > 1.08 {
+                        nx = nx / l * 1.08;
+                        ny = ny / l * 1.08;
+                    }
+                    forge.chain.light.lx = nx;
+                    forge.chain.light.ly = ny;
+                    forge.dirty = true;
+                }
+            }
+            DragMode::Slider(param) => {
+                for (_, slider, gt, comp) in &sliders_q {
+                    if slider.0 == param
+                        && let Some(uv) = node_uv(cpos, sf, gt, comp)
+                    {
+                        let d_idx = forge.active_distort;
+                        let (lo, hi) = param.range(forge.chain.distort.get(d_idx));
+                        let val = lo + uv.x.clamp(0.0, 1.0) * (hi - lo);
+                        param.set(&mut forge.chain, d_idx, val);
+                        forge.dirty = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    // Scroll wheel zoom on Hero well
+    for ev in wheel.read() {
+        if let Ok((inter, _, _)) = hero_q.single()
+            && *inter != Interaction::None
+        {
+            let factor = if ev.y > 0.0 { 1.05 } else { 0.95 };
+            forge.chain.subject.scale = (forge.chain.subject.scale * factor).clamp(0.55, 1.55);
+            forge.dirty = true;
+        }
+    }
+}
+
+#[derive(SystemParam)]
+pub struct ForgeUiNodes<'w, 's> {
+    badge_q: Query<'w, 's, Entity, With<ForgeCardBadge>>,
+    status_q: Query<'w, 's, Entity, With<ForgeStatusText>>,
+    chain_q: Query<'w, 's, Entity, With<ForgeChainText>>,
+    dtitle_q: Query<'w, 's, Entity, With<ForgeDistortTitle>>,
+    warp_row_q: Query<'w, 's, Entity, With<ForgeWarpRow>>,
+    lamp_dot_q: Query<'w, 's, Entity, With<ForgeLampDot>>,
+    fills_q: Query<'w, 's, (Entity, &'static ForgeSliderFill)>,
+    vals_q: Query<'w, 's, (Entity, &'static ForgeSliderVal)>,
+    lbls_q: Query<'w, 's, (Entity, &'static ForgeSliderLabel)>,
+    drows_q: Query<'w, 's, (Entity, &'static ForgeDistortRow)>,
+    leds_q: Query<'w, 's, (Entity, &'static ForgeBypassLed)>,
+    btns_q: Query<'w, 's, (Entity, &'static ForgeBtn)>,
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn update_forge_ui(
+    mut forge: ResMut<ForgeStudio>,
+    mut art: ResMut<CardArtEngine>,
+    mut images: ResMut<Assets<Image>>,
+    mut root_vis: Query<&mut Visibility, With<ForgeOverlayRoot>>,
+    mut texts: Query<&mut Text>,
+    mut nodes: Query<&mut Node>,
+    mut bgs: Query<&mut BackgroundColor>,
+    mut borders: Query<&mut BorderColor>,
+    ui: ForgeUiNodes,
+) {
+    if let Ok(mut vis) = root_vis.single_mut() {
+        let want = if forge.open {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        if *vis != want {
+            *vis = want;
+        }
+    }
+    if !forge.open {
+        return;
+    }
+
+    if forge.card_chrome_dirty {
+        let def = forge.active_card().clone();
+        forge.chrome = Some(art.bake_preview_chrome(&def));
+        forge.card_chrome_dirty = false;
+    }
+
+    // Re-render portrait + card preview + live tabletop card whenever dirty!
+    if forge.dirty {
+        let t0 = Instant::now();
+        let chain = forge.chain.clone();
+        let inspect = forge.inspect_normals;
+        let (rgba, tris) = if inspect {
+            (
+                forge.session.render_normals_rgba(&chain, 0.0).to_vec(),
+                forge.last_tris,
+            )
+        } else {
+            let (slice, stats) = forge.session.render_rgba(&chain, 0.0);
+            (slice.to_vec(), stats.tri_count)
+        };
+        forge.last_render_ms = t0.elapsed().as_secs_f32() * 1000.0;
+        forge.last_tris = tris;
+        forge.dirty = false;
+
+        if let Some(img) = images.get_mut(&forge.portrait_img)
+            && let Some(data) = img.data.as_mut()
+            && data.len() == rgba.len()
+        {
+            data.copy_from_slice(&rgba);
+        }
+        if let Some(chrome) = forge.chrome.as_ref()
+            && let Some(img) = images.get_mut(&forge.card_img)
+            && let Some(data) = img.data.as_mut()
+            && data.len() == chrome.base_rgba.len()
+        {
+            data.copy_from_slice(&chrome.base_rgba);
+            let _ = composite_unit_forge_into(data, chrome, &rgba);
+        }
+        // Push live edit to matching tabletop cards immediately!
+        let recipe_id = forge.active_card().recipe_id.to_string();
+        if art.forge_catalog.cards.contains_key(&recipe_id) {
+            art.set_forge_chain_live(&recipe_id, chain);
+        }
+    }
+
+    // Active ramp accent color from UiTokens
+    let tokens: &UiTokens = &art.ui_tokens;
+    let ramp = tokens
+        .ramp(&forge.chain.grade.ramp)
+        .or_else(|| tokens.ramps.first());
+    let c_accent = ramp
+        .map(|r| hex_color(&r.accent, Color::srgb(0.60, 0.36, 1.0)))
+        .unwrap_or(Color::srgb(0.60, 0.36, 1.0));
+    let c_accent_hi = ramp
+        .map(|r| hex_color(&r.accent_hi, Color::srgb(0.86, 1.0, 0.58)))
+        .unwrap_or(Color::srgb(0.86, 1.0, 0.58));
+    let c_well = hex_color(&tokens.surfaces.well, Color::srgb(0.024, 0.02, 0.032));
+    let c_line = Color::srgba(0.93, 0.91, 0.95, 0.14);
+
+    // Header badge & status telemetry
+    if let Ok(e) = ui.badge_q.single()
+        && let Ok(mut t) = texts.get_mut(e)
+    {
+        let c = forge.active_card();
+        let next = format!("{} · {} · {:.1}ms ({} tris)", c.name, c.primary.id(), forge.last_render_ms, forge.last_tris);
+        if t.0 != next {
+            t.0 = next;
+        }
+    }
+    if let Ok(e) = ui.status_q.single()
+        && let Ok(mut t) = texts.get_mut(e)
+        && t.0 != forge.status_msg
+    {
+        t.0 = forge.status_msg.clone();
+    }
+
+    // Signal chain readout
+    if let Ok(e) = ui.chain_q.single()
+        && let Ok(mut t) = texts.get_mut(e)
+    {
+        let mut parts = vec!["Subject | 3D Buf".to_string(), "World".into(), "Light".into()];
+        for (i, d) in forge.chain.distort.iter().enumerate() {
+            let nm = match d {
+                DistortNode::ScanTear { .. } => "Scan Tear",
+                DistortNode::EchoCascade { .. } => "Echo",
+                DistortNode::FieldWarp { .. } => "Warp",
+                DistortNode::Scatter { .. } => "Scatter",
+            };
+            if i == forge.active_distort {
+                parts.push(format!("[{nm}]"));
+            } else {
+                parts.push(nm.into());
+            }
+        }
+        parts.push("Print".into());
+        parts.push("Grade".into());
+        let s = parts.join(" > ");
+        if t.0 != s {
+            t.0 = s;
+        }
+    }
+
+    // Active Distort module title & labels
+    let active_d = forge.chain.distort.get(forge.active_distort);
+    if let Ok(e) = ui.dtitle_q.single()
+        && let Ok(mut t) = texts.get_mut(e)
+    {
+        let title = match active_d {
+            Some(DistortNode::ScanTear { .. }) => "Scan Tear",
+            Some(DistortNode::EchoCascade { .. }) => "Echo Cascade",
+            Some(DistortNode::FieldWarp { .. }) => "Field Warp",
+            Some(DistortNode::Scatter { .. }) => "Scatter",
+            None => "No Distort Active",
+        };
+        if t.0 != title {
+            t.0 = title.to_string();
+        }
+    }
+    if let Ok(e) = ui.warp_row_q.single()
+        && let Ok(mut n) = nodes.get_mut(e)
+    {
+        n.display = if matches!(active_d, Some(DistortNode::FieldWarp { .. })) {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
+
+    let (d_labels, d_count): ([&str; 4], usize) = match active_d {
+        Some(DistortNode::ScanTear { .. }) => (["BANDS", "SHEAR", "JAGGED", ""], 3),
+        Some(DistortNode::EchoCascade { .. }) => (["ECHOES", "DRIFT", "ANGLE", "HEAT SHIFT"], 4),
+        Some(DistortNode::FieldWarp { .. }) => (["AMOUNT", "SCALE", "", ""], 2),
+        Some(DistortNode::Scatter { .. }) => (["SPREAD", "EDGE BIAS", "BURN", ""], 3),
+        None => (["", "", "", ""], 0),
+    };
+    for (e, row) in &ui.drows_q {
+        if let Ok(mut n) = nodes.get_mut(e) {
+            n.display = if row.0 < d_count {
+                Display::Flex
+            } else {
+                Display::None
+            };
+        }
+    }
+    for (e, lbl) in &ui.lbls_q {
+        let want = match lbl.0 {
+            ForgeParam::DistortA => Some(d_labels[0]),
+            ForgeParam::DistortB => Some(d_labels[1]),
+            ForgeParam::DistortC => Some(d_labels[2]),
+            ForgeParam::DistortD => Some(d_labels[3]),
+            _ => None,
+        };
+        if let Some(w) = want
+            && let Ok(mut t) = texts.get_mut(e)
+            && t.0 != w
+        {
+            t.0 = w.to_string();
+        }
+    }
+
+    // Lamp orb reticle position
+    if let Ok(e) = ui.lamp_dot_q.single() {
+        if let Ok(mut n) = nodes.get_mut(e) {
+            let x = (52.0 + forge.chain.light.lx * 42.0 - 6.0).clamp(4.0, 88.0);
+            let y = (52.0 - forge.chain.light.ly * 42.0 - 6.0).clamp(4.0, 88.0);
+            n.left = Val::Px(x);
+            n.top = Val::Px(y);
+        }
+        if let Ok(mut bg) = bgs.get_mut(e) {
+            bg.0 = c_accent_hi;
+        }
+    }
+
+    // Slider fills & value readouts
+    let d_idx = forge.active_distort;
+    for (e, fill) in &ui.fills_q {
+        let v = fill.0.get(&forge.chain, d_idx);
+        let (lo, hi) = fill.0.range(active_d);
+        let pct = ((v - lo) / (hi - lo).max(1e-5)).clamp(0.0, 1.0) * 100.0;
+        if let Ok(mut n) = nodes.get_mut(e) {
+            n.width = Val::Percent(pct);
+        }
+        if let Ok(mut bg) = bgs.get_mut(e) {
+            bg.0 = c_accent;
+        }
+    }
+    for (e, val) in &ui.vals_q {
+        let v = val.0.get(&forge.chain, d_idx);
+        let s = val.0.format_val(v, active_d);
+        if let Ok(mut t) = texts.get_mut(e)
+            && t.0 != s
+        {
+            t.0 = s;
+        }
+    }
+
+    // Bypass LEDs
+    for (e, led) in &ui.leds_q {
+        let bypassed = match led.0 {
+            ModuleSlot::Subject => forge.chain.subject.bypass,
+            ModuleSlot::World => forge.chain.world.bypass,
+            ModuleSlot::Light => forge.chain.light.bypass,
+            ModuleSlot::Print => forge.chain.print.bypass,
+            ModuleSlot::Grade => forge.chain.grade.bypass,
+            ModuleSlot::ActiveDistort => match active_d {
+                Some(
+                    DistortNode::ScanTear { bypass, .. }
+                    | DistortNode::EchoCascade { bypass, .. }
+                    | DistortNode::FieldWarp { bypass, .. }
+                    | DistortNode::Scatter { bypass, .. },
+                ) => *bypass,
+                None => true,
+            },
+        };
+        if let Ok(mut bg) = bgs.get_mut(e) {
+            bg.0 = if bypassed {
+                Color::srgb(0.24, 0.22, 0.28)
+            } else {
+                c_accent_hi
+            };
+        }
+    }
+
+    // Active button borders / fills
+    for (e, btn) in &ui.btns_q {
+        let active = match btn {
+            ForgeBtn::SelectCard(i) => *i == forge.card_idx,
+            ForgeBtn::LoadPatch(i) => forge.active_patch == Some(*i),
+            ForgeBtn::WorldMode(m) => forge.chain.world.mode == *m,
+            ForgeBtn::Emitter(em) => forge.chain.light.emitter == *em,
+            ForgeBtn::PrintMode(pm) => forge.chain.print.mode == *pm,
+            ForgeBtn::WarpMode(wm) => matches!(active_d, Some(DistortNode::FieldWarp { mode, .. }) if mode == wm),
+            ForgeBtn::Ramp(id) => forge.chain.grade.ramp == *id,
+            ForgeBtn::Inspect => forge.inspect_normals,
+            ForgeBtn::SelectDistort(i) => *i == forge.active_distort && *i < forge.chain.distort.len(),
+            _ => false,
+        };
+        if let Ok(mut b) = borders.get_mut(e) {
+            *b = BorderColor::all(if active { c_accent } else { c_line });
+        }
+        if let Ok(mut bg) = bgs.get_mut(e) {
+            bg.0 = if active {
+                c_accent.with_alpha(0.22)
+            } else {
+                c_well
+            };
+        }
+    }
+}

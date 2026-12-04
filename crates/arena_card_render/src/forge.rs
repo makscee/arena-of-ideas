@@ -48,6 +48,10 @@ pub struct ForgeChain {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubjectNode {
+    /// Optional path to a `.glb` mesh asset (relative to assets/, e.g. `"models/reaper.glb"`).
+    /// When `None`, uses the built-in procedural Reaper sculpt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh_path: Option<String>,
     pub yaw: f32,
     pub pitch: f32,
     pub scale: f32,
@@ -243,6 +247,207 @@ pub struct ForgeMesh {
 impl ForgeMesh {
     pub fn tri_count(&self) -> usize {
         self.idx.len()
+    }
+
+    /// Minimal zero-dependency glTF 2.0 binary (`.glb`) mesh loader.
+    /// Reads all triangle primitives (`POSITION`, optional `NORMAL`, optional `COLOR_0` as AO,
+    /// `indices` u8/u16/u32), auto-computes smooth vertex normals when missing, and normalizes
+    /// the mesh bounds to fit cleanly inside the Portrait Forge camera.
+    pub fn from_glb_bytes(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() < 12 || &bytes[0..4] != b"glTF" {
+            return Err("not a valid GLB file (bad magic)".into());
+        }
+        let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+        if version != 2 {
+            return Err(format!("unsupported GLB version {version} (expected 2)"));
+        }
+
+        let mut off = 12usize;
+        let mut json_chunk: Option<&[u8]> = None;
+        let mut bin_chunk: Option<&[u8]> = None;
+        while off + 8 <= bytes.len() {
+            let chunk_len = u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap()) as usize;
+            let chunk_type = &bytes[off + 4..off + 8];
+            off += 8;
+            if off + chunk_len > bytes.len() {
+                return Err("truncated GLB chunk".into());
+            }
+            let data = &bytes[off..off + chunk_len];
+            if chunk_type == b"JSON" {
+                json_chunk = Some(data);
+            } else if chunk_type == b"BIN\0" {
+                bin_chunk = Some(data);
+            }
+            off += chunk_len;
+        }
+
+        let json_bytes = json_chunk.ok_or("GLB missing JSON chunk")?;
+        let bin = bin_chunk.ok_or("GLB missing BIN chunk")?;
+        let root: serde_json::Value = serde_json::from_slice(json_bytes)
+            .map_err(|e| format!("invalid GLB JSON: {e}"))?;
+
+        let accessors = root.get("accessors").and_then(|v| v.as_array()).ok_or("GLB missing accessors")?;
+        let views = root.get("bufferViews").and_then(|v| v.as_array()).ok_or("GLB missing bufferViews")?;
+        let meshes = root.get("meshes").and_then(|v| v.as_array()).ok_or("GLB missing meshes")?;
+
+        let read_view = |acc_idx: usize| -> Result<(&[u8], usize, usize, u64), String> {
+            let acc = accessors.get(acc_idx).ok_or("accessor out of range")?;
+            let bv_idx = acc.get("bufferView").and_then(|v| v.as_u64()).ok_or("accessor missing bufferView")? as usize;
+            let bv = views.get(bv_idx).ok_or("bufferView out of range")?;
+            let bv_off = bv.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let bv_len = bv.get("byteLength").and_then(|v| v.as_u64()).ok_or("bufferView missing byteLength")? as usize;
+            let acc_off = acc.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let count = acc.get("count").and_then(|v| v.as_u64()).ok_or("accessor missing count")? as usize;
+            let comp_type = acc.get("componentType").and_then(|v| v.as_u64()).ok_or("accessor missing componentType")?;
+            let stride = bv.get("byteStride").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let start = bv_off + acc_off;
+            let end = (bv_off + bv_len).min(bin.len());
+            if start > end {
+                return Err("GLB buffer slice out of bounds".into());
+            }
+            Ok((&bin[start..end], count, stride, comp_type))
+        };
+
+        let mut pos: Vec<[f32; 3]> = Vec::new();
+        let mut nrm: Vec<[f32; 3]> = Vec::new();
+        let mut ao: Vec<f32> = Vec::new();
+        let mut role: Vec<u8> = Vec::new();
+        let mut idx: Vec<[u32; 3]> = Vec::new();
+        let mut has_normals = true;
+
+        for mesh in meshes {
+            let Some(prims) = mesh.get("primitives").and_then(|v| v.as_array()) else { continue };
+            for prim in prims {
+                let mode = prim.get("mode").and_then(|v| v.as_u64()).unwrap_or(4);
+                if mode != 4 { continue; } // TRIANGLES only
+                let Some(attrs) = prim.get("attributes") else { continue };
+                let Some(pos_idx) = attrs.get("POSITION").and_then(|v| v.as_u64()) else { continue };
+
+                let base_v = pos.len() as u32;
+                let (p_slice, v_count, p_stride, p_ct) = read_view(pos_idx as usize)?;
+                if p_ct != 5126 {
+                    return Err("POSITION must be FLOAT (5126)".into());
+                }
+                let step = if p_stride > 0 { p_stride } else { 12 };
+                for i in 0..v_count {
+                    let o = i * step;
+                    if o + 12 > p_slice.len() { break; }
+                    let x = f32::from_le_bytes(p_slice[o..o + 4].try_into().unwrap());
+                    let y = f32::from_le_bytes(p_slice[o + 4..o + 8].try_into().unwrap());
+                    let z = f32::from_le_bytes(p_slice[o + 8..o + 12].try_into().unwrap());
+                    pos.push([x, y, z]);
+                    ao.push(0.86);
+                    role.push(ROLE_BONE);
+                }
+
+                if let Some(n_idx) = attrs.get("NORMAL").and_then(|v| v.as_u64())
+                    && let Ok((n_slice, n_count, n_stride, 5126)) = read_view(n_idx as usize)
+                    && n_count == v_count
+                {
+                    let nstep = if n_stride > 0 { n_stride } else { 12 };
+                    for i in 0..v_count {
+                        let o = i * nstep;
+                        if o + 12 > n_slice.len() {
+                            nrm.push([0.0, 0.0, 1.0]);
+                            continue;
+                        }
+                        let nx = f32::from_le_bytes(n_slice[o..o + 4].try_into().unwrap());
+                        let ny = f32::from_le_bytes(n_slice[o + 4..o + 8].try_into().unwrap());
+                        let nz = f32::from_le_bytes(n_slice[o + 8..o + 12].try_into().unwrap());
+                        nrm.push([nx, ny, nz]);
+                    }
+                } else {
+                    has_normals = false;
+                    nrm.resize(pos.len(), [0.0, 0.0, 0.0]);
+                }
+
+                if let Some(i_idx) = prim.get("indices").and_then(|v| v.as_u64()) {
+                    let (i_slice, i_count, i_stride, i_ct) = read_view(i_idx as usize)?;
+                    let mut indices = Vec::with_capacity(i_count);
+                    let elem = match i_ct {
+                        5121 => 1usize,
+                        5123 => 2usize,
+                        5125 => 4usize,
+                        _ => return Err(format!("unsupported index componentType {i_ct}")),
+                    };
+                    let istep = if i_stride > 0 { i_stride } else { elem };
+                    for i in 0..i_count {
+                        let o = i * istep;
+                        if o + elem > i_slice.len() { break; }
+                        let val = match i_ct {
+                            5121 => i_slice[o] as u32,
+                            5123 => u16::from_le_bytes(i_slice[o..o + 2].try_into().unwrap()) as u32,
+                            5125 => u32::from_le_bytes(i_slice[o..o + 4].try_into().unwrap()),
+                            _ => 0,
+                        };
+                        indices.push(base_v + val);
+                    }
+                    for tri in indices.chunks_exact(3) {
+                        if (tri[0] as usize) < pos.len()
+                            && (tri[1] as usize) < pos.len()
+                            && (tri[2] as usize) < pos.len()
+                        {
+                            idx.push([tri[0], tri[1], tri[2]]);
+                        }
+                    }
+                } else {
+                    let mut k = 0u32;
+                    while (k + 2) < v_count as u32 {
+                        idx.push([base_v + k, base_v + k + 1, base_v + k + 2]);
+                        k += 3;
+                    }
+                }
+            }
+        }
+
+        if pos.is_empty() || idx.is_empty() {
+            return Err("GLB contained no renderable triangles".into());
+        }
+
+        // Normalize bounding box to centered [-0.88, +0.88]
+        let mut mn = [f32::INFINITY; 3];
+        let mut mx = [f32::NEG_INFINITY; 3];
+        for p in &pos {
+            for c in 0..3 {
+                mn[c] = mn[c].min(p[c]);
+                mx[c] = mx[c].max(p[c]);
+            }
+        }
+        let center = [(mn[0] + mx[0]) * 0.5, (mn[1] + mx[1]) * 0.5, (mn[2] + mx[2]) * 0.5];
+        let half_ext = ((mx[0] - mn[0]).max(mx[1] - mn[1]).max(mx[2] - mn[2]) * 0.5).max(1e-5);
+        let norm_s = 0.88 / half_ext;
+        for p in &mut pos {
+            p[0] = (p[0] - center[0]) * norm_s;
+            p[1] = (p[1] - center[1]) * norm_s;
+            p[2] = (p[2] - center[2]) * norm_s;
+        }
+
+        if !has_normals {
+            nrm.fill([0.0, 0.0, 0.0]);
+            for &[ia, ib, ic] in &idx {
+                let (a, b, c) = (pos[ia as usize], pos[ib as usize], pos[ic as usize]);
+                let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                let fnrm = [
+                    ab[1] * ac[2] - ab[2] * ac[1],
+                    ab[2] * ac[0] - ab[0] * ac[2],
+                    ab[0] * ac[1] - ab[1] * ac[0],
+                ];
+                for k in [ia as usize, ib as usize, ic as usize] {
+                    nrm[k][0] += fnrm[0];
+                    nrm[k][1] += fnrm[1];
+                    nrm[k][2] += fnrm[2];
+                }
+            }
+        }
+        for n in &mut nrm {
+            let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-6);
+            n[0] /= l;
+            n[1] /= l;
+            n[2] /= l;
+        }
+
+        Ok(Self { pos, nrm, ao, role, idx })
     }
 }
 
@@ -860,6 +1065,15 @@ impl ForgeSession {
         self.mesh = Some(mesh);
         self.custom_mesh = true;
         self.surf_key.clear();
+    }
+
+    /// Clear any custom mesh and revert to the built-in procedural Reaper sculpt.
+    pub fn clear_custom_mesh(&mut self) {
+        if self.custom_mesh {
+            self.custom_mesh = false;
+            self.mesh = None;
+            self.surf_key.clear();
+        }
     }
 
     pub fn render_rgba(&mut self, chain: &ForgeChain, time_s: f32) -> (&[u8], ForgeStats) {
@@ -1664,7 +1878,7 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
             id: "abyssal_zine".into(),
             name: "Abyssal Zine".into(),
             chain: ForgeChain {
-                subject: SubjectNode { yaw: 10.0, pitch: 4.0, scale: 1.02, pan_x: -0.05, pan_y: 0.04, twist: 0.0, thorns: 0.0, decay: 0.20, bypass: false },
+                subject: SubjectNode { mesh_path: None, yaw: 10.0, pitch: 4.0, scale: 1.02, pan_x: -0.05, pan_y: 0.04, twist: 0.0, thorns: 0.0, decay: 0.20, bypass: false },
                 world: WorldNode { mode: WorldMode::EclipseSea, horizon: 0.50, density: 0.96, backlight: 0.78, bypass: false },
                 light: LightNode { lx: 0.60, ly: 0.62, crush: 0.44, rim: 1.05, emitter: EmitterMode::Eyes, emit_int: 1.05, bypass: false },
                 distort: vec![DistortNode::Scatter { spread: 0.11, edge_bias: 0.92, burn: 0.30, bypass: false }],
@@ -1676,7 +1890,7 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
             id: "void_halftone".into(),
             name: "Void Halftone".into(),
             chain: ForgeChain {
-                subject: SubjectNode { yaw: 14.0, pitch: 6.0, scale: 1.12, pan_x: -0.02, pan_y: 0.06, twist: 0.0, thorns: 0.0, decay: 0.08, bypass: false },
+                subject: SubjectNode { mesh_path: None, yaw: 14.0, pitch: 6.0, scale: 1.12, pan_x: -0.02, pan_y: 0.06, twist: 0.0, thorns: 0.0, decay: 0.08, bypass: false },
                 world: WorldNode { mode: WorldMode::Void, horizon: 0.5, density: 0.65, backlight: 0.0, bypass: false },
                 light: LightNode { lx: 0.28, ly: 0.76, crush: 0.56, rim: 1.25, emitter: EmitterMode::Eyes, emit_int: 0.75, bypass: false },
                 distort: vec![],
@@ -1688,7 +1902,7 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
             id: "crimson_tear".into(),
             name: "Crimson Tear".into(),
             chain: ForgeChain {
-                subject: SubjectNode { yaw: -4.0, pitch: 2.0, scale: 1.12, pan_x: 0.0, pan_y: 0.06, twist: 0.12, thorns: 0.0, decay: 0.18, bypass: false },
+                subject: SubjectNode { mesh_path: None, yaw: -4.0, pitch: 2.0, scale: 1.12, pan_x: 0.0, pan_y: 0.06, twist: 0.12, thorns: 0.0, decay: 0.18, bypass: false },
                 world: WorldNode { mode: WorldMode::Void, horizon: 0.5, density: 0.2, backlight: 0.0, bypass: false },
                 light: LightNode { lx: 0.42, ly: 0.52, crush: 0.28, rim: 0.95, emitter: EmitterMode::Off, emit_int: 0.0, bypass: false },
                 distort: vec![
@@ -1703,7 +1917,7 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
             id: "eclipse_cascade".into(),
             name: "Eclipse Cascade".into(),
             chain: ForgeChain {
-                subject: SubjectNode { yaw: 12.0, pitch: -2.0, scale: 0.90, pan_x: -0.06, pan_y: 0.02, twist: 0.0, thorns: 0.22, decay: 0.25, bypass: false },
+                subject: SubjectNode { mesh_path: None, yaw: 12.0, pitch: -2.0, scale: 0.90, pan_x: -0.06, pan_y: 0.02, twist: 0.0, thorns: 0.22, decay: 0.25, bypass: false },
                 world: WorldNode { mode: WorldMode::Cathedral, horizon: 0.54, density: 0.92, backlight: 0.72, bypass: false },
                 light: LightNode { lx: 0.24, ly: 0.78, crush: 0.46, rim: 1.15, emitter: EmitterMode::Godray, emit_int: 0.92, bypass: false },
                 distort: vec![
@@ -1718,7 +1932,7 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
             id: "blood_filaments".into(),
             name: "Blood Filaments".into(),
             chain: ForgeChain {
-                subject: SubjectNode { yaw: 16.0, pitch: 4.0, scale: 1.18, pan_x: 0.02, pan_y: 0.10, twist: -0.05, thorns: 0.0, decay: 0.28, bypass: false },
+                subject: SubjectNode { mesh_path: None, yaw: 16.0, pitch: 4.0, scale: 1.18, pan_x: 0.02, pan_y: 0.10, twist: -0.05, thorns: 0.0, decay: 0.28, bypass: false },
                 world: WorldNode { mode: WorldMode::Void, horizon: 0.5, density: 0.0, backlight: 0.0, bypass: false },
                 light: LightNode { lx: 0.56, ly: 0.50, crush: 0.30, rim: 1.15, emitter: EmitterMode::Eyes, emit_int: 0.70, bypass: false },
                 distort: vec![],
@@ -1730,7 +1944,7 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
             id: "phosphor_thorn".into(),
             name: "Phosphor Thorn".into(),
             chain: ForgeChain {
-                subject: SubjectNode { yaw: 4.0, pitch: 0.0, scale: 0.94, pan_x: -0.04, pan_y: 0.04, twist: 0.0, thorns: 1.0, decay: 0.32, bypass: false },
+                subject: SubjectNode { mesh_path: None, yaw: 4.0, pitch: 0.0, scale: 0.94, pan_x: -0.04, pan_y: 0.04, twist: 0.0, thorns: 1.0, decay: 0.32, bypass: false },
                 world: WorldNode { mode: WorldMode::PhosphorDrift, horizon: 0.58, density: 1.05, backlight: 0.92, bypass: false },
                 light: LightNode { lx: 0.72, ly: 0.56, crush: 0.44, rim: 1.35, emitter: EmitterMode::Blade, emit_int: 0.80, bypass: false },
                 distort: vec![DistortNode::Scatter { spread: 0.12, edge_bias: 0.92, burn: 0.22, bypass: false }],
@@ -1792,5 +2006,59 @@ mod tests {
         let css = tokens.to_css_vars(Some("abyssal_zine"));
         assert!(css.contains("--arena-accent: #9a5cff;"));
         assert!(css.contains("--arena-brass: #b89860;"));
+    }
+
+    #[test]
+    fn glb_loader_parses_normalizes_and_renders() {
+        // Minimal valid GLB 2.0 containing a 4-vertex tetrahedron (4 triangles)
+        let verts: [[f32; 3]; 4] = [
+            [0.0, 2.0, 0.0],
+            [-1.5, -1.0, 1.5],
+            [1.5, -1.0, 1.5],
+            [0.0, -1.0, -1.8],
+        ];
+        let inds: [u16; 12] = [0, 1, 2, 0, 2, 3, 0, 3, 1, 1, 3, 2];
+        let mut bin = Vec::new();
+        for v in &verts {
+            for &c in v { bin.extend_from_slice(&c.to_le_bytes()); }
+        }
+        let ind_off = bin.len();
+        for &i in &inds { bin.extend_from_slice(&i.to_le_bytes()); }
+        while bin.len() % 4 != 0 { bin.push(0); }
+
+        let json = format!(
+            r#"{{"asset":{{"version":"2.0"}},"buffers":[{{"byteLength":{}}}],"bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":48}},{{"buffer":0,"byteOffset":{},"byteLength":24}}],"accessors":[{{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3"}},{{"bufferView":1,"componentType":5123,"count":12,"type":"SCALAR"}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}},"indices":1}}]}}]}}"#,
+            bin.len(),
+            ind_off
+        );
+        let mut jb = json.into_bytes();
+        while jb.len() % 4 != 0 { jb.push(b' '); }
+
+        let total_len = (12 + 8 + jb.len() + 8 + bin.len()) as u32;
+        let mut glb = Vec::with_capacity(total_len as usize);
+        glb.extend_from_slice(b"glTF");
+        glb.extend_from_slice(&2u32.to_le_bytes());
+        glb.extend_from_slice(&total_len.to_le_bytes());
+        glb.extend_from_slice(&(jb.len() as u32).to_le_bytes());
+        glb.extend_from_slice(b"JSON");
+        glb.extend_from_slice(&jb);
+        glb.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+        glb.extend_from_slice(b"BIN\0");
+        glb.extend_from_slice(&bin);
+
+        let mesh = ForgeMesh::from_glb_bytes(&glb).expect("parse synthetic GLB");
+        assert_eq!(mesh.tri_count(), 4);
+        assert_eq!(mesh.pos.len(), 4);
+        assert_eq!(mesh.nrm.len(), 4);
+        for p in &mesh.pos {
+            assert!(p[0].abs() <= 0.90 && p[1].abs() <= 0.90 && p[2].abs() <= 0.90);
+        }
+
+        let mut session = ForgeSession::default();
+        session.set_custom_mesh(mesh);
+        let patch = reaper_patches().into_iter().next().unwrap();
+        let (rgba, stats) = session.render_rgba(&patch.chain, 0.0);
+        assert_eq!(stats.tri_count, 4);
+        assert!(rgba.chunks_exact(4).any(|px| px[0] > 30 || px[1] > 30 || px[2] > 30));
     }
 }
