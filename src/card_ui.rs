@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use arena_card_render::badges::{H, W};
-use arena_card_render::forge::{ForgeChain, ForgeMesh, ForgeSession};
+use arena_card_render::forge::{ForgeChain, ForgeMesh, ForgeReliefPlate, ForgeSession};
 use arena_card_render::frame::{
     CachedUnitChrome, bake_unit_chrome_cached, composite_unit_forge_into,
     composite_unit_recipe_into,
@@ -278,9 +278,35 @@ impl CardArtEngine {
                 && let Ok(mesh) = ForgeMesh::from_glb_bytes(&bytes)
             {
                 session.set_custom_mesh(mesh);
+                return session;
+            }
+        }
+        if let Some(rel) = chain.subject.plate_path.as_deref() {
+            let p = self.assets_root.join(rel);
+            if let Ok(bytes) = std::fs::read(&p)
+                && let Ok(plate) = ForgeReliefPlate::from_png_bytes(&bytes)
+            {
+                session.set_relief_plate(plate);
             }
         }
         session
+    }
+
+    /// Probes `assets/models/<id>.glb` then `assets/plates/<id>.png` for an existing subject asset.
+    pub fn discover_subject_paths(&self, recipe_id: &str) -> (Option<String>, Option<String>) {
+        let glb_rel = format!("models/{recipe_id}.glb");
+        if self.assets_root.join(&glb_rel).is_file() {
+            return (Some(glb_rel), None);
+        }
+        let plate_rel = format!("plates/{recipe_id}.png");
+        if self.assets_root.join(&plate_rel).is_file() {
+            return (None, Some(plate_rel));
+        }
+        (None, None)
+    }
+
+    pub fn forge_saved_count(&self) -> usize {
+        self.forge_catalog.cards.len()
     }
 
     pub fn forge_chain_for(&self, recipe_id: &str) -> Option<ForgeChain> {
@@ -434,7 +460,9 @@ impl CardArtEngine {
         face.recipe = self.recipe_for(def.recipe_id);
         face.forge_chain = self.forge_chain_for(def.recipe_id);
         if let Some(chain) = face.forge_chain.as_ref() {
-            let needs_new = face.forge_session.is_none() || chain.subject.mesh_path.is_some();
+            let needs_new = face.forge_session.is_none()
+                || chain.subject.mesh_path.is_some()
+                || chain.subject.plate_path.is_some();
             if needs_new {
                 face.forge_session = Some(self.make_forge_session(chain));
             }

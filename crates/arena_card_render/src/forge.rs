@@ -11,6 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::seam::{FusionSeam, FusionSplitSpec};
 use crate::theme::{UiTokens, build_ramp_lut};
 
 pub const FORGE_W: usize = 516;
@@ -49,9 +50,13 @@ pub struct ForgeChain {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubjectNode {
     /// Optional path to a `.glb` mesh asset (relative to assets/, e.g. `"models/reaper.glb"`).
-    /// When `None`, uses the built-in procedural Reaper sculpt.
+    /// When `None`, uses `plate_path` (if set) or the built-in procedural Reaper sculpt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mesh_path: Option<String>,
+    /// Optional path to a 2.5D relief plate PNG (relative to assets/, e.g. `"plates/knight.png"`).
+    /// Channels: R=normal.x, G=normal.y, B=depth (0..1), A=silhouette mask & cavity AO.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plate_path: Option<String>,
     pub yaw: f32,
     pub pitch: f32,
     pub scale: f32,
@@ -152,6 +157,7 @@ pub enum DistortNode {
 #[serde(rename_all = "snake_case")]
 pub enum PrintMode {
     Stipple,
+    Dither,
     Halftone,
     Contour,
     Mezzotint,
@@ -171,6 +177,12 @@ pub struct PrintNode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GradeNode {
     pub ramp: String,
+    /// Optional second risograph ramp for dual-color fusion cards (split by `FusionSeam`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secondary_ramp: Option<String>,
+    /// Fusion seam angle in degrees (matches card chrome `seam_angle_deg`, default 28.0°).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seam_angle_deg: Option<f32>,
     pub split: f32,
     pub bloom: f32,
     pub dust: f32,
@@ -229,6 +241,107 @@ fn stipple_noise(x: usize, y: usize) -> f32 {
     let h = hash2((x as i32) * 3 + 17, (y as i32) * 5 + 31);
     let b = (BAYER4[(y & 3) * 4 + (x & 3)] as f32 + 0.5) / 16.0;
     h * 0.68 + b * 0.32
+}
+
+// ============================================================================
+// 2.5D Relief Plate Subject (from 2D concept art via `scripts/img_to_plate.py`)
+// ============================================================================
+
+/// Precomputed 2.5D surface plate (normal + depth + mask/AO) feeding Forge's
+/// `SurfaceBuf` directly — supports Lamp Orb relighting, Black Crush, Distort,
+/// Print, Grade, and subtle 2.5D tilt parallax with zero 3D mesh cleanup.
+#[derive(Debug, Clone)]
+pub struct ForgeReliefPlate {
+    pub width: usize,
+    pub height: usize,
+    pub nx: Vec<f32>,
+    pub ny: Vec<f32>,
+    pub nz: Vec<f32>,
+    pub depth: Vec<f32>,
+    pub ao: Vec<f32>,
+    pub mask: Vec<u8>,
+}
+
+impl ForgeReliefPlate {
+    /// Decode an RGBA8 (or RGB8) PNG plate where:
+    /// - R = normal X (`0..255` → `-1..+1`)
+    /// - G = normal Y (`0..255` → `-1..+1`)
+    /// - B = relief depth (`0..255` → `0..1`)
+    /// - A = silhouette mask + cavity AO (`< 12` = background, `>= 12` = solid subject)
+    pub fn from_png_bytes(bytes: &[u8]) -> Result<Self, String> {
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+        decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+        let mut reader = decoder
+            .read_info()
+            .map_err(|e| format!("decode plate PNG header: {e}"))?;
+        let mut buf = vec![0u8; reader.output_buffer_size().unwrap_or(0)];
+        let info = reader
+            .next_frame(&mut buf)
+            .map_err(|e| format!("decode plate PNG frame: {e}"))?;
+        let raw = &buf[..info.buffer_size()];
+        let w = info.width as usize;
+        let h = info.height as usize;
+        let rgba = match info.color_type {
+            png::ColorType::Rgba => raw.to_vec(),
+            png::ColorType::Rgb => {
+                let mut out = Vec::with_capacity(w * h * 4);
+                for px in raw.chunks_exact(3) {
+                    out.extend_from_slice(&[px[0], px[1], px[2], 255]);
+                }
+                out
+            }
+            png::ColorType::GrayscaleAlpha => {
+                let mut out = Vec::with_capacity(w * h * 4);
+                for px in raw.chunks_exact(2) {
+                    out.extend_from_slice(&[128, 128, px[0], px[1]]);
+                }
+                out
+            }
+            png::ColorType::Grayscale => {
+                let mut out = Vec::with_capacity(w * h * 4);
+                for &v in raw {
+                    out.extend_from_slice(&[128, 128, v, if v > 12 { 255 } else { 0 }]);
+                }
+                out
+            }
+            other => return Err(format!("unsupported plate PNG color type: {other:?}")),
+        };
+        Self::from_rgba(w, h, &rgba)
+    }
+
+    pub fn from_rgba(width: usize, height: usize, rgba: &[u8]) -> Result<Self, String> {
+        if width == 0 || height == 0 {
+            return Err("plate dimensions must be non-zero".into());
+        }
+        let n = width * height;
+        if rgba.len() < n * 4 {
+            return Err("plate RGBA buffer truncated".into());
+        }
+        let mut nx = vec![0.0f32; n];
+        let mut ny = vec![0.0f32; n];
+        let mut nz = vec![1.0f32; n];
+        let mut depth = vec![0.0f32; n];
+        let mut ao = vec![1.0f32; n];
+        let mut mask = vec![0u8; n];
+        for i in 0..n {
+            let o = i * 4;
+            let a = rgba[o + 3];
+            if a < 12 {
+                continue;
+            }
+            let x = (rgba[o] as f32 / 127.5 - 1.0).clamp(-1.0, 1.0);
+            let y = (rgba[o + 1] as f32 / 127.5 - 1.0).clamp(-1.0, 1.0);
+            let z = (1.0 - x * x - y * y).max(0.06).sqrt();
+            let inv = 1.0 / (x * x + y * y + z * z).sqrt().max(1e-6);
+            nx[i] = x * inv;
+            ny[i] = y * inv;
+            nz[i] = z * inv;
+            depth[i] = rgba[o + 2] as f32 / 255.0;
+            ao[i] = 0.22 + 0.78 * (a as f32 / 255.0);
+            mask[i] = 1;
+        }
+        Ok(Self { width, height, nx, ny, nz, depth, ao, mask })
+    }
 }
 
 // ============================================================================
@@ -993,6 +1106,8 @@ pub struct ForgeSession {
     mesh: Option<ForgeMesh>,
     mesh_key: (i32, i32),
     custom_mesh: bool,
+    // Optional 2.5D relief plate subject (takes precedence over built-in procedural sculpt)
+    relief_plate: Option<ForgeReliefPlate>,
     // 3D SurfaceBuf prefix cache
     surf_key: String,
     surf_hit: Vec<u8>,
@@ -1011,9 +1126,11 @@ pub struct ForgeSession {
     proj_y: Vec<f32>,
     proj_z: Vec<f32>,
     rot_n: Vec<[f32; 3]>,
-    // Cached 256-entry risograph LUT
+    // Cached 256-entry risograph LUTs (primary + optional fusion secondary)
     lut_key: String,
     lut_cache: [[u8; 3]; 256],
+    lut2_key: String,
+    lut2_cache: [[u8; 3]; 256],
     // Working 2.5D buffers
     tone_lum: Vec<f32>,
     tone_depth: Vec<f32>,
@@ -1042,6 +1159,7 @@ impl ForgeSession {
             mesh: None,
             mesh_key: (-1, -1),
             custom_mesh: false,
+            relief_plate: None,
             surf_key: String::new(),
             surf_hit: vec![0; NPIX],
             surf_z: vec![-1e9; NPIX],
@@ -1059,6 +1177,8 @@ impl ForgeSession {
             rot_n: Vec::new(),
             lut_key: String::new(),
             lut_cache: [[0; 3]; 256],
+            lut2_key: String::new(),
+            lut2_cache: [[0; 3]; 256],
             tone_lum: vec![0.0; NPIX],
             tone_depth: vec![0.0; NPIX],
             tone_heat: vec![0.0; NPIX],
@@ -1078,16 +1198,30 @@ impl ForgeSession {
     pub fn set_custom_mesh(&mut self, mesh: ForgeMesh) {
         self.mesh = Some(mesh);
         self.custom_mesh = true;
+        self.relief_plate = None;
         self.surf_key.clear();
     }
 
-    /// Clear any custom mesh and revert to the built-in procedural Reaper sculpt.
+    /// Swap in a 2.5D depth/normal relief plate (from 2D concept art via `img_to_plate.py`).
+    pub fn set_relief_plate(&mut self, plate: ForgeReliefPlate) {
+        self.relief_plate = Some(plate);
+        self.custom_mesh = false;
+        self.mesh = None;
+        self.surf_key.clear();
+    }
+
+    /// Clear any custom mesh or relief plate and revert to the built-in procedural Reaper sculpt.
     pub fn clear_custom_mesh(&mut self) {
-        if self.custom_mesh {
+        if self.custom_mesh || self.relief_plate.is_some() {
             self.custom_mesh = false;
             self.mesh = None;
+            self.relief_plate = None;
             self.surf_key.clear();
         }
+    }
+
+    pub fn has_relief_plate(&self) -> bool {
+        self.relief_plate.is_some()
     }
 
     pub fn render_rgba(&mut self, chain: &ForgeChain, time_s: f32) -> (&[u8], ForgeStats) {
@@ -1124,6 +1258,88 @@ impl ForgeSession {
 
     fn ensure_surface(&mut self, chain: &ForgeChain, time_s: f32) -> bool {
         let s = &chain.subject;
+        if let Some(plate) = self.relief_plate.as_ref() {
+            let sk = format!(
+                "plate_{}_{:.2}_{:.2}_{:.3}_{:.3}_{:.3}_{:.3}_{:.3}",
+                s.bypass, s.yaw, s.pitch, s.scale, s.pan_x, s.pan_y, s.twist, time_s
+            );
+            if sk == self.surf_key {
+                return false;
+            }
+            self.surf_key = sk;
+            self.surf_hit.fill(0);
+            self.surf_z.fill(-1e9);
+            if s.bypass {
+                return true;
+            }
+            let yaw_rad = (s.yaw + if time_s > 0.0 { (time_s * 0.7).sin() * 3.5 } else { 0.0 }).to_radians();
+            let pitch_rad = s.pitch.to_radians();
+            let (sy, cy) = yaw_rad.sin_cos();
+            let (sp, cp) = pitch_rad.sin_cos();
+            let inv_scale = 1.0 / s.scale.clamp(0.45, 2.0);
+            let pw = plate.width as f32;
+            let ph = plate.height as f32;
+            let aspect_plate = pw / ph.max(1.0);
+            let aspect_forge = FORGE_W as f32 / FORGE_H as f32;
+            let (fit_x, fit_y) = if aspect_plate > aspect_forge {
+                (1.0, aspect_plate / aspect_forge)
+            } else {
+                (aspect_forge / aspect_plate, 1.0)
+            };
+            // Subtle 2.5D parallax shift driven by yaw/pitch and relief depth
+            let para_x = (yaw_rad.sin() * 0.065).clamp(-0.08, 0.08);
+            let para_y = (pitch_rad.sin() * 0.065).clamp(-0.08, 0.08);
+
+            for py in 0..FORGE_H {
+                let y_off = py * FORGE_W;
+                let ny_scr = (py as f32 + 0.5) / FORGE_H as f32 - 0.5;
+                for px in 0..FORGE_W {
+                    let nx_scr = (px as f32 + 0.5) / FORGE_W as f32 - 0.5;
+                    let mut u = 0.5 + (nx_scr - s.pan_x * 0.25) * inv_scale * fit_x;
+                    let v = 0.5 + (ny_scr - s.pan_y * 0.25) * inv_scale * fit_y;
+                    if s.twist.abs() > 0.005 {
+                        let a = (v - 0.5) * s.twist * 0.9;
+                        let du = u - 0.5;
+                        u = 0.5 + du * a.cos();
+                    }
+                    // Two-step parallax refinement using local depth
+                    if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
+                        continue;
+                    }
+                    let sx0 = ((u * pw).floor() as usize).min(plate.width - 1);
+                    let sy0 = ((v * ph).floor() as usize).min(plate.height - 1);
+                    let d0 = plate.depth[sy0 * plate.width + sx0];
+                    let u2 = u - para_x * (d0 - 0.5);
+                    let v2 = v - para_y * (d0 - 0.5);
+                    if !(0.0..1.0).contains(&u2) || !(0.0..1.0).contains(&v2) {
+                        continue;
+                    }
+                    let sx = ((u2 * pw).floor() as usize).min(plate.width - 1);
+                    let sy_idx = ((v2 * ph).floor() as usize).min(plate.height - 1);
+                    let pidx = sy_idx * plate.width + sx;
+                    if plate.mask[pidx] == 0 {
+                        continue;
+                    }
+                    let idx = y_off + px;
+                    let (pnx, pny, pnz) = (plate.nx[pidx], plate.ny[pidx], plate.nz[pidx]);
+                    // Rotate plate normal by yaw/pitch so Lamp Orb & rim follow pose cleanly
+                    let rnx = pnx * cy + pnz * sy;
+                    let rnz0 = -pnx * sy + pnz * cy;
+                    let rny = pny * cp - rnz0 * sp;
+                    let rnz = (pny * sp + rnz0 * cp).max(0.05);
+                    let inv_l = 1.0 / (rnx * rnx + rny * rny + rnz * rnz).sqrt().max(1e-6);
+                    self.surf_hit[idx] = 1;
+                    self.surf_z[idx] = plate.depth[pidx] * 2.2 - 1.1;
+                    self.surf_nx[idx] = rnx * inv_l;
+                    self.surf_ny[idx] = rny * inv_l;
+                    self.surf_nz[idx] = rnz * inv_l;
+                    self.surf_ao[idx] = plate.ao[pidx];
+                    self.surf_role[idx] = ROLE_BONE;
+                }
+            }
+            return true;
+        }
+
         let mk = ((s.thorns * 20.0).round() as i32, (s.decay * 20.0).round() as i32);
         if !self.custom_mesh && (self.mesh.is_none() || self.mesh_key != mk) {
             self.mesh = Some(build_reaper_mesh(s.thorns, s.decay));
@@ -1685,6 +1901,35 @@ impl ForgeSession {
                     }
                 }
             }
+            PrintMode::Dither => {
+                // Crisp 4x4 Bayer ordered 1-bit / 2-step print dither (vintage Mac / dungeon-synth zine)
+                let cell = (print.pitch * 0.72).round().max(1.0) as usize;
+                let w_exp = 1.0 / print.weight.max(0.45);
+                for py in 0..FORGE_H {
+                    let y_off = py * FORGE_W;
+                    let cy = py / cell;
+                    let by = (cy & 3) * 4;
+                    for px in 0..FORGE_W {
+                        let i = y_off + px;
+                        let lum = (self.tone_lum[i] + print.cut * 0.45).clamp(0.0, 1.15);
+                        if lum <= 0.02 {
+                            self.print_lum[i] = 0.0;
+                            self.print_heat[i] = 0.0;
+                            continue;
+                        }
+                        let thresh = (BAYER4[by + ((px / cell) & 3)] as f32 + 0.5) / 16.0;
+                        let lit = lum.min(1.0).powf(w_exp);
+                        if lit > thresh {
+                            // Crisp 2-tier tonal ink so bright highlights & rims still punch cleanly
+                            self.print_lum[i] = if lit > 0.76 { 0.98 } else if lit > 0.42 { 0.72 } else { 0.46 };
+                            self.print_heat[i] = self.tone_heat[i];
+                        } else {
+                            self.print_lum[i] = 0.0;
+                            self.print_heat[i] = 0.0;
+                        }
+                    }
+                }
+            }
             PrintMode::Halftone => {
                 let step = (print.pitch * 1.45).max(2.6);
                 let inv_step = 1.0 / step;
@@ -1818,7 +2063,25 @@ impl ForgeSession {
             self.lut_cache = build_ramp_lut(ramp_spec);
             self.lut_key = grade.ramp.clone();
         }
-        let lut = &self.lut_cache;
+        let dual_seam = if let Some(sec_id) = grade.secondary_ramp.as_deref().filter(|s| !s.is_empty() && *s != grade.ramp) {
+            if self.lut2_key != sec_id {
+                let ramp2 = self.tokens.ramp(sec_id)
+                    .or_else(|| self.tokens.ramps.first())
+                    .expect("UiTokens must contain at least one ramp");
+                self.lut2_cache = build_ramp_lut(ramp2);
+                self.lut2_key = sec_id.to_string();
+            }
+            Some(FusionSeam::new(FusionSplitSpec {
+                angle_deg: grade.seam_angle_deg.unwrap_or(28.0),
+                jag_amp: 12.0,
+                step_px: 16.0,
+                seed: 404,
+            }))
+        } else {
+            None
+        };
+        let lut1 = &self.lut_cache;
+        let lut2 = &self.lut2_cache;
         let split_px = if grade.bypass { 0 } else { (grade.split * 7.0).round() as i32 };
         let bloom_amt = if grade.bypass { 0.0 } else { grade.bloom };
         let dust_amt = if grade.bypass { 0.0 } else { grade.dust };
@@ -1854,9 +2117,16 @@ impl ForgeSession {
         for py in 0..FORGE_H {
             let y_off = py * FORGE_W;
             let vy = (py as f32 / FORGE_H as f32 - 0.5) * 2.0;
+            let card_y = 136.0 + (py as f32 + 0.5);
             for px in 0..FORGE_W {
                 let i = y_off + px;
                 let vx = (px as f32 / FORGE_W as f32 - 0.5) * 2.0;
+                let lut = if let Some(ref seam) = dual_seam {
+                    let card_x = 62.0 + (px as f32 + 0.5);
+                    if seam.side_at_card(card_x, card_y) == 1 { lut2 } else { lut1 }
+                } else {
+                    lut1
+                };
                 let vig = if dust_amt > 0.0 {
                     (1.0 - (vx * vx + vy * vy) * 0.18 * dust_amt).max(0.42)
                 } else {
@@ -1895,6 +2165,92 @@ impl ForgeSession {
     }
 }
 
+/// Canonical risograph ramp id for each Arena of Ideas color.
+pub fn color_default_ramp(color_id: &str) -> &'static str {
+    match color_id {
+        "gold" => "gilded_ash",
+        "crimson" => "blood_wire",
+        "cobalt" => "cobalt_optic",
+        "emerald" => "phosphor",
+        "violet" => "abyssal_zine",
+        _ => "bone_mono",
+    }
+}
+
+/// Mood-board calibrated starter chain for any mono-color or dual-color fusion card
+/// (aligned with `art/ART_DIRECTION.md`).
+pub fn color_starter_chain(
+    primary: &str,
+    secondary: Option<&str>,
+    seam_angle_deg: Option<f32>,
+) -> ForgeChain {
+    let mut chain = match primary {
+        "gold" => ForgeChain {
+            subject: SubjectNode { mesh_path: None, plate_path: None, yaw: 0.0, pitch: 2.0, scale: 1.0, pan_x: 0.0, pan_y: 0.02, twist: 0.0, thorns: 0.0, decay: 0.06, bypass: false },
+            world: WorldNode { mode: WorldMode::Cathedral, horizon: 0.54, density: 0.82, backlight: 0.74, bypass: false },
+            light: LightNode { lx: 0.56, ly: 0.72, crush: 0.28, rim: 1.18, emitter: EmitterMode::Godray, emit_int: 0.76, bypass: false },
+            distort: vec![],
+            print: PrintNode { mode: PrintMode::Mezzotint, pitch: 2.0, cut: 0.04, weight: 1.08, bypass: false },
+            grade: GradeNode { ramp: "gilded_ash".into(), secondary_ramp: None, seam_angle_deg: None, split: 0.06, bloom: 0.34, dust: 0.36, bypass: false },
+        },
+        "crimson" => ForgeChain {
+            subject: SubjectNode { mesh_path: None, plate_path: None, yaw: -6.0, pitch: 2.0, scale: 1.06, pan_x: 0.0, pan_y: 0.04, twist: 0.0, thorns: 0.14, decay: 0.16, bypass: false },
+            world: WorldNode { mode: WorldMode::Vortex, horizon: 0.50, density: 0.88, backlight: 0.70, bypass: false },
+            light: LightNode { lx: 0.68, ly: 0.60, crush: 0.44, rim: 1.25, emitter: EmitterMode::Blade, emit_int: 0.72, bypass: false },
+            distort: vec![DistortNode::ScanTear { bands: 4.0, shear: 0.42, jagged: 0.52, bypass: false }],
+            print: PrintNode { mode: PrintMode::Halftone, pitch: 2.1, cut: 0.05, weight: 1.14, bypass: false },
+            grade: GradeNode { ramp: "blood_wire".into(), secondary_ramp: None, seam_angle_deg: None, split: 0.18, bloom: 0.38, dust: 0.24, bypass: false },
+        },
+        "cobalt" => ForgeChain {
+            subject: SubjectNode { mesh_path: None, plate_path: None, yaw: 0.0, pitch: 0.0, scale: 1.02, pan_x: 0.0, pan_y: 0.02, twist: 0.0, thorns: 0.0, decay: 0.08, bypass: false },
+            world: WorldNode { mode: WorldMode::Cathedral, horizon: 0.50, density: 0.72, backlight: 0.62, bypass: false },
+            light: LightNode { lx: 0.50, ly: 0.76, crush: 0.42, rim: 1.28, emitter: EmitterMode::Off, emit_int: 0.0, bypass: false },
+            distort: vec![DistortNode::EchoCascade { count: 2.0, drift: 0.32, angle: 18.0, scale_step: 0.08, heat: 0.55, bypass: false }],
+            print: PrintNode { mode: PrintMode::Contour, pitch: 2.2, cut: 0.06, weight: 1.15, bypass: false },
+            grade: GradeNode { ramp: "cobalt_optic".into(), secondary_ramp: None, seam_angle_deg: None, split: 0.14, bloom: 0.30, dust: 0.20, bypass: false },
+        },
+        "emerald" => ForgeChain {
+            subject: SubjectNode { mesh_path: None, plate_path: None, yaw: 6.0, pitch: 2.0, scale: 1.04, pan_x: -0.02, pan_y: 0.04, twist: 0.0, thorns: 0.24, decay: 0.22, bypass: false },
+            world: WorldNode { mode: WorldMode::PhosphorDrift, horizon: 0.56, density: 0.96, backlight: 0.84, bypass: false },
+            light: LightNode { lx: 0.66, ly: 0.62, crush: 0.40, rim: 1.22, emitter: EmitterMode::Off, emit_int: 0.0, bypass: false },
+            distort: vec![DistortNode::Scatter { spread: 0.10, edge_bias: 0.88, burn: 0.20, bypass: false }],
+            print: PrintNode { mode: PrintMode::Filaments, pitch: 1.8, cut: 0.06, weight: 1.12, bypass: false },
+            grade: GradeNode { ramp: "phosphor".into(), secondary_ramp: None, seam_angle_deg: None, split: 0.08, bloom: 0.30, dust: 0.34, bypass: false },
+        },
+        _ => ForgeChain {
+            subject: SubjectNode { mesh_path: None, plate_path: None, yaw: 10.0, pitch: 4.0, scale: 1.02, pan_x: -0.05, pan_y: 0.04, twist: 0.0, thorns: 0.0, decay: 0.20, bypass: false },
+            world: WorldNode { mode: WorldMode::EclipseSea, horizon: 0.50, density: 0.96, backlight: 0.78, bypass: false },
+            light: LightNode { lx: 0.60, ly: 0.62, crush: 0.44, rim: 1.05, emitter: EmitterMode::Eyes, emit_int: 1.05, bypass: false },
+            distort: vec![DistortNode::Scatter { spread: 0.11, edge_bias: 0.92, burn: 0.30, bypass: false }],
+            print: PrintNode { mode: PrintMode::Stipple, pitch: 1.4, cut: 0.04, weight: 1.08, bypass: false },
+            grade: GradeNode { ramp: "abyssal_zine".into(), secondary_ramp: None, seam_angle_deg: None, split: 0.14, bloom: 0.36, dust: 0.32, bypass: false },
+        },
+    };
+    if let Some(sec) = secondary.filter(|s| !s.is_empty() && *s != primary) {
+        chain.grade.secondary_ramp = Some(color_default_ramp(sec).to_string());
+        chain.grade.seam_angle_deg = Some(seam_angle_deg.unwrap_or(28.0));
+    }
+    chain
+}
+
+/// 5 color-grammar starter patches (Gold, Crimson, Cobalt, Emerald, Violet) + 1-Bit Zine.
+pub fn color_starter_patches() -> Vec<ForgePatch> {
+    let mut zine = color_starter_chain("violet", None, None);
+    zine.world.mode = WorldMode::Void;
+    zine.world.backlight = 0.0;
+    zine.distort.clear();
+    zine.print = PrintNode { mode: PrintMode::Dither, pitch: 1.6, cut: 0.06, weight: 1.10, bypass: false };
+    zine.grade = GradeNode { ramp: "bone_mono".into(), secondary_ramp: None, seam_angle_deg: None, split: 0.0, bloom: 0.14, dust: 0.38, bypass: false };
+    vec![
+        ForgePatch { id: "gold_relic".into(), name: "Gold Relic".into(), chain: color_starter_chain("gold", None, None) },
+        ForgePatch { id: "crimson_zine".into(), name: "Crimson Cut".into(), chain: color_starter_chain("crimson", None, None) },
+        ForgePatch { id: "cobalt_optic".into(), name: "Cobalt Optic".into(), chain: color_starter_chain("cobalt", None, None) },
+        ForgePatch { id: "emerald_blight".into(), name: "Emerald Wild".into(), chain: color_starter_chain("emerald", None, None) },
+        ForgePatch { id: "violet_abyss".into(), name: "Violet Abyss".into(), chain: color_starter_chain("violet", None, None) },
+        ForgePatch { id: "mono_dither".into(), name: "1-Bit Dither".into(), chain: zine },
+    ]
+}
+
 /// All 6 reference-calibrated Reaper patches proving the 5-Core + 4-Distort range.
 pub fn reaper_patches() -> Vec<ForgePatch> {
     vec![
@@ -1902,31 +2258,31 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
             id: "abyssal_zine".into(),
             name: "Abyssal Zine".into(),
             chain: ForgeChain {
-                subject: SubjectNode { mesh_path: None, yaw: 10.0, pitch: 4.0, scale: 1.02, pan_x: -0.05, pan_y: 0.04, twist: 0.0, thorns: 0.0, decay: 0.20, bypass: false },
+                subject: SubjectNode { mesh_path: None, plate_path: None, yaw: 10.0, pitch: 4.0, scale: 1.02, pan_x: -0.05, pan_y: 0.04, twist: 0.0, thorns: 0.0, decay: 0.20, bypass: false },
                 world: WorldNode { mode: WorldMode::EclipseSea, horizon: 0.50, density: 0.96, backlight: 0.78, bypass: false },
                 light: LightNode { lx: 0.60, ly: 0.62, crush: 0.44, rim: 1.05, emitter: EmitterMode::Eyes, emit_int: 1.05, bypass: false },
                 distort: vec![DistortNode::Scatter { spread: 0.11, edge_bias: 0.92, burn: 0.30, bypass: false }],
                 print: PrintNode { mode: PrintMode::Stipple, pitch: 1.4, cut: 0.04, weight: 1.08, bypass: false },
-                grade: GradeNode { ramp: "abyssal_zine".into(), split: 0.14, bloom: 0.36, dust: 0.32, bypass: false },
+                grade: GradeNode { ramp: "abyssal_zine".into(), secondary_ramp: None, seam_angle_deg: None, split: 0.14, bloom: 0.36, dust: 0.32, bypass: false },
             },
         },
         ForgePatch {
             id: "void_halftone".into(),
             name: "Void Halftone".into(),
             chain: ForgeChain {
-                subject: SubjectNode { mesh_path: None, yaw: 14.0, pitch: 6.0, scale: 1.12, pan_x: -0.02, pan_y: 0.06, twist: 0.0, thorns: 0.0, decay: 0.08, bypass: false },
+                subject: SubjectNode { mesh_path: None, plate_path: None, yaw: 14.0, pitch: 6.0, scale: 1.12, pan_x: -0.02, pan_y: 0.06, twist: 0.0, thorns: 0.0, decay: 0.08, bypass: false },
                 world: WorldNode { mode: WorldMode::Void, horizon: 0.5, density: 0.65, backlight: 0.0, bypass: false },
                 light: LightNode { lx: 0.28, ly: 0.76, crush: 0.56, rim: 1.25, emitter: EmitterMode::Eyes, emit_int: 0.75, bypass: false },
                 distort: vec![],
                 print: PrintNode { mode: PrintMode::Halftone, pitch: 2.3, cut: 0.04, weight: 1.16, bypass: false },
-                grade: GradeNode { ramp: "bone_mono".into(), split: 0.0, bloom: 0.18, dust: 0.42, bypass: false },
+                grade: GradeNode { ramp: "bone_mono".into(), secondary_ramp: None, seam_angle_deg: None, split: 0.0, bloom: 0.18, dust: 0.42, bypass: false },
             },
         },
         ForgePatch {
             id: "crimson_tear".into(),
             name: "Crimson Tear".into(),
             chain: ForgeChain {
-                subject: SubjectNode { mesh_path: None, yaw: -4.0, pitch: 2.0, scale: 1.12, pan_x: 0.0, pan_y: 0.06, twist: 0.12, thorns: 0.0, decay: 0.18, bypass: false },
+                subject: SubjectNode { mesh_path: None, plate_path: None, yaw: -4.0, pitch: 2.0, scale: 1.12, pan_x: 0.0, pan_y: 0.06, twist: 0.12, thorns: 0.0, decay: 0.18, bypass: false },
                 world: WorldNode { mode: WorldMode::Void, horizon: 0.5, density: 0.2, backlight: 0.0, bypass: false },
                 light: LightNode { lx: 0.42, ly: 0.52, crush: 0.28, rim: 0.95, emitter: EmitterMode::Off, emit_int: 0.0, bypass: false },
                 distort: vec![
@@ -1934,14 +2290,14 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
                     DistortNode::ScanTear { bands: 4.0, shear: 0.62, jagged: 0.58, bypass: false },
                 ],
                 print: PrintNode { mode: PrintMode::Contour, pitch: 2.3, cut: 0.06, weight: 1.18, bypass: false },
-                grade: GradeNode { ramp: "blood_wire".into(), split: 0.16, bloom: 0.42, dust: 0.18, bypass: false },
+                grade: GradeNode { ramp: "blood_wire".into(), secondary_ramp: None, seam_angle_deg: None, split: 0.16, bloom: 0.42, dust: 0.18, bypass: false },
             },
         },
         ForgePatch {
             id: "eclipse_cascade".into(),
             name: "Eclipse Cascade".into(),
             chain: ForgeChain {
-                subject: SubjectNode { mesh_path: None, yaw: 12.0, pitch: -2.0, scale: 0.90, pan_x: -0.06, pan_y: 0.02, twist: 0.0, thorns: 0.22, decay: 0.25, bypass: false },
+                subject: SubjectNode { mesh_path: None, plate_path: None, yaw: 12.0, pitch: -2.0, scale: 0.90, pan_x: -0.06, pan_y: 0.02, twist: 0.0, thorns: 0.22, decay: 0.25, bypass: false },
                 world: WorldNode { mode: WorldMode::Cathedral, horizon: 0.54, density: 0.92, backlight: 0.72, bypass: false },
                 light: LightNode { lx: 0.24, ly: 0.78, crush: 0.46, rim: 1.15, emitter: EmitterMode::Godray, emit_int: 0.92, bypass: false },
                 distort: vec![
@@ -1949,31 +2305,31 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
                     DistortNode::Scatter { spread: 0.20, edge_bias: 0.85, burn: 0.42, bypass: false },
                 ],
                 print: PrintNode { mode: PrintMode::Mezzotint, pitch: 2.6, cut: 0.02, weight: 1.05, bypass: false },
-                grade: GradeNode { ramp: "eclipse_burn".into(), split: 0.44, bloom: 0.48, dust: 0.48, bypass: false },
+                grade: GradeNode { ramp: "eclipse_burn".into(), secondary_ramp: None, seam_angle_deg: None, split: 0.44, bloom: 0.48, dust: 0.48, bypass: false },
             },
         },
         ForgePatch {
             id: "blood_filaments".into(),
             name: "Blood Filaments".into(),
             chain: ForgeChain {
-                subject: SubjectNode { mesh_path: None, yaw: 16.0, pitch: 4.0, scale: 1.18, pan_x: 0.02, pan_y: 0.10, twist: -0.05, thorns: 0.0, decay: 0.28, bypass: false },
+                subject: SubjectNode { mesh_path: None, plate_path: None, yaw: 16.0, pitch: 4.0, scale: 1.18, pan_x: 0.02, pan_y: 0.10, twist: -0.05, thorns: 0.0, decay: 0.28, bypass: false },
                 world: WorldNode { mode: WorldMode::Void, horizon: 0.5, density: 0.0, backlight: 0.0, bypass: false },
                 light: LightNode { lx: 0.56, ly: 0.50, crush: 0.30, rim: 1.15, emitter: EmitterMode::Eyes, emit_int: 0.70, bypass: false },
                 distort: vec![],
                 print: PrintNode { mode: PrintMode::Filaments, pitch: 1.8, cut: 0.08, weight: 1.15, bypass: false },
-                grade: GradeNode { ramp: "blood_wire".into(), split: 0.08, bloom: 0.36, dust: 0.15, bypass: false },
+                grade: GradeNode { ramp: "blood_wire".into(), secondary_ramp: None, seam_angle_deg: None, split: 0.08, bloom: 0.36, dust: 0.15, bypass: false },
             },
         },
         ForgePatch {
             id: "phosphor_thorn".into(),
             name: "Phosphor Thorn".into(),
             chain: ForgeChain {
-                subject: SubjectNode { mesh_path: None, yaw: 4.0, pitch: 0.0, scale: 0.94, pan_x: -0.04, pan_y: 0.04, twist: 0.0, thorns: 1.0, decay: 0.32, bypass: false },
+                subject: SubjectNode { mesh_path: None, plate_path: None, yaw: 4.0, pitch: 0.0, scale: 0.94, pan_x: -0.04, pan_y: 0.04, twist: 0.0, thorns: 1.0, decay: 0.32, bypass: false },
                 world: WorldNode { mode: WorldMode::PhosphorDrift, horizon: 0.58, density: 1.05, backlight: 0.92, bypass: false },
                 light: LightNode { lx: 0.72, ly: 0.56, crush: 0.44, rim: 1.35, emitter: EmitterMode::Blade, emit_int: 0.80, bypass: false },
                 distort: vec![DistortNode::Scatter { spread: 0.12, edge_bias: 0.92, burn: 0.22, bypass: false }],
                 print: PrintNode { mode: PrintMode::Stipple, pitch: 1.5, cut: 0.05, weight: 1.12, bypass: false },
-                grade: GradeNode { ramp: "phosphor".into(), split: 0.0, bloom: 0.26, dust: 0.42, bypass: false },
+                grade: GradeNode { ramp: "phosphor".into(), secondary_ramp: None, seam_angle_deg: None, split: 0.0, bloom: 0.26, dust: 0.42, bypass: false },
             },
         },
     ]
@@ -2026,10 +2382,69 @@ mod tests {
         assert_eq!(parsed.len(), patches.len());
 
         let tokens = UiTokens::load_default();
-        assert_eq!(tokens.ramps.len(), 6);
+        assert_eq!(tokens.ramps.len(), 8);
         let css = tokens.to_css_vars(Some("abyssal_zine"));
         assert!(css.contains("--arena-accent: #9a5cff;"));
         assert!(css.contains("--arena-brass: #b89860;"));
+    }
+
+    #[test]
+    fn relief_plate_dither_and_dual_fusion_ramp_render_cleanly() {
+        // Synthesize a 64x64 dome relief plate PNG (normal + depth + mask/AO)
+        let (pw, ph) = (64usize, 64usize);
+        let mut rgba = vec![0u8; pw * ph * 4];
+        for y in 0..ph {
+            for x in 0..pw {
+                let dx = (x as f32 + 0.5) / pw as f32 * 2.0 - 1.0;
+                let dy = (y as f32 + 0.5) / ph as f32 * 2.0 - 1.0;
+                let r2 = dx * dx + dy * dy;
+                if r2 < 0.75 {
+                    let z = (0.75 - r2).sqrt() / 0.75f32.sqrt();
+                    let o = (y * pw + x) * 4;
+                    rgba[o] = ((dx * 0.5 + 0.5) * 255.0).clamp(0.0, 255.0) as u8;
+                    rgba[o + 1] = ((dy * 0.5 + 0.5) * 255.0).clamp(0.0, 255.0) as u8;
+                    rgba[o + 2] = (z * 255.0).clamp(0.0, 255.0) as u8;
+                    rgba[o + 3] = 255;
+                }
+            }
+        }
+        let mut png_bytes = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut png_bytes, pw as u32, ph as u32);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header().unwrap().write_image_data(&rgba).unwrap();
+        }
+        let plate = ForgeReliefPlate::from_png_bytes(&png_bytes).expect("decode synthetic plate PNG");
+        let mut session = ForgeSession::default();
+        session.set_relief_plate(plate);
+        assert!(session.has_relief_plate());
+
+        // Test PrintMode::Dither + dual-color FusionSeam grading
+        let mut chain = color_starter_chain("gold", Some("cobalt"), Some(28.0));
+        chain.print.mode = PrintMode::Dither;
+        let (out, stats) = session.render_rgba(&chain, 0.0);
+        assert!(stats.rebuilt_3d);
+        let lit = out.chunks_exact(4).filter(|p| p[0] > 24 || p[1] > 24 || p[2] > 24).count();
+        assert!(lit > 3_000, "relief plate + dither + dual ramp rendered too dark ({lit})");
+        let sum1: u64 = out.iter().map(|&b| b as u64).sum();
+
+        // Moving Lamp Orb must relight the relief plate without rebuilding SurfaceBuf!
+        chain.light.lx = 0.18;
+        let (out2, stats2) = session.render_rgba(&chain, 0.0);
+        assert!(!stats2.rebuilt_3d, "lamp move should hit cached relief SurfaceBuf");
+        let sum2: u64 = out2.iter().map(|&b| b as u64).sum();
+        assert_ne!(sum1, sum2, "lamp move should visibly relight relief plate");
+
+        // All 6 color starter patches render cleanly
+        let starters = color_starter_patches();
+        assert_eq!(starters.len(), 6);
+        session.clear_custom_mesh();
+        for p in &starters {
+            let (buf, _) = session.render_rgba(&p.chain, 0.0);
+            let lit_p = buf.chunks_exact(4).filter(|px| px[0] > 18 || px[1] > 18 || px[2] > 18).count();
+            assert!(lit_p > 2_000, "starter {} rendered too dark", p.id);
+        }
     }
 
     #[test]
