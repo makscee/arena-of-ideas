@@ -1681,7 +1681,7 @@ pub struct ForgeUiNodes<'w, 's> {
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update_forge_ui(
     mut forge: ResMut<ForgeStudio>,
-    mut art: ResMut<CardArtEngine>,
+    art: Res<CardArtEngine>,
     mut images: ResMut<Assets<Image>>,
     mut root_vis: Query<&mut Visibility, With<ForgeOverlayRoot>>,
     mut texts: Query<&mut Text>,
