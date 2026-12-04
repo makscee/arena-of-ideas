@@ -11,7 +11,7 @@ pub const DESIGN_H: f32 = 1080.0;
 /// Design pixels per world unit on the card rest plane.
 pub const PX_PER_UNIT: f32 = 100.0;
 
-pub const LANES: usize = 5;
+pub const LANES: usize = crate::battle::LANES;
 pub const GUTTER: f32 = 318.0;
 pub const LANE_W: f32 = 224.0;
 pub const LANE_H: f32 = 314.0;
