@@ -1,17 +1,41 @@
 mod aura_ui;
-#[allow(dead_code)] // the engine's wider vocabulary (Empower, Thorns, Buff…) is exercised by its tests
-mod battle;
+#[allow(unused_imports)]
+pub(crate) use arena_of_ideas::async_pvp;
+pub(crate) use arena_of_ideas::battle;
 mod board;
 mod card_ui;
-mod cards;
+pub(crate) use arena_of_ideas::cards;
 mod forge_ui;
 mod hud;
 mod layout;
 mod materials;
 mod portraits;
 mod presets;
+mod pure_mode;
 mod replay;
-mod rich_text;
+pub(crate) use arena_of_ideas::rich_text;
+#[allow(unused_imports)]
+pub(crate) use arena_of_ideas::run;
+
+#[cfg(test)]
+#[path = "."]
+mod battle_tests {
+    #[allow(unused_imports)]
+    pub use crate::battle::*;
+    #[path = "battle/tests.rs"]
+    mod tests;
+}
+
+#[cfg(test)]
+#[path = "."]
+mod run_tests {
+    #[allow(unused_imports)]
+    pub use crate::battle::{Outcome, StackedTeam};
+    #[allow(unused_imports)]
+    pub use crate::run::*;
+    #[path = "run/tests.rs"]
+    mod tests;
+}
 
 use std::path::PathBuf;
 
@@ -79,26 +103,46 @@ fn parse_hover_banner(s: &str) -> Option<HoverTarget> {
 }
 
 /// Scripted captures for checking the walk without a mouse:
-/// - `--screenshot PATH`: the board as it opens.
-/// - `--preset SLUG`: load an encounter preset (`standard|vanguard|pack|stress`).
-/// - `--walk N`: fill your lanes from the tray (if empty), play N beats (`999` plays to the end).
-/// - `--team "A,B,C,D,E"`: with `--walk`, put these cards in lanes 1–5 (blank skips a lane).
+/// - `--screenshot PATH`: the board as it opens (Pure Mode Round 1 by default).
+/// - `--preset SLUG`: load a legacy encounter preset (`standard|vanguard|pack|stress`).
+/// - `--round N`: jump Pure Mode run to Round N (`1..=12`).
+/// - `--buy 0,1`: buy shop slots in Pure Mode Prep.
+/// - `--reroll` / `--freeze`: exercise Shop reroll (1g) / freeze (free).
+/// - `--champion` / `--top3`: open Today's Champion inspect or Top-3 Contenders panel.
+/// - `--pure-stack`: stage a 4-deep lane stack within Tier Budget + Hand.
+/// - `--pure-awaken`: trigger 3-copy Awaken + T+1 Discover-1-of-3 modal (full rendered cards).
+/// - `--pure-partners`: stage owned Awoken cards highlighting curated fusion partners in Shop & Hand.
+/// - `--pure-fuse [curated|unknown]`: trigger curated Fusion + Discover, or Undiscovered-pair Pitch.
+/// - `--pure-crown`: stage a Round 12 Crown Fight lineup (pair with `--walk 999` for Crown Victory + Top-3).
+/// - `--walk N`: place cards if empty and play N beats (`999` plays to the end).
+/// - `--team "A,B,C,D,E"`: with `--walk`, put these cards in lanes 1–5 (legacy preset mode).
 /// - `--mid`: with `--walk`, shoot just after the last beat lands, mid-flight.
-/// - `--fan N` / `--fan eN`: after the walk, fan your (or the enemy's) lane N stack.
-/// - `--hover-aura [y|e]N[:0|1|cap]`: move the cursor onto that lane's aura tab or `+N auras` cap.
-/// - `--hover-banner [y|e]S`: move the cursor onto that Team Flank banner (0-indexed).
-/// - `--reset`: after the walk, press Reset.
-/// - `--drag hold|swap`: drag Captain from the tray into lane 1, then carry Reaper over it
-///   (`hold` shoots mid-drag; `swap` drops it, sending Captain back to the tray).
-/// - `--drag inspect`: click the enemy's Lich to inspect it.
-/// - `--settle N`: wait N frames before the shot (default 50), e.g. to edit a portrait
-///   shader meanwhile and see it hot-reload.
+/// - `--fan N` / `--fan eN`: fan your (or the enemy's) lane N stack.
+/// - `--hover-aura [y|e]N[:0|1|cap]`: hover that lane's aura tab or `+N auras` cap.
+/// - `--hover-banner [y|e]S`: hover that Team Flank banner (0-indexed).
+/// - `--reset` / `--next-round`: after the walk, press Reset or Next Round.
+/// - `--drag hold|swap|inspect`: legacy drag/inspect capture script.
+/// - `--settle N`: wait N frames before the shot (default 50).
 #[derive(Resource)]
 struct AutoRun {
     path: PathBuf,
     preset: Option<usize>,
     preset_loaded: bool,
+    round: Option<u32>,
+    buy_slots: Vec<usize>,
+    reroll: bool,
+    freeze: bool,
+    open_champion: bool,
+    open_top3: bool,
+    pure_stack: bool,
+    pure_awaken: bool,
+    pure_partners: bool,
+    pure_fuse: Option<bool>,
+    pure_crown: bool,
+    pure_setup_done: bool,
+    next_round: bool,
     walk: Option<u32>,
+    fast: bool,
     reset: bool,
     team: Option<Vec<String>>,
     mid: bool,
@@ -113,11 +157,50 @@ struct AutoRun {
     exit_countdown: u32,
 }
 
-fn parse_cli() -> Option<AutoRun> {
+/// Async PvP client configuration read from CLI flags (`--pvp-url`, `--player-tag`) or env vars
+/// (`ARENA_PVP_URL`, `ARENA_PLAYER_TAG`). Defaults smoothly to local offline mode when unset.
+#[derive(Resource, Clone, Debug)]
+pub struct PvpLaunchConfig {
+    pub server_url: Option<String>,
+    pub player_tag: String,
+}
+
+impl Default for PvpLaunchConfig {
+    fn default() -> Self {
+        Self {
+            server_url: None,
+            player_tag: "You".to_string(),
+        }
+    }
+}
+
+fn parse_cli() -> (PvpLaunchConfig, Option<AutoRun>) {
     let mut args = std::env::args().skip(1);
+    let mut server_url = std::env::var("ARENA_PVP_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let mut player_tag = std::env::var("ARENA_PLAYER_TAG")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "You".to_string());
     let mut path = None;
     let mut preset = None;
+    let mut round = None;
+    let mut buy_slots = Vec::new();
+    let mut reroll = false;
+    let mut freeze = false;
+    let mut open_champion = false;
+    let mut open_top3 = false;
+    let mut pure_stack = false;
+    let mut pure_awaken = false;
+    let mut pure_partners = false;
+    let mut pure_fuse = None;
+    let mut pure_crown = false;
+    let mut next_round = false;
     let mut walk = None;
+    let mut fast = false;
     let mut reset = false;
     let mut team = None;
     let mut mid = false;
@@ -128,9 +211,43 @@ fn parse_cli() -> Option<AutoRun> {
     let mut settle = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--pvp-url" => {
+                server_url = args
+                    .next()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+            }
+            "--player-tag" => {
+                if let Some(tag) = args.next().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+                    player_tag = tag;
+                }
+            }
             "--screenshot" => path = args.next().map(PathBuf::from),
             "--preset" => preset = args.next().and_then(|s| presets::preset_by_slug(&s)),
+            "--round" => round = args.next().and_then(|s| s.parse().ok()),
+            "--buy" => {
+                if let Some(s) = args.next() {
+                    buy_slots.extend(s.split(',').filter_map(|p| p.trim().parse::<usize>().ok()));
+                }
+            }
+            "--reroll" => reroll = true,
+            "--freeze" => freeze = true,
+            "--champion" => open_champion = true,
+            "--top3" => open_top3 = true,
+            "--pure-stack" => pure_stack = true,
+            "--pure-awaken" => pure_awaken = true,
+            "--pure-partners" => pure_partners = true,
+            "--pure-fuse" => {
+                let curated = args
+                    .next()
+                    .map(|s| !s.eq_ignore_ascii_case("unknown"))
+                    .unwrap_or(true);
+                pure_fuse = Some(curated);
+            }
+            "--pure-crown" => pure_crown = true,
+            "--next-round" => next_round = true,
             "--walk" => walk = args.next().and_then(|s| s.parse().ok()),
+            "--fast" => fast = true,
             "--reset" => reset = true,
             "--team" => {
                 team = args
@@ -156,11 +273,25 @@ fn parse_cli() -> Option<AutoRun> {
             _ => {}
         }
     }
-    path.map(|path| AutoRun {
+    let auto = path.map(|path| AutoRun {
         path,
         preset,
         preset_loaded: false,
+        round,
+        buy_slots,
+        reroll,
+        freeze,
+        open_champion,
+        open_top3,
+        pure_stack,
+        pure_awaken,
+        pure_partners,
+        pure_fuse,
+        pure_crown,
+        pure_setup_done: false,
+        next_round,
         walk,
+        fast,
         reset,
         team,
         mid,
@@ -173,10 +304,18 @@ fn parse_cli() -> Option<AutoRun> {
         settle: settle.unwrap_or(if mid { 4 } else { 50 }),
         taken: false,
         exit_countdown: 15,
-    })
+    });
+    (
+        PvpLaunchConfig {
+            server_url,
+            player_tag,
+        },
+        auto,
+    )
 }
 
 fn main() {
+    let (pvp_config, auto_run) = parse_cli();
     let mut app = App::new();
 
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -195,6 +334,7 @@ fn main() {
         MaterialPlugin::<SocketMaterial>::default(),
     ))
     .insert_resource(ClearColor(Color::srgb(0.02, 0.016, 0.014)))
+    .insert_resource(pvp_config)
     .insert_resource(CardArtEngine::load_default())
     .add_message::<BoardAction>()
     .add_systems(Startup, (setup_board, setup_hud, setup_aura_ui, setup_forge_ui).chain())
@@ -220,7 +360,7 @@ fn main() {
         ),
     );
 
-    if let Some(auto) = parse_cli() {
+    if let Some(auto) = auto_run {
         app.insert_resource(auto)
             .add_systems(Update, drive_auto_run.before(handle_board_input));
     }
@@ -287,6 +427,39 @@ fn drive_auto_run(
         actions.write(BoardAction::LoadPreset(idx));
         return;
     }
+    if !auto.pure_setup_done && auto.preset.is_none() && auto.frame >= 6 {
+        auto.pure_setup_done = true;
+        if let Some(r) = auto.round {
+            actions.write(BoardAction::JumpRound(r));
+        }
+        if auto.pure_stack {
+            actions.write(BoardAction::DemoStack);
+        } else if auto.pure_awaken {
+            actions.write(BoardAction::DemoAwaken);
+        } else if auto.pure_partners {
+            actions.write(BoardAction::DemoPartners);
+        } else if let Some(curated) = auto.pure_fuse {
+            actions.write(BoardAction::DemoFuse { curated });
+        } else if auto.pure_crown {
+            actions.write(BoardAction::DemoCrown);
+        }
+        if auto.reroll {
+            actions.write(BoardAction::RerollShop);
+        }
+        for slot in auto.buy_slots.clone() {
+            actions.write(BoardAction::BuyShop(slot));
+        }
+        if auto.freeze {
+            actions.write(BoardAction::ToggleFreeze);
+        }
+        if auto.open_champion {
+            actions.write(BoardAction::ToggleChampion);
+        }
+        if auto.open_top3 {
+            actions.write(BoardAction::ToggleTop3);
+        }
+        return;
+    }
     if let Some(mode) = auto.drag.clone() {
         const STEPS: u32 = 24;
         let f = auto.frame;
@@ -313,15 +486,34 @@ fn drive_auto_run(
     if let Some(beats) = auto.walk {
         match auto.frame {
             10 => {
-                let preset_places = auto
-                    .preset
-                    .is_some_and(|i| PRESETS[i].you.iter().any(|s| s.is_some()));
-                if auto.team.is_some() || !preset_places {
-                    actions.write(BoardAction::AutoPlace(auto.team.clone()));
+                if board.pure_active {
+                    let has_any = board.you_lanes.iter().any(|s| !s.is_empty());
+                    if !has_any {
+                        if board.you_hand.is_empty() {
+                            actions.write(BoardAction::BuyShop(0));
+                        }
+                        actions.write(BoardAction::AutoPlace(None));
+                    }
+                } else {
+                    let preset_places = auto
+                        .preset
+                        .is_some_and(|i| PRESETS[i].you.iter().any(|s| s.is_some()));
+                    if auto.team.is_some() || !preset_places {
+                        actions.write(BoardAction::AutoPlace(auto.team.clone()));
+                    }
+                }
+                return;
+            }
+            18 => {
+                if board.pure_active && board.you_lanes.iter().all(|s| s.is_empty()) {
+                    actions.write(BoardAction::AutoPlace(None));
                 }
                 return;
             }
             30 => {
+                if auto.fast {
+                    actions.write(BoardAction::SetSpeed(8));
+                }
                 actions.write(BoardAction::Fight);
                 actions.write(BoardAction::TogglePause);
                 return;
@@ -338,6 +530,11 @@ fn drive_auto_run(
                     }
                     return;
                 }
+                if auto.next_round {
+                    auto.next_round = false;
+                    actions.write(BoardAction::NextRound);
+                    return;
+                }
                 if auto.reset {
                     auto.reset = false;
                     actions.write(BoardAction::Reset);
@@ -350,6 +547,12 @@ fn drive_auto_run(
             }
             _ => return,
         }
+    }
+    if auto.frame >= 14
+        && let Some((side, lane)) = auto.fan.take()
+    {
+        actions.write(BoardAction::Fan(side, lane));
+        return;
     }
     if let Some(target) = auto.hover
         && let Ok(mut window) = windows.single_mut()

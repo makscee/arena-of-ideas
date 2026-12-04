@@ -19,7 +19,7 @@ mod tests {
     use arena_card_render::text::FontPack;
 
     use crate::card_ui::RecipeCatalog;
-    use crate::cards::{AURAS, TOKENS, foundation_cards, token_card};
+    use crate::cards::{AURAS, TOKENS, starter_cards, token_card};
 
     fn load_palettes_and_recipes() -> (PaletteFile, RecipeCatalog) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/cards");
@@ -37,7 +37,7 @@ mod tests {
     #[test]
     fn every_card_token_and_aura_recipe_lints_cleanly() {
         let (_pal, cat) = load_palettes_and_recipes();
-        for c in foundation_cards().into_iter().chain(TOKENS.map(token_card)) {
+        for c in starter_cards().into_iter().chain(TOKENS.map(token_card)) {
             let rec = cat
                 .cards
                 .get(c.recipe_id)
@@ -64,7 +64,7 @@ mod tests {
         let n_frames = 31usize;
 
         let mut checks: Vec<(String, String, &arena_card_render::recipe::PortraitRecipe)> = Vec::new();
-        for c in foundation_cards().into_iter().chain(TOKENS.map(token_card)) {
+        for c in starter_cards().into_iter().chain(TOKENS.map(token_card)) {
             let rec = &cat.cards[c.recipe_id];
             checks.push((c.recipe_id.to_string(), c.primary.id().to_string(), rec));
         }
@@ -227,6 +227,30 @@ mod tests {
         };
         let frgba = render_unit_card_recipe(&fusion, &cat.cards["pack_leader"], &pal, &fonts, [0.0, 0.0]).unwrap();
         assert_eq!(frgba.len(), W * H * 4);
+
+        let t4_fusion = UnitCardSpec {
+            id: "soulwarden".into(),
+            name: "Soulwarden".into(),
+            color: "gold".into(),
+            secondary: Some("violet".into()),
+            lineage: Some(["PALADIN".into(), "VAMPIRE".into()]),
+            tier: "IV".into(),
+            pwr: 6,
+            hp: 10,
+            pwr_buffed: false,
+            author: Some("by @maks".into()),
+            portrait: "soulwarden".into(),
+            seed_offset: 37.5,
+            default_seam: 1,
+            seam_angle_deg: Some(32.0),
+            idea: vec![RichRun {
+                t: "Start of battle: Add ◈ SHIELD ×3 here. Any friendly ◈ SHIELD block (1/turn): Steal 2 enemy HP.".into(),
+                style: "plain".into(),
+                color: None,
+            }],
+        };
+        let t4rgba = render_unit_card_recipe(&t4_fusion, &cat.cards["soulwarden"], &pal, &fonts, [0.0, 0.0]).unwrap();
+        assert_eq!(t4rgba.len(), W * H * 4);
 
         let aura = AuraCardSpec {
             id: "shield".into(),

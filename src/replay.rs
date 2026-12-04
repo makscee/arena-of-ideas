@@ -43,7 +43,7 @@ pub fn beats(events: &[BattleEvent]) -> Vec<Beat> {
         let kind = match e {
             BattleEvent::RoundStart { .. } => Some(BeatKind::Round),
             BattleEvent::Fatigue { .. } => Some(BeatKind::Fatigue),
-            BattleEvent::Strike { .. } => Some(BeatKind::Strike),
+            BattleEvent::Strike { .. } | BattleEvent::FaceStrike { .. } => Some(BeatKind::Strike),
             BattleEvent::Triggered { .. } => Some(BeatKind::Idea),
             BattleEvent::BattleEnd { .. } => Some(BeatKind::End),
             _ => None,
@@ -87,14 +87,29 @@ pub struct AuraView {
     pub spent: bool,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Table {
     pub round: u32,
+    /// Per-fight Battle HP: [You, Enemy] (Pure Mode starts at 10/10).
+    pub battle_hp: [i32; 2],
     /// Stacks, bottom → top: [You, Enemy][lane].
     pub stacks: [[Vec<UnitId>; LANES]; 2],
     pub units: BTreeMap<UnitId, UnitView>,
     pub lane_auras: [[Vec<AuraView>; LANES]; 2],
     pub team_auras: [Vec<AuraView>; 2],
+}
+
+impl Default for Table {
+    fn default() -> Self {
+        Self {
+            round: 0,
+            battle_hp: [crate::battle::STARTING_BATTLE_HP; 2],
+            stacks: Default::default(),
+            units: BTreeMap::new(),
+            lane_auras: Default::default(),
+            team_auras: Default::default(),
+        }
+    }
 }
 
 pub fn side_idx(side: Side) -> usize {
@@ -145,7 +160,7 @@ impl Table {
         None
     }
 
-    fn add_unit(&mut self, unit: &UnitRef, pwr: i32, hp: i32) {
+    fn add_unit_at(&mut self, unit: &UnitRef, pwr: i32, hp: i32, height: Option<usize>) {
         self.units.insert(
             unit.id,
             UnitView {
@@ -159,7 +174,11 @@ impl Table {
                 copied_from: None,
             },
         );
-        self.stacks[side_idx(unit.side)][unit.lane].push(unit.id);
+        let stack = &mut self.stacks[side_idx(unit.side)][unit.lane];
+        match height {
+            Some(h) if h < stack.len() => stack.insert(h, unit.id),
+            _ => stack.push(unit.id),
+        }
     }
 
     /// Drops auras that were spent or ended in an earlier beat.
@@ -177,15 +196,16 @@ impl Table {
     pub fn apply(&mut self, e: &BattleEvent) {
         use BattleEvent::*;
         match e {
-            Placed { unit, pwr, hp } => self.add_unit(unit, *pwr, *hp),
+            Placed { unit, pwr, hp } => self.add_unit_at(unit, *pwr, *hp, None),
             Summoned {
                 unit,
+                height,
                 pwr,
                 hp,
                 inherited_from,
                 ..
             } => {
-                self.add_unit(unit, *pwr, *hp);
+                self.add_unit_at(unit, *pwr, *hp, Some(*height));
                 if let Some(u) = self.units.get_mut(&unit.id) {
                     u.copied_from = inherited_from.clone();
                 }
@@ -258,9 +278,22 @@ impl Table {
                     a.spent = true;
                 }
             }
+            FaceStrike {
+                defender,
+                hp_after,
+                ..
+            } => {
+                self.battle_hp[side_idx(*defender)] = *hp_after;
+            }
+            FatigueFace { side, hp_after, .. }
+            | PlayerDamaged { side, hp_after, .. }
+            | PlayerHealed { side, hp_after, .. } => {
+                self.battle_hp[side_idx(*side)] = *hp_after;
+            }
             Fatigue { .. }
             | Strike { .. }
             | Prevented { .. }
+            | SteppedUp { .. }
             | Triggered { .. }
             | ChainCapped { .. }
             | BattleEnd { .. } => {}
@@ -288,12 +321,25 @@ pub struct BeatText {
 
 pub fn trigger_label(t: Trigger) -> &'static str {
     match t {
+        Trigger::Passive => "Passive",
         Trigger::StartOfBattle => "Start of battle",
-        Trigger::StartOfRound => "Start of round",
+        Trigger::StartOfRound => "Start of turn",
         Trigger::OnStrike => "On strike",
+        Trigger::OnKill => "On kill",
+        Trigger::OnFaceStrike => "On direct hit",
+        Trigger::OnTakeDamage => "On damage",
         Trigger::OnDeath => "On death",
+        Trigger::OnStepUp => "On step up",
+        Trigger::AboveStrikes => "Above strikes",
+        Trigger::LeftStrikes => "Left strikes",
+        Trigger::RightStrikes => "Right strikes",
         Trigger::AllyDeath => "An ally died",
         Trigger::EnemyDeath => "An enemy died",
+        Trigger::AnyDeath => "A unit died",
+        Trigger::OnShieldBlock { .. } => "On Shield block",
+        Trigger::OnThornsHit => "On Thorns hit",
+        Trigger::OnFriendlyLaneAuraFired => "On lane aura",
+        Trigger::OnArmorReduce => "On Armor reduce",
     }
 }
 
@@ -378,6 +424,45 @@ fn consequence(e: &BattleEvent) -> Option<(String, bool)> {
         }
         IdeaCopied { unit, from, .. } => (format!("{} takes {from}'s idea", unit.name), false),
         ChainCapped { dropped, .. } => (format!("Chain limit: {dropped} more fizzle"), false),
+        FatigueFace {
+            side,
+            amount,
+            hp_before,
+            hp_after,
+        } => (
+            format!(
+                "{} Battle HP −{amount} ({hp_before} → {hp_after})",
+                side.label()
+            ),
+            true,
+        ),
+        PlayerDamaged {
+            side,
+            amount,
+            hp_before,
+            hp_after,
+            ..
+        } => (
+            format!(
+                "{} Battle HP −{amount} ({hp_before} → {hp_after})",
+                side.label()
+            ),
+            true,
+        ),
+        PlayerHealed {
+            side,
+            amount,
+            hp_before,
+            hp_after,
+            ..
+        } => (
+            format!(
+                "{} Battle HP +{amount} ({hp_before} → {hp_after})",
+                side.label()
+            ),
+            false,
+        ),
+        SteppedUp { unit, .. } => (format!("{} steps up to front", unit.name), false),
         _ => return None,
     })
 }
@@ -437,6 +522,29 @@ pub fn describe(events: &[BattleEvent], beat: &Beat) -> BeatText {
                 summary,
             }
         }
+        BattleEvent::FaceStrike {
+            attacker,
+            defender,
+            damage,
+            hp_before,
+            hp_after,
+        } => BeatText {
+            kicker: format!(
+                "{} · LANE {} DIRECT HIT",
+                attacker.side.label().to_uppercase(),
+                attacker.lane + 1
+            ),
+            title: format!("{} strikes {} HP", attacker.name, defender.label()),
+            detail: vec![format!(
+                "−{damage} Battle HP · {hp_before} → {hp_after}"
+            )],
+            hurt: true,
+            summary: format!(
+                "{} hits {} HP for {damage} ({hp_before}→{hp_after})",
+                attacker.name,
+                defender.label()
+            ),
+        },
         BattleEvent::Triggered { unit, trigger, .. } => BeatText {
             kicker: format!(
                 "{} · LANE {} IDEA",
@@ -582,6 +690,6 @@ mod tests {
         let text = describe(&b.events, first_enemy);
         assert_eq!(text.title, "Dual Wielder strikes Knight");
         assert_eq!(text.kicker, "ENEMY · LANE 1 STRIKE");
-        assert!(text.detail[0].starts_with("Shield stops 2"), "{:?}", text.detail);
+        assert!(text.detail[0].starts_with("Shield stops 1"), "{:?}", text.detail);
     }
 }

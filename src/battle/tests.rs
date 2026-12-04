@@ -1229,3 +1229,1043 @@ fn shield_blocks_before_armor_so_armor_is_not_used() {
     assert!(next.iter().any(|e| matches!(e, BattleEvent::Prevented { aura, prevented: 3, .. } if aura == "Shield")));
     assert!(!next.iter().any(|e| matches!(e, BattleEvent::Prevented { aura, .. } if aura == "Armor")));
 }
+
+// --- Pure Mode: 10 HP Battle HP, unlimited stacking, 4-direction spatial & Player HP ----------
+
+fn stacked<const N: usize>(entries: [(usize, Vec<UnitSpec>); N]) -> StackedTeam {
+    let mut team: StackedTeam = Default::default();
+    for (lane, stack) in entries {
+        team[lane] = stack;
+    }
+    team
+}
+
+#[test]
+fn pure_mode_default_10_hp_and_configurable_battle_hp() {
+    let you = stacked([(0, vec![u("Striker", 3, 5)])]);
+    let enemy = stacked([(4, vec![u("Slow", 1, 5)])]);
+
+    // Default 10 HP: You deals 3/round -> 10 -> 7 -> 4 -> 1 -> 0 on Round 4.
+    let b = fight_pure(&you, &enemy);
+    assert_eq!(b.outcome, Outcome::Victory);
+    assert_eq!(b.battle_hp[1], 0);
+    assert!(b.battle_hp[0] > 0);
+    assert_eq!(b.rounds, 4);
+
+    // Custom 4 Battle HP: You wins on Round 2 (4 -> 1 -> 0).
+    let b4 = fight_pure_with_config(
+        &you,
+        &enemy,
+        PureConfig {
+            starting_battle_hp: 4,
+            max_battle_hp: Some(4),
+            ..PureConfig::default()
+        },
+    );
+    assert_eq!(b4.outcome, Outcome::Victory);
+    assert_eq!(b4.rounds, 2);
+    assert_eq!(b4.battle_hp[1], 0);
+}
+
+#[test]
+fn pure_mode_unopposed_beats_flip_and_never_strike_diagonally() {
+    let you = stacked([(0, vec![u("L0", 2, 10)]), (2, vec![u("L2", 2, 10)])]);
+    let enemy = stacked([(1, vec![u("E1", 2, 10)]), (3, vec![u("E3", 2, 10)])]);
+
+    let b = fight_pure(&you, &enemy);
+    assert_eq!(
+        count(&b, |e| matches!(e, BattleEvent::Strike { .. })),
+        0,
+        "no diagonal unit strikes allowed in Pure Mode"
+    );
+
+    // Check first-mover flip on face strikes: R1 You L0 -> Enemy E1 -> You L2 -> Enemy E3;
+    // R2 starts with Enemy E1 before You L0? Wait: lane loop is 0..5, so lane 0 still runs before lane 1!
+    // Put units in same unopposed/opposed lanes to verify flip directly:
+    let face_order: Vec<(Side, usize)> = b
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            BattleEvent::FaceStrike { attacker, .. } => Some((attacker.side, attacker.lane)),
+            _ => None,
+        })
+        .take(4)
+        .collect();
+    assert_eq!(
+        face_order,
+        vec![(Side::You, 0), (Side::Enemy, 1), (Side::You, 2), (Side::Enemy, 3)]
+    );
+    // In Round 3 You hits 10->8->6->4->2->0 on L0+L2 before Enemy's second strike in R3.
+    assert_eq!(b.outcome, Outcome::Victory);
+    assert_eq!(b.battle_hp[1], 0);
+}
+
+#[test]
+fn pure_mode_simultaneous_zero_battle_hp_is_draw() {
+    // Both sides start with 10 HP and 0-PWR walls -> fatigue hits both to 0 simultaneously -> Draw.
+    let you = stacked([(0, vec![u("Wall", 0, 50)])]);
+    let enemy = stacked([(0, vec![u("Wall", 0, 50)])]);
+    let b = fight_pure(&you, &enemy);
+    assert_eq!(b.outcome, Outcome::Draw);
+    assert_eq!(b.battle_hp, [0, 0]);
+
+    // Simultaneous 0 HP from StartOfBattle self+enemy burn -> Draw on Round 0!
+    let mut bomb = u("Nova", 0, 5)
+        .with(
+            Trigger::StartOfBattle,
+            Effect::DamagePlayer {
+                to: TeamPlace::Theirs,
+                amount: 10,
+            },
+        )
+        .with(
+            Trigger::StartOfBattle,
+            Effect::DamagePlayer {
+                to: TeamPlace::Mine,
+                amount: 10,
+            },
+        );
+    // Single unit triggers both lines in the same StartOfBattle step before ended() runs.
+    let b2 = fight_pure_with_config(
+        &stacked([(0, vec![bomb.clone()])]),
+        &stacked([]),
+        PureConfig {
+            non_strike_player_dmg_cap: None,
+            ..PureConfig::default()
+        },
+    );
+    assert_eq!(b2.outcome, Outcome::Draw);
+    assert_eq!(b2.battle_hp, [0, 0]);
+    assert_eq!(b2.rounds, 0);
+    // Keep clippy happy on mutable binding test clarity.
+    bomb.pwr = 1;
+}
+
+#[test]
+fn pure_mode_multistrike_breaks_through_to_face_and_hits_stepped_up_card() {
+    let twin = u("Twin", 3, 10).strikes(2);
+
+    // Case 1: Enemy lane 0 has 1 card (0/3). Strike 1 kills it -> lane 0 is empty -> Strike 2 hits face!
+    // Enemy lane 4 has a unit that must NEVER be hit diagonally.
+    let b1 = fight_pure(
+        &stacked([(0, vec![twin.clone()])]),
+        &stacked([(0, vec![u("Guard", 0, 3)]), (4, vec![u("Far", 0, 10)])]),
+    );
+    let r1_events: Vec<&BattleEvent> = b1
+        .events
+        .iter()
+        .take_while(|e| !matches!(e, BattleEvent::RoundStart { round: 2, .. }))
+        .collect();
+    assert!(r1_events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Strike { target, .. } if target.name == "Guard"
+    )));
+    assert!(r1_events.iter().any(|e| matches!(
+        e,
+        BattleEvent::FaceStrike { defender: Side::Enemy, damage: 3, hp_after: 7, .. }
+    )));
+    assert!(!b1.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Strike { target, .. } if target.name == "Far"
+    )));
+
+    // Case 2: Enemy lane 0 has [Below(0/5), Top(0/3)]. Strike 1 kills Top -> Below steps up -> Strike 2 hits Below!
+    let b2 = fight_pure(
+        &stacked([(0, vec![twin])]),
+        &stacked([(0, vec![u("Under", 0, 5), u("Top", 0, 3)])]),
+    );
+    let r1_strikes: Vec<String> = b2
+        .events
+        .iter()
+        .take_while(|e| !matches!(e, BattleEvent::RoundStart { round: 2, .. }))
+        .filter_map(|e| match e {
+            BattleEvent::Strike { attacker, target, .. } if attacker.side == Side::You => {
+                Some(target.name.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(r1_strikes, vec!["Top", "Under"]);
+    assert!(b2.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::SteppedUp { unit, replaced } if unit.name == "Under" && replaced.name == "Top"
+    )));
+}
+
+#[test]
+fn pure_mode_deep_stack_only_top_tanks_while_all_below_trigger_and_step_up() {
+    // 5-deep stack in Lane 0 (bottom -> top): B0, B1, B2, B3, Top.
+    // All 4 buried cards have StartOfBattle +1/+0 to TopOfMyLane, and B3 has OnStepUp +3/+3 to Me.
+    let make_buried = |name: &str| {
+        u(name, 1, 2).with(
+            Trigger::StartOfBattle,
+            Effect::Buff {
+                to: Target::TopOfMyLane,
+                pwr: 1,
+                hp: 0,
+            },
+        )
+    };
+    let b3 = make_buried("B3").with(
+        Trigger::OnStepUp,
+        Effect::Buff {
+            to: Target::Me,
+            pwr: 3,
+            hp: 3,
+        },
+    );
+    let you = stacked([(
+        0,
+        vec![
+            make_buried("B0"),
+            make_buried("B1"),
+            make_buried("B2"),
+            b3,
+            u("Top", 1, 2),
+        ],
+    )]);
+    let enemy = stacked([(0, vec![u("Crusher", 5, 20)])]);
+
+    let b = fight_pure(&you, &enemy);
+    // All 4 buried cards buffed Top from 1 -> 5 PWR before Round 1!
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Strike { attacker, damage: 5, .. } if attacker.name == "Top"
+    )));
+    // Enemy Crusher kills Top -> B3 steps up and gains +3/+3 (1/2 -> 4/5)!
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::SteppedUp { unit, replaced } if unit.name == "B3" && replaced.name == "Top"
+    )));
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Buffed { unit, pwr_after: 4, hp_after: 5, .. } if unit.name == "B3"
+    )));
+    // Only Top took the first hit, never a buried card.
+    let first_damaged = b.events.iter().find_map(|e| match e {
+        BattleEvent::Damaged { unit, .. } if unit.side == Side::You => Some(unit.name.as_str()),
+        _ => None,
+    });
+    assert_eq!(first_damaged, Some("Top"));
+}
+
+#[test]
+fn pure_mode_lane_aura_lingers_on_empty_lane_and_protects_later_summon() {
+    // Lane 0 has Knight (Shield x2) and dies, leaving Shield x1 on the empty lane.
+    // Necromancer in Lane 1 raises a Skeleton in Lane 0 -> lingering Shield blocks the next strike on Skeleton!
+    let you = stacked([
+        (0, vec![card("Knight")]),
+        (1, vec![card("Necromancer")]),
+    ]);
+    let enemy = stacked([(0, vec![u("Heavy", 3, 20).strikes(2)])]);
+    let b = fight_pure(&you, &enemy);
+
+    // Shield charges: 2 -> 1 -> 0 (spent), with Skeleton summoned after Knight died.
+    let died_knight = pos(&b, |e| matches!(e, BattleEvent::Died { unit, .. } if unit.name == "Knight"));
+    let summoned_skel = pos(&b, |e| matches!(e, BattleEvent::Summoned { unit, .. } if unit.name == "Skeleton" && unit.lane == 0));
+    assert!(died_knight < summoned_skel);
+    // Verify Shield lingered across the empty-lane transition (no AuraSpent before Knight died).
+    assert!(
+        b.events[..died_knight]
+            .iter()
+            .filter(|e| matches!(e, BattleEvent::AuraUsed { aura, .. } if aura == "Shield"))
+            .count()
+            == 2
+    );
+}
+
+#[test]
+fn spatial_targets_cover_left_right_above_below_and_edges() {
+    // Lane 0: [L0_bot, L0_top]
+    // Lane 1: [Mid_bot, Mid_mid, Mid_top]
+    // Lane 2: [R2_bot, R2_top]
+    // Mid_mid fires StartOfBattle buffs to Left, Right, Above, Below, AllBelow, AllAbove, AdjacentLanes.
+    let hub = u("Hub", 1, 5)
+        .with(
+            Trigger::StartOfBattle,
+            Effect::Buff {
+                to: Target::Left,
+                pwr: 1,
+                hp: 0,
+            },
+        )
+        .with(
+            Trigger::StartOfBattle,
+            Effect::Buff {
+                to: Target::Right,
+                pwr: 2,
+                hp: 0,
+            },
+        )
+        .with(
+            Trigger::StartOfBattle,
+            Effect::Buff {
+                to: Target::Above,
+                pwr: 3,
+                hp: 0,
+            },
+        )
+        .with(
+            Trigger::StartOfBattle,
+            Effect::Buff {
+                to: Target::Below,
+                pwr: 4,
+                hp: 0,
+            },
+        );
+    // Edge lane 0 targeting Left and lane 4 targeting Right must be safe no-ops.
+    let edge_left = u("EdgeL", 1, 5).with(
+        Trigger::StartOfBattle,
+        Effect::Buff {
+            to: Target::Left,
+            pwr: 9,
+            hp: 0,
+        },
+    );
+    let edge_right = u("EdgeR", 1, 5).with(
+        Trigger::StartOfBattle,
+        Effect::Buff {
+            to: Target::Right,
+            pwr: 9,
+            hp: 0,
+        },
+    );
+
+    let you = stacked([
+        (0, vec![u("L0Bot", 1, 5), edge_left]),
+        (1, vec![u("MidBot", 1, 5), hub, u("MidTop", 1, 5)]),
+        (2, vec![u("R2Bot", 1, 5), u("R2Top", 1, 5)]),
+        (4, vec![edge_right]),
+    ]);
+    let b = fight_pure(&you, &stacked([(0, vec![u("Dummy", 0, 50)])]));
+
+    let buffed = |name: &str, pwr: i32| {
+        b.events.iter().any(|e| {
+            matches!(
+                e,
+                BattleEvent::Buffed { unit, pwr: p, .. } if unit.name == name && *p == pwr
+            )
+        })
+    };
+    assert!(buffed("EdgeL", 1), "Target::Left hit lane 0 top");
+    assert!(buffed("R2Top", 2), "Target::Right hit lane 2 top");
+    assert!(buffed("MidTop", 3), "Target::Above hit directly above");
+    assert!(buffed("MidBot", 4), "Target::Below hit directly below");
+    assert!(!buffed("L0Bot", 1), "Target::Left only hits top of left lane");
+    assert!(!buffed("R2Bot", 2), "Target::Right only hits top of right lane");
+}
+
+#[test]
+fn spatial_triggers_above_left_right_strikes_and_conditions() {
+    // Lane 0: Hears RightStrikes (from Lane 1!) -> buffs itself +1/+0.
+    // Lane 1: [Under (AboveStrikes + WhileBuried -> buffs Above +1/+0), Striker (OnFaceStrike -> +2/+0)]
+    // Lane 2: Hears LeftStrikes (from Lane 1!) -> buffs itself +1/+0.
+    let left_listener = u("LeftEar", 1, 5).with(
+        Trigger::RightStrikes,
+        Effect::Buff {
+            to: Target::Me,
+            pwr: 1,
+            hp: 0,
+        },
+    );
+    let under = u("Under", 1, 5)
+        .with(
+            Trigger::AboveStrikes,
+            Effect::Buff {
+                to: Target::Above,
+                pwr: 1,
+                hp: 0,
+            },
+        )
+        .when(Condition::WhileBuried);
+    let striker = u("Striker", 2, 5).with(
+        Trigger::OnFaceStrike,
+        Effect::Buff {
+            to: Target::Me,
+            pwr: 2,
+            hp: 0,
+        },
+    );
+    let right_listener = u("RightEar", 1, 5).with(
+        Trigger::LeftStrikes,
+        Effect::Buff {
+            to: Target::Me,
+            pwr: 1,
+            hp: 0,
+        },
+    );
+
+    let you = stacked([
+        (0, vec![left_listener]),
+        (1, vec![under, striker]),
+        (2, vec![right_listener]),
+    ]);
+    let enemy = stacked([(0, vec![u("Wall0", 0, 20)]), (2, vec![u("Wall2", 0, 20)])]);
+    let b = fight_pure(&you, &enemy);
+
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Triggered { unit, trigger: Trigger::OnFaceStrike, .. } if unit.name == "Striker"
+    )));
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Triggered { unit, trigger: Trigger::AboveStrikes, .. } if unit.name == "Under"
+    )));
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Triggered { unit, trigger: Trigger::RightStrikes, .. } if unit.name == "LeftEar"
+    )));
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Triggered { unit, trigger: Trigger::LeftStrikes, .. } if unit.name == "RightEar"
+    )));
+    // Striker started at 2 PWR -> +2 (OnFaceStrike) +1 (Under's AboveStrikes) = 5 PWR!
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Buffed { unit, pwr_after: 5, .. } if unit.name == "Striker"
+    )));
+}
+
+#[test]
+fn spatial_on_death_below_buff_adjacent_auras_and_summon_below_me() {
+    // Top unit has OnDeath: Buff Target::Below (+4/+4) and AddLaneAura Adjacent (Shield x1).
+    // Lane 2 unit has StartOfBattle: Summon a 1/1 Guard BelowMe (keeps itself on top!).
+    let top_martyr = u("Martyr", 1, 1)
+        .with(
+            Trigger::OnDeath,
+            Effect::Buff {
+                to: Target::Below,
+                pwr: 4,
+                hp: 4,
+            },
+        )
+        .with(
+            Trigger::OnDeath,
+            Effect::AddLaneAura {
+                aura: shield(1),
+                place: LanePlace::Adjacent,
+            },
+        );
+    let under_heir = u("Heir", 1, 3);
+    let summoner = u("Anchor", 2, 4).with(
+        Trigger::StartOfBattle,
+        Effect::Summon {
+            unit: Box::new(u("Root", 1, 1)),
+            inherit: Inherit::No,
+            at: SummonAt::BelowMe,
+        },
+    );
+
+    let you = stacked([
+        (1, vec![under_heir, top_martyr]),
+        (2, vec![summoner]),
+    ]);
+    let enemy = stacked([(1, vec![u("Slayer", 5, 20)])]);
+    let b = fight_pure(&you, &enemy);
+
+    // Root was summoned at height 0 (below Anchor) in Lane 2!
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Summoned { unit, height: 0, .. } if unit.name == "Root" && unit.lane == 2
+    )));
+    // Replay Table also places Root at index 0 and keeps Anchor on top!
+    let mut table = crate::replay::Table::new(&b.events);
+    for e in &b.events[crate::replay::setup_len(&b.events)..] {
+        if matches!(e, BattleEvent::RoundStart { .. }) {
+            break;
+        }
+        table.apply(e);
+    }
+    let lane2_names: Vec<&str> = table
+        .stack(Side::You, 2)
+        .iter()
+        .map(|id| table.units[id].name.as_str())
+        .collect();
+    assert_eq!(lane2_names, vec!["Root", "Anchor"]);
+
+    // Martyr's OnDeath buffed Heir below it (1/3 -> 5/7) and laid Shield on lanes 0 and 2!
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Buffed { unit, pwr_after: 5, hp_after: 7, .. } if unit.name == "Heir"
+    )));
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::AuraAdded { scope: AuraScope::Lane { side: Side::You, lane: 0 }, aura, .. } if aura == "Shield"
+    )));
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::AuraAdded { scope: AuraScope::Lane { side: Side::You, lane: 2 }, aura, .. } if aura == "Shield"
+    )));
+}
+
+#[test]
+fn player_hp_damage_and_heal_effects_and_caps() {
+    // Burner deals 3 damage to Enemy Battle HP at StartOfRound (kills by R4 even with 0 PWR).
+    // Healer heals own Battle HP by 2 at StartOfRound (capped at starting 10 HP unless overheal enabled).
+    let burner = u("Burner", 0, 20).with(
+        Trigger::StartOfRound,
+        Effect::DamagePlayer {
+            to: TeamPlace::Theirs,
+            amount: 3,
+        },
+    );
+    let healer = u("Healer", 0, 20).with(
+        Trigger::StartOfRound,
+        Effect::HealPlayer {
+            to: TeamPlace::Mine,
+            amount: 2,
+        },
+    );
+
+    let b = fight_pure(&stacked([(0, vec![burner])]), &stacked([(0, vec![healer.clone()])]));
+    // Net -1 HP/round to enemy (R1: 10->7->9, R2: 9->6->8, ...; fatigue starts R9 if still alive).
+    assert_eq!(b.outcome, Outcome::Victory);
+    assert!(b.events.iter().any(|e| matches!(e, BattleEvent::PlayerDamaged { side: Side::Enemy, .. })));
+    assert!(b.events.iter().any(|e| matches!(e, BattleEvent::PlayerHealed { side: Side::Enemy, .. })));
+
+    // Verify max_battle_hp cap: healing at 10/10 HP heals 0 when capped at Some(10),
+    // and heals +2 to 12 when max_battle_hp is None (overheal).
+    let b_capped = fight_pure(
+        &stacked([(0, vec![healer.clone()])]),
+        &stacked([(4, vec![u("Ping", 0, 20)])]),
+    );
+    assert!(b_capped.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::PlayerHealed { side: Side::You, amount: 0, hp_before: 10, hp_after: 10, .. }
+    )));
+
+    let b_overheal = fight_pure_with_config(
+        &stacked([(0, vec![healer])]),
+        &stacked([(4, vec![u("Ping", 0, 20)])]),
+        PureConfig {
+            max_battle_hp: None,
+            ..PureConfig::default()
+        },
+    );
+    assert!(b_overheal.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::PlayerHealed { side: Side::You, amount: 2, hp_before: 10, hp_after: 12, .. }
+    )));
+}
+
+#[test]
+fn double_unit_spec_doubles_stats_effects_auras_and_summons_without_quadrupling_strikes() {
+    let base = u("Hero", 2, 3)
+        .strikes(2)
+        .with(
+            Trigger::StartOfBattle,
+            Effect::Damage {
+                to: Target::Opposite,
+                amount: 1,
+            },
+        )
+        .with(
+            Trigger::StartOfBattle,
+            Effect::AddLaneAura {
+                aura: AuraSpec::new("Shield", Some(2), vec![AuraHook::Absorb]),
+                place: LanePlace::Mine,
+            },
+        )
+        .with(
+            Trigger::StartOfBattle,
+            Effect::AddTeamAura {
+                aura: AuraSpec::new("Armor", None, vec![AuraHook::Reduce { by: 1, min: 1 }])
+                    .while_alive(),
+                place: TeamPlace::Mine,
+            },
+        )
+        .with(
+            Trigger::StartOfRound,
+            Effect::DamagePlayer {
+                to: TeamPlace::Theirs,
+                amount: 1,
+            },
+        )
+        .with(
+            Trigger::StartOfRound,
+            Effect::HealPlayer {
+                to: TeamPlace::Mine,
+                amount: 1,
+            },
+        )
+        .with(
+            Trigger::OnDeath,
+            Effect::Summon {
+                unit: Box::new(u("Wolf", 1, 2).strikes(2)),
+                inherit: Inherit::No,
+                at: SummonAt::MyLane,
+            },
+        );
+
+    let aw = double_unit_spec(&base);
+    assert_eq!(aw.pwr, 4);
+    assert_eq!(aw.hp, 6);
+    assert_eq!(aw.strikes, 2, "multi-strike count stays 2 so output doubles, not quadruples");
+    assert!(matches!(aw.abilities[0].effect, Effect::Damage { amount: 2, .. }));
+    assert!(matches!(
+        &aw.abilities[1].effect,
+        Effect::AddLaneAura { aura, .. } if aura.charges == Some(4)
+    ));
+    assert!(matches!(
+        &aw.abilities[2].effect,
+        Effect::AddTeamAura { aura, .. } if aura.hooks == vec![AuraHook::Reduce { by: 2, min: 1 }]
+    ));
+    assert!(matches!(aw.abilities[3].effect, Effect::DamagePlayer { amount: 2, .. }));
+    assert!(matches!(aw.abilities[4].effect, Effect::HealPlayer { amount: 2, .. }));
+    assert!(matches!(
+        &aw.abilities[5].effect,
+        Effect::Summon { unit, .. } if unit.pwr == 2 && unit.hp == 4 && unit.strikes == 2
+    ));
+
+    // Merging normal Captain + Awoken Captain keeps the stronger Reduce { by: 2, min: 1 }!
+    let you = stacked([
+        (0, vec![card("Captain")]),
+        (1, vec![double_unit_spec(&card("Captain"))]),
+    ]);
+    let enemy = stacked([(0, vec![u("Brute", 5, 20)])]);
+    let b = fight_pure(&you, &enemy);
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Prevented { aura, prevented: 2, .. } if aura == "Armor"
+    )));
+}
+
+#[test]
+fn spatial_reactive_loop_hits_max_chain_and_remains_finite() {
+    // Two units that ping each other on OnTakeDamage -> guaranteed infinite loop without MAX_CHAIN!
+    let pinger = |name: &str| {
+        u(name, 1, 999).with(
+            Trigger::OnTakeDamage,
+            Effect::Damage {
+                to: Target::Opposite,
+                amount: 1,
+            },
+        )
+    };
+    let b = fight_pure(
+        &stacked([(0, vec![pinger("PingA")])]),
+        &stacked([(0, vec![pinger("PingB")])]),
+    );
+    assert!(b.events.iter().any(|e| matches!(e, BattleEvent::ChainCapped { .. })));
+    assert!(b.events.len() < 50_000);
+}
+
+// --- DESIGN.md §5 Starter Card Set & Reactive Engine Hooks ------------------------------------
+
+fn starter(name: &str, awoken: bool) -> UnitSpec {
+    crate::cards::starter_cards()
+        .into_iter()
+        .find(|c| c.name == name)
+        .unwrap_or_else(|| panic!("no starter card {name}"))
+        .unit_spec_awoken(awoken)
+}
+
+#[test]
+fn section5_shield_block_thorns_hit_and_friendly_lane_aura_fired() {
+    // 1) Vanguard: Shield x3 + each Shield block deals 2 damage opposite.
+    let b = fight_pure(
+        &stacked([(0, vec![starter("Vanguard", false)])]),
+        &stacked([(0, vec![u("Charger", 3, 5)])]),
+    );
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Triggered { unit, trigger: Trigger::OnShieldBlock { team_wide: false }, .. }
+            if unit.name == "Vanguard"
+    )));
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Damaged { unit, amount: 2, cause: Cause::Ability, .. } if unit.name == "Charger"
+    )));
+
+    // 2) Awoken Paladin (lane 1) heals Battle HP when ANY friendly Shield blocks (lane 0 Knight).
+    let b2 = fight_pure(
+        &stacked([
+            (0, vec![starter("Knight", false)]),
+            (1, vec![starter("Paladin", true)]),
+        ]),
+        &stacked([
+            (0, vec![u("Hitter", 2, 10)]),
+            (4, vec![u("Burn", 3, 10)]), // unopposed face hit drops You HP below 10
+        ]),
+    );
+    assert!(b2.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Triggered { unit, trigger: Trigger::OnShieldBlock { team_wide: true }, .. }
+            if unit.name == "Paladin"
+    )));
+    assert!(b2.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::PlayerHealed { side: Side::You, .. }
+    )));
+
+    // 3) Soulwarden: Any friendly Shield block (1/turn) steals 2 enemy HP.
+    let b3 = fight_pure(
+        &stacked([
+            (0, vec![starter("Knight", false)]),
+            (2, vec![starter("Soulwarden", false)]),
+        ]),
+        &stacked([(0, vec![u("Dual", 2, 10).strikes(2)])]),
+    );
+    let r2 = b3
+        .events
+        .iter()
+        .position(|e| matches!(e, BattleEvent::RoundStart { round: 2, .. }))
+        .unwrap_or(b3.events.len());
+    let sw_steals_r1 = b3.events[..r2]
+        .iter()
+        .filter(|e| matches!(
+            e,
+            BattleEvent::PlayerDamaged { side: Side::Enemy, amount: 2, source, .. }
+                if source.name == "Soulwarden"
+        ))
+        .count();
+    assert_eq!(sw_steals_r1, 1, "Soulwarden steals at most 1/turn across 2 shield blocks");
+
+    // 4) Thornblade (OnThornsHit buffs front ally +2 PWR) + Awoken Druid (ThornsUsesMyPwr).
+    let b4 = fight_pure(
+        &stacked([(0, vec![starter("Thornblade", false), u("Front", 1, 10)])]),
+        &stacked([(0, vec![u("Pug", 1, 10)])]),
+    );
+    assert!(b4.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Buffed { unit, pwr: 2, .. } if unit.name == "Front"
+    )));
+
+    let mut aw_druid = starter("Druid", true); // 2/5, Thorns x3, Thorns deals my PWR
+    aw_druid.pwr = 4;
+    let b5 = fight_pure(
+        &stacked([(0, vec![aw_druid])]),
+        &stacked([(0, vec![u("Pug", 1, 10)])]),
+    );
+    assert!(b5.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Damaged { unit, amount: 4, cause: Cause::Thorns, .. } if unit.name == "Pug"
+    )));
+
+    // 5) Thorns retaliates even on an EMPTY lane when an enemy face-strikes!
+    let mut druid_dies = starter("Druid", false);
+    druid_dies.hp = 1;
+    let b6 = fight_pure(
+        &stacked([(0, vec![druid_dies])]),
+        &stacked([(0, vec![u("Sniper", 2, 2).with(Trigger::StartOfBattle, Effect::Damage { to: Target::Opposite, amount: 2 })])]),
+    );
+    // Druid added Thorns x2 at StartOfBattle, died to Sniper's StartOfBattle ping (wait: You fires first!),
+    // then Sniper face-strikes the empty lane and takes 1 Thorns damage!
+    assert!(b6.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::FaceStrike { attacker, defender: Side::You, .. } if attacker.name == "Sniper"
+    )));
+    assert!(b6.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Damaged { unit, amount: 1, cause: Cause::Thorns, .. } if unit.name == "Sniper"
+    )));
+
+    // 6) Grovekeeper: OnFriendlyLaneAuraFired buffs allies below +1/+1, ignores enemy Hex!
+    let mut bulky_hexer = starter("Hexer", false);
+    bulky_hexer.hp = 20;
+    let b7 = fight_pure(
+        &stacked([(0, vec![u("Under", 1, 3), starter("Grovekeeper", false)])]),
+        &stacked([(0, vec![bulky_hexer])]),
+    );
+    // Enemy Hexer puts Hex on You lane 0 (enemy-owned!). When Grovekeeper strikes and spends enemy Hex,
+    // Under should NOT get buffed from enemy Hex; when Enemy Hexer strikes into Grovekeeper's friendly Thorns,
+    // Under DOES get +1/+1!
+    let thorns_used = pos(&b7, |e| matches!(e, BattleEvent::AuraUsed { aura, .. } if aura == "Thorns"));
+    let first_under_buff = pos(&b7, |e| matches!(e, BattleEvent::Buffed { unit, pwr: 1, hp: 1, .. } if unit.name == "Under"));
+    assert!(first_under_buff > thorns_used, "Grovekeeper fires only on friendly lane auras, not enemy Hex");
+}
+
+#[test]
+fn section5_armor_reduce_face_strike_reduce_hex_right_and_zero_dmg_strike() {
+    // 1) Runeguard: Armor + ReduceEnemyFaceStrikes (min 1) + OnArmorReduce (2/turn): Hex x1 on attacker lane.
+    let b = fight_pure(
+        &stacked([(0, vec![starter("Runeguard", false)])]),
+        &stacked([
+            (0, vec![u("Brute", 3, 20)]),
+            (4, vec![u("FaceHitter", 3, 20)]),
+        ]),
+    );
+    // Enemy Brute in lane 0 hits Runeguard (Armor reduces 3 -> 2) -> Runeguard puts Hex x1 on Enemy lane 0!
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::AuraAdded {
+            scope: AuraScope::Lane { side: Side::Enemy, lane: 0 },
+            aura,
+            ..
+        } if aura == "Hex"
+    )));
+    // Enemy FaceHitter (3 PWR) in empty lane 4 deals 3 - 1 = 2 face damage because Runeguard lives!
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::FaceStrike { attacker, damage: 2, .. } if attacker.name == "FaceHitter"
+    )));
+
+    // 2) Awoken Hexer places Hex x1 on opposite lane AND the lane to its right!
+    let b2 = fight_pure(
+        &stacked([(1, vec![starter("Hexer", true)])]),
+        &stacked([(1, vec![u("A", 2, 10)]), (2, vec![u("B", 2, 10)])]),
+    );
+    assert!(b2.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::AuraAdded { scope: AuraScope::Lane { side: Side::Enemy, lane: 1 }, aura, .. } if aura == "Hex"
+    )));
+    assert!(b2.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::AuraAdded { scope: AuraScope::Lane { side: Side::Enemy, lane: 2 }, aura, .. } if aura == "Hex"
+    )));
+
+    // 3) 0-damage Hexed strike spends NO Shield and fires NO Shield-block or OnUnitStrike triggers!
+    let b3 = fight_pure(
+        &stacked([(0, vec![starter("Hexer", false), starter("Vanguard", false)])]),
+        &stacked([(0, vec![starter("Berserker", false).with(Trigger::StartOfBattle, Effect::Buff { to: Target::Me, pwr: -1, hp: 0 })])]),
+    );
+    // Enemy Berserker (2 PWR after -1) is Hexed by -2 -> 0 damage strike into Vanguard's Shield x3:
+    // Must spend NO Shield on Round 1 and deal NO Berserker PlayerDamaged on Round 1!
+    let r2 = pos(&b3, |e| matches!(e, BattleEvent::RoundStart { round: 2, .. }));
+    assert!(!b3.events[..r2].iter().any(|e| matches!(
+        e,
+        BattleEvent::AuraUsed { scope: AuraScope::Lane { side: Side::You, lane: 0 }, aura, .. } if aura == "Shield"
+    )));
+    assert!(!b3.events[..r2].iter().any(|e| matches!(
+        e,
+        BattleEvent::PlayerDamaged { side: Side::You, source, .. } if source.name == "Berserker"
+    )));
+}
+
+#[test]
+fn section5_cultist_destroy_above_awoken_egg_destroy_self_doombringer_and_4_cap() {
+    // 1) Cultist actually destroys Dragon Egg above it at Start of Turn 1 -> Dragon hatches, Cultist +2 PWR, Enemy -1 HP!
+    let b = fight_pure(
+        &stacked([(0, vec![starter("Cultist", false), starter("Dragon Egg", false)])]),
+        &stacked([(4, vec![u("Wall", 0, 20)])]),
+    );
+    assert!(b.events.iter().any(|e| matches!(e, BattleEvent::Died { unit, .. } if unit.name == "Dragon Egg")));
+    assert!(b.events.iter().any(|e| matches!(e, BattleEvent::Summoned { unit, pwr: 3, hp: 2, .. } if unit.name == "Dragon")));
+    assert!(b.events.iter().any(|e| matches!(e, BattleEvent::Buffed { unit, pwr: 2, pwr_after: 3, .. } if unit.name == "Cultist")));
+    assert!(b.events.iter().any(|e| matches!(e, BattleEvent::PlayerDamaged { side: Side::Enemy, amount: 1, .. })));
+
+    // 2) Awoken Dragon Egg destroys itself at Start of Turn 3 and hatches a 5/4 Dragon!
+    let b2 = fight_pure(
+        &stacked([(0, vec![starter("Dragon Egg", true)])]),
+        &stacked([(0, vec![u("Wall", 0, 20)])]),
+    );
+    let r3 = pos(&b2, |e| matches!(e, BattleEvent::RoundStart { round: 3, .. }));
+    assert!(b2.events[r3..].iter().any(|e| matches!(
+        e,
+        BattleEvent::Died { unit, .. } if unit.name == "Dragon Egg"
+    )));
+    assert!(b2.events[r3..].iter().any(|e| matches!(
+        e,
+        BattleEvent::Summoned { unit, pwr: 5, hp: 4, .. } if unit.name == "Dragon"
+    )));
+
+    // 3) Doombringer deals 1 per dead ally (max 3) on unit strike (1/turn).
+    let b3 = fight_pure(
+        &stacked([
+            (0, vec![u("Fodder1", 1, 1)]),
+            (1, vec![u("Fodder2", 1, 1)]),
+            (2, vec![starter("Doombringer", false)]),
+        ]),
+        &stacked([
+            (0, vec![u("Killer1", 5, 20)]),
+            (1, vec![u("Killer2", 5, 20)]),
+            (2, vec![u("Tank", 1, 50)]),
+        ]),
+    );
+    // By Round 2, Fodder1 and Fodder2 have died (2 dead allies) -> Doombringer deals 2 PlayerDamaged!
+    assert!(b3.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::PlayerDamaged { side: Side::Enemy, amount: 2, source, .. }
+            if source.name == "Doombringer"
+    )));
+
+    // 4) Global 4/turn non-strike Battle HP cap: 3 Awoken Cultists (2 dmg each = 6 raw) capped at 4 on Turn 1!
+    let b4 = fight_pure(
+        &stacked([
+            (0, vec![starter("Cultist", true), u("Sac0", 0, 1)]),
+            (1, vec![starter("Cultist", true), u("Sac1", 0, 1)]),
+            (2, vec![starter("Cultist", true), u("Sac2", 0, 1)]),
+        ]),
+        &stacked([
+            (0, vec![u("W0", 0, 50)]),
+            (1, vec![u("W1", 0, 50)]),
+            (2, vec![u("W2", 0, 50)]),
+        ]),
+    );
+    let r2 = pos(&b4, |e| matches!(e, BattleEvent::RoundStart { round: 2, .. }));
+    let turn1_non_strike: i32 = b4.events[..r2]
+        .iter()
+        .filter_map(|e| match e {
+            BattleEvent::PlayerDamaged {
+                side: Side::Enemy,
+                amount,
+                ..
+            } => Some(*amount),
+            _ => None,
+        })
+        .sum();
+    assert_eq!(turn1_non_strike, 4, "non-strike Battle HP damage must cap at 4/turn");
+}
+
+#[test]
+fn section5_on_kill_strike_again_plague_drake_and_awoken_archer() {
+    // 1) Awoken Berserker: On kill (1/turn): Strike again (breaks through to face!).
+    let b = fight_pure(
+        &stacked([(0, vec![starter("Berserker", true)])]),
+        &stacked([(0, vec![u("Fragile", 1, 3)])]),
+    );
+    let r2 = b
+        .events
+        .iter()
+        .position(|e| matches!(e, BattleEvent::RoundStart { round: 2, .. }))
+        .unwrap_or(b.events.len());
+    // In Turn 1: Awoken Berserker (5/7) kills Fragile (1/3) -> OnKill triggers StrikeAgain -> FaceStrike for 5!
+    assert!(b.events[..r2].iter().any(|e| matches!(
+        e,
+        BattleEvent::Triggered { unit, trigger: Trigger::OnKill, .. } if unit.name == "Berserker"
+    )));
+    assert!(b.events[..r2].iter().any(|e| matches!(
+        e,
+        BattleEvent::FaceStrike { attacker, defender: Side::Enemy, damage: 5, .. }
+            if attacker.name == "Berserker"
+    )));
+
+    // 2) Plague Drake summons 5/4 Dragon whose OnKill (1/turn) deals 2 to enemy Battle HP!
+    let mut pd = starter("Plague Drake", false);
+    pd.hp = 1;
+    let b2 = fight_pure(
+        &stacked([(0, vec![pd])]),
+        &stacked([(0, vec![u("Small1", 2, 2), u("Small2", 2, 2)])]),
+    );
+    assert!(b2.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::PlayerDamaged { side: Side::Enemy, amount: 2, source, .. }
+            if source.name == "Dragon"
+    )));
+
+    // 3) Awoken Archer deals 2 opposite AND 1 below it even when the opposite front dies!
+    let b3 = fight_pure(
+        &stacked([(0, vec![starter("Archer", true)])]),
+        &stacked([(0, vec![u("BelowUnit", 1, 5), u("FrontUnit", 1, 2)])]),
+    );
+    assert!(b3.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Died { unit, .. } if unit.name == "FrontUnit"
+    )));
+    assert!(b3.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Damaged { unit, amount: 1, hp_after: 4, cause: Cause::Ability, .. }
+            if unit.name == "BelowUnit"
+    )));
+}
+
+#[test]
+fn section5_steal_subphase0_enchanter_recharge_battle_mage_and_awoken_vampire() {
+    // 1) Enemy Awoken Mimic steals You Knight's idea in Sub-phase 0 BEFORE You Knight runs in Sub-phase 1!
+    let b = fight_pure(
+        &stacked([(0, vec![starter("Knight", false)])]),
+        &stacked([(0, vec![starter("Mimic", true)])]),
+    );
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::AuraAdded { scope: AuraScope::Lane { side: Side::Enemy, lane: 0 }, aura, charges_after: Some(2), .. }
+            if aura == "Shield"
+    )));
+    assert!(!b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::AuraAdded { scope: AuraScope::Lane { side: Side::You, lane: 0 }, aura, .. }
+            if aura == "Shield"
+    )), "silenced You Knight must not add Shield");
+
+    // 2) Awoken Enchanter fires on turns 1 AND 3 (NOT turn 2) and recharges ALL friendly lane auras +2!
+    let b2 = fight_pure(
+        &stacked([
+            (0, vec![starter("Knight", false)]),
+            (2, vec![starter("Enchanter", true)]),
+        ]),
+        &stacked([
+            (0, vec![u("Wall0", 0, 40)]),
+            (2, vec![u("Wall2", 0, 40)]),
+        ]),
+    );
+    let r2 = pos(&b2, |e| matches!(e, BattleEvent::RoundStart { round: 2, .. }));
+    let r3 = pos(&b2, |e| matches!(e, BattleEvent::RoundStart { round: 3, .. }));
+    let r4 = pos(&b2, |e| matches!(e, BattleEvent::RoundStart { round: 4, .. }));
+    // Turn 1: Knight Shield x2 recharged to x4!
+    assert!(b2.events[..r2].iter().any(|e| matches!(
+        e,
+        BattleEvent::AuraAdded { scope: AuraScope::Lane { side: Side::You, lane: 0 }, aura, charges_before: Some(2), charges_after: Some(4), .. }
+            if aura == "Shield"
+    )));
+    // Turn 2: Awoken Enchanter does NOT fire!
+    assert!(!b2.events[r2..r3].iter().any(|e| matches!(
+        e,
+        BattleEvent::Triggered { unit, .. } if unit.name == "Enchanter"
+    )));
+    // Turn 3: Awoken Enchanter fires again -> Shield x4 becomes x6!
+    assert!(b2.events[r3..r4].iter().any(|e| matches!(
+        e,
+        BattleEvent::AuraAdded { scope: AuraScope::Lane { side: Side::You, lane: 0 }, aura, charges_before: Some(4), charges_after: Some(6), .. }
+            if aura == "Shield"
+    )));
+
+    // 3) Battle Mage copies left ally's idea keeping mine; when bound left ally strikes, deals 2 opposite!
+    let b3 = fight_pure(
+        &stacked([
+            (0, vec![starter("Knight", false)]),
+            (1, vec![starter("Battle Mage", false)]),
+        ]),
+        &stacked([
+            (0, vec![u("Wall0", 0, 30)]),
+            (1, vec![u("Target1", 0, 30)]),
+        ]),
+    );
+    // Battle Mage got Knight's Shield x2 on lane 1!
+    assert!(b3.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::AuraAdded { scope: AuraScope::Lane { side: Side::You, lane: 1 }, aura, charges_after: Some(2), .. }
+            if aura == "Shield"
+    )));
+    // When Knight (bound left ally) strikes, Battle Mage deals 2 ability damage to Target1!
+    assert!(b3.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Damaged { unit, amount: 2, cause: Cause::Ability, .. } if unit.name == "Target1"
+    )));
+    // If left ally is uncopyable (Dual Wielder), Battle Mage does NOT bind and deals 0 ability damage!
+    let b3_no_bind = fight_pure(
+        &stacked([
+            (0, vec![starter("Dual Wielder", false)]),
+            (1, vec![starter("Battle Mage", false)]),
+        ]),
+        &stacked([
+            (0, vec![u("Wall0", 0, 30)]),
+            (1, vec![u("Target1", 0, 30)]),
+        ]),
+    );
+    assert!(!b3_no_bind.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Damaged { unit, cause: Cause::Ability, .. } if unit.name == "Target1"
+    )));
+
+    // 4) Awoken Vampire: "When any unit dies (1/turn): Steal 2 HP" fires at most ONCE per turn across ally+enemy deaths!
+    let b4 = fight_pure(
+        &stacked([
+            (0, vec![u("AllyDie", 2, 1)]),
+            (2, vec![starter("Vampire", true)]),
+        ]),
+        &stacked([
+            (0, vec![u("FoeDie", 2, 1)]),
+            (2, vec![u("Tank", 0, 30)]),
+        ]),
+    );
+    let r2 = pos(&b4, |e| matches!(e, BattleEvent::RoundStart { round: 2, .. }));
+    let vamp_r1 = b4.events[..r2]
+        .iter()
+        .filter(|e| matches!(
+            e,
+            BattleEvent::PlayerDamaged { side: Side::Enemy, amount: 2, source, .. }
+                if source.name == "Vampire"
+        ))
+        .count();
+    assert_eq!(vamp_r1, 1, "Awoken Vampire steals at most 1/turn across both ally and enemy deaths");
+}

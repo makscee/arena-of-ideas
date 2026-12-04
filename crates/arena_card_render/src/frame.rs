@@ -7,7 +7,10 @@ use crate::portrait_v2::render_portrait_v2_seam;
 use crate::recipe::PortraitRecipe;
 use crate::schema::{ColorPalette, EffectSpec, PaletteFile, PortraitScene, UnitCardSpec};
 use crate::seam::{FusionSeam, FusionSplitSpec};
-use crate::text::{draw_outlined_centered, draw_rich_text_adaptive, draw_text_alpha, measure_str, FontPack};
+use crate::text::{
+    draw_outlined_centered, draw_rich_text_adaptive, draw_text_alpha, draw_text_with_symbols,
+    measure_str, measure_str_with_symbols, FontPack,
+};
 use ab_glyph::{Font, PxScale, ScaleFont};
 
 /// Fusion seam modes:
@@ -433,13 +436,33 @@ pub fn bake_unit_chrome_angle(
     let ivory_f = hex_rgb(&pal.common.name_ivory);
     let ivory = [ivory_f[0] as u8, ivory_f[1] as u8, ivory_f[2] as u8];
     let mut name_sz = 44.0f32;
-    while name_sz > 30.0 && measure_str(&fonts.bold, &card.name, name_sz) > 312.0 {
+    while name_sz > 30.0 && measure_str_with_symbols(fonts, &fonts.bold, &card.name, name_sz) > 312.0 {
         name_sz -= 2.0;
     }
     let sf_name = fonts.bold.as_scaled(PxScale::from(name_sz));
     let name_y = 72.0 + sf_name.ascent() * 0.34;
-    draw_text_alpha(&mut base_rgba, &fonts.bold, &card.name, 74.0, name_y + 2.5, name_sz, [9, 8, 10]);
-    draw_text_alpha(&mut base_rgba, &fonts.bold, &card.name, 74.0, name_y, name_sz, ivory);
+    draw_text_with_symbols(
+        &mut base_rgba,
+        fonts,
+        &fonts.bold,
+        &card.name,
+        74.0,
+        name_y + 2.5,
+        name_sz,
+        [9, 8, 10],
+        None,
+    );
+    draw_text_with_symbols(
+        &mut base_rgba,
+        fonts,
+        &fonts.bold,
+        &card.name,
+        74.0,
+        name_y,
+        name_sz,
+        ivory,
+        Some([246, 206, 106]),
+    );
 
     // Emerald buff halo ring + ▲ indicator around PWR diamond when PWR is buffed in battle
     if card.pwr_buffed {
