@@ -22,9 +22,15 @@ use bevy::{
 };
 
 use crate::{
+    board::{
+        CARD_H as CARD_WORLD_H, CARD_W as CARD_WORLD_W, CardMeshes, INSPECT_SCALE, INSPECT_Z,
+        REST_Z, SHADOW_Z, TableCamera, cursor_on_plane_z,
+    },
     card_ui::{CardArtEngine, CardFonts},
     cards::{AURAS, AuraDef, CardColor, CardDef, TOKENS, starter_cards, token_card},
-    layout::{DESIGN_H, DESIGN_W},
+    hud::Stage,
+    layout::{CAM_Z, DESIGN_H, DESIGN_W},
+    materials::{CardSurfaceMaterial, ShadowMaterial},
 };
 
 fn hex_color(hex: &str, fallback: Color) -> Color {
@@ -306,12 +312,21 @@ impl ForgeFilter {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DepthCompareMode {
+    TwoLayerDiorama,
+    Mesh3dPlusBg,
+    OneLayerPom,
+}
+
 #[derive(Component, Clone)]
 pub enum ForgeBtn {
     Close,
     Save,
     Inspect,
     ToggleCardZoom,
+    SetDepthMode(DepthCompareMode),
+    StepCard(i32),
     ResetPose,
     ColorStarter,
     SetFilter(ForgeFilter),
@@ -331,6 +346,21 @@ pub enum ForgeBtn {
 
 #[derive(Component)]
 pub struct ForgeOverlayRoot;
+
+#[derive(Component)]
+pub struct ForgeDawShell;
+
+#[derive(Component)]
+pub struct ForgeZoomBar;
+
+#[derive(Component)]
+pub struct ForgeZoomBadge;
+
+#[derive(Component)]
+pub struct Forge3dCard;
+
+#[derive(Component)]
+pub struct Forge3dShadow;
 
 #[derive(Component)]
 pub struct ForgeHeroWell;
@@ -409,8 +439,11 @@ pub struct ForgeStudio {
     pub status_msg: String,
     pub last_render_ms: f32,
     pub last_tris: usize,
+    pub last_zoom_render_t: f32,
     pub portrait_img: Handle<Image>,
     pub card_img: Handle<Image>,
+    pub surface_mat: Handle<CardSurfaceMaterial>,
+    pub shadow_mat: Handle<ShadowMaterial>,
     chrome: Option<CachedUnitChrome>,
     aura_chrome: Option<CachedAuraChrome>,
     session: ForgeSession,
@@ -424,13 +457,37 @@ impl ForgeStudio {
     pub fn active_card(&self) -> &CardDef {
         &self.cards[self.card_idx]
     }
+
+    pub fn active_recipe_id(&self) -> String {
+        if let Some(ai) = self.active_aura {
+            self.auras[ai].name.to_lowercase()
+        } else {
+            self.active_card().recipe_id.to_string()
+        }
+    }
+
+    pub fn current_depth_mode(&self) -> Option<DepthCompareMode> {
+        let s = &self.chain.subject;
+        if s.fg_cutout && s.bg_plate_path.is_some() {
+            Some(DepthCompareMode::TwoLayerDiorama)
+        } else if s.mesh_path.is_some() && s.bg_plate_path.is_some() {
+            Some(DepthCompareMode::Mesh3dPlusBg)
+        } else if s.scene_plate {
+            Some(DepthCompareMode::OneLayerPom)
+        } else {
+            None
+        }
+    }
 }
 
 pub fn setup_forge_ui(
     mut commands: Commands,
     fonts: Res<CardFonts>,
     art: Res<CardArtEngine>,
+    meshes: Res<CardMeshes>,
     mut images: ResMut<Assets<Image>>,
+    mut surface_mats: ResMut<Assets<CardSurfaceMaterial>>,
+    mut shadow_mats: ResMut<Assets<ShadowMaterial>>,
 ) {
     let mut cards = starter_cards();
     let token_start = cards.len();
@@ -438,7 +495,8 @@ pub fn setup_forge_ui(
     let auras = AURAS.to_vec();
     let card_idx = cards
         .iter()
-        .position(|c| c.recipe_id == "reaper")
+        .position(|c| c.recipe_id == "knight")
+        .or_else(|| cards.iter().position(|c| c.recipe_id == "reaper"))
         .unwrap_or(0);
     let patches = color_starter_patches();
     let initial_chain = art
@@ -490,6 +548,31 @@ pub fn setup_forge_ui(
     let session = art.make_forge_session(&initial_chain);
     let chrome = Some(art.bake_preview_chrome(&cards[card_idx]));
 
+    // Real 3D Bevy card mesh + shadow for Forge 3D Inspect (Zoom Card / Z),
+    // identical to clicking a card on the tabletop!
+    let surface_mat = surface_mats.add(CardSurfaceMaterial {
+        state: Vec4::new(0.0, 0.0, 1.0, 0.0),
+        fx: Vec4::ZERO,
+        face_texture: card_img.clone(),
+    });
+    let shadow_mat = shadow_mats.add(ShadowMaterial {
+        params: Vec4::new(0.18, 0.30, 0.0, 0.0),
+    });
+    commands.spawn((
+        Forge3dShadow,
+        Mesh3d(meshes.shadow.clone()),
+        MeshMaterial3d(shadow_mat.clone()),
+        Transform::from_xyz(0.0, 0.0, SHADOW_Z),
+        Visibility::Hidden,
+    ));
+    commands.spawn((
+        Forge3dCard,
+        Mesh3d(meshes.card.clone()),
+        MeshMaterial3d(surface_mat.clone()),
+        Transform::from_xyz(0.0, 0.0, INSPECT_Z).with_scale(Vec3::splat(INSPECT_SCALE)),
+        Visibility::Hidden,
+    ));
+
     commands.insert_resource(ForgeStudio {
         open: false,
         cards: cards.clone(),
@@ -507,12 +590,14 @@ pub fn setup_forge_ui(
         hover_tilt: Vec2::ZERO,
         dirty: true,
         card_chrome_dirty: true,
-        status_msg: "Drag portrait to orbit · Drag bars or lamp pad to sculpt · F toggles Forge"
-            .into(),
+        status_msg: "Click card or press Z for real 3D Inspect · F toggles Forge".into(),
         last_render_ms: 0.0,
         last_tris: 0,
+        last_zoom_render_t: 0.0,
         portrait_img: portrait_img.clone(),
         card_img: card_img.clone(),
+        surface_mat,
+        shadow_mat,
         chrome,
         aura_chrome: None,
         session,
@@ -737,9 +822,64 @@ pub fn setup_forge_ui(
             Visibility::Hidden,
         ))
         .with_children(|overlay| {
+            // Floating Top Toolbar shown ONLY during real 3D Card Inspect (Zoom Card / Z)
+            let knight_idx = cards.iter().position(|c| c.recipe_id == "knight");
+            let captain_idx = cards.iter().position(|c| c.recipe_id == "captain");
+            overlay
+                .spawn((
+                    ForgeZoomBar,
+                    Node {
+                        display: Display::None,
+                        position_type: PositionType::Absolute,
+                        top: Val::Px(18.0),
+                        align_self: AlignSelf::Center,
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(10.0),
+                        padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        border_radius: BorderRadius::all(Val::Px(8.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.05, 0.04, 0.07, 0.92)),
+                    BorderColor::all(c_brass_dim),
+                ))
+                .with_children(|bar| {
+                    bar.spawn((
+                        ForgeZoomBadge,
+                        Text::new("3D INSPECT · Knight"),
+                        fonts.font(&fonts.serif_bold, 13.5),
+                        TextColor(c_brass),
+                    ));
+                    spawn_pill(bar, ForgeBtn::StepCard(-1), "Prev");
+                    if let Some(ki) = knight_idx {
+                        spawn_pill(bar, ForgeBtn::SelectCard(ki), "Knight");
+                    }
+                    if let Some(ci) = captain_idx {
+                        spawn_pill(bar, ForgeBtn::SelectCard(ci), "Captain");
+                    }
+                    spawn_pill(bar, ForgeBtn::StepCard(1), "Next");
+                    spawn_pill(
+                        bar,
+                        ForgeBtn::SetDepthMode(DepthCompareMode::TwoLayerDiorama),
+                        "A: 2-Layer Diorama",
+                    );
+                    spawn_pill(
+                        bar,
+                        ForgeBtn::SetDepthMode(DepthCompareMode::Mesh3dPlusBg),
+                        "B: 3D Mesh + BG",
+                    );
+                    spawn_pill(
+                        bar,
+                        ForgeBtn::SetDepthMode(DepthCompareMode::OneLayerPom),
+                        "1-Layer POM",
+                    );
+                    spawn_pill(bar, ForgeBtn::ToggleCardZoom, "Exit 3D (Z)");
+                });
+
             // Main Obsidian Instrument Shell
             overlay
                 .spawn((
+                    ForgeDawShell,
                     Node {
                         width: Val::Px((DESIGN_W - 100.0).min(1820.0)),
                         height: Val::Px((DESIGN_H - 48.0).min(1020.0)),
@@ -836,7 +976,7 @@ pub fn setup_forge_ui(
                             })
                             .with_children(|actions| {
                                 spawn_pill(actions, ForgeBtn::ColorStarter, "Color Preset");
-                                spawn_pill(actions, ForgeBtn::ToggleCardZoom, "Zoom Card (Z)");
+                                spawn_pill(actions, ForgeBtn::ToggleCardZoom, "3D Inspect (Z)");
                                 spawn_pill(actions, ForgeBtn::Inspect, "Normals");
                                 spawn_pill(actions, ForgeBtn::ResetPose, "Reset");
                                 spawn_pill(actions, ForgeBtn::Save, "Save JSON");
@@ -874,6 +1014,26 @@ pub fn setup_forge_ui(
                                 for (i, p) in patches.iter().enumerate() {
                                     spawn_pill(pstrip, ForgeBtn::LoadPatch(i), &p.name);
                                 }
+                                pstrip.spawn((
+                                    Text::new("  DEPTH:"),
+                                    fonts.font(&fonts.serif_bold, 11.5),
+                                    TextColor(c_brass),
+                                ));
+                                spawn_pill(
+                                    pstrip,
+                                    ForgeBtn::SetDepthMode(DepthCompareMode::TwoLayerDiorama),
+                                    "A: 2-Layer",
+                                );
+                                spawn_pill(
+                                    pstrip,
+                                    ForgeBtn::SetDepthMode(DepthCompareMode::Mesh3dPlusBg),
+                                    "B: 3D Mesh",
+                                );
+                                spawn_pill(
+                                    pstrip,
+                                    ForgeBtn::SetDepthMode(DepthCompareMode::OneLayerPom),
+                                    "1-Layer POM",
+                                );
                             });
 
                             row.spawn((
@@ -1521,15 +1681,16 @@ fn node_uv(
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn handle_forge_input(
+    time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     mut wheel: MessageReader<MouseWheel>,
     windows: Query<&Window>,
+    cam_q: Query<(&Camera, &GlobalTransform), With<TableCamera>>,
     mut forge: ResMut<ForgeStudio>,
     mut art: ResMut<CardArtEngine>,
     btns: Query<(&Interaction, &ForgeBtn), Changed<Interaction>>,
     hero_q: Query<(&Interaction, &UiGlobalTransform, &ComputedNode), With<ForgeHeroWell>>,
-    zoom_q: Query<(&Interaction, &UiGlobalTransform, &ComputedNode), With<ForgeZoomCardWell>>,
     lamp_q: Query<(&Interaction, &UiGlobalTransform, &ComputedNode), With<ForgeLampPad>>,
     sliders_q: Query<(&Interaction, &ForgeSlider, &UiGlobalTransform, &ComputedNode)>,
 ) {
@@ -1540,6 +1701,8 @@ pub fn handle_forge_input(
                 let c = forge.chain.clone();
                 art.set_forge_chain_live(&id, c);
             }
+            forge.card_zoom = false;
+            forge.hover_tilt = Vec2::ZERO;
             forge.open = false;
         } else {
             forge.open = true;
@@ -1552,12 +1715,18 @@ pub fn handle_forge_input(
         forge.dirty = true;
     }
     if forge.open && keys.just_pressed(KeyCode::Escape) {
-        let id = forge.active_card().recipe_id.to_string();
-        if art.forge_catalog.cards.contains_key(&id) {
-            let c = forge.chain.clone();
-            art.set_forge_chain_live(&id, c);
+        if forge.card_zoom {
+            forge.card_zoom = false;
+            forge.hover_tilt = Vec2::ZERO;
+            forge.dirty = true;
+        } else {
+            let id = forge.active_card().recipe_id.to_string();
+            if art.forge_catalog.cards.contains_key(&id) {
+                let c = forge.chain.clone();
+                art.set_forge_chain_live(&id, c);
+            }
+            forge.open = false;
         }
-        forge.open = false;
     }
     if !forge.open {
         forge.drag = DragMode::None;
@@ -1594,6 +1763,137 @@ pub fn handle_forge_input(
                 forge.card_zoom = !forge.card_zoom;
                 forge.hover_tilt = Vec2::ZERO;
                 forge.dirty = true;
+            }
+            ForgeBtn::SetDepthMode(mode) => {
+                let id = forge.active_recipe_id();
+                let bg_rel = format!("plates/{id}_bg.png");
+                let fg_rel = format!("plates/{id}_fg.png");
+                let glb_rel = format!("models/{id}.glb");
+                let pom_rel = format!("plates/{id}.png");
+                match *mode {
+                    DepthCompareMode::TwoLayerDiorama => {
+                        if art.has_asset_file(&bg_rel) && art.has_asset_file(&fg_rel) {
+                            forge.chain.subject.mesh_path = None;
+                            forge.chain.subject.bg_plate_path = Some(bg_rel);
+                            forge.chain.subject.plate_path = Some(fg_rel);
+                            forge.chain.subject.fg_cutout = true;
+                            forge.chain.subject.scene_plate = false;
+                            forge.chain.subject.yaw = 0.0;
+                            forge.chain.subject.pitch = 0.0;
+                            forge.chain.subject.scale = 1.0;
+                            forge.chain.subject.pan_x = 0.0;
+                            forge.chain.subject.pan_y = 0.0;
+                            forge.chain.world.backlight = 0.0;
+                            forge.chain.light.crush = if id == "knight" { 0.22 } else { 0.18 };
+                            forge.chain.light.rim = if id == "knight" { 0.75 } else { 0.90 };
+                            forge.session = art.make_forge_session(&forge.chain);
+                            forge.dirty = true;
+                            forge.status_msg = format!("Option A (2-Layer Diorama) active on {id}");
+                        } else {
+                            forge.status_msg = format!("No 2-layer assets yet for {id} (try Knight or Captain)");
+                        }
+                    }
+                    DepthCompareMode::Mesh3dPlusBg => {
+                        if art.has_asset_file(&glb_rel) {
+                            forge.chain.subject.mesh_path = Some(glb_rel);
+                            forge.chain.subject.plate_path = None;
+                            forge.chain.subject.bg_plate_path =
+                                art.has_asset_file(&bg_rel).then_some(bg_rel);
+                            forge.chain.subject.fg_cutout = false;
+                            forge.chain.subject.scene_plate = false;
+                            forge.chain.subject.yaw = 0.0;
+                            forge.chain.subject.pitch = 0.0;
+                            if id == "knight" {
+                                forge.chain.subject.scale = 1.08;
+                                forge.chain.subject.pan_x = 0.56;
+                                forge.chain.subject.pan_y = 0.14;
+                                forge.chain.world.backlight = 0.90;
+                                forge.chain.light.lx = 0.48;
+                                forge.chain.light.ly = 0.72;
+                                forge.chain.light.crush = 0.46;
+                                forge.chain.light.rim = 1.35;
+                            } else if id == "captain" {
+                                forge.chain.subject.scale = 1.42;
+                                forge.chain.subject.pan_x = -0.32;
+                                forge.chain.subject.pan_y = 0.36;
+                                forge.chain.world.backlight = 0.65;
+                                forge.chain.light.lx = 0.66;
+                                forge.chain.light.ly = 0.62;
+                                forge.chain.light.crush = 0.28;
+                                forge.chain.light.rim = 1.25;
+                            } else {
+                                forge.chain.subject.scale = 1.0;
+                                forge.chain.subject.pan_x = 0.0;
+                                forge.chain.subject.pan_y = 0.0;
+                            }
+                            forge.session = art.make_forge_session(&forge.chain);
+                            forge.dirty = true;
+                            forge.status_msg = format!("Option B (Real 3D .glb + Clean BG) active on {id}");
+                        } else {
+                            forge.status_msg = format!("No 3D .glb yet for {id} (try Knight or Captain)");
+                        }
+                    }
+                    DepthCompareMode::OneLayerPom => {
+                        if art.has_asset_file(&pom_rel) {
+                            forge.chain.subject.mesh_path = None;
+                            forge.chain.subject.bg_plate_path = None;
+                            forge.chain.subject.plate_path = Some(pom_rel);
+                            forge.chain.subject.fg_cutout = false;
+                            forge.chain.subject.scene_plate = true;
+                            forge.chain.subject.yaw = 0.0;
+                            forge.chain.subject.pitch = 0.0;
+                            forge.chain.subject.scale = 1.0;
+                            forge.chain.subject.pan_x = 0.0;
+                            forge.chain.subject.pan_y = 0.0;
+                            forge.chain.world.backlight = 0.0;
+                            forge.chain.light.crush = if id == "knight" { 0.22 } else { 0.18 };
+                            forge.chain.light.rim = if id == "knight" { 0.75 } else { 0.90 };
+                            forge.session = art.make_forge_session(&forge.chain);
+                            forge.dirty = true;
+                            forge.status_msg = format!("1-Layer POM baseline active on {id}");
+                        } else {
+                            forge.status_msg = format!("No 1-layer scene plate for {id}");
+                        }
+                    }
+                }
+            }
+            ForgeBtn::StepCard(delta) => {
+                let matches: Vec<usize> = forge
+                    .cards
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, c)| forge.filter.matches(c, *i >= forge.token_start))
+                    .map(|(i, _)| i)
+                    .collect();
+                if !matches.is_empty() {
+                    let cur = matches.iter().position(|&i| i == forge.card_idx).unwrap_or(0);
+                    let len = matches.len() as i32;
+                    let next_pos = ((cur as i32 + *delta).rem_euclid(len)) as usize;
+                    let next_idx = matches[next_pos];
+                    forge.card_idx = next_idx;
+                    forge.active_aura = None;
+                    let c = forge.cards[next_idx].clone();
+                    if let Some(existing) = art.forge_chain_for(c.recipe_id) {
+                        forge.chain = existing;
+                    } else {
+                        let mut starter = color_starter_chain(
+                            c.primary.id(),
+                            c.secondary.map(|s| s.id()),
+                            None,
+                        );
+                        let (mesh_p, plate_p) = art.discover_subject_paths(c.recipe_id);
+                        starter.subject.mesh_path = mesh_p;
+                        starter.subject.scene_plate = plate_p.is_some();
+                        starter.subject.plate_path = plate_p;
+                        forge.chain = starter;
+                    }
+                    forge.active_patch = None;
+                    forge.session = art.make_forge_session(&forge.chain);
+                    forge.active_distort = 0;
+                    forge.card_chrome_dirty = true;
+                    forge.dirty = true;
+                    forge.status_msg = format!("Inspecting {}", c.name);
+                }
             }
             ForgeBtn::ResetPose => {
                 if forge.chain.subject.scene_plate {
@@ -1658,7 +1958,9 @@ pub fn handle_forge_input(
                 let mut starter = color_starter_chain(prim_id, sec_id, None);
                 starter.subject.mesh_path = forge.chain.subject.mesh_path.clone();
                 starter.subject.plate_path = forge.chain.subject.plate_path.clone();
+                starter.subject.bg_plate_path = forge.chain.subject.bg_plate_path.clone();
                 starter.subject.scene_plate = forge.chain.subject.scene_plate;
+                starter.subject.fg_cutout = forge.chain.subject.fg_cutout;
                 forge.chain = starter;
                 forge.active_patch = None;
                 forge.active_distort = 0;
@@ -1739,11 +2041,15 @@ pub fn handle_forge_input(
                 if let Some(p) = forge.patches.get(*idx).cloned() {
                     let prev_mesh = forge.chain.subject.mesh_path.clone();
                     let prev_plate = forge.chain.subject.plate_path.clone();
+                    let prev_bg = forge.chain.subject.bg_plate_path.clone();
                     let prev_scene = forge.chain.subject.scene_plate;
+                    let prev_fg = forge.chain.subject.fg_cutout;
                     forge.chain = p.chain;
                     forge.chain.subject.mesh_path = prev_mesh;
                     forge.chain.subject.plate_path = prev_plate;
+                    forge.chain.subject.bg_plate_path = prev_bg;
                     forge.chain.subject.scene_plate = prev_scene;
+                    forge.chain.subject.fg_cutout = prev_fg;
                     forge.active_patch = Some(*idx);
                     forge.active_distort = 0;
                     forge.dirty = true;
@@ -1942,27 +2248,31 @@ pub fn handle_forge_input(
         }
     }
 
-    // Interactive hover-tilt on the Close-Up Zoomed Card so moving the cursor over it
-    // rotates the portrait in live 3D depth parallax + Lamp Orb sheen (without mutating saved pose!)
+    // Real 3D Card Inspect hover-tilt: exact same plane-raycast & tilt curve as clicking
+    // a card on the tabletop (`board.rs`), tilting BOTH the 3D Bevy card mesh and its inner portrait!
     if forge.card_zoom {
+        let dt = time.delta_secs().clamp(0.0005, 0.05);
+        let elapsed = time.elapsed_secs();
+        let tilt_smooth = 1.0 - (-20.0 * dt).exp();
         let mut target_tilt = Vec2::ZERO;
-        if let Some(cpos) = cursor
-            && let Ok((inter, gt, comp)) = zoom_q.single()
-            && *inter != Interaction::None
-            && let Some(uv) = node_uv(cpos, sf, gt, comp)
+        if let (Ok(win), Ok((cam, gt))) = (windows.single(), cam_q.single())
+            && let Some(pt) = cursor_on_plane_z(cam, gt, win, INSPECT_Z)
         {
-            target_tilt = Vec2::new(
-                ((uv.x - 0.5) * 2.0).clamp(-1.0, 1.0),
-                ((uv.y - 0.5) * 2.0).clamp(-1.0, 1.0),
-            );
+            let half = Vec2::new(CARD_WORLD_W, CARD_WORLD_H) * 0.5 * INSPECT_SCALE;
+            let rel = pt / half;
+            if rel.x.abs() <= 1.35 && rel.y.abs() <= 1.35 {
+                target_tilt = rel.clamp(Vec2::splat(-1.0), Vec2::splat(1.0));
+            }
         }
-        let next_tilt = forge.hover_tilt.lerp(target_tilt, 0.35);
-        if (next_tilt - forge.hover_tilt).length() > 0.008 {
-            forge.hover_tilt = if next_tilt.length() < 0.01 && target_tilt == Vec2::ZERO {
-                Vec2::ZERO
-            } else {
-                next_tilt
-            };
+        let next_tilt = forge.hover_tilt.lerp(target_tilt, tilt_smooth);
+        let moved = (next_tilt - forge.hover_tilt).length() > 0.004;
+        forge.hover_tilt = if next_tilt.length() < 0.006 && target_tilt == Vec2::ZERO {
+            Vec2::ZERO
+        } else {
+            next_tilt
+        };
+        if moved && (elapsed - forge.last_zoom_render_t) >= (1.0 / 30.0) {
+            forge.last_zoom_render_t = elapsed;
             forge.dirty = true;
         }
     } else if forge.hover_tilt != Vec2::ZERO {
@@ -1984,6 +2294,10 @@ pub fn handle_forge_input(
 
 #[derive(SystemParam)]
 pub struct ForgeUiNodes<'w, 's> {
+    root_q: Query<'w, 's, Entity, With<ForgeOverlayRoot>>,
+    daw_shell_q: Query<'w, 's, Entity, With<ForgeDawShell>>,
+    zoom_bar_q: Query<'w, 's, Entity, With<ForgeZoomBar>>,
+    zoom_badge_q: Query<'w, 's, Entity, With<ForgeZoomBadge>>,
     badge_q: Query<'w, 's, Entity, With<ForgeCardBadge>>,
     status_q: Query<'w, 's, Entity, With<ForgeStatusText>>,
     chain_q: Query<'w, 's, Entity, With<ForgeChainText>>,
@@ -1996,22 +2310,60 @@ pub struct ForgeUiNodes<'w, 's> {
     drows_q: Query<'w, 's, (Entity, &'static ForgeDistortRow)>,
     leds_q: Query<'w, 's, (Entity, &'static ForgeBypassLed)>,
     btns_q: Query<'w, 's, (Entity, &'static ForgeBtn)>,
-    split_q: Query<'w, 's, Entity, With<ForgeStageSplit>>,
-    zoom_well_q: Query<'w, 's, Entity, With<ForgeZoomCardWell>>,
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update_forge_ui(
+    time: Res<Time>,
     mut forge: ResMut<ForgeStudio>,
     art: Res<CardArtEngine>,
     mut images: ResMut<Assets<Image>>,
-    mut root_vis: Query<&mut Visibility, With<ForgeOverlayRoot>>,
+    mut surface_mats: ResMut<Assets<CardSurfaceMaterial>>,
+    mut shadow_mats: ResMut<Assets<ShadowMaterial>>,
+    mut root_vis: Query<
+        &mut Visibility,
+        (
+            With<ForgeOverlayRoot>,
+            Without<Stage>,
+            Without<Forge3dCard>,
+            Without<Forge3dShadow>,
+        ),
+    >,
+    mut stage_vis: Query<
+        &mut Visibility,
+        (
+            With<Stage>,
+            Without<ForgeOverlayRoot>,
+            Without<Forge3dCard>,
+            Without<Forge3dShadow>,
+        ),
+    >,
+    mut card3d_q: Query<
+        (&mut Transform, &mut Visibility),
+        (
+            With<Forge3dCard>,
+            Without<Forge3dShadow>,
+            Without<ForgeOverlayRoot>,
+            Without<Stage>,
+        ),
+    >,
+    mut shadow3d_q: Query<
+        (&mut Transform, &mut Visibility),
+        (
+            With<Forge3dShadow>,
+            Without<Forge3dCard>,
+            Without<ForgeOverlayRoot>,
+            Without<Stage>,
+        ),
+    >,
     mut texts: Query<&mut Text>,
     mut nodes: Query<&mut Node>,
     mut bgs: Query<&mut BackgroundColor>,
     mut borders: Query<&mut BorderColor>,
     ui: ForgeUiNodes,
 ) {
+    let show_3d = forge.open && forge.card_zoom;
+
     if let Ok(mut vis) = root_vis.single_mut() {
         let want = if forge.open {
             Visibility::Visible
@@ -2022,6 +2374,72 @@ pub fn update_forge_ui(
             *vis = want;
         }
     }
+    if let Ok(mut svis) = stage_vis.single_mut() {
+        let want = if show_3d {
+            Visibility::Hidden
+        } else {
+            Visibility::Visible
+        };
+        if *svis != want {
+            *svis = want;
+        }
+    }
+    if let Ok((mut tf, mut vis)) = card3d_q.single_mut() {
+        let want = if show_3d {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        if *vis != want {
+            *vis = want;
+        }
+        if show_3d {
+            let elapsed = time.elapsed_secs();
+            let idle = (elapsed * 1.4).sin() * 0.03;
+            let max_angle = 0.24;
+            tf.translation = Vec3::new(0.0, 0.0, INSPECT_Z + idle);
+            tf.rotation = Quat::from_euler(
+                EulerRot::YXZ,
+                forge.hover_tilt.x * max_angle,
+                -forge.hover_tilt.y * max_angle,
+                0.0,
+            );
+            tf.scale = Vec3::splat(INSPECT_SCALE);
+            let is_dual = forge.active_aura.is_none() && forge.active_card().is_combined();
+            if let Some(mat) = surface_mats.get_mut(&forge.surface_mat) {
+                mat.state = Vec4::new(
+                    forge.hover_tilt.x,
+                    forge.hover_tilt.y,
+                    1.0,
+                    if is_dual { 1.0 } else { 0.0 },
+                );
+                mat.fx = Vec4::ZERO;
+            }
+        }
+    }
+    if let Ok((mut stf, mut svis)) = shadow3d_q.single_mut() {
+        let want = if show_3d {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        if *svis != want {
+            *svis = want;
+        }
+        if show_3d {
+            let lift = (INSPECT_Z - REST_Z).max(0.0);
+            let proj = (CAM_Z - SHADOW_Z) / (CAM_Z - INSPECT_Z).max(1.0);
+            let offset = Vec2::new(0.05, -0.09) * (1.0 + lift * 0.55);
+            stf.translation = offset.extend(SHADOW_Z + 0.02);
+            stf.scale = Vec3::splat((INSPECT_SCALE * proj * (1.0 + lift * 0.04)).max(0.0001));
+            if let Some(smat) = shadow_mats.get_mut(&forge.shadow_mat) {
+                let softness = (0.07 + lift * 0.035).min(0.24);
+                let opacity = (0.62 - lift * 0.07).clamp(0.18, 0.62);
+                smat.params = Vec4::new(softness, opacity, 0.0, 0.0);
+            }
+        }
+    }
+
     if !forge.open {
         return;
     }
@@ -2054,19 +2472,28 @@ pub fn update_forge_ui(
         forge.dirty = true;
     }
 
-    // Toggle Left Stage between Split (Portrait + Tabletop) and Close-Up Interactive Card Zoom
-    if let Ok(e) = ui.split_q.single()
+    // Switch overlay between full obsidian DAW shell and transparent real-3D Bevy Card Inspect
+    if let Ok(e) = ui.root_q.single()
+        && let Ok(mut bg) = bgs.get_mut(e)
+    {
+        bg.0 = if show_3d {
+            Color::NONE
+        } else {
+            Color::srgba(0.02, 0.016, 0.032, 0.90)
+        };
+    }
+    if let Ok(e) = ui.daw_shell_q.single()
         && let Ok(mut n) = nodes.get_mut(e)
     {
-        let want = if forge.card_zoom { Display::None } else { Display::Flex };
+        let want = if show_3d { Display::None } else { Display::Flex };
         if n.display != want {
             n.display = want;
         }
     }
-    if let Ok(e) = ui.zoom_well_q.single()
+    if let Ok(e) = ui.zoom_bar_q.single()
         && let Ok(mut n) = nodes.get_mut(e)
     {
-        let want = if forge.card_zoom { Display::Flex } else { Display::None };
+        let want = if show_3d { Display::Flex } else { Display::None };
         if n.display != want {
             n.display = want;
         }
@@ -2077,8 +2504,13 @@ pub fn update_forge_ui(
         let t0 = Instant::now();
         let mut chain = forge.chain.clone();
         if forge.hover_tilt.length_squared() > 0.0004 {
-            chain.subject.yaw = (chain.subject.yaw + forge.hover_tilt.x * 26.0).clamp(-75.0, 75.0);
-            chain.subject.pitch = (chain.subject.pitch + forge.hover_tilt.y * 18.0).clamp(-45.0, 45.0);
+            let (yg, pg) = if chain.subject.mesh_path.is_some() {
+                (32.0, 20.0)
+            } else {
+                (26.0, 18.0)
+            };
+            chain.subject.yaw = (chain.subject.yaw + forge.hover_tilt.x * yg).clamp(-75.0, 75.0);
+            chain.subject.pitch = (chain.subject.pitch + forge.hover_tilt.y * pg).clamp(-45.0, 45.0);
             chain.light.lx = (chain.light.lx + forge.hover_tilt.x * 0.36).clamp(-1.05, 1.05);
             chain.light.ly = (chain.light.ly - forge.hover_tilt.y * 0.28).clamp(-1.05, 1.05);
         }
@@ -2132,26 +2564,38 @@ pub fn update_forge_ui(
     let c_line = Color::srgba(0.93, 0.91, 0.95, 0.14);
 
     // Header badge & status telemetry
+    let (item_name, color_id, is_saved) = if let Some(ai) = forge.active_aura {
+        let a = forge.auras[ai];
+        (a.name, a.color.id(), art.forge_aura_chain_for(&a.name.to_lowercase()).is_some())
+    } else {
+        let c = forge.active_card();
+        (c.name, c.primary.id(), art.forge_chain_for(c.recipe_id).is_some())
+    };
+    let saved_tag = if is_saved { "Saved" } else { "Draft" };
+    let src_info = if forge.session.has_relief_plate() {
+        if forge.chain.subject.fg_cutout {
+            "2-layer diorama".to_string()
+        } else if forge.chain.subject.scene_plate {
+            "1-layer POM".to_string()
+        } else {
+            "2.5D plate".to_string()
+        }
+    } else if forge.session.has_bg_plate() {
+        format!("3D {} tris + BG", forge.last_tris)
+    } else {
+        format!("{} tris", forge.last_tris)
+    };
+    if let Ok(ze) = ui.zoom_badge_q.single()
+        && let Ok(mut zt) = texts.get_mut(ze)
+    {
+        let znext = format!("3D INSPECT · {} ({})", item_name, src_info);
+        if zt.0 != znext {
+            zt.0 = znext;
+        }
+    }
     if let Ok(e) = ui.badge_q.single()
         && let Ok(mut t) = texts.get_mut(e)
     {
-        let (item_name, color_id, is_saved) = if let Some(ai) = forge.active_aura {
-            let a = forge.auras[ai];
-            (a.name, a.color.id(), art.forge_aura_chain_for(&a.name.to_lowercase()).is_some())
-        } else {
-            let c = forge.active_card();
-            (c.name, c.primary.id(), art.forge_chain_for(c.recipe_id).is_some())
-        };
-        let saved_tag = if is_saved { "Saved" } else { "Draft" };
-        let src_info = if forge.session.has_relief_plate() {
-            if forge.chain.subject.scene_plate {
-                "2.5D scene".to_string()
-            } else {
-                "2.5D plate".to_string()
-            }
-        } else {
-            format!("{} tris", forge.last_tris)
-        };
         let next = format!(
             "{} · {} [{}] · {}/{} forged · {:.1}ms ({})",
             item_name,
@@ -2326,7 +2770,7 @@ pub fn update_forge_ui(
             && let Some(card) = forge.cards.get(*i)
             && let Ok(mut n) = nodes.get_mut(e)
         {
-            let show = forge.filter.matches(card, *i >= forge.token_start);
+            let show = show_3d || forge.filter.matches(card, *i >= forge.token_start);
             let want = if show { Display::Flex } else { Display::None };
             if n.display != want {
                 n.display = want;
@@ -2343,6 +2787,7 @@ pub fn update_forge_ui(
                 n.display = want;
             }
         }
+        let active_depth = forge.current_depth_mode();
         let active = match btn {
             ForgeBtn::SetFilter(f) => *f == forge.filter,
             ForgeBtn::SelectCard(i) => forge.active_aura.is_none() && *i == forge.card_idx,
@@ -2355,6 +2800,7 @@ pub fn update_forge_ui(
             ForgeBtn::Ramp(id) => forge.chain.grade.ramp == *id,
             ForgeBtn::Inspect => forge.inspect_normals,
             ForgeBtn::ToggleCardZoom => forge.card_zoom,
+            ForgeBtn::SetDepthMode(dm) => active_depth == Some(*dm),
             ForgeBtn::SelectDistort(i) => *i == forge.active_distort && *i < forge.chain.distort.len(),
             _ => false,
         };

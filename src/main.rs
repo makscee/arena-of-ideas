@@ -150,6 +150,7 @@ struct AutoRun {
     hover: Option<HoverTarget>,
     drag: Option<String>,
     open_forge: bool,
+    open_forge_zoom: bool,
     frame: u32,
     stepped: u32,
     settle: u32,
@@ -208,6 +209,7 @@ fn parse_cli() -> (PvpLaunchConfig, Option<AutoRun>) {
     let mut hover = None;
     let mut drag = None;
     let mut open_forge = false;
+    let mut open_forge_zoom = false;
     let mut settle = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -269,6 +271,10 @@ fn parse_cli() -> (PvpLaunchConfig, Option<AutoRun>) {
             "--hover-banner" => hover = args.next().and_then(|s| parse_hover_banner(&s)),
             "--drag" => drag = args.next(),
             "--forge" => open_forge = true,
+            "--forge-zoom" => {
+                open_forge = true;
+                open_forge_zoom = true;
+            }
             "--settle" => settle = args.next().and_then(|s| s.parse().ok()),
             _ => {}
         }
@@ -299,6 +305,7 @@ fn parse_cli() -> (PvpLaunchConfig, Option<AutoRun>) {
         hover,
         drag,
         open_forge,
+        open_forge_zoom,
         frame: 0,
         stepped: 0,
         settle: settle.unwrap_or(if mid { 4 } else { 50 }),
@@ -417,6 +424,10 @@ fn drive_auto_run(
     auto.frame += 1;
     if auto.open_forge && !forge.open && auto.frame >= 4 {
         forge.open = true;
+        forge.card_zoom = auto.open_forge_zoom;
+        if auto.open_forge_zoom {
+            forge.hover_tilt = Vec2::new(0.75, -0.30);
+        }
         forge.dirty = true;
     }
     if let Some(idx) = auto.preset

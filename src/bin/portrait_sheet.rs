@@ -209,6 +209,12 @@ fn load_session(
     mesh_override: Option<&Path>,
 ) -> ForgeSession {
     let mut session = ForgeSession::new(tokens.clone());
+    if let Some(rel) = chain.subject.bg_plate_path.as_deref()
+        && let Ok(bytes) = std::fs::read(root.join(rel))
+        && let Ok(bg) = ForgeReliefPlate::from_png_bytes(&bytes)
+    {
+        session.set_bg_plate(bg);
+    }
     if let Some(mp) = mesh_override {
         let bytes = std::fs::read(mp).unwrap_or_else(|e| panic!("read mesh {}: {e}", mp.display()));
         let mesh = ForgeMesh::from_glb_bytes(&bytes).expect("parse override GLB");

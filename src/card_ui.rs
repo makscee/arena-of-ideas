@@ -275,6 +275,14 @@ impl CardArtEngine {
 
     pub fn make_forge_session(&self, chain: &ForgeChain) -> ForgeSession {
         let mut session = ForgeSession::new(self.ui_tokens.clone());
+        if let Some(rel) = chain.subject.bg_plate_path.as_deref() {
+            let p = self.assets_root.join(rel);
+            if let Ok(bytes) = std::fs::read(&p)
+                && let Ok(bg) = ForgeReliefPlate::from_png_bytes(&bytes)
+            {
+                session.set_bg_plate(bg);
+            }
+        }
         if let Some(rel) = chain.subject.mesh_path.as_deref() {
             let p = self.assets_root.join(rel);
             if let Ok(bytes) = std::fs::read(&p)
@@ -293,6 +301,10 @@ impl CardArtEngine {
             }
         }
         session
+    }
+
+    pub fn has_asset_file(&self, rel: &str) -> bool {
+        self.assets_root.join(rel).is_file()
     }
 
     /// Probes `assets/models/<id>.glb` then `assets/plates/<id>.png` for an existing subject asset.
@@ -417,8 +429,10 @@ impl CardArtEngine {
         // Real 3D diorama parallax + dynamic Lamp Orb sheen on card hover/inspect tilt.
         // Quantized cleanly so resting cards hit the cached 3D SurfaceBuf at ~1ms.
         let mut chain = base.clone();
-        let (yaw_gain, pitch_gain) = if base.subject.scene_plate {
+        let (yaw_gain, pitch_gain) = if base.subject.scene_plate || base.subject.fg_cutout {
             (26.0, 18.0)
+        } else if base.subject.mesh_path.is_some() {
+            (32.0, 20.0)
         } else {
             (18.0, 13.0)
         };
