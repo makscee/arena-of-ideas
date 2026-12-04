@@ -54,16 +54,16 @@ const FAN_MAX: usize = 9;
 /// Depths: the desk sits well behind the rest plane so tilted cards never clip into it.
 const DESK_Z: f32 = -0.80;
 const SOCKET_Z: f32 = -0.792;
-const SHADOW_Z: f32 = -0.784;
-const REST_Z: f32 = 0.0;
+pub(crate) const SHADOW_Z: f32 = -0.784;
+pub(crate) const REST_Z: f32 = 0.0;
 const BURIED_Z: f32 = 0.05;
 const HOVER_Z: f32 = 0.40;
 const DRAG_Z: f32 = 1.10;
 const LUNGE_Z: f32 = 0.75;
 const FAN_Z: f32 = 2.4;
 const FAN_SCALE: f32 = 0.74;
-const INSPECT_Z: f32 = 5.0;
-const INSPECT_SCALE: f32 = 1.9;
+pub(crate) const INSPECT_Z: f32 = 5.0;
+pub(crate) const INSPECT_SCALE: f32 = 1.9;
 
 /// Seconds per beat at 1× speed, and when within it the beat lands.
 const STRIKE_SECS: f32 = 0.9;
@@ -624,8 +624,8 @@ pub enum BoardAction {
 /// Everything needed to put a card on the table: shared meshes plus the asset stores.
 #[derive(Resource, Clone)]
 pub struct CardMeshes {
-    card: Handle<Mesh>,
-    shadow: Handle<Mesh>,
+    pub card: Handle<Mesh>,
+    pub shadow: Handle<Mesh>,
 }
 
 #[derive(SystemParam)]
@@ -1052,7 +1052,7 @@ fn reconcile_run_entities(
     }
 }
 
-fn cursor_on_plane_z(
+pub(crate) fn cursor_on_plane_z(
     camera: &Camera,
     cam_gt: &GlobalTransform,
     window: &Window,
@@ -3045,13 +3045,38 @@ pub fn animate_cards(
     mut art: ResMut<CardArtEngine>,
     mut images: ResMut<Assets<Image>>,
     mut cards: Query<(Entity, &mut BoardCard, &mut Transform, &mut Visibility)>,
-    mut shadows: Query<(&mut Transform, &mut Visibility), (Without<BoardCard>, Without<LaneSocket>)>,
+    mut shadows: Query<
+        (&mut Transform, &mut Visibility),
+        (
+            Without<BoardCard>,
+            Without<LaneSocket>,
+            Without<crate::forge_ui::Forge3dCard>,
+            Without<crate::forge_ui::Forge3dShadow>,
+        ),
+    >,
     mut sockets: Query<(&LaneSocket, &mut Transform, &mut Visibility), Without<BoardCard>>,
     mut surface_mats: ResMut<Assets<CardSurfaceMaterial>>,
     mut shadow_mats: ResMut<Assets<ShadowMaterial>>,
     mut socket_mats: ResMut<Assets<SocketMaterial>>,
 ) {
     if forge.open {
+        if forge.card_zoom {
+            for (_, card, _, mut vis) in &mut cards {
+                if *vis != Visibility::Hidden {
+                    *vis = Visibility::Hidden;
+                }
+                if let Ok((_, mut svis)) = shadows.get_mut(card.shadow_entity)
+                    && *svis != Visibility::Hidden
+                {
+                    *svis = Visibility::Hidden;
+                }
+            }
+            for (_, _, mut vis) in &mut sockets {
+                if *vis != Visibility::Hidden {
+                    *vis = Visibility::Hidden;
+                }
+            }
+        }
         return;
     }
     let dt = time.delta_secs().clamp(0.0005, 0.05);

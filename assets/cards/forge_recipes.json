@@ -108,8 +108,10 @@
     },
     "knight": {
       "subject": {
-        "plate_path": "plates/knight.png",
-        "scene_plate": true,
+        "plate_path": "plates/knight_fg.png",
+        "bg_plate_path": "plates/knight_bg.png",
+        "scene_plate": false,
+        "fg_cutout": true,
         "yaw": 0.0,
         "pitch": 0.0,
         "scale": 1.0,
@@ -162,8 +164,10 @@
     },
     "captain": {
       "subject": {
-        "plate_path": "plates/captain.png",
-        "scene_plate": true,
+        "plate_path": "plates/captain_fg.png",
+        "bg_plate_path": "plates/captain_bg.png",
+        "scene_plate": false,
+        "fg_cutout": true,
         "yaw": 0.0,
         "pitch": 0.0,
         "scale": 1.0,
