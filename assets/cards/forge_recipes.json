@@ -494,6 +494,222 @@
         "dust": 0.36,
         "bypass": false
       }
+    },
+    "mimic": {
+      "subject": {
+        "plate_path": "plates/mimic.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "cathedral",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.62,
+        "ly": 0.66,
+        "crush": 0.2,
+        "rim": 0.9,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.08,
+          "edge_bias": 0.92,
+          "burn": 0.12,
+          "bypass": false
+        }
+      ],
+      "print": {
+        "mode": "dither",
+        "pitch": 2.6,
+        "cut": 0.01,
+        "weight": 1.04,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "cobalt_optic",
+        "split": 0.26,
+        "bloom": 0.3,
+        "dust": 0.32,
+        "bypass": false
+      }
+    },
+    "hexer": {
+      "subject": {
+        "plate_path": "plates/hexer.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "cathedral",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.68,
+        "ly": 0.64,
+        "crush": 0.2,
+        "rim": 0.9,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.08,
+          "edge_bias": 0.92,
+          "burn": 0.12,
+          "bypass": false
+        }
+      ],
+      "print": {
+        "mode": "dither",
+        "pitch": 2.6,
+        "cut": 0.01,
+        "weight": 1.04,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "cobalt_optic",
+        "split": 0.26,
+        "bloom": 0.3,
+        "dust": 0.32,
+        "bypass": false
+      }
+    },
+    "apprentice": {
+      "subject": {
+        "plate_path": "plates/apprentice.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "cathedral",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.72,
+        "ly": 0.7,
+        "crush": 0.2,
+        "rim": 0.9,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.08,
+          "edge_bias": 0.92,
+          "burn": 0.12,
+          "bypass": false
+        }
+      ],
+      "print": {
+        "mode": "dither",
+        "pitch": 2.6,
+        "cut": 0.01,
+        "weight": 1.04,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "cobalt_optic",
+        "split": 0.26,
+        "bloom": 0.32,
+        "dust": 0.32,
+        "bypass": false
+      }
+    },
+    "enchanter": {
+      "subject": {
+        "plate_path": "plates/enchanter.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "cathedral",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.5,
+        "ly": 0.74,
+        "crush": 0.18,
+        "rim": 0.92,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.08,
+          "edge_bias": 0.92,
+          "burn": 0.12,
+          "bypass": false
+        }
+      ],
+      "print": {
+        "mode": "dither",
+        "pitch": 2.6,
+        "cut": 0.01,
+        "weight": 1.04,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "cobalt_optic",
+        "split": 0.26,
+        "bloom": 0.34,
+        "dust": 0.32,
+        "bypass": false
+      }
     }
   },
   "auras": {
@@ -655,6 +871,60 @@
         "ramp": "abyssal_zine",
         "split": 0.18,
         "bloom": 0.38,
+        "dust": 0.32,
+        "bypass": false
+      }
+    },
+    "hex": {
+      "subject": {
+        "plate_path": "plates/hex.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "cathedral",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.5,
+        "ly": 0.56,
+        "crush": 0.18,
+        "rim": 0.94,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.08,
+          "edge_bias": 0.92,
+          "burn": 0.12,
+          "bypass": false
+        }
+      ],
+      "print": {
+        "mode": "dither",
+        "pitch": 2.6,
+        "cut": 0.01,
+        "weight": 1.04,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "cobalt_optic",
+        "split": 0.26,
+        "bloom": 0.34,
         "dust": 0.32,
         "bypass": false
       }
