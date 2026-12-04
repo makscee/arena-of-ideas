@@ -41,6 +41,8 @@ pub const MAX_LINES: usize = 8;
 pub const FATIGUE_ROUND: u32 = 9;
 /// A battle still running after this round is a Draw (endless summon loops).
 pub const MAX_ROUNDS: u32 = 30;
+/// Starting Battle HP per side in Pure Mode (games#26).
+pub const STARTING_BATTLE_HP: i32 = 10;
 
 // ---------------------------------------------------------------------------------------------
 // Cards as data
@@ -338,6 +340,8 @@ pub enum AuraWhen {
 
 /// What each side brings: one unit per lane, as placed in prep.
 pub type Team = [Option<UnitSpec>; LANES];
+/// Pure Mode prep team: arbitrary bottom → top unit stacks per lane.
+pub type StackedTeam = [Vec<UnitSpec>; LANES];
 
 // ---------------------------------------------------------------------------------------------
 // The trace
@@ -396,6 +400,21 @@ pub enum BattleEvent {
         attacker: UnitRef,
         target: UnitRef,
         damage: i32,
+    },
+    /// Pure Mode: an unopposed lane strikes the enemy's Battle HP directly (no diagonal attacks).
+    FaceStrike {
+        attacker: UnitRef,
+        defender: Side,
+        damage: i32,
+        hp_before: i32,
+        hp_after: i32,
+    },
+    /// Pure Mode: anti-stall fatigue hits Battle HP directly.
+    FatigueFace {
+        side: Side,
+        amount: i32,
+        hp_before: i32,
+        hp_after: i32,
     },
     /// A lane or team aura took `prevented` damage off a strike.
     Prevented {
@@ -579,6 +598,8 @@ struct Sim {
     next_id: u32,
     round: u32,
     lost_this_round: i32,
+    pure_mode: bool,
+    battle_hp: [i32; 2],
 }
 
 /// Plays a whole battle. Pure: the same teams always give the same trace.
@@ -590,8 +611,27 @@ pub fn fight(you: &Team, enemy: &Team) -> Battle {
         next_id: 0,
         round: 0,
         lost_this_round: 0,
+        pure_mode: false,
+        battle_hp: [STARTING_BATTLE_HP; 2],
     };
     sim.place(you, enemy);
+    sim.run()
+}
+
+/// Pure Mode 5-lane battle: 10 Battle HP per side, arbitrary bottom→top lane stacks,
+/// unopposed lanes strike enemy Battle HP directly (no diagonal unit attacks).
+pub fn fight_pure(you: &StackedTeam, enemy: &StackedTeam) -> Battle {
+    let mut sim = Sim {
+        rows: [Row::default(), Row::default()],
+        events: Vec::new(),
+        queue: VecDeque::new(),
+        next_id: 0,
+        round: 0,
+        lost_this_round: 0,
+        pure_mode: true,
+        battle_hp: [STARTING_BATTLE_HP; 2],
+    };
+    sim.place_stacked(you, enemy);
     sim.run()
 }
 
@@ -607,6 +647,22 @@ impl Sim {
                     hp: unit.hp,
                 });
                 self.rows[side.idx()].lanes[lane].push(unit);
+            }
+        }
+    }
+
+    fn place_stacked(&mut self, you: &StackedTeam, enemy: &StackedTeam) {
+        for lane in 0..LANES {
+            for (side, team) in [(Side::You, you), (Side::Enemy, enemy)] {
+                for spec in &team[lane] {
+                    let unit = self.spawn(spec, Vec::new());
+                    self.events.push(BattleEvent::Placed {
+                        unit: self.unit_ref(side, lane, &unit),
+                        pwr: unit.pwr,
+                        hp: unit.hp,
+                    });
+                    self.rows[side.idx()].lanes[lane].push(unit);
+                }
             }
         }
     }
@@ -674,6 +730,14 @@ impl Sim {
     }
 
     fn ended(&self) -> Option<Outcome> {
+        if self.pure_mode {
+            return match (self.battle_hp[0] <= 0, self.battle_hp[1] <= 0) {
+                (false, false) => None,
+                (false, true) => Some(Outcome::Victory),
+                (true, false) => Some(Outcome::Defeat),
+                (true, true) => Some(Outcome::Draw),
+            };
+        }
         match (self.rows[0].alive(), self.rows[1].alive()) {
             (true, true) => None,
             (true, false) => Some(Outcome::Victory),
@@ -743,8 +807,12 @@ impl Sim {
     }
 
     /// The enemy top a unit in (`side`, `lane`) would strike.
+    /// In Pure Mode, opposite is strictly straight across (no diagonal unit attacks).
     fn opposite(&self, side: Side, lane: usize) -> Option<UnitId> {
         let foe = side.other();
+        if self.pure_mode {
+            return self.top(foe, lane).map(|u| u.id);
+        }
         let l = pick_target(lane, &self.occupied(foe))?;
         self.top(foe, l).map(|u| u.id)
     }
@@ -1244,6 +1312,20 @@ impl Sim {
         for id in tops {
             self.hurt(id, level, Cause::Fatigue);
         }
+        if self.pure_mode {
+            for side in [Side::You, Side::Enemy] {
+                let hp_before = self.battle_hp[side.idx()];
+                let hp_after = (hp_before - level).max(0);
+                self.battle_hp[side.idx()] = hp_after;
+                self.lost_this_round += hp_before - hp_after;
+                self.events.push(BattleEvent::FatigueFace {
+                    side,
+                    amount: level,
+                    hp_before,
+                    hp_after,
+                });
+            }
+        }
         self.resolve();
     }
 
@@ -1261,15 +1343,62 @@ impl Sim {
             if self.top(side, lane).map(|u| u.id) != Some(id) {
                 return;
             }
-            let Some(target_id) = self.opposite(side, lane) else {
-                return;
-            };
-            self.strike(side, lane, id, target_id);
+            if self.pure_mode {
+                if let Some(target_id) = self.top(side.other(), lane).map(|u| u.id) {
+                    self.strike(side, lane, id, target_id);
+                } else {
+                    self.face_strike(side, lane, id);
+                }
+            } else {
+                let Some(target_id) = self.opposite(side, lane) else {
+                    return;
+                };
+                self.strike(side, lane, id, target_id);
+            }
             self.resolve();
             if self.ended().is_some() {
                 return;
             }
         }
+    }
+
+    fn face_strike(&mut self, side: Side, lane: usize, id: UnitId) {
+        let foe = side.other();
+        let mut damage = self.unit(id).expect("attacker").pwr;
+        for scope in Self::cover(side, lane) {
+            let used: Vec<(String, i32)> = self
+                .auras(scope)
+                .iter()
+                .filter_map(|a| {
+                    let n: i32 = a
+                        .hooks
+                        .iter()
+                        .map(|h| if let AuraHook::Empower(n) = h { *n } else { 0 })
+                        .sum();
+                    (n != 0).then(|| (a.name.clone(), n))
+                })
+                .collect();
+            for (name, n) in used {
+                damage += n;
+                self.use_aura(scope, &name);
+            }
+        }
+        let damage = damage.max(0);
+        if damage == 0 {
+            return;
+        }
+        let attacker = self.unit_ref(side, lane, self.unit(id).expect("attacker"));
+        let hp_before = self.battle_hp[foe.idx()];
+        let hp_after = (hp_before - damage).max(0);
+        self.battle_hp[foe.idx()] = hp_after;
+        self.lost_this_round += hp_before - hp_after;
+        self.events.push(BattleEvent::FaceStrike {
+            attacker,
+            defender: foe,
+            damage,
+            hp_before,
+            hp_after,
+        });
     }
 
     fn strike(&mut self, side: Side, lane: usize, id: UnitId, target_id: UnitId) {
@@ -1412,6 +1541,27 @@ impl fmt::Display for BattleEvent {
                 target,
                 damage,
             } => write!(f, "{attacker} strikes {target} for {damage}"),
+            FaceStrike {
+                attacker,
+                defender,
+                damage,
+                hp_before,
+                hp_after,
+            } => write!(
+                f,
+                "{attacker} strikes {} HP for {damage} ({hp_before} → {hp_after})",
+                defender.label()
+            ),
+            FatigueFace {
+                side,
+                amount,
+                hp_before,
+                hp_after,
+            } => write!(
+                f,
+                "Fatigue hits {} HP for {amount} ({hp_before} → {hp_after})",
+                side.label()
+            ),
             Prevented {
                 scope,
                 aura,

@@ -177,6 +177,7 @@ fn build_unit_spec(
     pwr: i32,
     hp: i32,
     pwr_buffed: bool,
+    awoken: bool,
     copied: Option<&CopiedIdea>,
 ) -> UnitCardSpec {
     let lineage = def.lineage.and_then(|l| {
@@ -193,22 +194,35 @@ fn build_unit_spec(
     } else {
         None
     };
+    let name = if awoken {
+        format!("★ {}", def.name)
+    } else {
+        def.name.to_string()
+    };
+    let mut idea = to_rich_runs(def, copied);
+    if awoken && copied.is_none() {
+        idea.push(RichRun {
+            t: "\n★\u{00A0}AWOKEN · 2× stats · base ★ cost".to_string(),
+            style: "power".to_string(),
+            color: Some("gold".to_string()),
+        });
+    }
     UnitCardSpec {
         id: def.recipe_id.to_string(),
-        name: def.name.to_string(),
+        name,
         color: def.primary.id().to_string(),
         secondary: def.secondary.map(|c| c.id().to_string()),
         lineage,
         tier: def.tier.roman().to_string(),
         pwr: pwr.clamp(0, 99) as u8,
         hp: hp.clamp(0, 99) as u8,
-        pwr_buffed,
+        pwr_buffed: pwr_buffed || awoken,
         author: Some(def.author.to_string()),
         portrait: def.recipe_id.to_string(),
         seed_offset: def.paper_seed,
         default_seam: 0,
         seam_angle_deg,
-        idea: to_rich_runs(def, copied),
+        idea,
     }
 }
 
@@ -299,7 +313,7 @@ impl CardArtEngine {
     /// Bakes a preview card's chrome once for the In-Game Forge card slot.
     pub fn bake_preview_chrome(&self, def: &CardDef) -> CachedUnitChrome {
         let recipe = self.recipe_for(def.recipe_id);
-        let spec = build_unit_spec(def, def.pwr as i32, def.hp as i32, false, None);
+        let spec = build_unit_spec(def, def.pwr as i32, def.hp as i32, false, false, None);
         let fonts = self.fonts();
         bake_unit_chrome_cached(
             &spec,
@@ -345,6 +359,7 @@ impl CardArtEngine {
     }
 
     /// Bakes a card's 640×896 chrome + initial portrait into a new Bevy `Image`.
+    #[allow(clippy::too_many_arguments)]
     pub fn spawn_face(
         &self,
         images: &mut Assets<Image>,
@@ -352,10 +367,11 @@ impl CardArtEngine {
         pwr: i32,
         hp: i32,
         pwr_buffed: bool,
+        awoken: bool,
         copied: Option<&CopiedIdea>,
     ) -> RenderedCardFace {
         let recipe = self.recipe_for(def.recipe_id);
-        let spec = build_unit_spec(def, pwr, hp, pwr_buffed, copied);
+        let spec = build_unit_spec(def, pwr, hp, pwr_buffed, awoken, copied);
         let fonts = self.fonts();
         let chrome = bake_unit_chrome_cached(
             &spec,
@@ -415,6 +431,7 @@ impl CardArtEngine {
         pwr: i32,
         hp: i32,
         pwr_buffed: bool,
+        awoken: bool,
         copied: Option<&CopiedIdea>,
         tilt: [f32; 2],
         time_s: f32,
@@ -429,7 +446,7 @@ impl CardArtEngine {
         } else {
             face.forge_session = None;
         }
-        face.spec = build_unit_spec(def, pwr, hp, pwr_buffed, copied);
+        face.spec = build_unit_spec(def, pwr, hp, pwr_buffed, awoken, copied);
         let fonts = self.fonts();
         face.chrome = bake_unit_chrome_cached(
             &face.spec,
