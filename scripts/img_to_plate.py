@@ -184,9 +184,11 @@ def image_to_scene_plate(
     height: int = 332,
     relief: float = 2.2,
     sat_dip: float = 0.0,
+    depth_map: Path | None = None,
 ) -> None:
     """Convert a full atmospheric dark-fantasy composition into a full-scene 2.5D plate
-    (R=scene_lum, G=nx, B=ny, A=parallax_depth) for Portrait Forge v2 (`scene_plate: true`)."""
+    (R=scene_lum, G=nx, B=ny, A=parallax_depth) for Portrait Forge v2 (`scene_plate: true`).
+    Pass `--depth-map <png>` (e.g. from Depth Anything V2) for true semantic 3D diorama parallax."""
     src = Image.open(in_path).convert("RGB")
     # Center-crop to exact target aspect ratio so full-bleed compositions never letterbox
     tar = width / float(height)
@@ -207,37 +209,47 @@ def image_to_scene_plate(
         sat = np.max(arr, axis=2) - np.min(arr, axis=2)
         lum = np.clip(lum - np.clip((sat - 0.14) * sat_dip, 0.0, 0.16), 0.0, 1.0)
 
-    # Smooth multi-scale relief normals for gentle interactive Lamp Orb relighting
     macro = box_blur(lum, 8)
     mid = box_blur(lum, 3)
     fine = box_blur(lum, 1)
-    relief_h = 0.45 * macro + 0.35 * mid + 0.20 * fine
+    lum_relief = 0.45 * macro + 0.35 * mid + 0.20 * fine
+
+    if depth_map is not None and depth_map.is_file():
+        d_src = Image.open(depth_map).convert("L").resize((width, height), Image.Resampling.LANCZOS)
+        depth = np.asarray(d_src, dtype=np.float32) / 255.0
+        # Slight smoothing preserves sharp figure silhouettes while avoiding jagged 1px stairsteps
+        depth_n = box_blur(depth, 2)
+        relief_h = 0.68 * depth_n + 0.32 * lum_relief
+    else:
+        dy0, dx0 = np.gradient(lum_relief)
+        yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
+        y_grad = yy / max(height - 1, 1)
+        center_w = np.exp(-(((xx / width - 0.5) / 0.34) ** 2 + ((yy / height - 0.56) / 0.42) ** 2))
+        edge_density = box_blur(np.clip(np.hypot(dx0, dy0) * 10.0, 0.0, 1.0), 14)
+        depth = box_blur(
+            np.clip(0.18 + 0.42 * y_grad + 0.26 * center_w + 0.24 * edge_density, 0.05, 1.0), 10
+        )
+        relief_h = lum_relief
+
+    # Smooth multi-scale relief normals for interactive Lamp Orb + tilt specular sweep
     dy, dx = np.gradient(relief_h)
-    nx = -dx * relief * 16.0
-    ny = dy * relief * 16.0
+    nx = -dx * relief * 18.0
+    ny = dy * relief * 18.0
     nz = np.ones_like(nx)
     nlen = np.sqrt(nx * nx + ny * ny + nz * nz) + 1e-6
     nx /= nlen
     ny /= nlen
 
-    # Estimate smooth 2.5D parallax depth: lower vertical ground + strong central contrast = closer,
-    # smooth upper sky/void = farther. Always smooth so tilt parallax never tears silhouettes.
-    yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
-    y_grad = yy / max(height - 1, 1)
-    center_w = np.exp(-(((xx / width - 0.5) / 0.34) ** 2 + ((yy / height - 0.56) / 0.42) ** 2))
-    edge_density = box_blur(np.clip(np.hypot(dx, dy) * 10.0, 0.0, 1.0), 14)
-    depth = np.clip(0.18 + 0.42 * y_grad + 0.26 * center_w + 0.24 * edge_density, 0.05, 1.0)
-    depth = box_blur(depth, 10)
-
     out = np.zeros((height, width, 4), dtype=np.uint8)
     out[:, :, 0] = np.clip(lum * 255.0, 0, 255).astype(np.uint8)
     out[:, :, 1] = np.clip((nx * 0.5 + 0.5) * 255.0, 0, 255).astype(np.uint8)
     out[:, :, 2] = np.clip((ny * 0.5 + 0.5) * 255.0, 0, 255).astype(np.uint8)
-    out[:, :, 3] = np.clip(depth * 255.0, 12, 255).astype(np.uint8)
+    out[:, :, 3] = np.clip(depth * 255.0, 1, 255).astype(np.uint8)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray(out, mode="RGBA").save(out_path, optimize=True)
-    print(f"Wrote scene plate {out_path} ({width}x{height}, mean lum {float(lum.mean()):.2f})")
+    src_tag = "neural depth" if depth_map else "heuristic depth"
+    print(f"Wrote scene plate {out_path} ({width}x{height}, {src_tag}, mean lum {float(lum.mean()):.2f})")
 
 
 def main() -> None:
@@ -250,9 +262,12 @@ def main() -> None:
     ap.add_argument("--bg-thresh", type=float, default=6.0, help="Border flood-fill black threshold (cutout mode)")
     ap.add_argument("--relief", type=float, default=2.6, help="Normal relief strength")
     ap.add_argument("--sat-dip", type=float, default=0.0, help="Dip saturated ochre/sun tones in scene mode")
+    ap.add_argument("--depth-map", type=Path, default=None, help="Optional grayscale depth map PNG (bright=near)")
     args = ap.parse_args()
     if args.mode == "scene":
-        image_to_scene_plate(args.input, args.output, args.width, args.height, args.relief, args.sat_dip)
+        image_to_scene_plate(
+            args.input, args.output, args.width, args.height, args.relief, args.sat_dip, args.depth_map
+        )
     else:
         image_to_plate(args.input, args.output, args.width, args.height, args.bg_thresh, args.relief)
 

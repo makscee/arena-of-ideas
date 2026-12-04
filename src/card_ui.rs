@@ -414,15 +414,23 @@ impl CardArtEngine {
         tilt: [f32; 2],
         time_s: f32,
     ) -> Vec<u8> {
-        // Subtle 3D parallax on tilt; quantized slightly so resting cards hit the 3D cache cleanly.
+        // Real 3D diorama parallax + dynamic Lamp Orb sheen on card hover/inspect tilt.
+        // Quantized cleanly so resting cards hit the cached 3D SurfaceBuf at ~1ms.
         let mut chain = base.clone();
-        let ty = (tilt[0] * 14.0).clamp(-16.0, 16.0);
-        let tp = (tilt[1] * 10.0).clamp(-12.0, 12.0);
-        if ty.abs() > 0.25 || tp.abs() > 0.25 {
+        let (yaw_gain, pitch_gain) = if base.subject.scene_plate {
+            (26.0, 18.0)
+        } else {
+            (18.0, 13.0)
+        };
+        let ty = (tilt[0] * yaw_gain).clamp(-30.0, 30.0);
+        let tp = (tilt[1] * pitch_gain).clamp(-22.0, 22.0);
+        if ty.abs() > 0.20 || tp.abs() > 0.20 {
             chain.subject.yaw += (ty * 2.0).round() * 0.5;
             chain.subject.pitch += (tp * 2.0).round() * 0.5;
+            // Sweep Lamp Orb subtly with card tilt so rim & relief speculars glide across 3D depth
+            chain.light.lx = (chain.light.lx + tilt[0] * 0.36).clamp(-1.05, 1.05);
+            chain.light.ly = (chain.light.ly - tilt[1] * 0.28).clamp(-1.05, 1.05);
         }
-        // Pass 0.0 time for steady tabletop pose so WorldBuf stays cached at ~1-2ms
         let _ = time_s;
         session.render_rgba(&chain, 0.0).0.to_vec()
     }

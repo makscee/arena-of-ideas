@@ -1292,16 +1292,29 @@ impl ForgeSession {
             let aspect_forge = FORGE_W as f32 / FORGE_H as f32;
 
             if s.scene_plate {
-                // Full-bleed 2.5D scene plate: cover-crop with subtle overscan so tilt parallax
-                // never reveals empty edges, reading R=scene_lum, G=nx, B=ny, A=depth.
-                let inv_scale = 0.94 / s.scale.clamp(0.45, 2.0);
+                // Full-bleed 2.5D scene plate with 14-step Raymarched Parallax Occlusion Mapping (POM)
+                // + 4-step binary refinement + cliff disocclusion fix so rotating/tilting a card
+                // turns the portrait into a genuine recessed 3D shadow-box diorama!
+                let inv_scale = 0.90 / s.scale.clamp(0.45, 2.0);
                 let (cov_x, cov_y) = if aspect_plate > aspect_forge {
                     (aspect_forge / aspect_plate, 1.0)
                 } else {
                     (1.0, aspect_plate / aspect_forge)
                 };
-                let para_x = (yaw_rad.sin() * 0.045).clamp(-0.055, 0.055);
-                let para_y = (pitch_rad.sin() * 0.045).clamp(-0.055, 0.055);
+                // Strong 3D view slant across the [0..1] depth volume (~±48px foreground-vs-sky travel at ±26°)
+                let vx = (yaw_rad.sin() * 0.21).clamp(-0.14, 0.14);
+                let vy = (pitch_rad.sin() * 0.21).clamp(-0.14, 0.14);
+                let do_pom = vx.abs() + vy.abs() > 0.001;
+                let pwi = plate.width;
+                let phi = plate.height;
+                let raw = &plate.raw_rgba;
+
+                #[inline]
+                fn sample_depth(raw: &[u8], w: usize, h: usize, u: f32, v: f32) -> f32 {
+                    let sx = ((u.clamp(0.0, 0.9999) * w as f32) as usize).min(w - 1);
+                    let sy = ((v.clamp(0.0, 0.9999) * h as f32) as usize).min(h - 1);
+                    raw[(sy * w + sx) * 4 + 3] as f32 * (1.0 / 255.0)
+                }
 
                 for py in 0..FORGE_H {
                     let y_off = py * FORGE_W;
@@ -1314,19 +1327,83 @@ impl ForgeSession {
                             let a = (v - 0.5) * s.twist * 0.9;
                             u = 0.5 + (u - 0.5) * a.cos();
                         }
-                        let sx0 = ((u.clamp(0.0, 0.9999) * pw).floor() as usize).min(plate.width - 1);
-                        let sy0 = ((v.clamp(0.0, 0.9999) * ph).floor() as usize).min(plate.height - 1);
-                        let d0 = plate.raw_rgba[(sy0 * plate.width + sx0) * 4 + 3] as f32 / 255.0;
-                        let u2 = (u - para_x * (d0 - 0.35)).clamp(0.0, 0.9999);
-                        let v2 = (v - para_y * (d0 - 0.35)).clamp(0.0, 0.9999);
-                        let sx = ((u2 * pw).floor() as usize).min(plate.width - 1);
-                        let sy_idx = ((v2 * ph).floor() as usize).min(plate.height - 1);
-                        let o = (sy_idx * plate.width + sx) * 4;
-                        let lum = plate.raw_rgba[o] as f32 / 255.0;
-                        let pnx = (plate.raw_rgba[o + 1] as f32 / 127.5 - 1.0).clamp(-1.0, 1.0);
-                        let pny = (plate.raw_rgba[o + 2] as f32 / 127.5 - 1.0).clamp(-1.0, 1.0);
+
+                        let (mut hit_u, mut hit_v) = (u, v);
+                        if do_pom {
+                            // Ray enters front glass (z=1.0) at (u - 0.5*vx, v - 0.5*vy) and marches
+                            // to back wall (z=0.0) at (u + 0.5*vx, v + 0.5*vy).
+                            const STEPS: usize = 14;
+                            let u0 = u - vx * 0.5;
+                            let v0 = v - vy * 0.5;
+                            let du = vx / STEPS as f32;
+                            let dv = vy / STEPS as f32;
+                            let dz = 1.0 / STEPS as f32;
+
+                            let mut cur_z = 1.0f32;
+                            let mut cur_u = u0;
+                            let mut cur_v = v0;
+                            let mut prev_u = u0;
+                            let mut prev_v = v0;
+                            let mut prev_z = 1.0f32;
+                            let mut hit = false;
+
+                            for _ in 0..=STEPS {
+                                let h_d = sample_depth(raw, pwi, phi, cur_u, cur_v);
+                                if h_d >= cur_z {
+                                    // 4-step binary refinement between prev and cur
+                                    let (mut lo_u, mut lo_v, mut lo_z) = (prev_u, prev_v, prev_z);
+                                    let (mut hi_u, mut hi_v, mut hi_z) = (cur_u, cur_v, cur_z);
+                                    for _ in 0..4 {
+                                        let mu = (lo_u + hi_u) * 0.5;
+                                        let mv = (lo_v + hi_v) * 0.5;
+                                        let mz = (lo_z + hi_z) * 0.5;
+                                        if sample_depth(raw, pwi, phi, mu, mv) >= mz {
+                                            hi_u = mu;
+                                            hi_v = mv;
+                                            hi_z = mz;
+                                        } else {
+                                            lo_u = mu;
+                                            lo_v = mv;
+                                            lo_z = mz;
+                                        }
+                                    }
+                                    hit_u = hi_u;
+                                    hit_v = hi_v;
+                                    hit = true;
+                                    break;
+                                }
+                                prev_u = cur_u;
+                                prev_v = cur_v;
+                                prev_z = cur_z;
+                                cur_u += du;
+                                cur_v += dv;
+                                cur_z -= dz;
+                            }
+                            if !hit {
+                                hit_u = u + vx * 0.5;
+                                hit_v = v + vy * 0.5;
+                            } else {
+                                // Disocclusion cliff suppression: if hit landed on a steep vertical
+                                // depth skirt (foreground-to-background cliff), step cleanly onto
+                                // the background side so silhouettes never rubber-stretch.
+                                let hd = sample_depth(raw, pwi, phi, hit_u, hit_v);
+                                let fd = sample_depth(raw, pwi, phi, hit_u - du * 2.0, hit_v - dv * 2.0);
+                                let bd = sample_depth(raw, pwi, phi, hit_u + du * 2.5, hit_v + dv * 2.5);
+                                if fd > hd + 0.14 && hd > bd + 0.12 {
+                                    hit_u += du * 3.0;
+                                    hit_v += dv * 3.0;
+                                }
+                            }
+                        }
+
+                        let sx = ((hit_u.clamp(0.0, 0.9999) * pw) as usize).min(pwi - 1);
+                        let sy_idx = ((hit_v.clamp(0.0, 0.9999) * ph) as usize).min(phi - 1);
+                        let o = (sy_idx * pwi + sx) * 4;
+                        let lum = raw[o] as f32 * (1.0 / 255.0);
+                        let pnx = (raw[o + 1] as f32 / 127.5 - 1.0).clamp(-1.0, 1.0);
+                        let pny = (raw[o + 2] as f32 / 127.5 - 1.0).clamp(-1.0, 1.0);
                         let pnz = (1.0 - pnx * pnx - pny * pny).max(0.08).sqrt();
-                        let depth = plate.raw_rgba[o + 3] as f32 / 255.0;
+                        let depth = raw[o + 3] as f32 * (1.0 / 255.0);
 
                         let rnx = pnx * cy + pnz * sy;
                         let rnz0 = -pnx * sy + pnz * cy;
@@ -1698,11 +1775,11 @@ impl ForgeSession {
                     let fresnel = (1.0 - fnz.abs().clamp(0.0, 1.0)).powf(2.25);
 
                     if r_val == ROLE_SCENE {
-                        // Full-scene 2.5D plate: preserve crafted composition tone, modulate gently
-                        // via Lamp Orb relief normals & rim, then apply Crush shadow floor & gamma.
-                        let relief = (ndl - 0.35) * 0.14 * rim_amt;
-                        let edge_rim = fresnel * rim_amt * 0.12 * ao;
-                        let mut fg_l = (ao + relief * (0.18 + 0.82 * ao) + edge_rim).max(0.0);
+                        // Full-scene 2.5D plate: preserve crafted composition tone, modulate via
+                        // Lamp Orb relief normals & depth rim so tilting sweeps light across 3D forms.
+                        let relief = (ndl - 0.35) * 0.22 * rim_amt;
+                        let edge_rim = fresnel * rim_amt * 0.16 * (0.25 + 0.75 * ao);
+                        let mut fg_l = (ao + relief * (0.20 + 0.80 * ao) + edge_rim).max(0.0);
                         if emit_mode == EmitterMode::Godray && emit_int > 0.01 {
                             fg_l += god_ray * 0.42;
                         }
