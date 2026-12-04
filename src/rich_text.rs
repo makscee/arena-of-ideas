@@ -104,7 +104,6 @@ fn shape(style: Style, body: &str) -> String {
 }
 
 /// Plain text without markup, for tests.
-#[cfg(test)]
 pub fn plain_text(src: &str) -> String {
     parse(src)
         .into_iter()

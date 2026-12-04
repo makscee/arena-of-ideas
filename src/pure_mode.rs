@@ -3,9 +3,11 @@
 //! (all run economy, shop, Awaken, Fusion, and Discover rules live in `src/run.rs`).
 
 use crate::{
+    async_pvp::{ContenderRecord, ContendersResponse, PlayerBoardSnapshot, TransportMode},
     battle::{self, StackedTeam, UnitSpec},
     cards::{CardDef, Tier, starter_cards},
     layout::LANES,
+    run::CardCatalog,
 };
 
 pub use crate::cards::CURATED_FUSIONS;
@@ -275,6 +277,36 @@ pub fn opponent_for_round(defs: &[CardDef], round: u32) -> GhostBoard {
     }
 }
 
+/// Converts an Async PvP [`PlayerBoardSnapshot`] (from `AsyncArenaClient`) into a tabletop
+/// [`GhostBoard`] mapped against `defs`.
+pub fn ghost_board_from_snapshot(
+    defs: &[CardDef],
+    snapshot: &PlayerBoardSnapshot,
+    name: impl Into<String>,
+    subtitle: impl Into<String>,
+) -> GhostBoard {
+    let lanes = std::array::from_fn(|l| {
+        snapshot.lanes[l]
+            .iter()
+            .map(|c| gu(defs, &c.card_id, c.awoken))
+            .collect()
+    });
+    GhostBoard {
+        name: name.into(),
+        subtitle: subtitle.into(),
+        round: snapshot.round,
+        lanes,
+    }
+}
+
+pub fn transport_badge(mode: TransportMode) -> &'static str {
+    match mode {
+        TransportMode::Online => "Online PvP",
+        TransportMode::OfflineFallback => "Offline Fallback",
+        TransportMode::OfflineOnly => "Offline Local",
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContenderEntry {
     pub rank: usize,
@@ -282,46 +314,46 @@ pub struct ContenderEntry {
     pub summary: String,
     pub score: String,
     pub is_you: bool,
+    pub board: Option<PlayerBoardSnapshot>,
 }
 
-/// Stub Top-3 Contenders standings (live once Today's Champion is beaten on Round 12).
-pub fn top3_contenders(
-    champion_beaten: bool,
-    your_board_summary: &str,
-    your_lives: u8,
+/// Compact front-card + stack-depth summary for a Contender row (fits cleanly in one line).
+fn compact_board_summary(snap: &PlayerBoardSnapshot, catalog: &CardCatalog) -> String {
+    let mut parts = Vec::new();
+    for (lane_idx, stack) in snap.lanes.iter().enumerate() {
+        let Some(front) = stack.last() else {
+            continue;
+        };
+        let label = catalog
+            .card(&front.card_id)
+            .map_or(front.card_id.as_str(), |def| def.name.as_str());
+        let star = if front.awoken { "★" } else { "" };
+        if stack.len() > 1 {
+            parts.push(format!("L{}: {star}{label} (+{})", lane_idx + 1, stack.len() - 1));
+        } else {
+            parts.push(format!("L{}: {star}{label}", lane_idx + 1));
+        }
+    }
+    parts.join(" · ")
+}
+
+/// Converts a live [`ContendersResponse`] from [`crate::async_pvp::AsyncArenaClient`] into 3 rows
+/// for the Top-3 Contenders modal (respecting the visibility gate before Today's Champion falls).
+pub fn contenders_from_response(
+    resp: &ContendersResponse,
+    catalog: &CardCatalog,
+    champion_tag: &str,
+    your_contender_id: Option<&str>,
 ) -> Vec<ContenderEntry> {
-    if champion_beaten {
-        vec![
+    if !resp.champion_beaten_today {
+        return vec![
             ContenderEntry {
                 rank: 1,
-                name: "You (New Contender!)".into(),
-                summary: your_board_summary.into(),
-                score: format!("Crown Cleared · {your_lives} Lives"),
-                is_you: true,
-            },
-            ContenderEntry {
-                rank: 2,
-                name: "Archon Mira (Outgoing Champion)".into(),
-                summary: "Pack Leader / Runeguard / Soulwarden".into(),
-                score: "12★ Crown · 24h Reign".into(),
-                is_you: false,
-            },
-            ContenderEntry {
-                rank: 3,
-                name: "Warden Kael".into(),
-                summary: "Vanguard / Thornblade / Grovekeeper".into(),
-                score: "11★ Contender · 82% Sim".into(),
-                is_you: false,
-            },
-        ]
-    } else {
-        vec![
-            ContenderEntry {
-                rank: 1,
-                name: "Archon Mira (Today's Champion)".into(),
+                name: format!("{champion_tag} (Today's Champion)"),
                 summary: "Inspectable from Round 1 · Beat on R12 to unlock live Top 3".into(),
                 score: "Locked 24h".into(),
                 is_you: false,
+                board: None,
             },
             ContenderEntry {
                 rank: 2,
@@ -329,6 +361,7 @@ pub fn top3_contenders(
                 summary: "Revealed once Today's Champion falls".into(),
                 score: "—".into(),
                 is_you: false,
+                board: None,
             },
             ContenderEntry {
                 rank: 3,
@@ -336,9 +369,58 @@ pub fn top3_contenders(
                 summary: "Revealed once Today's Champion falls".into(),
                 score: "—".into(),
                 is_you: false,
+                board: None,
             },
-        ]
+        ];
     }
+
+    let mut rows: Vec<ContenderEntry> = resp
+        .top3
+        .iter()
+        .take(3)
+        .map(|c: &ContenderRecord| {
+            let is_you = your_contender_id.is_some_and(|id| id == c.contender_id);
+            let name = if is_you {
+                if c.player_tag.eq_ignore_ascii_case("you") {
+                    "You".to_string()
+                } else {
+                    format!("{} (You)", c.player_tag)
+                }
+            } else {
+                c.player_tag.clone()
+            };
+            let score = if c.matches_played > 0 {
+                let pct = c.win_rate_bps / 100;
+                format!(
+                    "{pct}% · {}-{}-{} ({}★)",
+                    c.wins, c.losses, c.draws, c.board.tier_budget_sum
+                )
+            } else {
+                format!("Crown Cleared · {}★", c.board.tier_budget_sum)
+            };
+            ContenderEntry {
+                rank: c.rank,
+                name,
+                summary: compact_board_summary(&c.board, catalog),
+                score,
+                is_you,
+                board: Some(c.board.clone()),
+            }
+        })
+        .collect();
+
+    while rows.len() < 3 {
+        let rank = rows.len() + 1;
+        rows.push(ContenderEntry {
+            rank,
+            name: format!("Open Contender Slot #{rank}"),
+            summary: "Beat Today's Champion with another build to enter the pool".into(),
+            score: "—".into(),
+            is_you: false,
+            board: None,
+        });
+    }
+    rows
 }
 
 #[cfg(test)]

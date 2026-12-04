@@ -8,6 +8,12 @@
 pub mod battle;
 
 #[allow(dead_code)]
+pub mod rich_text;
+
+#[allow(dead_code)]
+pub mod cards;
+
+#[allow(dead_code)]
 // Pure Mode Run Engine (slice #29); wired into Bevy in slice #30 & Async PvP in slice #31
 pub mod run;
 

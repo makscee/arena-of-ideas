@@ -51,8 +51,8 @@ fn card_top(side: Side) -> f32 {
 
 fn accent(def: Option<AuraVisual>) -> Color {
     def.map_or(BRASS, |d| {
-        let a = d.color.accent_linear();
-        Color::linear_rgb(a.x, a.y, a.z)
+        let [r, g, b] = d.color.accent_srgb();
+        Color::srgb(r, g, b)
     })
 }
 

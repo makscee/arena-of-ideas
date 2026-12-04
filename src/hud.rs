@@ -18,8 +18,8 @@ use crate::{
     presets::{PRESETS, PresetKind},
     pure_mode::{
         self, BUY_COST, CURATED_FUSIONS, MAX_HAND, MAX_ROUNDS, SHOP_SLOTS, STARTING_BATTLE_HP,
-        daily_champion, fusion_partners_for, next_shop_tier_unlock, opponent_for_round, tier_cost,
-        tier_roman, top3_contenders,
+        contenders_from_response, fusion_partners_for, next_shop_tier_unlock, tier_cost,
+        tier_roman, transport_badge,
     },
     rich_text,
     run::{DiscoverReason, RunStatus},
@@ -68,6 +68,7 @@ pub enum PureButton {
     SubmitPitch,
     CloseModal,
     NewRun,
+    SelectContender(usize),
 }
 
 struct DiscoverChoiceUi {
@@ -158,13 +159,19 @@ pub struct HudRefs {
     discover_choices: [DiscoverChoiceUi; 3],
     discover_defer_text: Entity,
     champion_modal: Entity,
+    champion_title: Entity,
+    champion_sub: Entity,
     champion_lane_texts: [Entity; LANES],
     pitch_modal: Entity,
     pitch_body: Entity,
     pitch_btn_text: Entity,
     top3_modal: Entity,
     top3_title: Entity,
+    top3_sub: Entity,
     top3_rows: [ContenderRowUi; 3],
+    top3_inspect_panel: Entity,
+    top3_inspect_title: Entity,
+    top3_inspect_lanes: [Entity; LANES],
 }
 
 fn abs_node(left: f32, top: f32, width: f32, height: f32) -> Node {
@@ -328,15 +335,26 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
         Entity::PLACEHOLDER,
     );
     let mut discover_choices: Vec<DiscoverChoiceUi> = Vec::new();
-    let mut champion_modal = Entity::PLACEHOLDER;
+    let (mut champion_modal, mut champion_title, mut champion_sub) = (
+        Entity::PLACEHOLDER,
+        Entity::PLACEHOLDER,
+        Entity::PLACEHOLDER,
+    );
     let mut champion_lane_texts = [Entity::PLACEHOLDER; LANES];
     let (mut pitch_modal, mut pitch_body, mut pitch_btn_text) = (
         Entity::PLACEHOLDER,
         Entity::PLACEHOLDER,
         Entity::PLACEHOLDER,
     );
-    let (mut top3_modal, mut top3_title) = (Entity::PLACEHOLDER, Entity::PLACEHOLDER);
+    let (mut top3_modal, mut top3_title, mut top3_sub) = (
+        Entity::PLACEHOLDER,
+        Entity::PLACEHOLDER,
+        Entity::PLACEHOLDER,
+    );
     let mut top3_rows: Vec<ContenderRowUi> = Vec::new();
+    let (mut top3_inspect_panel, mut top3_inspect_title) =
+        (Entity::PLACEHOLDER, Entity::PLACEHOLDER);
+    let mut top3_inspect_lanes = [Entity::PLACEHOLDER; LANES];
 
     commands
         .spawn((Stage, abs_node(0.0, 0.0, DESIGN_W, DESIGN_H)))
@@ -1190,16 +1208,20 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
                                     ..default()
                                 })
                                 .with_children(|col| {
-                                    col.spawn(text(
-                                        "TODAY'S CHAMPION · ARCHON MIRA",
-                                        fonts.font(&fonts.serif_bold, 24.0),
-                                        BRASS,
-                                    ));
-                                    col.spawn(text(
-                                        "Locked 24h snapshot · Round 12 Crown Fight · 12★ Tier Budget · Inspect from Round 1 to plan counters",
-                                        fonts.font(&fonts.serif_regular, 14.0),
-                                        MUTED,
-                                    ));
+                                    champion_title = col
+                                        .spawn(text(
+                                            "TODAY'S CHAMPION",
+                                            fonts.font(&fonts.serif_bold, 24.0),
+                                            BRASS,
+                                        ))
+                                        .id();
+                                    champion_sub = col
+                                        .spawn(text(
+                                            "Locked 24h snapshot · Round 12 Crown Fight · Inspect from Round 1 to plan counters",
+                                            fonts.font(&fonts.serif_regular, 14.0),
+                                            MUTED,
+                                        ))
+                                        .id();
                                 });
                                 pure_btn(hdr, &fonts, PureButton::CloseModal, "Close (C / Esc)", true);
                             });
@@ -1307,7 +1329,7 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
                 .id();
 
             // -----------------------------------------------------------------
-            // Modal 4: Top-3 Contenders Stub (Auto-opened on Round 12 Victory)
+            // Modal 4: Live Top-3 Contenders (Auto-opened on Round 12 Victory)
             // -----------------------------------------------------------------
             top3_modal = stage
                 .spawn((
@@ -1324,9 +1346,10 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
                     back.spawn((
                         Node {
                             flex_direction: FlexDirection::Column,
-                            row_gap: Val::Px(14.0),
-                            padding: UiRect::all(Val::Px(28.0)),
-                            width: Val::Px(780.0),
+                            align_items: AlignItems::FlexStart,
+                            row_gap: Val::Px(12.0),
+                            padding: UiRect::all(Val::Px(24.0)),
+                            width: Val::Px(980.0),
                             border: UiRect::all(Val::Px(2.0)),
                             border_radius: BorderRadius::all(Val::Px(10.0)),
                             ..default()
@@ -1335,19 +1358,35 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
                         BorderColor::all(BRASS),
                     ))
                     .with_children(|box_n| {
-                        top3_title = box_n
-                            .spawn(text(
-                                "LIVE TOP-3 CONTENDERS (STUB)",
-                                fonts.font(&fonts.serif_bold, 24.0),
-                                BRASS,
-                            ))
-                            .id();
-                        box_n.spawn(text(
-                            "Beat Today's Champion on Round 12 to enter today's Contender Pool & simulate your live rank.",
-                            fonts.font(&fonts.serif_regular, 14.0),
-                            MUTED,
-                        ));
-                        for _ in 0..3 {
+                        box_n
+                            .spawn(Node {
+                                flex_direction: FlexDirection::Column,
+                                row_gap: Val::Px(3.0),
+                                ..default()
+                            })
+                            .with_children(|hdr| {
+                                top3_title = hdr
+                                    .spawn((
+                                        text(
+                                            "LIVE TOP-3 CONTENDERS",
+                                            fonts.font(&fonts.serif_bold, 24.0),
+                                            BRASS,
+                                        ),
+                                        TextLayout::new_with_linebreak(LineBreak::NoWrap),
+                                    ))
+                                    .id();
+                                top3_sub = hdr
+                                    .spawn((
+                                        text(
+                                            "Beat Today's Champion on Round 12 to enter today's Contender Pool & simulate your live rank.",
+                                            fonts.font(&fonts.serif_regular, 14.0),
+                                            MUTED,
+                                        ),
+                                        TextLayout::new_with_linebreak(LineBreak::NoWrap),
+                                    ))
+                                    .id();
+                            });
+                        for idx in 0..3 {
                             let (mut rank, mut name, mut summary, mut score) = (
                                 Entity::PLACEHOLDER,
                                 Entity::PLACEHOLDER,
@@ -1356,13 +1395,16 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
                             );
                             let box_node = box_n
                                 .spawn((
+                                    Button,
+                                    PureButton::SelectContender(idx),
                                     Node {
                                         align_items: AlignItems::Center,
                                         justify_content: JustifyContent::SpaceBetween,
                                         column_gap: Val::Px(14.0),
-                                        padding: UiRect::all(Val::Px(14.0)),
-                                        border: UiRect::all(Val::Px(1.0)),
+                                        padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
+                                        border: UiRect::all(Val::Px(1.5)),
                                         border_radius: BorderRadius::all(Val::Px(6.0)),
+                                        width: Val::Px(928.0),
                                         ..default()
                                     },
                                     BackgroundColor(Color::srgba(0.10, 0.08, 0.06, 0.95)),
@@ -1381,19 +1423,30 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
                                         l.spawn(Node {
                                             flex_direction: FlexDirection::Column,
                                             row_gap: Val::Px(2.0),
+                                            width: Val::Px(690.0),
+                                            overflow: Overflow::clip(),
                                             ..default()
                                         })
                                         .with_children(|c| {
                                             name = c
-                                                .spawn(text("", fonts.font(&fonts.serif_bold, 16.0), PARCHMENT))
+                                                .spawn((
+                                                    text("", fonts.font(&fonts.serif_bold, 16.0), PARCHMENT),
+                                                    TextLayout::new_with_linebreak(LineBreak::NoWrap),
+                                                ))
                                                 .id();
                                             summary = c
-                                                .spawn(text("", fonts.font(&fonts.serif_regular, 13.0), MUTED))
+                                                .spawn((
+                                                    text("", fonts.font(&fonts.serif_regular, 12.5), MUTED),
+                                                    TextLayout::new_with_linebreak(LineBreak::NoWrap),
+                                                ))
                                                 .id();
                                         });
                                     });
                                     score = row
-                                        .spawn(text("", fonts.font(&fonts.serif_bold, 14.0), EMERALD))
+                                        .spawn((
+                                            text("", fonts.font(&fonts.serif_bold, 14.0), EMERALD),
+                                            TextLayout::new_with_linebreak(LineBreak::NoWrap),
+                                        ))
                                         .id();
                                 })
                                 .id();
@@ -1405,11 +1458,78 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
                                 box_node,
                             });
                         }
+
+                        // Inspectable 5-lane board for the selected Contender
+                        top3_inspect_panel = box_n
+                            .spawn((
+                                Node {
+                                    display: Display::None,
+                                    flex_direction: FlexDirection::Column,
+                                    row_gap: Val::Px(8.0),
+                                    padding: UiRect::all(Val::Px(12.0)),
+                                    border: UiRect::all(Val::Px(1.0)),
+                                    border_radius: BorderRadius::all(Val::Px(6.0)),
+                                    width: Val::Px(928.0),
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgba(0.07, 0.055, 0.042, 0.96)),
+                                BorderColor::all(BRASS_DIM),
+                                Visibility::Hidden,
+                            ))
+                            .with_children(|insp| {
+                                top3_inspect_title = insp
+                                    .spawn(text(
+                                        "INSPECTING CONTENDER BOARD",
+                                        fonts.font(&fonts.serif_bold, 13.0),
+                                        BRASS,
+                                    ))
+                                    .id();
+                                insp.spawn(Node {
+                                    column_gap: Val::Px(8.0),
+                                    width: Val::Px(902.0),
+                                    ..default()
+                                })
+                                .with_children(|lanes_row| {
+                                    for (lane, slot_ref) in top3_inspect_lanes.iter_mut().enumerate() {
+                                        lanes_row
+                                            .spawn((
+                                                Node {
+                                                    flex_direction: FlexDirection::Column,
+                                                    row_gap: Val::Px(4.0),
+                                                    padding: UiRect::all(Val::Px(8.0)),
+                                                    width: Val::Px(174.0),
+                                                    min_height: Val::Px(96.0),
+                                                    border: UiRect::all(Val::Px(1.0)),
+                                                    border_radius: BorderRadius::all(Val::Px(4.0)),
+                                                    ..default()
+                                                },
+                                                BackgroundColor(Color::srgba(0.11, 0.088, 0.066, 0.95)),
+                                                BorderColor::all(BRASS_DIM),
+                                            ))
+                                            .with_children(|col| {
+                                                col.spawn(text(
+                                                    format!("LANE {}", lane + 1),
+                                                    fonts.font(&fonts.serif_bold, 11.5),
+                                                    BRASS,
+                                                ));
+                                                *slot_ref = col
+                                                    .spawn((
+                                                        text("", fonts.font(&fonts.serif_regular, 12.0), PARCHMENT),
+                                                        TextLayout::new_with_linebreak(LineBreak::WordBoundary),
+                                                    ))
+                                                    .id();
+                                            });
+                                    }
+                                });
+                            })
+                            .id();
+
                         box_n
                             .spawn(Node {
                                 justify_content: JustifyContent::FlexEnd,
+                                width: Val::Px(928.0),
                                 column_gap: Val::Px(10.0),
-                                margin: UiRect::top(Val::Px(6.0)),
+                                margin: UiRect::top(Val::Px(4.0)),
                                 ..default()
                             })
                             .with_children(|row| {
@@ -1473,13 +1593,19 @@ pub fn setup_hud(mut commands: Commands, fonts: Res<CardFonts>) {
         discover_choices,
         discover_defer_text,
         champion_modal,
+        champion_title,
+        champion_sub,
         champion_lane_texts,
         pitch_modal,
         pitch_body,
         pitch_btn_text,
         top3_modal,
         top3_title,
+        top3_sub,
         top3_rows,
+        top3_inspect_panel,
+        top3_inspect_title,
+        top3_inspect_lanes,
     });
 }
 
@@ -1542,6 +1668,7 @@ pub fn dock_buttons(
             PureButton::SubmitPitch => { actions.write(BoardAction::SubmitPitch); }
             PureButton::CloseModal => { actions.write(BoardAction::CloseModals); }
             PureButton::NewRun => { actions.write(BoardAction::NewRun); }
+            PureButton::SelectContender(idx) => { actions.write(BoardAction::InspectContender(idx)); }
         }
     }
     if board.modal_open() {
@@ -1678,11 +1805,16 @@ pub fn update_hud(
     // Enemy right-gutter header label
     if pure {
         let round = board.run.round();
-        let opp = opponent_for_round(&board.defs, round);
+        let champ_tag = board.pvp.pinned.champion.player_tag.to_uppercase();
         let label = if board.run.is_crown_round() {
-            "CROWN · ARCHON MIRA".to_string()
+            format!("CROWN · {champ_tag}")
         } else if board.in_fight() {
-            opp.name.to_uppercase()
+            board
+                .pvp
+                .current_opponent
+                .as_ref()
+                .map(|o| o.name.to_uppercase())
+                .unwrap_or_else(|| format!("ROUND {round} GHOST"))
         } else {
             format!("BLIND R{round} GHOST")
         };
@@ -2251,16 +2383,32 @@ pub fn update_hud(
         }
     }
 
-    // 2. Today's Champion Inspect
+    // 2. Today's Champion Inspect (live pinned 24h Daily Champion from AsyncArenaClient)
     set_vis(refs.champion_modal, pure && board.ui.champion_open);
     if pure && board.ui.champion_open {
-        let champ = daily_champion(&board.defs);
+        let rec = &board.pvp.pinned.champion;
+        let mode_label = transport_badge(board.pvp.transport_mode());
+        set_text(
+            refs.champion_title,
+            &format!("TODAY'S CHAMPION · {}", rec.player_tag.to_uppercase()),
+        );
+        set_text(
+            refs.champion_sub,
+            &format!(
+                "{} · {} · {}★ Tier Budget · {} · Inspect from Round 1 to plan counters",
+                rec.reign_record, rec.day_key, rec.board.tier_budget_sum, mode_label
+            ),
+        );
+        let champ = board.pvp.pinned_champion_ghost(&board.defs);
         for (lane, &text_e) in refs.champion_lane_texts.iter().enumerate() {
             let stack = &champ.lanes[lane];
             if stack.is_empty() {
                 set_text(
                     text_e,
-                    "OPEN LANE\n\nUnopposed lane! Any striker you place here hits Archon Mira's 10 Battle HP directly.",
+                    &format!(
+                        "OPEN LANE\n\nUnopposed lane! Any striker you place here hits {}'s 10 Battle HP directly.",
+                        rec.player_tag
+                    ),
                 );
             } else {
                 let mut lines = Vec::new();
@@ -2304,34 +2452,130 @@ pub fn update_hud(
         );
     }
 
-    // 4. Top-3 Contenders Modal
+    // 4. Live Top-3 Contenders Modal (wired to AsyncArenaClient + inspectable contender boards)
     set_vis(refs.top3_modal, pure && board.ui.top3_open);
     if pure && board.ui.top3_open {
-        set_text(
-            refs.top3_title,
-            if board.ui.champion_beaten {
-                "CROWN VICTORY! · LIVE TOP-3 CONTENDERS (STUB)"
-            } else {
-                "TOP-3 CONTENDERS FOR TOMORROW'S CROWN (STUB)"
-            },
+        let contenders = &board.pvp.contenders;
+        let champ_tag = &board.pvp.pinned.champion.player_tag;
+        let mode_label = transport_badge(board.pvp.transport_mode());
+        let your_id = board
+            .pvp
+            .your_contender
+            .as_ref()
+            .map(|c| c.contender_id.as_str());
+        let your_rank = board.pvp.your_contender.as_ref().map(|c| c.rank);
+
+        let title = if your_rank.is_some() {
+            format!(
+                "CROWN VICTORY! · LIVE TOP-3 CONTENDERS ({})",
+                contenders.day_key
+            )
+        } else if contenders.champion_beaten_today {
+            format!("LIVE TOP-3 CONTENDERS ({})", contenders.day_key)
+        } else {
+            format!("TOP-3 CONTENDERS · LOCKED ({})", contenders.day_key)
+        };
+        set_text(refs.top3_title, &title);
+
+        let sub = if let Some(r) = your_rank {
+            format!(
+                "Your live rank: #{r} of {} Contenders · {mode_label} · Click any Contender row to inspect their 5-lane board",
+                contenders.total_contenders.max(1)
+            )
+        } else if contenders.champion_beaten_today {
+            format!(
+                "{} Contenders ranked today via deterministic round-robin · {mode_label} · Click a row to inspect their board",
+                contenders.total_contenders
+            )
+        } else {
+            format!(
+                "Today's Champion ({champ_tag}) stands unbeaten · {mode_label} · Defeat them on Round 12 to unlock the live Top 3"
+            )
+        };
+        set_text(refs.top3_sub, &sub);
+
+        let rows = contenders_from_response(
+            contenders,
+            board.run.catalog(),
+            champ_tag,
+            your_id,
         );
-        let rows = top3_contenders(
-            board.ui.champion_beaten,
-            &board.ui.your_victory_summary,
-            board.lives[0],
-        );
-        for (ui, entry) in refs.top3_rows.iter().zip(rows.iter()) {
+        let selected_idx = board
+            .pvp
+            .inspected_contender
+            .min(contenders.top3.len().saturating_sub(1));
+
+        for (i, (ui, entry)) in refs.top3_rows.iter().zip(rows.iter()).enumerate() {
+            let selected = entry.board.is_some() && i == selected_idx;
             set_text(ui.rank, &format!("#{}", entry.rank));
             set_text(ui.name, &entry.name);
             set_text(ui.summary, &entry.summary);
             set_text(ui.score, &entry.score);
             if let Ok((mut bg, mut border)) = plain_bgs.get_mut(ui.box_node) {
                 bg.0 = if entry.is_you {
-                    Color::srgba(0.20, 0.16, 0.08, 0.98)
+                    Color::srgba(0.22, 0.17, 0.08, 0.98)
+                } else if selected {
+                    Color::srgba(0.15, 0.12, 0.08, 0.96)
                 } else {
                     Color::srgba(0.10, 0.08, 0.06, 0.95)
                 };
-                *border = BorderColor::all(if entry.is_you { GOLD_BTN } else { BRASS_DIM });
+                *border = BorderColor::all(if selected {
+                    GOLD_BTN
+                } else if entry.is_you {
+                    BRASS
+                } else {
+                    BRASS_DIM
+                });
+            }
+        }
+
+        // Inspectable 5-lane board for the currently selected Contender
+        let inspected = rows
+            .get(selected_idx)
+            .and_then(|r| r.board.as_ref().map(|b| (r, b)));
+        set_vis(refs.top3_inspect_panel, inspected.is_some());
+        if let Ok(mut n) = nodes.get_mut(refs.top3_inspect_panel) {
+            let want = if inspected.is_some() {
+                Display::Flex
+            } else {
+                Display::None
+            };
+            if n.display != want {
+                n.display = want;
+            }
+        }
+        if let Some((entry, snap)) = inspected {
+            set_text(
+                refs.top3_inspect_title,
+                &format!(
+                    "INSPECTING #{} {} · {}★ TIER BUDGET (FRONT → BEHIND)",
+                    entry.rank,
+                    entry.name.to_uppercase(),
+                    snap.tier_budget_sum
+                ),
+            );
+            for (lane, &lane_text) in refs.top3_inspect_lanes.iter().enumerate() {
+                let stack = &snap.lanes[lane];
+                if stack.is_empty() {
+                    set_text(lane_text, "OPEN LANE");
+                } else {
+                    let lines: Vec<String> = stack
+                        .iter()
+                        .rev()
+                        .enumerate()
+                        .map(|(depth, c)| {
+                            let prefix = if depth == 0 { "▲" } else { "▼" };
+                            let star = if c.awoken { "★" } else { "" };
+                            let tier = board
+                                .run
+                                .catalog()
+                                .card(&c.card_id)
+                                .map_or(1, |d| d.budget_cost());
+                            format!("{prefix} {star}{} ({tier}★)", c.card_id)
+                        })
+                        .collect();
+                    set_text(lane_text, &lines.join("\n"));
+                }
             }
         }
     }

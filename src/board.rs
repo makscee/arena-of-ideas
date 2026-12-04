@@ -3,6 +3,7 @@
 //! of the battle engine's trace (`battle.rs` → `replay.rs`).
 
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use bevy::{
     diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin},
@@ -11,6 +12,11 @@ use bevy::{
 };
 
 use crate::{
+    PvpLaunchConfig,
+    async_pvp::{
+        AsyncArenaClient, ContenderRecord, ContendersResponse, CrownSubmitRequest, GhostSource,
+        PinnedRunContext, PlayerBoardSnapshot, SubmitGhostRequest, TransportMode,
+    },
     battle::{self, AuraScope, BattleEvent, Outcome, Side, UnitId},
     card_ui::{CardArtEngine, CardFonts, CopiedIdea, RenderedCardFace},
     cards::{CardDef, TOKENS, starter_run_catalog, summon_card, token_card},
@@ -23,11 +29,14 @@ use crate::{
     materials::{CardSurfaceMaterial, DeskMaterial, ShadowMaterial, SocketMaterial},
     presets::{self, PRESETS},
     pure_mode::{
-        self, BUY_COST, MAX_ROUNDS, PitchPrompt, SELL_VALUE, SHOP_SLOTS, opponent_for_round,
-        pure_card_defs,
+        self, BUY_COST, GhostBoard, MAX_ROUNDS, PitchPrompt, SELL_VALUE, SHOP_SLOTS,
+        ghost_board_from_snapshot, opponent_for_round, pure_card_defs,
     },
     replay::{self, Beat, BeatKind, BeatText, Table, side_idx},
-    run::{self, FusionOutcome, InstanceId, RunError, RunState, RunStatus, StackInsert},
+    run::{
+        self, BoardSnapshot, FusionOutcome, InstanceId, RunError, RunState, RunStatus,
+        SnapshotCard, StackInsert,
+    },
 };
 
 /// Card size in world units: one lane, 5:7.
@@ -237,6 +246,99 @@ impl Default for PureUiState {
     }
 }
 
+/// Live Async PvP session owned by [`Board`]: talks to `arena_server` when configured and
+/// reachable, and transparently falls back to the deterministic local engine otherwise.
+pub struct AsyncPvpSession {
+    pub client: AsyncArenaClient,
+    pub player_tag: String,
+    pub run_counter: u64,
+    pub pinned: PinnedRunContext,
+    pub current_opponent: Option<GhostBoard>,
+    pub last_ghost_source: Option<GhostSource>,
+    pub contenders: ContendersResponse,
+    pub your_contender: Option<ContenderRecord>,
+    pub inspected_contender: usize,
+}
+
+impl AsyncPvpSession {
+    pub fn new(config: &PvpLaunchConfig) -> Self {
+        let catalog = starter_run_catalog();
+        let client = match config.server_url.as_deref() {
+            Some(url) => AsyncArenaClient::online_with_fallback(url, catalog.clone())
+                .unwrap_or_else(|_| AsyncArenaClient::offline(catalog.clone()).expect("offline pvp")),
+            None => AsyncArenaClient::offline(catalog.clone()).expect("offline pvp"),
+        }
+        .with_timeout(Duration::from_millis(1500));
+
+        let run_counter = 1;
+        let run_id = format!("run-{}-{run_counter}", crate::async_pvp::now_unix_secs());
+        let pinned = client
+            .start_run_pinned(&run_id)
+            .expect("pinned run context from online or offline fallback");
+        let contenders = client
+            .get_contenders(Some(&pinned.day_key))
+            .unwrap_or_else(|_| ContendersResponse {
+                day_key: pinned.day_key.clone(),
+                champion_id: pinned.champion_id.clone(),
+                champion_beaten_today: false,
+                total_contenders: 0,
+                top3: Vec::new(),
+            });
+
+        Self {
+            client,
+            player_tag: config.player_tag.clone(),
+            run_counter,
+            pinned,
+            current_opponent: None,
+            last_ghost_source: None,
+            contenders,
+            your_contender: None,
+            inspected_contender: 0,
+        }
+    }
+
+    pub fn start_fresh_run(&mut self) {
+        self.run_counter += 1;
+        let run_id = format!(
+            "run-{}-{}",
+            crate::async_pvp::now_unix_secs(),
+            self.run_counter
+        );
+        if let Ok(pinned) = self.client.start_run_pinned(&run_id) {
+            self.pinned = pinned;
+        }
+        self.current_opponent = None;
+        self.last_ghost_source = None;
+        self.your_contender = None;
+        self.inspected_contender = 0;
+        self.refresh_contenders();
+    }
+
+    pub fn refresh_contenders(&mut self) {
+        if let Ok(resp) = self.client.get_contenders(Some(&self.pinned.day_key)) {
+            self.contenders = resp;
+            if self.inspected_contender >= self.contenders.top3.len() {
+                self.inspected_contender = 0;
+            }
+        }
+    }
+
+    pub fn pinned_champion_ghost(&self, defs: &[CardDef]) -> GhostBoard {
+        let c = &self.pinned.champion;
+        ghost_board_from_snapshot(
+            defs,
+            &c.board,
+            c.player_tag.clone(),
+            format!("{} · {}", c.reign_record, c.day_key),
+        )
+    }
+
+    pub fn transport_mode(&self) -> TransportMode {
+        self.client.last_transport()
+    }
+}
+
 #[derive(Resource)]
 pub struct Board {
     pub defs: Vec<CardDef>,
@@ -245,6 +347,9 @@ pub struct Board {
     pub pure_active: bool,
     /// Deterministic Pure Mode 12-round Run Engine (`src/run.rs` + `starter_run_catalog()`).
     pub run: RunState,
+    /// Wired Async PvP client (online HTTP + transparent offline fallback), pinned Daily Champion,
+    /// blind R1–R11 ghost matching, and live Top-3 Contenders pool.
+    pub pvp: AsyncPvpSession,
     /// Pure Mode overlay visibility and pitch state.
     pub ui: PureUiState,
     /// Active legacy playtest encounter preset (index into `presets::PRESETS`).
@@ -304,14 +409,19 @@ struct PendingSpawn {
 }
 
 impl Board {
-    fn new(defs: Vec<CardDef>) -> Self {
-        let ui = PureUiState::default();
+    fn new(defs: Vec<CardDef>, pvp_config: &PvpLaunchConfig) -> Self {
+        let pvp = AsyncPvpSession::new(pvp_config);
+        let ui = PureUiState {
+            champion_beaten: pvp.contenders.champion_beaten_today,
+            ..PureUiState::default()
+        };
         let run = RunState::new(starter_run_catalog(), ui.seed);
         Self {
             defs,
             tokens: TOKENS.iter().map(|&t| token_card(t)).collect(),
             pure_active: true,
             run,
+            pvp,
             ui,
             preset: 0,
             phase: Phase::Prep,
@@ -490,6 +600,8 @@ pub enum BoardAction {
     ToggleChampion,
     /// Toggle Top-3 Contenders overlay.
     ToggleTop3,
+    /// Select a contender row (`0..3`) in the Top-3 Contenders modal to inspect its 5-lane board.
+    InspectContender(usize),
     /// Submit stub pitch for an undiscovered Awoken × Awoken pair.
     SubmitPitch,
     /// Close active overlays (Champion / Top 3 / Pitch / defer Discover).
@@ -636,6 +748,7 @@ const TRAY_COUNT: usize = 12;
 #[allow(clippy::too_many_arguments)]
 pub fn setup_board(
     mut spawner: CardSpawner,
+    pvp_config: Option<Res<PvpLaunchConfig>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut desk_mats: ResMut<Assets<DeskMaterial>>,
     mut socket_mats: ResMut<Assets<SocketMaterial>>,
@@ -701,7 +814,9 @@ pub fn setup_board(
     spawner.commands.insert_resource(card_meshes.clone());
 
     let defs = pure_card_defs();
-    let mut board = Board::new(defs);
+    let default_cfg = PvpLaunchConfig::default();
+    let cfg = pvp_config.as_deref().unwrap_or(&default_cfg);
+    let mut board = Board::new(defs, cfg);
     spawn_shop_cards(&mut spawner, &card_meshes, &mut board);
     spawner.commands.insert_resource(board);
 
@@ -1554,6 +1669,13 @@ pub fn apply_board_actions(
                 board.ui.top3_open = !board.ui.top3_open;
                 if board.ui.top3_open {
                     board.ui.champion_open = false;
+                    board.pvp.refresh_contenders();
+                    board.ui.champion_beaten = board.pvp.contenders.champion_beaten_today;
+                }
+            }
+            BoardAction::InspectContender(idx) if board.pure_active => {
+                if idx < board.pvp.contenders.top3.len() {
+                    board.pvp.inspected_contender = idx;
                 }
             }
             BoardAction::SubmitPitch if board.pure_active => {
@@ -1737,8 +1859,10 @@ fn new_pure_run(
     clear_all_cards(spawner, board, cards);
     let next_seed = board.ui.seed.wrapping_add(0x1337);
     board.pure_active = true;
+    board.pvp.start_fresh_run();
     board.ui = PureUiState {
         seed: next_seed,
+        champion_beaten: board.pvp.contenders.champion_beaten_today,
         ..PureUiState::default()
     };
     board.run = RunState::new(starter_run_catalog(), next_seed);
@@ -1865,8 +1989,55 @@ fn start_pure_fight(
         return;
     }
 
-    // Run deterministic Pure Mode battle through `RunState::fight_round` so RunState stays authoritative.
-    let ghost = opponent_for_round(&board.defs, board.run.round());
+    // Build the validated PlayerBoardSnapshot for Async PvP ghost matching / submission.
+    let round = board.run.round();
+    let raw_snap = board.run.board_snapshot();
+    let player_snap = PlayerBoardSnapshot::from_board_snapshot(
+        &raw_snap,
+        board.run.catalog(),
+        board.pvp.player_tag.clone(),
+    )
+    .ok();
+
+    // Fetch opponent via AsyncArenaClient:
+    // - Round 12: locked 24h Daily Champion pinned at Round 1.
+    // - Rounds 1–11: blind same-round ghost (matching Tier Budget), then submit our round board.
+    let ghost = if board.run.is_crown_round() {
+        board.pvp.last_ghost_source = None;
+        board.pvp.pinned_champion_ghost(&board.defs)
+    } else {
+        let target_budget = player_snap.as_ref().map(|s| s.tier_budget_sum);
+        let fight_seed = board.ui.seed ^ (u64::from(round).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let fetched = board.pvp.client.fetch_ghost(
+            round,
+            target_budget,
+            Some(&board.pvp.player_tag),
+            Some(&board.pvp.pinned.run_id),
+            fight_seed,
+        );
+        if let Some(snap) = player_snap {
+            let _ = board.pvp.client.submit_ghost(SubmitGhostRequest {
+                run_id: Some(board.pvp.pinned.run_id.clone()),
+                board: snap,
+            });
+        }
+        match fetched {
+            Ok(resp) => {
+                board.pvp.last_ghost_source = Some(resp.ghost.source);
+                let label = format!("Ghost · {}", resp.ghost.player_tag);
+                let sub = format!(
+                    "Blind Round {round} Ghost · {}★ Budget",
+                    resp.ghost.board.tier_budget_sum
+                );
+                ghost_board_from_snapshot(&board.defs, &resp.ghost.board, label, sub)
+            }
+            Err(_) => {
+                board.pvp.last_ghost_source = Some(GhostSource::SeededFallback);
+                opponent_for_round(&board.defs, round)
+            }
+        }
+    };
+    board.pvp.current_opponent = Some(ghost.clone());
     let enemy_team = ghost.to_stacked_team(&board.defs);
     let report = match board.run.fight_round(&enemy_team) {
         Ok(r) => r,
@@ -2193,6 +2364,60 @@ fn setup_demo_crown(
     cards: &mut Query<(Entity, &mut BoardCard)>,
 ) {
     new_pure_run(spawner, meshes, board, cards);
+    // In offline demo mode, seed two real verified 12★ contenders via `submit_crown` so the
+    // Crown Victory Top-3 modal showcases genuine pairwise round-robin rankings + inspectable boards.
+    if board.pvp.transport_mode() != TransportMode::Online
+        && !board.pvp.contenders.champion_beaten_today
+    {
+        let cat = board.run.catalog().clone();
+        let day_key = board.pvp.pinned.day_key.clone();
+        let champion_id = board.pvp.pinned.champion_id.clone();
+        let sc = |id: &str, awoken: bool| SnapshotCard {
+            card_id: id.to_string(),
+            awoken,
+        };
+        let seed_contenders: [(&str, [Vec<SnapshotCard>; LANES]); 2] = [
+            (
+                "Warden Kael",
+                [
+                    vec![sc("Knight", true), sc("Pack Leader", false)],
+                    vec![sc("Dual Wielder", true)],
+                    vec![sc("Dual Wielder", true)],
+                    vec![sc("Knight", true), sc("Pack Leader", false)],
+                    vec![sc("Dual Wielder", true), sc("Archer", true)],
+                ],
+            ),
+            (
+                "Vespera",
+                [
+                    vec![sc("Knight", true), sc("Vanguard", false)],
+                    vec![sc("Captain", true)],
+                    vec![sc("Vanguard", false)],
+                    vec![sc("Squire", true), sc("Dual Wielder", true)],
+                    vec![
+                        sc("Squire", true),
+                        sc("Squire", true),
+                        sc("Dual Wielder", true),
+                    ],
+                ],
+            ),
+        ];
+        for (idx, (tag, lanes)) in seed_contenders.into_iter().enumerate() {
+            let raw = BoardSnapshot {
+                round: MAX_ROUNDS,
+                lanes,
+            };
+            if let Ok(snap) = PlayerBoardSnapshot::from_board_snapshot(&raw, &cat, tag) {
+                let _ = board.pvp.client.submit_crown(CrownSubmitRequest {
+                    day_key: day_key.clone(),
+                    champion_id: champion_id.clone(),
+                    run_id: Some(format!("seed-contender-{idx}")),
+                    board: snap,
+                });
+            }
+        }
+        board.pvp.refresh_contenders();
+    }
     board.run.jump_to_round(MAX_ROUNDS); // Round 12 Crown Fight, 10g, 12★ budget
     // Build a 12★ counter-board using real Slice 2 cards & fusions exploiting Champion's open Lanes 4 & 5:
     // Lane 1: Awoken Knight (1★) + Pack Leader (3★) = 4★
@@ -2214,7 +2439,10 @@ fn setup_demo_crown(
         grant_and_place(board, name, awoken, Some(lane));
     }
     reconcile_run_entities(spawner, meshes, board, cards, &[]);
-    board.flash_hint("Round 12 Crown Fight · 12★ counter-board vs Archon Mira");
+    let champ_name = board.pvp.pinned.champion.player_tag.clone();
+    board.flash_hint(format!(
+        "Round 12 Crown Fight · 12★ counter-board vs {champ_name}"
+    ));
 }
 
 // ---------------------------------------------------------------------------
@@ -2335,6 +2563,49 @@ pub fn run_battle(
                 if let Some((lives_after, status_after)) = board.pending_post_battle.take() {
                     board.lives[0] = lives_after;
                     if status_after == RunStatus::CrownVictory {
+                        let raw_snap = board.run.board_snapshot();
+                        if let Ok(player_snap) = PlayerBoardSnapshot::from_board_snapshot(
+                            &raw_snap,
+                            board.run.catalog(),
+                            board.pvp.player_tag.clone(),
+                        ) {
+                            let req = CrownSubmitRequest {
+                                day_key: board.pvp.pinned.day_key.clone(),
+                                champion_id: board.pvp.pinned.champion_id.clone(),
+                                run_id: Some(board.pvp.pinned.run_id.clone()),
+                                board: player_snap,
+                            };
+                            if let Ok(resp) = board.pvp.client.submit_crown(req) {
+                                board.ui.champion_beaten = resp.champion_beaten_today;
+                                board.pvp.your_contender = resp.contender.clone();
+                                if let Ok(contenders) =
+                                    board.pvp.client.get_contenders(Some(&board.pvp.pinned.day_key))
+                                {
+                                    board.pvp.contenders = contenders;
+                                } else {
+                                    board.pvp.contenders.champion_beaten_today =
+                                        resp.champion_beaten_today;
+                                    board.pvp.contenders.top3 = resp.top3;
+                                    board.pvp.contenders.total_contenders =
+                                        board.pvp.contenders.total_contenders.max(
+                                            board.pvp.contenders.top3.len(),
+                                        );
+                                }
+                                if let Some(ref yours) = board.pvp.your_contender {
+                                    if let Some(pos) = board
+                                        .pvp
+                                        .contenders
+                                        .top3
+                                        .iter()
+                                        .position(|c| c.contender_id == yours.contender_id)
+                                    {
+                                        board.pvp.inspected_contender = pos;
+                                    } else {
+                                        board.pvp.inspected_contender = 0;
+                                    }
+                                }
+                            }
+                        }
                         board.ui.champion_beaten = true;
                         let summary: Vec<String> = board
                             .you_lanes

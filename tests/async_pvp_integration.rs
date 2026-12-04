@@ -78,22 +78,21 @@ fn champion_beating_boards(catalog: &CardCatalog) -> Vec<PlayerBoardSnapshot> {
                 vec![card("Dual Wielder", true), card("Archer", true)], // 2★
             ],
         ),
-        // 3. Vanguard Bow + Dual Wielder lane-5 rush (12★)
+        // 3. Vanguard + Squire-empowered Dual Wielder open-lane blitz (12★)
         board(
             catalog,
             12,
             "ContenderGamma",
             [
-                vec![card("Vanguard Bow", false)],                      // 2★
-                vec![card("Captain", true)],                            // 2★
-                vec![card("Vanguard Bow", false)],                      // 2★
-                vec![card("Knight", true), card("Dual Wielder", true)], // 2★
+                vec![card("Knight", true), card("Vanguard", false)], // 3★
+                vec![card("Captain", true)],                         // 2★
+                vec![card("Vanguard", false)],                       // 2★
+                vec![card("Squire", true), card("Dual Wielder", true)], // 2★ unopposed!
                 vec![
-                    card("Knight", true),
+                    card("Squire", true),
+                    card("Squire", true),
                     card("Dual Wielder", true),
-                    card("Dual Wielder", true),
-                    card("Archer", true),
-                ], // 4★
+                ], // 3★ unopposed!
             ],
         ),
         // 4. All-in Dual Wielder + Archer + Dragon Egg tempo (12★)
