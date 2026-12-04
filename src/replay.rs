@@ -683,6 +683,6 @@ mod tests {
         let text = describe(&b.events, first_enemy);
         assert_eq!(text.title, "Dual Wielder strikes Knight");
         assert_eq!(text.kicker, "ENEMY · LANE 1 STRIKE");
-        assert!(text.detail[0].starts_with("Shield stops 2"), "{:?}", text.detail);
+        assert!(text.detail[0].starts_with("Shield stops 1"), "{:?}", text.detail);
     }
 }

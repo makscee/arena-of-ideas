@@ -22,7 +22,7 @@ use bevy::{
 
 use crate::{
     card_ui::{CardArtEngine, CardFonts},
-    cards::{CardDef, foundation_cards},
+    cards::{CardDef, starter_cards},
     layout::{DESIGN_H, DESIGN_W},
 };
 
@@ -356,7 +356,7 @@ pub fn setup_forge_ui(
     art: Res<CardArtEngine>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    let cards = foundation_cards();
+    let cards = starter_cards();
     let card_idx = cards
         .iter()
         .position(|c| c.recipe_id == "reaper")

@@ -1216,10 +1216,11 @@ fn check_awaken(
         despawn_card_entity(spawner, e, cards);
     }
     let def = board.defs[def_idx].clone();
+    let (aw_pwr, aw_hp) = def.stats_for(true);
     if let Ok((_, mut card)) = cards.get_mut(keep) {
         card.awoken = true;
-        card.pwr = (def.pwr as i32) * 2;
-        card.hp = (def.hp as i32) * 2;
+        card.pwr = aw_pwr;
+        card.hp = aw_hp;
         card.pwr_buffed = true;
         card.is_dual = true;
         card.pulse = 1.0;
@@ -1241,8 +1242,8 @@ fn check_awaken(
     board.flash_hint(format!(
         "★ AWOKEN! {} ({}/{}, still {}★) · Discover a Tier {} card!",
         def.name,
-        def.pwr * 2,
-        def.hp * 2,
+        aw_pwr,
+        aw_hp,
         tier_cost(def.tier),
         pure_mode::tier_roman(target_tier),
     ));
@@ -1258,7 +1259,7 @@ fn spawn_owned_card(
     target_lane: Option<usize>,
 ) -> Entity {
     let def = board.defs[def_idx].clone();
-    let mult = if awoken { 2 } else { 1 };
+    let (pwr, hp) = def.stats_for(awoken);
     let slot = match target_lane {
         Some(lane) => Slot::Lane(Side::You, lane),
         None => Slot::Hand(board.you_hand.len()),
@@ -1275,8 +1276,8 @@ fn spawn_owned_card(
             awoken,
             copied: None,
             layer: board.next_layer as f32 * 0.002,
-            pwr: def.pwr as i32 * mult,
-            hp: def.hp as i32 * mult,
+            pwr,
+            hp,
             pure_prep: board.pure_prep(),
             hand_count: (board.you_hand.len() + 1).max(1),
             unit: None,
@@ -1667,9 +1668,7 @@ fn return_to_pure_prep(
             continue;
         }
         let def = &board.defs[card.def];
-        let mult = if card.awoken { 2 } else { 1 };
-        let base_pwr = def.pwr as i32 * mult;
-        let base_hp = def.hp as i32 * mult;
+        let (base_pwr, base_hp) = def.stats_for(card.awoken);
         card.alive = true;
         card.unit = None;
         card.lunge = None;
@@ -1790,7 +1789,7 @@ fn start_pure_fight(
     for (lane, ghost_lane) in ghost.lanes.iter().enumerate() {
         for (idx, gu) in ghost_lane.iter().enumerate() {
             let def = board.defs[gu.def_idx].clone();
-            let mult = if gu.awoken { 2 } else { 1 };
+            let (pwr, hp) = def.stats_for(gu.awoken);
             let uid = placed_ids[1][lane].get(idx).copied();
             board.next_layer += 1;
             let ent = spawner.spawn(
@@ -1804,8 +1803,8 @@ fn start_pure_fight(
                     awoken: gu.awoken,
                     copied: None,
                     layer: board.next_layer as f32 * 0.002,
-                    pwr: def.pwr as i32 * mult,
-                    hp: def.hp as i32 * mult,
+                    pwr,
+                    hp,
                     pure_prep: false,
                     hand_count: 1,
                     unit: uid,
@@ -2406,10 +2405,7 @@ impl Board {
     fn base_pwr(&self, c: &BoardCard) -> i32 {
         c.unit
             .and_then(|id| self.table.units.get(&id))
-            .map_or(
-                self.defs[c.def].pwr as i32 * if c.awoken { 2 } else { 1 },
-                |u| u.base_pwr,
-            )
+            .map_or(self.defs[c.def].stats_for(c.awoken).0, |u| u.base_pwr)
     }
 }
 

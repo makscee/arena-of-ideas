@@ -1933,16 +1933,16 @@ pub fn update_hud(
                 let mut lines = Vec::new();
                 for (depth, gu) in stack.iter().rev().enumerate() {
                     let def = &board.defs[gu.def_idx];
-                    let mult = if gu.awoken { 2 } else { 1 };
+                    let (pwr, hp) = def.stats_for(gu.awoken);
                     let pos = if depth == 0 { "▲ ABOVE (TOP)" } else { "▼ BELOW" };
                     let star = if gu.awoken { "★ " } else { "" };
                     lines.push(format!(
                         "{pos}\n{star}{} ({}★) · {}/{}\n{}",
                         def.name,
                         tier_cost(def.tier),
-                        def.pwr as i32 * mult,
-                        def.hp as i32 * mult,
-                        plain(def.idea_text),
+                        pwr,
+                        hp,
+                        plain(def.idea_text_for(gu.awoken)),
                     ));
                 }
                 set_text(text_e, &lines.join("\n\n"));

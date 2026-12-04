@@ -165,4 +165,21 @@ Milestone 2 (Vertical Slice #1) builds **Pure Mode** on top of the walnut 5-lane
 - **Round 12 Crown Fight:** Face Today's Champion.
 - **Live Contenders & Top 3:** Beating Today's Champion enters your final board into today's Contender Pool and immediately simulates your live standing against existing contenders. Once Today's Champion has been beaten, the **Top 3 Contenders** for tomorrow's Crown are visible as a live dynamic bar to beat; a nightly tournament crowns tomorrow's Champion.
 
+### 5. Pure Mode Starter Card Set & Seed Fusion Graph (`src/cards.rs`, slice #28)
+
+Settled with Maks after a 4-round 3-provider council (`games#28`): **20 base cards** (4 per color across Tiers I–III: 8 Tier I, 7 Tier II, 5 Tier III — all 5 colors represented in every Shop Tier) + **10 curated dual-color fusions** (all 10 dual-color pairs across Tiers II–IV; every base card has 1 fusion partner, leaving 150 dual-color pairs open for community pitches) + **5 auras** (`◈ SHIELD`, `◈ THORNS`, `◈ HEX`, `✦ ARMOR`, `✦ VENGEANCE`). Placeholder portrait recipes for new cards/fusions/auras live in `assets/cards/recipes.json` for Maks to polish in Portrait Forge.
+
+**Pure Mode Combat Rules & Glossary:**
+- **Combat turns vs. shop rounds:** Cards use **turns** (`Start of turns 1–3`, `1/turn`); the run loop uses **Rounds 1–12**.
+- **Shared lane coordinates & phase order:** Lane numbers `1 → 5` are shared across both sides (`left` = `i - 1`, `right` = `i + 1`). Every phase resolves strictly: lane `1 → 5` → first mover's side before the other side → `bottom → top` within each stack.
+- **Start of battle sub-phases:** Sub-phase 0 resolves Copy/Steal (`Mimic`, `Awoken Mimic`, `Battle Mage`) before Sub-phase 1 setup effects, removing coin-flip asymmetry. Passives attached to an idea (`Awoken Captain`, `Awoken Druid`) travel with the idea when copied or stolen. `Start of turn 1` resolves after all Start-of-battle effects.
+- **Unified strike pipeline:** Strike-attempt reactions (`Bannerman`, `Battle Mage`'s bound ally) → `◈ HEX` (−2 dmg, min 0) → `◈ THORNS` (retaliates on any incoming strike, even on empty lanes; attacker death cancels remaining strikes) → if unit present: 0-damage strikes spend no Shield and fire no block/Armor/unit-strike triggers; positive strikes hit `◈ SHIELD` → `✦ ARMOR` (`Runeguard` fires only when Armor reduces damage) → unit-strike (`Berserker`, `Doombringer`) & On-kill (`Awoken Berserker`, `Plague Drake`'s Dragon) → if lane empty: `Awoken Captain` reduces positive face strikes by 1 (min 1) → Battle HP damage.
+- **Battle HP, non-strike cap & copy rules:** Battle HP starts at `10` (max `10`); lethal settles before queued healing. Combined non-strike Battle HP damage per team is capped at **4 per combat turn**. Non-strike damage to an absent opposite enemy fizzles. `Strikes N times` is an uncopyable combat trait. Mid-battle inherited/copied setup effects fire once immediately; `On death` + `When I step up` resolve before external death summons and before On-kill bonus strikes. Every `◈` lane aura records its owning side (`friendly` = placed by you).
+- **Shop & Discover:** Unlocked shop tiers weight `T1:1 / T2:2 / T3:3`; Tier IV Discover offers 3 distinct Tier III base cards + `2g`.
+- **Awoken rule:** Every base card has a handcrafted `AwokenSpec` with a real mechanical upgrade (never a pure stat stick) while keeping its base Tier Budget (`1★`/`2★`/`3★`).
+
+**Engine hooks stored in `CardDef.abilities` / `AwokenSpec.abilities` for Slice 4 (`games#30`):**
+- `OnShieldBlock`, `OnThornsHit`, `OnFriendlyLaneAuraFired`, `OnArmorReduce`, `OnKill`, `StartOfSpecificTurns` (`1` & `3`), `RechargeFriendlyAuras`, `ReduceEnemyFaceStrikes`, `ThornsUsesMyPwr`, `DestroyAboveAndEmpower` (actual ally destruction), `DestroySelf`, `StrikeAgain`, `Steal` (source silencing + Sub-phase 0), `OppositeEnemyBelow`, `OppositeAndRightEnemy`, `BoundLeftStrikeDamageOpposite`, `DamageEnemyPlayerPerDeadAlly`, and the global `4/turn` non-strike Battle HP cap.
+
+
 

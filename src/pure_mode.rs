@@ -4,13 +4,12 @@
 //! Pure Rust, no Bevy — unit-tested directly and consumed by `board.rs` / `hud.rs`.
 
 use crate::{
-    battle::{self, AuraSpec, Effect, StackedTeam, UnitSpec},
-    cards::{
-        Ability, AuraId, CardColor, CardDef, Effect as CardEffect, Limit, Tier, Trigger,
-        foundation_cards,
-    },
+    battle::{self, StackedTeam, UnitSpec},
+    cards::{CardDef, FusionRecipe, Tier, starter_cards},
     layout::LANES,
 };
+
+pub use crate::cards::CURATED_FUSIONS;
 
 pub const MAX_ROUNDS: u32 = 12;
 pub const STARTING_RUN_LIVES: u8 = 3;
@@ -52,11 +51,7 @@ pub fn next_shop_tier_unlock(round: u32) -> Option<(u8, u32)> {
 }
 
 pub fn tier_num(tier: Tier) -> u8 {
-    match tier {
-        Tier::One => 1,
-        Tier::Two => 2,
-        Tier::Three => 3,
-    }
+    tier.num()
 }
 
 pub fn tier_roman(n: u8) -> &'static str {
@@ -74,42 +69,10 @@ pub fn tier_cost(tier: Tier) -> u32 {
     u32::from(tier_num(tier))
 }
 
-/// Pure Mode's stub card catalog: the 12 foundation cards untouched (`0..12`), plus one
-/// Tier II stub dual-color fusion (`Knight × Archer → Vanguard Bow`) so T1×T1→T2 fusion
-/// works in the Round 1–12 walk alongside the two Tier III foundation fusions.
+/// Pure Mode's curated Starter Card Set: 20 base cards (Tiers I–III, 4 per color)
+/// plus 10 curated dual-color fusions (Tiers II–IV, all 10 dual-color pairs).
 pub fn pure_card_defs() -> Vec<CardDef> {
-    let mut defs = foundation_cards();
-    defs.push(CardDef {
-        name: "Vanguard Bow",
-        tier: Tier::Two,
-        primary: CardColor::Gold,
-        secondary: Some(CardColor::Crimson),
-        lineage: Some("KNIGHT × ARCHER"),
-        idea_text: "[t:Start of battle:] Add [la:Shield ×2] to my lane and deal [d:2 damage] to the opposite enemy.",
-        abilities: const {
-            &[
-                Ability {
-                    trigger: Trigger::StartOfBattle,
-                    limit: Limit::Unlimited,
-                    effect: CardEffect::AddLaneAura {
-                        aura: AuraId::Shield,
-                        charges: 2,
-                    },
-                },
-                Ability {
-                    trigger: Trigger::StartOfBattle,
-                    limit: Limit::Unlimited,
-                    effect: CardEffect::DamageOppositeEnemy { amount: 2 },
-                },
-            ]
-        },
-        pwr: 3,
-        hp: 4,
-        author: "by @maks (stub)",
-        recipe_id: "knight",
-        paper_seed: 24.1,
-    });
-    defs
+    starter_cards()
 }
 
 /// Highest base (non-fusion) tier currently present in the card pool.
@@ -137,69 +100,18 @@ pub fn shop_pool_indices(defs: &[CardDef], round: u32) -> Vec<usize> {
         .collect()
 }
 
-/// Converts a card def into an engine `UnitSpec`, doubling key stats & effect numbers when Awoken.
+/// Converts a card def into an engine `UnitSpec` using its handcrafted Awoken upgrade when Awoken.
 pub fn unit_spec_for(def: &CardDef, awoken: bool) -> UnitSpec {
-    let mut spec = def.unit_spec();
-    if !awoken {
-        return spec;
-    }
-    spec.name = format!("★ {}", spec.name);
-    spec.pwr *= 2;
-    spec.hp *= 2;
-    for a in &mut spec.abilities {
-        match &mut a.effect {
-            Effect::Damage { amount, .. } => *amount *= 2,
-            Effect::Buff { pwr, hp, .. } => {
-                *pwr *= 2;
-                *hp *= 2;
-            }
-            Effect::AddLaneAura {
-                aura: AuraSpec { charges: Some(c), .. },
-                ..
-            } => *c *= 2,
-            Effect::Summon { unit, .. } => {
-                unit.pwr *= 2;
-                unit.hp *= 2;
-            }
-            _ => {}
-        }
+    let mut spec = def.unit_spec_awoken(awoken);
+    if awoken {
+        spec.name = format!("★ {}", spec.name);
     }
     spec
 }
 
 // ---------------------------------------------------------------------------
-// Curated stub Fusion graph
+// Curated Seed Fusion Graph (re-exported from `src/cards.rs`)
 // ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FusionRecipe {
-    pub parent_a: &'static str,
-    pub parent_b: &'static str,
-    pub result: &'static str,
-    /// `max(parent_a.tier, parent_b.tier) + 1`.
-    pub result_tier: u8,
-}
-
-pub const CURATED_FUSIONS: [FusionRecipe; 3] = [
-    FusionRecipe {
-        parent_a: "Knight",
-        parent_b: "Archer",
-        result: "Vanguard Bow",
-        result_tier: 2,
-    },
-    FusionRecipe {
-        parent_a: "Beastmaster",
-        parent_b: "Dual Wielder",
-        result: "Pack Leader",
-        result_tier: 3,
-    },
-    FusionRecipe {
-        parent_a: "Mimic",
-        parent_b: "Necromancer",
-        result: "Lich",
-        result_tier: 3,
-    },
-];
 
 pub fn lookup_fusion(a: &str, b: &str) -> Option<&'static FusionRecipe> {
     CURATED_FUSIONS.iter().find(|r| {
@@ -269,23 +181,30 @@ pub struct PitchPrompt {
 }
 
 fn next_u64(state: &mut u64) -> u64 {
-    let mut x = (*state).max(0x9e37_79b9_7f4a_7c15);
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    *state = x;
-    x
+    *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
 }
 
 /// Rolls `SHOP_SLOTS` shop offerings for `round` deterministically.
+/// Weights unlocked tiers (`T1:1 / T2:2 / T3:3`) so Tier II/III triples are realistic in R6–R12.
 pub fn roll_shop(defs: &[CardDef], round: u32, rng: &mut u64) -> Vec<ShopOffer> {
     let pool = shop_pool_indices(defs, round);
     if pool.is_empty() {
         return Vec::new();
     }
+    let mut weighted: Vec<usize> = Vec::with_capacity(pool.len() * 2);
+    for idx in pool {
+        let weight = usize::from(tier_num(defs[idx].tier)).clamp(1, 3);
+        for _ in 0..weight {
+            weighted.push(idx);
+        }
+    }
     let mut offers = Vec::with_capacity(SHOP_SLOTS);
     for _ in 0..SHOP_SLOTS {
-        let pick = pool[(next_u64(rng) as usize) % pool.len()];
+        let pick = weighted[(next_u64(rng) as usize) % weighted.len()];
         offers.push(ShopOffer {
             def_idx: pick,
             sold: false,
@@ -387,22 +306,22 @@ fn gu(defs: &[CardDef], name: &str, awoken: bool) -> GhostUnit {
 }
 
 /// Locked 24h Daily Champion snapshot (inspectable from Round 1, faced on Round 12).
-/// Budget = 12★ (`1+3 + 2 + 2+3 + 1 = 12★`). Leaves Lane 5 open as a readable counter angle.
+/// Budget = 12★ (`1+3 + 3 + 1+4 = 12★`). Leaves Lane 5 open as a readable counter angle.
 pub fn daily_champion(defs: &[CardDef]) -> GhostBoard {
     GhostBoard {
         name: "Archon Mira".into(),
         subtitle: "Today's Champion · Locked 24h · Round 12 Crown Fight".into(),
         round: MAX_ROUNDS,
         lanes: [
-            // Bottom -> Top: Awoken Knight (1★) shielded below Pack Leader (3★)
-            vec![gu(defs, "Knight", true), gu(defs, "Pack Leader", false)],
-            // Awoken Captain (2★)
-            vec![gu(defs, "Captain", true)],
-            // Bottom -> Top: Necromancer (2★) protected below Lich (3★)
-            vec![gu(defs, "Necromancer", false), gu(defs, "Lich", false)],
-            // Awoken Archer (1★)
-            vec![gu(defs, "Archer", true)],
+            // Bottom -> Top: Awoken Squire (1★) buffing Pack Leader (3★)
+            vec![gu(defs, "Squire", true), gu(defs, "Pack Leader", false)],
+            // Runeguard (3★) — Gold/Cobalt Armor + Hex fusion
+            vec![gu(defs, "Runeguard", false)],
+            // Bottom -> Top: Awoken Hexer (1★) tucked below Soulwarden (4★)
+            vec![gu(defs, "Hexer", true), gu(defs, "Soulwarden", false)],
             // Open lane — inspectable counter opportunity!
+            vec![],
+            // Open lane
             vec![],
         ],
     }
@@ -422,17 +341,17 @@ pub fn opponent_for_round(defs: &[CardDef], round: u32) -> GhostBoard {
         2 => (
             "Ghost · Scout Vex",
             [
-                vec![("Knight", false)],
-                vec![("Dragon Egg", false)],
+                vec![("Squire", false), ("Dual Wielder", false)],
                 vec![],
-                vec![("Dual Wielder", false)],
+                vec![("Hexer", false)],
+                vec![],
                 vec![],
             ],
         ),
         3 => (
             "Ghost · Warden Talia",
             [
-                vec![("Knight", false), ("Dual Wielder", false)],
+                vec![("Druid", false), ("Dual Wielder", false)],
                 vec![],
                 vec![("Captain", false)],
                 vec![],
@@ -442,10 +361,10 @@ pub fn opponent_for_round(defs: &[CardDef], round: u32) -> GhostBoard {
         4 => (
             "Ghost · Houndmaster",
             [
-                vec![("Dragon Egg", false), ("Beastmaster", false)],
-                vec![],
+                vec![("Cultist", false), ("Dragon Egg", false)],
+                vec![("Beastmaster", false)],
                 vec![("Archer", false)],
-                vec![("Knight", false)],
+                vec![],
                 vec![],
             ],
         ),
@@ -464,17 +383,17 @@ pub fn opponent_for_round(defs: &[CardDef], round: u32) -> GhostBoard {
             [
                 vec![("Knight", true), ("Archer", false)],
                 vec![("Mimic", false)],
-                vec![("Captain", false)],
-                vec![("Dragon Egg", false)],
+                vec![("Bannerman", false)],
+                vec![("Druid", false)],
                 vec![],
             ],
         ),
         7 => (
             "Ghost · Dusk Legion",
             [
-                vec![("Knight", false), ("Captain", false)],
+                vec![("Squire", false), ("Paladin", false)],
                 vec![("Reaper", false)],
-                vec![("Necromancer", false)],
+                vec![("Hexer", false)],
                 vec![("Dual Wielder", true)],
                 vec![],
             ],
@@ -482,10 +401,10 @@ pub fn opponent_for_round(defs: &[CardDef], round: u32) -> GhostBoard {
         8 => (
             "Ghost · Alpha Caller",
             [
-                vec![("Dragon Egg", false), ("Beastmaster", true)],
-                vec![("Vanguard Bow", false)],
-                vec![("Captain", false)],
-                vec![("Apprentice", false)],
+                vec![("Cultist", false), ("Beastmaster", true)],
+                vec![("Vanguard", false)],
+                vec![("Squire", false)],
+                vec![("Treant", false)],
                 vec![],
             ],
         ),
@@ -493,18 +412,18 @@ pub fn opponent_for_round(defs: &[CardDef], round: u32) -> GhostBoard {
             "Ghost · Iron Reliquary",
             [
                 vec![("Knight", true), ("Pack Leader", false)],
-                vec![("Captain", false)],
-                vec![("Necromancer", false)],
+                vec![("Thornblade", false)],
+                vec![("Enchanter", false)],
                 vec![("Archer", true)],
-                vec![("Dragon Egg", false)],
+                vec![],
             ],
         ),
         10 => (
             "Ghost · Pale Choir",
             [
-                vec![("Knight", true), ("Vanguard Bow", false)],
-                vec![("Reaper", true)],
-                vec![("Necromancer", false), ("Lich", false)],
+                vec![("Knight", true), ("Vanguard", false)],
+                vec![("Vampire", false)],
+                vec![("Cultist", false), ("Lich", false)],
                 vec![("Dual Wielder", true)],
                 vec![],
             ],
@@ -512,10 +431,10 @@ pub fn opponent_for_round(defs: &[CardDef], round: u32) -> GhostBoard {
         _ => (
             "Ghost · Gatekeeper Sol",
             [
-                vec![("Knight", true), ("Pack Leader", false)],
-                vec![("Captain", true)],
-                vec![("Necromancer", false), ("Lich", false)],
-                vec![("Archer", true)],
+                vec![("Squire", true), ("Battle Mage", false)],
+                vec![("Runeguard", false)],
+                vec![("Doombringer", false)],
+                vec![("Hexer", true)],
                 vec![],
             ],
         ),
@@ -555,14 +474,14 @@ pub fn top3_contenders(
             ContenderEntry {
                 rank: 2,
                 name: "Archon Mira (Outgoing Champion)".into(),
-                summary: "Pack Leader / Captain / Lich / Archer".into(),
+                summary: "Pack Leader / Runeguard / Soulwarden".into(),
                 score: "12★ Crown · 24h Reign".into(),
                 is_you: false,
             },
             ContenderEntry {
                 rank: 3,
                 name: "Warden Kael".into(),
-                summary: "Vanguard Bow / Reaper / Beastmaster".into(),
+                summary: "Vanguard / Thornblade / Grovekeeper".into(),
                 score: "11★ Contender · 82% Sim".into(),
                 is_you: false,
             },
@@ -763,18 +682,23 @@ mod tests {
             assert_eq!(lookup_fusion(r.parent_b, r.parent_a), Some(&r));
         }
         assert!(lookup_fusion("Knight", "Dragon Egg").is_none());
-        assert_eq!(fusion_partners_for("Knight"), vec![("Archer", "Vanguard Bow")]);
+        assert_eq!(fusion_partners_for("Knight"), vec![("Archer", "Vanguard")]);
     }
 
     #[test]
-    fn awoken_doubles_stats_and_keeps_base_tier_cost() {
+    fn awoken_uses_handcrafted_upgrades_and_keeps_base_tier_cost() {
         let defs = pure_card_defs();
         let knight = defs.iter().find(|d| d.name == "Knight").unwrap();
         let normal = unit_spec_for(knight, false);
         let awoken = unit_spec_for(knight, true);
-        assert_eq!(awoken.pwr, normal.pwr * 2);
-        assert_eq!(awoken.hp, normal.hp * 2);
+        assert_eq!((normal.pwr, normal.hp), (1, 2));
+        assert_eq!((awoken.pwr, awoken.hp), (2, 4));
         assert_eq!(tier_cost(knight.tier), 1);
+
+        let dw = defs.iter().find(|d| d.name == "Dual Wielder").unwrap();
+        let aw_dw = unit_spec_for(dw, true);
+        assert_eq!((aw_dw.pwr, aw_dw.hp, aw_dw.strikes), (1, 4, 3));
+        assert_eq!(tier_cost(dw.tier), 1);
     }
 
     #[test]

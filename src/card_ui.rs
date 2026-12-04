@@ -130,8 +130,8 @@ fn dummy_scene(recipe: &PortraitRecipe) -> PortraitScene {
     }
 }
 
-fn to_rich_runs(def: &CardDef, copied: Option<&CopiedIdea>) -> Vec<RichRun> {
-    let source = copied.map_or(def.idea_text, |c| c.text.as_str());
+fn to_rich_runs(def: &CardDef, awoken: bool, copied: Option<&CopiedIdea>) -> Vec<RichRun> {
+    let source = copied.map_or_else(|| def.idea_text_for(awoken), |c| c.text.as_str());
     let parsed = rich_text::parse(source);
     let mut out = Vec::with_capacity(parsed.len() + 2);
     for r in parsed {
@@ -185,12 +185,7 @@ fn build_unit_spec(
         Some([a.to_string(), b.to_string()])
     });
     let seam_angle_deg = if def.is_combined() {
-        // Distinct arbitrary split angles for each Fusion (Lich vertical 0°, Pack Leader diagonal 28°)
-        Some(if def.recipe_id == "pack_leader" {
-            28.0
-        } else {
-            0.0
-        })
+        Some(def.seam_angle_deg.unwrap_or(0.0))
     } else {
         None
     };
@@ -199,10 +194,10 @@ fn build_unit_spec(
     } else {
         def.name.to_string()
     };
-    let mut idea = to_rich_runs(def, copied);
+    let mut idea = to_rich_runs(def, awoken, copied);
     if awoken && copied.is_none() {
         idea.push(RichRun {
-            t: "\nAWOKEN · 2× stats · base tier cost".to_string(),
+            t: "\nAWOKEN · base tier cost".to_string(),
             style: "power".to_string(),
             color: Some("gold".to_string()),
         });
