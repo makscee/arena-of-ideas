@@ -1364,6 +1364,7 @@ pub fn animate_cards(
     time: Res<Time>,
     windows: Query<&Window>,
     cam_q: Query<(&Camera, &GlobalTransform), With<TableCamera>>,
+    forge: Res<ForgeStudio>,
     board: Res<Board>,
     mut art: ResMut<CardArtEngine>,
     mut images: ResMut<Assets<Image>>,
@@ -1374,6 +1375,9 @@ pub fn animate_cards(
     mut shadow_mats: ResMut<Assets<ShadowMaterial>>,
     mut socket_mats: ResMut<Assets<SocketMaterial>>,
 ) {
+    if forge.open {
+        return;
+    }
     let dt = time.delta_secs().clamp(0.0005, 0.05);
     let elapsed = time.elapsed_secs();
     art.poll_hot_reload(dt);

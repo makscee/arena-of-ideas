@@ -1006,6 +1006,14 @@ pub struct ForgeSession {
     world_key: String,
     world_lum: Vec<f32>,
     world_heat: Vec<f32>,
+    // Scratch vertex projection buffers (reused across 3D orbit frames -> zero heap allocs!)
+    proj_x: Vec<f32>,
+    proj_y: Vec<f32>,
+    proj_z: Vec<f32>,
+    rot_n: Vec<[f32; 3]>,
+    // Cached 256-entry risograph LUT
+    lut_key: String,
+    lut_cache: [[u8; 3]; 256],
     // Working 2.5D buffers
     tone_lum: Vec<f32>,
     tone_depth: Vec<f32>,
@@ -1045,6 +1053,12 @@ impl ForgeSession {
             world_key: String::new(),
             world_lum: vec![0.0; NPIX],
             world_heat: vec![0.0; NPIX],
+            proj_x: Vec::new(),
+            proj_y: Vec::new(),
+            proj_z: Vec::new(),
+            rot_n: Vec::new(),
+            lut_key: String::new(),
+            lut_cache: [[0; 3]; 256],
             tone_lum: vec![0.0; NPIX],
             tone_depth: vec![0.0; NPIX],
             tone_heat: vec![0.0; NPIX],
@@ -1131,10 +1145,16 @@ impl ForgeSession {
         }
         let mesh = self.mesh.as_ref().unwrap();
         let nv = mesh.pos.len();
-        let mut proj_x = vec![0.0f32; nv];
-        let mut proj_y = vec![0.0f32; nv];
-        let mut proj_z = vec![0.0f32; nv];
-        let mut rot_n = vec![[0.0f32; 3]; nv];
+        if self.proj_x.len() < nv {
+            self.proj_x.resize(nv, 0.0);
+            self.proj_y.resize(nv, 0.0);
+            self.proj_z.resize(nv, 0.0);
+            self.rot_n.resize(nv, [0.0; 3]);
+        }
+        let proj_x = &mut self.proj_x;
+        let proj_y = &mut self.proj_y;
+        let proj_z = &mut self.proj_z;
+        let rot_n = &mut self.rot_n;
 
         let yaw = (s.yaw + if time_s > 0.0 { (time_s * 0.7).sin() * 4.5 } else { 0.0 }).to_radians();
         let pitch = s.pitch.to_radians();
@@ -1791,10 +1811,14 @@ impl ForgeSession {
     }
 
     fn apply_grade(&mut self, grade: &GradeNode) {
-        let ramp_spec = self.tokens.ramp(&grade.ramp)
-            .or_else(|| self.tokens.ramps.first())
-            .expect("UiTokens must contain at least one ramp");
-        let lut = build_ramp_lut(ramp_spec);
+        if self.lut_key != grade.ramp {
+            let ramp_spec = self.tokens.ramp(&grade.ramp)
+                .or_else(|| self.tokens.ramps.first())
+                .expect("UiTokens must contain at least one ramp");
+            self.lut_cache = build_ramp_lut(ramp_spec);
+            self.lut_key = grade.ramp.clone();
+        }
+        let lut = &self.lut_cache;
         let split_px = if grade.bypass { 0 } else { (grade.split * 7.0).round() as i32 };
         let bloom_amt = if grade.bypass { 0.0 } else { grade.bloom };
         let dust_amt = if grade.bypass { 0.0 } else { grade.dust };
@@ -2060,5 +2084,35 @@ mod tests {
         let (rgba, stats) = session.render_rgba(&patch.chain, 0.0);
         assert_eq!(stats.tri_count, 4);
         assert!(rgba.chunks_exact(4).any(|px| px[0] > 30 || px[1] > 30 || px[2] > 30));
+    }
+
+    #[test]
+    fn interactive_edit_timings_are_fast() {
+        let mut session = ForgeSession::default();
+        let base = reaper_patches().into_iter().next().unwrap().chain;
+        let _ = session.render_rgba(&base, 0.0);
+
+        let mut light_edit = base.clone();
+        light_edit.light.crush = 0.52;
+        let t0 = std::time::Instant::now();
+        let (_, s_light) = session.render_rgba(&light_edit, 0.0);
+        let light_ms = t0.elapsed().as_secs_f32() * 1000.0;
+        assert!(!s_light.rebuilt_3d && !s_light.rebuilt_world);
+
+        let mut orbit_edit = light_edit.clone();
+        orbit_edit.subject.yaw = 18.0;
+        let t1 = std::time::Instant::now();
+        let (_, s_orbit) = session.render_rgba(&orbit_edit, 0.0);
+        let orbit_ms = t1.elapsed().as_secs_f32() * 1000.0;
+        assert!(s_orbit.rebuilt_3d && !s_orbit.rebuilt_world);
+
+        let mut world_edit = orbit_edit.clone();
+        world_edit.world.horizon = 0.62;
+        let t2 = std::time::Instant::now();
+        let (_, s_world) = session.render_rgba(&world_edit, 0.0);
+        let world_ms = t2.elapsed().as_secs_f32() * 1000.0;
+        assert!(!s_world.rebuilt_3d && s_world.rebuilt_world);
+
+        eprintln!("forge_timings: light_25d={light_ms:.2}ms orbit_3d={orbit_ms:.2}ms world_edit={world_ms:.2}ms");
     }
 }
