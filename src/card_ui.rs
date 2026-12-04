@@ -275,14 +275,6 @@ impl CardArtEngine {
 
     pub fn make_forge_session(&self, chain: &ForgeChain) -> ForgeSession {
         let mut session = ForgeSession::new(self.ui_tokens.clone());
-        if let Some(rel) = chain.subject.bg_plate_path.as_deref() {
-            let p = self.assets_root.join(rel);
-            if let Ok(bytes) = std::fs::read(&p)
-                && let Ok(bg) = ForgeReliefPlate::from_png_bytes(&bytes)
-            {
-                session.set_bg_plate(bg);
-            }
-        }
         if let Some(rel) = chain.subject.mesh_path.as_deref() {
             let p = self.assets_root.join(rel);
             if let Ok(bytes) = std::fs::read(&p)
@@ -301,10 +293,6 @@ impl CardArtEngine {
             }
         }
         session
-    }
-
-    pub fn has_asset_file(&self, rel: &str) -> bool {
-        self.assets_root.join(rel).is_file()
     }
 
     /// Probes `assets/models/<id>.glb` then `assets/plates/<id>.png` for an existing subject asset.
@@ -429,21 +417,19 @@ impl CardArtEngine {
         // Real 3D diorama parallax + dynamic Lamp Orb sheen on card hover/inspect tilt.
         // Quantized cleanly so resting cards hit the cached 3D SurfaceBuf at ~1ms.
         let mut chain = base.clone();
-        let (yaw_gain, pitch_gain) = if base.subject.scene_plate || base.subject.fg_cutout {
-            (9.5, 6.5)
-        } else if base.subject.mesh_path.is_some() {
-            (11.0, 7.0)
+        let (yaw_gain, pitch_gain) = if base.subject.scene_plate {
+            (8.0, 5.5)
         } else {
             (11.0, 7.5)
         };
-        let ty = (tilt[0] * yaw_gain).clamp(-14.0, 14.0);
-        let tp = (tilt[1] * pitch_gain).clamp(-10.0, 10.0);
-        if ty.abs() > 0.15 || tp.abs() > 0.15 {
+        let ty = (tilt[0] * yaw_gain).clamp(-12.0, 12.0);
+        let tp = (tilt[1] * pitch_gain).clamp(-8.5, 8.5);
+        if ty.abs() > 0.12 || tp.abs() > 0.12 {
             chain.subject.yaw += (ty * 4.0).round() * 0.25;
             chain.subject.pitch += (tp * 4.0).round() * 0.25;
-            // Subtle Lamp Orb sweep so rim & relief speculars glide gently with card tilt
-            chain.light.lx = (chain.light.lx + tilt[0] * 0.18).clamp(-1.05, 1.05);
-            chain.light.ly = (chain.light.ly - tilt[1] * 0.14).clamp(-1.05, 1.05);
+            // Subtle Lamp Orb sweep so sculpted bevels catch smooth metallic glints with tilt
+            chain.light.lx = (chain.light.lx + tilt[0] * 0.22).clamp(-1.05, 1.05);
+            chain.light.ly = (chain.light.ly - tilt[1] * 0.16).clamp(-1.05, 1.05);
         }
         let _ = time_s;
         session.render_rgba(&chain, 0.0).0.to_vec()

@@ -56,24 +56,14 @@ pub struct SubjectNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mesh_path: Option<String>,
     /// Optional path to a 2.5D relief plate PNG (relative to assets/, e.g. `"plates/knight.png"`).
-    /// Cutout mode (`scene_plate: false, fg_cutout: false`): R=normal.x, G=normal.y, B=depth (0..1), A=mask & cavity AO.
+    /// Cutout mode (`scene_plate: false`): R=normal.x, G=normal.y, B=depth (0..1), A=mask & cavity AO.
     /// Full-scene mode (`scene_plate: true`): R=scene_lum, G=normal.x, B=normal.y, A=2.5D parallax depth.
-    /// 2-layer diorama foreground mode (`fg_cutout: true`): R=fg_lum, G=normal.x, B=normal.y, A=smooth alpha mask.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plate_path: Option<String>,
-    /// Optional clean background plate PNG (relative to assets/, e.g. `"plates/knight_bg.png"`).
-    /// Rendered behind either a 2-layer foreground cutout (`fg_cutout: true`) or a real 3D `.glb` mesh (`mesh_path`)
-    /// with recessed stereo parallax and zero disocclusion seams.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bg_plate_path: Option<String>,
     /// When `true`, `plate_path` is sampled as a full-bleed 2.5D atmospheric scene plate
-    /// (R=luminance, G=nx, B=ny, A=depth) with overscan parallax and Lamp Orb relief modulation.
+    /// (R=luminance, G=nx, B=ny, A=depth) with cliff-aware POM parallax and Lamp Orb relief modulation.
     #[serde(default)]
     pub scene_plate: bool,
-    /// When `true`, `plate_path` is a smooth-alpha foreground tonal cutout (`R=lum, G=nx, B=ny, A=alpha`)
-    /// composited with foreground stereo parallax over `bg_plate_path` (or procedural World).
-    #[serde(default)]
-    pub fg_cutout: bool,
     pub yaw: f32,
     pub pitch: f32,
     pub scale: f32,
@@ -1161,12 +1151,10 @@ pub struct ForgeSession {
     custom_mesh: bool,
     // Optional 2.5D relief plate subject (takes precedence over built-in procedural sculpt)
     relief_plate: Option<ForgeReliefPlate>,
-    // Optional clean background scene plate (paired with fg_cutout OR 3D .glb mesh!)
-    bg_plate: Option<ForgeReliefPlate>,
     // 3D SurfaceBuf prefix cache
     surf_key: String,
+    surf_flat_n: [f32; 3],
     surf_hit: Vec<u8>,
-    surf_alpha: Vec<f32>,
     surf_z: Vec<f32>,
     surf_nx: Vec<f32>,
     surf_ny: Vec<f32>,
@@ -1216,10 +1204,9 @@ impl ForgeSession {
             mesh_key: (-1, -1),
             custom_mesh: false,
             relief_plate: None,
-            bg_plate: None,
             surf_key: String::new(),
+            surf_flat_n: [0.0, 0.0, 1.0],
             surf_hit: vec![0; NPIX],
-            surf_alpha: vec![1.0; NPIX],
             surf_z: vec![-1e9; NPIX],
             surf_nx: vec![0.0; NPIX],
             surf_ny: vec![0.0; NPIX],
@@ -1278,31 +1265,13 @@ impl ForgeSession {
         }
     }
 
-    /// Swap in a clean background plate rendered behind a 2-layer foreground cutout OR 3D `.glb` mesh.
-    pub fn set_bg_plate(&mut self, plate: ForgeReliefPlate) {
-        self.bg_plate = Some(plate);
-        self.world_key.clear();
-    }
-
-    /// Clear any clean background plate (reverts backdrop to procedural World).
-    pub fn clear_bg_plate(&mut self) {
-        if self.bg_plate.is_some() {
-            self.bg_plate = None;
-            self.world_key.clear();
-        }
-    }
-
     pub fn has_relief_plate(&self) -> bool {
         self.relief_plate.is_some()
     }
 
-    pub fn has_bg_plate(&self) -> bool {
-        self.bg_plate.is_some()
-    }
-
     pub fn render_rgba(&mut self, chain: &ForgeChain, time_s: f32) -> (&[u8], ForgeStats) {
         let rebuilt_3d = self.ensure_surface(chain, time_s);
-        let rebuilt_world = self.ensure_world(&chain.world, &chain.subject, &chain.light, time_s);
+        let rebuilt_world = self.ensure_world(&chain.world, time_s);
         self.apply_world_and_light(&chain.world, &chain.light);
         for d in &chain.distort {
             self.apply_distort(d, time_s);
@@ -1336,144 +1305,49 @@ impl ForgeSession {
         let s = &chain.subject;
         if let Some(plate) = self.relief_plate.as_ref() {
             let sk = format!(
-                "plate_{}_{}_{}_{:.2}_{:.2}_{:.3}_{:.3}_{:.3}_{:.3}_{:.3}",
-                s.bypass, s.scene_plate, s.fg_cutout, s.yaw, s.pitch, s.scale, s.pan_x, s.pan_y, s.twist, time_s
+                "plate_{}_{}_{:.2}_{:.2}_{:.3}_{:.3}_{:.3}_{:.3}_{:.3}",
+                s.bypass, s.scene_plate, s.yaw, s.pitch, s.scale, s.pan_x, s.pan_y, s.twist, time_s
             );
             if sk == self.surf_key {
                 return false;
             }
             self.surf_key = sk;
             self.surf_hit.fill(0);
-            self.surf_alpha.fill(0.0);
             self.surf_z.fill(-1e9);
             if s.bypass {
+                self.surf_flat_n = [0.0, 0.0, 1.0];
                 return true;
             }
             let yaw_rad = (s.yaw + if time_s > 0.0 { (time_s * 0.7).sin() * 3.5 } else { 0.0 }).to_radians();
             let pitch_rad = s.pitch.to_radians();
             let (sy, cy) = yaw_rad.sin_cos();
             let (sp, cp) = pitch_rad.sin_cos();
+            self.surf_flat_n = [sy, -cy * sp, (cy * cp).max(0.08)];
             let pw = plate.width as f32;
             let ph = plate.height as f32;
             let aspect_plate = pw / ph.max(1.0);
             let aspect_forge = FORGE_W as f32 / FORGE_H as f32;
 
-            if s.fg_cutout {
-                // Option A: 2-Layer 3D Diorama foreground tonal cutout (R=lum, G=nx, B=ny, A=smooth alpha).
-                // Subtle, tactile shadow-box stereo parallax opposite `bg_plate` with bilinear AA edges.
-                let inv_scale = 0.94 / s.scale.clamp(0.45, 2.0);
-                let (cov_x, cov_y) = if aspect_plate > aspect_forge {
-                    (aspect_forge / aspect_plate, 1.0)
-                } else {
-                    (1.0, aspect_plate / aspect_forge)
-                };
-                let vx_fg = (yaw_rad.sin() * 0.055).clamp(-0.035, 0.035);
-                let vy_fg = (pitch_rad.sin() * 0.055).clamp(-0.035, 0.035);
-                let pwi = plate.width;
-                let phi = plate.height;
-                let raw = &plate.raw_rgba;
-
-                for py in 0..FORGE_H {
-                    let y_off = py * FORGE_W;
-                    let ny_scr = (py as f32 + 0.5) / FORGE_H as f32 - 0.5;
-                    for px in 0..FORGE_W {
-                        let nx_scr = (px as f32 + 0.5) / FORGE_W as f32 - 0.5;
-                        let persp = 1.0 + nx_scr * yaw_rad.sin() * 0.04;
-                        let mut u = 0.5 + (nx_scr - s.pan_x * 0.25) * inv_scale * cov_x * persp - vx_fg;
-                        let v = 0.5 + (ny_scr - s.pan_y * 0.25) * inv_scale * cov_y - vy_fg;
-                        if s.twist.abs() > 0.005 {
-                            let a = (v - 0.5) * s.twist * 0.9;
-                            u = 0.5 + (u - 0.5) * a.cos();
-                        }
-                        if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
-                            continue;
-                        }
-                        let fx = (u * pw - 0.5).clamp(0.0, (pwi - 1) as f32);
-                        let fy = (v * ph - 0.5).clamp(0.0, (phi - 1) as f32);
-                        let x0 = fx.floor() as usize;
-                        let y0 = fy.floor() as usize;
-                        let x1 = (x0 + 1).min(pwi - 1);
-                        let y1 = (y0 + 1).min(phi - 1);
-                        let tx = fx - x0 as f32;
-                        let ty = fy - y0 as f32;
-                        let o00 = (y0 * pwi + x0) * 4;
-                        let o10 = (y0 * pwi + x1) * 4;
-                        let o01 = (y1 * pwi + x0) * 4;
-                        let o11 = (y1 * pwi + x1) * 4;
-                        let w00 = (1.0 - tx) * (1.0 - ty);
-                        let w10 = tx * (1.0 - ty);
-                        let w01 = (1.0 - tx) * ty;
-                        let w11 = tx * ty;
-
-                        let alpha = (raw[o00 + 3] as f32 * w00
-                            + raw[o10 + 3] as f32 * w10
-                            + raw[o01 + 3] as f32 * w01
-                            + raw[o11 + 3] as f32 * w11)
-                            * (1.0 / 255.0);
-                        if alpha < 0.02 {
-                            continue;
-                        }
-                        let wa00 = w00 * (raw[o00 + 3] as f32);
-                        let wa10 = w10 * (raw[o10 + 3] as f32);
-                        let wa01 = w01 * (raw[o01 + 3] as f32);
-                        let wa11 = w11 * (raw[o11 + 3] as f32);
-                        let wa_sum = (wa00 + wa10 + wa01 + wa11).max(1e-4);
-                        let lum = (raw[o00] as f32 * wa00
-                            + raw[o10] as f32 * wa10
-                            + raw[o01] as f32 * wa01
-                            + raw[o11] as f32 * wa11)
-                            / (wa_sum * 255.0);
-                        let gn = (raw[o00 + 1] as f32 * wa00
-                            + raw[o10 + 1] as f32 * wa10
-                            + raw[o01 + 1] as f32 * wa01
-                            + raw[o11 + 1] as f32 * wa11)
-                            / wa_sum;
-                        let bn = (raw[o00 + 2] as f32 * wa00
-                            + raw[o10 + 2] as f32 * wa10
-                            + raw[o01 + 2] as f32 * wa01
-                            + raw[o11 + 2] as f32 * wa11)
-                            / wa_sum;
-                        let pnx = (gn / 127.5 - 1.0).clamp(-1.0, 1.0);
-                        let pny = (bn / 127.5 - 1.0).clamp(-1.0, 1.0);
-                        let pnz = (1.0 - pnx * pnx - pny * pny).max(0.08).sqrt();
-
-                        let rnx = pnx * cy + pnz * sy;
-                        let rnz0 = -pnx * sy + pnz * cy;
-                        let rny = pny * cp - rnz0 * sp;
-                        let rnz = (pny * sp + rnz0 * cp).max(0.08);
-                        let inv_l = 1.0 / (rnx * rnx + rny * rny + rnz * rnz).sqrt().max(1e-6);
-
-                        let idx = y_off + px;
-                        self.surf_hit[idx] = 1;
-                        self.surf_alpha[idx] = alpha.clamp(0.0, 1.0);
-                        self.surf_z[idx] = 0.65;
-                        self.surf_nx[idx] = rnx * inv_l;
-                        self.surf_ny[idx] = rny * inv_l;
-                        self.surf_nz[idx] = rnz * inv_l;
-                        self.surf_ao[idx] = lum;
-                        self.surf_role[idx] = ROLE_SCENE;
-                    }
-                }
-                return true;
-            }
-
             if s.scene_plate {
-                // Full-bleed 2.5D scene plate with 14-step Raymarched Parallax Occlusion Mapping (POM)
-                // + 4-step binary refinement + cliff disocclusion fix so rotating/tilting a card
-                // turns the portrait into a genuine recessed 3D shadow-box diorama!
-                let inv_scale = 0.94 / s.scale.clamp(0.45, 2.0);
+                // Full-bleed 2.5D scene plate with 24-step cliff-aware Parallax Occlusion Mapping (POM)
+                // + 4-step binary refinement + depth-aware bilinear filtering so tilting a card yields
+                // subtle, crisp shadow-box depth with zero silhouette rubber-stretching or rim smears.
+                let inv_scale = 0.95 / s.scale.clamp(0.45, 2.0);
                 let (cov_x, cov_y) = if aspect_plate > aspect_forge {
                     (aspect_forge / aspect_plate, 1.0)
                 } else {
                     (1.0, aspect_plate / aspect_forge)
                 };
-                // Subtle 3D view slant across the [0..1] depth volume
-                let vx = (yaw_rad.sin() * 0.11).clamp(-0.06, 0.06);
-                let vy = (pitch_rad.sin() * 0.11).clamp(-0.06, 0.06);
-                let do_pom = vx.abs() + vy.abs() > 0.001;
+                // Subtle recessed 3D view slant across the [0..1] depth volume (~5-6px max at full tilt)
+                let vx = (yaw_rad.sin() * 0.075).clamp(-0.04, 0.04);
+                let vy = (pitch_rad.sin() * 0.075).clamp(-0.04, 0.04);
+                let vlen = vx.hypot(vy);
+                let do_pom = vlen > 0.0005;
                 let pwi = plate.width;
                 let phi = plate.height;
                 let raw = &plate.raw_rgba;
+                let step_u = if do_pom { (vx / vlen) * (1.25 / pw) } else { 0.0 };
+                let step_v = if do_pom { (vy / vlen) * (1.25 / ph) } else { 0.0 };
 
                 #[inline]
                 fn sample_depth(raw: &[u8], w: usize, h: usize, u: f32, v: f32) -> f32 {
@@ -1498,7 +1372,7 @@ impl ForgeSession {
                         if do_pom {
                             // Ray enters front glass (z=1.0) at (u - 0.5*vx, v - 0.5*vy) and marches
                             // to back wall (z=0.0) at (u + 0.5*vx, v + 0.5*vy).
-                            const STEPS: usize = 14;
+                            const STEPS: usize = 24;
                             let u0 = u - vx * 0.5;
                             let v0 = v - vy * 0.5;
                             let du = vx / STEPS as f32;
@@ -1511,30 +1385,66 @@ impl ForgeSession {
                             let mut prev_u = u0;
                             let mut prev_v = v0;
                             let mut prev_z = 1.0f32;
+                            let mut bg_u = u0;
+                            let mut bg_v = v0;
+                            let mut bg_d = sample_depth(raw, pwi, phi, u0, v0);
                             let mut hit = false;
 
-                            for _ in 0..=STEPS {
-                                let h_d = sample_depth(raw, pwi, phi, cur_u, cur_v);
-                                if h_d >= cur_z {
-                                    // 4-step binary refinement between prev and cur
-                                    let (mut lo_u, mut lo_v, mut lo_z) = (prev_u, prev_v, prev_z);
-                                    let (mut hi_u, mut hi_v, mut hi_z) = (cur_u, cur_v, cur_z);
-                                    for _ in 0..4 {
-                                        let mu = (lo_u + hi_u) * 0.5;
-                                        let mv = (lo_v + hi_v) * 0.5;
-                                        let mz = (lo_z + hi_z) * 0.5;
-                                        if sample_depth(raw, pwi, phi, mu, mv) >= mz {
-                                            hi_u = mu;
-                                            hi_v = mv;
-                                            hi_z = mz;
-                                        } else {
-                                            lo_u = mu;
-                                            lo_v = mv;
-                                            lo_z = mz;
+                            for step in 0..=STEPS {
+                                let hd = sample_depth(raw, pwi, phi, cur_u, cur_v);
+                                if hd <= bg_d + 0.02 {
+                                    bg_u = cur_u;
+                                    bg_v = cur_v;
+                                    bg_d = hd;
+                                }
+                                if hd >= cur_z {
+                                    // Detect disocclusion vertical wall: ray passed beneath a foreground
+                                    // overhang (hd > prev_z) or landed on a soft-edge ramp leading straight
+                                    // into a tall silhouette wall. Sample clean background outside the cliff
+                                    // instead of smearing the foreground rim across the disocclusion gap.
+                                    let ahead_d = sample_depth(
+                                        raw,
+                                        pwi,
+                                        phi,
+                                        cur_u + step_u * 1.5,
+                                        cur_v + step_v * 1.5,
+                                    );
+                                    let is_cliff = step > 0
+                                        && (hd > prev_z + 0.03
+                                            || (ahead_d > prev_z + 0.10 && hd - bg_d > 0.10));
+                                    if is_cliff {
+                                        let (mut bu, mut bv) = (bg_u, bg_v);
+                                        for k in [1.0f32, 2.0, 3.0] {
+                                            let tu = bg_u - step_u * k;
+                                            let tv = bg_v - step_v * k;
+                                            if sample_depth(raw, pwi, phi, tu, tv) <= bg_d + 0.03 {
+                                                bu = tu;
+                                                bv = tv;
+                                            }
                                         }
+                                        hit_u = bu;
+                                        hit_v = bv;
+                                    } else {
+                                        // 4-step binary refinement on genuine continuous surfaces
+                                        let (mut lo_u, mut lo_v, mut lo_z) = (prev_u, prev_v, prev_z);
+                                        let (mut hi_u, mut hi_v, mut hi_z) = (cur_u, cur_v, cur_z);
+                                        for _ in 0..4 {
+                                            let mu = (lo_u + hi_u) * 0.5;
+                                            let mv = (lo_v + hi_v) * 0.5;
+                                            let mz = (lo_z + hi_z) * 0.5;
+                                            if sample_depth(raw, pwi, phi, mu, mv) >= mz {
+                                                hi_u = mu;
+                                                hi_v = mv;
+                                                hi_z = mz;
+                                            } else {
+                                                lo_u = mu;
+                                                lo_v = mv;
+                                                lo_z = mz;
+                                            }
+                                        }
+                                        hit_u = hi_u;
+                                        hit_v = hi_v;
                                     }
-                                    hit_u = hi_u;
-                                    hit_v = hi_v;
                                     hit = true;
                                     break;
                                 }
@@ -1548,28 +1458,58 @@ impl ForgeSession {
                             if !hit {
                                 hit_u = u + vx * 0.5;
                                 hit_v = v + vy * 0.5;
-                            } else {
-                                // Disocclusion cliff suppression: if hit landed on a steep vertical
-                                // depth skirt (foreground-to-background cliff), step cleanly onto
-                                // the background side so silhouettes never rubber-stretch.
-                                let hd = sample_depth(raw, pwi, phi, hit_u, hit_v);
-                                let fd = sample_depth(raw, pwi, phi, hit_u - du * 2.0, hit_v - dv * 2.0);
-                                let bd = sample_depth(raw, pwi, phi, hit_u + du * 2.5, hit_v + dv * 2.5);
-                                if fd > hd + 0.14 && hd > bd + 0.12 {
-                                    hit_u += du * 3.0;
-                                    hit_v += dv * 3.0;
-                                }
                             }
                         }
 
-                        let sx = ((hit_u.clamp(0.0, 0.9999) * pw) as usize).min(pwi - 1);
-                        let sy_idx = ((hit_v.clamp(0.0, 0.9999) * ph) as usize).min(phi - 1);
-                        let o = (sy_idx * pwi + sx) * 4;
-                        let lum = raw[o] as f32 * (1.0 / 255.0);
-                        let pnx = (raw[o + 1] as f32 / 127.5 - 1.0).clamp(-1.0, 1.0);
-                        let pny = (raw[o + 2] as f32 / 127.5 - 1.0).clamp(-1.0, 1.0);
+                        // Depth-aware bilinear sample so slow tilt is butter-smooth with zero cross-cliff bleed
+                        let fx = (hit_u.clamp(0.0, 0.9999) * pw - 0.5).clamp(0.0, (pwi - 1) as f32);
+                        let fy = (hit_v.clamp(0.0, 0.9999) * ph - 0.5).clamp(0.0, (phi - 1) as f32);
+                        let x0 = fx.floor() as usize;
+                        let y0 = fy.floor() as usize;
+                        let x1 = (x0 + 1).min(pwi - 1);
+                        let y1 = (y0 + 1).min(phi - 1);
+                        let tx = fx - x0 as f32;
+                        let ty = fy - y0 as f32;
+                        let cx_i = (hit_u.clamp(0.0, 0.9999) * pw) as usize;
+                        let cy_i = (hit_v.clamp(0.0, 0.9999) * ph) as usize;
+                        let co = (cy_i.min(phi - 1) * pwi + cx_i.min(pwi - 1)) * 4;
+                        let ref_d = raw[co + 3] as f32 * (1.0 / 255.0);
+
+                        let taps = [
+                            ((y0 * pwi + x0) * 4, (1.0 - tx) * (1.0 - ty)),
+                            ((y0 * pwi + x1) * 4, tx * (1.0 - ty)),
+                            ((y1 * pwi + x0) * 4, (1.0 - tx) * ty),
+                            ((y1 * pwi + x1) * 4, tx * ty),
+                        ];
+                        let (mut wsum, mut lum_acc, mut gx_acc, mut gy_acc, mut d_acc) =
+                            (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+                        for (to, bw) in taps {
+                            let td = raw[to + 3] as f32 * (1.0 / 255.0);
+                            if (td - ref_d).abs() < 0.14 {
+                                wsum += bw;
+                                lum_acc += raw[to] as f32 * bw;
+                                gx_acc += raw[to + 1] as f32 * bw;
+                                gy_acc += raw[to + 2] as f32 * bw;
+                                d_acc += td * bw;
+                            }
+                        }
+                        let (lum, pnx, pny, depth) = if wsum > 1e-4 {
+                            let inv_w = 1.0 / wsum;
+                            (
+                                (lum_acc * inv_w) * (1.0 / 255.0),
+                                ((gx_acc * inv_w) / 127.5 - 1.0).clamp(-1.0, 1.0),
+                                ((gy_acc * inv_w) / 127.5 - 1.0).clamp(-1.0, 1.0),
+                                d_acc * inv_w,
+                            )
+                        } else {
+                            (
+                                raw[co] as f32 * (1.0 / 255.0),
+                                (raw[co + 1] as f32 / 127.5 - 1.0).clamp(-1.0, 1.0),
+                                (raw[co + 2] as f32 / 127.5 - 1.0).clamp(-1.0, 1.0),
+                                ref_d,
+                            )
+                        };
                         let pnz = (1.0 - pnx * pnx - pny * pny).max(0.08).sqrt();
-                        let depth = raw[o + 3] as f32 * (1.0 / 255.0);
 
                         let rnx = pnx * cy + pnz * sy;
                         let rnz0 = -pnx * sy + pnz * cy;
@@ -1579,7 +1519,6 @@ impl ForgeSession {
 
                         let idx = y_off + px;
                         self.surf_hit[idx] = 1;
-                        self.surf_alpha[idx] = 1.0;
                         self.surf_z[idx] = depth * 2.0 - 1.0;
                         self.surf_nx[idx] = rnx * inv_l;
                         self.surf_ny[idx] = rny * inv_l;
@@ -1640,7 +1579,6 @@ impl ForgeSession {
                     let rnz = (pny * sp + rnz0 * cp).max(0.05);
                     let inv_l = 1.0 / (rnx * rnx + rny * rny + rnz * rnz).sqrt().max(1e-6);
                     self.surf_hit[idx] = 1;
-                    self.surf_alpha[idx] = 1.0;
                     self.surf_z[idx] = plate.depth[pidx] * 2.2 - 1.1;
                     self.surf_nx[idx] = rnx * inv_l;
                     self.surf_ny[idx] = rny * inv_l;
@@ -1667,7 +1605,6 @@ impl ForgeSession {
         }
         self.surf_key = sk;
         self.surf_hit.fill(0);
-        self.surf_alpha.fill(1.0);
         self.surf_z.fill(-1e9);
         if s.bypass {
             return true;
@@ -1689,12 +1626,7 @@ impl ForgeSession {
         let pitch = s.pitch.to_radians();
         let (sy, cy) = yaw.sin_cos();
         let (sp, cp) = pitch.sin_cos();
-        // Longer telephoto focal distance for custom GLB scenes avoids close-up fisheye distortion
-        let (cam_z, focal) = if self.custom_mesh && self.bg_plate.is_some() {
-            (5.8f32, 705.0 * s.scale)
-        } else {
-            (3.85f32, 460.0 * s.scale)
-        };
+        let (cam_z, focal) = (3.85f32, 460.0 * s.scale);
         let cx = FORGE_W as f32 * 0.5 + s.pan_x * FORGE_W as f32 * 0.25;
         let cy_scr = FORGE_H as f32 * 0.52 + s.pan_y * FORGE_H as f32 * 0.25;
 
@@ -1773,7 +1705,6 @@ impl ForgeSession {
                         if z > self.surf_z[p_idx] {
                             self.surf_z[p_idx] = z;
                             self.surf_hit[p_idx] = 1;
-                            self.surf_alpha[p_idx] = 1.0;
                             let nnx = (l0 * an[0] + l1 * bn[0] + l2 * cn[0]) * n_sign;
                             let nny = (l0 * an[1] + l1 * bn[1] + l2 * cn[1]) * n_sign;
                             let nnz = (l0 * an[2] + l1 * bn[2] + l2 * cn[2]) * n_sign;
@@ -1794,94 +1725,7 @@ impl ForgeSession {
         true
     }
 
-    fn ensure_world(&mut self, world: &WorldNode, subject: &SubjectNode, light: &LightNode, time_s: f32) -> bool {
-        if let Some(bg) = self.bg_plate.as_ref() {
-            let yaw_rad = (subject.yaw + if time_s > 0.0 { (time_s * 0.7).sin() * 3.5 } else { 0.0 }).to_radians();
-            let pitch_rad = subject.pitch.to_radians();
-            let wk = format!(
-                "bgplate_{:.2}_{:.2}_{:.2}_{:.2}_{:.2}",
-                subject.yaw, subject.pitch, light.lx, light.ly, light.rim
-            );
-            if wk == self.world_key {
-                return false;
-            }
-            self.world_key = wk;
-            let pw = bg.width as f32;
-            let ph = bg.height as f32;
-            let pwi = bg.width;
-            let phi = bg.height;
-            let raw = &bg.raw_rgba;
-            let aspect_plate = pw / ph.max(1.0);
-            let aspect_forge = FORGE_W as f32 / FORGE_H as f32;
-            let (cov_x, cov_y) = if aspect_plate > aspect_forge {
-                (aspect_forge / aspect_plate, 1.0)
-            } else {
-                (1.0, aspect_plate / aspect_forge)
-            };
-            let inv_scale = 0.94f32;
-            let vx_bg = (yaw_rad.sin() * 0.045).clamp(-0.028, 0.028);
-            let vy_bg = (pitch_rad.sin() * 0.045).clamp(-0.028, 0.028);
-            let (lx, ly) = if light.bypass { (0.35, 0.55) } else { (light.lx, light.ly) };
-            let r2 = lx * lx + ly * ly;
-            let lz = (1.0 - r2).max(0.05).sqrt();
-            let ll = (lx * lx + ly * ly + lz * lz).sqrt().max(1e-6);
-            let (ldx, ldy, ldz) = (lx / ll, ly / ll, lz / ll);
-            let rim_amt = if light.bypass { 0.5 } else { light.rim };
-
-            for py in 0..FORGE_H {
-                let y_off = py * FORGE_W;
-                let ny_scr = (py as f32 + 0.5) / FORGE_H as f32 - 0.5;
-                for px in 0..FORGE_W {
-                    let nx_scr = (px as f32 + 0.5) / FORGE_W as f32 - 0.5;
-                    let u = (0.5 + nx_scr * inv_scale * cov_x + vx_bg).clamp(0.0, 0.9999);
-                    let v = (0.5 + ny_scr * inv_scale * cov_y + vy_bg).clamp(0.0, 0.9999);
-                    let fx = (u * pw - 0.5).clamp(0.0, (pwi - 1) as f32);
-                    let fy = (v * ph - 0.5).clamp(0.0, (phi - 1) as f32);
-                    let x0 = fx.floor() as usize;
-                    let y0 = fy.floor() as usize;
-                    let x1 = (x0 + 1).min(pwi - 1);
-                    let y1 = (y0 + 1).min(phi - 1);
-                    let tx = fx - x0 as f32;
-                    let ty = fy - y0 as f32;
-                    let o00 = (y0 * pwi + x0) * 4;
-                    let o10 = (y0 * pwi + x1) * 4;
-                    let o01 = (y1 * pwi + x0) * 4;
-                    let o11 = (y1 * pwi + x1) * 4;
-                    let w00 = (1.0 - tx) * (1.0 - ty);
-                    let w10 = tx * (1.0 - ty);
-                    let w01 = (1.0 - tx) * ty;
-                    let w11 = tx * ty;
-
-                    let lum = (raw[o00] as f32 * w00
-                        + raw[o10] as f32 * w10
-                        + raw[o01] as f32 * w01
-                        + raw[o11] as f32 * w11)
-                        * (1.0 / 255.0);
-                    let pnx = ((raw[o00 + 1] as f32 * w00
-                        + raw[o10 + 1] as f32 * w10
-                        + raw[o01 + 1] as f32 * w01
-                        + raw[o11 + 1] as f32 * w11)
-                        / 127.5
-                        - 1.0)
-                        .clamp(-1.0, 1.0);
-                    let pny = ((raw[o00 + 2] as f32 * w00
-                        + raw[o10 + 2] as f32 * w10
-                        + raw[o01 + 2] as f32 * w01
-                        + raw[o11 + 2] as f32 * w11)
-                        / 127.5
-                        - 1.0)
-                        .clamp(-1.0, 1.0);
-                    let pnz = (1.0 - pnx * pnx - pny * pny).max(0.08).sqrt();
-                    let ndl = pnx * ldx + pny * ldy + pnz * ldz;
-                    let relief = (ndl - 0.35) * 0.14 * rim_amt;
-                    let l = (lum + relief * (0.20 + 0.80 * lum)).clamp(0.0, 1.20);
-                    let i = y_off + px;
-                    self.world_lum[i] = l;
-                    self.world_heat[i] = ((l - 0.32).max(0.0) * 1.10).clamp(0.0, 1.0);
-                }
-            }
-            return true;
-        }
+    fn ensure_world(&mut self, world: &WorldNode, time_s: f32) -> bool {
         let mode = if world.bypass { WorldMode::Void } else { world.mode };
         let t_drift = time_s * 0.45;
         let wk = format!("{:?}_{:.3}_{:.3}_{:.2}", mode, world.horizon, world.density, t_drift);
@@ -1995,13 +1839,25 @@ impl ForgeSession {
     fn apply_world_and_light(&mut self, world: &WorldNode, light: &LightNode) {
         let (lx, ly) = if light.bypass { (0.35, 0.55) } else { (light.lx, light.ly) };
         let r2 = lx * lx + ly * ly;
-        let lz = if r2 < 0.85 {
-            (1.0 - r2).max(0.01).sqrt()
+        // C0-continuous Z crossing at r^2 = 0.85 so dragging or tilting across the orb never pops.
+        let lz = if r2 <= 0.85 {
+            (0.85 - r2).sqrt()
         } else {
-            -(r2 - 0.85).max(0.01).sqrt() * 1.4
+            -(r2 - 0.85).sqrt() * 1.15
         };
         let ll = (lx * lx + ly * ly + lz * lz).sqrt().max(1e-6);
         let (ldx, ldy, ldz) = (lx / ll, ly / ll, lz / ll);
+
+        // Smooth front-hemisphere light + flat-card reference for 2.5D scene plates (ROLE_SCENE):
+        // never flips behind the canvas and never shifts global sky/background brightness on tilt.
+        let slz = (1.0 - r2 * 0.45).clamp(0.28, 1.0).sqrt();
+        let sll = (lx * lx + ly * ly + slz * slz).sqrt().max(1e-6);
+        let (sldx, sldy, sldz) = (lx / sll, ly / sll, slz / sll);
+        let [fnx0, fny0, fnz0] = self.surf_flat_n;
+        let flat_ndl = fnx0 * sldx + fny0 * sldy + fnz0 * sldz;
+        let shl = (sldx * sldx + sldy * sldy + (sldz + 1.0) * (sldz + 1.0)).sqrt().max(1e-6);
+        let (shx, shy, shz) = (sldx / shl, sldy / shl, (sldz + 1.0) / shl);
+        let flat_ndh = (fnx0 * shx + fny0 * shy + fnz0 * shz).max(0.0);
 
         let crush = if light.bypass { 0.30 } else { light.crush };
         let rim_amt = if light.bypass { 0.65 } else { light.rim };
@@ -2009,8 +1865,6 @@ impl ForgeSession {
         let emit_int = if light.bypass { 0.85 } else { light.emit_int };
         let w_back = if world.bypass { 0.0 } else { world.backlight };
         let aspect = FORGE_W as f32 / FORGE_H as f32;
-
-        let has_bg_plate = self.bg_plate.is_some();
 
         for py in 0..FORGE_H {
             let ny = py as f32 / FORGE_H as f32;
@@ -2030,33 +1884,26 @@ impl ForgeSession {
                     bg_h += god_ray * 0.16;
                 }
 
-                let (c_bg, c_bg_h) = if has_bg_plate {
-                    // When a 3D .glb mesh sits over a clean bg plate, keep the bg plate's own tonal
-                    // calibration steady so crushing the 3D mesh into deep ink never crushes the sky/spears.
-                    let bg_crush = if self.custom_mesh { 0.22 } else { crush };
-                    let floor = bg_crush * 0.22;
-                    let mut bl = ((bg_l - floor) / (1.0 - floor - 0.03).max(0.20)).clamp(0.0, 1.25);
-                    bl = bl.powf(0.80 + bg_crush * 0.55).min(1.20);
-                    let bh = ((bl - 0.32).max(0.0) * 1.15).clamp(0.0, 1.0);
-                    (bl, bh)
-                } else {
-                    let bg_floor = crush * 0.20;
-                    let bl = ((bg_l - bg_floor) / (1.0 - bg_floor).max(0.3)).clamp(0.0, 1.15);
-                    (bl, bg_h.min(1.0))
-                };
+                let bg_floor = crush * 0.20;
+                let c_bg = ((bg_l - bg_floor) / (1.0 - bg_floor).max(0.3)).clamp(0.0, 1.15);
+                let c_bg_h = bg_h.min(1.0);
 
                 if self.surf_hit[i] != 0 {
                     let r_val = self.surf_role[i];
-                    let alpha = self.surf_alpha[i].clamp(0.0, 1.0);
                     let (fnx, fny, fnz) = (self.surf_nx[i], self.surf_ny[i], self.surf_nz[i]);
                     let ao = self.surf_ao[i];
-                    let ndl = fnx * ldx + fny * ldy + fnz * ldz;
-                    let fresnel = (1.0 - fnz.abs().clamp(0.0, 1.0)).powf(2.25);
 
                     if r_val == ROLE_SCENE {
-                        let relief = (ndl - 0.35) * 0.24 * rim_amt;
-                        let edge_rim = fresnel * rim_amt * 0.18 * (0.25 + 0.75 * ao);
-                        let mut fg_l = (ao + relief * (0.20 + 0.80 * ao) + edge_rim).max(0.0);
+                        let sndl = fnx * sldx + fny * sldy + fnz * sldz;
+                        let relief = (sndl - flat_ndl) * 0.34 * rim_amt;
+                        let depth01 = ((self.surf_z[i] + 1.0) * 0.5).clamp(0.0, 1.0);
+                        let ndh = (fnx * shx + fny * shy + fnz * shz).max(0.0);
+                        let bevel_spec = (ndh.powi(18) - flat_ndh.powi(18)).max(0.0)
+                            * 0.28
+                            * rim_amt
+                            * depth01
+                            * (0.25 + 0.75 * ao);
+                        let mut fg_l = (ao + relief * (0.22 + 0.78 * ao) + bevel_spec).max(0.0);
                         if emit_mode == EmitterMode::Godray && emit_int > 0.01 {
                             fg_l += god_ray * 0.42;
                         }
@@ -2067,49 +1914,34 @@ impl ForgeSession {
                         fg_l = ((fg_l - floor) / (1.0 - floor - 0.03).max(0.20)).clamp(0.0, 1.25);
                         fg_l = fg_l.powf(0.80 + crush * 0.55).min(1.20);
                         let fg_h = ((fg_l - 0.32).max(0.0) * 1.15).clamp(0.0, 1.0);
-                        self.tone_lum[i] = c_bg + (fg_l - c_bg) * alpha;
-                        self.tone_depth[i] = ((self.surf_z[i] + 1.0) * 0.5) * alpha;
-                        self.tone_heat[i] = c_bg_h + (fg_h - c_bg_h) * alpha;
-                        self.tone_mask[i] = if alpha > 0.45 { ROLE_SCENE } else { 0 };
+                        self.tone_lum[i] = fg_l;
+                        self.tone_depth[i] = depth01;
+                        self.tone_heat[i] = fg_h;
+                        self.tone_mask[i] = ROLE_SCENE;
                         continue;
                     }
 
+                    let ndl = fnx * ldx + fny * ldy + fnz * ldz;
+                    let fresnel = (1.0 - fnz.abs().clamp(0.0, 1.0)).powf(2.25);
                     let diff = ndl.max(0.0);
                     let rim = fresnel * (rim_amt * (0.45 + 0.55 * (ndl * 0.65 + 0.35).max(0.0)) + w_back * (0.50 + bg_l * 0.78));
 
-                    let (mut fg_l, mut fg_h) = if has_bg_plate && self.custom_mesh {
-                        // Scene-matched dark-fantasy chiaroscuro for 3D .glb meshes over clean BG plates:
-                        // relies on baked vertex cavity AO, deep ink shadows, sharp metallic glints,
-                        // and physical background-luminance rim wrap so the 3D sculpt sits inside the scene.
-                        let hl = (ldx * ldx + ldy * ldy + (ldz + 1.0) * (ldz + 1.0)).sqrt().max(1e-6);
-                        let ndh = ((fnx * ldx + fny * ldy + fnz * (ldz + 1.0)) / hl).max(0.0);
-                        let spec = ndh.powi(26) * 0.42;
-                        let key = (diff.powf(1.35) * 0.88 + spec) * (0.05 + 0.95 * ao);
-                        let env_rim = fresnel.powf(1.15)
-                            * (w_back * (0.18 + bg_l * 0.92) + rim_amt * 0.34 * (ndl * 0.5 + 0.5).max(0.0))
-                            * (0.18 + 0.82 * ao);
-                        (key + env_rim, (spec * 0.55 + env_rim * 0.45).min(1.0))
-                    } else {
-                        let (mat_gain, spec) = match r_val {
-                            ROLE_BONE => {
-                                let hdot = (fnx * ldx * 0.5 + fny * ldy * 0.5 + fnz * (ldz + 1.0) * 0.5).max(0.0);
-                                (1.32, hdot.powi(12) * 0.36)
-                            }
-                            ROLE_BLADE => {
-                                let hl = (ldx * ldx + ldy * ldy + (ldz + 1.0) * (ldz + 1.0)).sqrt().max(1e-6);
-                                let ndh = ((fnx * ldx + fny * ldy + fnz * (ldz + 1.0)) / hl).max(0.0);
-                                (1.28, ndh.powi(22) * 0.76)
-                            }
-                            ROLE_HOOD => (0.78, 0.0),
-                            ROLE_THORN => (1.48, 0.24),
-                            _ => (1.0, 0.0),
-                        };
-                        (
-                            (diff * mat_gain + spec) * (0.24 + 0.76 * ao) + rim * (0.38 + 0.62 * ao),
-                            spec * 0.35 + rim * 0.15,
-                        )
+                    let (mat_gain, spec) = match r_val {
+                        ROLE_BONE => {
+                            let hdot = (fnx * ldx * 0.5 + fny * ldy * 0.5 + fnz * (ldz + 1.0) * 0.5).max(0.0);
+                            (1.32, hdot.powi(12) * 0.36)
+                        }
+                        ROLE_BLADE => {
+                            let hl = (ldx * ldx + ldy * ldy + (ldz + 1.0) * (ldz + 1.0)).sqrt().max(1e-6);
+                            let ndh = ((fnx * ldx + fny * ldy + fnz * (ldz + 1.0)) / hl).max(0.0);
+                            (1.28, ndh.powi(22) * 0.76)
+                        }
+                        ROLE_HOOD => (0.78, 0.0),
+                        ROLE_THORN => (1.48, 0.24),
+                        _ => (1.0, 0.0),
                     };
-                    let mat_gain = if has_bg_plate && self.custom_mesh { 0.88 } else { 1.0 };
+                    let mut fg_l = (diff * mat_gain + spec) * (0.24 + 0.76 * ao) + rim * (0.38 + 0.62 * ao);
+                    let mut fg_h = spec * 0.35 + rim * 0.15;
 
                     match emit_mode {
                         EmitterMode::Eyes if emit_int > 0.01 => {
@@ -2147,10 +1979,9 @@ impl ForgeSession {
                     fg_l = ((fg_l - floor) / (1.0 - floor * 0.82).max(0.18)).max(0.0);
                     fg_l = fg_l.min(1.5).powf(1.0 + crush * 0.65);
 
-                    let out_l = (fg_l + w_back * 0.14 * bg_l * fresnel).min(1.25);
-                    self.tone_lum[i] = c_bg + (out_l - c_bg) * alpha;
+                    self.tone_lum[i] = (fg_l + w_back * 0.14 * bg_l * fresnel).min(1.25);
                     self.tone_depth[i] = (self.surf_z[i] + 1.2) * 0.42;
-                    self.tone_heat[i] = c_bg_h + (fg_h.min(1.0) - c_bg_h) * alpha;
+                    self.tone_heat[i] = fg_h.min(1.0);
                     self.tone_mask[i] = r_val;
                 } else {
                     self.tone_lum[i] = c_bg;
@@ -2685,7 +2516,7 @@ pub fn color_starter_chain(
 ) -> ForgeChain {
     let mut chain = match primary {
         "gold" => ForgeChain {
-            subject: SubjectNode { mesh_path: None, plate_path: None, bg_plate_path: None, scene_plate: false, fg_cutout: false, yaw: 0.0, pitch: 0.0, scale: 1.0, pan_x: 0.0, pan_y: 0.0, twist: 0.0, thorns: 0.0, decay: 0.06, bypass: false },
+            subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: 0.0, pitch: 0.0, scale: 1.0, pan_x: 0.0, pan_y: 0.0, twist: 0.0, thorns: 0.0, decay: 0.06, bypass: false },
             world: WorldNode { mode: WorldMode::Cathedral, horizon: 0.54, density: 0.82, backlight: 0.0, bypass: true },
             light: LightNode { lx: 0.50, ly: 0.68, crush: 0.22, rim: 0.90, emitter: EmitterMode::Off, emit_int: 0.0, bypass: false },
             distort: vec![DistortNode::Scatter { spread: 0.09, edge_bias: 0.90, burn: 0.14, bypass: false }],
@@ -2693,7 +2524,7 @@ pub fn color_starter_chain(
             grade: GradeNode { ramp: "gilded_ash".into(), secondary_ramp: None, seam_angle_deg: None, split: 0.28, bloom: 0.26, dust: 0.36, bypass: false },
         },
         "crimson" => ForgeChain {
-            subject: SubjectNode { mesh_path: None, plate_path: None, bg_plate_path: None, scene_plate: false, fg_cutout: false, yaw: -6.0, pitch: 2.0, scale: 1.06, pan_x: 0.0, pan_y: 0.04, twist: 0.0, thorns: 0.14, decay: 0.16, bypass: false },
+            subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: -6.0, pitch: 2.0, scale: 1.06, pan_x: 0.0, pan_y: 0.04, twist: 0.0, thorns: 0.14, decay: 0.16, bypass: false },
             world: WorldNode { mode: WorldMode::Vortex, horizon: 0.50, density: 0.88, backlight: 0.70, bypass: false },
             light: LightNode { lx: 0.68, ly: 0.60, crush: 0.44, rim: 1.25, emitter: EmitterMode::Blade, emit_int: 0.72, bypass: false },
             distort: vec![DistortNode::ScanTear { bands: 4.0, shear: 0.42, jagged: 0.52, bypass: false }],
@@ -2701,7 +2532,7 @@ pub fn color_starter_chain(
             grade: GradeNode { ramp: "blood_wire".into(), secondary_ramp: None, seam_angle_deg: None, split: 0.18, bloom: 0.38, dust: 0.24, bypass: false },
         },
         "cobalt" => ForgeChain {
-            subject: SubjectNode { mesh_path: None, plate_path: None, bg_plate_path: None, scene_plate: false, fg_cutout: false, yaw: 0.0, pitch: 0.0, scale: 1.02, pan_x: 0.0, pan_y: 0.02, twist: 0.0, thorns: 0.0, decay: 0.08, bypass: false },
+            subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: 0.0, pitch: 0.0, scale: 1.02, pan_x: 0.0, pan_y: 0.02, twist: 0.0, thorns: 0.0, decay: 0.08, bypass: false },
             world: WorldNode { mode: WorldMode::Cathedral, horizon: 0.50, density: 0.72, backlight: 0.62, bypass: false },
             light: LightNode { lx: 0.50, ly: 0.76, crush: 0.42, rim: 1.28, emitter: EmitterMode::Off, emit_int: 0.0, bypass: false },
             distort: vec![DistortNode::EchoCascade { count: 2.0, drift: 0.32, angle: 18.0, scale_step: 0.08, heat: 0.55, bypass: false }],
@@ -2709,7 +2540,7 @@ pub fn color_starter_chain(
             grade: GradeNode { ramp: "cobalt_optic".into(), secondary_ramp: None, seam_angle_deg: None, split: 0.14, bloom: 0.30, dust: 0.20, bypass: false },
         },
         "emerald" => ForgeChain {
-            subject: SubjectNode { mesh_path: None, plate_path: None, bg_plate_path: None, scene_plate: false, fg_cutout: false, yaw: 6.0, pitch: 2.0, scale: 1.04, pan_x: -0.02, pan_y: 0.04, twist: 0.0, thorns: 0.24, decay: 0.22, bypass: false },
+            subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: 6.0, pitch: 2.0, scale: 1.04, pan_x: -0.02, pan_y: 0.04, twist: 0.0, thorns: 0.24, decay: 0.22, bypass: false },
             world: WorldNode { mode: WorldMode::PhosphorDrift, horizon: 0.56, density: 0.96, backlight: 0.84, bypass: false },
             light: LightNode { lx: 0.66, ly: 0.62, crush: 0.40, rim: 1.22, emitter: EmitterMode::Off, emit_int: 0.0, bypass: false },
             distort: vec![DistortNode::Scatter { spread: 0.10, edge_bias: 0.88, burn: 0.20, bypass: false }],
@@ -2717,7 +2548,7 @@ pub fn color_starter_chain(
             grade: GradeNode { ramp: "phosphor".into(), secondary_ramp: None, seam_angle_deg: None, split: 0.08, bloom: 0.30, dust: 0.34, bypass: false },
         },
         _ => ForgeChain {
-            subject: SubjectNode { mesh_path: None, plate_path: None, bg_plate_path: None, scene_plate: false, fg_cutout: false, yaw: 10.0, pitch: 4.0, scale: 1.02, pan_x: -0.05, pan_y: 0.04, twist: 0.0, thorns: 0.0, decay: 0.20, bypass: false },
+            subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: 10.0, pitch: 4.0, scale: 1.02, pan_x: -0.05, pan_y: 0.04, twist: 0.0, thorns: 0.0, decay: 0.20, bypass: false },
             world: WorldNode { mode: WorldMode::EclipseSea, horizon: 0.50, density: 0.96, backlight: 0.78, bypass: false },
             light: LightNode { lx: 0.60, ly: 0.62, crush: 0.44, rim: 1.05, emitter: EmitterMode::Eyes, emit_int: 1.05, bypass: false },
             distort: vec![DistortNode::Scatter { spread: 0.11, edge_bias: 0.92, burn: 0.30, bypass: false }],
@@ -2757,7 +2588,7 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
             id: "abyssal_zine".into(),
             name: "Abyssal Zine".into(),
             chain: ForgeChain {
-                subject: SubjectNode { mesh_path: None, plate_path: None, bg_plate_path: None, scene_plate: false, fg_cutout: false, yaw: 10.0, pitch: 4.0, scale: 1.02, pan_x: -0.05, pan_y: 0.04, twist: 0.0, thorns: 0.0, decay: 0.20, bypass: false },
+                subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: 10.0, pitch: 4.0, scale: 1.02, pan_x: -0.05, pan_y: 0.04, twist: 0.0, thorns: 0.0, decay: 0.20, bypass: false },
                 world: WorldNode { mode: WorldMode::EclipseSea, horizon: 0.50, density: 0.96, backlight: 0.78, bypass: false },
                 light: LightNode { lx: 0.60, ly: 0.62, crush: 0.44, rim: 1.05, emitter: EmitterMode::Eyes, emit_int: 1.05, bypass: false },
                 distort: vec![DistortNode::Scatter { spread: 0.11, edge_bias: 0.92, burn: 0.30, bypass: false }],
@@ -2769,7 +2600,7 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
             id: "void_halftone".into(),
             name: "Void Halftone".into(),
             chain: ForgeChain {
-                subject: SubjectNode { mesh_path: None, plate_path: None, bg_plate_path: None, scene_plate: false, fg_cutout: false, yaw: 14.0, pitch: 6.0, scale: 1.12, pan_x: -0.02, pan_y: 0.06, twist: 0.0, thorns: 0.0, decay: 0.08, bypass: false },
+                subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: 14.0, pitch: 6.0, scale: 1.12, pan_x: -0.02, pan_y: 0.06, twist: 0.0, thorns: 0.0, decay: 0.08, bypass: false },
                 world: WorldNode { mode: WorldMode::Void, horizon: 0.5, density: 0.65, backlight: 0.0, bypass: false },
                 light: LightNode { lx: 0.28, ly: 0.76, crush: 0.56, rim: 1.25, emitter: EmitterMode::Eyes, emit_int: 0.75, bypass: false },
                 distort: vec![],
@@ -2781,7 +2612,7 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
             id: "crimson_tear".into(),
             name: "Crimson Tear".into(),
             chain: ForgeChain {
-                subject: SubjectNode { mesh_path: None, plate_path: None, bg_plate_path: None, scene_plate: false, fg_cutout: false, yaw: -4.0, pitch: 2.0, scale: 1.12, pan_x: 0.0, pan_y: 0.06, twist: 0.12, thorns: 0.0, decay: 0.18, bypass: false },
+                subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: -4.0, pitch: 2.0, scale: 1.12, pan_x: 0.0, pan_y: 0.06, twist: 0.12, thorns: 0.0, decay: 0.18, bypass: false },
                 world: WorldNode { mode: WorldMode::Void, horizon: 0.5, density: 0.2, backlight: 0.0, bypass: false },
                 light: LightNode { lx: 0.42, ly: 0.52, crush: 0.28, rim: 0.95, emitter: EmitterMode::Off, emit_int: 0.0, bypass: false },
                 distort: vec![
@@ -2796,7 +2627,7 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
             id: "eclipse_cascade".into(),
             name: "Eclipse Cascade".into(),
             chain: ForgeChain {
-                subject: SubjectNode { mesh_path: None, plate_path: None, bg_plate_path: None, scene_plate: false, fg_cutout: false, yaw: 12.0, pitch: -2.0, scale: 0.90, pan_x: -0.06, pan_y: 0.02, twist: 0.0, thorns: 0.22, decay: 0.25, bypass: false },
+                subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: 12.0, pitch: -2.0, scale: 0.90, pan_x: -0.06, pan_y: 0.02, twist: 0.0, thorns: 0.22, decay: 0.25, bypass: false },
                 world: WorldNode { mode: WorldMode::Cathedral, horizon: 0.54, density: 0.92, backlight: 0.72, bypass: false },
                 light: LightNode { lx: 0.24, ly: 0.78, crush: 0.46, rim: 1.15, emitter: EmitterMode::Godray, emit_int: 0.92, bypass: false },
                 distort: vec![
@@ -2811,7 +2642,7 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
             id: "blood_filaments".into(),
             name: "Blood Filaments".into(),
             chain: ForgeChain {
-                subject: SubjectNode { mesh_path: None, plate_path: None, bg_plate_path: None, scene_plate: false, fg_cutout: false, yaw: 16.0, pitch: 4.0, scale: 1.18, pan_x: 0.02, pan_y: 0.10, twist: -0.05, thorns: 0.0, decay: 0.28, bypass: false },
+                subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: 16.0, pitch: 4.0, scale: 1.18, pan_x: 0.02, pan_y: 0.10, twist: -0.05, thorns: 0.0, decay: 0.28, bypass: false },
                 world: WorldNode { mode: WorldMode::Void, horizon: 0.5, density: 0.0, backlight: 0.0, bypass: false },
                 light: LightNode { lx: 0.56, ly: 0.50, crush: 0.30, rim: 1.15, emitter: EmitterMode::Eyes, emit_int: 0.70, bypass: false },
                 distort: vec![],
@@ -2823,7 +2654,7 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
             id: "phosphor_thorn".into(),
             name: "Phosphor Thorn".into(),
             chain: ForgeChain {
-                subject: SubjectNode { mesh_path: None, plate_path: None, bg_plate_path: None, scene_plate: false, fg_cutout: false, yaw: 4.0, pitch: 0.0, scale: 0.94, pan_x: -0.04, pan_y: 0.04, twist: 0.0, thorns: 1.0, decay: 0.32, bypass: false },
+                subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: 4.0, pitch: 0.0, scale: 0.94, pan_x: -0.04, pan_y: 0.04, twist: 0.0, thorns: 1.0, decay: 0.32, bypass: false },
                 world: WorldNode { mode: WorldMode::PhosphorDrift, horizon: 0.58, density: 1.05, backlight: 0.92, bypass: false },
                 light: LightNode { lx: 0.72, ly: 0.56, crush: 0.44, rim: 1.35, emitter: EmitterMode::Blade, emit_int: 0.80, bypass: false },
                 distort: vec![DistortNode::Scatter { spread: 0.12, edge_bias: 0.92, burn: 0.22, bypass: false }],
@@ -3070,48 +2901,72 @@ mod tests {
     }
 
     #[test]
-    fn two_layer_diorama_and_mesh_over_bg_plate_render_cleanly() {
-        let (pw, ph) = (64usize, 48usize);
-        let mut bg_rgba = vec![0u8; pw * ph * 4];
-        let mut fg_rgba = vec![0u8; pw * ph * 4];
+    fn scene_plate_lighting_is_smooth_and_cliff_pom_never_smears_rim() {
+        // Synthetic high-contrast scene plate: dark background (lum=40, depth=10) behind a
+        // foreground slab (depth=235) with a bright specular rim (lum=245) along its right edge.
+        let (pw, ph) = (128usize, 96usize);
+        let mut rgba = vec![0u8; pw * ph * 4];
         for y in 0..ph {
             for x in 0..pw {
                 let o = (y * pw + x) * 4;
-                bg_rgba[o] = 195;
-                bg_rgba[o + 1] = 128;
-                bg_rgba[o + 2] = 128;
-                bg_rgba[o + 3] = 255;
-                let inside = (x as i32 - 32).abs() < 12 && (y as i32 - 24).abs() < 14;
-                fg_rgba[o] = 24;
-                fg_rgba[o + 1] = 150;
-                fg_rgba[o + 2] = 115;
-                fg_rgba[o + 3] = if inside { 255 } else { 0 };
+                if x >= 32 && x <= 64 && y >= 16 && y <= 80 {
+                    rgba[o] = if x >= 62 { 245 } else { 30 };
+                    rgba[o + 1] = 128;
+                    rgba[o + 2] = 128;
+                    rgba[o + 3] = 235;
+                } else {
+                    rgba[o] = 40;
+                    rgba[o + 1] = 128;
+                    rgba[o + 2] = 128;
+                    rgba[o + 3] = 10;
+                }
             }
         }
-        let bg = ForgeReliefPlate::from_rgba(pw, ph, &bg_rgba).expect("bg plate");
-        let fg = ForgeReliefPlate::from_rgba(pw, ph, &fg_rgba).expect("fg plate");
+        let plate = ForgeReliefPlate::from_rgba(pw, ph, &rgba).expect("synthetic cliff plate");
+        let mut session = ForgeSession::default();
+        session.set_relief_plate(plate);
 
-        // Option A: 2-layer diorama (fg cutout + clean bg plate)
-        let mut s_a = ForgeSession::default();
-        s_a.set_bg_plate(bg.clone());
-        s_a.set_relief_plate(fg);
-        let mut c_a = color_starter_chain("gold", None, None);
-        c_a.subject.fg_cutout = true;
-        let (out_a0, _) = s_a.render_rgba(&c_a, 0.0);
-        let sum_a0: u64 = out_a0.iter().map(|&b| b as u64).sum();
-        c_a.subject.yaw = 20.0;
-        let (out_a1, _) = s_a.render_rgba(&c_a, 0.0);
-        let sum_a1: u64 = out_a1.iter().map(|&b| b as u64).sum();
-        assert!(sum_a0 > 0 && sum_a0 != sum_a1, "2-layer diorama should parallax cleanly");
+        let mut chain = color_starter_chain("gold", None, None);
+        chain.subject.scene_plate = true;
+        chain.distort.clear();
+        chain.print.bypass = true;
+        chain.grade.bypass = true;
 
-        // Option B: real 3D mesh + clean bg plate
-        let mut s_b = ForgeSession::default();
-        s_b.set_bg_plate(bg);
-        let mut c_b = color_starter_chain("gold", None, None);
-        c_b.subject.yaw = 18.0;
-        let (out_b, st_b) = s_b.render_rgba(&c_b, 0.0);
-        assert!(st_b.tri_count > 1000 && st_b.rebuilt_world);
-        let lit_b = out_b.chunks_exact(4).filter(|p| p[0] > 20 || p[1] > 15).count();
-        assert!(lit_b > 50_000, "3D mesh + clean bg should fill portrait cleanly ({lit_b})");
+        // 1) Sweep lamp across the former r^2 = 0.85 cliff: flat plate luminance must stay steady!
+        let mut means = Vec::new();
+        for &(lx, ly, yaw) in &[
+            (0.40f32, 0.65f32, -8.0f32),
+            (0.55, 0.72, 0.0),
+            (0.75, 0.78, 8.0),
+            (0.90, 0.85, 8.0),
+        ] {
+            chain.light.lx = lx;
+            chain.light.ly = ly;
+            chain.subject.yaw = yaw;
+            let (out, _) = session.render_rgba(&chain, 0.0);
+            let mean: f32 = out.chunks_exact(4).map(|p| p[0] as f32).sum::<f32>()
+                / (FORGE_W * FORGE_H) as f32;
+            means.push(mean);
+        }
+        let spread = means.iter().cloned().fold(f32::NEG_INFINITY, f32::max)
+            - means.iter().cloned().fold(f32::INFINITY, f32::min);
+        assert!(
+            spread < 4.0,
+            "scene plate global brightness should never jump across cursor/lamp sweep: {means:?}"
+        );
+
+        // 2) Tilt left (-9.5 deg): disocclusion strip to the right of the slab must NOT smear the
+        // 245-luminance armor rim across the background!
+        chain.subject.yaw = -9.5;
+        let _ = session.render_rgba(&chain, 0.0);
+        // Count pixels with very high tone_lum (> 0.75) along center row; rim is ~3px wide, so <= 14px.
+        let mid_row = FORGE_H / 2;
+        let bright_px = (0..FORGE_W)
+            .filter(|&x| session.tone_lum[mid_row * FORGE_W + x] > 0.75)
+            .count();
+        assert!(
+            bright_px <= 14,
+            "disocclusion cliff smeared bright rim across {bright_px}px on mid row"
+        );
     }
 }

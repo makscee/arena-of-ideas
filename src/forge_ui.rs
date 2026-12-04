@@ -312,20 +312,12 @@ impl ForgeFilter {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DepthCompareMode {
-    TwoLayerDiorama,
-    Mesh3dPlusBg,
-    OneLayerPom,
-}
-
 #[derive(Component, Clone)]
 pub enum ForgeBtn {
     Close,
     Save,
     Inspect,
     ToggleCardZoom,
-    SetDepthMode(DepthCompareMode),
     StepCard(i32),
     ResetPose,
     ColorStarter,
@@ -456,27 +448,6 @@ pub struct ForgeStudio {
 impl ForgeStudio {
     pub fn active_card(&self) -> &CardDef {
         &self.cards[self.card_idx]
-    }
-
-    pub fn active_recipe_id(&self) -> String {
-        if let Some(ai) = self.active_aura {
-            self.auras[ai].name.to_lowercase()
-        } else {
-            self.active_card().recipe_id.to_string()
-        }
-    }
-
-    pub fn current_depth_mode(&self) -> Option<DepthCompareMode> {
-        let s = &self.chain.subject;
-        if s.fg_cutout && s.bg_plate_path.is_some() {
-            Some(DepthCompareMode::TwoLayerDiorama)
-        } else if s.mesh_path.is_some() && s.bg_plate_path.is_some() {
-            Some(DepthCompareMode::Mesh3dPlusBg)
-        } else if s.scene_plate {
-            Some(DepthCompareMode::OneLayerPom)
-        } else {
-            None
-        }
     }
 }
 
@@ -823,8 +794,10 @@ pub fn setup_forge_ui(
         ))
         .with_children(|overlay| {
             // Floating Top Toolbar shown ONLY during real 3D Card Inspect (Zoom Card / Z)
+            let squire_idx = cards.iter().position(|c| c.recipe_id == "squire");
             let knight_idx = cards.iter().position(|c| c.recipe_id == "knight");
             let captain_idx = cards.iter().position(|c| c.recipe_id == "captain");
+            let paladin_idx = cards.iter().position(|c| c.recipe_id == "paladin");
             overlay
                 .spawn((
                     ForgeZoomBar,
@@ -851,28 +824,19 @@ pub fn setup_forge_ui(
                         TextColor(c_brass),
                     ));
                     spawn_pill(bar, ForgeBtn::StepCard(-1), "Prev");
+                    if let Some(si) = squire_idx {
+                        spawn_pill(bar, ForgeBtn::SelectCard(si), "Squire");
+                    }
                     if let Some(ki) = knight_idx {
                         spawn_pill(bar, ForgeBtn::SelectCard(ki), "Knight");
                     }
                     if let Some(ci) = captain_idx {
                         spawn_pill(bar, ForgeBtn::SelectCard(ci), "Captain");
                     }
+                    if let Some(pi) = paladin_idx {
+                        spawn_pill(bar, ForgeBtn::SelectCard(pi), "Paladin");
+                    }
                     spawn_pill(bar, ForgeBtn::StepCard(1), "Next");
-                    spawn_pill(
-                        bar,
-                        ForgeBtn::SetDepthMode(DepthCompareMode::TwoLayerDiorama),
-                        "A: 2-Layer Diorama",
-                    );
-                    spawn_pill(
-                        bar,
-                        ForgeBtn::SetDepthMode(DepthCompareMode::Mesh3dPlusBg),
-                        "B: 3D Mesh + BG",
-                    );
-                    spawn_pill(
-                        bar,
-                        ForgeBtn::SetDepthMode(DepthCompareMode::OneLayerPom),
-                        "1-Layer POM",
-                    );
                     spawn_pill(bar, ForgeBtn::ToggleCardZoom, "Exit 3D (Z)");
                 });
 
@@ -1014,26 +978,6 @@ pub fn setup_forge_ui(
                                 for (i, p) in patches.iter().enumerate() {
                                     spawn_pill(pstrip, ForgeBtn::LoadPatch(i), &p.name);
                                 }
-                                pstrip.spawn((
-                                    Text::new("  DEPTH:"),
-                                    fonts.font(&fonts.serif_bold, 11.5),
-                                    TextColor(c_brass),
-                                ));
-                                spawn_pill(
-                                    pstrip,
-                                    ForgeBtn::SetDepthMode(DepthCompareMode::TwoLayerDiorama),
-                                    "A: 2-Layer",
-                                );
-                                spawn_pill(
-                                    pstrip,
-                                    ForgeBtn::SetDepthMode(DepthCompareMode::Mesh3dPlusBg),
-                                    "B: 3D Mesh",
-                                );
-                                spawn_pill(
-                                    pstrip,
-                                    ForgeBtn::SetDepthMode(DepthCompareMode::OneLayerPom),
-                                    "1-Layer POM",
-                                );
                             });
 
                             row.spawn((
@@ -1764,101 +1708,6 @@ pub fn handle_forge_input(
                 forge.hover_tilt = Vec2::ZERO;
                 forge.dirty = true;
             }
-            ForgeBtn::SetDepthMode(mode) => {
-                let id = forge.active_recipe_id();
-                let bg_rel = format!("plates/{id}_bg.png");
-                let fg_rel = format!("plates/{id}_fg.png");
-                let glb_rel = format!("models/{id}.glb");
-                let pom_rel = format!("plates/{id}.png");
-                match *mode {
-                    DepthCompareMode::TwoLayerDiorama => {
-                        if art.has_asset_file(&bg_rel) && art.has_asset_file(&fg_rel) {
-                            forge.chain.subject.mesh_path = None;
-                            forge.chain.subject.bg_plate_path = Some(bg_rel);
-                            forge.chain.subject.plate_path = Some(fg_rel);
-                            forge.chain.subject.fg_cutout = true;
-                            forge.chain.subject.scene_plate = false;
-                            forge.chain.subject.yaw = 0.0;
-                            forge.chain.subject.pitch = 0.0;
-                            forge.chain.subject.scale = 1.0;
-                            forge.chain.subject.pan_x = 0.0;
-                            forge.chain.subject.pan_y = 0.0;
-                            forge.chain.world.backlight = 0.0;
-                            forge.chain.light.crush = if id == "knight" { 0.22 } else { 0.18 };
-                            forge.chain.light.rim = if id == "knight" { 0.75 } else { 0.90 };
-                            forge.session = art.make_forge_session(&forge.chain);
-                            forge.dirty = true;
-                            forge.status_msg = format!("Option A (2-Layer Diorama) active on {id}");
-                        } else {
-                            forge.status_msg = format!("No 2-layer assets yet for {id} (try Knight or Captain)");
-                        }
-                    }
-                    DepthCompareMode::Mesh3dPlusBg => {
-                        if art.has_asset_file(&glb_rel) {
-                            forge.chain.subject.mesh_path = Some(glb_rel);
-                            forge.chain.subject.plate_path = None;
-                            forge.chain.subject.bg_plate_path =
-                                art.has_asset_file(&bg_rel).then_some(bg_rel);
-                            forge.chain.subject.fg_cutout = false;
-                            forge.chain.subject.scene_plate = false;
-                            forge.chain.subject.yaw = 0.0;
-                            forge.chain.subject.pitch = 0.0;
-                            if id == "knight" {
-                                forge.chain.subject.scale = 1.08;
-                                forge.chain.subject.pan_x = 0.56;
-                                forge.chain.subject.pan_y = 0.14;
-                                // Backlit monolith: pitch-black front silhouette + golden sun rim from behind
-                                forge.chain.world.backlight = 1.05;
-                                forge.chain.light.lx = 0.08;
-                                forge.chain.light.ly = 0.22;
-                                forge.chain.light.crush = 0.68;
-                                forge.chain.light.rim = 1.45;
-                            } else if id == "captain" {
-                                forge.chain.subject.scale = 1.42;
-                                forge.chain.subject.pan_x = -0.32;
-                                forge.chain.subject.pan_y = 0.36;
-                                // Side-lit golden armor: dark ink shadow left, sharp warm firelight right
-                                forge.chain.world.backlight = 0.55;
-                                forge.chain.light.lx = 0.88;
-                                forge.chain.light.ly = 0.45;
-                                forge.chain.light.crush = 0.34;
-                                forge.chain.light.rim = 1.25;
-                            } else {
-                                forge.chain.subject.scale = 1.0;
-                                forge.chain.subject.pan_x = 0.0;
-                                forge.chain.subject.pan_y = 0.0;
-                            }
-                            forge.session = art.make_forge_session(&forge.chain);
-                            forge.dirty = true;
-                            forge.status_msg = format!("Option B (Real 3D .glb + Clean BG) active on {id}");
-                        } else {
-                            forge.status_msg = format!("No 3D .glb yet for {id} (try Knight or Captain)");
-                        }
-                    }
-                    DepthCompareMode::OneLayerPom => {
-                        if art.has_asset_file(&pom_rel) {
-                            forge.chain.subject.mesh_path = None;
-                            forge.chain.subject.bg_plate_path = None;
-                            forge.chain.subject.plate_path = Some(pom_rel);
-                            forge.chain.subject.fg_cutout = false;
-                            forge.chain.subject.scene_plate = true;
-                            forge.chain.subject.yaw = 0.0;
-                            forge.chain.subject.pitch = 0.0;
-                            forge.chain.subject.scale = 1.0;
-                            forge.chain.subject.pan_x = 0.0;
-                            forge.chain.subject.pan_y = 0.0;
-                            forge.chain.world.backlight = 0.0;
-                            forge.chain.light.crush = if id == "knight" { 0.22 } else { 0.18 };
-                            forge.chain.light.rim = if id == "knight" { 0.75 } else { 0.90 };
-                            forge.session = art.make_forge_session(&forge.chain);
-                            forge.dirty = true;
-                            forge.status_msg = format!("1-Layer POM baseline active on {id}");
-                        } else {
-                            forge.status_msg = format!("No 1-layer scene plate for {id}");
-                        }
-                    }
-                }
-            }
             ForgeBtn::StepCard(delta) => {
                 let matches: Vec<usize> = forge
                     .cards
@@ -1960,9 +1809,7 @@ pub fn handle_forge_input(
                 let mut starter = color_starter_chain(prim_id, sec_id, None);
                 starter.subject.mesh_path = forge.chain.subject.mesh_path.clone();
                 starter.subject.plate_path = forge.chain.subject.plate_path.clone();
-                starter.subject.bg_plate_path = forge.chain.subject.bg_plate_path.clone();
                 starter.subject.scene_plate = forge.chain.subject.scene_plate;
-                starter.subject.fg_cutout = forge.chain.subject.fg_cutout;
                 forge.chain = starter;
                 forge.active_patch = None;
                 forge.active_distort = 0;
@@ -2043,15 +1890,11 @@ pub fn handle_forge_input(
                 if let Some(p) = forge.patches.get(*idx).cloned() {
                     let prev_mesh = forge.chain.subject.mesh_path.clone();
                     let prev_plate = forge.chain.subject.plate_path.clone();
-                    let prev_bg = forge.chain.subject.bg_plate_path.clone();
                     let prev_scene = forge.chain.subject.scene_plate;
-                    let prev_fg = forge.chain.subject.fg_cutout;
                     forge.chain = p.chain;
                     forge.chain.subject.mesh_path = prev_mesh;
                     forge.chain.subject.plate_path = prev_plate;
-                    forge.chain.subject.bg_plate_path = prev_bg;
                     forge.chain.subject.scene_plate = prev_scene;
-                    forge.chain.subject.fg_cutout = prev_fg;
                     forge.active_patch = Some(*idx);
                     forge.active_distort = 0;
                     forge.dirty = true;
@@ -2506,15 +2349,15 @@ pub fn update_forge_ui(
         let t0 = Instant::now();
         let mut chain = forge.chain.clone();
         if forge.hover_tilt.length_squared() > 0.0004 {
-            let (yg, pg) = if chain.subject.mesh_path.is_some() {
-                (11.0, 7.0)
+            let (yg, pg) = if chain.subject.scene_plate {
+                (8.0, 5.5)
             } else {
-                (9.5, 6.5)
+                (11.0, 7.5)
             };
             chain.subject.yaw = (chain.subject.yaw + forge.hover_tilt.x * yg).clamp(-75.0, 75.0);
             chain.subject.pitch = (chain.subject.pitch + forge.hover_tilt.y * pg).clamp(-45.0, 45.0);
-            chain.light.lx = (chain.light.lx + forge.hover_tilt.x * 0.18).clamp(-1.05, 1.05);
-            chain.light.ly = (chain.light.ly - forge.hover_tilt.y * 0.14).clamp(-1.05, 1.05);
+            chain.light.lx = (chain.light.lx + forge.hover_tilt.x * 0.22).clamp(-1.05, 1.05);
+            chain.light.ly = (chain.light.ly - forge.hover_tilt.y * 0.16).clamp(-1.05, 1.05);
         }
         let inspect = forge.inspect_normals;
         let (rgba, tris) = if inspect {
@@ -2575,15 +2418,11 @@ pub fn update_forge_ui(
     };
     let saved_tag = if is_saved { "Saved" } else { "Draft" };
     let src_info = if forge.session.has_relief_plate() {
-        if forge.chain.subject.fg_cutout {
-            "2-layer diorama".to_string()
-        } else if forge.chain.subject.scene_plate {
-            "1-layer POM".to_string()
+        if forge.chain.subject.scene_plate {
+            "2.5D POM".to_string()
         } else {
             "2.5D plate".to_string()
         }
-    } else if forge.session.has_bg_plate() {
-        format!("3D {} tris + BG", forge.last_tris)
     } else {
         format!("{} tris", forge.last_tris)
     };
@@ -2789,7 +2628,6 @@ pub fn update_forge_ui(
                 n.display = want;
             }
         }
-        let active_depth = forge.current_depth_mode();
         let active = match btn {
             ForgeBtn::SetFilter(f) => *f == forge.filter,
             ForgeBtn::SelectCard(i) => forge.active_aura.is_none() && *i == forge.card_idx,
@@ -2802,7 +2640,6 @@ pub fn update_forge_ui(
             ForgeBtn::Ramp(id) => forge.chain.grade.ramp == *id,
             ForgeBtn::Inspect => forge.inspect_normals,
             ForgeBtn::ToggleCardZoom => forge.card_zoom,
-            ForgeBtn::SetDepthMode(dm) => active_depth == Some(*dm),
             ForgeBtn::SelectDistort(i) => *i == forge.active_distort && *i < forge.chain.distort.len(),
             _ => false,
         };

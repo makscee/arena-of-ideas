@@ -217,9 +217,20 @@ def image_to_scene_plate(
     if depth_map is not None and depth_map.is_file():
         d_src = Image.open(depth_map).convert("L").resize((width, height), Image.Resampling.LANCZOS)
         depth = np.asarray(d_src, dtype=np.float32) / 255.0
-        # Slight smoothing preserves sharp figure silhouettes while avoiding jagged 1px stairsteps
-        depth_n = box_blur(depth, 2)
-        relief_h = 0.68 * depth_n + 0.32 * lum_relief
+        # Compute normals from cliff-clamped depth gradients + multi-scale luminance relief so
+        # interior armor bevels, folds, and helmets get crisp 3D shading without fake blown-out
+        # normals along foreground-to-background silhouette depth cliffs!
+        depth_smooth = box_blur(depth, 3)
+        dy_d, dx_d = np.gradient(depth_smooth)
+        d_mag = np.hypot(dx_d, dy_d)
+        # Smoothly attenuate depth gradient wherever |grad(depth)| > 0.045 (silhouette cliff!)
+        cliff_atten = np.exp(-((d_mag / 0.045) ** 2))
+        dx_d_clean = np.clip(dx_d * cliff_atten, -0.025, 0.025)
+        dy_d_clean = np.clip(dy_d * cliff_atten, -0.025, 0.025)
+
+        dy_l, dx_l = np.gradient(lum_relief)
+        dx = 0.45 * dx_d_clean + 0.55 * dx_l
+        dy = 0.45 * dy_d_clean + 0.55 * dy_l
     else:
         dy0, dx0 = np.gradient(lum_relief)
         yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
@@ -229,12 +240,11 @@ def image_to_scene_plate(
         depth = box_blur(
             np.clip(0.18 + 0.42 * y_grad + 0.26 * center_w + 0.24 * edge_density, 0.05, 1.0), 10
         )
-        relief_h = lum_relief
+        dy, dx = np.gradient(lum_relief)
 
     # Smooth multi-scale relief normals for interactive Lamp Orb + tilt specular sweep
-    dy, dx = np.gradient(relief_h)
-    nx = -dx * relief * 18.0
-    ny = dy * relief * 18.0
+    nx = -dx * relief * 20.0
+    ny = dy * relief * 20.0
     nz = np.ones_like(nx)
     nlen = np.sqrt(nx * nx + ny * ny + nz * nz) + 1e-6
     nx /= nlen
@@ -252,90 +262,20 @@ def image_to_scene_plate(
     print(f"Wrote scene plate {out_path} ({width}x{height}, {src_tag}, mean lum {float(lum.mean()):.2f})")
 
 
-def image_to_fg_cutout_plate(
-    in_path: Path,
-    out_path: Path,
-    width: int = 516,
-    height: int = 332,
-    relief: float = 2.6,
-    sat_dip: float = 0.0,
-    depth_map: Path | None = None,
-) -> None:
-    """Convert an RGBA foreground cutout into a 2-layer diorama foreground plate
-    (R=fg_lum, G=nx, B=ny, A=smooth_alpha) for Portrait Forge v2 (`fg_cutout: true`)."""
-    src = Image.open(in_path).convert("RGBA")
-    if src.size != (width, height):
-        tar = width / float(height)
-        sar = src.width / float(src.height)
-        if sar > tar:
-            nw = max(1, int(round(src.height * tar)))
-            left = (src.width - nw) // 2
-            src = src.crop((left, 0, left + nw, src.height))
-        else:
-            nh = max(1, int(round(src.width / tar)))
-            top = (src.height - nh) // 2
-            src = src.crop((0, top, src.width, top + nh))
-        src = src.resize((width, height), Image.Resampling.LANCZOS)
-
-    arr = np.asarray(src, dtype=np.float32) / 255.0
-    rgb = arr[:, :, :3]
-    alpha = arr[:, :, 3]
-    lum = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
-    if sat_dip > 0.0:
-        sat = np.max(rgb, axis=2) - np.min(rgb, axis=2)
-        lum = np.clip(lum - np.clip((sat - 0.14) * sat_dip, 0.0, 0.16), 0.0, 1.0)
-
-    fg_bool = alpha > 0.12
-    pillow = approx_inside_distance(fg_bool)
-    macro = box_blur(lum, 7)
-    mid = box_blur(lum, 3)
-    fine = box_blur(lum, 1)
-    lum_relief = 0.45 * macro + 0.35 * mid + 0.20 * fine
-
-    if depth_map is not None and depth_map.is_file():
-        d_src = Image.open(depth_map).convert("L").resize((width, height), Image.Resampling.LANCZOS)
-        depth = np.asarray(d_src, dtype=np.float32) / 255.0
-        relief_h = fg_bool.astype(np.float32) * (0.42 * pillow + 0.36 * box_blur(depth, 2) + 0.22 * lum_relief)
-    else:
-        relief_h = fg_bool.astype(np.float32) * (0.48 * pillow + 0.52 * lum_relief)
-
-    dy, dx = np.gradient(relief_h)
-    nx = -dx * relief * 18.0
-    ny = dy * relief * 18.0
-    nz = np.ones_like(nx)
-    nlen = np.sqrt(nx * nx + ny * ny + nz * nz) + 1e-6
-    nx /= nlen
-    ny /= nlen
-
-    out = np.zeros((height, width, 4), dtype=np.uint8)
-    out[:, :, 0] = np.clip(lum * 255.0, 0, 255).astype(np.uint8)
-    out[:, :, 1] = np.clip((nx * 0.5 + 0.5) * 255.0, 0, 255).astype(np.uint8)
-    out[:, :, 2] = np.clip((ny * 0.5 + 0.5) * 255.0, 0, 255).astype(np.uint8)
-    out[:, :, 3] = np.clip(alpha * 255.0, 0, 255).astype(np.uint8)
-
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    Image.fromarray(out, mode="RGBA").save(out_path, optimize=True)
-    print(f"Wrote fg cutout plate {out_path} ({width}x{height}, coverage {100.0*float(fg_bool.mean()):.1f}%)")
-
-
 def main() -> None:
     ap = argparse.ArgumentParser(description="Convert concept art image into Forge 2.5D relief plate PNG")
     ap.add_argument("input", type=Path, help="Input concept image (PNG/JPG/WebP)")
     ap.add_argument("output", type=Path, help="Output plate PNG path (e.g. assets/plates/knight.png)")
-    ap.add_argument("--mode", choices=("cutout", "scene", "fg"), default="cutout", help="Plate packing mode")
+    ap.add_argument("--mode", choices=("cutout", "scene"), default="cutout", help="Plate packing mode")
     ap.add_argument("--width", type=int, default=516)
     ap.add_argument("--height", type=int, default=332)
     ap.add_argument("--bg-thresh", type=float, default=6.0, help="Border flood-fill black threshold (cutout mode)")
     ap.add_argument("--relief", type=float, default=2.6, help="Normal relief strength")
-    ap.add_argument("--sat-dip", type=float, default=0.0, help="Dip saturated ochre/sun tones in scene/fg mode")
+    ap.add_argument("--sat-dip", type=float, default=0.0, help="Dip saturated ochre/sun tones in scene mode")
     ap.add_argument("--depth-map", type=Path, default=None, help="Optional grayscale depth map PNG (bright=near)")
     args = ap.parse_args()
     if args.mode == "scene":
         image_to_scene_plate(
-            args.input, args.output, args.width, args.height, args.relief, args.sat_dip, args.depth_map
-        )
-    elif args.mode == "fg":
-        image_to_fg_cutout_plate(
             args.input, args.output, args.width, args.height, args.relief, args.sat_dip, args.depth_map
         )
     else:
