@@ -311,6 +311,7 @@ pub enum ForgeBtn {
     Close,
     Save,
     Inspect,
+    ToggleCardZoom,
     ResetPose,
     ColorStarter,
     SetFilter(ForgeFilter),
@@ -333,6 +334,12 @@ pub struct ForgeOverlayRoot;
 
 #[derive(Component)]
 pub struct ForgeHeroWell;
+
+#[derive(Component)]
+pub struct ForgeStageSplit;
+
+#[derive(Component)]
+pub struct ForgeZoomCardWell;
 
 #[derive(Component)]
 pub struct ForgeLampPad;
@@ -395,6 +402,8 @@ pub struct ForgeStudio {
     pub chain: ForgeChain,
     pub active_distort: usize,
     pub inspect_normals: bool,
+    pub card_zoom: bool,
+    pub hover_tilt: Vec2,
     pub dirty: bool,
     pub card_chrome_dirty: bool,
     pub status_msg: String,
@@ -494,6 +503,8 @@ pub fn setup_forge_ui(
         chain: initial_chain,
         active_distort: 0,
         inspect_normals: false,
+        card_zoom: false,
+        hover_tilt: Vec2::ZERO,
         dirty: true,
         card_chrome_dirty: true,
         status_msg: "Drag portrait to orbit · Drag bars or lamp pad to sculpt · F toggles Forge"
@@ -825,6 +836,7 @@ pub fn setup_forge_ui(
                             })
                             .with_children(|actions| {
                                 spawn_pill(actions, ForgeBtn::ColorStarter, "Color Preset");
+                                spawn_pill(actions, ForgeBtn::ToggleCardZoom, "Zoom Card (Z)");
                                 spawn_pill(actions, ForgeBtn::Inspect, "Normals");
                                 spawn_pill(actions, ForgeBtn::ResetPose, "Reset");
                                 spawn_pill(actions, ForgeBtn::Save, "Save JSON");
@@ -882,7 +894,7 @@ pub fn setup_forge_ui(
                             ..default()
                         })
                         .with_children(|body| {
-                            // LEFT STAGE COLUMN
+                            // LEFT STAGE COLUMN (Split Portrait+Tabletop OR Close-Up Interactive Card Zoom)
                             body.spawn(Node {
                                 width: Val::Px(640.0),
                                 height: Val::Percent(100.0),
@@ -891,94 +903,147 @@ pub fn setup_forge_ui(
                                 ..default()
                             })
                             .with_children(|stage| {
-                                // Hero 516x332 interactive canvas
+                                // CLOSE-UP INTERACTIVE CARD STAGE (toggled via Zoom Card / Z / clicking card preview)
                                 stage
                                     .spawn((
                                         Button,
-                                        ForgeHeroWell,
+                                        ForgeZoomCardWell,
                                         Node {
-                                            width: Val::Px(640.0),
-                                            height: Val::Px(412.0),
-                                            padding: Val::Px(5.0).into(),
-                                            border: UiRect::all(Val::Px(1.0)),
-                                            border_radius: BorderRadius::all(Val::Px(6.0)),
+                                            display: Display::None,
+                                            width: Val::Percent(100.0),
+                                            flex_grow: 1.0,
+                                            flex_direction: FlexDirection::Column,
                                             justify_content: JustifyContent::Center,
                                             align_items: AlignItems::Center,
-                                            flex_shrink: 0.0,
+                                            row_gap: Val::Px(8.0),
+                                            padding: UiRect::all(Val::Px(10.0)),
+                                            border: UiRect::all(Val::Px(1.0)),
+                                            border_radius: BorderRadius::all(Val::Px(6.0)),
                                             ..default()
                                         },
                                         BackgroundColor(c_well),
                                         BorderColor::all(c_brass_dim),
                                     ))
-                                    .with_children(|well| {
-                                        well.spawn((
-                                            ImageNode::new(portrait_img.clone()),
+                                    .with_children(|zoom| {
+                                        zoom.spawn((
+                                            ImageNode::new(card_img.clone()),
                                             Node {
-                                                width: Val::Percent(100.0),
-                                                height: Val::Percent(100.0),
+                                                width: Val::Px(536.0),
+                                                height: Val::Px(750.0),
                                                 ..default()
                                             },
                                         ));
+                                        zoom.spawn((
+                                            Text::new("Hover across card for live 3D depth parallax · Press Z or click Zoom Card to exit"),
+                                            fonts.font(&fonts.serif_regular, 11.5),
+                                            TextColor(c_ink_mid),
+                                        ));
                                     });
 
-                                // Bottom left: Live Card Frame + Signal Chain & Distort Stacker
+                                // SPLIT STAGE: Hero 516x332 canvas + Tabletop Card & Signal Chain
                                 stage
-                                    .spawn(Node {
-                                        width: Val::Percent(100.0),
-                                        flex_grow: 1.0,
-                                        min_height: Val::Px(0.0),
-                                        column_gap: Val::Px(8.0),
-                                        ..default()
-                                    })
-                                    .with_children(|bot| {
-                                        // Real 640x896 game card preview
-                                        bot.spawn((
-                                            Node {
-                                                width: Val::Px(246.0),
-                                                height: Val::Percent(100.0),
-                                                padding: UiRect::all(Val::Px(6.0)),
-                                                border: UiRect::all(Val::Px(1.0)),
-                                                border_radius: BorderRadius::all(Val::Px(6.0)),
-                                                justify_content: JustifyContent::Center,
-                                                align_items: AlignItems::Center,
-                                                flex_shrink: 0.0,
-                                                ..default()
-                                            },
-                                            BackgroundColor(c_plate_hi),
-                                            BorderColor::all(c_line),
-                                        ))
-                                        .with_children(|slot| {
-                                            slot.spawn((
-                                                ImageNode::new(card_img.clone()),
+                                    .spawn((
+                                        ForgeStageSplit,
+                                        Node {
+                                            width: Val::Percent(100.0),
+                                            flex_grow: 1.0,
+                                            min_height: Val::Px(0.0),
+                                            flex_direction: FlexDirection::Column,
+                                            row_gap: Val::Px(8.0),
+                                            ..default()
+                                        },
+                                    ))
+                                    .with_children(|split| {
+                                        // Hero 516x332 interactive canvas
+                                        split
+                                            .spawn((
+                                                Button,
+                                                ForgeHeroWell,
                                                 Node {
-                                                    width: Val::Px(224.0),
-                                                    height: Val::Px(314.0),
+                                                    width: Val::Px(640.0),
+                                                    height: Val::Px(412.0),
+                                                    padding: Val::Px(5.0).into(),
+                                                    border: UiRect::all(Val::Px(1.0)),
+                                                    border_radius: BorderRadius::all(Val::Px(6.0)),
+                                                    justify_content: JustifyContent::Center,
+                                                    align_items: AlignItems::Center,
+                                                    flex_shrink: 0.0,
                                                     ..default()
                                                 },
-                                            ));
-                                        });
+                                                BackgroundColor(c_well),
+                                                BorderColor::all(c_brass_dim),
+                                            ))
+                                            .with_children(|well| {
+                                                well.spawn((
+                                                    ImageNode::new(portrait_img.clone()),
+                                                    Node {
+                                                        width: Val::Percent(100.0),
+                                                        height: Val::Percent(100.0),
+                                                        ..default()
+                                                    },
+                                                ));
+                                            });
 
-                                        // Signal Chain & Stackable Distort Adder
-                                        bot.spawn((
-                                            Node {
+                                        // Bottom left: Live Card Frame (click to zoom!) + Signal Chain
+                                        split
+                                            .spawn(Node {
+                                                width: Val::Percent(100.0),
                                                 flex_grow: 1.0,
-                                                height: Val::Percent(100.0),
-                                                flex_direction: FlexDirection::Column,
-                                                row_gap: Val::Px(9.0),
-                                                padding: UiRect::all(Val::Px(10.0)),
-                                                border: UiRect::all(Val::Px(1.0)),
-                                                border_radius: BorderRadius::all(Val::Px(6.0)),
+                                                min_height: Val::Px(0.0),
+                                                column_gap: Val::Px(8.0),
                                                 ..default()
-                                            },
-                                            BackgroundColor(c_plate_hi),
-                                            BorderColor::all(c_line),
-                                        ))
-                                        .with_children(|sig| {
-                                            sig.spawn((
-                                                Text::new("SIGNAL CHAIN · 3D PREFIX CACHED"),
-                                                fonts.font(&fonts.serif_bold, 11.5),
-                                                TextColor(c_brass),
-                                            ));
+                                            })
+                                            .with_children(|bot| {
+                                                // Real 640x896 game card preview (clickable to zoom up close!)
+                                                bot.spawn((
+                                                    Button,
+                                                    ForgeBtn::ToggleCardZoom,
+                                                    Node {
+                                                        width: Val::Px(246.0),
+                                                        height: Val::Percent(100.0),
+                                                        padding: UiRect::all(Val::Px(6.0)),
+                                                        border: UiRect::all(Val::Px(1.0)),
+                                                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                                                        justify_content: JustifyContent::Center,
+                                                        align_items: AlignItems::Center,
+                                                        flex_shrink: 0.0,
+                                                        ..default()
+                                                    },
+                                                    BackgroundColor(c_plate_hi),
+                                                    BorderColor::all(c_line),
+                                                ))
+                                                .with_children(|slot| {
+                                                    slot.spawn((
+                                                        ImageNode::new(card_img.clone()),
+                                                        Node {
+                                                            width: Val::Px(224.0),
+                                                            height: Val::Px(314.0),
+                                                            ..default()
+                                                        },
+                                                    ));
+                                                });
+
+                                                // Signal Chain & Stackable Distort Adder
+                                                bot.spawn((
+                                                    Node {
+                                                        flex_grow: 1.0,
+                                                        height: Val::Percent(100.0),
+                                                        flex_direction: FlexDirection::Column,
+                                                        row_gap: Val::Px(9.0),
+                                                        padding: UiRect::all(Val::Px(10.0)),
+                                                        border: UiRect::all(Val::Px(1.0)),
+                                                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                                                        ..default()
+                                                    },
+                                                    BackgroundColor(c_plate_hi),
+                                                    BorderColor::all(c_line),
+                                                ))
+                                                .with_children(|sig| {
+                                                    sig.spawn((
+                                                        Text::new("SIGNAL CHAIN · 3D PREFIX CACHED"),
+                                                        fonts.font(&fonts.serif_bold, 11.5),
+                                                        TextColor(c_brass),
+                                                    ));
                                             sig.spawn((
                                                 ForgeChainText,
                                                 Text::new(
@@ -1043,6 +1108,7 @@ pub fn setup_forge_ui(
                                                 );
                                             });
                                         });
+                                    });
                                     });
                             });
 
@@ -1463,6 +1529,7 @@ pub fn handle_forge_input(
     mut art: ResMut<CardArtEngine>,
     btns: Query<(&Interaction, &ForgeBtn), Changed<Interaction>>,
     hero_q: Query<(&Interaction, &UiGlobalTransform, &ComputedNode), With<ForgeHeroWell>>,
+    zoom_q: Query<(&Interaction, &UiGlobalTransform, &ComputedNode), With<ForgeZoomCardWell>>,
     lamp_q: Query<(&Interaction, &UiGlobalTransform, &ComputedNode), With<ForgeLampPad>>,
     sliders_q: Query<(&Interaction, &ForgeSlider, &UiGlobalTransform, &ComputedNode)>,
 ) {
@@ -1478,6 +1545,11 @@ pub fn handle_forge_input(
             forge.open = true;
             forge.dirty = true;
         }
+    }
+    if forge.open && keys.just_pressed(KeyCode::KeyZ) {
+        forge.card_zoom = !forge.card_zoom;
+        forge.hover_tilt = Vec2::ZERO;
+        forge.dirty = true;
     }
     if forge.open && keys.just_pressed(KeyCode::Escape) {
         let id = forge.active_card().recipe_id.to_string();
@@ -1516,6 +1588,11 @@ pub fn handle_forge_input(
             }
             ForgeBtn::Inspect => {
                 forge.inspect_normals = !forge.inspect_normals;
+                forge.dirty = true;
+            }
+            ForgeBtn::ToggleCardZoom => {
+                forge.card_zoom = !forge.card_zoom;
+                forge.hover_tilt = Vec2::ZERO;
                 forge.dirty = true;
             }
             ForgeBtn::ResetPose => {
@@ -1865,6 +1942,34 @@ pub fn handle_forge_input(
         }
     }
 
+    // Interactive hover-tilt on the Close-Up Zoomed Card so moving the cursor over it
+    // rotates the portrait in live 3D depth parallax + Lamp Orb sheen (without mutating saved pose!)
+    if forge.card_zoom {
+        let mut target_tilt = Vec2::ZERO;
+        if let Some(cpos) = cursor
+            && let Ok((inter, gt, comp)) = zoom_q.single()
+            && *inter != Interaction::None
+            && let Some(uv) = node_uv(cpos, sf, gt, comp)
+        {
+            target_tilt = Vec2::new(
+                ((uv.x - 0.5) * 2.0).clamp(-1.0, 1.0),
+                ((uv.y - 0.5) * 2.0).clamp(-1.0, 1.0),
+            );
+        }
+        let next_tilt = forge.hover_tilt.lerp(target_tilt, 0.35);
+        if (next_tilt - forge.hover_tilt).length() > 0.008 {
+            forge.hover_tilt = if next_tilt.length() < 0.01 && target_tilt == Vec2::ZERO {
+                Vec2::ZERO
+            } else {
+                next_tilt
+            };
+            forge.dirty = true;
+        }
+    } else if forge.hover_tilt != Vec2::ZERO {
+        forge.hover_tilt = Vec2::ZERO;
+        forge.dirty = true;
+    }
+
     // Scroll wheel zoom on Hero well
     for ev in wheel.read() {
         if let Ok((inter, _, _)) = hero_q.single()
@@ -1891,6 +1996,8 @@ pub struct ForgeUiNodes<'w, 's> {
     drows_q: Query<'w, 's, (Entity, &'static ForgeDistortRow)>,
     leds_q: Query<'w, 's, (Entity, &'static ForgeBypassLed)>,
     btns_q: Query<'w, 's, (Entity, &'static ForgeBtn)>,
+    split_q: Query<'w, 's, Entity, With<ForgeStageSplit>>,
+    zoom_well_q: Query<'w, 's, Entity, With<ForgeZoomCardWell>>,
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -1947,10 +2054,34 @@ pub fn update_forge_ui(
         forge.dirty = true;
     }
 
+    // Toggle Left Stage between Split (Portrait + Tabletop) and Close-Up Interactive Card Zoom
+    if let Ok(e) = ui.split_q.single()
+        && let Ok(mut n) = nodes.get_mut(e)
+    {
+        let want = if forge.card_zoom { Display::None } else { Display::Flex };
+        if n.display != want {
+            n.display = want;
+        }
+    }
+    if let Ok(e) = ui.zoom_well_q.single()
+        && let Ok(mut n) = nodes.get_mut(e)
+    {
+        let want = if forge.card_zoom { Display::Flex } else { Display::None };
+        if n.display != want {
+            n.display = want;
+        }
+    }
+
     // Re-render portrait + preview card aperture (zero tabletop rebake until Save/Close!).
     if forge.dirty {
         let t0 = Instant::now();
-        let chain = forge.chain.clone();
+        let mut chain = forge.chain.clone();
+        if forge.hover_tilt.length_squared() > 0.0004 {
+            chain.subject.yaw = (chain.subject.yaw + forge.hover_tilt.x * 26.0).clamp(-75.0, 75.0);
+            chain.subject.pitch = (chain.subject.pitch + forge.hover_tilt.y * 18.0).clamp(-45.0, 45.0);
+            chain.light.lx = (chain.light.lx + forge.hover_tilt.x * 0.36).clamp(-1.05, 1.05);
+            chain.light.ly = (chain.light.ly - forge.hover_tilt.y * 0.28).clamp(-1.05, 1.05);
+        }
         let inspect = forge.inspect_normals;
         let (rgba, tris) = if inspect {
             (
@@ -2223,6 +2354,7 @@ pub fn update_forge_ui(
             ForgeBtn::WarpMode(wm) => matches!(active_d, Some(DistortNode::FieldWarp { mode, .. }) if mode == wm),
             ForgeBtn::Ramp(id) => forge.chain.grade.ramp == *id,
             ForgeBtn::Inspect => forge.inspect_normals,
+            ForgeBtn::ToggleCardZoom => forge.card_zoom,
             ForgeBtn::SelectDistort(i) => *i == forge.active_distort && *i < forge.chain.distort.len(),
             _ => false,
         };
