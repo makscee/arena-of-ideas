@@ -1269,6 +1269,11 @@ impl ForgeSession {
         self.relief_plate.is_some()
     }
 
+    pub fn render_tilted_rgba(&mut self, base: &ForgeChain, tilt: [f32; 2], time_s: f32) -> (&[u8], ForgeStats) {
+        let chain = apply_card_tilt(base, tilt);
+        self.render_rgba(&chain, time_s)
+    }
+
     pub fn render_rgba(&mut self, chain: &ForgeChain, time_s: f32) -> (&[u8], ForgeStats) {
         let rebuilt_3d = self.ensure_surface(chain, time_s);
         let rebuilt_world = self.ensure_world(&chain.world, time_s);
@@ -2663,6 +2668,28 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
             },
         },
     ]
+}
+
+/// Apply real 2.5D/3D diorama parallax + dynamic Lamp Orb sweep for card hover/inspect tilt.
+/// Shared between Native Bevy (`src/card_ui.rs`) and Browser WASM (`WasmForgeSession`) so both
+/// render bit-identical tilted portraits. Quantized cleanly so resting cards hit the cached 3D
+/// SurfaceBuf at ~1ms.
+pub fn apply_card_tilt(base: &ForgeChain, tilt: [f32; 2]) -> ForgeChain {
+    let mut chain = base.clone();
+    let (yaw_gain, pitch_gain) = if base.subject.scene_plate {
+        (8.0, 5.5)
+    } else {
+        (11.0, 7.5)
+    };
+    let ty = (tilt[0] * yaw_gain).clamp(-12.0, 12.0);
+    let tp = (tilt[1] * pitch_gain).clamp(-8.5, 8.5);
+    if ty.abs() > 0.12 || tp.abs() > 0.12 {
+        chain.subject.yaw += (ty * 4.0).round() * 0.25;
+        chain.subject.pitch += (tp * 4.0).round() * 0.25;
+        chain.light.lx = (chain.light.lx + tilt[0] * 0.22).clamp(-1.05, 1.05);
+        chain.light.ly = (chain.light.ly - tilt[1] * 0.16).clamp(-1.05, 1.05);
+    }
+    chain
 }
 
 #[cfg(test)]

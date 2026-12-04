@@ -384,6 +384,7 @@ impl WasmCardStudio {
 #[wasm_bindgen]
 pub struct WasmForgeSession {
     session: forge::ForgeSession,
+    active_chain: Option<forge::ForgeChain>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -398,7 +399,43 @@ impl WasmForgeSession {
         };
         Ok(WasmForgeSession {
             session: forge::ForgeSession::new(tokens),
+            active_chain: None,
         })
+    }
+
+    pub fn portrait_width(&self) -> u32 {
+        forge::FORGE_W as u32
+    }
+
+    pub fn portrait_height(&self) -> u32 {
+        forge::FORGE_H as u32
+    }
+
+    pub fn set_relief_plate_png(&mut self, png_bytes: &[u8]) -> Result<(), JsValue> {
+        let plate = forge::ForgeReliefPlate::from_png_bytes(png_bytes)
+            .map_err(|e| JsValue::from_str(&format!("relief plate png: {e}")))?;
+        self.session.set_relief_plate(plate);
+        Ok(())
+    }
+
+    pub fn clear_relief_plate(&mut self) {
+        self.session.clear_custom_mesh();
+    }
+
+    pub fn set_chain(&mut self, chain_json: &str) -> Result<(), JsValue> {
+        let chain: forge::ForgeChain = serde_json::from_str(chain_json)
+            .map_err(|e| JsValue::from_str(&format!("chain_json: {e}")))?;
+        self.active_chain = Some(chain);
+        Ok(())
+    }
+
+    pub fn render_tilted(&mut self, tilt_x: f32, tilt_y: f32) -> Result<Vec<u8>, JsValue> {
+        let chain = self
+            .active_chain
+            .as_ref()
+            .ok_or_else(|| JsValue::from_str("call set_chain first"))?;
+        let (rgba, _stats) = self.session.render_tilted_rgba(chain, [tilt_x, tilt_y], 0.0);
+        Ok(rgba.to_vec())
     }
 
     pub fn reaper_patches_json(&self) -> String {
