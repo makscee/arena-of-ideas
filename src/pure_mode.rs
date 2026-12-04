@@ -224,6 +224,7 @@ pub fn fusion_partners_for(name: &str) -> Vec<(&'static str, &'static str)> {
 }
 
 /// Fusion tier rule: `max(tier_a, tier_b) + 1`.
+#[allow(dead_code)] // verified in unit tests & consumed by Slice 3 engine
 pub fn fusion_tier(a: Tier, b: Tier) -> u8 {
     tier_num(a).max(tier_num(b)) + 1
 }
@@ -353,6 +354,7 @@ pub struct GhostBoard {
 }
 
 impl GhostBoard {
+    #[allow(dead_code)] // verified in unit tests & HUD
     pub fn budget_used(&self, defs: &[CardDef]) -> u32 {
         self.lanes
             .iter()

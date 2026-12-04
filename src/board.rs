@@ -35,7 +35,7 @@ pub const CARD_W: f32 = LANE_W / PX_PER_UNIT;
 pub const CARD_H: f32 = CARD_W * 7.0 / 5.0;
 
 /// How far each buried (`below`) unit peeks downward beneath the card above it (design px).
-pub const PEEK: f32 = 24.0;
+pub const PEEK: f32 = 20.0;
 pub const PEEK_PREP: f32 = 22.0;
 /// Buried cards peeking below Top before collapsing under a clickable `+N below` cap.
 pub const SHOWN_BURIED: usize = 2;
@@ -231,6 +231,7 @@ pub struct Board {
     pub drop_lane: Option<usize>,
     pub drop_target: Option<DropTarget>,
     pending_fuse: Option<(Entity, Entity)>,
+    pending_awaken_checks: Vec<usize>,
     /// Pure Mode ordered player Hand (up to `MAX_HAND` = 10).
     pub you_hand: Vec<Entity>,
     /// Pure Mode ordered player lane stacks (bottom → top, unlimited depth).
@@ -286,6 +287,7 @@ impl Board {
             drop_lane: None,
             drop_target: None,
             pending_fuse: None,
+            pending_awaken_checks: Vec::new(),
             you_hand: Vec::new(),
             you_lanes: Default::default(),
             shop_entities: [None; SHOP_SLOTS],
@@ -321,9 +323,12 @@ impl Board {
         self.hint = Some((text.into(), 3.2));
     }
 
-    /// A card def by the name the engine uses (strip leading `"★ "` for Awoken names).
+    /// A card def by the name the engine uses (strip leading `"★ "` or `"Awoken "` for Awoken names).
     pub fn def_named(&self, name: &str) -> Option<&CardDef> {
-        let clean = name.strip_prefix("★ ").unwrap_or(name);
+        let clean = name
+            .strip_prefix("★ ")
+            .or_else(|| name.strip_prefix("Awoken "))
+            .unwrap_or(name);
         self.defs
             .iter()
             .chain(&self.tokens)
@@ -497,8 +502,10 @@ struct NewCard<'a> {
     hp: i32,
     pure_prep: bool,
     hand_count: usize,
-    /// A summon: tied to its engine unit, dropped onto its stack from above.
-    summon: Option<UnitId>,
+    /// Battle unit id bound to this card (pre-placed enemy ghost or mid-battle summon).
+    unit: Option<UnitId>,
+    /// True only for mid-battle summoned tokens (dropped from above, despawned after fight).
+    is_summon: bool,
 }
 
 impl CardSpawner<'_, '_> {
@@ -524,9 +531,10 @@ impl CardSpawner<'_, '_> {
         });
         let home = to_world(c.slot.design_pos(TRAY_COUNT, c.hand_count, c.pure_prep));
         let base_scale = c.slot.scale(c.pure_prep);
-        let (start_z, start_scale) = match c.summon {
-            Some(_) => (DRAG_Z, 1.18),
-            None => (REST_Z + c.layer, base_scale),
+        let (start_z, start_scale) = if c.is_summon {
+            (DRAG_Z, 1.18)
+        } else {
+            (REST_Z + c.layer, base_scale)
         };
         let shadow_entity = self
             .commands
@@ -551,8 +559,8 @@ impl CardSpawner<'_, '_> {
                     pwr: c.pwr,
                     hp: c.hp,
                     alive: true,
-                    unit: c.summon,
-                    summoned: c.summon.is_some(),
+                    unit: c.unit,
+                    summoned: c.is_summon,
                     copied: c.copied.is_some(),
                     copied_idea: c.copied.cloned(),
                     pwr_buffed: c.awoken,
@@ -566,7 +574,7 @@ impl CardSpawner<'_, '_> {
                     energy: 0.0,
                     flash: 0.0,
                     shake: 0.0,
-                    pulse: if c.summon.is_some() { 1.0 } else { 0.0 },
+                    pulse: if c.is_summon { 1.0 } else { 0.0 },
                     smooth_velocity: Vec2::ZERO,
                     lunge: None,
                     is_dual,
@@ -695,7 +703,8 @@ fn spawn_shop_cards(spawner: &mut CardSpawner, meshes: &CardMeshes, board: &mut 
                 hp: def.hp as i32,
                 pure_prep: true,
                 hand_count: board.you_hand.len(),
-                summon: None,
+                unit: None,
+                is_summon: false,
             },
         );
         board.shop_entities[slot_idx] = Some(entity);
@@ -1270,7 +1279,8 @@ fn spawn_owned_card(
             hp: def.hp as i32 * mult,
             pure_prep: board.pure_prep(),
             hand_count: (board.you_hand.len() + 1).max(1),
-            summon: None,
+            unit: None,
+            is_summon: false,
         },
     );
     match target_lane {
@@ -1368,7 +1378,13 @@ pub fn apply_board_actions(
         spawner.commands.entity(e).despawn();
     }
 
-    // Resolve any Awoken + Awoken drag-to-fuse queued in `handle_board_input`.
+    // Process deferred Awaken checks & Awoken+Awoken fusions (runs after previous frame's
+    // Commands::spawn flushed so newly spawned cards are live in `cards` query).
+    let awaken_checks = std::mem::take(&mut board.pending_awaken_checks);
+    for def_idx in awaken_checks {
+        check_awaken(&mut spawner, &mut board, &mut cards, def_idx);
+    }
+
     if let Some((a, b)) = board.pending_fuse.take() {
         try_fuse_pair(&mut spawner, &meshes, &mut board, &mut cards, a, b);
     }
@@ -1397,10 +1413,9 @@ pub fn apply_board_actions(
                 let name = board.defs[def_idx].name;
                 spawn_owned_card(&mut spawner, &meshes, &mut board, def_idx, false, None);
                 sync_player_slots(&mut board, &mut cards);
-                if !check_awaken(&mut spawner, &mut board, &mut cards, def_idx) {
-                    let g = board.pure.gold;
-                    board.flash_hint(format!("Bought {name} (−{BUY_COST}g · {g}g left)"));
-                }
+                board.pending_awaken_checks.push(def_idx);
+                let g = board.pure.gold;
+                board.flash_hint(format!("Bought {name} (−{BUY_COST}g · {g}g left)"));
             }
             BoardAction::RerollShop if board.pure_prep() => {
                 let defs = board.defs.clone();
@@ -1435,9 +1450,8 @@ pub fn apply_board_actions(
                 let name = board.defs[def_idx].name;
                 spawn_owned_card(&mut spawner, &meshes, &mut board, def_idx, false, None);
                 sync_player_slots(&mut board, &mut cards);
-                if !check_awaken(&mut spawner, &mut board, &mut cards, def_idx) {
-                    board.flash_hint(format!("Discovered {name} → added to Hand"));
-                }
+                board.pending_awaken_checks.push(def_idx);
+                board.flash_hint(format!("Discovered {name} → added to Hand"));
             }
             BoardAction::ToggleChampion if board.pure.active => {
                 board.pure.champion_open = !board.pure.champion_open;
@@ -1731,10 +1745,10 @@ fn start_pure_fight(
     cards: &mut Query<(Entity, &mut BoardCard)>,
 ) {
     let mut you_team: StackedTeam = Default::default();
-    for lane in 0..LANES {
+    for (lane, lane_team) in you_team.iter_mut().enumerate() {
         for &entity in &board.you_lanes[lane] {
             if let Ok((_, card)) = cards.get(entity) {
-                you_team[lane].push(unit_spec_for(&board.defs[card.def], card.awoken));
+                lane_team.push(unit_spec_for(&board.defs[card.def], card.awoken));
             }
         }
     }
@@ -1743,14 +1757,41 @@ fn start_pure_fight(
         return;
     }
 
-    // Reveal this round's blind ghost (or Today's Champion on Round 12) right as Fight starts.
+    // Run deterministic Pure Mode battle first so we have exact UnitIds before spawning enemy cards.
     let ghost = opponent_for_round(&board.defs, board.pure.round);
     let enemy_team = ghost.to_stacked_team(&board.defs);
+    let fight = battle::fight_pure(&you_team, &enemy_team);
+    board.table = Table::new(&fight.events);
+    board.beats = replay::beats(&fight.events);
+    board.units.clear();
     board.enemy_lanes = Default::default();
-    for lane in 0..LANES {
-        for gu in &ghost.lanes[lane] {
+
+    // Collect Placed UnitIds per (side, lane) in bottom → top order.
+    let mut placed_ids: [[Vec<UnitId>; LANES]; 2] = Default::default();
+    for e in &fight.events[..replay::setup_len(&fight.events)] {
+        if let BattleEvent::Placed { unit, .. } = e {
+            placed_ids[side_idx(unit.side)][unit.lane].push(unit.id);
+        }
+    }
+
+    // Bind your existing BoardCard entities to their battle UnitIds.
+    for (lane, lane_ids) in placed_ids[0].iter().enumerate() {
+        for (idx, &uid) in lane_ids.iter().enumerate() {
+            if let Some(&entity) = board.you_lanes[lane].get(idx) {
+                board.units.insert(uid, entity);
+                if let Ok((_, mut c)) = cards.get_mut(entity) {
+                    c.unit = Some(uid);
+                }
+            }
+        }
+    }
+
+    // Reveal and spawn the Enemy ghost's cards directly with their assigned UnitIds (no deferred gap!).
+    for (lane, ghost_lane) in ghost.lanes.iter().enumerate() {
+        for (idx, gu) in ghost_lane.iter().enumerate() {
             let def = board.defs[gu.def_idx].clone();
             let mult = if gu.awoken { 2 } else { 1 };
+            let uid = placed_ids[1][lane].get(idx).copied();
             board.next_layer += 1;
             let ent = spawner.spawn(
                 meshes,
@@ -1767,36 +1808,14 @@ fn start_pure_fight(
                     hp: def.hp as i32 * mult,
                     pure_prep: false,
                     hand_count: 1,
-                    summon: None,
+                    unit: uid,
+                    is_summon: false,
                 },
             );
-            board.enemy_lanes[lane].push(ent);
-        }
-    }
-
-    let fight = battle::fight_pure(&you_team, &enemy_team);
-    board.table = Table::new(&fight.events);
-    board.beats = replay::beats(&fight.events);
-    board.units.clear();
-
-    // Map Placed events (in exact bottom → top lane order) to their BoardCard entities.
-    let mut lane_cursor = [[0usize; LANES]; 2];
-    for e in &fight.events[..replay::setup_len(&fight.events)] {
-        if let BattleEvent::Placed { unit, .. } = e {
-            let s = side_idx(unit.side);
-            let idx = lane_cursor[s][unit.lane];
-            lane_cursor[s][unit.lane] += 1;
-            let ent = if unit.side == Side::You {
-                board.you_lanes[unit.lane].get(idx).copied()
-            } else {
-                board.enemy_lanes[unit.lane].get(idx).copied()
-            };
-            if let Some(entity) = ent {
-                board.units.insert(unit.id, entity);
-                if let Ok((_, mut c)) = cards.get_mut(entity) {
-                    c.unit = Some(unit.id);
-                }
+            if let Some(uid) = uid {
+                board.units.insert(uid, ent);
             }
+            board.enemy_lanes[lane].push(ent);
         }
     }
 
@@ -1870,7 +1889,8 @@ fn load_preset(
                 hp: def.hp as i32,
                 pure_prep: false,
                 hand_count: 1,
-                summon: None,
+                unit: None,
+                is_summon: false,
             },
         );
     }
@@ -1896,7 +1916,8 @@ fn load_preset(
                 hp: def.hp as i32,
                 pure_prep: false,
                 hand_count: 1,
-                summon: None,
+                unit: None,
+                is_summon: false,
             },
         );
     }
@@ -1990,7 +2011,8 @@ fn setup_demo_awaken(
     spawn_owned_card(spawner, meshes, board, k, false, None);
     spawn_owned_card(spawner, meshes, board, k, false, None);
     sync_player_slots(board, cards);
-    check_awaken(spawner, board, cards, k);
+    // Checked next frame once Commands::spawn has flushed!
+    board.pending_awaken_checks.push(k);
 }
 
 fn setup_demo_fuse(
@@ -2005,12 +2027,13 @@ fn setup_demo_fuse(
     board.pure.jump_to_round(&defs, 4); // 7g, 5★ budget
     despawn_shop_cards(spawner, board, cards);
     spawn_shop_cards(spawner, meshes, board);
-    let a_name = if curated { "Knight" } else { "Knight" };
+    let a_name = "Knight";
     let b_name = if curated { "Archer" } else { "Dragon Egg" };
     let a = spawn_owned_card(spawner, meshes, board, def_by_name(&board.defs, a_name), true, Some(0));
     let b = spawn_owned_card(spawner, meshes, board, def_by_name(&board.defs, b_name), true, None);
     sync_player_slots(board, cards);
-    try_fuse_pair(spawner, meshes, board, cards, b, a);
+    // Resolved next frame once Commands::spawn has flushed!
+    board.pending_fuse = Some((b, a));
 }
 
 fn setup_demo_crown(
@@ -2419,7 +2442,8 @@ pub fn spawn_summons(
                 hp: s.hp,
                 pure_prep: false,
                 hand_count: 1,
-                summon: Some(s.unit),
+                unit: Some(s.unit),
+                is_summon: true,
             },
         );
         board.units.insert(s.unit, entity);

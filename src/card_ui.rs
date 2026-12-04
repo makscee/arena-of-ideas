@@ -195,14 +195,14 @@ fn build_unit_spec(
         None
     };
     let name = if awoken {
-        format!("★ {}", def.name)
+        format!("Awoken {}", def.name)
     } else {
         def.name.to_string()
     };
     let mut idea = to_rich_runs(def, copied);
     if awoken && copied.is_none() {
         idea.push(RichRun {
-            t: "\n★\u{00A0}AWOKEN · 2× stats · base ★ cost".to_string(),
+            t: "\nAWOKEN · 2× stats · base tier cost".to_string(),
             style: "power".to_string(),
             color: Some("gold".to_string()),
         });

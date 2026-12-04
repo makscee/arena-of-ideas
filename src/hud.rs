@@ -1565,10 +1565,10 @@ pub fn update_hud(
 
     // Battle HP bars (shown in Pure Mode)
     let bhp = board.current_battle_hp();
-    for s_idx in 0..2 {
+    for (s_idx, &raw_hp) in bhp.iter().enumerate() {
         set_vis(refs.battle_hp_row[s_idx], pure);
         if pure {
-            let hp = bhp[s_idx].clamp(0, STARTING_BATTLE_HP);
+            let hp = raw_hp.clamp(0, STARTING_BATTLE_HP);
             set_text(refs.battle_hp_text[s_idx], &format!("{hp} / {STARTING_BATTLE_HP} HP"));
             if let Ok(mut n) = nodes.get_mut(refs.battle_hp_fill[s_idx]) {
                 let pct = Val::Percent((hp as f32 / STARTING_BATTLE_HP as f32) * 100.0);
@@ -2013,7 +2013,7 @@ pub fn update_hud(
                 if pure && matches!(board.phase, Phase::Done(_)) {
                     if board.pure.run_over || board.pure.round >= MAX_ROUNDS {
                         set_text(*glyph, "↺");
-                        set_text(*label, "New Run");
+                        set_text(*label, "Play Again");
                     } else {
                         set_text(*glyph, "▶");
                         set_text(*label, "Next Round");

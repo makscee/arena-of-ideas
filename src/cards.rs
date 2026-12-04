@@ -719,6 +719,7 @@ impl CardDef {
 
 /// The walk's fixed enemy team, by index into `foundation_cards()`; lane 5 stays empty:
 /// Dual Wielder, Lich, Necromancer, Knight.
+#[allow(dead_code)] // referenced by legacy preset tests
 pub const ENEMY_TEAM: [Option<usize>; 5] = [Some(8), Some(10), Some(5), Some(0), None];
 
 #[cfg(test)]
