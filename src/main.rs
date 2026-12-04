@@ -13,6 +13,8 @@ mod presets;
 mod pure_mode;
 mod replay;
 mod rich_text;
+#[allow(dead_code)] // Pure Mode Battle & Run Engine (slice #29); wired into Bevy tabletop in slice #30 & Async PvP in slice #31
+mod run;
 
 use std::path::PathBuf;
 

@@ -28,7 +28,10 @@
 use std::collections::VecDeque;
 use std::fmt;
 
-use crate::layout::LANES;
+use serde::{Deserialize, Serialize};
+
+/// Number of lanes per side (strict 5-lane board).
+pub const LANES: usize = 5;
 
 /// Queued resolutions one step (start of battle, a round start, a strike) may run before the
 /// rest is dropped with [`BattleEvent::ChainCapped`]. Stops in-step loops such as a copy that
@@ -44,11 +47,36 @@ pub const MAX_ROUNDS: u32 = 30;
 /// Starting Battle HP per side in Pure Mode (games#26).
 pub const STARTING_BATTLE_HP: i32 = 10;
 
+/// Configuration for a Pure Mode 5-lane battle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PureConfig {
+    /// Per-fight Battle HP each side starts with (default `10`).
+    pub starting_battle_hp: i32,
+    /// Optional Battle HP ceiling for `Effect::HealPlayer` (default `Some(10)`).
+    /// Set to `None` to allow overhealing past starting HP.
+    pub max_battle_hp: Option<i32>,
+    /// Round on which escalating anti-stall fatigue begins even if damage occurred (default `9`).
+    pub fatigue_round: u32,
+    /// Hard round cap after which a still-running fight ends in a Draw (default `30`).
+    pub max_rounds: u32,
+}
+
+impl Default for PureConfig {
+    fn default() -> Self {
+        Self {
+            starting_battle_hp: STARTING_BATTLE_HP,
+            max_battle_hp: Some(STARTING_BATTLE_HP),
+            fatigue_round: FATIGUE_ROUND,
+            max_rounds: MAX_ROUNDS,
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Cards as data
 // ---------------------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Side {
     You,
     Enemy,
@@ -78,7 +106,7 @@ impl Side {
 }
 
 /// One unit as a card describes it. Slice 2's foundation cards map onto this.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UnitSpec {
     pub name: String,
     pub pwr: i32,
@@ -104,6 +132,7 @@ impl UnitSpec {
         self.abilities.push(Ability {
             trigger,
             effect,
+            condition: Condition::Always,
             inherited_from: None,
             rounds: None,
             once_per_round: false,
@@ -131,13 +160,38 @@ impl UnitSpec {
         }
         self
     }
+
+    /// Gates the last line on a spatial or lane condition (e.g. `Condition::WhileBuried`).
+    pub fn when(mut self, condition: Condition) -> Self {
+        if let Some(a) = self.abilities.last_mut() {
+            a.condition = condition;
+        }
+        self
+    }
+}
+
+/// Spatial or board-state gate checked when an ability line resolves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Condition {
+    #[default]
+    Always,
+    /// Fires only while at least one unit sits above this unit in its lane.
+    WhileBuried,
+    /// Fires only while this unit is the top card (front striker) of its lane.
+    WhileTop,
+    /// Fires only while the opposite enemy lane is empty.
+    WhileUnopposed,
+    /// Fires only while this unit's lane has at least one `◈` Lane Aura.
+    WhileLaneHasAura,
 }
 
 /// One line of a card's idea.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Ability {
     pub trigger: Trigger,
     pub effect: Effect,
+    #[serde(default)]
+    pub condition: Condition,
     /// Set on a line a unit copied or inherited: the card the line first came from
     /// (shown in cobalt-indigo ink as `↳ Inherited from …`).
     pub inherited_from: Option<String>,
@@ -171,14 +225,28 @@ pub fn printed_idea(lines: &[Ability]) -> &[Ability] {
     if printed { lines } else { &[] }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Trigger {
     StartOfBattle,
     StartOfRound,
-    /// After each of this unit's strikes lands. The struck unit is the subject.
+    /// After each of this unit's strikes lands (on an enemy unit or directly on Battle HP).
+    /// The struck enemy unit is the subject (none on a direct face strike).
     OnStrike,
+    /// After this unit strikes the enemy Battle HP directly on an unopposed lane.
+    OnFaceStrike,
+    /// After this unit takes > 0 damage from any cause.
+    OnTakeDamage,
     /// When this unit dies. The unit itself is the subject; "here" is the lane it died in.
     OnDeath,
+    /// When the top unit of my lane dies and I step up from directly below to become the new top.
+    /// Subject is the unit that died above me.
+    OnStepUp,
+    /// When a unit above me in my lane strikes. Subject is the striker.
+    AboveStrikes,
+    /// When the top unit in the lane immediately to my left (`lane - 1`) strikes. Subject is the striker.
+    LeftStrikes,
+    /// When the top unit in the lane immediately to my right (`lane + 1`) strikes. Subject is the striker.
+    RightStrikes,
     /// When another unit on this unit's side dies. The dead ally is the subject.
     AllyDeath,
     /// When a unit on the other side dies. The dead enemy is the subject.
@@ -186,35 +254,76 @@ pub enum Trigger {
 }
 
 /// Who an effect lands on, seen from the unit whose line fires.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Supports the 4 Pure Mode spatial directions (`left`, `right`, `above`, `below`)
+/// plus `opposite enemy`, `my lane`, and `ally` scopes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Target {
     Me,
-    /// The trigger's subject: the struck enemy (`OnStrike`), the dead ally (`AllyDeath`), or the
-    /// unit itself (`OnDeath`). Start triggers have none.
+    /// The trigger's subject: the struck enemy (`OnStrike`), the dead ally (`AllyDeath`),
+    /// the stepping-up predecessor (`OnStepUp`), the adjacent striker, or the unit itself (`OnDeath`).
     Subject,
-    /// The enemy top this unit's lane would strike (opposite, else nearest, ties left).
+    /// The enemy top this unit's lane would strike (strictly opposite in Pure Mode;
+    /// opposite else nearest ties-left in legacy mode).
     Opposite,
-    /// Every unit on my side, buried ones too.
+    /// Every living enemy in the opposite lane (bottom → top).
+    OppositeLane,
+    /// The top ally in the lane immediately to my left (`lane - 1`), if any.
+    Left,
+    /// The top ally in the lane immediately to my right (`lane + 1`), if any.
+    Right,
+    /// Every living ally in the lane immediately to my left (`lane - 1`), bottom → top.
+    LeftLane,
+    /// Every living ally in the lane immediately to my right (`lane + 1`), bottom → top.
+    RightLane,
+    /// Top allies in my left and right adjacent lanes (left, then right).
+    AdjacentTops,
+    /// All living allies in my left and right adjacent lanes (left bottom→top, then right bottom→top).
+    AdjacentLanes,
+    /// The unit directly above me in my lane (`height + 1`), if any.
+    Above,
+    /// The unit directly below me in my lane (`height - 1`), if any.
+    Below,
+    /// Every unit above me in my lane (bottom → top).
+    AllAbove,
+    /// Every unit below me in my lane (bottom → top).
+    AllBelow,
+    /// The current top unit of my lane (may be me if I am on top).
+    TopOfMyLane,
+    /// Every living unit in my lane (bottom → top, including me if alive).
+    MyLane,
+    /// Every living ally in my lane other than me (bottom → top).
+    OtherAlliesInMyLane,
+    /// Every living ally on my side other than me (lanes 0..5, bottom → top).
+    OtherAllies,
+    /// Every unit on my side, buried ones too (lanes 0..5, bottom → top).
     MyTeam,
-    /// The top unit of every enemy lane.
+    /// The top unit of every enemy lane (lanes 0..5).
     EnemyTops,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LanePlace {
     /// My side of my lane.
     Mine,
     /// The enemy side of my lane (straight across).
     Opposite,
+    /// My side of `lane - 1` (no-op at lane 0).
+    Left,
+    /// My side of `lane + 1` (no-op at lane 4).
+    Right,
+    /// My side of both adjacent lanes (`lane - 1` and `lane + 1`, whichever exist).
+    Adjacent,
+    /// My side of the trigger subject's lane (falls back to my lane if no subject).
+    SubjectLane,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TeamPlace {
     Mine,
     Theirs,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Effect {
     /// Ability damage: not a strike, so lane and team aura hit hooks don't see it.
     Damage {
@@ -227,7 +336,17 @@ pub enum Effect {
         pwr: i32,
         hp: i32,
     },
-    /// Drops a unit on top of a stack (`at`). `inherit` also gives it the subject's idea
+    /// Direct ability damage to a side's Battle HP (Pure Mode).
+    DamagePlayer {
+        to: TeamPlace,
+        amount: i32,
+    },
+    /// Heals a side's Battle HP (Pure Mode, capped by `PureConfig::max_battle_hp` if set).
+    HealPlayer {
+        to: TeamPlace,
+        amount: i32,
+    },
+    /// Drops a unit onto a stack (`at`). `inherit` also gives it the subject's idea
     /// (my own idea when there is no subject).
     Summon {
         unit: Box<UnitSpec>,
@@ -250,7 +369,7 @@ pub enum Effect {
 }
 
 /// What idea a summon brings along.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Inherit {
     /// A plain unit.
     No,
@@ -261,16 +380,22 @@ pub enum Inherit {
     Printed,
 }
 
-/// Which stack a summon drops onto.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Which stack (and position) a summon lands in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SummonAt {
     /// My lane, on top: "in front of me" while I live, or where I fell.
     MyLane,
-    /// The lane of the trigger's subject on my side (the dead ally's lane).
+    /// The lane of the trigger's subject on my side (the dead ally's lane), on top.
     SubjectLane,
+    /// The lane immediately to my left (`lane - 1`), on top (no-op at lane 0).
+    LeftLane,
+    /// The lane immediately to my right (`lane + 1`), on top (no-op at lane 4).
+    RightLane,
+    /// Directly below me in my lane (inserts underneath me, keeping me above it).
+    BelowMe,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CopyMode {
     /// Adds every target line to mine, up to [`MAX_LINES`].
     Append,
@@ -280,7 +405,7 @@ pub enum CopyMode {
 }
 
 /// An open-ended aura: a name, optional charges, and what it does.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AuraSpec {
     pub name: String,
     /// `None` is permanent. `Some(n)` spends one charge each time the aura is used.
@@ -317,7 +442,7 @@ impl AuraSpec {
 }
 
 /// What an aura does to the units it covers (its lane's stack, or its whole row).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AuraHook {
     /// Shield: a strike on a covered unit deals no damage.
     Absorb,
@@ -331,11 +456,61 @@ pub enum AuraHook {
     Rally { when: AuraWhen, pwr: i32, hp: i32 },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AuraWhen {
     StartOfRound,
     /// A covered unit dies.
     AllyDeath,
+}
+
+/// Doubles an [`AuraSpec`]'s numeric magnitudes (charges and hook values) for Awoken cards.
+pub fn double_aura_spec(spec: &AuraSpec) -> AuraSpec {
+    let mut out = spec.clone();
+    if let Some(c) = out.charges {
+        out.charges = Some(c.saturating_mul(2));
+    }
+    for hook in &mut out.hooks {
+        match hook {
+            AuraHook::Absorb => {}
+            AuraHook::Reduce { by, .. } => *by = by.saturating_mul(2),
+            AuraHook::Empower(n) => *n = n.saturating_mul(2),
+            AuraHook::Thorns(n) => *n = n.saturating_mul(2),
+            AuraHook::Rally { pwr, hp, .. } => {
+                *pwr = pwr.saturating_mul(2);
+                *hp = hp.saturating_mul(2);
+            }
+        }
+    }
+    out
+}
+
+/// Default HS BG-style Awoken doubling for a [`UnitSpec`]:
+/// doubles PWR, HP, and key numeric effect magnitudes (damage, buffs, Player HP damage/heal,
+/// aura charges & hook magnitudes, and summoned unit stats), while preserving strike count
+/// so multi-strikers double output rather than quadrupling it.
+pub fn double_unit_spec(spec: &UnitSpec) -> UnitSpec {
+    let mut out = spec.clone();
+    out.pwr = out.pwr.saturating_mul(2);
+    out.hp = out.hp.saturating_mul(2);
+    for a in &mut out.abilities {
+        match &mut a.effect {
+            Effect::Damage { amount, .. } => *amount = amount.saturating_mul(2),
+            Effect::Buff { pwr, hp, .. } => {
+                *pwr = pwr.saturating_mul(2);
+                *hp = hp.saturating_mul(2);
+            }
+            Effect::DamagePlayer { amount, .. } => *amount = amount.saturating_mul(2),
+            Effect::HealPlayer { amount, .. } => *amount = amount.saturating_mul(2),
+            Effect::Summon { unit, .. } => {
+                **unit = double_unit_spec(unit);
+            }
+            Effect::AddLaneAura { aura, .. } | Effect::AddTeamAura { aura, .. } => {
+                *aura = double_aura_spec(aura);
+            }
+            Effect::CopyIdea { .. } => {}
+        }
+    }
+    out
 }
 
 /// What each side brings: one unit per lane, as placed in prep.
@@ -347,11 +522,11 @@ pub type StackedTeam = [Vec<UnitSpec>; LANES];
 // The trace
 // ---------------------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct UnitId(pub u32);
 
 /// A unit as it stood when the event happened.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnitRef {
     pub id: UnitId,
     pub side: Side,
@@ -359,13 +534,13 @@ pub struct UnitRef {
     pub name: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AuraScope {
     Lane { side: Side, lane: usize },
     Team { side: Side },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Cause {
     Strike,
     Ability,
@@ -373,14 +548,14 @@ pub enum Cause {
     Fatigue,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Outcome {
     Victory,
     Defeat,
     Draw,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BattleEvent {
     /// A unit from the teams, before anything happens. `height` 0 is the bottom of the stack.
     Placed {
@@ -416,6 +591,22 @@ pub enum BattleEvent {
         hp_before: i32,
         hp_after: i32,
     },
+    /// Pure Mode: a card ability damaged a side's Battle HP directly.
+    PlayerDamaged {
+        side: Side,
+        amount: i32,
+        hp_before: i32,
+        hp_after: i32,
+        source: UnitRef,
+    },
+    /// Pure Mode: a card ability healed a side's Battle HP.
+    PlayerHealed {
+        side: Side,
+        amount: i32,
+        hp_before: i32,
+        hp_after: i32,
+        source: UnitRef,
+    },
     /// A lane or team aura took `prevented` damage off a strike.
     Prevented {
         scope: AuraScope,
@@ -432,6 +623,11 @@ pub enum BattleEvent {
     Died {
         unit: UnitRef,
         height: usize,
+    },
+    /// The top card of a lane died and the card directly below stepped up immediately.
+    SteppedUp {
+        unit: UnitRef,
+        replaced: UnitRef,
     },
     /// A unit's idea line fired (`line` indexes its abilities at that moment).
     Triggered {
@@ -497,12 +693,14 @@ pub enum BattleEvent {
     },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Battle {
     pub events: Vec<BattleEvent>,
     pub outcome: Outcome,
     /// The last round played (0 when the battle ended at start of battle).
     pub rounds: u32,
+    /// Final per-fight Battle HP `[You, Enemy]`.
+    pub battle_hp: [i32; 2],
 }
 
 impl Battle {
@@ -553,11 +751,15 @@ impl Row {
     }
 }
 
-/// A unit as it was when its line was queued: enough to act after it dies.
+/// A unit as it was when its line was queued: enough to act after it dies (including
+/// its spatial stack neighbors at the moment of death).
 #[derive(Debug, Clone)]
 struct Snap {
     r: UnitRef,
     abilities: Vec<Ability>,
+    was_top: bool,
+    below_ids: Vec<UnitId>,
+    above_ids: Vec<UnitId>,
 }
 
 #[derive(Debug, Clone)]
@@ -600,6 +802,9 @@ struct Sim {
     lost_this_round: i32,
     pure_mode: bool,
     battle_hp: [i32; 2],
+    max_battle_hp: Option<i32>,
+    fatigue_round: u32,
+    max_rounds: u32,
 }
 
 /// Plays a whole battle. Pure: the same teams always give the same trace.
@@ -613,14 +818,27 @@ pub fn fight(you: &Team, enemy: &Team) -> Battle {
         lost_this_round: 0,
         pure_mode: false,
         battle_hp: [STARTING_BATTLE_HP; 2],
+        max_battle_hp: Some(STARTING_BATTLE_HP),
+        fatigue_round: FATIGUE_ROUND,
+        max_rounds: MAX_ROUNDS,
     };
     sim.place(you, enemy);
     sim.run()
 }
 
-/// Pure Mode 5-lane battle: 10 Battle HP per side, arbitrary bottom→top lane stacks,
+/// Pure Mode 5-lane battle: default 10 Battle HP per side, arbitrary bottom→top lane stacks,
 /// unopposed lanes strike enemy Battle HP directly (no diagonal unit attacks).
 pub fn fight_pure(you: &StackedTeam, enemy: &StackedTeam) -> Battle {
+    fight_pure_with_config(you, enemy, PureConfig::default())
+}
+
+/// Pure Mode 5-lane battle with explicit [`PureConfig`] (configurable Battle HP, fatigue, round cap).
+pub fn fight_pure_with_config(
+    you: &StackedTeam,
+    enemy: &StackedTeam,
+    config: PureConfig,
+) -> Battle {
+    let start_hp = config.starting_battle_hp.max(0);
     let mut sim = Sim {
         rows: [Row::default(), Row::default()],
         events: Vec::new(),
@@ -629,7 +847,10 @@ pub fn fight_pure(you: &StackedTeam, enemy: &StackedTeam) -> Battle {
         round: 0,
         lost_this_round: 0,
         pure_mode: true,
-        battle_hp: [STARTING_BATTLE_HP; 2],
+        battle_hp: [start_hp; 2],
+        max_battle_hp: config.max_battle_hp.map(|m| m.max(start_hp)),
+        fatigue_round: config.fatigue_round.max(1),
+        max_rounds: config.max_rounds.max(1),
     };
     sim.place_stacked(you, enemy);
     sim.run()
@@ -696,12 +917,12 @@ impl Sim {
         let mut first = Side::You;
         let mut fatigue = 0;
         let mut stalled = false;
-        for round in 1..=MAX_ROUNDS {
+        for round in 1..=self.max_rounds {
             self.round = round;
             self.lost_this_round = 0;
             self.events.push(BattleEvent::RoundStart { round, first });
 
-            if fatigue > 0 || stalled || round >= FATIGUE_ROUND {
+            if fatigue > 0 || stalled || round >= self.fatigue_round {
                 fatigue += 1;
                 self.fatigue(fatigue);
                 if let Some(outcome) = self.ended() {
@@ -755,6 +976,7 @@ impl Sim {
             events: self.events,
             outcome,
             rounds: self.round,
+            battle_hp: self.battle_hp,
         }
     }
 
@@ -770,9 +992,22 @@ impl Sim {
     }
 
     fn snap(&self, side: Side, lane: usize, u: &Unit) -> Snap {
+        let stack = &self.rows[side.idx()].lanes[lane];
+        let pos = stack.iter().position(|x| x.id == u.id);
+        let (was_top, below_ids, above_ids) = match pos {
+            Some(h) => (
+                h + 1 == stack.len(),
+                stack[..h].iter().map(|x| x.id).collect(),
+                stack[h + 1..].iter().map(|x| x.id).collect(),
+            ),
+            None => (true, Vec::new(), Vec::new()),
+        };
         Snap {
             r: self.unit_ref(side, lane, u),
             abilities: u.abilities.clone(),
+            was_top,
+            below_ids,
+            above_ids,
         }
     }
 
@@ -926,6 +1161,170 @@ impl Sim {
         }
     }
 
+    fn condition_met(
+        &self,
+        cond: Condition,
+        live: Option<(Side, usize, usize)>,
+        source: &Snap,
+        side: Side,
+        lane: usize,
+    ) -> bool {
+        match cond {
+            Condition::Always => true,
+            Condition::WhileBuried => match live {
+                Some((s, l, h)) => h + 1 < self.rows[s.idx()].lanes[l].len(),
+                None => !source.was_top,
+            },
+            Condition::WhileTop => match live {
+                Some((s, l, h)) => h + 1 == self.rows[s.idx()].lanes[l].len(),
+                None => source.was_top,
+            },
+            Condition::WhileUnopposed => self.top(side.other(), lane).is_none(),
+            Condition::WhileLaneHasAura => !self.rows[side.idx()].lane_auras[lane].is_empty(),
+        }
+    }
+
+    fn resolve_targets(
+        &self,
+        to: Target,
+        live: Option<(Side, usize, usize)>,
+        source: &Snap,
+        side: Side,
+        lane: usize,
+        subject: Option<&Snap>,
+    ) -> Vec<UnitId> {
+        let stack = &self.rows[side.idx()].lanes[lane];
+        match to {
+            Target::Me => live.map(|_| source.r.id).into_iter().collect(),
+            Target::Subject => subject
+                .map(|s| s.r.id)
+                .filter(|&id| self.find(id).is_some())
+                .into_iter()
+                .collect(),
+            Target::Opposite => self.opposite(side, lane).into_iter().collect(),
+            Target::OppositeLane => self.rows[side.other().idx()].lanes[lane]
+                .iter()
+                .map(|u| u.id)
+                .collect(),
+            Target::Left => lane
+                .checked_sub(1)
+                .and_then(|l| self.top(side, l))
+                .map(|u| u.id)
+                .into_iter()
+                .collect(),
+            Target::Right => (lane + 1 < LANES)
+                .then(|| self.top(side, lane + 1).map(|u| u.id))
+                .flatten()
+                .into_iter()
+                .collect(),
+            Target::LeftLane => lane
+                .checked_sub(1)
+                .map(|l| self.rows[side.idx()].lanes[l].iter().map(|u| u.id).collect())
+                .unwrap_or_default(),
+            Target::RightLane => {
+                if lane + 1 < LANES {
+                    self.rows[side.idx()].lanes[lane + 1]
+                        .iter()
+                        .map(|u| u.id)
+                        .collect()
+                } else {
+                    Vec::new()
+                }
+            }
+            Target::AdjacentTops => {
+                let mut out = Vec::with_capacity(2);
+                if let Some(l) = lane.checked_sub(1)
+                    && let Some(u) = self.top(side, l)
+                {
+                    out.push(u.id);
+                }
+                if lane + 1 < LANES
+                    && let Some(u) = self.top(side, lane + 1)
+                {
+                    out.push(u.id);
+                }
+                out
+            }
+            Target::AdjacentLanes => {
+                let mut out = Vec::new();
+                if let Some(l) = lane.checked_sub(1) {
+                    out.extend(self.rows[side.idx()].lanes[l].iter().map(|u| u.id));
+                }
+                if lane + 1 < LANES {
+                    out.extend(self.rows[side.idx()].lanes[lane + 1].iter().map(|u| u.id));
+                }
+                out
+            }
+            Target::Above => match live {
+                Some((_, _, h)) => stack.get(h + 1).map(|u| u.id).into_iter().collect(),
+                None => source
+                    .above_ids
+                    .iter()
+                    .copied()
+                    .find(|&id| self.find(id).is_some())
+                    .into_iter()
+                    .collect(),
+            },
+            Target::Below => match live {
+                Some((_, _, h)) => h
+                    .checked_sub(1)
+                    .and_then(|i| stack.get(i))
+                    .map(|u| u.id)
+                    .into_iter()
+                    .collect(),
+                None => source
+                    .below_ids
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|&id| self.find(id).is_some())
+                    .into_iter()
+                    .collect(),
+            },
+            Target::AllAbove => match live {
+                Some((_, _, h)) => stack[h + 1..].iter().map(|u| u.id).collect(),
+                None => source
+                    .above_ids
+                    .iter()
+                    .copied()
+                    .filter(|&id| self.find(id).is_some())
+                    .collect(),
+            },
+            Target::AllBelow => match live {
+                Some((_, _, h)) => stack[..h].iter().map(|u| u.id).collect(),
+                None => source
+                    .below_ids
+                    .iter()
+                    .copied()
+                    .filter(|&id| self.find(id).is_some())
+                    .collect(),
+            },
+            Target::TopOfMyLane => stack.last().map(|u| u.id).into_iter().collect(),
+            Target::MyLane => stack.iter().map(|u| u.id).collect(),
+            Target::OtherAlliesInMyLane => stack
+                .iter()
+                .filter(|u| u.id != source.r.id)
+                .map(|u| u.id)
+                .collect(),
+            Target::OtherAllies => self.rows[side.idx()]
+                .lanes
+                .iter()
+                .flatten()
+                .filter(|u| u.id != source.r.id)
+                .map(|u| u.id)
+                .collect(),
+            Target::MyTeam => self.rows[side.idx()]
+                .lanes
+                .iter()
+                .flatten()
+                .map(|u| u.id)
+                .collect(),
+            Target::EnemyTops => (0..LANES)
+                .filter_map(|l| self.top(side.other(), l).map(|u| u.id))
+                .collect(),
+        }
+    }
+
     fn run_line(
         &mut self,
         source: Snap,
@@ -934,12 +1333,16 @@ impl Sim {
         trigger: Trigger,
         subject: Option<Snap>,
     ) {
-        // A living source acts from where it stands now; a dead one (OnDeath) from where it fell.
+        // A living source acts from where it stands now; a dead one (OnDeath / OnTakeDamage)
+        // acts from where it fell.
         let live = self.find(source.r.id);
-        if live.is_none() && trigger != Trigger::OnDeath {
+        if live.is_none() && !matches!(trigger, Trigger::OnDeath | Trigger::OnTakeDamage) {
             return;
         }
         let (side, lane) = live.map_or((source.r.side, source.r.lane), |(s, l, _)| (s, l));
+        if !self.condition_met(ability.condition, live, &source, side, lane) {
+            return;
+        }
         if live.is_some() {
             let limit_round = self.round.max(1);
             let u = self.unit_mut(source.r.id).expect("live");
@@ -966,38 +1369,32 @@ impl Sim {
             inherited_from: ability.inherited_from.clone(),
         });
 
-        let targets = |sim: &Sim, to: Target| -> Vec<UnitId> {
-            match to {
-                Target::Me => live.map(|_| me.id).into_iter().collect(),
-                Target::Subject => subject
-                    .as_ref()
-                    .map(|s| s.r.id)
-                    .filter(|&id| sim.find(id).is_some())
-                    .into_iter()
-                    .collect(),
-                Target::Opposite => sim.opposite(side, lane).into_iter().collect(),
-                Target::MyTeam => sim.rows[side.idx()]
-                    .lanes
-                    .iter()
-                    .flatten()
-                    .map(|u| u.id)
-                    .collect(),
-                Target::EnemyTops => (0..LANES)
-                    .filter_map(|l| sim.top(side.other(), l).map(|u| u.id))
-                    .collect(),
-            }
-        };
-
         match ability.effect {
             Effect::Damage { to, amount } => {
-                for id in targets(self, to) {
+                let ids = self.resolve_targets(to, live, &source, side, lane, subject.as_ref());
+                for id in ids {
                     self.hurt(id, amount, Cause::Ability);
                 }
             }
             Effect::Buff { to, pwr, hp } => {
-                for id in targets(self, to) {
+                let ids = self.resolve_targets(to, live, &source, side, lane, subject.as_ref());
+                for id in ids {
                     self.buff(id, pwr, hp);
                 }
+            }
+            Effect::DamagePlayer { to, amount } => {
+                let target_side = match to {
+                    TeamPlace::Mine => side,
+                    TeamPlace::Theirs => side.other(),
+                };
+                self.damage_player(target_side, amount, me);
+            }
+            Effect::HealPlayer { to, amount } => {
+                let target_side = match to {
+                    TeamPlace::Mine => side,
+                    TeamPlace::Theirs => side.other(),
+                };
+                self.heal_player(target_side, amount, me);
             }
             Effect::Summon { unit, inherit, at } => {
                 let from = subject.as_ref().unwrap_or(&source);
@@ -1006,33 +1403,98 @@ impl Sim {
                     Inherit::Any => inherited(&from.abilities, &from.r.name),
                     Inherit::Printed => inherited(printed_idea(&from.abilities), &from.r.name),
                 };
-                let lane = match at {
-                    SummonAt::MyLane => lane,
-                    SummonAt::SubjectLane => subject.as_ref().map_or(lane, |s| s.r.lane),
+                let Some((target_lane, insert_at)) = (match at {
+                    SummonAt::MyLane => Some((lane, None)),
+                    SummonAt::SubjectLane => {
+                        Some((subject.as_ref().map_or(lane, |s| s.r.lane), None))
+                    }
+                    SummonAt::LeftLane => lane.checked_sub(1).map(|l| (l, None)),
+                    SummonAt::RightLane => (lane + 1 < LANES).then_some((lane + 1, None)),
+                    SummonAt::BelowMe => {
+                        let idx = live.map_or(0, |(_, _, h)| h);
+                        Some((lane, Some(idx)))
+                    }
+                }) else {
+                    return;
                 };
                 let origin = idea.first().and_then(|a| a.inherited_from.clone());
                 let new = self.spawn(&unit, idea);
-                let height = self.rows[side.idx()].lanes[lane].len();
+                let stack = &mut self.rows[side.idx()].lanes[target_lane];
+                let height = match insert_at {
+                    Some(idx) => {
+                        let h = idx.min(stack.len());
+                        stack.insert(h, new);
+                        h
+                    }
+                    None => {
+                        let h = stack.len();
+                        stack.push(new);
+                        h
+                    }
+                };
+                let spawned_ref =
+                    self.unit_ref(side, target_lane, &self.rows[side.idx()].lanes[target_lane][height]);
+                let (pwr, hp, strikes) = {
+                    let u = &self.rows[side.idx()].lanes[target_lane][height];
+                    (u.pwr, u.hp, u.strikes)
+                };
                 self.events.push(BattleEvent::Summoned {
-                    unit: self.unit_ref(side, lane, &new),
+                    unit: spawned_ref,
                     height,
-                    pwr: new.pwr,
-                    hp: new.hp,
+                    pwr,
+                    hp,
                     inherited_from: origin,
-                    strikes: new.strikes,
+                    strikes,
                 });
-                let snap = self.snap(side, lane, &new);
-                self.rows[side.idx()].lanes[lane].push(new);
+                let snap = self.snap(
+                    side,
+                    target_lane,
+                    &self.rows[side.idx()].lanes[target_lane][height],
+                );
                 if inherit == Inherit::Printed {
                     self.queue_lines(&snap, Trigger::StartOfBattle, None);
                 }
             }
             Effect::AddLaneAura { aura, place } => {
-                let at = match place {
-                    LanePlace::Mine => side,
-                    LanePlace::Opposite => side.other(),
+                let scopes: Vec<AuraScope> = match place {
+                    LanePlace::Mine => vec![AuraScope::Lane { side, lane }],
+                    LanePlace::Opposite => vec![AuraScope::Lane {
+                        side: side.other(),
+                        lane,
+                    }],
+                    LanePlace::Left => lane
+                        .checked_sub(1)
+                        .map(|l| AuraScope::Lane { side, lane: l })
+                        .into_iter()
+                        .collect(),
+                    LanePlace::Right => (lane + 1 < LANES)
+                        .then_some(AuraScope::Lane {
+                            side,
+                            lane: lane + 1,
+                        })
+                        .into_iter()
+                        .collect(),
+                    LanePlace::Adjacent => {
+                        let mut out = Vec::with_capacity(2);
+                        if let Some(l) = lane.checked_sub(1) {
+                            out.push(AuraScope::Lane { side, lane: l });
+                        }
+                        if lane + 1 < LANES {
+                            out.push(AuraScope::Lane {
+                                side,
+                                lane: lane + 1,
+                            });
+                        }
+                        out
+                    }
+                    LanePlace::SubjectLane => {
+                        let l = subject.as_ref().map_or(lane, |s| s.r.lane);
+                        vec![AuraScope::Lane { side, lane: l }]
+                    }
                 };
-                self.add_aura(AuraScope::Lane { side: at, lane }, aura, me.id);
+                for scope in scopes {
+                    self.add_aura(scope, aura.clone(), me.id);
+                }
             }
             Effect::AddTeamAura { aura, place } => {
                 let at = match place {
@@ -1047,10 +1509,13 @@ impl Sim {
                 }
                 let from = match from {
                     Target::Subject => subject.clone(),
-                    other => targets(self, other).first().and_then(|&id| {
-                        let (s, l, h) = self.find(id)?;
-                        Some(self.snap(s, l, &self.rows[s.idx()].lanes[l][h]))
-                    }),
+                    other => self
+                        .resolve_targets(other, live, &source, side, lane, subject.as_ref())
+                        .first()
+                        .and_then(|&id| {
+                            let (s, l, h) = self.find(id)?;
+                            Some(self.snap(s, l, &self.rows[s.idx()].lanes[l][h]))
+                        }),
                 };
                 let Some(from) = from else { return };
                 if mode == CopyMode::ReplacePrinted {
@@ -1131,7 +1596,7 @@ impl Sim {
     // --- auras -------------------------------------------------------------------------------
 
     /// Adds an aura, or merges it into the same-named one already there: charges stack, a
-    /// permanent aura stays one aura (two Captains give one Armor), owners pool.
+    /// permanent aura stays one aura (two Captains give one Armor), stronger hooks win, owners pool.
     fn add_aura(&mut self, scope: AuraScope, spec: AuraSpec, by: UnitId) {
         let auras = self.auras_mut(scope);
         let (before, after) = match auras.iter_mut().find(|a| a.name == spec.name) {
@@ -1141,6 +1606,35 @@ impl Sim {
                     (Some(x), Some(y)) => Some(x + y),
                     _ => None,
                 };
+                for (existing, incoming) in a.hooks.iter_mut().zip(spec.hooks.iter()) {
+                    match (existing, incoming) {
+                        (
+                            AuraHook::Reduce { by: b1, min: m1 },
+                            AuraHook::Reduce { by: b2, min: m2 },
+                        ) => {
+                            *b1 = (*b1).max(*b2);
+                            *m1 = (*m1).min(*m2);
+                        }
+                        (AuraHook::Empower(n1), AuraHook::Empower(n2)) => *n1 = (*n1).max(*n2),
+                        (AuraHook::Thorns(n1), AuraHook::Thorns(n2)) => *n1 = (*n1).max(*n2),
+                        (
+                            AuraHook::Rally {
+                                when: w1,
+                                pwr: p1,
+                                hp: h1,
+                            },
+                            AuraHook::Rally {
+                                when: w2,
+                                pwr: p2,
+                                hp: h2,
+                            },
+                        ) if w1 == w2 => {
+                            *p1 = (*p1).max(*p2);
+                            *h1 = (*h1).max(*h2);
+                        }
+                        _ => {}
+                    }
+                }
                 if !spec.while_alive {
                     a.owners.clear();
                 } else if !a.owners.is_empty() && !a.owners.contains(&by) {
@@ -1220,6 +1714,47 @@ impl Sim {
         });
     }
 
+    fn damage_player(&mut self, side: Side, amount: i32, source: UnitRef) {
+        let amount = amount.max(0);
+        if amount == 0 {
+            return;
+        }
+        let hp_before = self.battle_hp[side.idx()];
+        let hp_after = (hp_before - amount).max(0);
+        self.battle_hp[side.idx()] = hp_after;
+        self.lost_this_round += hp_before - hp_after;
+        self.events.push(BattleEvent::PlayerDamaged {
+            side,
+            amount,
+            hp_before,
+            hp_after,
+            source,
+        });
+    }
+
+    fn heal_player(&mut self, side: Side, amount: i32, source: UnitRef) {
+        let amount = amount.max(0);
+        if amount == 0 {
+            return;
+        }
+        let hp_before = self.battle_hp[side.idx()];
+        if hp_before <= 0 {
+            return;
+        }
+        let mut hp_after = hp_before + amount;
+        if let Some(cap) = self.max_battle_hp {
+            hp_after = hp_after.min(cap);
+        }
+        self.battle_hp[side.idx()] = hp_after;
+        self.events.push(BattleEvent::PlayerHealed {
+            side,
+            amount: hp_after - hp_before,
+            hp_before,
+            hp_after,
+            source,
+        });
+    }
+
     fn hurt(&mut self, id: UnitId, amount: i32, cause: Cause) {
         let Some((side, lane, height)) = self.find(id) else {
             return;
@@ -1229,29 +1764,56 @@ impl Sim {
         let hp_before = u.hp;
         u.hp = (u.hp - amount).max(0);
         let hp_after = u.hp;
-        self.lost_this_round += hp_before - hp_after;
-        let unit = self.unit_ref(side, lane, &self.rows[side.idx()].lanes[lane][height]);
+        let dealt = hp_before - hp_after;
+        self.lost_this_round += dealt;
+        let snap = self.snap(side, lane, &self.rows[side.idx()].lanes[lane][height]);
         self.events.push(BattleEvent::Damaged {
-            unit,
+            unit: snap.r.clone(),
             amount,
             hp_before,
             hp_after,
             cause,
         });
+        if dealt > 0 {
+            self.queue_lines(&snap, Trigger::OnTakeDamage, Some(&snap));
+        }
         if hp_after == 0 {
             self.die(side, lane, height);
         }
     }
 
     fn die(&mut self, side: Side, lane: usize, height: usize) {
+        let stack = &self.rows[side.idx()].lanes[lane];
+        let was_top = height + 1 == stack.len();
+        let below_ids: Vec<UnitId> = stack[..height].iter().map(|u| u.id).collect();
+        let above_ids: Vec<UnitId> = stack[height + 1..].iter().map(|u| u.id).collect();
         let dead = self.rows[side.idx()].lanes[lane].remove(height);
-        let snap = self.snap(side, lane, &dead);
+        let snap = Snap {
+            r: self.unit_ref(side, lane, &dead),
+            abilities: dead.abilities.clone(),
+            was_top,
+            below_ids,
+            above_ids,
+        };
         self.events.push(BattleEvent::Died {
             unit: snap.r.clone(),
             height,
         });
         self.end_owned_auras(&snap.r);
         self.queue_lines(&snap, Trigger::OnDeath, Some(&snap));
+
+        // If the top card died, the card directly below steps up immediately.
+        if was_top
+            && let Some(new_top) = self.rows[side.idx()].lanes[lane].last()
+        {
+            let stepped = self.snap(side, lane, new_top);
+            self.events.push(BattleEvent::SteppedUp {
+                unit: stepped.r.clone(),
+                replaced: snap.r.clone(),
+            });
+            self.queue_lines(&stepped, Trigger::OnStepUp, Some(&snap));
+        }
+
         let allies: Vec<Snap> = (0..LANES)
             .flat_map(|l| self.rows[side.idx()].lanes[l].iter().map(move |u| (l, u)))
             .map(|(l, u)| self.snap(side, l, u))
@@ -1362,6 +1924,47 @@ impl Sim {
         }
     }
 
+    fn queue_strike_reactions(&mut self, side: Side, lane: usize, striker_snap: &Snap, is_face: bool, subject: Option<&Snap>) {
+        // Striker's own strike triggers (only if still alive after thorns).
+        if let Some((s, l, h)) = self.find(striker_snap.r.id) {
+            let live_striker = self.snap(s, l, &self.rows[s.idx()].lanes[l][h]);
+            self.queue_lines(&live_striker, Trigger::OnStrike, subject);
+            if is_face {
+                self.queue_lines(&live_striker, Trigger::OnFaceStrike, None);
+            }
+        }
+        // Buried units below the striker in its lane hear AboveStrikes (bottom → top).
+        let below: Vec<Snap> = self.rows[side.idx()].lanes[lane]
+            .iter()
+            .filter(|u| u.id != striker_snap.r.id)
+            .map(|u| self.snap(side, lane, u))
+            .collect();
+        for u in below {
+            self.queue_lines(&u, Trigger::AboveStrikes, Some(striker_snap));
+        }
+        // Units in lane - 1 hear RightStrikes (striker is immediately to their right).
+        if let Some(left_lane) = lane.checked_sub(1) {
+            let neighbors: Vec<Snap> = self.rows[side.idx()].lanes[left_lane]
+                .iter()
+                .map(|u| self.snap(side, left_lane, u))
+                .collect();
+            for u in neighbors {
+                self.queue_lines(&u, Trigger::RightStrikes, Some(striker_snap));
+            }
+        }
+        // Units in lane + 1 hear LeftStrikes (striker is immediately to their left).
+        if lane + 1 < LANES {
+            let right_lane = lane + 1;
+            let neighbors: Vec<Snap> = self.rows[side.idx()].lanes[right_lane]
+                .iter()
+                .map(|u| self.snap(side, right_lane, u))
+                .collect();
+            for u in neighbors {
+                self.queue_lines(&u, Trigger::LeftStrikes, Some(striker_snap));
+            }
+        }
+    }
+
     fn face_strike(&mut self, side: Side, lane: usize, id: UnitId) {
         let foe = side.other();
         let mut damage = self.unit(id).expect("attacker").pwr;
@@ -1387,18 +1990,19 @@ impl Sim {
         if damage == 0 {
             return;
         }
-        let attacker = self.unit_ref(side, lane, self.unit(id).expect("attacker"));
+        let striker_snap = self.snap(side, lane, self.unit(id).expect("attacker"));
         let hp_before = self.battle_hp[foe.idx()];
         let hp_after = (hp_before - damage).max(0);
         self.battle_hp[foe.idx()] = hp_after;
         self.lost_this_round += hp_before - hp_after;
         self.events.push(BattleEvent::FaceStrike {
-            attacker,
+            attacker: striker_snap.r.clone(),
             defender: foe,
             damage,
             hp_before,
             hp_after,
         });
+        self.queue_strike_reactions(side, lane, &striker_snap, true, None);
     }
 
     fn strike(&mut self, side: Side, lane: usize, id: UnitId, target_id: UnitId) {
@@ -1427,10 +2031,10 @@ impl Sim {
         }
         let mut damage = damage.max(0);
 
-        let attacker = self.unit_ref(side, lane, self.unit(id).expect("attacker"));
+        let striker_snap = self.snap(side, lane, self.unit(id).expect("attacker"));
         let target = self.unit_ref(foe, t_lane, self.unit(target_id).expect("target"));
         self.events.push(BattleEvent::Strike {
-            attacker: attacker.clone(),
+            attacker: striker_snap.r.clone(),
             target: target.clone(),
             damage,
         });
@@ -1479,17 +2083,17 @@ impl Sim {
         if thorns > 0 {
             self.hurt(id, thorns, Cause::Thorns);
         }
-        if let Some((s, l, h)) = self.find(id) {
-            let me = self.snap(s, l, &self.rows[s.idx()].lanes[l][h]);
-            let subject = self
-                .find(target_id)
-                .map(|(s, l, h)| self.snap(s, l, &self.rows[s.idx()].lanes[l][h]))
-                .unwrap_or(Snap {
-                    r: target,
-                    abilities: Vec::new(),
-                });
-            self.queue_lines(&me, Trigger::OnStrike, Some(&subject));
-        }
+        let subject = self
+            .find(target_id)
+            .map(|(s, l, h)| self.snap(s, l, &self.rows[s.idx()].lanes[l][h]))
+            .unwrap_or(Snap {
+                r: target,
+                abilities: Vec::new(),
+                was_top: true,
+                below_ids: Vec::new(),
+                above_ids: Vec::new(),
+            });
+        self.queue_strike_reactions(side, lane, &striker_snap, false, Some(&subject));
     }
 }
 
@@ -1562,6 +2166,28 @@ impl fmt::Display for BattleEvent {
                 "Fatigue hits {} HP for {amount} ({hp_before} → {hp_after})",
                 side.label()
             ),
+            PlayerDamaged {
+                side,
+                amount,
+                hp_before,
+                hp_after,
+                source,
+            } => write!(
+                f,
+                "{source} deals {amount} damage to {} HP ({hp_before} → {hp_after})",
+                side.label()
+            ),
+            PlayerHealed {
+                side,
+                amount,
+                hp_before,
+                hp_after,
+                source,
+            } => write!(
+                f,
+                "{source} heals {} HP by {amount} ({hp_before} → {hp_after})",
+                side.label()
+            ),
             Prevented {
                 scope,
                 aura,
@@ -1578,6 +2204,9 @@ impl fmt::Display for BattleEvent {
                 "{unit} takes {amount} ({cause:?}): HP {hp_before} → {hp_after}"
             ),
             Died { unit, .. } => write!(f, "{unit} dies"),
+            SteppedUp { unit, replaced } => {
+                write!(f, "{unit} steps up after {} falls", replaced.name)
+            }
             Triggered {
                 unit,
                 trigger,

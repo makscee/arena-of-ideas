@@ -160,7 +160,7 @@ impl Table {
         None
     }
 
-    fn add_unit(&mut self, unit: &UnitRef, pwr: i32, hp: i32) {
+    fn add_unit_at(&mut self, unit: &UnitRef, pwr: i32, hp: i32, height: Option<usize>) {
         self.units.insert(
             unit.id,
             UnitView {
@@ -174,7 +174,11 @@ impl Table {
                 copied_from: None,
             },
         );
-        self.stacks[side_idx(unit.side)][unit.lane].push(unit.id);
+        let stack = &mut self.stacks[side_idx(unit.side)][unit.lane];
+        match height {
+            Some(h) if h < stack.len() => stack.insert(h, unit.id),
+            _ => stack.push(unit.id),
+        }
     }
 
     /// Drops auras that were spent or ended in an earlier beat.
@@ -192,15 +196,16 @@ impl Table {
     pub fn apply(&mut self, e: &BattleEvent) {
         use BattleEvent::*;
         match e {
-            Placed { unit, pwr, hp } => self.add_unit(unit, *pwr, *hp),
+            Placed { unit, pwr, hp } => self.add_unit_at(unit, *pwr, *hp, None),
             Summoned {
                 unit,
+                height,
                 pwr,
                 hp,
                 inherited_from,
                 ..
             } => {
-                self.add_unit(unit, *pwr, *hp);
+                self.add_unit_at(unit, *pwr, *hp, Some(*height));
                 if let Some(u) = self.units.get_mut(&unit.id) {
                     u.copied_from = inherited_from.clone();
                 }
@@ -280,12 +285,15 @@ impl Table {
             } => {
                 self.battle_hp[side_idx(*defender)] = *hp_after;
             }
-            FatigueFace { side, hp_after, .. } => {
+            FatigueFace { side, hp_after, .. }
+            | PlayerDamaged { side, hp_after, .. }
+            | PlayerHealed { side, hp_after, .. } => {
                 self.battle_hp[side_idx(*side)] = *hp_after;
             }
             Fatigue { .. }
             | Strike { .. }
             | Prevented { .. }
+            | SteppedUp { .. }
             | Triggered { .. }
             | ChainCapped { .. }
             | BattleEnd { .. } => {}
@@ -316,7 +324,13 @@ pub fn trigger_label(t: Trigger) -> &'static str {
         Trigger::StartOfBattle => "Start of battle",
         Trigger::StartOfRound => "Start of round",
         Trigger::OnStrike => "On strike",
+        Trigger::OnFaceStrike => "On direct hit",
+        Trigger::OnTakeDamage => "On damage",
         Trigger::OnDeath => "On death",
+        Trigger::OnStepUp => "On step up",
+        Trigger::AboveStrikes => "Above strikes",
+        Trigger::LeftStrikes => "Left strikes",
+        Trigger::RightStrikes => "Right strikes",
         Trigger::AllyDeath => "An ally died",
         Trigger::EnemyDeath => "An enemy died",
     }
@@ -415,6 +429,33 @@ fn consequence(e: &BattleEvent) -> Option<(String, bool)> {
             ),
             true,
         ),
+        PlayerDamaged {
+            side,
+            amount,
+            hp_before,
+            hp_after,
+            ..
+        } => (
+            format!(
+                "{} Battle HP −{amount} ({hp_before} → {hp_after})",
+                side.label()
+            ),
+            true,
+        ),
+        PlayerHealed {
+            side,
+            amount,
+            hp_before,
+            hp_after,
+            ..
+        } => (
+            format!(
+                "{} Battle HP +{amount} ({hp_before} → {hp_after})",
+                side.label()
+            ),
+            false,
+        ),
+        SteppedUp { unit, .. } => (format!("{} steps up to front", unit.name), false),
         _ => return None,
     })
 }
