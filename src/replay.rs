@@ -321,9 +321,11 @@ pub struct BeatText {
 
 pub fn trigger_label(t: Trigger) -> &'static str {
     match t {
+        Trigger::Passive => "Passive",
         Trigger::StartOfBattle => "Start of battle",
-        Trigger::StartOfRound => "Start of round",
+        Trigger::StartOfRound => "Start of turn",
         Trigger::OnStrike => "On strike",
+        Trigger::OnKill => "On kill",
         Trigger::OnFaceStrike => "On direct hit",
         Trigger::OnTakeDamage => "On damage",
         Trigger::OnDeath => "On death",
@@ -333,6 +335,11 @@ pub fn trigger_label(t: Trigger) -> &'static str {
         Trigger::RightStrikes => "Right strikes",
         Trigger::AllyDeath => "An ally died",
         Trigger::EnemyDeath => "An enemy died",
+        Trigger::AnyDeath => "A unit died",
+        Trigger::OnShieldBlock { .. } => "On Shield block",
+        Trigger::OnThornsHit => "On Thorns hit",
+        Trigger::OnFriendlyLaneAuraFired => "On lane aura",
+        Trigger::OnArmorReduce => "On Armor reduce",
     }
 }
 

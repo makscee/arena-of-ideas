@@ -1326,7 +1326,14 @@ fn pure_mode_simultaneous_zero_battle_hp_is_draw() {
             },
         );
     // Single unit triggers both lines in the same StartOfBattle step before ended() runs.
-    let b2 = fight_pure(&stacked([(0, vec![bomb.clone()])]), &stacked([]));
+    let b2 = fight_pure_with_config(
+        &stacked([(0, vec![bomb.clone()])]),
+        &stacked([]),
+        PureConfig {
+            non_strike_player_dmg_cap: None,
+            ..PureConfig::default()
+        },
+    );
     assert_eq!(b2.outcome, Outcome::Draw);
     assert_eq!(b2.battle_hp, [0, 0]);
     assert_eq!(b2.rounds, 0);
@@ -1841,4 +1848,424 @@ fn spatial_reactive_loop_hits_max_chain_and_remains_finite() {
     );
     assert!(b.events.iter().any(|e| matches!(e, BattleEvent::ChainCapped { .. })));
     assert!(b.events.len() < 50_000);
+}
+
+// --- DESIGN.md §5 Starter Card Set & Reactive Engine Hooks ------------------------------------
+
+fn starter(name: &str, awoken: bool) -> UnitSpec {
+    crate::cards::starter_cards()
+        .into_iter()
+        .find(|c| c.name == name)
+        .unwrap_or_else(|| panic!("no starter card {name}"))
+        .unit_spec_awoken(awoken)
+}
+
+#[test]
+fn section5_shield_block_thorns_hit_and_friendly_lane_aura_fired() {
+    // 1) Vanguard: Shield x3 + each Shield block deals 2 damage opposite.
+    let b = fight_pure(
+        &stacked([(0, vec![starter("Vanguard", false)])]),
+        &stacked([(0, vec![u("Charger", 3, 5)])]),
+    );
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Triggered { unit, trigger: Trigger::OnShieldBlock { team_wide: false }, .. }
+            if unit.name == "Vanguard"
+    )));
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Damaged { unit, amount: 2, cause: Cause::Ability, .. } if unit.name == "Charger"
+    )));
+
+    // 2) Awoken Paladin (lane 1) heals Battle HP when ANY friendly Shield blocks (lane 0 Knight).
+    let b2 = fight_pure(
+        &stacked([
+            (0, vec![starter("Knight", false)]),
+            (1, vec![starter("Paladin", true)]),
+        ]),
+        &stacked([
+            (0, vec![u("Hitter", 2, 10)]),
+            (4, vec![u("Burn", 3, 10)]), // unopposed face hit drops You HP below 10
+        ]),
+    );
+    assert!(b2.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Triggered { unit, trigger: Trigger::OnShieldBlock { team_wide: true }, .. }
+            if unit.name == "Paladin"
+    )));
+    assert!(b2.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::PlayerHealed { side: Side::You, .. }
+    )));
+
+    // 3) Soulwarden: Any friendly Shield block (1/turn) steals 2 enemy HP.
+    let b3 = fight_pure(
+        &stacked([
+            (0, vec![starter("Knight", false)]),
+            (2, vec![starter("Soulwarden", false)]),
+        ]),
+        &stacked([(0, vec![u("Dual", 2, 10).strikes(2)])]),
+    );
+    let r2 = b3
+        .events
+        .iter()
+        .position(|e| matches!(e, BattleEvent::RoundStart { round: 2, .. }))
+        .unwrap_or(b3.events.len());
+    let sw_steals_r1 = b3.events[..r2]
+        .iter()
+        .filter(|e| matches!(
+            e,
+            BattleEvent::PlayerDamaged { side: Side::Enemy, amount: 2, source, .. }
+                if source.name == "Soulwarden"
+        ))
+        .count();
+    assert_eq!(sw_steals_r1, 1, "Soulwarden steals at most 1/turn across 2 shield blocks");
+
+    // 4) Thornblade (OnThornsHit buffs front ally +2 PWR) + Awoken Druid (ThornsUsesMyPwr).
+    let b4 = fight_pure(
+        &stacked([(0, vec![starter("Thornblade", false), u("Front", 1, 10)])]),
+        &stacked([(0, vec![u("Pug", 1, 10)])]),
+    );
+    assert!(b4.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Buffed { unit, pwr: 2, .. } if unit.name == "Front"
+    )));
+
+    let mut aw_druid = starter("Druid", true); // 2/5, Thorns x3, Thorns deals my PWR
+    aw_druid.pwr = 4;
+    let b5 = fight_pure(
+        &stacked([(0, vec![aw_druid])]),
+        &stacked([(0, vec![u("Pug", 1, 10)])]),
+    );
+    assert!(b5.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Damaged { unit, amount: 4, cause: Cause::Thorns, .. } if unit.name == "Pug"
+    )));
+
+    // 5) Thorns retaliates even on an EMPTY lane when an enemy face-strikes!
+    let mut druid_dies = starter("Druid", false);
+    druid_dies.hp = 1;
+    let b6 = fight_pure(
+        &stacked([(0, vec![druid_dies])]),
+        &stacked([(0, vec![u("Sniper", 2, 2).with(Trigger::StartOfBattle, Effect::Damage { to: Target::Opposite, amount: 2 })])]),
+    );
+    // Druid added Thorns x2 at StartOfBattle, died to Sniper's StartOfBattle ping (wait: You fires first!),
+    // then Sniper face-strikes the empty lane and takes 1 Thorns damage!
+    assert!(b6.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::FaceStrike { attacker, defender: Side::You, .. } if attacker.name == "Sniper"
+    )));
+    assert!(b6.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Damaged { unit, amount: 1, cause: Cause::Thorns, .. } if unit.name == "Sniper"
+    )));
+
+    // 6) Grovekeeper: OnFriendlyLaneAuraFired buffs allies below +1/+1, ignores enemy Hex!
+    let mut bulky_hexer = starter("Hexer", false);
+    bulky_hexer.hp = 20;
+    let b7 = fight_pure(
+        &stacked([(0, vec![u("Under", 1, 3), starter("Grovekeeper", false)])]),
+        &stacked([(0, vec![bulky_hexer])]),
+    );
+    // Enemy Hexer puts Hex on You lane 0 (enemy-owned!). When Grovekeeper strikes and spends enemy Hex,
+    // Under should NOT get buffed from enemy Hex; when Enemy Hexer strikes into Grovekeeper's friendly Thorns,
+    // Under DOES get +1/+1!
+    let thorns_used = pos(&b7, |e| matches!(e, BattleEvent::AuraUsed { aura, .. } if aura == "Thorns"));
+    let first_under_buff = pos(&b7, |e| matches!(e, BattleEvent::Buffed { unit, pwr: 1, hp: 1, .. } if unit.name == "Under"));
+    assert!(first_under_buff > thorns_used, "Grovekeeper fires only on friendly lane auras, not enemy Hex");
+}
+
+#[test]
+fn section5_armor_reduce_face_strike_reduce_hex_right_and_zero_dmg_strike() {
+    // 1) Runeguard: Armor + ReduceEnemyFaceStrikes (min 1) + OnArmorReduce (2/turn): Hex x1 on attacker lane.
+    let b = fight_pure(
+        &stacked([(0, vec![starter("Runeguard", false)])]),
+        &stacked([
+            (0, vec![u("Brute", 3, 20)]),
+            (4, vec![u("FaceHitter", 3, 20)]),
+        ]),
+    );
+    // Enemy Brute in lane 0 hits Runeguard (Armor reduces 3 -> 2) -> Runeguard puts Hex x1 on Enemy lane 0!
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::AuraAdded {
+            scope: AuraScope::Lane { side: Side::Enemy, lane: 0 },
+            aura,
+            ..
+        } if aura == "Hex"
+    )));
+    // Enemy FaceHitter (3 PWR) in empty lane 4 deals 3 - 1 = 2 face damage because Runeguard lives!
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::FaceStrike { attacker, damage: 2, .. } if attacker.name == "FaceHitter"
+    )));
+
+    // 2) Awoken Hexer places Hex x1 on opposite lane AND the lane to its right!
+    let b2 = fight_pure(
+        &stacked([(1, vec![starter("Hexer", true)])]),
+        &stacked([(1, vec![u("A", 2, 10)]), (2, vec![u("B", 2, 10)])]),
+    );
+    assert!(b2.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::AuraAdded { scope: AuraScope::Lane { side: Side::Enemy, lane: 1 }, aura, .. } if aura == "Hex"
+    )));
+    assert!(b2.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::AuraAdded { scope: AuraScope::Lane { side: Side::Enemy, lane: 2 }, aura, .. } if aura == "Hex"
+    )));
+
+    // 3) 0-damage Hexed strike spends NO Shield and fires NO Shield-block or OnUnitStrike triggers!
+    let b3 = fight_pure(
+        &stacked([(0, vec![starter("Hexer", false), starter("Vanguard", false)])]),
+        &stacked([(0, vec![starter("Berserker", false).with(Trigger::StartOfBattle, Effect::Buff { to: Target::Me, pwr: -1, hp: 0 })])]),
+    );
+    // Enemy Berserker (2 PWR after -1) is Hexed by -2 -> 0 damage strike into Vanguard's Shield x3:
+    // Must spend NO Shield on Round 1 and deal NO Berserker PlayerDamaged on Round 1!
+    let r2 = pos(&b3, |e| matches!(e, BattleEvent::RoundStart { round: 2, .. }));
+    assert!(!b3.events[..r2].iter().any(|e| matches!(
+        e,
+        BattleEvent::AuraUsed { scope: AuraScope::Lane { side: Side::You, lane: 0 }, aura, .. } if aura == "Shield"
+    )));
+    assert!(!b3.events[..r2].iter().any(|e| matches!(
+        e,
+        BattleEvent::PlayerDamaged { side: Side::You, source, .. } if source.name == "Berserker"
+    )));
+}
+
+#[test]
+fn section5_cultist_destroy_above_awoken_egg_destroy_self_doombringer_and_4_cap() {
+    // 1) Cultist actually destroys Dragon Egg above it at Start of Turn 1 -> Dragon hatches, Cultist +2 PWR, Enemy -1 HP!
+    let b = fight_pure(
+        &stacked([(0, vec![starter("Cultist", false), starter("Dragon Egg", false)])]),
+        &stacked([(4, vec![u("Wall", 0, 20)])]),
+    );
+    assert!(b.events.iter().any(|e| matches!(e, BattleEvent::Died { unit, .. } if unit.name == "Dragon Egg")));
+    assert!(b.events.iter().any(|e| matches!(e, BattleEvent::Summoned { unit, pwr: 3, hp: 2, .. } if unit.name == "Dragon")));
+    assert!(b.events.iter().any(|e| matches!(e, BattleEvent::Buffed { unit, pwr: 2, pwr_after: 3, .. } if unit.name == "Cultist")));
+    assert!(b.events.iter().any(|e| matches!(e, BattleEvent::PlayerDamaged { side: Side::Enemy, amount: 1, .. })));
+
+    // 2) Awoken Dragon Egg destroys itself at Start of Turn 3 and hatches a 5/4 Dragon!
+    let b2 = fight_pure(
+        &stacked([(0, vec![starter("Dragon Egg", true)])]),
+        &stacked([(0, vec![u("Wall", 0, 20)])]),
+    );
+    let r3 = pos(&b2, |e| matches!(e, BattleEvent::RoundStart { round: 3, .. }));
+    assert!(b2.events[r3..].iter().any(|e| matches!(
+        e,
+        BattleEvent::Died { unit, .. } if unit.name == "Dragon Egg"
+    )));
+    assert!(b2.events[r3..].iter().any(|e| matches!(
+        e,
+        BattleEvent::Summoned { unit, pwr: 5, hp: 4, .. } if unit.name == "Dragon"
+    )));
+
+    // 3) Doombringer deals 1 per dead ally (max 3) on unit strike (1/turn).
+    let b3 = fight_pure(
+        &stacked([
+            (0, vec![u("Fodder1", 1, 1)]),
+            (1, vec![u("Fodder2", 1, 1)]),
+            (2, vec![starter("Doombringer", false)]),
+        ]),
+        &stacked([
+            (0, vec![u("Killer1", 5, 20)]),
+            (1, vec![u("Killer2", 5, 20)]),
+            (2, vec![u("Tank", 1, 50)]),
+        ]),
+    );
+    // By Round 2, Fodder1 and Fodder2 have died (2 dead allies) -> Doombringer deals 2 PlayerDamaged!
+    assert!(b3.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::PlayerDamaged { side: Side::Enemy, amount: 2, source, .. }
+            if source.name == "Doombringer"
+    )));
+
+    // 4) Global 4/turn non-strike Battle HP cap: 3 Awoken Cultists (2 dmg each = 6 raw) capped at 4 on Turn 1!
+    let b4 = fight_pure(
+        &stacked([
+            (0, vec![starter("Cultist", true), u("Sac0", 0, 1)]),
+            (1, vec![starter("Cultist", true), u("Sac1", 0, 1)]),
+            (2, vec![starter("Cultist", true), u("Sac2", 0, 1)]),
+        ]),
+        &stacked([
+            (0, vec![u("W0", 0, 50)]),
+            (1, vec![u("W1", 0, 50)]),
+            (2, vec![u("W2", 0, 50)]),
+        ]),
+    );
+    let r2 = pos(&b4, |e| matches!(e, BattleEvent::RoundStart { round: 2, .. }));
+    let turn1_non_strike: i32 = b4.events[..r2]
+        .iter()
+        .filter_map(|e| match e {
+            BattleEvent::PlayerDamaged {
+                side: Side::Enemy,
+                amount,
+                ..
+            } => Some(*amount),
+            _ => None,
+        })
+        .sum();
+    assert_eq!(turn1_non_strike, 4, "non-strike Battle HP damage must cap at 4/turn");
+}
+
+#[test]
+fn section5_on_kill_strike_again_plague_drake_and_awoken_archer() {
+    // 1) Awoken Berserker: On kill (1/turn): Strike again (breaks through to face!).
+    let b = fight_pure(
+        &stacked([(0, vec![starter("Berserker", true)])]),
+        &stacked([(0, vec![u("Fragile", 1, 3)])]),
+    );
+    let r2 = b
+        .events
+        .iter()
+        .position(|e| matches!(e, BattleEvent::RoundStart { round: 2, .. }))
+        .unwrap_or(b.events.len());
+    // In Turn 1: Awoken Berserker (5/7) kills Fragile (1/3) -> OnKill triggers StrikeAgain -> FaceStrike for 5!
+    assert!(b.events[..r2].iter().any(|e| matches!(
+        e,
+        BattleEvent::Triggered { unit, trigger: Trigger::OnKill, .. } if unit.name == "Berserker"
+    )));
+    assert!(b.events[..r2].iter().any(|e| matches!(
+        e,
+        BattleEvent::FaceStrike { attacker, defender: Side::Enemy, damage: 5, .. }
+            if attacker.name == "Berserker"
+    )));
+
+    // 2) Plague Drake summons 5/4 Dragon whose OnKill (1/turn) deals 2 to enemy Battle HP!
+    let mut pd = starter("Plague Drake", false);
+    pd.hp = 1;
+    let b2 = fight_pure(
+        &stacked([(0, vec![pd])]),
+        &stacked([(0, vec![u("Small1", 2, 2), u("Small2", 2, 2)])]),
+    );
+    assert!(b2.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::PlayerDamaged { side: Side::Enemy, amount: 2, source, .. }
+            if source.name == "Dragon"
+    )));
+
+    // 3) Awoken Archer deals 2 opposite AND 1 below it even when the opposite front dies!
+    let b3 = fight_pure(
+        &stacked([(0, vec![starter("Archer", true)])]),
+        &stacked([(0, vec![u("BelowUnit", 1, 5), u("FrontUnit", 1, 2)])]),
+    );
+    assert!(b3.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Died { unit, .. } if unit.name == "FrontUnit"
+    )));
+    assert!(b3.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Damaged { unit, amount: 1, hp_after: 4, cause: Cause::Ability, .. }
+            if unit.name == "BelowUnit"
+    )));
+}
+
+#[test]
+fn section5_steal_subphase0_enchanter_recharge_battle_mage_and_awoken_vampire() {
+    // 1) Enemy Awoken Mimic steals You Knight's idea in Sub-phase 0 BEFORE You Knight runs in Sub-phase 1!
+    let b = fight_pure(
+        &stacked([(0, vec![starter("Knight", false)])]),
+        &stacked([(0, vec![starter("Mimic", true)])]),
+    );
+    assert!(b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::AuraAdded { scope: AuraScope::Lane { side: Side::Enemy, lane: 0 }, aura, charges_after: Some(2), .. }
+            if aura == "Shield"
+    )));
+    assert!(!b.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::AuraAdded { scope: AuraScope::Lane { side: Side::You, lane: 0 }, aura, .. }
+            if aura == "Shield"
+    )), "silenced You Knight must not add Shield");
+
+    // 2) Awoken Enchanter fires on turns 1 AND 3 (NOT turn 2) and recharges ALL friendly lane auras +2!
+    let b2 = fight_pure(
+        &stacked([
+            (0, vec![starter("Knight", false)]),
+            (2, vec![starter("Enchanter", true)]),
+        ]),
+        &stacked([
+            (0, vec![u("Wall0", 0, 40)]),
+            (2, vec![u("Wall2", 0, 40)]),
+        ]),
+    );
+    let r2 = pos(&b2, |e| matches!(e, BattleEvent::RoundStart { round: 2, .. }));
+    let r3 = pos(&b2, |e| matches!(e, BattleEvent::RoundStart { round: 3, .. }));
+    let r4 = pos(&b2, |e| matches!(e, BattleEvent::RoundStart { round: 4, .. }));
+    // Turn 1: Knight Shield x2 recharged to x4!
+    assert!(b2.events[..r2].iter().any(|e| matches!(
+        e,
+        BattleEvent::AuraAdded { scope: AuraScope::Lane { side: Side::You, lane: 0 }, aura, charges_before: Some(2), charges_after: Some(4), .. }
+            if aura == "Shield"
+    )));
+    // Turn 2: Awoken Enchanter does NOT fire!
+    assert!(!b2.events[r2..r3].iter().any(|e| matches!(
+        e,
+        BattleEvent::Triggered { unit, .. } if unit.name == "Enchanter"
+    )));
+    // Turn 3: Awoken Enchanter fires again -> Shield x4 becomes x6!
+    assert!(b2.events[r3..r4].iter().any(|e| matches!(
+        e,
+        BattleEvent::AuraAdded { scope: AuraScope::Lane { side: Side::You, lane: 0 }, aura, charges_before: Some(4), charges_after: Some(6), .. }
+            if aura == "Shield"
+    )));
+
+    // 3) Battle Mage copies left ally's idea keeping mine; when bound left ally strikes, deals 2 opposite!
+    let b3 = fight_pure(
+        &stacked([
+            (0, vec![starter("Knight", false)]),
+            (1, vec![starter("Battle Mage", false)]),
+        ]),
+        &stacked([
+            (0, vec![u("Wall0", 0, 30)]),
+            (1, vec![u("Target1", 0, 30)]),
+        ]),
+    );
+    // Battle Mage got Knight's Shield x2 on lane 1!
+    assert!(b3.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::AuraAdded { scope: AuraScope::Lane { side: Side::You, lane: 1 }, aura, charges_after: Some(2), .. }
+            if aura == "Shield"
+    )));
+    // When Knight (bound left ally) strikes, Battle Mage deals 2 ability damage to Target1!
+    assert!(b3.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Damaged { unit, amount: 2, cause: Cause::Ability, .. } if unit.name == "Target1"
+    )));
+    // If left ally is uncopyable (Dual Wielder), Battle Mage does NOT bind and deals 0 ability damage!
+    let b3_no_bind = fight_pure(
+        &stacked([
+            (0, vec![starter("Dual Wielder", false)]),
+            (1, vec![starter("Battle Mage", false)]),
+        ]),
+        &stacked([
+            (0, vec![u("Wall0", 0, 30)]),
+            (1, vec![u("Target1", 0, 30)]),
+        ]),
+    );
+    assert!(!b3_no_bind.events.iter().any(|e| matches!(
+        e,
+        BattleEvent::Damaged { unit, cause: Cause::Ability, .. } if unit.name == "Target1"
+    )));
+
+    // 4) Awoken Vampire: "When any unit dies (1/turn): Steal 2 HP" fires at most ONCE per turn across ally+enemy deaths!
+    let b4 = fight_pure(
+        &stacked([
+            (0, vec![u("AllyDie", 2, 1)]),
+            (2, vec![starter("Vampire", true)]),
+        ]),
+        &stacked([
+            (0, vec![u("FoeDie", 2, 1)]),
+            (2, vec![u("Tank", 0, 30)]),
+        ]),
+    );
+    let r2 = pos(&b4, |e| matches!(e, BattleEvent::RoundStart { round: 2, .. }));
+    let vamp_r1 = b4.events[..r2]
+        .iter()
+        .filter(|e| matches!(
+            e,
+            BattleEvent::PlayerDamaged { side: Side::Enemy, amount: 2, source, .. }
+                if source.name == "Vampire"
+        ))
+        .count();
+    assert_eq!(vamp_r1, 1, "Awoken Vampire steals at most 1/turn across both ally and enemy deaths");
 }

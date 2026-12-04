@@ -109,8 +109,9 @@ fn parse_hover_banner(s: &str) -> Option<HoverTarget> {
 /// - `--buy 0,1`: buy shop slots in Pure Mode Prep.
 /// - `--reroll` / `--freeze`: exercise Shop reroll (1g) / freeze (free).
 /// - `--champion` / `--top3`: open Today's Champion inspect or Top-3 Contenders panel.
-/// - `--pure-stack`: stage a 4-deep above/below lane stack within Tier Budget + Hand.
-/// - `--pure-awaken`: trigger 3-copy Awaken + T+1 Discover-1-of-3 modal.
+/// - `--pure-stack`: stage a 4-deep lane stack within Tier Budget + Hand.
+/// - `--pure-awaken`: trigger 3-copy Awaken + T+1 Discover-1-of-3 modal (full rendered cards).
+/// - `--pure-partners`: stage owned Awoken cards highlighting curated fusion partners in Shop & Hand.
 /// - `--pure-fuse [curated|unknown]`: trigger curated Fusion + Discover, or Undiscovered-pair Pitch.
 /// - `--pure-crown`: stage a Round 12 Crown Fight lineup (pair with `--walk 999` for Crown Victory + Top-3).
 /// - `--walk N`: place cards if empty and play N beats (`999` plays to the end).
@@ -135,11 +136,13 @@ struct AutoRun {
     open_top3: bool,
     pure_stack: bool,
     pure_awaken: bool,
+    pure_partners: bool,
     pure_fuse: Option<bool>,
     pure_crown: bool,
     pure_setup_done: bool,
     next_round: bool,
     walk: Option<u32>,
+    fast: bool,
     reset: bool,
     team: Option<Vec<String>>,
     mid: bool,
@@ -166,10 +169,12 @@ fn parse_cli() -> Option<AutoRun> {
     let mut open_top3 = false;
     let mut pure_stack = false;
     let mut pure_awaken = false;
+    let mut pure_partners = false;
     let mut pure_fuse = None;
     let mut pure_crown = false;
     let mut next_round = false;
     let mut walk = None;
+    let mut fast = false;
     let mut reset = false;
     let mut team = None;
     let mut mid = false;
@@ -194,6 +199,7 @@ fn parse_cli() -> Option<AutoRun> {
             "--top3" => open_top3 = true,
             "--pure-stack" => pure_stack = true,
             "--pure-awaken" => pure_awaken = true,
+            "--pure-partners" => pure_partners = true,
             "--pure-fuse" => {
                 let curated = args
                     .next()
@@ -204,6 +210,7 @@ fn parse_cli() -> Option<AutoRun> {
             "--pure-crown" => pure_crown = true,
             "--next-round" => next_round = true,
             "--walk" => walk = args.next().and_then(|s| s.parse().ok()),
+            "--fast" => fast = true,
             "--reset" => reset = true,
             "--team" => {
                 team = args
@@ -241,11 +248,13 @@ fn parse_cli() -> Option<AutoRun> {
         open_top3,
         pure_stack,
         pure_awaken,
+        pure_partners,
         pure_fuse,
         pure_crown,
         pure_setup_done: false,
         next_round,
         walk,
+        fast,
         reset,
         team,
         mid,
@@ -381,6 +390,8 @@ fn drive_auto_run(
             actions.write(BoardAction::DemoStack);
         } else if auto.pure_awaken {
             actions.write(BoardAction::DemoAwaken);
+        } else if auto.pure_partners {
+            actions.write(BoardAction::DemoPartners);
         } else if let Some(curated) = auto.pure_fuse {
             actions.write(BoardAction::DemoFuse { curated });
         } else if auto.pure_crown {
@@ -429,7 +440,7 @@ fn drive_auto_run(
     if let Some(beats) = auto.walk {
         match auto.frame {
             10 => {
-                if board.pure.active {
+                if board.pure_active {
                     let has_any = board.you_lanes.iter().any(|s| !s.is_empty());
                     if !has_any {
                         if board.you_hand.is_empty() {
@@ -448,12 +459,15 @@ fn drive_auto_run(
                 return;
             }
             18 => {
-                if board.pure.active && board.you_lanes.iter().all(|s| s.is_empty()) {
+                if board.pure_active && board.you_lanes.iter().all(|s| s.is_empty()) {
                     actions.write(BoardAction::AutoPlace(None));
                 }
                 return;
             }
             30 => {
+                if auto.fast {
+                    actions.write(BoardAction::SetSpeed(8));
+                }
                 actions.write(BoardAction::Fight);
                 actions.write(BoardAction::TogglePause);
                 return;
@@ -488,8 +502,8 @@ fn drive_auto_run(
             _ => return,
         }
     }
-    if let Some((side, lane)) = auto.fan.take()
-        && auto.frame >= 14
+    if auto.frame >= 14
+        && let Some((side, lane)) = auto.fan.take()
     {
         actions.write(BoardAction::Fan(side, lane));
         return;

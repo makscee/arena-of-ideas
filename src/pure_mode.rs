@@ -1,54 +1,20 @@
-//! Pure Mode 12-round run rules, economy, shop, Tier Budget, stub Awaken/Fusion/Discover,
-//! locked 24h Daily Champion, blind R1–R11 ghosts, and Top-3 Contenders stub (games#26 / #27).
-//!
-//! Pure Rust, no Bevy — unit-tested directly and consumed by `board.rs` / `hud.rs`.
+//! Pure Mode tabletop helpers: locked 24h Daily Champion, blind R1–R11 ghosts,
+//! Top-3 Contenders standings, pitch modal state, and starter-card presentation helpers
+//! (all run economy, shop, Awaken, Fusion, and Discover rules live in `src/run.rs`).
 
 use crate::{
     battle::{self, StackedTeam, UnitSpec},
-    cards::{CardDef, FusionRecipe, Tier, starter_cards},
+    cards::{CardDef, Tier, starter_cards},
     layout::LANES,
 };
 
 pub use crate::cards::CURATED_FUSIONS;
+pub use crate::run::{
+    BUY_COST, MAX_HAND, MAX_ROUNDS, SELL_VALUE, SHOP_SLOTS, STARTING_RUN_LIVES,
+    next_shop_tier_unlock, round_gold, tier_budget,
+};
 
-pub const MAX_ROUNDS: u32 = 12;
-pub const STARTING_RUN_LIVES: u8 = 3;
 pub const STARTING_BATTLE_HP: i32 = battle::STARTING_BATTLE_HP;
-pub const MAX_HAND: usize = 10;
-pub const SHOP_SLOTS: usize = 5;
-pub const BUY_COST: u32 = 3;
-pub const SELL_VALUE: u32 = 1;
-pub const REROLL_COST: u32 = 1;
-
-/// HS BG-style gold curve: 4g on Round 1, +1g/round up to 10g on Rounds 7–12.
-pub fn round_gold(round: u32) -> u32 {
-    (3 + round.clamp(1, MAX_ROUNDS)).min(10)
-}
-
-/// Round-scaling Tier Budget: 2★ on Round 1, +1★/round up to 12★ on Rounds 11–12.
-pub fn tier_budget(round: u32) -> u32 {
-    (round.clamp(1, MAX_ROUNDS) + 1).min(12)
-}
-
-/// Automatic Shop Tier unlocks by round: T1 R1–R2, T2 R3–R5, T3 R6–R8, T4 R9–R12.
-pub fn unlocked_shop_tier(round: u32) -> u8 {
-    match round.clamp(1, MAX_ROUNDS) {
-        1..=2 => 1,
-        3..=5 => 2,
-        6..=8 => 3,
-        _ => 4,
-    }
-}
-
-/// Next `(tier, unlock_round)` milestone, if any remains.
-pub fn next_shop_tier_unlock(round: u32) -> Option<(u8, u32)> {
-    match round {
-        0..=2 => Some((2, 3)),
-        3..=5 => Some((3, 6)),
-        6..=8 => Some((4, 9)),
-        _ => None,
-    }
-}
 
 pub fn tier_num(tier: Tier) -> u8 {
     tier.num()
@@ -75,31 +41,6 @@ pub fn pure_card_defs() -> Vec<CardDef> {
     starter_cards()
 }
 
-/// Highest base (non-fusion) tier currently present in the card pool.
-pub fn max_shop_pool_tier(defs: &[CardDef]) -> u8 {
-    defs.iter()
-        .filter(|d| !d.is_combined())
-        .map(|d| tier_num(d.tier))
-        .max()
-        .unwrap_or(1)
-}
-
-/// Effective Shop Tier for rolling offers (automatic unlock capped by available base pool).
-pub fn effective_shop_tier(defs: &[CardDef], round: u32) -> u8 {
-    unlocked_shop_tier(round).min(max_shop_pool_tier(defs))
-}
-
-/// Indices into `defs` that are eligible for the shop at `round`.
-/// Dual-color fusions are Fusion-only and never appear raw in the shop.
-pub fn shop_pool_indices(defs: &[CardDef], round: u32) -> Vec<usize> {
-    let cap = effective_shop_tier(defs, round);
-    defs.iter()
-        .enumerate()
-        .filter(|(_, d)| !d.is_combined() && tier_num(d.tier) <= cap)
-        .map(|(i, _)| i)
-        .collect()
-}
-
 /// Converts a card def into an engine `UnitSpec` using its handcrafted Awoken upgrade when Awoken.
 pub fn unit_spec_for(def: &CardDef, awoken: bool) -> UnitSpec {
     let mut spec = def.unit_spec_awoken(awoken);
@@ -112,12 +53,6 @@ pub fn unit_spec_for(def: &CardDef, awoken: bool) -> UnitSpec {
 // ---------------------------------------------------------------------------
 // Curated Seed Fusion Graph (re-exported from `src/cards.rs`)
 // ---------------------------------------------------------------------------
-
-pub fn lookup_fusion(a: &str, b: &str) -> Option<&'static FusionRecipe> {
-    CURATED_FUSIONS.iter().find(|r| {
-        (r.parent_a == a && r.parent_b == b) || (r.parent_a == b && r.parent_b == a)
-    })
-}
 
 /// Known fusion partners for `name`: returns `(partner_name, result_name)`.
 pub fn fusion_partners_for(name: &str) -> Vec<(&'static str, &'static str)> {
@@ -135,122 +70,15 @@ pub fn fusion_partners_for(name: &str) -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
-/// Fusion tier rule: `max(tier_a, tier_b) + 1`.
-#[allow(dead_code)] // verified in unit tests & consumed by Slice 3 engine
-pub fn fusion_tier(a: Tier, b: Tier) -> u8 {
-    tier_num(a).max(tier_num(b)) + 1
-}
-
 // ---------------------------------------------------------------------------
-// Shop offers, Discover 1-of-3, and Undiscovered-pair Pitch hook
+// Undiscovered-pair Pitch UI prompt
 // ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ShopOffer {
-    pub def_idx: usize,
-    pub sold: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DiscoverReason {
-    Awaken {
-        card_name: String,
-        from_tier: u8,
-    },
-    Fusion {
-        card_name: String,
-        fusion_tier: u8,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DiscoverPrompt {
-    pub reason: DiscoverReason,
-    /// Target tier (`T+1` on Awaken, `F` on Fusion).
-    pub target_tier: u8,
-    /// Actual pool-capped tier rolled from.
-    pub rolled_tier: u8,
-    pub choices: [usize; 3],
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PitchPrompt {
     pub parent_a: String,
     pub parent_b: String,
     pub pitched: bool,
-}
-
-fn next_u64(state: &mut u64) -> u64 {
-    *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^ (z >> 31)
-}
-
-/// Rolls `SHOP_SLOTS` shop offerings for `round` deterministically.
-/// Weights unlocked tiers (`T1:1 / T2:2 / T3:3`) so Tier II/III triples are realistic in R6–R12.
-pub fn roll_shop(defs: &[CardDef], round: u32, rng: &mut u64) -> Vec<ShopOffer> {
-    let pool = shop_pool_indices(defs, round);
-    if pool.is_empty() {
-        return Vec::new();
-    }
-    let mut weighted: Vec<usize> = Vec::with_capacity(pool.len() * 2);
-    for idx in pool {
-        let weight = usize::from(tier_num(defs[idx].tier)).clamp(1, 3);
-        for _ in 0..weight {
-            weighted.push(idx);
-        }
-    }
-    let mut offers = Vec::with_capacity(SHOP_SLOTS);
-    for _ in 0..SHOP_SLOTS {
-        let pick = weighted[(next_u64(rng) as usize) % weighted.len()];
-        offers.push(ShopOffer {
-            def_idx: pick,
-            sold: false,
-        });
-    }
-    offers
-}
-
-/// Builds a Discover 1-of-3 reward prompt for `target_tier`, capped at available base pool.
-pub fn build_discover(
-    defs: &[CardDef],
-    reason: DiscoverReason,
-    target_tier: u8,
-    rng: &mut u64,
-) -> DiscoverPrompt {
-    let pool_cap = max_shop_pool_tier(defs);
-    let rolled_tier = target_tier.clamp(1, pool_cap);
-    let mut exact: Vec<usize> = defs
-        .iter()
-        .enumerate()
-        .filter(|(_, d)| !d.is_combined() && tier_num(d.tier) == rolled_tier)
-        .map(|(i, _)| i)
-        .collect();
-    if exact.len() < 3 {
-        for (i, d) in defs.iter().enumerate() {
-            if !d.is_combined() && !exact.contains(&i) {
-                exact.push(i);
-            }
-        }
-    }
-    // Fisher-Yates shuffle prefix of 3 distinct choices.
-    let mut choices = [0usize; 3];
-    for (slot, dst) in choices.iter_mut().enumerate() {
-        let rem = exact.len().saturating_sub(slot);
-        if rem > 0 {
-            let pick = slot + (next_u64(rng) as usize) % rem;
-            exact.swap(slot, pick);
-            *dst = exact[slot];
-        }
-    }
-    DiscoverPrompt {
-        reason,
-        target_tier,
-        rolled_tier,
-        choices,
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -513,104 +341,11 @@ pub fn top3_contenders(
     }
 }
 
-/// Pure Mode run-level state owned by `Board`.
-#[derive(Debug, Clone)]
-pub struct PureRun {
-    pub active: bool,
-    pub round: u32,
-    pub gold: u32,
-    pub frozen: bool,
-    pub shop: Vec<ShopOffer>,
-    pub rng: u64,
-    pub champion_open: bool,
-    pub top3_open: bool,
-    pub champion_beaten: bool,
-    pub run_over: bool,
-    pub discover: Option<DiscoverPrompt>,
-    pub pitch: Option<PitchPrompt>,
-    pub pitches_logged: Vec<(String, String)>,
-    pub battle_hp: [i32; 2],
-    pub your_victory_summary: String,
-}
-
-impl PureRun {
-    pub fn new(defs: &[CardDef], seed: u64) -> Self {
-        let mut rng = seed.max(1);
-        let shop = roll_shop(defs, 1, &mut rng);
-        Self {
-            active: true,
-            round: 1,
-            gold: round_gold(1),
-            frozen: false,
-            shop,
-            rng,
-            champion_open: false,
-            top3_open: false,
-            champion_beaten: false,
-            run_over: false,
-            discover: None,
-            pitch: None,
-            pitches_logged: Vec::new(),
-            battle_hp: [STARTING_BATTLE_HP; 2],
-            your_victory_summary: String::new(),
-        }
-    }
-
-    pub fn budget(&self) -> u32 {
-        tier_budget(self.round)
-    }
-
-    pub fn unlocked_tier(&self) -> u8 {
-        unlocked_shop_tier(self.round)
-    }
-
-    pub fn effective_tier(&self, defs: &[CardDef]) -> u8 {
-        effective_shop_tier(defs, self.round)
-    }
-
-    pub fn reroll(&mut self, defs: &[CardDef]) -> bool {
-        if self.gold < REROLL_COST {
-            return false;
-        }
-        self.gold -= REROLL_COST;
-        self.frozen = false;
-        self.shop = roll_shop(defs, self.round, &mut self.rng);
-        true
-    }
-
-    pub fn toggle_freeze(&mut self) {
-        self.frozen = !self.frozen;
-    }
-
-    /// Advances to `round + 1`, climbs gold & Tier Budget, refreshes shop respecting Freeze.
-    pub fn advance_round(&mut self, defs: &[CardDef]) -> bool {
-        if self.round >= MAX_ROUNDS {
-            return false;
-        }
-        self.round += 1;
-        self.gold = round_gold(self.round);
-        self.battle_hp = [STARTING_BATTLE_HP; 2];
-        if self.frozen {
-            self.frozen = false;
-        } else {
-            self.shop = roll_shop(defs, self.round, &mut self.rng);
-        }
-        true
-    }
-
-    /// Jumps directly to `round` (used by CLI scripted verification).
-    pub fn jump_to_round(&mut self, defs: &[CardDef], round: u32) {
-        self.round = round.clamp(1, MAX_ROUNDS);
-        self.gold = round_gold(self.round);
-        self.frozen = false;
-        self.battle_hp = [STARTING_BATTLE_HP; 2];
-        self.shop = roll_shop(defs, self.round, &mut self.rng);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cards::starter_run_catalog;
+    use crate::run::{FusionOutcome, RunState, unlocked_shop_tier};
 
     #[test]
     fn economy_and_budget_curves_match_spec() {
@@ -637,52 +372,76 @@ mod tests {
 
     #[test]
     fn shop_never_sells_dual_color_fusions_and_respects_freeze() {
-        let defs = pure_card_defs();
-        let mut run = PureRun::new(&defs, 42);
-        assert_eq!(run.round, 1);
-        assert_eq!(run.gold, 4);
-        assert_eq!(run.budget(), 2);
-        assert_eq!(run.shop.len(), SHOP_SLOTS);
-        for offer in &run.shop {
-            assert!(!defs[offer.def_idx].is_combined());
-            assert_eq!(tier_num(defs[offer.def_idx].tier), 1);
+        let cat = starter_run_catalog();
+        let mut run = RunState::new(cat, 42);
+        assert_eq!(run.round(), 1);
+        assert_eq!(run.gold(), 4);
+        assert_eq!(run.tier_budget(), 2);
+        assert_eq!(run.shop().len(), SHOP_SLOTS);
+        for offer in run.shop() {
+            let card = run.catalog().card(&offer.card_id).unwrap();
+            assert!(!card.is_fusion);
+            assert_eq!(card.tier, 1);
         }
 
         // Freeze preserves shop across round advance.
-        let frozen_shop = run.shop.clone();
-        run.toggle_freeze();
-        assert!(run.frozen);
-        assert!(run.advance_round(&defs));
-        assert_eq!(run.round, 2);
-        assert_eq!(run.gold, 5);
-        assert_eq!(run.budget(), 3);
-        assert!(!run.frozen);
-        assert_eq!(run.shop, frozen_shop);
+        let frozen_ids: Vec<String> = run.shop().iter().map(|s| s.card_id.clone()).collect();
+        assert!(run.toggle_freeze_shop().unwrap());
+        assert!(run.is_shop_frozen());
+        let empty: StackedTeam = Default::default();
+        run.fight_round(&empty).unwrap();
+        assert_eq!(run.advance_round().unwrap(), 2);
+        assert_eq!(run.gold(), 5);
+        assert_eq!(run.tier_budget(), 3);
+        assert!(!run.is_shop_frozen());
+        let after_ids: Vec<String> = run.shop().iter().map(|s| s.card_id.clone()).collect();
+        assert_eq!(after_ids, frozen_ids);
 
         // Round 3 unlocks Tier II in the shop.
-        assert!(run.advance_round(&defs));
-        assert_eq!(run.round, 3);
-        assert_eq!(run.unlocked_tier(), 2);
-        let pool_r3 = shop_pool_indices(&defs, 3);
-        assert!(pool_r3.iter().all(|&i| !defs[i].is_combined()));
-        assert!(pool_r3.iter().any(|&i| defs[i].tier == Tier::Two));
+        run.jump_to_round(3);
+        assert_eq!(run.unlocked_shop_tier(), 2);
+        let pool_r3 = run.catalog().shop_pool(3);
+        assert!(pool_r3.iter().all(|c| !c.is_fusion));
+        assert!(pool_r3.iter().any(|c| c.tier == 2));
     }
 
     #[test]
     fn curated_fusions_follow_max_plus_one_and_partner_hints() {
-        let defs = pure_card_defs();
+        let cat = starter_run_catalog();
         for r in CURATED_FUSIONS {
-            let a = defs.iter().find(|d| d.name == r.parent_a).unwrap();
-            let b = defs.iter().find(|d| d.name == r.parent_b).unwrap();
-            let res = defs.iter().find(|d| d.name == r.result).unwrap();
-            assert_eq!(fusion_tier(a.tier, b.tier), r.result_tier);
-            assert_eq!(tier_num(res.tier), r.result_tier);
-            assert!(res.is_combined());
-            assert_eq!(lookup_fusion(r.parent_a, r.parent_b), Some(&r));
-            assert_eq!(lookup_fusion(r.parent_b, r.parent_a), Some(&r));
+            let a = cat.card(r.parent_a).unwrap();
+            let b = cat.card(r.parent_b).unwrap();
+            let res = cat.card(r.result).unwrap();
+            assert_eq!(crate::run::fusion_tier(a.tier, b.tier), r.result_tier);
+            assert_eq!(res.tier, r.result_tier);
+            assert!(res.is_fusion);
+            assert!(cat.lookup_fusion(r.parent_a, r.parent_b).is_some());
+            assert!(cat.lookup_fusion(r.parent_b, r.parent_a).is_some());
         }
-        assert!(lookup_fusion("Knight", "Dragon Egg").is_none());
+        assert!(cat.lookup_fusion("Knight", "Dragon Egg").is_none());
         assert_eq!(fusion_partners_for("Knight"), vec![("Archer", "Vanguard")]);
+
+        // Tier IV fusion grants 3 Tier III base cards + 2g bonus!
+        let mut run = RunState::new(cat, 99);
+        let a = run.grant_card("Paladin", true).unwrap().instance_id;
+        let b = run.grant_card("Vampire", true).unwrap().instance_id;
+        let gold_before = run.gold();
+        match run.fuse(a, b).unwrap() {
+            FusionOutcome::Fused {
+                card_id,
+                result_tier,
+                discover,
+                ..
+            } => {
+                assert_eq!(card_id, "Soulwarden");
+                assert_eq!(result_tier, 4);
+                assert_eq!(discover.rolled_tier, 3);
+                assert_eq!(discover.bonus_gold, 2);
+            }
+            other => panic!("expected Soulwarden fusion, got {other:?}"),
+        }
+        run.pick_discover(0).unwrap();
+        assert_eq!(run.gold(), gold_before + 2);
     }
 
     #[test]
@@ -721,24 +480,21 @@ mod tests {
 
     #[test]
     fn discover_returns_three_distinct_base_cards() {
-        let defs = pure_card_defs();
-        let mut rng = 777;
-        let d = build_discover(
-            &defs,
-            DiscoverReason::Awaken {
-                card_name: "Knight".into(),
-                from_tier: 1,
-            },
-            2,
-            &mut rng,
-        );
-        assert_eq!(d.rolled_tier, 2);
-        assert_ne!(d.choices[0], d.choices[1]);
-        assert_ne!(d.choices[1], d.choices[2]);
-        assert_ne!(d.choices[0], d.choices[2]);
-        for idx in d.choices {
-            assert!(!defs[idx].is_combined());
-            assert_eq!(tier_num(defs[idx].tier), 2);
+        let cat = starter_run_catalog();
+        let mut run = RunState::new(cat, 777);
+        run.grant_card("Knight", false).unwrap();
+        run.grant_card("Knight", false).unwrap();
+        let out = run.grant_card("Knight", false).unwrap();
+        let aw = out.awakened.expect("3 copies awaken");
+        assert_eq!(aw.discover.rolled_tier, 2);
+        assert_eq!(aw.discover.choices.len(), 3);
+        assert_ne!(aw.discover.choices[0], aw.discover.choices[1]);
+        assert_ne!(aw.discover.choices[1], aw.discover.choices[2]);
+        assert_ne!(aw.discover.choices[0], aw.discover.choices[2]);
+        for id in &aw.discover.choices {
+            let c = run.catalog().card(id).unwrap();
+            assert!(!c.is_fusion);
+            assert_eq!(c.tier, 2);
         }
     }
 

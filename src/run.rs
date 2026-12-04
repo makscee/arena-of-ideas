@@ -488,6 +488,9 @@ pub struct DiscoverPrompt {
     pub target_tier: u8,
     /// Actual pool-capped tier rolled from.
     pub rolled_tier: u8,
+    /// Bonus gold granted on pick when target tier exceeds pool cap (Tier IV → 3 Tier III + 2g).
+    #[serde(default)]
+    pub bonus_gold: u32,
     /// Up to 3 distinct non-fusion card IDs to pick 1 from.
     pub choices: Vec<String>,
 }
@@ -909,8 +912,20 @@ impl RunState {
         if pool.is_empty() {
             return None;
         }
-        let idx = (next_u64(&mut self.rng) as usize) % pool.len();
-        Some(pool[idx].id.clone())
+        // Weight unlocked shop tiers T1:1 / T2:2 / T3:3 (DESIGN.md §5).
+        let total_weight: usize = pool
+            .iter()
+            .map(|c| usize::from(c.tier).clamp(1, 3))
+            .sum();
+        let mut roll = (next_u64(&mut self.rng) as usize) % total_weight.max(1);
+        for c in &pool {
+            let w = usize::from(c.tier).clamp(1, 3);
+            if roll < w {
+                return Some(c.id.clone());
+            }
+            roll -= w;
+        }
+        Some(pool[0].id.clone())
     }
 
     fn roll_full_shop(&mut self) {
@@ -1226,10 +1241,16 @@ impl RunState {
             fallback.swap(slot, pick);
             choices.push(fallback[slot].clone());
         }
+        let bonus_gold = if target_tier >= 4 && rolled_tier < target_tier {
+            2
+        } else {
+            0
+        };
         DiscoverPrompt {
             reason,
             target_tier,
             rolled_tier,
+            bonus_gold,
             choices,
         }
     }
@@ -1338,6 +1359,7 @@ impl RunState {
             .pending_discovers
             .front()
             .ok_or(RunError::NoPendingDiscover)?;
+        let bonus_gold = prompt.bonus_gold;
         let card_id = prompt
             .choices
             .get(choice_idx)
@@ -1349,6 +1371,7 @@ impl RunState {
             });
         }
         self.pending_discovers.pop_front();
+        self.gold = self.gold.saturating_add(bonus_gold);
         self.grant_card(&card_id, false)
     }
 
@@ -1541,5 +1564,35 @@ impl RunState {
         self.refresh_shop_for_new_round();
         self.phase = RunPhase::Prep;
         Ok(self.round)
+    }
+
+    /// Jumps directly to `round` in Prep (used by CLI scripted verification & tabletop demos).
+    pub fn jump_to_round(&mut self, round: u32) {
+        self.round = round.clamp(1, self.config.max_rounds);
+        self.gold = round_gold(self.round);
+        self.phase = RunPhase::Prep;
+        self.status = RunStatus::InProgress;
+        self.roll_full_shop();
+    }
+
+    /// Overrides an unsold shop slot's card ID (for deterministic scripted tabletop demos).
+    pub fn set_shop_slot(&mut self, slot: usize, card_id: &str) -> bool {
+        if self.catalog.card(card_id).is_none() {
+            return false;
+        }
+        if let Some(entry) = self.shop.get_mut(slot) {
+            entry.card_id = card_id.to_string();
+            entry.sold = false;
+            entry.frozen = false;
+            return true;
+        }
+        false
+    }
+
+    /// Returns to Prep on the same round without advancing (e.g., replay reset).
+    pub fn return_to_prep(&mut self) {
+        if self.status == RunStatus::InProgress {
+            self.phase = RunPhase::Prep;
+        }
     }
 }
