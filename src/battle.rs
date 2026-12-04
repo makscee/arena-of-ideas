@@ -1219,7 +1219,12 @@ impl Sim {
                 .collect(),
             Target::LeftLane => lane
                 .checked_sub(1)
-                .map(|l| self.rows[side.idx()].lanes[l].iter().map(|u| u.id).collect())
+                .map(|l| {
+                    self.rows[side.idx()].lanes[l]
+                        .iter()
+                        .map(|u| u.id)
+                        .collect()
+                })
                 .unwrap_or_default(),
             Target::RightLane => {
                 if lane + 1 < LANES {
@@ -1432,8 +1437,11 @@ impl Sim {
                         h
                     }
                 };
-                let spawned_ref =
-                    self.unit_ref(side, target_lane, &self.rows[side.idx()].lanes[target_lane][height]);
+                let spawned_ref = self.unit_ref(
+                    side,
+                    target_lane,
+                    &self.rows[side.idx()].lanes[target_lane][height],
+                );
                 let (pwr, hp, strikes) = {
                     let u = &self.rows[side.idx()].lanes[target_lane][height];
                     (u.pwr, u.hp, u.strikes)
@@ -1647,7 +1655,11 @@ impl Sim {
                     name: spec.name.clone(),
                     charges: spec.charges,
                     hooks: spec.hooks,
-                    owners: if spec.while_alive { vec![by] } else { Vec::new() },
+                    owners: if spec.while_alive {
+                        vec![by]
+                    } else {
+                        Vec::new()
+                    },
                     once_per_round: spec.once_per_round,
                     fired: None,
                 });
@@ -1803,9 +1815,7 @@ impl Sim {
         self.queue_lines(&snap, Trigger::OnDeath, Some(&snap));
 
         // If the top card died, the card directly below steps up immediately.
-        if was_top
-            && let Some(new_top) = self.rows[side.idx()].lanes[lane].last()
-        {
+        if was_top && let Some(new_top) = self.rows[side.idx()].lanes[lane].last() {
             let stepped = self.snap(side, lane, new_top);
             self.events.push(BattleEvent::SteppedUp {
                 unit: stepped.r.clone(),
@@ -1825,7 +1835,11 @@ impl Sim {
             self.queue_rallies(scope, AuraWhen::AllyDeath);
         }
         let foes: Vec<Snap> = (0..LANES)
-            .flat_map(|l| self.rows[side.other().idx()].lanes[l].iter().map(move |u| (l, u)))
+            .flat_map(|l| {
+                self.rows[side.other().idx()].lanes[l]
+                    .iter()
+                    .map(move |u| (l, u))
+            })
             .map(|(l, u)| self.snap(side.other(), l, u))
             .collect();
         for foe in foes {
@@ -1835,7 +1849,10 @@ impl Sim {
 
     /// Ends the "while I live" auras whose last owner just died.
     fn end_owned_auras(&mut self, dead: &UnitRef) {
-        let mut scopes = vec![AuraScope::Team { side: Side::You }, AuraScope::Team { side: Side::Enemy }];
+        let mut scopes = vec![
+            AuraScope::Team { side: Side::You },
+            AuraScope::Team { side: Side::Enemy },
+        ];
         for side in [Side::You, Side::Enemy] {
             scopes.extend((0..LANES).map(|lane| AuraScope::Lane { side, lane }));
         }
@@ -1924,7 +1941,14 @@ impl Sim {
         }
     }
 
-    fn queue_strike_reactions(&mut self, side: Side, lane: usize, striker_snap: &Snap, is_face: bool, subject: Option<&Snap>) {
+    fn queue_strike_reactions(
+        &mut self,
+        side: Side,
+        lane: usize,
+        striker_snap: &Snap,
+        is_face: bool,
+        subject: Option<&Snap>,
+    ) {
         // Striker's own strike triggers (only if still alive after thorns).
         if let Some((s, l, h)) = self.find(striker_snap.r.id) {
             let live_striker = self.snap(s, l, &self.rows[s.idx()].lanes[l][h]);
@@ -2098,7 +2122,8 @@ impl Sim {
 }
 
 /// `lines` marked as inherited from `from` (a line keeps the card it first came from).
-fn inherited(lines: &[Ability], from: &str) -> Vec<Ability> {
+#[doc(hidden)]
+pub fn inherited(lines: &[Ability], from: &str) -> Vec<Ability> {
     lines
         .iter()
         .map(|a| Ability {
@@ -2280,6 +2305,3 @@ impl fmt::Display for BattleEvent {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;
