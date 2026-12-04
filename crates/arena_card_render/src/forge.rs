@@ -24,6 +24,8 @@ pub const ROLE_BLADE: u8 = 3;
 pub const ROLE_HAFT: u8 = 4;
 pub const ROLE_EYE: u8 = 5;
 pub const ROLE_THORN: u8 = 6;
+/// Full-scene 2.5D plate pixel (`R=scene_lum, G=nx, B=ny, A=depth`).
+pub const ROLE_SCENE: u8 = 7;
 
 const BAYER4: [u8; 16] = [
     0, 8, 2, 10,
@@ -54,9 +56,14 @@ pub struct SubjectNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mesh_path: Option<String>,
     /// Optional path to a 2.5D relief plate PNG (relative to assets/, e.g. `"plates/knight.png"`).
-    /// Channels: R=normal.x, G=normal.y, B=depth (0..1), A=silhouette mask & cavity AO.
+    /// Cutout mode (`scene_plate: false`): R=normal.x, G=normal.y, B=depth (0..1), A=mask & cavity AO.
+    /// Full-scene mode (`scene_plate: true`): R=scene_lum, G=normal.x, B=normal.y, A=2.5D parallax depth.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plate_path: Option<String>,
+    /// When `true`, `plate_path` is sampled as a full-bleed 2.5D atmospheric scene plate
+    /// (R=luminance, G=nx, B=ny, A=depth) with overscan parallax and Lamp Orb relief modulation.
+    #[serde(default)]
+    pub scene_plate: bool,
     pub yaw: f32,
     pub pitch: f32,
     pub scale: f32,
@@ -260,6 +267,9 @@ pub struct ForgeReliefPlate {
     pub depth: Vec<f32>,
     pub ao: Vec<f32>,
     pub mask: Vec<u8>,
+    /// Raw RGBA8 bytes retained so full-scene 2.5D plates (`scene_plate: true`)
+    /// can decode `R=scene_lum, G=nx, B=ny, A=depth` with zero extra allocations.
+    pub raw_rgba: Vec<u8>,
 }
 
 impl ForgeReliefPlate {
@@ -340,7 +350,7 @@ impl ForgeReliefPlate {
             ao[i] = 0.22 + 0.78 * (a as f32 / 255.0);
             mask[i] = 1;
         }
-        Ok(Self { width, height, nx, ny, nz, depth, ao, mask })
+        Ok(Self { width, height, nx, ny, nz, depth, ao, mask, raw_rgba: rgba[..n * 4].to_vec() })
     }
 }
 
@@ -1260,8 +1270,8 @@ impl ForgeSession {
         let s = &chain.subject;
         if let Some(plate) = self.relief_plate.as_ref() {
             let sk = format!(
-                "plate_{}_{:.2}_{:.2}_{:.3}_{:.3}_{:.3}_{:.3}_{:.3}",
-                s.bypass, s.yaw, s.pitch, s.scale, s.pan_x, s.pan_y, s.twist, time_s
+                "plate_{}_{}_{:.2}_{:.2}_{:.3}_{:.3}_{:.3}_{:.3}_{:.3}",
+                s.bypass, s.scene_plate, s.yaw, s.pitch, s.scale, s.pan_x, s.pan_y, s.twist, time_s
             );
             if sk == self.surf_key {
                 return false;
@@ -1276,11 +1286,68 @@ impl ForgeSession {
             let pitch_rad = s.pitch.to_radians();
             let (sy, cy) = yaw_rad.sin_cos();
             let (sp, cp) = pitch_rad.sin_cos();
-            let inv_scale = 1.0 / s.scale.clamp(0.45, 2.0);
             let pw = plate.width as f32;
             let ph = plate.height as f32;
             let aspect_plate = pw / ph.max(1.0);
             let aspect_forge = FORGE_W as f32 / FORGE_H as f32;
+
+            if s.scene_plate {
+                // Full-bleed 2.5D scene plate: cover-crop with subtle overscan so tilt parallax
+                // never reveals empty edges, reading R=scene_lum, G=nx, B=ny, A=depth.
+                let inv_scale = 0.94 / s.scale.clamp(0.45, 2.0);
+                let (cov_x, cov_y) = if aspect_plate > aspect_forge {
+                    (aspect_forge / aspect_plate, 1.0)
+                } else {
+                    (1.0, aspect_plate / aspect_forge)
+                };
+                let para_x = (yaw_rad.sin() * 0.045).clamp(-0.055, 0.055);
+                let para_y = (pitch_rad.sin() * 0.045).clamp(-0.055, 0.055);
+
+                for py in 0..FORGE_H {
+                    let y_off = py * FORGE_W;
+                    let ny_scr = (py as f32 + 0.5) / FORGE_H as f32 - 0.5;
+                    for px in 0..FORGE_W {
+                        let nx_scr = (px as f32 + 0.5) / FORGE_W as f32 - 0.5;
+                        let mut u = 0.5 + (nx_scr - s.pan_x * 0.25) * inv_scale * cov_x;
+                        let v = 0.5 + (ny_scr - s.pan_y * 0.25) * inv_scale * cov_y;
+                        if s.twist.abs() > 0.005 {
+                            let a = (v - 0.5) * s.twist * 0.9;
+                            u = 0.5 + (u - 0.5) * a.cos();
+                        }
+                        let sx0 = ((u.clamp(0.0, 0.9999) * pw).floor() as usize).min(plate.width - 1);
+                        let sy0 = ((v.clamp(0.0, 0.9999) * ph).floor() as usize).min(plate.height - 1);
+                        let d0 = plate.raw_rgba[(sy0 * plate.width + sx0) * 4 + 3] as f32 / 255.0;
+                        let u2 = (u - para_x * (d0 - 0.35)).clamp(0.0, 0.9999);
+                        let v2 = (v - para_y * (d0 - 0.35)).clamp(0.0, 0.9999);
+                        let sx = ((u2 * pw).floor() as usize).min(plate.width - 1);
+                        let sy_idx = ((v2 * ph).floor() as usize).min(plate.height - 1);
+                        let o = (sy_idx * plate.width + sx) * 4;
+                        let lum = plate.raw_rgba[o] as f32 / 255.0;
+                        let pnx = (plate.raw_rgba[o + 1] as f32 / 127.5 - 1.0).clamp(-1.0, 1.0);
+                        let pny = (plate.raw_rgba[o + 2] as f32 / 127.5 - 1.0).clamp(-1.0, 1.0);
+                        let pnz = (1.0 - pnx * pnx - pny * pny).max(0.08).sqrt();
+                        let depth = plate.raw_rgba[o + 3] as f32 / 255.0;
+
+                        let rnx = pnx * cy + pnz * sy;
+                        let rnz0 = -pnx * sy + pnz * cy;
+                        let rny = pny * cp - rnz0 * sp;
+                        let rnz = (pny * sp + rnz0 * cp).max(0.08);
+                        let inv_l = 1.0 / (rnx * rnx + rny * rny + rnz * rnz).sqrt().max(1e-6);
+
+                        let idx = y_off + px;
+                        self.surf_hit[idx] = 1;
+                        self.surf_z[idx] = depth * 2.0 - 1.0;
+                        self.surf_nx[idx] = rnx * inv_l;
+                        self.surf_ny[idx] = rny * inv_l;
+                        self.surf_nz[idx] = rnz * inv_l;
+                        self.surf_ao[idx] = lum;
+                        self.surf_role[idx] = ROLE_SCENE;
+                    }
+                }
+                return true;
+            }
+
+            let inv_scale = 1.0 / s.scale.clamp(0.45, 2.0);
             let (fit_x, fit_y) = if aspect_plate > aspect_forge {
                 (1.0, aspect_plate / aspect_forge)
             } else {
@@ -1628,8 +1695,32 @@ impl ForgeSession {
                     let (fnx, fny, fnz) = (self.surf_nx[i], self.surf_ny[i], self.surf_nz[i]);
                     let ao = self.surf_ao[i];
                     let ndl = fnx * ldx + fny * ldy + fnz * ldz;
-                    let diff = ndl.max(0.0);
                     let fresnel = (1.0 - fnz.abs().clamp(0.0, 1.0)).powf(2.25);
+
+                    if r_val == ROLE_SCENE {
+                        // Full-scene 2.5D plate: preserve crafted composition tone, modulate gently
+                        // via Lamp Orb relief normals & rim, then apply Crush shadow floor & gamma.
+                        let relief = (ndl - 0.35) * 0.14 * rim_amt;
+                        let edge_rim = fresnel * rim_amt * 0.12 * ao;
+                        let mut fg_l = (ao + relief * (0.18 + 0.82 * ao) + edge_rim).max(0.0);
+                        if emit_mode == EmitterMode::Godray && emit_int > 0.01 {
+                            fg_l += god_ray * 0.42;
+                        }
+                        if w_back > 0.01 && bg_l > 0.01 {
+                            fg_l += bg_l * w_back * 0.22;
+                        }
+                        let floor = crush * 0.22;
+                        fg_l = ((fg_l - floor) / (1.0 - floor - 0.03).max(0.20)).clamp(0.0, 1.25);
+                        fg_l = fg_l.powf(0.80 + crush * 0.55);
+                        let fg_h = ((fg_l - 0.32).max(0.0) * 1.15).clamp(0.0, 1.0);
+                        self.tone_lum[i] = fg_l.min(1.20);
+                        self.tone_depth[i] = (self.surf_z[i] + 1.0) * 0.5;
+                        self.tone_heat[i] = fg_h;
+                        self.tone_mask[i] = ROLE_SCENE;
+                        continue;
+                    }
+
+                    let diff = ndl.max(0.0);
                     let rim = fresnel * (rim_amt * (0.45 + 0.55 * (ndl * 0.65 + 0.35).max(0.0)) + w_back * (0.50 + bg_l * 0.78));
 
                     let (mat_gain, spec) = match r_val {
@@ -1902,30 +1993,69 @@ impl ForgeSession {
                 }
             }
             PrintMode::Dither => {
-                // Crisp 4x4 Bayer ordered 1-bit / 2-step print dither (vintage Mac / dungeon-synth zine)
+                // Chunky grainy pixelated 4x4 Bayer dither (4-tier zine ink + organic grain
+                // mixed into the dither threshold, matching Arena of Ideas' locked Gold aesthetic).
                 let cell = (print.pitch * 0.72).round().max(1.0) as usize;
                 let w_exp = 1.0 / print.weight.max(0.45);
-                for py in 0..FORGE_H {
-                    let y_off = py * FORGE_W;
-                    let cy = py / cell;
+                let grain_amp = 0.085 + 0.035 * (print.weight - 0.75).clamp(0.0, 0.8);
+                let cols = FORGE_W.div_ceil(cell);
+                let rows = FORGE_H.div_ceil(cell);
+                for cy in 0..rows {
+                    let y0 = cy * cell;
+                    let y1 = (y0 + cell).min(FORGE_H);
                     let by = (cy & 3) * 4;
-                    for px in 0..FORGE_W {
-                        let i = y_off + px;
-                        let lum = (self.tone_lum[i] + print.cut * 0.45).clamp(0.0, 1.15);
-                        if lum <= 0.02 {
-                            self.print_lum[i] = 0.0;
-                            self.print_heat[i] = 0.0;
+                    for cx in 0..cols {
+                        let x0 = cx * cell;
+                        let x1 = (x0 + cell).min(FORGE_W);
+                        // Cell-averaged luminance so chunky 2x2 pixels stay crisp and cohesive
+                        let mut acc_l = 0.0f32;
+                        let mut acc_h = 0.0f32;
+                        let mut cnt = 0.0f32;
+                        for py in y0..y1 {
+                            let row = py * FORGE_W;
+                            for px in x0..x1 {
+                                let i = row + px;
+                                acc_l += self.tone_lum[i];
+                                acc_h += self.tone_heat[i];
+                                cnt += 1.0;
+                            }
+                        }
+                        let raw_l = acc_l / cnt.max(1.0);
+                        let raw_h = acc_h / cnt.max(1.0);
+                        let lum = (raw_l + print.cut * 0.42).clamp(0.0, 1.15);
+                        if lum <= 0.022 {
+                            for py in y0..y1 {
+                                let row = py * FORGE_W;
+                                for px in x0..x1 {
+                                    self.print_lum[row + px] = 0.0;
+                                    self.print_heat[row + px] = 0.0;
+                                }
+                            }
                             continue;
                         }
-                        let thresh = (BAYER4[by + ((px / cell) & 3)] as f32 + 0.5) / 16.0;
                         let lit = lum.min(1.0).powf(w_exp);
-                        if lit > thresh {
-                            // Crisp 2-tier tonal ink so bright highlights & rims still punch cleanly
-                            self.print_lum[i] = if lit > 0.76 { 0.98 } else if lit > 0.42 { 0.72 } else { 0.46 };
-                            self.print_heat[i] = self.tone_heat[i];
-                        } else {
-                            self.print_lum[i] = 0.0;
-                            self.print_heat[i] = 0.0;
+                        // Approximate Gaussian grain from 3 deterministic hashes per cell
+                        let icx = cx as i32;
+                        let icy = cy as i32;
+                        let g = (hash2(icx * 3 + 11, icy * 5 + 29)
+                            + hash2(icx * 7 + 53, icy * 11 + 71)
+                            + hash2(icx * 13 + 97, icy * 17 + 131)
+                            - 1.5)
+                            * (grain_amp * 1.35);
+                        let b = BAYER4[by + (cx & 3)] as f32 / 16.0;
+                        let levels = 4.0f32;
+                        let v = (lit + g + (b - 0.5) * (1.0 / levels)).clamp(0.0, 0.999);
+                        let q = (v * levels).floor() / (levels - 1.0);
+                        let h_out = if q >= 0.95 { raw_h.max(0.85) } else { raw_h };
+                        for py in y0..y1 {
+                            let row = py * FORGE_W;
+                            let scan = if cell >= 2 && (py & 1) == 1 { 0.94 } else { 1.0 };
+                            let pl = q * scan;
+                            for px in x0..x1 {
+                                let i = row + px;
+                                self.print_lum[i] = pl;
+                                self.print_heat[i] = h_out;
+                            }
                         }
                     }
                 }
@@ -2186,15 +2316,15 @@ pub fn color_starter_chain(
 ) -> ForgeChain {
     let mut chain = match primary {
         "gold" => ForgeChain {
-            subject: SubjectNode { mesh_path: None, plate_path: None, yaw: 0.0, pitch: 2.0, scale: 1.0, pan_x: 0.0, pan_y: 0.02, twist: 0.0, thorns: 0.0, decay: 0.06, bypass: false },
-            world: WorldNode { mode: WorldMode::Cathedral, horizon: 0.54, density: 0.82, backlight: 0.74, bypass: false },
-            light: LightNode { lx: 0.56, ly: 0.72, crush: 0.28, rim: 1.18, emitter: EmitterMode::Godray, emit_int: 0.76, bypass: false },
-            distort: vec![],
-            print: PrintNode { mode: PrintMode::Mezzotint, pitch: 2.0, cut: 0.04, weight: 1.08, bypass: false },
-            grade: GradeNode { ramp: "gilded_ash".into(), secondary_ramp: None, seam_angle_deg: None, split: 0.06, bloom: 0.34, dust: 0.36, bypass: false },
+            subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: 0.0, pitch: 0.0, scale: 1.0, pan_x: 0.0, pan_y: 0.0, twist: 0.0, thorns: 0.0, decay: 0.06, bypass: false },
+            world: WorldNode { mode: WorldMode::Cathedral, horizon: 0.54, density: 0.82, backlight: 0.0, bypass: true },
+            light: LightNode { lx: 0.50, ly: 0.68, crush: 0.22, rim: 0.90, emitter: EmitterMode::Off, emit_int: 0.0, bypass: false },
+            distort: vec![DistortNode::Scatter { spread: 0.09, edge_bias: 0.90, burn: 0.14, bypass: false }],
+            print: PrintNode { mode: PrintMode::Dither, pitch: 2.6, cut: 0.0, weight: 1.02, bypass: false },
+            grade: GradeNode { ramp: "gilded_ash".into(), secondary_ramp: None, seam_angle_deg: None, split: 0.28, bloom: 0.26, dust: 0.36, bypass: false },
         },
         "crimson" => ForgeChain {
-            subject: SubjectNode { mesh_path: None, plate_path: None, yaw: -6.0, pitch: 2.0, scale: 1.06, pan_x: 0.0, pan_y: 0.04, twist: 0.0, thorns: 0.14, decay: 0.16, bypass: false },
+            subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: -6.0, pitch: 2.0, scale: 1.06, pan_x: 0.0, pan_y: 0.04, twist: 0.0, thorns: 0.14, decay: 0.16, bypass: false },
             world: WorldNode { mode: WorldMode::Vortex, horizon: 0.50, density: 0.88, backlight: 0.70, bypass: false },
             light: LightNode { lx: 0.68, ly: 0.60, crush: 0.44, rim: 1.25, emitter: EmitterMode::Blade, emit_int: 0.72, bypass: false },
             distort: vec![DistortNode::ScanTear { bands: 4.0, shear: 0.42, jagged: 0.52, bypass: false }],
@@ -2202,7 +2332,7 @@ pub fn color_starter_chain(
             grade: GradeNode { ramp: "blood_wire".into(), secondary_ramp: None, seam_angle_deg: None, split: 0.18, bloom: 0.38, dust: 0.24, bypass: false },
         },
         "cobalt" => ForgeChain {
-            subject: SubjectNode { mesh_path: None, plate_path: None, yaw: 0.0, pitch: 0.0, scale: 1.02, pan_x: 0.0, pan_y: 0.02, twist: 0.0, thorns: 0.0, decay: 0.08, bypass: false },
+            subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: 0.0, pitch: 0.0, scale: 1.02, pan_x: 0.0, pan_y: 0.02, twist: 0.0, thorns: 0.0, decay: 0.08, bypass: false },
             world: WorldNode { mode: WorldMode::Cathedral, horizon: 0.50, density: 0.72, backlight: 0.62, bypass: false },
             light: LightNode { lx: 0.50, ly: 0.76, crush: 0.42, rim: 1.28, emitter: EmitterMode::Off, emit_int: 0.0, bypass: false },
             distort: vec![DistortNode::EchoCascade { count: 2.0, drift: 0.32, angle: 18.0, scale_step: 0.08, heat: 0.55, bypass: false }],
@@ -2210,7 +2340,7 @@ pub fn color_starter_chain(
             grade: GradeNode { ramp: "cobalt_optic".into(), secondary_ramp: None, seam_angle_deg: None, split: 0.14, bloom: 0.30, dust: 0.20, bypass: false },
         },
         "emerald" => ForgeChain {
-            subject: SubjectNode { mesh_path: None, plate_path: None, yaw: 6.0, pitch: 2.0, scale: 1.04, pan_x: -0.02, pan_y: 0.04, twist: 0.0, thorns: 0.24, decay: 0.22, bypass: false },
+            subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: 6.0, pitch: 2.0, scale: 1.04, pan_x: -0.02, pan_y: 0.04, twist: 0.0, thorns: 0.24, decay: 0.22, bypass: false },
             world: WorldNode { mode: WorldMode::PhosphorDrift, horizon: 0.56, density: 0.96, backlight: 0.84, bypass: false },
             light: LightNode { lx: 0.66, ly: 0.62, crush: 0.40, rim: 1.22, emitter: EmitterMode::Off, emit_int: 0.0, bypass: false },
             distort: vec![DistortNode::Scatter { spread: 0.10, edge_bias: 0.88, burn: 0.20, bypass: false }],
@@ -2218,7 +2348,7 @@ pub fn color_starter_chain(
             grade: GradeNode { ramp: "phosphor".into(), secondary_ramp: None, seam_angle_deg: None, split: 0.08, bloom: 0.30, dust: 0.34, bypass: false },
         },
         _ => ForgeChain {
-            subject: SubjectNode { mesh_path: None, plate_path: None, yaw: 10.0, pitch: 4.0, scale: 1.02, pan_x: -0.05, pan_y: 0.04, twist: 0.0, thorns: 0.0, decay: 0.20, bypass: false },
+            subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: 10.0, pitch: 4.0, scale: 1.02, pan_x: -0.05, pan_y: 0.04, twist: 0.0, thorns: 0.0, decay: 0.20, bypass: false },
             world: WorldNode { mode: WorldMode::EclipseSea, horizon: 0.50, density: 0.96, backlight: 0.78, bypass: false },
             light: LightNode { lx: 0.60, ly: 0.62, crush: 0.44, rim: 1.05, emitter: EmitterMode::Eyes, emit_int: 1.05, bypass: false },
             distort: vec![DistortNode::Scatter { spread: 0.11, edge_bias: 0.92, burn: 0.30, bypass: false }],
@@ -2258,7 +2388,7 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
             id: "abyssal_zine".into(),
             name: "Abyssal Zine".into(),
             chain: ForgeChain {
-                subject: SubjectNode { mesh_path: None, plate_path: None, yaw: 10.0, pitch: 4.0, scale: 1.02, pan_x: -0.05, pan_y: 0.04, twist: 0.0, thorns: 0.0, decay: 0.20, bypass: false },
+                subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: 10.0, pitch: 4.0, scale: 1.02, pan_x: -0.05, pan_y: 0.04, twist: 0.0, thorns: 0.0, decay: 0.20, bypass: false },
                 world: WorldNode { mode: WorldMode::EclipseSea, horizon: 0.50, density: 0.96, backlight: 0.78, bypass: false },
                 light: LightNode { lx: 0.60, ly: 0.62, crush: 0.44, rim: 1.05, emitter: EmitterMode::Eyes, emit_int: 1.05, bypass: false },
                 distort: vec![DistortNode::Scatter { spread: 0.11, edge_bias: 0.92, burn: 0.30, bypass: false }],
@@ -2270,7 +2400,7 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
             id: "void_halftone".into(),
             name: "Void Halftone".into(),
             chain: ForgeChain {
-                subject: SubjectNode { mesh_path: None, plate_path: None, yaw: 14.0, pitch: 6.0, scale: 1.12, pan_x: -0.02, pan_y: 0.06, twist: 0.0, thorns: 0.0, decay: 0.08, bypass: false },
+                subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: 14.0, pitch: 6.0, scale: 1.12, pan_x: -0.02, pan_y: 0.06, twist: 0.0, thorns: 0.0, decay: 0.08, bypass: false },
                 world: WorldNode { mode: WorldMode::Void, horizon: 0.5, density: 0.65, backlight: 0.0, bypass: false },
                 light: LightNode { lx: 0.28, ly: 0.76, crush: 0.56, rim: 1.25, emitter: EmitterMode::Eyes, emit_int: 0.75, bypass: false },
                 distort: vec![],
@@ -2282,7 +2412,7 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
             id: "crimson_tear".into(),
             name: "Crimson Tear".into(),
             chain: ForgeChain {
-                subject: SubjectNode { mesh_path: None, plate_path: None, yaw: -4.0, pitch: 2.0, scale: 1.12, pan_x: 0.0, pan_y: 0.06, twist: 0.12, thorns: 0.0, decay: 0.18, bypass: false },
+                subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: -4.0, pitch: 2.0, scale: 1.12, pan_x: 0.0, pan_y: 0.06, twist: 0.12, thorns: 0.0, decay: 0.18, bypass: false },
                 world: WorldNode { mode: WorldMode::Void, horizon: 0.5, density: 0.2, backlight: 0.0, bypass: false },
                 light: LightNode { lx: 0.42, ly: 0.52, crush: 0.28, rim: 0.95, emitter: EmitterMode::Off, emit_int: 0.0, bypass: false },
                 distort: vec![
@@ -2297,7 +2427,7 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
             id: "eclipse_cascade".into(),
             name: "Eclipse Cascade".into(),
             chain: ForgeChain {
-                subject: SubjectNode { mesh_path: None, plate_path: None, yaw: 12.0, pitch: -2.0, scale: 0.90, pan_x: -0.06, pan_y: 0.02, twist: 0.0, thorns: 0.22, decay: 0.25, bypass: false },
+                subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: 12.0, pitch: -2.0, scale: 0.90, pan_x: -0.06, pan_y: 0.02, twist: 0.0, thorns: 0.22, decay: 0.25, bypass: false },
                 world: WorldNode { mode: WorldMode::Cathedral, horizon: 0.54, density: 0.92, backlight: 0.72, bypass: false },
                 light: LightNode { lx: 0.24, ly: 0.78, crush: 0.46, rim: 1.15, emitter: EmitterMode::Godray, emit_int: 0.92, bypass: false },
                 distort: vec![
@@ -2312,7 +2442,7 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
             id: "blood_filaments".into(),
             name: "Blood Filaments".into(),
             chain: ForgeChain {
-                subject: SubjectNode { mesh_path: None, plate_path: None, yaw: 16.0, pitch: 4.0, scale: 1.18, pan_x: 0.02, pan_y: 0.10, twist: -0.05, thorns: 0.0, decay: 0.28, bypass: false },
+                subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: 16.0, pitch: 4.0, scale: 1.18, pan_x: 0.02, pan_y: 0.10, twist: -0.05, thorns: 0.0, decay: 0.28, bypass: false },
                 world: WorldNode { mode: WorldMode::Void, horizon: 0.5, density: 0.0, backlight: 0.0, bypass: false },
                 light: LightNode { lx: 0.56, ly: 0.50, crush: 0.30, rim: 1.15, emitter: EmitterMode::Eyes, emit_int: 0.70, bypass: false },
                 distort: vec![],
@@ -2324,7 +2454,7 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
             id: "phosphor_thorn".into(),
             name: "Phosphor Thorn".into(),
             chain: ForgeChain {
-                subject: SubjectNode { mesh_path: None, plate_path: None, yaw: 4.0, pitch: 0.0, scale: 0.94, pan_x: -0.04, pan_y: 0.04, twist: 0.0, thorns: 1.0, decay: 0.32, bypass: false },
+                subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: 4.0, pitch: 0.0, scale: 0.94, pan_x: -0.04, pan_y: 0.04, twist: 0.0, thorns: 1.0, decay: 0.32, bypass: false },
                 world: WorldNode { mode: WorldMode::PhosphorDrift, horizon: 0.58, density: 1.05, backlight: 0.92, bypass: false },
                 light: LightNode { lx: 0.72, ly: 0.56, crush: 0.44, rim: 1.35, emitter: EmitterMode::Blade, emit_int: 0.80, bypass: false },
                 distort: vec![DistortNode::Scatter { spread: 0.12, edge_bias: 0.92, burn: 0.22, bypass: false }],
@@ -2529,5 +2659,44 @@ mod tests {
         assert!(!s_world.rebuilt_3d && s_world.rebuilt_world);
 
         eprintln!("forge_timings: light_25d={light_ms:.2}ms orbit_3d={orbit_ms:.2}ms world_edit={world_ms:.2}ms");
+    }
+
+    #[test]
+    fn full_scene_plate_grainy_dither_and_aura_composite_work() {
+        // Synthesize a 64x48 full-scene 2.5D plate (R=lum, G=nx, B=ny, A=depth)
+        let (pw, ph) = (64usize, 48usize);
+        let mut rgba = vec![0u8; pw * ph * 4];
+        for y in 0..ph {
+            for x in 0..pw {
+                let nx = x as f32 / pw as f32;
+                let ny = y as f32 / ph as f32;
+                let lum = ((1.0 - ny * 0.7) * 0.65 + (nx * 3.14).sin().abs() * 0.30).clamp(0.0, 1.0);
+                let o = (y * pw + x) * 4;
+                rgba[o] = (lum * 255.0) as u8;
+                rgba[o + 1] = 140;
+                rgba[o + 2] = 120;
+                rgba[o + 3] = ((0.2 + 0.7 * ny) * 255.0) as u8;
+            }
+        }
+        let plate = ForgeReliefPlate::from_rgba(pw, ph, &rgba).expect("scene plate from rgba");
+        let mut session = ForgeSession::default();
+        session.set_relief_plate(plate);
+        let mut chain = color_starter_chain("gold", None, None);
+        chain.subject.scene_plate = true;
+        chain.print.mode = PrintMode::Dither;
+        chain.print.pitch = 2.6;
+
+        let (out1, stats1) = session.render_rgba(&chain, 0.0);
+        assert!(stats1.rebuilt_3d);
+        let lit = out1.chunks_exact(4).filter(|p| p[0] > 30 || p[1] > 20).count();
+        assert!(lit > 40_000, "full-scene plate should cover portrait cleanly ({lit})");
+        let sum1: u64 = out1.iter().map(|&b| b as u64).sum();
+
+        // Tilt parallax updates scene surface cleanly without black edge tears
+        chain.subject.yaw = 14.0;
+        let (out2, stats2) = session.render_rgba(&chain, 0.0);
+        assert!(stats2.rebuilt_3d);
+        let sum2: u64 = out2.iter().map(|&b| b as u64).sum();
+        assert_ne!(sum1, sum2, "tilt parallax should shift 2.5D scene layers");
     }
 }

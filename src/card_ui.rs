@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use arena_card_render::aura::{CachedAuraChrome, bake_aura_chrome_cached};
 use arena_card_render::badges::{H, W};
 use arena_card_render::forge::{ForgeChain, ForgeMesh, ForgeReliefPlate, ForgeSession};
 use arena_card_render::frame::{
@@ -9,7 +10,7 @@ use arena_card_render::frame::{
     composite_unit_recipe_into,
 };
 use arena_card_render::recipe::{PortraitRecipe, lint_recipe};
-use arena_card_render::schema::{PaletteFile, PortraitScene, RichRun, UnitCardSpec};
+use arena_card_render::schema::{AuraCardSpec, PaletteFile, PortraitScene, RichRun, UnitCardSpec};
 use arena_card_render::text::FontPack;
 use arena_card_render::theme::UiTokens;
 use bevy::{
@@ -20,7 +21,7 @@ use bevy::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    cards::CardDef,
+    cards::{AuraDef, AuraKind, CardDef},
     rich_text::{self, Style},
 };
 
@@ -74,6 +75,8 @@ pub struct RecipeCatalog {
 pub struct ForgeCatalog {
     #[serde(default)]
     pub cards: HashMap<String, ForgeChain>,
+    #[serde(default)]
+    pub auras: HashMap<String, ForgeChain>,
 }
 
 /// Cached CPU card face backed by `arena_card_render` — bakes chrome once and composites
@@ -306,11 +309,15 @@ impl CardArtEngine {
     }
 
     pub fn forge_saved_count(&self) -> usize {
-        self.forge_catalog.cards.len()
+        self.forge_catalog.cards.len() + self.forge_catalog.auras.len()
     }
 
     pub fn forge_chain_for(&self, recipe_id: &str) -> Option<ForgeChain> {
         self.forge_catalog.cards.get(recipe_id).cloned()
+    }
+
+    pub fn forge_aura_chain_for(&self, aura_id: &str) -> Option<ForgeChain> {
+        self.forge_catalog.auras.get(aura_id).cloned()
     }
 
     /// Updates a card's Forge chain in memory and triggers live board refresh.
@@ -319,9 +326,25 @@ impl CardArtEngine {
         self.reload_generation += 1;
     }
 
+    /// Updates an aura's Forge chain in memory and triggers live refresh.
+    pub fn set_forge_aura_live(&mut self, aura_id: &str, chain: ForgeChain) {
+        self.forge_catalog.auras.insert(aura_id.to_string(), chain);
+        self.reload_generation += 1;
+    }
+
     /// Saves `assets/cards/forge_recipes.json` to disk and updates live cards on the board.
     pub fn save_forge_chain(&mut self, recipe_id: &str, chain: ForgeChain) -> Result<PathBuf, String> {
         self.forge_catalog.cards.insert(recipe_id.to_string(), chain);
+        self.write_forge_catalog()
+    }
+
+    /// Saves an aura's Forge chain to `assets/cards/forge_recipes.json`.
+    pub fn save_forge_aura(&mut self, aura_id: &str, chain: ForgeChain) -> Result<PathBuf, String> {
+        self.forge_catalog.auras.insert(aura_id.to_string(), chain);
+        self.write_forge_catalog()
+    }
+
+    fn write_forge_catalog(&mut self) -> Result<PathBuf, String> {
         let path = self.assets_root.join("cards/forge_recipes.json");
         let json = serde_json::to_string_pretty(&self.forge_catalog)
             .map_err(|e| format!("serialize forge_recipes.json: {e}"))?;
@@ -344,6 +367,45 @@ impl CardArtEngine {
             None,
             recipe.seed as f32 * 0.01,
         )
+    }
+
+    /// Bakes an Aura card's chrome once for the In-Game Forge preview slot.
+    pub fn bake_aura_preview_chrome(&self, def: &AuraDef) -> CachedAuraChrome {
+        let id = def.name.to_lowercase();
+        let (glyph, scope, badge, subline) = match def.kind {
+            AuraKind::Lane => ("◈", "LANE AURA", "×2", "USES 1 CHARGE · STACKS"),
+            AuraKind::Team => ("✦", "TEAM AURA", "✦", "TEAM-WIDE"),
+        };
+        let idea = rich_text::parse(def.text)
+            .into_iter()
+            .map(|r| RichRun {
+                t: r.text,
+                style: match r.style {
+                    Style::Plain => "plain",
+                    Style::Trigger => "bold",
+                    Style::Damage => "damage",
+                    Style::Power => "power",
+                    Style::LaneAura | Style::TeamAura => "aura",
+                    Style::Copied => "copied",
+                }
+                .to_string(),
+                color: Some(def.color.id().to_string()),
+            })
+            .collect();
+        let spec = AuraCardSpec {
+            id: id.clone(),
+            name: def.name.to_uppercase(),
+            glyph: glyph.to_string(),
+            scope: scope.to_string(),
+            badge: badge.to_string(),
+            color: def.color.id().to_string(),
+            portrait: id,
+            seed_offset: 0.0,
+            subline: Some(subline.to_string()),
+            idea,
+        };
+        let fonts = self.fonts();
+        bake_aura_chrome_cached(&spec, &self.palettes, &fonts, 0.0)
     }
 
     fn render_forge_tilted(

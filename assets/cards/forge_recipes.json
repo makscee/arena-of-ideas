@@ -51,6 +51,341 @@
         "dust": 0.32,
         "bypass": false
       }
+    },
+    "squire": {
+      "subject": {
+        "plate_path": "plates/squire.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "cathedral",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.65,
+        "ly": 0.78,
+        "crush": 0.24,
+        "rim": 0.85,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.09,
+          "edge_bias": 0.9,
+          "burn": 0.14,
+          "bypass": false
+        }
+      ],
+      "print": {
+        "mode": "dither",
+        "pitch": 2.6,
+        "cut": 0.0,
+        "weight": 1.04,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "gilded_ash",
+        "split": 0.28,
+        "bloom": 0.32,
+        "dust": 0.36,
+        "bypass": false
+      }
+    },
+    "knight": {
+      "subject": {
+        "plate_path": "plates/knight.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "cathedral",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.52,
+        "ly": 0.72,
+        "crush": 0.22,
+        "rim": 0.75,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.1,
+          "edge_bias": 0.9,
+          "burn": 0.12,
+          "bypass": false
+        }
+      ],
+      "print": {
+        "mode": "dither",
+        "pitch": 2.6,
+        "cut": 0.0,
+        "weight": 1.02,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "gilded_ash",
+        "split": 0.28,
+        "bloom": 0.22,
+        "dust": 0.36,
+        "bypass": false
+      }
+    },
+    "captain": {
+      "subject": {
+        "plate_path": "plates/captain.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "cathedral",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.76,
+        "ly": 0.56,
+        "crush": 0.26,
+        "rim": 0.95,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.09,
+          "edge_bias": 0.9,
+          "burn": 0.14,
+          "bypass": false
+        }
+      ],
+      "print": {
+        "mode": "dither",
+        "pitch": 2.6,
+        "cut": 0.02,
+        "weight": 1.06,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "gilded_ash",
+        "split": 0.28,
+        "bloom": 0.28,
+        "dust": 0.36,
+        "bypass": false
+      }
+    },
+    "paladin": {
+      "subject": {
+        "plate_path": "plates/paladin.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "cathedral",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.5,
+        "ly": 0.84,
+        "crush": 0.18,
+        "rim": 0.95,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "echo_cascade",
+          "count": 2.0,
+          "drift": 0.18,
+          "angle": 0.0,
+          "scale_step": 0.0,
+          "heat": 0.45,
+          "bypass": false
+        },
+        {
+          "type": "scatter",
+          "spread": 0.09,
+          "edge_bias": 0.9,
+          "burn": 0.16,
+          "bypass": false
+        }
+      ],
+      "print": {
+        "mode": "dither",
+        "pitch": 2.6,
+        "cut": 0.02,
+        "weight": 1.06,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "gilded_ash",
+        "split": 0.28,
+        "bloom": 0.38,
+        "dust": 0.36,
+        "bypass": false
+      }
+    }
+  },
+  "auras": {
+    "shield": {
+      "subject": {
+        "plate_path": "plates/shield.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "cathedral",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.36,
+        "ly": 0.68,
+        "crush": 0.18,
+        "rim": 0.92,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.09,
+          "edge_bias": 0.9,
+          "burn": 0.18,
+          "bypass": false
+        }
+      ],
+      "print": {
+        "mode": "dither",
+        "pitch": 2.6,
+        "cut": 0.01,
+        "weight": 1.05,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "gilded_ash",
+        "split": 0.28,
+        "bloom": 0.36,
+        "dust": 0.34,
+        "bypass": false
+      }
+    },
+    "armor": {
+      "subject": {
+        "plate_path": "plates/armor.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "cathedral",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.58,
+        "ly": 0.76,
+        "crush": 0.22,
+        "rim": 0.85,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.09,
+          "edge_bias": 0.9,
+          "burn": 0.14,
+          "bypass": false
+        }
+      ],
+      "print": {
+        "mode": "dither",
+        "pitch": 2.6,
+        "cut": 0.01,
+        "weight": 1.04,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "gilded_ash",
+        "split": 0.28,
+        "bloom": 0.24,
+        "dust": 0.36,
+        "bypass": false
+      }
     }
   }
 }

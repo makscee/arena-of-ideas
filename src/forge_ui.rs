@@ -4,6 +4,7 @@
 
 use std::time::Instant;
 
+use arena_card_render::aura::{CachedAuraChrome, composite_aura_forge_into};
 use arena_card_render::badges::{H as CARD_H, W as CARD_W};
 use arena_card_render::forge::{
     DistortNode, EmitterMode, FORGE_H, FORGE_W, ForgeChain, ForgePatch, ForgeSession, PrintMode,
@@ -22,7 +23,7 @@ use bevy::{
 
 use crate::{
     card_ui::{CardArtEngine, CardFonts},
-    cards::{CardColor, CardDef, TOKENS, starter_cards, token_card},
+    cards::{AURAS, AuraDef, CardColor, CardDef, TOKENS, starter_cards, token_card},
     layout::{DESIGN_H, DESIGN_W},
 };
 
@@ -256,10 +257,11 @@ pub enum ForgeFilter {
     Violet,
     Fusions,
     Tokens,
+    Auras,
 }
 
 impl ForgeFilter {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Gold,
         Self::Crimson,
         Self::Cobalt,
@@ -267,6 +269,7 @@ impl ForgeFilter {
         Self::Violet,
         Self::Fusions,
         Self::Tokens,
+        Self::Auras,
     ];
 
     fn label(self) -> &'static str {
@@ -278,10 +281,14 @@ impl ForgeFilter {
             Self::Violet => "Violet",
             Self::Fusions => "Fusions",
             Self::Tokens => "Tokens",
+            Self::Auras => "Auras",
         }
     }
 
     fn matches(self, card: &CardDef, is_token: bool) -> bool {
+        if self == Self::Auras {
+            return false;
+        }
         if is_token {
             return self == Self::Tokens;
         }
@@ -294,7 +301,7 @@ impl ForgeFilter {
             Self::Cobalt => card.primary == CardColor::Cobalt,
             Self::Emerald => card.primary == CardColor::Emerald,
             Self::Violet => card.primary == CardColor::Violet,
-            Self::Fusions | Self::Tokens => false,
+            Self::Fusions | Self::Tokens | Self::Auras => false,
         }
     }
 }
@@ -308,6 +315,7 @@ pub enum ForgeBtn {
     ColorStarter,
     SetFilter(ForgeFilter),
     SelectCard(usize),
+    SelectAura(usize),
     LoadPatch(usize),
     WorldMode(WorldMode),
     Emitter(EmitterMode),
@@ -377,9 +385,11 @@ enum DragMode {
 pub struct ForgeStudio {
     pub open: bool,
     pub cards: Vec<CardDef>,
+    pub auras: Vec<AuraDef>,
     pub token_start: usize,
     pub filter: ForgeFilter,
     pub card_idx: usize,
+    pub active_aura: Option<usize>,
     pub patches: Vec<ForgePatch>,
     pub active_patch: Option<usize>,
     pub chain: ForgeChain,
@@ -393,6 +403,7 @@ pub struct ForgeStudio {
     pub portrait_img: Handle<Image>,
     pub card_img: Handle<Image>,
     chrome: Option<CachedUnitChrome>,
+    aura_chrome: Option<CachedAuraChrome>,
     session: ForgeSession,
     drag: DragMode,
     drag_start_pos: Vec2,
@@ -415,6 +426,7 @@ pub fn setup_forge_ui(
     let mut cards = starter_cards();
     let token_start = cards.len();
     cards.extend(TOKENS.map(token_card));
+    let auras = AURAS.to_vec();
     let card_idx = cards
         .iter()
         .position(|c| c.recipe_id == "reaper")
@@ -472,9 +484,11 @@ pub fn setup_forge_ui(
     commands.insert_resource(ForgeStudio {
         open: false,
         cards: cards.clone(),
+        auras: auras.clone(),
         token_start,
-        filter: ForgeFilter::Violet,
+        filter: ForgeFilter::Gold,
         card_idx,
+        active_aura: None,
         patches: patches.clone(),
         active_patch: Some(0),
         chain: initial_chain,
@@ -489,6 +503,7 @@ pub fn setup_forge_ui(
         portrait_img: portrait_img.clone(),
         card_img: card_img.clone(),
         chrome,
+        aura_chrome: None,
         session,
         drag: DragMode::None,
         drag_start_pos: Vec2::ZERO,
@@ -796,6 +811,9 @@ pub fn setup_forge_ui(
                                     .with_children(|row| {
                                         for (i, c) in cards.iter().enumerate() {
                                             spawn_pill(row, ForgeBtn::SelectCard(i), c.name);
+                                        }
+                                        for (i, a) in auras.iter().enumerate() {
+                                            spawn_pill(row, ForgeBtn::SelectAura(i), a.name);
                                         }
                                     });
                             });
@@ -1481,10 +1499,18 @@ pub fn handle_forge_input(
         }
         match btn {
             ForgeBtn::Close => {
-                let id = forge.active_card().recipe_id.to_string();
-                if art.forge_catalog.cards.contains_key(&id) {
-                    let c = forge.chain.clone();
-                    art.set_forge_chain_live(&id, c);
+                if let Some(ai) = forge.active_aura {
+                    let id = forge.auras[ai].name.to_lowercase();
+                    if art.forge_catalog.auras.contains_key(&id) {
+                        let c = forge.chain.clone();
+                        art.set_forge_aura_live(&id, c);
+                    }
+                } else {
+                    let id = forge.active_card().recipe_id.to_string();
+                    if art.forge_catalog.cards.contains_key(&id) {
+                        let c = forge.chain.clone();
+                        art.set_forge_chain_live(&id, c);
+                    }
                 }
                 forge.open = false;
             }
@@ -1493,50 +1519,74 @@ pub fn handle_forge_input(
                 forge.dirty = true;
             }
             ForgeBtn::ResetPose => {
-                let pose = forge
-                    .active_patch
-                    .and_then(|i| forge.patches.get(i))
-                    .map(|p| (p.chain.subject.yaw, p.chain.subject.pitch, p.chain.subject.scale));
-                if let Some((yaw, pitch, scale)) = pose {
-                    forge.chain.subject.yaw = yaw;
-                    forge.chain.subject.pitch = pitch;
-                    forge.chain.subject.scale = scale;
+                if forge.chain.subject.scene_plate {
+                    forge.chain.subject.yaw = 0.0;
+                    forge.chain.subject.pitch = 0.0;
+                    forge.chain.subject.scale = 1.0;
                 } else {
-                    forge.chain.subject.yaw = 10.0;
-                    forge.chain.subject.pitch = 4.0;
-                    forge.chain.subject.scale = 1.02;
+                    let pose = forge
+                        .active_patch
+                        .and_then(|i| forge.patches.get(i))
+                        .map(|p| (p.chain.subject.yaw, p.chain.subject.pitch, p.chain.subject.scale));
+                    if let Some((yaw, pitch, scale)) = pose {
+                        forge.chain.subject.yaw = yaw;
+                        forge.chain.subject.pitch = pitch;
+                        forge.chain.subject.scale = scale;
+                    } else {
+                        forge.chain.subject.yaw = 10.0;
+                        forge.chain.subject.pitch = 4.0;
+                        forge.chain.subject.scale = 1.02;
+                    }
                 }
                 forge.dirty = true;
             }
             ForgeBtn::Save => {
-                let id = forge.active_card().recipe_id.to_string();
-                let name = forge.active_card().name;
                 let chain = forge.chain.clone();
-                match art.save_forge_chain(&id, chain) {
-                    Ok(_) => {
-                        forge.status_msg =
-                            format!("Saved {name} → assets/cards/forge_recipes.json (live on board)");
+                if let Some(ai) = forge.active_aura {
+                    let name = forge.auras[ai].name;
+                    let id = name.to_lowercase();
+                    match art.save_forge_aura(&id, chain) {
+                        Ok(_) => {
+                            forge.status_msg = format!(
+                                "Saved Aura {name} → assets/cards/forge_recipes.json"
+                            );
+                        }
+                        Err(e) => {
+                            forge.status_msg = format!("Save error: {e}");
+                        }
                     }
-                    Err(e) => {
-                        forge.status_msg = format!("Save error: {e}");
+                } else {
+                    let id = forge.active_card().recipe_id.to_string();
+                    let name = forge.active_card().name;
+                    match art.save_forge_chain(&id, chain) {
+                        Ok(_) => {
+                            forge.status_msg = format!(
+                                "Saved {name} → assets/cards/forge_recipes.json (live on board)"
+                            );
+                        }
+                        Err(e) => {
+                            forge.status_msg = format!("Save error: {e}");
+                        }
                     }
                 }
             }
             ForgeBtn::ColorStarter => {
-                let c = forge.active_card().clone();
-                let mut starter = color_starter_chain(
-                    c.primary.id(),
-                    c.secondary.map(|s| s.id()),
-                    None,
-                );
-                // Keep any existing subject mesh/plate path on the card
+                let (prim_id, sec_id, name) = if let Some(ai) = forge.active_aura {
+                    let a = forge.auras[ai];
+                    (a.color.id(), None, a.name)
+                } else {
+                    let c = forge.active_card();
+                    (c.primary.id(), c.secondary.map(|s| s.id()), c.name)
+                };
+                let mut starter = color_starter_chain(prim_id, sec_id, None);
                 starter.subject.mesh_path = forge.chain.subject.mesh_path.clone();
                 starter.subject.plate_path = forge.chain.subject.plate_path.clone();
+                starter.subject.scene_plate = forge.chain.subject.scene_plate;
                 forge.chain = starter;
                 forge.active_patch = None;
                 forge.active_distort = 0;
                 forge.dirty = true;
-                forge.status_msg = format!("Applied {} color starter to {}", c.primary.id(), c.name);
+                forge.status_msg = format!("Applied {prim_id} color starter to {name}");
             }
             ForgeBtn::SetFilter(f) => {
                 forge.filter = *f;
@@ -1544,6 +1594,7 @@ pub fn handle_forge_input(
             ForgeBtn::SelectCard(idx) => {
                 if *idx < forge.cards.len() {
                     forge.card_idx = *idx;
+                    forge.active_aura = None;
                     let c = forge.cards[*idx].clone();
                     if let Some(existing) = art.forge_chain_for(c.recipe_id) {
                         forge.chain = existing;
@@ -1556,6 +1607,7 @@ pub fn handle_forge_input(
                         );
                         let (mesh_p, plate_p) = art.discover_subject_paths(c.recipe_id);
                         starter.subject.mesh_path = mesh_p;
+                        starter.subject.scene_plate = plate_p.is_some();
                         starter.subject.plate_path = plate_p;
                         forge.chain = starter;
                         forge.active_patch = None;
@@ -1567,20 +1619,54 @@ pub fn handle_forge_input(
                     let src = if forge.chain.subject.mesh_path.is_some() {
                         "GLB mesh"
                     } else if forge.chain.subject.plate_path.is_some() {
-                        "2.5D plate"
+                        if forge.chain.subject.scene_plate {
+                            "2.5D scene plate"
+                        } else {
+                            "2.5D relief plate"
+                        }
                     } else {
                         "draft (no mesh/plate yet)"
                     };
                     forge.status_msg = format!("Editing {} ({src})", c.name);
                 }
             }
+            ForgeBtn::SelectAura(idx) => {
+                if *idx < forge.auras.len() {
+                    forge.active_aura = Some(*idx);
+                    let a = forge.auras[*idx];
+                    let id = a.name.to_lowercase();
+                    if let Some(existing) = art.forge_aura_chain_for(&id) {
+                        forge.chain = existing;
+                    } else {
+                        let mut starter = color_starter_chain(a.color.id(), None, None);
+                        let (mesh_p, plate_p) = art.discover_subject_paths(&id);
+                        starter.subject.mesh_path = mesh_p;
+                        starter.subject.scene_plate = plate_p.is_some();
+                        starter.subject.plate_path = plate_p;
+                        forge.chain = starter;
+                    }
+                    forge.active_patch = None;
+                    forge.session = art.make_forge_session(&forge.chain);
+                    forge.active_distort = 0;
+                    forge.card_chrome_dirty = true;
+                    forge.dirty = true;
+                    let src = if forge.chain.subject.plate_path.is_some() {
+                        "2.5D scene plate"
+                    } else {
+                        "draft (no plate yet)"
+                    };
+                    forge.status_msg = format!("Editing Aura {} ({src})", a.name);
+                }
+            }
             ForgeBtn::LoadPatch(idx) => {
                 if let Some(p) = forge.patches.get(*idx).cloned() {
                     let prev_mesh = forge.chain.subject.mesh_path.clone();
                     let prev_plate = forge.chain.subject.plate_path.clone();
+                    let prev_scene = forge.chain.subject.scene_plate;
                     forge.chain = p.chain;
                     forge.chain.subject.mesh_path = prev_mesh;
                     forge.chain.subject.plate_path = prev_plate;
+                    forge.chain.subject.scene_plate = prev_scene;
                     forge.active_patch = Some(*idx);
                     forge.active_distort = 0;
                     forge.dirty = true;
@@ -1834,15 +1920,29 @@ pub fn update_forge_ui(
     }
 
     if forge.card_chrome_dirty {
-        let def = forge.active_card().clone();
-        let chrome = art.bake_preview_chrome(&def);
-        if let Some(img) = images.get_mut(&forge.card_img)
-            && let Some(data) = img.data.as_mut()
-            && data.len() == chrome.base_rgba.len()
-        {
-            data.copy_from_slice(&chrome.base_rgba);
+        if let Some(ai) = forge.active_aura {
+            let def = forge.auras[ai];
+            let achrome = art.bake_aura_preview_chrome(&def);
+            if let Some(img) = images.get_mut(&forge.card_img)
+                && let Some(data) = img.data.as_mut()
+                && data.len() == achrome.base_rgba.len()
+            {
+                data.copy_from_slice(&achrome.base_rgba);
+            }
+            forge.aura_chrome = Some(achrome);
+            forge.chrome = None;
+        } else {
+            let def = forge.active_card().clone();
+            let chrome = art.bake_preview_chrome(&def);
+            if let Some(img) = images.get_mut(&forge.card_img)
+                && let Some(data) = img.data.as_mut()
+                && data.len() == chrome.base_rgba.len()
+            {
+                data.copy_from_slice(&chrome.base_rgba);
+            }
+            forge.chrome = Some(chrome);
+            forge.aura_chrome = None;
         }
-        forge.chrome = Some(chrome);
         forge.card_chrome_dirty = false;
         forge.dirty = true;
     }
@@ -1871,7 +1971,13 @@ pub fn update_forge_ui(
         {
             data.copy_from_slice(&rgba);
         }
-        if let Some(chrome) = forge.chrome.as_ref()
+        if let Some(achrome) = forge.aura_chrome.as_ref()
+            && let Some(img) = images.get_mut(&forge.card_img)
+            && let Some(data) = img.data.as_mut()
+            && data.len() == achrome.base_rgba.len()
+        {
+            let _ = composite_aura_forge_into(data, achrome, &rgba);
+        } else if let Some(chrome) = forge.chrome.as_ref()
             && let Some(img) = images.get_mut(&forge.card_img)
             && let Some(data) = img.data.as_mut()
             && data.len() == chrome.base_rgba.len()
@@ -1898,24 +2004,30 @@ pub fn update_forge_ui(
     if let Ok(e) = ui.badge_q.single()
         && let Ok(mut t) = texts.get_mut(e)
     {
-        let c = forge.active_card();
-        let saved_tag = if art.forge_chain_for(c.recipe_id).is_some() {
-            "Saved"
+        let (item_name, color_id, is_saved) = if let Some(ai) = forge.active_aura {
+            let a = forge.auras[ai];
+            (a.name, a.color.id(), art.forge_aura_chain_for(&a.name.to_lowercase()).is_some())
         } else {
-            "Draft"
+            let c = forge.active_card();
+            (c.name, c.primary.id(), art.forge_chain_for(c.recipe_id).is_some())
         };
+        let saved_tag = if is_saved { "Saved" } else { "Draft" };
         let src_info = if forge.session.has_relief_plate() {
-            "2.5D plate".to_string()
+            if forge.chain.subject.scene_plate {
+                "2.5D scene".to_string()
+            } else {
+                "2.5D plate".to_string()
+            }
         } else {
             format!("{} tris", forge.last_tris)
         };
         let next = format!(
             "{} · {} [{}] · {}/{} forged · {:.1}ms ({})",
-            c.name,
-            c.primary.id(),
+            item_name,
+            color_id,
             saved_tag,
             art.forge_saved_count(),
-            forge.cards.len(),
+            forge.cards.len() + forge.auras.len(),
             forge.last_render_ms,
             src_info
         );
@@ -2077,7 +2189,7 @@ pub fn update_forge_ui(
         }
     }
 
-    // Active button borders / fills + filtered card visibility
+    // Active button borders / fills + filtered card/aura visibility
     for (e, btn) in &ui.btns_q {
         if let ForgeBtn::SelectCard(i) = btn
             && let Some(card) = forge.cards.get(*i)
@@ -2088,10 +2200,22 @@ pub fn update_forge_ui(
             if n.display != want {
                 n.display = want;
             }
+        } else if let ForgeBtn::SelectAura(_) = btn
+            && let Ok(mut n) = nodes.get_mut(e)
+        {
+            let want = if forge.filter == ForgeFilter::Auras {
+                Display::Flex
+            } else {
+                Display::None
+            };
+            if n.display != want {
+                n.display = want;
+            }
         }
         let active = match btn {
             ForgeBtn::SetFilter(f) => *f == forge.filter,
-            ForgeBtn::SelectCard(i) => *i == forge.card_idx,
+            ForgeBtn::SelectCard(i) => forge.active_aura.is_none() && *i == forge.card_idx,
+            ForgeBtn::SelectAura(i) => forge.active_aura == Some(*i),
             ForgeBtn::LoadPatch(i) => forge.active_patch == Some(*i),
             ForgeBtn::WorldMode(m) => forge.chain.world.mode == *m,
             ForgeBtn::Emitter(em) => forge.chain.light.emitter == *em,
@@ -2103,7 +2227,17 @@ pub fn update_forge_ui(
             _ => false,
         };
         if let Ok(mut b) = borders.get_mut(e) {
-            let saved_card = matches!(btn, ForgeBtn::SelectCard(i) if forge.cards.get(*i).is_some_and(|c| art.forge_chain_for(c.recipe_id).is_some()));
+            let saved_card = match btn {
+                ForgeBtn::SelectCard(i) => forge
+                    .cards
+                    .get(*i)
+                    .is_some_and(|c| art.forge_chain_for(c.recipe_id).is_some()),
+                ForgeBtn::SelectAura(i) => forge
+                    .auras
+                    .get(*i)
+                    .is_some_and(|a| art.forge_aura_chain_for(&a.name.to_lowercase()).is_some()),
+                _ => false,
+            };
             *b = BorderColor::all(if active {
                 c_accent
             } else if saved_card {

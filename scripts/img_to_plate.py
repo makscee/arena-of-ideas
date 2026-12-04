@@ -3,14 +3,21 @@
 Portrait Forge v2 2.5D relief plate PNG (`assets/plates/<card>.png`).
 
 Channel contract (decoded by `arena_card_render::forge::ForgeReliefPlate`):
-  R = surface normal X  (0..255 -> -1..+1)
-  G = surface normal Y  (0..255 -> -1..+1)
-  B = relief depth      (0..255 ->  0..1)
-  A = silhouette mask & cavity AO (< 12 = background, >= 12 = subject)
+  Cutout mode (`--mode cutout`, `scene_plate: false`):
+    R = surface normal X  (0..255 -> -1..+1)
+    G = surface normal Y  (0..255 -> -1..+1)
+    B = relief depth      (0..255 ->  0..1)
+    A = silhouette mask & cavity AO (< 12 = background, >= 12 = subject)
+  Full-scene mode (`--mode scene`, `scene_plate: true`):
+    R = scene luminance   (0..255 ->  0..1)
+    G = relief normal X   (0..255 -> -1..+1)
+    B = relief normal Y   (0..255 -> -1..+1)
+    A = 2.5D parallax depth (0 = far sky/void, 255 = near foreground figure)
 
 Usage:
-  python3 scripts/img_to_plate.py concept.jpg assets/plates/knight.png
-  python3 scripts/img_to_plate.py concept.jpg out.png --bg-thresh 14 --relief 2.8
+  python3 scripts/img_to_plate.py concept.jpg assets/plates/knight.png --mode scene
+  python3 scripts/img_to_plate.py concept.jpg assets/plates/knight.png --mode scene --sat-dip 0.45
+  python3 scripts/img_to_plate.py concept.jpg assets/plates/bust.png --mode cutout
 """
 
 import argparse
@@ -170,16 +177,84 @@ def image_to_plate(
     print(f"Wrote {out_path} ({width}x{height}, subject coverage {fg_pct:.1f}%)")
 
 
+def image_to_scene_plate(
+    in_path: Path,
+    out_path: Path,
+    width: int = 516,
+    height: int = 332,
+    relief: float = 2.2,
+    sat_dip: float = 0.0,
+) -> None:
+    """Convert a full atmospheric dark-fantasy composition into a full-scene 2.5D plate
+    (R=scene_lum, G=nx, B=ny, A=parallax_depth) for Portrait Forge v2 (`scene_plate: true`)."""
+    src = Image.open(in_path).convert("RGB")
+    # Center-crop to exact target aspect ratio so full-bleed compositions never letterbox
+    tar = width / float(height)
+    sar = src.width / float(src.height)
+    if sar > tar:
+        nw = max(1, int(round(src.height * tar)))
+        left = (src.width - nw) // 2
+        src = src.crop((left, 0, left + nw, src.height))
+    else:
+        nh = max(1, int(round(src.width / tar)))
+        top = (src.height - nh) // 2
+        src = src.crop((0, top, src.width, top + nh))
+    resized = src.resize((width, height), Image.Resampling.LANCZOS)
+
+    arr = np.asarray(resized, dtype=np.float32) / 255.0
+    lum = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
+    if sat_dip > 0.0:
+        sat = np.max(arr, axis=2) - np.min(arr, axis=2)
+        lum = np.clip(lum - np.clip((sat - 0.14) * sat_dip, 0.0, 0.16), 0.0, 1.0)
+
+    # Smooth multi-scale relief normals for gentle interactive Lamp Orb relighting
+    macro = box_blur(lum, 8)
+    mid = box_blur(lum, 3)
+    fine = box_blur(lum, 1)
+    relief_h = 0.45 * macro + 0.35 * mid + 0.20 * fine
+    dy, dx = np.gradient(relief_h)
+    nx = -dx * relief * 16.0
+    ny = dy * relief * 16.0
+    nz = np.ones_like(nx)
+    nlen = np.sqrt(nx * nx + ny * ny + nz * nz) + 1e-6
+    nx /= nlen
+    ny /= nlen
+
+    # Estimate smooth 2.5D parallax depth: lower vertical ground + strong central contrast = closer,
+    # smooth upper sky/void = farther. Always smooth so tilt parallax never tears silhouettes.
+    yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
+    y_grad = yy / max(height - 1, 1)
+    center_w = np.exp(-(((xx / width - 0.5) / 0.34) ** 2 + ((yy / height - 0.56) / 0.42) ** 2))
+    edge_density = box_blur(np.clip(np.hypot(dx, dy) * 10.0, 0.0, 1.0), 14)
+    depth = np.clip(0.18 + 0.42 * y_grad + 0.26 * center_w + 0.24 * edge_density, 0.05, 1.0)
+    depth = box_blur(depth, 10)
+
+    out = np.zeros((height, width, 4), dtype=np.uint8)
+    out[:, :, 0] = np.clip(lum * 255.0, 0, 255).astype(np.uint8)
+    out[:, :, 1] = np.clip((nx * 0.5 + 0.5) * 255.0, 0, 255).astype(np.uint8)
+    out[:, :, 2] = np.clip((ny * 0.5 + 0.5) * 255.0, 0, 255).astype(np.uint8)
+    out[:, :, 3] = np.clip(depth * 255.0, 12, 255).astype(np.uint8)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(out, mode="RGBA").save(out_path, optimize=True)
+    print(f"Wrote scene plate {out_path} ({width}x{height}, mean lum {float(lum.mean()):.2f})")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Convert concept art image into Forge 2.5D relief plate PNG")
     ap.add_argument("input", type=Path, help="Input concept image (PNG/JPG/WebP)")
     ap.add_argument("output", type=Path, help="Output plate PNG path (e.g. assets/plates/knight.png)")
+    ap.add_argument("--mode", choices=("cutout", "scene"), default="cutout", help="Plate packing mode")
     ap.add_argument("--width", type=int, default=516)
     ap.add_argument("--height", type=int, default=332)
-    ap.add_argument("--bg-thresh", type=float, default=6.0, help="Border flood-fill black threshold (0..255)")
+    ap.add_argument("--bg-thresh", type=float, default=6.0, help="Border flood-fill black threshold (cutout mode)")
     ap.add_argument("--relief", type=float, default=2.6, help="Normal relief strength")
+    ap.add_argument("--sat-dip", type=float, default=0.0, help="Dip saturated ochre/sun tones in scene mode")
     args = ap.parse_args()
-    image_to_plate(args.input, args.output, args.width, args.height, args.bg_thresh, args.relief)
+    if args.mode == "scene":
+        image_to_scene_plate(args.input, args.output, args.width, args.height, args.relief, args.sat_dip)
+    else:
+        image_to_plate(args.input, args.output, args.width, args.height, args.bg_thresh, args.relief)
 
 
 if __name__ == "__main__":

@@ -275,3 +275,46 @@ pub fn render_aura_card_recipe(
     let cached = bake_aura_chrome_cached(aura, pal, fonts, recipe.seed as f32 * 0.01);
     composite_aura_recipe(&cached, aura, recipe, pal, tilt, 0.0)
 }
+
+/// Zero-allocation in-place composite of a 516×332 RGBA8 Portrait Forge v2 render
+/// into an existing 640×896 Aura card chrome buffer, cover-fitted cleanly into the
+/// 480×348 Aura aperture and clipped to `cached.d_port < 0.0`.
+pub fn composite_aura_forge_into(
+    dst_rgba: &mut [u8],
+    cached: &CachedAuraChrome,
+    portrait_rgba: &[u8],
+) -> Result<(), String> {
+    if dst_rgba.len() != W * H * 4 {
+        return Err(format!("expected {} card RGBA bytes, got {}", W * H * 4, dst_rgba.len()));
+    }
+    let (fw, fh) = (crate::forge::FORGE_W, crate::forge::FORGE_H);
+    if portrait_rgba.len() != fw * fh * 4 {
+        return Err(format!(
+            "expected {} portrait RGBA bytes, got {}",
+            fw * fh * 4,
+            portrait_rgba.len()
+        ));
+    }
+    let (ax0, ay0, pw, ph) = (80usize, 158usize, 480usize, 348usize);
+    // Aspect-preserving cover-crop from 516x332 into 480x348 (crop slight left/right edges)
+    let scale_x = (pw as f32 / ph as f32) / (fw as f32 / fh as f32);
+    for py in 0..ph {
+        let sy = ((py as f32 + 0.5) / ph as f32 * fh as f32).floor().clamp(0.0, (fh - 1) as f32) as usize;
+        let src_row = sy * fw * 4;
+        let dst_row = (ay0 + py) * W;
+        for px in 0..pw {
+            let idx = dst_row + ax0 + px;
+            if cached.d_port[idx] < 0.0 {
+                let u = 0.5 + ((px as f32 + 0.5) / pw as f32 - 0.5) * scale_x;
+                let sx = (u * fw as f32).floor().clamp(0.0, (fw - 1) as f32) as usize;
+                let so = src_row + sx * 4;
+                let doff = idx * 4;
+                dst_rgba[doff] = portrait_rgba[so];
+                dst_rgba[doff + 1] = portrait_rgba[so + 1];
+                dst_rgba[doff + 2] = portrait_rgba[so + 2];
+                dst_rgba[doff + 3] = 255;
+            }
+        }
+    }
+    Ok(())
+}

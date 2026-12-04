@@ -15,6 +15,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use arena_card_render::aura::{
+    bake_aura_chrome_cached, composite_aura_forge_into, composite_aura_recipe,
+};
 use arena_card_render::badges::{H as CARD_H, W as CARD_W};
 use arena_card_render::forge::{
     ForgeChain, ForgeMesh, ForgeReliefPlate, ForgeSession, PrintMode, color_starter_chain,
@@ -23,24 +26,30 @@ use arena_card_render::frame::{
     bake_unit_chrome_cached, composite_unit_forge_into, composite_unit_recipe_into,
 };
 use arena_card_render::recipe::PortraitRecipe;
-use arena_card_render::schema::{PaletteFile, PortraitScene, RichRun, UnitCardSpec};
+use arena_card_render::schema::{AuraCardSpec, PaletteFile, PortraitScene, RichRun, UnitCardSpec};
 use arena_card_render::text::FontPack;
 use arena_card_render::theme::UiTokens;
 use serde::Deserialize;
 
-use arena_of_ideas::cards::{CardColor, CardDef, TOKENS, starter_cards, token_card};
+use arena_of_ideas::cards::{
+    AURAS, AuraDef, AuraKind, CardColor, CardDef, TOKENS, starter_cards, token_card,
+};
 use arena_of_ideas::rich_text::{self, Style};
 
 #[derive(Debug, Default, Deserialize)]
 struct RecipeCatalog {
     #[serde(default)]
     cards: HashMap<String, PortraitRecipe>,
+    #[serde(default)]
+    auras: HashMap<String, PortraitRecipe>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 struct ForgeCatalog {
     #[serde(default)]
     cards: HashMap<String, ForgeChain>,
+    #[serde(default)]
+    auras: HashMap<String, ForgeChain>,
 }
 
 fn assets_root() -> PathBuf {
@@ -381,7 +390,7 @@ fn main() {
     }
 
     // MODE 2: Color family or full roster contact sheet (at real tabletop 224x314 scale)
-    let selected: Vec<&CardDef> = all_cards
+    let selected_units: Vec<&CardDef> = all_cards
         .iter()
         .enumerate()
         .filter(|(idx, c)| match filter.as_str() {
@@ -401,17 +410,28 @@ fn main() {
             }
             "fusions" => *idx < token_start && c.secondary.is_some(),
             "tokens" => *idx >= token_start,
+            "auras" => false,
             _ => true,
         })
         .map(|(_, c)| c)
         .collect();
 
-    let cols = if selected.len() <= 5 {
-        selected.len().max(1)
-    } else {
-        5
-    };
-    let rows = selected.len().div_ceil(cols);
+    let selected_auras: Vec<&AuraDef> = AURAS
+        .iter()
+        .filter(|a| match filter.as_str() {
+            "all" | "auras" => true,
+            "gold" => a.color == CardColor::Gold,
+            "crimson" => a.color == CardColor::Crimson,
+            "cobalt" => a.color == CardColor::Cobalt,
+            "emerald" => a.color == CardColor::Emerald,
+            "violet" => a.color == CardColor::Violet,
+            _ => false,
+        })
+        .collect();
+
+    let total = selected_units.len() + selected_auras.len();
+    let cols = if total <= 6 { total.max(1) } else { 5 };
+    let rows = total.div_ceil(cols);
     let (cw, ch, pad) = (224usize, 314usize, 16usize);
     let sheet_w = cols * cw + (cols + 1) * pad;
     let sheet_h = rows * ch + (rows + 1) * pad;
@@ -420,7 +440,8 @@ fn main() {
         px.copy_from_slice(&[20, 17, 15, 255]);
     }
 
-    for (i, def) in selected.iter().enumerate() {
+    let mut slot = 0usize;
+    for def in &selected_units {
         let spec = build_spec(def);
         let chrome = bake_unit_chrome_cached(
             &spec,
@@ -447,8 +468,8 @@ fn main() {
             );
         }
         let small = resize_rgba_box(&card_rgba, CARD_W, CARD_H, cw, ch);
-        let r = i / cols;
-        let c = i % cols;
+        let r = slot / cols;
+        let c = slot % cols;
         blit_rgba(
             &mut sheet,
             sheet_w,
@@ -459,13 +480,75 @@ fn main() {
             pad + c * (cw + pad),
             pad + r * (ch + pad),
         );
+        slot += 1;
+    }
+
+    for adef in &selected_auras {
+        let aid = adef.name.to_lowercase();
+        let (glyph, scope, badge, subline) = match adef.kind {
+            AuraKind::Lane => ("◈", "LANE AURA", "×2", "USES 1 CHARGE · STACKS"),
+            AuraKind::Team => ("✦", "TEAM AURA", "✦", "TEAM-WIDE"),
+        };
+        let idea = rich_text::parse(adef.text)
+            .into_iter()
+            .map(|r| RichRun {
+                t: r.text,
+                style: match r.style {
+                    Style::Plain => "plain",
+                    Style::Trigger => "bold",
+                    Style::Damage => "damage",
+                    Style::Power => "power",
+                    Style::LaneAura | Style::TeamAura => "aura",
+                    Style::Copied => "copied",
+                }
+                .to_string(),
+                color: Some(adef.color.id().to_string()),
+            })
+            .collect();
+        let spec = AuraCardSpec {
+            id: aid.clone(),
+            name: adef.name.to_uppercase(),
+            glyph: glyph.into(),
+            scope: scope.into(),
+            badge: badge.into(),
+            color: adef.color.id().into(),
+            portrait: aid.clone(),
+            seed_offset: 0.0,
+            subline: Some(subline.into()),
+            idea,
+        };
+        let achrome = bake_aura_chrome_cached(&spec, &palettes, &fonts, 0.0);
+        let mut card_rgba = achrome.base_rgba.clone();
+        if let Some(chain) = forge_cat.auras.get(&aid) {
+            let mut session = load_session(&tokens, &root, chain, None, None);
+            let (portrait, _) = session.render_rgba(chain, 0.0);
+            let _ = composite_aura_forge_into(&mut card_rgba, &achrome, portrait);
+        } else if let Some(rec) = recipes.auras.get(&aid) {
+            if let Ok(baked) = composite_aura_recipe(&achrome, &spec, rec, &palettes, [0.0, 0.0], 0.0) {
+                card_rgba = baked;
+            }
+        }
+        let small = resize_rgba_box(&card_rgba, CARD_W, CARD_H, cw, ch);
+        let r = slot / cols;
+        let c = slot % cols;
+        blit_rgba(
+            &mut sheet,
+            sheet_w,
+            sheet_h,
+            &small,
+            cw,
+            ch,
+            pad + c * (cw + pad),
+            pad + r * (ch + pad),
+        );
+        slot += 1;
     }
 
     write_png(&out_path, sheet_w, sheet_h, &sheet);
     println!(
         "Saved {} ({} cards, {}×{} tabletop contact sheet)",
         out_path.display(),
-        selected.len(),
+        total,
         sheet_w,
         sheet_h
     );

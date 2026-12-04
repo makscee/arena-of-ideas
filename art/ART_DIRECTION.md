@@ -12,10 +12,10 @@
 
 Distilled directly from Maks's Pinterest board:
 
-1. **Monumental silhouette on pitch black.** One bold central figure, statue, relic, or colossal architectural icon surrounded by generous negative space. Must read at `224×314` tabletop scale in 0.3 seconds.
-2. **Stark geometric focal light.** Pair figures with high-contrast graphic light geometry: an eclipse disc/crescent, a blinding starburst flare, a glowing rectangular doorway/portal, or a looming vertical monolith.
-3. **Mythic, uncanny, faceless — never glossy fantasy.** Subjects are hooded, visored, stone-carved, masked, or backlit into pure shadow. Avoid anime faces, painted skin pores, and glossy AAA concept-art rendering.
-4. **Tactile lo-fi print & old-computer occult.** Every portrait finishes through Forge's Black Crush + Print (`Stipple`, `Dither`, `Halftone`, `Contour`, `Mezzotint`, `Filaments`) + 2–3 ink Risograph Grade. Raw pixels should feel like risograph zines, 1-bit Macintosh / dungeon-synth woodcuts, and haunted CRT plates.
+1. **Minimal, mysterious, anti-concrete silhouettes inside a real world.** Never isolate sterile busts on empty black, and never draw glossy, literal, concrete fantasy armor with buckles and bricks. Leave detail to shadow, glare, fog, and artifacts so the player's imagination completes the myth. Must read at `224×314` tabletop scale in 0.2 seconds.
+2. **Style, never a formula.** Cards within one color share the same **texture engine, risograph ink ramp, and mysterious restraint**, while **varying camera distance, light polarity (bright solar vs smoky mid-tone vs obsidian void), and composition** to match each card's mechanic. Units are shadowy mythic figures; Auras are non-humanoid relics, wards, and monumental architecture.
+3. **Stark geometric focal light.** Pair forms with high-contrast graphic light anchors: an eclipse ring/disc, a blinding vertical shaft or starburst flare, a glowing sanctuary doorway, or diagonal dusk shafts.
+4. **Chunky grainy pixelated print & haunted artifacts.** Every portrait finishes through Portrait Forge v2's **full-scene 2.5D plate (`scene_plate: true`) + Edge Scatter / Echo / ScanTear + grainy `2×2` pixelated Bayer `Dither` (or `Stipple`) + 2–3 ink Risograph Grade (`split`, `bloom`, `dust`)** — harmonizing pixel-for-pixel with the `2×2` dithered card chrome.
 
 ---
 
@@ -23,13 +23,13 @@ Distilled directly from Maks's Pinterest board:
 
 Each color is a distinct **print & craft tradition** inside the same global world (not the same portrait tinted 5 hues):
 
-| Color | Philosophical Pull | Mood-Board Anchors | Default Ramp | Default Print | Default World | Default Distort | Silhouette & Lighting Rule |
-|---|---|---|---|---|---|---|---|
-| **Gold** | Order · Light · Resolve | Sunburst sword, stone angel & medallion, solar-masked sentinel, parchment dungeon | `gilded_ash` | `Mezzotint` (or `Dither`) | `Cathedral` | *(none / subtle)* | Symmetrical, monumental, tall relics & visored guardians; blazing top/back starburst (`Godray`); clean dignity |
-| **Crimson** | Fury · Spark · Momentum | Vermilion biomechanical sigil, bleeding red fortress, exile silhouette, vortex chasm | `blood_wire` *(or `vermilion_cut`)* | `Halftone` (or `Mezzotint`) | `Vortex` (or `EclipseSea`) | `ScanTear` or `EchoCascade` | Aggressive diagonals, sharp weapons/horns, jagged kinetic silhouettes; harsh side rim light |
-| **Cobalt** | Mind · Mirror · Precision | Brutalist dithered tower, starfield doorway, blue chasm citadel, optical eye-gate | `cobalt_optic` | `Contour` (or `Dither`) | `Cathedral` (or `Void`) | `FieldWarp` (subtle) or `EchoCascade` | Architectural, mirrored, refracted geometry & portals; crisp line precision, cool rim edge |
-| **Emerald** | Growth · Wild · Abundance | Winged figure in phosphor terminal halo, radial organic vortex, nocturnal mossy canyon | `phosphor` | `Filaments` (or `Stipple`) | `PhosphorDrift` | `Scatter` (soft) | Dense organic silhouettes, roots/antlers/spores/beasts emerging from deep pine-black |
-| **Violet** | Void · Pact · Entropy | Crowned silhouette under rose eclipse, hooded lunar watcher, reaching hands, violet graveyard | `abyssal_zine` *(or `eclipse_burn`)* | `Stipple` (or `Dither`) | `EclipseSea` | `Scatter` | Hooded/skeletal/spectral figures; aggressive Black Crush into pitch void + glowing eyes/eclipse rim |
+| Color | Status | Philosophical Pull | Default Ramp | Default Print | Distort & Grade | Composition Range (Style, Not Formula) |
+|---|---|---|---|---|---|---|
+| **Gold** | **LOCKED (6/6)** | Order · Light · Resolve | `gilded_ash` | Grainy `2×2` `Dither` (`pitch 2.6`) | `Scatter` (+ subtle `Echo` on Tier III) · `split 0.28`, `bloom 0.22–0.38`, `dust 0.36` | Mix of bright solar silhouette (`Knight`), dark intimate diagonal beam (`Squire`), smoky waist-up spear-wall (`Captain`), obsidian vertical light beam (`Paladin`), glowing ward impact (`Shield`), brutalist iron bastion (`Armor`) |
+| **Crimson** | *Next* | Fury · Spark · Momentum | `blood_wire` *(or `vermilion_cut`)* | Grainy `Dither` / `Halftone` | `ScanTear` or `EchoCascade` | Aggressive diagonals, kinetic streaks, brutalist red haze, sharp silhouettes |
+| **Cobalt** | *Pending* | Mind · Mirror · Precision | `cobalt_optic` | Grainy `Dither` / `Contour` | `FieldWarp` or `EchoCascade` | Architectural portals, mirrored geometry, optical uncanny stillness |
+| **Emerald** | *Pending* | Growth · Wild · Abundance | `phosphor` | Grainy `Dither` / `Stipple` | `Scatter` | Organic mist, beasts/roots/spores emerging from nocturnal pine-black |
+| **Violet** | *Reaper anchor* | Void · Pact · Entropy | `abyssal_zine` *(or `eclipse_burn`)* | `Stipple` / Grainy `Dither` | `Scatter` | Hooded/skeletal apparitions dissolving into pitch void + eclipse rim |
 
 ---
 
