@@ -418,7 +418,7 @@ pub fn setup_forge_ui(
         active_distort: 0,
         inspect_normals: false,
         dirty: true,
-        card_chrome_dirty: false,
+        card_chrome_dirty: true,
         status_msg: "Drag portrait to orbit · Drag bars or lamp pad to sculpt · F toggles Forge"
             .into(),
         last_render_ms: 0.0,
@@ -1361,12 +1361,24 @@ pub fn handle_forge_input(
     sliders_q: Query<(&Interaction, &ForgeSlider, &UiGlobalTransform, &ComputedNode)>,
 ) {
     if keys.just_pressed(KeyCode::KeyF) {
-        forge.open = !forge.open;
         if forge.open {
+            let id = forge.active_card().recipe_id.to_string();
+            if art.forge_catalog.cards.contains_key(&id) {
+                let c = forge.chain.clone();
+                art.set_forge_chain_live(&id, c);
+            }
+            forge.open = false;
+        } else {
+            forge.open = true;
             forge.dirty = true;
         }
     }
     if forge.open && keys.just_pressed(KeyCode::Escape) {
+        let id = forge.active_card().recipe_id.to_string();
+        if art.forge_catalog.cards.contains_key(&id) {
+            let c = forge.chain.clone();
+            art.set_forge_chain_live(&id, c);
+        }
         forge.open = false;
     }
     if !forge.open {
@@ -1381,6 +1393,11 @@ pub fn handle_forge_input(
         }
         match btn {
             ForgeBtn::Close => {
+                let id = forge.active_card().recipe_id.to_string();
+                if art.forge_catalog.cards.contains_key(&id) {
+                    let c = forge.chain.clone();
+                    art.set_forge_chain_live(&id, c);
+                }
                 forge.open = false;
             }
             ForgeBtn::Inspect => {
@@ -1582,9 +1599,15 @@ pub fn handle_forge_input(
             DragMode::None => {}
             DragMode::Orbit => {
                 let d = cpos - forge.drag_start_pos;
-                forge.chain.subject.yaw = (forge.drag_start_yaw + d.x * 0.40).clamp(-75.0, 75.0);
-                forge.chain.subject.pitch = (forge.drag_start_pitch + d.y * 0.30).clamp(-45.0, 45.0);
-                forge.dirty = true;
+                let ny = (forge.drag_start_yaw + d.x * 0.40).clamp(-75.0, 75.0);
+                let np = (forge.drag_start_pitch + d.y * 0.30).clamp(-45.0, 45.0);
+                if (ny - forge.chain.subject.yaw).abs() > 0.05
+                    || (np - forge.chain.subject.pitch).abs() > 0.05
+                {
+                    forge.chain.subject.yaw = ny;
+                    forge.chain.subject.pitch = np;
+                    forge.dirty = true;
+                }
             }
             DragMode::Lamp => {
                 if let Ok((_, gt, comp)) = lamp_q.single()
@@ -1597,9 +1620,13 @@ pub fn handle_forge_input(
                         nx = nx / l * 1.08;
                         ny = ny / l * 1.08;
                     }
-                    forge.chain.light.lx = nx;
-                    forge.chain.light.ly = ny;
-                    forge.dirty = true;
+                    if (nx - forge.chain.light.lx).abs() > 0.002
+                        || (ny - forge.chain.light.ly).abs() > 0.002
+                    {
+                        forge.chain.light.lx = nx;
+                        forge.chain.light.ly = ny;
+                        forge.dirty = true;
+                    }
                 }
             }
             DragMode::Slider(param) => {
@@ -1608,10 +1635,14 @@ pub fn handle_forge_input(
                         && let Some(uv) = node_uv(cpos, sf, gt, comp)
                     {
                         let d_idx = forge.active_distort;
+                        let prev = param.get(&forge.chain, d_idx);
                         let (lo, hi) = param.range(forge.chain.distort.get(d_idx));
                         let val = lo + uv.x.clamp(0.0, 1.0) * (hi - lo);
                         param.set(&mut forge.chain, d_idx, val);
-                        forge.dirty = true;
+                        let after = param.get(&forge.chain, d_idx);
+                        if (after - prev).abs() > 1e-4 {
+                            forge.dirty = true;
+                        }
                         break;
                     }
                 }
@@ -1675,11 +1706,19 @@ pub fn update_forge_ui(
 
     if forge.card_chrome_dirty {
         let def = forge.active_card().clone();
-        forge.chrome = Some(art.bake_preview_chrome(&def));
+        let chrome = art.bake_preview_chrome(&def);
+        if let Some(img) = images.get_mut(&forge.card_img)
+            && let Some(data) = img.data.as_mut()
+            && data.len() == chrome.base_rgba.len()
+        {
+            data.copy_from_slice(&chrome.base_rgba);
+        }
+        forge.chrome = Some(chrome);
         forge.card_chrome_dirty = false;
+        forge.dirty = true;
     }
 
-    // Re-render portrait + card preview + live tabletop card whenever dirty!
+    // Re-render portrait + preview card aperture (zero tabletop rebake until Save/Close!).
     if forge.dirty {
         let t0 = Instant::now();
         let chain = forge.chain.clone();
@@ -1708,13 +1747,7 @@ pub fn update_forge_ui(
             && let Some(data) = img.data.as_mut()
             && data.len() == chrome.base_rgba.len()
         {
-            data.copy_from_slice(&chrome.base_rgba);
             let _ = composite_unit_forge_into(data, chrome, &rgba);
-        }
-        // Push live edit to matching tabletop cards immediately!
-        let recipe_id = forge.active_card().recipe_id.to_string();
-        if art.forge_catalog.cards.contains_key(&recipe_id) {
-            art.set_forge_chain_live(&recipe_id, chain);
         }
     }
 
