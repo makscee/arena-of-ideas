@@ -23,3 +23,9 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# Keep CPU portrait pixel/3D rasterization at full speed even in `cargo run` dev mode.
+[profile.dev.package.arena_card_render]
+opt-level = 3
+overflow-checks = false
+debug-assertions = false
