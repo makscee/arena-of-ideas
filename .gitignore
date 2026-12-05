@@ -1,4 +1,5 @@
 /target
+/web/codex/dist
 Cargo.lock.bak
 *.png
 *.jpg
