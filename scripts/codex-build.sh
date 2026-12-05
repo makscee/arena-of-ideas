@@ -25,6 +25,6 @@ echo "==> Exporting forged cards, masks, and plates..."
 CARGO_TARGET_DIR="$TARGET_DIR" cargo run --bin codex_export -- --out "$OUT"
 
 echo "==> Copying web frontend..."
-cp "$ROOT/web/codex/index.html" "$ROOT/web/codex/style.css" "$ROOT/web/codex/app.js" "$OUT/"
+cp "$ROOT/web/codex/index.html" "$ROOT/web/codex/style.css" "$ROOT/web/codex/app.js" "$ROOT/web/codex/pom-worker.js" "$OUT/"
 
 echo "==> Codex bundle ready at $OUT"

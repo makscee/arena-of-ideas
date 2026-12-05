@@ -1274,6 +1274,11 @@ impl ForgeSession {
         self.render_rgba(&chain, time_s)
     }
 
+    pub fn render_inspect_tilted_rgba(&mut self, base: &ForgeChain, tilt: [f32; 2], time_s: f32) -> (&[u8], ForgeStats) {
+        let chain = apply_card_tilt_inspect(base, tilt);
+        self.render_rgba(&chain, time_s)
+    }
+
     pub fn render_rgba(&mut self, chain: &ForgeChain, time_s: f32) -> (&[u8], ForgeStats) {
         let rebuilt_3d = self.ensure_surface(chain, time_s);
         let rebuilt_world = self.ensure_world(&chain.world, time_s);
@@ -2671,23 +2676,41 @@ pub fn reaper_patches() -> Vec<ForgePatch> {
 }
 
 /// Apply real 2.5D/3D diorama parallax + dynamic Lamp Orb sweep for card hover/inspect tilt.
-/// Shared between Native Bevy (`src/card_ui.rs`) and Browser WASM (`WasmForgeSession`) so both
-/// render bit-identical tilted portraits. Quantized cleanly so resting cards hit the cached 3D
-/// SurfaceBuf at ~1ms.
+/// Quantized cleanly so resting cards hit the cached 3D SurfaceBuf at ~1ms.
 pub fn apply_card_tilt(base: &ForgeChain, tilt: [f32; 2]) -> ForgeChain {
+    apply_card_tilt_gains(base, tilt, (8.0, 5.5), (11.0, 7.5), (12.0, 8.5), (0.22, 0.16))
+}
+
+/// Close-up inspect tilt profile (used by the interactive Web Codex inspect view):
+/// deeper shadow-box POM parallax (~13px across foreground/background within the cliff-aware
+/// 0.04 UV clamp) and wider Lamp Orb sweep so sculpted depth reads unmistakably up close.
+pub fn apply_card_tilt_inspect(base: &ForgeChain, tilt: [f32; 2]) -> ForgeChain {
+    apply_card_tilt_gains(base, tilt, (19.0, 14.0), (20.0, 14.0), (24.0, 18.0), (0.36, 0.26))
+}
+
+fn apply_card_tilt_gains(
+    base: &ForgeChain,
+    tilt: [f32; 2],
+    scene_gains: (f32, f32),
+    relief_gains: (f32, f32),
+    clamps: (f32, f32),
+    light_gains: (f32, f32),
+) -> ForgeChain {
     let mut chain = base.clone();
     let (yaw_gain, pitch_gain) = if base.subject.scene_plate {
-        (8.0, 5.5)
+        scene_gains
     } else {
-        (11.0, 7.5)
+        relief_gains
     };
-    let ty = (tilt[0] * yaw_gain).clamp(-12.0, 12.0);
-    let tp = (tilt[1] * pitch_gain).clamp(-8.5, 8.5);
+    let ty = (tilt[0] * yaw_gain).clamp(-clamps.0, clamps.0);
+    // Negative vertical pitch matches Bevy's `-tilt.y * max_angle`: tilting the top away
+    // shifts recessed background DOWN (+v) and foreground UP (-v).
+    let tp = (-tilt[1] * pitch_gain).clamp(-clamps.1, clamps.1);
     if ty.abs() > 0.12 || tp.abs() > 0.12 {
         chain.subject.yaw += (ty * 4.0).round() * 0.25;
         chain.subject.pitch += (tp * 4.0).round() * 0.25;
-        chain.light.lx = (chain.light.lx + tilt[0] * 0.22).clamp(-1.05, 1.05);
-        chain.light.ly = (chain.light.ly - tilt[1] * 0.16).clamp(-1.05, 1.05);
+        chain.light.lx = (chain.light.lx + tilt[0] * light_gains.0).clamp(-1.05, 1.05);
+        chain.light.ly = (chain.light.ly - tilt[1] * light_gains.1).clamp(-1.05, 1.05);
     }
     chain
 }

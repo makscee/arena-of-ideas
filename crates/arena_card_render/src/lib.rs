@@ -434,7 +434,7 @@ impl WasmForgeSession {
             .active_chain
             .as_ref()
             .ok_or_else(|| JsValue::from_str("call set_chain first"))?;
-        let (rgba, _stats) = self.session.render_tilted_rgba(chain, [tilt_x, tilt_y], 0.0);
+        let (rgba, _stats) = self.session.render_inspect_tilted_rgba(chain, [tilt_x, tilt_y], 0.0);
         Ok(rgba.to_vec())
     }
 

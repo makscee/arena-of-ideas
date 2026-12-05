@@ -59,31 +59,17 @@ const els = {
 };
 
 // ---------------------------------------------------------------------------
-// WASM Forge Session (lazy loaded + plate cache)
+// Off-thread WASM Forge Worker + Plate / Image Caches
 // ---------------------------------------------------------------------------
 
-let wasmReadyPromise = null;
-let forgeSession = null;
+let pomWorker = null;
 const plateCache = new Map();
 const imageCache = new Map();
 
-function loadWasmSession() {
-  if (wasmReadyPromise) return wasmReadyPromise;
-  wasmReadyPromise = (async () => {
-    const [mod, tokensRes] = await Promise.all([
-      import("./pkg/arena_card_render.js"),
-      fetch("./ui_tokens.json"),
-    ]);
-    await mod.default();
-    const tokensText = tokensRes.ok ? await tokensRes.text() : undefined;
-    forgeSession = new mod.WasmForgeSession(tokensText);
-    return forgeSession;
-  })().catch((err) => {
-    console.error("Failed to initialize arena_card_render WASM:", err);
-    wasmReadyPromise = null;
-    throw err;
-  });
-  return wasmReadyPromise;
+function ensurePomWorker() {
+  if (pomWorker) return pomWorker;
+  pomWorker = new Worker(new URL("./pom-worker.js", import.meta.url), { type: "module" });
+  return pomWorker;
 }
 
 async function fetchPlateBytes(platePath) {
@@ -145,16 +131,18 @@ void main() {
   vec3 p2 = vec3(p1.x * cy + p1.z * sy, p1.y, -p1.x * sy + p1.z * cy);
   p2.z += u_idle_z;
 
-  // Perspective camera at z = 3.25 looking at origin (FOV ~38 deg)
+  // Perspective camera at z = 3.25 looking at origin (FOV ~38 deg).
+  // Put depth in clip-space w (do NOT pre-divide by depth) so WebGL performs
+  // true perspective-correct UV interpolation with zero diagonal quad bending.
   float cam_z = 3.25;
   float f = 1.0 / tan(radians(19.0));
   float depth = cam_z - p2.z;
 
-  float ndc_x = (p2.x * f / u_aspect) / depth;
-  float ndc_y = (p2.y * f) / depth;
-  float ndc_z = (depth - 0.5) / 10.0;
+  float clip_x = p2.x * f / u_aspect;
+  float clip_y = p2.y * f;
+  float clip_z = (depth - 0.5) * 0.1;
 
-  gl_Position = vec4(ndc_x, ndc_y, ndc_z, 1.0);
+  gl_Position = vec4(clip_x, clip_y, clip_z, depth);
 }
 `;
 
@@ -254,7 +242,8 @@ class InspectRenderer {
     this.energy = 0.75;
     this.targetEnergy = 0.75;
     this.lastWasmTilt = { x: 99, y: 99 };
-    this.lastWasmTime = 0;
+    this.workerBusy = false;
+    this.pendingTilt = null;
     this.hasLivePortrait = false;
     this.isDual = false;
     this.isAura = false;
@@ -264,6 +253,57 @@ class InspectRenderer {
     this.lastFrameTime = 0;
     this.startTime = performance.now();
     this.loadToken = 0;
+    this.bindWorker();
+  }
+
+  bindWorker() {
+    const worker = ensurePomWorker();
+    worker.onmessage = (e) => {
+      const msg = e.data;
+      if (msg.type === "ready") return;
+      if (msg.token !== this.loadToken) {
+        if (msg.type === "frame" || msg.type === "error") {
+          this.workerBusy = false;
+        }
+        return;
+      }
+      if (msg.type === "frame") {
+        this.workerBusy = false;
+        const rgba = new Uint8Array(msg.buffer);
+        this.uploadPortraitRGBA(rgba, msg.width, msg.height);
+        if (!this.hasLivePortrait) {
+          this.hasLivePortrait = true;
+          els.pomStatus.textContent = "2.5D POM Live";
+          els.pomStatus.classList.add("is-live");
+        }
+        if (this.pendingTilt) {
+          const next = this.pendingTilt;
+          this.pendingTilt = null;
+          this.dispatchTilt(next.x, next.y);
+        }
+      } else if (msg.type === "error") {
+        this.workerBusy = false;
+        console.warn("2.5D POM worker error:", msg.message);
+        els.pomStatus.textContent = "3D Foil";
+      }
+    };
+  }
+
+  dispatchTilt(tx, ty) {
+    if (!this.hasLivePortrait) return;
+    if (this.workerBusy) {
+      this.pendingTilt = { x: tx, y: ty };
+      return;
+    }
+    this.workerBusy = true;
+    this.lastWasmTilt.x = tx;
+    this.lastWasmTilt.y = ty;
+    ensurePomWorker().postMessage({
+      type: "tilt",
+      token: this.loadToken,
+      tiltX: tx,
+      tiltY: ty,
+    });
   }
 
   initGL() {
@@ -384,6 +424,8 @@ class InspectRenderer {
     this.isAura = entry.kind === "aura";
     this.awoken = Boolean(awoken && entry.awoken);
     this.hasLivePortrait = false;
+    this.workerBusy = false;
+    this.pendingTilt = null;
     this.lastWasmTilt = { x: 99, y: 99 };
 
     els.pomStatus.textContent = "Loading 2.5D…";
@@ -398,25 +440,24 @@ class InspectRenderer {
     this.uploadImage(this.faceTex, faceImg);
     this.uploadImage(this.maskTex, maskImg);
 
-    // Load WASM + relief plate in parallel
+    // Fetch plate and initialize off-thread WASM ForgeSession
     try {
-      const [session, plateBytes] = await Promise.all([
-        loadWasmSession(),
-        fetchPlateBytes(entry.plate),
-      ]);
+      const plateBytes = await fetchPlateBytes(entry.plate);
       if (token !== this.loadToken) return;
-      if (plateBytes) {
-        session.set_relief_plate_png(plateBytes);
-      } else {
-        session.clear_relief_plate();
-      }
-      session.set_chain(JSON.stringify(entry.chain));
-      const rgba = session.render_tilted(this.tilt.x, this.tilt.y);
-      this.uploadPortraitRGBA(rgba, session.portrait_width(), session.portrait_height());
+      this.workerBusy = true;
       this.lastWasmTilt = { x: this.tilt.x, y: this.tilt.y };
-      this.hasLivePortrait = true;
-      els.pomStatus.textContent = "2.5D POM Live";
-      els.pomStatus.classList.add("is-live");
+      const plateBuf = plateBytes ? plateBytes.slice().buffer : null;
+      ensurePomWorker().postMessage(
+        {
+          type: "load",
+          token,
+          plateBytes: plateBuf,
+          chainJson: JSON.stringify(entry.chain),
+          tiltX: this.tilt.x,
+          tiltY: this.tilt.y,
+        },
+        plateBuf ? [plateBuf] : [],
+      );
     } catch (err) {
       if (token !== this.loadToken) return;
       console.warn("2.5D POM fallback to static face:", err);
@@ -447,6 +488,8 @@ class InspectRenderer {
     this.running = false;
     cancelAnimationFrame(this.rafId);
     this.loadToken++;
+    this.workerBusy = false;
+    this.pendingTilt = null;
   }
 
   renderFrame(now) {
@@ -470,26 +513,14 @@ class InspectRenderer {
     const energySmooth = 1.0 - Math.exp(-12.0 * dt);
     this.energy += (this.targetEnergy - this.energy) * energySmooth;
 
-    // Update live 2.5D POM portrait at up to 30fps when tilt moved meaningfully
-    if (this.hasLivePortrait && forgeSession) {
+    // Stream live 2.5D POM portrait updates off-thread whenever tilt moved
+    if (this.hasLivePortrait) {
       const moved = Math.hypot(
         this.tilt.x - this.lastWasmTilt.x,
         this.tilt.y - this.lastWasmTilt.y,
       );
-      if (moved > 0.005 && now - this.lastWasmTime >= 32) {
-        try {
-          const rgba = forgeSession.render_tilted(this.tilt.x, this.tilt.y);
-          this.uploadPortraitRGBA(
-            rgba,
-            forgeSession.portrait_width(),
-            forgeSession.portrait_height(),
-          );
-          this.lastWasmTilt.x = this.tilt.x;
-          this.lastWasmTilt.y = this.tilt.y;
-          this.lastWasmTime = now;
-        } catch (err) {
-          console.warn("WASM render_tilted error:", err);
-        }
+      if (moved > 0.006) {
+        this.dispatchTilt(this.tilt.x, this.tilt.y);
       }
     }
 
@@ -903,7 +934,9 @@ function updateInspectTiltFromEvent(e) {
 
 els.canvasWrap.addEventListener("pointermove", updateInspectTiltFromEvent);
 els.canvasWrap.addEventListener("pointerdown", (e) => {
-  els.canvasWrap.setPointerCapture(e.pointerId);
+  if (e.pointerType === "touch") {
+    els.canvasWrap.setPointerCapture(e.pointerId);
+  }
   updateInspectTiltFromEvent(e);
 });
 els.canvasWrap.addEventListener("pointerleave", () => {
@@ -912,8 +945,8 @@ els.canvasWrap.addEventListener("pointerleave", () => {
   inspectRenderer.targetTilt.y = 0;
   inspectRenderer.targetEnergy = 0.75;
 });
-els.canvasWrap.addEventListener("pointerup", () => {
-  if (!inspectRenderer) return;
+els.canvasWrap.addEventListener("pointerup", (e) => {
+  if (!inspectRenderer || e.pointerType !== "touch") return;
   inspectRenderer.targetTilt.x = 0;
   inspectRenderer.targetTilt.y = 0;
   inspectRenderer.targetEnergy = 0.75;
@@ -991,8 +1024,8 @@ async function boot() {
 
   renderAll();
 
-  // Warm up WASM quietly after initial grid paint
-  const warm = () => loadWasmSession().catch(() => {});
+  // Warm up off-thread WASM worker quietly after initial grid paint
+  const warm = () => ensurePomWorker().postMessage({ type: "warmup" });
   if ("requestIdleCallback" in window) {
     requestIdleCallback(warm, { timeout: 1500 });
   } else {
