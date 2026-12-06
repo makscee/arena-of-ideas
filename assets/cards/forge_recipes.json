@@ -76,8 +76,8 @@
         "bypass": true
       },
       "light": {
-        "lx": 0.68,
-        "ly": 0.74,
+        "lx": 0.78,
+        "ly": 0.7,
         "crush": 0.08,
         "rim": 0.9,
         "emitter": "off",
@@ -454,44 +454,35 @@
         "bypass": true
       },
       "light": {
-        "lx": 0.5,
-        "ly": 0.84,
-        "crush": 0.18,
-        "rim": 0.95,
+        "lx": 0.46,
+        "ly": 0.72,
+        "crush": 0.07,
+        "rim": 0.88,
         "emitter": "off",
         "emit_int": 0.0,
         "bypass": false
       },
       "distort": [
         {
-          "type": "echo_cascade",
-          "count": 2.0,
-          "drift": 0.18,
-          "angle": 0.0,
-          "scale_step": 0.0,
-          "heat": 0.45,
-          "bypass": false
-        },
-        {
           "type": "scatter",
-          "spread": 0.09,
-          "edge_bias": 0.9,
-          "burn": 0.16,
-          "bypass": false
+          "spread": 0.05,
+          "edge_bias": 0.92,
+          "burn": 0.1,
+          "bypass": true
         }
       ],
       "print": {
         "mode": "dither",
-        "pitch": 2.6,
-        "cut": 0.02,
-        "weight": 1.06,
+        "pitch": 2.0,
+        "cut": 0.0,
+        "weight": 1.02,
         "bypass": false
       },
       "grade": {
         "ramp": "gilded_ash",
-        "split": 0.28,
-        "bloom": 0.38,
-        "dust": 0.36,
+        "split": 0.09,
+        "bloom": 0.14,
+        "dust": 0.26,
         "bypass": false
       }
     },
@@ -679,9 +670,9 @@
         "bypass": true
       },
       "light": {
-        "lx": 0.5,
-        "ly": 0.74,
-        "crush": 0.18,
+        "lx": 0.515,
+        "ly": 0.707,
+        "crush": 0.08,
         "rim": 0.92,
         "emitter": "off",
         "emit_int": 0.0,
@@ -690,24 +681,24 @@
       "distort": [
         {
           "type": "scatter",
-          "spread": 0.08,
+          "spread": 0.05,
           "edge_bias": 0.92,
-          "burn": 0.12,
-          "bypass": false
+          "burn": 0.1,
+          "bypass": true
         }
       ],
       "print": {
         "mode": "dither",
-        "pitch": 2.6,
+        "pitch": 2.0,
         "cut": 0.01,
-        "weight": 1.04,
+        "weight": 1.02,
         "bypass": false
       },
       "grade": {
         "ramp": "cobalt_optic",
-        "split": 0.26,
-        "bloom": 0.34,
-        "dust": 0.32,
+        "split": 0.1,
+        "bloom": 0.15,
+        "dust": 0.26,
         "bypass": false
       }
     },
