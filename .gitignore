@@ -4,4 +4,5 @@ Cargo.lock.bak
 *.png
 *.jpg
 !assets/**
+!art/refs/**
 .DS_Store
