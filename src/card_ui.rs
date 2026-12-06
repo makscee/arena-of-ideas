@@ -414,25 +414,8 @@ impl CardArtEngine {
         tilt: [f32; 2],
         time_s: f32,
     ) -> Vec<u8> {
-        // Real 3D diorama parallax + dynamic Lamp Orb sheen on card hover/inspect tilt.
-        // Quantized cleanly so resting cards hit the cached 3D SurfaceBuf at ~1ms.
-        let mut chain = base.clone();
-        let (yaw_gain, pitch_gain) = if base.subject.scene_plate {
-            (8.0, 5.5)
-        } else {
-            (11.0, 7.5)
-        };
-        let ty = (tilt[0] * yaw_gain).clamp(-12.0, 12.0);
-        let tp = (tilt[1] * pitch_gain).clamp(-8.5, 8.5);
-        if ty.abs() > 0.12 || tp.abs() > 0.12 {
-            chain.subject.yaw += (ty * 4.0).round() * 0.25;
-            chain.subject.pitch += (tp * 4.0).round() * 0.25;
-            // Subtle Lamp Orb sweep so sculpted bevels catch smooth metallic glints with tilt
-            chain.light.lx = (chain.light.lx + tilt[0] * 0.22).clamp(-1.05, 1.05);
-            chain.light.ly = (chain.light.ly - tilt[1] * 0.16).clamp(-1.05, 1.05);
-        }
         let _ = time_s;
-        session.render_rgba(&chain, 0.0).0.to_vec()
+        session.render_tilted_rgba(base, tilt, 0.0).0.to_vec()
     }
 
     fn fonts(&self) -> FontPack<'_> {

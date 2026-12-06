@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Arena of Ideas — Card Codex</title>
+    <meta
+      name="description"
+      content="Interactive Card Codex for Arena of Ideas — inspect every forged card with real 2.5D parallax & satin foil tilt."
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23120c08'/%3E%3Cpath d='M16 4 L28 16 L16 28 L4 16 Z' fill='none' stroke='%23c29e5e' stroke-width='2.5'/%3E%3Cpath d='M16 10 L22 16 L16 22 L10 16 Z' fill='%23c29e5e'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <div class="walnut-bg" aria-hidden="true"></div>
+
+    <header class="masthead">
+      <div class="masthead-inner">
+        <div class="brand">
+          <span class="brand-kicker">ARENA OF IDEAS</span>
+          <h1 class="brand-title">Card Codex</h1>
+        </div>
+        <p class="brand-meta" id="codex-count">Loading forged cards…</p>
+      </div>
+      <div class="brass-rule" aria-hidden="true">
+        <span class="brass-diamond"></span>
+      </div>
+    </header>
+
+    <main class="shell">
+      <section class="toolbar" aria-label="Card filters">
+        <div class="filter-group" id="color-filters" role="group" aria-label="Filter by color"></div>
+        <div class="filter-group" id="kind-filters" role="group" aria-label="Filter by card type"></div>
+        <div class="toolbar-right">
+          <button
+            type="button"
+            class="pill pill-toggle"
+            id="grid-awoken-btn"
+            aria-pressed="false"
+            title="Preview Awoken forms in the grid"
+          >
+            <span class="star">★</span> Awoken
+          </button>
+        </div>
+      </section>
+
+      <section class="card-grid" id="card-grid" aria-live="polite"></section>
+      <p class="empty-state" id="empty-state" hidden>No cards match this filter.</p>
+    </main>
+
+    <!-- Full-focus card inspection overlay -->
+    <div
+      class="inspect-backdrop"
+      id="inspect-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="inspect-title"
+      hidden
+    >
+      <div class="inspect-layout">
+        <button
+          type="button"
+          class="nav-arrow nav-prev"
+          id="inspect-prev"
+          aria-label="Previous card"
+          title="Previous card (←)"
+        >
+          ‹
+        </button>
+
+        <div class="inspect-stage">
+          <div class="inspect-canvas-wrap" id="inspect-canvas-wrap">
+            <div class="inspect-shadow" id="inspect-shadow" aria-hidden="true"></div>
+            <canvas id="inspect-canvas" aria-label="Interactive 3D card preview"></canvas>
+          </div>
+          <div class="inspect-hint">
+            <span id="pom-status" class="pom-pill">2.5D POM</span>
+            <span class="hint-text">Move cursor or drag card to tilt</span>
+          </div>
+        </div>
+
+        <aside class="inspect-info">
+          <div class="inspect-top-bar">
+            <span class="inspect-eyebrow" id="inspect-eyebrow"></span>
+            <button
+              type="button"
+              class="icon-btn"
+              id="inspect-close"
+              aria-label="Close inspection"
+              title="Close (Esc)"
+            >
+              ✕
+            </button>
+          </div>
+
+          <h2 class="inspect-title" id="inspect-title"></h2>
+          <p class="inspect-lineage" id="inspect-lineage" hidden></p>
+
+          <div class="inspect-stats" id="inspect-stats" hidden>
+            <div class="stat-chip">
+              <span class="stat-label">PWR</span>
+              <span class="stat-value" id="stat-pwr">0</span>
+            </div>
+            <div class="stat-chip">
+              <span class="stat-label">HP</span>
+              <span class="stat-value" id="stat-hp">0</span>
+            </div>
+            <div class="stat-chip" id="stat-tier-wrap">
+              <span class="stat-label">TIER</span>
+              <span class="stat-value" id="stat-tier">I</span>
+            </div>
+          </div>
+
+          <p class="inspect-idea" id="inspect-idea"></p>
+
+          <div class="inspect-actions">
+            <button
+              type="button"
+              class="action-btn action-awoken"
+              id="inspect-awoken-btn"
+              aria-pressed="false"
+              hidden
+            >
+              <span class="star">★</span> Toggle Awoken
+            </button>
+            <button type="button" class="action-btn" id="inspect-copy-link">
+              Copy link
+            </button>
+          </div>
+
+          <p class="inspect-footnote" id="inspect-footnote"></p>
+        </aside>
+
+        <button
+          type="button"
+          class="nav-arrow nav-next"
+          id="inspect-next"
+          aria-label="Next card"
+          title="Next card (→)"
+        >
+          ›
+        </button>
+      </div>
+    </div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
