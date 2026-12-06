@@ -818,6 +818,116 @@
         "dust": 0.34,
         "bypass": false
       }
+    },
+    "druid": {
+      "subject": {
+        "plate_path": "plates/druid.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "phosphor_drift",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.48,
+        "ly": 0.72,
+        "crush": 0.08,
+        "rim": 0.96,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.09,
+          "edge_bias": 0.9,
+          "burn": 0.16,
+          "bypass": false
+        }
+      ],
+      "print": {
+        "mode": "dither",
+        "pitch": 2.4,
+        "cut": 0.02,
+        "weight": 1.06,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "phosphor",
+        "split": 0.22,
+        "bloom": 0.34,
+        "dust": 0.34,
+        "bypass": false
+      }
+    },
+    "lich": {
+      "subject": {
+        "plate_path": "plates/lich.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.08,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "cathedral",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.5,
+        "ly": 0.68,
+        "crush": 0.12,
+        "rim": 0.98,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.08,
+          "edge_bias": 0.92,
+          "burn": 0.12,
+          "bypass": false
+        }
+      ],
+      "print": {
+        "mode": "dither",
+        "pitch": 2.6,
+        "cut": 0.01,
+        "weight": 1.04,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "cobalt_optic",
+        "split": 0.26,
+        "bloom": 0.34,
+        "dust": 0.32,
+        "bypass": false,
+        "secondary_ramp": "abyssal_zine",
+        "seam_angle_deg": 0.0
+      }
     }
   },
   "auras": {
