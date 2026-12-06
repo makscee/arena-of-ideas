@@ -1036,6 +1036,168 @@
         "dust": 0.2,
         "bypass": false
       }
+    },
+    "bannerman": {
+      "subject": {
+        "plate_path": "plates/bannerman.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "vortex",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.34,
+        "ly": 0.78,
+        "crush": 0.06,
+        "rim": 0.86,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.04,
+          "edge_bias": 0.92,
+          "burn": 0.08,
+          "bypass": true
+        }
+      ],
+      "print": {
+        "mode": "dither",
+        "pitch": 1.8,
+        "cut": 0.0,
+        "weight": 1.0,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "blood_wire",
+        "split": 0.05,
+        "bloom": 0.06,
+        "dust": 0.2,
+        "bypass": false
+      }
+    },
+    "beastmaster": {
+      "subject": {
+        "plate_path": "plates/beastmaster.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "phosphor_drift",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.46,
+        "ly": 0.68,
+        "crush": 0.07,
+        "rim": 0.9,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.05,
+          "edge_bias": 0.9,
+          "burn": 0.1,
+          "bypass": true
+        }
+      ],
+      "print": {
+        "mode": "dither",
+        "pitch": 2.0,
+        "cut": 0.01,
+        "weight": 1.03,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "phosphor",
+        "split": 0.1,
+        "bloom": 0.16,
+        "dust": 0.26,
+        "bypass": false
+      }
+    },
+    "dragon_egg": {
+      "subject": {
+        "plate_path": "plates/dragon_egg.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "phosphor_drift",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.52,
+        "ly": 0.46,
+        "crush": 0.07,
+        "rim": 0.9,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.05,
+          "edge_bias": 0.9,
+          "burn": 0.1,
+          "bypass": true
+        }
+      ],
+      "print": {
+        "mode": "dither",
+        "pitch": 2.0,
+        "cut": 0.01,
+        "weight": 1.03,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "phosphor",
+        "split": 0.1,
+        "bloom": 0.16,
+        "dust": 0.26,
+        "bypass": false
+      }
     }
   },
   "auras": {
