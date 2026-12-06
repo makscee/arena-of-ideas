@@ -268,23 +268,6 @@ body.modal-open {
   filter: brightness(var(--lit, 1));
 }
 
-/* Satin diagonal foil glint matching card_surface.wgsl */
-.card-frame::after {
-  content: "";
-  position: absolute;
-  inset: -40%;
-  pointer-events: none;
-  background: linear-gradient(
-    118deg,
-    transparent 38%,
-    rgba(255, 245, 218, var(--glint, 0.04)) 49%,
-    rgba(255, 249, 232, calc(var(--glint, 0.04) * 1.45)) 52%,
-    transparent 64%
-  );
-  transform: translate3d(var(--gx, 0%), var(--gy, 0%), 0);
-  mix-blend-mode: screen;
-}
-
 .card-frame.is-awoken::before {
   content: "";
   position: absolute;
