@@ -40,15 +40,10 @@ Fusions use Forge's **Dual-Ramp `FusionSeam`** (`grade.secondary_ramp` + card's 
 
 ---
 
-## 4. Concept Image Generation & Two-Stage Plate Pipeline (Forge-Ready)
+## 4. Portrait Production Workflow
 
-1. **Concept generation (monochrome full-scene compositions):**
-   - Generate landscape 3:2 monochrome chiaroscuro dark-fantasy scenes in real environments (minimal anti-concrete silhouettes, stark geometric focal light, zero text/UI/borders/sterile busts).
-   - Keep concepts **monochrome** (pitch black, smoky charcoal midtones, stark white focal light) so Forge's `Grade` stage applies the exact risograph ramp from `assets/ui_tokens.json` with zero hue drift.
-2. **Stage 1 — Concept & Style Approval (NO neural depth maps yet):**
-   - Pack candidate concepts fast with heuristic depth only: `python3 scripts/img_to_plate.py concept.jpg out.png --mode scene` (omit `--depth-map`).
-   - Render side-by-side tabletop contact sheets through Portrait Forge and get Maks's approval on compositions, print mode, and ramp **before** generating depth maps.
-3. **Stage 2 — In-Game Lock (Depth Anything V2 on approved winners only):**
-   - Run Depth Anything V2 (`depth-anything/Depth-Anything-V2-Small-hf`, center-cropped to `516×332` to match `img_to_plate.py`'s crop) **only on approved winners** and inspect the depth maps for spikes or inverted halos.
-   - Pack final `assets/plates/<id>.png` with `python3 scripts/img_to_plate.py concept.jpg assets/plates/<id>.png --mode scene --depth-map depth.png` (cliff-clamped sculptural normals).
-   - Wire `assets/cards/forge_recipes.json`, verify side-by-side via `cargo run --bin portrait_sheet -- --filter <color>`, and inspect live in 3D Bevy (`cargo run --bin arena-of-ideas -- --forge-zoom`).
+Follow [art/PORTRAIT_WORKFLOW.md](PORTRAIT_WORKFLOW.md) for the full 4-stage batch process:
+1. **Shared Painting & Cutout Gallery** (12–16 verified public-domain/CC0 museum works for a set of 3–6 cards).
+2. **Vibe-Steering Collages (0% AI)** via Claude Opus 5.5 across two handmade lanes (Faithful Cutout vs. Crude Zine), checked through Portrait Forge at `224×314`.
+3. **ChatGPT Darkroom Finalization** via `PICS_URL=http://m1.twin-pogona.ts.net:8798 ~/Work/void-board/bin/pics` using light/medium glazes (~25–55%) that preserve the original painting's soul.
+4. **Depth Lock & Commit** via Depth Anything V2 (`depth-anything/Depth-Anything-V2-Small-hf`, `516×332` center-cropped) + `scripts/img_to_plate.py --mode scene --depth-map` + `forge_recipes.json` + `--filter <color>` and `--forge-zoom` verification.
