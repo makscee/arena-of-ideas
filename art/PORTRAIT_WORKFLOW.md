@@ -1,107 +1,98 @@
-# Portrait Art Workflow (Batch-First)
+# Portrait Art Workflow (Click-on-Feel Funnel)
 
-Guide Maks through 4 stages to build a cohesive set of 2.5D Portrait Forge plates grounded in real public-domain museum paintings and engravings. Keep every intermediate file in scratch until Stage 4 so the repo stays clean.
+Guide Maks through a fast, visual 3-stage funnel to build soulful 2.5D Portrait Forge plates grounded in public-domain graphic prints (woodcuts, engravings, lithographs, mezzotints). Keep every intermediate file in scratch until Stage 3 so the repo stays clean.
 
 Consult [art/ART_DIRECTION.md](ART_DIRECTION.md) for each color's locked print mode, risograph ramp, and composition range.
 
 ---
 
-## Batch Sizing (Faster & More Cohesive)
+## Core Principles (Learned the Hard Way)
 
-Work on a **set of 3–6 cards at once** (e.g., an entire color's units + aura, or a themed Fusion batch) instead of one card at a time:
-- One shared painting gallery establishes a unified artistic vocabulary across the set.
-- Silhouettes, camera distances, and light polarities are planned together so cards in the same color read as distinct characters in one world.
-- Stage 2 collages run in parallel; Stage 3 ChatGPT passes run sequentially in one queued batch.
-
----
-
-## Stage 1 — Shared Painting & Cutout Gallery
-
-1. **Scope the set:** Name the cards in the batch (read `src/cards.rs` for tier, stats, and ability text) and sketch each card's distinct silhouette/prop need (e.g., mounted vs. standing, sword vs. bow vs. relic — match the card's actual theme).
-2. **Pull 12–16 public-domain / CC0 works** (or a focused 6–8 pull when refining one card) — **never search Wikimedia Commons with literal fantasy-RPG words** (`"vampire"`, `"cultist"`, `"necromancer"`), which return cartoons, winged demons, Lucifer, and movie posters instead of real museum art:
-   - **Discover by visual archetype via web search first (`search_web`):** Translate each card into what real 1500–1920 art actually depicts (e.g., for *Vampire*: pale gaunt aristocrat in black velvet/cloak, nocturnal silhouette — El Greco, Whistler, Sargent, Titian, Spilliaert, Grimshaw; for *Cultist*: candlelit hooded ascetic/penitent — Georges de La Tour, Zurbarán; for *Reaper*: Doré, Rethel, Holbein), then fetch exact verified PD/CC0 titles from Wikimedia Commons categories or museum open-access archives (AIC, Rijksmuseum, Cleveland, Prado).
-   - Deliberately mix **stark black-on-white woodcuts/ink** (lifts cleanly via `tight_cut()` for the **Crude Zine** lane) and **tonal oil paintings & tenebrist etchings** (for the **Faithful Cutout + Darkroom Glaze** lane).
-   - **Prefer self-contained atmospheric scenes over separate per-card backdrops:** Don't force a separate backdrop pick for every card when camera angles and lighting won't match. Keep standalone mood landscapes (e.g., Friedrich's *Abbey in the Oakwood*) as atmosphere anchors rather than bolted-on backgrounds.
-   - **Strict subject-fit gate (zero padding):** Visually vet every candidate on a contact sheet before showing Maks. Drop museum frames, low-res files, non-PD licenses, and **any off-theme anatomy or trope** (zero winged angels/demons/Lucifer for non-winged units, zero goofy cartoons, zero bright sunlit crowds). Never pad a gallery to hit a count — 6–8 dead-on paintings beat 16 padded ones. Tag each card (`Woodcut` / `Engraving` / `Ink` / `Oil`).
-3. **Present one inline gallery** (`html_preview` → `html_render`):
-   - Numbered grid (`1..N`) with an **Original / Chiaroscuro B&W** toggle and click-to-zoom.
-   - Keep both `<img>` views in the DOM (toggled via CSS) so `html_render` inlines every image; omit clipboard Copy buttons (sandboxed iframes block clipboard writes).
-   - Ask Maks to reply with picks per card (e.g., `berserker: 2, 7; archer: 4, 9`) plus any quick vibe or prop notes.
-
-**Done when:** Maks has selected 1–3 source works per card (or requested a replacement batch for any card that missed).
+1. **Never make Maks pick raw museum paintings first.** Judging uncropped, unstyled museum JPEGs forces him to imagine the collage, crop, light anchor, and Portrait Forge print pass in his head — look at `art/refs/zine_mimic.png` (an ordinary woodcut face that only works *after* mirroring, inverting, and slicing across a white slit). Source prints silently and jump straight to **real Portrait Forge card previews**.
+2. **1 card at a time while exploring.** Batching 3–6 cards upfront stalls the whole set on the hardest archetype and shrinks exploration to 3–4 weak leads per card. Finish 1 card at a time (fast 1–2 click rounds); only batch 2–3 sister cards once a color's aesthetic lane is already locked.
+3. **Graphic prints over generic oil paintings.** Almost every winning plate comes from **high-contrast monochrome print traditions** (15th–16th c. woodcuts & engravings; 19th/early-20th c. Symbolist & decadent ink/litho/mezzotint plates) that already speak Portrait Forge's dither/stipple language. Ban generic tonal color oil paintings by default (allow an oil painting only for extreme pitch-black tenebrism like Georges de La Tour or Caspar David Friedrich).
+4. **Never Frankenstein-combine winners.** When Maks likes two Stage 1 cards (e.g., `"2 and 6 look very good"`), **do not** graft elements from one onto the other (putting #2's arch behind #6 or #6's prop onto #2 makes both feel awkward and overworked) unless Maks explicitly asks to fuse specific pieces. If a Stage 1 card already sings, ship it straight to Stage 3; if he wants another click round, generate **fresh, self-contained takes** in that vibe.
 
 ---
 
-## Stage 2 — Vibe-Steering Collages (0% AI, Two Lanes)
+## Stage 1 — Broad Vibe Grid (6 Real Forge Cards, 1 Card at a Time)
 
-Before spending AI generations, build fast handmade `1032×664` (exact `516:332` ratio) pure-monochrome collages from Maks's picked paintings to lock framing, silhouettes, and vibe across the set.
+The agent silently sources verified public-domain / CC0 graphic prints and immediately builds **6 distinct card previews** rendered through real Portrait Forge so Maks can click purely on gut feel.
 
-- **Who builds collages:** Delegate visual compositing to **Claude Opus 5.5** (`delegate_task` on an active Claude provider, `effort: high`) — run cards in parallel.
-- **Offer two handmade lanes** on the first 1–2 anchor cards of a new set (or when Maks wants to steer tone) so he can choose where the set sits on the spectrum:
-  1. **Faithful Cutout (preserved painting):** Keep the original museum figure/engraving's pose, anatomy, and authentic linework intact; pair with a second picked architectural/landscape plate, one stark geometric light anchor (sun disc, beam, horizon slit), and chiaroscuro vignette.
-  2. **Crude Zine / Caricature (tactile cut-paper):** Build directly with [scripts/collage_lib.py](../scripts/collage_lib.py) and inspect the visual bar in `art/refs/zine_knight.png`, `art/refs/zine_necromancer.png`, and `art/refs/zine_mimic.png` first:
-     - Lift stark woodcuts off white paper with `tight_cut()` + `levels()` (keep the woodcut paper bright rather than muddy grey) and back them with `contour_outline()`.
-     - Give every cutout and geometric anchor rough torn edges via `scissor()`, bury lower edges with dry-bristle `brush()` strokes and `spatter()`, and prefer organic `gouge_rays()` / `hatched_sunburst()` / `pointed_arch()` over ruler-straight vectors.
-     - Use photocopy/zine moves where they fit the card's mechanic: mirroring & tone-inverting a print across a blinding slit (`zine_mimic.png`), cloning & flipping flanking woodcuts (`zine_necromancer.png`), and authoring a matching layered depth map alongside the collage for crisp 2.5D card tilt.
-- **Visual consistency bar:**
-  - Every prop must belong naturally to the figure — choose a source work that already holds the needed weapon/relic, or cleanly remove any replaced weapon so no duplicate or randomly stapled props appear.
-  - Keep pure monochrome (black, charcoal, white; zero color tint, borders, or text).
-- **Render through real Portrait Forge before showing Maks:**
-  - Pack fast with heuristic depth: `python3 scripts/img_to_plate.py <raw> <plate.png> --mode scene`
-  - Render real card sheets: `cargo run --bin portrait_sheet -- --card <id> --plate <plate.png> --out <sheet.png>`
-  - Inspect the color's actual print column (`1-Bit Dither`, `Stipple`, or `Halftone`) at **both** `320×448` and `224×314` tabletop scale. Watch for recipe distortion traps (e.g., wide `echo_cascade` drift smears fine engravings — render a no-echo check when needed).
-- **Present one batch strip** (`html_preview` → `html_render`) with `Card`, `Tabletop Scale`, and `Raw B&W Plate` tabs + click-to-zoom.
+### 1. Silent Print Sourcing (Zero Raw Gallery Shown)
+- Read `src/cards.rs` for tier, stats, and ability text (let the mechanic inspire visual metaphors — e.g. Vampire's life-steal → chalice + vertical drain thread; Mimic → mirrored inverted face).
+- **Never search Wikimedia Commons with literal fantasy-RPG nouns** (`"vampire"`, `"cultist"`, `"necromancer"`), which return cartoons, winged Lucifer/Satan paintings, and movie posters. Search by **print medium + artist canon + visual silhouette/metaphor**:
+  - **15th–16th c. woodcuts & broadsides (best for Crude Zine):** Albrecht Dürer, Hans Holbein (*Dance of Death*), Michael Wolgemut (*Nuremberg Chronicle*), Lucas Cranach, Martin Schongauer, Hans Baldung Grien, medieval tarot/alchemical/emblem plates.
+  - **19th–early-20th c. dark Symbolist & decadent prints (goldmine for Violet / Cobalt / Crimson):** **Harry Clarke** (1919 Poe / 1925 *Faust* ink plates, PD), **Odilon Redon** (*Noirs* charcoal lithographs, MET CC0), **Aubrey Beardsley**, **Gustave Doré** (*The Raven*, *Inferno* — skip winged *Paradise Lost* Satans), **Francisco Goya** (*Los Caprichos* / *Disparates* aquatints), **Giovanni Battista Piranesi** (*Carceri*), **John Martin** (mezzotints), **Alfred Kubin**, **Félicien Rops**.
+  - Use `search_web` when needed to map a card archetype to exact museum titles/categories (MET Open Access, Rijksmuseum, Art Institute of Chicago, Cleveland Museum of Art, Wikimedia Commons).
+- **Visual vet gate:** Inspect every fetched print on a private contact sheet before building. Drop museum frames, low-res files, non-PD licenses, and off-theme anatomy (zero winged demons/angels for non-winged units).
 
-**Done when:** Maks approves the lane and composition for each card in the batch (fixing any missing prop or pose mismatch here before Stage 3).
-
----
-
-## Stage 3 — ChatGPT Darkroom Finalization (`bin/pics`, Optional per Card)
-
-Polish approved Stage 2 collages into cohesive dark-fantasy plates while **preserving the soul, pose, and authentic craft of the original museum paintings**.
-
-- **When to skip Stage 3 (0% AI ship):** A **Crude Zine** plate that already sings in Portrait Forge (like `art/refs/zine_mimic.png` or `art/refs/zine_necromancer.png`) can go straight from Stage 2 to Stage 4 with its layered depth map — glazing can smooth away the torn-paper / photocopy charm. Run Stage 3 on **Faithful Cutout** plates, mixed-source collages, or any zine plate Maks wants atmospherically unified.
-
-- **Primary image engine:** `~/Work/void-board/bin/pics` (runs on Maks's ChatGPT subscription on `m1`, zero browser login needed, up to 4 reference images, ~1 min per image):
+### 2. Build 6 Distinct Directions in Parallel (`1032×664`, exact `516:332` monochrome)
+Span **3 complementary craft lanes** and **varied camera distances** (close-up face · waist-up · graphic silhouette · distant architectural scene) in one grid:
+- **2–3 Crude Zine / Cut-Paper Cuts (0% AI)** — Delegate to **Claude Opus 5.5** (`delegate_task` on an active Claude provider, `effort: high`) using [scripts/collage_lib.py](../scripts/collage_lib.py) and `art/refs/zine_knight.png`, `art/refs/zine_necromancer.png`, `art/refs/zine_mimic.png` as the visual bar:
+  - Lift stark ink off light paper via `tight_cut()` + `levels()`, back with `contour_outline()`, roughen edges with `scissor()`, ground lower edges with dry-bristle `brush()` + `spatter()`, and use photocopy moves (mirror/invert, clones, double-lined `pointed_arch()`, torn moon discs, hatched/woodcut wedge rays).
+  - Remove all printed page margins, borders, captions, and mismatched props cleanly.
+- **1–2 Dark Print / Symbolist Scenes (0% AI)** — Delegate to **Claude Opus 5.5** for restrained, atmospheric framing of an authentic lithograph/engraving (e.g., Odilon Redon charcoal or Doré plate) paired with at most one stark graphic light anchor (crescent, moon disc, lancet slit) without over-collaging.
+- **2 Print-Seeded Hybrids (`bin/pics`)** — Essential for fantasy-only archetypes (Vampire, Mimic, Hexer, Vengeance) that have no literal museum painting. Seed ChatGPT directly with 1–2 of the downloaded PD prints so it inherits authentic 19th-century engraving/lithograph/woodcut grain instead of smooth digital CGI:
   ```bash
   PICS_URL=http://m1.twin-pogona.ts.net:8798 ~/Work/void-board/bin/pics \
-    "<prompt>" -o <out.png> <collage_raw.png> <source_painting.jpg>
+    "<prompt>" -o <out.png> <source_print_1.jpg> [<source_print_2.jpg>]
   ```
-  - Always set `PICS_URL=http://m1.twin-pogona.ts.net:8798` (or `http://100.101.0.1:8798`) so `curl` matches `NO_PROXY` on `m4` and bypasses the proxy.
-  - `pics` serializes requests behind a lock on `m1`; run batch prompts **sequentially** in one background shell command (`&&`) rather than firing parallel `curl` calls.
-  - Only fall back to built-in `image-generator` if `m1:8798` is unreachable.
-- **Preserve the original painting (2 faithful glaze tiers — avoid heavy AI re-imagination):**
-  - **Light Darkroom Glaze (~25–35%):** Strictly lock the original painting/collage's exact pose, face/helm, proportions, and historical engraving or brush texture. Only heal cut seams, add subtle atmospheric fog/light wrap, and lift crisp specular rim-lights so fine detail survives `2×2` dither.
-  - **Medium Atmospheric Glaze (~45–55%):** Preserve the exact figure, silhouette, and historical print/painting DNA from the collage and original reference while deepening chiaroscuro shadow, smoke, and background depth. Prompt explicitly for authentic 16th–19th c. engraving/oil chiaroscuro rather than smooth digital CGI.
-  - Skip >65% re-imagination passes unless Maks asks for one — heavy re-renders erase the museum artwork's soul and look generically AI-generated.
-- **Pack & present the full batch comparison** (all cards in the set together: `Collage` · `Light Glaze` · `Medium Glaze`, with `Card` / `Tabletop Scale` / `Raw B&W Plate` toggles + click-to-zoom) so Maks judges both individual craft and set cohesion in one pass.
+  - Always set `PICS_URL=http://m1.twin-pogona.ts.net:8798` (or `http://100.101.0.1:8798`) so `curl` matches `NO_PROXY` on `m4`.
+  - `pics` serializes behind a lock on `m1`: run its 2 prompts **sequentially** (`&&`) in one background shell command while Opus delegates run in parallel. Only fall back to built-in `image-generator` if `m1:8798` is unreachable.
 
-**Done when:** Maks picks the winning plate for every card in the batch (or calls targeted fixes on individual cards).
+### 3. Render Through Real Portrait Forge & Present One Click-on-Feel Grid
+- Pack fast with heuristic depth (`python3 scripts/img_to_plate.py <raw> <plate.png> --mode scene`) and render via `portrait_sheet --card <id> --plate <plate.png> --out <sheet.png>`.
+- Extract the card's **locked color print column** (`1-Bit Dither`, `Stipple`, or `Halftone` — see `ART_DIRECTION.md`) at both full Card (`320×448`) and Tabletop (`224×314`) sizes, plus the `516×332` Raw B&W plate.
+- Present via `html_preview` (check desktop `728px` + mobile `390px`) → `html_render`:
+  - Numbered 6-card grid (`#1..#6`) with `Card` · `Tabletop` · `Raw B&W` toggle (keep all `<img>` tags in the DOM via CSS so `html_render` inlines every image), optional `Compare Current` toggle, and tap-`#N` favorite markers.
+  - **No custom JS zoom modals:** T3 Code natively zooms any `<img>` on click; custom lightboxes cause double-zoom.
+  - **No clipboard Copy buttons:** sandboxed iframes block clipboard writes.
+  - Check badge/button contrast in dark mode before calling `html_render`.
+- Ask Maks for his gut picks (e.g., `"6"`, `"2 and 6"`, or `"none, go weirder / more architectural"`).
+
+**Done when:** Maks picks a winner (go straight to **Stage 3**) OR picks 1–2 vibes to explore further (**Stage 2**).
 
 ---
 
-## Stage 4 — Depth Lock, Recipe Polish & Commit
+## Stage 2 — Optional Refinement Round (Skip if Stage 1 Already Hits)
 
-Run only on approved Stage 3 winners:
+Run **only** if Maks wants another click round before locking — never force Stage 2 on a Stage 1 card that already sings.
 
-1. **Generate 2.5D card-tilt depth maps** using Depth Anything V2 (`depth-anything/Depth-Anything-V2-Small-hf`, center-cropped to `516×332` matching `img_to_plate.py`'s crop). Visually inspect every depth map for spikes, flat planes, or inverted halos.
-2. **Pack final plates into the repo** (in a worktree off `origin/main` — keep the live checkout clean):
+- **Stay clean and self-contained — never Frankenstein-combine elements** from two different winners unless Maks explicitly asks to merge specific parts (e.g., `"put 2's face with 6's chalice"`).
+- Good Stage 2 moves:
+  - **Fresh self-contained variations in the winning vibe/lane** (4–6 new takes with different poses, camera distances, or light polarities inside the same print tradition).
+  - **Faithful Darkroom Glaze (`~25–35%` via `bin/pics`)** on a 0%-AI cutout/collage that Maks wants atmospherically unified — strictly lock the original figure's face, pose, and historical linework; only heal cut seams and add subtle mist/rim-light. Skip >60% re-renders.
+  - **Targeted single-axis fix** (e.g., tighter crop, cleaner background, swap one prop, or adjust contrast for tabletop `224×314` readability).
+- Render all candidates through real Portrait Forge and show the same clean `html_render` grid (no custom JS zoom modal).
+
+**Done when:** Maks picks the winning plate.
+
+---
+
+## Stage 3 — Depth Lock, Recipe Polish & Commit
+
+Run only on the approved winner:
+
+1. **Generate a 2.5D card-tilt depth map** using Depth Anything V2 (`depth-anything/Depth-Anything-V2-Small-hf`, cached locally in `~/.cache/huggingface/hub` — run via `uv run --with torch --with transformers --with pillow --with numpy`, center-cropped to `516×332` matching `img_to_plate.py`'s crop). Visually inspect the depth map for spikes, flat planes, or inverted halos. (For layered 0%-AI zine collages, a hand-authored layered depth map from Opus works equally well.)
+2. **Pack the final plate in a clean worktree off `origin/main`** (keep live checkouts on `main`):
    ```bash
    python3 scripts/img_to_plate.py <winner_raw.png> assets/plates/<id>.png --mode scene --depth-map <depth.png>
    ```
-3. **Tune `assets/cards/forge_recipes.json`** per card (lighting `lx/ly`, `crush`, `rim`, `bloom`, and distortion — keep `echo_cascade` off or subtle on detailed engravings).
+3. **Tune `assets/cards/forge_recipes.json`** for the card (`light.lx/ly` aimed at the plate's actual focal light, `crush`, `rim`, `bloom`, and distortion — keep `echo_cascade` off or subtle on detailed engravings).
 4. **Verify the full color set:**
-   - Render tabletop sheet: `cargo run --bin portrait_sheet -- --filter <color> --out /tmp/<color>_sheet.png`
+   - Render the color contact sheet: `portrait_sheet --filter <color> --out /tmp/<color>_sheet.png` and inspect visually so the new card matches the visual weight and silhouette clarity of its color peers.
    - Inspect live Bevy 3D card tilt (`cargo run --bin arena-of-ideas -- --forge-zoom`) when tuning depth or lighting.
-   - Record public-domain / CC0 artwork credits in the PR description (or `art/SOURCES.md`).
+   - Run tests (`cargo test`), record public-domain / CC0 source credits in the PR description, and ship.
 
-**Done when:** All cards in the batch render crisply together on the color contact sheet with clean 2.5D tilt depth, tests pass, and the PR is ready/merged.
+**Done when:** The card renders crisply alongside its color set with clean 2.5D tilt depth, tests pass, and the PR is ready/merged.
 
 ---
 
 ## Tuning Log (Living Adjustments)
 
 Edit this section directly as Maks refines the method across sets:
-- **2026-12-06 (v1, from Knight + Paladin trial):** Settled on 4-stage batch flow; `Knight B` (Dürer *St George* + Burgkmair siege + ~35–40% glaze) proved that keeping maximum fidelity to the original engraving beats heavy AI re-renders; `Paladin` proved zero mismatched/duplicate props and disabling wide `echo_cascade` on detailed engravings; standardized on `PICS_URL=http://m1.twin-pogona.ts.net:8798 ~/Work/void-board/bin/pics` (ChatGPT) as primary finalizer.
-- **2026-12-06 (v1.1, tactile zine parity):** Extracted [scripts/collage_lib.py](../scripts/collage_lib.py) (`scissor`, `brush`, `tight_cut`, `spatter`, `gouge_rays`, `hatched_sunburst`, `pointed_arch`) + `art/refs/zine_*.png` so new threads replicate the original torn-paper/photocopy zine craft without falling back to sterile vectors; split Stage 1 pulls into woodcuts vs. oil paintings; made Stage 3 glaze optional per card.
-- **2026-12-06 (v1.2, Stage 1 lookup overhaul — Violet trial):** Replaced blind Wikimedia Commons fantasy-keyword queries (which returned Lucifer, winged demons, and cartoons) with web-search-first visual archetype discovery + exact museum title/category fetches; dropped mandatory per-card backdrop stitching (mismatched angles) in favor of self-contained atmospheric scenes; made the off-theme rejection gate strict with zero gallery padding.
+- **2026-12-06 (v1, Knight + Paladin trial):** `Knight B` (Dürer *St George* + Burgkmair siege + ~35–40% glaze) proved keeping fidelity to the original engraving beats heavy AI re-renders; `Paladin` proved zero duplicate/mismatched props and disabling wide `echo_cascade` on fine engravings; standardized on `PICS_URL=http://m1.twin-pogona.ts.net:8798 ~/Work/void-board/bin/pics`.
+- **2026-12-06 (v1.1, tactile zine parity):** Extracted [scripts/collage_lib.py](../scripts/collage_lib.py) + `art/refs/zine_*.png` so new threads replicate torn-paper/photocopy zine craft without falling back to sterile vectors.
+- **2026-12-06 (v1.2, lookup fix):** Dropped blind Wikimedia fantasy-keyword scraping (Lucifer/winged demons/cartoons) and forced per-card backdrop stitching.
+- **2026-12-06 (v2, Click-on-Feel Funnel — Vampire trial):** Eliminated the raw-painting Stage 1 gallery completely — agent now sources graphic prints silently (woodcuts + Symbolist/decadent prints like Harry Clarke, Odilon Redon, Beardsley, Doré; banning generic oil paintings) and opens directly with 6 rendered Portrait Forge cards (1 card at a time) across Zine, Dark Print, and Print-Seeded Hybrid lanes. Made Stage 2 optional and banned Frankenstein-combining two winners (original Stage 1 #6 beat every mashup). Removed custom JS zoom modals from `html_render` grids because T3 Code natively zooms images on click.
