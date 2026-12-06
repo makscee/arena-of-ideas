@@ -187,7 +187,7 @@ pub struct GradeNode {
     /// Optional second risograph ramp for dual-color fusion cards (split by `FusionSeam`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secondary_ramp: Option<String>,
-    /// Fusion seam angle in degrees (matches card chrome `seam_angle_deg`, default 28.0°).
+    /// Fusion seam angle in degrees (matches card chrome `seam_angle_deg`, default 0.0° vertical).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seam_angle_deg: Option<f32>,
     pub split: f32,
@@ -2412,7 +2412,7 @@ impl ForgeSession {
                 self.lut2_key = sec_id.to_string();
             }
             Some(FusionSeam::new(FusionSplitSpec {
-                angle_deg: grade.seam_angle_deg.unwrap_or(28.0),
+                angle_deg: grade.seam_angle_deg.unwrap_or(0.0),
                 jag_amp: 12.0,
                 step_px: 16.0,
                 seed: 404,
@@ -2568,7 +2568,7 @@ pub fn color_starter_chain(
     };
     if let Some(sec) = secondary.filter(|s| !s.is_empty() && *s != primary) {
         chain.grade.secondary_ramp = Some(color_default_ramp(sec).to_string());
-        chain.grade.seam_angle_deg = Some(seam_angle_deg.unwrap_or(28.0));
+        chain.grade.seam_angle_deg = Some(seam_angle_deg.unwrap_or(0.0));
     }
     chain
 }

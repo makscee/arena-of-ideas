@@ -33,16 +33,16 @@ Each color is a distinct **print & craft tradition** inside the same global worl
 
 ## 3. Dual-Color Fusions (10 Curated Pairs)
 
-Fusions use Forge's **Dual-Ramp `FusionSeam`** (`grade.secondary_ramp` + card's `seam_angle_deg`):
+Fusions use Forge's **Dual-Ramp `FusionSeam`** (`grade.secondary_ramp` + vertical `seam_angle_deg: 0.0`, `Color 1 Left | Color 2 Right`, locked across both card chrome and portrait):
 - **Primary color** governs the **subject architecture and base print mode**.
-- **Secondary color** drives the **second half of the risograph ramp** across the stepped `FusionSeam` and contributes the **signature distort or emitter**.
+- **Secondary color** drives the **right half of the risograph ramp** across the vertical stepped `FusionSeam` and contributes the **signature distort or emitter**.
 - Tier III / IV fusions earn heavier framing scale (`1.08–1.18`) and stronger bloom/contrast so they dominate the board at a glance.
 
 ---
 
 ## 4. Portrait Production Workflow
 
-Follow [art/PORTRAIT_WORKFLOW.md](PORTRAIT_WORKFLOW.md) for the 3-stage **Click-on-Feel Funnel** (1 card at a time while exploring):
-1. **Broad Vibe Grid (6 Real Forge Cards):** Silently source verified PD/CC0 monochrome graphic prints (woodcuts, engravings, Symbolist/decadent prints like Harry Clarke, Odilon Redon, Beardsley, Dürer, Holbein, Doré — banning generic tonal oils), build 6 distinct takes spanning 0%-AI Zine/Print cuts (via Claude Opus 5.5 + `scripts/collage_lib.py`) and print-seeded hybrids (`bin/pics`), and present them already rendered through Portrait Forge.
-2. **Optional Refinement (Never Frankenstein-Combine):** Skip straight to Stage 3 if a Stage 1 card already sings; otherwise generate fresh self-contained takes in the winning vibe or a faithful ~25–35% glaze (never mash pieces from two different winners together).
+Follow [art/PORTRAIT_WORKFLOW.md](PORTRAIT_WORKFLOW.md) for the 3-stage **100% Authentic Print Funnel**:
+1. **Broad Vibe Grid (6 Real 0%-AI Forge Cards):** Silently source verified PD/CC0 European dark-fantasy monochrome prints (Northern European woodcuts/engravings + Doré, Kittelsen, Redon, Harry Clarke, Rackham, Beardsley, Goya, Rethel — banning AI hybrids, Japanese ukiyo-e, and generic tonal oils), build 6 distinct 0%-AI cuts/framings (preserving rich engraved background detail) via Claude Opus 5.5 + `scripts/collage_lib.py` (plus `art/refs/bank/` reuse), and present them rendered through Portrait Forge with `Card` · `Raw B&W` · `Original Source` toggles.
+2. **Optional Refinement (Never Frankenstein-Combine):** Skip straight to Stage 3 if a Stage 1 card already sings; otherwise run targeted darkroom/crop passes or a fresh 0%-AI print batch (never mash pieces from two different winners together).
 3. **Depth Lock & Commit:** Depth Anything V2 (`depth-anything/Depth-Anything-V2-Small-hf`, `516×332` center-cropped) + `scripts/img_to_plate.py --mode scene --depth-map` + `forge_recipes.json` + `--filter <color>` and `--forge-zoom` verification.

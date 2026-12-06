@@ -103,8 +103,8 @@ fn build_spec(def: &CardDef) -> UnitCardSpec {
         author: Some(def.author.into()),
         portrait: def.recipe_id.into(),
         seed_offset: def.paper_seed,
-        default_seam: if def.secondary.is_some() { 1 } else { 0 },
-        seam_angle_deg: def.secondary.map(|_| 28.0),
+        default_seam: 0,
+        seam_angle_deg: def.seam_angle_deg.or_else(|| def.secondary.map(|_| 0.0)),
         idea: to_rich_runs(def),
     }
 }
