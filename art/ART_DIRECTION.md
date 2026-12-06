@@ -27,7 +27,7 @@ Each color is a distinct **print & craft tradition** inside the same global worl
 | **Crimson** | *Next* | Fury · Spark · Momentum | `blood_wire` *(or `vermilion_cut`)* | Grainy `Dither` / `Halftone` | `ScanTear` or `EchoCascade` | Aggressive diagonals, kinetic streaks, brutalist red haze, sharp silhouettes |
 | **Cobalt** | **LOCKED (5/5)** | Mind · Mirror · Precision | `cobalt_optic` | Grainy `2×2` `Dither` (`pitch 2.6`, `cut 0.01`, `weight 1.04`) | `Scatter` (`spread 0.08`) · `split 0.26`, `bloom 0.30–0.34`, `dust 0.32` | Flooded hall + glowing mirror monolith twin (`Mimic`), mid-shot hooded eye-sigil conjurer (`Hexer`), pointed-hat scholar climbing stone bridge toward crosshair oculus (`Apprentice`), low-angle levitating crowned sovereign linking floating ward-obelisks (`Enchanter`), suspended obsidian crescent prism-eye ward (`Hex`) |
 | **Emerald** | *Pending* | Growth · Wild · Abundance | `phosphor` | Grainy `Dither` / `Stipple` | `Scatter` | Organic mist, beasts/roots/spores emerging from nocturnal pine-black |
-| **Violet** | **LOCKED (6/6)** | Void · Pact · Entropy | `abyssal_zine` | `Stipple` (`pitch 1.5`, `cut 0.04`, `weight 1.08`) | `Scatter` · `split 0.18`, `bloom 0.34–0.38`, `dust 0.32` | Waist-up shrouded scythe + diagonal moonbeam (`Reaper`), hunched cavern dagger-altar flare (`Cultist`), crowned sovereign in blazing crypt arch + rising hands (`Necromancer`), gothic spire + full-moon aristocrat (`Vampire`), rising weathered grave-mud skull + sword (`Skeleton`), splitting obsidian monolith (`Vengeance`) |
+| **Violet** | **LOCKED (6/6)** | Void · Pact · Entropy | `abyssal_zine` | `Stipple` (`pitch 1.5`, `cut 0.04`, `weight 1.08`) | `Scatter` · `split 0.18`, `bloom 0.34–0.38`, `dust 0.32` | Waist-up shrouded scythe + diagonal moonbeam (`Reaper`), hunched cavern dagger-altar flare (`Cultist`), crowned sovereign in blazing crypt arch + rising hands (`Necromancer`), austere high-collared aristocrat raising chalice beneath vertical siphon thread (`Vampire`), rising weathered grave-mud skull + sword (`Skeleton`), splitting obsidian monolith (`Vengeance`) |
 
 ---
 
@@ -42,8 +42,7 @@ Fusions use Forge's **Dual-Ramp `FusionSeam`** (`grade.secondary_ramp` + card's 
 
 ## 4. Portrait Production Workflow
 
-Follow [art/PORTRAIT_WORKFLOW.md](PORTRAIT_WORKFLOW.md) for the full 4-stage batch process:
-1. **Shared Painting & Cutout Gallery** (12–16 verified public-domain/CC0 museum works for a set of 3–6 cards).
-2. **Vibe-Steering Collages (0% AI)** via Claude Opus 5.5 across two handmade lanes (Faithful Cutout vs. Crude Zine), checked through Portrait Forge at `224×314`.
-3. **ChatGPT Darkroom Finalization** via `PICS_URL=http://m1.twin-pogona.ts.net:8798 ~/Work/void-board/bin/pics` using light/medium glazes (~25–55%) that preserve the original painting's soul.
-4. **Depth Lock & Commit** via Depth Anything V2 (`depth-anything/Depth-Anything-V2-Small-hf`, `516×332` center-cropped) + `scripts/img_to_plate.py --mode scene --depth-map` + `forge_recipes.json` + `--filter <color>` and `--forge-zoom` verification.
+Follow [art/PORTRAIT_WORKFLOW.md](PORTRAIT_WORKFLOW.md) for the 3-stage **Click-on-Feel Funnel** (1 card at a time while exploring):
+1. **Broad Vibe Grid (6 Real Forge Cards):** Silently source verified PD/CC0 monochrome graphic prints (woodcuts, engravings, Symbolist/decadent prints like Harry Clarke, Odilon Redon, Beardsley, Dürer, Holbein, Doré — banning generic tonal oils), build 6 distinct takes spanning 0%-AI Zine/Print cuts (via Claude Opus 5.5 + `scripts/collage_lib.py`) and print-seeded hybrids (`bin/pics`), and present them already rendered through Portrait Forge.
+2. **Optional Refinement (Never Frankenstein-Combine):** Skip straight to Stage 3 if a Stage 1 card already sings; otherwise generate fresh self-contained takes in the winning vibe or a faithful ~25–35% glaze (never mash pieces from two different winners together).
+3. **Depth Lock & Commit:** Depth Anything V2 (`depth-anything/Depth-Anything-V2-Small-hf`, `516×332` center-cropped) + `scripts/img_to_plate.py --mode scene --depth-map` + `forge_recipes.json` + `--filter <color>` and `--forge-zoom` verification.

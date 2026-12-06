@@ -184,10 +184,10 @@
         "bypass": true
       },
       "light": {
-        "lx": 0.5,
-        "ly": 0.68,
-        "crush": 0.2,
-        "rim": 0.92,
+        "lx": 0.7,
+        "ly": 0.62,
+        "crush": 0.1,
+        "rim": 0.96,
         "emitter": "off",
         "emit_int": 0.0,
         "bypass": false
