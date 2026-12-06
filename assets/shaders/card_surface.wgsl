@@ -23,10 +23,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     var col = sample.rgb;
 
-    // Subtle directional paper shading + satin metallic sheen sweeping across the card as it tilts
+    // Subtle directional paper shading as the card tilts
     let tilt = u.state.xy;
-    let energy = u.state.z;
-    let is_dual = u.state.w;
+    let _energy = u.state.z;
+    let _is_dual = u.state.w;
     let awoken = u.fx.y;
     let partner_hint = u.fx.z;
 
@@ -54,13 +54,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let hint_col = vec3<f32>(0.96, 0.84, 0.38);
         col = mix(col, hint_col, p_rim * 0.52 * partner_hint);
     }
-
-    // Diagonal satin foil glint that glides across the frame and brass lines on tilt
-    let sweep_pos = (in.uv.x * 0.72 + in.uv.y * 0.42) - (tilt.x * 0.48 - tilt.y * 0.32);
-    let band = exp(-pow((sweep_pos - 0.56) * 5.2, 2.0));
-    let glint_strength = (0.045 + 0.075 * energy) * (1.0 + 0.45 * is_dual + 0.55 * awoken);
-    let tint = mix(vec3<f32>(1.0, 0.96, 0.86), vec3<f32>(1.0, 0.90, 0.58), max(is_dual, awoken));
-    col += tint * band * glint_strength;
 
     // Hit flash: a burnt-ember wash that fades out after a strike lands
     col = mix(col, vec3<f32>(0.95, 0.32, 0.08), u.fx.x * 0.45);

@@ -1198,6 +1198,60 @@
         "dust": 0.26,
         "bypass": false
       }
+    },
+    "wolf": {
+      "subject": {
+        "plate_path": "plates/wolf.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "phosphor_drift",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.56,
+        "ly": 0.68,
+        "crush": 0.07,
+        "rim": 0.9,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.05,
+          "edge_bias": 0.9,
+          "burn": 0.1,
+          "bypass": true
+        }
+      ],
+      "print": {
+        "mode": "dither",
+        "pitch": 1.9,
+        "cut": 0.01,
+        "weight": 1.02,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "phosphor",
+        "split": 0.08,
+        "bloom": 0.12,
+        "dust": 0.24,
+        "bypass": false
+      }
     }
   },
   "auras": {
@@ -1414,6 +1468,60 @@
         "split": 0.26,
         "bloom": 0.34,
         "dust": 0.32,
+        "bypass": false
+      }
+    },
+    "thorns": {
+      "subject": {
+        "plate_path": "plates/thorns.png",
+        "scene_plate": true,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "scale": 1.0,
+        "pan_x": 0.0,
+        "pan_y": 0.0,
+        "twist": 0.0,
+        "thorns": 0.0,
+        "decay": 0.0,
+        "bypass": false
+      },
+      "world": {
+        "mode": "phosphor_drift",
+        "horizon": 0.5,
+        "density": 0.5,
+        "backlight": 0.0,
+        "bypass": true
+      },
+      "light": {
+        "lx": 0.5,
+        "ly": 0.58,
+        "crush": 0.08,
+        "rim": 0.92,
+        "emitter": "off",
+        "emit_int": 0.0,
+        "bypass": false
+      },
+      "distort": [
+        {
+          "type": "scatter",
+          "spread": 0.04,
+          "edge_bias": 0.92,
+          "burn": 0.08,
+          "bypass": true
+        }
+      ],
+      "print": {
+        "mode": "dither",
+        "pitch": 1.6,
+        "cut": 0.0,
+        "weight": 1.0,
+        "bypass": false
+      },
+      "grade": {
+        "ramp": "phosphor",
+        "split": 0.03,
+        "bloom": 0.05,
+        "dust": 0.18,
         "bypass": false
       }
     }

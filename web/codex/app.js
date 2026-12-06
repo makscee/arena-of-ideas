@@ -190,10 +190,8 @@ void main() {
     }
   }
 
-  // Exact card_surface.wgsl shading & diagonal satin foil glint
+  // Exact card_surface.wgsl directional shading (no diagonal glare band)
   vec2 tilt = u_state.xy;
-  float energy = u_state.z;
-  float is_dual = u_state.w;
   float awoken = u_fx.y;
 
   // Convert sRGB to linear approximation for faithful blending
@@ -213,12 +211,6 @@ void main() {
     lin = mix(lin, gold_col, rim * 0.62 * awoken);
     lin += vec3(0.98, 0.82, 0.36) * top_crest * 0.14 * awoken;
   }
-
-  float sweep_pos = (v_uv.x * 0.72 + v_uv.y * 0.42) - (tilt.x * 0.48 - tilt.y * 0.32);
-  float band = exp(-pow((sweep_pos - 0.56) * 5.2, 2.0));
-  float glint_strength = (0.045 + 0.075 * energy) * (1.0 + 0.45 * is_dual + 0.55 * awoken);
-  vec3 tint = mix(vec3(1.0, 0.96, 0.86), vec3(1.0, 0.90, 0.58), max(is_dual, awoken));
-  lin += tint * band * glint_strength;
 
   vec3 srgb = pow(max(lin, vec3(0.0)), vec3(1.0 / 2.2));
   out_color = vec4(srgb, base.a);
@@ -622,9 +614,6 @@ function ensureGridAnim() {
       const sy = (14 + t.e * 10 + t.y * 8).toFixed(1);
       const sb = (26 + t.e * 16).toFixed(1);
       const lit = (0.98 + t.e * 0.05 + (t.y * 0.04 - t.x * 0.03)).toFixed(3);
-      const gx = (t.x * 26).toFixed(1);
-      const gy = (-t.y * 18).toFixed(1);
-      const glint = (0.04 + t.e * 0.14).toFixed(3);
 
       frame.style.setProperty("--ry", `${ry}deg`);
       frame.style.setProperty("--rx", `${rx}deg`);
@@ -633,9 +622,6 @@ function ensureGridAnim() {
       frame.style.setProperty("--sy", `${sy}px`);
       frame.style.setProperty("--sb", `${sb}px`);
       frame.style.setProperty("--lit", lit);
-      frame.style.setProperty("--gx", `${gx}%`);
-      frame.style.setProperty("--gy", `${gy}%`);
-      frame.style.setProperty("--glint", glint);
     }
 
     if (anyActive || gridTilts.size > 0) {
