@@ -18,6 +18,10 @@ pub use rarity_ladder::RarityLadderShotConfig;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use arena_card_render::{
+    forge::{FORGE_H, FORGE_W},
+    portrait_v2::render_portrait_v2_full,
+};
 use bevy::{
     app::AppExit,
     asset::RenderAssetUsages,
@@ -116,6 +120,7 @@ impl Plugin for OutworldPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<OutworldAction>()
             .init_resource::<OutworldCardTextureCache>()
+            .init_resource::<outpost::OutpostUiState>()
             .add_systems(Startup, setup_outworld_ui.run_if(is_outworld_mode))
             .add_systems(
                 Update,
@@ -125,8 +130,10 @@ impl Plugin for OutworldPlugin {
                     rarity_ladder::drive_rarity_ladder_shot
                         .run_if(resource_exists::<rarity_ladder::RarityLadderRunner>),
                     handle_outworld_buttons,
+                    outpost::handle_outpost_interactions,
                     apply_outworld_actions,
                     rebuild_outworld_ui,
+                    outpost::update_outpost_drag_ghost,
                 )
                     .chain()
                     .run_if(is_outworld_mode),
@@ -248,8 +255,11 @@ pub enum OutworldAction {
 
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
 pub enum OutworldUiButton {
+    #[allow(dead_code)] // Outpost drag-or-click handles packing directly via OutpostStashCardNode
     PackCard(CardInstanceId),
+    #[allow(dead_code)] // Outpost drag-or-click handles unpacking directly via PackSlotMarker
     UnpackSlot(usize),
+    #[allow(dead_code)] // Outpost drag-to-salvage handles salvage directly via OutpostDropZone
     SalvageCard(CardInstanceId),
     BuyAura(AuraId),
     ClaimRecruitKit,
@@ -310,52 +320,61 @@ impl OutworldCardTextureCache {
         handle
     }
 
-    /// Renders and caches a real square Portrait Forge art token for the `84×84` Aura Belt / Ink Press.
+    /// Renders and caches a real square Aura Relic portrait art texture for the `84×84`
+    /// tokens used on both the Outpost Ink Press shelf and the 3-slot Aura Belt.
     pub fn get_or_render_aura_token(
         &mut self,
         art: &CardArtEngine,
         images: &mut Assets<Image>,
-        id: AuraId,
+        aura_id: AuraId,
     ) -> Handle<Image> {
-        if let Some(handle) = self.aura_tokens.get(&id) {
+        if let Some(handle) = self.aura_tokens.get(&aura_id) {
             return handle.clone();
         }
-        let def = crate::cards::aura(id);
-        let key_name = def.name.to_lowercase();
-        let (sq_size, rgba) = if let Some(chain) = art.forge_aura_chain_for(&key_name) {
+        let def = crate::cards::aura(aura_id);
+        let key = def.name.to_lowercase();
+        let (side, rgba) = if let Some(chain) = art.forge_aura_chain_for(&key) {
             let mut session = art.make_forge_session(&chain);
-            let (raw, _) = session.render_tilted_rgba(&chain, [0.0, 0.0], 0.0);
-            let fw = arena_card_render::forge::FORGE_W;
-            let fh = arena_card_render::forge::FORGE_H;
-            let side = fw.min(fh);
-            let x0 = (fw - side) / 2;
-            let y0 = (fh - side) / 2;
-            let mut out = vec![0u8; side * side * 4];
+            let (full, _) = session.render_tilted_rgba(&chain, [0.0, 0.0], 0.0);
+            let side = FORGE_W.min(FORGE_H);
+            let x0 = (FORGE_W - side) / 2;
+            let y0 = (FORGE_H - side) / 2;
+            let mut sq = vec![0u8; side * side * 4];
             for y in 0..side {
-                let src = ((y0 + y) * fw + x0) * 4;
-                let dst = y * side * 4;
-                out[dst..dst + side * 4].copy_from_slice(&raw[src..src + side * 4]);
+                let src_row = ((y0 + y) * FORGE_W + x0) * 4;
+                let dst_row = y * side * 4;
+                sq[dst_row..dst_row + side * 4]
+                    .copy_from_slice(&full[src_row..src_row + side * 4]);
             }
-            (side as u32, out)
+            (side as u32, sq)
+        } else if let Some(recipe) = art.catalog.auras.get(&key)
+            && let Some(cp) = art.palettes.colors.get(def.color.id())
+        {
+            let side = 168usize;
+            let rgb = render_portrait_v2_full(recipe, side, side, cp, None, 0, [0.0, 0.0], 0.0, 6);
+            let mut sq = vec![255u8; side * side * 4];
+            for (i, c) in rgb.iter().enumerate() {
+                sq[i * 4] = c[0].round().clamp(0.0, 255.0) as u8;
+                sq[i * 4 + 1] = c[1].round().clamp(0.0, 255.0) as u8;
+                sq[i * 4 + 2] = c[2].round().clamp(0.0, 255.0) as u8;
+            }
+            (side as u32, sq)
         } else {
-            // Fallback: crop center square of baked aura chrome preview.
-            let chrome = art.bake_aura_preview_chrome(def);
-            let cw = crate::card_ui::CARD_TEX_W as usize;
-            let side = 320usize;
-            let x0 = (cw - side) / 2;
-            let y0 = 170usize;
-            let mut out = vec![0u8; side * side * 4];
-            for y in 0..side {
-                let src = ((y0 + y) * cw + x0) * 4;
-                let dst = y * side * 4;
-                out[dst..dst + side * 4].copy_from_slice(&chrome.base_rgba[src..src + side * 4]);
+            let side = 64usize;
+            let [r, g, b] = def.color.accent_srgb();
+            let mut sq = vec![255u8; side * side * 4];
+            for i in 0..side * side {
+                sq[i * 4] = (r * 160.0) as u8;
+                sq[i * 4 + 1] = (g * 160.0) as u8;
+                sq[i * 4 + 2] = (b * 160.0) as u8;
             }
-            (side as u32, out)
+            (side as u32, sq)
         };
+
         let image = Image::new(
             Extent3d {
-                width: sq_size,
-                height: sq_size,
+                width: side,
+                height: side,
                 depth_or_array_layers: 1,
             },
             TextureDimension::D2,
@@ -364,7 +383,7 @@ impl OutworldCardTextureCache {
             RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
         );
         let handle = images.add(image);
-        self.aura_tokens.insert(id, handle.clone());
+        self.aura_tokens.insert(aura_id, handle.clone());
         handle
     }
 
@@ -850,9 +869,11 @@ fn apply_outworld_actions(
 // UI Tree Rebuild (runs only when `session.dirty == true`)
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
 fn rebuild_outworld_ui(
     mut commands: Commands,
     mut session: ResMut<OutworldSession>,
+    outpost_ui: Res<outpost::OutpostUiState>,
     fonts: Res<CardFonts>,
     art: Res<CardArtEngine>,
     mut images: ResMut<Assets<Image>>,
@@ -888,7 +909,15 @@ fn rebuild_outworld_ui(
             })
             .with_children(|mid| match session.screen {
                 OutworldScreen::Outpost => {
-                    outpost::build_outpost_body(mid, &session, &fonts, &art, &mut images, &mut cache);
+                    outpost::build_outpost_body(
+                        mid,
+                        &session,
+                        &outpost_ui,
+                        &fonts,
+                        &art,
+                        &mut images,
+                        &mut cache,
+                    );
                 }
                 OutworldScreen::MapOverlay => {
                     map_overlay::build_map_overlay_body(
@@ -903,7 +932,25 @@ fn rebuild_outworld_ui(
                 OutworldScreen::RarityLadder => {}
             });
 
-        spawn_bottom_tray(parent, &session, &fonts, &art, &mut images, &mut cache);
+        spawn_bottom_tray(
+            parent,
+            &session,
+            &outpost_ui,
+            &fonts,
+            &art,
+            &mut images,
+            &mut cache,
+        );
+
+        outpost::spawn_outpost_overlay(
+            parent,
+            &session,
+            &outpost_ui,
+            &fonts,
+            &art,
+            &mut images,
+            &mut cache,
+        );
     });
 }
 
@@ -922,6 +969,59 @@ pub fn text_node(
         TextColor(color),
         TextLayout::new_with_linebreak(LineBreak::NoWrap),
     )
+}
+
+/// Spawns a single-line UI text node that automatically switches to `fonts.symbols`
+/// (`DejaVuSans-Bold`) for `★`, `◈`, `✦`, `◆`, `◇` so PT Serif never emits tofu boxes.
+pub fn spawn_rich_text(
+    parent: &mut ChildSpawnerCommands,
+    s: impl AsRef<str>,
+    base_font: TextFont,
+    fonts: &CardFonts,
+    color: Color,
+) {
+    let text = s.as_ref();
+    let is_sym = |c: char| matches!(c, '★' | '◈' | '✦' | '◆' | '◇');
+    if !text.chars().any(is_sym) {
+        parent.spawn(text_node(text, base_font, color));
+        return;
+    }
+    let sym_size = base_font.font_size * 0.90;
+    let sym_font = fonts.font(&fonts.symbols, sym_size);
+    parent
+        .spawn((
+            Text::new(""),
+            base_font.clone(),
+            TextColor(color),
+            TextLayout::new_with_linebreak(LineBreak::NoWrap),
+        ))
+        .with_children(|root| {
+            let mut run = String::new();
+            let mut run_is_sym = false;
+            for ch in text.chars() {
+                let ch_sym = is_sym(ch);
+                if !run.is_empty() && ch_sym != run_is_sym {
+                    root.spawn((
+                        TextSpan::new(std::mem::take(&mut run)),
+                        if run_is_sym {
+                            sym_font.clone()
+                        } else {
+                            base_font.clone()
+                        },
+                        TextColor(color),
+                    ));
+                }
+                run_is_sym = ch_sym;
+                run.push(ch);
+            }
+            if !run.is_empty() {
+                root.spawn((
+                    TextSpan::new(run),
+                    if run_is_sym { sym_font } else { base_font },
+                    TextColor(color),
+                ));
+            }
+        });
 }
 
 fn spawn_top_hud(parent: &mut ChildSpawnerCommands, session: &OutworldSession, fonts: &CardFonts) {
@@ -1197,13 +1297,14 @@ fn spawn_hud_pill(
             BorderColor::all(BRASS_DIM),
         ))
         .with_children(|p| {
-            p.spawn(text_node(label, fonts.font(&fonts.serif_bold, 15.0), color));
+            spawn_rich_text(p, label, fonts.font(&fonts.serif_bold, 15.0), fonts, color);
         });
 }
 
 fn spawn_bottom_tray(
     parent: &mut ChildSpawnerCommands,
     session: &OutworldSession,
+    outpost_ui: &outpost::OutpostUiState,
     fonts: &CardFonts,
     art: &CardArtEngine,
     images: &mut Assets<Image>,
@@ -1219,6 +1320,20 @@ fn spawn_bottom_tray(
         None => session.state.aura_belt.as_slice(),
     };
     let hand_count = hand_slice.iter().filter(|s| s.is_some()).count();
+    let dragged_pack_slot = if !in_expedition {
+        outpost_ui.dragged_pack_slot()
+    } else {
+        None
+    };
+    let hovered_pack_slot = if !in_expedition {
+        outpost_ui
+            .drag
+            .as_ref()
+            .filter(|d| d.dragging)
+            .and_then(|d| d.hovered_pack_slot)
+    } else {
+        None
+    };
 
     parent
         .spawn((
@@ -1236,7 +1351,7 @@ fn spawn_bottom_tray(
             BorderColor::all(BRASS_DIM),
         ))
         .with_children(|tray| {
-            // Left: 3-slot 84×84 Aura Belt.
+            // Left: 3-slot uniform `84×84` square Aura Relic portrait art Belt.
             tray.spawn(Node {
                 width: Val::Px(296.0),
                 flex_direction: FlexDirection::Column,
@@ -1245,117 +1360,115 @@ fn spawn_bottom_tray(
                 ..default()
             })
             .with_children(|belt_col| {
-                belt_col.spawn(text_node(
-                    format!("Aura Belt {}/{MAX_AURA_BELT} · burns on Fight", belt_slice.len()),
-                    fonts.font(&fonts.serif_bold, 14.0),
-                    BRASS,
-                ));
                 belt_col
                     .spawn(Node {
                         flex_direction: FlexDirection::Row,
-                        column_gap: Val::Px(10.0),
+                        align_items: AlignItems::Center,
+                        column_gap: Val::Px(8.0),
+                        ..default()
+                    })
+                    .with_children(|bh| {
+                        bh.spawn(text_node(
+                            format!("AURA BELT  {}/{MAX_AURA_BELT}", belt_slice.len()),
+                            fonts.font(&fonts.serif_bold, 14.0),
+                            BRASS,
+                        ));
+                        for i in 0..MAX_AURA_BELT {
+                            let on = i < belt_slice.len();
+                            bh.spawn((
+                                Node {
+                                    width: Val::Px(8.0),
+                                    height: Val::Px(8.0),
+                                    border: UiRect::all(Val::Px(1.2)),
+                                    ..default()
+                                },
+                                BackgroundColor(if on { BRASS } else { Color::NONE }),
+                                BorderColor::all(BRASS),
+                                UiTransform::from_rotation(Rot2::FRAC_PI_4),
+                            ));
+                        }
+                    });
+                belt_col
+                    .spawn(Node {
+                        flex_direction: FlexDirection::Row,
+                        column_gap: Val::Px(12.0),
+                        align_items: AlignItems::FlexStart,
                         ..default()
                     })
                     .with_children(|row| {
                         for idx in 0..MAX_AURA_BELT {
                             let selected = session.selected_belt_slot == Some(idx);
-                            let aura_opt = belt_slice.get(idx);
-                            let accent = aura_opt
-                                .map(|a| {
-                                    let rgb = crate::cards::aura(a.aura).color.accent_srgb();
-                                    Color::srgb(rgb[0], rgb[1], rgb[2])
-                                })
-                                .unwrap_or(BRASS_DIM);
-                            let border = if selected { LEGENDARY_ORANGE } else { accent };
-
-                            row.spawn(Node {
-                                width: Val::Px(AURA_TOKEN_SZ),
-                                flex_direction: FlexDirection::Column,
-                                align_items: AlignItems::Center,
-                                row_gap: Val::Px(4.0),
-                                ..default()
-                            })
-                            .with_children(|token_col| {
-                                let mut slot_ent = token_col.spawn((
+                            if let Some(a) = belt_slice.get(idx) {
+                                let (accent, _) = outpost::aura_accent_colors(a.aura);
+                                let mut wrap = row.spawn((
+                                    outpost::OutpostHoverTarget::BeltAura(a.aura),
                                     Node {
                                         width: Val::Px(AURA_TOKEN_SZ),
-                                        height: Val::Px(AURA_TOKEN_SZ),
                                         flex_direction: FlexDirection::Column,
                                         align_items: AlignItems::Center,
-                                        justify_content: JustifyContent::Center,
-                                        border: UiRect::all(Val::Px(if selected { 2.5 } else { 1.6 })),
-                                        border_radius: BorderRadius::all(Val::Px(7.0)),
-                                        overflow: Overflow::clip(),
+                                        row_gap: Val::Px(4.0),
                                         ..default()
                                     },
-                                    BackgroundColor(SLOT_BG),
-                                    BorderColor::all(border),
                                 ));
-                                if in_expedition && idx < belt_slice.len() {
-                                    slot_ent.insert((Button, OutworldUiButton::SelectBeltSlot(idx)));
+                                if in_expedition {
+                                    wrap.insert((Button, OutworldUiButton::SelectBeltSlot(idx)));
                                 }
-                                slot_ent.with_children(|box_el| {
-                                    if let Some(a) = aura_opt {
-                                        let aura_tex =
-                                            cache.get_or_render_aura_token(art, images, a.aura);
-                                        box_el.spawn((
-                                            ImageNode::new(aura_tex),
-                                            Node {
-                                                width: Val::Px(AURA_TOKEN_SZ - 3.0),
-                                                height: Val::Px(AURA_TOKEN_SZ - 3.0),
-                                                ..default()
-                                            },
-                                        ));
-                                        let bdg = match a.charges {
-                                            Some(ch) => format!("×{ch}"),
-                                            None => "TEAM".to_string(),
-                                        };
-                                        box_el
-                                            .spawn((
-                                                Node {
-                                                    position_type: PositionType::Absolute,
-                                                    right: Val::Px(3.0),
-                                                    bottom: Val::Px(3.0),
-                                                    padding: UiRect::axes(Val::Px(5.0), Val::Px(1.5)),
-                                                    border: UiRect::all(Val::Px(1.0)),
-                                                    border_radius: BorderRadius::all(Val::Px(3.0)),
-                                                    ..default()
-                                                },
-                                                BackgroundColor(Color::srgba(0.04, 0.04, 0.05, 0.92)),
-                                                BorderColor::all(accent),
-                                            ))
-                                            .with_children(|pill| {
-                                                pill.spawn(text_node(
-                                                    bdg,
-                                                    fonts.font(&fonts.serif_bold, 11.0),
-                                                    PARCHMENT_TEXT,
-                                                ));
-                                            });
-                                    } else {
-                                        box_el.spawn(text_node(
-                                            "EMPTY",
-                                            fonts.font(&fonts.serif_regular, 11.0),
-                                            MUTED_TEXT,
-                                        ));
-                                    }
-                                });
-
-                                if let Some(a) = aura_opt {
-                                    token_col.spawn(text_node(
+                                wrap.with_children(|col| {
+                                    outpost::spawn_aura_relic_token(
+                                        col,
+                                        a.aura,
+                                        Some(a.charges),
+                                        false,
+                                        selected,
+                                        art,
+                                        fonts,
+                                        images,
+                                        cache,
+                                    );
+                                    col.spawn(text_node(
                                         crate::cards::aura(a.aura).name,
                                         fonts.font(&fonts.serif_bold, 13.0),
                                         accent,
                                     ));
-                                } else {
-                                    token_col.spawn(text_node(
-                                        "·",
-                                        fonts.font(&fonts.serif_regular, 12.0),
-                                        MUTED_TEXT,
-                                    ));
-                                }
-                            });
+                                });
+                            } else {
+                                row.spawn(Node {
+                                    width: Val::Px(AURA_TOKEN_SZ),
+                                    flex_direction: FlexDirection::Column,
+                                    align_items: AlignItems::Center,
+                                    row_gap: Val::Px(4.0),
+                                    ..default()
+                                })
+                                .with_children(|col| {
+                                    col.spawn((
+                                        Node {
+                                            width: Val::Px(AURA_TOKEN_SZ),
+                                            height: Val::Px(AURA_TOKEN_SZ),
+                                            align_items: AlignItems::Center,
+                                            justify_content: JustifyContent::Center,
+                                            border: UiRect::all(Val::Px(1.2)),
+                                            border_radius: BorderRadius::all(Val::Px(7.0)),
+                                            ..default()
+                                        },
+                                        BackgroundColor(SLOT_BG),
+                                        BorderColor::all(BRASS_DIM),
+                                    ))
+                                    .with_children(|empty| {
+                                        empty.spawn(text_node(
+                                            "EMPTY",
+                                            fonts.font(&fonts.serif_regular, 10.5),
+                                            MUTED_TEXT,
+                                        ));
+                                    });
+                                });
+                            }
                         }
                     });
+                belt_col.spawn(text_node(
+                    "BURNS ON FIGHT",
+                    fonts.font(&fonts.serif_regular, 11.5),
+                    MUTED_TEXT,
+                ));
             });
 
             // Center: 10-slot unified Hand at strict 0.55× scale (123×173), Slot #1 = brass-locked Safe Slot.
@@ -1392,7 +1505,11 @@ fn spawn_bottom_tray(
                             let is_safe = idx == SAFE_SLOT_INDEX;
                             let is_loot_reserved = !in_expedition && idx >= MAX_DEPART_PACK;
                             let is_selected = session.selected_hand_slot == Some(idx);
-                            let border_col = if is_selected {
+                            let is_drop_hover = hovered_pack_slot == Some(idx);
+                            let is_lifted = dragged_pack_slot == Some(idx);
+                            let border_col = if is_drop_hover {
+                                Color::srgb(0.95, 0.84, 0.56)
+                            } else if is_selected {
                                 LEGENDARY_ORANGE
                             } else if is_safe {
                                 BRASS
@@ -1403,30 +1520,34 @@ fn spawn_bottom_tray(
                             };
 
                             let mut slot_cmd = slots.spawn((
+                                outpost::PackSlotMarker(idx),
+                                outpost::OutpostHoverTarget::PackSlot(idx),
                                 Node {
                                     width: Val::Px(CARD_HAND_W),
                                     height: Val::Px(CARD_HAND_H),
                                     flex_direction: FlexDirection::Column,
                                     align_items: AlignItems::Center,
                                     justify_content: JustifyContent::Center,
-                                    border: UiRect::all(Val::Px(if is_safe || is_selected {
-                                        2.5
-                                    } else {
-                                        1.2
-                                    })),
-                                    overflow: Overflow::clip(),
+                                    border: UiRect::all(Val::Px(
+                                        if is_safe || is_selected || is_drop_hover {
+                                            2.5
+                                        } else {
+                                            1.2
+                                        },
+                                    )),
+                                    border_radius: BorderRadius::all(Val::Px(6.0)),
                                     ..default()
                                 },
-                                BackgroundColor(SLOT_BG),
+                                BackgroundColor(if is_drop_hover {
+                                    Color::srgba(0.18, 0.14, 0.08, 0.94)
+                                } else {
+                                    SLOT_BG
+                                }),
                                 BorderColor::all(border_col),
                             ));
 
-                            if maybe_card.is_some() {
-                                if in_expedition {
-                                    slot_cmd.insert((Button, OutworldUiButton::SelectHandSlot(idx)));
-                                } else {
-                                    slot_cmd.insert((Button, OutworldUiButton::UnpackSlot(idx)));
-                                }
+                            if maybe_card.is_some() && in_expedition {
+                                slot_cmd.insert((Button, OutworldUiButton::SelectHandSlot(idx)));
                             }
 
                             slot_cmd.with_children(|s| {
@@ -1434,17 +1555,24 @@ fn spawn_bottom_tray(
                                     if let Some(tex) =
                                         cache.get_or_render_instance(art, images, &session.defs, card)
                                     {
-                                        let mut img = ImageNode::new(tex);
-                                        if is_selected {
-                                            img.color = Color::srgba(0.65, 0.62, 0.58, 0.35);
-                                        }
                                         s.spawn((
-                                            img,
+                                            ImageNode {
+                                                image: tex,
+                                                color: if is_lifted || is_selected {
+                                                    Color::srgba(0.75, 0.75, 0.78, 0.30)
+                                                } else {
+                                                    Color::WHITE
+                                                },
+                                                ..default()
+                                            },
                                             Node {
                                                 width: Val::Px(CARD_HAND_W - 4.0),
                                                 height: Val::Px(CARD_HAND_H - 4.0),
+                                                border_radius: BorderRadius::all(Val::Px(4.0)),
+                                                overflow: Overflow::clip(),
                                                 ..default()
                                             },
+                                            Pickable::IGNORE,
                                         ));
                                     }
                                     if is_selected {
@@ -1462,6 +1590,7 @@ fn spawn_bottom_tray(
                                             },
                                             BackgroundColor(Color::srgba(0.04, 0.04, 0.06, 0.92)),
                                             BorderColor::all(BRASS),
+                                            Pickable::IGNORE,
                                         ))
                                         .with_children(|tag| {
                                             tag.spawn(text_node(
@@ -1470,6 +1599,9 @@ fn spawn_bottom_tray(
                                                 BRASS,
                                             ));
                                         });
+                                    }
+                                    if is_safe {
+                                        outpost::spawn_safe_lock_badge(s);
                                     }
                                     // Bottom chip showing slot index / SAFE / rarity.
                                     let chip_txt = if is_safe {
@@ -1488,6 +1620,7 @@ fn spawn_bottom_tray(
                                             ..default()
                                         },
                                         BackgroundColor(Color::srgba(0.05, 0.04, 0.03, 0.88)),
+                                        Pickable::IGNORE,
                                     ))
                                     .with_children(|chip| {
                                         chip.spawn(text_node(
@@ -1501,6 +1634,9 @@ fn spawn_bottom_tray(
                                         ));
                                     });
                                 } else {
+                                    if is_safe {
+                                        outpost::spawn_safe_lock_badge(s);
+                                    }
                                     let empty_txt = if is_safe {
                                         "1 · SAFE".to_string()
                                     } else if is_loot_reserved {
@@ -1511,7 +1647,7 @@ fn spawn_bottom_tray(
                                     s.spawn(text_node(
                                         empty_txt,
                                         fonts.font(&fonts.serif_bold, 12.0),
-                                        MUTED_TEXT,
+                                        if is_safe { BRASS } else { MUTED_TEXT },
                                     ));
                                 }
                             });
@@ -1520,75 +1656,118 @@ fn spawn_bottom_tray(
             });
 
             // Right: Primary Action CTA (`Depart`, `March`, `Fight`, or `Continue`).
-            let (cta_label, cta_sub, cta_btn) = match (&session.state.expedition, session.screen) {
-                (None, _) => (
-                    "Depart".to_string(),
-                    format!("{} waits at D10", session.state.active_champion.name),
-                    OutworldUiButton::Depart,
-                ),
-                (Some(exp), OutworldScreen::MapOverlay) => {
-                    let sel = session
-                        .selected_map_node
-                        .and_then(|id| exp.map.node(id));
-                    let sub = sel
-                        .map(|n| format!("D{} · {}★ budget", n.depth, depth_tier_budget(n.depth)))
-                        .unwrap_or_else(|| "3★ budget at D1".to_string());
-                    ("March".to_string(), sub, OutworldUiButton::MarchSelectedNode)
-                }
-                (Some(exp), OutworldScreen::BattlePrep) => match &exp.phase {
-                    ExpeditionPhase::BattlePrep => (
-                        "Fight".to_string(),
+            let (cta_above, cta_label, cta_below, cta_btn, cta_disabled) =
+                match (&session.state.expedition, session.screen) {
+                    (None, _) => (
                         format!(
-                            "{} / {}★ placed",
-                            exp.board_budget_used(&session.defs),
-                            exp.tier_budget()
+                            "{hand_count} card{} · {} aura{}",
+                            if hand_count == 1 { "" } else { "s" },
+                            belt_slice.len(),
+                            if belt_slice.len() == 1 { "" } else { "s" }
                         ),
-                        OutworldUiButton::Fight,
+                        "DEPART".to_string(),
+                        format!("{} waits at D10", session.state.active_champion.name),
+                        OutworldUiButton::Depart,
+                        hand_count == 0,
                     ),
-                    ExpeditionPhase::PostBattle(_) | ExpeditionPhase::ShrineResolved { .. } => (
-                        "Continue".to_string(),
-                        "Open Route Map".to_string(),
-                        OutworldUiButton::ContinueAfterFight,
-                    ),
-                    ExpeditionPhase::MapChoice => (
-                        "Open Map".to_string(),
-                        "Pick Next Node".to_string(),
+                    (Some(exp), OutworldScreen::MapOverlay) => {
+                        let sel = session
+                            .selected_map_node
+                            .and_then(|id| exp.map.node(id));
+                        let above = sel
+                            .map(|n| format!("D{} · {}", n.depth, n.kind.short_label()))
+                            .unwrap_or_else(|| "Route Chart".to_string());
+                        let sub = sel
+                            .map(|n| format!("{}★ budget there", depth_tier_budget(n.depth)))
+                            .unwrap_or_else(|| "3★ budget at D1".to_string());
+                        (
+                            above,
+                            "MARCH".to_string(),
+                            sub,
+                            OutworldUiButton::MarchSelectedNode,
+                            false,
+                        )
+                    }
+                    (Some(exp), OutworldScreen::BattlePrep) => match &exp.phase {
+                        ExpeditionPhase::BattlePrep => (
+                            format!(
+                                "{} / {}★ placed",
+                                exp.board_budget_used(&session.defs),
+                                exp.tier_budget()
+                            ),
+                            "FIGHT".to_string(),
+                            "Resolve Combat".to_string(),
+                            OutworldUiButton::Fight,
+                            false,
+                        ),
+                        ExpeditionPhase::PostBattle(_) | ExpeditionPhase::ShrineResolved { .. } => (
+                            "Encounter Complete".to_string(),
+                            "CONTINUE".to_string(),
+                            "Open Route Map".to_string(),
+                            OutworldUiButton::ContinueAfterFight,
+                            false,
+                        ),
+                        ExpeditionPhase::MapChoice => (
+                            "Pick Next Node".to_string(),
+                            "OPEN MAP".to_string(),
+                            "Choose Fork".to_string(),
+                            OutworldUiButton::ToggleMapOverlay,
+                            false,
+                        ),
+                    },
+                    (Some(_), OutworldScreen::Outpost | OutworldScreen::RarityLadder) => (
+                        "Active Expedition".to_string(),
+                        "RESUME".to_string(),
+                        "Return to Route".to_string(),
                         OutworldUiButton::ToggleMapOverlay,
+                        false,
                     ),
-                },
-                (Some(_), OutworldScreen::Outpost | OutworldScreen::RarityLadder) => (
-                    "Resume".to_string(),
-                    "Return to Route".to_string(),
-                    OutworldUiButton::ToggleMapOverlay,
-                ),
-            };
+                };
 
-            tray.spawn((
-                Button,
-                cta_btn,
-                Node {
-                    width: Val::Px(220.0),
-                    height: Val::Px(96.0),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    row_gap: Val::Px(4.0),
-                    border: UiRect::all(Val::Px(2.0)),
-                    ..default()
-                },
-                BackgroundColor(BRASS),
-                BorderColor::all(PARCHMENT_TEXT),
-            ))
-            .with_children(|cta| {
-                cta.spawn(text_node(
-                    cta_label,
-                    fonts.font(&fonts.serif_bold, 24.0),
-                    DARK_INK,
+            tray.spawn(Node {
+                width: Val::Px(224.0),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                row_gap: Val::Px(6.0),
+                ..default()
+            })
+            .with_children(|cta_col| {
+                cta_col.spawn(text_node(
+                    cta_above,
+                    fonts.font(&fonts.serif_bold, 12.5),
+                    MUTED_TEXT,
                 ));
-                cta.spawn(text_node(
-                    cta_sub,
-                    fonts.font(&fonts.serif_regular, 13.0),
-                    DARK_INK,
+                cta_col
+                    .spawn((
+                        Button,
+                        cta_btn,
+                        Node {
+                            width: Val::Px(220.0),
+                            height: Val::Px(84.0),
+                            align_items: AlignItems::Center,
+                            justify_content: JustifyContent::Center,
+                            border: UiRect::all(Val::Px(2.0)),
+                            border_radius: BorderRadius::all(Val::Px(6.0)),
+                            ..default()
+                        },
+                        BackgroundColor(if cta_disabled {
+                            Color::srgba(0.35, 0.30, 0.22, 0.65)
+                        } else {
+                            BRASS
+                        }),
+                        BorderColor::all(if cta_disabled { BRASS_DIM } else { PARCHMENT_TEXT }),
+                    ))
+                    .with_children(|cta| {
+                        cta.spawn(text_node(
+                            cta_label,
+                            fonts.font(&fonts.serif_bold, 25.0),
+                            if cta_disabled { MUTED_TEXT } else { DARK_INK },
+                        ));
+                    });
+                cta_col.spawn(text_node(
+                    cta_below,
+                    fonts.font(&fonts.serif_regular, 12.0),
+                    MUTED_TEXT,
                 ));
             });
         });
@@ -1602,6 +1781,13 @@ fn spawn_bottom_tray(
 enum WalkStage {
     WaitOutpost,
     CaptureOutpost,
+    OpenChampionInspect,
+    CaptureChampionInspect,
+    CloseChampionInspect,
+    AuditDragFuse,
+    AuditCaptureDragFuse,
+    AuditRecruitKit,
+    AuditCaptureRecruitKit,
     DepartToMap,
     CaptureMap,
     EnterDepth1Prep,
@@ -1618,6 +1804,7 @@ enum WalkStage {
 #[derive(Resource)]
 struct OutworldWalkRunner {
     output_dir: PathBuf,
+    outpost_audit_only: bool,
     stage: WalkStage,
     wait_frames: u32,
     initial_stash_len: usize,
@@ -1632,8 +1819,10 @@ struct OutworldWalkRunner {
 
 impl OutworldWalkRunner {
     fn new(output_dir: PathBuf) -> Self {
+        let outpost_audit_only = std::env::var_os("OUTWORLD_OUTPOST_AUDIT").is_some();
         Self {
             output_dir,
+            outpost_audit_only,
             stage: WalkStage::WaitOutpost,
             wait_frames: 16,
             initial_stash_len: 0,
@@ -1651,7 +1840,8 @@ impl OutworldWalkRunner {
 fn drive_outworld_walk(
     mut commands: Commands,
     mut walk: ResMut<OutworldWalkRunner>,
-    session: Res<OutworldSession>,
+    mut session: ResMut<OutworldSession>,
+    mut outpost_ui: ResMut<outpost::OutpostUiState>,
     mut actions: MessageWriter<OutworldAction>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -1675,8 +1865,91 @@ fn drive_outworld_walk(
             commands
                 .spawn(Screenshot::primary_window())
                 .observe(save_to_disk(p));
-            walk.stage = WalkStage::DepartToMap;
-            walk.wait_frames = 12;
+            walk.stage = WalkStage::OpenChampionInspect;
+            walk.wait_frames = 10;
+        }
+        WalkStage::OpenChampionInspect => {
+            outpost_ui.champion_inspect = true;
+            session.dirty = true;
+            walk.stage = WalkStage::CaptureChampionInspect;
+            walk.wait_frames = 10;
+        }
+        WalkStage::CaptureChampionInspect => {
+            let p = walk.output_dir.join("champion_inspect.png");
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            walk.stage = WalkStage::CloseChampionInspect;
+            walk.wait_frames = 10;
+        }
+        WalkStage::CloseChampionInspect => {
+            outpost_ui.champion_inspect = false;
+            session.dirty = true;
+            walk.stage = if walk.outpost_audit_only {
+                WalkStage::AuditDragFuse
+            } else {
+                WalkStage::DepartToMap
+            };
+            walk.wait_frames = 8;
+        }
+        WalkStage::AuditDragFuse => {
+            // Stage active Drag-to-Fuse preview (★ Dual Wielder hovered over ★ Beastmaster -> Pack Leader Epic).
+            let pair: Option<(CardInstanceId, CardInstanceId, &'static str, Rarity)> = session
+                .state
+                .stash
+                .iter()
+                .find_map(|a| {
+                    session.state.stash.iter().find_map(|b| {
+                        session
+                            .state
+                            .preview_stash_fusion(a.id, b.id)
+                            .map(|(res, rar)| (a.id, b.id, res, rar))
+                    })
+                });
+            if let Some((a_id, b_id, res, rar)) = pair {
+                outpost_ui.drag = Some(outpost::OutpostDrag {
+                    source: outpost::DragSource::Stash(a_id),
+                    press_design: Vec2::new(558.0, 620.0),
+                    cursor_design: Vec2::new(620.0, 560.0),
+                    dragging: true,
+                    hovered_fuse_partner: Some((b_id, res, rar)),
+                    hovered_salvage: false,
+                    hovered_pack_slot: None,
+                    hovered_stash_area: false,
+                });
+                session.dirty = true;
+            }
+            walk.stage = WalkStage::AuditCaptureDragFuse;
+            walk.wait_frames = 10;
+        }
+        WalkStage::AuditCaptureDragFuse => {
+            let p = walk.output_dir.join("outpost_drag_fuse.png");
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            walk.stage = WalkStage::AuditRecruitKit;
+            walk.wait_frames = 10;
+        }
+        WalkStage::AuditRecruitKit => {
+            outpost_ui.drag = None;
+            // Salvage down to 3 cards so Recruit Kit `< 4` banner & Ink balance feedback appear.
+            while session.state.stash.len() > 3 {
+                let id = session.state.stash.last().unwrap().id;
+                let _ = session.state.salvage_stash_card(id);
+            }
+            assert!(session.state.recruit_kit_available());
+            outpost_ui.tooltip = Some(outpost::OutpostTooltip::SafeSlot);
+            session.dirty = true;
+            walk.stage = WalkStage::AuditCaptureRecruitKit;
+            walk.wait_frames = 10;
+        }
+        WalkStage::AuditCaptureRecruitKit => {
+            let p = walk.output_dir.join("outpost_recruit_kit.png");
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            eprintln!("outpost_audit_ok: captured outpost, champion_inspect, outpost_drag_fuse, outpost_recruit_kit");
+            walk.stage = WalkStage::ExitCountdown(18);
         }
         WalkStage::DepartToMap => {
             actions.write(OutworldAction::Depart);
