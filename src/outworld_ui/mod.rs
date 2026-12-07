@@ -11,6 +11,9 @@
 pub mod battle_prep;
 pub mod map_overlay;
 pub mod outpost;
+pub mod rarity_ladder;
+
+pub use rarity_ladder::RarityLadderShotConfig;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -31,11 +34,11 @@ use bevy::{
 };
 
 use crate::{
-    card_ui::{CardArtEngine, CardFonts},
+    card_ui::{CardArtEngine, CardFonts, CardPrintStyle},
     cards::{AuraId, CardDef, starter_cards},
     layout::{self, DESIGN_H, DESIGN_W, LANES},
     outworld::{
-        CardInstance, CardInstanceId, ExpeditionPhase, MAX_AURA_BELT, MAX_DEPART_PACK,
+        CardInstance, CardInstanceId, CardMark, ExpeditionPhase, MAX_AURA_BELT, MAX_DEPART_PACK,
         MAX_EXPEDITION_HP, MAX_HAND_SLOTS, NodeId, NodeKind, OutworldState, Rarity,
         SAFE_SLOT_INDEX, StackEdge, depth_tier_budget,
     },
@@ -124,6 +127,8 @@ impl Plugin for OutworldPlugin {
                 (
                     fit_outworld_stage,
                     drive_outworld_walk.run_if(resource_exists::<OutworldWalkRunner>),
+                    rarity_ladder::drive_rarity_ladder_shot
+                        .run_if(resource_exists::<rarity_ladder::RarityLadderRunner>),
                     handle_outworld_buttons,
                     outpost::handle_outpost_interactions,
                     apply_outworld_actions,
@@ -145,6 +150,7 @@ pub enum OutworldScreen {
     Outpost,
     MapOverlay,
     BattlePrep,
+    RarityLadder,
 }
 
 #[derive(Resource)]
@@ -279,13 +285,15 @@ struct CardTexKey {
     card_id: String,
     rarity: Rarity,
     is_true: bool,
+    mark: Option<CardMark>,
+    print_seed: u64,
     pwr: i32,
     hp: i32,
 }
 
 /// Caches rendered `arena_card_render` card faces for Outworld UI (`ImageNode`).
-/// Slice 2 upgrades `CardArtEngine` with Rarity pips, Portrait Forge finish, and Print Marks
-/// and all Outworld screens inherit the new art automatically through this single seam.
+/// Keyed by `(card_id, rarity, is_true, mark, print_seed, pwr, hp)` so instances with
+/// different rarity, Print Mark, True status, or print seed never collide.
 #[derive(Resource, Default)]
 pub struct OutworldCardTextureCache {
     textures: HashMap<CardTexKey, Handle<Image>>,
@@ -368,19 +376,42 @@ impl OutworldCardTextureCache {
         is_true: bool,
         stats: (i32, i32),
     ) -> Handle<Image> {
+        self.get_or_render_styled(
+            art,
+            images,
+            def,
+            CardPrintStyle {
+                rarity,
+                is_true,
+                mark: None,
+                print_seed: 0,
+            },
+            stats,
+        )
+    }
+
+    pub fn get_or_render_styled(
+        &mut self,
+        art: &CardArtEngine,
+        images: &mut Assets<Image>,
+        def: &CardDef,
+        style: CardPrintStyle,
+        stats: (i32, i32),
+    ) -> Handle<Image> {
         let (pwr, hp) = stats;
         let key = CardTexKey {
             card_id: def.name.to_string(),
-            rarity,
-            is_true,
+            rarity: style.rarity,
+            is_true: style.is_true,
+            mark: style.mark,
+            print_seed: style.print_seed,
             pwr,
             hp,
         };
         if let Some(handle) = self.textures.get(&key) {
             return handle.clone();
         }
-        let buffed = rarity != Rarity::Common || is_true;
-        let face = art.spawn_face(images, def, pwr, hp, buffed, is_true, None);
+        let face = art.spawn_face_styled(images, def, pwr, hp, false, style, None);
         let handle = face.image.clone();
         self.textures.insert(key, handle.clone());
         handle
@@ -394,8 +425,14 @@ impl OutworldCardTextureCache {
         card: &CardInstance,
     ) -> Option<Handle<Image>> {
         let def = defs.iter().find(|d| d.name == card.card_id)?;
-        let (pwr, hp) = card.effective_stats(def);
-        Some(self.get_or_render(art, images, def, card.rarity, card.is_true, (pwr, hp)))
+        let stats = card.effective_stats(def);
+        Some(self.get_or_render_styled(
+            art,
+            images,
+            def,
+            CardPrintStyle::from_instance(card),
+            stats,
+        ))
     }
 }
 
@@ -407,6 +444,7 @@ fn setup_outworld_ui(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     walk_cfg: Option<Res<OutworldWalkConfig>>,
+    ladder_cfg: Option<Res<RarityLadderShotConfig>>,
 ) {
     commands.spawn((
         Camera2d,
@@ -424,12 +462,17 @@ fn setup_outworld_ui(
     commands.insert_resource(fonts);
 
     let seed = walk_cfg.as_ref().map_or(0xA2E4_0036, |c| c.seed);
-    commands.insert_resource(OutworldSession::new(seed));
-
-    if let Some(cfg) = walk_cfg {
+    let mut session = OutworldSession::new(seed);
+    if let Some(cfg) = ladder_cfg {
+        session.screen = OutworldScreen::RarityLadder;
+        commands.insert_resource(rarity_ladder::RarityLadderRunner::new(
+            cfg.output_path.clone(),
+        ));
+    } else if let Some(cfg) = walk_cfg {
         let _ = std::fs::create_dir_all(&cfg.output_dir);
         commands.insert_resource(OutworldWalkRunner::new(cfg.output_dir.clone()));
     }
+    commands.insert_resource(session);
 
     commands
         .spawn((
@@ -589,9 +632,9 @@ fn apply_outworld_actions(
                             OutworldScreen::Outpost
                         }
                     }
-                    OutworldScreen::Outpost | OutworldScreen::BattlePrep => {
-                        OutworldScreen::MapOverlay
-                    }
+                    OutworldScreen::Outpost
+                    | OutworldScreen::BattlePrep
+                    | OutworldScreen::RarityLadder => OutworldScreen::MapOverlay,
                 };
             }
             OutworldAction::SelectMapNode(id) => {
@@ -781,6 +824,12 @@ fn rebuild_outworld_ui(
     commands.entity(root).despawn_related::<Children>();
 
     commands.entity(root).with_children(|parent| {
+        if session.screen == OutworldScreen::RarityLadder {
+            rarity_ladder::build_rarity_ladder_view(
+                parent, &session, &fonts, &art, &mut images, &mut cache,
+            );
+            return;
+        }
         spawn_top_hud(parent, &session, &fonts);
 
         // Middle viewport between Top HUD (58px) and Bottom Tray (224px) = 798px.
@@ -812,6 +861,7 @@ fn rebuild_outworld_ui(
                         mid, &session, &fonts, &art, &mut images, &mut cache,
                     );
                 }
+                OutworldScreen::RarityLadder => {}
             });
 
         spawn_bottom_tray(
@@ -1326,18 +1376,6 @@ fn spawn_bottom_tray(
                                             Pickable::IGNORE,
                                         ));
                                     }
-                                    let is_fusion = session
-                                        .def_named(&card.card_id)
-                                        .is_some_and(|d| d.is_combined());
-                                    outpost::spawn_card_craft_overlays(
-                                        s,
-                                        CARD_HAND_W,
-                                        CARD_HAND_H,
-                                        card.rarity,
-                                        is_fusion,
-                                        card.mark,
-                                        fonts,
-                                    );
                                     if is_safe {
                                         outpost::spawn_safe_lock_badge(s);
                                     }
@@ -1448,7 +1486,7 @@ fn spawn_bottom_tray(
                             false,
                         ),
                     },
-                    (Some(_), OutworldScreen::Outpost) => (
+                    (Some(_), OutworldScreen::Outpost | OutworldScreen::RarityLadder) => (
                         "Active Expedition".to_string(),
                         "RESUME".to_string(),
                         "Return to Route".to_string(),

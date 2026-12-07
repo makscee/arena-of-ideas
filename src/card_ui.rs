@@ -4,13 +4,17 @@ use std::time::SystemTime;
 
 use arena_card_render::aura::{CachedAuraChrome, bake_aura_chrome_cached};
 use arena_card_render::badges::{H, W};
-use arena_card_render::forge::{ForgeChain, ForgeMesh, ForgeReliefPlate, ForgeSession};
+use arena_card_render::forge::{
+    ForgeChain, ForgeMesh, ForgeReliefPlate, ForgeSession, apply_rarity_to_forge_chain,
+};
 use arena_card_render::frame::{
     CachedUnitChrome, bake_unit_chrome_cached, composite_unit_forge_into,
     composite_unit_recipe_into,
 };
 use arena_card_render::recipe::{PortraitRecipe, lint_recipe};
-use arena_card_render::schema::{AuraCardSpec, PaletteFile, PortraitScene, RichRun, UnitCardSpec};
+use arena_card_render::schema::{
+    AuraCardSpec, CardRarity, PaletteFile, PortraitScene, RichRun, UnitCardSpec,
+};
 use arena_card_render::text::FontPack;
 use arena_card_render::theme::UiTokens;
 use bevy::{
@@ -22,8 +26,49 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     cards::{AuraDef, AuraKind, CardDef},
+    outworld::{CardInstance, CardMark, Rarity, legendary_idea_note},
     rich_text::{self, Style},
 };
+
+/// Visual print metadata passed from `CardInstance` into `CardArtEngine` / `UnitCardSpec`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CardPrintStyle {
+    pub rarity: Rarity,
+    pub is_true: bool,
+    pub mark: Option<CardMark>,
+    pub print_seed: u64,
+}
+
+impl Default for CardPrintStyle {
+    fn default() -> Self {
+        Self {
+            rarity: Rarity::Common,
+            is_true: false,
+            mark: None,
+            print_seed: 0,
+        }
+    }
+}
+
+impl CardPrintStyle {
+    pub fn from_instance(card: &CardInstance) -> Self {
+        Self {
+            rarity: card.rarity,
+            is_true: card.is_true,
+            mark: card.mark,
+            print_seed: card.print_seed,
+        }
+    }
+}
+
+pub fn to_render_rarity(rarity: Rarity) -> CardRarity {
+    match rarity {
+        Rarity::Common => CardRarity::Common,
+        Rarity::Rare => CardRarity::Rare,
+        Rarity::Epic => CardRarity::Epic,
+        Rarity::Legendary => CardRarity::Legendary,
+    }
+}
 
 pub const CARD_TEX_W: u32 = W as u32;
 pub const CARD_TEX_H: u32 = H as u32;
@@ -133,8 +178,232 @@ fn dummy_scene(recipe: &PortraitRecipe) -> PortraitScene {
     }
 }
 
-fn to_rich_runs(def: &CardDef, awoken: bool, copied: Option<&CopiedIdea>) -> Vec<RichRun> {
-    let source = copied.map_or_else(|| def.idea_text_for(awoken), |c| c.text.as_str());
+/// Increments the first ASCII decimal integer inside `s` by `1`, returning `(prefix, bumped, suffix)`.
+fn bump_first_int(s: &str) -> Option<(String, String, String)> {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            let val: u32 = s[start..i].parse().ok()?;
+            return Some((
+                s[..start].to_string(),
+                (val + 1).to_string(),
+                s[i..].to_string(),
+            ));
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Increments a summon stat pair `A/B` -> `(A+1)/(B+1)` (e.g. `1/1` -> `2/2`, `3/2` -> `4/3`).
+fn bump_stat_pair(s: &str) -> Option<(String, String, String)> {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let a_start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            let a_end = i;
+            if i < bytes.len() && bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() {
+                let b_start = i + 1;
+                i = b_start;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                let a: u32 = s[a_start..a_end].parse().ok()?;
+                let b: u32 = s[b_start..i].parse().ok()?;
+                return Some((
+                    s[..a_start].to_string(),
+                    format!("{}/{}", a + 1, b + 1),
+                    s[i..].to_string(),
+                ));
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+/// Increments a signed buff pair `+A/+B` (highest stat +1, ties -> PWR) matching `apply_legendary_idea_bump`.
+fn bump_buff_pair(s: &str) -> Option<(String, String, String)> {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i + 4 < bytes.len() {
+        if bytes[i] == b'+' && bytes[i + 1].is_ascii_digit() {
+            let start = i;
+            i += 1;
+            let a_start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            let a_end = i;
+            if i + 2 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'+' && bytes[i + 2].is_ascii_digit() {
+                let b_start = i + 2;
+                i = b_start;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                let a: u32 = s[a_start..a_end].parse().ok()?;
+                let b: u32 = s[b_start..i].parse().ok()?;
+                let (na, nb) = if a >= b { (a + 1, b) } else { (a, b + 1) };
+                return Some((
+                    s[..start].to_string(),
+                    format!("+{na}/+{nb}"),
+                    s[i..].to_string(),
+                ));
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+fn split_with_legendary_highlight(
+    base: &RichRun,
+    prefix: String,
+    bumped: String,
+    suffix: String,
+    out: &mut Vec<RichRun>,
+) {
+    if !prefix.is_empty() {
+        out.push(RichRun {
+            t: prefix,
+            style: base.style.clone(),
+            color: base.color.clone(),
+        });
+    }
+    out.push(RichRun {
+        t: bumped,
+        style: "legendary".to_string(),
+        color: base.color.clone(),
+    });
+    if !suffix.is_empty() {
+        out.push(RichRun {
+            t: suffix,
+            style: base.style.clone(),
+            color: base.color.clone(),
+        });
+    }
+}
+
+/// Applies the visual Legendary `+1` primary idea number override/patch directly onto the
+/// card's rendered `RichRun` list, highlighting the bumped number in burnished gold on parchment
+/// (or appending a compact `✦ <note>` patch line for non-numeric cards like Captain/Mimic/Reaper).
+fn apply_legendary_runs(def: &CardDef, runs: Vec<RichRun>) -> Vec<RichRun> {
+    let mut patched = false;
+    let mut out = Vec::with_capacity(runs.len() + 3);
+
+    for run in runs {
+        if patched {
+            out.push(run);
+            continue;
+        }
+        // 1. Dual Wielder: "Strikes twice." -> "Strikes 3 times." (True: "3" -> "4")
+        if def.name == "Dual Wielder" {
+            if let Some(pos) = run.t.find("twice") {
+                let prefix = run.t[..pos].to_string();
+                let suffix = run.t[pos + "twice".len()..].to_string();
+                split_with_legendary_highlight(&run, prefix, "3 times".to_string(), suffix, &mut out);
+                patched = true;
+                continue;
+            }
+            if let Some((p, b, s)) = bump_first_int(&run.t) {
+                split_with_legendary_highlight(&run, p, b, s, &mut out);
+                patched = true;
+                continue;
+            }
+        }
+        // 2. Lane aura charge bump (`◈ SHIELD ×2` -> `×3`, `◈ THORNS ×2` -> `×3`, `◈ HEX ×1` -> `×2`)
+        // Keep `×N` together as one atomic highlighted token so `×` and `N` never wrap across lines!
+        if run.style == "aura"
+            && let Some(mul_pos) = run.t.find('×')
+        {
+            let after = &run.t[mul_pos + '×'.len_utf8()..];
+            if let Some((p, b, s)) = bump_first_int(after) {
+                let prefix = run.t[..mul_pos].to_string();
+                let bumped = format!("×{p}{b}");
+                split_with_legendary_highlight(&run, prefix, bumped, s, &mut out);
+                patched = true;
+                continue;
+            }
+        }
+        // 3. Damage / Steal / Face-reduction numeric bump
+        if run.style == "damage"
+            && matches!(
+                def.name,
+                "Archer" | "Battle Mage" | "Berserker" | "Vampire" | "Runeguard" | "Doombringer"
+            )
+            && let Some((p, b, s)) = bump_first_int(&run.t)
+        {
+            split_with_legendary_highlight(&run, p, b, s, &mut out);
+            patched = true;
+            continue;
+        }
+        // 4. Buff numeric bump (`+1/+2` -> `+1/+3`, `+1 PWR` -> `+2 PWR`)
+        if run.style == "power"
+            && matches!(def.name, "Squire" | "Bannerman" | "Treant" | "Cultist")
+        {
+            if let Some((p, b, s)) = bump_buff_pair(&run.t) {
+                split_with_legendary_highlight(&run, p, b, s, &mut out);
+                patched = true;
+                continue;
+            }
+            if let Some((p, b, s)) = bump_first_int(&run.t) {
+                split_with_legendary_highlight(&run, p, b, s, &mut out);
+                patched = true;
+                continue;
+            }
+        }
+        // 5. Summon token stats (`1/1 Wolf` -> `2/2`, `3/2 Dragon` -> `4/3`, `2/2 Skeleton` -> `3/3`)
+        if matches!(
+            def.name,
+            "Lich" | "Necromancer" | "Beastmaster" | "Pack Leader" | "Dragon Egg" | "Plague Drake"
+        ) && let Some((p, b, s)) = bump_stat_pair(&run.t)
+        {
+            split_with_legendary_highlight(&run, p, b, s, &mut out);
+            patched = true;
+            continue;
+        }
+        // 6. Apprentice True (`up to 2 gained` -> `up to 3 gained`) / Doombringer (`max N`)
+        if matches!(def.name, "Apprentice" | "Doombringer")
+            && (run.t.contains("up to ") || run.t.contains("max "))
+            && let Some((p, b, s)) = bump_first_int(&run.t)
+        {
+            split_with_legendary_highlight(&run, p, b, s, &mut out);
+            patched = true;
+            continue;
+        }
+        out.push(run);
+    }
+
+    // Non-numeric cards (Captain, Mimic, Reaper, base Apprentice): clean compact gold patch line
+    if !patched {
+        let note = legendary_idea_note(def.name);
+        out.push(RichRun {
+            t: format!("\n✦ {note}"),
+            style: "legendary".to_string(),
+            color: Some("gold".to_string()),
+        });
+    }
+    out
+}
+
+fn to_rich_runs(
+    def: &CardDef,
+    is_true: bool,
+    rarity: Rarity,
+    copied: Option<&CopiedIdea>,
+) -> Vec<RichRun> {
+    let source = copied.map_or_else(|| def.idea_text_for(is_true), |c| c.text.as_str());
     let parsed = rich_text::parse(source);
     let mut out = Vec::with_capacity(parsed.len() + 2);
     for r in parsed {
@@ -160,6 +429,9 @@ fn to_rich_runs(def: &CardDef, awoken: bool, copied: Option<&CopiedIdea>) -> Vec
             color: Some(def.primary.id().to_string()),
         });
     }
+    if copied.is_none() && rarity == Rarity::Legendary {
+        out = apply_legendary_runs(def, out);
+    }
     if let Some(c) = copied {
         let how = if c.inherited {
             "Inherited from"
@@ -180,7 +452,7 @@ fn build_unit_spec(
     pwr: i32,
     hp: i32,
     pwr_buffed: bool,
-    awoken: bool,
+    style: CardPrintStyle,
     copied: Option<&CopiedIdea>,
 ) -> UnitCardSpec {
     let lineage = def.lineage.and_then(|l| {
@@ -192,19 +464,14 @@ fn build_unit_spec(
     } else {
         None
     };
-    let name = if awoken {
+    let name = if style.is_true {
         format!("★ {}", def.name)
     } else {
         def.name.to_string()
     };
-    let mut idea = to_rich_runs(def, awoken, copied);
-    if awoken && copied.is_none() {
-        idea.push(RichRun {
-            t: format!("\n★ AWOKEN · {}★ tier cost", def.tier.num()),
-            style: "power".to_string(),
-            color: Some("gold".to_string()),
-        });
-    }
+    let idea = to_rich_runs(def, style.is_true, style.rarity, copied);
+    let legendary_note = (style.rarity == Rarity::Legendary)
+        .then(|| legendary_idea_note(def.name).to_string());
     UnitCardSpec {
         id: def.recipe_id.to_string(),
         name,
@@ -214,12 +481,17 @@ fn build_unit_spec(
         tier: def.tier.roman().to_string(),
         pwr: pwr.clamp(0, 99) as u8,
         hp: hp.clamp(0, 99) as u8,
-        pwr_buffed: pwr_buffed || awoken,
+        pwr_buffed,
         author: Some(def.author.to_string()),
         portrait: def.recipe_id.to_string(),
         seed_offset: def.paper_seed,
         default_seam: 0,
         seam_angle_deg,
+        rarity: to_render_rarity(style.rarity),
+        is_true: style.is_true && copied.is_none(),
+        mark: style.mark.map(|m| m.label().to_string()),
+        print_seed: style.print_seed,
+        legendary_note,
         idea,
     }
 }
@@ -357,7 +629,14 @@ impl CardArtEngine {
     /// Bakes a preview card's chrome once for the In-Game Forge card slot.
     pub fn bake_preview_chrome(&self, def: &CardDef) -> CachedUnitChrome {
         let recipe = self.recipe_for(def.recipe_id);
-        let spec = build_unit_spec(def, def.pwr as i32, def.hp as i32, false, false, None);
+        let spec = build_unit_spec(
+            def,
+            def.pwr as i32,
+            def.hp as i32,
+            false,
+            CardPrintStyle::default(),
+            None,
+        );
         let fonts = self.fonts();
         bake_unit_chrome_cached(
             &spec,
@@ -432,20 +711,21 @@ impl CardArtEngine {
             .clone()
     }
 
-    /// Bakes a card's 640×896 chrome + initial portrait into a new Bevy `Image`.
+    /// Bakes a card's 640×896 chrome + initial portrait into a new Bevy `Image` with full
+    /// Outworld Rarity, True crest, Print Mark seal, and deterministic `print_seed` craft ladder.
     #[allow(clippy::too_many_arguments)]
-    pub fn spawn_face(
+    pub fn spawn_face_styled(
         &self,
         images: &mut Assets<Image>,
         def: &CardDef,
         pwr: i32,
         hp: i32,
         pwr_buffed: bool,
-        awoken: bool,
+        style: CardPrintStyle,
         copied: Option<&CopiedIdea>,
     ) -> RenderedCardFace {
         let recipe = self.recipe_for(def.recipe_id);
-        let spec = build_unit_spec(def, pwr, hp, pwr_buffed, awoken, copied);
+        let spec = build_unit_spec(def, pwr, hp, pwr_buffed, style, copied);
         let fonts = self.fonts();
         let chrome = bake_unit_chrome_cached(
             &spec,
@@ -456,7 +736,9 @@ impl CardArtEngine {
             recipe.seed as f32 * 0.01,
         );
         let mut rgba = chrome.base_rgba.clone();
-        let forge_chain = self.forge_chain_for(def.recipe_id);
+        let forge_chain = self
+            .forge_chain_for(def.recipe_id)
+            .map(|c| apply_rarity_to_forge_chain(&c, spec.rarity, spec.print_seed));
         let mut forge_session = forge_chain.as_ref().map(|c| self.make_forge_session(c));
         if let (Some(chain), Some(session)) = (forge_chain.as_ref(), forge_session.as_mut()) {
             let portrait = Self::render_forge_tilted(session, chain, [0.0, 0.0], 0.0);
@@ -495,6 +777,46 @@ impl CardArtEngine {
         }
     }
 
+    /// Bakes a `CardInstance`'s 640×896 face with effective stats, Rarity, True crest,
+    /// Print Mark seal, and Legendary primary-number patch.
+    #[allow(dead_code)] // public CardInstance helper used by tests and downstream UI slices
+    pub fn spawn_face_for_instance(
+        &self,
+        images: &mut Assets<Image>,
+        def: &CardDef,
+        card: &CardInstance,
+    ) -> RenderedCardFace {
+        let (pwr, hp) = card.effective_stats(def);
+        self.spawn_face_styled(
+            images,
+            def,
+            pwr,
+            hp,
+            false,
+            CardPrintStyle::from_instance(card),
+            None,
+        )
+    }
+
+    /// Bakes a card's 640×896 chrome + initial portrait into a new Bevy `Image`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_face(
+        &self,
+        images: &mut Assets<Image>,
+        def: &CardDef,
+        pwr: i32,
+        hp: i32,
+        pwr_buffed: bool,
+        awoken: bool,
+        copied: Option<&CopiedIdea>,
+    ) -> RenderedCardFace {
+        let style = CardPrintStyle {
+            is_true: awoken,
+            ..Default::default()
+        };
+        self.spawn_face_styled(images, def, pwr, hp, pwr_buffed, style, copied)
+    }
+
     /// Re-bakes chrome when stats, buffs, copied idea, or hot-reloaded recipes change.
     #[allow(clippy::too_many_arguments)]
     pub fn rebake_face(
@@ -510,8 +832,29 @@ impl CardArtEngine {
         tilt: [f32; 2],
         time_s: f32,
     ) {
+        let style = CardPrintStyle {
+            rarity: match face.spec.rarity {
+                CardRarity::Common => Rarity::Common,
+                CardRarity::Rare => Rarity::Rare,
+                CardRarity::Epic => Rarity::Epic,
+                CardRarity::Legendary => Rarity::Legendary,
+            },
+            is_true: awoken,
+            mark: face.spec.mark.as_deref().and_then(|s| match s {
+                "FRUGAL" => Some(CardMark::Frugal),
+                "LEECH" => Some(CardMark::Leech),
+                "STURDY" => Some(CardMark::Sturdy),
+                "VOLATILE" => Some(CardMark::Volatile),
+                "HONED" => Some(CardMark::Honed),
+                _ => None,
+            }),
+            print_seed: face.spec.print_seed,
+        };
         face.recipe = self.recipe_for(def.recipe_id);
-        face.forge_chain = self.forge_chain_for(def.recipe_id);
+        face.spec = build_unit_spec(def, pwr, hp, pwr_buffed, style, copied);
+        face.forge_chain = self
+            .forge_chain_for(def.recipe_id)
+            .map(|c| apply_rarity_to_forge_chain(&c, face.spec.rarity, face.spec.print_seed));
         if let Some(chain) = face.forge_chain.as_ref() {
             let needs_new = face.forge_session.is_none()
                 || chain.subject.mesh_path.is_some()
@@ -522,7 +865,6 @@ impl CardArtEngine {
         } else {
             face.forge_session = None;
         }
-        face.spec = build_unit_spec(def, pwr, hp, pwr_buffed, awoken, copied);
         let fonts = self.fonts();
         face.chrome = bake_unit_chrome_cached(
             &face.spec,

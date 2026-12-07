@@ -20,7 +20,7 @@ use bevy::{prelude::*, text::LineBreak, ui::UiGlobalTransform};
 
 use crate::{
     board::{PEEK, SHOWN_BURIED},
-    card_ui::{CardArtEngine, CardFonts},
+    card_ui::{CardArtEngine, CardFonts, CardPrintStyle},
     cards::{AuraId, AuraKind, CardColor, CardDef, aura},
     layout::{self, DESIGN_H, DESIGN_W, LANES},
     outworld::{
@@ -51,7 +51,6 @@ const WELL_BG: Color = Color::srgba(0.025, 0.021, 0.032, 0.95);
 const BRASS_HI: Color = Color::srgb(0.90, 0.80, 0.59);
 const INK_BLUE: Color = Color::srgb(0.49, 0.56, 0.85);
 const PARCHMENT_SEAL_BG: Color = Color::srgb(0.925, 0.894, 0.820);
-const PARCHMENT_SEAL_INK: Color = Color::srgb(0.431, 0.165, 0.118);
 
 pub fn card_color_dot(c: CardColor) -> Color {
     match c {
@@ -444,80 +443,6 @@ pub fn spawn_safe_lock_badge(parent: &mut ChildSpawnerCommands) {
                 BackgroundColor(DARK_INK),
             ));
         });
-}
-
-/// Renders subtle flanking WoW rarity diamond pips on the Tier divider bar + optional Print Mark seal
-/// on a rendered `0.84×` or `0.55×` card (`Pickable::IGNORE` so pointer hit-tests pass through).
-pub fn spawn_card_craft_overlays(
-    parent: &mut ChildSpawnerCommands,
-    card_w: f32,
-    card_h: f32,
-    rarity: Rarity,
-    is_fusion: bool,
-    mark: Option<CardMark>,
-    fonts: &CardFonts,
-) {
-    let rc = rarity_color(rarity);
-    let pip_y = card_h * (5.065 / 8.97);
-    let sm_sz = (card_w * 0.042).max(5.5);
-    let lg_sz = (card_w * 0.060).max(7.5);
-
-    let spawn_pip = |p: &mut ChildSpawnerCommands, x_frac: f32, sz: f32| {
-        let cx = card_w * x_frac;
-        p.spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(cx - sz * 0.5),
-                top: Val::Px(pip_y - sz * 0.5),
-                width: Val::Px(sz),
-                height: Val::Px(sz),
-                border: UiRect::all(Val::Px(1.0)),
-                ..default()
-            },
-            BackgroundColor(rc),
-            BorderColor::all(Color::srgb(0.04, 0.03, 0.05)),
-            UiTransform::from_rotation(Rot2::FRAC_PI_4),
-            Pickable::IGNORE,
-        ));
-    };
-
-    if is_fusion {
-        spawn_pip(parent, 2.52 / 6.4, lg_sz);
-        spawn_pip(parent, 3.88 / 6.4, lg_sz);
-    } else {
-        spawn_pip(parent, 1.96 / 6.4, sm_sz);
-        spawn_pip(parent, 2.38 / 6.4, lg_sz);
-        spawn_pip(parent, 4.02 / 6.4, lg_sz);
-        spawn_pip(parent, 4.44 / 6.4, sm_sz);
-    }
-
-    if let Some(m) = mark {
-        let font_sz = if card_w > 150.0 { 9.5 } else { 7.5 };
-        let pad_x = if card_w > 150.0 { 5.0 } else { 3.5 };
-        parent
-            .spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    right: Val::Px(if card_w > 150.0 { 10.0 } else { 5.0 }),
-                    bottom: Val::Px(if card_w > 150.0 { 11.0 } else { 20.0 }),
-                    padding: UiRect::axes(Val::Px(pad_x), Val::Px(2.0)),
-                    border: UiRect::all(Val::Px(1.2)),
-                    border_radius: BorderRadius::all(Val::Px(2.5)),
-                    ..default()
-                },
-                BackgroundColor(PARCHMENT_SEAL_BG),
-                BorderColor::all(PARCHMENT_SEAL_INK),
-                UiTransform::from_rotation(Rot2::radians(-0.08)),
-                Pickable::IGNORE,
-            ))
-            .with_children(|s| {
-                s.spawn(text_node(
-                    m.label(),
-                    fonts.font(&fonts.serif_bold, font_sz),
-                    PARCHMENT_SEAL_INK,
-                ));
-            });
-    }
 }
 
 /// Renders a crisp small geometric rarity diamond (`sz × sz`, rotated 45°).
@@ -1131,9 +1056,6 @@ fn build_stash_and_scout_view(
                                 let is_fuse_partner = fuse_preview.is_some();
                                 let is_hovered_partner = hovered_fuse
                                     .is_some_and(|(pid, _, _)| pid == card.id);
-                                let is_fusion = session
-                                    .def_named(&card.card_id)
-                                    .is_some_and(|d| d.is_combined());
 
                                 let border_col = if is_hovered_partner {
                                     BRASS_HI
@@ -1195,16 +1117,6 @@ fn build_stash_and_scout_view(
                                             Pickable::IGNORE,
                                         ));
                                     }
-
-                                    spawn_card_craft_overlays(
-                                        cbox,
-                                        CARD_BOARD_W,
-                                        CARD_BOARD_H,
-                                        card.rarity,
-                                        is_fusion,
-                                        card.mark,
-                                        fonts,
-                                    );
 
                                     // Compatible True fusion partner indicator or active Fusion Preview chip!
                                     if let Some((result_name, result_rarity)) = fuse_preview {
@@ -2023,12 +1935,16 @@ fn build_champion_inspect_view(
 
                         if let Some(def) = defs_map.get(unit.card_id.as_str()).copied() {
                             let spec = unit.to_unit_spec(def);
-                            let tex = cache.get_or_render(
+                            let tex = cache.get_or_render_styled(
                                 art,
                                 images,
                                 def,
-                                unit.rarity,
-                                unit.is_true,
+                                CardPrintStyle {
+                                    rarity: unit.rarity,
+                                    is_true: unit.is_true,
+                                    mark: unit.mark,
+                                    print_seed: (lane as u64 + 1) * 97 + idx as u64,
+                                },
                                 (spec.pwr, spec.hp),
                             );
                             stage
@@ -2074,17 +1990,6 @@ fn build_champion_inspect_view(
                                         },
                                         Pickable::IGNORE,
                                     ));
-                                    if !is_buried {
-                                        spawn_card_craft_overlays(
-                                            c,
-                                            CARD_BOARD_W,
-                                            CARD_BOARD_H,
-                                            unit.rarity,
-                                            def.is_combined(),
-                                            unit.mark,
-                                            fonts,
-                                        );
-                                    }
                                 });
                         }
                     }
@@ -2481,9 +2386,6 @@ pub fn spawn_outpost_overlay(
         if let Some(card) = card_opt
             && let Some(tex) = cache.get_or_render_instance(art, images, &session.defs, card)
         {
-            let is_fusion = session
-                .def_named(&card.card_id)
-                .is_some_and(|d| d.is_combined());
             parent
                 .spawn((
                     OutpostDragGhost,
@@ -2514,15 +2416,6 @@ pub fn spawn_outpost_overlay(
                         },
                         Pickable::IGNORE,
                     ));
-                    spawn_card_craft_overlays(
-                        ghost,
-                        card_w,
-                        card_h,
-                        card.rarity,
-                        is_fusion,
-                        card.mark,
-                        fonts,
-                    );
                 });
         }
         return;
