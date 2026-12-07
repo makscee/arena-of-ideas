@@ -63,6 +63,10 @@ pub fn build_battle_prep_body(
     let budget_limit = exp.tier_budget();
     let hand_count = exp.hand_count();
     let in_prep = exp.phase == ExpeditionPhase::BattlePrep;
+    let enemy_defeated = matches!(
+        &exp.phase,
+        ExpeditionPhase::PostBattle(r) if r.outcome == crate::battle::Outcome::Victory
+    );
 
     // Preview target lane when a Hand card or Belt lane-aura is selected/dragged.
     let carried_card: Option<(&CardInstance, &CardDef, u32)> = if in_prep {
@@ -181,7 +185,9 @@ pub fn build_battle_prep_body(
                                     cache.get_or_render_instance(art, images, &session.defs, &tmp)
                                 {
                                     let mut img = ImageNode::new(tex);
-                                    if !is_front {
+                                    if enemy_defeated {
+                                        img.color = Color::srgba(0.56, 0.54, 0.52, 0.52);
+                                    } else if !is_front {
                                         img.color = Color::srgb(0.74, 0.74, 0.77);
                                     }
                                     stage.spawn((
@@ -1057,7 +1063,57 @@ fn build_right_gutter(
                 None
             };
 
-            if let Some((lane_num, name, dmg)) = open_strike {
+            if let ExpeditionPhase::PostBattle(report) = &exp.phase {
+                tac.spawn(text_node(
+                    "COMBAT RESOLVED",
+                    fonts.font(&fonts.serif_bold, 14.0),
+                    EMERALD_ACCENT,
+                ));
+                tac.spawn(text_node(
+                    format!(
+                        "{:?} · HP {}/{MAX_EXPEDITION_HP}",
+                        report.outcome, report.hp_after
+                    ),
+                    fonts.font(&fonts.serif_bold, 15.0),
+                    PARCHMENT_TEXT,
+                ));
+                tac.spawn(text_node(
+                    format!(
+                        "{} survived · {} lost",
+                        report.survivors.len(),
+                        report.destroyed.len()
+                    ),
+                    fonts.font(&fonts.serif_regular, 14.0),
+                    MUTED_TEXT,
+                ));
+                if !report.loot_added.is_empty() {
+                    let names = report
+                        .loot_added
+                        .iter()
+                        .map(|c| format!("{} ({})", c.card_id, c.rarity.label()))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    tac.spawn(text_node(
+                        format!("Loot: {names}"),
+                        fonts.font(&fonts.serif_regular, 13.5),
+                        BRASS,
+                    ));
+                }
+                if report.bonus_ink > 0 {
+                    tac.spawn(text_node(
+                        format!("+{} Ink earned", report.bonus_ink),
+                        fonts.font(&fonts.serif_bold, 13.5),
+                        BRASS,
+                    ));
+                }
+                if let Some(a) = &report.bonus_aura {
+                    tac.spawn(text_node(
+                        format!("+{} Aura gained", aura(a.aura).name),
+                        fonts.font(&fonts.serif_bold, 13.5),
+                        EMERALD_ACCENT,
+                    ));
+                }
+            } else if let Some((lane_num, name, dmg)) = open_strike {
                 tac.spawn(text_node(
                     format!("LANE {lane_num} OPEN"),
                     fonts.font(&fonts.serif_bold, 14.0),

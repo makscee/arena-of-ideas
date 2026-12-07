@@ -150,7 +150,7 @@ pub fn build_rarity_ladder_view(
             false,
             None,
             101,
-            "COMMON",
+            "◆ COMMON ◆",
             "1 / 2 · base",
             "weathered matte · dusty dither",
         ),
@@ -161,7 +161,7 @@ pub fn build_rarity_ladder_view(
             false,
             None,
             202,
-            "RARE",
+            "◆ RARE ◆",
             "+1 HP · 1 / 3",
             "crisp dither · silver rim light",
         ),
@@ -172,7 +172,7 @@ pub fn build_rarity_ladder_view(
             false,
             None,
             303,
-            "EPIC",
+            "◆ EPIC ◆",
             "+1 / +1 · 2 / 3",
             "fine stipple · velvet violet bloom",
         ),
@@ -183,7 +183,7 @@ pub fn build_rarity_ladder_view(
             false,
             None,
             404,
-            "LEGENDARY",
+            "◆ LEGENDARY ◆",
             "+1 / +1 · SHIELD ×3",
             "clipped god-rays · gold-leaf sheen",
         ),
@@ -208,7 +208,7 @@ pub fn build_rarity_ladder_view(
             false,
             None,
             606,
-            "RARE · COBALT",
+            "◆ RARE · COBALT ◆",
             "Cobalt · blue pips",
             "+1 HP · 2 / 4",
         ),
@@ -219,7 +219,7 @@ pub fn build_rarity_ladder_view(
             false,
             None,
             707,
-            "EPIC · VIOLET",
+            "◆ EPIC · VIOLET ◆",
             "Violet · purple pips",
             "+1 / +1 · 3 / 4",
         ),
@@ -230,7 +230,7 @@ pub fn build_rarity_ladder_view(
             false,
             None,
             808,
-            "LEGENDARY · CRIMSON",
+            "◆ LEGENDARY · CRIMSON ◆",
             "Crimson · orange pips",
             "+1 / +1 · Strikes 3 times.",
         ),
@@ -241,7 +241,7 @@ pub fn build_rarity_ladder_view(
             false,
             Some(CardMark::Leech),
             909,
-            "RARE · LEECH",
+            "◆ RARE · LEECH ◆",
             "Violet · LEECH seal",
             "+1 Expedition HP on kill",
         ),
@@ -252,7 +252,7 @@ pub fn build_rarity_ladder_view(
             false,
             Some(CardMark::Frugal),
             1010,
-            "FUSION · FRUGAL",
+            "◆ FUSION · FRUGAL ◆",
             "Tier III · 5 / 8 · 3/3 Skeleton",
             "Legendary + FRUGAL seal",
         ),
@@ -523,6 +523,49 @@ pub fn build_rarity_ladder_view(
                                     fonts,
                                     &fonts.serif_regular,
                                     12.0,
+                                    MUTED_TEXT,
+                                );
+                            });
+                    }
+                    right.spawn(Node {
+                        height: Val::Px(8.0),
+                        ..default()
+                    });
+                    spawn_ui_text(
+                        right,
+                        "DROP ODDS · C / R / E / L",
+                        fonts,
+                        &fonts.serif_bold,
+                        12.5,
+                        BRASS,
+                    );
+                    for (label, rates) in [
+                        ("Skirmish", "88% · 10.5% · 1.45% · 0.05%"),
+                        ("Shadow", "66% · 26% · 7.7% · 0.3%"),
+                        ("Elite", "35% · 46% · 18% · 1.0%"),
+                        ("Champion", "10% · 35% · 52% · 3.0%"),
+                    ] {
+                        right
+                            .spawn(Node {
+                                flex_direction: FlexDirection::Column,
+                                row_gap: Val::Px(1.0),
+                                ..default()
+                            })
+                            .with_children(|row| {
+                                spawn_ui_text(
+                                    row,
+                                    label,
+                                    fonts,
+                                    &fonts.serif_bold,
+                                    11.5,
+                                    PARCHMENT_TEXT,
+                                );
+                                spawn_ui_text(
+                                    row,
+                                    rates,
+                                    fonts,
+                                    &fonts.serif_regular,
+                                    11.0,
                                     MUTED_TEXT,
                                 );
                             });

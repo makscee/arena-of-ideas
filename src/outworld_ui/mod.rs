@@ -25,6 +25,7 @@ use arena_card_render::{
 use bevy::{
     app::AppExit,
     asset::RenderAssetUsages,
+    diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin},
     prelude::*,
     render::{
         render_resource::{Extent3d, TextureDimension, TextureFormat},
@@ -1805,6 +1806,7 @@ enum WalkStage {
 struct OutworldWalkRunner {
     output_dir: PathBuf,
     outpost_audit_only: bool,
+    shadow_audit_only: bool,
     stage: WalkStage,
     wait_frames: u32,
     initial_stash_len: usize,
@@ -1815,14 +1817,17 @@ struct OutworldWalkRunner {
     captured_midrun_map: bool,
     captured_lifted_prep: bool,
     pending_archer_lane: usize,
+    perf_samples: Vec<(&'static str, f64, f64)>,
 }
 
 impl OutworldWalkRunner {
     fn new(output_dir: PathBuf) -> Self {
         let outpost_audit_only = std::env::var_os("OUTWORLD_OUTPOST_AUDIT").is_some();
+    let shadow_audit_only = std::env::var_os("OUTWORLD_SHADOW_AUDIT").is_some();
         Self {
             output_dir,
             outpost_audit_only,
+            shadow_audit_only,
             stage: WalkStage::WaitOutpost,
             wait_frames: 16,
             initial_stash_len: 0,
@@ -1833,6 +1838,7 @@ impl OutworldWalkRunner {
             captured_midrun_map: false,
             captured_lifted_prep: false,
             pending_archer_lane: 0,
+            perf_samples: Vec::new(),
         }
     }
 }
@@ -1842,6 +1848,7 @@ fn drive_outworld_walk(
     mut walk: ResMut<OutworldWalkRunner>,
     mut session: ResMut<OutworldSession>,
     mut outpost_ui: ResMut<outpost::OutpostUiState>,
+    diagnostics: Res<DiagnosticsStore>,
     mut actions: MessageWriter<OutworldAction>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -1849,6 +1856,16 @@ fn drive_outworld_walk(
         walk.wait_frames -= 1;
         return;
     }
+
+    let sample_perf = |diag: &DiagnosticsStore| -> Option<(f64, f64)> {
+        let fps = diag
+            .get(&FrameTimeDiagnosticsPlugin::FPS)
+            .and_then(|d| d.smoothed())?;
+        let ms = diag
+            .get(&FrameTimeDiagnosticsPlugin::FRAME_TIME)
+            .and_then(|d| d.smoothed())?;
+        Some((fps, ms))
+    };
 
     match walk.stage {
         WalkStage::WaitOutpost => {
@@ -1861,6 +1878,9 @@ fn drive_outworld_walk(
             walk.wait_frames = 4;
         }
         WalkStage::CaptureOutpost => {
+            if let Some((fps, ms)) = sample_perf(&diagnostics) {
+                walk.perf_samples.push(("outpost", fps, ms));
+            }
             let p = walk.output_dir.join("outpost.png");
             commands
                 .spawn(Screenshot::primary_window())
@@ -1957,10 +1977,29 @@ fn drive_outworld_walk(
             walk.wait_frames = 14;
         }
         WalkStage::CaptureMap => {
+            if let Some((fps, ms)) = sample_perf(&diagnostics) {
+                walk.perf_samples.push(("map_overlay", fps, ms));
+            }
             assert_eq!(session.screen, OutworldScreen::MapOverlay);
             let exp = session.state.expedition.as_ref().expect("departed");
             assert_eq!(exp.hp, MAX_EXPEDITION_HP);
             assert_eq!(exp.map.nodes_at_depth(10).len(), 1);
+            if walk.shadow_audit_only {
+                let shadow_id = exp
+                    .reachable_nodes()
+                    .into_iter()
+                    .find(|&id| matches!(exp.map.node(id).unwrap().kind, NodeKind::Shadow { .. }))
+                    .expect("Depth 1 Shadow node");
+                actions.write(OutworldAction::EnterMapNode(shadow_id));
+                actions.write(OutworldAction::PlaceFromHand {
+                    hand_slot: 1,
+                    lane: 1,
+                    edge: StackEdge::Above,
+                });
+                walk.stage = WalkStage::CaptureBattlePrep;
+                walk.wait_frames = 14;
+                return;
+            }
             let p = walk.output_dir.join("map_overlay.png");
             commands
                 .spawn(Screenshot::primary_window())
@@ -2041,7 +2080,19 @@ fn drive_outworld_walk(
             walk.wait_frames = 12;
         }
         WalkStage::CaptureBattlePrep => {
+            if let Some((fps, ms)) = sample_perf(&diagnostics) {
+                walk.perf_samples.push(("battle_prep", fps, ms));
+            }
             assert_eq!(session.screen, OutworldScreen::BattlePrep);
+            if walk.shadow_audit_only {
+                let p = walk.output_dir.join("battle_prep_shadow.png");
+                commands
+                    .spawn(Screenshot::primary_window())
+                    .observe(save_to_disk(p));
+                eprintln!("shadow_audit_ok: captured battle_prep_shadow.png");
+                walk.stage = WalkStage::ExitCountdown(18);
+                return;
+            }
             let exp = session.state.expedition.as_ref().expect("battle prep");
             assert_eq!(exp.board_budget_used(&session.defs), 3);
             assert_eq!(exp.armed_auras.len(), 1);
@@ -2069,6 +2120,9 @@ fn drive_outworld_walk(
                 walk.saw_loot |= !report.loot_added.is_empty();
             } else {
                 panic!("expected PostBattle after D1 Fight");
+            }
+            if let Some((fps, ms)) = sample_perf(&diagnostics) {
+                walk.perf_samples.push(("post_fight", fps, ms));
             }
             let p = walk.output_dir.join("post_fight.png");
             commands
@@ -2204,8 +2258,14 @@ fn drive_outworld_walk(
                 "walk must demonstrate permanent death of a fallen unit"
             );
 
+            let perf_str = walk
+                .perf_samples
+                .iter()
+                .map(|(k, fps, ms)| format!("{k}={fps:.1}fps/{ms:.2}ms"))
+                .collect::<Vec<_>>()
+                .join(" ");
             eprintln!(
-                "outworld_walk_ok: depth={} banked={} stash={} hp={} permanent_death={} survivors={} loot={} aura_burned={}",
+                "outworld_walk_ok: depth={} banked={} stash={} hp={} permanent_death={} survivors={} loot={} aura_burned={} perf=[{}]",
                 summary.depth,
                 summary.cards_banked,
                 session.state.stash.len(),
@@ -2213,7 +2273,8 @@ fn drive_outworld_walk(
                 walk.saw_permanent_death,
                 walk.saw_survivor,
                 walk.saw_loot,
-                walk.saw_aura_burn
+                walk.saw_aura_burn,
+                perf_str
             );
 
             let p = walk.output_dir.join("exit_banked.png");

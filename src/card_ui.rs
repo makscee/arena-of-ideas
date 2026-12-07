@@ -397,6 +397,16 @@ fn apply_legendary_runs(def: &CardDef, runs: Vec<RichRun>) -> Vec<RichRun> {
     out
 }
 
+/// Returns the plain-text rule line for a card accounting for `is_true` (`AwokenSpec`) and
+/// `Rarity::Legendary` primary idea bumps, matching the rendered card face verbatim.
+pub fn plain_card_rule_for(def: &CardDef, is_true: bool, rarity: Rarity) -> String {
+    to_rich_runs(def, is_true, rarity, None)
+        .into_iter()
+        .map(|r| r.t.replace('\u{00A0}', " "))
+        .collect::<Vec<_>>()
+        .join("")
+}
+
 fn to_rich_runs(
     def: &CardDef,
     is_true: bool,
