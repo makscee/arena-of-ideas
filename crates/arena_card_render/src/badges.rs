@@ -1,5 +1,5 @@
 use crate::portrait::{bayer, hex_rgb};
-use crate::schema::{ColorPalette, CommonPalette};
+use crate::schema::{CardRarity, ColorPalette, CommonPalette};
 use crate::seam::FusionSeam;
 
 pub const W: usize = 640;
@@ -120,12 +120,108 @@ impl RgbCommon {
     }
 }
 
-/// Draws 100% locked Lich-standard PWR diamond, HP heater shield, angle-split Tier octagon,
-/// and color-locked Origin Lineage Nameplates + angle-driven Tier connector tabs for Fusions!
-pub fn draw_locked_badges_and_tier_ex(
+/// WoW rarity gem palette for the flanking `◆ I ◆` divider pips.
+/// Outer card frames remain 100% locked to the 5 card colors; rarity lives here and in
+/// the Portrait Forge craft ladder.
+struct RarityPipColors {
+    core: [f32; 3],
+    hi: [f32; 3],
+    lo: [f32; 3],
+    glow: Option<[f32; 3]>,
+}
+
+fn rarity_pip_colors(rarity: CardRarity) -> RarityPipColors {
+    match rarity {
+        CardRarity::Common => RarityPipColors {
+            core: [224.0, 220.0, 210.0], // muted warm white/grey (#e0dcd2)
+            hi: [252.0, 250.0, 244.0],
+            lo: [150.0, 145.0, 136.0],
+            glow: None,
+        },
+        CardRarity::Rare => RarityPipColors {
+            core: [66.0, 166.0, 255.0], // vivid WoW blue (#42a6ff)
+            hi: [224.0, 244.0, 255.0],
+            lo: [24.0, 96.0, 198.0],
+            glow: Some([66.0, 166.0, 255.0]),
+        },
+        CardRarity::Epic => RarityPipColors {
+            core: [196.0, 102.0, 255.0], // rich WoW purple (#c466ff)
+            hi: [248.0, 224.0, 255.0],
+            lo: [112.0, 34.0, 186.0],
+            glow: Some([196.0, 102.0, 255.0]),
+        },
+        CardRarity::Legendary => RarityPipColors {
+            core: [255.0, 152.0, 36.0], // radiant WoW orange/gold (#ff9824)
+            hi: [255.0, 244.0, 206.0],
+            lo: [188.0, 74.0, 12.0],
+            glow: Some([255.0, 152.0, 36.0]),
+        },
+    }
+}
+
+/// Evaluates one faceted WoW rarity diamond pip with solid dark keyline (zero collision
+/// against Cobalt/Violet/Crimson/Gold frames) and optional outer rarity bloom.
+#[inline]
+fn blend_rarity_pip(
+    dst: [f32; 3],
+    px: f32,
+    py: f32,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    keyline: f32,
+    rc: &RarityPipColors,
+) -> [f32; 3] {
+    let lx = px - cx;
+    let ly = py - cy;
+    let d = sd_diamond(lx, ly, r);
+    // Soft outer rarity glow beyond the dark keyline (Rare/Epic/Legendary)
+    let glow_reach = r * 0.55;
+    if d >= keyline {
+        if let Some(gc) = rc.glow {
+            let gd = d - keyline;
+            if gd < glow_reach {
+                let t = (1.0 - gd / glow_reach).powi(2) * 0.58;
+                return mix3(dst, gc, t);
+            }
+        }
+        return dst;
+    }
+    // Crisp obsidian keyline (#09080c) separating gem from any frame color
+    let dark_key = [9.0f32, 8.0, 12.0];
+    if d >= 0.0 {
+        let edge_a = ((keyline - d).clamp(0.0, 1.0)).min(1.0);
+        return mix3(dst, dark_key, edge_a);
+    }
+    // Faceted gem interior: specular highlight at top-left, vivid WoW core, deep lower-right facet
+    let nx = (lx / r).clamp(-1.0, 1.0);
+    let ny = (ly / r).clamp(-1.0, 1.0);
+    let spec_d = (nx + 0.30).hypot(ny + 0.30);
+    let mut col = if spec_d < 0.38 {
+        let st = (1.0 - spec_d / 0.38).powf(1.3);
+        mix3(rc.core, rc.hi, st * 0.92)
+    } else {
+        let shade = ((nx * 0.55 + ny * 0.65) * 0.5 + 0.5).clamp(0.0, 1.0);
+        mix3(rc.core, rc.lo, (shade - 0.35).clamp(0.0, 1.0) * 0.68)
+    };
+    // Crisp bright inner bevel facet along upper-left edges
+    if d > -2.4 && (nx + ny) < 0.15 {
+        col = mix3(col, rc.hi, 0.45);
+    }
+    // Antialias inner keyline transition
+    if d > -1.0 {
+        col = mix3(dark_key, col, (-d).clamp(0.0, 1.0));
+    }
+    col
+}
+
+/// Draws 100% locked Lich-standard PWR diamond, HP heater shield, crisp Tier I–IV octagon,
+/// enlarged flanking WoW rarity `◆ I ◆` divider pips, and Fusion Origin Lineage Nameplates.
+pub fn draw_locked_badges_and_tier_rarity(
     img: &mut [[f32; 3]],
     is_dual: bool,
     fusion_seam: Option<FusionSeam>,
+    rarity: CardRarity,
     cp1: &ColorPalette,
     cp2: &ColorPalette,
     p1: &RgbPal,
@@ -135,6 +231,7 @@ pub fn draw_locked_badges_and_tier_ex(
     let seam = fusion_seam.unwrap_or_else(|| FusionSeam::new(Default::default()));
     let (left_is_c1, l_tab_dy, r_tab_dy) = seam.lineage_layout();
     let (left_p, right_p) = if left_is_c1 { (p1, p2) } else { (p2, p1) };
+    let r_pip = rarity_pip_colors(rarity);
 
     for y in 0..H {
         let fy = y as f32;
@@ -150,8 +247,8 @@ pub fn draw_locked_badges_and_tier_ex(
                 let d_wl = sd_chamfer_box(fx - 162.0, fy - 506.0, 118.0, 15.0, 6.0);
                 let d_wr = sd_chamfer_box(fx - 478.0, fy - 506.0, 118.0, 15.0, 6.0);
                 // Angle-driven connector tabs bridging each nameplate into its matching half of Tier octagon!
-                let in_tab_l = fx >= 276.0 && fx <= 290.0 && (fy - (506.0 + l_tab_dy)).abs() <= 4.5;
-                let in_tab_r = fx >= 350.0 && fx <= 364.0 && (fy - (506.0 + r_tab_dy)).abs() <= 4.5;
+                let in_tab_l = fx >= 274.0 && fx <= 290.0 && (fy - (506.0 + l_tab_dy)).abs() <= 4.5;
+                let in_tab_r = fx >= 350.0 && fx <= 366.0 && (fy - (506.0 + r_tab_dy)).abs() <= 4.5;
 
                 if in_tab_l {
                     img[idx] = if (fy - (506.0 + l_tab_dy)).abs() > 2.8 { cm.black } else { left_p.trim_hi };
@@ -159,7 +256,7 @@ pub fn draw_locked_badges_and_tier_ex(
                     img[idx] = if (fy - (506.0 + r_tab_dy)).abs() > 2.8 { cm.black } else { right_p.trim_hi };
                 }
 
-                for &(dw, wp, pip_x) in &[(d_wl, left_p, 268.0f32), (d_wr, right_p, 372.0f32)] {
+                for &(dw, wp) in &[(d_wl, left_p), (d_wr, right_p)] {
                     if dw < 2.2 {
                         img[idx] = if dw >= 0.0 {
                             cm.black
@@ -169,44 +266,65 @@ pub fn draw_locked_badges_and_tier_ex(
                             let body_c = mix3(wp.margin, wp.body, 0.55);
                             if fy < 498.0 && bv < 0.35 { mix3(body_c, wp.mid, 0.35) } else { body_c }
                         };
-                        let d_pip = sd_diamond(fx - pip_x, fy - 506.0, 6.2);
-                        if d_pip < 1.2 {
-                            img[idx] = if d_pip >= 0.0 { cm.black } else if d_pip > -2.4 { wp.trim_hi } else { wp.glow };
-                        }
                     }
                 }
             }
 
-            // 1. Uniform Chamfered Tier Octagon (320, 506) — splits cleanly at ANY fusion angle!
-            let d_tier = sd_octagon(fx - 320.0, fy - 506.0, 36.0);
-            if d_tier < 2.5 {
+            // 1. Crisp Restated Chamfered Tier I–IV Octagon (320, 506) — legible at 0.84x and 0.55x!
+            let d_tier = sd_octagon(fx - 320.0, fy - 506.0, 40.0);
+            if d_tier < 3.0 {
                 let (side, on_tier_seam) = if is_dual { seam.tier_side(fx, fy) } else { (0, false) };
                 let (cp, p) = if is_dual && side == 1 { (cp2, p2) } else { (cp1, p1) };
                 let rim_c = if cp.frame_style.use_aura_rail_on_unit { p.aura_rail } else { p.trim_hi };
+                let rim_brass = mix3(rim_c, [201.0, 173.0, 112.0], 0.38);
                 img[idx] = if d_tier >= 0.0 {
                     cm.black
                 } else if is_dual && on_tier_seam && d_tier >= -12.0 {
                     cm.black
-                } else if d_tier >= -5.5 {
-                    if bv < 0.62 { rim_c } else { scale3(p.mid, 0.72) }
-                } else if d_tier >= -7.8 {
+                } else if d_tier >= -5.6 {
+                    if fy < 506.0 {
+                        if bv < 0.72 { rim_brass } else { rim_c }
+                    } else if bv < 0.55 {
+                        scale3(rim_brass, 0.84)
+                    } else {
+                        scale3(p.mid, 0.76)
+                    }
+                } else if d_tier >= -8.2 {
                     cm.black
-                } else if chk {
-                    scale3(p.mid, 0.85)
                 } else {
-                    p.tier_bg
+                    // Clean high-contrast dark well so bold ivory Roman numeral pops at 0.55x!
+                    let rad = ((fx - 320.0).hypot(fy - 506.0) / 34.0).clamp(0.0, 1.0);
+                    let well_top = mix3([47.0, 41.0, 32.0], p.tier_bg, 0.45);
+                    let well_bot = mix3([22.0, 19.0, 15.0], scale3(p.tier_bg, 0.65), 0.45);
+                    let mut c = mix3(well_top, well_bot, rad);
+                    if chk {
+                        c = mix3(c, scale3(p.mid, 0.52), 0.18);
+                    }
+                    c
                 };
             }
 
-            // Mono-color divider diamonds (hollow vs solid driven by palette `frame_style`)
-            if !is_dual && (fy - 506.0).abs() < 16.0 {
-                let dx = (fx - 320.0).abs();
-                let dm1 = sd_diamond(dx - 68.0, fy - 506.0, 9.5);
-                let dm2 = sd_diamond(dx - 96.0, fy - 506.0, 6.0);
-                if dm1 < 0.0 {
-                    img[idx] = if cp1.frame_style.hollow_divider_mark && dm1 < -3.2 { p1.margin } else { p1.trim_hi };
-                } else if dm2 < 0.0 {
-                    img[idx] = p1.trim;
+            // 1b. Enlarged Flanking WoW Rarity Divider Pips (`◆ I ◆`) with dark keylines!
+            if (fy - 506.0).abs() < 42.0 {
+                if is_dual {
+                    // Fusion cards: 2 bold flanking rarity gems beside the Tier octagon (254, 386)
+                    for &cx in &[254.0f32, 386.0] {
+                        if (fx - cx).abs() < 38.0 {
+                            img[idx] = blend_rarity_pip(img[idx], fx, fy, cx, 506.0, 19.5, 4.4, &r_pip);
+                        }
+                    }
+                } else {
+                    // Mono cards: 4 flanking rarity gems matching View 4 (196, 238 | I | 402, 444)
+                    for &(cx, rad, key) in &[
+                        (196.0f32, 15.0f32, 4.0f32),
+                        (444.0, 15.0, 4.0),
+                        (238.0, 23.0, 4.6),
+                        (402.0, 23.0, 4.6),
+                    ] {
+                        if (fx - cx).abs() < rad + 18.0 {
+                            img[idx] = blend_rarity_pip(img[idx], fx, fy, cx, 506.0, rad, key, &r_pip);
+                        }
+                    }
                 }
             }
 
@@ -251,6 +369,29 @@ pub fn draw_locked_badges_and_tier_ex(
     }
 }
 
+pub fn draw_locked_badges_and_tier_ex(
+    img: &mut [[f32; 3]],
+    is_dual: bool,
+    fusion_seam: Option<FusionSeam>,
+    cp1: &ColorPalette,
+    cp2: &ColorPalette,
+    p1: &RgbPal,
+    p2: &RgbPal,
+    cm: &RgbCommon,
+) {
+    draw_locked_badges_and_tier_rarity(
+        img,
+        is_dual,
+        fusion_seam,
+        CardRarity::Common,
+        cp1,
+        cp2,
+        p1,
+        p2,
+        cm,
+    );
+}
+
 pub fn draw_locked_badges_and_tier(
     img: &mut [[f32; 3]],
     is_dual: bool,
@@ -260,7 +401,17 @@ pub fn draw_locked_badges_and_tier(
     p2: &RgbPal,
     cm: &RgbCommon,
 ) {
-    draw_locked_badges_and_tier_ex(img, is_dual, None, cp1, cp2, p1, p2, cm);
+    draw_locked_badges_and_tier_rarity(
+        img,
+        is_dual,
+        None,
+        CardRarity::Common,
+        cp1,
+        cp2,
+        p1,
+        p2,
+        cm,
+    );
 }
 
 pub fn apply_structural_clip(rgb: &[[f32; 3]], black: [f32; 3]) -> Vec<u8> {

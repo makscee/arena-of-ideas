@@ -60,7 +60,9 @@ use card_ui::CardArtEngine;
 use forge_ui::{ForgeStudio, handle_forge_input, setup_forge_ui, update_forge_ui};
 use hud::{dock_buttons, fit_stage, setup_hud, update_hud};
 use materials::{CardSurfaceMaterial, DeskMaterial, ShadowMaterial, SocketMaterial};
-use outworld_ui::{AppMode, OutworldPlugin, OutworldWalkConfig, is_pure_legacy_mode};
+use outworld_ui::{
+    AppMode, OutworldPlugin, OutworldWalkConfig, RarityLadderShotConfig, is_pure_legacy_mode,
+};
 use presets::PRESETS;
 
 #[derive(Clone, Copy)]
@@ -181,6 +183,7 @@ impl Default for PvpLaunchConfig {
 fn parse_cli() -> (
     AppMode,
     Option<OutworldWalkConfig>,
+    Option<RarityLadderShotConfig>,
     PvpLaunchConfig,
     Option<AutoRun>,
 ) {
@@ -196,6 +199,7 @@ fn parse_cli() -> (
         .unwrap_or_else(|| "You".to_string());
     let mut legacy_requested = false;
     let mut outworld_walk_dir: Option<PathBuf> = None;
+    let mut rarity_ladder_path: Option<PathBuf> = None;
     let mut outworld_seed: u64 = 0xA2E4_0036;
     let mut path = None;
     let mut preset = None;
@@ -226,6 +230,9 @@ fn parse_cli() -> (
         match arg.as_str() {
             "--outworld-walk" => {
                 outworld_walk_dir = args.next().map(PathBuf::from);
+            }
+            "--rarity-ladder-shot" => {
+                rarity_ladder_path = args.next().map(PathBuf::from);
             }
             "--seed" => {
                 if let Some(s) = args.next().and_then(|v| v.parse::<u64>().ok()) {
@@ -358,7 +365,7 @@ fn parse_cli() -> (
             _ => {}
         }
     }
-    let mode = if outworld_walk_dir.is_some() || !legacy_requested {
+    let mode = if outworld_walk_dir.is_some() || rarity_ladder_path.is_some() || !legacy_requested {
         AppMode::Outworld
     } else {
         AppMode::PureLegacy
@@ -366,6 +373,9 @@ fn parse_cli() -> (
     let outworld_walk = outworld_walk_dir.map(|output_dir| OutworldWalkConfig {
         output_dir,
         seed: outworld_seed,
+    });
+    let rarity_ladder = rarity_ladder_path.map(|output_path| RarityLadderShotConfig {
+        output_path,
     });
     let auto = path.map(|path| AutoRun {
         path,
@@ -403,6 +413,7 @@ fn parse_cli() -> (
     (
         mode,
         outworld_walk,
+        rarity_ladder,
         PvpLaunchConfig {
             server_url,
             player_tag,
@@ -412,7 +423,7 @@ fn parse_cli() -> (
 }
 
 fn main() {
-    let (app_mode, outworld_walk, pvp_config, auto_run) = parse_cli();
+    let (app_mode, outworld_walk, rarity_ladder, pvp_config, auto_run) = parse_cli();
     let mut app = App::new();
 
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -466,6 +477,10 @@ fn main() {
     .add_systems(Update, manual_screenshot);
 
     if let Some(cfg) = outworld_walk {
+        app.insert_resource(cfg);
+    }
+
+    if let Some(cfg) = rarity_ladder {
         app.insert_resource(cfg);
     }
 

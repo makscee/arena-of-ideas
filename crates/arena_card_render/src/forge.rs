@@ -2517,6 +2517,394 @@ pub fn color_default_ramp(color_id: &str) -> &'static str {
     }
 }
 
+/// Fast deterministic SplitMix64 helper for per-instance `print_seed` craft variance.
+#[inline]
+fn splitmix64(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+#[inline]
+fn seed_f32(seed: u64, salt: u64) -> f32 {
+    let h = splitmix64(seed ^ salt.wrapping_mul(0xD1B5_4A32_D192_ED03));
+    ((h >> 40) as f32) / ((1u64 << 24) as f32)
+}
+
+/// Modulates a `ForgeChain` subtly for the 4-tier Portrait Forge craft ladder and
+/// deterministic per-instance `print_seed` variance while keeping the portrait faithful.
+pub fn apply_rarity_to_forge_chain(
+    base: &ForgeChain,
+    rarity: crate::schema::CardRarity,
+    print_seed: u64,
+) -> ForgeChain {
+    use crate::schema::CardRarity;
+    let mut c = base.clone();
+    match rarity {
+        CardRarity::Common => {
+            c.print.pitch = (c.print.pitch * 1.18).clamp(0.8, 6.0);
+            c.grade.dust = (c.grade.dust + 0.16).clamp(0.0, 1.0);
+            c.grade.bloom = (c.grade.bloom * 0.50).clamp(0.0, 1.0);
+        }
+        CardRarity::Rare => {
+            c.print.pitch = (c.print.pitch * 0.94).clamp(0.8, 6.0);
+            c.light.rim = (c.light.rim + 0.14).clamp(0.0, 1.6);
+            c.grade.dust = (c.grade.dust * 0.72).clamp(0.0, 1.0);
+        }
+        CardRarity::Epic => {
+            c.print.pitch = (c.print.pitch * 0.85).clamp(0.8, 6.0);
+            c.grade.bloom = (c.grade.bloom + 0.08).clamp(0.0, 1.0);
+            c.grade.dust = (c.grade.dust * 0.55).clamp(0.0, 1.0);
+        }
+        CardRarity::Legendary => {
+            c.print.pitch = (c.print.pitch * 0.80).clamp(0.8, 6.0);
+            c.grade.bloom = (c.grade.bloom + 0.15).clamp(0.0, 1.0);
+            c.grade.dust = (c.grade.dust * 0.40).clamp(0.0, 1.0);
+        }
+    }
+    // Subtle deterministic per-instance light azimuth drift so copies feel like unique prints
+    if print_seed != 0 {
+        let dlx = (seed_f32(print_seed, 11) - 0.5) * 0.12;
+        let dly = (seed_f32(print_seed, 23) - 0.5) * 0.10;
+        c.light.lx = (c.light.lx + dlx).clamp(-1.0, 1.0);
+        c.light.ly = (c.light.ly + dly).clamp(-1.0, 1.0);
+    }
+    c
+}
+
+#[inline]
+fn screen_blend(base: f32, add: f32) -> f32 {
+    let b = (base / 255.0).clamp(0.0, 1.0);
+    let a = (add / 255.0).clamp(0.0, 1.0);
+    (1.0 - (1.0 - b) * (1.0 - a)) * 255.0
+}
+
+#[inline]
+fn adjust_sat_contrast(rgb: [f32; 3], sat: f32, contrast: f32, bright: f32) -> [f32; 3] {
+    let lum = rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114;
+    let mut out = [0.0f32; 3];
+    for i in 0..3 {
+        let s = lum + (rgb[i] - lum) * sat;
+        let c = (s - 127.5) * contrast + 127.5;
+        out[i] = (c * bright).clamp(0.0, 255.0);
+    }
+    out
+}
+
+/// Applies the 4-tier Portrait Forge craft ladder directly to a `w × h` portrait RGBA buffer
+/// (516×332) BEFORE aperture SDF clipping, guaranteeing 100% strict confinement inside the
+/// portrait aperture with zero bleed onto the card frame, title, or rules box.
+pub fn apply_rarity_portrait_finish(
+    rgba: &mut [u8],
+    w: usize,
+    h: usize,
+    rarity: crate::schema::CardRarity,
+    print_seed: u64,
+    is_fusion: bool,
+) {
+    use crate::schema::CardRarity;
+    if rgba.len() < w * h * 4 || w == 0 || h == 0 {
+        return;
+    }
+    let wf = w as f32;
+    let hf = h as f32;
+    let seed_ox = ((splitmix64(print_seed ^ 0x517C_C1B7) % 19) as usize) + 1;
+    let seed_oy = ((splitmix64(print_seed ^ 0xA2F1_3947) % 19) as usize) + 1;
+    let phase_x = (seed_f32(print_seed, 31) - 0.5) * 0.10;
+    let phase_y = (seed_f32(print_seed, 47) - 0.5) * 0.08;
+
+    match rarity {
+        CardRarity::Common => {
+            // Weathered matte border & dusty coarser dither
+            for py in 0..h {
+                let fy = py as f32;
+                let ey = fy.min(hf - 1.0 - fy);
+                for px in 0..w {
+                    let fx = px as f32;
+                    let ex = fx.min(wf - 1.0 - fx);
+                    let edge_d = ex.min(ey);
+                    let o = (py * w + px) * 4;
+                    let base = [rgba[o] as f32, rgba[o + 1] as f32, rgba[o + 2] as f32];
+                    let mut c = adjust_sat_contrast(base, 0.70, 0.90, 0.90);
+
+                    // Coarser 3x3 dusty paper/ink dither grain
+                    let cx = (px + seed_ox) / 3;
+                    let cy = (py + seed_oy) / 3;
+                    let n = hash2(cx as i32 * 5 + 17, cy as i32 * 7 + 41);
+                    let b = BAYER4[((cy & 3) * 4) + (cx & 3)] as f32 / 16.0;
+                    let dust_delta = ((n - 0.5) * 18.0) + ((b - 0.5) * 14.0);
+                    for ch in 0..3 {
+                        c[ch] = (c[ch] + dust_delta).clamp(0.0, 255.0);
+                    }
+                    // Occasional pale archival dust speck
+                    if n > 0.945 {
+                        c[0] = (c[0] * 0.78 + 206.0 * 0.22).min(255.0);
+                        c[1] = (c[1] * 0.78 + 196.0 * 0.22).min(255.0);
+                        c[2] = (c[2] * 0.78 + 178.0 * 0.22).min(255.0);
+                    }
+                    // Weathered dark matte inner border
+                    if edge_d < 22.0 {
+                        let vt = (1.0 - edge_d / 22.0).powi(2) * 0.34;
+                        for ch in 0..3 {
+                            c[ch] *= 1.0 - vt;
+                        }
+                    }
+                    rgba[o] = c[0].round().clamp(0.0, 255.0) as u8;
+                    rgba[o + 1] = c[1].round().clamp(0.0, 255.0) as u8;
+                    rgba[o + 2] = c[2].round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+        CardRarity::Rare => {
+            // Crisp dither & clean silver-ice rim light
+            for py in 0..h {
+                let fy = py as f32;
+                let v = fy / hf;
+                let ey = fy.min(hf - 1.0 - fy);
+                for px in 0..w {
+                    let fx = px as f32;
+                    let u = fx / wf;
+                    let ex = fx.min(wf - 1.0 - fx);
+                    let edge_d = ex.min(ey);
+                    let o = (py * w + px) * 4;
+                    let base = [rgba[o] as f32, rgba[o + 1] as f32, rgba[o + 2] as f32];
+                    let mut c = adjust_sat_contrast(base, 1.07, 1.13, 1.02);
+
+                    // Crisp 1x1 Bayer micro-dither snap
+                    let b = BAYER4[(((py + seed_oy) & 3) * 4) + ((px + seed_ox) & 3)] as f32 / 16.0;
+                    let crisp = (b - 0.5) * 6.5;
+                    for ch in 0..3 {
+                        c[ch] = (c[ch] + crisp).clamp(0.0, 255.0);
+                    }
+
+                    // Clean silver-ice upper rim sheen (subtle directional bias from print_seed)
+                    let top_band = (1.0 - (v / 0.46)).clamp(0.0, 1.0).powf(1.75);
+                    let horiz_sheen = 0.72 + 0.28 * (1.0 - ((u - (0.5 + phase_x)).abs() * 1.4).min(1.0));
+                    let sheen = top_band * horiz_sheen * 0.38;
+                    if sheen > 0.002 {
+                        c[0] = screen_blend(c[0], 210.0 * sheen);
+                        c[1] = screen_blend(c[1], 238.0 * sheen);
+                        c[2] = screen_blend(c[2], 255.0 * sheen);
+                    }
+
+                    // Crisp inset silver-blue rim light hugging the aperture interior
+                    if edge_d < 18.0 {
+                        let rim_t = (1.0 - edge_d / 18.0).powf(1.85);
+                        let top_boost = if fy < 18.0 { 1.40 } else { 0.78 };
+                        let ra = (rim_t * 0.58 * top_boost).clamp(0.0, 0.84);
+                        c[0] = screen_blend(c[0], (168.0 + 48.0 * (1.0 - v)) * ra);
+                        c[1] = screen_blend(c[1], (220.0 + 26.0 * (1.0 - v)) * ra);
+                        c[2] = screen_blend(c[2], 255.0 * ra);
+                    }
+                    rgba[o] = c[0].round().clamp(0.0, 255.0) as u8;
+                    rgba[o + 1] = c[1].round().clamp(0.0, 255.0) as u8;
+                    rgba[o + 2] = c[2].round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+        CardRarity::Epic => {
+            // Fine stipple & subtle velvety violet rim bloom
+            for py in 0..h {
+                let fy = py as f32;
+                let ny = (fy / hf - 0.5) * 2.0;
+                let ey = fy.min(hf - 1.0 - fy);
+                for px in 0..w {
+                    let fx = px as f32;
+                    let nx = (fx / wf - 0.5) * 2.0;
+                    let ex = fx.min(wf - 1.0 - fx);
+                    let edge_d = ex.min(ey);
+                    let o = (py * w + px) * 4;
+                    let base = [rgba[o] as f32, rgba[o + 1] as f32, rgba[o + 2] as f32];
+                    let mut c = adjust_sat_contrast(base, 1.18, 1.09, 1.02);
+
+                    // Fine stipple micro-grid matching View 4 `.fin-epic` radial dots
+                    let gx = (px + seed_ox) % 5;
+                    let gy = (py + seed_oy) % 5;
+                    if gx == 2 && gy == 2 {
+                        let dot_a = 0.24;
+                        c[0] = screen_blend(c[0], 242.0 * dot_a);
+                        c[1] = screen_blend(c[1], 216.0 * dot_a);
+                        c[2] = screen_blend(c[2], 255.0 * dot_a);
+                    }
+
+                    // Velvety violet elliptical perimeter wash
+                    let ell = ((nx - phase_x * 0.5) / 0.86).hypot((ny - phase_y * 0.5) / 0.80);
+                    if ell > 0.62 {
+                        let vt = ((ell - 0.62) / 0.58).clamp(0.0, 1.0).powf(1.55) * 0.34;
+                        c[0] = c[0] * (1.0 - vt * 0.32) + 158.0 * vt;
+                        c[1] = c[1] * (1.0 - vt * 0.42) + 68.0 * vt;
+                        c[2] = c[2] * (1.0 - vt * 0.22) + 236.0 * vt;
+                    }
+
+                    // Luminous violet-lavender inset rim bloom
+                    if edge_d < 24.0 {
+                        let bt = (1.0 - edge_d / 24.0).powf(1.85);
+                        let ba = bt * 0.54;
+                        c[0] = screen_blend(c[0], 200.0 * ba);
+                        c[1] = screen_blend(c[1], 122.0 * ba);
+                        c[2] = screen_blend(c[2], 255.0 * ba);
+                        if edge_d < 4.0 {
+                            let ha = (1.0 - edge_d / 4.0) * 0.38;
+                            c[0] = screen_blend(c[0], 244.0 * ha);
+                            c[1] = screen_blend(c[1], 218.0 * ha);
+                            c[2] = screen_blend(c[2], 255.0 * ha);
+                        }
+                    }
+                    rgba[o] = c[0].round().clamp(0.0, 255.0) as u8;
+                    rgba[o + 1] = c[1].round().clamp(0.0, 255.0) as u8;
+                    rgba[o + 2] = c[2].round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+        CardRarity::Legendary => {
+            // Clipped cathedral god-rays, radiant bloom, gold-leaf speckles/sheen
+            let fx_scale = if is_fusion { 0.74f32 } else { 1.0f32 };
+            let bloom_cx = wf * (0.76 + phase_x * 0.7);
+            let bloom_cy = hf * (0.14 + phase_y * 0.6);
+            let bloom_r = wf.max(hf) * 0.64;
+
+            // 3 diagonal cathedral light shafts from upper-right to lower-left (matching View 4 SVG)
+            let ray_shift = (seed_f32(print_seed, 61) - 0.5) * 28.0;
+            let slope = -0.52 + (seed_f32(print_seed, 73) - 0.5) * 0.08;
+            let rays: [(f32, f32, f32); 3] = [
+                (320.0 + ray_shift, 44.0, 0.70),
+                (424.0 + ray_shift * 0.8, 38.0, 0.68),
+                (508.0 + ray_shift * 0.5, 32.0, 0.54),
+            ];
+
+            // Precompute deterministic gold-leaf motes & 4-point star glints
+            let mut motes = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); 14];
+            for (mi, slot) in motes.iter_mut().enumerate() {
+                let s0 = seed_f32(print_seed, 100 + mi as u64 * 3);
+                let s1 = seed_f32(print_seed, 101 + mi as u64 * 3);
+                let s2 = seed_f32(print_seed, 102 + mi as u64 * 3);
+                // Bias motes into the illuminated upper-right -> lower-left cathedral corridor
+                let my = 24.0 + s1 * (hf - 56.0);
+                let corridor_cx = (wf * 0.80) + (my * slope) + (s0 - 0.5) * 240.0;
+                let mx = corridor_cx.clamp(24.0, wf - 24.0);
+                let mr = 1.9 + s2 * 1.9;
+                let ma = (0.48 + (1.0 - my / hf) * 0.46) * fx_scale;
+                *slot = (mx, my, mr, ma);
+            }
+            let stars: [(f32, f32, f32, f32); 3] = [
+                (
+                    (412.0 + ray_shift * 0.7).clamp(40.0, wf - 30.0),
+                    48.0 + seed_f32(print_seed, 201) * 24.0,
+                    11.5,
+                    0.92 * fx_scale,
+                ),
+                (
+                    (312.0 + ray_shift).clamp(40.0, wf - 30.0),
+                    92.0 + seed_f32(print_seed, 202) * 32.0,
+                    9.0,
+                    0.82 * fx_scale,
+                ),
+                (
+                    (458.0 + ray_shift * 0.4).clamp(40.0, wf - 30.0),
+                    132.0 + seed_f32(print_seed, 203) * 36.0,
+                    8.0,
+                    0.76 * fx_scale,
+                ),
+            ];
+
+            for py in 0..h {
+                let fy = py as f32;
+                let v = fy / hf;
+                let ey = fy.min(hf - 1.0 - fy);
+                for px in 0..w {
+                    let fx = px as f32;
+                    let ex = fx.min(wf - 1.0 - fx);
+                    let edge_d = ex.min(ey);
+                    let o = (py * w + px) * 4;
+                    let base = [rgba[o] as f32, rgba[o + 1] as f32, rgba[o + 2] as f32];
+                    let mut c = adjust_sat_contrast(base, 1.20, 1.11, 1.04);
+
+                    // 1. Radiant upper-right golden bloom
+                    let bd = (fx - bloom_cx).hypot(fy - bloom_cy) / bloom_r;
+                    if bd < 1.0 {
+                        let bt = (1.0 - bd).powf(1.75) * 0.64 * fx_scale;
+                        c[0] = screen_blend(c[0], 255.0 * bt);
+                        c[1] = screen_blend(c[1], (204.0 + 44.0 * (1.0 - bd)) * bt);
+                        c[2] = screen_blend(c[2], (76.0 + 136.0 * (1.0 - bd)) * bt);
+                    }
+
+                    // 2. Clipped cathedral god-rays (smooth feathered diagonal shafts)
+                    let mut ray_acc = 0.0f32;
+                    let vert_fade = (1.0 - v * 0.88).clamp(0.0, 1.0).powf(1.18);
+                    for &(x_top, half_w, strength) in &rays {
+                        let center_x = x_top + fy * slope;
+                        let width_at_y = half_w * (1.0 + v * 0.35);
+                        let dist = (fx - center_x).abs() / width_at_y;
+                        if dist < 1.35 {
+                            let profile = (1.0 - (dist / 1.35)).powf(1.55);
+                            ray_acc += profile * strength * vert_fade;
+                        }
+                    }
+                    let ray_a = (ray_acc * 0.72 * fx_scale).clamp(0.0, 0.84);
+                    if ray_a > 0.002 {
+                        let r_g = 248.0 * (1.0 - v * 0.24) + 190.0 * (v * 0.24);
+                        let r_b = 220.0 * (1.0 - v * 0.72) + 74.0 * (v * 0.72);
+                        c[0] = screen_blend(c[0], 255.0 * ray_a);
+                        c[1] = screen_blend(c[1], r_g * ray_a);
+                        c[2] = screen_blend(c[2], r_b * ray_a);
+                    }
+
+                    // 3. Gold-leaf dust speckles
+                    let mut glint = 0.0f32;
+                    for &(mx, my, mr, ma) in &motes {
+                        if (fx - mx).abs() <= mr + 1.5 && (fy - my).abs() <= mr + 1.5 {
+                            let d = (fx - mx).hypot(fy - my);
+                            if d < mr + 1.0 {
+                                let g = (1.0 - d / (mr + 1.0)).powf(1.4) * ma;
+                                glint = glint.max(g);
+                            }
+                        }
+                    }
+                    // 4. Crisp 4-point gold-leaf star glints
+                    for &(sx, sy, sr, sa) in &stars {
+                        let adx = (fx - sx).abs();
+                        let ady = (fy - sy).abs();
+                        if adx <= sr && ady <= sr {
+                            // Astroid / 4-point diamond star profile
+                            let arm_h = (1.0 - adx / sr).clamp(0.0, 1.0)
+                                * (1.0 - ady / (sr * 0.24)).clamp(0.0, 1.0);
+                            let arm_v = (1.0 - ady / sr).clamp(0.0, 1.0)
+                                * (1.0 - adx / (sr * 0.24)).clamp(0.0, 1.0);
+                            let core = (1.0 - (adx.hypot(ady)) / (sr * 0.34)).clamp(0.0, 1.0);
+                            glint = glint.max(arm_h.max(arm_v).max(core) * sa);
+                        }
+                    }
+                    if glint > 0.004 {
+                        c[0] = screen_blend(c[0], 255.0 * glint);
+                        c[1] = screen_blend(c[1], 243.0 * glint);
+                        c[2] = screen_blend(c[2], 196.0 * glint);
+                    }
+
+                    // 5. Radiant gilded inset aperture rim (strictly inside portrait aperture!)
+                    if edge_d < 28.0 {
+                        let rt = (1.0 - edge_d / 28.0).powf(1.8);
+                        let ra = rt * 0.72;
+                        c[0] = screen_blend(c[0], 255.0 * ra);
+                        c[1] = screen_blend(c[1], 172.0 * ra);
+                        c[2] = screen_blend(c[2], 44.0 * ra);
+                        if edge_d < 5.0 {
+                            let hi_a = (1.0 - edge_d / 5.0) * 0.62;
+                            c[0] = screen_blend(c[0], 255.0 * hi_a);
+                            c[1] = screen_blend(c[1], 244.0 * hi_a);
+                            c[2] = screen_blend(c[2], 200.0 * hi_a);
+                        }
+                    }
+
+                    rgba[o] = c[0].round().clamp(0.0, 255.0) as u8;
+                    rgba[o + 1] = c[1].round().clamp(0.0, 255.0) as u8;
+                    rgba[o + 2] = c[2].round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+    }
+}
+
 /// Mood-board calibrated starter chain for any mono-color or dual-color fusion card
 /// (aligned with `art/ART_DIRECTION.md`).
 pub fn color_starter_chain(
