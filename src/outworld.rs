@@ -284,6 +284,25 @@ impl CardInstance {
         if self.rarity == Rarity::Legendary {
             apply_legendary_idea_bump(def.name, &mut spec);
         }
+        spec.print_marks = match self.mark {
+            Some(CardMark::Leech) => battle::PrintMarks {
+                leech: true,
+                ..Default::default()
+            },
+            Some(CardMark::Sturdy) => battle::PrintMarks {
+                sturdy: true,
+                ..Default::default()
+            },
+            Some(CardMark::Volatile) => battle::PrintMarks {
+                volatile: true,
+                ..Default::default()
+            },
+            Some(CardMark::Honed) => battle::PrintMarks {
+                honed: true,
+                ..Default::default()
+            },
+            Some(CardMark::Frugal) | None => battle::PrintMarks::default(),
+        };
         spec
     }
 
@@ -3201,5 +3220,294 @@ mod tests {
         let json = serde_json::to_string(&a).expect("serialize");
         let parsed: OutworldState = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(a, parsed);
+    }
+
+    #[test]
+    fn print_mark_leech_heals_expedition_hp_on_kill_capped_at_20() {
+        let defs = starter_cards();
+        let mut ow = OutworldState::empty(4001);
+        // Berserker (3/4) with LEECH kills two weak enemies and heals Expedition HP (+1 per kill).
+        let leech_killer = ow.mint_card("Berserker", Rarity::Rare, Some(CardMark::Leech), false);
+        ow.pack[0] = Some(leech_killer);
+        ow.depart().unwrap();
+        let n0 = ow.expedition.as_ref().unwrap().reachable_nodes()[0];
+        let enc = EncounterBoard {
+            name: "Leech Target".into(),
+            subtitle: "test".into(),
+            lanes: [
+                vec![
+                    eu("Squire", Rarity::Common, None, false),
+                    eu("Squire", Rarity::Common, None, false),
+                ],
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+            ],
+            auras: Vec::new(),
+        };
+        {
+            let exp = ow.expedition.as_mut().unwrap();
+            exp.hp = 15;
+            exp.map.nodes[n0].kind = NodeKind::Skirmish {
+                color: CardColor::Gold,
+                encounter: enc,
+            };
+        }
+        ow.choose_node(n0).unwrap();
+        ow.place_from_hand(0, 0, StackEdge::Above, &defs).unwrap();
+        let report = ow.fight_current_node(&defs).unwrap();
+        assert_eq!(report.outcome, Outcome::Victory);
+        assert!(
+            report.battle.events.iter().any(|e| matches!(
+                e,
+                BattleEvent::PlayerHealed {
+                    side: Side::You,
+                    amount: 1,
+                    ..
+                }
+            )),
+            "LEECH must emit PlayerHealed on kill"
+        );
+        assert!(
+            report.hp_after > 15 && report.hp_after <= MAX_EXPEDITION_HP,
+            "LEECH heal must propagate to carry-over Expedition HP (got {})",
+            report.hp_after
+        );
+        assert_eq!(ow.expedition.as_ref().unwrap().hp, report.hp_after);
+
+        // Now verify cap at 20 HP when starting at 20 HP.
+        let mut ow_cap = OutworldState::empty(4002);
+        let killer2 = ow_cap.mint_card("Berserker", Rarity::Rare, Some(CardMark::Leech), false);
+        ow_cap.pack[0] = Some(killer2);
+        ow_cap.depart().unwrap();
+        let n1 = ow_cap.expedition.as_ref().unwrap().reachable_nodes()[0];
+        let enc2 = EncounterBoard {
+            name: "Cap Target".into(),
+            subtitle: "test".into(),
+            lanes: [
+                vec![eu("Squire", Rarity::Common, None, false)],
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+            ],
+            auras: Vec::new(),
+        };
+        ow_cap.expedition.as_mut().unwrap().map.nodes[n1].kind = NodeKind::Skirmish {
+            color: CardColor::Gold,
+            encounter: enc2,
+        };
+        ow_cap.choose_node(n1).unwrap();
+        ow_cap.place_from_hand(0, 0, StackEdge::Above, &defs).unwrap();
+        let r_cap = ow_cap.fight_current_node(&defs).unwrap();
+        assert_eq!(r_cap.hp_after, MAX_EXPEDITION_HP, "LEECH must cap at 20 HP");
+    }
+
+    #[test]
+    fn print_mark_sturdy_survives_lethal_at_1_hp_once_and_logs_in_beat_log() {
+        let defs = starter_cards();
+        let map = defs_map(&defs);
+        // Sturdy Squire (1/2) vs 5/10 enemy: first 5-dmg hit leaves Squire at 1 HP (STURDY),
+        // second 5-dmg hit kills Squire.
+        let sturdy_squire = CardInstance {
+            id: 1,
+            card_id: "Squire".into(),
+            rarity: Rarity::Common,
+            mark: Some(CardMark::Sturdy),
+            fights_survived: 0,
+            is_true: false,
+            print_seed: 1,
+        }
+        .to_unit_spec(map["Squire"]);
+
+        let mut crusher = battle::UnitSpec::new("Crusher", 5, 10);
+        crusher.strikes = 1;
+
+        let mut you: StackedTeam = Default::default();
+        let mut enemy: StackedTeam = Default::default();
+        you[0].push(sturdy_squire);
+        enemy[0].push(crusher);
+
+        let b = battle::fight_pure_with_setup(&you, &enemy, OutworldBattleSetup::default());
+
+        let sturdy_events: Vec<_> = b
+            .events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    BattleEvent::SturdySurvived { unit, .. } if unit.side == Side::You
+                )
+            })
+            .collect();
+        assert_eq!(
+            sturdy_events.len(),
+            1,
+            "STURDY must trigger exactly once per battle"
+        );
+        assert!(
+            b.log()
+                .iter()
+                .any(|line| line.contains("STURDY") && line.contains("1 HP")),
+            "STURDY must log cleanly in Beat Log"
+        );
+        // Verify it survived Round 1 at 1 HP and died on a subsequent hit.
+        let r2_pos = b
+            .events
+            .iter()
+            .position(|e| matches!(e, BattleEvent::RoundStart { round: 2, .. }))
+            .expect("must reach Round 2 because Squire survived Round 1");
+        let died_pos = b
+            .events
+            .iter()
+            .position(|e| matches!(e, BattleEvent::Died { unit, .. } if unit.side == Side::You))
+            .expect("must die on second lethal hit");
+        assert!(
+            died_pos > r2_pos,
+            "STURDY unit must stay alive through first lethal hit and die on the second"
+        );
+    }
+
+    #[test]
+    fn print_mark_volatile_deals_1_to_opposite_enemy_on_death_and_fizzles_if_absent() {
+        let defs = starter_cards();
+        let map = defs_map(&defs);
+        // Volatile Squire (1/2) in lane 0 dies to 5/6 foe -> deals 1 ability dmg to foe on death,
+        // before AllyDeath/EnemyDeath reactions.
+        let vol_squire = CardInstance {
+            id: 1,
+            card_id: "Squire".into(),
+            rarity: Rarity::Common,
+            mark: Some(CardMark::Volatile),
+            fights_survived: 0,
+            is_true: false,
+            print_seed: 2,
+        }
+        .to_unit_spec(map["Squire"]);
+        let foe = battle::UnitSpec::new("TargetDummy", 5, 6);
+
+        let mut you: StackedTeam = Default::default();
+        let mut enemy: StackedTeam = Default::default();
+        you[0].push(vol_squire);
+        enemy[0].push(foe);
+
+        let b = battle::fight_pure_with_setup(&you, &enemy, OutworldBattleSetup::default());
+        let die_pos = b
+            .events
+            .iter()
+            .position(|e| matches!(e, BattleEvent::Died { unit, .. } if unit.side == Side::You))
+            .expect("volatile unit dies");
+        let burst_pos = b
+            .events
+            .iter()
+            .position(|e| {
+                matches!(
+                    e,
+                    BattleEvent::Damaged {
+                        unit,
+                        amount: 1,
+                        cause: battle::Cause::Ability,
+                        ..
+                    } if unit.side == Side::Enemy && unit.lane == 0
+                )
+            })
+            .expect("VOLATILE must deal 1 ability damage to opposite enemy");
+        assert!(burst_pos > die_pos, "VOLATILE fires on death");
+
+        // Now verify fizzle when opposite enemy lane is empty (no enemy in lane 1, enemy only in lane 0).
+        let mut vol_self = CardInstance {
+            id: 2,
+            card_id: "Squire".into(),
+            rarity: Rarity::Common,
+            mark: Some(CardMark::Volatile),
+            fights_survived: 0,
+            is_true: false,
+            print_seed: 3,
+        }
+        .to_unit_spec(map["Squire"]);
+        vol_self = vol_self.with(battle::Trigger::StartOfBattle, battle::Effect::DestroySelf);
+        let mut you2: StackedTeam = Default::default();
+        let mut enemy2: StackedTeam = Default::default();
+        you2[1].push(vol_self);
+        enemy2[0].push(battle::UnitSpec::new("Bystander", 1, 5));
+
+        let b2 = battle::fight_pure_with_setup(&you2, &enemy2, OutworldBattleSetup::default());
+        assert!(
+            !b2.events.iter().any(|e| matches!(
+                e,
+                BattleEvent::Damaged {
+                    unit,
+                    cause: battle::Cause::Ability,
+                    ..
+                } if unit.side == Side::Enemy
+            )),
+            "VOLATILE must fizzle cleanly when opposite enemy lane is empty"
+        );
+    }
+
+    #[test]
+    fn print_mark_honed_adds_1_direct_face_damage_only_on_unopposed_strikes() {
+        let defs = starter_cards();
+        let map = defs_map(&defs);
+        // Honed Archer (2/2) in unopposed lane 0 deals 2 + 1 = 3 direct face damage!
+        let honed_archer = CardInstance {
+            id: 1,
+            card_id: "Archer".into(),
+            rarity: Rarity::Common,
+            mark: Some(CardMark::Honed),
+            fights_survived: 0,
+            is_true: false,
+            print_seed: 4,
+        }
+        .to_unit_spec(map["Archer"]);
+
+        let mut you: StackedTeam = Default::default();
+        let mut enemy: StackedTeam = Default::default();
+        you[0].push(honed_archer.clone());
+        // Enemy sits in lane 4 so lane 0 is strictly unopposed.
+        enemy[4].push(battle::UnitSpec::new("Wall", 0, 20));
+
+        let b = battle::fight_pure_with_setup(
+            &you,
+            &enemy,
+            OutworldBattleSetup {
+                battle_hp: [20, 10],
+                max_battle_hp: [Some(20), Some(10)],
+                ..Default::default()
+            },
+        );
+        let first_face = b
+            .events
+            .iter()
+            .find_map(|e| match e {
+                BattleEvent::FaceStrike {
+                    attacker, damage, ..
+                } if attacker.side == Side::You => Some(*damage),
+                _ => None,
+            })
+            .expect("unopposed HONED unit must land a FaceStrike");
+        assert_eq!(first_face, 3, "HONED 2-PWR unit must deal 3 face damage");
+
+        // Now verify HONED does NOT add +1 when striking an opposing unit.
+        let mut you_opp: StackedTeam = Default::default();
+        let mut enemy_opp: StackedTeam = Default::default();
+        you_opp[0].push(honed_archer);
+        enemy_opp[0].push(battle::UnitSpec::new("Blocker", 0, 10));
+        let b_opp = battle::fight_pure_with_setup(&you_opp, &enemy_opp, OutworldBattleSetup::default());
+        let first_strike = b_opp
+            .events
+            .iter()
+            .find_map(|e| match e {
+                BattleEvent::Strike {
+                    attacker, damage, ..
+                } if attacker.side == Side::You => Some(*damage),
+                _ => None,
+            })
+            .expect("opposed HONED unit strikes blocker");
+        assert_eq!(
+            first_strike, 2,
+            "HONED must not boost unit-to-unit strike damage"
+        );
     }
 }
