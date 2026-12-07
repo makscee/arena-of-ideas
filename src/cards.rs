@@ -12,7 +12,7 @@ use crate::{battle as engine, run};
 
 /// The five philosophical colors of Arena of Ideas.
 /// Regular cards belong to one color; curated fusion cards blend two.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum CardColor {
     /// Order, Light, Resolve — protection, shields, buffs, formation.
     Gold,
@@ -193,7 +193,7 @@ pub enum Token {
     Skeleton,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum AuraId {
     Shield,
     Thorns,
@@ -1766,7 +1766,7 @@ pub const TOKENS: [Token; 3] = [Token::Wolf, Token::Dragon, Token::Skeleton];
 // The engine's view (`src/battle.rs` & `src/run.rs`)
 // ---------------------------------------------------------------------------
 
-fn engine_aura(id: AuraId, charges: Option<u32>, while_alive: bool) -> engine::AuraSpec {
+pub fn engine_aura(id: AuraId, charges: Option<u32>, while_alive: bool) -> engine::AuraSpec {
     let def = aura(id);
     let (hooks, once) = match def.effect {
         AuraEffect::BlockNextStrike => (vec![engine::AuraHook::Absorb], false),

@@ -1,0 +1,1525 @@
+//! Outworld Extraction Bevy UI (`makscee/games#35`, Slice 1 `#36`).
+//!
+//! Clean Wave 2 module seams:
+//! - `mod.rs`: shared session state, actions, card texture cache, strict 2-scale constants,
+//!   shared top HUD + bottom tray (3-slot `84×84` Aura Belt + 10-slot `0.55×` Hand w/ Safe Slot #1),
+//!   and the `--outworld-walk <dir>` scripted capture runner.
+//! - `outpost.rs` (Wave 2 Slice 3): Outpost Stash, Ink Press, Champion preview & inspect.
+//! - `map_overlay.rs` (Wave 2 Slice 4): Archival parchment 10-depth route chart.
+//! - `battle_prep.rs` (Wave 2 Slice 4): 5-lane tabletop Battle Prep & Post-Battle summary.
+
+pub mod battle_prep;
+pub mod map_overlay;
+pub mod outpost;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use bevy::{
+    app::AppExit,
+    prelude::*,
+    render::view::screenshot::{Screenshot, save_to_disk},
+    text::LineBreak,
+};
+
+use crate::{
+    card_ui::{CardArtEngine, CardFonts},
+    cards::{AuraId, CardDef, starter_cards},
+    layout::{self, DESIGN_H, DESIGN_W, LANES},
+    outworld::{
+        CardInstance, CardInstanceId, ExpeditionPhase, MAX_AURA_BELT, MAX_DEPART_PACK,
+        MAX_EXPEDITION_HP, MAX_HAND_SLOTS, NodeId, NodeKind, OutworldState, Rarity,
+        SAFE_SLOT_INDEX, StackEdge, depth_tier_budget,
+    },
+};
+
+// ---------------------------------------------------------------------------
+// Strict 2-scale card discipline + 84×84 Aura Relic tokens (DESIGN.md / mockup)
+// ---------------------------------------------------------------------------
+
+/// `0.84×` card size in `1920×1080` design space (`224×314 × 0.84`).
+pub const CARD_BOARD_W: f32 = 188.0;
+pub const CARD_BOARD_H: f32 = 264.0;
+/// `0.55×` 10-slot Hand card size (`224×314 × 0.55`).
+pub const CARD_HAND_W: f32 = 123.0;
+pub const CARD_HAND_H: f32 = 173.0;
+/// Uniform square Aura Relic token size for both 3-slot Aura Belt and Ink Press.
+pub const AURA_TOKEN_SZ: f32 = 84.0;
+
+pub const TOP_HUD_H: f32 = 58.0;
+pub const BOTTOM_TRAY_H: f32 = 224.0;
+
+// Calm dark-walnut / obsidian / brass palette matching the Council-approved HTML mockup.
+pub const WALNUT_BG: Color = Color::srgb(0.068, 0.052, 0.039);
+pub const OBSIDIAN: Color = Color::srgba(0.055, 0.043, 0.034, 0.96);
+pub const PANEL_BG: Color = Color::srgba(0.105, 0.082, 0.062, 0.94);
+pub const SLOT_BG: Color = Color::srgba(0.045, 0.035, 0.027, 0.88);
+pub const BRASS: Color = Color::srgb(0.80, 0.65, 0.37);
+pub const BRASS_DIM: Color = Color::srgba(0.80, 0.65, 0.37, 0.42);
+pub const PARCHMENT_TEXT: Color = Color::srgb(0.93, 0.89, 0.80);
+pub const MUTED_TEXT: Color = Color::srgba(0.86, 0.80, 0.69, 0.68);
+pub const DARK_INK: Color = Color::srgb(0.13, 0.09, 0.04);
+pub const ARCHIVAL_PARCHMENT: Color = Color::srgb(0.89, 0.84, 0.72);
+pub const ARCHIVAL_BORDER: Color = Color::srgb(0.55, 0.43, 0.25);
+pub const ARCHIVAL_INK: Color = Color::srgb(0.17, 0.12, 0.07);
+pub const EMERALD_ACCENT: Color = Color::srgb(0.28, 0.78, 0.48);
+pub const CRIMSON_ACCENT: Color = Color::srgb(0.84, 0.25, 0.22);
+pub const COBALT_ACCENT: Color = Color::srgb(0.32, 0.64, 0.94);
+pub const VIOLET_ACCENT: Color = Color::srgb(0.68, 0.38, 0.92);
+pub const LEGENDARY_ORANGE: Color = Color::srgb(0.96, 0.58, 0.18);
+
+pub fn rarity_color(rarity: Rarity) -> Color {
+    match rarity {
+        Rarity::Common => Color::srgb(0.76, 0.74, 0.70),
+        Rarity::Rare => COBALT_ACCENT,
+        Rarity::Epic => VIOLET_ACCENT,
+        Rarity::Legendary => LEGENDARY_ORANGE,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// App Mode & Plugin
+// ---------------------------------------------------------------------------
+
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppMode {
+    /// Player-facing default entry flow: Outworld Extraction vertical slice.
+    Outworld,
+    /// Legacy Pure Mode / Milestone 1 presets (kept accessible via CLI flags & tests).
+    PureLegacy,
+}
+
+pub fn is_outworld_mode(mode: Res<AppMode>) -> bool {
+    *mode == AppMode::Outworld
+}
+
+pub fn is_pure_legacy_mode(mode: Res<AppMode>) -> bool {
+    *mode == AppMode::PureLegacy
+}
+
+#[derive(Resource, Debug, Clone)]
+pub struct OutworldWalkConfig {
+    pub output_dir: PathBuf,
+    pub seed: u64,
+}
+
+pub struct OutworldPlugin;
+
+impl Plugin for OutworldPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_message::<OutworldAction>()
+            .init_resource::<OutworldCardTextureCache>()
+            .add_systems(Startup, setup_outworld_ui.run_if(is_outworld_mode))
+            .add_systems(
+                Update,
+                (
+                    fit_outworld_stage,
+                    drive_outworld_walk.run_if(resource_exists::<OutworldWalkRunner>),
+                    handle_outworld_buttons,
+                    apply_outworld_actions,
+                    rebuild_outworld_ui,
+                )
+                    .chain()
+                    .run_if(is_outworld_mode),
+            );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Session, Actions, Buttons & Texture Cache
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutworldScreen {
+    Outpost,
+    MapOverlay,
+    BattlePrep,
+}
+
+#[derive(Resource)]
+pub struct OutworldSession {
+    pub state: OutworldState,
+    pub defs: Vec<CardDef>,
+    pub screen: OutworldScreen,
+    pub selected_hand_slot: Option<usize>,
+    pub selected_belt_slot: Option<usize>,
+    pub selected_map_node: Option<NodeId>,
+    pub status_line: String,
+    pub dirty: bool,
+}
+
+impl OutworldSession {
+    pub fn new(seed: u64) -> Self {
+        let defs = starter_cards();
+        let state = OutworldState::new(seed);
+        let first_node = state.preview_map.reachable_from(None).first().copied();
+        Self {
+            state,
+            defs,
+            screen: OutworldScreen::Outpost,
+            selected_hand_slot: None,
+            selected_belt_slot: None,
+            selected_map_node: first_node,
+            status_line: "Pack up to 8 cards (Slot #1 = Safe Slot) and Depart into Ashen Reach."
+                .to_string(),
+            dirty: true,
+        }
+    }
+
+    pub fn def_named(&self, name: &str) -> Option<&CardDef> {
+        self.defs.iter().find(|d| d.name == name)
+    }
+
+    pub fn sync_screen_from_state(&mut self) {
+        match &self.state.expedition {
+            None => {
+                self.screen = OutworldScreen::Outpost;
+                self.selected_hand_slot = None;
+                self.selected_belt_slot = None;
+                self.selected_map_node =
+                    self.state.preview_map.reachable_from(None).first().copied();
+            }
+            Some(exp) => match exp.phase {
+                ExpeditionPhase::MapChoice => {
+                    self.screen = OutworldScreen::MapOverlay;
+                    let reachable = exp.reachable_nodes();
+                    if self
+                        .selected_map_node
+                        .is_none_or(|id| !reachable.contains(&id))
+                    {
+                        self.selected_map_node = reachable.first().copied();
+                    }
+                }
+                ExpeditionPhase::BattlePrep
+                | ExpeditionPhase::PostBattle(_)
+                | ExpeditionPhase::ShrineResolved { .. } => {
+                    self.screen = OutworldScreen::BattlePrep;
+                }
+            },
+        }
+    }
+}
+
+#[derive(Message, Debug, Clone, PartialEq, Eq)]
+pub enum OutworldAction {
+    PackFromStash(CardInstanceId),
+    UnpackSlot(usize),
+    SalvageStash(CardInstanceId),
+    BuyAura(AuraId),
+    ClaimRecruitKit,
+    #[allow(dead_code)] // Wave 2 Slice 3 drag-to-fuse seam
+    FuseStash(CardInstanceId, CardInstanceId),
+    Depart,
+    ToggleMapOverlay,
+    SelectMapNode(NodeId),
+    EnterMapNode(NodeId),
+    MarchSelectedNode,
+    SelectHandSlot(usize),
+    SelectBeltSlot(usize),
+    ClickLane(usize),
+    PlaceFromHand {
+        hand_slot: usize,
+        lane: usize,
+        edge: StackEdge,
+    },
+    ReturnBoardCard {
+        lane: usize,
+        stack_idx: usize,
+    },
+    ArmBeltAura {
+        belt_idx: usize,
+        lane: Option<usize>,
+    },
+    Fight,
+    ContinueAfterFight,
+}
+
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub enum OutworldUiButton {
+    PackCard(CardInstanceId),
+    UnpackSlot(usize),
+    SalvageCard(CardInstanceId),
+    BuyAura(AuraId),
+    ClaimRecruitKit,
+    Depart,
+    ToggleMapOverlay,
+    SelectMapNode(NodeId),
+    MarchSelectedNode,
+    SelectHandSlot(usize),
+    SelectBeltSlot(usize),
+    ClickLane(usize),
+    #[allow(dead_code)] // Wave 2 Slice 4 drag-off-board seam
+    ReturnBoardCard { lane: usize, stack_idx: usize },
+    Fight,
+    ContinueAfterFight,
+}
+
+#[derive(Component)]
+pub struct OutworldStage;
+
+#[derive(Component)]
+pub struct OutworldContentRoot;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct CardTexKey {
+    card_id: String,
+    rarity: Rarity,
+    is_true: bool,
+    pwr: i32,
+    hp: i32,
+}
+
+/// Caches rendered `arena_card_render` card faces for Outworld UI (`ImageNode`).
+/// Slice 2 upgrades `CardArtEngine` with Rarity pips, Portrait Forge finish, and Print Marks
+/// and all Outworld screens inherit the new art automatically through this single seam.
+#[derive(Resource, Default)]
+pub struct OutworldCardTextureCache {
+    textures: HashMap<CardTexKey, Handle<Image>>,
+}
+
+impl OutworldCardTextureCache {
+    pub fn get_or_render(
+        &mut self,
+        art: &CardArtEngine,
+        images: &mut Assets<Image>,
+        def: &CardDef,
+        rarity: Rarity,
+        is_true: bool,
+        stats: (i32, i32),
+    ) -> Handle<Image> {
+        let (pwr, hp) = stats;
+        let key = CardTexKey {
+            card_id: def.name.to_string(),
+            rarity,
+            is_true,
+            pwr,
+            hp,
+        };
+        if let Some(handle) = self.textures.get(&key) {
+            return handle.clone();
+        }
+        let buffed = rarity != Rarity::Common || is_true;
+        let face = art.spawn_face(images, def, pwr, hp, buffed, is_true, None);
+        let handle = face.image.clone();
+        self.textures.insert(key, handle.clone());
+        handle
+    }
+
+    pub fn get_or_render_instance(
+        &mut self,
+        art: &CardArtEngine,
+        images: &mut Assets<Image>,
+        defs: &[CardDef],
+        card: &CardInstance,
+    ) -> Option<Handle<Image>> {
+        let def = defs.iter().find(|d| d.name == card.card_id)?;
+        let (pwr, hp) = card.effective_stats(def);
+        Some(self.get_or_render(art, images, def, card.rarity, card.is_true, (pwr, hp)))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Startup, Stage Scaling, Buttons & Action Reducer
+// ---------------------------------------------------------------------------
+
+fn setup_outworld_ui(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    walk_cfg: Option<Res<OutworldWalkConfig>>,
+) {
+    commands.spawn((
+        Camera2d,
+        Camera {
+            clear_color: ClearColorConfig::Custom(WALNUT_BG),
+            ..default()
+        },
+    ));
+
+    let fonts = CardFonts {
+        serif_regular: asset_server.load("fonts/PTSerif-Regular.ttf"),
+        serif_bold: asset_server.load("fonts/PTSerif-Bold.ttf"),
+        symbols: asset_server.load("fonts/DejaVuSans-Bold.ttf"),
+    };
+    commands.insert_resource(fonts);
+
+    let seed = walk_cfg.as_ref().map_or(0xA2E4_0036, |c| c.seed);
+    commands.insert_resource(OutworldSession::new(seed));
+
+    if let Some(cfg) = walk_cfg {
+        let _ = std::fs::create_dir_all(&cfg.output_dir);
+        commands.insert_resource(OutworldWalkRunner::new(cfg.output_dir.clone()));
+    }
+
+    commands
+        .spawn((
+            OutworldStage,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                top: Val::Px(0.0),
+                width: Val::Px(DESIGN_W),
+                height: Val::Px(DESIGN_H),
+                flex_direction: FlexDirection::Column,
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            BackgroundColor(WALNUT_BG),
+        ))
+        .with_children(|root| {
+            root.spawn((
+                OutworldContentRoot,
+                Node {
+                    width: Val::Px(DESIGN_W),
+                    height: Val::Px(DESIGN_H),
+                    flex_direction: FlexDirection::Column,
+                    justify_content: JustifyContent::SpaceBetween,
+                    ..default()
+                },
+            ));
+        });
+}
+
+fn fit_outworld_stage(
+    windows: Query<&Window>,
+    mut ui_scale: ResMut<UiScale>,
+    mut stage: Query<&mut Node, With<OutworldStage>>,
+) {
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let win = Vec2::new(window.width(), window.height());
+    let k = layout::fit_scale(win);
+    if (ui_scale.0 - k).abs() > 1e-5 {
+        ui_scale.0 = k;
+    }
+    if let Ok(mut node) = stage.single_mut() {
+        let left = Val::Px((win.x / k - DESIGN_W) * 0.5);
+        let top = Val::Px((win.y / k - DESIGN_H) * 0.5);
+        if node.left != left || node.top != top {
+            node.left = left;
+            node.top = top;
+        }
+    }
+}
+
+fn handle_outworld_buttons(
+    buttons: Query<(&Interaction, &OutworldUiButton), Changed<Interaction>>,
+    mut actions: MessageWriter<OutworldAction>,
+) {
+    for (interaction, btn) in &buttons {
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+        let action = match btn {
+            OutworldUiButton::PackCard(id) => OutworldAction::PackFromStash(*id),
+            OutworldUiButton::UnpackSlot(slot) => OutworldAction::UnpackSlot(*slot),
+            OutworldUiButton::SalvageCard(id) => OutworldAction::SalvageStash(*id),
+            OutworldUiButton::BuyAura(id) => OutworldAction::BuyAura(*id),
+            OutworldUiButton::ClaimRecruitKit => OutworldAction::ClaimRecruitKit,
+            OutworldUiButton::Depart => OutworldAction::Depart,
+            OutworldUiButton::ToggleMapOverlay => OutworldAction::ToggleMapOverlay,
+            OutworldUiButton::SelectMapNode(id) => OutworldAction::SelectMapNode(*id),
+            OutworldUiButton::MarchSelectedNode => OutworldAction::MarchSelectedNode,
+            OutworldUiButton::SelectHandSlot(s) => OutworldAction::SelectHandSlot(*s),
+            OutworldUiButton::SelectBeltSlot(s) => OutworldAction::SelectBeltSlot(*s),
+            OutworldUiButton::ClickLane(l) => OutworldAction::ClickLane(*l),
+            OutworldUiButton::ReturnBoardCard { lane, stack_idx } => {
+                OutworldAction::ReturnBoardCard {
+                    lane: *lane,
+                    stack_idx: *stack_idx,
+                }
+            }
+            OutworldUiButton::Fight => OutworldAction::Fight,
+            OutworldUiButton::ContinueAfterFight => OutworldAction::ContinueAfterFight,
+        };
+        actions.write(action);
+    }
+}
+
+fn apply_outworld_actions(
+    mut session: ResMut<OutworldSession>,
+    mut reader: MessageReader<OutworldAction>,
+) {
+    let defs = session.defs.clone();
+    for action in reader.read().cloned().collect::<Vec<_>>() {
+        match action {
+            OutworldAction::PackFromStash(id) => match session.state.pack_from_stash(id) {
+                Ok(slot) => {
+                    session.status_line = format!("Packed card into slot #{}.", slot + 1);
+                }
+                Err(e) => session.status_line = e.to_string(),
+            },
+            OutworldAction::UnpackSlot(slot) => match session.state.unpack_to_stash(slot) {
+                Ok(card) => {
+                    session.status_line = format!("Returned {} to Stash.", card.card_id);
+                }
+                Err(e) => session.status_line = e.to_string(),
+            },
+            OutworldAction::SalvageStash(id) => match session.state.salvage_stash_card(id) {
+                Ok(gain) => {
+                    session.status_line = format!("Salvaged card for +{gain} Ink.");
+                }
+                Err(e) => session.status_line = e.to_string(),
+            },
+            OutworldAction::BuyAura(id) => match session.state.buy_aura(id) {
+                Ok(a) => {
+                    session.status_line = format!("Pressed {} onto Aura Belt.", a.short_label());
+                }
+                Err(e) => session.status_line = e.to_string(),
+            },
+            OutworldAction::ClaimRecruitKit => match session.state.claim_recruit_kit() {
+                Ok(kit) => {
+                    session.status_line =
+                        format!("Claimed free Common Recruit Kit ({} cards).", kit.len());
+                }
+                Err(e) => session.status_line = e.to_string(),
+            },
+            OutworldAction::FuseStash(a, b) => match session.state.fuse_stash_cards(a, b) {
+                Ok(fused) => {
+                    session.status_line = format!(
+                        "Fused {} ({})!",
+                        fused.card_id,
+                        fused.rarity.label()
+                    );
+                }
+                Err(e) => session.status_line = e.to_string(),
+            },
+            OutworldAction::Depart => match session.state.depart() {
+                Ok(_) => {
+                    session.status_line =
+                        "Departed Outpost with 20 HP. Choose your Depth 1 node.".to_string();
+                    session.sync_screen_from_state();
+                }
+                Err(e) => session.status_line = e.to_string(),
+            },
+            OutworldAction::ToggleMapOverlay => {
+                session.screen = match session.screen {
+                    OutworldScreen::MapOverlay => {
+                        if session.state.expedition.is_some() {
+                            if matches!(
+                                session.state.expedition.as_ref().map(|e| &e.phase),
+                                Some(ExpeditionPhase::MapChoice)
+                            ) {
+                                OutworldScreen::MapOverlay
+                            } else {
+                                OutworldScreen::BattlePrep
+                            }
+                        } else {
+                            OutworldScreen::Outpost
+                        }
+                    }
+                    OutworldScreen::Outpost | OutworldScreen::BattlePrep => {
+                        OutworldScreen::MapOverlay
+                    }
+                };
+            }
+            OutworldAction::SelectMapNode(id) => {
+                session.selected_map_node = Some(id);
+            }
+            OutworldAction::EnterMapNode(id) => match session.state.choose_node(id) {
+                Ok(()) => {
+                    session.selected_hand_slot = None;
+                    session.selected_belt_slot = None;
+                    if let Some(summary) = &session.state.last_extraction {
+                        session.status_line = format!(
+                            "Extracted at Depth {}: banked {} cards (+{} Ink) into Stash!",
+                            summary.depth, summary.cards_banked, summary.ink_banked
+                        );
+                    } else if let Some(exp) = &session.state.expedition {
+                        session.status_line = format!(
+                            "Entered Depth {} ({}★ budget).",
+                            exp.depth,
+                            exp.tier_budget()
+                        );
+                    }
+                    session.sync_screen_from_state();
+                }
+                Err(e) => session.status_line = e.to_string(),
+            },
+            OutworldAction::MarchSelectedNode => {
+                if let Some(id) = session.selected_map_node {
+                    match session.state.choose_node(id) {
+                        Ok(()) => {
+                            session.selected_hand_slot = None;
+                            session.selected_belt_slot = None;
+                            session.sync_screen_from_state();
+                        }
+                        Err(e) => session.status_line = e.to_string(),
+                    }
+                }
+            }
+            OutworldAction::SelectHandSlot(slot) => {
+                session.selected_belt_slot = None;
+                session.selected_hand_slot = if session.selected_hand_slot == Some(slot) {
+                    None
+                } else {
+                    Some(slot)
+                };
+            }
+            OutworldAction::SelectBeltSlot(idx) => {
+                session.selected_hand_slot = None;
+                // If it's a team aura, arm it immediately in Battle Prep!
+                let is_team = session
+                    .state
+                    .expedition
+                    .as_ref()
+                    .and_then(|e| e.aura_belt.get(idx))
+                    .is_some_and(|a| !a.is_lane_aura());
+                if is_team {
+                    match session.state.arm_belt_aura(idx, None) {
+                        Ok(a) => {
+                            session.selected_belt_slot = None;
+                            session.status_line =
+                                format!("Armed {} for this fight.", a.aura.short_label());
+                        }
+                        Err(e) => session.status_line = e.to_string(),
+                    }
+                } else {
+                    session.selected_belt_slot = if session.selected_belt_slot == Some(idx) {
+                        None
+                    } else {
+                        Some(idx)
+                    };
+                }
+            }
+            OutworldAction::ClickLane(lane) => {
+                if let Some(belt_idx) = session.selected_belt_slot.take() {
+                    match session.state.arm_belt_aura(belt_idx, Some(lane)) {
+                        Ok(a) => {
+                            session.status_line = format!(
+                                "Armed {} on Lane {} (1 fight).",
+                                a.aura.short_label(),
+                                lane + 1
+                            );
+                        }
+                        Err(e) => session.status_line = e.to_string(),
+                    }
+                } else if let Some(slot) = session.selected_hand_slot.take() {
+                    match session
+                        .state
+                        .place_from_hand(slot, lane, StackEdge::Above, &defs)
+                    {
+                        Ok(_) => {
+                            session.status_line =
+                                format!("Placed card on Lane {}.", lane + 1);
+                        }
+                        Err(e) => session.status_line = e.to_string(),
+                    }
+                }
+            }
+            OutworldAction::PlaceFromHand {
+                hand_slot,
+                lane,
+                edge,
+            } => match session.state.place_from_hand(hand_slot, lane, edge, &defs) {
+                Ok(_) => {
+                    session.selected_hand_slot = None;
+                    session.status_line = format!("Placed card on Lane {}.", lane + 1);
+                }
+                Err(e) => session.status_line = e.to_string(),
+            },
+            OutworldAction::ReturnBoardCard { lane, stack_idx } => {
+                match session.state.return_board_card_to_hand(lane, stack_idx) {
+                    Ok(slot) => {
+                        session.status_line =
+                            format!("Returned card to Hand slot #{}.", slot + 1);
+                    }
+                    Err(e) => session.status_line = e.to_string(),
+                }
+            }
+            OutworldAction::ArmBeltAura { belt_idx, lane } => {
+                match session.state.arm_belt_aura(belt_idx, lane) {
+                    Ok(a) => {
+                        session.selected_belt_slot = None;
+                        session.status_line =
+                            format!("Armed {} for this fight.", a.aura.short_label());
+                    }
+                    Err(e) => session.status_line = e.to_string(),
+                }
+            }
+            OutworldAction::Fight => match session.state.fight_current_node(&defs) {
+                Ok(report) => {
+                    if report.wiped {
+                        session.status_line = match &report.safe_slot_rescued {
+                            Some(c) => format!(
+                                "WIPED at Depth {}! Safe Slot #1 rescued {}.",
+                                report.depth, c.card_id
+                            ),
+                            None => format!("WIPED at Depth {}! All cards lost.", report.depth),
+                        };
+                    } else {
+                        session.status_line = format!(
+                            "{:?} at Depth {} · HP {}/{} · {} survived · {} lost · +{} loot",
+                            report.outcome,
+                            report.depth,
+                            report.hp_after,
+                            MAX_EXPEDITION_HP,
+                            report.survivors.len(),
+                            report.destroyed.len(),
+                            report.loot_added.len()
+                        );
+                    }
+                    session.sync_screen_from_state();
+                }
+                Err(e) => session.status_line = e.to_string(),
+            },
+            OutworldAction::ContinueAfterFight => match session.state.continue_to_map() {
+                Ok(()) => {
+                    session.status_line = "Choose your next node on the route chart.".to_string();
+                    session.sync_screen_from_state();
+                }
+                Err(e) => session.status_line = e.to_string(),
+            },
+        }
+        session.dirty = true;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// UI Tree Rebuild (runs only when `session.dirty == true`)
+// ---------------------------------------------------------------------------
+
+fn rebuild_outworld_ui(
+    mut commands: Commands,
+    mut session: ResMut<OutworldSession>,
+    fonts: Res<CardFonts>,
+    art: Res<CardArtEngine>,
+    mut images: ResMut<Assets<Image>>,
+    mut cache: ResMut<OutworldCardTextureCache>,
+    root_q: Query<Entity, With<OutworldContentRoot>>,
+) {
+    if !session.dirty {
+        return;
+    }
+    session.dirty = false;
+    let Ok(root) = root_q.single() else {
+        return;
+    };
+    commands.entity(root).despawn_related::<Children>();
+
+    commands.entity(root).with_children(|parent| {
+        spawn_top_hud(parent, &session, &fonts);
+
+        // Middle viewport between Top HUD (58px) and Bottom Tray (224px) = 798px.
+        parent
+            .spawn(Node {
+                width: Val::Px(DESIGN_W),
+                height: Val::Px(DESIGN_H - TOP_HUD_H - BOTTOM_TRAY_H),
+                flex_direction: FlexDirection::Row,
+                overflow: Overflow::clip(),
+                ..default()
+            })
+            .with_children(|mid| match session.screen {
+                OutworldScreen::Outpost => {
+                    outpost::build_outpost_body(mid, &session, &fonts, &art, &mut images, &mut cache);
+                }
+                OutworldScreen::MapOverlay => {
+                    map_overlay::build_map_overlay_body(mid, &session, &fonts);
+                }
+                OutworldScreen::BattlePrep => {
+                    battle_prep::build_battle_prep_body(
+                        mid, &session, &fonts, &art, &mut images, &mut cache,
+                    );
+                }
+            });
+
+        spawn_bottom_tray(parent, &session, &fonts, &art, &mut images, &mut cache);
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Shared Top HUD & Bottom Tray (3-Slot 84×84 Aura Belt + 10-Slot 0.55× Hand)
+// ---------------------------------------------------------------------------
+
+pub fn text_node(
+    s: impl Into<String>,
+    font: TextFont,
+    color: Color,
+) -> (Text, TextFont, TextColor, TextLayout) {
+    (
+        Text::new(s.into()),
+        font,
+        TextColor(color),
+        TextLayout::new_with_linebreak(LineBreak::NoWrap),
+    )
+}
+
+fn spawn_top_hud(parent: &mut ChildSpawnerCommands, session: &OutworldSession, fonts: &CardFonts) {
+    let (title, hp, depth_txt, budget_txt, map_btn_label) = match &session.state.expedition {
+        None => (
+            "Outpost · Ashen Reach".to_string(),
+            MAX_EXPEDITION_HP,
+            "Depth —".to_string(),
+            format!("{}★ at D1", depth_tier_budget(1)),
+            if session.screen == OutworldScreen::MapOverlay {
+                "Back to Outpost"
+            } else {
+                "Preview Map"
+            },
+        ),
+        Some(exp) => {
+            let depth_now = exp.depth.max(1);
+            let title = if session.screen == OutworldScreen::MapOverlay {
+                format!("Route · {} · Choose Depth {}", exp.map.route_name, (exp.depth + 1).min(10))
+            } else if let Some(node) = exp.current_map_node() {
+                format!("Depth {} · {}", node.depth, node.kind.short_label())
+            } else {
+                format!("Expedition · {}", exp.map.route_name)
+            };
+            let used = exp.board_budget_used(&session.defs);
+            let limit = depth_tier_budget(depth_now);
+            let btn = if session.screen == OutworldScreen::MapOverlay {
+                if exp.phase == ExpeditionPhase::MapChoice {
+                    "Map Active"
+                } else {
+                    "Close Map"
+                }
+            } else {
+                "Map"
+            };
+            (
+                title,
+                exp.hp,
+                format!("Depth {depth_now} / 10"),
+                format!("Tier Budget {used} / {limit}★"),
+                btn,
+            )
+        }
+    };
+
+    parent
+        .spawn((
+            Node {
+                width: Val::Px(DESIGN_W),
+                height: Val::Px(TOP_HUD_H),
+                padding: UiRect::horizontal(Val::Px(28.0)),
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::SpaceBetween,
+                border: UiRect::bottom(Val::Px(1.5)),
+                ..default()
+            },
+            BackgroundColor(OBSIDIAN),
+            BorderColor::all(BRASS_DIM),
+        ))
+        .with_children(|bar| {
+            bar.spawn(text_node(
+                title,
+                fonts.font(&fonts.serif_bold, 22.0),
+                PARCHMENT_TEXT,
+            ));
+
+            // Center stat pills: Expedition HP, Depth, Tier Budget, Ink.
+            bar.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(18.0),
+                ..default()
+            })
+            .with_children(|pills| {
+                spawn_hud_pill(
+                    pills,
+                    fonts,
+                    &format!("Expedition HP {hp} / {MAX_EXPEDITION_HP}"),
+                    if hp <= 6 { CRIMSON_ACCENT } else { EMERALD_ACCENT },
+                );
+                spawn_hud_pill(pills, fonts, &depth_txt, PARCHMENT_TEXT);
+                spawn_hud_pill(pills, fonts, &budget_txt, BRASS);
+                spawn_hud_pill(
+                    pills,
+                    fonts,
+                    &format!("Ink {}", session.state.ink),
+                    COBALT_ACCENT,
+                );
+            });
+
+            // Right: Status hint + Map toggle button.
+            bar.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(14.0),
+                ..default()
+            })
+            .with_children(|right| {
+                right.spawn(text_node(
+                    session.status_line.clone(),
+                    fonts.font(&fonts.serif_regular, 14.0),
+                    MUTED_TEXT,
+                ));
+                right
+                    .spawn((
+                        Button,
+                        OutworldUiButton::ToggleMapOverlay,
+                        Node {
+                            padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)),
+                            border: UiRect::all(Val::Px(1.5)),
+                            ..default()
+                        },
+                        BackgroundColor(PANEL_BG),
+                        BorderColor::all(BRASS),
+                    ))
+                    .with_children(|b| {
+                        b.spawn(text_node(
+                            map_btn_label,
+                            fonts.font(&fonts.serif_bold, 15.0),
+                            PARCHMENT_TEXT,
+                        ));
+                    });
+            });
+        });
+}
+
+fn spawn_hud_pill(
+    parent: &mut ChildSpawnerCommands,
+    fonts: &CardFonts,
+    label: &str,
+    color: Color,
+) {
+    parent
+        .spawn((
+            Node {
+                padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                ..default()
+            },
+            BackgroundColor(PANEL_BG),
+            BorderColor::all(BRASS_DIM),
+        ))
+        .with_children(|p| {
+            p.spawn(text_node(label, fonts.font(&fonts.serif_bold, 15.0), color));
+        });
+}
+
+fn spawn_bottom_tray(
+    parent: &mut ChildSpawnerCommands,
+    session: &OutworldSession,
+    fonts: &CardFonts,
+    art: &CardArtEngine,
+    images: &mut Assets<Image>,
+    cache: &mut OutworldCardTextureCache,
+) {
+    let in_expedition = session.state.expedition.is_some();
+    let hand_slice: &[Option<CardInstance>; MAX_HAND_SLOTS] = match &session.state.expedition {
+        Some(exp) => &exp.hand,
+        None => &session.state.pack,
+    };
+    let belt_slice = match &session.state.expedition {
+        Some(exp) => exp.aura_belt.as_slice(),
+        None => session.state.aura_belt.as_slice(),
+    };
+    let hand_count = hand_slice.iter().filter(|s| s.is_some()).count();
+
+    parent
+        .spawn((
+            Node {
+                width: Val::Px(DESIGN_W),
+                height: Val::Px(BOTTOM_TRAY_H),
+                padding: UiRect::axes(Val::Px(22.0), Val::Px(10.0)),
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::SpaceBetween,
+                border: UiRect::top(Val::Px(1.5)),
+                ..default()
+            },
+            BackgroundColor(OBSIDIAN),
+            BorderColor::all(BRASS_DIM),
+        ))
+        .with_children(|tray| {
+            // Left: 3-slot 84×84 Aura Belt.
+            tray.spawn(Node {
+                width: Val::Px(296.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(8.0),
+                align_items: AlignItems::FlexStart,
+                ..default()
+            })
+            .with_children(|belt_col| {
+                belt_col.spawn(text_node(
+                    format!("Aura Belt {}/{MAX_AURA_BELT} · burns on Fight", belt_slice.len()),
+                    fonts.font(&fonts.serif_bold, 14.0),
+                    BRASS,
+                ));
+                belt_col
+                    .spawn(Node {
+                        flex_direction: FlexDirection::Row,
+                        column_gap: Val::Px(10.0),
+                        ..default()
+                    })
+                    .with_children(|row| {
+                        for idx in 0..MAX_AURA_BELT {
+                            let selected = session.selected_belt_slot == Some(idx);
+                            let border = if selected { LEGENDARY_ORANGE } else { BRASS_DIM };
+                            let mut slot_ent = row.spawn((
+                                Node {
+                                    width: Val::Px(AURA_TOKEN_SZ),
+                                    height: Val::Px(AURA_TOKEN_SZ),
+                                    flex_direction: FlexDirection::Column,
+                                    align_items: AlignItems::Center,
+                                    justify_content: JustifyContent::Center,
+                                    border: UiRect::all(Val::Px(if selected { 2.5 } else { 1.5 })),
+                                    ..default()
+                                },
+                                BackgroundColor(SLOT_BG),
+                                BorderColor::all(border),
+                            ));
+                            if in_expedition && idx < belt_slice.len() {
+                                slot_ent.insert((Button, OutworldUiButton::SelectBeltSlot(idx)));
+                            }
+                            slot_ent.with_children(|box_el| {
+                                if let Some(a) = belt_slice.get(idx) {
+                                    let glyph = if a.is_lane_aura() { "◈" } else { "✦" };
+                                    box_el.spawn(text_node(
+                                        glyph,
+                                        fonts.font(&fonts.symbols, 22.0),
+                                        BRASS,
+                                    ));
+                                    box_el.spawn(text_node(
+                                        crate::cards::aura(a.aura).name,
+                                        fonts.font(&fonts.serif_bold, 13.0),
+                                        PARCHMENT_TEXT,
+                                    ));
+                                    if let Some(ch) = a.charges {
+                                        box_el.spawn(text_node(
+                                            format!("×{ch}"),
+                                            fonts.font(&fonts.serif_bold, 12.0),
+                                            MUTED_TEXT,
+                                        ));
+                                    } else {
+                                        box_el.spawn(text_node(
+                                            "TEAM",
+                                            fonts.font(&fonts.serif_bold, 11.0),
+                                            MUTED_TEXT,
+                                        ));
+                                    }
+                                } else {
+                                    box_el.spawn(text_node(
+                                        "EMPTY",
+                                        fonts.font(&fonts.serif_regular, 11.0),
+                                        MUTED_TEXT,
+                                    ));
+                                }
+                            });
+                        }
+                    });
+            });
+
+            // Center: 10-slot unified Hand at strict 0.55× scale (123×173), Slot #1 = brass-locked Safe Slot.
+            tray.spawn(Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(6.0),
+                align_items: AlignItems::FlexStart,
+                ..default()
+            })
+            .with_children(|hand_col| {
+                let header = if in_expedition {
+                    format!(
+                        "Hand {hand_count} / {MAX_HAND_SLOTS} · {} open for loot · Slot #1 = SAFE",
+                        MAX_HAND_SLOTS - hand_count
+                    )
+                } else {
+                    format!(
+                        "Pack {hand_count} / {MAX_DEPART_PACK} · slots 9–10 stay open for loot · Slot #1 = SAFE"
+                    )
+                };
+                hand_col.spawn(text_node(
+                    header,
+                    fonts.font(&fonts.serif_bold, 14.0),
+                    PARCHMENT_TEXT,
+                ));
+                hand_col
+                    .spawn(Node {
+                        flex_direction: FlexDirection::Row,
+                        column_gap: Val::Px(8.0),
+                        ..default()
+                    })
+                    .with_children(|slots| {
+                        for (idx, maybe_card) in hand_slice.iter().enumerate() {
+                            let is_safe = idx == SAFE_SLOT_INDEX;
+                            let is_loot_reserved = !in_expedition && idx >= MAX_DEPART_PACK;
+                            let is_selected = session.selected_hand_slot == Some(idx);
+                            let border_col = if is_selected {
+                                LEGENDARY_ORANGE
+                            } else if is_safe {
+                                BRASS
+                            } else if is_loot_reserved {
+                                Color::srgba(0.55, 0.45, 0.30, 0.35)
+                            } else {
+                                BRASS_DIM
+                            };
+
+                            let mut slot_cmd = slots.spawn((
+                                Node {
+                                    width: Val::Px(CARD_HAND_W),
+                                    height: Val::Px(CARD_HAND_H),
+                                    flex_direction: FlexDirection::Column,
+                                    align_items: AlignItems::Center,
+                                    justify_content: JustifyContent::Center,
+                                    border: UiRect::all(Val::Px(if is_safe || is_selected {
+                                        2.5
+                                    } else {
+                                        1.2
+                                    })),
+                                    overflow: Overflow::clip(),
+                                    ..default()
+                                },
+                                BackgroundColor(SLOT_BG),
+                                BorderColor::all(border_col),
+                            ));
+
+                            if maybe_card.is_some() {
+                                if in_expedition {
+                                    slot_cmd.insert((Button, OutworldUiButton::SelectHandSlot(idx)));
+                                } else {
+                                    slot_cmd.insert((Button, OutworldUiButton::UnpackSlot(idx)));
+                                }
+                            }
+
+                            slot_cmd.with_children(|s| {
+                                if let Some(card) = maybe_card {
+                                    if let Some(tex) =
+                                        cache.get_or_render_instance(art, images, &session.defs, card)
+                                    {
+                                        s.spawn((
+                                            ImageNode::new(tex),
+                                            Node {
+                                                width: Val::Px(CARD_HAND_W - 4.0),
+                                                height: Val::Px(CARD_HAND_H - 4.0),
+                                                ..default()
+                                            },
+                                        ));
+                                    }
+                                    // Bottom chip showing slot index / SAFE / rarity.
+                                    let chip_txt = if is_safe {
+                                        "1 · SAFE".to_string()
+                                    } else {
+                                        format!("{} · {}", idx + 1, card.rarity.label())
+                                    };
+                                    s.spawn((
+                                        Node {
+                                            position_type: PositionType::Absolute,
+                                            bottom: Val::Px(2.0),
+                                            left: Val::Px(2.0),
+                                            right: Val::Px(2.0),
+                                            padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
+                                            justify_content: JustifyContent::Center,
+                                            ..default()
+                                        },
+                                        BackgroundColor(Color::srgba(0.05, 0.04, 0.03, 0.88)),
+                                    ))
+                                    .with_children(|chip| {
+                                        chip.spawn(text_node(
+                                            chip_txt,
+                                            fonts.font(&fonts.serif_bold, 11.0),
+                                            if is_safe {
+                                                BRASS
+                                            } else {
+                                                rarity_color(card.rarity)
+                                            },
+                                        ));
+                                    });
+                                } else {
+                                    let empty_txt = if is_safe {
+                                        "1 · SAFE".to_string()
+                                    } else if is_loot_reserved {
+                                        format!("LOOT {}", idx + 1)
+                                    } else {
+                                        format!("{}", idx + 1)
+                                    };
+                                    s.spawn(text_node(
+                                        empty_txt,
+                                        fonts.font(&fonts.serif_bold, 12.0),
+                                        MUTED_TEXT,
+                                    ));
+                                }
+                            });
+                        }
+                    });
+            });
+
+            // Right: Primary Action CTA (`Depart`, `March`, `Fight`, or `Continue`).
+            let (cta_label, cta_sub, cta_btn) = match (&session.state.expedition, session.screen) {
+                (None, _) => (
+                    "Depart".to_string(),
+                    format!("{} waits at D10", session.state.active_champion.name),
+                    OutworldUiButton::Depart,
+                ),
+                (Some(exp), OutworldScreen::MapOverlay) => {
+                    let sub = exp
+                        .current_map_node()
+                        .map(|n| format!("{}★ budget", depth_tier_budget((n.depth + 1).min(10))))
+                        .unwrap_or_else(|| "3★ budget at D1".to_string());
+                    ("March".to_string(), sub, OutworldUiButton::MarchSelectedNode)
+                }
+                (Some(exp), OutworldScreen::BattlePrep) => match &exp.phase {
+                    ExpeditionPhase::BattlePrep => (
+                        "Fight".to_string(),
+                        format!(
+                            "{} / {}★ placed",
+                            exp.board_budget_used(&session.defs),
+                            exp.tier_budget()
+                        ),
+                        OutworldUiButton::Fight,
+                    ),
+                    ExpeditionPhase::PostBattle(_) | ExpeditionPhase::ShrineResolved { .. } => (
+                        "Continue".to_string(),
+                        "Open Route Map".to_string(),
+                        OutworldUiButton::ContinueAfterFight,
+                    ),
+                    ExpeditionPhase::MapChoice => (
+                        "Open Map".to_string(),
+                        "Pick Next Node".to_string(),
+                        OutworldUiButton::ToggleMapOverlay,
+                    ),
+                },
+                (Some(_), OutworldScreen::Outpost) => (
+                    "Resume".to_string(),
+                    "Return to Route".to_string(),
+                    OutworldUiButton::ToggleMapOverlay,
+                ),
+            };
+
+            tray.spawn((
+                Button,
+                cta_btn,
+                Node {
+                    width: Val::Px(220.0),
+                    height: Val::Px(96.0),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    row_gap: Val::Px(4.0),
+                    border: UiRect::all(Val::Px(2.0)),
+                    ..default()
+                },
+                BackgroundColor(BRASS),
+                BorderColor::all(PARCHMENT_TEXT),
+            ))
+            .with_children(|cta| {
+                cta.spawn(text_node(
+                    cta_label,
+                    fonts.font(&fonts.serif_bold, 24.0),
+                    DARK_INK,
+                ));
+                cta.spawn(text_node(
+                    cta_sub,
+                    fonts.font(&fonts.serif_regular, 13.0),
+                    DARK_INK,
+                ));
+            });
+        });
+}
+
+// ---------------------------------------------------------------------------
+// Scripted `--outworld-walk <dir>` Vertical Walk Runner & Screenshot Capture
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WalkStage {
+    WaitOutpost,
+    CaptureOutpost,
+    DepartToMap,
+    CaptureMap,
+    EnterDepth1Prep,
+    CaptureBattlePrep,
+    RunDepth1Fight,
+    CapturePostFight,
+    AdvanceToDepth3Exit,
+    CaptureExitBanked,
+    ExitCountdown(u32),
+}
+
+#[derive(Resource)]
+struct OutworldWalkRunner {
+    output_dir: PathBuf,
+    stage: WalkStage,
+    wait_frames: u32,
+    initial_stash_len: usize,
+    saw_permanent_death: bool,
+    saw_survivor: bool,
+    saw_loot: bool,
+    saw_aura_burn: bool,
+}
+
+impl OutworldWalkRunner {
+    fn new(output_dir: PathBuf) -> Self {
+        Self {
+            output_dir,
+            stage: WalkStage::WaitOutpost,
+            wait_frames: 16,
+            initial_stash_len: 0,
+            saw_permanent_death: false,
+            saw_survivor: false,
+            saw_loot: false,
+            saw_aura_burn: false,
+        }
+    }
+}
+
+fn drive_outworld_walk(
+    mut commands: Commands,
+    mut walk: ResMut<OutworldWalkRunner>,
+    session: Res<OutworldSession>,
+    mut actions: MessageWriter<OutworldAction>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if walk.wait_frames > 0 {
+        walk.wait_frames -= 1;
+        return;
+    }
+
+    match walk.stage {
+        WalkStage::WaitOutpost => {
+            assert_eq!(session.screen, OutworldScreen::Outpost);
+            assert_eq!(session.state.pack_count(), 8);
+            assert_eq!(session.state.aura_belt.len(), 1);
+            assert!(session.state.pack[SAFE_SLOT_INDEX].is_some());
+            walk.initial_stash_len = session.state.stash.len();
+            walk.stage = WalkStage::CaptureOutpost;
+            walk.wait_frames = 4;
+        }
+        WalkStage::CaptureOutpost => {
+            let p = walk.output_dir.join("outpost.png");
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            walk.stage = WalkStage::DepartToMap;
+            walk.wait_frames = 12;
+        }
+        WalkStage::DepartToMap => {
+            actions.write(OutworldAction::Depart);
+            walk.stage = WalkStage::CaptureMap;
+            walk.wait_frames = 14;
+        }
+        WalkStage::CaptureMap => {
+            assert_eq!(session.screen, OutworldScreen::MapOverlay);
+            let exp = session.state.expedition.as_ref().expect("departed");
+            assert_eq!(exp.hp, MAX_EXPEDITION_HP);
+            assert_eq!(exp.map.nodes_at_depth(10).len(), 1);
+            let p = walk.output_dir.join("map_overlay.png");
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            walk.stage = WalkStage::EnterDepth1Prep;
+            walk.wait_frames = 12;
+        }
+        WalkStage::EnterDepth1Prep => {
+            let exp = session.state.expedition.as_ref().expect("expedition");
+            let d1_node = exp
+                .reachable_nodes()
+                .into_iter()
+                .find(|&id| matches!(exp.map.node(id).unwrap().kind, NodeKind::Skirmish { .. }))
+                .expect("Depth 1 Skirmish node");
+            actions.write(OutworldAction::EnterMapNode(d1_node));
+
+            // Pick lanes directly from the visible Depth 1 Skirmish encounter:
+            // - Place Dragon Egg (slot 4, 1★, 0/2) opposite an enemy striker -> permanent death (hatches 3/2 Dragon)!
+            // - Place Knight (slot 1, 1★, 1/3 Shield x2) + Belt Shield x2 in an active lane -> survivor persistence!
+            // - Place Archer (slot 3, 1★, 2/2) in an open lane -> face damage + victory!
+            let enc = exp
+                .map
+                .node(d1_node)
+                .and_then(|n| n.kind.encounter())
+                .expect("skirmish encounter");
+            let occupied_lanes: Vec<usize> = (0..LANES).filter(|&l| !enc.lanes[l].is_empty()).collect();
+            let open_lanes: Vec<usize> = (0..LANES).filter(|&l| enc.lanes[l].is_empty()).collect();
+
+            let egg_lane = occupied_lanes.first().copied().unwrap_or(0);
+            let knight_lane = occupied_lanes
+                .get(1)
+                .copied()
+                .or_else(|| open_lanes.first().copied())
+                .unwrap_or(1);
+            let archer_lane = open_lanes
+                .iter()
+                .copied()
+                .find(|&l| l != egg_lane && l != knight_lane)
+                .unwrap_or(2);
+
+            actions.write(OutworldAction::PlaceFromHand {
+                hand_slot: 4, // Dragon Egg (1★)
+                lane: egg_lane,
+                edge: StackEdge::Above,
+            });
+            actions.write(OutworldAction::PlaceFromHand {
+                hand_slot: 1, // Rare Knight (1★)
+                lane: knight_lane,
+                edge: StackEdge::Above,
+            });
+            actions.write(OutworldAction::PlaceFromHand {
+                hand_slot: 3, // Archer (1★)
+                lane: archer_lane,
+                edge: StackEdge::Above,
+            });
+            actions.write(OutworldAction::ArmBeltAura {
+                belt_idx: 0,
+                lane: Some(knight_lane),
+            });
+
+            walk.stage = WalkStage::CaptureBattlePrep;
+            walk.wait_frames = 14;
+        }
+        WalkStage::CaptureBattlePrep => {
+            assert_eq!(session.screen, OutworldScreen::BattlePrep);
+            let exp = session.state.expedition.as_ref().expect("battle prep");
+            assert_eq!(exp.board_budget_used(&session.defs), 3);
+            assert_eq!(exp.armed_auras.len(), 1);
+            assert!(exp.safe_slot().is_some(), "Safe Slot #1 remains unplayed");
+            let p = walk.output_dir.join("battle_prep.png");
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            walk.stage = WalkStage::RunDepth1Fight;
+            walk.wait_frames = 12;
+        }
+        WalkStage::RunDepth1Fight => {
+            actions.write(OutworldAction::Fight);
+            walk.stage = WalkStage::CapturePostFight;
+            walk.wait_frames = 14;
+        }
+        WalkStage::CapturePostFight => {
+            let exp = session.state.expedition.as_ref().expect("survived D1");
+            if let ExpeditionPhase::PostBattle(report) = &exp.phase {
+                assert!(!report.wiped, "walk must survive D1");
+                assert!(report.hp_after > 0 && report.hp_after <= MAX_EXPEDITION_HP);
+                walk.saw_aura_burn |= report.auras_burned >= 1;
+                walk.saw_survivor |= !report.survivors.is_empty();
+                walk.saw_permanent_death |= !report.destroyed.is_empty();
+                walk.saw_loot |= !report.loot_added.is_empty();
+            } else {
+                panic!("expected PostBattle after D1 Fight");
+            }
+            let p = walk.output_dir.join("post_fight.png");
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            walk.stage = WalkStage::AdvanceToDepth3Exit;
+            walk.wait_frames = 12;
+        }
+        WalkStage::AdvanceToDepth3Exit => {
+            let Some(exp) = session.state.expedition.as_ref() else {
+                walk.stage = WalkStage::CaptureExitBanked;
+                walk.wait_frames = 10;
+                return;
+            };
+            match &exp.phase {
+                ExpeditionPhase::PostBattle(report) => {
+                    walk.saw_survivor |= !report.survivors.is_empty();
+                    walk.saw_permanent_death |= !report.destroyed.is_empty();
+                    walk.saw_loot |= !report.loot_added.is_empty();
+                    actions.write(OutworldAction::ContinueAfterFight);
+                    walk.wait_frames = 6;
+                }
+                ExpeditionPhase::ShrineResolved { .. } => {
+                    actions.write(OutworldAction::ContinueAfterFight);
+                    walk.wait_frames = 6;
+                }
+                ExpeditionPhase::MapChoice => {
+                    let reachable = exp.reachable_nodes();
+                    // If Depth 3 Exit is reachable, extract now!
+                    if let Some(exit_id) = reachable
+                        .iter()
+                        .copied()
+                        .find(|&id| matches!(exp.map.node(id).unwrap().kind, NodeKind::Exit))
+                    {
+                        actions.write(OutworldAction::EnterMapNode(exit_id));
+                        walk.stage = WalkStage::CaptureExitBanked;
+                        walk.wait_frames = 14;
+                        return;
+                    }
+                    // Otherwise pick Depth 2 Skirmish (or Shrine if we already observed permanent death).
+                    let target = if !walk.saw_permanent_death {
+                        reachable
+                            .iter()
+                            .copied()
+                            .find(|&id| {
+                                matches!(exp.map.node(id).unwrap().kind, NodeKind::Skirmish { .. })
+                            })
+                            .unwrap_or(reachable[0])
+                    } else {
+                        reachable
+                            .iter()
+                            .copied()
+                            .find(|&id| {
+                                matches!(
+                                    exp.map.node(id).unwrap().kind,
+                                    NodeKind::Shrine { .. } | NodeKind::Skirmish { .. }
+                                )
+                            })
+                            .unwrap_or(reachable[0])
+                    };
+                    actions.write(OutworldAction::EnterMapNode(target));
+                    walk.wait_frames = 8;
+                }
+                ExpeditionPhase::BattlePrep => {
+                    // Place one affordable card if board has room, then Fight!
+                    let used = exp.board_budget_used(&session.defs);
+                    let limit = exp.tier_budget();
+                    if let Some(slot) = (1..MAX_HAND_SLOTS).find(|&s| {
+                        exp.hand[s].as_ref().is_some_and(|c| {
+                            session
+                                .def_named(&c.card_id)
+                                .is_some_and(|d| used + c.effective_tier_cost(d) <= limit)
+                        })
+                    }) {
+                        let lane = (0..LANES)
+                            .find(|&l| exp.board[l].is_empty())
+                            .unwrap_or(0);
+                        actions.write(OutworldAction::PlaceFromHand {
+                            hand_slot: slot,
+                            lane,
+                            edge: StackEdge::Above,
+                        });
+                    }
+                    actions.write(OutworldAction::Fight);
+                    walk.wait_frames = 10;
+                }
+            }
+        }
+        WalkStage::CaptureExitBanked => {
+            assert!(session.state.expedition.is_none(), "must have extracted to Outpost");
+            let summary = session
+                .state
+                .last_extraction
+                .as_ref()
+                .expect("ExtractionSummary populated");
+            assert_eq!(summary.depth, 3);
+            assert!(summary.cards_banked > 0);
+            assert_eq!(
+                session.state.stash.len(),
+                walk.initial_stash_len + summary.cards_banked
+            );
+            assert!(walk.saw_aura_burn, "walk must burn a Belt Aura");
+            assert!(walk.saw_survivor, "walk must show survivor persistence");
+            assert!(walk.saw_loot, "walk must drop loot into open Hand slot");
+            assert!(
+                walk.saw_permanent_death,
+                "walk must demonstrate permanent death of a fallen unit"
+            );
+
+            eprintln!(
+                "outworld_walk_ok: depth={} banked={} stash={} hp={} permanent_death={} survivors={} loot={} aura_burned={}",
+                summary.depth,
+                summary.cards_banked,
+                session.state.stash.len(),
+                summary.hp_remaining,
+                walk.saw_permanent_death,
+                walk.saw_survivor,
+                walk.saw_loot,
+                walk.saw_aura_burn
+            );
+
+            let p = walk.output_dir.join("exit_banked.png");
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            walk.stage = WalkStage::ExitCountdown(18);
+        }
+        WalkStage::ExitCountdown(rem) => {
+            if rem > 0 {
+                walk.stage = WalkStage::ExitCountdown(rem - 1);
+            } else {
+                exit.write(AppExit::Success);
+            }
+        }
+    }
+}

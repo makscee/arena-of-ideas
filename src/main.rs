@@ -9,6 +9,8 @@ mod forge_ui;
 mod hud;
 mod layout;
 mod materials;
+pub(crate) use arena_of_ideas::outworld;
+mod outworld_ui;
 mod portraits;
 mod presets;
 mod pure_mode;
@@ -58,6 +60,7 @@ use card_ui::CardArtEngine;
 use forge_ui::{ForgeStudio, handle_forge_input, setup_forge_ui, update_forge_ui};
 use hud::{dock_buttons, fit_stage, setup_hud, update_hud};
 use materials::{CardSurfaceMaterial, DeskMaterial, ShadowMaterial, SocketMaterial};
+use outworld_ui::{AppMode, OutworldPlugin, OutworldWalkConfig, is_pure_legacy_mode};
 use presets::PRESETS;
 
 #[derive(Clone, Copy)]
@@ -175,7 +178,12 @@ impl Default for PvpLaunchConfig {
     }
 }
 
-fn parse_cli() -> (PvpLaunchConfig, Option<AutoRun>) {
+fn parse_cli() -> (
+    AppMode,
+    Option<OutworldWalkConfig>,
+    PvpLaunchConfig,
+    Option<AutoRun>,
+) {
     let mut args = std::env::args().skip(1);
     let mut server_url = std::env::var("ARENA_PVP_URL")
         .ok()
@@ -186,6 +194,9 @@ fn parse_cli() -> (PvpLaunchConfig, Option<AutoRun>) {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "You".to_string());
+    let mut legacy_requested = false;
+    let mut outworld_walk_dir: Option<PathBuf> = None;
+    let mut outworld_seed: u64 = 0xA2E4_0036;
     let mut path = None;
     let mut preset = None;
     let mut round = None;
@@ -213,6 +224,15 @@ fn parse_cli() -> (PvpLaunchConfig, Option<AutoRun>) {
     let mut settle = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--outworld-walk" => {
+                outworld_walk_dir = args.next().map(PathBuf::from);
+            }
+            "--seed" => {
+                if let Some(s) = args.next().and_then(|v| v.parse::<u64>().ok()) {
+                    outworld_seed = s;
+                }
+            }
+            "--pure" => legacy_requested = true,
             "--pvp-url" => {
                 server_url = args
                     .next()
@@ -224,40 +244,86 @@ fn parse_cli() -> (PvpLaunchConfig, Option<AutoRun>) {
                     player_tag = tag;
                 }
             }
-            "--screenshot" => path = args.next().map(PathBuf::from),
-            "--preset" => preset = args.next().and_then(|s| presets::preset_by_slug(&s)),
-            "--round" => round = args.next().and_then(|s| s.parse().ok()),
+            "--screenshot" => {
+                legacy_requested = true;
+                path = args.next().map(PathBuf::from);
+            }
+            "--preset" => {
+                legacy_requested = true;
+                preset = args.next().and_then(|s| presets::preset_by_slug(&s));
+            }
+            "--round" => {
+                legacy_requested = true;
+                round = args.next().and_then(|s| s.parse().ok());
+            }
             "--buy" => {
+                legacy_requested = true;
                 if let Some(s) = args.next() {
                     buy_slots.extend(s.split(',').filter_map(|p| p.trim().parse::<usize>().ok()));
                 }
             }
-            "--reroll" => reroll = true,
-            "--freeze" => freeze = true,
-            "--champion" => open_champion = true,
-            "--top3" => open_top3 = true,
-            "--pure-stack" => pure_stack = true,
-            "--pure-awaken" => pure_awaken = true,
-            "--pure-partners" => pure_partners = true,
+            "--reroll" => {
+                legacy_requested = true;
+                reroll = true;
+            }
+            "--freeze" => {
+                legacy_requested = true;
+                freeze = true;
+            }
+            "--champion" => {
+                legacy_requested = true;
+                open_champion = true;
+            }
+            "--top3" => {
+                legacy_requested = true;
+                open_top3 = true;
+            }
+            "--pure-stack" => {
+                legacy_requested = true;
+                pure_stack = true;
+            }
+            "--pure-awaken" => {
+                legacy_requested = true;
+                pure_awaken = true;
+            }
+            "--pure-partners" => {
+                legacy_requested = true;
+                pure_partners = true;
+            }
             "--pure-fuse" => {
+                legacy_requested = true;
                 let curated = args
                     .next()
                     .map(|s| !s.eq_ignore_ascii_case("unknown"))
                     .unwrap_or(true);
                 pure_fuse = Some(curated);
             }
-            "--pure-crown" => pure_crown = true,
-            "--next-round" => next_round = true,
-            "--walk" => walk = args.next().and_then(|s| s.parse().ok()),
+            "--pure-crown" => {
+                legacy_requested = true;
+                pure_crown = true;
+            }
+            "--next-round" => {
+                legacy_requested = true;
+                next_round = true;
+            }
+            "--walk" => {
+                legacy_requested = true;
+                walk = args.next().and_then(|s| s.parse().ok());
+            }
             "--fast" => fast = true,
-            "--reset" => reset = true,
+            "--reset" => {
+                legacy_requested = true;
+                reset = true;
+            }
             "--team" => {
+                legacy_requested = true;
                 team = args
                     .next()
                     .map(|s| s.split(',').map(|n| n.trim().to_string()).collect())
             }
             "--mid" => mid = true,
             "--fan" => {
+                legacy_requested = true;
                 fan = args.next().and_then(|s| {
                     let (side, n) = match s.strip_prefix('e') {
                         Some(n) => (Side::Enemy, n),
@@ -267,11 +333,24 @@ fn parse_cli() -> (PvpLaunchConfig, Option<AutoRun>) {
                     (1..=layout::LANES).contains(&lane).then_some((side, lane - 1))
                 })
             }
-            "--hover-aura" => hover = args.next().and_then(|s| parse_hover_aura(&s)),
-            "--hover-banner" => hover = args.next().and_then(|s| parse_hover_banner(&s)),
-            "--drag" => drag = args.next(),
-            "--forge" => open_forge = true,
+            "--hover-aura" => {
+                legacy_requested = true;
+                hover = args.next().and_then(|s| parse_hover_aura(&s));
+            }
+            "--hover-banner" => {
+                legacy_requested = true;
+                hover = args.next().and_then(|s| parse_hover_banner(&s));
+            }
+            "--drag" => {
+                legacy_requested = true;
+                drag = args.next();
+            }
+            "--forge" => {
+                legacy_requested = true;
+                open_forge = true;
+            }
             "--forge-zoom" => {
+                legacy_requested = true;
                 open_forge = true;
                 open_forge_zoom = true;
             }
@@ -279,6 +358,15 @@ fn parse_cli() -> (PvpLaunchConfig, Option<AutoRun>) {
             _ => {}
         }
     }
+    let mode = if outworld_walk_dir.is_some() || !legacy_requested {
+        AppMode::Outworld
+    } else {
+        AppMode::PureLegacy
+    };
+    let outworld_walk = outworld_walk_dir.map(|output_dir| OutworldWalkConfig {
+        output_dir,
+        seed: outworld_seed,
+    });
     let auto = path.map(|path| AutoRun {
         path,
         preset,
@@ -313,6 +401,8 @@ fn parse_cli() -> (PvpLaunchConfig, Option<AutoRun>) {
         exit_countdown: 15,
     });
     (
+        mode,
+        outworld_walk,
         PvpLaunchConfig {
             server_url,
             player_tag,
@@ -322,12 +412,12 @@ fn parse_cli() -> (PvpLaunchConfig, Option<AutoRun>) {
 }
 
 fn main() {
-    let (pvp_config, auto_run) = parse_cli();
+    let (app_mode, outworld_walk, pvp_config, auto_run) = parse_cli();
     let mut app = App::new();
 
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
-            title: "Arena of Ideas — Tabletop".into(),
+            title: "Arena of Ideas — Outworld Extraction".into(),
             resolution: WindowResolution::new(1600, 900),
             ..default()
         }),
@@ -339,12 +429,19 @@ fn main() {
         MaterialPlugin::<DeskMaterial>::default(),
         MaterialPlugin::<ShadowMaterial>::default(),
         MaterialPlugin::<SocketMaterial>::default(),
+        OutworldPlugin,
     ))
     .insert_resource(ClearColor(Color::srgb(0.02, 0.016, 0.014)))
+    .insert_resource(app_mode)
     .insert_resource(pvp_config)
     .insert_resource(CardArtEngine::load_default())
     .add_message::<BoardAction>()
-    .add_systems(Startup, (setup_board, setup_hud, setup_aura_ui, setup_forge_ui).chain())
+    .add_systems(
+        Startup,
+        (setup_board, setup_hud, setup_aura_ui, setup_forge_ui)
+            .chain()
+            .run_if(is_pure_legacy_mode),
+    )
     .add_systems(
         Update,
         (
@@ -363,13 +460,22 @@ fn main() {
             )
                 .chain(),
             update_fps_text,
-            manual_screenshot,
-        ),
-    );
+        )
+            .run_if(is_pure_legacy_mode),
+    )
+    .add_systems(Update, manual_screenshot);
+
+    if let Some(cfg) = outworld_walk {
+        app.insert_resource(cfg);
+    }
 
     if let Some(auto) = auto_run {
-        app.insert_resource(auto)
-            .add_systems(Update, drive_auto_run.before(handle_board_input));
+        app.insert_resource(auto).add_systems(
+            Update,
+            drive_auto_run
+                .before(handle_board_input)
+                .run_if(is_pure_legacy_mode),
+        );
     }
 
     app.run();
