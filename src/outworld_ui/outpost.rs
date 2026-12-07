@@ -26,16 +26,19 @@ use crate::{
     outworld::{
         AuraPlacement, CardInstance, CardInstanceId, CardMark, EncounterUnit, MAX_AURA_BELT,
         MAX_DEPART_PACK, MAX_STASH_DISPLAY, OutworldState, RECRUIT_KIT_THRESHOLD, Rarity,
-        SAFE_SLOT_INDEX, aura_ink_price, legendary_idea_note,
+        aura_ink_price,
     },
     outworld_ui::{
         AURA_TOKEN_SZ, BRASS, BRASS_DIM, CARD_BOARD_H, CARD_BOARD_W, CARD_HAND_H, CARD_HAND_W,
         CRIMSON_ACCENT, DARK_INK, EMERALD_ACCENT, LEGENDARY_ORANGE, MUTED_TEXT, OBSIDIAN,
         OutworldAction, OutworldCardTextureCache, OutworldScreen, OutworldSession,
-        OutworldUiButton, PANEL_BG, PARCHMENT_TEXT, SLOT_BG, rarity_color, spawn_rich_text,
-        text_node,
+        OutworldUiButton, PANEL_BG, PARCHMENT_TEXT, SLOT_BG,
+        inspect::{
+            CardInspectSubject, ClickToZoomCard, OutworldDragRoot, OutworldOverlayState,
+            ZoomQuickAction, ZoomedCard,
+        },
+        rarity_color, spawn_rich_text, text_node,
     },
-    rich_text,
 };
 
 // ---------------------------------------------------------------------------
@@ -113,6 +116,7 @@ pub struct OutpostDrag {
     pub hovered_stash_area: bool,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OutpostTooltip {
     Card {
@@ -190,26 +194,6 @@ impl OutpostUiState {
     pub fn clamped_page(&self, filtered_len: usize) -> usize {
         self.page.min(self.page_count(filtered_len) - 1)
     }
-
-    pub fn dragged_stash_id(&self) -> Option<CardInstanceId> {
-        match &self.drag {
-            Some(d) if d.dragging => match d.source {
-                DragSource::Stash(id) => Some(id),
-                DragSource::Pack(_) => None,
-            },
-            _ => None,
-        }
-    }
-
-    pub fn dragged_pack_slot(&self) -> Option<usize> {
-        match &self.drag {
-            Some(d) if d.dragging => match d.source {
-                DragSource::Pack(slot) => Some(slot),
-                DragSource::Stash(_) => None,
-            },
-            _ => None,
-        }
-    }
 }
 
 /// Moves a Stash card directly into a specific Outpost Pack slot (`0..MAX_DEPART_PACK`).
@@ -233,12 +217,8 @@ pub fn pack_stash_card_into_slot(
     let card = state.stash.remove(pos);
     let card_name = card.card_id.clone();
     if let Some(previous) = state.pack[slot].replace(card) {
-        let prev_name = previous.card_id.clone();
         state.stash.insert(pos.min(state.stash.len()), previous);
-        Ok(format!(
-            "Moved {card_name} into Pack slot #{} (returned {prev_name} to Stash).",
-            slot + 1
-        ))
+        Ok(format!("Swapped {card_name} into slot #{}.", slot + 1))
     } else {
         Ok(format!("Packed {card_name} into slot #{}.", slot + 1))
     }
@@ -274,6 +254,7 @@ pub enum OutpostDropZone {
     StashPanel,
 }
 
+#[allow(dead_code)]
 #[derive(Component, Debug, Clone)]
 pub enum OutpostHoverTarget {
     StashCard(CardInstanceId),
@@ -383,55 +364,49 @@ pub fn spawn_aura_relic_token(
         });
 }
 
-/// Renders the crisp geometric brass padlock badge on Safe Slot #1 (zero emoji/tofu risk),
-/// anchored just outside the top-left corner so it never obscures the `★` crest on True cards.
+/// Renders a crisp inline geometric brass padlock icon beside the `1 · SAFE` label beneath Slot #1
+/// (never straddling a card's corner or touching the header text!).
 pub fn spawn_safe_lock_badge(parent: &mut ChildSpawnerCommands) {
     parent
         .spawn((
             OutpostHoverTarget::SafeSlot,
             Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(-12.0),
-                top: Val::Px(-12.0),
-                width: Val::Px(20.0),
-                height: Val::Px(20.0),
+                width: Val::Px(15.0),
+                height: Val::Px(15.0),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
-                border: UiRect::all(Val::Px(1.2)),
+                border: UiRect::all(Val::Px(1.0)),
                 border_radius: BorderRadius::all(Val::Percent(50.0)),
                 ..default()
             },
             BackgroundColor(BRASS_HI),
             BorderColor::all(DARK_INK),
-            ZIndex(12),
         ))
         .with_children(|badge| {
-            // Padlock shackle (top rounded arch).
             badge.spawn((
                 Node {
                     position_type: PositionType::Absolute,
-                    top: Val::Px(2.5),
-                    width: Val::Px(7.0),
-                    height: Val::Px(6.0),
+                    top: Val::Px(1.5),
+                    width: Val::Px(5.5),
+                    height: Val::Px(4.5),
                     border: UiRect {
-                        left: Val::Px(1.6),
-                        right: Val::Px(1.6),
-                        top: Val::Px(1.6),
+                        left: Val::Px(1.3),
+                        right: Val::Px(1.3),
+                        top: Val::Px(1.3),
                         bottom: Val::Px(0.0),
                     },
-                    border_radius: BorderRadius::top(Val::Px(3.5)),
+                    border_radius: BorderRadius::top(Val::Px(2.8)),
                     ..default()
                 },
                 BorderColor::all(DARK_INK),
             ));
-            // Padlock body (bottom solid rect).
             badge.spawn((
                 Node {
                     position_type: PositionType::Absolute,
-                    bottom: Val::Px(3.0),
-                    width: Val::Px(9.0),
-                    height: Val::Px(6.0),
-                    border_radius: BorderRadius::all(Val::Px(1.5)),
+                    bottom: Val::Px(2.0),
+                    width: Val::Px(7.0),
+                    height: Val::Px(4.8),
+                    border_radius: BorderRadius::all(Val::Px(1.2)),
                     ..default()
                 },
                 BackgroundColor(DARK_INK),
@@ -487,23 +462,6 @@ fn build_stash_and_scout_view(
     images: &mut Assets<Image>,
     cache: &mut OutworldCardTextureCache,
 ) {
-    let dragged_stash_id = outpost_ui.dragged_stash_id();
-    let dragged_stash_card = dragged_stash_id
-        .and_then(|id| session.state.stash.iter().find(|c| c.id == id));
-    let hovered_salvage = outpost_ui
-        .drag
-        .as_ref()
-        .is_some_and(|d| d.dragging && d.hovered_salvage);
-    let hovered_fuse = outpost_ui
-        .drag
-        .as_ref()
-        .filter(|d| d.dragging)
-        .and_then(|d| d.hovered_fuse_partner);
-    let hovering_stash_unpack = outpost_ui
-        .drag
-        .as_ref()
-        .is_some_and(|d| d.dragging && matches!(d.source, DragSource::Pack(_)) && d.hovered_stash_area);
-
     parent
         .spawn(Node {
             width: Val::Px(DESIGN_W),
@@ -523,11 +481,7 @@ fn build_stash_and_scout_view(
             // ===============================================================
             // LEFT PANEL (`1068px`): Stash Header + Filters + Salvage + Grid
             // ===============================================================
-            let stash_border = if hovering_stash_unpack {
-                BRASS_HI
-            } else {
-                PLATE_LINE
-            };
+            let stash_border = PLATE_LINE;
             cols.spawn((
                 OutpostDropZone::StashPanel,
                 Node {
@@ -541,7 +495,7 @@ fn build_stash_and_scout_view(
                     },
                     flex_direction: FlexDirection::Column,
                     row_gap: Val::Px(14.0),
-                    border: UiRect::all(Val::Px(if hovering_stash_unpack { 2.0 } else { 1.0 })),
+                    border: UiRect::all(Val::Px(1.0)),
                     border_radius: BorderRadius::all(Val::Px(6.0)),
                     ..default()
                 },
@@ -813,28 +767,7 @@ fn build_stash_and_scout_view(
                             });
                         });
 
-                        // Salvage drop zone → Ink.
-                        let salvage_text = match dragged_stash_card {
-                            Some(c) if hovered_salvage => {
-                                format!("DROP -> +{} INK", c.rarity.salvage_ink())
-                            }
-                            Some(c) => format!("Salvage · +{} Ink", c.rarity.salvage_ink()),
-                            None => "Salvage · +3-12 Ink".to_string(),
-                        };
-                        let salvage_bg = if hovered_salvage {
-                            Color::srgba(0.14, 0.30, 0.20, 0.96)
-                        } else if dragged_stash_card.is_some() {
-                            Color::srgba(0.12, 0.14, 0.22, 0.96)
-                        } else {
-                            WELL_BG
-                        };
-                        let salvage_border = if hovered_salvage {
-                            EMERALD_ACCENT
-                        } else if dragged_stash_card.is_some() {
-                            BRASS_HI
-                        } else {
-                            PLATE_LINE
-                        };
+                        // Salvage drop zone → Ink (active drag highlights live in `OutworldDragRoot`).
                         hdr.spawn((
                             OutpostDropZone::Salvage,
                             OutpostHoverTarget::Salvage,
@@ -844,33 +777,23 @@ fn build_stash_and_scout_view(
                                 flex_direction: FlexDirection::Row,
                                 align_items: AlignItems::Center,
                                 column_gap: Val::Px(6.0),
-                                border: UiRect::all(Val::Px(if hovered_salvage { 2.0 } else { 1.0 })),
+                                border: UiRect::all(Val::Px(1.0)),
                                 border_radius: BorderRadius::all(Val::Px(4.0)),
                                 ..default()
                             },
-                            BackgroundColor(salvage_bg),
-                            BorderColor::all(salvage_border),
+                            BackgroundColor(WELL_BG),
+                            BorderColor::all(PLATE_LINE),
                         ))
                         .with_children(|sal| {
                             sal.spawn(text_node(
                                 "◈",
                                 fonts.font(&fonts.symbols, 13.0),
-                                if hovered_salvage {
-                                    EMERALD_ACCENT
-                                } else {
-                                    INK_BLUE
-                                },
+                                INK_BLUE,
                             ));
                             sal.spawn(text_node(
-                                salvage_text,
+                                "Salvage · +3-12 Ink",
                                 fonts.font(&fonts.serif_bold, 13.0),
-                                if hovered_salvage {
-                                    PARCHMENT_TEXT
-                                } else if dragged_stash_card.is_some() {
-                                    BRASS_HI
-                                } else {
-                                    MUTED_TEXT
-                                },
+                                MUTED_TEXT,
                             ));
                         });
                     });
@@ -889,8 +812,8 @@ fn build_stash_and_scout_view(
                                 border_radius: BorderRadius::all(Val::Px(4.0)),
                                 ..default()
                             },
-                            BackgroundColor(Color::srgba(0.10, 0.22, 0.15, 0.92)),
-                            BorderColor::all(EMERALD_ACCENT),
+                            BackgroundColor(Color::srgba(0.16, 0.13, 0.08, 0.94)),
+                            BorderColor::all(BRASS),
                         ))
                         .with_children(|bar| {
                             bar.spawn(text_node(
@@ -910,7 +833,7 @@ fn build_stash_and_scout_view(
                                     border_radius: BorderRadius::all(Val::Px(4.0)),
                                     ..default()
                                 },
-                                BackgroundColor(EMERALD_ACCENT),
+                                BackgroundColor(BRASS),
                                 BorderColor::all(PARCHMENT_TEXT),
                             ))
                             .with_children(|btn| {
@@ -935,12 +858,16 @@ fn build_stash_and_scout_view(
                             BorderColor::all(EMERALD_ACCENT),
                         ))
                         .with_children(|b| {
+                            let ink_part = if summary.ink_banked > 0 {
+                                format!(" & +{} Ink", summary.ink_banked)
+                            } else {
+                                String::new()
+                            };
                             b.spawn(text_node(
                                 format!(
-                                    "EXTRACTED AT DEPTH {} · Banked {} cards & +{} Ink into Stash ({} HP left)",
+                                    "EXTRACTED AT DEPTH {} · Banked {} cards{ink_part} into Stash ({} HP left)",
                                     summary.depth,
                                     summary.cards_banked,
-                                    summary.ink_banked,
                                     summary.hp_remaining
                                 ),
                                 fonts.font(&fonts.serif_bold, 14.0),
@@ -1043,30 +970,8 @@ fn build_stash_and_scout_view(
                         })
                         .with_children(|grid| {
                             for card in page_cards {
-                                let is_being_dragged = dragged_stash_id == Some(card.id);
-                                let fuse_preview = dragged_stash_id.and_then(|drag_id| {
-                                    session.state.preview_stash_fusion(drag_id, card.id)
-                                });
-                                let is_fuse_partner = fuse_preview.is_some();
-                                let is_hovered_partner = hovered_fuse
-                                    .is_some_and(|(pid, _, _)| pid == card.id);
-
-                                let border_col = if is_hovered_partner {
-                                    BRASS_HI
-                                } else if is_fuse_partner {
-                                    Color::srgb(0.914, 0.769, 0.482)
-                                } else if is_being_dragged {
-                                    BRASS_DIM
-                                } else {
-                                    Color::srgba(0.92, 0.90, 0.95, 0.16)
-                                };
-                                let border_w = if is_hovered_partner {
-                                    3.0
-                                } else if is_fuse_partner {
-                                    2.5
-                                } else {
-                                    1.2
-                                };
+                                let border_col = Color::srgba(0.92, 0.90, 0.95, 0.16);
+                                let border_w = 1.2;
 
                                 grid.spawn((
                                     OutpostStashCardNode(card.id),
@@ -1078,11 +983,7 @@ fn build_stash_and_scout_view(
                                         border_radius: BorderRadius::all(Val::Px(8.0)),
                                         ..default()
                                     },
-                                    BackgroundColor(if is_fuse_partner {
-                                        Color::srgba(0.24, 0.17, 0.06, 0.95)
-                                    } else {
-                                        SLOT_BG
-                                    }),
+                                    BackgroundColor(SLOT_BG),
                                     BorderColor::all(border_col),
                                 ))
                                 .with_children(|cbox| {
@@ -1093,15 +994,7 @@ fn build_stash_and_scout_view(
                                         card,
                                     ) {
                                         cbox.spawn((
-                                            ImageNode {
-                                                image: tex,
-                                                color: if is_being_dragged {
-                                                    Color::srgba(0.75, 0.75, 0.78, 0.26)
-                                                } else {
-                                                    Color::WHITE
-                                                },
-                                                ..default()
-                                            },
+                                            ImageNode::new(tex),
                                             Node {
                                                 width: Val::Px(CARD_BOARD_W - border_w * 2.0),
                                                 height: Val::Px(CARD_BOARD_H - border_w * 2.0),
@@ -1110,74 +1003,6 @@ fn build_stash_and_scout_view(
                                             },
                                             Pickable::IGNORE,
                                         ));
-                                    }
-
-                                    // Compatible True fusion partner indicator or active Fusion Preview chip!
-                                    if let Some((result_name, result_rarity)) = fuse_preview {
-                                        if is_hovered_partner {
-                                            // Prominent golden Fusion Preview Chip above partner card!
-                                            cbox.spawn((
-                                                Node {
-                                                    position_type: PositionType::Absolute,
-                                                    top: Val::Px(-34.0),
-                                                    left: Val::Px(-38.0),
-                                                    width: Val::Px(264.0),
-                                                    height: Val::Px(28.0),
-                                                    flex_direction: FlexDirection::Row,
-                                                    align_items: AlignItems::Center,
-                                                    justify_content: JustifyContent::Center,
-                                                    column_gap: Val::Px(6.0),
-                                                    border: UiRect::all(Val::Px(1.5)),
-                                                    border_radius: BorderRadius::all(Val::Px(14.0)),
-                                                    ..default()
-                                                },
-                                                BackgroundColor(Color::srgb(0.91, 0.80, 0.56)),
-                                                BorderColor::all(DARK_INK),
-                                                GlobalZIndex(70),
-                                                Pickable::IGNORE,
-                                            ))
-                                            .with_children(|chip| {
-                                                spawn_diamond(chip, 9.0, rarity_color(result_rarity));
-                                                chip.spawn(text_node(
-                                                    format!(
-                                                        "Fuse → {result_name} ({})",
-                                                        result_rarity.label()
-                                                    ),
-                                                    fonts.font(&fonts.serif_bold, 12.5),
-                                                    DARK_INK,
-                                                ));
-                                            });
-                                        } else {
-                                            // Subtle partner badge when dragging a matching True card.
-                                            cbox.spawn((
-                                                Node {
-                                                    position_type: PositionType::Absolute,
-                                                    top: Val::Px(-26.0),
-                                                    left: Val::Px(14.0),
-                                                    width: Val::Px(160.0),
-                                                    height: Val::Px(22.0),
-                                                    flex_direction: FlexDirection::Row,
-                                                    align_items: AlignItems::Center,
-                                                    justify_content: JustifyContent::Center,
-                                                    column_gap: Val::Px(5.0),
-                                                    border: UiRect::all(Val::Px(1.0)),
-                                                    border_radius: BorderRadius::all(Val::Px(11.0)),
-                                                    ..default()
-                                                },
-                                                BackgroundColor(Color::srgba(0.11, 0.09, 0.05, 0.96)),
-                                                BorderColor::all(BRASS_HI),
-                                                ZIndex(20),
-                                                Pickable::IGNORE,
-                                            ))
-                                            .with_children(|chip| {
-                                                spawn_diamond(chip, 7.0, rarity_color(result_rarity));
-                                                chip.spawn(text_node(
-                                                    format!("-> {result_name}"),
-                                                    fonts.font(&fonts.serif_bold, 11.5),
-                                                    BRASS_HI,
-                                                ));
-                                            });
-                                        }
                                     }
                                 });
                             }
@@ -1190,7 +1015,7 @@ fn build_stash_and_scout_view(
                     ..default()
                 });
                 stash_panel.spawn(text_node(
-                    "Click to Pack · Drag True onto True partner to Fuse · Drag onto Salvage for Ink · Drag Pack slot to Safe Slot #1",
+                    "Click any card to Zoom · Drag to Pack, Fuse (★+★), or Salvage · Right-click to Quick Pack/Unpack",
                     fonts.font(&fonts.serif_regular, 12.5),
                     MUTED_TEXT,
                 ));
@@ -1336,19 +1161,28 @@ fn build_champion_scout_panel(
                 ))
                 .with_children(|strips| {
                     for (lane_idx, stack) in champ.board.lanes.iter().enumerate() {
-                        strips
-                            .spawn((
-                                Node {
-                                    width: Val::Px(728.0),
-                                    height: Val::Px(36.0),
-                                    flex_direction: FlexDirection::Row,
-                                    align_items: AlignItems::Center,
-                                    border: UiRect::bottom(Val::Px(1.0)),
-                                    ..default()
+                        let mut row_cmd = strips.spawn((
+                            Node {
+                                width: Val::Px(728.0),
+                                height: Val::Px(36.0),
+                                flex_direction: FlexDirection::Row,
+                                align_items: AlignItems::Center,
+                                border: UiRect::bottom(Val::Px(1.0)),
+                                ..default()
+                            },
+                            BorderColor::all(PLATE_LINE),
+                        ));
+                        if let Some(front) = stack.last() {
+                            row_cmd.insert(ClickToZoomCard {
+                                subject: CardInspectSubject::Encounter {
+                                    unit: front.clone(),
+                                    lane: lane_idx,
+                                    context_label: champ.name.clone(),
                                 },
-                                BorderColor::all(PLATE_LINE),
-                            ))
-                            .with_children(|row| {
+                                quick_action: None,
+                            });
+                        }
+                        row_cmd.with_children(|row| {
                                 // Lane index (`L1`..`L5`).
                                 row.spawn(Node {
                                     width: Val::Px(36.0),
@@ -1713,9 +1547,8 @@ fn build_champion_inspect_view(
         session.defs.iter().map(|d| (d.name, d)).collect();
     let total_budget = champ.board.budget_used(&defs_map);
 
-    // Front-card top inside the 798px middle area (`58 + 256 = 314px`, matching mockup `320px`,
-    // leaving 100px above for upward-peeking buried headers at PEEK = 32.0 + `+N more` chip).
-    let front_top: f32 = 256.0;
+    // Front-card top centered cleanly inside the 798px middle area, leaving generous headroom for PEEK = 32.0.
+    let front_top: f32 = 208.0;
 
     parent
         .spawn(Node {
@@ -1943,9 +1776,13 @@ fn build_champion_inspect_view(
                             );
                             stage
                                 .spawn((
-                                    OutpostHoverTarget::ChampionCard {
-                                        unit: unit.clone(),
-                                        lane,
+                                    ClickToZoomCard {
+                                        subject: CardInspectSubject::Encounter {
+                                            unit: unit.clone(),
+                                            lane,
+                                            context_label: champ.name.clone(),
+                                        },
+                                        quick_action: None,
                                     },
                                     Node {
                                         position_type: PositionType::Absolute,
@@ -2261,6 +2098,38 @@ fn build_champion_inspect_view(
                         spawn_wrapped_flank_note(right, 248.0, note, fonts, MUTED_TEXT);
                     }
                 });
+
+            // Grounded tactical prep strip below the 5 Champion lanes (balances the vertical space cleanly).
+            stage
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(336.0),
+                        top: Val::Px(front_top + CARD_BOARD_H + 88.0),
+                        width: Val::Px(1248.0),
+                        padding: UiRect::axes(Val::Px(20.0), Val::Px(14.0)),
+                        flex_direction: FlexDirection::Row,
+                        justify_content: JustifyContent::SpaceBetween,
+                        align_items: AlignItems::Center,
+                        border: UiRect::all(Val::Px(1.2)),
+                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                        ..default()
+                    },
+                    BackgroundColor(PANEL_BG),
+                    BorderColor::all(PLATE_LINE),
+                ))
+                .with_children(|strip| {
+                    strip.spawn(text_node(
+                        "COUNTERPLAY BRIEF  ·  Click any Champion card above or Pack card below to inspect stats, Print Marks & True upgrades",
+                        fonts.font(&fonts.serif_regular, 14.0),
+                        PARCHMENT_TEXT,
+                    ));
+                    strip.spawn(text_node(
+                        "Esc · Back to Stash",
+                        fonts.font(&fonts.serif_bold, 13.0),
+                        BRASS_HI,
+                    ));
+                });
         });
 }
 
@@ -2342,39 +2211,252 @@ fn spawn_wrapped_flank_note(
 // Floating Drag Ghost & Hover Detail Tooltip Overlay
 // ---------------------------------------------------------------------------
 
-pub fn spawn_outpost_overlay(
-    parent: &mut ChildSpawnerCommands,
-    session: &OutworldSession,
-    outpost_ui: &OutpostUiState,
-    fonts: &CardFonts,
-    art: &CardArtEngine,
-    images: &mut Assets<Image>,
-    cache: &mut OutworldCardTextureCache,
+/// Renders Outpost drag ghost + source-slot dimming + target/fusion highlights + Fuse preview chip
+/// inside `OutworldDragRoot` (zero full-screen UI rebuilds while dragging across Stash or Pack slots!).
+#[allow(clippy::too_many_arguments)]
+pub fn rebuild_outpost_drag_overlay(
+    mut commands: Commands,
+    windows: Query<&Window>,
+    mut session: ResMut<OutworldSession>,
+    outpost_ui: Res<OutpostUiState>,
+    fonts: Res<CardFonts>,
+    art: Res<CardArtEngine>,
+    mut images: ResMut<Assets<Image>>,
+    mut cache: ResMut<OutworldCardTextureCache>,
+    drag_root_q: Query<Entity, With<OutworldDragRoot>>,
+    stash_nodes: Query<(&OutpostStashCardNode, &UiGlobalTransform, &ComputedNode)>,
 ) {
-    if session.screen != OutworldScreen::Outpost {
+    if session.screen != OutworldScreen::Outpost || !session.drag_overlay_dirty {
         return;
     }
+    session.drag_overlay_dirty = false;
+    let Ok(root) = drag_root_q.single() else {
+        return;
+    };
+    commands.entity(root).despawn_related::<Children>();
 
-    // 1. Floating lifted card ghost while dragging!
-    if let Some(drag) = &outpost_ui.drag
-        && drag.dragging
-    {
-        let (card_opt, card_w, card_h) = match drag.source {
-            DragSource::Stash(id) => (
-                session.state.stash.iter().find(|c| c.id == id),
-                CARD_BOARD_W,
-                CARD_BOARD_H,
-            ),
-            DragSource::Pack(slot) => (
-                session.state.pack.get(slot).and_then(|s| s.as_ref()),
-                CARD_HAND_W,
-                CARD_HAND_H,
-            ),
-        };
-        if let Some(card) = card_opt
-            && let Some(tex) = cache.get_or_render_instance(art, images, &session.defs, card)
+    let Some(drag) = outpost_ui.drag.as_ref().filter(|d| d.dragging) else {
+        return;
+    };
+
+    let (card_opt, card_w, card_h) = match drag.source {
+        DragSource::Stash(id) => (
+            session.state.stash.iter().find(|c| c.id == id),
+            CARD_BOARD_W,
+            CARD_BOARD_H,
+        ),
+        DragSource::Pack(slot) => (
+            session.state.pack.get(slot).and_then(|s| s.as_ref()),
+            CARD_HAND_W,
+            CARD_HAND_H,
+        ),
+    };
+
+    // Convert any Stash card's live `UiGlobalTransform` back into design coordinates for pixel-exact
+    // source-slot dimming and compatible fusion-partner highlights.
+    let node_to_design = |gt: &UiGlobalTransform| -> Option<Vec2> {
+        let win = windows.single().ok()?;
+        let sf = win.scale_factor();
+        let w = Vec2::new(win.width(), win.height());
+        let k = crate::layout::fit_scale(w);
+        let offset_x = (w.x / k - DESIGN_W) * 0.5;
+        let offset_y = (w.y / k - DESIGN_H) * 0.5;
+        let logical = gt.translation / sf;
+        Some(Vec2::new(logical.x / k - offset_x, logical.y / k - offset_y))
+    };
+
+    commands.entity(root).with_children(|layer| {
+        // 0. Dim the dragged card's source slot directly in `OutworldDragRoot` (zero body rebuild!)
+        //    and highlight compatible `★ True` fusion partners in Stash!
+        match drag.source {
+            DragSource::Stash(drag_id) => {
+                for (snode, gt, _) in &stash_nodes {
+                    let Some(center) = node_to_design(gt) else {
+                        continue;
+                    };
+                    if snode.0 == drag_id {
+                        layer.spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: Val::Px(center.x - CARD_BOARD_W * 0.5),
+                                top: Val::Px(center.y - CARD_BOARD_H * 0.5),
+                                width: Val::Px(CARD_BOARD_W),
+                                height: Val::Px(CARD_BOARD_H),
+                                border: UiRect::all(Val::Px(2.0)),
+                                border_radius: BorderRadius::all(Val::Px(8.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(0.04, 0.03, 0.03, 0.72)),
+                            BorderColor::all(BRASS_DIM),
+                            Pickable::IGNORE,
+                        ));
+                    } else if let Some((res_name, res_rar)) =
+                        session.state.preview_stash_fusion(drag_id, snode.0)
+                    {
+                        let is_hov = drag
+                            .hovered_fuse_partner
+                            .is_some_and(|(pid, _, _)| pid == snode.0);
+                        layer.spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: Val::Px(center.x - CARD_BOARD_W * 0.5),
+                                top: Val::Px(center.y - CARD_BOARD_H * 0.5),
+                                width: Val::Px(CARD_BOARD_W),
+                                height: Val::Px(CARD_BOARD_H),
+                                border: UiRect::all(Val::Px(if is_hov { 3.0 } else { 2.5 })),
+                                border_radius: BorderRadius::all(Val::Px(8.0)),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgba(
+                                0.92,
+                                0.78,
+                                0.44,
+                                if is_hov { 0.14 } else { 0.06 },
+                            )),
+                            BorderColor::all(BRASS_HI),
+                            Pickable::IGNORE,
+                        ));
+                        if !is_hov {
+                            layer
+                                .spawn((
+                                    Node {
+                                        position_type: PositionType::Absolute,
+                                        left: Val::Px(center.x - 80.0),
+                                        top: Val::Px((center.y - CARD_BOARD_H * 0.5 - 24.0).max(66.0)),
+                                        width: Val::Px(160.0),
+                                        height: Val::Px(22.0),
+                                        flex_direction: FlexDirection::Row,
+                                        align_items: AlignItems::Center,
+                                        justify_content: JustifyContent::Center,
+                                        column_gap: Val::Px(5.0),
+                                        border: UiRect::all(Val::Px(1.0)),
+                                        border_radius: BorderRadius::all(Val::Px(11.0)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::srgba(0.11, 0.09, 0.05, 0.96)),
+                                    BorderColor::all(BRASS_HI),
+                                    Pickable::IGNORE,
+                                ))
+                                .with_children(|chip| {
+                                    spawn_diamond(chip, 7.0, rarity_color(res_rar));
+                                    chip.spawn(text_node(
+                                        format!("→ {res_name}"),
+                                        fonts.font(&fonts.serif_bold, 11.5),
+                                        BRASS_HI,
+                                    ));
+                                });
+                        }
+                    }
+                }
+            }
+            DragSource::Pack(slot) => {
+                let cx = 406.5 + slot as f32 * 131.0;
+                layer.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(cx - CARD_HAND_W * 0.5),
+                        bottom: Val::Px(26.0),
+                        width: Val::Px(CARD_HAND_W),
+                        height: Val::Px(CARD_HAND_H),
+                        border: UiRect::all(Val::Px(2.0)),
+                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.04, 0.03, 0.03, 0.72)),
+                    BorderColor::all(BRASS_DIM),
+                    Pickable::IGNORE,
+                ));
+            }
+        }
+        // Highlight hovered Pack slot directly on `OutworldDragRoot`.
+        if let Some(slot) = drag.hovered_pack_slot {
+            let slot_left = 345.0 + slot as f32 * 131.0;
+            layer.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(slot_left - 2.0),
+                    bottom: Val::Px(24.0),
+                    width: Val::Px(CARD_HAND_W + 4.0),
+                    height: Val::Px(CARD_HAND_H + 4.0),
+                    border: UiRect::all(Val::Px(3.0)),
+                    border_radius: BorderRadius::all(Val::Px(8.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.92, 0.78, 0.44, 0.14)),
+                BorderColor::all(BRASS_HI),
+                Pickable::IGNORE,
+            ));
+        }
+
+        // Highlight Salvage drop banner when hovering Salvage with a Stash card.
+        if drag.hovered_salvage
+            && let Some(card) = card_opt
         {
-            parent
+            layer
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(drag.cursor_design.x - 110.0),
+                        top: Val::Px((drag.cursor_design.y - card_h * 0.5 - 38.0).max(66.0)),
+                        width: Val::Px(220.0),
+                        height: Val::Px(30.0),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        border: UiRect::all(Val::Px(1.5)),
+                        border_radius: BorderRadius::all(Val::Px(15.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb(0.10, 0.28, 0.17)),
+                    BorderColor::all(EMERALD_ACCENT),
+                    Pickable::IGNORE,
+                ))
+                .with_children(|b| {
+                    b.spawn(text_node(
+                        format!("DROP TO SALVAGE  +{} INK", card.rarity.salvage_ink()),
+                        fonts.font(&fonts.serif_bold, 12.5),
+                        PARCHMENT_TEXT,
+                    ));
+                });
+        }
+
+        // Prominent golden Fusion Preview Chip above cursor when hovering a compatible ★ True partner!
+        if let Some((_, result_name, result_rarity)) = drag.hovered_fuse_partner {
+            layer
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(drag.cursor_design.x - 140.0),
+                        top: Val::Px((drag.cursor_design.y - card_h * 0.5 - 38.0).max(66.0)),
+                        width: Val::Px(280.0),
+                        height: Val::Px(30.0),
+                        flex_direction: FlexDirection::Row,
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        column_gap: Val::Px(6.0),
+                        border: UiRect::all(Val::Px(1.5)),
+                        border_radius: BorderRadius::all(Val::Px(15.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb(0.91, 0.80, 0.56)),
+                    BorderColor::all(DARK_INK),
+                    Pickable::IGNORE,
+                ))
+                .with_children(|chip| {
+                    spawn_diamond(chip, 9.0, rarity_color(result_rarity));
+                    chip.spawn(text_node(
+                        format!("Fuse → {result_name} ({})", result_rarity.label()),
+                        fonts.font(&fonts.serif_bold, 13.0),
+                        DARK_INK,
+                    ));
+                });
+        }
+
+        // Floating dragged card ghost!
+        if let Some(card) = card_opt
+            && let Some(tex) =
+                cache.get_or_render_instance(&art, &mut images, &session.defs, card)
+        {
+            layer
                 .spawn((
                     OutpostDragGhost,
                     Node {
@@ -2391,138 +2473,21 @@ pub fn spawn_outpost_overlay(
                     BackgroundColor(SLOT_BG),
                     BorderColor::all(BRASS_HI),
                     UiTransform::from_rotation(Rot2::radians(0.045)),
-                    GlobalZIndex(60),
                     Pickable::IGNORE,
                 ))
                 .with_children(|ghost| {
                     ghost.spawn((
                         ImageNode::new(tex),
                         Node {
-                            width: Val::Px(card_w - 5.0),
-                            height: Val::Px(card_h - 5.0),
+                            width: Val::Percent(100.0),
+                            height: Val::Percent(100.0),
                             ..default()
                         },
                         Pickable::IGNORE,
                     ));
                 });
         }
-        return;
-    }
-
-    // 2. Hover inspect detail tooltip (Card, Ink Press Aura, Aura Belt, Safe Slot #1, Salvage).
-    let Some(tip) = &outpost_ui.tooltip else {
-        return;
-    };
-
-    let (title, meta, body, extra) = match tip {
-        OutpostTooltip::Card {
-            title,
-            meta,
-            rule,
-            extra,
-        } => (title.clone(), meta.clone(), rule.clone(), extra.clone()),
-        OutpostTooltip::Aura {
-            aura_id,
-            price,
-            affordable,
-            belt_full,
-        } => {
-            let def = aura(*aura_id);
-            let glyph = match def.kind {
-                AuraKind::Lane => "◈",
-                AuraKind::Team => "✦",
-            };
-            let scope = match def.kind {
-                AuraKind::Lane => "Lane Aura · ×2 charges · 1 fight",
-                AuraKind::Team => "Team Aura · 1 fight",
-            };
-            let title = format!("{glyph} {}", def.name.to_uppercase());
-            let rule = rich_text::parse(def.text)
-                .into_iter()
-                .map(|r| r.text)
-                .collect::<Vec<_>>()
-                .join("");
-            let extra = match price {
-                Some(p) if *belt_full => Some(format!(
-                    "{p} Ink · Aura Belt full ({MAX_AURA_BELT}/{MAX_AURA_BELT})."
-                )),
-                Some(p) if !*affordable => Some(format!(
-                    "Costs {p} Ink — salvage Stash cards for more Ink."
-                )),
-                Some(p) => Some(format!(
-                    "Costs {p} Ink — click to press directly onto Aura Belt."
-                )),
-                None => Some("Burns on Fight · armed during Battle Prep.".to_string()),
-            };
-            (title, scope.to_string(), rule, extra)
-        }
-        OutpostTooltip::SafeSlot => (
-            "SAFE SLOT #1 (BRASS-LOCKED)".to_string(),
-            "INSTANT WIPE PROTECTION".to_string(),
-            "Whichever single card sits unplayed in Slot #1 survives an Instant Wipe at 0 HP."
-                .to_string(),
-            Some("Deploying it onto the board puts it at risk. Drag any card here to protect it."
-                .to_string()),
-        ),
-        OutpostTooltip::Salvage => (
-            "SALVAGE → INK".to_string(),
-            "+3 COMMON · +5 RARE · +8 EPIC · +12 LEGENDARY".to_string(),
-            "Drag any unwanted Stash card onto Salvage to convert it into Ink for the Ink Press."
-                .to_string(),
-            None,
-        ),
-    };
-
-    parent
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(640.0),
-                bottom: Val::Px(264.0),
-                width: Val::Px(640.0),
-                padding: UiRect::axes(Val::Px(18.0), Val::Px(12.0)),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::FlexStart,
-                row_gap: Val::Px(5.0),
-                border: UiRect::all(Val::Px(1.5)),
-                border_radius: BorderRadius::all(Val::Px(6.0)),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.055, 0.048, 0.072, 0.97)),
-            BorderColor::all(BRASS),
-            ZIndex(55),
-            Pickable::IGNORE,
-        ))
-        .with_children(|box_el| {
-            box_el
-                .spawn(Node {
-                    width: Val::Px(604.0),
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::SpaceBetween,
-                    ..default()
-                })
-                .with_children(|top| {
-                    spawn_rich_text(
-                        top,
-                        title,
-                        fonts.font(&fonts.serif_bold, 18.0),
-                        fonts,
-                        PARCHMENT_TEXT,
-                    );
-                    spawn_rich_text(
-                        top,
-                        meta,
-                        fonts.font(&fonts.serif_bold, 12.5),
-                        fonts,
-                        BRASS_HI,
-                    );
-                });
-            spawn_wrapped_flank_note(box_el, 604.0, body, fonts, PARCHMENT_TEXT);
-            if let Some(ex) = extra {
-                spawn_wrapped_flank_note(box_el, 604.0, ex, fonts, BRASS_HI);
-            }
-        });
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -2555,74 +2520,24 @@ fn point_in_node(
     (pos_phys.x - center.x).abs() <= half.x && (pos_phys.y - center.y).abs() <= half.y
 }
 
-fn build_card_tooltip(card: &CardInstance, def: &CardDef) -> OutpostTooltip {
-    let (pwr, hp) = card.effective_stats(def);
-    let eff_cost = card.effective_tier_cost(def);
-    let star = if card.is_true { "★ " } else { "" };
-    let mut extra_parts = Vec::new();
-    if card.is_true {
-        extra_parts.push("★ True — drag onto a compatible ★ True partner in Stash to Fuse.".to_string());
-    }
-    if let Some(m) = card.mark {
-        extra_parts.push(format!("[{}: {}]", m.label(), m.description()));
-    }
-    if card.rarity == Rarity::Legendary {
-        extra_parts.push(format!("[Legendary: {}]", legendary_idea_note(def.name)));
-    }
-    OutpostTooltip::Card {
-        title: format!("{star}{}", def.name),
-        meta: format!(
-            "{} · Tier {} ({eff_cost}★) · {pwr}/{hp}",
-            card.rarity.label(),
-            def.tier.roman()
-        ),
-        rule: plain_card_rule(def, card.is_true, card.rarity),
-        extra: (!extra_parts.is_empty()).then(|| extra_parts.join(" ")),
-    }
-}
-
-fn build_encounter_unit_tooltip(unit: &EncounterUnit, def: &CardDef, lane: usize) -> OutpostTooltip {
-    let spec = unit.to_unit_spec(def);
-    let eff_cost = unit.effective_tier_cost(def);
-    let star = if unit.is_true { "★ " } else { "" };
-    let mut extra_parts = Vec::new();
-    if let Some(lin) = def.lineage {
-        extra_parts.push(format!("Fusion ({lin})"));
-    }
-    if let Some(m) = unit.mark {
-        extra_parts.push(format!("[{}: {}]", m.label(), m.description()));
-    }
-    if unit.rarity == Rarity::Legendary {
-        extra_parts.push(format!("[Legendary: {}]", legendary_idea_note(def.name)));
-    }
-    OutpostTooltip::Card {
-        title: format!("{star}{} (Lane {})", def.name, lane + 1),
-        meta: format!(
-            "{} · Tier {} ({eff_cost}★) · {}/{}",
-            unit.rarity.label(),
-            def.tier.roman(),
-            spec.pwr,
-            spec.hp
-        ),
-        rule: plain_card_rule(def, unit.is_true, unit.rarity),
-        extra: (!extra_parts.is_empty()).then(|| extra_parts.join(" ")),
-    }
-}
-
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn handle_outpost_interactions(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window>,
+    walk: Option<Res<super::OutworldWalkRunner>>,
     mut session: ResMut<OutworldSession>,
     mut outpost_ui: ResMut<OutpostUiState>,
+    mut overlay: ResMut<OutworldOverlayState>,
     mut actions: MessageWriter<OutworldAction>,
     outpost_btns: Query<(&Interaction, &OutpostUiButton), Changed<Interaction>>,
     stash_nodes: Query<(&OutpostStashCardNode, &UiGlobalTransform, &ComputedNode)>,
     pack_nodes: Query<(&PackSlotMarker, &UiGlobalTransform, &ComputedNode)>,
     drop_zones: Query<(&OutpostDropZone, &UiGlobalTransform, &ComputedNode)>,
-    hover_targets: Query<(&OutpostHoverTarget, &UiGlobalTransform, &ComputedNode)>,
 ) {
+    if walk.is_some() {
+        return;
+    }
     if session.screen != OutworldScreen::Outpost || session.state.expedition.is_some() {
         if outpost_ui.drag.is_some() || outpost_ui.tooltip.is_some() {
             outpost_ui.drag = None;
@@ -2631,10 +2546,15 @@ pub fn handle_outpost_interactions(
         return;
     }
 
+    if session.zoomed_card.is_some() {
+        outpost_ui.drag = None;
+        return;
+    }
+
     // Escape cancels drag or exits View 1b · Champion Inspect.
     if keys.just_pressed(KeyCode::Escape) {
         if outpost_ui.drag.take().is_some() {
-            session.dirty = true;
+            session.drag_overlay_dirty = true;
         } else if outpost_ui.champion_inspect {
             outpost_ui.champion_inspect = false;
             session.dirty = true;
@@ -2699,10 +2619,32 @@ pub fn handle_outpost_interactions(
         return;
     };
     let Some((cursor_logical, cursor_design, sf)) = cursor_to_design(window) else {
+        if outpost_ui.drag.take().is_some() {
+            session.drag_overlay_dirty = true;
+        }
         return;
     };
 
-    // 2. Pointer press -> start potential click/drag on Stash card or Outpost Pack slot.
+    // 2a. Right-click -> instant Quick Pack (from Stash) or Quick Unpack (from Pack).
+    if mouse.just_pressed(MouseButton::Right) && !outpost_ui.champion_inspect {
+        for (node, gt, comp) in &stash_nodes {
+            if point_in_node(cursor_logical, sf, gt, comp) {
+                actions.write(OutworldAction::PackFromStash(node.0));
+                return;
+            }
+        }
+        for (marker, gt, comp) in &pack_nodes {
+            if marker.0 < MAX_DEPART_PACK
+                && session.state.pack[marker.0].is_some()
+                && point_in_node(cursor_logical, sf, gt, comp)
+            {
+                actions.write(OutworldAction::UnpackSlot(marker.0));
+                return;
+            }
+        }
+    }
+
+    // 2b. Left-press -> start potential Click-to-Zoom or Drag on Stash card or Outpost Pack slot.
     if mouse.just_pressed(MouseButton::Left) && !outpost_ui.champion_inspect {
         let mut started: Option<DragSource> = None;
         for (node, gt, comp) in &stash_nodes {
@@ -2823,138 +2765,112 @@ pub fn handle_outpost_interactions(
         }
         outpost_ui.drag = Some(drag);
         if needs_rebuild {
-            session.dirty = true;
+            session.drag_overlay_dirty = true;
         }
     }
 
-    // 4. Pointer release -> execute drop (Fuse / Salvage / Pack / Swap) or simple click.
+    // 4. Pointer release -> re-run hit-test at exact release position to commit drop, or Click-to-Zoom!
     if mouse.just_released(MouseButton::Left)
         && let Some(drag) = outpost_ui.drag.take()
     {
+        session.drag_overlay_dirty = true;
         if !drag.dragging {
             match drag.source {
                 DragSource::Stash(id) => {
-                    actions.write(OutworldAction::PackFromStash(id));
+                    if let Some(card) = session.state.stash.iter().find(|c| c.id == id).cloned() {
+                        let ink_gain = card.rarity.salvage_ink();
+                        session.zoomed_card = Some(ZoomedCard {
+                            subject: CardInspectSubject::Instance(card),
+                            quick_action: Some(ZoomQuickAction::PackFromStash(id)),
+                            salvage_id: Some((id, ink_gain)),
+                        });
+                        overlay.zoom_dirty = true;
+                        overlay.clear_hover();
+                    }
                 }
                 DragSource::Pack(slot) => {
-                    actions.write(OutworldAction::UnpackSlot(slot));
+                    if let Some(card) = session.state.pack.get(slot).and_then(|s| s.clone()) {
+                        session.zoomed_card = Some(ZoomedCard {
+                            subject: CardInspectSubject::Instance(card),
+                            quick_action: Some(ZoomQuickAction::UnpackSlot(slot)),
+                            salvage_id: None,
+                        });
+                        overlay.zoom_dirty = true;
+                        overlay.clear_hover();
+                    }
                 }
             }
         } else {
             match drag.source {
                 DragSource::Stash(drag_id) => {
-                    if let Some((partner_id, _, _)) = drag.hovered_fuse_partner {
+                    let hit_salvage = drop_zones.iter().any(|(z, gt, comp)| {
+                        *z == OutpostDropZone::Salvage && point_in_node(cursor_logical, sf, gt, comp)
+                    });
+                    let hit_fuse = (!hit_salvage).then(|| {
+                        stash_nodes.iter().find_map(|(node, gt, comp)| {
+                            (node.0 != drag_id && point_in_node(cursor_logical, sf, gt, comp))
+                                .then(|| {
+                                    session
+                                        .state
+                                        .preview_stash_fusion(drag_id, node.0)
+                                        .map(|_| node.0)
+                                })
+                                .flatten()
+                        })
+                    }).flatten();
+                    let hit_pack = (!hit_salvage && hit_fuse.is_none()).then(|| {
+                        pack_nodes.iter().find_map(|(marker, gt, comp)| {
+                            (marker.0 < MAX_DEPART_PACK
+                                && point_in_node(cursor_logical, sf, gt, comp))
+                            .then_some(marker.0)
+                        })
+                    }).flatten();
+
+                    if let Some(partner_id) = hit_fuse {
                         actions.write(OutworldAction::FuseStash(drag_id, partner_id));
-                    } else if drag.hovered_salvage {
+                    } else if hit_salvage {
                         actions.write(OutworldAction::SalvageStash(drag_id));
-                    } else if let Some(slot) = drag.hovered_pack_slot {
+                    } else if let Some(slot) = hit_pack {
                         match pack_stash_card_into_slot(&mut session.state, drag_id, slot) {
-                            Ok(msg) => session.status_line = msg,
-                            Err(msg) => session.status_line = msg,
+                            Ok(msg) => overlay.show_toast(msg, false),
+                            Err(msg) => overlay.show_toast(msg, true),
                         }
+                        session.dirty = true;
                     }
                 }
                 DragSource::Pack(from_slot) => {
-                    if let Some(to_slot) = drag.hovered_pack_slot {
+                    let hit_pack = pack_nodes.iter().find_map(|(marker, gt, comp)| {
+                        (marker.0 < MAX_DEPART_PACK
+                            && marker.0 != from_slot
+                            && point_in_node(cursor_logical, sf, gt, comp))
+                        .then_some(marker.0)
+                    });
+                    let hit_stash = hit_pack.is_none()
+                        && drop_zones.iter().any(|(z, gt, comp)| {
+                            *z == OutpostDropZone::StashPanel
+                                && point_in_node(cursor_logical, sf, gt, comp)
+                        });
+                    if let Some(to_slot) = hit_pack {
                         match session.state.swap_pack_slots(from_slot, to_slot) {
                             Ok(()) => {
-                                session.status_line = format!(
-                                    "Swapped Pack slot #{} <-> slot #{}.",
-                                    from_slot + 1,
-                                    to_slot + 1
+                                overlay.show_toast(
+                                    format!(
+                                        "Swapped Pack slot #{} <-> slot #{}.",
+                                        from_slot + 1,
+                                        to_slot + 1
+                                    ),
+                                    false,
                                 );
                             }
-                            Err(e) => session.status_line = e.to_string(),
+                            Err(e) => overlay.show_toast(e.to_string(), true),
                         }
-                    } else if drag.hovered_stash_area {
+                        session.dirty = true;
+                    } else if hit_stash {
                         actions.write(OutworldAction::UnpackSlot(from_slot));
                     }
                 }
             }
-            session.dirty = true;
         }
-    }
-
-    // 5. Hover tooltip inspection (when not actively dragging).
-    if outpost_ui.drag.as_ref().is_some_and(|d| d.dragging) {
-        if outpost_ui.tooltip.is_some() {
-            outpost_ui.tooltip = None;
-            session.dirty = true;
-        }
-        return;
-    }
-
-    let mut next_tooltip: Option<OutpostTooltip> = None;
-    for (target, gt, comp) in &hover_targets {
-        if !point_in_node(cursor_logical, sf, gt, comp) {
-            continue;
-        }
-        next_tooltip = match target {
-            OutpostHoverTarget::StashCard(id) => session
-                .state
-                .stash
-                .iter()
-                .find(|c| c.id == *id)
-                .and_then(|c| session.def_named(&c.card_id).map(|d| build_card_tooltip(c, d))),
-            OutpostHoverTarget::PackSlot(slot) => {
-                if *slot == SAFE_SLOT_INDEX && session.state.pack[*slot].is_none() {
-                    Some(OutpostTooltip::SafeSlot)
-                } else {
-                    session
-                        .state
-                        .pack
-                        .get(*slot)
-                        .and_then(|o| o.as_ref())
-                        .and_then(|c| {
-                            session.def_named(&c.card_id).map(|d| {
-                                let mut tip = build_card_tooltip(c, d);
-                                if *slot == SAFE_SLOT_INDEX
-                                    && let OutpostTooltip::Card { extra, .. } = &mut tip
-                                {
-                                    let safe_note =
-                                        "Safe Slot #1: survives Instant Wipe if unplayed.";
-                                    match extra {
-                                        Some(s) => {
-                                            s.push(' ');
-                                            s.push_str(safe_note);
-                                        }
-                                        None => *extra = Some(safe_note.to_string()),
-                                    }
-                                }
-                                tip
-                            })
-                        })
-                }
-            }
-            OutpostHoverTarget::ChampionCard { unit, lane } => session
-                .def_named(&unit.card_id)
-                .map(|d| build_encounter_unit_tooltip(unit, d, *lane)),
-            OutpostHoverTarget::InkPressAura(id) => {
-                let price = aura_ink_price(*id);
-                Some(OutpostTooltip::Aura {
-                    aura_id: *id,
-                    price: Some(price),
-                    affordable: session.state.ink >= price,
-                    belt_full: session.state.aura_belt.len() >= MAX_AURA_BELT,
-                })
-            }
-            OutpostHoverTarget::BeltAura(id) => Some(OutpostTooltip::Aura {
-                aura_id: *id,
-                price: None,
-                affordable: true,
-                belt_full: false,
-            }),
-            OutpostHoverTarget::SafeSlot => Some(OutpostTooltip::SafeSlot),
-            OutpostHoverTarget::Salvage => Some(OutpostTooltip::Salvage),
-        };
-        if next_tooltip.is_some() {
-            break;
-        }
-    }
-
-    if outpost_ui.tooltip != next_tooltip {
-        outpost_ui.tooltip = next_tooltip;
-        session.dirty = true;
     }
 }
 
@@ -2988,6 +2904,7 @@ pub fn update_outpost_drag_ghost(
 mod tests {
     use super::*;
     use crate::cards::starter_cards;
+    use crate::outworld::SAFE_SLOT_INDEX;
 
     #[test]
     fn stash_filters_and_pagination_behave_deterministically() {

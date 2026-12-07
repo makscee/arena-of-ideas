@@ -1505,6 +1505,10 @@ pub struct FightReport {
     pub hp_after: i32,
     pub enemy_hp_after: i32,
     pub survivors: Vec<CardInstanceId>,
+    /// Post-fight snapshots of surviving board units (with updated `fights_survived` / `is_true`
+    /// even when a Crown Champion victory banks the expedition immediately).
+    #[serde(default)]
+    pub survivor_cards: Vec<CardInstance>,
     pub destroyed: Vec<CardInstance>,
     pub newly_true: Vec<CardInstanceId>,
     pub loot_added: Vec<CardInstance>,
@@ -2140,6 +2144,56 @@ impl OutworldState {
         Ok(armed)
     }
 
+    /// Returns an armed consumable Aura back to the 3-slot Aura Belt during Battle Prep.
+    pub fn unarm_belt_aura(&mut self, armed_idx: usize) -> Result<ConsumableAura, OutworldError> {
+        let exp = self
+            .expedition
+            .as_mut()
+            .ok_or(OutworldError::NotOnExpedition)?;
+        if exp.phase != ExpeditionPhase::BattlePrep {
+            return Err(OutworldError::InvalidPhase("must be in BattlePrep"));
+        }
+        if armed_idx >= exp.armed_auras.len() {
+            return Err(OutworldError::InvalidBeltIndex(armed_idx));
+        }
+        if exp.aura_belt.len() >= MAX_AURA_BELT {
+            return Err(OutworldError::AuraBeltFull { max: MAX_AURA_BELT });
+        }
+        let armed = exp.armed_auras.remove(armed_idx);
+        exp.aura_belt.push(armed.aura.clone());
+        Ok(armed.aura)
+    }
+
+    /// Moves a placed board card from `(from_lane, stack_idx)` to `to_lane` (`Above` = front striker,
+    /// `Below` = bottom/behind), preserving Tier Budget and survivor persistence.
+    pub fn move_board_card(
+        &mut self,
+        from_lane: usize,
+        stack_idx: usize,
+        to_lane: usize,
+        edge: StackEdge,
+    ) -> Result<(), OutworldError> {
+        let exp = self
+            .expedition
+            .as_mut()
+            .ok_or(OutworldError::NotOnExpedition)?;
+        if exp.phase != ExpeditionPhase::BattlePrep {
+            return Err(OutworldError::InvalidPhase("must be in BattlePrep"));
+        }
+        if from_lane >= LANES || stack_idx >= exp.board[from_lane].len() {
+            return Err(OutworldError::InvalidLane(from_lane));
+        }
+        if to_lane >= LANES {
+            return Err(OutworldError::InvalidLane(to_lane));
+        }
+        let card = exp.board[from_lane].remove(stack_idx);
+        match edge {
+            StackEdge::Above => exp.board[to_lane].push(card),
+            StackEdge::Below => exp.board[to_lane].insert(0, card),
+        }
+        Ok(())
+    }
+
     /// Resolves deterministic combat for the current node:
     /// - Carry-over `20 HP` (`0 HP` = Instant Wipe, rescuing only unplayed Safe Slot #1)
     /// - Burns armed Belt Auras (1-fight duration)
@@ -2251,6 +2305,7 @@ impl OutworldState {
 
         // Apply post-battle survivor persistence, permanent death, True ticks, and loot drops.
         let mut survivors = Vec::new();
+        let mut survivor_cards = Vec::new();
         let mut destroyed = Vec::new();
         let mut newly_true = Vec::new();
         let mut loot_added = Vec::new();
@@ -2274,6 +2329,7 @@ impl OutworldState {
                         self.stash.push(card.clone());
                         safe_rescued = Some(card);
                     } else {
+                        destroyed.push(card);
                         lost += 1;
                     }
                 }
@@ -2298,6 +2354,7 @@ impl OutworldState {
                 hp_after: 0,
                 enemy_hp_after,
                 survivors,
+                survivor_cards,
                 destroyed,
                 newly_true,
                 loot_added,
@@ -2334,6 +2391,7 @@ impl OutworldState {
                             newly_true.push(card.id);
                         }
                         survivors.push(card.id);
+                        survivor_cards.push(card.clone());
                         exp.board[lane].push(card);
                     }
                 }
@@ -2409,6 +2467,7 @@ impl OutworldState {
             hp_after,
             enemy_hp_after,
             survivors,
+            survivor_cards,
             destroyed,
             newly_true,
             loot_added,
@@ -3508,6 +3567,61 @@ mod tests {
         assert_eq!(
             first_strike, 2,
             "HONED must not boost unit-to-unit strike damage"
+        );
+    }
+
+    #[test]
+    fn unarm_belt_aura_and_move_board_card_preserve_invariants() {
+        let defs = starter_cards();
+        let mut st = OutworldState::new(0xBEEF_0042);
+        st.depart().unwrap();
+        let node = st
+            .expedition
+            .as_ref()
+            .unwrap()
+            .reachable_nodes()
+            .into_iter()
+            .find(|&id| {
+                matches!(
+                    st.expedition.as_ref().unwrap().map.node(id).unwrap().kind,
+                    NodeKind::Skirmish { .. }
+                )
+            })
+            .unwrap();
+        st.choose_node(node).unwrap();
+
+        // Arm starter Shield aura on Lane 1, then unarm it cleanly back to Aura Belt.
+        assert_eq!(st.expedition.as_ref().unwrap().aura_belt.len(), 1);
+        st.arm_belt_aura(0, Some(0)).unwrap();
+        assert_eq!(st.expedition.as_ref().unwrap().aura_belt.len(), 0);
+        assert_eq!(st.expedition.as_ref().unwrap().armed_auras.len(), 1);
+        let returned = st.unarm_belt_aura(0).unwrap();
+        assert_eq!(returned.aura, AuraId::Shield);
+        assert_eq!(st.expedition.as_ref().unwrap().aura_belt.len(), 1);
+        assert!(st.expedition.as_ref().unwrap().armed_auras.is_empty());
+        assert!(st.unarm_belt_aura(0).is_err());
+
+        // Place two cards and move/restack across lanes (Above & Below).
+        st.place_from_hand(1, 0, StackEdge::Above, &defs).unwrap();
+        st.place_from_hand(2, 1, StackEdge::Above, &defs).unwrap();
+        let lane0_id = st.expedition.as_ref().unwrap().board[0][0].id;
+        let lane1_id = st.expedition.as_ref().unwrap().board[1][0].id;
+
+        // Move lane 0 card Below lane 1 card -> lane 1 becomes [lane0_id, lane1_id].
+        st.move_board_card(0, 0, 1, StackEdge::Below).unwrap();
+        assert!(st.expedition.as_ref().unwrap().board[0].is_empty());
+        assert_eq!(st.expedition.as_ref().unwrap().board[1].len(), 2);
+        assert_eq!(st.expedition.as_ref().unwrap().board[1][0].id, lane0_id);
+        assert_eq!(st.expedition.as_ref().unwrap().board[1][1].id, lane1_id);
+
+        // Error reporting distinguishes bad from_lane vs bad to_lane.
+        assert_eq!(
+            st.move_board_card(9, 0, 1, StackEdge::Above),
+            Err(OutworldError::InvalidLane(9))
+        );
+        assert_eq!(
+            st.move_board_card(1, 0, 8, StackEdge::Above),
+            Err(OutworldError::InvalidLane(8))
         );
     }
 }

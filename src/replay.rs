@@ -501,14 +501,31 @@ pub fn describe(events: &[BattleEvent], beat: &Beat) -> BeatText {
             let fell = evs.iter().any(
                 |e| matches!(e, BattleEvent::Died { unit, .. } if unit.id == target.id),
             );
+            let prevented_sum: i32 = evs
+                .iter()
+                .filter_map(|e| match e {
+                    BattleEvent::Prevented { prevented, .. } => Some(*prevented),
+                    _ => None,
+                })
+                .sum();
             let blocked = evs.iter().find_map(|e| match e {
                 BattleEvent::Prevented { aura, .. } => Some(aura.clone()),
                 _ => None,
             });
-            let mut summary = format!("{} hits {} for {damage}", attacker.name, target.name);
-            if let Some(a) = &blocked {
-                summary.push_str(&format!(" · {a}"));
-            }
+            let actual = (damage - prevented_sum).max(0);
+            let mut summary = if actual == 0
+                && blocked
+                    .as_deref()
+                    .is_some_and(|a| a.eq_ignore_ascii_case("Shield"))
+            {
+                format!("{} blocked by {} · Shield", attacker.name, target.name)
+            } else {
+                let mut s = format!("{} hits {} for {actual}", attacker.name, target.name);
+                if let Some(a) = &blocked {
+                    s.push_str(&format!(" · {a}"));
+                }
+                s
+            };
             if fell {
                 summary.push_str(", falls");
             }
