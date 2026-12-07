@@ -124,10 +124,10 @@ Sole portrait engine for all 38 cards (20 base, 10 fusions, 3 tokens, 5 auras); 
 
 Milestone 2 (Vertical Slice #1) builds **Pure Mode** on top of the walnut 5-lane tabletop (`makscee/games#26`).
 
-### Strategic Framing
+### Strategic Framing *(superseded by Outworld Extraction below, 2026-12-07)*
 
-- **Pure Mode (Vertical Slice #1):** Standalone, zero-collection-required 12-round async auto-battler run with a shared shop of stock cards. Earns currency for booster packs later.
-- **Collection / World Mode (Layer #2, parked):** Booster packs, MMO exploration/co-op, mutated card rolls, and constructed deckbuilding. Both modes share one deterministic battle engine and clean card definitions so Layer #2 plugs in without breaking Pure Mode.
+- **Pure Mode (Vertical Slice #1, retired as a player-facing mode):** Standalone 12-round async auto-battler with shared shop and 3-copy Awaken. Its battle engine, 20 base cards + 10 curated fusions + 5 auras, `above`/`below` stacking, Tier Budget, and `AwokenSpec` upgrades carry straight into **Outworld Extraction**; its shop loop remains usable as an internal balance harness.
+- **Outworld Extraction (Unified Game Loop, settled 2026-12-07, `makscee/games#35`):** Replaces the two-mode split with one cohesive disposable-card extraction loop (see section below).
 
 ### 1. Combat (5 Lanes + 10 Battle HP + Unlimited Stacking)
 
@@ -181,6 +181,57 @@ Settled with Maks after a 4-round 3-provider council (`games#28`): **20 base car
 
 **Engine hooks stored in `CardDef.abilities` / `AwokenSpec.abilities` for Slice 4 (`games#30`):**
 - `OnShieldBlock`, `OnThornsHit`, `OnFriendlyLaneAuraFired`, `OnArmorReduce`, `OnKill`, `StartOfSpecificTurns` (`1` & `3`), `RechargeFriendlyAuras`, `ReduceEnemyFaceStrikes`, `ThornsUsesMyPwr`, `DestroyAboveAndEmpower` (actual ally destruction), `DestroySelf`, `StrikeAgain`, `Steal` (source silencing + Sub-phase 0), `OppositeEnemyBelow`, `OppositeAndRightEnemy`, `BoundLeftStrikeDamageOpposite`, `DamageEnemyPlayerPerDeadAlly`, and the global `4/turn` non-strike Battle HP cap.
+
+---
+
+## Outworld Extraction — Settled Vertical Slice Spec (2026-12-07, `makscee/games#35`)
+
+Settled with Maks after cross-provider second opinions (Opus + Sol), a 2-round design grill, and AI image-gen UI/rarity concept verification. Replaces the two-mode Pure/Collection split with **one unified disposable-card extraction game** built directly on the existing 5-lane tabletop engine, `above`/`below` stacking, 20 base cards + 10 curated fusions + 5 auras, and Portrait Forge v2.
+
+### 1. Core Loop (`Outpost → 10-Depth Route → Extract / Champion`)
+
+- **Expedition HP (`20 HP`, carry-over):** Replaces Run Lives completely. Unopposed face damage bleeds across the entire run, making healing/drain cards true expedition survival resources. Hitting `0 HP` triggers an **Instant Wipe**.
+- **Single Unified 10-Card Hand (no Bench / Loot Sack split):**
+  - Depart the Outpost with up to **8 cards** (leaving empty slots = room to haul loot home).
+  - **Placing cards onto the 5-lane board frees Hand space** during the run.
+  - **Slot #1 = Safe Slot** (brass-locked): whichever single card sits unplayed in Slot #1 survives an Instant Wipe; deploying it onto the board puts it at risk.
+- **3-Slot Aura Belt (separate from Hand):** Consumable Auras (`◈ SHIELD`, `◈ THORNS`, `◈ HEX`, `✦ ARMOR`, `✦ VENGEANCE`) last **1 fight** (burned on Fight).
+- **Persistent Board + Rising Tier Budget (`3★ → 12★`):** `+1★` per depth across Depths `1–10`. Surviving units stay on the board between nodes; dead units are permanently destroyed.
+- **Map Structure (Slay the Spire–style 10-depth chart, 9 fights + Depth 10 Champion):**
+  - **Standard PvE Skirmish (100% Visible):** Color-themed squads built from existing cards, tokens, and auras (`~1★` below player budget) for targeted counter-farming.
+  - **Elite PvE Warden (100% Visible, opt-in challenge):** Curated Fusion or True-card leader + combo (`0` to `+1★` above budget); grants a **guaranteed Aura** and counts as **2 fights** toward True.
+  - **PvP Shadow (100% Hidden before Fight):** Same-depth player board snapshot (`PlayerBoardSnapshot`, local seeded pool of ~25 Shadows in Slice 1). Higher rarity odds + bonus Ink.
+  - **Shrine / Campfire:** Optional `+6 HP` heal instead of fighting.
+  - **Exit Gates (Depths `3`, `6`, `9`):** Safely bank every card currently on your Board + Hand into Stash.
+  - **Outpost Champion (100% Visible, Depth 10):** Shared named player defense (3–5 seeded Champions in Slice 1) inspectable from the Outpost before departure—beating it is a fair, solvable counter-building puzzle; reaching it intact through hidden Shadows & Elites is the test.
+- **Co-op (Phase 2, out of Slice 1):** Reuses the exact same 1-placement prep phase with players alternating 1 card at a time under a shared Tier Budget, each risking their own cards.
+
+### 2. Card Progression, Rarity, Print Marks & Economy
+
+- **Veteran Upgrade (`True / Reveal` — `Истинный / Раскрыть`):** No 3-copy merging. Surviving **3 fights** (Elites count as **2**) reveals a card's **True** form—reusing all 20 handcrafted `AwokenSpec` upgrades in `src/cards.rs`. Marked on the card with a `★` crest glyph (word used in tooltips and Beat Log, keeping titles compact).
+- **Fusion (`2 True parents → 1 Fusion`):** Crafted at the Outpost by **dragging one True card directly onto its matching True partner in Stash** (matching partners highlight on drag; no dedicated Fusion Altar panel). Deterministic Rarity inheritance: **higher parent's Rarity, or `+1` tier if both parents match** (`Rare + Rare → Epic`, `Epic + Epic → Legendary`).
+- **Deterministic WoW Rarity Tiers (Visualized via flanking `◆ I ◆` divider gems + Portrait Forge Craft Ladder):**
+  - Card outer frames stay 100% locked to the 5-color grammar; Rarity reads via the **existing flanking diamond pips beside the Tier octagon (`◆ I ◆`)** in WoW colors + escalating Portrait Forge finish + subtle per-instance print seed variance:
+    - **Common** (White/Grey pips): base stats · weathered matte border & dusty coarser dither.
+    - **Rare** (Blue pips): **`+1` to the card's highest stat (ties → PWR)** · crisp dither & clean rim light.
+    - **Epic** (Purple pips): **`+1 PWR / +1 HP`** · fine stipple & subtle velvety rim bloom.
+    - **Legendary** (Orange pips): **`+1 PWR / +1 HP` + `+1` to primary idea number** (handcrafted bump on non-numeric cards) · dramatic god-rays, radiant bloom & gold-leaf print sheen.
+- **Rarity Drop Odds (Common/Rare never `0%`, skewed toward Common; ~`0.8` expected Legendary sightings per 5 full runs):**
+  - **Skirmish (Visible PvE):** `88% Common / 10.5% Rare / 1.45% Epic / 0.05% Legendary`
+  - **Hidden PvP Shadow:** `66% Common / 26% Rare / 7.7% Epic / 0.3% Legendary` + bonus Ink
+  - **Elite PvE (Visible):** `35% Common / 46% Rare / 18% Epic / 1.0% Legendary` + guaranteed Aura + `2` True ticks
+  - **Outpost Champion (Depth 10):** `10% Common / 35% Rare / 52% Epic / 3.0% Legendary` + large Ink payout
+- **Rare Print Marks (`mark: Option<CardMark>`, aura-independent):** A small % of dropped cards roll **1 crisp 1-word trait** (never tied to a specific Aura) making individual disposable cards truly irreplaceable, e.g. **Frugal** (`-1★` Tier Budget, min `1★`), **Leech** (`+1` Expedition HP on kill), **Sturdy** (survive lethal at `1 HP` once per battle), **Volatile** (on death: deal `1` damage to opposite enemy), **Honed** (`+1` direct face damage to enemy Expedition HP).
+- **Economy (`Ink` — `Чернила`) & Recovery:** Salvage unwanted Stash cards → **Ink** → press Consumable Auras at the Outpost. Whenever Stash has `< 4` cards, a free plain `Common` **Recruit Kit** is always available so a wipe can never soft-lock progression.
+
+### 3. Minimal Vertical-Slice UI (3 Quiet Views, Shared Bottom Tray)
+
+Keep boards and Outpost calm, dark-walnut/obsidian, and sparse (zero decorative desk clutter like candles/keys/coins); let the cards and Portrait Forge craft carry the visual richness.
+
+1. **Outpost Screen:** Stash grid (color/rarity filters, drag-to-fuse True pairs, Salvage → Ink) · Ink Aura shelf · 100% visible Outpost Champion preview + `Depart` · bottom 10-card Pack (Safe Slot #1) + 3-slot Aura Belt.
+2. **Parchment Map Overlay:** Hand-inked archival parchment 10-depth route chart unfolding over the walnut tabletop between fights while Expedition HP, Depth/Tier Budget, 10-card Hand, and 3-slot Aura Belt stay visible.
+3. **Battle Prep Tabletop:** Existing 5-lane walnut board with enemy top row visible (PvE/Elite) or `?` silhouettes (Hidden PvP Shadow), carry-over `20 HP` bar, Tier Budget counter, and the same bottom 10-card Hand + Safe Slot #1 + 3-slot Aura Belt.
+
 
 
 
