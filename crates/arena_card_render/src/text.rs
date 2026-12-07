@@ -20,7 +20,17 @@ impl<'a> FontPack<'a> {
 }
 
 pub fn is_symbol_char(ch: char) -> bool {
-    matches!(ch, '◈' | '✦' | '★' | '↳' | '▲')
+    matches!(ch, '◈' | '✦' | '★' | '☆' | '◆' | '◇' | '↳' | '▲' | '▼')
+}
+
+/// Returns true iff `ch` resolves to a real non-`.notdef` glyph in the font that will render it.
+pub fn has_glyph(fonts: &FontPack, ch: char) -> bool {
+    let font = if is_symbol_char(ch) {
+        &fonts.symbols
+    } else {
+        &fonts.bold
+    };
+    font.glyph_id(ch).0 != 0
 }
 
 pub fn measure_str(font: &FontRef, text: &str, size: f32) -> f32 {
@@ -181,7 +191,7 @@ pub fn draw_rich_text_adaptive(
 
     let wrap_at = |size: f32| -> (Vec<Vec<Tok>>, f32, f32) {
         let font_for = |st: &str| -> &FontRef {
-            if st == "bold" || st == "aura" || st == "power" { &fonts.bold } else { &fonts.regular }
+            if st == "bold" || st == "aura" || st == "power" || st == "legendary" { &fonts.bold } else { &fonts.regular }
         };
         let measure_tok = |txt: &str, st: &str| -> f32 {
             let mut total = 0.0;
@@ -272,6 +282,7 @@ pub fn draw_rich_text_adaptive(
             let rgb_f = match t.style.as_str() {
                 "damage" => hex_rgb(if dark_bg { &pal.common.damage_dark } else { &pal.common.damage_light }),
                 "power"  => hex_rgb(if dark_bg { &pal.common.power_dark } else { &pal.common.power_light }),
+                "legendary" => if dark_bg { [252.0, 212.0, 122.0] } else { [143.0, 106.0, 32.0] },
                 "copied" => if dark_bg { [145.0, 175.0, 238.0] } else { [51.0, 64.0, 158.0] },
                 "aura"   => {
                     let cp = &pal.colors[&t.color];
@@ -280,7 +291,29 @@ pub fn draw_rich_text_adaptive(
                 _ => hex_rgb(if dark_bg { &pal.common.aura_text_cream } else { &pal.common.paper_ink }),
             };
             let rgb = [rgb_f[0] as u8, rgb_f[1] as u8, rgb_f[2] as u8];
-            let base_f = if t.style == "bold" || t.style == "aura" || t.style == "power" { &fonts.bold } else { &fonts.regular };
+            let base_f = if t.style == "bold" || t.style == "aura" || t.style == "power" || t.style == "legendary" { &fonts.bold } else { &fonts.regular };
+            // Subtle warm gilded parchment highlight behind Legendary bumped numbers/patches
+            if t.style == "legendary" && !dark_bg && !t.text.trim().is_empty() {
+                let bx0 = (x - 4.0).floor().max(0.0) as usize;
+                let bx1 = (x + t.w + 4.0).ceil().min(W as f32) as usize;
+                let by0 = (base_y - sf.ascent() * 0.92).floor().max(0.0) as usize;
+                let by1 = (base_y + sf.descent().abs() * 0.55 + 3.0).ceil().min(H as f32) as usize;
+                for py in by0..by1 {
+                    let is_underline = py + 2 >= by1;
+                    for px in bx0..bx1 {
+                        let o = (py * W + px) * 4;
+                        if rgba[o + 3] <= 2 { continue; }
+                        let (tr, tg, tb, a) = if is_underline {
+                            (184.0f32, 140.0, 52.0, 0.72)
+                        } else {
+                            (246.0f32, 232.0, 194.0, 0.62)
+                        };
+                        rgba[o]     = (rgba[o] as f32 * (1.0 - a) + tr * a).round().clamp(0.0, 255.0) as u8;
+                        rgba[o + 1] = (rgba[o + 1] as f32 * (1.0 - a) + tg * a).round().clamp(0.0, 255.0) as u8;
+                        rgba[o + 2] = (rgba[o + 2] as f32 * (1.0 - a) + tb * a).round().clamp(0.0, 255.0) as u8;
+                    }
+                }
+            }
             let mut cx_ch = x;
             for ch in t.text.chars() {
                 let s = ch.to_string();
@@ -298,4 +331,193 @@ pub fn draw_rich_text_adaptive(
     }
 
     RichTextLayout { lines: line_strings, font_size: chosen_sz, overflow }
+}
+
+/// Renders a crisp, slightly tilted archival 1-word Print Mark stamp seal
+/// (`FRUGAL`, `LEECH`, `STURDY`, `VOLATILE`, `HONED`) on warm parchment stock with a
+/// double crimson-sepia border and subtle drop shadow, matching View 4 `.seal`.
+pub fn draw_rotated_stamp_seal(
+    rgba: &mut [u8],
+    fonts: &FontPack,
+    label: &str,
+    cx: f32,
+    cy: f32,
+    angle_deg: f32,
+) {
+    let text = label.trim().to_uppercase();
+    if text.is_empty() {
+        return;
+    }
+    // 2x supersampled stamp canvas for razor-sharp rotated edges & serif typography.
+    let ss = 2.0f32;
+    let font_sz = 33.0f32 * ss;
+    let tracking = 2.6f32 * ss;
+    let sf = fonts.bold.as_scaled(PxScale::from(font_sz));
+    let mut text_w = 0.0f32;
+    let chars: Vec<char> = text.chars().collect();
+    for (idx, &ch) in chars.iter().enumerate() {
+        let gid = sf.glyph_id(ch);
+        text_w += sf.h_advance(gid);
+        if idx + 1 < chars.len() {
+            text_w += tracking;
+        }
+    }
+    let pad_x = 18.0f32 * ss;
+    let pad_y = 10.0f32 * ss;
+    let cap_h = (sf.ascent() * 0.74).max(20.0 * ss);
+    let sw = (text_w + pad_x * 2.0).ceil() as usize;
+    let sh = (cap_h + pad_y * 2.0).ceil() as usize;
+    let mut stamp = vec![0u8; sw * sh * 4];
+
+    // Archival parchment fill `#ece4d1` + double crimson-sepia ink border `#6e2a1e`
+    let bg = [236u8, 228, 209];
+    let ink = [110u8, 42, 30];
+    let ink_inner = [122u8, 52, 38];
+    let hw = sw as f32 * 0.5;
+    let hh = sh as f32 * 0.5;
+    let corner_r = 6.0 * ss;
+    for py in 0..sh {
+        let ly = py as f32 + 0.5 - hh;
+        for px in 0..sw {
+            let lx = px as f32 + 0.5 - hw;
+            let qx = lx.abs() - (hw - corner_r);
+            let qy = ly.abs() - (hh - corner_r);
+            let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - corner_r;
+            if d > 0.75 {
+                continue;
+            }
+            let a = (0.5 - d).clamp(0.0, 1.0);
+            let col = if d >= -2.4 * ss {
+                ink
+            } else if d >= -4.6 * ss {
+                bg
+            } else if d >= -6.2 * ss {
+                ink_inner
+            } else {
+                bg
+            };
+            let o = (py * sw + px) * 4;
+            stamp[o] = col[0];
+            stamp[o + 1] = col[1];
+            stamp[o + 2] = col[2];
+            stamp[o + 3] = (a * 255.0).round() as u8;
+        }
+    }
+
+    // Rasterize bold PT Serif uppercase letters onto the supersampled stamp buffer
+    let mut pen_x = (sw as f32 - text_w) * 0.5;
+    let base_y = hh + cap_h * 0.48;
+    for (idx, &ch) in chars.iter().enumerate() {
+        let gid = sf.glyph_id(ch);
+        let glyph = gid.with_scale_and_position(PxScale::from(font_sz), ab_glyph::point(pen_x, base_y));
+        if let Some(og) = fonts.bold.outline_glyph(glyph) {
+            let bb = og.px_bounds();
+            og.draw(|gx, gy, cov| {
+                let px = bb.min.x as i32 + gx as i32;
+                let py = bb.min.y as i32 + gy as i32;
+                if px < 0 || py < 0 || px >= sw as i32 || py >= sh as i32 {
+                    return;
+                }
+                let a = cov.clamp(0.0, 1.0);
+                if a <= 0.004 {
+                    return;
+                }
+                let o = ((py as usize) * sw + (px as usize)) * 4;
+                if stamp[o + 3] == 0 {
+                    return;
+                }
+                for c in 0..3 {
+                    let v = stamp[o + c] as f32 * (1.0 - a) + ink[c] as f32 * a;
+                    stamp[o + c] = v.round().clamp(0.0, 255.0) as u8;
+                }
+            });
+        }
+        pen_x += sf.h_advance(gid);
+        if idx + 1 < chars.len() {
+            pen_x += tracking;
+        }
+    }
+
+    // Composite rotated stamp onto card `rgba` with soft drop shadow & bilinear sampling
+    let rad = angle_deg.to_radians();
+    let (sin_a, cos_a) = rad.sin_cos();
+    let half_w_card = hw / ss;
+    let half_h_card = hh / ss;
+    let bound = half_w_card.hypot(half_h_card) + 12.0;
+    let x0 = (cx - bound).floor().max(0.0) as usize;
+    let x1 = (cx + bound).ceil().min(W as f32) as usize;
+    let y0 = (cy - bound).floor().max(0.0) as usize;
+    let y1 = (cy + bound).ceil().min(H as f32) as usize;
+
+    let sample_stamp = |sx: f32, sy: f32| -> [f32; 4] {
+        if sx < -0.5 || sy < -0.5 || sx > sw as f32 - 0.5 || sy > sh as f32 - 0.5 {
+            return [0.0; 4];
+        }
+        let fx = sx.clamp(0.0, (sw - 1) as f32);
+        let fy = sy.clamp(0.0, (sh - 1) as f32);
+        let ix0 = fx.floor() as usize;
+        let iy0 = fy.floor() as usize;
+        let ix1 = (ix0 + 1).min(sw - 1);
+        let iy1 = (iy0 + 1).min(sh - 1);
+        let tx = fx - ix0 as f32;
+        let ty = fy - iy0 as f32;
+        let mut out = [0.0f32; 4];
+        let weights = [
+            ((1.0 - tx) * (1.0 - ty), (iy0 * sw + ix0) * 4),
+            (tx * (1.0 - ty), (iy0 * sw + ix1) * 4),
+            ((1.0 - tx) * ty, (iy1 * sw + ix0) * 4),
+            (tx * ty, (iy1 * sw + ix1) * 4),
+        ];
+        for (w, o) in weights {
+            let a = stamp[o + 3] as f32 / 255.0;
+            out[0] += stamp[o] as f32 * a * w;
+            out[1] += stamp[o + 1] as f32 * a * w;
+            out[2] += stamp[o + 2] as f32 * a * w;
+            out[3] += a * w;
+        }
+        if out[3] > 1e-4 {
+            out[0] /= out[3];
+            out[1] /= out[3];
+            out[2] /= out[3];
+        }
+        out
+    };
+
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let dst_o = (py * W + px) * 4;
+            if rgba[dst_o + 3] <= 2 {
+                continue;
+            }
+            // Drop shadow offset (0, +3.5px)
+            let sdx = px as f32 + 0.5 - cx;
+            let sdy = py as f32 + 0.5 - (cy + 3.5);
+            let sh_rx = sdx * cos_a + sdy * sin_a;
+            let sh_ry = -sdx * sin_a + sdy * cos_a;
+            let sh_d = (sh_rx.abs() - half_w_card)
+                .max(sh_ry.abs() - half_h_card);
+            if sh_d < 6.0 {
+                let sa = ((1.0 - (sh_d + 1.0).max(0.0) / 7.0).clamp(0.0, 1.0)) * 0.42;
+                for c in 0..3 {
+                    rgba[dst_o + c] = (rgba[dst_o + c] as f32 * (1.0 - sa)).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+
+            // Stamp foreground
+            let dx = px as f32 + 0.5 - cx;
+            let dy = py as f32 + 0.5 - cy;
+            let rx = dx * cos_a + dy * sin_a;
+            let ry = -dx * sin_a + dy * cos_a;
+            let sx = rx * ss + hw - 0.5;
+            let sy = ry * ss + hh - 0.5;
+            let s = sample_stamp(sx, sy);
+            if s[3] > 0.004 {
+                let a = s[3].clamp(0.0, 1.0);
+                for c in 0..3 {
+                    let v = rgba[dst_o + c] as f32 * (1.0 - a) + s[c] * a;
+                    rgba[dst_o + c] = v.round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+    }
 }

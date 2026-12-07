@@ -521,6 +521,25 @@ pub struct RichRun {
 
 fn default_plain() -> String { "plain".to_string() }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CardRarity {
+    #[default]
+    Common,
+    Rare,
+    Epic,
+    Legendary,
+}
+
+impl CardRarity {
+    pub const ALL: [CardRarity; 4] = [
+        CardRarity::Common,
+        CardRarity::Rare,
+        CardRarity::Epic,
+        CardRarity::Legendary,
+    ];
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct UnitCardSpec {
@@ -545,6 +564,16 @@ pub struct UnitCardSpec {
     pub default_seam: u8,
     #[serde(default)]
     pub seam_angle_deg: Option<f32>,
+    #[serde(default)]
+    pub rarity: CardRarity,
+    #[serde(default)]
+    pub is_true: bool,
+    #[serde(default)]
+    pub mark: Option<String>,
+    #[serde(default)]
+    pub print_seed: u64,
+    #[serde(default)]
+    pub legendary_note: Option<String>,
     pub idea: Vec<RichRun>,
 }
 

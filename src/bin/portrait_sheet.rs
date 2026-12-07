@@ -105,6 +105,11 @@ fn build_spec(def: &CardDef) -> UnitCardSpec {
         seed_offset: def.paper_seed,
         default_seam: 0,
         seam_angle_deg: def.seam_angle_deg.or_else(|| def.secondary.map(|_| 0.0)),
+        rarity: Default::default(),
+        is_true: false,
+        mark: None,
+        print_seed: 0,
+        legendary_note: None,
         idea: to_rich_runs(def),
     }
 }
