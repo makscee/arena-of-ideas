@@ -11,7 +11,7 @@
 | `knight` | Gold · Base | 0%-AI | **Gustave Doré** — *Idylls of the King* Plate 3 (*King Arthur before Camelot*, 1867, `Idylls_of_the_King_3.jpg`) | #899 |
 | `squire` | Gold · Base | Legacy Forge | Early Forge plate (pre-authentic-print pipeline) | #884 |
 | `captain` | Gold · Base | Legacy Forge | Early Forge plate (pre-authentic-print pipeline) | #884 |
-| `paladin` | Gold · Base | Single-Seed | **Albrecht Dürer** — *Saint George Standing* (engraving, c. 1502–1503, MET DP815528) | #902 |
+| `paladin` | Gold · Base | Darkroom Dusk + Single-Seed | **Albrecht Dürer** — *Saint George Standing* (engraving, c. 1502–1503, MET DP815528; depth-relit chiaroscuro dusk pass) | #902 / v3.7 |
 | `shield` | Gold · Lane Aura | Legacy Forge | Early Forge plate | #884 |
 | `armor` | Gold · Team Aura | Legacy Forge | Early Forge plate | #884 |
 | `archer` | Crimson · Base | Single-Seed | **Gustave Doré** — *Inferno Canto XII* (wood-engraving, 1861) | #896 |
@@ -21,7 +21,7 @@
 | `hexer` | Cobalt · Base | 0%-AI | **Rembrandt van Rijn** — *Faust in His Study* (*A Scholar in His Study*, c. 1652, MET DP814791) | #895 |
 | `mimic` | Cobalt · Base | Legacy Forge | Early Forge plate | #886 |
 | `apprentice` | Cobalt · Base | Legacy Forge | Early Forge plate | #886 |
-| `enchanter` | Cobalt · Base | 0%-AI | **Odilon Redon** — *And He Had in His Right Hand Seven Stars* (*The Apocalypse of Saint John*, lithograph, 1899, Cleveland 1926.134) | #902 |
+| `enchanter` | Cobalt · Base | Single-Seed | **Howard Pyle** — *The Enchanter Merlin* (*The Story of King Arthur and His Knights*, pen-and-ink woodcut illustration, 1903) | v3.7 |
 | `hex` | Cobalt · Lane Aura | Legacy Forge | Early Forge plate | #886 |
 | `druid` | Emerald · Base | 0%-AI | **Gustave Doré** — *Merlin and Vivien* (*Idylls of the King*, 1868/1899) | #894 |
 | `treant` | Emerald · Base | 0%-AI | **Gustave Doré** — *Inferno Canto XIII* (Wood of the Suicides / thorn trees, 1861) | #895 |
@@ -51,9 +51,5 @@ Once a banked plate is shipped onto a card, move its entry up to **Shipped Portr
 | `dore_pale_horse.png` | **Gustave Doré** — *Death on the Pale Horse* (1866) | Doombringer / Vanguard / Paladin |
 | `kittelsen_moss_colossus.png` | **Theodor Kittelsen** — *Skogtroll* (1906) | Grovekeeper / Emerald Fusion |
 | `kittelsen_pesta_stairs.png` | **Theodor Kittelsen** — *Pesta on the Stairs* (1894–1896) | Plague Drake / Cultist / Violet |
-| `pyle_merlin_grimoire.png` | **Howard Pyle** — *The Enchanter Merlin* (*The Story of King Arthur and His Knights*, 1903, Single-Seed edit) | Apprentice / Battle Mage / Runeguard / Cobalt |
-| `redon_night_hood.png` | **Odilon Redon** — *The Man Was Alone in a Night Landscape* (*La Nuit*, lithograph, 1886, Cleveland 1926.276) | Soulwarden / Doombringer / Violet |
-| `redon_twin_eyes_hood.png` | **Odilon Redon** — *Noirs* hooded charcoal lithograph (MET CC0) | Hexer / Cultist / Soulwarden |
-| `redon_velvet_phantom.png` | **Odilon Redon** — *Noirs* dark phantom charcoal lithograph (MET CC0) | Soulwarden / Cultist / Violet |
-| `rethel_death_bell.png` | **Alfred Rethel** — *Der Tod als Freund* (1851, Cleveland CC0) | Doombringer / Cultist / Soulwarden |
+| `rethel_death_bell.png` | **Alfred Rethel** — *Der Tod als Freund* (1851, Cleveland CC0) | Lich / Doombringer / Soulwarden |
 | `woodcut_wild_sage.png` | **16th-c. Woodcut** — *Wild Man* (MET DP849298) *(note: has old sunburst halo — strip halo if reused)* | Grovekeeper / Thornblade |
