@@ -18,3 +18,5 @@ pub mod cards;
 pub mod run;
 
 pub mod async_pvp;
+
+pub mod outworld;

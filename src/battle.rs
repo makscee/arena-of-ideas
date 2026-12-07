@@ -929,6 +929,41 @@ pub fn pick_target(lane: usize, occupied: &[bool; LANES]) -> Option<usize> {
 /// Maximum combined non-strike Battle HP damage one team can deal per combat turn (DESIGN.md §5).
 pub const MAX_NON_STRIKE_PLAYER_DMG_PER_TURN: i32 = 4;
 
+/// A pre-placed consumable or encounter aura installed before Start of Battle.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InitialAura {
+    pub scope: AuraScope,
+    pub owner_side: Side,
+    pub spec: AuraSpec,
+}
+
+/// Per-side configuration for Outworld Extraction battles (asymmetric carry-over HP + Belt/encounter auras).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OutworldBattleSetup {
+    /// Starting Battle HP `[You, Enemy]`.
+    pub battle_hp: [i32; 2],
+    /// Optional per-side heal cap `[You, Enemy]`.
+    pub max_battle_hp: [Option<i32>; 2],
+    /// Pre-placed consumable Belt auras and encounter auras installed before Start of Battle.
+    pub initial_auras: Vec<InitialAura>,
+    pub fatigue_round: u32,
+    pub max_rounds: u32,
+    pub non_strike_player_dmg_cap: Option<i32>,
+}
+
+impl Default for OutworldBattleSetup {
+    fn default() -> Self {
+        Self {
+            battle_hp: [20, STARTING_BATTLE_HP],
+            max_battle_hp: [Some(20), Some(STARTING_BATTLE_HP)],
+            initial_auras: Vec::new(),
+            fatigue_round: FATIGUE_ROUND,
+            max_rounds: MAX_ROUNDS,
+            non_strike_player_dmg_cap: Some(MAX_NON_STRIKE_PLAYER_DMG_PER_TURN),
+        }
+    }
+}
+
 struct Sim {
     rows: [Row; 2],
     events: Vec<BattleEvent>,
@@ -938,7 +973,7 @@ struct Sim {
     lost_this_round: i32,
     pure_mode: bool,
     battle_hp: [i32; 2],
-    max_battle_hp: Option<i32>,
+    max_battle_hp: [Option<i32>; 2],
     fatigue_round: u32,
     max_rounds: u32,
     non_strike_player_dmg_cap: Option<i32>,
@@ -961,7 +996,7 @@ pub fn fight(you: &Team, enemy: &Team) -> Battle {
         lost_this_round: 0,
         pure_mode: false,
         battle_hp: [STARTING_BATTLE_HP; 2],
-        max_battle_hp: Some(STARTING_BATTLE_HP),
+        max_battle_hp: [Some(STARTING_BATTLE_HP); 2],
         fatigue_round: FATIGUE_ROUND,
         max_rounds: MAX_ROUNDS,
         non_strike_player_dmg_cap: None,
@@ -986,6 +1021,34 @@ pub fn fight_pure_with_config(
     config: PureConfig,
 ) -> Battle {
     let start_hp = config.starting_battle_hp.max(0);
+    let max_hp = config.max_battle_hp.map(|m| m.max(start_hp));
+    fight_pure_with_setup(
+        you,
+        enemy,
+        OutworldBattleSetup {
+            battle_hp: [start_hp, start_hp],
+            max_battle_hp: [max_hp, max_hp],
+            initial_auras: Vec::new(),
+            fatigue_round: config.fatigue_round,
+            max_rounds: config.max_rounds,
+            non_strike_player_dmg_cap: config.non_strike_player_dmg_cap,
+        },
+    )
+}
+
+/// Outworld Extraction / Pure Mode 5-lane battle with asymmetric carry-over HP and pre-placed
+/// consumable Belt / encounter auras.
+pub fn fight_pure_with_setup(
+    you: &StackedTeam,
+    enemy: &StackedTeam,
+    setup: OutworldBattleSetup,
+) -> Battle {
+    let you_hp = setup.battle_hp[0].max(0);
+    let enemy_hp = setup.battle_hp[1].max(0);
+    let max_battle_hp = [
+        setup.max_battle_hp[0].map(|m| m.max(you_hp)),
+        setup.max_battle_hp[1].map(|m| m.max(enemy_hp)),
+    ];
     let mut sim = Sim {
         rows: [Row::default(), Row::default()],
         events: Vec::new(),
@@ -994,16 +1057,21 @@ pub fn fight_pure_with_config(
         round: 0,
         lost_this_round: 0,
         pure_mode: true,
-        battle_hp: [start_hp; 2],
-        max_battle_hp: config.max_battle_hp.map(|m| m.max(start_hp)),
-        fatigue_round: config.fatigue_round.max(1),
-        max_rounds: config.max_rounds.max(1),
-        non_strike_player_dmg_cap: config.non_strike_player_dmg_cap,
+        battle_hp: [you_hp, enemy_hp],
+        max_battle_hp,
+        fatigue_round: setup.fatigue_round.max(1),
+        max_rounds: setup.max_rounds.max(1),
+        non_strike_player_dmg_cap: setup.non_strike_player_dmg_cap,
         dead_allies: [0; 2],
         non_strike_player_dmg_this_turn: [0; 2],
         in_start_of_battle_copy_phase: false,
     };
     sim.place_stacked(you, enemy);
+    for a in setup.initial_auras {
+        let mut spec = a.spec;
+        spec.while_alive = false;
+        sim.add_aura(a.scope, spec, a.owner_side, UnitId(u32::MAX));
+    }
     sim.run()
 }
 
@@ -2189,7 +2257,7 @@ impl Sim {
             return;
         }
         let mut hp_after = hp_before + amount;
-        if let Some(cap) = self.max_battle_hp {
+        if let Some(cap) = self.max_battle_hp[side.idx()] {
             hp_after = hp_after.min(cap);
         }
         self.battle_hp[side.idx()] = hp_after;

@@ -152,6 +152,7 @@ fn resize_rgba_box(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -> Ve
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn blit_rgba(
     dst: &mut [u8],
     dw: usize,
@@ -523,10 +524,10 @@ fn main() {
             let mut session = load_session(&tokens, &root, chain, None, None);
             let (portrait, _) = session.render_rgba(chain, 0.0);
             let _ = composite_aura_forge_into(&mut card_rgba, &achrome, portrait);
-        } else if let Some(rec) = recipes.auras.get(&aid) {
-            if let Ok(baked) = composite_aura_recipe(&achrome, &spec, rec, &palettes, [0.0, 0.0], 0.0) {
-                card_rgba = baked;
-            }
+        } else if let Some(rec) = recipes.auras.get(&aid)
+            && let Ok(baked) = composite_aura_recipe(&achrome, &spec, rec, &palettes, [0.0, 0.0], 0.0)
+        {
+            card_rgba = baked;
         }
         let small = resize_rgba_box(&card_rgba, CARD_W, CARD_H, cw, ch);
         let r = slot / cols;
