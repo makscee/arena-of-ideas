@@ -163,7 +163,7 @@ pub fn build_battle_prep_body(
                             let is_front = start_idx + offset_idx + 1 == stack.len();
                             let depth_behind = (stack.len() - 1) - (start_idx + offset_idx);
                             let card_top = ENEMY_CARD_TOP - STACK_PEEK * depth_behind as f32;
-                            if let Some(def) = session.def_named(&unit.card_id) {
+                            if session.def_named(&unit.card_id).is_some() {
                                 let tmp = CardInstance {
                                     id: 0,
                                     card_id: unit.card_id.clone(),
@@ -177,30 +177,25 @@ pub fn build_battle_prep_body(
                                     is_true: unit.is_true,
                                     print_seed: 0,
                                 };
-                                let (pwr, hp) = tmp.effective_stats(def);
-                                let tex = cache.get_or_render(
-                                    art,
-                                    images,
-                                    def,
-                                    unit.rarity,
-                                    unit.is_true,
-                                    (pwr, hp),
-                                );
-                                let mut img = ImageNode::new(tex);
-                                if !is_front {
-                                    img.color = Color::srgb(0.74, 0.74, 0.77);
+                                if let Some(tex) =
+                                    cache.get_or_render_instance(art, images, &session.defs, &tmp)
+                                {
+                                    let mut img = ImageNode::new(tex);
+                                    if !is_front {
+                                        img.color = Color::srgb(0.74, 0.74, 0.77);
+                                    }
+                                    stage.spawn((
+                                        img,
+                                        Node {
+                                            position_type: PositionType::Absolute,
+                                            left: Val::Px(lx + 1.5),
+                                            top: Val::Px(card_top + 1.5),
+                                            width: Val::Px(CARD_BOARD_W - 3.0),
+                                            height: Val::Px(CARD_BOARD_H - 3.0),
+                                            ..default()
+                                        },
+                                    ));
                                 }
-                                stage.spawn((
-                                    img,
-                                    Node {
-                                        position_type: PositionType::Absolute,
-                                        left: Val::Px(lx + 1.5),
-                                        top: Val::Px(card_top + 1.5),
-                                        width: Val::Px(CARD_BOARD_W - 3.0),
-                                        height: Val::Px(CARD_BOARD_H - 3.0),
-                                        ..default()
-                                    },
-                                ));
                             }
                         }
                         if buried_total > shown_buried {

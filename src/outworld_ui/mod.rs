@@ -368,6 +368,7 @@ impl OutworldCardTextureCache {
         handle
     }
 
+    #[allow(dead_code)] // kept for sibling Outpost UI compatibility
     pub fn get_or_render(
         &mut self,
         art: &CardArtEngine,
