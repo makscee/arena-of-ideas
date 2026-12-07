@@ -8,6 +8,7 @@
 //!   - `<out>/cards/<id>_awoken.png` — Awoken 640×896 card face (for base cards with Awoken form)
 //!   - `<out>/masks/<id>.png`        — 1-channel 640×896 portrait aperture mask (for GPU compositing)
 //!   - `<out>/plates/<file>.png`     — 2.5D POM relief plate (for live WASM tilt parallax)
+//!
 //! Plus `<out>/codex.json` and `<out>/ui_tokens.json`.
 //!
 //! Usage:
@@ -173,6 +174,11 @@ fn build_unit_spec(def: &CardDef, awoken: bool) -> UnitCardSpec {
         seed_offset: def.paper_seed,
         default_seam: 0,
         seam_angle_deg,
+        rarity: Default::default(),
+        is_true: awoken,
+        mark: None,
+        print_seed: 0,
+        legendary_note: None,
         idea: to_rich_runs(def, awoken),
     }
 }
@@ -303,10 +309,10 @@ fn copy_plate(
 fn parse_out_arg() -> PathBuf {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
-        if arg == "--out" {
-            if let Some(val) = args.next() {
-                return PathBuf::from(val);
-            }
+        if arg == "--out"
+            && let Some(val) = args.next()
+        {
+            return PathBuf::from(val);
         }
     }
     PathBuf::from("web/codex/dist")

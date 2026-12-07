@@ -293,6 +293,7 @@ impl Table {
             Fatigue { .. }
             | Strike { .. }
             | Prevented { .. }
+            | SturdySurvived { .. }
             | SteppedUp { .. }
             | Triggered { .. }
             | ChainCapped { .. }
@@ -370,6 +371,7 @@ fn consequence(e: &BattleEvent) -> Option<(String, bool)> {
             };
             (format!("{amount} damage to {}{why} · {end}", unit.name), true)
         }
+        SturdySurvived { unit, .. } => (format!("{} holds at 1 HP (STURDY)", unit.name), false),
         Prevented {
             aura, prevented, ..
         } => (format!("{aura} stops {prevented}"), false),

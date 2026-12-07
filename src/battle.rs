@@ -114,6 +114,23 @@ impl Side {
     }
 }
 
+/// Aura-independent Outworld Print Mark combat traits carried on a `UnitSpec` (uncopyable).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PrintMarks {
+    /// `LEECH`: `+1` Expedition/Battle HP on kill (capped at `max_battle_hp`).
+    #[serde(default)]
+    pub leech: bool,
+    /// `STURDY`: survive lethal damage at `1 HP` once per battle.
+    #[serde(default)]
+    pub sturdy: bool,
+    /// `VOLATILE`: on death, deal `1` damage to opposite enemy (fizzles if absent).
+    #[serde(default)]
+    pub volatile: bool,
+    /// `HONED`: `+1` direct face damage on unopposed face strikes.
+    #[serde(default)]
+    pub honed: bool,
+}
+
 /// One unit as a card describes it. Slice 2's foundation cards map onto this.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UnitSpec {
@@ -123,6 +140,9 @@ pub struct UnitSpec {
     /// Strikes per beat (multi-strike). At least 1.
     pub strikes: u32,
     pub abilities: Vec<Ability>,
+    /// Rare aura-independent Print Mark combat hooks (uncopyable).
+    #[serde(default)]
+    pub print_marks: PrintMarks,
 }
 
 impl UnitSpec {
@@ -133,6 +153,7 @@ impl UnitSpec {
             hp,
             strikes: 1,
             abilities: Vec::new(),
+            print_marks: PrintMarks::default(),
         }
     }
 
@@ -747,6 +768,11 @@ pub enum BattleEvent {
         hp_after: i32,
         cause: Cause,
     },
+    /// `STURDY` print mark prevented lethal damage once, leaving the unit at `1 HP`.
+    SturdySurvived {
+        unit: UnitRef,
+        cause: Cause,
+    },
     Died {
         unit: UnitRef,
         height: usize,
@@ -855,6 +881,10 @@ struct Unit {
     gained_ideas: u8,
     /// Unit bound at Start of battle (Battle Mage's copied left ally).
     bound_ally: Option<UnitId>,
+    /// Uncopyable Print Mark combat hooks.
+    print_marks: PrintMarks,
+    /// One-shot guard for `STURDY`: starts `spec.print_marks.sturdy`, flips `false` when triggered.
+    sturdy_ready: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -911,6 +941,15 @@ enum Job {
         pwr: i32,
         hp: i32,
     },
+    /// `VOLATILE` print mark: on death, deal 1 damage to the opposite enemy unit (fizzles if absent).
+    VolatileBurst {
+        source: Snap,
+    },
+    /// `LEECH` print mark: on kill, restore +1 Expedition/Battle HP (capped at `max_battle_hp`).
+    LeechHeal {
+        side: Side,
+        source: UnitRef,
+    },
 }
 
 /// The enemy lane a striker in `lane` hits: the opposite lane, else the nearest non-empty one,
@@ -929,6 +968,41 @@ pub fn pick_target(lane: usize, occupied: &[bool; LANES]) -> Option<usize> {
 /// Maximum combined non-strike Battle HP damage one team can deal per combat turn (DESIGN.md §5).
 pub const MAX_NON_STRIKE_PLAYER_DMG_PER_TURN: i32 = 4;
 
+/// A pre-placed consumable or encounter aura installed before Start of Battle.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InitialAura {
+    pub scope: AuraScope,
+    pub owner_side: Side,
+    pub spec: AuraSpec,
+}
+
+/// Per-side configuration for Outworld Extraction battles (asymmetric carry-over HP + Belt/encounter auras).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OutworldBattleSetup {
+    /// Starting Battle HP `[You, Enemy]`.
+    pub battle_hp: [i32; 2],
+    /// Optional per-side heal cap `[You, Enemy]`.
+    pub max_battle_hp: [Option<i32>; 2],
+    /// Pre-placed consumable Belt auras and encounter auras installed before Start of Battle.
+    pub initial_auras: Vec<InitialAura>,
+    pub fatigue_round: u32,
+    pub max_rounds: u32,
+    pub non_strike_player_dmg_cap: Option<i32>,
+}
+
+impl Default for OutworldBattleSetup {
+    fn default() -> Self {
+        Self {
+            battle_hp: [20, STARTING_BATTLE_HP],
+            max_battle_hp: [Some(20), Some(STARTING_BATTLE_HP)],
+            initial_auras: Vec::new(),
+            fatigue_round: FATIGUE_ROUND,
+            max_rounds: MAX_ROUNDS,
+            non_strike_player_dmg_cap: Some(MAX_NON_STRIKE_PLAYER_DMG_PER_TURN),
+        }
+    }
+}
+
 struct Sim {
     rows: [Row; 2],
     events: Vec<BattleEvent>,
@@ -938,7 +1012,7 @@ struct Sim {
     lost_this_round: i32,
     pure_mode: bool,
     battle_hp: [i32; 2],
-    max_battle_hp: Option<i32>,
+    max_battle_hp: [Option<i32>; 2],
     fatigue_round: u32,
     max_rounds: u32,
     non_strike_player_dmg_cap: Option<i32>,
@@ -961,7 +1035,7 @@ pub fn fight(you: &Team, enemy: &Team) -> Battle {
         lost_this_round: 0,
         pure_mode: false,
         battle_hp: [STARTING_BATTLE_HP; 2],
-        max_battle_hp: Some(STARTING_BATTLE_HP),
+        max_battle_hp: [Some(STARTING_BATTLE_HP); 2],
         fatigue_round: FATIGUE_ROUND,
         max_rounds: MAX_ROUNDS,
         non_strike_player_dmg_cap: None,
@@ -986,6 +1060,34 @@ pub fn fight_pure_with_config(
     config: PureConfig,
 ) -> Battle {
     let start_hp = config.starting_battle_hp.max(0);
+    let max_hp = config.max_battle_hp.map(|m| m.max(start_hp));
+    fight_pure_with_setup(
+        you,
+        enemy,
+        OutworldBattleSetup {
+            battle_hp: [start_hp, start_hp],
+            max_battle_hp: [max_hp, max_hp],
+            initial_auras: Vec::new(),
+            fatigue_round: config.fatigue_round,
+            max_rounds: config.max_rounds,
+            non_strike_player_dmg_cap: config.non_strike_player_dmg_cap,
+        },
+    )
+}
+
+/// Outworld Extraction / Pure Mode 5-lane battle with asymmetric carry-over HP and pre-placed
+/// consumable Belt / encounter auras.
+pub fn fight_pure_with_setup(
+    you: &StackedTeam,
+    enemy: &StackedTeam,
+    setup: OutworldBattleSetup,
+) -> Battle {
+    let you_hp = setup.battle_hp[0].max(0);
+    let enemy_hp = setup.battle_hp[1].max(0);
+    let max_battle_hp = [
+        setup.max_battle_hp[0].map(|m| m.max(you_hp)),
+        setup.max_battle_hp[1].map(|m| m.max(enemy_hp)),
+    ];
     let mut sim = Sim {
         rows: [Row::default(), Row::default()],
         events: Vec::new(),
@@ -994,16 +1096,21 @@ pub fn fight_pure_with_config(
         round: 0,
         lost_this_round: 0,
         pure_mode: true,
-        battle_hp: [start_hp; 2],
-        max_battle_hp: config.max_battle_hp.map(|m| m.max(start_hp)),
-        fatigue_round: config.fatigue_round.max(1),
-        max_rounds: config.max_rounds.max(1),
-        non_strike_player_dmg_cap: config.non_strike_player_dmg_cap,
+        battle_hp: [you_hp, enemy_hp],
+        max_battle_hp,
+        fatigue_round: setup.fatigue_round.max(1),
+        max_rounds: setup.max_rounds.max(1),
+        non_strike_player_dmg_cap: setup.non_strike_player_dmg_cap,
         dead_allies: [0; 2],
         non_strike_player_dmg_this_turn: [0; 2],
         in_start_of_battle_copy_phase: false,
     };
     sim.place_stacked(you, enemy);
+    for a in setup.initial_auras {
+        let mut spec = a.spec;
+        spec.while_alive = false;
+        sim.add_aura(a.scope, spec, a.owner_side, UnitId(u32::MAX));
+    }
     sim.run()
 }
 
@@ -1055,6 +1162,8 @@ impl Sim {
             abilities,
             gained_ideas: 0,
             bound_ally: None,
+            print_marks: spec.print_marks,
+            sturdy_ready: spec.print_marks.sturdy,
         }
     }
 
@@ -1358,6 +1467,14 @@ impl Sim {
                     pwr,
                     hp,
                 } => self.run_rally(scope, &aura, pwr, hp),
+                Job::VolatileBurst { source } => {
+                    if let Some(target_id) = self.opposite(source.r.side, source.r.lane) {
+                        self.hurt(target_id, 1, Cause::Ability);
+                    }
+                }
+                Job::LeechHeal { side, source } => {
+                    self.heal_player(side, 1, source);
+                }
             }
         }
     }
@@ -2189,7 +2306,7 @@ impl Sim {
             return;
         }
         let mut hp_after = hp_before + amount;
-        if let Some(cap) = self.max_battle_hp {
+        if let Some(cap) = self.max_battle_hp[side.idx()] {
             hp_after = hp_after.min(cap);
         }
         self.battle_hp[side.idx()] = hp_after;
@@ -2209,7 +2326,14 @@ impl Sim {
         let amount = amount.max(0);
         let u = &mut self.rows[side.idx()].lanes[lane][height];
         let hp_before = u.hp;
-        u.hp = (u.hp - amount).max(0);
+        let raw_after = (u.hp - amount).max(0);
+        let sturdy_saved = amount > 0 && raw_after == 0 && u.sturdy_ready;
+        if sturdy_saved {
+            u.sturdy_ready = false;
+            u.hp = 1;
+        } else {
+            u.hp = raw_after;
+        }
         let hp_after = u.hp;
         let dealt = hp_before - hp_after;
         self.lost_this_round += dealt;
@@ -2221,6 +2345,12 @@ impl Sim {
             hp_after,
             cause,
         });
+        if sturdy_saved {
+            self.events.push(BattleEvent::SturdySurvived {
+                unit: snap.r.clone(),
+                cause,
+            });
+        }
         if dealt > 0 {
             self.queue_lines(&snap, Trigger::OnTakeDamage, Some(&snap));
         }
@@ -2249,6 +2379,11 @@ impl Sim {
         });
         self.end_owned_auras(&snap.r);
         self.queue_lines(&snap, Trigger::OnDeath, Some(&snap));
+        if dead.print_marks.volatile {
+            self.queue.push_back(Job::VolatileBurst {
+                source: snap.clone(),
+            });
+        }
 
         // If the top card died, the card directly below steps up immediately.
         if was_top && let Some(new_top) = self.rows[side.idx()].lanes[lane].last() {
@@ -2510,7 +2645,9 @@ impl Sim {
 
     fn face_strike(&mut self, side: Side, lane: usize, id: UnitId) {
         let foe = side.other();
-        let striker_snap = self.snap(side, lane, self.unit(id).expect("attacker"));
+        let striker_unit = self.unit(id).expect("attacker");
+        let striker_honed = striker_unit.print_marks.honed;
+        let striker_snap = self.snap(side, lane, striker_unit);
         // 1. Strike-attempt reactions (Bannerman, Battle Mage's bound ally, AboveStrikes).
         self.queue_strike_attempt_reactions(side, lane, &striker_snap);
         // 2. Attacker empowers / ◈ HEX (−2 dmg, min 0).
@@ -2521,6 +2658,10 @@ impl Sim {
 
         if damage == 0 {
             return;
+        }
+        // `HONED` print mark: +1 direct face damage on positive unopposed face strikes.
+        if striker_honed {
+            damage += 1;
         }
         // 4. Awoken Captain / Runeguard passive: positive enemy face strikes deal `by` less (min 1).
         let face_reduce: i32 = self.rows[foe.idx()]
@@ -2558,7 +2699,9 @@ impl Sim {
     fn strike(&mut self, side: Side, lane: usize, id: UnitId, target_id: UnitId) {
         let (_, t_lane, _) = self.find(target_id).expect("target is on the board");
         let foe = side.other();
-        let striker_snap = self.snap(side, lane, self.unit(id).expect("attacker"));
+        let striker_unit = self.unit(id).expect("attacker");
+        let striker_leech = striker_unit.print_marks.leech;
+        let striker_snap = self.snap(side, lane, striker_unit);
 
         // 1. Strike-attempt reactions (Bannerman, Battle Mage's bound ally, AboveStrikes).
         self.queue_strike_attempt_reactions(side, lane, &striker_snap);
@@ -2682,7 +2825,19 @@ impl Sim {
             self.queue_lines(&live_striker, Trigger::OnStrike, Some(&subject));
             if damage > 0 && target_killed {
                 self.queue_lines(&live_striker, Trigger::OnKill, Some(&subject));
+                if striker_leech {
+                    self.queue.push_back(Job::LeechHeal {
+                        side,
+                        source: live_striker.r.clone(),
+                    });
+                }
             }
+        } else if damage > 0 && target_killed && striker_leech {
+            // Even if Thorns killed the striker on the same beat, its killing blow still triggers LEECH.
+            self.queue.push_back(Job::LeechHeal {
+                side,
+                source: striker_snap.r.clone(),
+            });
         }
     }
 }
@@ -2794,6 +2949,9 @@ impl fmt::Display for BattleEvent {
                 f,
                 "{unit} takes {amount} ({cause:?}): HP {hp_before} → {hp_after}"
             ),
+            SturdySurvived { unit, cause } => {
+                write!(f, "{unit} survives lethal ({cause:?}) at 1 HP (STURDY)")
+            }
             Died { unit, .. } => write!(f, "{unit} dies"),
             SteppedUp { unit, replaced } => {
                 write!(f, "{unit} steps up after {} falls", replaced.name)
