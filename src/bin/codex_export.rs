@@ -174,6 +174,11 @@ fn build_unit_spec(def: &CardDef, awoken: bool) -> UnitCardSpec {
         seed_offset: def.paper_seed,
         default_seam: 0,
         seam_angle_deg,
+        rarity: Default::default(),
+        is_true: awoken,
+        mark: None,
+        print_seed: 0,
+        legendary_note: None,
         idea: to_rich_runs(def, awoken),
     }
 }

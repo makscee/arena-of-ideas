@@ -194,6 +194,11 @@ mod tests {
             seed_offset: 1.7,
             default_seam: 0,
             seam_angle_deg: None,
+            rarity: Default::default(),
+            is_true: false,
+            mark: None,
+            print_seed: 0,
+            legendary_note: None,
             idea: vec![RichRun {
                 t: "Start of battle: Add ◈ SHIELD ×2 to my lane.".into(),
                 style: "plain".into(),
@@ -219,6 +224,11 @@ mod tests {
             seed_offset: 21.8,
             default_seam: 1,
             seam_angle_deg: Some(28.0),
+            rarity: Default::default(),
+            is_true: false,
+            mark: None,
+            print_seed: 0,
+            legendary_note: None,
             idea: vec![RichRun {
                 t: "Start of rounds 1–3: Summon a 1/1 Wolf in front of me.".into(),
                 style: "plain".into(),
@@ -243,6 +253,11 @@ mod tests {
             seed_offset: 37.5,
             default_seam: 1,
             seam_angle_deg: Some(32.0),
+            rarity: Default::default(),
+            is_true: false,
+            mark: None,
+            print_seed: 0,
+            legendary_note: None,
             idea: vec![RichRun {
                 t: "Start of battle: Add ◈ SHIELD ×3 here. Any friendly ◈ SHIELD block (1/turn): Steal 2 enemy HP.".into(),
                 style: "plain".into(),
@@ -270,5 +285,199 @@ mod tests {
         };
         let argba = render_aura_card_recipe(&aura, &cat.auras["shield"], &pal, &fonts, [0.0, 0.0]).unwrap();
         assert_eq!(argba.len(), W * H * 4);
+    }
+
+    #[test]
+    fn symbol_chars_all_have_real_glyphs_zero_tofu() {
+        use arena_card_render::text::{has_glyph, is_symbol_char};
+        let fonts_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts");
+        let fb = std::fs::read(fonts_dir.join("PTSerif-Bold.ttf")).unwrap();
+        let fr = std::fs::read(fonts_dir.join("PTSerif-Regular.ttf")).unwrap();
+        let fs = std::fs::read(fonts_dir.join("DejaVuSans-Bold.ttf")).unwrap();
+        let fonts = FontPack::from_bytes(&fb, &fr, &fs).unwrap();
+        for ch in ['◈', '✦', '★', '☆', '◆', '◇', '↳', '▲', '▼'] {
+            assert!(is_symbol_char(ch), "expected '{ch}' in is_symbol_char");
+            assert!(
+                has_glyph(&fonts, ch),
+                "glyph '{ch}' missing from DejaVuSans-Bold (would render tofu box)"
+            );
+        }
+    }
+
+    #[test]
+    fn rarity_ladder_locks_frame_clips_god_rays_and_colors_pips() {
+        use arena_card_render::schema::CardRarity;
+        let (pal, cat) = load_palettes_and_recipes();
+        let fonts_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts");
+        let fb = std::fs::read(fonts_dir.join("PTSerif-Bold.ttf")).unwrap();
+        let fr = std::fs::read(fonts_dir.join("PTSerif-Regular.ttf")).unwrap();
+        let fs = std::fs::read(fonts_dir.join("DejaVuSans-Bold.ttf")).unwrap();
+        let fonts = FontPack::from_bytes(&fb, &fr, &fs).unwrap();
+
+        let render_with = |rarity: CardRarity, print_seed: u64, is_true: bool, mark: Option<&str>| {
+            let spec = UnitCardSpec {
+                id: "knight".into(),
+                name: "Knight".into(),
+                color: "gold".into(),
+                secondary: None,
+                lineage: None,
+                tier: "I".into(),
+                pwr: 2,
+                hp: 3,
+                pwr_buffed: false,
+                author: Some("by @maks".into()),
+                portrait: "knight".into(),
+                seed_offset: 1.7,
+                default_seam: 0,
+                seam_angle_deg: None,
+                rarity,
+                is_true,
+                mark: mark.map(str::to_string),
+                print_seed,
+                legendary_note: None,
+                idea: vec![RichRun {
+                    t: "Start of battle: Add ◈ SHIELD ×2 here.".into(),
+                    style: "plain".into(),
+                    color: None,
+                }],
+            };
+            render_unit_card_recipe(&spec, &cat.cards["knight"], &pal, &fonts, [0.0, 0.0]).unwrap()
+        };
+
+        let common = render_with(CardRarity::Common, 42, false, None);
+        let rare = render_with(CardRarity::Rare, 42, false, None);
+        let epic = render_with(CardRarity::Epic, 42, false, None);
+        let leg_a = render_with(CardRarity::Legendary, 42, false, None);
+        let leg_b = render_with(CardRarity::Legendary, 999, false, None);
+        let leg_a_repeat = render_with(CardRarity::Legendary, 42, false, None);
+
+        // Deterministic identical seed -> identical output
+        assert_eq!(leg_a, leg_a_repeat, "same print_seed must be deterministic");
+
+        // Outer frame border pixels (top-left rail & side frame outside aperture/pips) stay 100% locked!
+        for &(px, py) in &[(40usize, 200usize), (600, 200), (100, 35), (540, 35), (45, 700)] {
+            let o = (py * W + px) * 4;
+            assert_eq!(&common[o..o + 4], &rare[o..o + 4], "Rare leaked onto frame at ({px},{py})");
+            assert_eq!(&common[o..o + 4], &epic[o..o + 4], "Epic leaked onto frame at ({px},{py})");
+            assert_eq!(
+                &common[o..o + 4],
+                &leg_a[o..o + 4],
+                "Legendary god-rays leaked onto frame at ({px},{py})"
+            );
+            assert_eq!(
+                &leg_a[o..o + 4],
+                &leg_b[o..o + 4],
+                "print_seed leaked onto frame at ({px},{py})"
+            );
+        }
+
+        // Flanking diamond pip center (238, 506) carries distinct WoW rarity hues
+        let pip_px = |buf: &[u8]| -> [u8; 3] {
+            let o = (506 * W + 238) * 4;
+            [buf[o], buf[o + 1], buf[o + 2]]
+        };
+        let cp = pip_px(&common);
+        let rp = pip_px(&rare);
+        let ep = pip_px(&epic);
+        let lp = pip_px(&leg_a);
+        assert!(rp[2] > rp[0] + 60, "Rare pip must be vivid blue, got {rp:?}");
+        assert!(ep[0] > ep[1] + 40 && ep[2] > ep[1] + 70, "Epic pip must be rich purple, got {ep:?}");
+        assert!(lp[0] > lp[2] + 100 && lp[1] > lp[2] + 40, "Legendary pip must be orange/gold, got {lp:?}");
+        assert!(
+            (cp[0] as i32 - cp[2] as i32).abs() < 35,
+            "Common pip must be muted white/grey, got {cp:?}"
+        );
+
+        // Portrait aperture interior differs across rarities and across different print_seeds
+        let port_diff = |a: &[u8], b: &[u8]| -> usize {
+            let mut n = 0usize;
+            for py in 160..440 {
+                for px in 90..550 {
+                    let o = (py * W + px) * 4;
+                    if a[o..o + 3] != b[o..o + 3] {
+                        n += 1;
+                    }
+                }
+            }
+            n
+        };
+        assert!(port_diff(&common, &rare) > 10_000, "Rare portrait finish must differ from Common");
+        assert!(port_diff(&rare, &epic) > 10_000, "Epic portrait finish must differ from Rare");
+        assert!(port_diff(&epic, &leg_a) > 10_000, "Legendary portrait finish must differ from Epic");
+        assert!(port_diff(&leg_a, &leg_b) > 500, "print_seed must vary Legendary portrait finish");
+
+        // ★ TRUE crest/footer and all 5 Print Mark seals render visibly without panic
+        let true_card = render_with(CardRarity::Rare, 7, true, None);
+        assert_ne!(true_card, rare, "★ TRUE card must visibly differ from base card");
+        for mark in ["FRUGAL", "LEECH", "STURDY", "VOLATILE", "HONED"] {
+            let stamped = render_with(CardRarity::Rare, 7, false, Some(mark));
+            let o = (804 * W + 486) * 4;
+            assert_ne!(
+                &stamped[o..o + 3],
+                &rare[o..o + 3],
+                "Print Mark seal '{mark}' must visibly stamp lower-right parchment"
+            );
+        }
+    }
+
+    #[test]
+    fn card_art_engine_wires_instance_stats_true_legendary_and_cache_keys() {
+        use crate::card_ui::CardArtEngine;
+        use crate::cards::starter_cards;
+        use crate::outworld::{CardInstance, CardMark, Rarity};
+        use crate::outworld_ui::OutworldCardTextureCache;
+        use bevy::prelude::{Assets, Image};
+
+        let art = CardArtEngine::load_default();
+        let defs = starter_cards();
+        let mut images = Assets::<Image>::default();
+        let mut cache = OutworldCardTextureCache::default();
+
+        let knight_def = defs.iter().find(|d| d.name == "Knight").unwrap();
+        let leg_knight = CardInstance {
+            id: 1,
+            card_id: "Knight".into(),
+            rarity: Rarity::Legendary,
+            mark: Some(CardMark::Sturdy),
+            fights_survived: 3,
+            is_true: true,
+            print_seed: 12345,
+        };
+        let face = art.spawn_face_for_instance(&mut images, knight_def, &leg_knight);
+        assert_eq!(face.spec.pwr, 3, "True (2) + Legendary (+1) Knight PWR = 3");
+        assert_eq!(face.spec.hp, 5, "True (4) + Legendary (+1) Knight HP = 5");
+        assert!(face.spec.is_true);
+        assert_eq!(face.spec.mark.as_deref(), Some("STURDY"));
+        assert_eq!(face.spec.print_seed, 12345);
+        let full_idea: String = face.spec.idea.iter().map(|r| r.t.as_str()).collect();
+        assert!(full_idea.contains("×3"), "Legendary Knight should patch SHIELD ×2 -> ×3: {full_idea}");
+        assert!(!full_idea.contains("AWOKEN"), "Legacy AWOKEN footer must be replaced by ★ TRUE: {full_idea}");
+
+        let dw_def = defs.iter().find(|d| d.name == "Dual Wielder").unwrap();
+        let leg_dw = CardInstance {
+            id: 2,
+            card_id: "Dual Wielder".into(),
+            rarity: Rarity::Legendary,
+            mark: None,
+            fights_survived: 0,
+            is_true: false,
+            print_seed: 77,
+        };
+        let dw_face = art.spawn_face_for_instance(&mut images, dw_def, &leg_dw);
+        let dw_idea: String = dw_face.spec.idea.iter().map(|r| r.t.as_str()).collect();
+        assert!(dw_idea.contains("3 times"), "Legendary Dual Wielder should patch twice -> 3 times: {dw_idea}");
+
+        // Cache keys separate different rarities, marks, and print_seeds
+        let mut copy_diff_seed = leg_knight.clone();
+        copy_diff_seed.print_seed = 99999;
+        let mut copy_diff_mark = leg_knight.clone();
+        copy_diff_mark.mark = Some(CardMark::Leech);
+        let h1 = cache.get_or_render_instance(&art, &mut images, &defs, &leg_knight).unwrap();
+        let h1_again = cache.get_or_render_instance(&art, &mut images, &defs, &leg_knight).unwrap();
+        let h2 = cache.get_or_render_instance(&art, &mut images, &defs, &copy_diff_seed).unwrap();
+        let h3 = cache.get_or_render_instance(&art, &mut images, &defs, &copy_diff_mark).unwrap();
+        assert_eq!(h1, h1_again, "identical instance should hit texture cache");
+        assert_ne!(h1, h2, "different print_seed must not collide in texture cache");
+        assert_ne!(h1, h3, "different Print Mark must not collide in texture cache");
     }
 }

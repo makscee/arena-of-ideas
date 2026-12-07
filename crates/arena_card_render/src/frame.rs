@@ -1,15 +1,16 @@
 use crate::badges::{
-    apply_structural_clip, draw_locked_badges_and_tier_ex, mix3, scale3, sd_box, sd_chamfer_box,
+    apply_structural_clip, draw_locked_badges_and_tier_rarity, mix3, scale3, sd_box, sd_chamfer_box,
     sd_rounded_box, RgbCommon, RgbPal, H, W,
 };
+use crate::forge::apply_rarity_portrait_finish;
 use crate::portrait::{bayer, hash21_u32, hex_rgb, render_portrait_3d, ReadabilityReport};
 use crate::portrait_v2::render_portrait_v2_seam;
 use crate::recipe::PortraitRecipe;
-use crate::schema::{ColorPalette, EffectSpec, PaletteFile, PortraitScene, UnitCardSpec};
+use crate::schema::{CardRarity, ColorPalette, EffectSpec, PaletteFile, PortraitScene, UnitCardSpec};
 use crate::seam::{FusionSeam, FusionSplitSpec};
 use crate::text::{
-    draw_outlined_centered, draw_rich_text_adaptive, draw_text_alpha, draw_text_with_symbols,
-    measure_str, measure_str_with_symbols, FontPack,
+    draw_outlined_centered, draw_rich_text_adaptive, draw_rotated_stamp_seal, draw_text_alpha,
+    draw_text_with_symbols, measure_str, measure_str_with_symbols, FontPack,
 };
 use ab_glyph::{Font, PxScale, ScaleFont};
 
@@ -320,6 +321,9 @@ pub struct CachedUnitChrome {
     pub seam_mode: u8,
     pub seam_spec: FusionSplitSpec,
     pub seed: f32,
+    pub rarity: CardRarity,
+    pub print_seed: u64,
+    pub is_dual: bool,
 }
 
 pub fn compute_card_metrics(rgba: &[u8]) -> (f32, f32) {
@@ -429,14 +433,31 @@ pub fn bake_unit_chrome_angle(
         }
     }
 
-    draw_locked_badges_and_tier_ex(&mut img, is_dual, Some(seam), cp1, cp2, &p1, &p2, &cm);
+    draw_locked_badges_and_tier_rarity(
+        &mut img,
+        is_dual,
+        Some(seam),
+        card.rarity,
+        cp1,
+        cp2,
+        &p1,
+        &p2,
+        &cm,
+    );
     let mut base_rgba = apply_structural_clip(&img, cm.black);
 
     // Real PT Serif typography (auto-fits long card names like "Dual Wielder" / "Beastmaster")
+    // When `card.is_true` is set, ensure a compact gold `★ ` crest glyph prefixes the title
+    // without lengthening the title with words.
+    let display_name = if card.is_true && !card.name.starts_with('★') {
+        format!("★ {}", card.name)
+    } else {
+        card.name.clone()
+    };
     let ivory_f = hex_rgb(&pal.common.name_ivory);
     let ivory = [ivory_f[0] as u8, ivory_f[1] as u8, ivory_f[2] as u8];
     let mut name_sz = 44.0f32;
-    while name_sz > 30.0 && measure_str_with_symbols(fonts, &fonts.bold, &card.name, name_sz) > 312.0 {
+    while name_sz > 30.0 && measure_str_with_symbols(fonts, &fonts.bold, &display_name, name_sz) > 312.0 {
         name_sz -= 2.0;
     }
     let sf_name = fonts.bold.as_scaled(PxScale::from(name_sz));
@@ -445,7 +466,7 @@ pub fn bake_unit_chrome_angle(
         &mut base_rgba,
         fonts,
         &fonts.bold,
-        &card.name,
+        &display_name,
         74.0,
         name_y + 2.5,
         name_sz,
@@ -456,7 +477,7 @@ pub fn bake_unit_chrome_angle(
         &mut base_rgba,
         fonts,
         &fonts.bold,
-        &card.name,
+        &display_name,
         74.0,
         name_y,
         name_sz,
@@ -487,9 +508,15 @@ pub fn bake_unit_chrome_angle(
 
     draw_outlined_centered(&mut base_rgba, &fonts.bold, &card.pwr.to_string(), 446.0, 73.0, 46.0, [250, 246, 236], [10, 9, 12], 3);
     draw_outlined_centered(&mut base_rgba, &fonts.bold, &card.hp.to_string(), 550.0, 74.0, 46.0, [250, 246, 236], [10, 9, 12], 3);
-    draw_outlined_centered(&mut base_rgba, &fonts.bold, &card.tier, 320.0, 507.0, 28.0, [250, 246, 236], [10, 9, 12], 2);
+    let tier_sz = match card.tier.len() {
+        1 => 42.0,
+        2 => if card.tier == "IV" { 36.0 } else { 39.0 },
+        _ => 32.0,
+    };
+    draw_outlined_centered(&mut base_rgba, &fonts.bold, &card.tier, 320.0, 506.5, tier_sz, [250, 245, 234], [9, 8, 12], 3);
 
-    // Origin Lineage names ALWAYS bound to their matching color-locked nameplate at ANY angle!
+    // Origin Lineage names ALWAYS bound to their matching color-locked nameplate at ANY angle,
+    // clearing the enlarged Fusion rarity pips at x = 254 / 386!
     if let Some(lin) = &card.lineage {
         let (left_is_c1, _, _) = seam.lineage_layout();
         let (l_txt, r_txt, l_glow, r_glow) = if left_is_c1 {
@@ -501,26 +528,81 @@ pub fn bake_unit_chrome_angle(
             let m = mix3(c, [248.0, 244.0, 236.0], 0.38);
             [m[0] as u8, m[1] as u8, m[2] as u8]
         };
-        let mut lin_sz = 18.0f32;
-        while lin_sz > 12.0
-            && (measure_str(&fonts.bold, l_txt, lin_sz) > 192.0
-                || measure_str(&fonts.bold, r_txt, lin_sz) > 192.0)
+        let mut lin_sz = 17.5f32;
+        while lin_sz > 11.0
+            && (measure_str(&fonts.bold, l_txt, lin_sz) > 172.0
+                || measure_str(&fonts.bold, r_txt, lin_sz) > 172.0)
         {
             lin_sz -= 1.0;
         }
         let sf_l = fonts.bold.as_scaled(PxScale::from(lin_sz));
         let ly = 507.0 + sf_l.ascent() * 0.34;
         let lw0 = measure_str(&fonts.bold, l_txt, lin_sz);
-        draw_text_alpha(&mut base_rgba, &fonts.bold, l_txt, 255.0 - lw0, ly + 1.5, lin_sz, [8, 7, 10]);
-        draw_text_alpha(&mut base_rgba, &fonts.bold, l_txt, 255.0 - lw0, ly, lin_sz, to_u8(l_glow));
-        draw_text_alpha(&mut base_rgba, &fonts.bold, r_txt, 385.0, ly + 1.5, lin_sz, [8, 7, 10]);
-        draw_text_alpha(&mut base_rgba, &fonts.bold, r_txt, 385.0, ly, lin_sz, to_u8(r_glow));
+        draw_text_alpha(&mut base_rgba, &fonts.bold, l_txt, 226.0 - lw0, ly + 1.5, lin_sz, [8, 7, 10]);
+        draw_text_alpha(&mut base_rgba, &fonts.bold, l_txt, 226.0 - lw0, ly, lin_sz, to_u8(l_glow));
+        draw_text_alpha(&mut base_rgba, &fonts.bold, r_txt, 414.0, ly + 1.5, lin_sz, [8, 7, 10]);
+        draw_text_alpha(&mut base_rgba, &fonts.bold, r_txt, 414.0, ly, lin_sz, to_u8(r_glow));
     }
 
+    let has_mark = card.mark.as_deref().is_some_and(|m| !m.trim().is_empty());
+    let (idea_cy, idea_max_h) = if card.is_true {
+        (670.0, 178.0)
+    } else if has_mark {
+        (676.0, 190.0)
+    } else {
+        (689.0, 212.0)
+    };
     let layout = draw_rich_text_adaptive(
-        &mut base_rgba, fonts, &card.idea, 320.0, 689.0, 448.0, 212.0,
-        &[40.0, 36.0, 32.0, 28.0], false, pal, cid1,
+        &mut base_rgba, fonts, &card.idea, 320.0, idea_cy, 448.0, idea_max_h,
+        &[40.0, 36.0, 32.0, 28.0, 25.0], false, pal, cid1,
     );
+
+    // Compact `★ TRUE` crest/footer inside the lower parchment band (matching View 4 `.truepatch`)
+    if card.is_true {
+        let tier_num = match card.tier.as_str() {
+            "I" => 1,
+            "II" => 2,
+            "III" => 3,
+            "IV" => 4,
+            _ => 1,
+        };
+        let (footer_cx, rule_x0, rule_x1, footer_txt) = if has_mark {
+            (238.0f32, 104usize, 372usize, "★ TRUE".to_string())
+        } else {
+            (320.0f32, 128usize, 512usize, format!("★ TRUE · {tier_num}★ tier cost"))
+        };
+        // Delicate warm gilded hairline separating rules body from `★ TRUE` footer
+        for px in rule_x0..rule_x1 {
+            let t = ((px - rule_x0) as f32 / (rule_x1 - rule_x0).max(1) as f32) * std::f32::consts::PI;
+            let a = t.sin() * 0.45;
+            let o = (771 * W + px) * 4;
+            if base_rgba[o + 3] > 2 {
+                base_rgba[o]     = (base_rgba[o] as f32 * (1.0 - a) + 143.0 * a).round() as u8;
+                base_rgba[o + 1] = (base_rgba[o + 1] as f32 * (1.0 - a) + 106.0 * a).round() as u8;
+                base_rgba[o + 2] = (base_rgba[o + 2] as f32 * (1.0 - a) + 32.0 * a).round() as u8;
+            }
+        }
+        let fsz = 28.0f32;
+        let fw = measure_str_with_symbols(fonts, &fonts.bold, &footer_txt, fsz);
+        let sf_f = fonts.bold.as_scaled(PxScale::from(fsz));
+        let fy_base = 794.0 + sf_f.ascent() * 0.34;
+        draw_text_with_symbols(
+            &mut base_rgba,
+            fonts,
+            &fonts.bold,
+            &footer_txt,
+            footer_cx - fw * 0.5,
+            fy_base,
+            fsz,
+            [143, 106, 32],
+            Some([186, 128, 22]),
+        );
+    }
+
+    // Stamped 1-word Print Mark seal (`FRUGAL`, `LEECH`, `STURDY`, `VOLATILE`, `HONED`)
+    if let Some(mark_label) = card.mark.as_deref().filter(|m| !m.trim().is_empty()) {
+        draw_rotated_stamp_seal(&mut base_rgba, fonts, mark_label, 486.0, 804.0, -5.0);
+    }
 
     let author_str = card.author.as_deref().unwrap_or("by @maks");
     let cred_f = hex_rgb(&pal.common.credit_muted);
@@ -531,6 +613,7 @@ pub fn bake_unit_chrome_angle(
     CachedUnitChrome {
         base_rgba, d_port, lines: layout.lines, body_font_size: layout.font_size,
         text_overflow: layout.overflow, seam_mode: card.default_seam, seam_spec, seed: s,
+        rarity: card.rarity, print_seed: card.print_seed, is_dual,
     }
 }
 
@@ -580,16 +663,33 @@ pub fn composite_unit_portrait(
         s, tilt, hover_energy,
     );
 
+    let mut port_rgba = vec![255u8; pw * ph * 4];
+    for i in 0..(pw * ph) {
+        let c = pres.rgb[i];
+        let o = i * 4;
+        port_rgba[o]     = c[0].round().clamp(0.0, 255.0) as u8;
+        port_rgba[o + 1] = c[1].round().clamp(0.0, 255.0) as u8;
+        port_rgba[o + 2] = c[2].round().clamp(0.0, 255.0) as u8;
+    }
+    apply_rarity_portrait_finish(
+        &mut port_rgba,
+        pw,
+        ph,
+        cached.rarity,
+        cached.print_seed,
+        cached.is_dual,
+    );
+
     let mut rgba = cached.base_rgba.clone();
     for py in 0..ph {
         for px in 0..pw {
             let idx = (ay0 + py) * W + (ax0 + px);
             if cached.d_port[idx] < 0.0 {
-                let c = pres.rgb[py * pw + px];
+                let so = (py * pw + px) * 4;
                 let o = idx * 4;
-                rgba[o]     = c[0].round().clamp(0.0, 255.0) as u8;
-                rgba[o + 1] = c[1].round().clamp(0.0, 255.0) as u8;
-                rgba[o + 2] = c[2].round().clamp(0.0, 255.0) as u8;
+                rgba[o]     = port_rgba[so];
+                rgba[o + 1] = port_rgba[so + 1];
+                rgba[o + 2] = port_rgba[so + 2];
             }
         }
     }
@@ -644,16 +744,32 @@ pub fn composite_unit_recipe_into(
 
     let (ax0, ay0, pw, ph) = (62usize, 136usize, 516usize, 332usize);
     let rgb = render_portrait_v2_seam(recipe, pw, ph, cp1, cp2, cached.seam_spec, tilt, time_s, 6);
+    let mut port_rgba = vec![255u8; pw * ph * 4];
+    for i in 0..(pw * ph) {
+        let c = rgb[i];
+        let o = i * 4;
+        port_rgba[o]     = c[0].round().clamp(0.0, 255.0) as u8;
+        port_rgba[o + 1] = c[1].round().clamp(0.0, 255.0) as u8;
+        port_rgba[o + 2] = c[2].round().clamp(0.0, 255.0) as u8;
+    }
+    apply_rarity_portrait_finish(
+        &mut port_rgba,
+        pw,
+        ph,
+        cached.rarity,
+        cached.print_seed,
+        cached.is_dual,
+    );
 
     for py in 0..ph {
         for px in 0..pw {
             let idx = (ay0 + py) * W + (ax0 + px);
             if cached.d_port[idx] < 0.0 {
-                let c = rgb[py * pw + px];
+                let so = (py * pw + px) * 4;
                 let o = idx * 4;
-                dst_rgba[o]     = c[0].round().clamp(0.0, 255.0) as u8;
-                dst_rgba[o + 1] = c[1].round().clamp(0.0, 255.0) as u8;
-                dst_rgba[o + 2] = c[2].round().clamp(0.0, 255.0) as u8;
+                dst_rgba[o]     = port_rgba[so];
+                dst_rgba[o + 1] = port_rgba[so + 1];
+                dst_rgba[o + 2] = port_rgba[so + 2];
                 dst_rgba[o + 3] = 255;
             }
         }
@@ -662,7 +778,8 @@ pub fn composite_unit_recipe_into(
 }
 
 /// Zero-allocation in-place composite of a 516×332 RGBA8 Portrait Forge v2 render
-/// into an existing 640×896 card chrome buffer, clipped cleanly to the card's SDF aperture.
+/// into an existing 640×896 card chrome buffer, applying the 4-tier Portrait Forge craft
+/// ladder and clipping strictly to the card's SDF aperture (`d_port < 0.0`).
 pub fn composite_unit_forge_into(
     dst_rgba: &mut [u8],
     cached: &CachedUnitChrome,
@@ -679,6 +796,15 @@ pub fn composite_unit_forge_into(
             portrait_rgba.len()
         ));
     }
+    let mut finished = portrait_rgba.to_vec();
+    apply_rarity_portrait_finish(
+        &mut finished,
+        pw,
+        ph,
+        cached.rarity,
+        cached.print_seed,
+        cached.is_dual,
+    );
     for py in 0..ph {
         let src_row = py * pw * 4;
         let dst_row = (ay0 + py) * W;
@@ -687,9 +813,9 @@ pub fn composite_unit_forge_into(
             if cached.d_port[idx] < 0.0 {
                 let so = src_row + px * 4;
                 let doff = idx * 4;
-                dst_rgba[doff] = portrait_rgba[so];
-                dst_rgba[doff + 1] = portrait_rgba[so + 1];
-                dst_rgba[doff + 2] = portrait_rgba[so + 2];
+                dst_rgba[doff] = finished[so];
+                dst_rgba[doff + 1] = finished[so + 1];
+                dst_rgba[doff + 2] = finished[so + 2];
                 dst_rgba[doff + 3] = 255;
             }
         }
