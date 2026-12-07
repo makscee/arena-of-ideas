@@ -1068,18 +1068,18 @@ pub fn rebuild_prep_drag_overlay(
                     spawn_split_half_pill(
                         layer,
                         &fonts,
-                        lx + 4.0,
+                        lx,
                         lane_top - peek_extra - 36.0,
-                        CARD_BOARD_W - 8.0,
+                        CARD_BOARD_W,
                         "▲ PLACE ABOVE (Front)",
                         active_edge == StackEdge::Above,
                     );
                     spawn_split_half_pill(
                         layer,
                         &fonts,
-                        lx + 4.0,
+                        lx,
                         lane_top + CARD_BOARD_H + 4.0,
-                        CARD_BOARD_W - 8.0,
+                        CARD_BOARD_W,
                         "▼ PLACE BELOW (Behind)",
                         active_edge == StackEdge::Below,
                     );
@@ -1250,10 +1250,10 @@ fn spawn_split_half_pill(
             BackgroundColor(if active {
                 Color::srgb(0.92, 0.78, 0.44)
             } else {
-                Color::srgba(0.06, 0.05, 0.05, 0.88)
+                Color::srgba(0.06, 0.05, 0.05, 0.96)
             }),
             BorderColor::all(if active { DARK_INK } else { BRASS_DIM }),
-            ZIndex(20),
+            ZIndex(35),
             Pickable::IGNORE,
         ))
         .with_children(|b| {
@@ -1442,6 +1442,7 @@ fn spawn_drop_preview_chip(
             },
             BackgroundColor(Color::srgb(0.05, 0.04, 0.06)),
             BorderColor::all(border),
+            ZIndex(35),
             Pickable::IGNORE,
         ))
         .with_children(|chip| {

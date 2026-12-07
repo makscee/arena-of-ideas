@@ -1583,7 +1583,12 @@ fn spawn_bottom_tray(
     let read_only_hand = matches!(
         session.screen,
         OutworldScreen::MapOverlay | OutworldScreen::BattlePlayback
-    );
+    ) || session.state.expedition.as_ref().is_some_and(|e| {
+        matches!(
+            e.phase,
+            ExpeditionPhase::ShrineResolved { .. } | ExpeditionPhase::PostBattle(_)
+        )
+    });
     let terminal_hand_buf: [Option<CardInstance>; MAX_HAND_SLOTS];
     let hand_slice: &[Option<CardInstance>; MAX_HAND_SLOTS] = if let Some(pb) = live_playback {
         &pb.pre_hand
@@ -1775,10 +1780,19 @@ fn spawn_bottom_tray(
             .with_children(|hand_col| {
                 let header = if let Some(pb) = terminal_playback {
                     if pb.report.wiped {
-                        "Expedition Wiped · Safe Slot #1 rescued to Stash".to_string()
-                    } else {
+                        if pb.report.safe_slot_rescued.is_some() {
+                            "Expedition Wiped · Safe Slot #1 rescued to Stash".to_string()
+                        } else {
+                            "Expedition Wiped · Safe Slot #1 was empty".to_string()
+                        }
+                    } else if pb.report.loot_overflow.is_empty() {
                         "Expedition Banked · All Board, Hand & Crown Loot saved to Stash"
                             .to_string()
+                    } else {
+                        format!(
+                            "Expedition Banked · Board & Hand saved ({} overflow loot discarded)",
+                            pb.report.loot_overflow.len()
+                        )
                     }
                 } else if in_expedition {
                     format!(
@@ -2604,12 +2618,20 @@ fn drive_outworld_walk(
                 exp.depth = 10;
                 exp.hp = MAX_EXPEDITION_HP;
                 exp.phase = ExpeditionPhase::BattlePrep;
-                // High-budget Legendary Depth-10 counter squad (12★) that genuinely defeats Ilya!
+                // Legal 12★ Legendary Depth-10 counter squad (Vampire marked Frugal so 3+3+2+2+2 = 12★) that genuinely defeats Ilya!
                 exp.board[0] = vec![mk("Paladin", Rarity::Legendary, 2, false)];
                 exp.board[1] = vec![mk("Berserker", Rarity::Legendary, 3, true)];
                 exp.board[2] = vec![mk("Lich", Rarity::Legendary, 3, true)];
-                exp.board[3] = vec![mk("Vampire", Rarity::Legendary, 2, false)];
+                let mut vamp = mk("Vampire", Rarity::Legendary, 2, false);
+                vamp.mark = Some(CardMark::Frugal);
+                exp.board[3] = vec![vamp];
                 exp.board[4] = vec![mk("Dual Wielder", Rarity::Legendary, 3, true)];
+                assert!(
+                    exp.board_budget_used(&defs) <= exp.tier_budget(),
+                    "Champion walkthrough squad ({}★) must stay within Depth-10 budget ({}★)",
+                    exp.board_budget_used(&defs),
+                    exp.tier_budget()
+                );
                 // Keep 3 open slots in Hand so all 3 Crown Loot cards fit cleanly.
                 for slot in 5..MAX_HAND_SLOTS {
                     exp.hand[slot] = None;

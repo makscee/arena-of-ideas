@@ -1030,7 +1030,7 @@ pub fn rebuild_zoom_overlay(
                 return;
             };
             let copied = copied_from.as_ref().and_then(|from| {
-                session.def_named(from).map(|src| CopiedIdea {
+                find_def_or_token(&session.defs, from).map(|src| CopiedIdea {
                     text: src.idea_text.to_string(),
                     from: from.clone(),
                     inherited: def.idea_text.is_empty(),

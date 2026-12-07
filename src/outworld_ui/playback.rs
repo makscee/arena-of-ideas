@@ -863,19 +863,21 @@ pub struct PlaybackSpeedBtnText;
 // ---------------------------------------------------------------------------
 
 pub fn find_def_or_token(defs: &[CardDef], name: &str) -> Option<CardDef> {
-    if let Some(d) = defs.iter().find(|d| d.name == name) {
+    let base = name.trim_start_matches("★ ").trim();
+    if let Some(d) = defs.iter().find(|d| d.name == base) {
         return Some(d.clone());
     }
     TOKENS
         .iter()
         .map(|&t| token_card(t))
-        .find(|d| d.name == name)
+        .find(|d| d.name == base)
 }
 
 fn copied_idea_for(defs: &[CardDef], view: &replay::UnitView) -> Option<CopiedIdea> {
     let from = view.copied_from.as_ref()?;
-    let src = defs.iter().find(|d| d.name == from.as_str())?;
-    let inherited = TOKENS.iter().any(|&t| token_card(t).name == view.name);
+    let src = find_def_or_token(defs, from)?;
+    let base = view.name.trim_start_matches("★ ").trim();
+    let inherited = TOKENS.iter().any(|&t| token_card(t).name == base);
     Some(CopiedIdea {
         text: src.idea_text.to_string(),
         from: from.clone(),
@@ -980,17 +982,20 @@ fn populate_playback_stage(
         });
         if !auras.is_empty() {
             stage
-                .spawn(Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(lx),
-                    top: Val::Px(ENEMY_CARD_TOP + CARD_BOARD_H + 8.0),
-                    max_width: Val::Px(CARD_BOARD_W + 24.0),
-                    flex_direction: FlexDirection::Row,
-                    flex_wrap: FlexWrap::Wrap,
-                    column_gap: Val::Px(4.0),
-                    row_gap: Val::Px(3.0),
-                    ..default()
-                })
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(lx),
+                        top: Val::Px(ENEMY_CARD_TOP + CARD_BOARD_H + 8.0),
+                        max_width: Val::Px(CARD_BOARD_W + 24.0),
+                        flex_direction: FlexDirection::Row,
+                        flex_wrap: FlexWrap::Wrap,
+                        column_gap: Val::Px(4.0),
+                        row_gap: Val::Px(3.0),
+                        ..default()
+                    },
+                    ZIndex(25),
+                ))
                 .with_children(|row| {
                     for av in auras {
                         spawn_live_aura_pill(row, fonts, av);
@@ -1088,17 +1093,20 @@ fn populate_playback_stage(
         });
         if !auras.is_empty() {
             stage
-                .spawn(Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(lx),
-                    top: Val::Px(YOU_CARD_TOP + CARD_BOARD_H + 5.0),
-                    max_width: Val::Px(CARD_BOARD_W + 24.0),
-                    flex_direction: FlexDirection::Row,
-                    flex_wrap: FlexWrap::Wrap,
-                    column_gap: Val::Px(4.0),
-                    row_gap: Val::Px(3.0),
-                    ..default()
-                })
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(lx),
+                        top: Val::Px(YOU_CARD_TOP + CARD_BOARD_H + 5.0),
+                        max_width: Val::Px(CARD_BOARD_W + 24.0),
+                        flex_direction: FlexDirection::Row,
+                        flex_wrap: FlexWrap::Wrap,
+                        column_gap: Val::Px(4.0),
+                        row_gap: Val::Px(3.0),
+                        ..default()
+                    },
+                    ZIndex(25),
+                ))
                 .with_children(|row| {
                     for av in auras {
                         spawn_live_aura_pill(row, fonts, av);
@@ -3319,5 +3327,19 @@ mod tests {
         assert_eq!(pb.lances.len(), 2);
         assert!(pb.lances[0].blocked, "first strike onto Shield lane must be blocked");
         assert!(!pb.lances[1].blocked, "second strike onto unshielded lane must NOT be blocked");
+    }
+
+    #[test]
+    fn find_def_or_token_resolves_true_star_prefixed_names() {
+        let defs = starter_cards();
+        let true_dw = find_def_or_token(&defs, "★ Dual Wielder")
+            .expect("★ True unit name must resolve to its base CardDef for live rendering & zoom");
+        assert_eq!(true_dw.name, "Dual Wielder");
+        let true_berserker = find_def_or_token(&defs, "★ Berserker")
+            .expect("★ Berserker must resolve to Berserker CardDef");
+        assert_eq!(true_berserker.name, "Berserker");
+        let token = find_def_or_token(&defs, "Skeleton")
+            .expect("summoned token name must still resolve");
+        assert_eq!(token.name, "Skeleton");
     }
 }
