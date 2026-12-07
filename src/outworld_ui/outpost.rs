@@ -87,15 +87,8 @@ pub fn aura_accent_colors(id: AuraId) -> (Color, Color) {
     }
 }
 
-pub fn plain_card_rule(def: &CardDef, is_true: bool) -> String {
-    rich_text::parse(def.idea_text_for(is_true))
-        .into_iter()
-        .map(|r| match r.style.glyph() {
-            Some(g) => format!("{g} {}", r.text),
-            None => r.text,
-        })
-        .collect::<Vec<_>>()
-        .join("")
+pub fn plain_card_rule(def: &CardDef, is_true: bool, rarity: Rarity) -> String {
+    crate::card_ui::plain_card_rule_for(def, is_true, rarity)
 }
 
 // ---------------------------------------------------------------------------
@@ -390,17 +383,18 @@ pub fn spawn_aura_relic_token(
         });
 }
 
-/// Renders the crisp geometric brass padlock badge on Safe Slot #1 (zero emoji/tofu risk).
+/// Renders the crisp geometric brass padlock badge on Safe Slot #1 (zero emoji/tofu risk),
+/// anchored just outside the top-left corner so it never obscures the `★` crest on True cards.
 pub fn spawn_safe_lock_badge(parent: &mut ChildSpawnerCommands) {
     parent
         .spawn((
             OutpostHoverTarget::SafeSlot,
             Node {
                 position_type: PositionType::Absolute,
-                left: Val::Px(-10.0),
-                top: Val::Px(-10.0),
-                width: Val::Px(24.0),
-                height: Val::Px(24.0),
+                left: Val::Px(-12.0),
+                top: Val::Px(-12.0),
+                width: Val::Px(20.0),
+                height: Val::Px(20.0),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
                 border: UiRect::all(Val::Px(1.2)),
@@ -416,16 +410,16 @@ pub fn spawn_safe_lock_badge(parent: &mut ChildSpawnerCommands) {
             badge.spawn((
                 Node {
                     position_type: PositionType::Absolute,
-                    top: Val::Px(3.0),
-                    width: Val::Px(8.0),
-                    height: Val::Px(7.0),
+                    top: Val::Px(2.5),
+                    width: Val::Px(7.0),
+                    height: Val::Px(6.0),
                     border: UiRect {
-                        left: Val::Px(1.8),
-                        right: Val::Px(1.8),
-                        top: Val::Px(1.8),
+                        left: Val::Px(1.6),
+                        right: Val::Px(1.6),
+                        top: Val::Px(1.6),
                         bottom: Val::Px(0.0),
                     },
-                    border_radius: BorderRadius::top(Val::Px(4.0)),
+                    border_radius: BorderRadius::top(Val::Px(3.5)),
                     ..default()
                 },
                 BorderColor::all(DARK_INK),
@@ -434,9 +428,9 @@ pub fn spawn_safe_lock_badge(parent: &mut ChildSpawnerCommands) {
             badge.spawn((
                 Node {
                     position_type: PositionType::Absolute,
-                    bottom: Val::Px(4.0),
-                    width: Val::Px(10.0),
-                    height: Val::Px(7.0),
+                    bottom: Val::Px(3.0),
+                    width: Val::Px(9.0),
+                    height: Val::Px(6.0),
                     border_radius: BorderRadius::all(Val::Px(1.5)),
                     ..default()
                 },
@@ -1146,7 +1140,7 @@ fn build_stash_and_scout_view(
                                                 spawn_diamond(chip, 9.0, rarity_color(result_rarity));
                                                 chip.spawn(text_node(
                                                     format!(
-                                                        "Fuse -> {result_name} ({})",
+                                                        "Fuse → {result_name} ({})",
                                                         result_rarity.label()
                                                     ),
                                                     fonts.font(&fonts.serif_bold, 12.5),
@@ -2263,13 +2257,7 @@ fn build_champion_inspect_view(
                             note.push_str(lin);
                             note.push_str(": ");
                         }
-                        note.push_str(&plain_card_rule(def, sig.is_true));
-                        if sig.rarity == Rarity::Legendary {
-                            note.push_str(&format!(
-                                " [Legendary: {}]",
-                                legendary_idea_note(def.name)
-                            ));
-                        }
+                        note.push_str(&plain_card_rule(def, sig.is_true, sig.rarity));
                         spawn_wrapped_flank_note(right, 248.0, note, fonts, MUTED_TEXT);
                     }
                 });
@@ -2477,7 +2465,7 @@ pub fn spawn_outpost_overlay(
                 .to_string()),
         ),
         OutpostTooltip::Salvage => (
-            "SALVAGE -> INK".to_string(),
+            "SALVAGE → INK".to_string(),
             "+3 COMMON · +5 RARE · +8 EPIC · +12 LEGENDARY".to_string(),
             "Drag any unwanted Stash card onto Salvage to convert it into Ink for the Ink Press."
                 .to_string(),
@@ -2490,7 +2478,7 @@ pub fn spawn_outpost_overlay(
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(640.0),
-                bottom: Val::Px(236.0),
+                bottom: Val::Px(264.0),
                 width: Val::Px(640.0),
                 padding: UiRect::axes(Val::Px(18.0), Val::Px(12.0)),
                 flex_direction: FlexDirection::Column,
@@ -2588,7 +2576,7 @@ fn build_card_tooltip(card: &CardInstance, def: &CardDef) -> OutpostTooltip {
             card.rarity.label(),
             def.tier.roman()
         ),
-        rule: plain_card_rule(def, card.is_true),
+        rule: plain_card_rule(def, card.is_true, card.rarity),
         extra: (!extra_parts.is_empty()).then(|| extra_parts.join(" ")),
     }
 }
@@ -2616,7 +2604,7 @@ fn build_encounter_unit_tooltip(unit: &EncounterUnit, def: &CardDef, lane: usize
             spec.pwr,
             spec.hp
         ),
-        rule: plain_card_rule(def, unit.is_true),
+        rule: plain_card_rule(def, unit.is_true, unit.rarity),
         extra: (!extra_parts.is_empty()).then(|| extra_parts.join(" ")),
     }
 }
