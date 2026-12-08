@@ -5,7 +5,10 @@ use std::time::SystemTime;
 use arena_card_render::aura::{
     CachedAuraChrome, bake_aura_chrome_cached, composite_aura_forge_into, composite_aura_recipe,
 };
-use arena_card_render::badges::{H, W};
+use arena_card_render::badges::{
+    H, W, apply_structural_clip, mix3, sd_box, sd_chamfer_box, sd_octagon,
+};
+use arena_card_render::portrait::bayer;
 use arena_card_render::forge::{
     ForgeChain, ForgeMesh, ForgeReliefPlate, ForgeSession, apply_rarity_to_forge_chain,
 };
@@ -17,7 +20,7 @@ use arena_card_render::recipe::{PortraitRecipe, lint_recipe};
 use arena_card_render::schema::{
     AuraCardSpec, CardRarity, PaletteFile, PortraitScene, RichRun, UnitCardSpec,
 };
-use arena_card_render::text::FontPack;
+use arena_card_render::text::{FontPack, draw_outlined_centered};
 use arena_card_render::theme::UiTokens;
 use bevy::{
     asset::RenderAssetUsages,
@@ -721,6 +724,249 @@ impl CardArtEngine {
             .or_else(|| self.catalog.cards.values().next())
             .expect("recipe catalog is non-empty")
             .clone()
+    }
+
+    /// Procedural 640×896 archival dark-brass card back matching the 2×2 Bayer dot-dither aesthetic.
+    pub fn spawn_card_back(&self, images: &mut Assets<Image>) -> Handle<Image> {
+        let mut img = vec![[0.0f32; 3]; W * H];
+        let bg_dark = [16.0f32, 13.0, 12.0];
+        let bg_mid = [34.0f32, 26.0, 21.0];
+        let brass_lo = [128.0f32, 98.0, 56.0];
+        let brass_hi = [224.0f32, 186.0, 114.0];
+        let black = [9.0f32, 8.0, 10.0];
+
+        for y in 0..H {
+            let fy = y as f32;
+            for x in 0..W {
+                let fx = x as f32;
+                let idx = y * W + x;
+                let bv = bayer(x / 2, y / 2);
+                let chk = (((x / 2) + (y / 2)) & 1) == 0;
+                let lit = (fx - 320.0) + (fy - 448.0) < 0.0;
+
+                let d_outer = sd_chamfer_box(fx - 320.0, fy - 448.0, 286.0, 412.0, 34.0);
+                let d_mid = sd_chamfer_box(fx - 320.0, fy - 448.0, 272.0, 398.0, 28.0);
+                let d_inner = sd_chamfer_box(fx - 320.0, fy - 448.0, 254.0, 380.0, 22.0);
+
+                let mut col = bg_dark;
+                if d_outer < 0.0 && d_mid > 0.0 {
+                    col = if bv < 0.48 { brass_hi } else { brass_lo };
+                    if d_outer.abs() < 1.8 {
+                        col = if lit { brass_hi } else { brass_lo };
+                    }
+                } else if d_mid <= 0.0 && d_mid > -3.5 {
+                    col = black;
+                } else if d_mid <= -3.5 && d_inner > 0.0 {
+                    col = if chk { brass_lo } else { bg_mid };
+                } else if d_inner <= 0.0 {
+                    // Subtle archival diamond lattice inside the card back
+                    let dx = (fx - 320.0).abs();
+                    let dy = (fy - 448.0).abs();
+                    let lattice = ((dx + dy) as i32 % 36 == 0) || ((dx - dy).abs() as i32 % 36 == 0);
+                    let radial = (1.0 - ((dx / 280.0).powi(2) + (dy / 400.0).powi(2)).sqrt()).clamp(0.0, 1.0);
+                    col = if radial * 0.55 > bv { bg_mid } else { bg_dark };
+                    if lattice {
+                        col = mix3(col, brass_lo, 0.28);
+                    }
+                    // Concentric diamond & octagon crest at center
+                    let d_oct = sd_octagon(fx - 320.0, fy - 448.0, 112.0);
+                    let d_oct_in = sd_octagon(fx - 320.0, fy - 448.0, 88.0);
+                    let d_diam = (dx + dy * 0.85) - 62.0;
+                    if d_oct.abs() < 3.0 || d_oct_in.abs() < 2.2 {
+                        col = if bv < 0.65 { brass_hi } else { brass_lo };
+                    } else if d_oct < 0.0 && d_oct_in > 0.0 {
+                        col = if chk { mix3(bg_mid, brass_lo, 0.45) } else { bg_dark };
+                    }
+                    if d_diam < 0.0 {
+                        col = if d_diam > -4.0 {
+                            brass_hi
+                        } else if bv < 0.45 {
+                            brass_lo
+                        } else {
+                            bg_mid
+                        };
+                    }
+                }
+                img[idx] = col;
+            }
+        }
+
+        let mut rgba = apply_structural_clip(&img, black);
+        let fonts = self.fonts();
+        draw_outlined_centered(
+            &mut rgba,
+            &fonts.symbols,
+            "◆",
+            320.0,
+            452.0,
+            56.0,
+            [236, 202, 128],
+            [10, 9, 12],
+            3,
+        );
+        images.add(Image::new(
+            Extent3d {
+                width: CARD_TEX_W,
+                height: CARD_TEX_H,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            rgba,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        ))
+    }
+
+    /// Procedural 640×896 sealed foil Booster Pack (crimped metallic top/bottom seals, embossed crest).
+    pub fn spawn_booster_pack(&self, images: &mut Assets<Image>, pack_num: u8) -> Handle<Image> {
+        let mut img = vec![[0.0f32; 3]; W * H];
+        let foil_dark = [22.0f32, 18.0, 15.0];
+        let foil_mid = [52.0f32, 39.0, 27.0];
+        let brass_lo = [146.0f32, 112.0, 62.0];
+        let brass_hi = [238.0f32, 198.0, 118.0];
+        let glow = [252.0f32, 224.0, 154.0];
+        let black = [10.0f32, 8.0, 9.0];
+
+        for y in 0..H {
+            let fy = y as f32;
+            for x in 0..W {
+                let fx = x as f32;
+                let idx = y * W + x;
+                let bv = bayer(x / 2, y / 2);
+
+                let d_pack = sd_box(fx - 320.0, fy - 448.0, 294.0, 424.0);
+                if d_pack > 0.0 {
+                    img[idx] = black;
+                    continue;
+                }
+
+                // Crimped foil top & bottom seams
+                let in_crimp = y < 96 || y > 800;
+                if in_crimp {
+                    let ridge = ((x / 10) & 1) == 0;
+                    let seam_line = (y >= 92 && y <= 96) || (y >= 800 && y <= 804);
+                    let col = if seam_line {
+                        black
+                    } else if ridge {
+                        if bv < 0.55 { brass_hi } else { brass_lo }
+                    } else {
+                        mix3(foil_mid, brass_lo, 0.35)
+                    };
+                    img[idx] = col;
+                    continue;
+                }
+
+                // Metallic diagonal foil sheen band across pack body
+                let dx = fx - 320.0;
+                let dy = fy - 448.0;
+                let sheen = (1.0 - (((dx * 0.65 + dy * 0.45) / 210.0).abs())).clamp(0.0, 1.0);
+                let radial = (1.0 - ((dx / 300.0).powi(2) + (dy / 360.0).powi(2)).sqrt()).clamp(0.0, 1.0);
+                let mut col = if (radial * 0.65 + sheen * 0.45) > bv {
+                    foil_mid
+                } else {
+                    foil_dark
+                };
+
+                // Double gilded inner border frame
+                let d_frame = sd_chamfer_box(dx, dy, 260.0, 322.0, 26.0);
+                if d_frame.abs() < 3.5 {
+                    col = if bv < 0.65 { brass_hi } else { brass_lo };
+                }
+                let d_frame2 = sd_chamfer_box(dx, dy, 244.0, 306.0, 20.0);
+                if d_frame2.abs() < 1.8 {
+                    col = brass_lo;
+                }
+
+                // Embossed wax/brass seal medallion in upper center
+                let d_med = sd_octagon(dx, fy - 330.0, 108.0);
+                let d_med_in = sd_octagon(dx, fy - 330.0, 84.0);
+                if d_med < 0.0 {
+                    if d_med > -4.0 || d_med_in.abs() < 2.5 {
+                        col = glow;
+                    } else if d_med_in > 0.0 {
+                        col = if bv < 0.52 { brass_hi } else { brass_lo };
+                    } else {
+                        col = if bv < 0.32 { foil_mid } else { [15.0, 12.0, 11.0] };
+                    }
+                }
+
+                // Subtle bottom banner band
+                let d_band = sd_chamfer_box(dx, fy - 664.0, 218.0, 44.0, 12.0);
+                if d_band < 0.0 {
+                    col = if d_band > -2.5 {
+                        brass_hi
+                    } else {
+                        [14.0, 11.0, 10.0]
+                    };
+                }
+
+                img[idx] = col;
+            }
+        }
+
+        let mut rgba = apply_structural_clip(&img, black);
+        let fonts = self.fonts();
+        let numeral = match pack_num {
+            1 => "I",
+            2 => "II",
+            3 => "III",
+            _ => "◆",
+        };
+        draw_outlined_centered(
+            &mut rgba,
+            &fonts.bold,
+            numeral,
+            320.0,
+            334.0,
+            74.0,
+            [248, 214, 138],
+            [10, 9, 12],
+            4,
+        );
+        draw_outlined_centered(
+            &mut rgba,
+            &fonts.bold,
+            "STARTER PACK",
+            320.0,
+            516.0,
+            46.0,
+            [242, 224, 186],
+            [10, 9, 12],
+            3,
+        );
+        draw_outlined_centered(
+            &mut rgba,
+            &fonts.regular,
+            "4 UNITS  ·  1 AURA",
+            320.0,
+            572.0,
+            26.0,
+            [214, 182, 118],
+            [10, 9, 12],
+            2,
+        );
+        draw_outlined_centered(
+            &mut rgba,
+            &fonts.bold,
+            "CLICK TO OPEN",
+            320.0,
+            666.0,
+            24.0,
+            [240, 206, 134],
+            [10, 9, 12],
+            2,
+        );
+        images.add(Image::new(
+            Extent3d {
+                width: CARD_TEX_W,
+                height: CARD_TEX_H,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            rgba,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        ))
     }
 
     /// Bakes a full 640×896 bottom-titled Aura card (chrome + Portrait Forge v2 art) into a Bevy `Image`.

@@ -65,6 +65,14 @@ pub fn aura_ink_price(id: AuraId) -> u32 {
     }
 }
 
+/// Tier Budget cost of a persistent Aura card (`1★` Lane Aura, `2★` Team Aura).
+pub fn aura_tier_cost(id: AuraId) -> u32 {
+    match aura(id).kind {
+        AuraKind::Lane => 1,
+        AuraKind::Team => 2,
+    }
+}
+
 /// Starting charges for a pressed consumable Aura (`Some(2)` for lane auras, `None` for team auras).
 pub fn aura_default_charges(id: AuraId) -> Option<u32> {
     match aura(id).kind {
@@ -1539,6 +1547,13 @@ pub struct WipeSummary {
     pub safe_slot_rescued: Option<CardInstance>,
 }
 
+/// A sealed 5-card Booster Pack (`4 Units + 1 Aura`) opened on the walnut table at run start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoosterPack {
+    pub pack_num: u8,
+    pub cards: Vec<DraftOffer>,
+}
+
 /// One Pick-1-of-3 offering on the tabletop during the fresh-launch Starter Draft.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DraftOffer {
@@ -1624,6 +1639,17 @@ impl ExpeditionState {
             .flatten()
             .filter_map(|c| map.get(c.card_id.as_str()).map(|d| c.effective_tier_cost(d)))
             .sum()
+    }
+
+    /// Total Tier Budget used by both Units AND persistent Auras placed on the table.
+    pub fn tabletop_budget_used(&self, defs: &[CardDef]) -> u32 {
+        let unit_cost = self.board_budget_used(defs);
+        let aura_cost: u32 = self
+            .armed_auras
+            .iter()
+            .map(|a| aura_tier_cost(a.aura.aura))
+            .sum();
+        unit_cost + aura_cost
     }
 
     pub fn hand_count(&self) -> usize {
@@ -1750,6 +1776,159 @@ impl OutworldState {
         state.aura_belt.push(starter_aura);
 
         state
+    }
+
+    /// Creates a fresh-launch profile with an empty Hand/Board and 2 sealed Booster Packs
+    /// (`4 Units + 1 Aura` each = 10 starter cards total).
+    pub fn new_booster_opening(seed: u64) -> (Self, Vec<BoosterPack>) {
+        let mut state = Self::empty(seed);
+        let defs = starter_cards();
+        let map = generate_map_graph(&defs, state.rng.next_u64(), state.active_champion.clone());
+        state.preview_map = map.clone();
+        state.expedition = Some(ExpeditionState {
+            hp: MAX_EXPEDITION_HP,
+            max_hp: MAX_EXPEDITION_HP,
+            depth: 1,
+            hand: Default::default(),
+            aura_belt: Vec::new(),
+            armed_auras: Vec::new(),
+            board: Default::default(),
+            map,
+            current_node: None,
+            phase: ExpeditionPhase::MapChoice,
+            starter_draft: None,
+            ink_earned: 0,
+            nodes_cleared: 0,
+            fights_won: 0,
+        });
+        let pack1 = state.roll_booster_pack(&defs, 1, &[]);
+        let mut seen: Vec<String> = pack1
+            .cards
+            .iter()
+            .filter_map(|c| match c {
+                DraftOffer::Unit(u) => Some(u.card_id.clone()),
+                DraftOffer::Aura(_) => None,
+            })
+            .collect();
+        let pack2 = state.roll_booster_pack(&defs, 2, &seen);
+        for c in &pack2.cards {
+            if let DraftOffer::Unit(u) = c {
+                seen.push(u.card_id.clone());
+            }
+        }
+        (state, vec![pack1, pack2])
+    }
+
+    /// Rolls one 5-card Starter Booster Pack: 4 distinct Units (varied colors; Pack 1 has 3×T1 + 1×T2,
+    /// Pack 2 has 2×T1 + 2×T2 with 1 guaranteed Rare) + 1 Aura card (Pack 1 = Lane Aura, Pack 2 = Team/Lane Aura).
+    pub fn roll_booster_pack(
+        &mut self,
+        defs: &[CardDef],
+        pack_num: u8,
+        avoid_names: &[String],
+    ) -> BoosterPack {
+        let mut t1: Vec<&CardDef> = defs
+            .iter()
+            .filter(|d| !d.is_combined() && d.tier == Tier::One)
+            .collect();
+        let mut t2: Vec<&CardDef> = defs
+            .iter()
+            .filter(|d| !d.is_combined() && d.tier == Tier::Two)
+            .collect();
+        for pool in [&mut t1, &mut t2] {
+            for i in (1..pool.len()).rev() {
+                let j = self.rng.gen_range(i + 1);
+                pool.swap(i, j);
+            }
+        }
+
+        let want_t1 = if pack_num == 1 { 3 } else { 2 };
+        let mut chosen_defs: Vec<&CardDef> = Vec::with_capacity(4);
+        fn pick_from<'a>(
+            pool: &[&'a CardDef],
+            count: usize,
+            avoid_names: &[String],
+            chosen: &mut Vec<&'a CardDef>,
+        ) {
+            // Prefer unseen names and distinct colors first
+            for pass in 0..3 {
+                for &d in pool {
+                    if chosen.len() >= count {
+                        return;
+                    }
+                    if chosen.iter().any(|c| c.name == d.name) {
+                        continue;
+                    }
+                    if pass == 0
+                        && (avoid_names.iter().any(|n| n == d.name)
+                            || chosen.iter().any(|c| c.primary == d.primary))
+                    {
+                        continue;
+                    }
+                    if pass == 1 && avoid_names.iter().any(|n| n == d.name) {
+                        continue;
+                    }
+                    chosen.push(d);
+                }
+            }
+        }
+
+        pick_from(&t1, want_t1, avoid_names, &mut chosen_defs);
+        pick_from(&t2, 4, avoid_names, &mut chosen_defs);
+        if chosen_defs.len() < 4 {
+            pick_from(&t1, 4, avoid_names, &mut chosen_defs);
+        }
+
+        let mut cards: Vec<DraftOffer> = chosen_defs
+            .into_iter()
+            .enumerate()
+            .map(|(i, def)| {
+                let rarity = if pack_num >= 2 && i == 3 {
+                    Rarity::Rare
+                } else {
+                    Rarity::Common
+                };
+                DraftOffer::Unit(self.mint_card(def.name, rarity, None, false))
+            })
+            .collect();
+
+        // Slot 5: 1 Aura card (Pack 1 = Lane Aura, Pack 2 = Team Aura so player sees both!)
+        let aura_id = if pack_num == 1 {
+            let lanes = [AuraId::Shield, AuraId::Thorns, AuraId::Hex];
+            lanes[self.rng.gen_range(lanes.len())]
+        } else {
+            let teams = [AuraId::Armor, AuraId::Vengeance];
+            teams[self.rng.gen_range(teams.len())]
+        };
+        cards.push(DraftOffer::Aura(self.mint_aura(aura_id)));
+
+        BoosterPack { pack_num, cards }
+    }
+
+    /// Adds all cards from a revealed Booster Pack into the active expedition's Hand & Aura list.
+    pub fn claim_booster_pack(&mut self, pack: BoosterPack) -> Result<Vec<CardInstanceId>, OutworldError> {
+        let exp = self
+            .expedition
+            .as_mut()
+            .ok_or(OutworldError::NotOnExpedition)?;
+        let mut ids = Vec::with_capacity(pack.cards.len());
+        for offer in pack.cards {
+            match offer {
+                DraftOffer::Unit(card) => {
+                    let id = card.id;
+                    let slot = (0..MAX_HAND_SLOTS)
+                        .find(|&i| exp.hand[i].is_none())
+                        .ok_or(OutworldError::HandFull)?;
+                    exp.hand[slot] = Some(card);
+                    ids.push(id);
+                }
+                DraftOffer::Aura(aura_card) => {
+                    ids.push(aura_card.id);
+                    exp.aura_belt.push(aura_card);
+                }
+            }
+        }
+        Ok(ids)
     }
 
     /// Creates a fresh-launch Outworld profile that skips the pre-seeded Outpost dump and opens
@@ -4031,5 +4210,39 @@ mod tests {
         st.swap_board_lanes(0, 2).unwrap();
         assert_eq!(st.expedition.as_ref().unwrap().board[0][0].id, b_id);
         assert_eq!(st.expedition.as_ref().unwrap().board[2][0].id, a_id);
+    }
+
+    #[test]
+    fn booster_opening_deals_two_packs_of_four_units_and_one_aura_each() {
+        let defs = starter_cards();
+        let (mut st, packs) = OutworldState::new_booster_opening(0xCAFE_BABE);
+        assert_eq!(packs.len(), 2);
+        for p in &packs {
+            assert_eq!(p.cards.len(), 5);
+            let units = p.cards.iter().filter(|c| matches!(c, DraftOffer::Unit(_))).count();
+            let auras = p.cards.iter().filter(|c| matches!(c, DraftOffer::Aura(_))).count();
+            assert_eq!(units, 4);
+            assert_eq!(auras, 1);
+        }
+        for p in packs {
+            st.claim_booster_pack(p).unwrap();
+        }
+        let exp = st.expedition.as_ref().unwrap();
+        assert_eq!(exp.hand_count(), 8);
+        assert_eq!(exp.aura_belt.len(), 2);
+        assert_eq!(exp.tabletop_budget_used(&defs), 0);
+        // Arm a Lane Aura (1★) + Team Aura (2★) -> unified tabletop budget = 3★!
+        let lane_idx = exp.aura_belt.iter().position(|a| a.is_lane_aura()).unwrap();
+        st.arm_belt_aura(lane_idx, Some(2)).unwrap();
+        let team_idx = st
+            .expedition
+            .as_ref()
+            .unwrap()
+            .aura_belt
+            .iter()
+            .position(|a| !a.is_lane_aura())
+            .unwrap();
+        st.arm_belt_aura(team_idx, None).unwrap();
+        assert_eq!(st.expedition.as_ref().unwrap().tabletop_budget_used(&defs), 3);
     }
 }
