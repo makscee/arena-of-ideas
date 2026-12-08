@@ -955,6 +955,7 @@ fn multi_seed_expedition_invariants_budget_hand_cap_and_shrine_clamp() {
             fights_survived: 0,
             is_true: false,
             print_seed: 1,
+            battle_token: None,
         };
         let filler2 = CardInstance {
             id: 900_002,
@@ -964,6 +965,7 @@ fn multi_seed_expedition_invariants_budget_hand_cap_and_shrine_clamp() {
             fights_survived: 0,
             is_true: false,
             print_seed: 2,
+            battle_token: None,
         };
         {
             let exp_mut = ow.expedition.as_mut().unwrap();

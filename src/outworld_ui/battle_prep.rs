@@ -188,6 +188,7 @@ pub fn build_battle_prep_body(
                                     },
                                     is_true: unit.is_true,
                                     print_seed: 0,
+                                    battle_token: None,
                                 };
                                 if let Some(tex) =
                                     cache.get_or_render_instance(art, images, &session.defs, &tmp)

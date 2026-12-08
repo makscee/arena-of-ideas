@@ -682,7 +682,7 @@ pub struct UnitRef {
     pub name: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AuraScope {
     Lane { side: Side, lane: usize },
     Team { side: Side },

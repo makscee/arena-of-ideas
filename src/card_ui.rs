@@ -982,9 +982,17 @@ impl CardArtEngine {
                 "◈",
                 "LANE AURA",
                 format!("×{}", charges.unwrap_or(2)),
-                "USES 1 CHARGE · STACKS",
+                "USES 1 CHARGE · PERSISTS",
             ),
-            AuraKind::Team => ("✦", "TEAM AURA", "✦".to_string(), "TEAM-WIDE"),
+            AuraKind::Team => match charges {
+                Some(n) => (
+                    "✦",
+                    "TEAM AURA",
+                    format!("×{n}"),
+                    "TEAM-WIDE · USES 1 CHARGE",
+                ),
+                None => ("✦", "TEAM AURA", "✦".to_string(), "TEAM-WIDE"),
+            },
         };
         let idea = rich_text::parse(def.text)
             .into_iter()
