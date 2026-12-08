@@ -345,6 +345,7 @@ struct CardTexKey {
     hp: i32,
     buffed: bool,
     copied_from: Option<String>,
+    copied_text: Option<String>,
 }
 
 /// Caches rendered `arena_card_render` card faces for Outworld UI (`ImageNode`).
@@ -498,6 +499,7 @@ impl OutworldCardTextureCache {
             hp,
             buffed,
             copied_from: copied.map(|c| c.from.clone()),
+            copied_text: copied.map(|c| c.text.clone()),
         };
         if let Some(handle) = self.textures.get(&key) {
             return handle.clone();

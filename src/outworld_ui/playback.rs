@@ -173,6 +173,10 @@ pub struct BattlePlayback {
     pub finished: bool,
     pub finish_delay: f32,
     pub unit_styles: HashMap<UnitId, CardPrintStyle>,
+    /// Exact source `UnitId` for every copied/inherited idea so duplicate names with different
+    /// rarities (`Epic ★ Knight` vs `Legendary ★ Knight`) always resolve to the true source print.
+    pub copied_source_units: HashMap<UnitId, UnitId>,
+    last_died: [Option<(UnitId, String)>; 2],
     pub unit_fx: HashMap<UnitId, UnitAnimFx>,
     pub dying_ghosts: Vec<DyingGhost>,
     pub lances: Vec<PlaybackLance>,
@@ -221,6 +225,8 @@ impl BattlePlayback {
             finished: false,
             finish_delay: 0.0,
             unit_styles: HashMap::new(),
+            copied_source_units: HashMap::new(),
+            last_died: [None, None],
             unit_fx: HashMap::new(),
             dying_ghosts: Vec::new(),
             lances: Vec::new(),
@@ -249,6 +255,8 @@ impl BattlePlayback {
         self.finished = false;
         self.finish_delay = 0.0;
         self.unit_styles.clear();
+        self.copied_source_units.clear();
+        self.last_died = [None, None];
         self.unit_fx.clear();
         self.dying_ghosts.clear();
         self.lances.clear();
@@ -298,8 +306,19 @@ impl BattlePlayback {
     }
 
     /// Resolves the source unit's True/Rarity style for a copied or inherited idea name so
-    /// copied rules faithfully reflect `AwokenSpec` and `Legendary` adjustments.
-    pub fn copied_source_style(&self, view: &replay::UnitView, from: &str) -> CardPrintStyle {
+    /// copied rules faithfully reflect `AwokenSpec` and `Legendary` adjustments, preferring
+    /// the exact tracked source `UnitId` when duplicate card names exist on the board.
+    pub fn copied_source_style(
+        &self,
+        uid: UnitId,
+        view: &replay::UnitView,
+        from: &str,
+    ) -> CardPrintStyle {
+        if let Some(&src_id) = self.copied_source_units.get(&uid)
+            && let Some(&style) = self.unit_styles.get(&src_id)
+        {
+            return style;
+        }
         let base = view.name.trim_start_matches("★ ").trim();
         let is_token = TOKENS.iter().any(|&t| token_card(t).name == base);
         let preferred_side = if is_token || base == "Mimic" {
@@ -490,6 +509,9 @@ impl BattlePlayback {
                     alpha: 1.0,
                 });
             }
+            if let BattleEvent::Died { unit, .. } = ev {
+                self.last_died[replay::side_idx(unit.side)] = Some((unit.id, unit.name.clone()));
+            }
 
             self.table.apply(ev);
 
@@ -643,7 +665,28 @@ impl BattlePlayback {
                         dur: CHIP_DUR,
                     });
                 }
-                BattleEvent::Summoned { unit, pwr, hp, .. } => {
+                BattleEvent::Summoned {
+                    unit,
+                    pwr,
+                    hp,
+                    inherited_from,
+                    ..
+                } => {
+                    if let Some(from) = inherited_from {
+                        let other_side = match unit.side {
+                            Side::You => Side::Enemy,
+                            Side::Enemy => Side::You,
+                        };
+                        let src_id = [other_side, unit.side].into_iter().find_map(|s| {
+                            self.last_died[replay::side_idx(s)]
+                                .as_ref()
+                                .filter(|(_, n)| n == from)
+                                .map(|(id, _)| *id)
+                        });
+                        if let Some(id) = src_id {
+                            self.copied_source_units.insert(unit.id, id);
+                        }
+                    }
                     let fx = self.unit_fx.entry(unit.id).or_default();
                     fx.spawn_pop = 1.0;
                     fx.pulse = 0.85;
@@ -671,7 +714,37 @@ impl BattlePlayback {
                         dur: CHIP_DUR,
                     });
                 }
-                BattleEvent::IdeaCopied { unit, .. } => {
+                BattleEvent::IdeaCopied { unit, from, .. } => {
+                    let other_side = match unit.side {
+                        Side::You => Side::Enemy,
+                        Side::Enemy => Side::You,
+                    };
+                    let base_name = unit.name.trim_start_matches("★ ").trim();
+                    let opp_front = self
+                        .table
+                        .stack(other_side, unit.lane)
+                        .last()
+                        .copied()
+                        .filter(|id| {
+                            self.table
+                                .units
+                                .get(id)
+                                .is_some_and(|u| u.name == *from)
+                        });
+                    let died_match = [unit.side, other_side].into_iter().find_map(|s| {
+                        self.last_died[replay::side_idx(s)]
+                            .as_ref()
+                            .filter(|(_, n)| n == from)
+                            .map(|(id, _)| *id)
+                    });
+                    let src_id = if base_name == "Mimic" {
+                        opp_front.or(died_match)
+                    } else {
+                        died_match.or(opp_front)
+                    };
+                    if let Some(id) = src_id {
+                        self.copied_source_units.insert(unit.id, id);
+                    }
                     let fx = self.unit_fx.entry(unit.id).or_default();
                     fx.pulse = 1.0;
                     self.chips.push(FloatingChip {
@@ -907,11 +980,12 @@ pub fn find_def_or_token(defs: &[CardDef], name: &str) -> Option<CardDef> {
 pub fn copied_idea_for(
     defs: &[CardDef],
     pb: &BattlePlayback,
+    uid: UnitId,
     view: &replay::UnitView,
 ) -> Option<CopiedIdea> {
     let from = view.copied_from.as_ref()?;
     let src = find_def_or_token(defs, from)?;
-    let src_style = pb.copied_source_style(view, from);
+    let src_style = pb.copied_source_style(uid, view, from);
     let text = plain_card_rule_for(&src, src_style.is_true, src_style.rarity);
     let base = view.name.trim_start_matches("★ ").trim();
     let inherited = TOKENS.iter().any(|&t| token_card(t).name == base);
@@ -1250,7 +1324,7 @@ fn spawn_playback_stack(
         let card_top = base_top - STACK_PEEK * depth_behind as f32 + 1.5;
         let style = pb.unit_styles.get(&uid).copied().unwrap_or_default();
         let buffed = view.pwr > view.base_pwr;
-        let copied = copied_idea_for(&session.defs, pb, view);
+        let copied = copied_idea_for(&session.defs, pb, uid, view);
         let tex = cache.get_or_render_live(
             art,
             images,
@@ -1342,7 +1416,7 @@ fn spawn_playback_stack(
                             pwr: view.pwr,
                             hp: view.hp,
                             buffed: view.pwr > view.base_pwr,
-                            copied: copied_idea_for(&session.defs, pb, view),
+                            copied: copied_idea_for(&session.defs, pb, buid, view),
                             side_label: match side {
                                 Side::You => "Buried Unit".to_string(),
                                 Side::Enemy => "Buried Enemy".to_string(),
@@ -3480,7 +3554,8 @@ mod tests {
             alive: true,
             copied_from: Some("★ Reaper".to_string()),
         };
-        let skel_idea = copied_idea_for(&defs, &pb, &skel).expect("Skeleton inherits ★ Reaper");
+        let skel_idea =
+            copied_idea_for(&defs, &pb, UnitId(99), &skel).expect("Skeleton inherits ★ Reaper");
         assert!(skel_idea.inherited);
         assert!(
             skel_idea.text.contains("+1 PWR"),
@@ -3498,12 +3573,130 @@ mod tests {
             alive: true,
             copied_from: Some("★ Knight".to_string()),
         };
-        let mimic_idea = copied_idea_for(&defs, &pb, &mimic).expect("Mimic copies ★ Knight");
+        let mimic_idea =
+            copied_idea_for(&defs, &pb, UnitId(98), &mimic).expect("Mimic copies ★ Knight");
         assert!(!mimic_idea.inherited);
         assert!(
             mimic_idea.text.contains("×3"),
             "copied Legendary ★ Knight idea must include Legendary ×3 bump, got: {}",
             mimic_idea.text
+        );
+    }
+
+    #[test]
+    fn duplicate_name_copy_resolves_exact_died_unit_rarity() {
+        use crate::battle::{Battle, BattleEvent, Outcome, UnitRef};
+        use crate::outworld::{FightReport, Rarity};
+        let defs = starter_cards();
+        let epic_knight = UnitRef {
+            id: UnitId(1),
+            side: Side::You,
+            lane: 0,
+            name: "★ Knight".to_string(),
+        };
+        let leg_knight = UnitRef {
+            id: UnitId(2),
+            side: Side::You,
+            lane: 1,
+            name: "★ Knight".to_string(),
+        };
+        let apprentice = UnitRef {
+            id: UnitId(3),
+            side: Side::You,
+            lane: 2,
+            name: "Apprentice".to_string(),
+        };
+        // Epic ★ Knight is placed BEFORE Legendary ★ Knight, then Legendary ★ Knight dies and Apprentice copies it!
+        let events = vec![
+            BattleEvent::Placed {
+                unit: epic_knight.clone(),
+                pwr: 3,
+                hp: 5,
+            },
+            BattleEvent::Placed {
+                unit: leg_knight.clone(),
+                pwr: 3,
+                hp: 5,
+            },
+            BattleEvent::Placed {
+                unit: apprentice.clone(),
+                pwr: 1,
+                hp: 3,
+            },
+            BattleEvent::RoundStart { round: 1, first: Side::You },
+            BattleEvent::Died {
+                unit: leg_knight.clone(),
+                height: 0,
+            },
+            BattleEvent::IdeaCopied {
+                unit: apprentice.clone(),
+                from: "★ Knight".to_string(),
+                lines: 1,
+            },
+        ];
+        let report = FightReport {
+            depth: 5,
+            node_id: 0,
+            encounter_name: "Dup Knight Test".to_string(),
+            outcome: Outcome::Victory,
+            rounds: 1,
+            hp_before: 20,
+            hp_after: 20,
+            enemy_hp_after: 0,
+            survivors: Vec::new(),
+            survivor_cards: Vec::new(),
+            destroyed: Vec::new(),
+            newly_true: Vec::new(),
+            loot_added: Vec::new(),
+            loot_overflow: Vec::new(),
+            bonus_ink: 0,
+            bonus_aura: None,
+            auras_burned: 0,
+            wiped: false,
+            safe_slot_rescued: None,
+            battle: Battle {
+                events,
+                outcome: Outcome::Victory,
+                rounds: 1,
+                battle_hp: [20, 0],
+            },
+        };
+        let mut pb = BattlePlayback::start(
+            report,
+            15,
+            false,
+            Default::default(),
+            Default::default(),
+            Vec::new(),
+            0,
+            None,
+        );
+        pb.unit_styles.insert(
+            UnitId(1),
+            CardPrintStyle {
+                rarity: Rarity::Epic,
+                is_true: true,
+                mark: None,
+                print_seed: 1,
+            },
+        );
+        pb.unit_styles.insert(
+            UnitId(2),
+            CardPrintStyle {
+                rarity: Rarity::Legendary,
+                is_true: true,
+                mark: None,
+                print_seed: 2,
+            },
+        );
+        pb.skip_to_end();
+        let app_view = pb.table.units.get(&UnitId(3)).expect("Apprentice alive");
+        let idea = copied_idea_for(&defs, &pb, UnitId(3), app_view)
+            .expect("Apprentice copied Legendary ★ Knight");
+        assert!(
+            idea.text.contains("×3"),
+            "must resolve exact dead Legendary ★ Knight (×3), not earlier Epic ★ Knight (×2); got: {}",
+            idea.text
         );
     }
 }
