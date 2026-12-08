@@ -75,6 +75,8 @@ pub struct UnitView {
     pub alive: bool,
     /// Set once the unit copied or inherited an idea: whose it was.
     pub copied_from: Option<String>,
+    /// Exact source `UnitId` for a copied or inherited idea.
+    pub copied_from_id: Option<UnitId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,6 +174,7 @@ impl Table {
                 base_pwr: pwr,
                 alive: true,
                 copied_from: None,
+                copied_from_id: None,
             },
         );
         let stack = &mut self.stacks[side_idx(unit.side)][unit.lane];
@@ -203,11 +206,13 @@ impl Table {
                 pwr,
                 hp,
                 inherited_from,
+                inherited_from_id,
                 ..
             } => {
                 self.add_unit_at(unit, *pwr, *hp, Some(*height));
                 if let Some(u) = self.units.get_mut(&unit.id) {
                     u.copied_from = inherited_from.clone();
+                    u.copied_from_id = *inherited_from_id;
                 }
             }
             RoundStart { round, .. } => self.round = *round,
@@ -238,9 +243,15 @@ impl Table {
                     u.hp = *hp_after;
                 }
             }
-            IdeaCopied { unit, from, .. } => {
+            IdeaCopied {
+                unit,
+                from,
+                from_id,
+                ..
+            } => {
                 if let Some(u) = self.units.get_mut(&unit.id) {
                     u.copied_from = Some(from.clone());
+                    u.copied_from_id = *from_id;
                 }
             }
             AuraAdded {
