@@ -104,7 +104,7 @@ pub enum CardInspectSubject {
         pwr: i32,
         hp: i32,
         buffed: bool,
-        copied_from: Option<String>,
+        copied: Option<CopiedIdea>,
         side_label: String,
         lane: usize,
     },
@@ -1022,20 +1022,13 @@ pub fn rebuild_zoom_overlay(
             pwr,
             hp,
             buffed,
-            copied_from,
+            copied,
             side_label,
             lane,
         } => {
             let Some(def) = find_def_or_token(&session.defs, card_id) else {
                 return;
             };
-            let copied = copied_from.as_ref().and_then(|from| {
-                find_def_or_token(&session.defs, from).map(|src| CopiedIdea {
-                    text: src.idea_text.to_string(),
-                    from: from.clone(),
-                    inherited: def.idea_text.is_empty(),
-                })
-            });
             let tex = cache.get_or_render_live(
                 &art,
                 &mut images,
@@ -1051,7 +1044,7 @@ pub fn rebuild_zoom_overlay(
                 *style,
                 format!("{side_label} · Lane {} · Live {pwr}/{hp}", lane + 1),
                 None,
-                copied_from.clone(),
+                copied.clone(),
             )
         }
     };
@@ -1203,12 +1196,17 @@ pub fn rebuild_zoom_overlay(
                                 }
                             }
 
-                            if let Some(from) = copied_from {
+                            if let Some(copied) = copied_from {
+                                let hdr = if copied.inherited {
+                                    "INHERITED IDEA"
+                                } else {
+                                    "COPIED IDEA"
+                                };
                                 spawn_sidebar_block(
                                     side,
                                     &fonts,
-                                    "COPIED IDEA",
-                                    &format!("Currently carrying {from}'s idea."),
+                                    hdr,
+                                    &format!("From {}: {}", copied.from, copied.text),
                                     Color::srgb(0.45, 0.72, 0.96),
                                 );
                             }

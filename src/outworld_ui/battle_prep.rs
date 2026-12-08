@@ -473,7 +473,11 @@ pub fn build_battle_prep_body(
                             }
                         });
 
-                        if let Some(front) = stack.last() {
+                        if let Some(front) = stack.last()
+                            && !session
+                                .def_named(&front.card_id)
+                                .is_some_and(|d| d.is_combined())
+                        {
                             spawn_true_progress_diamonds(foot, fonts, front);
                         }
                     });
@@ -1250,7 +1254,7 @@ fn spawn_split_half_pill(
             BackgroundColor(if active {
                 Color::srgb(0.92, 0.78, 0.44)
             } else {
-                Color::srgba(0.06, 0.05, 0.05, 0.96)
+                Color::srgb(0.06, 0.05, 0.05)
             }),
             BorderColor::all(if active { DARK_INK } else { BRASS_DIM }),
             ZIndex(35),

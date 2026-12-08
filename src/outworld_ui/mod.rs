@@ -2618,14 +2618,25 @@ fn drive_outworld_walk(
                 exp.depth = 10;
                 exp.hp = MAX_EXPEDITION_HP;
                 exp.phase = ExpeditionPhase::BattlePrep;
-                // Legal 12★ Legendary Depth-10 counter squad (Vampire marked Frugal so 3+3+2+2+2 = 12★) that genuinely defeats Ilya!
+                // Legal, 100% obtainable 12★ Depth-10 counter squad (Lich is a forged Fusion so is_true = false;
+                // Vampire marked Frugal so 3+3+3+2+1 = 12★) that genuinely defeats Ilya!
                 exp.board[0] = vec![mk("Paladin", Rarity::Legendary, 2, false)];
                 exp.board[1] = vec![mk("Berserker", Rarity::Legendary, 3, true)];
-                exp.board[2] = vec![mk("Lich", Rarity::Legendary, 3, true)];
+                exp.board[2] = vec![mk("Lich", Rarity::Legendary, 0, false)];
                 let mut vamp = mk("Vampire", Rarity::Legendary, 2, false);
                 vamp.mark = Some(CardMark::Frugal);
                 exp.board[3] = vec![vamp];
                 exp.board[4] = vec![mk("Dual Wielder", Rarity::Legendary, 3, true)];
+                for lane in &exp.board {
+                    for c in lane {
+                        let def = defs.iter().find(|d| d.name == c.card_id).unwrap();
+                        assert!(
+                            !def.is_combined() || !c.is_true,
+                            "Fusion {} cannot have is_true = true",
+                            c.card_id
+                        );
+                    }
+                }
                 assert!(
                     exp.board_budget_used(&defs) <= exp.tier_budget(),
                     "Champion walkthrough squad ({}★) must stay within Depth-10 budget ({}★)",

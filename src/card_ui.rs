@@ -99,7 +99,7 @@ impl CardFonts {
 }
 
 /// An idea a card took from another: shown in cobalt-indigo with where it came from.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CopiedIdea {
     /// The source card's copy (rich-text markup).
     pub text: String,

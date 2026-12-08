@@ -16,7 +16,7 @@ use bevy::{prelude::*, text::LineBreak};
 
 use crate::{
     battle::{AuraScope, BattleEvent, Cause, Outcome, Side, UnitId},
-    card_ui::{CardArtEngine, CardFonts, CardPrintStyle, CopiedIdea},
+    card_ui::{CardArtEngine, CardFonts, CardPrintStyle, CopiedIdea, plain_card_rule_for},
     cards::{CardDef, TOKENS, aura, token_card},
     layout::{DESIGN_H, DESIGN_W, GUTTER, LANES},
     outworld::{
@@ -295,6 +295,37 @@ impl BattlePlayback {
         if was_finished {
             self.finish_transition = true;
         }
+    }
+
+    /// Resolves the source unit's True/Rarity style for a copied or inherited idea name so
+    /// copied rules faithfully reflect `AwokenSpec` and `Legendary` adjustments.
+    pub fn copied_source_style(&self, view: &replay::UnitView, from: &str) -> CardPrintStyle {
+        let base = view.name.trim_start_matches("★ ").trim();
+        let is_token = TOKENS.iter().any(|&t| token_card(t).name == base);
+        let preferred_side = if is_token || base == "Mimic" {
+            match view.side {
+                Side::You => Side::Enemy,
+                Side::Enemy => Side::You,
+            }
+        } else {
+            view.side
+        };
+        let mut fallback: Option<CardPrintStyle> = None;
+        for ev in &self.report.battle.events[..replay::setup_len(&self.report.battle.events)] {
+            if let BattleEvent::Placed { unit, .. } = ev
+                && unit.name == from
+                && let Some(&style) = self.unit_styles.get(&unit.id)
+            {
+                if unit.side == preferred_side {
+                    return style;
+                }
+                fallback.get_or_insert(style);
+            }
+        }
+        fallback.unwrap_or(CardPrintStyle {
+            is_true: from.trim_start().starts_with("★ "),
+            ..Default::default()
+        })
     }
 
     pub fn skip_to_end(&mut self) {
@@ -873,13 +904,19 @@ pub fn find_def_or_token(defs: &[CardDef], name: &str) -> Option<CardDef> {
         .find(|d| d.name == base)
 }
 
-fn copied_idea_for(defs: &[CardDef], view: &replay::UnitView) -> Option<CopiedIdea> {
+pub fn copied_idea_for(
+    defs: &[CardDef],
+    pb: &BattlePlayback,
+    view: &replay::UnitView,
+) -> Option<CopiedIdea> {
     let from = view.copied_from.as_ref()?;
     let src = find_def_or_token(defs, from)?;
+    let src_style = pb.copied_source_style(view, from);
+    let text = plain_card_rule_for(&src, src_style.is_true, src_style.rarity);
     let base = view.name.trim_start_matches("★ ").trim();
     let inherited = TOKENS.iter().any(|&t| token_card(t).name == base);
     Some(CopiedIdea {
-        text: src.idea_text.to_string(),
+        text,
         from: from.clone(),
         inherited,
     })
@@ -1213,7 +1250,7 @@ fn spawn_playback_stack(
         let card_top = base_top - STACK_PEEK * depth_behind as f32 + 1.5;
         let style = pb.unit_styles.get(&uid).copied().unwrap_or_default();
         let buffed = view.pwr > view.base_pwr;
-        let copied = copied_idea_for(&session.defs, view);
+        let copied = copied_idea_for(&session.defs, pb, view);
         let tex = cache.get_or_render_live(
             art,
             images,
@@ -1230,7 +1267,7 @@ fn spawn_playback_stack(
             pwr: view.pwr,
             hp: view.hp,
             buffed,
-            copied_from: view.copied_from.clone(),
+            copied,
             side_label: match side {
                 Side::You => "Your Unit".to_string(),
                 Side::Enemy => "Enemy Unit".to_string(),
@@ -1305,7 +1342,7 @@ fn spawn_playback_stack(
                             pwr: view.pwr,
                             hp: view.hp,
                             buffed: view.pwr > view.base_pwr,
-                            copied_from: view.copied_from.clone(),
+                            copied: copied_idea_for(&session.defs, pb, view),
                             side_label: match side {
                                 Side::You => "Buried Unit".to_string(),
                                 Side::Enemy => "Buried Enemy".to_string(),
@@ -2036,10 +2073,15 @@ fn spawn_post_battle_summary_panel(
                                     })
                                     .with_children(|slist| {
                                         for (name, fights, is_true, newly) in &survivor_rows {
+                                            let is_fusion = session
+                                                .def_named(name)
+                                                .is_some_and(|d| d.is_combined());
                                             let prog = if *newly {
                                                 "★ TRUE REVEALED!".to_string()
                                             } else if *is_true {
                                                 "★ True".to_string()
+                                            } else if is_fusion {
+                                                "Fusion".to_string()
                                             } else {
                                                 let f = (*fights).min(TRUE_FIGHTS_REQUIRED) as usize;
                                                 let h = (TRUE_FIGHTS_REQUIRED as usize).saturating_sub(f);
@@ -3341,5 +3383,127 @@ mod tests {
         let token = find_def_or_token(&defs, "Skeleton")
             .expect("summoned token name must still resolve");
         assert_eq!(token.name, "Skeleton");
+    }
+
+    #[test]
+    fn copied_idea_uses_true_and_legendary_source_rules() {
+        use crate::battle::{Battle, BattleEvent, Outcome, UnitRef};
+        use crate::outworld::{FightReport, Rarity};
+        let defs = starter_cards();
+        let reaper_ref = UnitRef {
+            id: UnitId(10),
+            side: Side::Enemy,
+            lane: 2,
+            name: "★ Reaper".to_string(),
+        };
+        let knight_ref = UnitRef {
+            id: UnitId(11),
+            side: Side::Enemy,
+            lane: 0,
+            name: "★ Knight".to_string(),
+        };
+        let events = vec![
+            BattleEvent::Placed {
+                unit: reaper_ref.clone(),
+                pwr: 3,
+                hp: 7,
+            },
+            BattleEvent::Placed {
+                unit: knight_ref.clone(),
+                pwr: 3,
+                hp: 5,
+            },
+        ];
+        let report = FightReport {
+            depth: 10,
+            node_id: 0,
+            encounter_name: "Copied Idea Test".to_string(),
+            outcome: Outcome::Victory,
+            rounds: 1,
+            hp_before: 20,
+            hp_after: 20,
+            enemy_hp_after: 0,
+            survivors: Vec::new(),
+            survivor_cards: Vec::new(),
+            destroyed: Vec::new(),
+            newly_true: Vec::new(),
+            loot_added: Vec::new(),
+            loot_overflow: Vec::new(),
+            bonus_ink: 0,
+            bonus_aura: None,
+            auras_burned: 0,
+            wiped: false,
+            safe_slot_rescued: None,
+            battle: Battle {
+                events,
+                outcome: Outcome::Victory,
+                rounds: 1,
+                battle_hp: [20, 0],
+            },
+        };
+        let mut pb = BattlePlayback::start(
+            report,
+            25,
+            false,
+            Default::default(),
+            Default::default(),
+            Vec::new(),
+            0,
+            None,
+        );
+        pb.unit_styles.insert(
+            UnitId(10),
+            CardPrintStyle {
+                rarity: Rarity::Epic,
+                is_true: true,
+                mark: None,
+                print_seed: 0,
+            },
+        );
+        pb.unit_styles.insert(
+            UnitId(11),
+            CardPrintStyle {
+                rarity: Rarity::Legendary,
+                is_true: true,
+                mark: None,
+                print_seed: 0,
+            },
+        );
+
+        let skel = replay::UnitView {
+            side: Side::You,
+            lane: 2,
+            name: "Skeleton".to_string(),
+            pwr: 1,
+            hp: 1,
+            base_pwr: 1,
+            alive: true,
+            copied_from: Some("★ Reaper".to_string()),
+        };
+        let skel_idea = copied_idea_for(&defs, &pb, &skel).expect("Skeleton inherits ★ Reaper");
+        assert!(skel_idea.inherited);
+        assert!(
+            skel_idea.text.contains("+1 PWR"),
+            "inherited ★ Reaper idea must include True +1 PWR rule, got: {}",
+            skel_idea.text
+        );
+
+        let mimic = replay::UnitView {
+            side: Side::You,
+            lane: 0,
+            name: "Mimic".to_string(),
+            pwr: 2,
+            hp: 3,
+            base_pwr: 2,
+            alive: true,
+            copied_from: Some("★ Knight".to_string()),
+        };
+        let mimic_idea = copied_idea_for(&defs, &pb, &mimic).expect("Mimic copies ★ Knight");
+        assert!(!mimic_idea.inherited);
+        assert!(
+            mimic_idea.text.contains("×3"),
+            "copied Legendary ★ Knight idea must include Legendary ×3 bump, got: {}",
+            mimic_idea.text
+        );
     }
 }
