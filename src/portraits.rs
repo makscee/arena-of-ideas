@@ -442,6 +442,7 @@ mod tests {
             fights_survived: 3,
             is_true: true,
             print_seed: 12345,
+            battle_token: None,
         };
         let face = art.spawn_face_for_instance(&mut images, knight_def, &leg_knight);
         assert_eq!(face.spec.pwr, 3, "True (2) + Legendary (+1) Knight PWR = 3");
@@ -462,6 +463,7 @@ mod tests {
             fights_survived: 0,
             is_true: false,
             print_seed: 77,
+            battle_token: None,
         };
         let dw_face = art.spawn_face_for_instance(&mut images, dw_def, &leg_dw);
         let dw_idea: String = dw_face.spec.idea.iter().map(|r| r.t.as_str()).collect();

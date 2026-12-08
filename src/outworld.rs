@@ -15,7 +15,8 @@ use crate::battle::{
     StackedTeam, UnitId, UnitSpec,
 };
 use crate::cards::{
-    AuraId, AuraKind, CURATED_FUSIONS, CardColor, CardDef, Tier, aura, engine_aura, starter_cards,
+    AuraId, AuraKind, CURATED_FUSIONS, CardColor, CardDef, TOKENS, Tier, aura, aura_named,
+    engine_aura, starter_cards, token_card,
 };
 use crate::run::SnapshotCard;
 
@@ -73,12 +74,32 @@ pub fn aura_tier_cost(id: AuraId) -> u32 {
     }
 }
 
-/// Starting charges for a pressed consumable Aura (`Some(2)` for lane auras, `None` for team auras).
+/// Starting charges for a pressed / persistent Aura card (Model 2: Charges ARE Aura HP across fights).
+/// Lane auras start with `2` charges; Team auras start with explicit charges (`4` Armor, `3` Vengeance)
+/// that tick down on trigger, carry across fights, and shatter permanently at `0`.
 pub fn aura_default_charges(id: AuraId) -> Option<u32> {
-    match aura(id).kind {
-        AuraKind::Lane => Some(2),
-        AuraKind::Team => None,
+    match id {
+        AuraId::Shield | AuraId::Thorns | AuraId::Hex => Some(2),
+        AuraId::Armor => Some(4),
+        AuraId::Vengeance => Some(3),
     }
+}
+
+/// Complete playable card definitions including persistent battle-created Tokens (`Wolf`, `Dragon`, `Skeleton`).
+pub fn all_playable_defs() -> Vec<CardDef> {
+    let mut defs = starter_cards();
+    defs.extend(TOKENS.into_iter().map(token_card));
+    defs
+}
+
+fn find_card_or_token_def(defs: &[CardDef], card_id: &str) -> Option<CardDef> {
+    if let Some(d) = defs.iter().find(|d| d.name == card_id) {
+        return Some(d.clone());
+    }
+    TOKENS
+        .into_iter()
+        .map(token_card)
+        .find(|t| t.name == card_id)
 }
 
 /// Enemy fight Battle HP by encounter kind (player carries over `20 HP` across the expedition).
@@ -237,6 +258,16 @@ impl CardMark {
     }
 }
 
+/// Metadata carried by a surviving battle-created Token (`Wolf`, `Dragon`, `Skeleton`) that
+/// persisted as a real physical card on the tabletop (`0 Ink` salvage, counts toward Tier Budget).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct BattleTokenData {
+    pub pwr: i32,
+    pub hp: i32,
+    pub strikes: u32,
+    pub inherited_from: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardInstance {
     pub id: CardInstanceId,
@@ -246,15 +277,34 @@ pub struct CardInstance {
     pub fights_survived: u8,
     pub is_true: bool,
     pub print_seed: u64,
+    #[serde(default)]
+    pub battle_token: Option<BattleTokenData>,
 }
 
 impl CardInstance {
-    /// Deterministic `(pwr, hp)` accounting for `is_true` (reusing `AwokenSpec`) and `Rarity`.
+    /// True when this card was created during combat (e.g. a surviving `Dragon`, `Wolf`, or `Skeleton`).
+    pub fn is_battle_created(&self) -> bool {
+        self.battle_token.is_some()
+    }
+
+    /// Salvage Ink value: battle-created cards salvage for `0 Ink` to prevent token-farming abuse.
+    pub fn salvage_ink(&self) -> u32 {
+        if self.is_battle_created() {
+            0
+        } else {
+            self.rarity.salvage_ink()
+        }
+    }
+
+    /// Deterministic `(pwr, hp)` accounting for `battle_token`, `is_true`, and `Rarity`.
     /// - Common: base stats
     /// - Rare: `+1` to card's highest stat (ties → PWR)
     /// - Epic: `+1 PWR / +1 HP`
     /// - Legendary: `+1 PWR / +1 HP` (+ primary idea bump in `to_unit_spec`)
     pub fn effective_stats(&self, def: &CardDef) -> (i32, i32) {
+        if let Some(tok) = &self.battle_token {
+            return (tok.pwr, tok.hp);
+        }
         let (pwr, hp) = def.stats_for(self.is_true);
         match self.rarity {
             Rarity::Common => (pwr, hp),
@@ -279,13 +329,29 @@ impl CardInstance {
         }
     }
 
-    /// Converts this card instance into a deterministic battle `UnitSpec`, applying `is_true`,
-    /// `Rarity` stat bonuses, and `Legendary` `+1` primary idea number / handcrafted bump.
+    /// Converts this card instance into a deterministic battle `UnitSpec`, applying `battle_token`,
+    /// `is_true`, `Rarity` stat bonuses, and `Legendary` `+1` primary idea number / handcrafted bump.
     pub fn to_unit_spec(&self, def: &CardDef) -> UnitSpec {
+        self.to_unit_spec_with_defs(def, &[])
+    }
+
+    /// Like [`Self::to_unit_spec`], also attaching any `inherited_from` printed idea (e.g. a
+    /// surviving Lich `Skeleton`) resolved from `defs`.
+    pub fn to_unit_spec_with_defs(&self, def: &CardDef, defs: &[CardDef]) -> UnitSpec {
         let mut spec = def.unit_spec_awoken(self.is_true);
         let (pwr, hp) = self.effective_stats(def);
         spec.pwr = pwr;
         spec.hp = hp;
+        if let Some(tok) = &self.battle_token {
+            spec.strikes = tok.strikes.max(1);
+            if let Some(src_name) = &tok.inherited_from
+                && let Some(src_def) = defs.iter().find(|d| d.name == src_name.as_str())
+            {
+                let src_spec = src_def.unit_spec();
+                spec.abilities =
+                    battle::inherited(battle::printed_idea(&src_spec.abilities), src_name);
+            }
+        }
         if self.is_true {
             spec.name = format!("★ {}", def.name);
         }
@@ -478,6 +544,9 @@ pub struct ConsumableAura {
     pub id: u64,
     pub aura: AuraId,
     pub charges: Option<u32>,
+    /// True when this Aura card was forged by a unit during combat (`0 Ink` salvage).
+    #[serde(default)]
+    pub battle_created: bool,
 }
 
 impl ConsumableAura {
@@ -487,9 +556,13 @@ impl ConsumableAura {
 
     pub fn short_label(&self) -> String {
         let def = aura(self.aura);
+        let glyph = match def.kind {
+            AuraKind::Lane => '◈',
+            AuraKind::Team => '✦',
+        };
         match self.charges {
-            Some(c) => format!("◈ {} ×{c}", def.name.to_uppercase()),
-            None => format!("✦ {}", def.name.to_uppercase()),
+            Some(c) => format!("{glyph} {} ×{c}", def.name.to_uppercase()),
+            None => format!("{glyph} {}", def.name.to_uppercase()),
         }
     }
 }
@@ -600,6 +673,7 @@ impl EncounterUnit {
             fights_survived: if self.is_true { TRUE_FIGHTS_REQUIRED } else { 0 },
             is_true: self.is_true,
             print_seed: 0,
+            battle_token: None,
         };
         tmp.to_unit_spec(def)
     }
@@ -789,14 +863,49 @@ impl NodeKind {
     }
 }
 
+/// Optional added reward differentiating pure-battle nodes on the bottom-up tabletop map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum NodeBonus {
+    #[default]
+    None,
+    BonusInk(u32),
+    RareLootOdds,
+    BonusAuraOffer,
+    ExtraTrueTick,
+}
+
+impl NodeBonus {
+    pub fn short_tag(self) -> Option<String> {
+        match self {
+            NodeBonus::None => None,
+            NodeBonus::BonusInk(n) => Some(format!("+{n} Ink")),
+            NodeBonus::RareLootOdds => Some("Rare+ Loot".into()),
+            NodeBonus::BonusAuraOffer => Some("+Aura Offer".into()),
+            NodeBonus::ExtraTrueTick => Some("+2 True".into()),
+        }
+    }
+
+    pub fn detail(self) -> &'static str {
+        match self {
+            NodeBonus::None => "Standard Pick 1 of 3 card reward",
+            NodeBonus::BonusInk(_) => "Pick 1 of 3 + bonus Ink pouch",
+            NodeBonus::RareLootOdds => "Pick 1 of 3 with upgraded Rare+ odds",
+            NodeBonus::BonusAuraOffer => "Pick 1 of 3 with a guaranteed Aura offer",
+            NodeBonus::ExtraTrueTick => "Pick 1 of 3 + extra True tick for survivors",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MapNode {
     pub id: NodeId,
     /// `1..=10` (`10` = Outpost Champion).
     pub depth: u8,
-    /// Visual column `0..3` on the Parchment Map Overlay.
+    /// Visual column `0..4` on the map.
     pub col: u8,
     pub kind: NodeKind,
+    #[serde(default)]
+    pub bonus: NodeBonus,
     pub next: Vec<NodeId>,
     pub visited: bool,
 }
@@ -1126,10 +1235,19 @@ fn build_skirmish_encounter(
     let target = budget.saturating_sub(1).max(2);
     let mut pool: Vec<&CardDef> = defs
         .iter()
-        .filter(|d| !d.is_combined() && d.primary == color && u32::from(d.tier.num()) <= target)
+        .filter(|d| {
+            !d.is_combined()
+                && d.primary == color
+                && u32::from(d.tier.num()) <= target
+                // Keep Depth 1 skirmishes fair for fresh 2-pack starts (no Druid 1/3 + Thorns x2).
+                && !(depth == 1 && d.name == "Druid")
+        })
         .collect();
     if pool.is_empty() {
-        pool = defs.iter().filter(|d| !d.is_combined() && d.tier == Tier::One).collect();
+        pool = defs
+            .iter()
+            .filter(|d| !d.is_combined() && d.tier == Tier::One && !(depth == 1 && d.name == "Druid"))
+            .collect();
     }
     let mut lanes: [Vec<EncounterUnit>; LANES] = Default::default();
     let mut spent = 0u32;
@@ -1291,6 +1409,7 @@ pub fn generate_map_graph(
                     snapshot: champion.snapshot.clone(),
                     encounter: champion.board.clone(),
                 },
+                bonus: NodeBonus::None,
                 next: Vec::new(),
                 visited: false,
             });
@@ -1383,6 +1502,7 @@ pub fn generate_map_graph(
                     depth,
                     col: col as u8,
                     kind,
+                    bonus: NodeBonus::None,
                     next: Vec::new(),
                     visited: false,
                 });
@@ -1418,6 +1538,336 @@ pub fn generate_map_graph(
                 if adjacent || is_exit_gate {
                     nodes[from_id].next.push(to_id);
                 }
+            }
+        }
+    }
+
+    MapGraph {
+        route_name: "Ashen Reach".to_string(),
+        seed,
+        nodes,
+        champion,
+    }
+}
+
+/// Generates a Slay-the-Spire–style bottom-up branching tabletop map (pure battles + Exit Gates at
+/// Depths 3/6/9 + Champion at Depth 10; zero shrines, mini-packs, or events).
+///
+/// Each depth has 2–4 nodes with genuine non-crossing `1–2` outgoing paths, differentiated by
+/// difficulty (`Skirmish`, `Elite`, hidden `Shadow ?`) and `NodeBonus` rewards.
+pub fn generate_tabletop_map_graph(
+    defs: &[CardDef],
+    seed: u64,
+    champion: ChampionEncounter,
+) -> MapGraph {
+    let mut rng = SplitMix64::new(seed ^ 0x5441_424C_4550);
+    let shadows = seeded_shadow_pool(defs);
+    let colors = [
+        CardColor::Gold,
+        CardColor::Crimson,
+        CardColor::Cobalt,
+        CardColor::Emerald,
+        CardColor::Violet,
+    ];
+    let pick_distinct_colors = |count: usize, rng: &mut SplitMix64| -> Vec<CardColor> {
+        let mut pool = colors.to_vec();
+        for i in (1..pool.len()).rev() {
+            let j = rng.gen_range(i + 1);
+            pool.swap(i, j);
+        }
+        pool.truncate(count);
+        pool
+    };
+    let pick_shadow = |depth: u8, rng: &mut SplitMix64| -> NodeKind {
+        let matching: Vec<&ShadowEntry> = shadows.iter().filter(|s| s.depth == depth).collect();
+        let entry = matching[rng.gen_range(matching.len())];
+        NodeKind::Shadow {
+            snapshot: entry.snapshot.clone(),
+            encounter: entry.board.clone(),
+        }
+    };
+
+    let mut nodes: Vec<MapNode> = Vec::new();
+    let mut depth_ids: Vec<Vec<NodeId>> = Vec::with_capacity(usize::from(MAX_DEPTH));
+
+    for depth in 1..=MAX_DEPTH {
+        let mut row = Vec::new();
+        if depth == MAX_DEPTH {
+            let id = nodes.len();
+            nodes.push(MapNode {
+                id,
+                depth,
+                col: 1,
+                kind: NodeKind::Champion {
+                    champion_id: champion.id.clone(),
+                    snapshot: champion.snapshot.clone(),
+                    encounter: champion.board.clone(),
+                },
+                bonus: NodeBonus::BonusInk(25),
+                next: Vec::new(),
+                visited: false,
+            });
+            row.push(id);
+        } else {
+            // Varied row widths (2–4 nodes) so paths genuinely fork & converge:
+            // - Depth 1: 3 battles (2 distinct Skirmishes + 1 Bonus Skirmish or Hidden Shadow)
+            // - Exit Depths (3, 6, 9): 3 nodes with Exit Gate in the center (`col 1`) flanked by battles
+            // - Other Depths (2, 4, 5, 7, 8): 3 or 4 pure battles (Skirmish, Bonus Skirmish, Elite, Shadow ?)
+            let row_specs: Vec<(NodeKind, NodeBonus)> = match depth {
+                1 => {
+                    let cs = pick_distinct_colors(3, &mut rng);
+                    let bonus_pool = [
+                        NodeBonus::BonusInk(4),
+                        NodeBonus::BonusAuraOffer,
+                        NodeBonus::RareLootOdds,
+                    ];
+                    let b1 = bonus_pool[rng.gen_range(bonus_pool.len())];
+                    vec![
+                        (
+                            NodeKind::Skirmish {
+                                color: cs[0],
+                                encounter: build_skirmish_encounter(defs, cs[0], depth, &mut rng),
+                            },
+                            NodeBonus::None,
+                        ),
+                        (
+                            NodeKind::Skirmish {
+                                color: cs[1],
+                                encounter: build_skirmish_encounter(defs, cs[1], depth, &mut rng),
+                            },
+                            b1,
+                        ),
+                        (
+                            pick_shadow(depth, &mut rng),
+                            NodeBonus::BonusInk(4),
+                        ),
+                    ]
+                }
+                3 | 6 | 9 => {
+                    let cs = pick_distinct_colors(2, &mut rng);
+                    let left = if depth == 3 {
+                        (
+                            NodeKind::Elite {
+                                color: cs[0],
+                                encounter: build_elite_encounter(defs, cs[0], depth, &mut rng),
+                            },
+                            NodeBonus::BonusAuraOffer,
+                        )
+                    } else {
+                        (
+                            NodeKind::Elite {
+                                color: cs[0],
+                                encounter: build_elite_encounter(defs, cs[0], depth, &mut rng),
+                            },
+                            NodeBonus::RareLootOdds,
+                        )
+                    };
+                    let right = if depth == 6 {
+                        (
+                            NodeKind::Skirmish {
+                                color: cs[1],
+                                encounter: build_skirmish_encounter(defs, cs[1], depth, &mut rng),
+                            },
+                            NodeBonus::ExtraTrueTick,
+                        )
+                    } else {
+                        (pick_shadow(depth, &mut rng), NodeBonus::BonusInk(6))
+                    };
+                    vec![left, (NodeKind::Exit, NodeBonus::None), right]
+                }
+                _ => {
+                    let width = if depth == 2 || rng.gen_range(2) == 0 { 4 } else { 3 };
+                    let cs = pick_distinct_colors(width, &mut rng);
+                    let bonuses = [
+                        NodeBonus::BonusInk(4 + u32::from(depth)),
+                        NodeBonus::RareLootOdds,
+                        NodeBonus::BonusAuraOffer,
+                        NodeBonus::ExtraTrueTick,
+                    ];
+                    let mut out = Vec::with_capacity(width);
+                    for i in 0..width {
+                        let spec = match i {
+                            0 => (
+                                NodeKind::Skirmish {
+                                    color: cs[0],
+                                    encounter: build_skirmish_encounter(
+                                        defs, cs[0], depth, &mut rng,
+                                    ),
+                                },
+                                NodeBonus::None,
+                            ),
+                            1 => {
+                                let b = bonuses[rng.gen_range(bonuses.len())];
+                                (
+                                    NodeKind::Skirmish {
+                                        color: cs[1],
+                                        encounter: build_skirmish_encounter(
+                                            defs, cs[1], depth, &mut rng,
+                                        ),
+                                    },
+                                    b,
+                                )
+                            }
+                            2 if width == 4 => (
+                                NodeKind::Elite {
+                                    color: cs[2],
+                                    encounter: build_elite_encounter(
+                                        defs, cs[2], depth, &mut rng,
+                                    ),
+                                },
+                                NodeBonus::BonusAuraOffer,
+                            ),
+                            _ => {
+                                if depth >= 4 && rng.gen_range(2) == 0 && width == 3 {
+                                    (
+                                        NodeKind::Elite {
+                                            color: cs[i],
+                                            encounter: build_elite_encounter(
+                                                defs, cs[i], depth, &mut rng,
+                                            ),
+                                        },
+                                        NodeBonus::RareLootOdds,
+                                    )
+                                } else {
+                                    (
+                                        pick_shadow(depth, &mut rng),
+                                        NodeBonus::BonusInk(4 + u32::from(depth)),
+                                    )
+                                }
+                            }
+                        };
+                        out.push(spec);
+                    }
+                    // Shuffle column order so elites/shadows don't sit in the same rail every depth.
+                    for i in (1..out.len()).rev() {
+                        let j = rng.gen_range(i + 1);
+                        out.swap(i, j);
+                    }
+                    out
+                }
+            };
+
+            for (col, (kind, bonus)) in row_specs.into_iter().enumerate() {
+                let id = nodes.len();
+                nodes.push(MapNode {
+                    id,
+                    depth,
+                    col: col as u8,
+                    kind,
+                    bonus,
+                    next: Vec::new(),
+                    visited: false,
+                });
+                row.push(id);
+            }
+        }
+        depth_ids.push(row);
+    }
+
+    // Wire clean non-crossing Slay-the-Spire forward edges (1–2 outgoing edges per node):
+    // - Exit nodes are terminal.
+    // - Every non-Exit node connects to its nearest aligned child + optional adjacent child (no crossing).
+    // - Every child at D+1 is guaranteed at least 1 incoming parent edge.
+    // - When D+1 is an Exit depth (3, 6, 9), every node at D can reach the center Exit Gate.
+    for d in 0..(depth_ids.len() - 1) {
+        let cur_row = depth_ids[d].clone();
+        let next_row = depth_ids[d + 1].clone();
+        let next_depth = (d + 2) as u8;
+        let n_cur = cur_row.len();
+        let n_next = next_row.len();
+
+        let mut has_parent = vec![false; n_next];
+        let mut last_rightmost = 0usize;
+
+        for (ci, &from_id) in cur_row.iter().enumerate() {
+            if matches!(nodes[from_id].kind, NodeKind::Exit) {
+                continue;
+            }
+            if n_next == 1 {
+                nodes[from_id].next.push(next_row[0]);
+                has_parent[0] = true;
+                continue;
+            }
+            // Proportional column mapping so edges stay planar / non-crossing.
+            let mapped = if n_cur <= 1 {
+                0
+            } else {
+                (ci * (n_next - 1) + (n_cur - 1) / 2) / (n_cur - 1)
+            };
+            let primary = mapped.max(last_rightmost).min(n_next - 1);
+            nodes[from_id].next.push(next_row[primary]);
+            has_parent[primary] = true;
+
+            // Give ~70% of nodes a genuine 2-way fork to an adjacent forward node.
+            let want_second = rng.gen_range(10) < 7;
+            if want_second {
+                let right_cand = primary + 1;
+                let left_cand = primary.saturating_sub(1);
+                if right_cand < n_next && (rng.gen_range(2) == 0 || left_cand < last_rightmost) {
+                    if !nodes[from_id].next.contains(&next_row[right_cand]) {
+                        nodes[from_id].next.push(next_row[right_cand]);
+                        has_parent[right_cand] = true;
+                    }
+                    last_rightmost = primary;
+                } else if left_cand >= last_rightmost && left_cand != primary {
+                    if !nodes[from_id].next.contains(&next_row[left_cand]) {
+                        nodes[from_id].next.push(next_row[left_cand]);
+                        has_parent[left_cand] = true;
+                    }
+                    last_rightmost = primary;
+                } else {
+                    last_rightmost = primary;
+                }
+            } else {
+                last_rightmost = primary;
+            }
+
+            // Ensure Exit Gate is always reachable from every non-Exit node on the previous depth.
+            if EXIT_DEPTHS.contains(&next_depth)
+                && let Some((ei, &exit_id)) = next_row
+                    .iter()
+                    .enumerate()
+                    .find(|(_, id)| matches!(nodes[**id].kind, NodeKind::Exit))
+                && !nodes[from_id].next.contains(&exit_id)
+            {
+                nodes[from_id].next.push(exit_id);
+                has_parent[ei] = true;
+            }
+        }
+
+        // Guarantee no orphaned nodes in `next_row`: connect any unparented child to its nearest non-Exit parent.
+        for (ni, &to_id) in next_row.iter().enumerate() {
+            if has_parent[ni] {
+                continue;
+            }
+            let target_pos = if n_next <= 1 {
+                0.0
+            } else {
+                ni as f32 / (n_next - 1) as f32
+            };
+            if let Some(&best_from) = cur_row
+                .iter()
+                .enumerate()
+                .filter(|(_, id)| !matches!(nodes[**id].kind, NodeKind::Exit))
+                .min_by(|(a, _), (b, _)| {
+                    let pa = if n_cur <= 1 {
+                        0.0
+                    } else {
+                        *a as f32 / (n_cur - 1) as f32
+                    };
+                    let pb = if n_cur <= 1 {
+                        0.0
+                    } else {
+                        *b as f32 / (n_cur - 1) as f32
+                    };
+                    (pa - target_pos)
+                        .abs()
+                        .total_cmp(&(pb - target_pos).abs())
+                })
+                .map(|(_, id)| id)
+                && !nodes[best_from].next.contains(&to_id)
+            {
+                nodes[best_from].next.push(to_id);
             }
         }
     }
@@ -1622,6 +2072,11 @@ pub struct ExpeditionState {
     pub phase: ExpeditionPhase,
     #[serde(default)]
     pub starter_draft: Option<StarterDraft>,
+    /// Post-battle Pick-1-of-3 offers on the tabletop (`Unit` and/or `Aura` cards).
+    #[serde(default)]
+    pub reward_offers: Vec<DraftOffer>,
+    #[serde(default)]
+    pub reward_bonus_ink: u32,
     pub ink_earned: u32,
     pub nodes_cleared: u8,
     pub fights_won: u8,
@@ -1633,11 +2088,12 @@ impl ExpeditionState {
     }
 
     pub fn board_budget_used(&self, defs: &[CardDef]) -> u32 {
-        let map = defs_map(defs);
         self.board
             .iter()
             .flatten()
-            .filter_map(|c| map.get(c.card_id.as_str()).map(|d| c.effective_tier_cost(d)))
+            .filter_map(|c| {
+                find_card_or_token_def(defs, &c.card_id).map(|d| c.effective_tier_cost(&d))
+            })
             .sum()
     }
 
@@ -1654,6 +2110,11 @@ impl ExpeditionState {
 
     pub fn hand_count(&self) -> usize {
         self.hand.iter().filter(|s| s.is_some()).count()
+    }
+
+    /// Total cards in the unified tabletop hand (Units + Auras together).
+    pub fn unified_hand_count(&self) -> usize {
+        self.hand_count() + self.aura_belt.len()
     }
 
     pub fn open_hand_slots(&self) -> usize {
@@ -1783,7 +2244,7 @@ impl OutworldState {
     pub fn new_booster_opening(seed: u64) -> (Self, Vec<BoosterPack>) {
         let mut state = Self::empty(seed);
         let defs = starter_cards();
-        let map = generate_map_graph(&defs, state.rng.next_u64(), state.active_champion.clone());
+        let map = generate_tabletop_map_graph(&defs, state.rng.next_u64(), state.active_champion.clone());
         state.preview_map = map.clone();
         state.expedition = Some(ExpeditionState {
             hp: MAX_EXPEDITION_HP,
@@ -1797,6 +2258,8 @@ impl OutworldState {
             current_node: None,
             phase: ExpeditionPhase::MapChoice,
             starter_draft: None,
+            reward_offers: Vec::new(),
+            reward_bonus_ink: 0,
             ink_earned: 0,
             nodes_cleared: 0,
             fights_won: 0,
@@ -1955,6 +2418,8 @@ impl OutworldState {
                 total_rounds: 4,
                 offers,
             }),
+            reward_offers: Vec::new(),
+            reward_bonus_ink: 0,
             ink_earned: 0,
             nodes_cleared: 0,
             fights_won: 0,
@@ -2187,6 +2652,35 @@ impl OutworldState {
             fights_survived: if is_true { TRUE_FIGHTS_REQUIRED } else { 0 },
             is_true,
             print_seed,
+            battle_token: None,
+        }
+    }
+
+    pub fn mint_battle_token(
+        &mut self,
+        card_id: impl Into<String>,
+        pwr: i32,
+        hp: i32,
+        strikes: u32,
+        inherited_from: Option<String>,
+    ) -> CardInstance {
+        let id = self.next_instance_id;
+        self.next_instance_id += 1;
+        let print_seed = self.rng.next_u64();
+        CardInstance {
+            id,
+            card_id: card_id.into(),
+            rarity: Rarity::Common,
+            mark: None,
+            fights_survived: 0,
+            is_true: false,
+            print_seed,
+            battle_token: Some(BattleTokenData {
+                pwr,
+                hp,
+                strikes: strikes.max(1),
+                inherited_from,
+            }),
         }
     }
 
@@ -2197,6 +2691,18 @@ impl OutworldState {
             id,
             aura: aura_id,
             charges: aura_default_charges(aura_id),
+            battle_created: false,
+        }
+    }
+
+    pub fn mint_battle_aura(&mut self, aura_id: AuraId, charges: u32) -> ConsumableAura {
+        let id = self.next_instance_id;
+        self.next_instance_id += 1;
+        ConsumableAura {
+            id,
+            aura: aura_id,
+            charges: Some(charges),
+            battle_created: true,
         }
     }
 
@@ -2294,7 +2800,7 @@ impl OutworldState {
             .position(|c| c.id == id)
             .ok_or(OutworldError::CardNotFound(id))?;
         let card = self.stash.remove(pos);
-        let gain = card.rarity.salvage_ink();
+        let gain = card.salvage_ink();
         self.ink = self.ink.saturating_add(gain);
         Ok(gain)
     }
@@ -2421,6 +2927,8 @@ impl OutworldState {
             current_node: None,
             phase: ExpeditionPhase::MapChoice,
             starter_draft: None,
+            reward_offers: Vec::new(),
+            reward_bonus_ink: 0,
             ink_earned: 0,
             nodes_cleared: 0,
             fights_won: 0,
@@ -3044,6 +3552,7 @@ impl OutworldState {
             .ok_or(OutworldError::NotOnExpedition)?;
         match exp.phase {
             ExpeditionPhase::PostBattle(_) | ExpeditionPhase::ShrineResolved { .. } => {
+                exp.reward_offers.clear();
                 exp.phase = ExpeditionPhase::MapChoice;
                 Ok(())
             }
@@ -3051,6 +3560,730 @@ impl OutworldState {
                 "not in PostBattle or ShrineResolved",
             )),
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // Tabletop Slice 2 Rules: Shared Budget, Model 2 Persistent Auras,
+    // Surviving Battle Tokens (0 Ink), and Pick-1-of-3 Post-Battle Loot
+    // -----------------------------------------------------------------------
+
+    /// Places a Unit card from the unified tabletop hand onto `lane`, enforcing the shared
+    /// tabletop Tier Budget (Units + Auras together) and supporting persisted battle Tokens.
+    pub fn place_tabletop_unit(
+        &mut self,
+        hand_slot: usize,
+        lane: usize,
+        insert: StackEdge,
+        defs: &[CardDef],
+    ) -> Result<CardInstanceId, OutworldError> {
+        let exp = self
+            .expedition
+            .as_mut()
+            .ok_or(OutworldError::NotOnExpedition)?;
+        if !exp.phase.allows_table_arrange() {
+            return Err(OutworldError::InvalidPhase("must be in BattlePrep or MapChoice"));
+        }
+        if lane >= LANES {
+            return Err(OutworldError::InvalidLane(lane));
+        }
+        if hand_slot >= MAX_HAND_SLOTS {
+            return Err(OutworldError::HandSlotEmpty(hand_slot));
+        }
+        let card_ref = exp.hand[hand_slot]
+            .as_ref()
+            .ok_or(OutworldError::HandSlotEmpty(hand_slot))?;
+        let def = find_card_or_token_def(defs, &card_ref.card_id)
+            .ok_or_else(|| OutworldError::UnknownCard(card_ref.card_id.clone()))?;
+        let used = exp.tabletop_budget_used(defs);
+        let add = card_ref.effective_tier_cost(&def);
+        let limit = exp.tier_budget();
+        if used + add > limit {
+            return Err(OutworldError::OverTierBudget { used, add, limit });
+        }
+        let card = exp.hand[hand_slot].take().expect("checked");
+        let id = card.id;
+        match insert {
+            StackEdge::Above => exp.board[lane].push(card),
+            StackEdge::Below => exp.board[lane].insert(0, card),
+        }
+        Ok(id)
+    }
+
+    /// Arms a persistent Aura card from the unified tabletop hand onto a lane (`Some(lane)`) or
+    /// the whole team (`None`), enforcing the shared tabletop Tier Budget (`1★` Lane / `2★` Team).
+    pub fn arm_tabletop_aura(
+        &mut self,
+        belt_idx: usize,
+        lane: Option<usize>,
+        defs: &[CardDef],
+    ) -> Result<ArmedAura, OutworldError> {
+        let exp = self
+            .expedition
+            .as_mut()
+            .ok_or(OutworldError::NotOnExpedition)?;
+        if !exp.phase.allows_table_arrange() {
+            return Err(OutworldError::InvalidPhase("must be in BattlePrep or MapChoice"));
+        }
+        if belt_idx >= exp.aura_belt.len() {
+            return Err(OutworldError::InvalidBeltIndex(belt_idx));
+        }
+        let is_lane = exp.aura_belt[belt_idx].is_lane_aura();
+        let placement = match (is_lane, lane) {
+            (true, Some(l)) if l < LANES => AuraPlacement::Lane(l),
+            (true, Some(l)) => return Err(OutworldError::InvalidLane(l)),
+            (true, None) => return Err(OutworldError::AuraNeedsLane),
+            (false, None) => AuraPlacement::Team,
+            (false, Some(_)) => return Err(OutworldError::AuraIsTeamWide),
+        };
+        let used = exp.tabletop_budget_used(defs);
+        let add = aura_tier_cost(exp.aura_belt[belt_idx].aura);
+        let limit = exp.tier_budget();
+        if used + add > limit {
+            return Err(OutworldError::OverTierBudget { used, add, limit });
+        }
+        let aura = exp.aura_belt.remove(belt_idx);
+        let armed = ArmedAura { aura, placement };
+        exp.armed_auras.push(armed.clone());
+        Ok(armed)
+    }
+
+    /// Returns an armed Aura back into the unified 10-card tabletop hand.
+    pub fn unarm_tabletop_aura(&mut self, armed_idx: usize) -> Result<ConsumableAura, OutworldError> {
+        let exp = self
+            .expedition
+            .as_mut()
+            .ok_or(OutworldError::NotOnExpedition)?;
+        if !exp.phase.allows_table_arrange() {
+            return Err(OutworldError::InvalidPhase("must be in BattlePrep or MapChoice"));
+        }
+        if armed_idx >= exp.armed_auras.len() {
+            return Err(OutworldError::InvalidBeltIndex(armed_idx));
+        }
+        if exp.unified_hand_count() >= MAX_HAND_SLOTS {
+            return Err(OutworldError::HandFull);
+        }
+        let armed = exp.armed_auras.remove(armed_idx);
+        exp.aura_belt.push(armed.aura.clone());
+        Ok(armed.aura)
+    }
+
+    /// Returns a board Unit back into the unified 10-card tabletop hand.
+    pub fn return_tabletop_unit(
+        &mut self,
+        lane: usize,
+        stack_idx: usize,
+    ) -> Result<usize, OutworldError> {
+        let exp = self
+            .expedition
+            .as_mut()
+            .ok_or(OutworldError::NotOnExpedition)?;
+        if !exp.phase.allows_table_arrange() {
+            return Err(OutworldError::InvalidPhase("must be in BattlePrep or MapChoice"));
+        }
+        if lane >= LANES || stack_idx >= exp.board[lane].len() {
+            return Err(OutworldError::InvalidLane(lane));
+        }
+        if exp.unified_hand_count() >= MAX_HAND_SLOTS {
+            return Err(OutworldError::HandFull);
+        }
+        let slot = (0..MAX_HAND_SLOTS)
+            .find(|&i| exp.hand[i].is_none())
+            .ok_or(OutworldError::HandFull)?;
+        let card = exp.board[lane].remove(stack_idx);
+        exp.hand[slot] = Some(card);
+        Ok(slot)
+    }
+
+    /// Resolves the active BattlePrep node using Tabletop Slice 2 rules:
+    /// - Model 2 Auras: all 5 Auras spend charges during battle; remaining charges persist on the
+    ///   table across fights, and `0`-charge Auras shatter permanently.
+    /// - Real-card persistence: surviving battle-created Tokens (`Dragon`, `Wolf`, `Skeleton`) and
+    ///   surviving unit-forged charged Auras stay as real cards (`0 Ink` salvage).
+    /// - Over-budget overflow (against the next depth's Tier Budget) smoothly pulls excess
+    ///   battle-created cards into open unified Hand slots.
+    /// - Victory rolls **3 Pick-1-of-3 `DraftOffer`s** into `exp.reward_offers` instead of
+    ///   auto-dumping cards into Hand.
+    pub fn fight_tabletop_node(&mut self, defs: &[CardDef]) -> Result<FightReport, OutworldError> {
+        let map_defs = defs_map(defs);
+        let (
+            node_id,
+            depth,
+            encounter,
+            kind_snapshot,
+            node_bonus,
+            hp_before,
+            enemy_hp,
+            you_team,
+            armed_snapshot,
+            initial_auras,
+        ) = {
+            let exp = self
+                .expedition
+                .as_mut()
+                .ok_or(OutworldError::NotOnExpedition)?;
+            if exp.phase != ExpeditionPhase::BattlePrep {
+                return Err(OutworldError::InvalidPhase("must be in BattlePrep"));
+            }
+            if exp.board_card_count() == 0 {
+                return Err(OutworldError::EmptyBoard);
+            }
+            let used = exp.tabletop_budget_used(defs);
+            let limit = exp.tier_budget();
+            if used > limit {
+                return Err(OutworldError::OverTierBudget {
+                    used,
+                    add: 0,
+                    limit,
+                });
+            }
+            let node_id = exp
+                .current_node
+                .ok_or(OutworldError::InvalidPhase("no active node"))?;
+            let node = exp
+                .map
+                .node(node_id)
+                .ok_or(OutworldError::NodeNotReachable(node_id))?
+                .clone();
+            let encounter = node
+                .kind
+                .encounter()
+                .ok_or(OutworldError::InvalidPhase("node is not a combat encounter"))?
+                .clone();
+            let enemy_hp = encounter_enemy_hp(&node.kind);
+
+            let you_team: StackedTeam = std::array::from_fn(|l| {
+                exp.board[l]
+                    .iter()
+                    .filter_map(|c| {
+                        find_card_or_token_def(defs, &c.card_id)
+                            .map(|d| c.to_unit_spec_with_defs(&d, defs))
+                    })
+                    .collect()
+            });
+
+            let armed_snapshot = exp.armed_auras.clone();
+            let mut initial_auras: Vec<InitialAura> = armed_snapshot
+                .iter()
+                .map(|a| {
+                    let scope = match a.placement {
+                        AuraPlacement::Lane(l) => {
+                            let side = if a.aura.aura == AuraId::Hex {
+                                Side::Enemy
+                            } else {
+                                Side::You
+                            };
+                            AuraScope::Lane { side, lane: l }
+                        }
+                        AuraPlacement::Team => AuraScope::Team { side: Side::You },
+                    };
+                    let charges = a.aura.charges.or_else(|| aura_default_charges(a.aura.aura));
+                    InitialAura {
+                        scope,
+                        owner_side: Side::You,
+                        spec: engine_aura(a.aura.aura, charges, false),
+                    }
+                })
+                .collect();
+            initial_auras.extend(encounter.to_initial_enemy_auras());
+
+            (
+                node_id,
+                node.depth,
+                encounter,
+                node.kind,
+                node.bonus,
+                exp.hp,
+                enemy_hp,
+                you_team,
+                armed_snapshot,
+                initial_auras,
+            )
+        };
+
+        let initial_aura_count = initial_auras.len();
+        let enemy_team = encounter.to_stacked_team(&map_defs);
+        let battle = battle::fight_pure_with_setup(
+            &you_team,
+            &enemy_team,
+            OutworldBattleSetup {
+                battle_hp: [hp_before, enemy_hp],
+                max_battle_hp: [Some(MAX_EXPEDITION_HP), Some(enemy_hp)],
+                initial_auras,
+                ..OutworldBattleSetup::default()
+            },
+        );
+
+        let hp_after = battle.battle_hp[0].clamp(0, MAX_EXPEDITION_HP);
+        let enemy_hp_after = battle.battle_hp[1].max(0);
+
+        // Track original placed units, battle-summoned tokens, deaths, and charged aura durability.
+        let mut placed_you_ids: [Vec<UnitId>; LANES] = Default::default();
+        let mut placed_count = 0usize;
+        let mut dead_you_ids: HashSet<UnitId> = HashSet::new();
+        let mut summoned_you: Vec<(usize, UnitId, String, i32, i32, u32, Option<String>)> =
+            Vec::new();
+
+        // Track live player-owned charged Auras keyed by `(scope, aura_id)`:
+        // value = `(original_armed_aura_if_any, remaining_charges)`
+        let mut live_auras: HashMap<(AuraScope, AuraId), (Option<ConsumableAura>, u32)> =
+            HashMap::new();
+        for a in &armed_snapshot {
+            let scope = match a.placement {
+                AuraPlacement::Lane(l) => {
+                    let side = if a.aura.aura == AuraId::Hex {
+                        Side::Enemy
+                    } else {
+                        Side::You
+                    };
+                    AuraScope::Lane { side, lane: l }
+                }
+                AuraPlacement::Team => AuraScope::Team { side: Side::You },
+            };
+            let ch = a
+                .aura
+                .charges
+                .or_else(|| aura_default_charges(a.aura.aura))
+                .unwrap_or(1);
+            live_auras.insert((scope, a.aura.aura), (Some(a.aura.clone()), ch));
+        }
+
+        let setup_auras_end = battle
+            .events
+            .iter()
+            .take_while(|e| matches!(e, BattleEvent::Placed { .. }))
+            .count()
+            + initial_aura_count;
+
+        for (ev_idx, ev) in battle.events.iter().enumerate() {
+            match ev {
+                BattleEvent::Placed { unit, .. } => {
+                    placed_count += 1;
+                    if unit.side == Side::You {
+                        placed_you_ids[unit.lane].push(unit.id);
+                    }
+                }
+                BattleEvent::Summoned {
+                    unit,
+                    pwr,
+                    hp,
+                    inherited_from,
+                    strikes,
+                    ..
+                } if unit.side == Side::You => {
+                    summoned_you.push((
+                        unit.lane,
+                        unit.id,
+                        unit.name.clone(),
+                        *pwr,
+                        *hp,
+                        *strikes,
+                        inherited_from.clone(),
+                    ));
+                }
+                BattleEvent::Died { unit, .. } if unit.side == Side::You => {
+                    dead_you_ids.insert(unit.id);
+                }
+                BattleEvent::AuraAdded {
+                    scope,
+                    aura: name,
+                    charges_after,
+                    ..
+                } if ev_idx >= setup_auras_end => {
+                    if let Some(adef) = aura_named(name)
+                        && let Some(rem) = *charges_after
+                    {
+                        if let Some(entry) = live_auras.get_mut(&(*scope, adef.id)) {
+                            entry.1 = rem;
+                        } else if rem > 0
+                            && matches!(
+                                scope,
+                                AuraScope::Lane {
+                                    side: Side::You,
+                                    ..
+                                } | AuraScope::Team { side: Side::You }
+                            )
+                            && adef.id != AuraId::Hex
+                        {
+                            live_auras.insert((*scope, adef.id), (None, rem));
+                        }
+                    }
+                }
+                BattleEvent::AuraUsed {
+                    scope,
+                    aura: name,
+                    charges_after,
+                    ..
+                } => {
+                    if let Some(adef) = aura_named(name)
+                        && let Some(entry) = live_auras.get_mut(&(*scope, adef.id))
+                        && let Some(rem) = *charges_after
+                    {
+                        entry.1 = rem;
+                    }
+                }
+                BattleEvent::AuraSpent { scope, aura: name } => {
+                    if let Some(adef) = aura_named(name) {
+                        live_auras.remove(&(*scope, adef.id));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let _ = placed_count;
+
+        let wiped = hp_after <= 0;
+        let mut survivors = Vec::new();
+        let mut survivor_cards = Vec::new();
+        let mut destroyed = Vec::new();
+        let mut newly_true = Vec::new();
+
+        if wiped {
+            let exp = self.expedition.take().expect("checked");
+            let mut lost = 0usize;
+            for lane in exp.board {
+                for c in lane {
+                    destroyed.push(c);
+                    lost += 1;
+                }
+            }
+            let mut safe_rescued = None;
+            for (slot_idx, slot) in exp.hand.into_iter().enumerate() {
+                if let Some(card) = slot {
+                    if slot_idx == SAFE_SLOT_INDEX {
+                        self.stash.push(card.clone());
+                        safe_rescued = Some(card);
+                    } else {
+                        destroyed.push(card);
+                        lost += 1;
+                    }
+                }
+            }
+            self.last_wipe = Some(WipeSummary {
+                depth,
+                encounter_name: encounter.name.clone(),
+                cards_lost: lost,
+                safe_slot_rescued: safe_rescued.clone(),
+            });
+            let next_seed = self.rng.next_u64();
+            self.preview_map =
+                generate_tabletop_map_graph(defs, next_seed, self.active_champion.clone());
+
+            return Ok(FightReport {
+                depth,
+                node_id,
+                encounter_name: encounter.name,
+                outcome: battle.outcome,
+                rounds: battle.rounds,
+                hp_before,
+                hp_after: 0,
+                enemy_hp_after,
+                survivors,
+                survivor_cards,
+                destroyed,
+                newly_true,
+                loot_added: Vec::new(),
+                loot_overflow: Vec::new(),
+                bonus_ink: 0,
+                bonus_aura: None,
+                auras_burned: armed_snapshot.len(),
+                wiped: true,
+                safe_slot_rescued: safe_rescued,
+                battle,
+            });
+        }
+
+        // Mint surviving battle-created Tokens and surviving unit-forged Auras before borrowing `exp`.
+        let mut surviving_tokens_by_lane: [Vec<CardInstance>; LANES] = Default::default();
+        for (lane, uid, name, pwr, hp, strikes, inherited_from) in summoned_you {
+            if !dead_you_ids.contains(&uid) && lane < LANES {
+                let tok = self.mint_battle_token(name, pwr, hp, strikes, inherited_from);
+                surviving_tokens_by_lane[lane].push(tok);
+            }
+        }
+
+        let mut surviving_armed_auras: Vec<ArmedAura> = Vec::new();
+        // Preserve original armed order first, then any newly forged battle auras in lane order.
+        let mut consumed_keys: HashSet<(AuraScope, AuraId)> = HashSet::new();
+        for a in &armed_snapshot {
+            let scope = match a.placement {
+                AuraPlacement::Lane(l) => {
+                    let side = if a.aura.aura == AuraId::Hex {
+                        Side::Enemy
+                    } else {
+                        Side::You
+                    };
+                    AuraScope::Lane { side, lane: l }
+                }
+                AuraPlacement::Team => AuraScope::Team { side: Side::You },
+            };
+            if let Some((Some(mut orig), rem)) = live_auras.get(&(scope, a.aura.aura)).cloned()
+                && rem > 0
+            {
+                orig.charges = Some(rem);
+                surviving_armed_auras.push(ArmedAura {
+                    aura: orig,
+                    placement: a.placement,
+                });
+                consumed_keys.insert((scope, a.aura.aura));
+            }
+        }
+        let mut forged_entries: Vec<((AuraScope, AuraId), u32)> = live_auras
+            .into_iter()
+            .filter(|(k, (_, rem))| *rem > 0 && !consumed_keys.contains(k))
+            .map(|(k, (_, rem))| (k, rem))
+            .collect();
+        forged_entries.sort_by_key(|((scope, aid), _)| {
+            let lane_key = match scope {
+                AuraScope::Lane { lane, .. } => *lane,
+                AuraScope::Team { .. } => LANES,
+            };
+            (lane_key, *aid as u8)
+        });
+        for ((scope, aid), rem) in forged_entries {
+            let placement = match scope {
+                AuraScope::Lane { lane, .. } => AuraPlacement::Lane(lane),
+                AuraScope::Team { .. } => AuraPlacement::Team,
+            };
+            let minted = self.mint_battle_aura(aid, rem);
+            surviving_armed_auras.push(ArmedAura {
+                aura: minted,
+                placement,
+            });
+        }
+
+        let auras_burned = armed_snapshot.len().saturating_sub(
+            surviving_armed_auras
+                .iter()
+                .filter(|a| !a.aura.battle_created)
+                .count(),
+        );
+
+        let mut true_ticks = match kind_snapshot {
+            NodeKind::Elite { .. } => ELITE_TRUE_TICKS,
+            _ => NORMAL_TRUE_TICKS,
+        };
+        if node_bonus == NodeBonus::ExtraTrueTick {
+            true_ticks = true_ticks.saturating_add(1);
+        }
+
+        // Apply survivors + surviving battle tokens + surviving persistent auras.
+        let next_budget = depth_tier_budget((depth + 1).min(MAX_DEPTH));
+        {
+            let exp = self.expedition.as_mut().expect("checked");
+            exp.hp = hp_after;
+            for (lane, lane_ids) in placed_you_ids.iter().enumerate() {
+                let prev = std::mem::take(&mut exp.board[lane]);
+                for (idx, mut card) in prev.into_iter().enumerate() {
+                    let unit_id = lane_ids.get(idx).copied();
+                    let died = unit_id.is_some_and(|uid| dead_you_ids.contains(&uid));
+                    if died {
+                        destroyed.push(card);
+                    } else {
+                        if let Some(def) = find_card_or_token_def(defs, &card.card_id)
+                            && !card.is_battle_created()
+                            && card.record_survival(&def, true_ticks)
+                        {
+                            newly_true.push(card.id);
+                        }
+                        survivors.push(card.id);
+                        survivor_cards.push(card.clone());
+                        exp.board[lane].push(card);
+                    }
+                }
+                for tok in surviving_tokens_by_lane[lane].drain(..) {
+                    survivors.push(tok.id);
+                    survivor_cards.push(tok.clone());
+                    exp.board[lane].push(tok);
+                }
+            }
+            exp.armed_auras = surviving_armed_auras;
+
+            // If surviving battle-created tokens/auras push us over the next depth's Tier Budget,
+            // smoothly pull excess battle-created cards into open unified Hand slots.
+            while exp.tabletop_budget_used(defs) > next_budget {
+                let mut moved = false;
+                // Prefer pulling battle-created tokens back to hand first, then battle-created auras.
+                'lanes: for lane in (0..LANES).rev() {
+                    if let Some(pos) = exp.board[lane].iter().rposition(|c| c.is_battle_created()) {
+                        let tok = exp.board[lane].remove(pos);
+                        if exp.unified_hand_count() < MAX_HAND_SLOTS {
+                            let _ = exp.push_loot_into_hand(tok);
+                        }
+                        moved = true;
+                        break 'lanes;
+                    }
+                }
+                if !moved
+                    && let Some(pos) = exp
+                        .armed_auras
+                        .iter()
+                        .rposition(|a| a.aura.battle_created)
+                {
+                    let a = exp.armed_auras.remove(pos);
+                    if exp.unified_hand_count() < MAX_HAND_SLOTS {
+                        exp.aura_belt.push(a.aura);
+                    }
+                    moved = true;
+                }
+                if !moved {
+                    break;
+                }
+            }
+
+            exp.nodes_cleared += 1;
+            if battle.outcome == Outcome::Victory {
+                exp.fights_won += 1;
+            }
+        }
+
+        // Roll Pick-1-of-3 post-battle offers + bonus Ink.
+        let mut bonus_ink = 0u32;
+        if battle.outcome != Outcome::Defeat
+            && let Some(base_odds) = kind_snapshot.drop_odds()
+        {
+            let preferred_color = match kind_snapshot {
+                NodeKind::Skirmish { color, .. } | NodeKind::Elite { color, .. } => Some(color),
+                _ => None,
+            };
+            let base_ink = match kind_snapshot {
+                NodeKind::Skirmish { .. } => 2,
+                NodeKind::Shadow { .. } => 4,
+                NodeKind::Elite { .. } => 4,
+                NodeKind::Champion { .. } => 25,
+                NodeKind::Shrine { .. } | NodeKind::Exit => 0,
+            };
+            let extra_ink = match node_bonus {
+                NodeBonus::BonusInk(n) => n,
+                _ => 0,
+            };
+            bonus_ink = base_ink + extra_ink;
+
+            let odds = if node_bonus == NodeBonus::RareLootOdds {
+                DropOdds {
+                    common_bps: base_odds.common_bps.saturating_sub(2500),
+                    rare_bps: base_odds.rare_bps + 2000,
+                    epic_bps: base_odds.epic_bps + 400,
+                    legendary_bps: base_odds.legendary_bps + 100,
+                }
+            } else {
+                base_odds
+            };
+
+            let guarantee_aura = matches!(kind_snapshot, NodeKind::Elite { .. })
+                || node_bonus == NodeBonus::BonusAuraOffer
+                || self.rng.gen_range(10) < 4;
+
+            let mut offers: Vec<DraftOffer> = Vec::with_capacity(3);
+            let mut seen_names: Vec<String> = Vec::new();
+            let unit_slots = if guarantee_aura { 2 } else { 3 };
+            for _ in 0..unit_slots {
+                let mut picked = self.roll_card_drop(defs, odds, preferred_color);
+                for _retry in 0..6 {
+                    if !seen_names.contains(&picked.card_id) {
+                        break;
+                    }
+                    picked = self.roll_card_drop(defs, odds, preferred_color);
+                }
+                seen_names.push(picked.card_id.clone());
+                offers.push(DraftOffer::Unit(picked));
+            }
+            if guarantee_aura {
+                let all_auras = [
+                    AuraId::Shield,
+                    AuraId::Thorns,
+                    AuraId::Hex,
+                    AuraId::Armor,
+                    AuraId::Vengeance,
+                ];
+                let aid = all_auras[self.rng.gen_range(all_auras.len())];
+                offers.push(DraftOffer::Aura(self.mint_aura(aid)));
+            }
+
+            let exp = self.expedition.as_mut().expect("checked");
+            exp.ink_earned = exp.ink_earned.saturating_add(bonus_ink);
+            exp.reward_offers = offers;
+            exp.reward_bonus_ink = bonus_ink;
+        }
+
+        let report = FightReport {
+            depth,
+            node_id,
+            encounter_name: encounter.name,
+            outcome: battle.outcome,
+            rounds: battle.rounds,
+            hp_before,
+            hp_after,
+            enemy_hp_after,
+            survivors,
+            survivor_cards,
+            destroyed,
+            newly_true,
+            loot_added: Vec::new(),
+            loot_overflow: Vec::new(),
+            bonus_ink,
+            bonus_aura: None,
+            auras_burned,
+            wiped: false,
+            safe_slot_rescued: None,
+            battle,
+        };
+
+        if matches!(kind_snapshot, NodeKind::Champion { .. }) && report.outcome == Outcome::Victory {
+            self.complete_extraction(true)?;
+            return Ok(report);
+        }
+
+        if let Some(exp) = self.expedition.as_mut() {
+            exp.phase = ExpeditionPhase::PostBattle(Box::new(report.clone()));
+        }
+        Ok(report)
+    }
+
+    /// Claims one of the 3 post-battle `DraftOffer` cards into the unified 10-card tabletop hand
+    /// and transitions back to `MapChoice`.
+    pub fn claim_tabletop_reward(&mut self, offer_idx: usize) -> Result<DraftOffer, OutworldError> {
+        let exp = self
+            .expedition
+            .as_mut()
+            .ok_or(OutworldError::NotOnExpedition)?;
+        if !matches!(exp.phase, ExpeditionPhase::PostBattle(_)) {
+            return Err(OutworldError::InvalidPhase("not in PostBattle"));
+        }
+        if offer_idx >= exp.reward_offers.len() {
+            return Err(OutworldError::InvalidBeltIndex(offer_idx));
+        }
+        if exp.unified_hand_count() >= MAX_HAND_SLOTS {
+            return Err(OutworldError::HandFull);
+        }
+        let chosen = exp.reward_offers.remove(offer_idx);
+        match &chosen {
+            DraftOffer::Unit(card) => {
+                exp.push_loot_into_hand(card.clone())
+                    .map_err(|_| OutworldError::HandFull)?;
+            }
+            DraftOffer::Aura(a) => {
+                exp.aura_belt.push(a.clone());
+            }
+        }
+        exp.reward_offers.clear();
+        exp.depth = (exp.depth + 1).min(MAX_DEPTH);
+        exp.phase = ExpeditionPhase::MapChoice;
+        Ok(chosen)
+    }
+
+    /// Skips the post-battle Pick-1-of-3 loot (e.g. when hand is full) and returns to `MapChoice`.
+    pub fn skip_tabletop_reward(&mut self) -> Result<(), OutworldError> {
+        let exp = self
+            .expedition
+            .as_mut()
+            .ok_or(OutworldError::NotOnExpedition)?;
+        if !matches!(exp.phase, ExpeditionPhase::PostBattle(_)) {
+            return Err(OutworldError::InvalidPhase("not in PostBattle"));
+        }
+        exp.reward_offers.clear();
+        exp.depth = (exp.depth + 1).min(MAX_DEPTH);
+        exp.phase = ExpeditionPhase::MapChoice;
+        Ok(())
     }
 
     /// Banks every card currently on Board + Hand (plus earned Ink and remaining Belt Auras)
@@ -3167,6 +4400,7 @@ mod tests {
             fights_survived: 0,
             is_true,
             print_seed: 7,
+            battle_token: None,
         };
         assert_eq!(make(Rarity::Common, false).effective_stats(knight), (1, 2));
         // Rare: +1 to highest stat (HP=2 > PWR=1 -> 1/3).
@@ -3191,6 +4425,7 @@ mod tests {
             fights_survived: 0,
             is_true: false,
             print_seed: 9,
+            battle_token: None,
         };
         assert_eq!(rare_archer.effective_stats(archer), (3, 2));
 
@@ -3204,6 +4439,7 @@ mod tests {
             fights_survived: 0,
             is_true: false,
             print_seed: 11,
+            battle_token: None,
         };
         let dw_spec = leg_dw.to_unit_spec(dw);
         assert_eq!((dw_spec.pwr, dw_spec.hp, dw_spec.strikes), (2, 3, 3));
@@ -3218,6 +4454,7 @@ mod tests {
             fights_survived: 0,
             is_true: false,
             print_seed: 13,
+            battle_token: None,
         };
         let lich_spec = leg_lich.to_unit_spec(lich);
         match &lich_spec.abilities[0].effect {
@@ -3235,6 +4472,7 @@ mod tests {
                 fights_survived: 0,
                 is_true: false,
                 print_seed: 42,
+                battle_token: None,
             };
             let spec = inst.to_unit_spec(def);
             assert_eq!((spec.pwr, spec.hp), (def.pwr as i32 + 1, def.hp as i32 + 1));
@@ -3255,6 +4493,7 @@ mod tests {
             fights_survived: 0,
             is_true: false,
             print_seed: 1,
+            battle_token: None,
         };
         assert_eq!(frugal("Knight").effective_tier_cost(knight), 1);
         assert_eq!(frugal("Reaper").effective_tier_cost(reaper), 1);
@@ -3273,6 +4512,7 @@ mod tests {
             fights_survived: 0,
             is_true: false,
             print_seed: 1,
+            battle_token: None,
         };
         assert!(!c.record_survival(knight, NORMAL_TRUE_TICKS));
         assert_eq!(c.fights_survived, 1);
@@ -3922,6 +5162,7 @@ mod tests {
             fights_survived: 0,
             is_true: false,
             print_seed: 1,
+            battle_token: None,
         }
         .to_unit_spec(map["Squire"]);
 
@@ -3987,6 +5228,7 @@ mod tests {
             fights_survived: 0,
             is_true: false,
             print_seed: 2,
+            battle_token: None,
         }
         .to_unit_spec(map["Squire"]);
         let foe = battle::UnitSpec::new("TargetDummy", 5, 6);
@@ -4028,6 +5270,7 @@ mod tests {
             fights_survived: 0,
             is_true: false,
             print_seed: 3,
+            battle_token: None,
         }
         .to_unit_spec(map["Squire"]);
         vol_self = vol_self.with(battle::Trigger::StartOfBattle, battle::Effect::DestroySelf);
@@ -4063,6 +5306,7 @@ mod tests {
             fights_survived: 0,
             is_true: false,
             print_seed: 4,
+            battle_token: None,
         }
         .to_unit_spec(map["Archer"]);
 
@@ -4244,5 +5488,203 @@ mod tests {
             .unwrap();
         st.arm_belt_aura(team_idx, None).unwrap();
         assert_eq!(st.expedition.as_ref().unwrap().tabletop_budget_used(&defs), 3);
+    }
+
+    #[test]
+    fn tabletop_map_is_battles_only_branching_and_depth1_excludes_druid() {
+        let defs = starter_cards();
+        let champs = seeded_champion_pool(&defs);
+        for seed in [1u64, 42, 0xA2E4_0105, 0xDEAD_BEEF] {
+            let map = generate_tabletop_map_graph(&defs, seed, champs[0].clone());
+            // Zero shrines anywhere on the tabletop map
+            assert!(
+                !map.nodes
+                    .iter()
+                    .any(|n| matches!(n.kind, NodeKind::Shrine { .. })),
+                "tabletop map must contain zero shrines"
+            );
+            // Depth 1 skirmishes exclude Druid
+            for n in map.nodes_at_depth(1) {
+                if let NodeKind::Skirmish { encounter, .. } = &n.kind {
+                    for u in encounter.lanes.iter().flatten() {
+                        assert_ne!(u.card_id, "Druid", "Depth 1 skirmish must exclude Druid");
+                    }
+                }
+            }
+            // Every depth 1..9 has 2..=4 nodes and every depth 2..=10 node has >=1 incoming parent
+            for d in 1..=9 {
+                let row = map.nodes_at_depth(d);
+                assert!((2..=4).contains(&row.len()), "depth {d} width={}", row.len());
+                for n in &row {
+                    if !matches!(n.kind, NodeKind::Exit) {
+                        assert!(!n.next.is_empty(), "non-exit node {} at depth {d} must connect forward", n.id);
+                    }
+                }
+            }
+            for d in 2..=10 {
+                for target in map.nodes_at_depth(d) {
+                    let has_parent = map
+                        .nodes_at_depth(d - 1)
+                        .iter()
+                        .any(|p| p.next.contains(&target.id));
+                    assert!(has_parent, "node {} at depth {d} must be reachable", target.id);
+                }
+            }
+            // Exit Gates at 3, 6, 9 are reachable from every non-exit node at D-1
+            for exit_d in EXIT_DEPTHS {
+                let exit_node = map
+                    .nodes_at_depth(exit_d)
+                    .into_iter()
+                    .find(|n| matches!(n.kind, NodeKind::Exit))
+                    .expect("exit gate exists");
+                for p in map.nodes_at_depth(exit_d - 1) {
+                    if !matches!(p.kind, NodeKind::Exit) {
+                        assert!(p.next.contains(&exit_node.id));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tabletop_model2_auras_carry_remaining_charges_and_shatter_at_zero() {
+        let defs = all_playable_defs();
+        let (mut st, packs) = OutworldState::new_booster_opening(0x1111);
+        for p in packs {
+            let _ = st.claim_booster_pack(p);
+        }
+        assert_eq!(st.mint_aura(AuraId::Vengeance).charges, Some(3));
+        assert_eq!(st.mint_aura(AuraId::Shield).charges, Some(2));
+
+        // Model 2 Team Aura test: Berserker (2/2, 1★) + ✦ ARMOR ×4 (2★) = 3★ budget.
+        // Against Rare Berserker (3/2? No, make Enemy Rare Squire 2/2 or Champion? Use Archer/Vampire):
+        // Berserker (Rare -> 3/2? Common is 2/2, Epic is 3/3!).
+        // Put Epic Berserker (3/3, 1★) + ✦ ARMOR ×4 (2★) vs Enemy Rare Archer (3/2) + Common Archer (2/2)
+        // Wait: Epic Knight (3/4, 1★) vs Enemy Epic Berserker (3/3):
+        // Better yet: Epic Squire (2/3, 1★) + ✦ ARMOR ×4 (2★) vs Enemy Common Berserker (2/2):
+        // - R1: Squire hits Berserker (2->0? No, 2 dmg kills 2/2).
+        // Put Common Squire (1/2 -> Rare 1/3, or Epic 2/3) vs Enemy Rare Berserker (3/2? No, Epic Squire 2/3 vs Enemy Epic Squire 2/3):
+        // - R1: You hits Enemy (3->1); Enemy hits You (2->1 via Armor 4->3), You HP 3->2.
+        // - R2: Enemy hits You (2->1 via Armor 3->2), You HP 2->1; You kills Enemy!
+        // -> Armor carries over into Depth 2 with ×2 charges!
+        // Fight #2 against same Enemy Epic Squire -> Armor takes 2 more hits (2->1->0) and shatters permanently!
+        let sq = st.mint_card("Squire", Rarity::Epic, None, false);
+        let armor = st.mint_aura(AuraId::Armor);
+        let armor_id = armor.id;
+        assert_eq!(armor.charges, Some(4));
+
+        let d1_id = st.expedition.as_ref().unwrap().reachable_nodes()[0];
+        st.choose_node(d1_id).unwrap();
+        {
+            let exp = st.expedition.as_mut().unwrap();
+            exp.hand[8] = None;
+            exp.hand[7] = None;
+            exp.board = Default::default();
+            exp.armed_auras.clear();
+            exp.board[0].push(sq);
+            exp.armed_auras.push(ArmedAura {
+                aura: armor,
+                placement: AuraPlacement::Team,
+            });
+            exp.map.nodes[d1_id].kind = NodeKind::Skirmish {
+                color: CardColor::Gold,
+                encounter: EncounterBoard {
+                    name: "Training Dummy".into(),
+                    subtitle: "1★".into(),
+                    lanes: [
+                        vec![eu("Squire", Rarity::Epic, None, false)],
+                        vec![],
+                        vec![],
+                        vec![],
+                        vec![],
+                    ],
+                    auras: vec![],
+                },
+            };
+        }
+        let report = st.fight_tabletop_node(&defs).unwrap();
+        assert_eq!(report.outcome, Outcome::Victory);
+        let exp = st.expedition.as_ref().unwrap();
+        // ✦ ARMOR started at ×4, reduced 2 strikes -> persists with ×2 charges and same id!
+        assert_eq!(exp.armed_auras.len(), 1);
+        assert_eq!(exp.armed_auras[0].aura.id, armor_id);
+        assert_eq!(exp.armed_auras[0].aura.charges, Some(2));
+        // Pick 1 of 3 offers rolled!
+        assert_eq!(exp.reward_offers.len(), 3);
+        let before_hand = exp.unified_hand_count();
+        st.claim_tabletop_reward(0).unwrap();
+        assert_eq!(st.expedition.as_ref().unwrap().phase, ExpeditionPhase::MapChoice);
+        assert_eq!(st.expedition.as_ref().unwrap().unified_hand_count(), before_hand + 1);
+
+        // Fight #2 with the carried-over ✦ ARMOR ×2: reducing 2 more strikes shatters it permanently at 0!
+        let d2_id = st.expedition.as_ref().unwrap().reachable_nodes()[0];
+        st.choose_node(d2_id).unwrap();
+        {
+            let exp = st.expedition.as_mut().unwrap();
+            exp.map.nodes[d2_id].kind = NodeKind::Skirmish {
+                color: CardColor::Gold,
+                encounter: EncounterBoard {
+                    name: "Training Dummy 2".into(),
+                    subtitle: "1★".into(),
+                    lanes: [
+                        vec![eu("Squire", Rarity::Epic, None, false)],
+                        vec![],
+                        vec![],
+                        vec![],
+                        vec![],
+                    ],
+                    auras: vec![],
+                },
+            };
+        }
+        let report2 = st.fight_tabletop_node(&defs).unwrap();
+        assert_eq!(report2.outcome, Outcome::Victory);
+        assert!(
+            st.expedition.as_ref().unwrap().armed_auras.is_empty(),
+            "✦ ARMOR ×2 must shatter permanently at 0 charges"
+        );
+    }
+
+    #[test]
+    fn tabletop_surviving_tokens_persist_as_real_cards_with_zero_ink_salvage() {
+        let defs = all_playable_defs();
+        let (mut st, _) = OutworldState::new_booster_opening(0x2222);
+        let egg = st.mint_card("Dragon Egg", Rarity::Common, None, false);
+        let knight = st.mint_card("Knight", Rarity::Common, None, false);
+        let d1_id = st.expedition.as_ref().unwrap().reachable_nodes()[0];
+        st.choose_node(d1_id).unwrap();
+        {
+            let exp = st.expedition.as_mut().unwrap();
+            exp.board[0].push(egg);
+            exp.board[1].push(knight);
+            // Enemy Squire (1/2) cracks Dragon Egg (0/2) on Round 2 -> hatches 3/2 Dragon -> Dragon kills Squire and survives!
+            exp.map.nodes[d1_id].kind = NodeKind::Skirmish {
+                color: CardColor::Crimson,
+                encounter: EncounterBoard {
+                    name: "Egg Cracker".into(),
+                    subtitle: "1★".into(),
+                    lanes: [
+                        vec![eu("Squire", Rarity::Common, None, false)],
+                        vec![],
+                        vec![],
+                        vec![],
+                        vec![],
+                    ],
+                    auras: vec![],
+                },
+            };
+        }
+        let report = st.fight_tabletop_node(&defs).unwrap();
+        assert_eq!(report.outcome, Outcome::Victory);
+        let exp = st.expedition.as_ref().unwrap();
+        // Surviving Dragon token is now a real physical card in lane 0 with 0 Ink salvage!
+        let dragon = exp.board[0]
+            .iter()
+            .find(|c| c.card_id == "Dragon")
+            .expect("surviving Dragon token must persist as a real card on board");
+        assert!(dragon.is_battle_created());
+        assert_eq!(dragon.salvage_ink(), 0);
+        let tok_def = find_card_or_token_def(&defs, "Dragon").unwrap();
+        assert_eq!(dragon.effective_stats(&tok_def), (3, 2));
     }
 }

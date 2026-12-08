@@ -1,26 +1,23 @@
-//! Physical 3D Tabletop (`src/tabletop/mod.rs`) — Slice 1.5.
+//! Physical 3D Tabletop (`src/tabletop/mod.rs`) — Slice 2.
 //!
-//! Clean 2-stage flow on one continuous 16:9 3D walnut table (`CardSurfaceMaterial`, `DeskMaterial`,
-//! `ShadowMaterial`, `SocketMaterial`, `TabletopCamera`):
+//! One continuous 16:9 3D walnut table (`CardSurfaceMaterial`, `DeskMaterial`, `ShadowMaterial`,
+//! `SocketMaterial`, `TabletopCamera`) across the full core gameplay loop:
 //!
-//! 1. **Booster Opening Stage** (quiet walnut table — zero empty board sockets):
-//!    - Fresh start puts **2 sealed 3D Booster Packs** (`4 Units + 1 Aura` each = 10 starter cards)
-//!      on the desk with crisp `Open Pack` buttons (click/drag pack or click button to rip open).
-//!    - 5 face-down 3D cards deal across the table showing our archival brass card back; click or
-//!      sweep across them (or press `Flip All`) to perform a real 3D Y-axis card flip, inspect any
-//!      revealed card in 3D zoom (with related Aura/Token cards right beside it!), then click
-//!      `Add to Hand` / `Start Expedition`.
-//! 2. **Expedition Table** (board always visible & live):
-//!    - **One Unified Fanned 3D Hand** (Units + Auras together, no separate Aura Stack box) with
-//!      rock-steady bottom-column hover hit-testing (zero edge oscillation).
-//!    - **5-Lane Board** with upward-peeking buried Units (`Name + PWR/HP`) and downward-peeking
-//!      bottom-titled Lane Auras (`◈ NAME ×N`) ALWAYS tucked into the lower aura lip below the lane
-//!      socket (never sitting inside an empty unit slot).
-//!    - **Team Auras (`✦`)**: zero empty boxes at rest; dragging a Team Aura anywhere over your
-//!      5-lane row lights up all 5 sockets as one team and pins it cleanly to the row's left edge.
-//!    - **3D Click-to-Zoom** glides the card to center with interactive 3D tilt, slides **related
-//!      3D Aura / Token cards** right beside it (e.g. `Hexer` → `◈ HEX`, `Dragon Egg` → `Dragon 3/2`),
-//!      and shows a contextual action button underneath.
+//! 1. **Booster Opening** (`PacksSealed` → `PackRevealing`): 2 sealed 3D packs (`4 Units + 1 Aura`
+//!    each = 10 cards) with real 3D Y-axis card flips.
+//! 2. **Bottom-Up Fogged Map** (`MapSelecting`): 3-depth Slay-the-Spire horizon in the top half
+//!    above your always-live 5-lane board & 10-card unified hand; hover inspects difficulty & bonus
+//!    (no enemy unit spoilers); click commits & deals enemy 3D cards onto the top 5 lanes.
+//! 3. **Battle Prep & Physical 3D Flying-Card Battle** (`BattlePrep` → `BattlePlaying`): counter-
+//!    arrange Units & Model-2 persistent Auras, press `Fight` (`1× / 2×`), watch real 3D cards fly
+//!    across the midline, collide with hit-flash & recoil, update live PWR/HP & Aura `×N` charges,
+//!    shatter at `0`, and keep surviving battle-created Tokens & charged Auras on the table.
+//! 4. **Post-Battle Pick 1 of 3** (`LootPicking`): 3 real 3D Loot cards on the top half (`Pick`
+//!    buttons or drag-to-hand) → returns to the bottom-up fogged map 1 depth higher (or clean
+//!    Extraction / Wipe summary in `RunFinished`).
+
+mod battle_anim;
+mod map_ui;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -33,16 +30,21 @@ use bevy::{
 };
 
 use crate::{
-    card_ui::{CardArtEngine, CardFonts},
-    cards::{AuraId, AuraKind, CardDef, Effect, Token, aura, starter_cards, token_card},
+    battle::{AuraScope, Side},
+    card_ui::{CardArtEngine, CardFonts, CardPrintStyle, CopiedIdea},
+    cards::{AuraId, AuraKind, CardDef, Effect, Token, aura, token_card},
     layout::{self, CAM_Z, DESIGN_H, DESIGN_W, LANES, LANE_H, LANE_W, PX_PER_UNIT, to_world_at},
     materials::{CardSurfaceMaterial, DeskMaterial, ShadowMaterial, SocketMaterial},
     outworld::{
-        AuraPlacement, BoosterPack, CardInstance, CardInstanceId, CardMark, DraftOffer,
-        OutworldState, Rarity, StackEdge, aura_tier_cost,
+        AuraPlacement, BoosterPack, CardInstance, CardInstanceId, CardMark, DraftOffer, NodeId,
+        NodeKind, OutworldState, Rarity, StackEdge, all_playable_defs, aura_default_charges,
+        aura_tier_cost, encounter_enemy_hp,
     },
     outworld_ui::AppMode,
 };
+
+use battle_anim::{BattlePlayback, enemy_aura_instance_id, enemy_unit_instance_id};
+use map_ui::{MapNodeHoverTarget, spawn_bottom_up_map, spawn_run_summary_card};
 
 // ---------------------------------------------------------------------------
 // 3D Geometry & Tabletop Layout Constants (1920×1080 Design Space)
@@ -78,7 +80,18 @@ const LANE_XS: [f32; LANES] = [460.0, 710.0, 960.0, 1210.0, 1460.0];
 /// Active Team Auras pin cleanly to the left edge of your 5-lane row (no empty box when none active)
 const TEAM_FLANK_X: f32 = 198.0;
 const TEAM_FLANK_Y: f32 = 595.0;
+const ENEMY_TEAM_FLANK_Y: f32 = 232.0;
 const TEAM_FLANK_SCALE: f32 = 0.80;
+
+/// Post-battle Pick-1-of-3 Loot cards in the top half of the walnut table
+const LOOT_XS: [f32; 3] = [640.0, 960.0, 1280.0];
+const LOOT_Y: f32 = 192.0;
+const LOOT_SCALE: f32 = 0.72;
+const LOOT_HOVER_SCALE: f32 = 0.90;
+
+/// Floating HP banner positions (used as FaceStrike collision targets!)
+const YOU_HP_POS: Vec2 = Vec2::new(220.0, 50.0);
+const ENEMY_HP_POS: Vec2 = Vec2::new(1720.0, 200.0);
 
 /// Bottom center: ONE Unified Fanned 3D Hand (Units + Auras together!)
 const HAND_CENTER_X: f32 = 960.0;
@@ -136,9 +149,11 @@ impl Plugin for TabletopPlugin {
                     drive_tabletop_shots.run_if(resource_exists::<TabletopShotsRunner>),
                     handle_tabletop_buttons,
                     handle_tabletop_input,
+                    tick_battle_playback,
                     reconcile_tabletop_cards,
                     reconcile_related_zoom_cards,
                     animate_tabletop_cards,
+                    sync_battle_popups,
                     sync_context_buttons_and_hud,
                     update_tabletop_fps,
                 )
@@ -163,8 +178,17 @@ enum TabletopStage {
         /// Optional staggered auto-flip countdown for `Flip All`.
         auto_flip_timer: Option<u32>,
     },
-    /// Active Expedition Table: 5-lane board + unified fanned 3D hand + fluid reordering.
-    ExpeditionTable,
+    /// Bottom-up fogged 3-depth map in top half + live 5-lane board & unified hand below.
+    MapSelecting,
+    /// Selected battle node committed: enemy 3D cards revealed on top 5 lanes (or `?` for Shadow) +
+    /// live player board below + `Fight` button.
+    BattlePrep,
+    /// Physical 3D flying-card combat playback right on the same walnut table.
+    BattlePlaying,
+    /// Victory! 3 real 3D Loot cards (`Pick 1 of 3`) on top half + surviving board & hand below.
+    LootPicking,
+    /// Extraction / Champion Victory / Wipe summary card + `New Run`.
+    RunFinished,
 }
 
 #[derive(Component)]
@@ -186,7 +210,16 @@ struct TabletopHpText;
 struct TabletopBudgetText;
 
 #[derive(Component)]
+struct TabletopDepthInkText;
+
+#[derive(Component)]
 struct TabletopTopStatsBar;
+
+#[derive(Component)]
+struct TabletopEnemyHpPill;
+
+#[derive(Component)]
+struct TabletopEnemyHpText;
 
 #[derive(Component)]
 struct TabletopToastText;
@@ -195,16 +228,25 @@ struct TabletopToastText;
 struct ContextButtonsRoot;
 
 #[derive(Component)]
-struct TabletopActionButton(TabletopButton);
+struct BattlePopupsRoot;
+
+#[derive(Component)]
+pub(crate) struct TabletopActionButton(pub(crate) TabletopButton);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TabletopButton {
+pub(crate) enum TabletopButton {
     NewPacks,
     OpenPack(usize),
     FlipAll,
     TakeRevealedPack,
     ZoomReturnToHand,
     ZoomClose,
+    SelectMapNode(NodeId),
+    Fight,
+    ToggleSpeed,
+    SkipBattle,
+    PickLoot(usize),
+    SkipLoot,
 }
 
 #[derive(Component)]
@@ -245,6 +287,10 @@ enum CardKind {
         rarity: Rarity,
         is_true: bool,
         mark: Option<CardMark>,
+        pwr: i32,
+        hp: i32,
+        pwr_buffed: bool,
+        copied_from: Option<String>,
     },
     Aura {
         aura_id: AuraId,
@@ -274,6 +320,10 @@ enum CardZone {
     BoardUnit { lane: usize, stack_idx: usize },
     BoardLaneAura { lane: usize, aura_idx: usize },
     TeamAura(usize),
+    EnemyUnit { lane: usize, stack_idx: usize },
+    EnemyLaneAura { lane: usize, aura_idx: usize },
+    EnemyTeamAura(usize),
+    LootOffer(usize),
     Dismissed,
 }
 
@@ -315,6 +365,7 @@ enum DragDropPreview {
     InLaneReorder { lane: usize, to_edge: StackEdge },
     LaneAura(usize),
     TeamAura,
+    LootToHand { offer_idx: usize, target_pos: usize },
 }
 
 #[derive(Debug, Clone)]
@@ -338,6 +389,17 @@ enum RelatedCardRef {
     Token { token: Token, pwr: i32, hp: i32 },
 }
 
+type UnitTexKey = (
+    String,
+    Rarity,
+    bool,
+    Option<CardMark>,
+    i32,
+    i32,
+    bool,
+    Option<String>,
+);
+
 #[derive(Resource)]
 struct TabletopSession {
     state: OutworldState,
@@ -347,18 +409,21 @@ struct TabletopSession {
     sealed_packs: Vec<BoosterPack>,
     /// Unified visual order for ALL unplayed cards in the bottom fanned hand (Units + Auras!).
     hand_order: Vec<CardInstanceId>,
-    /// Persistent Entity per CardInstanceId (packs use synthetic IDs `u64::MAX - pack_num`).
+    /// Persistent Entity per CardInstanceId (packs & synthetic combat/enemy cards use high bases).
     entities: HashMap<CardInstanceId, Entity>,
     card_back_tex: Handle<Image>,
     pack_textures: HashMap<u8, Handle<Image>>,
-    unit_textures: HashMap<(String, Rarity, bool, Option<CardMark>), Handle<Image>>,
+    unit_textures: HashMap<UnitTexKey, Handle<Image>>,
     aura_textures: HashMap<(AuraId, Option<u32>), Handle<Image>>,
     token_textures: HashMap<(String, i32, i32), Handle<Image>>,
     hovered: Option<Entity>,
+    hovered_map_node: Option<NodeId>,
     inspected: Option<Entity>,
     inspected_related_for: Option<Entity>,
     drag: Option<ActiveDrag>,
     cursor_design: Vec2,
+    speed_2x: bool,
+    playback: Option<BattlePlayback>,
     toast: Option<(String, f32)>,
     dirty: bool,
     buttons_dirty: bool,
@@ -368,7 +433,7 @@ const PACK_ID_BASE: CardInstanceId = u64::MAX - 64;
 
 impl TabletopSession {
     fn new(seed: u64, card_back_tex: Handle<Image>) -> Self {
-        let defs = starter_cards();
+        let defs = all_playable_defs();
         let (state, sealed_packs) = OutworldState::new_booster_opening(seed);
         Self {
             state,
@@ -384,10 +449,13 @@ impl TabletopSession {
             aura_textures: HashMap::new(),
             token_textures: HashMap::new(),
             hovered: None,
+            hovered_map_node: None,
             inspected: None,
             inspected_related_for: None,
             drag: None,
             cursor_design: Vec2::new(DESIGN_W * 0.5, DESIGN_H * 0.5),
+            speed_2x: false,
+            playback: None,
             toast: None,
             dirty: true,
             buttons_dirty: true,
@@ -402,19 +470,27 @@ impl TabletopSession {
         self.stage = TabletopStage::PacksSealed;
         self.hand_order.clear();
         self.hovered = None;
+        self.hovered_map_node = None;
         self.inspected = None;
         self.drag = None;
+        self.playback = None;
         self.toast = Some(("2 fresh starter packs dealt".into(), 2.0));
         self.dirty = true;
         self.buttons_dirty = true;
     }
 
     fn set_toast(&mut self, msg: impl Into<String>) {
-        self.toast = Some((msg.into(), 2.4));
+        self.toast = Some((msg.into(), 2.6));
     }
 
     fn def_named(&self, name: &str) -> Option<&CardDef> {
         self.defs.iter().find(|d| d.name == name)
+    }
+
+    fn effective_stats_for(&self, card: &CardInstance) -> (i32, i32) {
+        self.def_named(&card.card_id)
+            .map(|d| card.effective_stats(d))
+            .unwrap_or((1, 1))
     }
 
     fn open_sealed_pack(&mut self, idx: usize) {
@@ -459,7 +535,7 @@ impl TabletopSession {
     }
 
     fn take_revealed_pack(&mut self) {
-        let prev = std::mem::replace(&mut self.stage, TabletopStage::ExpeditionTable);
+        let prev = std::mem::replace(&mut self.stage, TabletopStage::MapSelecting);
         let TabletopStage::PackRevealing { pack, .. } = prev else {
             self.stage = prev;
             return;
@@ -472,15 +548,198 @@ impl TabletopSession {
             }
         }
         if self.sealed_packs.is_empty() {
-            self.stage = TabletopStage::ExpeditionTable;
-            self.set_toast("10 cards in hand — arrange your board");
+            self.stage = TabletopStage::MapSelecting;
+            self.set_toast("10 cards in hand — pick a Depth 1 battle or arrange your board");
         } else {
             self.stage = TabletopStage::PacksSealed;
         }
         self.hovered = None;
+        self.hovered_map_node = None;
         self.inspected = None;
         self.dirty = true;
         self.buttons_dirty = true;
+    }
+
+    fn select_map_node(&mut self, node_id: NodeId) {
+        if self.stage != TabletopStage::MapSelecting {
+            return;
+        }
+        match self.state.choose_node(node_id) {
+            Ok(()) => {
+                self.hovered = None;
+                self.hovered_map_node = None;
+                self.inspected = None;
+                self.drag = None;
+                if self.state.expedition.is_none() {
+                    // Exit Gate completed safe extraction!
+                    self.stage = TabletopStage::RunFinished;
+                    self.set_toast("Extracted safely! All surviving cards banked.");
+                } else {
+                    let is_shadow = self
+                        .state
+                        .expedition
+                        .as_ref()
+                        .and_then(|e| e.current_map_node())
+                        .is_some_and(|n| n.kind.is_hidden());
+                    self.stage = TabletopStage::BattlePrep;
+                    if is_shadow {
+                        self.set_toast("Shadow opponent engaged — arrange your board, then Fight!");
+                    } else {
+                        self.set_toast("Enemy revealed — counter-arrange your lanes, then Fight!");
+                    }
+                }
+                self.dirty = true;
+                self.buttons_dirty = true;
+            }
+            Err(e) => self.set_toast(format!("{e}")),
+        }
+    }
+
+    fn start_battle(&mut self) {
+        if self.stage != TabletopStage::BattlePrep {
+            return;
+        }
+        let Some(exp) = self.state.expedition.as_ref() else {
+            return;
+        };
+        if exp.board_card_count() == 0 {
+            self.set_toast("Place at least 1 Unit on your board before fighting!");
+            return;
+        }
+        let used = exp.tabletop_budget_used(&self.defs);
+        let limit = exp.tier_budget();
+        if used > limit {
+            self.set_toast(format!(
+                "Over Tier Budget ({used} / {limit}) — drag a card back to hand first"
+            ));
+            return;
+        }
+        let Some(node) = exp.current_map_node().cloned() else {
+            return;
+        };
+        let Some(encounter) = node.kind.encounter().cloned() else {
+            return;
+        };
+        let enemy_max_hp = encounter_enemy_hp(&node.kind);
+        let was_shadow = node.kind.is_hidden();
+
+        // Compute deterministic battle & post-battle persistence on a clone so the live table
+        // keeps exact pre-fight cards while 3D flying-card combat plays out!
+        let mut post_state = self.state.clone();
+        match post_state.fight_tabletop_node(&self.defs) {
+            Ok(report) => {
+                let pb = BattlePlayback::start(
+                    &self.state,
+                    post_state,
+                    report,
+                    &encounter,
+                    enemy_max_hp,
+                    was_shadow,
+                    &[],
+                    &self.defs,
+                );
+                self.playback = Some(pb);
+                self.stage = TabletopStage::BattlePlaying;
+                self.hovered = None;
+                self.inspected = None;
+                self.drag = None;
+                self.dirty = true;
+                self.buttons_dirty = true;
+            }
+            Err(e) => self.set_toast(format!("{e}")),
+        }
+    }
+
+    fn finish_battle_playback(&mut self) {
+        let Some(pb) = self.playback.take() else {
+            return;
+        };
+        let report = pb.report;
+        self.state = pb.committed_state;
+        self.sync_hand_order();
+        self.hovered = None;
+        self.hovered_map_node = None;
+        self.inspected = None;
+        self.drag = None;
+
+        if self.state.expedition.is_none() {
+            // Wiped or Champion defeated & extracted!
+            self.stage = TabletopStage::RunFinished;
+            if report.wiped {
+                self.set_toast("Your expedition fell in battle.");
+            } else {
+                self.set_toast("Champion defeated! Run complete.");
+            }
+        } else {
+            let has_offers = self
+                .state
+                .expedition
+                .as_ref()
+                .is_some_and(|e| !e.reward_offers.is_empty());
+            if has_offers {
+                self.stage = TabletopStage::LootPicking;
+                let ink_msg = if report.bonus_ink > 0 {
+                    format!(" · +{} Ink", report.bonus_ink)
+                } else {
+                    String::new()
+                };
+                self.set_toast(format!("Victory{ink_msg} — Pick 1 of 3 cards!"));
+            } else {
+                let _ = self.state.skip_tabletop_reward();
+                self.stage = TabletopStage::MapSelecting;
+            }
+        }
+        self.dirty = true;
+        self.buttons_dirty = true;
+    }
+
+    fn pick_loot_offer(&mut self, offer_idx: usize, hand_target_pos: Option<usize>) {
+        if self.stage != TabletopStage::LootPicking {
+            return;
+        }
+        match self.state.claim_tabletop_reward(offer_idx) {
+            Ok(claimed) => {
+                let claimed_id = match &claimed {
+                    DraftOffer::Unit(c) => c.id,
+                    DraftOffer::Aura(a) => a.id,
+                };
+                self.sync_hand_order();
+                if let Some(pos) = hand_target_pos {
+                    self.move_in_hand_order(claimed_id, pos);
+                }
+                self.stage = TabletopStage::MapSelecting;
+                self.hovered = None;
+                self.hovered_map_node = None;
+                self.inspected = None;
+                self.drag = None;
+                let next_d = self
+                    .state
+                    .expedition
+                    .as_ref()
+                    .and_then(|e| e.current_map_node())
+                    .map(|n| n.depth + 1)
+                    .unwrap_or(2);
+                self.set_toast(format!("Card added to hand — choose your Depth {next_d} path"));
+                self.dirty = true;
+                self.buttons_dirty = true;
+            }
+            Err(e) => self.set_toast(format!("{e} — place a card on your board or Skip Loot")),
+        }
+    }
+
+    fn skip_loot(&mut self) {
+        if self.stage != TabletopStage::LootPicking {
+            return;
+        }
+        if self.state.skip_tabletop_reward().is_ok() {
+            self.stage = TabletopStage::MapSelecting;
+            self.hovered = None;
+            self.hovered_map_node = None;
+            self.inspected = None;
+            self.drag = None;
+            self.dirty = true;
+            self.buttons_dirty = true;
+        }
     }
 
     /// Synchronizes `hand_order` with all currently unplayed Units (`exp.hand`) and Auras (`exp.aura_belt`).
@@ -518,8 +777,28 @@ impl TabletopSession {
         self.hand_order.insert(idx, id);
     }
 
-    fn board_sockets_visible(&self) -> bool {
-        self.stage == TabletopStage::ExpeditionTable
+    fn player_sockets_visible(&self) -> bool {
+        matches!(
+            self.stage,
+            TabletopStage::MapSelecting
+                | TabletopStage::BattlePrep
+                | TabletopStage::BattlePlaying
+                | TabletopStage::LootPicking
+        )
+    }
+
+    fn enemy_sockets_visible(&self) -> bool {
+        matches!(
+            self.stage,
+            TabletopStage::BattlePrep | TabletopStage::BattlePlaying
+        )
+    }
+
+    fn can_arrange_board(&self) -> bool {
+        matches!(
+            self.stage,
+            TabletopStage::MapSelecting | TabletopStage::BattlePrep
+        )
     }
 }
 
@@ -538,7 +817,7 @@ fn related_cards_for(def: &CardDef, is_true: bool) -> Vec<RelatedCardRef> {
             }
             Effect::AddTeamAura { aura, .. } => {
                 if seen_auras.insert(aura) {
-                    out.push(RelatedCardRef::Aura(aura, None));
+                    out.push(RelatedCardRef::Aura(aura, aura_default_charges(aura)));
                 }
             }
             Effect::ThornsUsesMyPwr => {
@@ -566,8 +845,8 @@ fn related_cards_for(def: &CardDef, is_true: bool) -> Vec<RelatedCardRef> {
         ("shield", AuraId::Shield, Some(2)),
         ("thorns", AuraId::Thorns, Some(2)),
         ("hex", AuraId::Hex, Some(1)),
-        ("armor", AuraId::Armor, None),
-        ("vengeance", AuraId::Vengeance, None),
+        ("armor", AuraId::Armor, aura_default_charges(AuraId::Armor)),
+        ("vengeance", AuraId::Vengeance, aura_default_charges(AuraId::Vengeance)),
     ] {
         if lower.contains(needle) && seen_auras.insert(aid) {
             out.push(RelatedCardRef::Aura(aid, def_ch));
@@ -728,6 +1007,45 @@ fn build_whisper_hud(commands: &mut Commands, fonts: &CardFonts) {
                     TextColor(BRASS),
                     TabletopBudgetText,
                 ));
+                bar.spawn((
+                    Text::new("·"),
+                    fonts.font(&fonts.serif_bold, 17.0),
+                    TextColor(MUTED),
+                ));
+                bar.spawn((
+                    Text::new("D1 · 0 Ink"),
+                    fonts.font(&fonts.serif_bold, 16.0),
+                    TextColor(PARCHMENT),
+                    TabletopDepthInkText,
+                ));
+            });
+
+            // Right-flank Enemy HP pill (visible during BattlePrep & BattlePlaying)
+            root.spawn((
+                TabletopEnemyHpPill,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(1612.0),
+                    top: Val::Px(176.0),
+                    width: Val::Px(216.0),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
+                    border: UiRect::all(Val::Px(1.5)),
+                    border_radius: BorderRadius::all(Val::Px(8.0)),
+                    ..default()
+                },
+                BackgroundColor(PANEL_BG),
+                BorderColor::all(Color::srgba(0.86, 0.30, 0.24, 0.65)),
+                Visibility::Hidden,
+            ))
+            .with_children(|pill| {
+                pill.spawn((
+                    Text::new("Enemy HP  10 / 10"),
+                    fonts.font(&fonts.serif_bold, 18.0),
+                    TextColor(CRIMSON),
+                    TabletopEnemyHpText,
+                ));
             });
 
             // Top-center: Quiet context prompt
@@ -774,15 +1092,28 @@ fn build_whisper_hud(commands: &mut Commands, fonts: &CardFonts) {
             ))
             .with_children(|btn| {
                 btn.spawn((
-                    Text::new("New Packs  (R)"),
+                    Text::new("New Run  (R)"),
                     fonts.font(&fonts.serif_bold, 15.0),
                     TextColor(BRASS),
                 ));
             });
 
-            // Dynamic contextual buttons root (Open Pack / Flip All / Add to Hand / Zoom actions)
+            // Dynamic contextual buttons & bottom-up map root
             root.spawn((
                 ContextButtonsRoot,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(0.0),
+                    top: Val::Px(0.0),
+                    width: Val::Px(DESIGN_W),
+                    height: Val::Px(DESIGN_H),
+                    ..default()
+                },
+            ));
+
+            // Floating battle callouts (-2, BLOCKED, +1/+1, SHATTERED)
+            root.spawn((
+                BattlePopupsRoot,
                 Node {
                     position_type: PositionType::Absolute,
                     left: Val::Px(0.0),
@@ -859,8 +1190,188 @@ fn cursor_to_design(window: &Window) -> Option<Vec2> {
 }
 
 // ---------------------------------------------------------------------------
+// Battle Playback Tick & Floating Popups
+// ---------------------------------------------------------------------------
+
+fn tick_battle_playback(time: Res<Time>, mut session: ResMut<TabletopSession>) {
+    if session.stage != TabletopStage::BattlePlaying {
+        return;
+    }
+    let dt = time.delta_secs().min(0.05);
+    let speed_2x = session.speed_2x;
+    let mut dirty = false;
+    let mut finished = false;
+    if let Some(pb) = session.playback.as_mut() {
+        dirty = pb.tick(
+            dt,
+            speed_2x,
+            &LANE_XS,
+            YOU_LANE_Y,
+            ENEMY_SOCKET_Y,
+            YOU_HP_POS,
+            ENEMY_HP_POS,
+        );
+        finished = pb.finished;
+    }
+    if dirty {
+        session.dirty = true;
+    }
+    if finished {
+        session.finish_battle_playback();
+    }
+}
+
+fn sync_battle_popups(
+    mut commands: Commands,
+    session: Res<TabletopSession>,
+    fonts: Res<CardFonts>,
+    root_q: Query<Entity, With<BattlePopupsRoot>>,
+    children_q: Query<&Children>,
+) {
+    let Ok(root) = root_q.single() else {
+        return;
+    };
+    if let Ok(children) = children_q.get(root) {
+        for c in children.iter() {
+            commands.entity(c).despawn();
+        }
+    }
+    let Some(pb) = session.playback.as_ref() else {
+        return;
+    };
+    if pb.popups.is_empty() {
+        return;
+    }
+    commands.entity(root).with_children(|parent| {
+        for p in &pb.popups {
+            let alpha = (1.0 - (p.age / p.lifetime).powi(2)).clamp(0.0, 1.0);
+            let mut col = p.color;
+            col.set_alpha(alpha);
+            parent
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(p.pos.x - 110.0),
+                        top: Val::Px(p.pos.y - 18.0),
+                        width: Val::Px(220.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
+                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.05, 0.04, 0.03, 0.80 * alpha)),
+                ))
+                .with_children(|pill| {
+                    pill.spawn((
+                        Text::new(&p.text),
+                        fonts.font(&fonts.serif_bold, 20.0),
+                        TextColor(col),
+                    ));
+                });
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
 // Entity Reconciliation (Persistent 3D Card Entities — Zero Rebuild Jank)
 // ---------------------------------------------------------------------------
+
+fn bake_or_get_card_texture(
+    session: &mut TabletopSession,
+    art: &CardArtEngine,
+    images: &mut Assets<Image>,
+    kind: &CardKind,
+) -> Option<Handle<Image>> {
+    match kind {
+        CardKind::SealedPack { pack_num } => {
+            if let Some(t) = session.pack_textures.get(pack_num) {
+                Some(t.clone())
+            } else {
+                let t = art.spawn_booster_pack(images, *pack_num);
+                session.pack_textures.insert(*pack_num, t.clone());
+                Some(t)
+            }
+        }
+        CardKind::Unit {
+            card_id,
+            rarity,
+            is_true,
+            mark,
+            pwr,
+            hp,
+            pwr_buffed,
+            copied_from,
+        } => {
+            let key = (
+                card_id.clone(),
+                *rarity,
+                *is_true,
+                *mark,
+                *pwr,
+                *hp,
+                *pwr_buffed,
+                copied_from.clone(),
+            );
+            if let Some(existing) = session.unit_textures.get(&key) {
+                return Some(existing.clone());
+            }
+            let def = session.def_named(card_id)?.clone();
+            let copied = copied_from.as_deref().and_then(|src_name| {
+                session.def_named(src_name).map(|src_def| CopiedIdea {
+                    from: src_name.to_string(),
+                    text: src_def.idea_text.to_string(),
+                    inherited: true,
+                })
+            });
+            let style = CardPrintStyle {
+                rarity: *rarity,
+                is_true: *is_true,
+                mark: *mark,
+                print_seed: 0,
+            };
+            let face = art.spawn_face_styled(
+                images,
+                &def,
+                *pwr,
+                *hp,
+                *pwr_buffed,
+                style,
+                copied.as_ref(),
+            );
+            session.unit_textures.insert(key, face.image.clone());
+            Some(face.image)
+        }
+        CardKind::Aura { aura_id, charges } => {
+            let key = (*aura_id, *charges);
+            if let Some(existing) = session.aura_textures.get(&key) {
+                Some(existing.clone())
+            } else {
+                let tex = art.spawn_aura_face(images, aura(*aura_id), *charges);
+                session.aura_textures.insert(key, tex.clone());
+                Some(tex)
+            }
+        }
+    }
+}
+
+fn unit_kind_from_instance(session: &TabletopSession, c: &CardInstance) -> CardKind {
+    let (pwr, hp) = session.effective_stats_for(c);
+    let copied_from = c
+        .battle_token
+        .as_ref()
+        .and_then(|t| t.inherited_from.clone());
+    CardKind::Unit {
+        card_id: c.card_id.clone(),
+        rarity: c.rarity,
+        is_true: c.is_true,
+        mark: c.mark,
+        pwr,
+        hp,
+        pwr_buffed: false,
+        copied_from,
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 fn reconcile_tabletop_cards(
@@ -879,10 +1390,6 @@ fn reconcile_tabletop_cards(
     session.dirty = false;
     session.sync_hand_order();
 
-    let Some(exp) = session.state.expedition.clone() else {
-        return;
-    };
-
     struct DesiredCard {
         id: CardInstanceId,
         kind: CardKind,
@@ -896,186 +1403,428 @@ fn reconcile_tabletop_cards(
 
     let mut desired: Vec<DesiredCard> = Vec::new();
 
-    // 1. Sealed Booster Packs (when on PacksSealed stage)
-    if session.stage == TabletopStage::PacksSealed {
-        let total = session.sealed_packs.len();
-        for (idx, pack) in session.sealed_packs.iter().enumerate() {
-            let x = sealed_pack_x(idx, total);
-            desired.push(DesiredCard {
-                id: PACK_ID_BASE + u64::from(pack.pack_num),
-                kind: CardKind::SealedPack {
-                    pack_num: pack.pack_num,
-                },
-                zone: CardZone::SealedPack { idx, total },
-                spawn_pos: Vec2::new(x, PACK_Y - 220.0),
-                spawn_scale: 0.78,
-                face_down: false,
-                is_dual: false,
-                is_true: false,
-            });
+    if let Some(exp) = session.state.expedition.clone() {
+        // 1. Sealed Booster Packs (when on PacksSealed stage)
+        if session.stage == TabletopStage::PacksSealed {
+            let total = session.sealed_packs.len();
+            for (idx, pack) in session.sealed_packs.iter().enumerate() {
+                let x = sealed_pack_x(idx, total);
+                desired.push(DesiredCard {
+                    id: PACK_ID_BASE + u64::from(pack.pack_num),
+                    kind: CardKind::SealedPack {
+                        pack_num: pack.pack_num,
+                    },
+                    zone: CardZone::SealedPack { idx, total },
+                    spawn_pos: Vec2::new(x, PACK_Y - 220.0),
+                    spawn_scale: 0.78,
+                    face_down: false,
+                    is_dual: false,
+                    is_true: false,
+                });
+            }
         }
-    }
 
-    // 2. Currently revealing Booster Pack cards (5 face-down -> face-up 3D cards!)
-    if let TabletopStage::PackRevealing { pack, flipped, .. } = &session.stage {
-        for (i, offer) in pack.cards.iter().enumerate().take(5) {
-            let is_flipped = flipped[i];
-            match offer {
-                DraftOffer::Unit(c) => {
-                    let is_dual = session
-                        .def_named(&c.card_id)
-                        .is_some_and(CardDef::is_combined);
-                    desired.push(DesiredCard {
-                        id: c.id,
-                        kind: CardKind::Unit {
-                            card_id: c.card_id.clone(),
-                            rarity: c.rarity,
+        // 2. Currently revealing Booster Pack cards (5 face-down -> face-up 3D cards!)
+        if let TabletopStage::PackRevealing { pack, flipped, .. } = &session.stage {
+            for (i, offer) in pack.cards.iter().enumerate().take(5) {
+                let is_flipped = flipped[i];
+                match offer {
+                    DraftOffer::Unit(c) => {
+                        let is_dual = session
+                            .def_named(&c.card_id)
+                            .is_some_and(CardDef::is_combined);
+                        desired.push(DesiredCard {
+                            id: c.id,
+                            kind: unit_kind_from_instance(&session, c),
+                            zone: CardZone::PackReveal(i),
+                            spawn_pos: Vec2::new(DESIGN_W * 0.5, PACK_Y),
+                            spawn_scale: 0.72,
+                            face_down: !is_flipped,
+                            is_dual,
                             is_true: c.is_true,
-                            mark: c.mark,
-                        },
-                        zone: CardZone::PackReveal(i),
-                        spawn_pos: Vec2::new(DESIGN_W * 0.5, PACK_Y),
-                        spawn_scale: 0.72,
-                        face_down: !is_flipped,
-                        is_dual,
-                        is_true: c.is_true,
-                    });
+                        });
+                    }
+                    DraftOffer::Aura(a) => {
+                        desired.push(DesiredCard {
+                            id: a.id,
+                            kind: CardKind::Aura {
+                                aura_id: a.aura,
+                                charges: a.charges,
+                            },
+                            zone: CardZone::PackReveal(i),
+                            spawn_pos: Vec2::new(DESIGN_W * 0.5, PACK_Y),
+                            spawn_scale: 0.72,
+                            face_down: !is_flipped,
+                            is_dual: false,
+                            is_true: false,
+                        });
+                    }
                 }
-                DraftOffer::Aura(a) => {
+            }
+        }
+
+        // 3. Unified Fanned 3D Hand (Units AND Auras together in `hand_order`!)
+        let unit_by_id: HashMap<CardInstanceId, &CardInstance> = exp
+            .hand
+            .iter()
+            .flatten()
+            .map(|c| (c.id, c))
+            .collect();
+        let aura_by_id: HashMap<CardInstanceId, _> =
+            exp.aura_belt.iter().map(|a| (a.id, a)).collect();
+
+        for (visual_idx, &id) in session.hand_order.iter().enumerate() {
+            if let Some(card) = unit_by_id.get(&id) {
+                let is_dual = session
+                    .def_named(&card.card_id)
+                    .is_some_and(CardDef::is_combined);
+                desired.push(DesiredCard {
+                    id,
+                    kind: unit_kind_from_instance(&session, card),
+                    zone: CardZone::Hand(visual_idx),
+                    spawn_pos: Vec2::new(HAND_CENTER_X, DESIGN_H + 140.0),
+                    spawn_scale: HAND_SCALE,
+                    face_down: false,
+                    is_dual,
+                    is_true: card.is_true,
+                });
+            } else if let Some(aura_card) = aura_by_id.get(&id) {
+                desired.push(DesiredCard {
+                    id,
+                    kind: CardKind::Aura {
+                        aura_id: aura_card.aura,
+                        charges: aura_card.charges,
+                    },
+                    zone: CardZone::Hand(visual_idx),
+                    spawn_pos: Vec2::new(HAND_CENTER_X, DESIGN_H + 140.0),
+                    spawn_scale: HAND_SCALE,
+                    face_down: false,
+                    is_dual: false,
+                    is_true: false,
+                });
+            }
+        }
+
+        // 4. Board & Enemy Cards: during `BattlePlaying`, drive live from `pb.table`!
+        if session.stage == TabletopStage::BattlePlaying
+            && let Some(pb) = session.playback.as_ref()
+        {
+            for side in [Side::You, Side::Enemy] {
+                for lane in 0..LANES {
+                    for (stack_idx, &uid) in pb.table.stack(side, lane).iter().enumerate() {
+                        let Some(vis) = pb.unit_visuals.get(&uid) else {
+                            continue;
+                        };
+                        let is_dual = session
+                            .def_named(&vis.card_id)
+                            .is_some_and(CardDef::is_combined);
+                        let zone = if side == Side::You {
+                            CardZone::BoardUnit { lane, stack_idx }
+                        } else {
+                            CardZone::EnemyUnit { lane, stack_idx }
+                        };
+                        let spawn_y = if side == Side::You {
+                            YOU_LANE_Y
+                        } else {
+                            ENEMY_SOCKET_Y
+                        };
+                        desired.push(DesiredCard {
+                            id: vis.instance_id,
+                            kind: CardKind::Unit {
+                                card_id: vis.card_id.clone(),
+                                rarity: vis.rarity,
+                                is_true: vis.is_true,
+                                mark: vis.mark,
+                                pwr: vis.pwr,
+                                hp: vis.hp,
+                                pwr_buffed: vis.pwr > vis.base_pwr,
+                                copied_from: vis.copied_from.clone(),
+                            },
+                            zone,
+                            spawn_pos: Vec2::new(LANE_XS[lane], spawn_y),
+                            spawn_scale: LANE_SCALE,
+                            face_down: false,
+                            is_dual,
+                            is_true: vis.is_true,
+                        });
+                    }
+                }
+            }
+
+            // Live combat Auras (lane + team, both sides)
+            for side in [Side::You, Side::Enemy] {
+                for lane in 0..LANES {
+                    let scope = AuraScope::Lane { side, lane };
+                    let mut idx = 0usize;
+                    for av in pb.table.auras(scope) {
+                        if av.spent {
+                            continue;
+                        }
+                        let Some(aid) = BattlePlayback::aura_id_for_name(&av.name) else {
+                            continue;
+                        };
+                        let Some(&cid) = pb.aura_card_ids.get(&(scope, av.name.clone())) else {
+                            continue;
+                        };
+                        let zone = if side == Side::You {
+                            CardZone::BoardLaneAura { lane, aura_idx: idx }
+                        } else {
+                            CardZone::EnemyLaneAura { lane, aura_idx: idx }
+                        };
+                        let spawn_y = if side == Side::You {
+                            YOU_LANE_Y + AURA_PEEK_REST
+                        } else {
+                            ENEMY_SOCKET_Y + AURA_PEEK_REST
+                        };
+                        idx += 1;
+                        desired.push(DesiredCard {
+                            id: cid,
+                            kind: CardKind::Aura {
+                                aura_id: aid,
+                                charges: av.charges,
+                            },
+                            zone,
+                            spawn_pos: Vec2::new(LANE_XS[lane], spawn_y),
+                            spawn_scale: LANE_SCALE,
+                            face_down: false,
+                            is_dual: false,
+                            is_true: false,
+                        });
+                    }
+                }
+                let tscope = AuraScope::Team { side };
+                let mut tidx = 0usize;
+                for av in pb.table.auras(tscope) {
+                    if av.spent {
+                        continue;
+                    }
+                    let Some(aid) = BattlePlayback::aura_id_for_name(&av.name) else {
+                        continue;
+                    };
+                    let Some(&cid) = pb.aura_card_ids.get(&(tscope, av.name.clone())) else {
+                        continue;
+                    };
+                    let zone = if side == Side::You {
+                        CardZone::TeamAura(tidx)
+                    } else {
+                        CardZone::EnemyTeamAura(tidx)
+                    };
+                    let spawn_y = if side == Side::You {
+                        TEAM_FLANK_Y
+                    } else {
+                        ENEMY_TEAM_FLANK_Y
+                    };
+                    tidx += 1;
                     desired.push(DesiredCard {
-                        id: a.id,
+                        id: cid,
                         kind: CardKind::Aura {
-                            aura_id: a.aura,
-                            charges: a.charges,
+                            aura_id: aid,
+                            charges: av.charges,
                         },
-                        zone: CardZone::PackReveal(i),
-                        spawn_pos: Vec2::new(DESIGN_W * 0.5, PACK_Y),
-                        spawn_scale: 0.72,
-                        face_down: !is_flipped,
+                        zone,
+                        spawn_pos: Vec2::new(TEAM_FLANK_X, spawn_y),
+                        spawn_scale: TEAM_FLANK_SCALE,
+                        face_down: false,
                         is_dual: false,
                         is_true: false,
                     });
                 }
             }
-        }
-    }
-
-    // 3. Unified Fanned 3D Hand (Units AND Auras together in `hand_order`!)
-    let unit_by_id: HashMap<CardInstanceId, &CardInstance> = exp
-        .hand
-        .iter()
-        .flatten()
-        .map(|c| (c.id, c))
-        .collect();
-    let aura_by_id: HashMap<CardInstanceId, _> = exp.aura_belt.iter().map(|a| (a.id, a)).collect();
-
-    for (visual_idx, &id) in session.hand_order.iter().enumerate() {
-        if let Some(card) = unit_by_id.get(&id) {
-            let is_dual = session
-                .def_named(&card.card_id)
-                .is_some_and(CardDef::is_combined);
-            desired.push(DesiredCard {
-                id,
-                kind: CardKind::Unit {
-                    card_id: card.card_id.clone(),
-                    rarity: card.rarity,
-                    is_true: card.is_true,
-                    mark: card.mark,
-                },
-                zone: CardZone::Hand(visual_idx),
-                spawn_pos: Vec2::new(HAND_CENTER_X, DESIGN_H + 140.0),
-                spawn_scale: HAND_SCALE,
-                face_down: false,
-                is_dual,
-                is_true: card.is_true,
-            });
-        } else if let Some(aura_card) = aura_by_id.get(&id) {
-            desired.push(DesiredCard {
-                id,
-                kind: CardKind::Aura {
-                    aura_id: aura_card.aura,
-                    charges: aura_card.charges,
-                },
-                zone: CardZone::Hand(visual_idx),
-                spawn_pos: Vec2::new(HAND_CENTER_X, DESIGN_H + 140.0),
-                spawn_scale: HAND_SCALE,
-                face_down: false,
-                is_dual: false,
-                is_true: false,
-            });
-        }
-    }
-
-    // 4. 5-Lane Player Board Units (bottom -> top)
-    for (lane, stack) in exp.board.iter().enumerate() {
-        for (stack_idx, card) in stack.iter().enumerate() {
-            let is_dual = session
-                .def_named(&card.card_id)
-                .is_some_and(CardDef::is_combined);
-            desired.push(DesiredCard {
-                id: card.id,
-                kind: CardKind::Unit {
-                    card_id: card.card_id.clone(),
-                    rarity: card.rarity,
-                    is_true: card.is_true,
-                    mark: card.mark,
-                },
-                zone: CardZone::BoardUnit { lane, stack_idx },
-                spawn_pos: Vec2::new(LANE_XS[lane], YOU_LANE_Y),
-                spawn_scale: LANE_SCALE,
-                face_down: false,
-                is_dual,
-                is_true: card.is_true,
-            });
-        }
-    }
-
-    // 5. Armed Lane & Team Auras
-    let mut lane_aura_counts = [0usize; LANES];
-    let mut team_aura_idx = 0usize;
-    for armed in &exp.armed_auras {
-        match armed.placement {
-            AuraPlacement::Lane(lane) if lane < LANES => {
-                let aura_idx = lane_aura_counts[lane];
-                lane_aura_counts[lane] += 1;
-                desired.push(DesiredCard {
-                    id: armed.aura.id,
-                    kind: CardKind::Aura {
-                        aura_id: armed.aura.aura,
-                        charges: armed.aura.charges,
-                    },
-                    zone: CardZone::BoardLaneAura { lane, aura_idx },
-                    spawn_pos: Vec2::new(LANE_XS[lane], YOU_LANE_Y + AURA_PEEK_REST),
-                    spawn_scale: LANE_SCALE,
-                    face_down: false,
-                    is_dual: false,
-                    is_true: false,
-                });
+        } else {
+            // Non-combat stages: Player 5-Lane Board Units (bottom -> top)
+            for (lane, stack) in exp.board.iter().enumerate() {
+                for (stack_idx, card) in stack.iter().enumerate() {
+                    let is_dual = session
+                        .def_named(&card.card_id)
+                        .is_some_and(CardDef::is_combined);
+                    desired.push(DesiredCard {
+                        id: card.id,
+                        kind: unit_kind_from_instance(&session, card),
+                        zone: CardZone::BoardUnit { lane, stack_idx },
+                        spawn_pos: Vec2::new(LANE_XS[lane], YOU_LANE_Y),
+                        spawn_scale: LANE_SCALE,
+                        face_down: false,
+                        is_dual,
+                        is_true: card.is_true,
+                    });
+                }
             }
-            AuraPlacement::Team => {
-                let idx = team_aura_idx;
-                team_aura_idx += 1;
-                desired.push(DesiredCard {
-                    id: armed.aura.id,
-                    kind: CardKind::Aura {
-                        aura_id: armed.aura.aura,
-                        charges: armed.aura.charges,
-                    },
-                    zone: CardZone::TeamAura(idx),
-                    spawn_pos: Vec2::new(TEAM_FLANK_X, TEAM_FLANK_Y),
-                    spawn_scale: TEAM_FLANK_SCALE,
-                    face_down: false,
-                    is_dual: false,
-                    is_true: false,
-                });
+
+            // Player Armed Lane & Team Auras
+            let mut lane_aura_counts = [0usize; LANES];
+            let mut team_aura_idx = 0usize;
+            for armed in &exp.armed_auras {
+                match armed.placement {
+                    AuraPlacement::Lane(lane) if lane < LANES => {
+                        let aura_idx = lane_aura_counts[lane];
+                        lane_aura_counts[lane] += 1;
+                        desired.push(DesiredCard {
+                            id: armed.aura.id,
+                            kind: CardKind::Aura {
+                                aura_id: armed.aura.aura,
+                                charges: armed.aura.charges,
+                            },
+                            zone: CardZone::BoardLaneAura { lane, aura_idx },
+                            spawn_pos: Vec2::new(LANE_XS[lane], YOU_LANE_Y + AURA_PEEK_REST),
+                            spawn_scale: LANE_SCALE,
+                            face_down: false,
+                            is_dual: false,
+                            is_true: false,
+                        });
+                    }
+                    AuraPlacement::Team => {
+                        let idx = team_aura_idx;
+                        team_aura_idx += 1;
+                        desired.push(DesiredCard {
+                            id: armed.aura.id,
+                            kind: CardKind::Aura {
+                                aura_id: armed.aura.aura,
+                                charges: armed.aura.charges,
+                            },
+                            zone: CardZone::TeamAura(idx),
+                            spawn_pos: Vec2::new(TEAM_FLANK_X, TEAM_FLANK_Y),
+                            spawn_scale: TEAM_FLANK_SCALE,
+                            face_down: false,
+                            is_dual: false,
+                            is_true: false,
+                        });
+                    }
+                    _ => {}
+                }
             }
-            _ => {}
+
+            // 5. BattlePrep: Revealed Enemy 3D Cards on Top 5 Lanes (face-down `?` for Shadow!)
+            if session.stage == TabletopStage::BattlePrep
+                && let Some(node) = exp.current_map_node()
+                && let Some(encounter) = node.kind.encounter()
+            {
+                let face_down = node.kind.is_hidden();
+                for (lane, stack) in encounter.lanes.iter().enumerate() {
+                    for (stack_idx, eu) in stack.iter().enumerate() {
+                        let def = session.def_named(&eu.card_id);
+                        let is_dual = def.is_some_and(CardDef::is_combined);
+                        let (pwr, hp) = def
+                            .map(|d| {
+                                let tmp = CardInstance {
+                                    id: 0,
+                                    card_id: eu.card_id.clone(),
+                                    rarity: eu.rarity,
+                                    mark: eu.mark,
+                                    fights_survived: if eu.is_true { 3 } else { 0 },
+                                    is_true: eu.is_true,
+                                    print_seed: 0,
+                                    battle_token: None,
+                                };
+                                tmp.effective_stats(d)
+                            })
+                            .unwrap_or((1, 1));
+                        desired.push(DesiredCard {
+                            id: enemy_unit_instance_id(lane, stack_idx),
+                            kind: CardKind::Unit {
+                                card_id: eu.card_id.clone(),
+                                rarity: eu.rarity,
+                                is_true: eu.is_true,
+                                mark: eu.mark,
+                                pwr,
+                                hp,
+                                pwr_buffed: false,
+                                copied_from: None,
+                            },
+                            zone: CardZone::EnemyUnit { lane, stack_idx },
+                            spawn_pos: Vec2::new(LANE_XS[lane], -140.0),
+                            spawn_scale: LANE_SCALE,
+                            face_down,
+                            is_dual,
+                            is_true: eu.is_true,
+                        });
+                    }
+                }
+                let mut e_lane_auras = [0usize; LANES];
+                let mut e_team_auras = 0usize;
+                for (i, ea) in encounter.auras.iter().enumerate() {
+                    match ea.placement {
+                        AuraPlacement::Lane(lane) if lane < LANES => {
+                            let aura_idx = e_lane_auras[lane];
+                            e_lane_auras[lane] += 1;
+                            desired.push(DesiredCard {
+                                id: enemy_aura_instance_id(i),
+                                kind: CardKind::Aura {
+                                    aura_id: ea.aura,
+                                    charges: ea.charges,
+                                },
+                                zone: CardZone::EnemyLaneAura { lane, aura_idx },
+                                spawn_pos: Vec2::new(LANE_XS[lane], -140.0),
+                                spawn_scale: LANE_SCALE,
+                                face_down,
+                                is_dual: false,
+                                is_true: false,
+                            });
+                        }
+                        AuraPlacement::Team => {
+                            let idx = e_team_auras;
+                            e_team_auras += 1;
+                            desired.push(DesiredCard {
+                                id: enemy_aura_instance_id(i),
+                                kind: CardKind::Aura {
+                                    aura_id: ea.aura,
+                                    charges: ea.charges,
+                                },
+                                zone: CardZone::EnemyTeamAura(idx),
+                                spawn_pos: Vec2::new(TEAM_FLANK_X, -140.0),
+                                spawn_scale: TEAM_FLANK_SCALE,
+                                face_down,
+                                is_dual: false,
+                                is_true: false,
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+            }
+
+            // 6. LootPicking: 3 real 3D Loot Cards (`Pick 1 of 3`) on Top Half!
+            if session.stage == TabletopStage::LootPicking {
+                for (i, offer) in exp.reward_offers.iter().enumerate().take(3) {
+                    match offer {
+                        DraftOffer::Unit(c) => {
+                            let is_dual = session
+                                .def_named(&c.card_id)
+                                .is_some_and(CardDef::is_combined);
+                            desired.push(DesiredCard {
+                                id: c.id,
+                                kind: unit_kind_from_instance(&session, c),
+                                zone: CardZone::LootOffer(i),
+                                spawn_pos: Vec2::new(LOOT_XS[i], -140.0),
+                                spawn_scale: 0.72,
+                                face_down: false,
+                                is_dual,
+                                is_true: c.is_true,
+                            });
+                        }
+                        DraftOffer::Aura(a) => {
+                            desired.push(DesiredCard {
+                                id: a.id,
+                                kind: CardKind::Aura {
+                                    aura_id: a.aura,
+                                    charges: a.charges,
+                                },
+                                zone: CardZone::LootOffer(i),
+                                spawn_pos: Vec2::new(LOOT_XS[i], -140.0),
+                                spawn_scale: 0.72,
+                                face_down: false,
+                                is_dual: false,
+                                is_true: false,
+                            });
+                        }
+                    }
+                }
+            }
         }
     }
 
     let live_ids: HashSet<CardInstanceId> = desired.iter().map(|d| d.id).collect();
 
-    // Sweep dismissed cards (e.g. opened booster wrapper) smoothly off-screen
+    // Sweep dismissed cards (dying units, spent auras, opened booster wrappers, unclaimed loot) off-screen!
     let stale_ids: Vec<CardInstanceId> = session
         .entities
         .keys()
@@ -1086,9 +1835,10 @@ fn reconcile_tabletop_cards(
         if let Some(ent) = session.entities.remove(&id)
             && let Ok(mut tc) = cards.get_mut(ent)
         {
+            let dir = if tc.pos.y < DESK_MIDLINE_Y { -1.0 } else { 1.0 };
             tc.zone = CardZone::Dismissed;
-            tc.dismiss_target = Vec2::new(tc.pos.x, -260.0);
-            tc.dismiss_ttl = Some(0.28);
+            tc.dismiss_target = Vec2::new(tc.pos.x + dir * 140.0, if dir < 0.0 { -260.0 } else { DESIGN_H + 260.0 });
+            tc.dismiss_ttl = Some(0.32);
             if session.hovered == Some(ent) {
                 session.hovered = None;
             }
@@ -1102,59 +1852,28 @@ fn reconcile_tabletop_cards(
         if let Some(&ent) = session.entities.get(&d.id)
             && let Ok(mut tc) = cards.get_mut(ent)
         {
+            let kind_changed = tc.kind != d.kind;
             tc.zone = d.zone;
             tc.kind = d.kind;
             tc.face_down = d.face_down;
             tc.dismiss_ttl = None;
+            if kind_changed
+                && let Some(new_tex) =
+                    bake_or_get_card_texture(&mut session, &art, &mut images, &tc.kind)
+            {
+                tc.front_texture = new_tex.clone();
+                if !tc.showing_back
+                    && let Some(mat) = surface_mats.get_mut(&tc.mat)
+                {
+                    mat.face_texture = new_tex;
+                }
+            }
             continue;
         }
 
-        let front_tex = match &d.kind {
-            CardKind::SealedPack { pack_num } => {
-                if let Some(t) = session.pack_textures.get(pack_num) {
-                    t.clone()
-                } else {
-                    let t = art.spawn_booster_pack(&mut images, *pack_num);
-                    session.pack_textures.insert(*pack_num, t.clone());
-                    t
-                }
-            }
-            CardKind::Unit {
-                card_id,
-                rarity,
-                is_true,
-                mark,
-            } => {
-                let key = (card_id.clone(), *rarity, *is_true, *mark);
-                if let Some(existing) = session.unit_textures.get(&key) {
-                    existing.clone()
-                } else if let Some(def) = session.def_named(card_id).cloned() {
-                    let inst = CardInstance {
-                        id: d.id,
-                        card_id: card_id.clone(),
-                        rarity: *rarity,
-                        mark: *mark,
-                        fights_survived: if *is_true { 3 } else { 0 },
-                        is_true: *is_true,
-                        print_seed: 0,
-                    };
-                    let face = art.spawn_face_for_instance(&mut images, &def, &inst);
-                    session.unit_textures.insert(key, face.image.clone());
-                    face.image
-                } else {
-                    continue;
-                }
-            }
-            CardKind::Aura { aura_id, charges } => {
-                let key = (*aura_id, *charges);
-                if let Some(existing) = session.aura_textures.get(&key) {
-                    existing.clone()
-                } else {
-                    let tex = art.spawn_aura_face(&mut images, aura(*aura_id), *charges);
-                    session.aura_textures.insert(key, tex.clone());
-                    tex
-                }
-            }
+        let Some(front_tex) = bake_or_get_card_texture(&mut session, &art, &mut images, &d.kind)
+        else {
+            continue;
         };
 
         let initial_tex = if d.face_down {
@@ -1326,7 +2045,11 @@ fn handle_tabletop_buttons(
     mut session: ResMut<TabletopSession>,
     keys: Res<ButtonInput<KeyCode>>,
     mut cards: Query<&mut TableCard>,
-    mut buttons: Query<(&Interaction, &TabletopActionButton, &mut BackgroundColor)>,
+    mut buttons: Query<
+        (&Interaction, &TabletopActionButton, &mut BackgroundColor),
+        Without<MapNodeHoverTarget>,
+    >,
+    map_nodes: Query<(&Interaction, &MapNodeHoverTarget, Option<&TabletopActionButton>)>,
 ) {
     if keys.just_pressed(KeyCode::KeyR) {
         session.reset_packs();
@@ -1350,7 +2073,46 @@ fn handle_tabletop_buttons(
                 }
                 return;
             }
+            TabletopStage::BattlePrep => {
+                session.start_battle();
+                return;
+            }
+            TabletopStage::BattlePlaying => {
+                session.finish_battle_playback();
+                return;
+            }
             _ => {}
+        }
+    }
+
+    // Track bottom-up map node hover (inspects difficulty & bonus on right flank — zero unit spoilers!)
+    // and immediate click-to-commit!
+    if session.stage == TabletopStage::MapSelecting && session.inspected.is_none() {
+        let mut new_hovered: Option<NodeId> = None;
+        let mut clicked_node: Option<NodeId> = None;
+        for (interaction, target, action_opt) in &map_nodes {
+            match *interaction {
+                Interaction::Hovered => {
+                    new_hovered = Some(target.0);
+                }
+                Interaction::Pressed => {
+                    new_hovered = Some(target.0);
+                    if let Some(TabletopActionButton(TabletopButton::SelectMapNode(nid))) =
+                        action_opt
+                    {
+                        clicked_node = Some(*nid);
+                    }
+                }
+                Interaction::None => {}
+            }
+        }
+        if let Some(nid) = clicked_node {
+            session.select_map_node(nid);
+            return;
+        }
+        if new_hovered != session.hovered_map_node {
+            session.hovered_map_node = new_hovered;
+            session.buttons_dirty = true;
         }
     }
 
@@ -1424,21 +2186,35 @@ fn handle_tabletop_buttons(
                 return_card_to_hand(&mut session, &tc);
             }
         }
+        TabletopButton::SelectMapNode(nid) => session.select_map_node(nid),
+        TabletopButton::Fight => session.start_battle(),
+        TabletopButton::ToggleSpeed => {
+            session.speed_2x = !session.speed_2x;
+            session.buttons_dirty = true;
+        }
+        TabletopButton::SkipBattle => session.finish_battle_playback(),
+        TabletopButton::PickLoot(idx) => session.pick_loot_offer(idx, None),
+        TabletopButton::SkipLoot => session.skip_loot(),
     }
 }
 
 fn return_card_to_hand(session: &mut TabletopSession, card: &TableCard) {
+    if !session.can_arrange_board() {
+        return;
+    }
     match card.zone {
         CardZone::BoardUnit { lane, stack_idx } => {
-            if session.state.return_board_card_to_hand(lane, stack_idx).is_ok() {
-                session.dirty = true;
+            match session.state.return_tabletop_unit(lane, stack_idx) {
+                Ok(_) => session.dirty = true,
+                Err(e) => session.set_toast(format!("{e}")),
             }
         }
         CardZone::BoardLaneAura { .. } | CardZone::TeamAura(_) => {
-            if let Some(armed_idx) = find_armed_aura_idx(session, card.instance_id)
-                && session.state.unarm_belt_aura(armed_idx).is_ok()
-            {
-                session.dirty = true;
+            if let Some(armed_idx) = find_armed_aura_idx(session, card.instance_id) {
+                match session.state.unarm_tabletop_aura(armed_idx) {
+                    Ok(_) => session.dirty = true,
+                    Err(e) => session.set_toast(format!("{e}")),
+                }
             }
         }
         _ => {}
@@ -1512,10 +2288,23 @@ fn nearest_lane_at(cursor: Vec2) -> Option<usize> {
 
 fn compute_drag_preview(session: &TabletopSession, drag: &ActiveDrag) -> Option<DragDropPreview> {
     let exp = session.state.expedition.as_ref()?;
-    if session.stage != TabletopStage::ExpeditionTable {
+    let cursor = drag.cursor;
+
+    // Loot card drag-to-hand during LootPicking!
+    if let CardZone::LootOffer(offer_idx) = drag.origin {
+        if session.stage == TabletopStage::LootPicking && cursor.y >= 740.0 {
+            let idx = compute_hand_insert_index(cursor.x, session.hand_order.len());
+            return Some(DragDropPreview::LootToHand {
+                offer_idx,
+                target_pos: idx,
+            });
+        }
         return None;
     }
-    let cursor = drag.cursor;
+
+    if !session.can_arrange_board() {
+        return None;
+    }
 
     // 1. Over Unified Fanned Hand (bottom band) -> works for BOTH Units and Auras!
     if cursor.y >= 795.0 {
@@ -1785,6 +2574,32 @@ fn handle_tabletop_input(
             }
             return;
         }
+        // Revealed enemy cards: click to inspect in 3D zoom (face-down Shadow cards stay hidden!)
+        if matches!(
+            card.zone,
+            CardZone::EnemyUnit { .. }
+                | CardZone::EnemyLaneAura { .. }
+                | CardZone::EnemyTeamAura(_)
+        ) {
+            if !card.face_down && session.stage != TabletopStage::BattlePlaying {
+                session.inspected = Some(ent);
+            }
+            return;
+        }
+        // During BattlePlaying or RunFinished: no dragging cards off the table!
+        if matches!(
+            session.stage,
+            TabletopStage::BattlePlaying | TabletopStage::RunFinished
+        ) {
+            return;
+        }
+        // During LootPicking: allow dragging LootOffer cards down to hand, or click-zooming any card!
+        if session.stage == TabletopStage::LootPicking
+            && !matches!(card.zone, CardZone::LootOffer(_))
+        {
+            session.inspected = Some(ent);
+            return;
+        }
         session.drag = Some(ActiveDrag {
             entity: ent,
             instance_id: card.instance_id,
@@ -1835,6 +2650,9 @@ fn check_unified_budget(session: &TabletopSession, add_cost: u32) -> Result<(), 
 fn commit_drag_drop(session: &mut TabletopSession, drag: &ActiveDrag, preview: DragDropPreview) {
     let defs = session.defs.clone();
     match (drag.origin, preview) {
+        (CardZone::LootOffer(_), DragDropPreview::LootToHand { offer_idx, target_pos }) => {
+            session.pick_loot_offer(offer_idx, Some(target_pos));
+        }
         (CardZone::Hand(_), DragDropPreview::HandReorder(target_pos)) => {
             session.move_in_hand_order(drag.instance_id, target_pos);
             session.dirty = true;
@@ -1852,7 +2670,7 @@ fn commit_drag_drop(session: &mut TabletopSession, drag: &ActiveDrag, preview: D
                     session.set_toast(msg);
                     return;
                 }
-                match session.state.place_from_hand(slot, lane, edge, &defs) {
+                match session.state.place_tabletop_unit(slot, lane, edge, &defs) {
                     Ok(_) => session.dirty = true,
                     Err(e) => session.set_toast(format!("{e}")),
                 }
@@ -1865,7 +2683,7 @@ fn commit_drag_drop(session: &mut TabletopSession, drag: &ActiveDrag, preview: D
                     session.set_toast(msg);
                     return;
                 }
-                match session.state.arm_belt_aura(belt_idx, Some(lane)) {
+                match session.state.arm_tabletop_aura(belt_idx, Some(lane), &defs) {
                     Ok(_) => session.dirty = true,
                     Err(e) => session.set_toast(format!("{e}")),
                 }
@@ -1878,24 +2696,30 @@ fn commit_drag_drop(session: &mut TabletopSession, drag: &ActiveDrag, preview: D
                     session.set_toast(msg);
                     return;
                 }
-                match session.state.arm_belt_aura(belt_idx, None) {
+                match session.state.arm_tabletop_aura(belt_idx, None, &defs) {
                     Ok(_) => session.dirty = true,
                     Err(e) => session.set_toast(format!("{e}")),
                 }
             }
         }
         (CardZone::BoardUnit { lane, stack_idx }, DragDropPreview::HandReorder(target_pos)) => {
-            if session.state.return_board_card_to_hand(lane, stack_idx).is_ok() {
-                session.move_in_hand_order(drag.instance_id, target_pos);
-                session.dirty = true;
+            match session.state.return_tabletop_unit(lane, stack_idx) {
+                Ok(_) => {
+                    session.move_in_hand_order(drag.instance_id, target_pos);
+                    session.dirty = true;
+                }
+                Err(e) => session.set_toast(format!("{e}")),
             }
         }
         (CardZone::BoardLaneAura { .. } | CardZone::TeamAura(_), DragDropPreview::HandReorder(target_pos)) => {
-            if let Some(armed_idx) = find_armed_aura_idx(session, drag.instance_id)
-                && session.state.unarm_belt_aura(armed_idx).is_ok()
-            {
-                session.move_in_hand_order(drag.instance_id, target_pos);
-                session.dirty = true;
+            if let Some(armed_idx) = find_armed_aura_idx(session, drag.instance_id) {
+                match session.state.unarm_tabletop_aura(armed_idx) {
+                    Ok(_) => {
+                        session.move_in_hand_order(drag.instance_id, target_pos);
+                        session.dirty = true;
+                    }
+                    Err(e) => session.set_toast(format!("{e}")),
+                }
             }
         }
         (CardZone::BoardUnit { .. }, DragDropPreview::LaneSwap { from_lane, to_lane }) => {
@@ -1972,26 +2796,75 @@ fn animate_tabletop_cards(
     let smooth_tilt = 1.0 - (-15.0 * dt).exp();
     let smooth_flip = 1.0 - (-14.0 * dt).exp();
 
-    let Some(exp) = session.state.expedition.as_ref() else {
-        return;
-    };
-
     let hand_count = session.hand_order.len();
-    let team_aura_len = exp
-        .armed_auras
-        .iter()
-        .filter(|a| a.placement == AuraPlacement::Team)
-        .count();
     let mut lane_unit_counts = [0usize; LANES];
-    for lane in 0..LANES {
-        lane_unit_counts[lane] = exp.board[lane].len();
-    }
     let mut lane_aura_counts = [0usize; LANES];
-    for armed in &exp.armed_auras {
-        if let AuraPlacement::Lane(l) = armed.placement
-            && l < LANES
+    let mut team_aura_len = 0usize;
+    let mut enemy_unit_counts = [0usize; LANES];
+    let mut enemy_aura_counts = [0usize; LANES];
+
+    if session.stage == TabletopStage::BattlePlaying
+        && let Some(pb) = session.playback.as_ref()
+    {
+        for lane in 0..LANES {
+            lane_unit_counts[lane] = pb.table.stack(Side::You, lane).len();
+            enemy_unit_counts[lane] = pb.table.stack(Side::Enemy, lane).len();
+            lane_aura_counts[lane] = pb
+                .table
+                .auras(AuraScope::Lane {
+                    side: Side::You,
+                    lane,
+                })
+                .iter()
+                .filter(|a| !a.spent)
+                .count();
+            enemy_aura_counts[lane] = pb
+                .table
+                .auras(AuraScope::Lane {
+                    side: Side::Enemy,
+                    lane,
+                })
+                .iter()
+                .filter(|a| !a.spent)
+                .count();
+        }
+        team_aura_len = pb
+            .table
+            .auras(AuraScope::Team { side: Side::You })
+            .iter()
+            .filter(|a| !a.spent)
+            .count();
+    } else if let Some(exp) = session.state.expedition.as_ref() {
+        team_aura_len = exp
+            .armed_auras
+            .iter()
+            .filter(|a| a.placement == AuraPlacement::Team)
+            .count();
+        for lane in 0..LANES {
+            lane_unit_counts[lane] = exp.board[lane].len();
+        }
+        for armed in &exp.armed_auras {
+            if let AuraPlacement::Lane(l) = armed.placement
+                && l < LANES
+            {
+                lane_aura_counts[l] += 1;
+            }
+        }
+        if session.stage == TabletopStage::BattlePrep
+            && let Some(enc) = exp
+                .current_map_node()
+                .and_then(|n| n.kind.encounter())
         {
-            lane_aura_counts[l] += 1;
+            for lane in 0..LANES {
+                enemy_unit_counts[lane] = enc.lanes[lane].len();
+            }
+            for ea in &enc.auras {
+                if let AuraPlacement::Lane(l) = ea.placement
+                    && l < LANES
+                {
+                    enemy_aura_counts[l] += 1;
+                }
+            }
         }
     }
 
@@ -2004,6 +2877,14 @@ fn animate_tabletop_cards(
     };
     let hovered_lane_stack = match hovered_zone {
         Some(CardZone::BoardUnit { lane, .. } | CardZone::BoardLaneAura { lane, .. })
+            if session.drag.is_none() =>
+        {
+            Some(lane)
+        }
+        _ => None,
+    };
+    let hovered_enemy_lane_stack = match hovered_zone {
+        Some(CardZone::EnemyUnit { lane, .. } | CardZone::EnemyLaneAura { lane, .. })
             if session.drag.is_none() =>
         {
             Some(lane)
@@ -2023,9 +2904,14 @@ fn animate_tabletop_cards(
         .filter(|d| d.moved_far)
         .map(|d| d.entity);
 
-    let show_sockets = session.board_sockets_visible();
+    let show_player_sockets = session.player_sockets_visible();
+    let show_enemy_sockets = session.enemy_sockets_visible();
     for (sock, mut vis) in &mut sockets {
-        *vis = if show_sockets {
+        let visible = match sock.kind {
+            SocketKind::YouLane(_) => show_player_sockets,
+            SocketKind::EnemyLane(_) => show_enemy_sockets,
+        };
+        *vis = if visible {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -2114,15 +3000,53 @@ fn animate_tabletop_cards(
                 hand_count,
                 &lane_unit_counts,
                 &lane_aura_counts,
+                &enemy_unit_counts,
+                &enemy_aura_counts,
                 team_aura_len,
                 hovered_hand_idx,
                 hovered_lane_stack,
+                hovered_enemy_lane_stack,
                 hovered_team_stack,
                 is_hovered,
                 active_drag.as_ref(),
                 active_preview,
             )
         };
+
+        // Physical 3D flying-card battle animation: lunge across midline, impact recoil, hit-flash, aura pulse!
+        let mut battle_tilt_y = 0.0_f32;
+        let mut battle_hit_flash = 0.0_f32;
+        let mut battle_hint_glow = 0.0_f32;
+        let mut snap_lunge = false;
+        if session.stage == TabletopStage::BattlePlaying
+            && let Some(pb) = session.playback.as_ref()
+        {
+            if let Some((delta_pos, extra_z, mul_scale, tilt_y)) =
+                pb.strike_lunge_for(card.instance_id, target_pos)
+            {
+                target_pos += delta_pos;
+                target_z += extra_z;
+                target_scale *= mul_scale;
+                battle_tilt_y = tilt_y;
+                snap_lunge = true;
+            }
+            if let Some(&recoil) = pb.recoil_offsets.get(&card.instance_id) {
+                target_pos += recoil;
+            }
+            if let Some(&hf) = pb.hit_flashes.get(&card.instance_id) {
+                battle_hit_flash = hf;
+            }
+            if let Some(&ap) = pb.aura_pulses.get(&card.instance_id) {
+                target_scale *= 1.0 + ap * 0.16;
+                target_z += ap * 0.9;
+                battle_hint_glow = battle_hint_glow.max(ap);
+            }
+            if pb.active_trigger_card == Some(card.instance_id) {
+                target_z += 0.75;
+                target_scale *= 1.05;
+                battle_hint_glow = 1.0;
+            }
+        }
 
         // Celebratory pop during mid-flip
         let flip_arc = (card.flip_progress * std::f32::consts::PI).sin();
@@ -2137,10 +3061,16 @@ fn animate_tabletop_cards(
             target_pos.y -= 20.0;
             target_z = HOVER_Z;
             target_scale = REVEAL_HOVER_SCALE;
+        } else if is_hovered && matches!(card.zone, CardZone::LootOffer(_)) {
+            target_pos.y -= 14.0;
+            target_z = HOVER_Z;
+            target_scale = LOOT_HOVER_SCALE;
         }
 
         let prev_pos = card.pos;
-        let pos_rate = if is_dragging {
+        let pos_rate = if snap_lunge {
+            1.0 - (-34.0 * dt).exp()
+        } else if is_dragging {
             1.0 - (-28.0 * dt).exp()
         } else {
             smooth_pos
@@ -2157,7 +3087,9 @@ fn animate_tabletop_cards(
         };
         card.vel = card.vel.lerp(inst_vel, smooth_tilt);
 
-        let desired_tilt = if is_dragging {
+        let desired_tilt = if snap_lunge {
+            Vec2::new((card.vel.x / 1200.0).clamp(-0.6, 0.6), battle_tilt_y)
+        } else if is_dragging {
             Vec2::new(
                 (card.vel.x / 950.0).clamp(-1.0, 1.0),
                 (card.vel.y / 950.0).clamp(-1.0, 1.0),
@@ -2187,6 +3119,11 @@ fn animate_tabletop_cards(
             0.0
         };
         card.hover_energy += (desired_energy - card.hover_energy) * smooth_tilt;
+
+        if let Some(mat) = surface_mats.get_mut(&card.mat) {
+            mat.fx.x = battle_hit_flash;
+            mat.fx.z = battle_hint_glow;
+        }
 
         apply_card_and_shadow_tf(
             &card,
@@ -2265,9 +3202,12 @@ fn compute_rest_pose(
     hand_count: usize,
     lane_unit_counts: &[usize; LANES],
     lane_aura_counts: &[usize; LANES],
+    enemy_unit_counts: &[usize; LANES],
+    enemy_aura_counts: &[usize; LANES],
     team_aura_len: usize,
     hovered_hand_idx: Option<usize>,
     hovered_lane_stack: Option<usize>,
+    hovered_enemy_lane_stack: Option<usize>,
     hovered_team_stack: bool,
     is_hovered: bool,
     active_drag: Option<&ActiveDrag>,
@@ -2308,6 +3248,10 @@ fn compute_rest_pose(
                         let shifted = if idx >= gap { idx + 1 } else { idx };
                         (shifted, hand_count + 1)
                     }
+                }
+                (Some(d), Some(DragDropPreview::LootToHand { target_pos, .. })) if d.moved_far => {
+                    let shifted = if idx >= target_pos { idx + 1 } else { idx };
+                    (shifted, hand_count + 1)
                 }
                 (Some(d), _) if d.moved_far => {
                     if let CardZone::Hand(orig) = d.origin {
@@ -2430,6 +3374,61 @@ fn compute_rest_pose(
             (Vec2::new(x, y), z, scale, 0.0)
         }
 
+        CardZone::EnemyUnit { lane, stack_idx } => {
+            let stack_len = enemy_unit_counts[lane].max(1);
+            let depth_behind = (stack_len - 1).saturating_sub(stack_idx);
+            let has_multi = stack_len > 1 || enemy_aura_counts[lane] > 0;
+            let expanded = hovered_enemy_lane_stack == Some(lane) && has_multi;
+            let peek = if expanded { 52.0 } else { 28.0 };
+
+            let x = LANE_XS[lane];
+            let mut y = ENEMY_SOCKET_Y - depth_behind as f32 * peek;
+            let mut z = REST_Z + 0.16 - depth_behind as f32 * 0.03;
+            let mut scale = LANE_SCALE;
+            if is_hovered {
+                z = HOVER_Z;
+                scale = 0.98;
+                y += 10.0;
+            }
+            (Vec2::new(x, y), z, scale, 0.0)
+        }
+
+        CardZone::EnemyLaneAura { lane, aura_idx } => {
+            let expanded = hovered_enemy_lane_stack == Some(lane);
+            let peek = if expanded { 64.0 } else { 36.0 };
+            let x = LANE_XS[lane];
+            let mut y = ENEMY_SOCKET_Y + (aura_idx as f32 + 1.0) * peek;
+            let mut z = REST_Z - 0.06 - aura_idx as f32 * 0.03;
+            let mut scale = LANE_SCALE;
+            if is_hovered {
+                z = HOVER_Z;
+                scale = 1.04;
+                y += 10.0;
+            }
+            (Vec2::new(x, y), z, scale, 0.0)
+        }
+
+        CardZone::EnemyTeamAura(idx) => {
+            let mut x = TEAM_FLANK_X;
+            let y = ENEMY_TEAM_FLANK_Y + idx as f32 * 38.0;
+            let mut z = REST_Z + 0.10 - idx as f32 * 0.03;
+            let mut scale = TEAM_FLANK_SCALE;
+            if is_hovered {
+                x += 28.0;
+                z = HOVER_Z;
+                scale = 1.04;
+            }
+            (Vec2::new(x, y), z, scale, 0.0)
+        }
+
+        CardZone::LootOffer(i) => {
+            let x = LOOT_XS[i.min(2)];
+            let offset = i as f32 - 1.0;
+            let y = LOOT_Y + offset * offset * 6.0;
+            let rot = -offset * 0.025;
+            (Vec2::new(x, y), REST_Z + 0.14 + i as f32 * 0.02, LOOT_SCALE, rot)
+        }
+
         CardZone::Dismissed => (Vec2::new(DESIGN_W * 0.5, -260.0), REST_Z - 0.1, 0.6, -0.25),
     }
 }
@@ -2526,7 +3525,7 @@ fn spawn_pill_button(
         });
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn sync_context_buttons_and_hud(
     mut commands: Commands,
     mut session: ResMut<TabletopSession>,
@@ -2535,109 +3534,187 @@ fn sync_context_buttons_and_hud(
     related_cards: Query<&RelatedZoomCard>,
     btn_root_q: Query<Entity, With<ContextButtonsRoot>>,
     children_q: Query<&Children>,
-    mut stats_bar_q: Query<&mut Visibility, With<TabletopTopStatsBar>>,
-    mut hp_q: Query<
-        &mut Text,
-        (
-            With<TabletopHpText>,
-            Without<TabletopBudgetText>,
-            Without<TabletopPromptTitle>,
-            Without<TabletopPromptSub>,
-            Without<TabletopToastText>,
-        ),
+    mut stats_bar_q: Query<
+        &mut Visibility,
+        (With<TabletopTopStatsBar>, Without<TabletopEnemyHpPill>),
     >,
-    mut budget_q: Query<
-        (&mut Text, &mut TextColor),
-        (
-            With<TabletopBudgetText>,
-            Without<TabletopHpText>,
-            Without<TabletopPromptTitle>,
-            Without<TabletopPromptSub>,
-            Without<TabletopToastText>,
-        ),
+    mut enemy_hp_pill_q: Query<
+        &mut Visibility,
+        (With<TabletopEnemyHpPill>, Without<TabletopTopStatsBar>),
     >,
-    mut title_q: Query<
-        &mut Text,
-        (
-            With<TabletopPromptTitle>,
-            Without<TabletopHpText>,
-            Without<TabletopBudgetText>,
-            Without<TabletopPromptSub>,
-            Without<TabletopToastText>,
-        ),
-    >,
-    mut sub_q: Query<
-        &mut Text,
-        (
-            With<TabletopPromptSub>,
-            Without<TabletopHpText>,
-            Without<TabletopBudgetText>,
-            Without<TabletopPromptTitle>,
-            Without<TabletopToastText>,
-        ),
-    >,
-    mut toast_q: Query<
-        &mut Text,
-        (
-            With<TabletopToastText>,
-            Without<TabletopHpText>,
-            Without<TabletopBudgetText>,
-            Without<TabletopPromptTitle>,
-            Without<TabletopPromptSub>,
-        ),
-    >,
+    mut hud_texts: ParamSet<(
+        Query<&mut Text, With<TabletopHpText>>,
+        Query<(&mut Text, &mut TextColor), With<TabletopBudgetText>>,
+        Query<&mut Text, With<TabletopDepthInkText>>,
+        Query<&mut Text, With<TabletopEnemyHpText>>,
+        Query<&mut Text, With<TabletopPromptTitle>>,
+        Query<&mut Text, With<TabletopPromptSub>>,
+        Query<&mut Text, With<TabletopToastText>>,
+    )>,
 ) {
-    let Some(exp) = session.state.expedition.as_ref() else {
-        return;
-    };
-
+    let show_stats = session.player_sockets_visible();
     if let Ok(mut vis) = stats_bar_q.single_mut() {
-        *vis = if session.board_sockets_visible() {
+        *vis = if show_stats {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
     }
-    if let Ok(mut t) = hp_q.single_mut() {
-        t.0 = format!("HP  {} / {}", exp.hp, exp.max_hp);
-    }
-    if let Ok((mut t, mut col)) = budget_q.single_mut() {
-        let used = exp.tabletop_budget_used(&session.defs);
-        let limit = exp.tier_budget();
-        t.0 = format!("Board  {used} / {limit} Tier");
-        col.0 = if used >= limit { PARCHMENT } else { BRASS };
+
+    let show_enemy_hp = session.enemy_sockets_visible();
+    if let Ok(mut vis) = enemy_hp_pill_q.single_mut() {
+        *vis = if show_enemy_hp {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
     }
 
-    if let (Ok(mut title), Ok(mut sub)) = (title_q.single_mut(), sub_q.single_mut()) {
-        match &session.stage {
-            TabletopStage::PacksSealed => {
-                let rem = session.sealed_packs.len();
-                title.0 = if rem == 2 {
+    if let Some(exp) = session.state.expedition.as_ref() {
+        let live_hp = session
+            .playback
+            .as_ref()
+            .map(|pb| pb.table.battle_hp[0].max(0))
+            .unwrap_or(exp.hp);
+        if let Ok(mut t) = hud_texts.p0().single_mut() {
+            t.0 = format!("HP  {live_hp} / {}", exp.max_hp);
+        }
+        if let Ok((mut t, mut col)) = hud_texts.p1().single_mut() {
+            let used = exp.tabletop_budget_used(&session.defs);
+            let limit = exp.tier_budget();
+            t.0 = format!("Board  {used} / {limit} Tier");
+            col.0 = if used > limit {
+                CRIMSON
+            } else if used == limit {
+                PARCHMENT
+            } else {
+                BRASS
+            };
+        }
+        if let Ok(mut t) = hud_texts.p2().single_mut() {
+            let shown_depth = exp.depth.max(1);
+            t.0 = format!("D{shown_depth} · {} Ink", exp.ink_earned);
+        }
+        if let Ok(mut t) = hud_texts.p3().single_mut() {
+            let (e_hp, e_max) = if let Some(pb) = session.playback.as_ref() {
+                (pb.table.battle_hp[1].max(0), pb.enemy_max_hp)
+            } else if let Some(node) = exp.current_map_node() {
+                let m = encounter_enemy_hp(&node.kind);
+                (m, m)
+            } else {
+                (10, 10)
+            };
+            t.0 = format!("Enemy HP  {e_hp} / {e_max}");
+        }
+    }
+
+    let (title_str, sub_str) = match &session.stage {
+        TabletopStage::PacksSealed => {
+            let rem = session.sealed_packs.len();
+            (
+                if rem == 2 {
                     "Open Your Starter Packs".to_string()
                 } else {
                     "Open Your Second Pack".to_string()
-                };
-                sub.0 = "Click a sealed pack to tear it open · 4 Units + 1 Aura per pack".to_string();
-            }
-            TabletopStage::PackRevealing { pack, flipped, .. } => {
-                let revealed = flipped.iter().filter(|&&f| f).count();
-                title.0 = format!("Starter Pack {}  ({revealed} / 5)", pack.pack_num);
-                sub.0 = if revealed < 5 {
+                },
+                "Click a sealed pack to tear it open · 4 Units + 1 Aura per pack".to_string(),
+            )
+        }
+        TabletopStage::PackRevealing { pack, flipped, .. } => {
+            let revealed = flipped.iter().filter(|&&f| f).count();
+            (
+                format!("Starter Pack {}  ({revealed} / 5)", pack.pack_num),
+                if revealed < 5 {
                     "Click or sweep across cards to flip them · Click any revealed card to inspect"
                         .to_string()
                 } else {
                     "Click any card to inspect its referenced Auras or Tokens · Add all 5 to your hand"
                         .to_string()
-                };
-            }
-            TabletopStage::ExpeditionTable => {
-                title.0 = "Your Expedition Table".to_string();
-                sub.0 = "Drag Units & Auras freely · Team Auras apply over your row · Click any card to inspect · R for new packs".to_string();
-            }
+                },
+            )
         }
-    }
+        TabletopStage::MapSelecting => {
+            let next_d = session
+                .state
+                .expedition
+                .as_ref()
+                .and_then(|e| e.current_map_node())
+                .map(|n| n.depth + 1)
+                .unwrap_or(1);
+            (
+                format!("Choose Your Depth {next_d} Battle"),
+                "Hover a node to inspect difficulty & bonus · Click to commit · Your board & hand stay live below"
+                    .to_string(),
+            )
+        }
+        TabletopStage::BattlePrep => {
+            let node = session
+                .state
+                .expedition
+                .as_ref()
+                .and_then(|e| e.current_map_node());
+            let title = node
+                .and_then(|n| n.kind.encounter())
+                .map(|enc| {
+                    if node.is_some_and(|n| n.kind.is_hidden()) {
+                        "Hidden Shadow Opponent".to_string()
+                    } else {
+                        enc.name.clone()
+                    }
+                })
+                .unwrap_or_else(|| "Prepare for Battle".to_string());
+            let sub = if node.is_some_and(|n| n.kind.is_hidden()) {
+                "Shadow cards reveal when Fight starts · Arrange your lanes & Auras, then press Fight"
+                    .to_string()
+            } else {
+                "Click any enemy card to inspect · Counter-arrange your 5 lanes & Auras · Press Fight (Space)"
+                    .to_string()
+            };
+            (title, sub)
+        }
+        TabletopStage::BattlePlaying => {
+            let banner = session
+                .playback
+                .as_ref()
+                .map(|pb| pb.banner_text.clone())
+                .unwrap_or_else(|| "Battle in Progress".into());
+            (
+                banner,
+                "Physical 3D combat · Surviving Tokens & Aura charges carry across fights"
+                    .to_string(),
+            )
+        }
+        TabletopStage::LootPicking => {
+            let bonus_ink = session
+                .state
+                .expedition
+                .as_ref()
+                .map(|e| e.reward_bonus_ink)
+                .unwrap_or(0);
+            let ink_tag = if bonus_ink > 0 {
+                format!("  (+{bonus_ink} Ink)")
+            } else {
+                String::new()
+            };
+            (
+                format!("Victory! Pick 1 of 3{ink_tag}"),
+                "Click Pick or drag a loot card into your hand · Click any card to inspect in 3D"
+                    .to_string(),
+            )
+        }
+        TabletopStage::RunFinished => (
+            "Expedition Complete".to_string(),
+            "Press New Run (R) to deal 2 fresh starter packs".to_string(),
+        ),
+    };
 
-    if let Ok(mut toast) = toast_q.single_mut() {
+    if let Ok(mut title) = hud_texts.p4().single_mut() {
+        title.0 = title_str;
+    }
+    if let Ok(mut sub) = hud_texts.p5().single_mut() {
+        sub.0 = sub_str;
+    }
+    if let Ok(mut toast) = hud_texts.p6().single_mut() {
         toast.0 = session
             .toast
             .as_ref()
@@ -2645,7 +3722,7 @@ fn sync_context_buttons_and_hud(
             .unwrap_or_default();
     }
 
-    // Rebuild dynamic context buttons ONLY when stage/zoom/flip state changes
+    // Rebuild dynamic context buttons & map overlay ONLY when stage/zoom/hover/flip state changes
     if !session.buttons_dirty {
         return;
     }
@@ -2660,19 +3737,21 @@ fn sync_context_buttons_and_hud(
         }
     }
 
+    let can_arrange = session.can_arrange_board();
     commands.entity(root_ent).with_children(|parent| {
         // 1. Zoom overlay action buttons (takes priority while inspecting!)
         if let Some(insp_ent) = session.inspected {
             let has_rel = !related_cards.is_empty();
             let cx = if has_rel { 735.0 } else { DESIGN_W * 0.5 };
-            let can_return = cards.get(insp_ent).is_ok_and(|tc| {
-                matches!(
-                    tc.zone,
-                    CardZone::BoardUnit { .. }
-                        | CardZone::BoardLaneAura { .. }
-                        | CardZone::TeamAura(_)
-                )
-            });
+            let can_return = can_arrange
+                && cards.get(insp_ent).is_ok_and(|tc| {
+                    matches!(
+                        tc.zone,
+                        CardZone::BoardUnit { .. }
+                            | CardZone::BoardLaneAura { .. }
+                            | CardZone::TeamAura(_)
+                    )
+                });
 
             if has_rel {
                 parent.spawn((
@@ -2724,7 +3803,7 @@ fn sync_context_buttons_and_hud(
             return;
         }
 
-        // 2. Booster stage buttons
+        // 2. Stage-specific interactive controls
         match &session.stage {
             TabletopStage::PacksSealed => {
                 let total = session.sealed_packs.len();
@@ -2774,7 +3853,109 @@ fn sync_context_buttons_and_hud(
                     );
                 }
             }
-            TabletopStage::ExpeditionTable => {}
+            TabletopStage::MapSelecting => {
+                if let Some(exp) = session.state.expedition.as_ref() {
+                    spawn_bottom_up_map(parent, &fonts, exp, session.hovered_map_node);
+                }
+            }
+            TabletopStage::BattlePrep => {
+                spawn_pill_button(
+                    parent,
+                    &fonts,
+                    "Fight  (Space)",
+                    TabletopButton::Fight,
+                    1720.0,
+                    392.0,
+                    196.0,
+                    true,
+                );
+                let speed_lbl = if session.speed_2x {
+                    "Speed:  2x"
+                } else {
+                    "Speed:  1x"
+                };
+                spawn_pill_button(
+                    parent,
+                    &fonts,
+                    speed_lbl,
+                    TabletopButton::ToggleSpeed,
+                    1720.0,
+                    448.0,
+                    156.0,
+                    false,
+                );
+            }
+            TabletopStage::BattlePlaying => {
+                spawn_pill_button(
+                    parent,
+                    &fonts,
+                    "Skip  (Space)",
+                    TabletopButton::SkipBattle,
+                    1720.0,
+                    392.0,
+                    184.0,
+                    false,
+                );
+                let speed_lbl = if session.speed_2x {
+                    "Speed:  2x"
+                } else {
+                    "Speed:  1x"
+                };
+                spawn_pill_button(
+                    parent,
+                    &fonts,
+                    speed_lbl,
+                    TabletopButton::ToggleSpeed,
+                    1720.0,
+                    448.0,
+                    156.0,
+                    false,
+                );
+            }
+            TabletopStage::LootPicking => {
+                if let Some(exp) = session.state.expedition.as_ref() {
+                    for i in 0..exp.reward_offers.len().min(3) {
+                        spawn_pill_button(
+                            parent,
+                            &fonts,
+                            "Pick",
+                            TabletopButton::PickLoot(i),
+                            LOOT_XS[i],
+                            336.0,
+                            132.0,
+                            true,
+                        );
+                    }
+                    spawn_pill_button(
+                        parent,
+                        &fonts,
+                        "Skip Loot",
+                        TabletopButton::SkipLoot,
+                        1720.0,
+                        220.0,
+                        152.0,
+                        false,
+                    );
+                }
+            }
+            TabletopStage::RunFinished => {
+                spawn_run_summary_card(
+                    parent,
+                    &fonts,
+                    session.state.last_extraction.as_ref(),
+                    session.state.last_wipe.as_ref(),
+                );
+                spawn_pill_button(
+                    parent,
+                    &fonts,
+                    "New Run  (R)",
+                    TabletopButton::NewPacks,
+                    DESIGN_W * 0.5,
+                    360.0,
+                    210.0,
+                    true,
+                );
+            }
         }
     });
 }
@@ -2827,7 +4008,6 @@ fn drive_tabletop_shots(
     mut runner: ResMut<TabletopShotsRunner>,
     mut session: ResMut<TabletopSession>,
     mut windows: Query<&mut Window>,
-    mut cards: Query<(Entity, &mut TableCard)>,
     mut exit: MessageWriter<AppExit>,
 ) {
     if runner.wait > 0 {
@@ -2839,7 +4019,7 @@ fn drive_tabletop_shots(
     };
 
     match runner.step {
-        // 0: Fresh launch — 2 sealed 3D Booster Packs on quiet walnut table (zero empty board sockets!)
+        // 0: Fresh launch — 2 sealed 3D Booster Packs on quiet walnut table
         0 => {
             commands
                 .spawn(Screenshot::primary_window())
@@ -2847,133 +4027,130 @@ fn drive_tabletop_shots(
             runner.step = 1;
             runner.wait = 12;
         }
-        // 1: Open Pack 1 -> 5 face-down 3D cards, flip first 3 to show back + flipped fronts!
+        // 1: Open & claim both starter packs -> lands on Bottom-Up Fogged Map with 10-card unified hand!
         1 => {
-            session.open_sealed_pack(0);
-            runner.step = 2;
-            runner.wait = 24;
-        }
-        2 => {
-            for i in [0, 1, 2] {
-                session.flip_pack_card(i);
-                for (_, mut tc) in &mut cards {
-                    if tc.zone == CardZone::PackReveal(i) {
-                        tc.face_down = false;
-                    }
+            for _ in 0..2 {
+                session.open_sealed_pack(0);
+                for i in 0..5 {
+                    session.flip_pack_card(i);
                 }
+                session.take_revealed_pack();
             }
-            runner.step = 3;
-            runner.wait = 26;
-        }
-        // 3: Capture half-flipped booster pack (3 flipped fronts + 2 archival brass card backs!)
-        3 => {
-            commands
-                .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(runner.output_dir.join("02_pack_flip.png")));
-            runner.step = 4;
-            runner.wait = 12;
-        }
-        // 4: Flip rest, take Pack 1 & Pack 2 -> 10 cards in unified Fanned 3D Hand on Expedition Table!
-        4 => {
-            for i in 0..5 {
-                session.flip_pack_card(i);
-            }
-            session.take_revealed_pack();
-            session.open_sealed_pack(0);
-            for i in 0..5 {
-                session.flip_pack_card(i);
-            }
-            session.take_revealed_pack();
-            move_cursor_design(&mut window, Vec2::new(100.0, 100.0));
-            runner.step = 5;
+            // Move real cursor onto the first Depth 1 map node (620, 338) to trigger live Hover Inspect!
+            move_cursor_design(&mut window, Vec2::new(620.0, 338.0));
+            runner.step = 2;
             runner.wait = 34;
         }
-        // 5: 10-card Unified Fanned Hand (8 Units + 2 Auras together!) on clean Expedition Table
-        5 => {
+        // 2: Capture Bottom-Up Fogged Map (3 depths fading into fog + right-flank hover inspect + live board & hand!)
+        2 => {
             commands
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(runner.output_dir.join("03_unified_hand_10.png")));
-            runner.step = 6;
+                .observe(save_to_disk(runner.output_dir.join("02_map_bottom_up_hover.png")));
+            runner.step = 3;
             runner.wait = 12;
         }
-        // 6: Hover a card near the very bottom edge (y = 1040) to prove zero oscillation & crisp pop-up!
-        6 => {
-            move_cursor_design(&mut window, Vec2::new(HAND_CENTER_X + 60.0, 1040.0));
-            runner.step = 7;
-            runner.wait = 28;
-        }
-        7 => {
-            commands
-                .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(runner.output_dir.join("04_hand_hover_steady.png")));
-            runner.step = 8;
-            runner.wait = 12;
-        }
-        // 8: Place 1 Unit + 1 Lane Aura on Lane 2, 1 Lane Aura on EMPTY Lane 4 (lower lip!), + Team Aura on row!
-        8 => {
-            let defs = session.defs.clone();
-            // Place a Tier I unit on Lane 1
-            if let Some(slot) = session.state.expedition.as_ref().and_then(|e| {
-                e.hand.iter().position(|s| {
-                    s.as_ref().is_some_and(|c| {
-                        defs.iter()
-                            .find(|d| d.name == c.card_id)
-                            .is_some_and(|d| c.effective_tier_cost(d) == 1)
+        // 3: Click/commit a visible Depth 1 Skirmish -> enemy 3D cards reveal on top 5 lanes; place player units + Lane Aura!
+        3 => {
+            let skirmish_id = session.state.expedition.as_ref().and_then(|e| {
+                e.reachable_nodes()
+                    .into_iter()
+                    .find(|&id| {
+                        e.map
+                            .node(id)
+                            .is_some_and(|n| matches!(n.kind, NodeKind::Skirmish { .. }))
                     })
-                })
-            }) {
-                let _ = session.state.place_from_hand(slot, 1, StackEdge::Above, &defs);
+                    .or_else(|| e.reachable_nodes().first().copied())
+            });
+            if let Some(nid) = skirmish_id {
+                session.select_map_node(nid);
             }
-            // Place the Lane Aura on EMPTY Lane 3 to verify bottom-lip placement (not centered like a unit!)
+            // Deploy up to 2 Tier-I units + 1 Lane Aura onto lanes opposing/adjacent to the enemy!
+            let defs = session.defs.clone();
+            let mut placed_lanes = 0usize;
+            for _ in 0..2 {
+                if let Some(slot) = session.state.expedition.as_ref().and_then(|e| {
+                    e.hand.iter().position(|s| {
+                        s.as_ref().is_some_and(|c| {
+                            defs.iter()
+                                .find(|d| d.name == c.card_id)
+                                .is_some_and(|d| c.effective_tier_cost(d) == 1)
+                        })
+                    })
+                }) {
+                    let _ = session
+                        .state
+                        .place_tabletop_unit(slot, placed_lanes, StackEdge::Above, &defs);
+                    placed_lanes += 1;
+                }
+            }
             if let Some(bi) = session
                 .state
                 .expedition
                 .as_ref()
                 .and_then(|e| e.aura_belt.iter().position(|a| a.is_lane_aura()))
             {
-                let _ = session.state.arm_belt_aura(bi, Some(3));
-            }
-            // Place the Team Aura onto your team row
-            if let Some(bi) = session
-                .state
-                .expedition
-                .as_ref()
-                .and_then(|e| e.aura_belt.iter().position(|a| !a.is_lane_aura()))
-            {
-                let _ = session.state.arm_belt_aura(bi, None);
+                let _ = session.state.arm_tabletop_aura(bi, Some(0), &defs);
             }
             session.dirty = true;
-            move_cursor_design(&mut window, Vec2::new(100.0, 100.0));
-            runner.step = 9;
-            runner.wait = 32;
+            runner.step = 4;
+            runner.wait = 34;
         }
-        9 => {
+        // 4: Capture BattlePrep (revealed enemy 3D cards on top + player 3D board & tucked Lane Aura below + Fight!)
+        4 => {
             commands
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(runner.output_dir.join("05_board_auras_clean.png")));
-            runner.step = 10;
+                .observe(save_to_disk(runner.output_dir.join("03_battle_prep_revealed.png")));
+            runner.step = 5;
             runner.wait = 12;
         }
-        // 10: Zoom a card with a referenced Aura/Token (e.g. Hexer/Knight/Druid/Dragon Egg) to verify Related 3D Card right beside it!
-        10 => {
-            let target = cards.iter().find_map(|(e, tc)| {
-                if let CardKind::Unit { card_id, is_true, .. } = &tc.kind
-                    && let Some(def) = session.def_named(card_id)
-                    && !related_cards_for(def, *is_true).is_empty()
-                {
-                    return Some(e);
-                }
-                None
-            });
-            session.inspected = target;
-            runner.step = 11;
-            runner.wait = 30;
+        // 5: Press Fight -> advance playback right into the first Strike lunge/collision!
+        5 => {
+            session.start_battle();
+            runner.step = 6;
+            runner.wait = 24;
         }
-        11 => {
+        // 6: Wait until an actual 3D flying Strike lunge is mid-air across the midline!
+        6 => {
+            let ready = session.playback.as_ref().is_none_or(|pb| {
+                (pb.active_strike.is_some() && pb.beat_t >= 0.19) || pb.beat_idx >= 5
+            });
+            if !ready {
+                runner.wait = 1;
+                return;
+            }
             commands
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(runner.output_dir.join("06_zoom_related.png")));
-            runner.step = 12;
+                .observe(save_to_disk(runner.output_dir.join("04_battle_mid_flight.png")));
+            runner.step = 7;
+            runner.wait = 12;
+        }
+        // 7: Finish combat playback -> Post-Battle Pick 1 of 3 Loot cards on top half + surviving board below!
+        7 => {
+            session.finish_battle_playback();
+            runner.step = 8;
+            runner.wait = 34;
+        }
+        8 => {
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(runner.output_dir.join("05_post_battle_loot.png")));
+            runner.step = 9;
+            runner.wait = 12;
+        }
+        // 9: Pick Loot card #1 -> returns to bottom-up fogged map 1 depth higher (Depth 2 selectable, Depth 3 Exit visible!)
+        9 => {
+            if session.stage == TabletopStage::LootPicking {
+                session.pick_loot_offer(0, None);
+            }
+            move_cursor_design(&mut window, Vec2::new(520.0, 338.0));
+            runner.step = 10;
+            runner.wait = 34;
+        }
+        10 => {
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(runner.output_dir.join("06_next_depth_map.png")));
+            runner.step = 11;
             runner.wait = 12;
         }
         _ => {

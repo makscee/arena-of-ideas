@@ -2615,6 +2615,7 @@ fn drive_outworld_walk(
                     fights_survived: fights,
                     is_true,
                     print_seed: next_id,
+                    battle_token: None,
                 }
             };
             if let Some(exp) = champ_state.expedition.as_mut() {
