@@ -743,7 +743,7 @@ fn mirror_copies_the_opposite_idea_marked_as_inherited() {
     let b = fight(&you, &enemy);
     assert!(b.events.iter().any(|e| matches!(
         e,
-        BattleEvent::IdeaCopied { unit, from, lines: 1 } if unit.name == "Mirror" && from == "Aegis"
+        BattleEvent::IdeaCopied { unit, from, lines: 1, .. } if unit.name == "Mirror" && from == "Aegis"
     )));
     let round1 = pos(&b, |e| {
         matches!(e, BattleEvent::RoundStart { round: 1, .. })
@@ -1112,7 +1112,7 @@ fn only_printed_ideas_are_copied() {
 fn mimic_replaces_its_idea_and_a_copied_start_of_battle_fires_at_once() {
     let b = fight(&lanes([(0, card("Mimic"))]), &lanes([(0, card("Knight"))]));
     assert!(b.events.iter().any(|e| matches!(e,
-        BattleEvent::IdeaCopied { unit, from, lines: 1 } if unit.name == "Mimic" && from == "Knight")));
+        BattleEvent::IdeaCopied { unit, from, lines: 1, .. } if unit.name == "Mimic" && from == "Knight")));
     assert!(b.events.iter().any(|e| matches!(e,
         BattleEvent::AuraAdded { scope: AuraScope::Lane { side: Side::You, lane: 0 }, charges_after: Some(2), .. })));
     assert_eq!(

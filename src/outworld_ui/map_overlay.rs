@@ -36,7 +36,9 @@ use crate::{
     outworld_ui::{
         ARCHIVAL_BORDER, ARCHIVAL_INK, ARCHIVAL_PARCHMENT, BRASS, BRASS_DIM, EMERALD_ACCENT,
         MUTED_TEXT, OutworldCardTextureCache, OutworldSession, OutworldUiButton, PANEL_BG,
-        PARCHMENT_TEXT, SLOT_BG, VIOLET_ACCENT, rarity_color, text_node,
+        PARCHMENT_TEXT, SLOT_BG, VIOLET_ACCENT,
+        inspect::{CardInspectSubject, ClickToZoomCard},
+        rarity_color, text_node,
     },
 };
 
@@ -509,10 +511,10 @@ fn build_scout_panel(
                         },
                         BackgroundColor(BRASS_DIM),
                     ));
+                    // Plain container (NOT a wrapping Button!) so clicking any enemy row or buried chip
+                    // opens Card Zoom directly, while clicking the header bar selects this encounter!
                     scout
                         .spawn((
-                            Button,
-                            OutworldUiButton::SelectMapNode(alt_id),
                             Node {
                                 width: Val::Percent(100.0),
                                 flex_direction: FlexDirection::Column,
@@ -528,6 +530,25 @@ fn build_scout_panel(
                         });
                 }
             }
+
+            scout.spawn(Node {
+                flex_grow: 1.0,
+                ..default()
+            });
+            let in_map_choice = session
+                .state
+                .expedition
+                .as_ref()
+                .is_some_and(|e| e.phase == crate::outworld::ExpeditionPhase::MapChoice);
+            scout.spawn(text_node(
+                if in_map_choice {
+                    "Click any enemy row or Hand card to Zoom · Double-click glowing node to enter"
+                } else {
+                    "Route Preview · Click any enemy row or Hand card to Zoom · Esc to return"
+                },
+                fonts.font(&fonts.serif_regular, 11.5),
+                MUTED_TEXT,
+            ));
         });
 }
 
@@ -563,15 +584,21 @@ fn spawn_node_scout_section(
     };
 
     // Header row: Depth/Kind + SEEN/HIDDEN badge.
-    parent
-        .spawn(Node {
-            width: Val::Percent(100.0),
-            flex_direction: FlexDirection::Row,
-            justify_content: JustifyContent::SpaceBetween,
-            align_items: AlignItems::Center,
-            ..default()
-        })
-        .with_children(|top| {
+    // On alternate reachable fork sections, ONLY this header bar is the `SelectMapNode` button so
+    // clicking any enemy roster row below opens Card Zoom cleanly on the first click!
+    let mut hdr_cmd = parent.spawn(Node {
+        width: Val::Percent(100.0),
+        flex_direction: FlexDirection::Row,
+        justify_content: JustifyContent::SpaceBetween,
+        align_items: AlignItems::Center,
+        padding: UiRect::vertical(Val::Px(2.0)),
+        border_radius: BorderRadius::all(Val::Px(3.0)),
+        ..default()
+    });
+    if !is_selected && is_reachable {
+        hdr_cmd.insert((Button, OutworldUiButton::SelectMapNode(node.id)));
+    }
+    hdr_cmd.with_children(|top| {
             top.spawn(text_node(
                 tag_txt.to_uppercase(),
                 fonts.font(&fonts.serif_bold, if is_selected { 13.5 } else { 12.5 }),
@@ -694,10 +721,19 @@ fn spawn_node_scout_section(
                 fonts.font(&fonts.serif_bold, if is_selected { 20.0 } else { 15.0 }),
                 EMERALD_ACCENT,
             ));
+            let shrine_note = if hp_now >= MAX_EXPEDITION_HP {
+                format!("Expedition HP {hp_now}/{MAX_EXPEDITION_HP} (already full — no heal needed)")
+            } else {
+                format!("Rest safely: Expedition HP {hp_now} → {hp_after} / {MAX_EXPEDITION_HP}")
+            };
             parent.spawn(text_node(
-                format!("Rest safely: Expedition HP {hp_now} → {hp_after} / {MAX_EXPEDITION_HP}"),
+                shrine_note,
                 fonts.font(&fonts.serif_regular, 13.0),
-                PARCHMENT_TEXT,
+                if hp_now >= MAX_EXPEDITION_HP {
+                    MUTED_TEXT
+                } else {
+                    PARCHMENT_TEXT
+                },
             ));
         }
         NodeKind::Exit => {
@@ -712,9 +748,14 @@ fn spawn_node_scout_section(
                 fonts.font(&fonts.serif_bold, if is_selected { 20.0 } else { 15.0 }),
                 BRASS,
             ));
+            let ink_suffix = if ink_n > 0 {
+                format!(" (+{ink_n} Ink)")
+            } else {
+                String::new()
+            };
             parent.spawn(text_node(
                 format!(
-                    "Safely banks {board_n} Board + {hand_n} Hand cards (+{ink_n} Ink) into Stash."
+                    "Safely banks {board_n} Board + {hand_n} Hand cards{ink_suffix} into Stash."
                 ),
                 fonts.font(&fonts.serif_regular, 13.0),
                 PARCHMENT_TEXT,
@@ -756,7 +797,7 @@ fn spawn_encounter_roster_rows(
                         }
                     });
 
-                list.spawn((
+                let mut row_cmd = list.spawn((
                     Node {
                         width: Val::Percent(100.0),
                         height: Val::Px(row_h),
@@ -767,8 +808,18 @@ fn spawn_encounter_roster_rows(
                         ..default()
                     },
                     BorderColor::all(Color::srgba(0.93, 0.89, 0.80, 0.10)),
-                ))
-                .with_children(|row| {
+                ));
+                if let Some(front) = stack.last() {
+                    row_cmd.insert(ClickToZoomCard {
+                        subject: CardInspectSubject::Encounter {
+                            unit: front.clone(),
+                            lane,
+                            context_label: encounter.name.clone(),
+                        },
+                        quick_action: None,
+                    });
+                }
+                row_cmd.with_children(|row| {
                     // Left: L# + color dots + card name + tier + stack + lane aura.
                     row.spawn(Node {
                         flex_direction: FlexDirection::Row,
@@ -818,13 +869,8 @@ fn spawn_encounter_roster_rows(
                             }
                             let star = if front.is_true { "★ " } else { "" };
                             let roman = def.map(|d| d.tier.roman()).unwrap_or("");
-                            let buried = if stack.len() > 1 {
-                                format!(" +{}", stack.len() - 1)
-                            } else {
-                                String::new()
-                            };
                             left.spawn(text_node(
-                                format!("{star}{} {roman}{buried}", front.card_id),
+                                format!("{star}{} {roman}", front.card_id),
                                 fonts.font(&fonts.serif_bold, 13.0),
                                 if front.is_true {
                                     Color::srgb(0.95, 0.80, 0.45)
@@ -832,6 +878,35 @@ fn spawn_encounter_roster_rows(
                                     PARCHMENT_TEXT
                                 },
                             ));
+                            if stack.len() > 1 {
+                                let buried_unit = &stack[stack.len() - 2];
+                                left.spawn((
+                                    ClickToZoomCard {
+                                        subject: CardInspectSubject::Encounter {
+                                            unit: buried_unit.clone(),
+                                            lane,
+                                            context_label: format!("{} (Behind)", encounter.name),
+                                        },
+                                        quick_action: None,
+                                    },
+                                    ZIndex(4),
+                                    Node {
+                                        padding: UiRect::axes(Val::Px(4.0), Val::Px(1.0)),
+                                        border: UiRect::all(Val::Px(1.0)),
+                                        border_radius: BorderRadius::all(Val::Px(3.0)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(SLOT_BG),
+                                    BorderColor::all(BRASS_DIM),
+                                ))
+                                .with_children(|b| {
+                                    b.spawn(text_node(
+                                        format!("+{}", buried_unit.card_id),
+                                        fonts.font(&fonts.serif_bold, 11.0),
+                                        BRASS,
+                                    ));
+                                });
+                            }
                             if let Some(atxt) = &lane_aura_txt {
                                 left.spawn(text_node(
                                     atxt.clone(),

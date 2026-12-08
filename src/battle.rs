@@ -803,6 +803,9 @@ pub enum BattleEvent {
         hp: i32,
         /// Where the inherited idea came from, when it inherited one.
         inherited_from: Option<String>,
+        /// Exact source unit id for the inherited idea, when known.
+        #[serde(default)]
+        inherited_from_id: Option<UnitId>,
         /// Strikes per turn (a Pack Leader's Wolf strikes twice).
         strikes: u32,
     },
@@ -833,6 +836,8 @@ pub enum BattleEvent {
     IdeaCopied {
         unit: UnitRef,
         from: String,
+        #[serde(default)]
+        from_id: Option<UnitId>,
         lines: usize,
     },
     /// A step hit [`MAX_CHAIN`]; its remaining queued lines were dropped.
@@ -1824,12 +1829,14 @@ impl Sim {
                     let u = &self.rows[side.idx()].lanes[target_lane][height];
                     (u.pwr, u.hp, u.strikes)
                 };
+                let origin_id = origin.as_ref().map(|_| from.r.id);
                 self.events.push(BattleEvent::Summoned {
                     unit: spawned_ref,
                     height,
                     pwr,
                     hp,
                     inherited_from: origin,
+                    inherited_from_id: origin_id,
                     strikes,
                 });
                 let snap = self.snap(
@@ -1945,6 +1952,7 @@ impl Sim {
                         self.events.push(BattleEvent::IdeaCopied {
                             unit: me,
                             from: from.r.name,
+                            from_id: Some(from.r.id),
                             lines,
                         });
                         if !self.in_start_of_battle_copy_phase {
@@ -1982,6 +1990,7 @@ impl Sim {
                         self.events.push(BattleEvent::IdeaCopied {
                             unit: me,
                             from: from.r.name,
+                            from_id: Some(from.r.id),
                             lines,
                         });
                         if !self.in_start_of_battle_copy_phase {
@@ -2012,6 +2021,7 @@ impl Sim {
                         self.events.push(BattleEvent::IdeaCopied {
                             unit: me,
                             from: from.r.name,
+                            from_id: Some(from.r.id),
                             lines,
                         });
                     }
@@ -2981,6 +2991,7 @@ impl fmt::Display for BattleEvent {
                 hp,
                 inherited_from,
                 strikes,
+                ..
             } => {
                 write!(
                     f,
@@ -3019,7 +3030,9 @@ impl fmt::Display for BattleEvent {
             AuraEnded { scope, aura, owner } => {
                 write!(f, "{aura} on {scope} ends with {}", owner.name)
             }
-            IdeaCopied { unit, from, lines } => {
+            IdeaCopied {
+                unit, from, lines, ..
+            } => {
                 write!(f, "{unit} copies {lines} line(s) of {from}'s idea")
             }
             ChainCapped { dropped, .. } => {

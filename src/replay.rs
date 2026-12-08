@@ -75,6 +75,8 @@ pub struct UnitView {
     pub alive: bool,
     /// Set once the unit copied or inherited an idea: whose it was.
     pub copied_from: Option<String>,
+    /// Exact source `UnitId` for a copied or inherited idea.
+    pub copied_from_id: Option<UnitId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,6 +174,7 @@ impl Table {
                 base_pwr: pwr,
                 alive: true,
                 copied_from: None,
+                copied_from_id: None,
             },
         );
         let stack = &mut self.stacks[side_idx(unit.side)][unit.lane];
@@ -203,11 +206,13 @@ impl Table {
                 pwr,
                 hp,
                 inherited_from,
+                inherited_from_id,
                 ..
             } => {
                 self.add_unit_at(unit, *pwr, *hp, Some(*height));
                 if let Some(u) = self.units.get_mut(&unit.id) {
                     u.copied_from = inherited_from.clone();
+                    u.copied_from_id = *inherited_from_id;
                 }
             }
             RoundStart { round, .. } => self.round = *round,
@@ -238,9 +243,15 @@ impl Table {
                     u.hp = *hp_after;
                 }
             }
-            IdeaCopied { unit, from, .. } => {
+            IdeaCopied {
+                unit,
+                from,
+                from_id,
+                ..
+            } => {
                 if let Some(u) = self.units.get_mut(&unit.id) {
                     u.copied_from = Some(from.clone());
+                    u.copied_from_id = *from_id;
                 }
             }
             AuraAdded {
@@ -501,14 +512,31 @@ pub fn describe(events: &[BattleEvent], beat: &Beat) -> BeatText {
             let fell = evs.iter().any(
                 |e| matches!(e, BattleEvent::Died { unit, .. } if unit.id == target.id),
             );
+            let prevented_sum: i32 = evs
+                .iter()
+                .filter_map(|e| match e {
+                    BattleEvent::Prevented { prevented, .. } => Some(*prevented),
+                    _ => None,
+                })
+                .sum();
             let blocked = evs.iter().find_map(|e| match e {
                 BattleEvent::Prevented { aura, .. } => Some(aura.clone()),
                 _ => None,
             });
-            let mut summary = format!("{} hits {} for {damage}", attacker.name, target.name);
-            if let Some(a) = &blocked {
-                summary.push_str(&format!(" · {a}"));
-            }
+            let actual = (damage - prevented_sum).max(0);
+            let mut summary = if actual == 0
+                && blocked
+                    .as_deref()
+                    .is_some_and(|a| a.eq_ignore_ascii_case("Shield"))
+            {
+                format!("{} blocked by {} · Shield", attacker.name, target.name)
+            } else {
+                let mut s = format!("{} hits {} for {actual}", attacker.name, target.name);
+                if let Some(a) = &blocked {
+                    s.push_str(&format!(" · {a}"));
+                }
+                s
+            };
             if fell {
                 summary.push_str(", falls");
             }
