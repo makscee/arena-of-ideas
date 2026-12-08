@@ -1539,12 +1539,54 @@ pub struct WipeSummary {
     pub safe_slot_rescued: Option<CardInstance>,
 }
 
+/// One Pick-1-of-3 offering on the tabletop during the fresh-launch Starter Draft.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DraftOffer {
+    Unit(CardInstance),
+    Aura(ConsumableAura),
+}
+
+/// 4-round opening Pick-1-of-3 tabletop draft (3 Units + 1 Aura) so a fresh player chooses and
+/// bonds with every card in their opening hand.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StarterDraft {
+    /// 0..3 = Unit rounds (3 picks), 3 = Aura round (1 pick).
+    pub round: u8,
+    pub total_rounds: u8,
+    pub offers: Vec<DraftOffer>,
+}
+
+impl StarterDraft {
+    pub fn is_aura_round(&self) -> bool {
+        self.round + 1 >= self.total_rounds
+    }
+
+    pub fn prompt_title(&self) -> String {
+        if self.is_aura_round() {
+            format!("Choose an Aura  ({} / {})", self.round + 1, self.total_rounds)
+        } else {
+            format!("Choose a Unit  ({} / {})", self.round + 1, self.total_rounds)
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ExpeditionPhase {
+    StarterDraft,
     MapChoice,
     BattlePrep,
     PostBattle(Box<FightReport>),
     ShrineResolved { healed: i32, hp_after: i32 },
+}
+
+impl ExpeditionPhase {
+    /// Board, hand, and aura cards stay live and reorderable outside active combat resolution.
+    pub fn allows_table_arrange(&self) -> bool {
+        matches!(
+            self,
+            Self::StarterDraft | Self::MapChoice | Self::BattlePrep
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1563,6 +1605,8 @@ pub struct ExpeditionState {
     pub map: MapGraph,
     pub current_node: Option<NodeId>,
     pub phase: ExpeditionPhase,
+    #[serde(default)]
+    pub starter_draft: Option<StarterDraft>,
     pub ink_earned: u32,
     pub nodes_cleared: u8,
     pub fights_won: u8,
@@ -1706,6 +1750,220 @@ impl OutworldState {
         state.aura_belt.push(starter_aura);
 
         state
+    }
+
+    /// Creates a fresh-launch Outworld profile that skips the pre-seeded Outpost dump and opens
+    /// directly onto the quiet walnut table with a 4-round Pick-1-of-3 Starter Draft (3 Units + 1 Aura).
+    pub fn new_starter_draft(seed: u64) -> Self {
+        let mut state = Self::empty(seed);
+        let defs = starter_cards();
+        let map = generate_map_graph(&defs, state.rng.next_u64(), state.active_champion.clone());
+        state.preview_map = map.clone();
+        let offers = state.roll_draft_offers(&defs, 0, &[]);
+        state.expedition = Some(ExpeditionState {
+            hp: MAX_EXPEDITION_HP,
+            max_hp: MAX_EXPEDITION_HP,
+            depth: 1,
+            hand: Default::default(),
+            aura_belt: Vec::new(),
+            armed_auras: Vec::new(),
+            board: Default::default(),
+            map,
+            current_node: None,
+            phase: ExpeditionPhase::StarterDraft,
+            starter_draft: Some(StarterDraft {
+                round: 0,
+                total_rounds: 4,
+                offers,
+            }),
+            ink_earned: 0,
+            nodes_cleared: 0,
+            fights_won: 0,
+        });
+        state
+    }
+
+    fn roll_draft_offers(
+        &mut self,
+        defs: &[CardDef],
+        round: u8,
+        owned_names: &[String],
+    ) -> Vec<DraftOffer> {
+        if round >= 3 {
+            // Round 4: 3 distinct Aura cards (always include 2 Lane Auras + 1 Team Aura).
+            let lane_pool = [AuraId::Shield, AuraId::Thorns, AuraId::Hex];
+            let team_pool = [AuraId::Armor, AuraId::Vengeance];
+            let skip_lane = self.rng.gen_range(lane_pool.len());
+            let mut chosen: Vec<AuraId> = lane_pool
+                .iter()
+                .enumerate()
+                .filter(|&(i, _)| i != skip_lane)
+                .map(|(_, &a)| a)
+                .collect();
+            chosen.push(team_pool[self.rng.gen_range(team_pool.len())]);
+            return chosen
+                .into_iter()
+                .map(|id| DraftOffer::Aura(self.mint_aura(id)))
+                .collect();
+        }
+
+        // Rounds 1-2: Tier I starters (distinct colors); Round 3: Tier I or II showcase cards.
+        let allow_tier_two = round == 2;
+        let mut candidates: Vec<&CardDef> = defs
+            .iter()
+            .filter(|d| {
+                !d.is_combined()
+                    && (d.tier == Tier::One || (allow_tier_two && d.tier == Tier::Two))
+                    && !owned_names.iter().any(|n| n == d.name)
+            })
+            .collect();
+        if candidates.len() < 3 {
+            candidates = defs
+                .iter()
+                .filter(|d| !d.is_combined() && d.tier == Tier::One)
+                .collect();
+        }
+
+        // Fisher-Yates shuffle with SplitMix64, then prefer 3 distinct colors.
+        for i in (1..candidates.len()).rev() {
+            let j = self.rng.gen_range(i + 1);
+            candidates.swap(i, j);
+        }
+        let mut picked: Vec<&CardDef> = Vec::with_capacity(3);
+        for c in &candidates {
+            if picked.len() == 3 {
+                break;
+            }
+            if !picked.iter().any(|p| p.primary == c.primary) {
+                picked.push(*c);
+            }
+        }
+        for c in &candidates {
+            if picked.len() == 3 {
+                break;
+            }
+            if !picked.iter().any(|p| p.name == c.name) {
+                picked.push(*c);
+            }
+        }
+        picked
+            .into_iter()
+            .map(|def| DraftOffer::Unit(self.mint_card(def.name, Rarity::Common, None, false)))
+            .collect()
+    }
+
+    /// Commits choice `offer_idx` (`0..3`) of the active Pick-1-of-3 Starter Draft into Hand or Aura Stack
+    /// (or directly onto a lane if `direct_lane` is provided and within Depth 1 Tier Budget).
+    pub fn pick_starter_draft(
+        &mut self,
+        offer_idx: usize,
+        direct_lane: Option<(usize, StackEdge)>,
+        defs: &[CardDef],
+    ) -> Result<DraftOffer, OutworldError> {
+        let owned_names: Vec<String> = {
+            let exp = self
+                .expedition
+                .as_ref()
+                .ok_or(OutworldError::NotOnExpedition)?;
+            if exp.phase != ExpeditionPhase::StarterDraft {
+                return Err(OutworldError::InvalidPhase("must be in StarterDraft"));
+            }
+            exp.hand
+                .iter()
+                .flatten()
+                .chain(exp.board.iter().flatten())
+                .map(|c| c.card_id.clone())
+                .collect()
+        };
+
+        let (chosen, next_round, total_rounds) = {
+            let exp = self
+                .expedition
+                .as_mut()
+                .ok_or(OutworldError::NotOnExpedition)?;
+            let draft = exp
+                .starter_draft
+                .as_mut()
+                .ok_or(OutworldError::InvalidPhase("no active starter draft"))?;
+            if offer_idx >= draft.offers.len() {
+                return Err(OutworldError::InvalidPhase("invalid draft choice"));
+            }
+            let chosen = draft.offers.remove(offer_idx);
+            let next_round = draft.round + 1;
+            let total_rounds = draft.total_rounds;
+            match &chosen {
+                DraftOffer::Unit(card) => {
+                    let mut placed_direct = false;
+                    if let Some((lane, edge)) = direct_lane
+                        && lane < LANES
+                    {
+                        let map = defs_map(defs);
+                        if let Some(def) = map.get(card.card_id.as_str()) {
+                            let used = exp.board_budget_used(defs);
+                            let add = card.effective_tier_cost(def);
+                            if used + add <= exp.tier_budget() {
+                                match edge {
+                                    StackEdge::Above => exp.board[lane].push(card.clone()),
+                                    StackEdge::Below => exp.board[lane].insert(0, card.clone()),
+                                }
+                                placed_direct = true;
+                            }
+                        }
+                    }
+                    if !placed_direct {
+                        let slot = (0..MAX_HAND_SLOTS)
+                            .find(|&i| exp.hand[i].is_none())
+                            .ok_or(OutworldError::HandFull)?;
+                        exp.hand[slot] = Some(card.clone());
+                    }
+                }
+                DraftOffer::Aura(aura_card) => {
+                    let mut armed_direct = false;
+                    if let Some((lane, _)) = direct_lane {
+                        if aura_card.is_lane_aura() && lane < LANES {
+                            exp.armed_auras.push(ArmedAura {
+                                aura: aura_card.clone(),
+                                placement: AuraPlacement::Lane(lane),
+                            });
+                            armed_direct = true;
+                        } else if !aura_card.is_lane_aura() {
+                            exp.armed_auras.push(ArmedAura {
+                                aura: aura_card.clone(),
+                                placement: AuraPlacement::Team,
+                            });
+                            armed_direct = true;
+                        }
+                    }
+                    if !armed_direct {
+                        exp.aura_belt.push(aura_card.clone());
+                    }
+                }
+            }
+            (chosen, next_round, total_rounds)
+        };
+
+        let mut next_owned = owned_names;
+        if let DraftOffer::Unit(c) = &chosen {
+            next_owned.push(c.card_id.clone());
+        }
+
+        if next_round >= total_rounds {
+            if let Some(exp) = self.expedition.as_mut() {
+                exp.starter_draft = None;
+                exp.phase = ExpeditionPhase::MapChoice;
+            }
+        } else {
+            let offers = self.roll_draft_offers(defs, next_round, &next_owned);
+            if let Some(exp) = self.expedition.as_mut() {
+                exp.starter_draft = Some(StarterDraft {
+                    round: next_round,
+                    total_rounds,
+                    offers,
+                });
+            }
+        }
+
+        Ok(chosen)
     }
 
     /// Creates an empty Outworld profile (for testing Recruit Kit `< 4` recovery & custom setups).
@@ -1983,6 +2241,7 @@ impl OutworldState {
             map,
             current_node: None,
             phase: ExpeditionPhase::MapChoice,
+            starter_draft: None,
             ink_earned: 0,
             nodes_cleared: 0,
             fights_won: 0,
@@ -2056,8 +2315,8 @@ impl OutworldState {
             .expedition
             .as_mut()
             .ok_or(OutworldError::NotOnExpedition)?;
-        if exp.phase != ExpeditionPhase::BattlePrep {
-            return Err(OutworldError::InvalidPhase("must be in BattlePrep"));
+        if !exp.phase.allows_table_arrange() {
+            return Err(OutworldError::InvalidPhase("must be in BattlePrep or MapChoice"));
         }
         if lane >= LANES {
             return Err(OutworldError::InvalidLane(lane));
@@ -2099,8 +2358,8 @@ impl OutworldState {
             .expedition
             .as_mut()
             .ok_or(OutworldError::NotOnExpedition)?;
-        if exp.phase != ExpeditionPhase::BattlePrep {
-            return Err(OutworldError::InvalidPhase("must be in BattlePrep"));
+        if !exp.phase.allows_table_arrange() {
+            return Err(OutworldError::InvalidPhase("must be in BattlePrep or MapChoice"));
         }
         if lane >= LANES || stack_idx >= exp.board[lane].len() {
             return Err(OutworldError::InvalidLane(lane));
@@ -2124,8 +2383,8 @@ impl OutworldState {
             .expedition
             .as_mut()
             .ok_or(OutworldError::NotOnExpedition)?;
-        if exp.phase != ExpeditionPhase::BattlePrep {
-            return Err(OutworldError::InvalidPhase("must be in BattlePrep"));
+        if !exp.phase.allows_table_arrange() {
+            return Err(OutworldError::InvalidPhase("must be in BattlePrep or MapChoice"));
         }
         if belt_idx >= exp.aura_belt.len() {
             return Err(OutworldError::InvalidBeltIndex(belt_idx));
@@ -2150,8 +2409,8 @@ impl OutworldState {
             .expedition
             .as_mut()
             .ok_or(OutworldError::NotOnExpedition)?;
-        if exp.phase != ExpeditionPhase::BattlePrep {
-            return Err(OutworldError::InvalidPhase("must be in BattlePrep"));
+        if !exp.phase.allows_table_arrange() {
+            return Err(OutworldError::InvalidPhase("must be in BattlePrep or MapChoice"));
         }
         if armed_idx >= exp.armed_auras.len() {
             return Err(OutworldError::InvalidBeltIndex(armed_idx));
@@ -2177,8 +2436,8 @@ impl OutworldState {
             .expedition
             .as_mut()
             .ok_or(OutworldError::NotOnExpedition)?;
-        if exp.phase != ExpeditionPhase::BattlePrep {
-            return Err(OutworldError::InvalidPhase("must be in BattlePrep"));
+        if !exp.phase.allows_table_arrange() {
+            return Err(OutworldError::InvalidPhase("must be in BattlePrep or MapChoice"));
         }
         if from_lane >= LANES || stack_idx >= exp.board[from_lane].len() {
             return Err(OutworldError::InvalidLane(from_lane));
@@ -2192,6 +2451,113 @@ impl OutworldState {
             StackEdge::Below => exp.board[to_lane].insert(0, card),
         }
         Ok(())
+    }
+
+    /// Swaps the entire contents of two lanes during table arrangement (fluid drag-to-swap).
+    pub fn swap_board_lanes(&mut self, lane_a: usize, lane_b: usize) -> Result<(), OutworldError> {
+        let exp = self
+            .expedition
+            .as_mut()
+            .ok_or(OutworldError::NotOnExpedition)?;
+        if !exp.phase.allows_table_arrange() {
+            return Err(OutworldError::InvalidPhase("must be in BattlePrep or MapChoice"));
+        }
+        if lane_a >= LANES || lane_b >= LANES {
+            return Err(OutworldError::InvalidLane(lane_a.max(lane_b)));
+        }
+        if lane_a != lane_b {
+            exp.board.swap(lane_a, lane_b);
+        }
+        Ok(())
+    }
+
+    /// Reorders an armed lane aura directly onto another lane (or swaps lanes smoothly).
+    pub fn move_armed_aura(
+        &mut self,
+        armed_idx: usize,
+        lane: usize,
+    ) -> Result<(), OutworldError> {
+        let exp = self
+            .expedition
+            .as_mut()
+            .ok_or(OutworldError::NotOnExpedition)?;
+        if !exp.phase.allows_table_arrange() {
+            return Err(OutworldError::InvalidPhase("must be in BattlePrep or MapChoice"));
+        }
+        if lane >= LANES {
+            return Err(OutworldError::InvalidLane(lane));
+        }
+        let Some(armed) = exp.armed_auras.get_mut(armed_idx) else {
+            return Err(OutworldError::InvalidBeltIndex(armed_idx));
+        };
+        if !armed.aura.is_lane_aura() {
+            return Err(OutworldError::AuraIsTeamWide);
+        }
+        armed.placement = AuraPlacement::Lane(lane);
+        Ok(())
+    }
+
+    /// Compacts and reorders cards in the fanned Hand so `card_id` sits at visual index `target_pos`.
+    pub fn reorder_hand_card(
+        &mut self,
+        card_id: CardInstanceId,
+        target_pos: usize,
+    ) -> Result<(), OutworldError> {
+        let exp = self
+            .expedition
+            .as_mut()
+            .ok_or(OutworldError::NotOnExpedition)?;
+        if !exp.phase.allows_table_arrange() {
+            return Err(OutworldError::InvalidPhase("must be in BattlePrep or MapChoice"));
+        }
+        let mut cards: Vec<CardInstance> = exp.hand.iter_mut().filter_map(Option::take).collect();
+        let Some(pos) = cards.iter().position(|c| c.id == card_id) else {
+            // Restore if not found
+            for (i, c) in cards.into_iter().enumerate() {
+                exp.hand[i] = Some(c);
+            }
+            return Err(OutworldError::CardNotFound(card_id));
+        };
+        let card = cards.remove(pos);
+        let insert_at = target_pos.min(cards.len());
+        cards.insert(insert_at, card);
+        for (i, c) in cards.into_iter().enumerate() {
+            exp.hand[i] = Some(c);
+        }
+        Ok(())
+    }
+
+    /// Returns a board card directly into visual index `target_pos` of the fanned Hand.
+    pub fn return_board_card_at(
+        &mut self,
+        lane: usize,
+        stack_idx: usize,
+        target_pos: usize,
+    ) -> Result<usize, OutworldError> {
+        let exp = self
+            .expedition
+            .as_mut()
+            .ok_or(OutworldError::NotOnExpedition)?;
+        if !exp.phase.allows_table_arrange() {
+            return Err(OutworldError::InvalidPhase("must be in BattlePrep or MapChoice"));
+        }
+        if lane >= LANES || stack_idx >= exp.board[lane].len() {
+            return Err(OutworldError::InvalidLane(lane));
+        }
+        let mut cards: Vec<CardInstance> = exp.hand.iter_mut().filter_map(Option::take).collect();
+        if cards.len() >= MAX_HAND_SLOTS {
+            for (i, c) in cards.into_iter().enumerate() {
+                exp.hand[i] = Some(c);
+            }
+            return Err(OutworldError::HandFull);
+        }
+        let card = exp.board[lane].remove(stack_idx);
+        let insert_at = target_pos.min(cards.len());
+        cards.insert(insert_at, card);
+        for (i, c) in cards.into_iter().enumerate() {
+            exp.hand[i] = Some(c);
+        }
+        Ok(insert_at)
     }
 
     /// Resolves deterministic combat for the current node:
@@ -3623,5 +3989,47 @@ mod tests {
             st.move_board_card(1, 0, 8, StackEdge::Above),
             Err(OutworldError::InvalidLane(8))
         );
+    }
+
+    #[test]
+    fn starter_draft_and_map_choice_table_reordering() {
+        let defs = starter_cards();
+        let mut st = OutworldState::new_starter_draft(0x1234_5678);
+        let exp = st.expedition.as_ref().unwrap();
+        assert_eq!(exp.phase, ExpeditionPhase::StarterDraft);
+        assert_eq!(exp.starter_draft.as_ref().unwrap().offers.len(), 3);
+        assert_eq!(exp.hand_count(), 0);
+
+        // Draft 3 units into hand, then 1 aura into aura stack
+        for r in 0..3 {
+            assert!(!st.expedition.as_ref().unwrap().starter_draft.as_ref().unwrap().is_aura_round());
+            let picked = st.pick_starter_draft(0, None, &defs).unwrap();
+            assert!(matches!(picked, DraftOffer::Unit(_)), "round {r} must be a unit");
+        }
+        assert!(st.expedition.as_ref().unwrap().starter_draft.as_ref().unwrap().is_aura_round());
+        let picked_aura = st.pick_starter_draft(0, None, &defs).unwrap();
+        assert!(matches!(picked_aura, DraftOffer::Aura(_)));
+
+        // Draft complete -> transitions to MapChoice with board still arrangeable!
+        let exp = st.expedition.as_ref().unwrap();
+        assert_eq!(exp.phase, ExpeditionPhase::MapChoice);
+        assert!(exp.starter_draft.is_none());
+        assert_eq!(exp.hand_count(), 3);
+        assert_eq!(exp.aura_belt.len(), 1);
+
+        // Reorder hand & place/swap lanes directly during MapChoice!
+        let first_id = exp.hand[0].as_ref().unwrap().id;
+        let second_id = exp.hand[1].as_ref().unwrap().id;
+        st.reorder_hand_card(first_id, 2).unwrap();
+        assert_eq!(st.expedition.as_ref().unwrap().hand[2].as_ref().unwrap().id, first_id);
+        assert_eq!(st.expedition.as_ref().unwrap().hand[0].as_ref().unwrap().id, second_id);
+
+        st.place_from_hand(0, 0, StackEdge::Above, &defs).unwrap();
+        st.place_from_hand(1, 2, StackEdge::Above, &defs).unwrap();
+        let a_id = st.expedition.as_ref().unwrap().board[0][0].id;
+        let b_id = st.expedition.as_ref().unwrap().board[2][0].id;
+        st.swap_board_lanes(0, 2).unwrap();
+        assert_eq!(st.expedition.as_ref().unwrap().board[0][0].id, b_id);
+        assert_eq!(st.expedition.as_ref().unwrap().board[2][0].id, a_id);
     }
 }

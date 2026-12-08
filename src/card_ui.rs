@@ -2,7 +2,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use arena_card_render::aura::{CachedAuraChrome, bake_aura_chrome_cached};
+use arena_card_render::aura::{
+    CachedAuraChrome, bake_aura_chrome_cached, composite_aura_forge_into, composite_aura_recipe,
+};
 use arena_card_render::badges::{H, W};
 use arena_card_render::forge::{
     ForgeChain, ForgeMesh, ForgeReliefPlate, ForgeSession, apply_rarity_to_forge_chain,
@@ -719,6 +721,78 @@ impl CardArtEngine {
             .or_else(|| self.catalog.cards.values().next())
             .expect("recipe catalog is non-empty")
             .clone()
+    }
+
+    /// Bakes a full 640×896 bottom-titled Aura card (chrome + Portrait Forge v2 art) into a Bevy `Image`.
+    pub fn spawn_aura_face(
+        &self,
+        images: &mut Assets<Image>,
+        def: &AuraDef,
+        charges: Option<u32>,
+    ) -> Handle<Image> {
+        let id = def.name.to_lowercase();
+        let (glyph, scope, badge, subline) = match def.kind {
+            AuraKind::Lane => (
+                "◈",
+                "LANE AURA",
+                format!("×{}", charges.unwrap_or(2)),
+                "USES 1 CHARGE · STACKS",
+            ),
+            AuraKind::Team => ("✦", "TEAM AURA", "✦".to_string(), "TEAM-WIDE"),
+        };
+        let idea = rich_text::parse(def.text)
+            .into_iter()
+            .map(|r| RichRun {
+                t: r.text,
+                style: match r.style {
+                    Style::Plain => "plain",
+                    Style::Trigger => "bold",
+                    Style::Damage => "damage",
+                    Style::Power => "power",
+                    Style::LaneAura | Style::TeamAura => "aura",
+                    Style::Copied => "copied",
+                }
+                .to_string(),
+                color: Some(def.color.id().to_string()),
+            })
+            .collect();
+        let spec = AuraCardSpec {
+            id: id.clone(),
+            name: def.name.to_uppercase(),
+            glyph: glyph.to_string(),
+            scope: scope.to_string(),
+            badge,
+            color: def.color.id().to_string(),
+            portrait: id.clone(),
+            seed_offset: 0.0,
+            subline: Some(subline.to_string()),
+            idea,
+        };
+        let fonts = self.fonts();
+        let chrome = bake_aura_chrome_cached(&spec, &self.palettes, &fonts, 0.0);
+        let mut rgba = chrome.base_rgba.clone();
+        if let Some(chain) = self.forge_aura_chain_for(&id) {
+            let mut session = self.make_forge_session(&chain);
+            let portrait = Self::render_forge_tilted(&mut session, &chain, [0.0, 0.0], 0.0);
+            let _ = composite_aura_forge_into(&mut rgba, &chrome, &portrait);
+        } else if let Some(recipe) = self.catalog.auras.get(&id) {
+            if let Ok(baked) =
+                composite_aura_recipe(&chrome, &spec, recipe, &self.palettes, [0.0, 0.0], 0.0)
+            {
+                rgba = baked;
+            }
+        }
+        images.add(Image::new(
+            Extent3d {
+                width: CARD_TEX_W,
+                height: CARD_TEX_H,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            rgba,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        ))
     }
 
     /// Bakes a card's 640×896 chrome + initial portrait into a new Bevy `Image` with full

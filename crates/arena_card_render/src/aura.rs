@@ -9,6 +9,11 @@ use crate::schema::{AuraCardSpec, PaletteFile, PortraitScene};
 use crate::text::{draw_outlined_centered, draw_outlined_text, draw_rich_text_adaptive, draw_text_alpha, measure_str, FontPack};
 use ab_glyph::{Font, PxScale, ScaleFont};
 
+const AURA_PORTRAIT_X0: usize = 80;
+const AURA_PORTRAIT_Y0: usize = 78;
+const AURA_PORTRAIT_W: usize = 480;
+const AURA_PORTRAIT_H: usize = 348;
+
 pub struct CachedAuraChrome {
     pub base_rgba: Vec<u8>,
     pub d_port: Vec<f32>,
@@ -51,8 +56,22 @@ pub fn bake_aura_chrome_cached(
             let mut col = scale3(p.margin, 0.85);
             if d_outer < 0.0 { col = p.aura_body; }
 
-            if d_inner < 0.0 && y > 120 && y < 560 && ((x % 28) == 0 || (y % 28) == 0) {
-                col = mix3(p.aura_body, p.mid, 0.26);
+            if d_inner < 0.0 && y > 64 && y < 480 && ((x % 28) == 0 || (y % 28) == 0) {
+                col = mix3(p.aura_body, p.mid, 0.24);
+            }
+
+            // Bottom title band backing (y = 720..841) so downward-peeking Aura cards read cleanly
+            // beneath stacked lane units (unit headers peek UP, aura footers peek DOWN).
+            if d_inner < 0.0 && y >= 720 {
+                if y <= 723 {
+                    col = if y == 721 { p.trim_hi } else { cm.black };
+                } else {
+                    col = if (y % 4) == 0 {
+                        mix3(p.aura_body, p.mid, 0.22)
+                    } else {
+                        mix3(p.aura_body, [10.0, 9.0, 12.0], 0.35)
+                    };
+                }
             }
 
             if d_outer < 0.0 && d_mid > 0.0 {
@@ -67,21 +86,19 @@ pub fn bake_aura_chrome_cached(
 
             let bh = hash21_u32((x / 6) as u32, (y / 6) as u32, su + 67);
             let in_break = ((x < 56 || x > 584) && (fy - 420.0).abs() < 54.0)
-                || ((x < 88 || x > 552) && y > 740 && y < 840)
                 || (x > 395 && x < 465 && y < 66);
             if in_break && bh > 0.78 && d_outer < 10.0 { col = scale3(p.margin, 0.85); }
-            let in_deb = (((x > 16 && x < 44) || (x > 596 && x < 624)) && (fy - 420.0).abs() < 62.0)
-                || (x > 22 && x < 58 && y > 760 && y < 835);
+            let in_deb = ((x > 16 && x < 44) || (x > 596 && x < 624)) && (fy - 420.0).abs() < 62.0;
             if in_deb && bh > 0.91 { col = p.trim_hi; }
 
-            // Keep top-left gilded bloom strictly on the chamfered border rail & corner margin
-            // so it never bleeds behind the Aura title text in the interior header!
-            if cp.frame_style.aura_bloom && d_inner >= 0.0 && x < 235 && y < 235 && d_outer < 14.0 {
-                let bloom = (1.0 - (fx + fy) / 290.0).clamp(0.0, 1.0);
+            // Subtle gilded corner bloom on top-left border rail only
+            if cp.frame_style.aura_bloom && d_inner >= 0.0 && x < 220 && y < 220 && d_outer < 14.0 {
+                let bloom = (1.0 - (fx + fy) / 270.0).clamp(0.0, 1.0);
                 if bloom > 0.10 && bloom * 0.88 > bv { col = p.trim_hi; }
             }
 
-            let (ap_x, ap_y) = (fx - 320.0, fy - 332.0);
+            // Portrait aperture sits cleanly in the top half (y = 78..426, 480x348)
+            let (ap_x, ap_y) = (fx - 320.0, fy - 252.0);
             let d_p0 = sd_box(ap_x, ap_y, 240.0, 174.0);
             let sh = hash21_u32((x / 18) as u32, (y / 18) as u32, su + 19);
             let mut dp = if d_p0 < 12.0 && d_p0 > -12.0 && sh > 0.68 {
@@ -99,19 +116,21 @@ pub fn bake_aura_chrome_cached(
             }
             d_port[idx] = dp;
 
-            let d_ro = sd_chamfer_box(fx - 320.0, fy - 708.0, 248.0, 118.0, 16.0);
-            let d_ri = sd_chamfer_box(fx - 320.0, fy - 708.0, 232.0, 102.0, 11.0);
+            // Rules parchment/slate tablet in middle band (y = 490..706)
+            let d_ro = sd_chamfer_box(fx - 320.0, fy - 598.0, 248.0, 108.0, 16.0);
+            let d_ri = sd_chamfer_box(fx - 320.0, fy - 598.0, 232.0, 92.0, 11.0);
             if d_ro < 0.0 && d_ri >= 0.0 {
                 col = if bv < 0.58 { p.aura_rail } else { scale3(p.mid, 0.68) };
                 if d_ro.abs() < 1.8 || d_ri.abs() < 1.8 { col = cm.black; }
-                else if d_ro > -3.4 { col = if (fx - 320.0) + (fy - 708.0) < 0.0 { p.trim_hi } else { scale3(p.mid, 0.55) }; }
+                else if d_ro > -3.4 { col = if (fx - 320.0) + (fy - 598.0) < 0.0 { p.trim_hi } else { scale3(p.mid, 0.55) }; }
             } else if d_ri < 0.0 {
                 col = if (y % 3) == 0 { mix3(p.aura_body, p.mid, 0.34) } else { [7.0, 6.0, 9.0] };
             }
 
-            let tab_top = fy - 548.0;
-            let tab_bot = 594.0 - fy;
-            let tab_hw = 128.0 + ((fy - 548.0) * 0.55).clamp(0.0, 26.0);
+            // Scope tab bridging portrait and rules (y = 446..492)
+            let tab_top = fy - 446.0;
+            let tab_bot = 492.0 - fy;
+            let tab_hw = 128.0 + ((fy - 446.0) * 0.55).clamp(0.0, 26.0);
             if tab_top >= 0.0 && tab_bot >= 0.0 && (fx - 320.0).abs() <= tab_hw {
                 let edge_l = (fx - 320.0 + tab_hw).abs() < 3.0;
                 let edge_r = (fx - 320.0 - tab_hw).abs() < 3.0;
@@ -121,14 +140,15 @@ pub fn bake_aura_chrome_cached(
                 else { col = if bv < 0.48 { p.trim_hi } else { scale3(p.aura_rail, 0.88) }; }
             }
 
-            let d_seal = sd_octagon(fx - 532.0, fy - 98.0, 56.0);
+            // Bottom-right Octagon charge/scope seal centered at (530, 782)
+            let d_seal = sd_octagon(fx - 530.0, fy - 782.0, 50.0);
             if d_seal < 3.0 {
-                let slit = (fx - 532.0) + (fy - 98.0) < 0.0;
+                let slit = (fx - 530.0) + (fy - 782.0) < 0.0;
                 col = if d_seal >= 0.0 { cm.black }
                 else if d_seal >= -2.2 { if slit { p.glow } else { scale3(p.mid, 0.52) } }
-                else if d_seal >= -9.8 { if bv < 0.60 { p.aura_rail } else { scale3(p.mid, 0.68) } }
-                else if d_seal >= -13.0 { cm.black }
-                else if d_seal >= -14.8 { if slit { scale3(p.mid, 0.50) } else { p.trim_hi } }
+                else if d_seal >= -9.0 { if bv < 0.60 { p.aura_rail } else { scale3(p.mid, 0.68) } }
+                else if d_seal >= -12.0 { cm.black }
+                else if d_seal >= -13.8 { if slit { scale3(p.mid, 0.50) } else { p.trim_hi } }
                 else if chk { scale3(p.mid, 0.74) }
                 else { scale3(p.aura_body, 0.82) };
             }
@@ -139,38 +159,51 @@ pub fn bake_aura_chrome_cached(
 
     let mut base_rgba = apply_structural_clip(&img, cm.black);
 
+    // Scope tab label
+    let tab_w = measure_str(&fonts.bold, &aura.scope, 23.0);
+    let sf_tab = fonts.bold.as_scaled(PxScale::from(23.0));
+    draw_text_alpha(&mut base_rgba, &fonts.bold, &aura.scope, 320.0 - tab_w * 0.5, 471.0 + sf_tab.ascent() * 0.34, 23.0, [19, 16, 14]);
+
+    // Rules copy in middle band
+    let cy_rules = if aura.subline.is_some() { 582.0 } else { 598.0 };
+    let max_h = if aura.subline.is_some() { 132.0 } else { 164.0 };
+    let layout = draw_rich_text_adaptive(
+        &mut base_rgba, fonts, &aura.idea, 320.0, cy_rules, 424.0, max_h,
+        &[36.0, 33.0, 30.0], true, pal, cid,
+    );
+
+    if let Some(sub) = &aura.subline {
+        let sub_f = mix3(hex_rgb(&cp.aura_rail), hex_rgb(&cp.trim_hi), 0.35);
+        let sub_c = [sub_f[0] as u8, sub_f[1] as u8, sub_f[2] as u8];
+        let sw = measure_str(&fonts.bold, sub, 19.0);
+        draw_text_alpha(&mut base_rgba, &fonts.bold, sub, 320.0 - sw * 0.5, 676.0, 19.0, sub_c);
+    }
+
+    // Bottom title bar: Glyph + auto-fitted bold Name on left, Charge/Scope seal on right
     let title_f = hex_rgb(&cp.trim_hi);
     let title_c = [title_f[0] as u8, title_f[1] as u8, title_f[2] as u8];
     let glow_f = hex_rgb(&cp.glow);
     let glow_c = [glow_f[0] as u8, glow_f[1] as u8, glow_f[2] as u8];
-    let sf_t = fonts.bold.as_scaled(PxScale::from(44.0));
-    let ty = 96.0 + sf_t.ascent() * 0.34;
-    draw_outlined_text(&mut base_rgba, &fonts.symbols, &aura.glyph, 68.0, ty, 38.0, title_c, [10, 9, 12], 2);
-    let gw = measure_str(&fonts.symbols, &format!("{} ", aura.glyph), 38.0);
-    draw_outlined_text(&mut base_rgba, &fonts.bold, &aura.name, 68.0 + gw, ty, 44.0, title_c, [10, 9, 12], 2);
+
+    let max_name_w = 344.0;
+    let mut name_sz = 44.0;
+    for candidate in [44.0, 40.0, 36.0, 32.0] {
+        if measure_str(&fonts.bold, &aura.name, candidate) <= max_name_w {
+            name_sz = candidate;
+            break;
+        }
+    }
+    let sf_t = fonts.bold.as_scaled(PxScale::from(name_sz));
+    let ty = 782.0 + sf_t.ascent() * 0.34;
+    let glyph_sz = (name_sz * 0.88).clamp(32.0, 40.0);
+    draw_outlined_text(&mut base_rgba, &fonts.symbols, &aura.glyph, 72.0, ty, glyph_sz, glow_c, [10, 9, 12], 2);
+    let gw = measure_str(&fonts.symbols, &format!("{} ", aura.glyph), glyph_sz);
+    draw_outlined_text(&mut base_rgba, &fonts.bold, &aura.name, 72.0 + gw, ty, name_sz, title_c, [10, 9, 12], 2);
 
     if aura.badge == "✦" {
-        draw_outlined_centered(&mut base_rgba, &fonts.symbols, "✦", 532.0, 99.0, 52.0, glow_c, [10, 9, 12], 3);
+        draw_outlined_centered(&mut base_rgba, &fonts.symbols, "✦", 530.0, 783.0, 48.0, glow_c, [10, 9, 12], 3);
     } else {
-        draw_outlined_centered(&mut base_rgba, &fonts.bold, &aura.badge, 532.0, 99.0, 42.0, glow_c, [10, 9, 12], 3);
-    }
-
-    let tab_w = measure_str(&fonts.bold, &aura.scope, 23.0);
-    let sf_tab = fonts.bold.as_scaled(PxScale::from(23.0));
-    draw_text_alpha(&mut base_rgba, &fonts.bold, &aura.scope, 320.0 - tab_w * 0.5, 573.0 + sf_tab.ascent() * 0.34, 23.0, [19, 16, 14]);
-
-    let cy_rules = if aura.subline.is_some() { 684.0 } else { 708.0 };
-    let max_h = if aura.subline.is_some() { 142.0 } else { 174.0 };
-    let layout = draw_rich_text_adaptive(
-        &mut base_rgba, fonts, &aura.idea, 320.0, cy_rules, 424.0, max_h,
-        &[38.0, 35.0, 32.0], true, pal, cid,
-    );
-
-    if let Some(sub) = &aura.subline {
-        let sub_f = hex_rgb(&cp.aura_rail);
-        let sub_c = [sub_f[0] as u8, sub_f[1] as u8, sub_f[2] as u8];
-        let sw = measure_str(&fonts.bold, sub, 17.0);
-        draw_text_alpha(&mut base_rgba, &fonts.bold, sub, 320.0 - sw * 0.5, 786.0, 17.0, sub_c);
+        draw_outlined_centered(&mut base_rgba, &fonts.bold, &aura.badge, 530.0, 783.0, 40.0, glow_c, [10, 9, 12], 3);
     }
 
     CachedAuraChrome {
@@ -188,7 +221,7 @@ pub fn composite_aura_portrait(
     hover_energy: f32,
 ) -> CardRenderOutput {
     let cp = &pal.colors[aura.color.as_str()];
-    let (ax0, ay0, pw, ph) = (80usize, 158usize, 480usize, 348usize);
+    let (ax0, ay0, pw, ph) = (AURA_PORTRAIT_X0, AURA_PORTRAIT_Y0, AURA_PORTRAIT_W, AURA_PORTRAIT_H);
     let pres = render_portrait_3d(scene, pw, ph, cp, None, |_, _| 0, cached.seed, tilt, hover_energy);
 
     let mut rgba = cached.base_rgba.clone();
@@ -242,7 +275,7 @@ pub fn composite_aura_recipe(
 ) -> Result<Vec<u8>, String> {
     let cid = aura.color.as_str();
     let cp = pal.colors.get(cid).ok_or_else(|| format!("unknown aura color '{cid}'"))?;
-    let (ax0, ay0, pw, ph) = (80usize, 158usize, 480usize, 348usize);
+    let (ax0, ay0, pw, ph) = (AURA_PORTRAIT_X0, AURA_PORTRAIT_Y0, AURA_PORTRAIT_W, AURA_PORTRAIT_H);
     let rgb = render_portrait_v2_full(recipe, pw, ph, cp, None, 0, tilt, time_s, 6);
 
     let mut rgba = cached.base_rgba.clone();
@@ -295,7 +328,7 @@ pub fn composite_aura_forge_into(
             portrait_rgba.len()
         ));
     }
-    let (ax0, ay0, pw, ph) = (80usize, 158usize, 480usize, 348usize);
+    let (ax0, ay0, pw, ph) = (AURA_PORTRAIT_X0, AURA_PORTRAIT_Y0, AURA_PORTRAIT_W, AURA_PORTRAIT_H);
     // Aspect-preserving cover-crop from 516x332 into 480x348 (crop slight left/right edges)
     let scale_x = (pw as f32 / ph as f32) / (fw as f32 / fh as f32);
     for py in 0..ph {

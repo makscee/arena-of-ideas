@@ -18,6 +18,7 @@ mod replay;
 pub(crate) use arena_of_ideas::rich_text;
 #[allow(unused_imports)]
 pub(crate) use arena_of_ideas::run;
+mod tabletop;
 
 #[cfg(test)]
 #[path = "."]
@@ -64,6 +65,7 @@ use outworld_ui::{
     AppMode, OutworldPlugin, OutworldWalkConfig, RarityLadderShotConfig, is_pure_legacy_mode,
 };
 use presets::PRESETS;
+use tabletop::{TabletopPlugin, TabletopShotsConfig};
 
 #[derive(Clone, Copy)]
 enum HoverTarget {
@@ -182,6 +184,7 @@ impl Default for PvpLaunchConfig {
 
 fn parse_cli() -> (
     AppMode,
+    Option<TabletopShotsConfig>,
     Option<OutworldWalkConfig>,
     Option<RarityLadderShotConfig>,
     PvpLaunchConfig,
@@ -198,6 +201,8 @@ fn parse_cli() -> (
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "You".to_string());
     let mut legacy_requested = false;
+    let mut outworld_legacy_requested = false;
+    let mut tabletop_shots_dir: Option<PathBuf> = None;
     let mut outworld_walk_dir: Option<PathBuf> = None;
     let mut rarity_ladder_path: Option<PathBuf> = None;
     let mut outworld_seed: u64 = 0xA2E4_0036;
@@ -228,6 +233,12 @@ fn parse_cli() -> (
     let mut settle = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--tabletop-shots" => {
+                tabletop_shots_dir = args.next().map(PathBuf::from);
+            }
+            "--outworld-legacy" => {
+                outworld_legacy_requested = true;
+            }
             "--outworld-walk" => {
                 outworld_walk_dir = args.next().map(PathBuf::from);
             }
@@ -365,11 +376,22 @@ fn parse_cli() -> (
             _ => {}
         }
     }
-    let mode = if outworld_walk_dir.is_some() || rarity_ladder_path.is_some() || !legacy_requested {
+    let mode = if tabletop_shots_dir.is_some() {
+        AppMode::Tabletop
+    } else if outworld_legacy_requested
+        || outworld_walk_dir.is_some()
+        || rarity_ladder_path.is_some()
+    {
         AppMode::Outworld
-    } else {
+    } else if legacy_requested {
         AppMode::PureLegacy
+    } else {
+        AppMode::Tabletop
     };
+    let tabletop_shots = tabletop_shots_dir.map(|output_dir| TabletopShotsConfig {
+        output_dir,
+        seed: outworld_seed,
+    });
     let outworld_walk = outworld_walk_dir.map(|output_dir| OutworldWalkConfig {
         output_dir,
         seed: outworld_seed,
@@ -412,6 +434,7 @@ fn parse_cli() -> (
     });
     (
         mode,
+        tabletop_shots,
         outworld_walk,
         rarity_ladder,
         PvpLaunchConfig {
@@ -423,12 +446,12 @@ fn parse_cli() -> (
 }
 
 fn main() {
-    let (app_mode, outworld_walk, rarity_ladder, pvp_config, auto_run) = parse_cli();
+    let (app_mode, tabletop_shots, outworld_walk, rarity_ladder, pvp_config, auto_run) = parse_cli();
     let mut app = App::new();
 
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
-            title: "Arena of Ideas — Outworld Extraction".into(),
+            title: "Arena of Ideas".into(),
             resolution: WindowResolution::new(1600, 900),
             ..default()
         }),
@@ -440,6 +463,7 @@ fn main() {
         MaterialPlugin::<DeskMaterial>::default(),
         MaterialPlugin::<ShadowMaterial>::default(),
         MaterialPlugin::<SocketMaterial>::default(),
+        TabletopPlugin,
         OutworldPlugin,
     ))
     .insert_resource(ClearColor(Color::srgb(0.02, 0.016, 0.014)))
@@ -475,6 +499,10 @@ fn main() {
             .run_if(is_pure_legacy_mode),
     )
     .add_systems(Update, manual_screenshot);
+
+    if let Some(cfg) = tabletop_shots {
+        app.insert_resource(cfg);
+    }
 
     if let Some(cfg) = outworld_walk {
         app.insert_resource(cfg);
