@@ -122,6 +122,9 @@ fn run_to_exit_depth(seed: u64, target_exit_depth: u8) {
             break;
         };
         match &exp.phase {
+            ExpeditionPhase::StarterDraft => {
+                ow.pick_starter_draft(0, None, &defs).unwrap();
+            }
             ExpeditionPhase::MapChoice => {
                 let reachable = exp.reachable_nodes();
                 assert!(!reachable.is_empty());
@@ -818,6 +821,9 @@ fn hidden_pvp_shadows_never_spoil_and_depth_10_champion_victory_pays_out_and_rot
         safety += 1;
         assert!(safety <= 40);
         match &exp.phase {
+            ExpeditionPhase::StarterDraft => {
+                ow.pick_starter_draft(0, None, &defs).unwrap();
+            }
             ExpeditionPhase::MapChoice => {
                 let reachable = exp.reachable_nodes();
                 let next_depth = exp.map.node(reachable[0]).unwrap().depth;

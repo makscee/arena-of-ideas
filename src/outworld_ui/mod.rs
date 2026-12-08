@@ -97,9 +97,11 @@ pub fn rarity_color(rarity: Rarity) -> Color {
 
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppMode {
-    /// Player-facing default entry flow: Outworld Extraction vertical slice.
+    /// New physical 3D tabletop (Slice 1+: 3D mesh cards, fanned hand, bottom-titled auras, starter draft).
+    Tabletop,
+    /// Previous 2D Outworld Extraction UI (kept accessible via `--outworld-legacy` / `--outworld-walk`).
     Outworld,
-    /// Legacy Pure Mode / Milestone 1 presets (kept accessible via CLI flags & tests).
+    /// Legacy Pure Mode / Milestone 1 presets (kept accessible via `--pure` & CLI flags).
     PureLegacy,
 }
 
@@ -243,7 +245,7 @@ impl OutworldSession {
                     self.state.preview_map.reachable_from(None).first().copied();
             }
             Some(exp) => match exp.phase {
-                ExpeditionPhase::MapChoice => {
+                ExpeditionPhase::StarterDraft | ExpeditionPhase::MapChoice => {
                     self.screen = OutworldScreen::MapOverlay;
                     let reachable = exp.reachable_nodes();
                     if self
@@ -2079,7 +2081,7 @@ fn spawn_bottom_tray(
                             OutworldUiButton::ContinueAfterFight,
                             false,
                         ),
-                        ExpeditionPhase::MapChoice => (
+                        ExpeditionPhase::StarterDraft | ExpeditionPhase::MapChoice => (
                             "Pick Next Node".to_string(),
                             "OPEN MAP".to_string(),
                             "Choose Fork".to_string(),
@@ -3040,7 +3042,7 @@ fn drive_outworld_walk(
                     actions.write(OutworldAction::ContinueAfterFight);
                     walk.wait_frames = 6;
                 }
-                ExpeditionPhase::MapChoice => {
+                ExpeditionPhase::StarterDraft | ExpeditionPhase::MapChoice => {
                     let reachable = exp.reachable_nodes();
                     if !walk.captured_midrun_map && exp.depth >= 1 {
                         walk.captured_midrun_map = true;
