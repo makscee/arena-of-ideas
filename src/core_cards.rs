@@ -54,6 +54,11 @@ impl UnitAuraKind {
     }
 }
 
+/// Maximum charges for `◈ Shield` (2) and other `◈` Unit Auras (`Thorns`, `Hex`: 3) on one unit.
+/// Prevents unbounded Shield walls from dragging Queue Clash fights into Turn 12+ fatigue stalls.
+pub const MAX_SHIELD_CHARGES: u8 = 2;
+pub const MAX_UNIT_AURA_CHARGES: u8 = 3;
+
 /// Compact deterministic charge bag for a unit's `◈` Auras (used both for persistent shop auras
 /// and live combat auras).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -80,9 +85,15 @@ impl UnitAuras {
 
     pub fn add(&mut self, kind: UnitAuraKind, amount: u8) {
         match kind {
-            UnitAuraKind::Shield => self.shield = self.shield.saturating_add(amount),
-            UnitAuraKind::Thorns => self.thorns = self.thorns.saturating_add(amount),
-            UnitAuraKind::Hex => self.hex = self.hex.saturating_add(amount),
+            UnitAuraKind::Shield => {
+                self.shield = self.shield.saturating_add(amount).min(MAX_SHIELD_CHARGES);
+            }
+            UnitAuraKind::Thorns => {
+                self.thorns = self.thorns.saturating_add(amount).min(MAX_UNIT_AURA_CHARGES);
+            }
+            UnitAuraKind::Hex => {
+                self.hex = self.hex.saturating_add(amount).min(MAX_UNIT_AURA_CHARGES);
+            }
         }
     }
 
@@ -108,29 +119,30 @@ impl UnitAuras {
         u16::from(self.shield) + u16::from(self.thorns) + u16::from(self.hex)
     }
 
-    /// Adds `+amount` to every `◈` Aura currently active on this unit (returns how many aura kinds
-    /// were recharged).
+    /// Adds `+amount` to every `◈` Aura currently active on this unit (clamped to
+    /// `MAX_SHIELD_CHARGES` / `MAX_UNIT_AURA_CHARGES`; returns how many aura kinds actually gained
+    /// at least 1 charge so Enchanter falls back to Shield when all nearby auras are full).
     pub fn recharge_existing(&mut self, amount: u8) -> u8 {
         let mut count = 0;
-        if self.shield > 0 {
-            self.shield = self.shield.saturating_add(amount);
+        if self.shield > 0 && self.shield < MAX_SHIELD_CHARGES {
+            self.shield = self.shield.saturating_add(amount).min(MAX_SHIELD_CHARGES);
             count += 1;
         }
-        if self.thorns > 0 {
-            self.thorns = self.thorns.saturating_add(amount);
+        if self.thorns > 0 && self.thorns < MAX_UNIT_AURA_CHARGES {
+            self.thorns = self.thorns.saturating_add(amount).min(MAX_UNIT_AURA_CHARGES);
             count += 1;
         }
-        if self.hex > 0 {
-            self.hex = self.hex.saturating_add(amount);
+        if self.hex > 0 && self.hex < MAX_UNIT_AURA_CHARGES {
+            self.hex = self.hex.saturating_add(amount).min(MAX_UNIT_AURA_CHARGES);
             count += 1;
         }
         count
     }
 
     pub fn merge_from(&mut self, other: &Self) {
-        self.shield = self.shield.saturating_add(other.shield);
-        self.thorns = self.thorns.saturating_add(other.thorns);
-        self.hex = self.hex.saturating_add(other.hex);
+        self.shield = self.shield.saturating_add(other.shield).min(MAX_SHIELD_CHARGES);
+        self.thorns = self.thorns.saturating_add(other.thorns).min(MAX_UNIT_AURA_CHARGES);
+        self.hex = self.hex.saturating_add(other.hex).min(MAX_UNIT_AURA_CHARGES);
     }
 
     pub fn combined(a: Self, b: Self) -> Self {
@@ -277,7 +289,8 @@ pub enum CoreAbility {
     /// Start of turn (`Slot 1 → N`): add `◈` Aura charges to enemy front (Runeguard).
     StartOfTurnEnemyFrontAura { aura: UnitAuraKind, charges: u8 },
 
-    /// Start of turn (`Slot 1 → N`): summon a token in front of me (uses combat slots up to 7).
+    /// Start of turn (`Slot 1 → N`): if no ally of `token` is on board, summon `count` tokens
+    /// behind me (uses combat slots up to 7).
     StartOfTurnSummonInFront {
         token: CoreToken,
         pwr: i32,
@@ -305,8 +318,9 @@ pub enum CoreAbility {
         perm_hp_on_kill: i32,
     },
 
-    /// When a `◈ Shield` breaks on ME: deal my live PWR (`times`× for Golden) to enemy front (Vanguard).
-    OnMyShieldBreakDealMyPwr { multiplier: i32 },
+    /// When a `◈ Shield` breaks on ME: deal `ceil(PWR * num / denom)` to enemy front (Vanguard:
+    /// half PWR rounded up normal, full PWR Golden).
+    OnMyShieldBreakDealMyPwr { num: i32, denom: i32 },
 
     /// While I live, when ANY friendly `◈ Shield` breaks: give your front ally `+pwr/+hp` (Paladin).
     OnFriendlyShieldBreakBuffFront { pwr: i32, hp: i32 },
@@ -328,8 +342,9 @@ pub enum CoreAbility {
         entry_aoe: i32,
     },
 
-    /// When the ally ahead of me (`slot - 1`) dies: inherit all of its ideas and `◈` Auras (Apprentice).
-    WhenAllyAheadDiesInherit,
+    /// When the ally ahead of me (`slot - 1`) dies: gain `+pwr/+hp` and inherit all of its ideas
+    /// and `◈` Auras (Apprentice).
+    WhenAllyAheadDiesInherit { pwr: i32, hp: i32 },
 
     /// When a non-Skeleton ally dies: summon a Skeleton in its place (Necromancer).
     WhenNonSkeletonAllyDiesSummonHere {
@@ -427,8 +442,9 @@ impl CoreAbility {
                 steal_hp: steal_hp * 2,
                 perm_hp_on_kill: perm_hp_on_kill * 2,
             },
-            Self::OnMyShieldBreakDealMyPwr { multiplier } => Self::OnMyShieldBreakDealMyPwr {
-                multiplier: multiplier * 2,
+            Self::OnMyShieldBreakDealMyPwr { num, denom } => Self::OnMyShieldBreakDealMyPwr {
+                num: num * 2,
+                denom,
             },
             Self::OnFriendlyShieldBreakBuffFront { pwr, hp } => {
                 Self::OnFriendlyShieldBreakBuffFront {
@@ -454,7 +470,10 @@ impl CoreAbility {
                 hp: hp * 2,
                 entry_aoe: entry_aoe * 2,
             },
-            Self::WhenAllyAheadDiesInherit => Self::WhenAllyAheadDiesInherit,
+            Self::WhenAllyAheadDiesInherit { pwr, hp } => Self::WhenAllyAheadDiesInherit {
+                pwr: pwr * 2,
+                hp: hp * 2,
+            },
             Self::WhenNonSkeletonAllyDiesSummonHere { pwr, hp } => {
                 Self::WhenNonSkeletonAllyDiesSummonHere {
                     pwr: pwr * 2,
@@ -497,12 +516,17 @@ pub enum ShopAbility {
         fallback_charges: u8,
     },
 
-    /// Give all allies `+pwr/+hp` permanently (twice for Grafted allies) (Treant).
+    /// Give all allies `+pwr/+0` permanently (adjacent Grafted allies gain `+pwr/+hp`) (Treant).
     BuffAllAlliesDoubleGrafted { pwr: i32, hp: i32 },
 
-    /// Add `+charges` to all `◈` Auras on your board and give every ally with an Aura `+pwr/+hp`
-    /// permanently (Grovekeeper).
-    RechargeBoardAndBuffAuraAllies { charges: u8, pwr: i32, hp: i32 },
+    /// Add `+charges` to all `◈` Auras on your board, give every ally with an Aura `+pwr/+hp`
+    /// permanently, and give allies without an Aura `+non_aura_pwr/+0` permanently (Grovekeeper).
+    RechargeBoardAndBuffAuraAllies {
+        charges: u8,
+        pwr: i32,
+        hp: i32,
+        non_aura_pwr: i32,
+    },
 }
 
 impl ShopAbility {
@@ -540,13 +564,17 @@ impl ShopAbility {
                 pwr: pwr * 2,
                 hp: hp * 2,
             },
-            Self::RechargeBoardAndBuffAuraAllies { charges, pwr, hp } => {
-                Self::RechargeBoardAndBuffAuraAllies {
-                    charges: charges.saturating_mul(2),
-                    pwr: pwr * 2,
-                    hp: hp * 2,
-                }
-            }
+            Self::RechargeBoardAndBuffAuraAllies {
+                charges,
+                pwr,
+                hp,
+                non_aura_pwr,
+            } => Self::RechargeBoardAndBuffAuraAllies {
+                charges: charges.saturating_mul(2),
+                pwr: pwr * 2,
+                hp: hp * 2,
+                non_aura_pwr: non_aura_pwr * 2,
+            },
         }
     }
 }
@@ -773,12 +801,12 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             1,
             Solar,
             2,
-            3,
-            "[t:Start of battle:] Add [la:Shield ×2] to me.",
-            Some("[t:Start of battle:] Add [la:Shield ×4] to me."),
+            4,
+            "[t:Start of battle:] Add [la:Shield ×1] to me.",
+            Some("[t:Start of battle:] Add [la:Shield ×2] to me."),
             vec![StartOfBattleSelfAura {
                 aura: Shield,
-                charges: 2,
+                charges: 1,
             }],
             vec![],
             17,
@@ -788,12 +816,12 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             "Squire",
             1,
             Solar,
-            1,
+            2,
             3,
-            "[t:End of shop:] Give the ally ahead of me [p:+1/+2] permanently.",
-            Some("[t:End of shop:] Give the ally ahead of me [p:+2/+4] permanently."),
+            "[t:End of shop:] Give the ally ahead of me [p:+3 PWR] permanently.",
+            Some("[t:End of shop:] Give the ally ahead of me [p:+6 PWR] permanently."),
             vec![],
-            vec![BuffAllyAhead { pwr: 1, hp: 2 }],
+            vec![BuffAllyAhead { pwr: 3, hp: 0 }],
             29,
         ),
         base(
@@ -801,10 +829,10 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             "Captain",
             2,
             Solar,
-            2,
+            4,
             5,
-            "[t:While I live:] Your team has [ta:Armor] (take 1 less damage from hits, min 1).",
-            Some("[t:While I live:] Your team has [ta:Armor] (take 2 less damage from hits, min 1)."),
+            "[t:While I live:] Your team has [ta:Armor] (take 1 less damage from strikes, min 1).",
+            Some("[t:While I live:] Your team has [ta:Armor] (take 2 less damage from strikes, min 1)."),
             vec![TeamArmor { amount: 1 }],
             vec![],
             31,
@@ -814,16 +842,16 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             "Paladin",
             3,
             Solar,
+            5,
             3,
-            6,
-            "[t:Start of battle:] Add [la:Shield ×2] to me. [t:While I live:] When any friendly [la:Shield] breaks, give your front ally [p:+2/+2].",
-            Some("[t:Start of battle:] Add [la:Shield ×4] to me. [t:While I live:] When any friendly [la:Shield] breaks, give your front ally [p:+4/+4]."),
+            "[t:Start of battle:] Add [la:Shield ×1] to me. [t:While I live:] When any friendly [la:Shield] breaks, give your front ally [p:+2 PWR].",
+            Some("[t:Start of battle:] Add [la:Shield ×2] to me. [t:While I live:] When any friendly [la:Shield] breaks, give your front ally [p:+4 PWR]."),
             vec![
                 StartOfBattleSelfAura {
                     aura: Shield,
-                    charges: 2,
+                    charges: 1,
                 },
-                OnFriendlyShieldBreakBuffFront { pwr: 2, hp: 2 },
+                OnFriendlyShieldBreakBuffFront { pwr: 2, hp: 0 },
             ],
             vec![],
             44,
@@ -835,7 +863,7 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             1,
             Crimson,
             2,
-            2,
+            4,
             "[t:Strikes twice.]",
             Some("[t:Strikes 3 times.]"),
             vec![ExtraStrikes { extra_strikes: 1 }],
@@ -848,7 +876,7 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             1,
             Crimson,
             2,
-            2,
+            3,
             "[t:Start of turn:] Deal [d:1 damage] to the enemy front.",
             Some("[t:Start of turn:] Deal [d:2 damage] to the enemy front."),
             vec![StartOfTurnDamageEnemyFront { damage: 1 }],
@@ -860,7 +888,7 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             "Bannerman",
             2,
             Crimson,
-            2,
+            3,
             4,
             "[t:When the ally ahead of me strikes:] Give it [p:+2 PWR].",
             Some("[t:When the ally ahead of me strikes:] Give it [p:+4 PWR]."),
@@ -875,9 +903,9 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             Crimson,
             4,
             5,
-            "[t:On strike:] Deal [d:2 damage] to the enemy back unit.",
-            Some("[t:On strike:] Deal [d:4 damage] to the enemy back unit."),
-            vec![OnStrikeDamageEnemyBack { damage: 2 }],
+            "[t:On strike:] Deal [d:3 damage] to the enemy back unit.",
+            Some("[t:On strike:] Deal [d:6 damage] to the enemy back unit."),
+            vec![OnStrikeDamageEnemyBack { damage: 3 }],
             vec![],
             84,
         ),
@@ -888,9 +916,9 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             1,
             Cobalt,
             2,
-            3,
+            5,
             "[t:Start of battle:] Add [la:Hex ×2] to the enemy front.",
-            Some("[t:Start of battle:] Add [la:Hex ×4] to the enemy front."),
+            Some("[t:Start of battle:] Add [la:Hex ×3] to the enemy front."),
             vec![StartOfBattleEnemyFrontAura {
                 aura: Hex,
                 charges: 2,
@@ -903,8 +931,8 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             "Mimic",
             2,
             Cobalt,
+            1,
             2,
-            4,
             "[t:Start of battle:] Copy the enemy front unit's ideas.",
             Some("[t:Start of battle:] Copy the enemy front unit's ideas."),
             vec![StartOfBattleCopyEnemyFront],
@@ -916,11 +944,11 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             "Apprentice",
             2,
             Cobalt,
-            2,
+            5,
             4,
-            "[t:When the ally ahead of me dies:] Inherit all of its ideas and [la:Auras].",
-            Some("[t:When the ally ahead of me dies:] Inherit all of its ideas and [la:Auras]."),
-            vec![WhenAllyAheadDiesInherit],
+            "[t:When the ally ahead of me dies:] Gain [p:+1/+1] and inherit all of its ideas and [la:Auras].",
+            Some("[t:When the ally ahead of me dies:] Gain [p:+2/+2] and inherit all of its ideas and [la:Auras]."),
+            vec![WhenAllyAheadDiesInherit { pwr: 1, hp: 1 }],
             vec![],
             114,
         ),
@@ -929,10 +957,10 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             "Enchanter",
             3,
             Cobalt,
-            2,
-            5,
-            "[t:End of shop:] Add [p:+1] charge to all [la:Auras] on me and adjacent allies (if none, gain [la:Shield ×1]).",
-            Some("[t:End of shop:] Add [p:+2] charges to all [la:Auras] on me and adjacent allies (if none, gain [la:Shield ×2])."),
+            4,
+            4,
+            "[t:End of shop:] Add [p:+1] charge to all [la:Auras] on me and adjacent allies (if none can charge, gain [la:Shield ×1]).",
+            Some("[t:End of shop:] Add [p:+2] charges to all [la:Auras] on me and adjacent allies (if none can charge, gain [la:Shield ×2])."),
             vec![],
             vec![RechargeAdjacentOrGain {
                 charges: 1,
@@ -947,14 +975,14 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             "Dragon Egg",
             1,
             Emerald,
-            0,
-            2,
-            "[t:On death:] Summon a [p:4/3] Dragon here.",
-            Some("[t:On death:] Summon an [p:8/6] Dragon here."),
+            1,
+            3,
+            "[t:On death:] Summon a [p:5/5] Dragon here.",
+            Some("[t:On death:] Summon a [p:10/10] Dragon here."),
             vec![OnDeathSummonHere {
                 token: Dragon,
-                pwr: 4,
-                hp: 3,
+                pwr: 5,
+                hp: 5,
                 entry_aoe: 0,
             }],
             vec![],
@@ -965,8 +993,8 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             "Druid",
             1,
             Emerald,
-            1,
-            3,
+            2,
+            4,
             "[t:End of shop:] Add [la:Thorns ×1] permanently to me and the ally ahead of me.",
             Some("[t:End of shop:] Add [la:Thorns ×2] permanently to me and the ally ahead of me."),
             vec![],
@@ -981,14 +1009,14 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             "Beastmaster",
             2,
             Emerald,
-            2,
             3,
-            "[t:Start of turn:] Summon a [p:2/1] Wolf in front of me.",
-            Some("[t:Start of turn:] Summon a [p:4/2] Wolf in front of me."),
+            4,
+            "[t:Start of turn:] If you have no Wolf, summon a [p:4/2] Wolf behind me.",
+            Some("[t:Start of turn:] If you have no Wolf, summon a [p:8/4] Wolf behind me."),
             vec![StartOfTurnSummonInFront {
                 token: Wolf,
-                pwr: 2,
-                hp: 1,
+                pwr: 4,
+                hp: 2,
                 extra_strikes: 0,
             }],
             vec![],
@@ -999,12 +1027,12 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             "Treant",
             3,
             Emerald,
-            3,
-            7,
-            "[t:End of shop:] Give all allies [p:+1/+1] permanently (twice for Grafted allies).",
-            Some("[t:End of shop:] Give all allies [p:+2/+2] permanently (twice for Grafted allies)."),
+            5,
+            6,
+            "[t:End of shop:] Give all allies [p:+1 PWR] permanently (adjacent Grafted allies gain [p:+2 PWR] instead).",
+            Some("[t:End of shop:] Give all allies [p:+2 PWR] permanently (adjacent Grafted allies gain [p:+4 PWR] instead)."),
             vec![],
-            vec![BuffAllAlliesDoubleGrafted { pwr: 1, hp: 1 }],
+            vec![BuffAllAlliesDoubleGrafted { pwr: 1, hp: 0 }],
             167,
         ),
         // ---- VIOLET (4 base) ----
@@ -1014,13 +1042,13 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             1,
             Violet,
             2,
-            2,
-            "[t:Start of battle:] Destroy myself; give all allies [p:+2/+2] and gain [p:+1 Gold] next shop.",
-            Some("[t:Start of battle:] Destroy myself; give all allies [p:+4/+4] and gain [p:+2 Gold] next shop."),
+            3,
+            "[t:Start of battle:] If you have another ally, destroy myself; give all allies [p:+3/+2] and gain [p:+2 Gold] next shop.",
+            Some("[t:Start of battle:] If you have another ally, destroy myself; give all allies [p:+6/+4] and gain [p:+4 Gold] next shop."),
             vec![StartOfBattleSacrificeBuffAllies {
-                pwr: 2,
+                pwr: 3,
                 hp: 2,
-                next_shop_gold: 1,
+                next_shop_gold: 2,
             }],
             vec![],
             179,
@@ -1030,7 +1058,7 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             "Reaper",
             2,
             Violet,
-            2,
+            3,
             4,
             "[t:While I live:] Your team has [ta:Vengeance] (when an ally dies, allies gain [p:+1 PWR]).",
             Some("[t:While I live:] Your team has [ta:Vengeance] (when an ally dies, allies gain [p:+2 PWR])."),
@@ -1043,11 +1071,11 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             "Necromancer",
             2,
             Violet,
-            2,
+            3,
             4,
-            "[t:When a non-Skeleton ally dies:] Summon a [p:2/1] Skeleton in its place.",
-            Some("[t:When a non-Skeleton ally dies:] Summon a [p:4/2] Skeleton in its place."),
-            vec![WhenNonSkeletonAllyDiesSummonHere { pwr: 2, hp: 1 }],
+            "[t:When a non-Skeleton ally dies:] Summon a [p:4/1] Skeleton in its place.",
+            Some("[t:When a non-Skeleton ally dies:] Summon an [p:8/2] Skeleton in its place."),
+            vec![WhenNonSkeletonAllyDiesSummonHere { pwr: 4, hp: 1 }],
             vec![],
             195,
         ),
@@ -1056,8 +1084,8 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             "Vampire",
             3,
             Violet,
-            3,
             5,
+            4,
             "[t:On strike:] Steal [d:2 HP] from my target (on kill, permanently gain [p:+1 HP]).",
             Some("[t:On strike:] Steal [d:4 HP] from my target (on kill, permanently gain [p:+2 HP])."),
             vec![OnStrikeStealHp {
@@ -1076,16 +1104,16 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             Crimson,
             "knight",
             "archer",
-            5,
-            6,
-            "[t:Start of battle:] Add [la:Shield ×3] to me. [t:When a] [la:Shield] [t:breaks on me:] Deal my PWR to the enemy front.",
-            Some("[t:Start of battle:] Add [la:Shield ×6] to me. [t:When a] [la:Shield] [t:breaks on me:] Deal 2× my PWR to the enemy front."),
+            4,
+            3,
+            "[t:Start of battle:] Add [la:Shield ×2] to me. [t:When a] [la:Shield] [t:breaks on me:] Deal half my PWR (rounded up) to the enemy front.",
+            Some("[t:Start of battle:] Add [la:Shield ×2] to me. [t:When a] [la:Shield] [t:breaks on me:] Deal my PWR to the enemy front."),
             vec![
                 StartOfBattleSelfAura {
                     aura: Shield,
-                    charges: 3,
+                    charges: 2,
                 },
-                OnMyShieldBreakDealMyPwr { multiplier: 1 },
+                OnMyShieldBreakDealMyPwr { num: 1, denom: 2 },
             ],
             vec![],
             292,
@@ -1098,14 +1126,14 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             Emerald,
             "squire",
             "druid",
-            4,
+            8,
             7,
-            "[t:End of shop:] Give me and the ally ahead [p:+1/+2] and [la:Thorns ×2] permanently.",
-            Some("[t:End of shop:] Give me and the ally ahead [p:+2/+4] and [la:Thorns ×4] permanently."),
+            "[t:End of shop:] Give me and the ally ahead [p:+4 PWR] and [la:Thorns ×2] permanently.",
+            Some("[t:End of shop:] Give me and the ally ahead [p:+8 PWR] and [la:Thorns ×3] permanently."),
             vec![],
             vec![BuffAndAuraMeAndAhead {
-                pwr: 1,
-                hp: 2,
+                pwr: 4,
+                hp: 0,
                 aura: Thorns,
                 charges: 2,
             }],
@@ -1121,15 +1149,15 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             "cultist",
             5,
             5,
-            "[t:Start of battle:] Give all allies [p:+2/+2]. [t:On death:] Summon a [p:6/4] Dragon here that deals [d:2] to all enemies.",
-            Some("[t:Start of battle:] Give all allies [p:+4/+4]. [t:On death:] Summon a [p:12/8] Dragon here that deals [d:4] to all enemies."),
+            "[t:Start of battle:] Give all allies [p:+2/+1]. [t:On death:] Summon a [p:6/4] Dragon here that deals [d:3] to all enemies.",
+            Some("[t:Start of battle:] Give all allies [p:+4/+2]. [t:On death:] Summon a [p:12/8] Dragon here that deals [d:6] to all enemies."),
             vec![
-                StartOfBattleBuffAllAllies { pwr: 2, hp: 2 },
+                StartOfBattleBuffAllAllies { pwr: 2, hp: 1 },
                 OnDeathSummonHere {
                     token: Dragon,
                     pwr: 6,
                     hp: 4,
-                    entry_aoe: 2,
+                    entry_aoe: 3,
                 },
             ],
             vec![],
@@ -1143,10 +1171,10 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             Violet,
             "mimic",
             "necromancer",
+            6,
             5,
-            7,
-            "[t:When an enemy dies:] Summon a [p:2/2] Skeleton in front of me with that enemy's ideas.",
-            Some("[t:When an enemy dies:] Summon a [p:4/4] Skeleton in front of me with that enemy's ideas."),
+            "[t:When a non-Token enemy dies:] Summon a [p:2/2] Skeleton in front of me with that enemy's ideas.",
+            Some("[t:When a non-Token enemy dies:] Summon a [p:4/4] Skeleton in front of me with that enemy's ideas."),
             vec![WhenEnemyDiesSummonWithIdeas { pwr: 2, hp: 2 }],
             vec![],
             331,
@@ -1159,15 +1187,15 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             Crimson,
             "beastmaster",
             "dual_wielder",
-            5,
+            8,
             6,
-            "[t:Strikes twice. Start of turn:] Summon a [p:2/2] Wolf in front of me that also strikes twice.",
-            Some("[t:Strikes 3 times. Start of turn:] Summon a [p:4/4] Wolf in front of me that strikes 3 times."),
+            "[t:Strikes twice. Start of turn:] If you have no Wolf, summon a [p:5/2] Wolf behind me that also strikes twice.",
+            Some("[t:Strikes 3 times. Start of turn:] If you have no Wolf, summon a [p:10/4] Wolf behind me that strikes 3 times."),
             vec![
                 ExtraStrikes { extra_strikes: 1 },
                 StartOfTurnSummonInFront {
                     token: Wolf,
-                    pwr: 2,
+                    pwr: 5,
                     hp: 2,
                     extra_strikes: 1,
                 },
@@ -1183,12 +1211,16 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             Cobalt,
             "captain",
             "hexer",
-            5,
             9,
-            "[t:While I live:] Your team has [ta:Armor]. [t:Start of turn:] Add [la:Hex ×1] to the enemy front.",
-            Some("[t:While I live:] Your team has [ta:Armor] (2). [t:Start of turn:] Add [la:Hex ×2] to the enemy front."),
+            7,
+            "[t:While I live:] Your team has [ta:Armor]. [t:Start of battle & turn:] Add [la:Hex ×1] to the enemy front.",
+            Some("[t:While I live:] Your team has [ta:Armor] (2). [t:Start of battle & turn:] Add [la:Hex ×2] to the enemy front."),
             vec![
                 TeamArmor { amount: 1 },
+                StartOfBattleEnemyFrontAura {
+                    aura: Hex,
+                    charges: 1,
+                },
                 StartOfTurnEnemyFrontAura {
                     aura: Hex,
                     charges: 1,
@@ -1205,13 +1237,13 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             Cobalt,
             "bannerman",
             "apprentice",
-            5,
-            6,
-            "[t:Start of battle:] Copy the ally ahead's ideas. [t:When the ally ahead strikes:] Deal [d:3 damage] to the enemy front.",
-            Some("[t:Start of battle:] Copy the ally ahead's ideas. [t:When the ally ahead strikes:] Deal [d:6 damage] to the enemy front."),
+            4,
+            3,
+            "[t:Start of battle:] Copy the ally ahead's ideas. [t:When the ally ahead strikes:] Deal [d:2 damage] to the enemy front.",
+            Some("[t:Start of battle:] Copy the ally ahead's ideas. [t:When the ally ahead strikes:] Deal [d:4 damage] to the enemy front."),
             vec![
                 StartOfBattleCopyAllyAhead,
-                WhenAllyAheadStrikesDamageEnemyFront { damage: 3 },
+                WhenAllyAheadStrikesDamageEnemyFront { damage: 2 },
             ],
             vec![],
             362,
@@ -1225,18 +1257,18 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             "paladin",
             "vampire",
             7,
-            10,
-            "[t:Start of battle:] Add [la:Shield ×3] to me. [t:When any friendly] [la:Shield] [t:breaks:] Steal [d:2 HP] from the enemy front and give your front ally [p:+2/+2].",
-            Some("[t:Start of battle:] Add [la:Shield ×6] to me. [t:When any friendly] [la:Shield] [t:breaks:] Steal [d:4 HP] from the enemy front and give your front ally [p:+4/+4]."),
+            4,
+            "[t:Start of battle:] Add [la:Shield ×2] to me. [t:When any friendly] [la:Shield] [t:breaks:] Steal [d:1 HP] from the enemy front and give your front ally [p:+2 PWR].",
+            Some("[t:Start of battle:] Add [la:Shield ×2] to me. [t:When any friendly] [la:Shield] [t:breaks:] Steal [d:2 HP] from the enemy front and give your front ally [p:+4 PWR]."),
             vec![
                 StartOfBattleSelfAura {
                     aura: Shield,
-                    charges: 3,
+                    charges: 2,
                 },
                 OnFriendlyShieldBreakStealAndBuffFront {
-                    steal_hp: 2,
+                    steal_hp: 1,
                     pwr: 2,
-                    hp: 2,
+                    hp: 0,
                 },
             ],
             vec![],
@@ -1250,13 +1282,13 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             Violet,
             "berserker",
             "reaper",
-            7,
             9,
-            "[t:While I live:] Your team has [ta:Vengeance]. [t:On strike:] Deal [d:2] to enemy back per ally that died this battle.",
-            Some("[t:While I live:] Your team has [ta:Vengeance] (2). [t:On strike:] Deal [d:4] to enemy back per ally that died this battle."),
+            8,
+            "[t:While I live:] Your team has [ta:Vengeance]. [t:On strike:] Deal [d:3] to enemy back per ally that died this battle.",
+            Some("[t:While I live:] Your team has [ta:Vengeance] (2). [t:On strike:] Deal [d:6] to enemy back per ally that died this battle."),
             vec![
                 TeamVengeance { amount: 1 },
-                OnStrikeDamageEnemyBackPerDeadAlly { per_dead_ally: 2 },
+                OnStrikeDamageEnemyBackPerDeadAlly { per_dead_ally: 3 },
             ],
             vec![],
             388,
@@ -1269,15 +1301,16 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             Emerald,
             "enchanter",
             "treant",
+            9,
             6,
-            10,
-            "[t:End of shop:] Add [p:+2] charges to all [la:Auras] on your board and give every ally with an Aura [p:+2/+2] permanently.",
-            Some("[t:End of shop:] Add [p:+4] charges to all [la:Auras] on your board and give every ally with an Aura [p:+4/+4] permanently."),
+            "[t:End of shop:] Add [p:+1] charge to all [la:Auras] on your board; give allies with an Aura [p:+3 PWR] and others [p:+1 PWR] permanently.",
+            Some("[t:End of shop:] Add [p:+2] charges to all [la:Auras] on your board; give allies with an Aura [p:+6 PWR] and others [p:+2 PWR] permanently."),
             vec![],
             vec![RechargeBoardAndBuffAuraAllies {
-                charges: 2,
-                pwr: 2,
-                hp: 2,
+                charges: 1,
+                pwr: 3,
+                hp: 0,
+                non_aura_pwr: 1,
             }],
             401,
         ),
@@ -1323,26 +1356,26 @@ mod tests {
 
         // Exact table check of all 20 base cards against DESIGN.md lines 295-316.
         let expected_base = [
-            ("knight", "Knight", Solar, 1, 2, 3),
-            ("squire", "Squire", Solar, 1, 1, 3),
-            ("captain", "Captain", Solar, 2, 2, 5),
-            ("paladin", "Paladin", Solar, 3, 3, 6),
-            ("dual_wielder", "Dual Wielder", Crimson, 1, 2, 2),
-            ("archer", "Archer", Crimson, 1, 2, 2),
-            ("bannerman", "Bannerman", Crimson, 2, 2, 4),
+            ("knight", "Knight", Solar, 1, 2, 4),
+            ("squire", "Squire", Solar, 1, 2, 3),
+            ("captain", "Captain", Solar, 2, 4, 5),
+            ("paladin", "Paladin", Solar, 3, 5, 3),
+            ("dual_wielder", "Dual Wielder", Crimson, 1, 2, 4),
+            ("archer", "Archer", Crimson, 1, 2, 3),
+            ("bannerman", "Bannerman", Crimson, 2, 3, 4),
             ("berserker", "Berserker", Crimson, 3, 4, 5),
-            ("hexer", "Hexer", Cobalt, 1, 2, 3),
-            ("mimic", "Mimic", Cobalt, 2, 2, 4),
-            ("apprentice", "Apprentice", Cobalt, 2, 2, 4),
-            ("enchanter", "Enchanter", Cobalt, 3, 2, 5),
-            ("dragon_egg", "Dragon Egg", Emerald, 1, 0, 2),
-            ("druid", "Druid", Emerald, 1, 1, 3),
-            ("beastmaster", "Beastmaster", Emerald, 2, 2, 3),
-            ("treant", "Treant", Emerald, 3, 3, 7),
-            ("cultist", "Cultist", Violet, 1, 2, 2),
-            ("reaper", "Reaper", Violet, 2, 2, 4),
-            ("necromancer", "Necromancer", Violet, 2, 2, 4),
-            ("vampire", "Vampire", Violet, 3, 3, 5),
+            ("hexer", "Hexer", Cobalt, 1, 2, 5),
+            ("mimic", "Mimic", Cobalt, 2, 1, 2),
+            ("apprentice", "Apprentice", Cobalt, 2, 5, 4),
+            ("enchanter", "Enchanter", Cobalt, 3, 4, 4),
+            ("dragon_egg", "Dragon Egg", Emerald, 1, 1, 3),
+            ("druid", "Druid", Emerald, 1, 2, 4),
+            ("beastmaster", "Beastmaster", Emerald, 2, 3, 4),
+            ("treant", "Treant", Emerald, 3, 5, 6),
+            ("cultist", "Cultist", Violet, 1, 2, 3),
+            ("reaper", "Reaper", Violet, 2, 3, 4),
+            ("necromancer", "Necromancer", Violet, 2, 3, 4),
+            ("vampire", "Vampire", Violet, 3, 5, 4),
         ];
         for (id, name, color, tier, pwr, hp) in expected_base {
             let def = cat.card(id).unwrap_or_else(|| panic!("missing base card {id}"));
@@ -1358,16 +1391,16 @@ mod tests {
 
         // Exact table check of all 10 curated True Fusions against DESIGN.md lines 318-331.
         let expected_fusions = [
-            ("vanguard", "Vanguard", 2, Solar, Crimson, "knight", "archer", 5, 6),
-            ("thornblade", "Thornblade", 2, Solar, Emerald, "squire", "druid", 4, 7),
+            ("vanguard", "Vanguard", 2, Solar, Crimson, "knight", "archer", 4, 3),
+            ("thornblade", "Thornblade", 2, Solar, Emerald, "squire", "druid", 8, 7),
             ("plague_drake", "Plague Drake", 2, Emerald, Violet, "dragon_egg", "cultist", 5, 5),
-            ("lich", "Lich", 3, Cobalt, Violet, "mimic", "necromancer", 5, 7),
-            ("pack_leader", "Pack Leader", 3, Emerald, Crimson, "beastmaster", "dual_wielder", 5, 6),
-            ("runeguard", "Runeguard", 3, Solar, Cobalt, "captain", "hexer", 5, 9),
-            ("battle_mage", "Battle Mage", 3, Crimson, Cobalt, "bannerman", "apprentice", 5, 6),
-            ("soulwarden", "Soulwarden", 4, Solar, Violet, "paladin", "vampire", 7, 10),
-            ("doombringer", "Doombringer", 4, Crimson, Violet, "berserker", "reaper", 7, 9),
-            ("grovekeeper", "Grovekeeper", 4, Cobalt, Emerald, "enchanter", "treant", 6, 10),
+            ("lich", "Lich", 3, Cobalt, Violet, "mimic", "necromancer", 6, 5),
+            ("pack_leader", "Pack Leader", 3, Emerald, Crimson, "beastmaster", "dual_wielder", 8, 6),
+            ("runeguard", "Runeguard", 3, Solar, Cobalt, "captain", "hexer", 9, 7),
+            ("battle_mage", "Battle Mage", 3, Crimson, Cobalt, "bannerman", "apprentice", 4, 3),
+            ("soulwarden", "Soulwarden", 4, Solar, Violet, "paladin", "vampire", 7, 4),
+            ("doombringer", "Doombringer", 4, Crimson, Violet, "berserker", "reaper", 9, 8),
+            ("grovekeeper", "Grovekeeper", 4, Cobalt, Emerald, "enchanter", "treant", 9, 6),
         ];
         let mut paired_bases = HashSet::new();
         for (id, name, tier, c1, c2, pa, pb, pwr, hp) in expected_fusions {
@@ -1404,7 +1437,7 @@ mod tests {
             vec![CoreAbility::ExtraStrikes { extra_strikes: 2 }]
         );
 
-        // Pack Leader: Strikes twice + 2/2 Wolf (Strikes twice) -> Golden: Strikes 3 times + 4/4 Wolf (Strikes 3 times)
+        // Pack Leader: Strikes twice + 5/2 Wolf (Strikes twice) -> Golden: Strikes 3 times + 10/4 Wolf (Strikes 3 times)
         let pl = cat.card("pack_leader").unwrap();
         assert_eq!(
             pl.combat_abilities_for(true),
@@ -1412,7 +1445,7 @@ mod tests {
                 CoreAbility::ExtraStrikes { extra_strikes: 2 },
                 CoreAbility::StartOfTurnSummonInFront {
                     token: CoreToken::Wolf,
-                    pwr: 4,
+                    pwr: 10,
                     hp: 4,
                     extra_strikes: 2,
                 },
