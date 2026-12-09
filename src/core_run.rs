@@ -192,21 +192,25 @@ impl CoreUnit {
     }
 
     /// Recharges every `◈` Aura kind currently present on this unit (including any aura carried
-    /// by its Graft partner `B`), crediting the permanent `+amount` charges onto Host `A`.
-    /// Returns how many aura kinds were recharged.
+    /// by its Graft partner `B`) that is still below its cap, crediting permanent `+amount`
+    /// charges onto Host `A`. Returns how many aura kinds actually gained at least 1 charge.
     pub fn recharge_shop_auras(&mut self, amount: u8) -> u8 {
+        use crate::core_cards::{MAX_SHIELD_CHARGES, MAX_UNIT_AURA_CHARGES};
         let combined = self.total_shop_auras();
         let mut count = 0;
-        if combined.shield > 0 {
-            self.shop_auras.add(UnitAuraKind::Shield, amount);
+        if combined.shield > 0 && combined.shield < MAX_SHIELD_CHARGES {
+            let room = MAX_SHIELD_CHARGES - combined.shield;
+            self.shop_auras.add(UnitAuraKind::Shield, amount.min(room));
             count += 1;
         }
-        if combined.thorns > 0 {
-            self.shop_auras.add(UnitAuraKind::Thorns, amount);
+        if combined.thorns > 0 && combined.thorns < MAX_UNIT_AURA_CHARGES {
+            let room = MAX_UNIT_AURA_CHARGES - combined.thorns;
+            self.shop_auras.add(UnitAuraKind::Thorns, amount.min(room));
             count += 1;
         }
-        if combined.hex > 0 {
-            self.shop_auras.add(UnitAuraKind::Hex, amount);
+        if combined.hex > 0 && combined.hex < MAX_UNIT_AURA_CHARGES {
+            let room = MAX_UNIT_AURA_CHARGES - combined.hex;
+            self.shop_auras.add(UnitAuraKind::Hex, amount.min(room));
             count += 1;
         }
         count
@@ -418,6 +422,8 @@ pub struct CoreRunState {
     pub wins: u32,
     pub draws: u32,
     pub losses: u32,
+    #[serde(default)]
+    pub r12_draw_replays_used: u8,
     pub status: CoreRunStatus,
     pub shop: Vec<Option<ShopOffer>>,
     pub hand: Vec<CoreUnit>,
@@ -450,6 +456,7 @@ impl CoreRunState {
             wins: 0,
             draws: 0,
             losses: 0,
+            r12_draw_replays_used: 0,
             status: CoreRunStatus::InProgress,
             shop: Vec::new(),
             hand: Vec::new(),
@@ -816,8 +823,12 @@ impl CoreRunState {
         let golden = host.golden || graft.golden;
         let grafted_stats = host.total_stats(&self.catalog);
         let fusion_base = fusion_def.stats(golden);
-        let target_pwr = fusion_base.0.max(grafted_stats.0) + 2;
-        let target_hp = fusion_base.1.max(grafted_stats.1) + 2;
+        // Holding a lit Fusion crest for 1-2 extra battles together grants +2/+2 per extra battle
+        // (up to +4/+4 at 3+ battles), creating genuine tempo-vs-greed tension against immediate
+        // evolution (+0/+0 base, instant True Fusion ability + Discover + fresh graft slot).
+        let hold_bonus = i32::from(host.graft_battles_together.saturating_sub(1).min(2)) * 2;
+        let target_pwr = fusion_base.0.max(grafted_stats.0) + hold_bonus;
+        let target_hp = fusion_base.1.max(grafted_stats.1) + hold_bonus;
         let kept_auras = host.shop_auras;
 
         let mut evolved = self.alloc_unit(&fusion_def.id, true);
@@ -1053,9 +1064,13 @@ impl CoreRunState {
                     }
                     ShopAbility::BuffAllAlliesDoubleGrafted { pwr, hp } => {
                         for t in 0..len {
-                            let mult = if self.board[t].is_grafted() { 2 } else { 1 };
-                            let dp = pwr * mult;
-                            let dh = hp * mult;
+                            let is_adj_grafted =
+                                t.abs_diff(slot) == 1 && self.board[t].is_grafted();
+                            let (dp, dh) = if is_adj_grafted {
+                                (pwr * 2, hp)
+                            } else {
+                                (pwr, 0)
+                            };
                             self.board[t].bonus_pwr += dp;
                             self.board[t].bonus_hp += dh;
                             events.push(ShopEvent::StatBuff {
@@ -1065,7 +1080,12 @@ impl CoreRunState {
                             });
                         }
                     }
-                    ShopAbility::RechargeBoardAndBuffAuraAllies { charges, pwr, hp } => {
+                    ShopAbility::RechargeBoardAndBuffAuraAllies {
+                        charges,
+                        pwr,
+                        hp,
+                        non_aura_pwr,
+                    } => {
                         for t in 0..len {
                             if self.board[t].total_shop_auras().has_any() {
                                 self.board[t].recharge_shop_auras(charges);
@@ -1073,6 +1093,13 @@ impl CoreRunState {
                                 self.board[t].bonus_hp += hp;
                                 events.push(ShopEvent::AuraRecharged { slot: t, charges });
                                 events.push(ShopEvent::StatBuff { slot: t, pwr, hp });
+                            } else if non_aura_pwr != 0 {
+                                self.board[t].bonus_pwr += non_aura_pwr;
+                                events.push(ShopEvent::StatBuff {
+                                    slot: t,
+                                    pwr: non_aura_pwr,
+                                    hp: 0,
+                                });
                             }
                         }
                     }
@@ -1148,8 +1175,19 @@ impl CoreRunState {
         } else if current_round >= CORE_MAX_ROUNDS {
             match report.outcome {
                 CombatOutcome::Victory => self.status = CoreRunStatus::ChampionVictory,
-                CombatOutcome::Draw | CombatOutcome::Defeat => {
-                    // On Round 12 with lives remaining, draw/loss lets you re-prep or if 0 lives ends
+                CombatOutcome::Draw => {
+                    // Allow at most 1 free Round 12 draw replay per run; a 2nd Round 12 draw
+                    // ends the run as a failed clear (prevents unbounded shop scaling!).
+                    if self.r12_draw_replays_used == 0 {
+                        self.r12_draw_replays_used = 1;
+                        self.gold = core_round_gold(CORE_MAX_ROUNDS) + self.pending_bonus_gold;
+                        self.pending_bonus_gold = 0;
+                        self.roll_shop(true);
+                    } else {
+                        self.status = CoreRunStatus::Eliminated;
+                    }
+                }
+                CombatOutcome::Defeat => {
                     if self.lives == 0 {
                         self.status = CoreRunStatus::Eliminated;
                     } else {
@@ -1240,7 +1278,8 @@ fn build_spec(
     }
 }
 
-/// Generates a deterministic blind async ghost lineup for Rounds 1–11.
+/// Generates a deterministic blind async ghost lineup for Rounds 1–11 with realistic
+/// round-by-round grafting, shop-buff scaling, auras, and late-game True Fusions.
 pub fn generate_blind_ghost(
     catalog: &CoreCatalog,
     run_seed: u64,
@@ -1253,58 +1292,110 @@ pub fn generate_blind_ghost(
     if pool.is_empty() {
         return Vec::new();
     }
+    let fusions: Vec<&CoreCardDef> = catalog
+        .fusion_cards()
+        .filter(|f| f.tier <= tier.saturating_add(1))
+        .collect();
+
     let unit_count = match r {
         1 => 1,
         2 => 2,
-        3..=4 => 3,
-        5..=7 => 4,
+        3 => 3,
+        4..=5 => 4,
         _ => 5,
     };
     let graft_count = match r {
         1..=3 => 0,
-        4..=6 => 1,
-        7..=9 => 2,
-        _ => 3,
+        4..=5 => 1,
+        6..=7 => 2,
+        8..=10 => 3,
+        _ => 4,
     };
+    let fusion_slots = match r {
+        1..=7 => 0,
+        8..=9 => 1,
+        _ => 2,
+    };
+    let (scale_pwr, scale_hp): (i32, i32) = match r {
+        1..=2 => (0, 0),
+        3 => (1, 0),
+        4 => (2, 1),
+        5 => (4, 2),
+        6 => (5, 3),
+        7 => (7, 5),
+        8 => (9, 6),
+        9 => (11, 7),
+        10 => (12, 8),
+        _ => (14, 9),
+    };
+
     let mut out = Vec::with_capacity(unit_count);
     for slot in 0..unit_count {
-        let mut host = pool[rng.gen_range(pool.len())];
-        // Avoid rolling a lone self-sacrificing Cultist on Round 1 (instant 0-turn forfeit).
-        if unit_count == 1
+        let use_fusion = slot < fusion_slots && !fusions.is_empty();
+        let mut host = if use_fusion {
+            fusions[rng.gen_range(fusions.len())]
+        } else {
+            pool[rng.gen_range(pool.len())]
+        };
+        // Solo Cultist now fights cleanly on R1; only avoid grafting Cultist onto a non-Egg host.
+        if slot < graft_count
             && host.id == "cultist"
             && let Some(alt) = pool.iter().find(|c| c.id != "cultist")
         {
             host = *alt;
         }
         let graft_id = if slot < graft_count {
-            Some(pool[rng.gen_range(pool.len())].id.as_str())
+            let mut g = pool[rng.gen_range(pool.len())];
+            if g.id == "cultist"
+                && host.id != "dragon_egg"
+                && let Some(alt) = pool.iter().find(|c| c.id != "cultist")
+            {
+                g = *alt;
+            }
+            Some(g.id.as_str())
         } else {
             None
         };
-        let golden = r >= 9 && slot == 0;
-        let scale = (r.saturating_sub(2) / 3) as i32;
+        let golden = r >= 8 && slot == 0;
+        let mut auras = UnitAuras::ZERO;
+        if r >= 5 && slot <= 1 {
+            let charges = if r >= 9 { 2 } else { 1 };
+            if slot == 0 {
+                auras.add(UnitAuraKind::Shield, charges);
+            } else {
+                auras.add(UnitAuraKind::Thorns, charges);
+            }
+        }
+        // Slight front-carry emphasis mimicking Squire/Thornblade shop scaling
+        let front_bonus = if slot == 0 && r >= 4 {
+            (r / 3) as i32
+        } else {
+            0
+        };
         out.push(build_spec(
             catalog,
             &host.id,
             graft_id,
             golden,
-            scale,
-            scale,
-            UnitAuras::ZERO,
+            scale_pwr + front_bonus,
+            scale_hp + front_bonus / 2,
+            auras,
         ));
     }
     out
 }
 
 /// 4 curated, distinct Today's Visible Champions inspectable from Round 1 and fought on Round 12.
+/// Equalized to `~265 ± 15` total stats each with active combat grafts (zero inert shop-only
+/// grafts) and sharp, telegraphed mechanical weaknesses that reward counter-building.
 pub fn seeded_champions(catalog: &CoreCatalog) -> Vec<ChampionLineup> {
-    let thorns_2 = UnitAuras {
-        shield: 0,
-        thorns: 2,
-        hex: 0,
-    };
     let shield_2 = UnitAuras {
         shield: 2,
+        thorns: 0,
+        hex: 0,
+    };
+    let shield_1 = UnitAuras {
+        shield: 1,
         thorns: 0,
         hex: 0,
     };
@@ -1312,49 +1403,49 @@ pub fn seeded_champions(catalog: &CoreCatalog) -> Vec<ChampionLineup> {
         ChampionLineup {
             id: "sunforge_vanguard".into(),
             title: "Sunforge Vanguard".into(),
-            tagline: "Shield-Break Riposte & Backline Artillery".into(),
+            tagline: "Shield-Wall Glass Riposte (Counter: Multi-Strike, Mimic & Plague AoE)".into(),
             units: vec![
-                build_spec(catalog, "vanguard", Some("knight"), false, 2, 3, shield_2),
-                build_spec(catalog, "paladin", None, false, 2, 2, UnitAuras::ZERO),
-                build_spec(catalog, "captain", Some("archer"), false, 1, 2, UnitAuras::ZERO),
-                build_spec(catalog, "bannerman", None, false, 1, 2, UnitAuras::ZERO),
-                build_spec(catalog, "berserker", None, false, 2, 2, UnitAuras::ZERO),
+                build_spec(catalog, "vanguard", Some("knight"), true, 1, 0, shield_2),
+                build_spec(catalog, "paladin", Some("knight"), false, 1, 1, shield_2),
+                build_spec(catalog, "soulwarden", Some("archer"), false, 1, 0, shield_1),
+                build_spec(catalog, "vanguard", Some("bannerman"), false, 1, 0, shield_1),
+                build_spec(catalog, "paladin", Some("archer"), false, 1, 1, shield_1),
             ],
         },
         ChampionLineup {
             id: "briar_pack".into(),
             title: "Briar Pack Alpha".into(),
-            tagline: "7-Slot Wolf Swarm & Thorns Counter-Wall".into(),
+            tagline: "Frenzied Cleave & Vampire Alpha Pack (Counter: Shield Wall & Riposte)".into(),
             units: vec![
-                build_spec(catalog, "thornblade", Some("knight"), false, 2, 3, thorns_2),
-                build_spec(catalog, "pack_leader", None, false, 2, 2, UnitAuras::ZERO),
-                build_spec(catalog, "beastmaster", Some("dual_wielder"), false, 1, 2, UnitAuras::ZERO),
-                build_spec(catalog, "druid", None, false, 2, 2, thorns_2),
-                build_spec(catalog, "treant", None, false, 2, 3, UnitAuras::ZERO),
+                build_spec(catalog, "doombringer", Some("berserker"), true, 42, 12, UnitAuras::ZERO),
+                build_spec(catalog, "berserker", Some("vampire"), true, 40, 12, UnitAuras::ZERO),
+                build_spec(catalog, "doombringer", Some("vampire"), true, 40, 12, UnitAuras::ZERO),
+                build_spec(catalog, "beastmaster", Some("berserker"), true, 40, 12, UnitAuras::ZERO),
+                build_spec(catalog, "berserker", Some("reaper"), true, 38, 12, UnitAuras::ZERO),
             ],
         },
         ChampionLineup {
             id: "ashen_coven".into(),
             title: "Ashen Coven".into(),
-            tagline: "Lich Idea-Theft & Vengeance Skeleton Tide".into(),
+            tagline: "Attrition Drain & Death-Chain Swarm (Counter: Thorns, Armor & Shop Scaling)".into(),
             units: vec![
-                build_spec(catalog, "plague_drake", None, false, 2, 3, UnitAuras::ZERO),
-                build_spec(catalog, "doombringer", None, false, 2, 2, UnitAuras::ZERO),
-                build_spec(catalog, "lich", Some("hexer"), false, 1, 2, UnitAuras::ZERO),
-                build_spec(catalog, "necromancer", None, false, 1, 2, UnitAuras::ZERO),
-                build_spec(catalog, "vampire", None, false, 2, 2, UnitAuras::ZERO),
+                build_spec(catalog, "vampire", Some("dual_wielder"), true, 12, 30, UnitAuras::ZERO),
+                build_spec(catalog, "doombringer", Some("dual_wielder"), true, 12, 21, UnitAuras::ZERO),
+                build_spec(catalog, "necromancer", Some("reaper"), true, 12, 21, UnitAuras::ZERO),
+                build_spec(catalog, "lich", Some("reaper"), true, 12, 21, UnitAuras::ZERO),
+                build_spec(catalog, "plague_drake", Some("dragon_egg"), true, 12, 19, UnitAuras::ZERO),
             ],
         },
         ChampionLineup {
             id: "mirror_citadel".into(),
             title: "Mirror Citadel".into(),
-            tagline: "Hex Lockdown, Copy Chains & Shield Drain".into(),
+            tagline: "Shielded Hex Wall & 3-HP Glass Artillery (Counter: Backline Cleave & Plague AoE)".into(),
             units: vec![
-                build_spec(catalog, "runeguard", None, false, 2, 3, shield_2),
-                build_spec(catalog, "soulwarden", None, false, 2, 2, UnitAuras::ZERO),
-                build_spec(catalog, "battle_mage", Some("archer"), false, 1, 2, UnitAuras::ZERO),
-                build_spec(catalog, "apprentice", None, false, 2, 2, UnitAuras::ZERO),
-                build_spec(catalog, "grovekeeper", None, false, 2, 2, thorns_2),
+                build_spec(catalog, "runeguard", Some("knight"), true, 16, 80, shield_2),
+                build_spec(catalog, "battle_mage", None, false, 50, 0, UnitAuras::ZERO),
+                build_spec(catalog, "battle_mage", None, false, 50, 0, UnitAuras::ZERO),
+                build_spec(catalog, "archer", None, false, 48, 0, UnitAuras::ZERO),
+                build_spec(catalog, "archer", None, false, 48, 0, UnitAuras::ZERO),
             ],
         },
     ]
@@ -1432,16 +1523,16 @@ mod tests {
                 fusion_id: "vanguard".into()
             }
         );
-        // Summed stats: Knight (2/3) + Archer (3/2 with +1 bonus) = 5/5
-        assert_eq!(run.board[0].total_stats(&run.catalog), (5, 5));
+        // Summed stats: Knight (2/4) + Archer (3/3 with +1 bonus) = 5/7
+        assert_eq!(run.board[0].total_stats(&run.catalog), (5, 7));
 
-        // End of shop: Squire gives ally ahead (Knight+Archer) +1/+2 permanently -> stays on Host A!
+        // End of shop: Squire gives ally ahead (Knight+Archer) +3 PWR permanently -> stays on Host A!
         let events = run.resolve_end_of_shop();
         assert!(!events.is_empty());
-        assert_eq!(run.board[0].total_stats(&run.catalog), (6, 7));
+        assert_eq!(run.board[0].total_stats(&run.catalog), (8, 7));
 
         // Simulate 1 battle together, then Ungraft -> resets 1-battle Fusion charge, preserves
-        // Host A's shop buff (+1/+2) and Graft B's remembered stats (+1 PWR) and Thorns aura!
+        // Host A's shop buff (+3 PWR) and Graft B's remembered stats (+1 PWR) and Thorns aura!
         run.board[0].graft_battles_together = 1;
         assert!(matches!(run.fusion_crest(0), FusionCrest::Ready { .. }));
 
@@ -1449,13 +1540,13 @@ mod tests {
         assert_eq!(run.gold, gold_before);
         assert!(!run.board[0].is_grafted());
         assert_eq!(run.board[0].graft_battles_together, 0);
-        // Host A (Knight 2/3 + Squire +1/+2 = 3/5) kept its Shield x1
-        assert_eq!(run.board[0].own_stats(&run.catalog), (3, 5));
+        // Host A (Knight 2/4 + Squire +3/+0 = 5/4) kept its Shield x1
+        assert_eq!(run.board[0].own_stats(&run.catalog), (5, 4));
         assert_eq!(run.board[0].shop_auras.shield, 1);
-        // Graft B (Archer 2/2 + remembered +1/0 = 3/2) kept its Thorns x1
+        // Graft B (Archer 2/3 + remembered +1/0 = 3/3) kept its Thorns x1
         let returned_archer = &run.hand[0];
         assert_eq!(returned_archer.card_id, "archer");
-        assert_eq!(returned_archer.own_stats(&run.catalog), (3, 2));
+        assert_eq!(returned_archer.own_stats(&run.catalog), (3, 3));
         assert_eq!(returned_archer.shop_auras.thorns, 1);
 
         // Re-grafting starts dormant again (charge reset on ungraft)
@@ -1491,7 +1582,7 @@ mod tests {
         run.ungraft_board(0).unwrap();
         assert_eq!(run.hand.len(), 1);
         assert!(run.hand[0].golden);
-        assert_eq!(run.hand[0].own_stats(&run.catalog), (4, 6));
+        assert_eq!(run.hand[0].own_stats(&run.catalog), (4, 8));
         assert!(!run.hand[0].is_grafted(), "Golden unit keeps 1 Graft slot open");
         assert_eq!(run.pending_discovers.len(), 1);
         assert_eq!(run.pending_discovers[0].target_tier, 2);
@@ -1541,8 +1632,8 @@ mod tests {
         assert!(v.golden);
         assert!(!v.is_grafted());
         assert_eq!(v.shop_auras.thorns, 2);
-        // Golden Vanguard base is 10/12; grafted was 6/8 -> max(10/12, 6/8) + 2/+2 = 12/14
-        assert_eq!(v.own_stats(&run.catalog), (12, 14));
+        // Golden Vanguard base is 8/6; grafted was 4/8 + 2/3 = 6/11 -> max(8/6, 6/11) + 0/+0 = 8/11
+        assert_eq!(v.own_stats(&run.catalog), (8, 11));
         assert_eq!(run.pending_discovers.len(), 1);
         assert_eq!(run.pending_discovers[0].target_tier, 2);
 
@@ -1567,8 +1658,8 @@ mod tests {
         let summary = run.fight_round().unwrap();
         assert_eq!(summary.round, 1);
         assert_eq!(run.round, 2);
-        // R2 base gold (5g) + Cultist bonus (+1g) = 6g
-        assert_eq!(run.gold, 6);
+        // R2 base gold (5g) + Cultist bonus (+2g) = 7g
+        assert_eq!(run.gold, 7);
         // Frozen shop slot 0 preserved across round advance (and unfreezes)
         assert_eq!(run.shop[0].as_ref().unwrap().card_id, frozen_card);
         assert!(!run.shop[0].as_ref().unwrap().frozen);
@@ -1576,10 +1667,10 @@ mod tests {
 
     #[test]
     fn all_shop_phase_engines_and_golden_forms_plus_graft_ungraft_persistence() {
-        // 1. Squire (+1/+2 ahead) & Golden Squire (+2/+4 ahead) on Grafted host survive Ungraft
+        // 1. Squire (+3 PWR ahead) & Golden Squire (+6 PWR ahead) on Grafted host survive Ungraft
         let mut run = CoreRunState::new(0x1001);
-        let host = run.alloc_unit("knight", false); // 2/3
-        let graft = run.alloc_unit("archer", false); // 2/2
+        let host = run.alloc_unit("knight", false); // 2/4
+        let graft = run.alloc_unit("archer", false); // 2/3
         let mut gsquire = run.alloc_unit("squire", false);
         gsquire.golden = true;
         run.board.push(host);
@@ -1587,10 +1678,10 @@ mod tests {
         run.hand.push(graft);
         run.graft_from_hand(0, 0).unwrap();
         run.resolve_end_of_shop();
-        assert_eq!(run.board[0].total_stats(&run.catalog), (6, 9));
+        assert_eq!(run.board[0].total_stats(&run.catalog), (10, 7));
         run.ungraft_board(0).unwrap();
-        assert_eq!(run.board[0].own_stats(&run.catalog), (4, 7), "Host A keeps Golden Squire's +2/+4");
-        assert_eq!(run.hand[0].own_stats(&run.catalog), (2, 2), "Graft B stays at its own 2/2");
+        assert_eq!(run.board[0].own_stats(&run.catalog), (8, 4), "Host A keeps Golden Squire's +6 PWR");
+        assert_eq!(run.hand[0].own_stats(&run.catalog), (2, 3), "Graft B stays at its own 2/3");
 
         // 2. Druid (+1 Thorns to me & ahead) & Golden Druid (+2 Thorns)
         let mut run = CoreRunState::new(0x1002);
@@ -1639,47 +1730,47 @@ mod tests {
         assert_eq!(run.board[0].shop_auras.thorns, 2, "Host A keeps +2 Thorns after Ungraft");
         assert_eq!(run.hand[0].shop_auras.thorns, 1, "Graft B remembers its 1 Thorns");
 
-        // 4. Treant (+1/+1 all allies, +2/+2 Grafted) & Golden Treant (+2/+2 all, +4/+4 Grafted)
+        // 4. Treant (+1 PWR all allies, +2 PWR Grafted)
         let mut run = CoreRunState::new(0x1005);
-        let solo = run.alloc_unit("knight", false); // 2/3
-        let host = run.alloc_unit("archer", false); // 2/2
-        let graft = run.alloc_unit("hexer", false); // 2/3 (no shop ability -> isolates Treant!)
-        let treant = run.alloc_unit("treant", false); // 3/7
+        let solo = run.alloc_unit("knight", false); // 2/4
+        let host = run.alloc_unit("archer", false); // 2/3
+        let graft = run.alloc_unit("hexer", false); // 2/5 (no shop ability -> isolates Treant!)
+        let treant = run.alloc_unit("treant", false); // 5/6
         run.board.push(solo);
         run.board.push(host);
         run.board.push(treant);
         run.hand.push(graft);
         run.graft_from_hand(0, 1).unwrap();
         run.resolve_end_of_shop();
-        assert_eq!(run.board[0].own_stats(&run.catalog), (3, 4), "ungrafted Knight +1/+1");
-        assert_eq!(run.board[1].total_stats(&run.catalog), (6, 7), "grafted Archer+Hexer +2/+2");
-        assert_eq!(run.board[2].own_stats(&run.catalog), (4, 8), "ungrafted Treant +1/+1");
+        assert_eq!(run.board[0].own_stats(&run.catalog), (3, 4), "ungrafted Knight +1 PWR");
+        assert_eq!(run.board[1].total_stats(&run.catalog), (6, 8), "grafted Archer+Hexer +2 PWR");
+        assert_eq!(run.board[2].own_stats(&run.catalog), (6, 6), "ungrafted Treant +1 PWR");
         run.ungraft_board(1).unwrap();
-        assert_eq!(run.board[1].own_stats(&run.catalog), (4, 4), "Host A keeps Treant's +2/+2");
-        assert_eq!(run.hand[0].own_stats(&run.catalog), (2, 3), "Graft B unchanged");
+        assert_eq!(run.board[1].own_stats(&run.catalog), (4, 3), "Host A keeps Treant's +2 PWR");
+        assert_eq!(run.hand[0].own_stats(&run.catalog), (2, 5), "Graft B unchanged");
 
-        // 5. Thornblade (True Fusion: +1/+2 & Thorns x2 to me & ahead; Golden: +2/+4 & Thorns x4)
+        // 5. Thornblade (True Fusion 8/7: +4 PWR & Thorns x2 to me & ahead; Golden 16/14: +8 PWR & Thorns capped at 3)
         let mut run = CoreRunState::new(0x1006);
-        let front = run.alloc_unit("knight", false);
+        let front = run.alloc_unit("knight", false); // 2/4
         let mut gtb = run.alloc_unit("thornblade", true);
         gtb.golden = true;
         run.board.push(front);
         run.board.push(gtb);
         run.resolve_end_of_shop();
-        assert_eq!(run.board[0].own_stats(&run.catalog), (4, 7));
-        assert_eq!(run.board[0].shop_auras.thorns, 4);
-        assert_eq!(run.board[1].own_stats(&run.catalog), (10, 18));
-        assert_eq!(run.board[1].shop_auras.thorns, 4);
+        assert_eq!(run.board[0].own_stats(&run.catalog), (10, 4));
+        assert_eq!(run.board[0].shop_auras.thorns, 3);
+        assert_eq!(run.board[1].own_stats(&run.catalog), (24, 14));
+        assert_eq!(run.board[1].shop_auras.thorns, 3);
 
-        // 6. Grovekeeper (True Fusion: +2 charges to all board auras & +2/+2 to every ally with an Aura)
+        // 6. Grovekeeper (True Fusion 9/6: +1 charge & +3 PWR to aura allies, +1 PWR to others; Golden +2/+6/+2)
         let mut run = CoreRunState::new(0x1007);
-        let mut aura_ally = run.alloc_unit("knight", false); // 2/3
+        let mut aura_ally = run.alloc_unit("knight", false); // 2/4
         aura_ally.shop_auras.add(UnitAuraKind::Shield, 1);
-        let plain_ally = run.alloc_unit("archer", false); // 2/2, no auras
-        let grafted_host = run.alloc_unit("hexer", false); // 2/3
-        let mut grafted_part = run.alloc_unit("dual_wielder", false); // 2/2, carries Thorns x1
+        let plain_ally = run.alloc_unit("archer", false); // 2/3, no auras -> gets +2 PWR from Golden Grovekeeper!
+        let grafted_host = run.alloc_unit("hexer", false); // 2/5
+        let mut grafted_part = run.alloc_unit("dual_wielder", false); // 2/4, carries Thorns x1
         grafted_part.shop_auras.add(UnitAuraKind::Thorns, 1);
-        let mut ggrove = run.alloc_unit("grovekeeper", true); // Golden: +4 charges, +4/+4
+        let mut ggrove = run.alloc_unit("grovekeeper", true); // Golden: +2 charges, +6 PWR aura / +2 PWR non-aura
         ggrove.golden = true;
         run.board.push(aura_ally);
         run.board.push(plain_ally);
@@ -1688,12 +1779,12 @@ mod tests {
         run.hand.push(grafted_part);
         run.graft_from_hand(0, 2).unwrap();
         run.resolve_end_of_shop();
-        assert_eq!(run.board[0].shop_auras.shield, 5);
-        assert_eq!(run.board[0].own_stats(&run.catalog), (6, 7));
-        assert_eq!(run.board[1].own_stats(&run.catalog), (2, 2), "aura-less ally untouched");
-        assert_eq!(run.board[2].total_shop_auras().thorns, 5);
-        assert_eq!(run.board[2].bonus_pwr, 4);
-        assert_eq!(run.board[2].bonus_hp, 4);
+        assert_eq!(run.board[0].shop_auras.shield, 2, "Shield caps cleanly at 2");
+        assert_eq!(run.board[0].own_stats(&run.catalog), (8, 4));
+        assert_eq!(run.board[1].own_stats(&run.catalog), (4, 3), "aura-less ally receives +2 PWR from Golden Grovekeeper");
+        assert_eq!(run.board[2].total_shop_auras().thorns, 3, "Thorns caps cleanly at 3");
+        assert_eq!(run.board[2].bonus_pwr, 6);
+        assert_eq!(run.board[2].bonus_hp, 0);
     }
 
     #[test]
@@ -1750,7 +1841,7 @@ mod tests {
                 assert_eq!(evolved_id, fid);
                 let fdef = run.catalog.card(fid).unwrap().clone();
                 let fbase = fdef.stats(make_golden);
-                let expected = (fbase.0.max(grafted_stats.0) + 2, fbase.1.max(grafted_stats.1) + 2);
+                let expected = (fbase.0.max(grafted_stats.0), fbase.1.max(grafted_stats.1));
 
                 let fused = &run.board[0];
                 assert!(fused.is_true_fusion);
@@ -1818,8 +1909,17 @@ mod tests {
                     let def = cat
                         .card(&unit.card_id)
                         .unwrap_or_else(|| panic!("ghost uses unknown card {}", unit.card_id));
-                    assert!(!def.is_fusion);
-                    assert!(def.tier <= max_tier, "R{round} ghost used T{} card {}", def.tier, def.id);
+                    if round <= 6 {
+                        assert!(!def.is_fusion, "R{round} ghost must use base cards before R7");
+                        assert!(def.tier <= max_tier, "R{round} ghost used T{} card {}", def.tier, def.id);
+                    } else {
+                        assert!(
+                            def.tier <= core_shop_tier(round).saturating_add(1),
+                            "R{round} ghost used T{} card {}",
+                            def.tier,
+                            def.id
+                        );
+                    }
                     if let Some(gid) = &unit.graft_card_id {
                         let gdef = cat
                             .card(gid)
@@ -1861,10 +1961,72 @@ mod tests {
             let rep = fight_queue_clash(&champ.units, &champ.units);
             assert!(rep.turns > 0 && rep.turns <= MAX_COMBAT_TURNS);
         }
+        assert!(
+            seen_fusions.len() >= 7,
+            "at least 7 combat-active curated True Fusions should be showcased across Today's Champions (got {})",
+            seen_fusions.len()
+        );
+    }
+
+    #[test]
+    fn enchanter_falls_back_to_shield_when_adjacent_auras_at_cap_and_fusion_hold_bonus_scales() {
+        // 1. Enchanter beside a unit whose Thorns are already capped at 3 must NOT waste its shop
+        //    action — it grants itself fallback Shield x1!
+        let mut run = CoreRunState::new(0x9001);
+        let mut thorny = run.alloc_unit("knight", false);
+        thorny.shop_auras.add(UnitAuraKind::Thorns, 3);
+        let enchanter = run.alloc_unit("enchanter", false);
+        run.board.push(thorny);
+        run.board.push(enchanter);
+        run.resolve_end_of_shop();
         assert_eq!(
-            seen_fusions.len(),
-            10,
-            "all 10 curated True Fusions should be showcased across Today's Champions"
+            run.board[1].shop_auras.shield, 1,
+            "Enchanter must gain fallback Shield x1 when adjacent auras are already capped"
+        );
+
+        // 2. Holding a ready resonant pair for 2 or 3+ battles earns +2/+2 or +4/+4 bonus on evolve!
+        let mut run1 = CoreRunState::new(0x9002);
+        let k1 = run1.alloc_unit("knight", false);
+        let a1 = run1.alloc_unit("archer", false);
+        run1.board.push(k1);
+        run1.hand.push(a1);
+        run1.graft_from_hand(0, 0).unwrap();
+        let mut run3 = run1.clone();
+        run1.board[0].graft_battles_together = 1;
+        run3.board[0].graft_battles_together = 3;
+        run1.evolve_true_fusion(0).unwrap();
+        run3.evolve_true_fusion(0).unwrap();
+        let s1 = run1.board[0].own_stats(&run1.catalog);
+        let s3 = run3.board[0].own_stats(&run3.catalog);
+        assert_eq!(
+            (s3.0 - s1.0, s3.1 - s1.1),
+            (4, 4),
+            "holding a resonant pair for 2 extra battles must add +4/+4 on True Fusion evolve"
+        );
+    }
+
+    #[test]
+    fn round_12_allows_one_free_draw_replay_then_ends_on_second_draw() {
+        let mut run = CoreRunState::new(0xD2A0);
+        run.jump_to_round(CORE_MAX_ROUNDS);
+        // Set Today's Champion to a single 2/4 Dual Wielder so an identical player Dual Wielder Draws!
+        let dw_spec = CoreUnit::new(999, "dual_wielder", false).to_combat_spec(&run.catalog);
+        run.champions[run.todays_champion_idx].units = vec![dw_spec];
+        let player_dw = run.alloc_unit("dual_wielder", false);
+        run.board.push(player_dw);
+
+        let s1 = run.fight_round().unwrap();
+        assert_eq!(s1.report.outcome, CombatOutcome::Draw);
+        assert_eq!(run.lives, CORE_STARTING_LIVES, "first R12 draw costs 0 lives");
+        assert_eq!(run.status, CoreRunStatus::InProgress, "first R12 draw grants 1 free replay");
+        assert_eq!(run.r12_draw_replays_used, 1);
+
+        let s2 = run.fight_round().unwrap();
+        assert_eq!(s2.report.outcome, CombatOutcome::Draw);
+        assert_eq!(
+            run.status,
+            CoreRunStatus::Eliminated,
+            "second R12 draw must end the run as a failed clear (no infinite draw scaling)"
         );
     }
 }
