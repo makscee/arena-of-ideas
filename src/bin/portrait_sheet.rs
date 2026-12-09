@@ -107,6 +107,10 @@ fn build_spec(def: &CardDef) -> UnitCardSpec {
         seam_angle_deg: def.seam_angle_deg.or_else(|| def.secondary.map(|_| 0.0)),
         rarity: Default::default(),
         is_true: false,
+        is_golden: false,
+        fusion_crest_ready: None,
+        fusion_target: None,
+        footer_label: None,
         mark: None,
         print_seed: 0,
         legendary_note: None,
@@ -401,7 +405,9 @@ fn main() {
         .enumerate()
         .filter(|(idx, c)| match filter.as_str() {
             "all" => true,
-            "gold" => *idx < token_start && c.secondary.is_none() && c.primary == CardColor::Gold,
+            "solar" | "gold" => {
+                *idx < token_start && c.secondary.is_none() && c.primary == CardColor::Solar
+            }
             "crimson" => {
                 *idx < token_start && c.secondary.is_none() && c.primary == CardColor::Crimson
             }
@@ -426,7 +432,7 @@ fn main() {
         .iter()
         .filter(|a| match filter.as_str() {
             "all" | "auras" => true,
-            "gold" => a.color == CardColor::Gold,
+            "solar" | "gold" => a.color == CardColor::Solar,
             "crimson" => a.color == CardColor::Crimson,
             "cobalt" => a.color == CardColor::Cobalt,
             "emerald" => a.color == CardColor::Emerald,

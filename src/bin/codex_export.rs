@@ -126,7 +126,7 @@ fn to_rich_runs(def: &CardDef, awoken: bool) -> Vec<RichRun> {
         out.push(RichRun {
             t: format!("\n★ AWOKEN · {}★ tier cost", def.tier.num()),
             style: "power".to_string(),
-            color: Some("gold".to_string()),
+            color: Some("solar".to_string()),
         });
     }
     out
@@ -176,6 +176,10 @@ fn build_unit_spec(def: &CardDef, awoken: bool) -> UnitCardSpec {
         seam_angle_deg,
         rarity: Default::default(),
         is_true: awoken,
+        is_golden: false,
+        fusion_crest_ready: None,
+        fusion_target: None,
+        footer_label: None,
         mark: None,
         print_seed: 0,
         legendary_note: None,

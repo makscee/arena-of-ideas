@@ -369,19 +369,27 @@ pub fn bake_unit_chrome_angle(
     let s = seed + card.seed_offset;
     let seam = FusionSeam::new(seam_spec);
 
-    let cp1 = &pal.colors[cid1];
-    let cp2 = cid2.map(|k| &pal.colors[k]).unwrap_or(cp1);
+    let cp1 = pal
+        .resolve_color(cid1)
+        .unwrap_or_else(|| panic!("unknown palette color '{cid1}'"));
+    let cp2 = cid2
+        .map(|k| {
+            pal.resolve_color(k)
+                .unwrap_or_else(|| panic!("unknown secondary color '{k}'"))
+        })
+        .unwrap_or(cp1);
     let p1 = RgbPal::from(cp1);
     let p2 = RgbPal::from(cp2);
     let cm = RgbCommon::from(&pal.common);
 
     let mut img = vec![[0.0f32; 3]; W * H];
     let mut d_port = vec![0.0f32; W * H];
+    let mut d_paper_buf = vec![0.0f32; W * H];
 
     for y in 0..H {
         for x in 0..W {
             let idx = y * W + x;
-            let (col, dp, _) = if is_dual {
+            let (col, dp, dpap) = if is_dual {
                 let side = seam.side_at_card(x as f32, y as f32);
                 let on_edge = seam.is_seam_edge(x as f32, y as f32);
                 let (c, dp, dpap) = if side == 1 {
@@ -400,6 +408,58 @@ pub fn bake_unit_chrome_angle(
             };
             img[idx] = col;
             d_port[idx] = dp;
+            d_paper_buf[idx] = dpap;
+        }
+    }
+
+    // Golden (★) Foil Finish: radiant 24k metallic gold bezel rim, gilded corner sheen,
+    // and crisp 2x2 dithered diagonal specular band across the chrome frame (leaving portrait & parchment crisp).
+    if card.is_golden {
+        let gold_hi = [255.0f32, 232.0, 148.0];
+        let gold_mid = [226.0f32, 178.0, 68.0];
+        let gold_lo = [148.0f32, 102.0, 26.0];
+        for y in 0..H {
+            let fy = y as f32;
+            for x in 0..W {
+                let idx = y * W + x;
+                if d_port[idx] < 0.0 || d_paper_buf[idx] < 0.0 {
+                    continue;
+                }
+                let fx = x as f32;
+                let bv = bayer(x / 2, y / 2);
+                let d_outer = sd_rounded_box(fx - 320.0, fy - 448.0, 304.0, 432.0, 18.0);
+                let d_rail_in = sd_rounded_box(fx - 320.0, fy - 448.0, 274.0, 402.0, 10.0);
+                // Diagonal metallic foil sheen bands across the card frame
+                let diag = ((fx * 0.62 + fy * 0.48 - 320.0) / 145.0).sin() * 0.5 + 0.5;
+                let spec = diag.powf(2.4);
+                let foil_tone = if spec > 0.55 {
+                    mix3(gold_mid, gold_hi, (spec - 0.55) / 0.45)
+                } else {
+                    mix3(gold_lo, gold_mid, spec / 0.55)
+                };
+                if d_outer < 0.0 && d_rail_in > 0.0 {
+                    // Rich gilded outer border rail with directional specular glint
+                    let lit = (fx - 320.0) + (fy - 448.0) < 0.0;
+                    let rail_c = if d_outer > -3.5 || d_rail_in < 2.5 {
+                        if lit { gold_hi } else { gold_mid }
+                    } else if spec * 0.82 > bv {
+                        gold_hi
+                    } else {
+                        foil_tone
+                    };
+                    img[idx] = mix3(img[idx], rail_c, 0.78);
+                } else {
+                    // Subtle warm metallic gold shimmer across dark bezel & aperture collar
+                    let collar_boost = if d_port[idx] < 10.0 || d_paper_buf[idx] < 14.0 {
+                        0.42
+                    } else {
+                        0.20 + spec * 0.22
+                    };
+                    if collar_boost > bv * 0.75 {
+                        img[idx] = mix3(img[idx], foil_tone, collar_boost);
+                    }
+                }
+            }
         }
     }
 
@@ -444,12 +504,37 @@ pub fn bake_unit_chrome_angle(
         &p2,
         &cm,
     );
+
+    // Dormant / Lit Fusion Crest halo directly on the divider around the Tier octagon!
+    if let Some(ready) = card.fusion_crest_ready {
+        for y in 454..558usize {
+            let fy = y as f32;
+            for x in 262..378usize {
+                let fx = x as f32;
+                let idx = y * W + x;
+                let d_oct = crate::badges::sd_octagon(fx - 320.0, fy - 506.0, 41.0);
+                if ready {
+                    // Luminous burnished-gold Fusion Crest bloom around Tier octagon
+                    if d_oct >= 0.0 && d_oct < 13.0 {
+                        let t = (1.0 - d_oct / 13.0).powf(1.4);
+                        let glow_c = if d_oct < 3.2 { [255.0, 236.0, 152.0] } else { [248.0, 192.0, 56.0] };
+                        img[idx] = mix3(img[idx], glow_c, (t * 0.88).clamp(0.0, 1.0));
+                    }
+                } else if (0.0..6.0).contains(&d_oct) {
+                    // Dormant silver-bronze crest bezel hinting at resonant pair potential
+                    let t = (1.0 - d_oct / 6.0) * 0.58;
+                    img[idx] = mix3(img[idx], [198.0, 186.0, 156.0], t);
+                }
+            }
+        }
+    }
+
     let mut base_rgba = apply_structural_clip(&img, cm.black);
 
     // Real PT Serif typography (auto-fits long card names like "Dual Wielder" / "Beastmaster")
-    // When `card.is_true` is set, ensure a compact gold `★ ` crest glyph prefixes the title
-    // without lengthening the title with words.
-    let display_name = if card.is_true && !card.name.starts_with('★') {
+    // When `card.is_true` or `card.is_golden` is set, ensure a compact gold `★ ` crest glyph
+    // prefixes the title (rendered via DejaVuSans-Bold, zero tofu).
+    let display_name = if (card.is_true || card.is_golden) && !card.name.starts_with('★') {
         format!("★ {}", card.name)
     } else {
         card.name.clone()
@@ -545,8 +630,12 @@ pub fn bake_unit_chrome_angle(
     }
 
     let has_mark = card.mark.as_deref().is_some_and(|m| !m.trim().is_empty());
-    let (idea_cy, idea_max_h) = if card.is_true {
-        (670.0, 178.0)
+    let has_footer_band = card.is_true
+        || card.is_golden
+        || card.footer_label.is_some()
+        || card.fusion_crest_ready.is_some();
+    let (idea_cy, idea_max_h) = if has_footer_band {
+        (668.0, 176.0)
     } else if has_mark {
         (676.0, 190.0)
     } else {
@@ -554,11 +643,11 @@ pub fn bake_unit_chrome_angle(
     };
     let layout = draw_rich_text_adaptive(
         &mut base_rgba, fonts, &card.idea, 320.0, idea_cy, 448.0, idea_max_h,
-        &[40.0, 36.0, 32.0, 28.0, 25.0], false, pal, cid1,
+        &[40.0, 36.0, 32.0, 28.0, 25.0, 22.0], false, pal, cid1,
     );
 
-    // Compact `★ TRUE` crest/footer inside the lower parchment band (matching View 4 `.truepatch`)
-    if card.is_true {
+    // Clean integrated footer inside the reserved lower parchment band (y = 771..808) — zero corner overlap!
+    if has_footer_band {
         let tier_num = match card.tier.as_str() {
             "I" => 1,
             "II" => 2,
@@ -566,15 +655,96 @@ pub fn bake_unit_chrome_angle(
             "IV" => 4,
             _ => 1,
         };
-        let (footer_cx, rule_x0, rule_x1, footer_txt) = if has_mark {
-            (238.0f32, 104usize, 372usize, "★ TRUE".to_string())
-        } else {
-            (320.0f32, 128usize, 512usize, format!("★ TRUE · {tier_num}★ tier cost"))
-        };
-        // Delicate warm gilded hairline separating rules body from `★ TRUE` footer
+        let (footer_cx, rule_x0, rule_x1, footer_txt, text_rgb, sym_rgb, highlight_pill) =
+            if let Some(ready) = card.fusion_crest_ready {
+                let target = card
+                    .fusion_target
+                    .as_deref()
+                    .unwrap_or("True Fusion");
+                if ready {
+                    (
+                        320.0f32,
+                        112usize,
+                        528usize,
+                        format!("★ FUSE · {target}"),
+                        [134u8, 86, 12],
+                        [206u8, 136, 14],
+                        true,
+                    )
+                } else {
+                    (
+                        320.0f32,
+                        116usize,
+                        524usize,
+                        format!("◇ {target} · 1 Battle"),
+                        [102u8, 88, 68],
+                        [132u8, 114, 86],
+                        false,
+                    )
+                }
+            } else if let Some(lbl) = card.footer_label.as_deref() {
+                let is_gold_band = card.is_golden || lbl.contains("GOLDEN");
+                (
+                    if has_mark { 238.0f32 } else { 320.0f32 },
+                    if has_mark { 104usize } else { 128usize },
+                    if has_mark { 372usize } else { 512usize },
+                    lbl.to_string(),
+                    if is_gold_band { [136u8, 92, 16] } else { [124u8, 94, 34] },
+                    if is_gold_band { [212u8, 148, 18] } else { [186u8, 128, 22] },
+                    is_gold_band,
+                )
+            } else if card.is_golden {
+                (
+                    if has_mark { 238.0f32 } else { 320.0f32 },
+                    if has_mark { 104usize } else { 128usize },
+                    if has_mark { 372usize } else { 512usize },
+                    "★ GOLDEN".to_string(),
+                    [136u8, 92, 16],
+                    [212u8, 148, 18],
+                    true,
+                )
+            } else if has_mark {
+                (
+                    238.0f32,
+                    104usize,
+                    372usize,
+                    "★ TRUE".to_string(),
+                    [143u8, 106, 32],
+                    [186u8, 128, 22],
+                    false,
+                )
+            } else {
+                (
+                    320.0f32,
+                    128usize,
+                    512usize,
+                    format!("★ TRUE · {tier_num}★ tier cost"),
+                    [143u8, 106, 32],
+                    [186u8, 128, 22],
+                    false,
+                )
+            };
+
+        if highlight_pill {
+            // Subtle warm gilded sheen behind Lit Fusion Crest / Golden footer strip
+            for py in 774..810usize {
+                for px in rule_x0..rule_x1 {
+                    let t = ((px - rule_x0) as f32 / (rule_x1 - rule_x0).max(1) as f32) * std::f32::consts::PI;
+                    let a = t.sin() * 0.28;
+                    let o = (py * W + px) * 4;
+                    if base_rgba[o + 3] > 2 {
+                        base_rgba[o]     = (base_rgba[o] as f32 * (1.0 - a) + 244.0 * a).round() as u8;
+                        base_rgba[o + 1] = (base_rgba[o + 1] as f32 * (1.0 - a) + 206.0 * a).round() as u8;
+                        base_rgba[o + 2] = (base_rgba[o + 2] as f32 * (1.0 - a) + 98.0 * a).round() as u8;
+                    }
+                }
+            }
+        }
+
+        // Delicate warm gilded hairline separating rules body from footer
         for px in rule_x0..rule_x1 {
             let t = ((px - rule_x0) as f32 / (rule_x1 - rule_x0).max(1) as f32) * std::f32::consts::PI;
-            let a = t.sin() * 0.45;
+            let a = t.sin() * 0.48;
             let o = (771 * W + px) * 4;
             if base_rgba[o + 3] > 2 {
                 base_rgba[o]     = (base_rgba[o] as f32 * (1.0 - a) + 143.0 * a).round() as u8;
@@ -582,10 +752,13 @@ pub fn bake_unit_chrome_angle(
                 base_rgba[o + 2] = (base_rgba[o + 2] as f32 * (1.0 - a) + 32.0 * a).round() as u8;
             }
         }
-        let fsz = 28.0f32;
+        let mut fsz = 27.0f32;
+        while fsz > 19.0 && measure_str_with_symbols(fonts, &fonts.bold, &footer_txt, fsz) > 410.0 {
+            fsz -= 1.5;
+        }
         let fw = measure_str_with_symbols(fonts, &fonts.bold, &footer_txt, fsz);
         let sf_f = fonts.bold.as_scaled(PxScale::from(fsz));
-        let fy_base = 794.0 + sf_f.ascent() * 0.34;
+        let fy_base = 793.0 + sf_f.ascent() * 0.34;
         draw_text_with_symbols(
             &mut base_rgba,
             fonts,
@@ -594,8 +767,8 @@ pub fn bake_unit_chrome_angle(
             footer_cx - fw * 0.5,
             fy_base,
             fsz,
-            [143, 106, 32],
-            Some([186, 128, 22]),
+            text_rgb,
+            Some(sym_rgb),
         );
     }
 
@@ -647,8 +820,15 @@ pub fn composite_unit_portrait(
     let cid1 = card.color.as_str();
     let cid2 = card.secondary.as_deref();
     let is_dual = cid2.is_some();
-    let cp1 = &pal.colors[cid1];
-    let cp2 = cid2.map(|k| &pal.colors[k]).unwrap_or(cp1);
+    let cp1 = pal
+        .resolve_color(cid1)
+        .unwrap_or_else(|| panic!("unknown palette color '{cid1}'"));
+    let cp2 = cid2
+        .map(|k| {
+            pal.resolve_color(k)
+                .unwrap_or_else(|| panic!("unknown secondary color '{k}'"))
+        })
+        .unwrap_or(cp1);
 
     let (ax0, ay0, pw, ph) = (62usize, 136usize, 516usize, 332usize);
     let sm = cached.seam_mode;
@@ -736,9 +916,14 @@ pub fn composite_unit_recipe_into(
         return Err(format!("expected {} RGBA bytes, got {}", W * H * 4, dst_rgba.len()));
     }
     let cid1 = card.color.as_str();
-    let cp1 = pal.colors.get(cid1).ok_or_else(|| format!("unknown palette color '{cid1}'"))?;
+    let cp1 = pal
+        .resolve_color(cid1)
+        .ok_or_else(|| format!("unknown palette color '{cid1}'"))?;
     let cp2 = match card.secondary.as_deref() {
-        Some(c2) if !c2.is_empty() => Some(pal.colors.get(c2).ok_or_else(|| format!("unknown secondary color '{c2}'"))?),
+        Some(c2) if !c2.is_empty() => Some(
+            pal.resolve_color(c2)
+                .ok_or_else(|| format!("unknown secondary color '{c2}'"))?,
+        ),
         _ => None,
     };
 
@@ -846,11 +1031,11 @@ pub fn render_unit_card_recipe(
     tilt: [f32; 2],
 ) -> Result<Vec<u8>, String> {
     let cid = card.color.as_str();
-    if !pal.colors.contains_key(cid) {
+    if !pal.has_color(cid) {
         return Err(format!("unknown palette color '{cid}'"));
     }
     if let Some(c2) = card.secondary.as_deref() {
-        if !c2.is_empty() && !pal.colors.contains_key(c2) {
+        if !c2.is_empty() && !pal.has_color(c2) {
             return Err(format!("unknown secondary color '{c2}'"));
         }
     }

@@ -1510,6 +1510,7 @@ fn reconcile_tabletop_cards(
             && let Some(pb) = session.playback.as_ref()
         {
             for side in [Side::You, Side::Enemy] {
+                #[allow(clippy::needless_range_loop)]
                 for lane in 0..LANES {
                     for (stack_idx, &uid) in pb.table.stack(side, lane).iter().enumerate() {
                         let Some(vis) = pb.unit_visuals.get(&uid) else {
@@ -1553,6 +1554,7 @@ fn reconcile_tabletop_cards(
 
             // Live combat Auras (lane + team, both sides)
             for side in [Side::You, Side::Enemy] {
+                #[allow(clippy::needless_range_loop)]
                 for lane in 0..LANES {
                     let scope = AuraScope::Lane { side, lane };
                     let mut idx = 0usize;
@@ -2183,7 +2185,7 @@ fn handle_tabletop_buttons(
             if let Some(ent) = session.inspected.take()
                 && let Ok(tc) = cards.get(ent)
             {
-                return_card_to_hand(&mut session, &tc);
+                return_card_to_hand(&mut session, tc);
             }
         }
         TabletopButton::SelectMapNode(nid) => session.select_map_node(nid),
@@ -2772,7 +2774,7 @@ fn commit_drag_drop(session: &mut TabletopSession, drag: &ActiveDrag, preview: D
 // 3D Spring Physics, Real 3D Card Flip, Related Zoom Cards & Reorder Displacement
 // ---------------------------------------------------------------------------
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn animate_tabletop_cards(
     mut commands: Commands,
     time: Res<Time>,
@@ -2840,8 +2842,8 @@ fn animate_tabletop_cards(
             .iter()
             .filter(|a| a.placement == AuraPlacement::Team)
             .count();
-        for lane in 0..LANES {
-            lane_unit_counts[lane] = exp.board[lane].len();
+        for (lane, count) in lane_unit_counts.iter_mut().enumerate().take(LANES) {
+            *count = exp.board[lane].len();
         }
         for armed in &exp.armed_auras {
             if let AuraPlacement::Lane(l) = armed.placement
@@ -2855,8 +2857,8 @@ fn animate_tabletop_cards(
                 .current_map_node()
                 .and_then(|n| n.kind.encounter())
         {
-            for lane in 0..LANES {
-                enemy_unit_counts[lane] = enc.lanes[lane].len();
+            for (lane, count) in enemy_unit_counts.iter_mut().enumerate().take(LANES) {
+                *count = enc.lanes[lane].len();
             }
             for ea in &enc.auras {
                 if let AuraPlacement::Lane(l) = ea.placement
@@ -3487,6 +3489,7 @@ fn apply_card_and_shadow_tf(
 // Context Action Buttons (Open Pack / Flip All / Add to Hand / Zoom Actions) & HUD
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_pill_button(
     parent: &mut ChildSpawnerCommands,
     fonts: &CardFonts,
@@ -3914,6 +3917,7 @@ fn sync_context_buttons_and_hud(
             }
             TabletopStage::LootPicking => {
                 if let Some(exp) = session.state.expedition.as_ref() {
+                    #[allow(clippy::needless_range_loop)]
                     for i in 0..exp.reward_offers.len().min(3) {
                         spawn_pill_button(
                             parent,

@@ -15,7 +15,8 @@ use crate::{battle as engine, run};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum CardColor {
     /// Order, Light, Resolve — protection, shields, buffs, formation.
-    Gold,
+    #[serde(alias = "Gold")]
+    Solar,
     /// Fury, Spark, Momentum — aggression, burst, tempo, reckless power.
     Crimson,
     /// Mind, Mirror, Precision — copying, disruption, timing, rule-bending.
@@ -30,7 +31,7 @@ impl CardColor {
     /// Rich gem accent used for aura tabs and banners (sRGB `[r, g, b]`).
     pub fn accent_srgb(self) -> [f32; 3] {
         match self {
-            CardColor::Gold => [0.84, 0.66, 0.24],
+            CardColor::Solar => [0.84, 0.66, 0.24],
             CardColor::Crimson => [0.82, 0.20, 0.18],
             CardColor::Cobalt => [0.22, 0.56, 0.88],
             CardColor::Emerald => [0.18, 0.68, 0.38],
@@ -40,7 +41,7 @@ impl CardColor {
 
     pub fn id(self) -> &'static str {
         match self {
-            CardColor::Gold => "gold",
+            CardColor::Solar => "solar",
             CardColor::Crimson => "crimson",
             CardColor::Cobalt => "cobalt",
             CardColor::Emerald => "emerald",
@@ -345,7 +346,7 @@ pub const AURAS: [AuraDef; 5] = [
         name: "Shield",
         kind: AuraKind::Lane,
         effect: AuraEffect::BlockNextStrike,
-        color: CardColor::Gold,
+        color: CardColor::Solar,
         text: "Blocks the next positive strike on a unit in this lane. Uses 1 charge.",
     },
     AuraDef {
@@ -369,7 +370,7 @@ pub const AURAS: [AuraDef; 5] = [
         name: "Armor",
         kind: AuraKind::Team,
         effect: AuraEffect::ReduceStrikes { by: 1, min: 1 },
-        color: CardColor::Gold,
+        color: CardColor::Solar,
         text: "Strikes on your units deal [d:1 less damage] (min 1).",
     },
     AuraDef {
@@ -670,7 +671,7 @@ pub fn foundation_cards() -> Vec<CardDef> {
         base_card(
             "Knight",
             One,
-            Gold,
+            Solar,
             1,
             2,
             "[t:Start of battle:] Add [la:Shield ×2] here.",
@@ -706,7 +707,7 @@ pub fn foundation_cards() -> Vec<CardDef> {
         base_card(
             "Captain",
             Two,
-            Gold,
+            Solar,
             1,
             4,
             "[t:Start of battle:] Add [ta:Armor] to your team while I live.",
@@ -1079,7 +1080,7 @@ pub fn starter_cards() -> Vec<CardDef> {
         base_card(
             "Squire",
             One,
-            Gold,
+            Solar,
             1,
             2,
             "[t:Start of battle:] Give the ally above me [p:+1/+2].",
@@ -1125,7 +1126,7 @@ pub fn starter_cards() -> Vec<CardDef> {
         base_card(
             "Paladin",
             Three,
-            Gold,
+            Solar,
             3,
             5,
             "[t:Start of battle:] Add [la:Shield ×2] here. Each [la:Shield] block here restores 1 Battle HP.",
@@ -1487,7 +1488,7 @@ pub fn starter_cards() -> Vec<CardDef> {
         fusion_card(
             "Vanguard",
             Two,
-            Gold,
+            Solar,
             Crimson,
             "KNIGHT × ARCHER",
             0.0,
@@ -1520,7 +1521,7 @@ pub fn starter_cards() -> Vec<CardDef> {
         fusion_card(
             "Thornblade",
             Two,
-            Gold,
+            Solar,
             Emerald,
             "SQUIRE × DRUID",
             0.0,
@@ -1583,7 +1584,7 @@ pub fn starter_cards() -> Vec<CardDef> {
         fusion_card(
             "Runeguard",
             Three,
-            Gold,
+            Solar,
             Cobalt,
             "CAPTAIN × HEXER",
             0.0,
@@ -1648,7 +1649,7 @@ pub fn starter_cards() -> Vec<CardDef> {
         fusion_card(
             "Soulwarden",
             Four,
-            Gold,
+            Solar,
             Violet,
             "PALADIN × VAMPIRE",
             0.0,

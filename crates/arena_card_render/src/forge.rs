@@ -2508,7 +2508,7 @@ impl ForgeSession {
 /// Canonical risograph ramp id for each Arena of Ideas color.
 pub fn color_default_ramp(color_id: &str) -> &'static str {
     match color_id {
-        "gold" => "gilded_ash",
+        "solar" | "gold" => "gilded_ash",
         "crimson" => "blood_wire",
         "cobalt" => "cobalt_optic",
         "emerald" => "phosphor",
@@ -2913,7 +2913,7 @@ pub fn color_starter_chain(
     seam_angle_deg: Option<f32>,
 ) -> ForgeChain {
     let mut chain = match primary {
-        "gold" => ForgeChain {
+        "solar" | "gold" => ForgeChain {
             subject: SubjectNode { mesh_path: None, plate_path: None, scene_plate: false, yaw: 0.0, pitch: 0.0, scale: 1.0, pan_x: 0.0, pan_y: 0.0, twist: 0.0, thorns: 0.0, decay: 0.06, bypass: false },
             world: WorldNode { mode: WorldMode::Cathedral, horizon: 0.54, density: 0.82, backlight: 0.0, bypass: true },
             light: LightNode { lx: 0.50, ly: 0.68, crush: 0.22, rim: 0.90, emitter: EmitterMode::Off, emit_int: 0.0, bypass: false },
@@ -2970,7 +2970,7 @@ pub fn color_starter_patches() -> Vec<ForgePatch> {
     zine.print = PrintNode { mode: PrintMode::Dither, pitch: 1.6, cut: 0.06, weight: 1.10, bypass: false };
     zine.grade = GradeNode { ramp: "bone_mono".into(), secondary_ramp: None, seam_angle_deg: None, split: 0.0, bloom: 0.14, dust: 0.38, bypass: false };
     vec![
-        ForgePatch { id: "gold_relic".into(), name: "Gold Relic".into(), chain: color_starter_chain("gold", None, None) },
+        ForgePatch { id: "solar_relic".into(), name: "Solar Relic".into(), chain: color_starter_chain("solar", None, None) },
         ForgePatch { id: "crimson_zine".into(), name: "Crimson Cut".into(), chain: color_starter_chain("crimson", None, None) },
         ForgePatch { id: "cobalt_optic".into(), name: "Cobalt Optic".into(), chain: color_starter_chain("cobalt", None, None) },
         ForgePatch { id: "emerald_blight".into(), name: "Emerald Wild".into(), chain: color_starter_chain("emerald", None, None) },

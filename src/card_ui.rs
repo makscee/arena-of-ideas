@@ -30,7 +30,8 @@ use bevy::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    cards::{AuraDef, AuraKind, CardDef},
+    cards::{AuraDef, AuraKind, CardColor, CardDef},
+    core_cards::CoreCardDef,
     outworld::{CardInstance, CardMark, Rarity, legendary_idea_note},
     rich_text::{self, Style},
 };
@@ -396,7 +397,7 @@ fn apply_legendary_runs(def: &CardDef, runs: Vec<RichRun>) -> Vec<RichRun> {
         out.push(RichRun {
             t: format!("\n✦ {note}"),
             style: "legendary".to_string(),
-            color: Some("gold".to_string()),
+            color: Some("solar".to_string()),
         });
     }
     out
@@ -504,6 +505,10 @@ fn build_unit_spec(
         seam_angle_deg,
         rarity: to_render_rarity(style.rarity),
         is_true: style.is_true && copied.is_none(),
+        is_golden: false,
+        fusion_crest_ready: None,
+        fusion_target: None,
+        footer_label: None,
         mark: style.mark.map(|m| m.label().to_string()),
         print_seed: style.print_seed,
         legendary_note,
@@ -841,10 +846,10 @@ impl CardArtEngine {
                 }
 
                 // Crimped foil top & bottom seams
-                let in_crimp = y < 96 || y > 800;
+                let in_crimp = !(96..=800).contains(&y);
                 if in_crimp {
                     let ridge = ((x / 10) & 1) == 0;
-                    let seam_line = (y >= 92 && y <= 96) || (y >= 800 && y <= 804);
+                    let seam_line = (92..=96).contains(&y) || (800..=804).contains(&y);
                     let col = if seam_line {
                         black
                     } else if ridge {
@@ -1029,12 +1034,11 @@ impl CardArtEngine {
             let mut session = self.make_forge_session(&chain);
             let portrait = Self::render_forge_tilted(&mut session, &chain, [0.0, 0.0], 0.0);
             let _ = composite_aura_forge_into(&mut rgba, &chrome, &portrait);
-        } else if let Some(recipe) = self.catalog.auras.get(&id) {
-            if let Ok(baked) =
+        } else if let Some(recipe) = self.catalog.auras.get(&id)
+            && let Ok(baked) =
                 composite_aura_recipe(&chrome, &spec, recipe, &self.palettes, [0.0, 0.0], 0.0)
-            {
-                rgba = baked;
-            }
+        {
+            rgba = baked;
         }
         images.add(Image::new(
             Extent3d {
@@ -1266,6 +1270,281 @@ impl CardArtEngine {
             }
             face.last_render_t = time_s;
         }
+    }
+
+    /// Bakes a 640×896 Core Autobattler card face (base unit, Golden `★`, unified dual-border
+    /// Grafted Card `A ◆ Tier ◆ B` with Host A's portrait + both intact sentences, or Level-2 True
+    /// Fusion) into a new Bevy `Image`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_core_card_face(
+        &self,
+        images: &mut Assets<Image>,
+        host: &CoreCardDef,
+        graft: Option<(&CoreCardDef, bool)>,
+        pwr: i32,
+        hp: i32,
+        golden: bool,
+        fusion_crest: Option<(bool, &str)>,
+    ) -> Handle<Image> {
+        let mut idea = Vec::new();
+        let push_markup = |src: &str, color_id: &str, grafted: bool, out: &mut Vec<RichRun>| {
+            for r in rich_text::parse(src) {
+                let style = if grafted {
+                    match r.style {
+                        Style::Trigger | Style::Power | Style::LaneAura | Style::TeamAura => {
+                            "grafted_bold"
+                        }
+                        _ => "grafted",
+                    }
+                } else {
+                    match r.style {
+                        Style::Plain => "plain",
+                        Style::Trigger => "bold",
+                        Style::Damage => "damage",
+                        Style::Power => "power",
+                        Style::LaneAura | Style::TeamAura => "aura",
+                        Style::Copied => "copied",
+                    }
+                };
+                let t = match r.style.glyph() {
+                    Some(g) => format!("{g}\u{00A0}{}", r.text),
+                    None => r.text,
+                };
+                out.push(RichRun {
+                    t,
+                    style: style.to_string(),
+                    color: Some(color_id.to_string()),
+                });
+            }
+        };
+
+        push_markup(host.idea_text_for(golden), host.primary.id(), false, &mut idea);
+        if let Some((gdef, g_golden)) = graft {
+            idea.push(RichRun {
+                t: "\n".to_string(),
+                style: "grafted".to_string(),
+                color: Some(gdef.primary.id().to_string()),
+            });
+            push_markup(
+                gdef.idea_text_for(g_golden),
+                gdef.primary.id(),
+                true,
+                &mut idea,
+            );
+        }
+
+        let (secondary, lineage, seam_angle_deg) = if let Some((gdef, _)) = graft {
+            (
+                Some(gdef.primary.id().to_string()),
+                Some([host.name.to_uppercase(), gdef.name.to_uppercase()]),
+                Some(24.0),
+            )
+        } else if let Some((pa, pb)) = &host.fusion_pair {
+            (
+                host.secondary.map(|c| c.id().to_string()),
+                Some([
+                    pa.replace('_', " ").to_uppercase(),
+                    pb.replace('_', " ").to_uppercase(),
+                ]),
+                Some(18.0),
+            )
+        } else {
+            (host.secondary.map(|c| c.id().to_string()), None, None)
+        };
+
+        let name = if golden {
+            format!("★ {}", host.name)
+        } else {
+            host.name.clone()
+        };
+        let rarity = if golden {
+            CardRarity::Legendary
+        } else if host.is_fusion {
+            CardRarity::Epic
+        } else {
+            CardRarity::Common
+        };
+        let footer_label = if golden && host.is_fusion {
+            Some("★ GOLDEN FUSION".to_string())
+        } else if golden {
+            Some("★ GOLDEN".to_string())
+        } else if host.is_fusion {
+            Some("★ TRUE FUSION".to_string())
+        } else {
+            None
+        };
+        let base_sum_pwr = host.stats(golden).0 + graft.map_or(0, |(gd, gg)| gd.stats(gg).0);
+
+        let recipe = self.recipe_for(&host.recipe_id);
+        let spec = UnitCardSpec {
+            id: host.recipe_id.clone(),
+            name,
+            color: host.primary.id().to_string(),
+            secondary,
+            lineage,
+            tier: host.tier_enum().roman().to_string(),
+            pwr: pwr.clamp(0, 99) as u8,
+            hp: hp.clamp(0, 99) as u8,
+            pwr_buffed: pwr > base_sum_pwr,
+            author: Some("by @maks".to_string()),
+            portrait: host.recipe_id.clone(),
+            seed_offset: host.paper_seed_x10 as f32 * 0.1,
+            default_seam: 0,
+            seam_angle_deg,
+            rarity,
+            is_true: false,
+            is_golden: golden,
+            fusion_crest_ready: fusion_crest.map(|(r, _)| r),
+            fusion_target: fusion_crest.map(|(_, tgt)| tgt.to_string()),
+            footer_label,
+            mark: None,
+            print_seed: (host.paper_seed_x10.unsigned_abs() as u64).wrapping_mul(31),
+            legendary_note: None,
+            idea,
+        };
+
+        let fonts = self.fonts();
+        let chrome = bake_unit_chrome_cached(
+            &spec,
+            &dummy_scene(&recipe),
+            &self.palettes,
+            &fonts,
+            None,
+            recipe.seed as f32 * 0.01,
+        );
+        let mut rgba = chrome.base_rgba.clone();
+        if let Some(chain) = self
+            .forge_chain_for(&host.recipe_id)
+            .map(|c| apply_rarity_to_forge_chain(&c, spec.rarity, spec.print_seed))
+        {
+            let mut session = self.make_forge_session(&chain);
+            let portrait = Self::render_forge_tilted(&mut session, &chain, [0.0, 0.0], 0.0);
+            let _ = composite_unit_forge_into(&mut rgba, &chrome, &portrait);
+        } else {
+            let _ = composite_unit_recipe_into(
+                &mut rgba,
+                &chrome,
+                &spec,
+                &recipe,
+                &self.palettes,
+                [0.0, 0.0],
+                0.0,
+            );
+        }
+        images.add(Image::new(
+            Extent3d {
+                width: CARD_TEX_W,
+                height: CARD_TEX_H,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            rgba,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        ))
+    }
+
+    /// Bakes a 640×896 Core Autobattler combat token face (`Wolf`, `Dragon`, `Skeleton`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_core_token_face(
+        &self,
+        images: &mut Assets<Image>,
+        recipe_id: &str,
+        name: &str,
+        color: CardColor,
+        pwr: i32,
+        hp: i32,
+        note: &str,
+    ) -> Handle<Image> {
+        let recipe = self.recipe_for(recipe_id);
+        let idea = if note.is_empty() {
+            Vec::new()
+        } else {
+            rich_text::parse(note)
+                .into_iter()
+                .map(|r| {
+                    let style = match r.style {
+                        Style::Plain => "plain",
+                        Style::Trigger => "bold",
+                        Style::Damage => "damage",
+                        Style::Power => "power",
+                        Style::LaneAura | Style::TeamAura => "aura",
+                        Style::Copied => "copied",
+                    };
+                    let t = match r.style.glyph() {
+                        Some(g) => format!("{g}\u{00A0}{}", r.text),
+                        None => r.text,
+                    };
+                    RichRun {
+                        t,
+                        style: style.to_string(),
+                        color: Some(color.id().to_string()),
+                    }
+                })
+                .collect()
+        };
+        let spec = UnitCardSpec {
+            id: recipe_id.to_string(),
+            name: name.to_string(),
+            color: color.id().to_string(),
+            secondary: None,
+            lineage: None,
+            tier: "I".to_string(),
+            pwr: pwr.clamp(0, 99) as u8,
+            hp: hp.clamp(0, 99) as u8,
+            pwr_buffed: false,
+            author: Some("Token".to_string()),
+            portrait: recipe_id.to_string(),
+            seed_offset: 12.5,
+            default_seam: 0,
+            seam_angle_deg: None,
+            rarity: CardRarity::Common,
+            is_true: false,
+            is_golden: false,
+            fusion_crest_ready: None,
+            fusion_target: None,
+            footer_label: None,
+            mark: None,
+            print_seed: 0,
+            legendary_note: None,
+            idea,
+        };
+        let fonts = self.fonts();
+        let chrome = bake_unit_chrome_cached(
+            &spec,
+            &dummy_scene(&recipe),
+            &self.palettes,
+            &fonts,
+            None,
+            recipe.seed as f32 * 0.01,
+        );
+        let mut rgba = chrome.base_rgba.clone();
+        if let Some(chain) = self.forge_chain_for(recipe_id) {
+            let mut session = self.make_forge_session(&chain);
+            let portrait = Self::render_forge_tilted(&mut session, &chain, [0.0, 0.0], 0.0);
+            let _ = composite_unit_forge_into(&mut rgba, &chrome, &portrait);
+        } else {
+            let _ = composite_unit_recipe_into(
+                &mut rgba,
+                &chrome,
+                &spec,
+                &recipe,
+                &self.palettes,
+                [0.0, 0.0],
+                0.0,
+            );
+        }
+        images.add(Image::new(
+            Extent3d {
+                width: CARD_TEX_W,
+                height: CARD_TEX_H,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            rgba,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        ))
     }
 
     /// Checks `assets/cards/{recipes,palettes,forge_recipes}.json` every 0.4s for live hot-reload.

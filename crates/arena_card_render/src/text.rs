@@ -191,7 +191,7 @@ pub fn draw_rich_text_adaptive(
 
     let wrap_at = |size: f32| -> (Vec<Vec<Tok>>, f32, f32) {
         let font_for = |st: &str| -> &FontRef {
-            if st == "bold" || st == "aura" || st == "power" || st == "legendary" { &fonts.bold } else { &fonts.regular }
+            if st == "bold" || st == "aura" || st == "power" || st == "legendary" || st == "grafted_bold" { &fonts.bold } else { &fonts.regular }
         };
         let measure_tok = |txt: &str, st: &str| -> f32 {
             let mut total = 0.0;
@@ -272,7 +272,27 @@ pub fn draw_rich_text_adaptive(
     let sf = fonts.regular.as_scaled(PxScale::from(chosen_sz));
     let mut line_strings = Vec::with_capacity(chosen_lines.len());
 
+    let mut prev_was_grafted = false;
     for (li, ln) in chosen_lines.iter().enumerate() {
+        let line_is_grafted = ln.iter().any(|t| t.style == "grafted" || t.style == "grafted_bold");
+        if li > 0 && line_is_grafted && !prev_was_grafted && !dark_bg {
+            // Subtle archival hairline separating Host A's intact sentence from Graft B's tinted sentence
+            let rule_y = (y_start + (li as f32 - 0.5) * line_h).round().clamp(0.0, (H - 1) as f32) as usize;
+            let rx0 = (cx - 160.0).max(0.0) as usize;
+            let rx1 = (cx + 160.0).min(W as f32) as usize;
+            for px in rx0..rx1 {
+                let u = ((px - rx0) as f32 / (rx1 - rx0).max(1) as f32) * std::f32::consts::PI;
+                let a = u.sin() * 0.42;
+                let o = (rule_y * W + px) * 4;
+                if rgba[o + 3] > 2 {
+                    rgba[o]     = (rgba[o] as f32 * (1.0 - a) + 96.0 * a).round() as u8;
+                    rgba[o + 1] = (rgba[o + 1] as f32 * (1.0 - a) + 86.0 * a).round() as u8;
+                    rgba[o + 2] = (rgba[o + 2] as f32 * (1.0 - a) + 126.0 * a).round() as u8;
+                }
+            }
+        }
+        prev_was_grafted = line_is_grafted;
+
         let total_w: f32 = ln.iter().map(|t| t.w).sum();
         let mut x = cx - total_w * 0.5;
         let base_y = y_start + (li as f32) * line_h + sf.ascent() * 0.34;
@@ -284,14 +304,30 @@ pub fn draw_rich_text_adaptive(
                 "power"  => hex_rgb(if dark_bg { &pal.common.power_dark } else { &pal.common.power_light }),
                 "legendary" => if dark_bg { [252.0, 212.0, 122.0] } else { [143.0, 106.0, 32.0] },
                 "copied" => if dark_bg { [145.0, 175.0, 238.0] } else { [51.0, 64.0, 158.0] },
+                "grafted" | "grafted_bold" => {
+                    let indigo = if dark_bg { [145.0, 175.0, 238.0] } else { [46.0, 58.0, 146.0] };
+                    if let Some(cp) = pal.resolve_color(&t.color) {
+                        let base = hex_rgb(if dark_bg { &cp.aura_text_accent } else { &cp.text_accent });
+                        // Blend B's faction parchment accent with subtle archival indigo for unmistakable graft identity
+                        [
+                            base[0] * 0.72 + indigo[0] * 0.28,
+                            base[1] * 0.72 + indigo[1] * 0.28,
+                            base[2] * 0.72 + indigo[2] * 0.28,
+                        ]
+                    } else {
+                        indigo
+                    }
+                }
                 "aura"   => {
-                    let cp = &pal.colors[&t.color];
+                    let cp = pal
+                        .resolve_color(&t.color)
+                        .unwrap_or_else(|| panic!("unknown aura text color '{}'", t.color));
                     hex_rgb(if dark_bg { &cp.aura_text_accent } else { &cp.text_accent })
                 }
                 _ => hex_rgb(if dark_bg { &pal.common.aura_text_cream } else { &pal.common.paper_ink }),
             };
             let rgb = [rgb_f[0] as u8, rgb_f[1] as u8, rgb_f[2] as u8];
-            let base_f = if t.style == "bold" || t.style == "aura" || t.style == "power" || t.style == "legendary" { &fonts.bold } else { &fonts.regular };
+            let base_f = if t.style == "bold" || t.style == "aura" || t.style == "power" || t.style == "legendary" || t.style == "grafted_bold" { &fonts.bold } else { &fonts.regular };
             // Subtle warm gilded parchment highlight behind Legendary bumped numbers/patches
             if t.style == "legendary" && !dark_bg && !t.text.trim().is_empty() {
                 let bx0 = (x - 4.0).floor().max(0.0) as usize;
@@ -353,11 +389,16 @@ pub fn draw_rotated_stamp_seal(
     let font_sz = 33.0f32 * ss;
     let tracking = 2.6f32 * ss;
     let sf = fonts.bold.as_scaled(PxScale::from(font_sz));
+    let sf_sym = fonts.symbols.as_scaled(PxScale::from(font_sz * 0.84));
     let mut text_w = 0.0f32;
     let chars: Vec<char> = text.chars().collect();
     for (idx, &ch) in chars.iter().enumerate() {
-        let gid = sf.glyph_id(ch);
-        text_w += sf.h_advance(gid);
+        let adv = if is_symbol_char(ch) {
+            sf_sym.h_advance(sf_sym.glyph_id(ch))
+        } else {
+            sf.h_advance(sf.glyph_id(ch))
+        };
+        text_w += adv;
         if idx + 1 < chars.len() {
             text_w += tracking;
         }
@@ -404,13 +445,20 @@ pub fn draw_rotated_stamp_seal(
         }
     }
 
-    // Rasterize bold PT Serif uppercase letters onto the supersampled stamp buffer
+    // Rasterize bold PT Serif uppercase letters (routing symbols through DejaVuSans-Bold) onto stamp buffer
     let mut pen_x = (sw as f32 - text_w) * 0.5;
     let base_y = hh + cap_h * 0.48;
     for (idx, &ch) in chars.iter().enumerate() {
-        let gid = sf.glyph_id(ch);
-        let glyph = gid.with_scale_and_position(PxScale::from(font_sz), ab_glyph::point(pen_x, base_y));
-        if let Some(og) = fonts.bold.outline_glyph(glyph) {
+        let (font_ref, f_sz, adv) = if is_symbol_char(ch) {
+            let gid = sf_sym.glyph_id(ch);
+            (&fonts.symbols, font_sz * 0.84, sf_sym.h_advance(gid))
+        } else {
+            let gid = sf.glyph_id(ch);
+            (&fonts.bold, font_sz, sf.h_advance(gid))
+        };
+        let gid = font_ref.glyph_id(ch);
+        let glyph = gid.with_scale_and_position(PxScale::from(f_sz), ab_glyph::point(pen_x, base_y));
+        if let Some(og) = font_ref.outline_glyph(glyph) {
             let bb = og.px_bounds();
             og.draw(|gx, gy, cov| {
                 let px = bb.min.x as i32 + gx as i32;
@@ -432,7 +480,7 @@ pub fn draw_rotated_stamp_seal(
                 }
             });
         }
-        pen_x += sf.h_advance(gid);
+        pen_x += adv;
         if idx + 1 < chars.len() {
             pen_x += tracking;
         }

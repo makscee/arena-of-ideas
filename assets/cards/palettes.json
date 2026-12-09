@@ -22,8 +22,8 @@
     "power_dark": "#E6B255"
   },
   "colors": {
-    "gold": {
-      "label": "Gold",
+    "solar": {
+      "label": "Solar",
       "subtitle": "Order · Harmonic Relic",
       "margin": "#161619",
       "body": "#1C1C20",
