@@ -158,7 +158,7 @@ pub fn render_portrait_v2_wasm(
     }
     let pal: schema::PaletteFile = serde_json::from_str(palette_json)
         .map_err(|e| JsValue::from_str(&format!("palette_json: {e}")))?;
-    let cp = pal.colors.get(color_id)
+    let cp = pal.resolve_color(color_id)
         .ok_or_else(|| JsValue::from_str(&format!("unknown color '{color_id}'")))?;
     let rgb = portrait_v2::render_portrait_v2(&rec, w.clamp(64, 1024), h.clamp(64, 1024), cp, [tilt_x, tilt_y], max_stage);
     Ok(portrait_v2::rgb_to_rgba8(&rgb))
@@ -268,11 +268,11 @@ impl WasmCardStudio {
     ) -> Result<(), JsValue> {
         let card: schema::UnitCardSpec = serde_json::from_str(card_json)
             .map_err(|e| JsValue::from_str(&format!("card_json: {e}")))?;
-        if !self.pal.colors.contains_key(&card.color) {
+        if !self.pal.has_color(&card.color) {
             return Err(JsValue::from_str(&format!("unknown color '{}'", card.color)));
         }
         if let Some(c2) = card.secondary.as_deref() {
-            if !c2.is_empty() && !self.pal.colors.contains_key(c2) {
+            if !c2.is_empty() && !self.pal.has_color(c2) {
                 return Err(JsValue::from_str(&format!("unknown secondary color '{c2}'")));
             }
         }
@@ -300,7 +300,7 @@ impl WasmCardStudio {
     pub fn set_aura_card(&mut self, aura_json: &str, seed: f32) -> Result<(), JsValue> {
         let aura: schema::AuraCardSpec = serde_json::from_str(aura_json)
             .map_err(|e| JsValue::from_str(&format!("aura_json: {e}")))?;
-        if !self.pal.colors.contains_key(&aura.color) {
+        if !self.pal.has_color(&aura.color) {
             return Err(JsValue::from_str(&format!("unknown aura color '{}'", aura.color)));
         }
         let fonts = text::FontPack::from_bytes(&self.bold_bytes, &self.reg_bytes, &self.sym_bytes)
@@ -356,12 +356,12 @@ impl WasmCardStudio {
         if let Err(errs) = recipe::lint_recipe(&rec) {
             return Err(JsValue::from_str(&format!("lint failed: {}", errs.join("; "))));
         }
-        let cp1 = self.pal.colors.get(color1)
+        let cp1 = self.pal.resolve_color(color1)
             .ok_or_else(|| JsValue::from_str(&format!("unknown color '{color1}'")))?;
         let cp2 = if color2.is_empty() {
             None
         } else {
-            Some(self.pal.colors.get(color2).ok_or_else(|| JsValue::from_str(&format!("unknown color '{color2}'")))?)
+            Some(self.pal.resolve_color(color2).ok_or_else(|| JsValue::from_str(&format!("unknown color '{color2}'")))?)
         };
         let spec = seam::FusionSplitSpec {
             angle_deg: seam_angle_deg,

@@ -20,3 +20,7 @@ pub mod run;
 pub mod async_pvp;
 
 pub mod outworld;
+
+pub mod core_cards;
+pub mod core_combat;
+pub mod core_run;

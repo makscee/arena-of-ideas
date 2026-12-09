@@ -36,6 +36,22 @@ pub struct PaletteFile {
     pub colors: BTreeMap<String, ColorPalette>,
 }
 
+impl PaletteFile {
+    /// Looks up a faction color palette by id, accepting legacy `"gold"` as an alias for `"solar"`
+    /// (and vice versa) so existing Portrait Forge assets and external callers stay compatible.
+    pub fn resolve_color(&self, id: &str) -> Option<&ColorPalette> {
+        self.colors.get(id).or_else(|| match id {
+            "gold" => self.colors.get("solar"),
+            "solar" => self.colors.get("gold"),
+            _ => None,
+        })
+    }
+
+    pub fn has_color(&self, id: &str) -> bool {
+        self.resolve_color(id).is_some()
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommonPalette {

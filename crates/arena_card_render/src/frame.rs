@@ -369,8 +369,15 @@ pub fn bake_unit_chrome_angle(
     let s = seed + card.seed_offset;
     let seam = FusionSeam::new(seam_spec);
 
-    let cp1 = &pal.colors[cid1];
-    let cp2 = cid2.map(|k| &pal.colors[k]).unwrap_or(cp1);
+    let cp1 = pal
+        .resolve_color(cid1)
+        .unwrap_or_else(|| panic!("unknown palette color '{cid1}'"));
+    let cp2 = cid2
+        .map(|k| {
+            pal.resolve_color(k)
+                .unwrap_or_else(|| panic!("unknown secondary color '{k}'"))
+        })
+        .unwrap_or(cp1);
     let p1 = RgbPal::from(cp1);
     let p2 = RgbPal::from(cp2);
     let cm = RgbCommon::from(&pal.common);
@@ -647,8 +654,15 @@ pub fn composite_unit_portrait(
     let cid1 = card.color.as_str();
     let cid2 = card.secondary.as_deref();
     let is_dual = cid2.is_some();
-    let cp1 = &pal.colors[cid1];
-    let cp2 = cid2.map(|k| &pal.colors[k]).unwrap_or(cp1);
+    let cp1 = pal
+        .resolve_color(cid1)
+        .unwrap_or_else(|| panic!("unknown palette color '{cid1}'"));
+    let cp2 = cid2
+        .map(|k| {
+            pal.resolve_color(k)
+                .unwrap_or_else(|| panic!("unknown secondary color '{k}'"))
+        })
+        .unwrap_or(cp1);
 
     let (ax0, ay0, pw, ph) = (62usize, 136usize, 516usize, 332usize);
     let sm = cached.seam_mode;
@@ -736,9 +750,14 @@ pub fn composite_unit_recipe_into(
         return Err(format!("expected {} RGBA bytes, got {}", W * H * 4, dst_rgba.len()));
     }
     let cid1 = card.color.as_str();
-    let cp1 = pal.colors.get(cid1).ok_or_else(|| format!("unknown palette color '{cid1}'"))?;
+    let cp1 = pal
+        .resolve_color(cid1)
+        .ok_or_else(|| format!("unknown palette color '{cid1}'"))?;
     let cp2 = match card.secondary.as_deref() {
-        Some(c2) if !c2.is_empty() => Some(pal.colors.get(c2).ok_or_else(|| format!("unknown secondary color '{c2}'"))?),
+        Some(c2) if !c2.is_empty() => Some(
+            pal.resolve_color(c2)
+                .ok_or_else(|| format!("unknown secondary color '{c2}'"))?,
+        ),
         _ => None,
     };
 
@@ -846,11 +865,11 @@ pub fn render_unit_card_recipe(
     tilt: [f32; 2],
 ) -> Result<Vec<u8>, String> {
     let cid = card.color.as_str();
-    if !pal.colors.contains_key(cid) {
+    if !pal.has_color(cid) {
         return Err(format!("unknown palette color '{cid}'"));
     }
     if let Some(c2) = card.secondary.as_deref() {
-        if !c2.is_empty() && !pal.colors.contains_key(c2) {
+        if !c2.is_empty() && !pal.has_color(c2) {
             return Err(format!("unknown secondary color '{c2}'"));
         }
     }

@@ -33,7 +33,7 @@ const MUTED: Color = Color::srgba(0.86, 0.80, 0.69, 0.70);
 
 fn color_accent(c: CardColor, alpha: f32) -> Color {
     let (r, g, b) = match c {
-        CardColor::Gold => (0.90, 0.74, 0.34),
+        CardColor::Solar => (0.90, 0.74, 0.34),
         CardColor::Crimson => (0.86, 0.30, 0.26),
         CardColor::Cobalt => (0.34, 0.58, 0.90),
         CardColor::Emerald => (0.32, 0.74, 0.46),
@@ -141,6 +141,7 @@ pub fn spawn_bottom_up_map(
     // Compute exact centers for every node in the 3-depth horizon (`next_depth..=next_depth+2`)
     let mut positions: HashMap<NodeId, (Vec2, usize)> = HashMap::new();
     let mut horizon_rows: Vec<(usize, u8, Vec<&MapNode>)> = Vec::new();
+    #[allow(clippy::needless_range_loop)]
     for offset in 0..3usize {
         let d = next_depth.saturating_add(offset as u8);
         if d > MAX_DEPTH {

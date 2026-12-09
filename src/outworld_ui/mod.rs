@@ -97,12 +97,18 @@ pub fn rarity_color(rarity: Rarity) -> Color {
 
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppMode {
-    /// New physical 3D tabletop (Slice 1+: 3D mesh cards, fanned hand, bottom-titled auras, starter draft).
+    /// Default player-facing mode: 12-Round Core Autobattler (Queue Clash & Universal Grafting).
+    CoreAutobattler,
+    /// Retired Outworld physical 3D tabletop (kept accessible via `--tabletop-shots`).
     Tabletop,
     /// Previous 2D Outworld Extraction UI (kept accessible via `--outworld-legacy` / `--outworld-walk`).
     Outworld,
     /// Legacy Pure Mode / Milestone 1 presets (kept accessible via `--pure` & CLI flags).
     PureLegacy,
+}
+
+pub fn is_core_autobattler_mode(mode: Res<AppMode>) -> bool {
+    *mode == AppMode::CoreAutobattler
 }
 
 pub fn is_outworld_mode(mode: Res<AppMode>) -> bool {
@@ -405,7 +411,7 @@ impl OutworldCardTextureCache {
             }
             (side as u32, sq)
         } else if let Some(recipe) = art.catalog.auras.get(&key)
-            && let Some(cp) = art.palettes.colors.get(def.color.id())
+            && let Some(cp) = art.palettes.resolve_color(def.color.id())
         {
             let side = 168usize;
             let rgb = render_portrait_v2_full(recipe, side, side, cp, None, 0, [0.0, 0.0], 0.0, 6);

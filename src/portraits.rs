@@ -75,7 +75,9 @@ mod tests {
         }
 
         for (label, color_id, rec) in checks {
-            let cp = &pal.colors[&color_id];
+            let cp = pal
+                .resolve_color(&color_id)
+                .unwrap_or_else(|| panic!("missing palette color '{color_id}'"));
             let mut prev: Option<Vec<[f32; 3]>> = None;
             let mut prev_cen: Option<(f32, f32)> = None;
             let mut max_chg = 0.0f32;
@@ -182,7 +184,7 @@ mod tests {
         let unit = UnitCardSpec {
             id: "knight".into(),
             name: "Knight".into(),
-            color: "gold".into(),
+            color: "solar".into(),
             secondary: None,
             lineage: None,
             tier: "I".into(),
@@ -241,7 +243,7 @@ mod tests {
         let t4_fusion = UnitCardSpec {
             id: "soulwarden".into(),
             name: "Soulwarden".into(),
-            color: "gold".into(),
+            color: "solar".into(),
             secondary: Some("violet".into()),
             lineage: Some(["PALADIN".into(), "VAMPIRE".into()]),
             tier: "IV".into(),
@@ -273,7 +275,7 @@ mod tests {
             glyph: "◈".into(),
             scope: "LANE AURA".into(),
             badge: "×2".into(),
-            color: "gold".into(),
+            color: "solar".into(),
             portrait: "shield".into(),
             seed_offset: 0.0,
             subline: Some("PERMANENT · STACKS".into()),
@@ -318,7 +320,7 @@ mod tests {
             let spec = UnitCardSpec {
                 id: "knight".into(),
                 name: "Knight".into(),
-                color: "gold".into(),
+                color: "solar".into(),
                 secondary: None,
                 lineage: None,
                 tier: "I".into(),
