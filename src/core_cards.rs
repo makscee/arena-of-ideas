@@ -27,11 +27,21 @@ pub enum UnitAuraKind {
 }
 
 impl UnitAuraKind {
+    pub const ALL: [Self; 3] = [Self::Shield, Self::Thorns, Self::Hex];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Shield => "SHIELD",
             Self::Thorns => "THORNS",
             Self::Hex => "HEX",
+        }
+    }
+
+    pub fn recipe_id(self) -> &'static str {
+        match self {
+            Self::Shield => "shield",
+            Self::Thorns => "thorns",
+            Self::Hex => "hex",
         }
     }
 
@@ -154,10 +164,19 @@ pub enum TeamAuraKind {
 }
 
 impl TeamAuraKind {
+    pub const ALL: [Self; 2] = [Self::Armor, Self::Vengeance];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Armor => "ARMOR",
             Self::Vengeance => "VENGEANCE",
+        }
+    }
+
+    pub fn recipe_id(self) -> &'static str {
+        match self {
+            Self::Armor => "armor",
+            Self::Vengeance => "vengeance",
         }
     }
 
@@ -181,6 +200,8 @@ pub enum CoreToken {
 }
 
 impl CoreToken {
+    pub const ALL: [Self; 3] = [Self::Wolf, Self::Dragon, Self::Skeleton];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Wolf => "Wolf",
@@ -1057,8 +1078,8 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             "archer",
             5,
             6,
-            "[t:Start of battle:] Add [la:Shield ×3] to me. [t:When Shield breaks on me:] Deal my PWR to the enemy front.",
-            Some("[t:Start of battle:] Add [la:Shield ×6] to me. [t:When Shield breaks on me:] Deal 2× my PWR to the enemy front."),
+            "[t:Start of battle:] Add [la:Shield ×3] to me. [t:When a] [la:Shield] [t:breaks on me:] Deal my PWR to the enemy front.",
+            Some("[t:Start of battle:] Add [la:Shield ×6] to me. [t:When a] [la:Shield] [t:breaks on me:] Deal 2× my PWR to the enemy front."),
             vec![
                 StartOfBattleSelfAura {
                     aura: Shield,
@@ -1205,8 +1226,8 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             "vampire",
             7,
             10,
-            "[t:Start of battle:] Add [la:Shield ×3] to me. [t:When any friendly Shield breaks:] Steal [d:2 HP] from enemy front and give your front ally [p:+2/+2].",
-            Some("[t:Start of battle:] Add [la:Shield ×6] to me. [t:When any friendly Shield breaks:] Steal [d:4 HP] from enemy front and give your front ally [p:+4/+4]."),
+            "[t:Start of battle:] Add [la:Shield ×3] to me. [t:When any friendly] [la:Shield] [t:breaks:] Steal [d:2 HP] from the enemy front and give your front ally [p:+2/+2].",
+            Some("[t:Start of battle:] Add [la:Shield ×6] to me. [t:When any friendly] [la:Shield] [t:breaks:] Steal [d:4 HP] from the enemy front and give your front ally [p:+4/+4]."),
             vec![
                 StartOfBattleSelfAura {
                     aura: Shield,
@@ -1261,4 +1282,250 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             401,
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{HashMap, HashSet};
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn catalog_matches_design_spec_20_base_cards_and_10_curated_fusions() {
+        use CardColor::*;
+
+        let cat = CoreCatalog::starter();
+        let base: Vec<&CoreCardDef> = cat.base_cards().collect();
+        let fusions: Vec<&CoreCardDef> = cat.fusion_cards().collect();
+        assert_eq!(base.len(), 20, "must have exactly 20 re-authored base cards");
+        assert_eq!(fusions.len(), 10, "must have exactly 10 curated True Fusions");
+
+        // Tier distribution: 8 T1 / 7 T2 / 5 T3 base cards; 3 T2 / 4 T3 / 3 T4 fusions.
+        assert_eq!(base.iter().filter(|c| c.tier == 1).count(), 8);
+        assert_eq!(base.iter().filter(|c| c.tier == 2).count(), 7);
+        assert_eq!(base.iter().filter(|c| c.tier == 3).count(), 5);
+        assert_eq!(fusions.iter().filter(|c| c.tier == 2).count(), 3);
+        assert_eq!(fusions.iter().filter(|c| c.tier == 3).count(), 4);
+        assert_eq!(fusions.iter().filter(|c| c.tier == 4).count(), 3);
+
+        // Every color has 4 base cards and appears in Tiers I, II, and III.
+        for color in [Solar, Crimson, Cobalt, Emerald, Violet] {
+            let of_color: Vec<&CoreCardDef> = base.iter().copied().filter(|c| c.primary == color).collect();
+            assert_eq!(of_color.len(), 4, "{color:?} must have 4 base cards");
+            for tier in 1..=3 {
+                assert!(
+                    of_color.iter().any(|c| c.tier == tier),
+                    "{color:?} must be represented in Tier {tier}"
+                );
+            }
+        }
+
+        // Exact table check of all 20 base cards against DESIGN.md lines 295-316.
+        let expected_base = [
+            ("knight", "Knight", Solar, 1, 2, 3),
+            ("squire", "Squire", Solar, 1, 1, 3),
+            ("captain", "Captain", Solar, 2, 2, 5),
+            ("paladin", "Paladin", Solar, 3, 3, 6),
+            ("dual_wielder", "Dual Wielder", Crimson, 1, 2, 2),
+            ("archer", "Archer", Crimson, 1, 2, 2),
+            ("bannerman", "Bannerman", Crimson, 2, 2, 4),
+            ("berserker", "Berserker", Crimson, 3, 4, 5),
+            ("hexer", "Hexer", Cobalt, 1, 2, 3),
+            ("mimic", "Mimic", Cobalt, 2, 2, 4),
+            ("apprentice", "Apprentice", Cobalt, 2, 2, 4),
+            ("enchanter", "Enchanter", Cobalt, 3, 2, 5),
+            ("dragon_egg", "Dragon Egg", Emerald, 1, 0, 2),
+            ("druid", "Druid", Emerald, 1, 1, 3),
+            ("beastmaster", "Beastmaster", Emerald, 2, 2, 3),
+            ("treant", "Treant", Emerald, 3, 3, 7),
+            ("cultist", "Cultist", Violet, 1, 2, 2),
+            ("reaper", "Reaper", Violet, 2, 2, 4),
+            ("necromancer", "Necromancer", Violet, 2, 2, 4),
+            ("vampire", "Vampire", Violet, 3, 3, 5),
+        ];
+        for (id, name, color, tier, pwr, hp) in expected_base {
+            let def = cat.card(id).unwrap_or_else(|| panic!("missing base card {id}"));
+            assert!(!def.is_fusion);
+            assert_eq!(def.name, name);
+            assert_eq!(def.primary, color);
+            assert_eq!(def.secondary, None);
+            assert_eq!(def.tier, tier);
+            assert_eq!((def.base_pwr, def.base_hp), (pwr, hp));
+            assert!(!crate::rich_text::parse(def.idea_text_for(false)).is_empty());
+            assert!(!crate::rich_text::parse(def.idea_text_for(true)).is_empty());
+        }
+
+        // Exact table check of all 10 curated True Fusions against DESIGN.md lines 318-331.
+        let expected_fusions = [
+            ("vanguard", "Vanguard", 2, Solar, Crimson, "knight", "archer", 5, 6),
+            ("thornblade", "Thornblade", 2, Solar, Emerald, "squire", "druid", 4, 7),
+            ("plague_drake", "Plague Drake", 2, Emerald, Violet, "dragon_egg", "cultist", 5, 5),
+            ("lich", "Lich", 3, Cobalt, Violet, "mimic", "necromancer", 5, 7),
+            ("pack_leader", "Pack Leader", 3, Emerald, Crimson, "beastmaster", "dual_wielder", 5, 6),
+            ("runeguard", "Runeguard", 3, Solar, Cobalt, "captain", "hexer", 5, 9),
+            ("battle_mage", "Battle Mage", 3, Crimson, Cobalt, "bannerman", "apprentice", 5, 6),
+            ("soulwarden", "Soulwarden", 4, Solar, Violet, "paladin", "vampire", 7, 10),
+            ("doombringer", "Doombringer", 4, Crimson, Violet, "berserker", "reaper", 7, 9),
+            ("grovekeeper", "Grovekeeper", 4, Cobalt, Emerald, "enchanter", "treant", 6, 10),
+        ];
+        let mut paired_bases = HashSet::new();
+        for (id, name, tier, c1, c2, pa, pb, pwr, hp) in expected_fusions {
+            let def = cat.card(id).unwrap_or_else(|| panic!("missing fusion {id}"));
+            assert!(def.is_fusion);
+            assert_eq!(def.name, name);
+            assert_eq!(def.tier, tier);
+            assert_eq!(def.primary, c1);
+            assert_eq!(def.secondary, Some(c2));
+            assert_eq!((def.base_pwr, def.base_hp), (pwr, hp));
+            assert_eq!(cat.fusion_for_pair(pa, pb).map(|f| f.id.as_str()), Some(id));
+            assert_eq!(cat.fusion_for_pair(pb, pa).map(|f| f.id.as_str()), Some(id));
+            assert!(paired_bases.insert(pa), "base card {pa} used in multiple fusions");
+            assert!(paired_bases.insert(pb), "base card {pb} used in multiple fusions");
+            assert!(!crate::rich_text::parse(def.idea_text_for(false)).is_empty());
+            assert!(!crate::rich_text::parse(def.idea_text_for(true)).is_empty());
+        }
+        assert_eq!(paired_bases.len(), 20, "all 20 base cards must belong to 1 curated fusion");
+    }
+
+    #[test]
+    fn golden_forms_double_stats_and_idea_numbers_across_all_30_cards() {
+        let cat = CoreCatalog::starter();
+        for def in &cat.cards {
+            assert_eq!(def.stats(true), (def.base_pwr * 2, def.base_hp * 2));
+            assert_eq!(def.combat_abilities_for(true).len(), def.combat_abilities.len());
+            assert_eq!(def.shop_abilities_for(true).len(), def.shop_abilities.len());
+        }
+
+        // Dual Wielder: Strikes twice (extra=1) -> Golden: Strikes 3 times (extra=2)
+        let dw = cat.card("dual_wielder").unwrap();
+        assert_eq!(
+            dw.combat_abilities_for(true),
+            vec![CoreAbility::ExtraStrikes { extra_strikes: 2 }]
+        );
+
+        // Pack Leader: Strikes twice + 2/2 Wolf (Strikes twice) -> Golden: Strikes 3 times + 4/4 Wolf (Strikes 3 times)
+        let pl = cat.card("pack_leader").unwrap();
+        assert_eq!(
+            pl.combat_abilities_for(true),
+            vec![
+                CoreAbility::ExtraStrikes { extra_strikes: 2 },
+                CoreAbility::StartOfTurnSummonInFront {
+                    token: CoreToken::Wolf,
+                    pwr: 4,
+                    hp: 4,
+                    extra_strikes: 2,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn every_card_fusion_token_and_aura_maps_cleanly_to_portrait_forge_and_recipes() {
+        let assets_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        let forge_raw = std::fs::read_to_string(assets_root.join("cards/forge_recipes.json"))
+            .expect("read assets/cards/forge_recipes.json");
+        let forge_json: serde_json::Value =
+            serde_json::from_str(&forge_raw).expect("parse forge_recipes.json");
+        let forge_cards = forge_json["cards"].as_object().expect("forge cards object");
+        let forge_auras = forge_json["auras"].as_object().expect("forge auras object");
+
+        let recipes_raw = std::fs::read_to_string(assets_root.join("cards/recipes.json"))
+            .expect("read assets/cards/recipes.json");
+        let recipes_json: serde_json::Value =
+            serde_json::from_str(&recipes_raw).expect("parse recipes.json");
+        let rec_cards = recipes_json["cards"].as_object().expect("recipes cards object");
+        let rec_auras = recipes_json["auras"].as_object().expect("recipes auras object");
+
+        let cat = CoreCatalog::starter();
+
+        // 1. Every one of the 20 base cards must exist in BOTH forge_recipes.json and recipes.json.
+        for def in cat.base_cards() {
+            assert!(
+                forge_cards.contains_key(&def.recipe_id),
+                "base card '{}' missing from assets/cards/forge_recipes.json",
+                def.recipe_id
+            );
+            assert!(
+                rec_cards.contains_key(&def.recipe_id),
+                "base card '{}' missing from assets/cards/recipes.json",
+                def.recipe_id
+            );
+        }
+
+        // 2. Every one of the 10 True Fusions and 3 tokens must resolve in recipes.json (and
+        //    existing Portrait Forge recipes like lich/wolf/skeleton must match forge_recipes.json).
+        for def in cat.fusion_cards() {
+            assert!(
+                rec_cards.contains_key(&def.recipe_id),
+                "fusion '{}' missing from assets/cards/recipes.json",
+                def.recipe_id
+            );
+        }
+        assert!(forge_cards.contains_key("lich"));
+        for token in CoreToken::ALL {
+            assert!(
+                rec_cards.contains_key(token.recipe_id()),
+                "token '{}' missing from assets/cards/recipes.json",
+                token.recipe_id()
+            );
+        }
+        assert!(forge_cards.contains_key("wolf"));
+        assert!(forge_cards.contains_key("skeleton"));
+
+        // 3. All 5 auras (3 Unit + 2 Team) must exist in BOTH forge_recipes.json and recipes.json.
+        for ua in UnitAuraKind::ALL {
+            assert!(
+                forge_auras.contains_key(ua.recipe_id()),
+                "unit aura '{}' missing from forge_recipes.json",
+                ua.recipe_id()
+            );
+            assert!(
+                rec_auras.contains_key(ua.recipe_id()),
+                "unit aura '{}' missing from recipes.json",
+                ua.recipe_id()
+            );
+        }
+        for ta in TeamAuraKind::ALL {
+            assert!(
+                forge_auras.contains_key(ta.recipe_id()),
+                "team aura '{}' missing from forge_recipes.json",
+                ta.recipe_id()
+            );
+            assert!(
+                rec_auras.contains_key(ta.recipe_id()),
+                "team aura '{}' missing from recipes.json",
+                ta.recipe_id()
+            );
+        }
+
+        // 4. Every plate_path referenced by forge_recipes.json must exist on disk, and every
+        //    forge card key must correspond to a known CoreCatalog card or CoreToken (zero orphans).
+        let valid_ids: HashMap<&str, ()> = cat
+            .cards
+            .iter()
+            .map(|c| (c.recipe_id.as_str(), ()))
+            .chain(CoreToken::ALL.iter().map(|t| (t.recipe_id(), ())))
+            .collect();
+        for (id, entry) in forge_cards {
+            assert!(
+                valid_ids.contains_key(id.as_str()),
+                "forge_recipes.json card '{id}' has no matching CoreCatalog card or CoreToken"
+            );
+            if let Some(plate) = entry["subject"]["plate_path"].as_str() {
+                assert!(
+                    assets_root.join(plate).is_file(),
+                    "forge plate '{plate}' for '{id}' missing on disk"
+                );
+            }
+        }
+        for (id, entry) in forge_auras {
+            if let Some(plate) = entry["subject"]["plate_path"].as_str() {
+                assert!(
+                    assets_root.join(plate).is_file(),
+                    "forge aura plate '{plate}' for '{id}' missing on disk"
+                );
+            }
+        }
+    }
 }

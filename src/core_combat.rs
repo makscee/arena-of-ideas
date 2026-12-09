@@ -135,6 +135,10 @@ pub struct CombatUnitSnapshot {
     pub max_hp: i32,
     pub auras: UnitAuras,
     pub is_token: bool,
+    /// Optional rich-text idea note shown on summoned tokens (e.g. Pack Leader's
+    /// `"[t:Strikes twice.]"` Wolf, Lich's inherited-idea Skeleton, or Plague Drake's Dragon).
+    #[serde(default)]
+    pub token_note: Option<String>,
 }
 
 /// Deterministic structured combat event trace consumed by Bevy playback & Slice 3 animations.
@@ -289,6 +293,7 @@ struct LiveUnit {
     abilities: Vec<CoreAbility>,
     is_token: bool,
     is_skeleton: bool,
+    token_note: Option<String>,
     dead: bool,
 }
 
@@ -312,6 +317,7 @@ impl LiveUnit {
             abilities: spec.abilities.clone(),
             is_token: spec.is_token,
             is_skeleton: spec.is_skeleton,
+            token_note: None,
             dead: false,
         }
     }
@@ -332,6 +338,7 @@ impl LiveUnit {
             max_hp: self.max_hp,
             auras: self.auras,
             is_token: self.is_token,
+            token_note: self.token_note.clone(),
         }
     }
 
@@ -637,7 +644,9 @@ impl CombatEngine {
             for ab in abilities {
                 if let CoreAbility::OnMyShieldBreakDealMyPwr { multiplier } = ab {
                     let dmg = my_pwr.saturating_mul(multiplier);
-                    if let Some(ef_idx) = self.find_living_front(side.opponent()) {
+                    if dmg > 0
+                        && let Some(ef_idx) = self.find_living_front(side.opponent())
+                    {
                         let target_uid = self.boards[side.opponent().idx()][ef_idx].uid;
                         self.events.push(CombatEvent::AbilityShot {
                             side,
@@ -668,6 +677,13 @@ impl CombatEngine {
             .map(|u| (u.uid, u.abilities.clone()))
             .collect();
         for (actor_uid, abilities) in actors {
+            // Re-check liveness: an earlier trigger (e.g. Soulwarden hitting enemy Thorns) could kill us.
+            if self
+                .find_unit(side, actor_uid)
+                .is_none_or(|i| !self.boards[side.idx()][i].is_alive())
+            {
+                continue;
+            }
             for ab in abilities {
                 match ab {
                     CoreAbility::OnFriendlyShieldBreakBuffFront { pwr, hp } => {
@@ -713,6 +729,7 @@ impl CombatEngine {
         hp: i32,
         extra_strikes: u8,
         copied_abilities: Vec<CoreAbility>,
+        token_note: Option<String>,
     ) -> Option<u64> {
         let living_or_pending = self.boards[side.idx()]
             .iter()
@@ -727,6 +744,11 @@ impl CombatEngine {
         if extra_strikes > 0 {
             abilities.push(CoreAbility::ExtraStrikes { extra_strikes });
         }
+        let resolved_note = token_note.or_else(|| match extra_strikes {
+            0 => None,
+            1 => Some("[t:Strikes twice.]".to_string()),
+            n => Some(format!("[t:Strikes {} times.]", u16::from(n) + 1)),
+        });
         let unit = LiveUnit {
             uid,
             source_id: 0,
@@ -744,6 +766,7 @@ impl CombatEngine {
             abilities,
             is_token: true,
             is_skeleton: token == CoreToken::Skeleton,
+            token_note: resolved_note,
             dead: false,
         };
         let snap = unit.snapshot();
@@ -775,10 +798,24 @@ impl CombatEngine {
     }
 
     /// Start of battle (`Slot 0 → N-1`):
-    /// Sub-phase 0: copy ideas (`Mimic`, `Battle Mage`);
+    /// Sub-phase 0a: `Mimic` copies enemy front unit's pre-copy ideas (prevents Mimic-vs-Mimic echo);
+    /// Sub-phase 0b: `Battle Mage` copies ally ahead's ideas (left-to-right);
     /// Sub-phase 1: shields, hex, buffs, Cultist sacrifice.
     fn run_start_of_battle(&mut self) {
-        // Sub-phase 0: copy ideas before other Start of battle effects fire
+        // Snapshot each side's initial front unit before cross-side Mimic copying so Mimic vs Mimic
+        // never echoes back ideas that were just copied in the same sub-phase.
+        let initial_fronts: [Option<(String, Vec<CoreAbility>)>; 2] = [
+            self.find_living_front(CombatSide::You).map(|i| {
+                let u = &self.boards[0][i];
+                (u.name.clone(), Self::copyable_abilities(&u.abilities))
+            }),
+            self.find_living_front(CombatSide::Enemy).map(|i| {
+                let u = &self.boards[1][i];
+                (u.name.clone(), Self::copyable_abilities(&u.abilities))
+            }),
+        ];
+
+        // Sub-phase 0a: Mimic (StartOfBattleCopyEnemyFront)
         for side in [CombatSide::You, CombatSide::Enemy] {
             let actors: Vec<u64> = self.boards[side.idx()].iter().map(|u| u.uid).collect();
             for uid in actors {
@@ -787,44 +824,54 @@ impl CombatEngine {
                 };
                 let abilities = self.boards[side.idx()][idx].abilities.clone();
                 for ab in abilities {
-                    match ab {
-                        CoreAbility::StartOfBattleCopyEnemyFront => {
-                            if let Some(ef_idx) = self.find_living_front(side.opponent()) {
-                                let ef = &self.boards[side.opponent().idx()][ef_idx];
-                                let from_name = ef.name.clone();
-                                let copied = Self::copyable_abilities(&ef.abilities);
-                                let count = copied.len();
-                                if count > 0 {
-                                    self.boards[side.idx()][idx].abilities.extend(copied);
-                                    self.events.push(CombatEvent::IdeasCopied {
-                                        side,
-                                        copier_uid: uid,
-                                        from_name,
-                                        ability_count: count,
-                                        inherited_auras: UnitAuras::ZERO,
-                                    });
-                                }
-                            }
+                    if matches!(ab, CoreAbility::StartOfBattleCopyEnemyFront)
+                        && let Some((from_name, copied)) = &initial_fronts[side.opponent().idx()]
+                    {
+                        let count = copied.len();
+                        if count > 0 {
+                            self.boards[side.idx()][idx]
+                                .abilities
+                                .extend(copied.iter().cloned());
+                            self.events.push(CombatEvent::IdeasCopied {
+                                side,
+                                copier_uid: uid,
+                                from_name: from_name.clone(),
+                                ability_count: count,
+                                inherited_auras: UnitAuras::ZERO,
+                            });
                         }
-                        CoreAbility::StartOfBattleCopyAllyAhead => {
-                            if idx > 0 && self.boards[side.idx()][idx - 1].is_alive() {
-                                let ahead = &self.boards[side.idx()][idx - 1];
-                                let from_name = ahead.name.clone();
-                                let copied = Self::copyable_abilities(&ahead.abilities);
-                                let count = copied.len();
-                                if count > 0 {
-                                    self.boards[side.idx()][idx].abilities.extend(copied);
-                                    self.events.push(CombatEvent::IdeasCopied {
-                                        side,
-                                        copier_uid: uid,
-                                        from_name,
-                                        ability_count: count,
-                                        inherited_auras: UnitAuras::ZERO,
-                                    });
-                                }
-                            }
+                    }
+                }
+            }
+        }
+
+        // Sub-phase 0b: Battle Mage (StartOfBattleCopyAllyAhead), left-to-right
+        for side in [CombatSide::You, CombatSide::Enemy] {
+            let actors: Vec<u64> = self.boards[side.idx()].iter().map(|u| u.uid).collect();
+            for uid in actors {
+                let Some(idx) = self.find_unit(side, uid) else {
+                    continue;
+                };
+                let abilities = self.boards[side.idx()][idx].abilities.clone();
+                for ab in abilities {
+                    if matches!(ab, CoreAbility::StartOfBattleCopyAllyAhead)
+                        && idx > 0
+                        && self.boards[side.idx()][idx - 1].is_alive()
+                    {
+                        let ahead = &self.boards[side.idx()][idx - 1];
+                        let from_name = ahead.name.clone();
+                        let copied = Self::copyable_abilities(&ahead.abilities);
+                        let count = copied.len();
+                        if count > 0 {
+                            self.boards[side.idx()][idx].abilities.extend(copied);
+                            self.events.push(CombatEvent::IdeasCopied {
+                                side,
+                                copier_uid: uid,
+                                from_name,
+                                ability_count: count,
+                                inherited_auras: UnitAuras::ZERO,
+                            });
                         }
-                        _ => {}
                     }
                 }
             }
@@ -976,6 +1023,7 @@ impl CombatEngine {
                                 hp,
                                 extra_strikes,
                                 Vec::new(),
+                                None,
                             );
                         }
                         _ => {}
@@ -1140,6 +1188,9 @@ impl CombatEngine {
             && let Some(a_idx) = self.find_unit(attacker_side, attacker_uid)
         {
             let source_id = self.boards[attacker_side.idx()][a_idx].source_id;
+            if self.boards[attacker_side.idx()][a_idx].is_alive() {
+                self.buff_unit(attacker_side, attacker_uid, 0, perm_hp_on_kill);
+            }
             if source_id != 0 {
                 self.permanent_hp_gains
                     .push((attacker_side, source_id, perm_hp_on_kill));
@@ -1351,9 +1402,15 @@ impl CombatEngine {
                 i32,
                 i32, // entry_aoe
             )> = Vec::new();
-            // Track Lich summons (in front of Lich with enemy's ideas)
-            let mut pending_lich_summons: Vec<(CombatSide, u64, i32, i32, Vec<CoreAbility>)> =
-                Vec::new();
+            // Track Lich summons (in front of Lich with enemy's ideas & source name)
+            let mut pending_lich_summons: Vec<(
+                CombatSide,
+                u64,
+                i32,
+                i32,
+                Vec<CoreAbility>,
+                String,
+            )> = Vec::new();
 
             for rec in &records {
                 let side = rec.side;
@@ -1369,7 +1426,13 @@ impl CombatEngine {
                             .iter()
                             .any(|a| matches!(a, CoreAbility::WhenAllyAheadDiesInherit));
                         if has_inherit {
-                            let inherited = Self::copyable_abilities(&rec.abilities);
+                            // Guard against duplicate `WhenAllyAheadDiesInherit` in Apprentice chains
+                            // while preserving all other multi-idea grafts intact.
+                            let inherited: Vec<CoreAbility> =
+                                Self::copyable_abilities(&rec.abilities)
+                                    .into_iter()
+                                    .filter(|a| !matches!(a, CoreAbility::WhenAllyAheadDiesInherit))
+                                    .collect();
                             let count = inherited.len();
                             let inheritor_uid = self.boards[side.idx()][behind_idx].uid;
                             self.boards[side.idx()][behind_idx]
@@ -1457,7 +1520,14 @@ impl CombatEngine {
                     .collect();
                 let dead_enemy_ideas = Self::copyable_abilities(&rec.abilities);
                 for (luid, pwr, hp) in liches {
-                    pending_lich_summons.push((opp, luid, pwr, hp, dead_enemy_ideas.clone()));
+                    pending_lich_summons.push((
+                        opp,
+                        luid,
+                        pwr,
+                        hp,
+                        dead_enemy_ideas.clone(),
+                        rec.name.clone(),
+                    ));
                 }
             }
 
@@ -1466,8 +1536,10 @@ impl CombatEngine {
                 let insert_at = self
                     .find_unit(side, anchor_uid)
                     .unwrap_or(self.boards[side.idx()].len());
+                let note = (entry_aoe > 0)
+                    .then(|| format!("[t:On entry:] Deal [d:{entry_aoe}] to all enemies."));
                 if let Some(new_uid) =
-                    self.summon_token(side, insert_at, token, pwr, hp, 0, Vec::new())
+                    self.summon_token(side, insert_at, token, pwr, hp, 0, Vec::new(), note)
                     && entry_aoe > 0
                 {
                     pending_entry_aoe.push((side, new_uid, entry_aoe));
@@ -1475,9 +1547,10 @@ impl CombatEngine {
             }
 
             // Spawn Lich tokens directly in front of each Lich
-            for (side, lich_uid, pwr, hp, ideas) in pending_lich_summons {
+            for (side, lich_uid, pwr, hp, ideas, from_name) in pending_lich_summons {
                 if let Some(l_idx) = self.find_unit(side, lich_uid) {
-                    self.summon_token(side, l_idx, CoreToken::Skeleton, pwr, hp, 0, ideas);
+                    let note = (!ideas.is_empty()).then(|| format!("[c:↳ From {from_name}]"));
+                    self.summon_token(side, l_idx, CoreToken::Skeleton, pwr, hp, 0, ideas, note);
                 }
             }
 
@@ -1842,5 +1915,745 @@ mod tests {
         let rep = fight_queue_clash(&[vamp], &[weak]);
         assert_eq!(rep.outcome, CombatOutcome::Victory);
         assert_eq!(rep.permanent_hp_gains, vec![(CombatSide::You, 42, 1)]);
+        // 5 HP - 1 melee + 2 lifesteal + 1 permanent HP on kill = 7 HP
+        assert_eq!(rep.survivors[0][0].hp, 7);
+    }
+
+    fn golden_spec_from(cat: &CoreCatalog, id: &str) -> CombatUnitSpec {
+        let def = cat.card(id).unwrap_or_else(|| panic!("missing card {id}"));
+        let (pwr, hp) = def.stats(true);
+        CombatUnitSpec {
+            source_id: 0,
+            card_id: def.id.clone(),
+            name: def.name.clone(),
+            graft_card_id: None,
+            graft_name: None,
+            primary: def.primary,
+            secondary: def.secondary,
+            golden: true,
+            pwr,
+            hp,
+            auras: UnitAuras::ZERO,
+            abilities: def.combat_abilities_for(true),
+            is_token: false,
+            is_skeleton: false,
+        }
+    }
+
+    fn grafted_spec(cat: &CoreCatalog, host_id: &str, graft_id: &str) -> CombatUnitSpec {
+        let host = cat.card(host_id).unwrap();
+        let graft = cat.card(graft_id).unwrap();
+        let mut abilities = host.combat_abilities.clone();
+        abilities.extend(graft.combat_abilities.clone());
+        CombatUnitSpec {
+            source_id: 0,
+            card_id: host.id.clone(),
+            name: host.name.clone(),
+            graft_card_id: Some(graft.id.clone()),
+            graft_name: Some(graft.name.clone()),
+            primary: host.primary,
+            secondary: Some(graft.primary),
+            golden: false,
+            pwr: host.base_pwr + graft.base_pwr,
+            hp: host.base_hp + graft.base_hp,
+            auras: UnitAuras::ZERO,
+            abilities,
+            is_token: false,
+            is_skeleton: false,
+        }
+    }
+
+    #[test]
+    fn solar_base_cards_knight_captain_paladin_and_golden_forms() {
+        let cat = CoreCatalog::starter();
+
+        // Knight (2/3, Shield x2) vs 3/3 -> blocks 2 hits, wins untouched at 3 HP
+        let rep = fight_queue_clash(
+            &[spec_from(&cat, "knight")],
+            &[CombatUnitSpec::simple("e", "Brute", CardColor::Crimson, 3, 3, vec![])],
+        );
+        assert_eq!(rep.outcome, CombatOutcome::Victory);
+        assert_eq!(rep.survivors[0][0].hp, 3);
+
+        // Golden Knight (4/6, Shield x4) vs 5/15 -> blocks 4 hits, kills on turn 4 untouched at 6 HP
+        let rep_gk = fight_queue_clash(
+            &[golden_spec_from(&cat, "knight")],
+            &[CombatUnitSpec::simple("e", "Boss", CardColor::Crimson, 5, 15, vec![])],
+        );
+        assert_eq!(rep_gk.outcome, CombatOutcome::Victory);
+        assert_eq!(rep_gk.survivors[0][0].hp, 6);
+
+        // Captain (2/5, Team Armor 1 while alive): front ally takes 3-1=2 dmg; when Captain is in
+        // front and dies, Armor stops protecting ally behind it.
+        let front = CombatUnitSpec::simple("f", "Guard", CardColor::Solar, 1, 5, vec![]);
+        let rep_cap = fight_queue_clash(
+            &[front, spec_from(&cat, "captain")],
+            &[CombatUnitSpec::simple("e", "Striker", CardColor::Crimson, 3, 2, vec![])],
+        );
+        assert_eq!(rep_cap.outcome, CombatOutcome::Victory);
+        // 2 turns of 3-1=2 dmg -> Guard survives with 1 HP (would die without Captain)
+        assert_eq!(rep_cap.survivors[0][0].hp, 1);
+
+        // Golden Captain (4/10, Team Armor 2, min 1): enemy 2 PWR still deals min 1, 5 PWR deals 3
+        let front2 = CombatUnitSpec::simple("f2", "Guard2", CardColor::Solar, 5, 4, vec![]);
+        let rep_gcap = fight_queue_clash(
+            &[front2, golden_spec_from(&cat, "captain")],
+            &[CombatUnitSpec::simple("e", "Heavy", CardColor::Crimson, 5, 5, vec![])],
+        );
+        assert_eq!(rep_gcap.outcome, CombatOutcome::Victory);
+        // 5 - 2 = 3 dmg -> Guard2 survives at 1 HP
+        assert_eq!(rep_gcap.survivors[0][0].hp, 1);
+
+        // Paladin (3/6, Shield x2; while alive, ANY friendly Shield break gives front ally +2/+2)
+        // Put Knight in front of Paladin: Knight's Shield breaks -> Knight gets +2/+2 per break!
+        let rep_pal = fight_queue_clash(
+            &[spec_from(&cat, "knight"), spec_from(&cat, "paladin")],
+            &[CombatUnitSpec::simple("e", "Ogre", CardColor::Crimson, 2, 10, vec![])],
+        );
+        assert_eq!(rep_pal.outcome, CombatOutcome::Victory);
+        // Turn 1: Knight (2/3) breaks Shield #1 -> +2/+2 -> becomes 4/5!
+        // Turn 2: Knight (4/5) deals 4 (Ogre 4 HP), breaks Shield #2 -> +2/+2 -> becomes 6/7!
+        // Turn 3: Knight (6/7) kills Ogre (takes 2 -> 5 HP).
+        assert_eq!(rep_pal.survivors[0][0].pwr, 6);
+        assert_eq!(rep_pal.survivors[0][0].hp, 5);
+
+        // Golden Paladin (6/12, Shield x4, +4/+4 on friendly Shield break)
+        let rep_gpal = fight_queue_clash(
+            &[golden_spec_from(&cat, "paladin")],
+            &[CombatUnitSpec::simple("e", "Giant", CardColor::Crimson, 5, 20, vec![])],
+        );
+        assert_eq!(rep_gpal.outcome, CombatOutcome::Victory);
+        // Turn 1: deals 6 (Giant 14), Shield #1 breaks -> 10/16.
+        // Turn 2: deals 10 (Giant 4), Shield #2 breaks -> 14/20.
+        // Turn 3: simultaneous clash deals 14 (Giant dies) & Shield #3 breaks -> 18/24!
+        assert_eq!(rep_gpal.survivors[0][0].pwr, 18);
+        assert_eq!(rep_gpal.survivors[0][0].hp, 24);
+    }
+
+    #[test]
+    fn crimson_base_cards_dual_wielder_archer_bannerman_berserker_and_golden() {
+        let cat = CoreCatalog::starter();
+
+        // Golden Dual Wielder (4/4, Strikes 3 times) spills across 3 enemies in Turn 1!
+        let e = |n: &str| CombatUnitSpec::simple(n, n, CardColor::Solar, 1, 4, vec![]);
+        let rep_gdw = fight_queue_clash(
+            &[golden_spec_from(&cat, "dual_wielder")],
+            &[e("e1"), e("e2"), e("e3")],
+        );
+        assert_eq!(rep_gdw.outcome, CombatOutcome::Victory);
+        assert_eq!(rep_gdw.turns, 1);
+        assert_eq!(rep_gdw.survivors[0][0].hp, 3, "only Enemy 1 counters on Strike 1");
+
+        // Golden Archer (4/4, Start of turn: deal 2 to enemy front) kills a 2-HP enemy before clash
+        let rep_garch = fight_queue_clash(
+            &[golden_spec_from(&cat, "archer")],
+            &[CombatUnitSpec::simple("e", "Scout", CardColor::Cobalt, 9, 2, vec![])],
+        );
+        assert_eq!(rep_garch.outcome, CombatOutcome::Victory);
+        assert_eq!(rep_garch.survivors[0][0].hp, 4, "killed at Start of turn before clash");
+
+        // Bannerman (+2 PWR when ally ahead strikes) + Dual Wielder -> buffs on BOTH strikes!
+        // Strike 1: DW becomes 4/2; Strike 2: DW becomes 6/2 -> total 10 damage in Turn 1!
+        let rep_ban = fight_queue_clash(
+            &[spec_from(&cat, "dual_wielder"), spec_from(&cat, "bannerman")],
+            &[CombatUnitSpec::simple("e", "Wall", CardColor::Emerald, 1, 10, vec![])],
+        );
+        assert_eq!(rep_ban.outcome, CombatOutcome::Victory);
+        assert_eq!(rep_ban.turns, 1);
+        assert_eq!(rep_ban.survivors[0][0].pwr, 6);
+
+        // Golden Bannerman (+4 PWR per strike)
+        let rep_gban = fight_queue_clash(
+            &[
+                CombatUnitSpec::simple("f", "Striker", CardColor::Solar, 1, 5, vec![]),
+                golden_spec_from(&cat, "bannerman"),
+            ],
+            &[CombatUnitSpec::simple("e", "Target", CardColor::Cobalt, 1, 5, vec![])],
+        );
+        assert_eq!(rep_gban.outcome, CombatOutcome::Victory);
+        assert_eq!(rep_gban.turns, 1);
+        assert_eq!(rep_gban.survivors[0][0].pwr, 5);
+
+        // Berserker (4/5, On strike: deal 2 to enemy back) & Golden Berserker (8/10, deal 4)
+        let rep_berk = fight_queue_clash(
+            &[spec_from(&cat, "berserker")],
+            &[
+                CombatUnitSpec::simple("f", "Tank", CardColor::Solar, 1, 8, vec![]),
+                CombatUnitSpec::simple("b", "Backliner", CardColor::Cobalt, 1, 2, vec![]),
+            ],
+        );
+        assert_eq!(rep_berk.outcome, CombatOutcome::Victory);
+        assert!(rep_berk.events.iter().any(|ev| matches!(
+            ev,
+            CombatEvent::AbilityShot { damage: 2, label, .. } if label == "Berserker Cleave"
+        )));
+        let rep_gberk = fight_queue_clash(
+            &[golden_spec_from(&cat, "berserker")],
+            &[
+                CombatUnitSpec::simple("f", "Tank", CardColor::Solar, 1, 10, vec![]),
+                CombatUnitSpec::simple("b", "Backliner", CardColor::Cobalt, 1, 4, vec![]),
+            ],
+        );
+        assert_eq!(rep_gberk.outcome, CombatOutcome::Victory);
+        assert!(rep_gberk.events.iter().any(|ev| matches!(
+            ev,
+            CombatEvent::AbilityShot { damage: 4, label, .. } if label == "Berserker Cleave"
+        )));
+    }
+
+    #[test]
+    fn cobalt_base_cards_hexer_mimic_apprentice_copy_and_loop_guards() {
+        let cat = CoreCatalog::starter();
+
+        // Hexer (2/3, Hex x2 on enemy front): enemy 2 PWR is reduced to 0 for 2 strikes (takes 0 dmg!)
+        let rep_hex = fight_queue_clash(
+            &[spec_from(&cat, "hexer")],
+            &[CombatUnitSpec::simple("e", "Foe", CardColor::Crimson, 2, 4, vec![])],
+        );
+        assert_eq!(rep_hex.outcome, CombatOutcome::Victory);
+        assert_eq!(rep_hex.survivors[0][0].hp, 3, "Hex reduced both enemy strikes to 0");
+
+        // Golden Hexer applies Hex x4
+        let rep_ghex = fight_queue_clash(
+            &[golden_spec_from(&cat, "hexer")],
+            &[CombatUnitSpec::simple("e", "Wall", CardColor::Crimson, 2, 16, vec![])],
+        );
+        assert_eq!(rep_ghex.outcome, CombatOutcome::Victory);
+        assert_eq!(rep_ghex.survivors[0][0].hp, 6, "Hex x4 reduced all 4 strikes to 0");
+
+        // Mimic copies enemy front's GRAFTED ideas (Knight + Archer -> Shield x2 AND Start-of-turn shot)
+        let grafted_enemy = grafted_spec(&cat, "knight", "archer");
+        let rep_mim = fight_queue_clash(&[spec_from(&cat, "mimic")], &[grafted_enemy]);
+        assert!(rep_mim.events.iter().any(|ev| matches!(
+            ev,
+            CombatEvent::IdeasCopied {
+                side: CombatSide::You,
+                ability_count: 2,
+                ..
+            }
+        )));
+        assert!(rep_mim.events.iter().any(|ev| matches!(
+            ev,
+            CombatEvent::AuraAdded {
+                side: CombatSide::You,
+                aura: UnitAuraKind::Shield,
+                charges: 2,
+                ..
+            }
+        )));
+        assert!(rep_mim.events.iter().any(|ev| matches!(
+            ev,
+            CombatEvent::AbilityShot {
+                side: CombatSide::You,
+                damage: 1,
+                ..
+            }
+        )));
+
+        // Mimic vs Mimic (grafted with Knight vs grafted with Archer): NO infinite loop & NO echo!
+        let m_you = grafted_spec(&cat, "mimic", "knight");
+        let m_enemy = grafted_spec(&cat, "mimic", "archer");
+        let rep_mm = fight_queue_clash(&[m_you], &[m_enemy]);
+        let you_copies: Vec<usize> = rep_mm
+            .events
+            .iter()
+            .filter_map(|ev| match ev {
+                CombatEvent::IdeasCopied {
+                    side: CombatSide::You,
+                    ability_count,
+                    ..
+                } => Some(*ability_count),
+                _ => None,
+            })
+            .collect();
+        let enemy_copies: Vec<usize> = rep_mm
+            .events
+            .iter()
+            .filter_map(|ev| match ev {
+                CombatEvent::IdeasCopied {
+                    side: CombatSide::Enemy,
+                    ability_count,
+                    ..
+                } => Some(*ability_count),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(you_copies, vec![1], "You Mimic copies only Enemy's Archer");
+        assert_eq!(
+            enemy_copies,
+            vec![1],
+            "Enemy Mimic copies only You's initial Knight (never echoes Archer back!)"
+        );
+
+        // Apprentice inherits grafted ally ahead's ideas (Dual Wielder + Berserker) AND ◈ Auras!
+        let mut grafted_front = grafted_spec(&cat, "dual_wielder", "berserker");
+        grafted_front.hp = 1; // dies on Turn 1
+        grafted_front.auras.add(UnitAuraKind::Thorns, 3); // 1 consumed on clash -> 2 left on death!
+        let rep_app = fight_queue_clash(
+            &[grafted_front, spec_from(&cat, "apprentice")],
+            &[
+                CombatUnitSpec::simple("e1", "Killer", CardColor::Crimson, 2, 10, vec![]),
+                CombatUnitSpec::simple("e2", "Back", CardColor::Cobalt, 1, 6, vec![]),
+            ],
+        );
+        assert!(rep_app.events.iter().any(|ev| matches!(
+            ev,
+            CombatEvent::IdeasCopied {
+                side: CombatSide::You,
+                ability_count: 2,
+                inherited_auras,
+                ..
+            } if inherited_auras.thorns == 2
+        )));
+        // Apprentice (2/4, survives 2-PWR clash at 2 HP) must USE inherited ExtraStrikes on Turn 2!
+        assert!(rep_app.events.iter().any(|ev| matches!(
+            ev,
+            CombatEvent::ExtraStrike {
+                side: CombatSide::You,
+                turn: 2,
+                ..
+            }
+        )));
+
+        // Apprentice behind Apprentice behind Archer: clean finite chain without duplicate inherit
+        let mut fragile_archer = spec_from(&cat, "archer");
+        fragile_archer.hp = 1;
+        let rep_chain = fight_queue_clash(
+            &[
+                fragile_archer,
+                spec_from(&cat, "apprentice"),
+                spec_from(&cat, "apprentice"),
+            ],
+            &[CombatUnitSpec::simple("e", "Boss", CardColor::Crimson, 5, 20, vec![])],
+        );
+        // Apprentice #1 inherits Archer (1 ability); when Apprentice #1 dies, Apprentice #2 inherits
+        // ONLY Archer (1 ability), not duplicate WhenAllyAheadDiesInherit!
+        let copy_counts: Vec<usize> = rep_chain
+            .events
+            .iter()
+            .filter_map(|ev| match ev {
+                CombatEvent::IdeasCopied {
+                    side: CombatSide::You,
+                    ability_count,
+                    ..
+                } => Some(*ability_count),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(copy_counts, vec![1, 1]);
+    }
+
+    #[test]
+    fn emerald_and_violet_base_cards_plus_golden_forms() {
+        let cat = CoreCatalog::starter();
+
+        // Golden Dragon Egg hatches 8/6 Dragon into dying slot
+        let rep_gegg = fight_queue_clash(
+            &[golden_spec_from(&cat, "dragon_egg")],
+            &[CombatUnitSpec::simple("e", "Foe", CardColor::Crimson, 4, 8, vec![])],
+        );
+        assert_eq!(rep_gegg.outcome, CombatOutcome::Victory);
+        assert!(rep_gegg.events.iter().any(|ev| matches!(
+            ev,
+            CombatEvent::UnitSummoned {
+                side: CombatSide::You,
+                slot: 0,
+                unit,
+                ..
+            } if unit.name == "Dragon" && unit.pwr == 8 && unit.hp == 6
+        )));
+
+        // Golden Beastmaster summons 4/2 Wolf in front of itself
+        let rep_gbm = fight_queue_clash(
+            &[golden_spec_from(&cat, "beastmaster")],
+            &[CombatUnitSpec::simple("e", "Dummy", CardColor::Cobalt, 1, 4, vec![])],
+        );
+        assert_eq!(rep_gbm.outcome, CombatOutcome::Victory);
+        assert!(rep_gbm.events.iter().any(|ev| matches!(
+            ev,
+            CombatEvent::UnitSummoned {
+                side: CombatSide::You,
+                slot: 0,
+                unit,
+                ..
+            } if unit.name == "Wolf" && unit.pwr == 4 && unit.hp == 2
+        )));
+
+        // Golden Cultist (+4/+4 and +2 Gold next shop) + Necromancer (summons 2/1 Skeleton on
+        // Cultist death, does NOT summon when that Skeleton dies) + Golden Reaper (+2 PWR Vengeance)
+        let rep_vio = fight_queue_clash(
+            &[
+                golden_spec_from(&cat, "cultist"),
+                spec_from(&cat, "necromancer"),
+                golden_spec_from(&cat, "reaper"),
+            ],
+            &[CombatUnitSpec::simple("e", "Bruiser", CardColor::Crimson, 5, 12, vec![])],
+        );
+        assert_eq!(rep_vio.outcome, CombatOutcome::Victory);
+        assert_eq!(rep_vio.next_shop_bonus_gold[0], 2);
+        // Necromancer summoned exactly 1 Skeleton (for Cultist); when that Skeleton dies, NO second Skeleton spawns!
+        let skel_summons = rep_vio
+            .events
+            .iter()
+            .filter(|ev| {
+                matches!(
+                    ev,
+                    CombatEvent::UnitSummoned {
+                        side: CombatSide::You,
+                        unit,
+                        ..
+                    } if unit.name == "Skeleton"
+                )
+            })
+            .count();
+        assert_eq!(skel_summons, 1, "Necromancer must ignore Skeleton deaths");
+        assert!(rep_vio.events.iter().any(|ev| matches!(
+            ev,
+            CombatEvent::TeamAuraTriggered {
+                side: CombatSide::You,
+                aura: TeamAuraKind::Vengeance,
+                amount: 2,
+            }
+        )));
+
+        // Golden Necromancer summons 4/2 Skeleton
+        let rep_gnec = fight_queue_clash(
+            &[
+                CombatUnitSpec::simple("f", "Pawn", CardColor::Solar, 1, 1, vec![]),
+                golden_spec_from(&cat, "necromancer"),
+            ],
+            &[CombatUnitSpec::simple("e", "Foe", CardColor::Crimson, 1, 5, vec![])],
+        );
+        assert_eq!(rep_gnec.outcome, CombatOutcome::Victory);
+        assert!(rep_gnec.events.iter().any(|ev| matches!(
+            ev,
+            CombatEvent::UnitSummoned {
+                side: CombatSide::You,
+                unit,
+                ..
+            } if unit.name == "Skeleton" && unit.pwr == 4 && unit.hp == 2
+        )));
+
+        // Golden Vampire (6/10, steals 4 HP, +2 permanent HP on kill)
+        let mut gvamp = golden_spec_from(&cat, "vampire");
+        gvamp.source_id = 77;
+        let rep_gv = fight_queue_clash(
+            &[gvamp],
+            &[CombatUnitSpec::simple("e", "Foe", CardColor::Crimson, 2, 6, vec![])],
+        );
+        assert_eq!(rep_gv.outcome, CombatOutcome::Victory);
+        assert_eq!(rep_gv.permanent_hp_gains, vec![(CombatSide::You, 77, 2)]);
+        // 10 - 2 melee + 4 steal + 2 perm HP = 14 HP
+        assert_eq!(rep_gv.survivors[0][0].hp, 14);
+    }
+
+    #[test]
+    fn all_combat_true_fusions_and_golden_forms_work_per_spec() {
+        let cat = CoreCatalog::starter();
+
+        // 1. Vanguard (5/6, Shield x3, shield break -> deal PWR to enemy front) & Golden (10/12, Shield x6, 2x PWR)
+        let rep_van = fight_queue_clash(
+            &[spec_from(&cat, "vanguard")],
+            &[CombatUnitSpec::simple("e", "Bruiser", CardColor::Crimson, 3, 10, vec![])],
+        );
+        assert_eq!(rep_van.outcome, CombatOutcome::Victory);
+        assert_eq!(rep_van.turns, 1, "5 melee + 5 Shield-break riposte kills 10 HP in Turn 1!");
+        assert_eq!(rep_van.survivors[0][0].hp, 6);
+
+        let rep_gvan = fight_queue_clash(
+            &[golden_spec_from(&cat, "vanguard")],
+            &[CombatUnitSpec::simple("e", "Titan", CardColor::Crimson, 3, 30, vec![])],
+        );
+        assert_eq!(rep_gvan.outcome, CombatOutcome::Victory);
+        assert_eq!(rep_gvan.turns, 1, "10 melee + 20 Golden riposte kills 30 HP in Turn 1!");
+
+        // 2. Plague Drake (5/5, Start of battle: +2/+2 all allies; On death: 6/4 Dragon deals 2 AoE)
+        let rep_pd = fight_queue_clash(
+            &[spec_from(&cat, "plague_drake")],
+            &[
+                CombatUnitSpec::simple("e1", "Killer", CardColor::Crimson, 7, 1, vec![]),
+                CombatUnitSpec::simple("e2", "Back1", CardColor::Cobalt, 1, 2, vec![]),
+                CombatUnitSpec::simple("e3", "Back2", CardColor::Cobalt, 1, 2, vec![]),
+            ],
+        );
+        assert_eq!(rep_pd.outcome, CombatOutcome::Victory);
+        assert_eq!(rep_pd.turns, 1, "6/4 Dragon entry 2 AoE sweeps both 2-HP backliners on Turn 1!");
+        assert!(rep_pd.events.iter().any(|ev| matches!(
+            ev,
+            CombatEvent::UnitSummoned { unit, .. }
+                if unit.name == "Dragon"
+                    && unit.pwr == 6
+                    && unit.hp == 4
+                    && unit.token_note.as_deref() == Some("[t:On entry:] Deal [d:2] to all enemies.")
+        )));
+
+        // Golden Plague Drake: +4/+4, 12/8 Dragon deals 4 AoE
+        let rep_gpd = fight_queue_clash(
+            &[golden_spec_from(&cat, "plague_drake")],
+            &[
+                CombatUnitSpec::simple("e1", "Killer", CardColor::Crimson, 14, 1, vec![]),
+                CombatUnitSpec::simple("e2", "Back", CardColor::Cobalt, 1, 4, vec![]),
+            ],
+        );
+        assert_eq!(rep_gpd.outcome, CombatOutcome::Victory);
+        assert_eq!(rep_gpd.turns, 1);
+
+        // 3. Lich (5/7, When enemy dies: summon 2/2 Skeleton in front with enemy's ideas)
+        let rep_lich = fight_queue_clash(
+            &[spec_from(&cat, "lich")],
+            &[
+                spec_from(&cat, "archer"), // 2/2 dies Turn 1 -> Lich summons 2/2 Skeleton with Archer shot!
+                CombatUnitSpec::simple("e2", "Target", CardColor::Solar, 1, 5, vec![]),
+            ],
+        );
+        assert_eq!(rep_lich.outcome, CombatOutcome::Victory);
+        assert!(rep_lich.events.iter().any(|ev| matches!(
+            ev,
+            CombatEvent::UnitSummoned {
+                side: CombatSide::You,
+                slot: 0,
+                unit,
+                ..
+            } if unit.name == "Skeleton"
+                && unit.pwr == 2
+                && unit.hp == 2
+                && unit.token_note.as_deref() == Some("[c:↳ From Archer]")
+        )));
+        // Skeleton must fire Archer's Start-of-turn shot on Turn 2!
+        assert!(rep_lich.events.iter().any(|ev| matches!(
+            ev,
+            CombatEvent::AbilityShot {
+                side: CombatSide::You,
+                damage: 1,
+                label,
+                ..
+            } if label == "Skeleton Shot"
+        )));
+
+        // Golden Lich summons 4/4 Skeleton; Lich vs Lich terminates cleanly
+        let rep_ll = fight_queue_clash(
+            &[golden_spec_from(&cat, "lich"), spec_from(&cat, "archer")],
+            &[spec_from(&cat, "lich"), spec_from(&cat, "archer")],
+        );
+        assert!(rep_ll.turns > 0 && rep_ll.turns <= MAX_COMBAT_TURNS);
+        assert!(rep_ll.events.iter().any(|ev| matches!(
+            ev,
+            CombatEvent::UnitSummoned {
+                side: CombatSide::You,
+                unit,
+                ..
+            } if unit.name == "Skeleton" && unit.pwr == 4 && unit.hp == 4
+        )));
+
+        // 4. Pack Leader (5/6, Strikes twice, Start of turn: 2/2 Wolf that Strikes twice & displays note)
+        let rep_pl = fight_queue_clash(
+            &[spec_from(&cat, "pack_leader")],
+            &[
+                CombatUnitSpec::simple("e1", "Imp 1", CardColor::Violet, 1, 2, vec![]),
+                CombatUnitSpec::simple("e2", "Imp 2", CardColor::Violet, 1, 2, vec![]),
+            ],
+        );
+        assert_eq!(rep_pl.outcome, CombatOutcome::Victory);
+        assert_eq!(rep_pl.turns, 1, "2/2 Wolf kills Imp 1 AND spills Strike 2 onto Imp 2!");
+        assert!(rep_pl.events.iter().any(|ev| matches!(
+            ev,
+            CombatEvent::UnitSummoned {
+                side: CombatSide::You,
+                slot: 0,
+                unit,
+                ..
+            } if unit.name == "Wolf"
+                && unit.pwr == 2
+                && unit.hp == 2
+                && unit.token_note.as_deref() == Some("[t:Strikes twice.]")
+        )));
+
+        // Golden Pack Leader: 4/4 Wolf with Strikes 3 times note kills 3x 4-HP enemies in Turn 1!
+        let rep_gpl = fight_queue_clash(
+            &[golden_spec_from(&cat, "pack_leader")],
+            &[
+                CombatUnitSpec::simple("e1", "E1", CardColor::Violet, 1, 4, vec![]),
+                CombatUnitSpec::simple("e2", "E2", CardColor::Violet, 1, 4, vec![]),
+                CombatUnitSpec::simple("e3", "E3", CardColor::Violet, 1, 4, vec![]),
+            ],
+        );
+        assert_eq!(rep_gpl.outcome, CombatOutcome::Victory);
+        assert_eq!(rep_gpl.turns, 1);
+        assert!(rep_gpl.events.iter().any(|ev| matches!(
+            ev,
+            CombatEvent::UnitSummoned {
+                side: CombatSide::You,
+                unit,
+                ..
+            } if unit.name == "Wolf"
+                && unit.pwr == 4
+                && unit.hp == 4
+                && unit.token_note.as_deref() == Some("[t:Strikes 3 times.]")
+        )));
+
+        // 5. Runeguard (5/9, Team Armor 1, Start of turn: Hex x1 on enemy front) & Golden (10/18, Armor 2, Hex x2)
+        let rep_rg = fight_queue_clash(
+            &[spec_from(&cat, "runeguard")],
+            &[CombatUnitSpec::simple("e", "Ogre", CardColor::Crimson, 4, 10, vec![])],
+        );
+        assert_eq!(rep_rg.outcome, CombatOutcome::Victory);
+        // Each turn: Ogre 4 PWR - 2 Hex = 2, - 1 Armor = 1 dmg -> takes only 2 dmg over 2 turns -> 7 HP left!
+        assert_eq!(rep_rg.survivors[0][0].hp, 7);
+
+        let rep_grg = fight_queue_clash(
+            &[golden_spec_from(&cat, "runeguard")],
+            &[CombatUnitSpec::simple("e", "Ogre", CardColor::Crimson, 5, 10, vec![])],
+        );
+        assert_eq!(rep_grg.outcome, CombatOutcome::Victory);
+        // 5 PWR - 2 Hex = 3, - 2 Golden Armor = 1 dmg -> 17 HP left!
+        assert_eq!(rep_grg.survivors[0][0].hp, 17);
+
+        // 6. Battle Mage (5/6, Copy ally ahead's ideas; When ally ahead strikes: deal 3 to enemy front)
+        // Behind Dual Wielder: Battle Mage copies Strikes twice AND fires TWO 3-dmg bolts on Turn 1!
+        let rep_bm = fight_queue_clash(
+            &[spec_from(&cat, "dual_wielder"), spec_from(&cat, "battle_mage")],
+            &[CombatUnitSpec::simple("e", "Golem", CardColor::Solar, 1, 10, vec![])],
+        );
+        assert_eq!(rep_bm.outcome, CombatOutcome::Victory);
+        // Strike 1: 2 + 3 bolt = 5; Strike 2: 2 + 3 bolt = 5 -> Golem (10 HP) dies on Turn 1!
+        assert_eq!(rep_bm.turns, 1);
+
+        // Golden Battle Mage deals 6 damage per ally-ahead strike
+        let rep_gbm = fight_queue_clash(
+            &[spec_from(&cat, "dual_wielder"), golden_spec_from(&cat, "battle_mage")],
+            &[CombatUnitSpec::simple("e", "Colossus", CardColor::Solar, 1, 16, vec![])],
+        );
+        assert_eq!(rep_gbm.outcome, CombatOutcome::Victory);
+        assert_eq!(rep_gbm.turns, 1, "2*(2+6) = 16 dmg in Turn 1!");
+
+        // 7. Soulwarden (7/10, Shield x3; friendly Shield break -> steal 2 HP + front +2/+2)
+        let rep_sw = fight_queue_clash(
+            &[spec_from(&cat, "soulwarden")],
+            &[CombatUnitSpec::simple("e", "Titan", CardColor::Crimson, 4, 18, vec![])],
+        );
+        assert_eq!(rep_sw.outcome, CombatOutcome::Victory);
+        // Turn 1: 7 melee (Titan 11), Shield breaks -> steal 2 (Titan 9, SW 12 HP) + buff +2/+2 (SW 9/14)
+        // Turn 2: 9 melee kills Titan!
+        assert_eq!(rep_sw.turns, 2);
+        assert!(rep_sw.survivors[0][0].hp >= 14);
+
+        // Golden Soulwarden: Shield x6, steals 4 HP and buffs +4/+4
+        let rep_gsw = fight_queue_clash(
+            &[golden_spec_from(&cat, "soulwarden")],
+            &[CombatUnitSpec::simple("e", "Colossus", CardColor::Crimson, 4, 18, vec![])],
+        );
+        assert_eq!(rep_gsw.outcome, CombatOutcome::Victory);
+        assert_eq!(rep_gsw.turns, 1, "14 melee + 4 Golden steal = 18 in Turn 1!");
+
+        // 8. Doombringer (7/9, Team Vengeance; On strike: deal 2 to enemy back per dead ally)
+        let rep_db = fight_queue_clash(
+            &[
+                CombatUnitSpec::simple("p1", "Pawn 1", CardColor::Violet, 1, 1, vec![]),
+                CombatUnitSpec::simple("p2", "Pawn 2", CardColor::Violet, 1, 1, vec![]),
+                spec_from(&cat, "doombringer"),
+            ],
+            &[
+                CombatUnitSpec::simple("e1", "Tank", CardColor::Solar, 2, 20, vec![]),
+                CombatUnitSpec::simple("e2", "Sniper", CardColor::Cobalt, 1, 4, vec![]),
+            ],
+        );
+        assert_eq!(rep_db.outcome, CombatOutcome::Victory);
+        // After Pawn 1 & Pawn 2 die (2 dead allies), Doombringer strikes and deals 2*2 = 4 to Sniper!
+        assert!(rep_db.events.iter().any(|ev| matches!(
+            ev,
+            CombatEvent::AbilityShot {
+                side: CombatSide::You,
+                damage: 4,
+                label,
+                ..
+            } if label == "Doombringer Wrath"
+        )));
+
+        // Golden Doombringer: 4 per dead ally
+        let rep_gdb = fight_queue_clash(
+            &[
+                CombatUnitSpec::simple("p1", "Pawn 1", CardColor::Violet, 1, 1, vec![]),
+                golden_spec_from(&cat, "doombringer"),
+            ],
+            &[
+                CombatUnitSpec::simple("e1", "Tank", CardColor::Solar, 2, 20, vec![]),
+                CombatUnitSpec::simple("e2", "Sniper", CardColor::Cobalt, 1, 4, vec![]),
+            ],
+        );
+        assert_eq!(rep_gdb.outcome, CombatOutcome::Victory);
+        assert!(rep_gdb.events.iter().any(|ev| matches!(
+            ev,
+            CombatEvent::AbilityShot {
+                side: CombatSide::You,
+                damage: 4,
+                label,
+                ..
+            } if label == "Doombringer Wrath"
+        )));
+    }
+
+    #[test]
+    fn key_graft_pairings_dual_wielder_berserker_and_egg_cultist_and_vampire_multi_kill() {
+        let cat = CoreCatalog::starter();
+
+        // Dual Wielder + Berserker: strikes twice and fires Berserker Cleave (2 dmg to back) TWICE!
+        let dw_berk = grafted_spec(&cat, "dual_wielder", "berserker"); // 6/7
+        let rep_db = fight_queue_clash(
+            &[dw_berk],
+            &[
+                CombatUnitSpec::simple("e1", "Front", CardColor::Solar, 1, 15, vec![]),
+                CombatUnitSpec::simple("e2", "Back", CardColor::Cobalt, 1, 4, vec![]),
+            ],
+        );
+        let cleave_shots = rep_db
+            .events
+            .iter()
+            .filter(|ev| {
+                matches!(
+                    ev,
+                    CombatEvent::AbilityShot {
+                        side: CombatSide::You,
+                        damage: 2,
+                        label,
+                        ..
+                    } if label == "Berserker Cleave"
+                )
+            })
+            .count();
+        assert!(cleave_shots >= 2, "Dual Wielder + Berserker must cleave on both strikes");
+        assert_eq!(rep_db.outcome, CombatOutcome::Victory);
+
+        // Dragon Egg + Cultist: sacrifices at Start of battle, buffs allies +2/+2, +1 Gold, AND hatches 4/3 Dragon!
+        let egg_cult = grafted_spec(&cat, "dragon_egg", "cultist");
+        let rep_ec = fight_queue_clash(
+            &[egg_cult, spec_from(&cat, "knight")],
+            &[CombatUnitSpec::simple("e", "Foe", CardColor::Crimson, 3, 6, vec![])],
+        );
+        assert_eq!(rep_ec.outcome, CombatOutcome::Victory);
+        assert_eq!(rep_ec.next_shop_bonus_gold[0], 1);
+        assert!(rep_ec.events.iter().any(|ev| matches!(
+            ev,
+            CombatEvent::UnitSummoned {
+                side: CombatSide::You,
+                slot: 0,
+                unit,
+                ..
+            } if unit.name == "Dragon" && unit.pwr == 4 && unit.hp == 3
+        )));
+
+        // Grafted Vampire + Dual Wielder kills 2 weak enemies in Turn 1 -> +2 permanent HP!
+        let mut vamp_dw = grafted_spec(&cat, "vampire", "dual_wielder");
+        vamp_dw.source_id = 99;
+        let rep_vdw = fight_queue_clash(
+            &[vamp_dw],
+            &[
+                CombatUnitSpec::simple("e1", "Imp1", CardColor::Violet, 1, 3, vec![]),
+                CombatUnitSpec::simple("e2", "Imp2", CardColor::Violet, 1, 3, vec![]),
+            ],
+        );
+        assert_eq!(rep_vdw.outcome, CombatOutcome::Victory);
+        assert_eq!(rep_vdw.turns, 1);
+        let total_perm: i32 = rep_vdw.permanent_hp_gains.iter().map(|(_, _, h)| *h).sum();
+        assert_eq!(total_perm, 2);
     }
 }

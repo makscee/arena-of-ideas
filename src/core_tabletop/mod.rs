@@ -613,6 +613,7 @@ struct CoreFaceKey {
     golden: bool,
     fusion_ready: Option<bool>,
     is_token: bool,
+    token_note: Option<String>,
 }
 
 #[derive(Resource)]
@@ -717,6 +718,7 @@ impl CoreSession {
             golden: unit.golden,
             fusion_ready,
             is_token: false,
+            token_note: None,
         };
         if let Some(h) = self.face_cache.get(&key) {
             return h.clone();
@@ -759,6 +761,7 @@ impl CoreSession {
             golden: false,
             fusion_ready: None,
             is_token: false,
+            token_note: None,
         };
         if let Some(h) = self.face_cache.get(&key) {
             return h.clone();
@@ -791,6 +794,7 @@ impl CoreSession {
             golden: snap.golden,
             fusion_ready: None,
             is_token: snap.is_token,
+            token_note: snap.token_note.clone(),
         };
         if let Some(h) = self.face_cache.get(&key) {
             return h.clone();
@@ -803,7 +807,7 @@ impl CoreSession {
                 snap.primary,
                 snap.pwr,
                 snap.hp.max(0),
-                "Combat Token",
+                snap.token_note.as_deref().unwrap_or(""),
             )
         } else if let Some(host) = self.run.catalog.card(&snap.card_id) {
             let graft = snap
@@ -855,6 +859,7 @@ impl CoreSession {
             max_hp: spec.hp,
             auras: spec.auras,
             is_token: spec.is_token,
+            token_note: None,
         };
         self.face_for_snapshot(&snap, art, images)
     }
