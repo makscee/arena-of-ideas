@@ -1442,11 +1442,28 @@ impl CardArtEngine {
         let idea = if note.is_empty() {
             Vec::new()
         } else {
-            vec![RichRun {
-                t: note.to_string(),
-                style: "bold".to_string(),
-                color: Some(color.id().to_string()),
-            }]
+            rich_text::parse(note)
+                .into_iter()
+                .map(|r| {
+                    let style = match r.style {
+                        Style::Plain => "plain",
+                        Style::Trigger => "bold",
+                        Style::Damage => "damage",
+                        Style::Power => "power",
+                        Style::LaneAura | Style::TeamAura => "aura",
+                        Style::Copied => "copied",
+                    };
+                    let t = match r.style.glyph() {
+                        Some(g) => format!("{g}\u{00A0}{}", r.text),
+                        None => r.text,
+                    };
+                    RichRun {
+                        t,
+                        style: style.to_string(),
+                        color: Some(color.id().to_string()),
+                    }
+                })
+                .collect()
         };
         let spec = UnitCardSpec {
             id: recipe_id.to_string(),
