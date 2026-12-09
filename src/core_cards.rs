@@ -1012,7 +1012,7 @@ pub fn starter_core_cards() -> Vec<CoreCardDef> {
             3,
             4,
             "[t:Start of turn:] If you have no Wolf, summon a [p:4/2] Wolf behind me.",
-            Some("[t:Start of turn:] If you have no Wolf, summon a [p:8/4] Wolf behind me."),
+            Some("[t:Start of turn:] If you have no Wolf, summon an [p:8/4] Wolf behind me."),
             vec![StartOfTurnSummonInFront {
                 token: Wolf,
                 pwr: 4,

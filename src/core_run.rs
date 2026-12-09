@@ -803,7 +803,8 @@ impl CoreRunState {
 
     /// Level-2 True Fusion Evolution: clicks the lit Fusion crest on `board_idx` (after fighting 1
     /// battle together) to irreversibly evolve into the bespoke Dual-Color True Fusion:
-    /// - inherits `max(base_fusion_stats, grafted_stats) + 2/+2` + permanent shop auras on Host `A`
+    /// - inherits `max(base_fusion_stats, grafted_stats)` + `+2/+2` per extra battle held grafted
+    ///   (up to `+4/+4` at 3+ battles) + permanent shop auras on Host `A`
     /// - if `>= 1` parent was Golden → Golden True Fusion (`2×` Fusion numbers)
     /// - grants a free same-tier Discover Pick
     /// - opens 1 fresh Graft slot (`graft = None`).
