@@ -585,6 +585,14 @@ pub struct UnitCardSpec {
     #[serde(default)]
     pub is_true: bool,
     #[serde(default)]
+    pub is_golden: bool,
+    #[serde(default)]
+    pub fusion_crest_ready: Option<bool>,
+    #[serde(default)]
+    pub fusion_target: Option<String>,
+    #[serde(default)]
+    pub footer_label: Option<String>,
+    #[serde(default)]
     pub mark: Option<String>,
     #[serde(default)]
     pub print_seed: u64,

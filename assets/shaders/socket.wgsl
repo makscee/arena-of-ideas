@@ -68,6 +68,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     col += srgb(vec3<f32>(0.10, 0.07, 0.03)) * inside * hl;
     alpha = max(alpha, glow);
 
+    // Optional combat fade (`u.params.w`: 0.0 = visible, 1.0 = fully hidden)
+    let vis = 1.0 - clamp(u.params.w, 0.0, 1.0);
+    alpha *= vis;
+
     if (alpha < 0.003) {
         discard;
     }

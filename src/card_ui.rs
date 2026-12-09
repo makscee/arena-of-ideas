@@ -505,6 +505,10 @@ fn build_unit_spec(
         seam_angle_deg,
         rarity: to_render_rarity(style.rarity),
         is_true: style.is_true && copied.is_none(),
+        is_golden: false,
+        fusion_crest_ready: None,
+        fusion_target: None,
+        footer_label: None,
         mark: style.mark.map(|m| m.label().to_string()),
         print_seed: style.print_seed,
         legendary_note,
@@ -1280,13 +1284,18 @@ impl CardArtEngine {
         pwr: i32,
         hp: i32,
         golden: bool,
-        fusion_crest_ready: Option<bool>,
+        fusion_crest: Option<(bool, &str)>,
     ) -> Handle<Image> {
         let mut idea = Vec::new();
-        let push_markup = |src: &str, color_id: &str, tinted: bool, out: &mut Vec<RichRun>| {
+        let push_markup = |src: &str, color_id: &str, grafted: bool, out: &mut Vec<RichRun>| {
             for r in rich_text::parse(src) {
-                let style = if tinted {
-                    "copied"
+                let style = if grafted {
+                    match r.style {
+                        Style::Trigger | Style::Power | Style::LaneAura | Style::TeamAura => {
+                            "grafted_bold"
+                        }
+                        _ => "grafted",
+                    }
                 } else {
                     match r.style {
                         Style::Plain => "plain",
@@ -1313,7 +1322,7 @@ impl CardArtEngine {
         if let Some((gdef, g_golden)) = graft {
             idea.push(RichRun {
                 t: "\n".to_string(),
-                style: "copied".to_string(),
+                style: "grafted".to_string(),
                 color: Some(gdef.primary.id().to_string()),
             });
             push_markup(
@@ -1355,11 +1364,16 @@ impl CardArtEngine {
         } else {
             CardRarity::Common
         };
-        let mark = match fusion_crest_ready {
-            Some(true) => Some("FUSE ★".to_string()),
-            Some(false) => Some("FUSE ◇".to_string()),
-            None => None,
+        let footer_label = if golden && host.is_fusion {
+            Some("★ GOLDEN FUSION".to_string())
+        } else if golden {
+            Some("★ GOLDEN".to_string())
+        } else if host.is_fusion {
+            Some("★ TRUE FUSION".to_string())
+        } else {
+            None
         };
+        let base_sum_pwr = host.stats(golden).0 + graft.map_or(0, |(gd, gg)| gd.stats(gg).0);
 
         let recipe = self.recipe_for(&host.recipe_id);
         let spec = UnitCardSpec {
@@ -1371,15 +1385,19 @@ impl CardArtEngine {
             tier: host.tier_enum().roman().to_string(),
             pwr: pwr.clamp(0, 99) as u8,
             hp: hp.clamp(0, 99) as u8,
-            pwr_buffed: pwr > host.stats(golden).0,
+            pwr_buffed: pwr > base_sum_pwr,
             author: Some("by @maks".to_string()),
             portrait: host.recipe_id.clone(),
             seed_offset: host.paper_seed_x10 as f32 * 0.1,
             default_seam: 0,
             seam_angle_deg,
             rarity,
-            is_true: golden,
-            mark,
+            is_true: false,
+            is_golden: golden,
+            fusion_crest_ready: fusion_crest.map(|(r, _)| r),
+            fusion_target: fusion_crest.map(|(_, tgt)| tgt.to_string()),
+            footer_label,
+            mark: None,
             print_seed: (host.paper_seed_x10.unsigned_abs() as u64).wrapping_mul(31),
             legendary_note: None,
             idea,
@@ -1482,6 +1500,10 @@ impl CardArtEngine {
             seam_angle_deg: None,
             rarity: CardRarity::Common,
             is_true: false,
+            is_golden: false,
+            fusion_crest_ready: None,
+            fusion_target: None,
+            footer_label: None,
             mark: None,
             print_seed: 0,
             legendary_note: None,
