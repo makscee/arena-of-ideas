@@ -252,6 +252,18 @@ fn combat_slot_layout(max_row_count: usize, idx: usize) -> (f32, f32) {
     }
 }
 
+/// Exact screen-space half-height (in 1920×1080 design px) of a 3D card mesh at scale `scale`
+/// and depth `z`, accounting for camera perspective magnification (`CAM_Z / (CAM_Z - z)`).
+fn card_screen_half_h(scale: f32, z: f32) -> f32 {
+    let mag = CAM_Z / (CAM_Z - z).max(1.0);
+    (CARD_H * PX_PER_UNIT * 0.5) * scale * mag
+}
+
+/// Minimum vertical clearance (design px) preserved between the bottom edge of a lunging Enemy
+/// Slot-1 card and the top edge of a lunging You Slot-1 card so the `★ CLASH` badge never touches
+/// either card's idea box or Name/PWR/HP header.
+const CLASH_BADGE_CLEARANCE_PX: f32 = 52.0;
+
 /// Exact 1920×1080 center position, Z elevation, and scale of a combat card (shared by both 3D
 /// mesh placement and tucked `◈` Aura chip anchoring so chips stay glued to lunging Slot-1 cards).
 fn combat_card_pose(
@@ -261,12 +273,17 @@ fn combat_card_pose(
 ) -> (Vec2, f32, f32) {
     let max_len = pb.you.len().max(pb.enemy.len());
     let (x, sc) = combat_slot_layout(max_len, idx);
+    let clash_half_h = card_screen_half_h(sc, CLASH_Z);
+    let sym_lunge = (((YOU_ROW_Y - TOP_ROW_Y) - 2.0 * clash_half_h - CLASH_BADGE_CLEARANCE_PX)
+        * 0.5)
+        .clamp(14.0, 52.0);
     match side {
         CombatSide::Enemy => {
             let lunge = if idx == 0 && pb.clash_lunge > 0.0 {
                 match pb.extra_strike_side {
                     Some(CombatSide::You) => -14.0 * pb.clash_lunge,
-                    _ => 62.0 * pb.clash_lunge,
+                    Some(CombatSide::Enemy) => (sym_lunge + 8.0) * pb.clash_lunge,
+                    None => sym_lunge * pb.clash_lunge,
                 }
             } else {
                 0.0
@@ -282,7 +299,8 @@ fn combat_card_pose(
             let lunge = if idx == 0 && pb.clash_lunge > 0.0 {
                 match pb.extra_strike_side {
                     Some(CombatSide::Enemy) => 14.0 * pb.clash_lunge,
-                    _ => -68.0 * pb.clash_lunge,
+                    Some(CombatSide::You) => -(sym_lunge + 8.0) * pb.clash_lunge,
+                    None => -sym_lunge * pb.clash_lunge,
                 }
             } else {
                 0.0
@@ -298,14 +316,22 @@ fn combat_card_pose(
 }
 
 /// Computes the vertical Y anchor (design px) for a combat card's tucked `◈` Aura chip row.
-/// Player cards always tuck snugly underneath their actual rendered bottom edge (riding up with
-/// Slot-1 lunge); Enemy Slot-1 lunging downward tucks above its top edge to stay clear of the clash seam.
-fn combat_aura_chip_y(side: CombatSide, idx: usize, card_y: f32, scale: f32, clash_lunge: f32) -> f32 {
-    let half_h = LANE_H * 0.5 * scale;
+/// Player cards always tuck snugly underneath their actual rendered bottom edge (accounting for
+/// 3D perspective magnification on lunging Slot-1 cards); Enemy Slot-1 lunging downward tucks above
+/// its top edge to stay clear of the clash seam.
+fn combat_aura_chip_y(
+    side: CombatSide,
+    idx: usize,
+    card_y: f32,
+    card_z: f32,
+    scale: f32,
+    clash_lunge: f32,
+) -> f32 {
+    let half_h = card_screen_half_h(scale, card_z);
     if side == CombatSide::Enemy && idx == 0 && clash_lunge > 0.1 {
-        (card_y - half_h - 30.0).max(66.0)
+        (card_y - half_h - 32.0).max(66.0)
     } else {
-        card_y + half_h + 6.0
+        card_y + half_h + 7.0
     }
 }
 fn hand_slot_layout(count: usize, idx: usize) -> (Vec2, f32, f32) {
@@ -783,6 +809,7 @@ struct FusionFlipAnim {
     unit_id: u64,
     elapsed: f32,
     duration: f32,
+    pre_tex: Handle<Image>,
     post_tex: Handle<Image>,
     swapped: bool,
 }
@@ -896,20 +923,25 @@ impl CoreSession {
         art: &CardArtEngine,
         images: &mut Assets<Image>,
     ) {
-        let pre_unit_id = self.run.board.get(board_idx).map(|u| u.id);
+        let pre_tex = self.run.board.get(board_idx).cloned().map(|u| {
+            let crest = self.run.fusion_crest(board_idx);
+            self.face_for_run_unit(&u, &crest, art, images)
+        });
         match self.run.evolve_true_fusion(board_idx) {
             Ok(fid) => {
                 let fname = fusion_display_name(&self.run.catalog, &fid);
-                if let (Some(uid), Some(new_unit)) = (pre_unit_id, self.run.board.get(board_idx).cloned()) {
+                if let (Some(pre_tex), Some(new_unit)) =
+                    (pre_tex, self.run.board.get(board_idx).cloned())
+                {
                     let post_tex =
                         self.face_for_run_unit(&new_unit, &FusionCrest::None, art, images);
-                    // Preserve unit id continuity across the 3D Y-axis flip if evolve allocated a new id
                     self.fusion_flip = Some(FusionFlipAnim {
                         unit_id: new_unit.id,
                         elapsed: 0.0,
                         duration: FUSION_FLIP_DURATION,
+                        pre_tex,
                         post_tex,
-                        swapped: uid != new_unit.id,
+                        swapped: false,
                     });
                 }
                 self.set_toast(format!("★ Evolved True Fusion: {fname}!"));
@@ -1264,6 +1296,7 @@ fn fit_core_stage(
     windows: Query<&Window>,
     mut cameras: Query<&mut Projection, With<CoreCamera>>,
     mut ui_scale: ResMut<UiScale>,
+    mut hud_root: Query<&mut Node, With<CoreHudRoot>>,
 ) {
     let Ok(window) = windows.single() else {
         return;
@@ -1279,6 +1312,16 @@ fn fit_core_stage(
         let fov = layout::fit_fov(win);
         if (persp.fov - fov).abs() > 1e-4 {
             persp.fov = fov;
+        }
+    }
+    // Center the 1920×1080 UI stage identically to the 3D camera letterbox (e.g. on 16:10 / Retina MacBooks)
+    // so every 2D overlay (Buy/Freeze, tucked ◈ Auras, ★ CLASH badge, Slot labels) stays pixel-locked to 3D cards.
+    if let Ok(mut node) = hud_root.single_mut() {
+        let left = Val::Px((win.x / scale - DESIGN_W) * 0.5);
+        let top = Val::Px((win.y / scale - DESIGN_H) * 0.5);
+        if node.left != left || node.top != top {
+            node.left = left;
+            node.top = top;
         }
     }
 }
@@ -1977,6 +2020,14 @@ fn reconcile_core_cards(
             ))
             .id();
 
+        // Hold pre-fusion texture until midpoint (90°) of a 3D Y-axis True Fusion flip!
+        let initial_tex = session
+            .fusion_flip
+            .as_ref()
+            .filter(|f| !f.swapped && matches!(d.key, CardEntityKey::RunUnit(uid) if uid == f.unit_id))
+            .map(|f| f.pre_tex.clone())
+            .unwrap_or(d.tex);
+
         let mat = surface_mats.add(CardSurfaceMaterial {
             state: Vec4::new(0.0, 0.0, 0.0, if d.is_dual { 1.0 } else { 0.0 }),
             fx: Vec4::new(
@@ -1985,7 +2036,7 @@ fn reconcile_core_cards(
                 if d.fusion_ready { 0.65 } else { 0.0 },
                 0.0,
             ),
-            face_texture: d.tex,
+            face_texture: initial_tex,
         });
         let cw = to_world_at(d.spawn_pos, d.z);
         commands.spawn((
@@ -2094,9 +2145,12 @@ fn animate_core_cards(
         }
     }
 
-    // 2. Advance clickable 3D Y-axis True Fusion flip animation
+    // 2. Advance clickable 3D Y-axis True Fusion flip animation (held at exact pose during `--core-walk`
+    // capture frames so mid-flip 3D perspective & foil glow can be verified deterministically!)
     let mut flip_done = false;
-    if let Some(flip) = session.fusion_flip.as_mut() {
+    if !instant
+        && let Some(flip) = session.fusion_flip.as_mut()
+    {
         flip.elapsed += dt;
         if flip.elapsed >= flip.duration {
             flip_done = true;
@@ -2162,15 +2216,25 @@ fn animate_core_cards(
             pos.y += 10.0;
         }
 
-        // 3D Y-axis flip rotation (`0 -> 2π`) + mid-flip lift & texture swap at 90° edge-on
+        // 3D Y-axis flip rotation (`0° → +90°` pre-fusion, texture swap at edge-on `t = 0.5`,
+        // then `-90° → 0°` bespoke True Fusion) so the card front face stays camera-facing and
+        // never disappears behind backface culling!
         let mut rot_y = 0.0f32;
         let mut flip_glow = 0.0f32;
         if let Some(ref flip) = active_flip
             && matches!(card.key, CardEntityKey::RunUnit(uid) if uid == flip.unit_id)
         {
             let t = (flip.elapsed / flip.duration).clamp(0.0, 1.0);
-            let smooth = t * t * (3.0 - 2.0 * t);
-            rot_y = smooth * std::f32::consts::TAU;
+            let half_pi = std::f32::consts::FRAC_PI_2;
+            rot_y = if t < 0.5 {
+                let u = t * 2.0;
+                let s = u * u * (3.0 - 2.0 * u);
+                s * half_pi
+            } else {
+                let u = (t - 0.5) * 2.0;
+                let s = u * u * (3.0 - 2.0 * u);
+                -(1.0 - s) * half_pi
+            };
             let arc = (t * std::f32::consts::PI).sin();
             z += arc * 1.65;
             sc *= 1.0 + arc * 0.16;
@@ -2561,7 +2625,7 @@ fn sync_core_hud_and_overlays(
         None
     };
 
-    let board_crest_names: Vec<(bool, FusionCrest, Option<String>)> = (0..board_len)
+    let board_crest_names: Vec<(bool, FusionCrest, Option<String>, i32)> = (0..board_len)
         .map(|i| {
             let crest = session.run.fusion_crest(i);
             let label = match &crest {
@@ -2570,7 +2634,9 @@ fn sync_core_hud_and_overlays(
                 }
                 FusionCrest::None => None,
             };
-            (session.run.board[i].is_grafted(), crest, label)
+            let hold_bonus =
+                i32::from(session.run.board[i].graft_battles_together.saturating_sub(1).min(2)) * 2;
+            (session.run.board[i].is_grafted(), crest, label, hold_bonus)
         })
         .collect();
     let discover_title: Option<String> = pending_discover.as_ref().map(|disc| match &disc.source {
@@ -2726,8 +2792,10 @@ fn sync_core_hud_and_overlays(
             });
         });
 
-        // Toast line below HUD
-        if let Some(msg) = toast {
+        // Toast line below HUD (hidden while Champion slide-down drawer covers the top band)
+        if !champ_visible
+            && let Some(msg) = toast
+        {
             root.spawn(Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(28.0),
@@ -2867,18 +2935,28 @@ fn sync_core_hud_and_overlays(
             // Tucked ◈ Unit Auras + Fusion Crest / Clickable Evolution button under each Prep unit
             for (i, auras) in board_auras.iter().enumerate() {
                 let lx = PREP_XS[i.min(4)];
-                spawn_tucked_auras(root, &fonts, auras, lx, YOU_ROW_Y + 142.0, 208.0, None);
-                let (_, ref crest, ref fname_opt) = board_crest_names[i];
+                spawn_tucked_auras(root, &fonts, auras, lx, YOU_ROW_Y + 143.0, 208.0, None);
+                let (_, ref crest, ref fname_opt, hold_bonus) = board_crest_names[i];
                 let fname = fname_opt.as_deref().unwrap_or("Fusion");
+                let hold_suffix = if hold_bonus > 0 {
+                    format!(" (+{hold_bonus}/+{hold_bonus})")
+                } else {
+                    String::new()
+                };
+                let crest_top = if auras.has_any() {
+                    YOU_ROW_Y + 178.0
+                } else {
+                    YOU_ROW_Y + 146.0
+                };
                 match crest {
                     FusionCrest::Ready { .. } => {
                         root.spawn((
                             GlobalZIndex(8),
                             Node {
                                 position_type: PositionType::Absolute,
-                                left: Val::Px(lx - 104.0),
-                                top: Val::Px(YOU_ROW_Y + 172.0),
-                                width: Val::Px(208.0),
+                                left: Val::Px(lx - 116.0),
+                                top: Val::Px(crest_top),
+                                width: Val::Px(232.0),
                                 justify_content: JustifyContent::Center,
                                 ..default()
                             },
@@ -2887,7 +2965,7 @@ fn sync_core_hud_and_overlays(
                             spawn_action_btn(
                                 wrap,
                                 &fonts,
-                                &format!("★ Evolve {fname}"),
+                                &format!("★ Evolve {fname}{hold_suffix}"),
                                 CoreButton::EvolveFusion(i),
                                 BTN_FUSE_BG,
                                 BRASS_HI,
@@ -2902,7 +2980,7 @@ fn sync_core_hud_and_overlays(
                             Node {
                                 position_type: PositionType::Absolute,
                                 left: Val::Px(lx - 104.0),
-                                top: Val::Px(YOU_ROW_Y + 174.0),
+                                top: Val::Px(crest_top),
                                 width: Val::Px(208.0),
                                 justify_content: JustifyContent::Center,
                                 padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
@@ -2949,7 +3027,7 @@ fn sync_core_hud_and_overlays(
                 ))
                 .with_children(|bar| match sel {
                     Selection::Board(idx) if idx < board_len => {
-                        let (is_grafted, ref crest, ref fname_opt) = board_crest_names[idx];
+                        let (is_grafted, ref crest, ref fname_opt, hold_bonus) = board_crest_names[idx];
                         if idx > 0 {
                             spawn_action_btn(
                                 bar,
@@ -3013,10 +3091,15 @@ fn sync_core_hud_and_overlays(
                             }
                             if matches!(crest, FusionCrest::Ready { .. }) {
                                 let fname = fname_opt.as_deref().unwrap_or("Fusion");
+                                let hold_suffix = if hold_bonus > 0 {
+                                    format!(" (+{hold_bonus}/+{hold_bonus})")
+                                } else {
+                                    String::new()
+                                };
                                 spawn_action_btn(
                                     bar,
                                     &fonts,
-                                    &format!("★ Evolve {fname}"),
+                                    &format!("★ Evolve {fname}{hold_suffix}"),
                                     CoreButton::EvolveFusion(idx),
                                     BTN_FUSE_BG,
                                     BRASS_HI,
@@ -3073,7 +3156,7 @@ fn sync_core_hud_and_overlays(
                 let anchor_x = PREP_XS[gp.host_slot.min(4)];
                 let preview_w = 340.0;
                 let left = (anchor_x - preview_w * 0.5).clamp(24.0, DESIGN_W - preview_w - 24.0);
-                let top = (YOU_ROW_Y - 252.0).max(74.0);
+                let top = (YOU_ROW_Y - 230.0).max(74.0);
                 let border_col = if gp.already_grafted {
                     CRIMSON
                 } else if gp.resonant_fusion.is_some() {
@@ -3284,8 +3367,8 @@ fn sync_core_hud_and_overlays(
                 _ => None,
             };
             for (i, snap) in pb.enemy.iter().enumerate() {
-                let (pos, _, sc) = combat_card_pose(pb, CombatSide::Enemy, i);
-                let chip_y = combat_aura_chip_y(CombatSide::Enemy, i, pos.y, sc, pb.clash_lunge);
+                let (pos, z, sc) = combat_card_pose(pb, CombatSide::Enemy, i);
+                let chip_y = combat_aura_chip_y(CombatSide::Enemy, i, pos.y, z, sc, pb.clash_lunge);
                 let hl = aura_pulse
                     .filter(|&(s, u, _)| s == CombatSide::Enemy && u == snap.uid)
                     .map(|(_, _, a)| a);
@@ -3300,8 +3383,8 @@ fn sync_core_hud_and_overlays(
                 );
             }
             for (i, snap) in pb.you.iter().enumerate() {
-                let (pos, _, sc) = combat_card_pose(pb, CombatSide::You, i);
-                let chip_y = combat_aura_chip_y(CombatSide::You, i, pos.y, sc, pb.clash_lunge);
+                let (pos, z, sc) = combat_card_pose(pb, CombatSide::You, i);
+                let chip_y = combat_aura_chip_y(CombatSide::You, i, pos.y, z, sc, pb.clash_lunge);
                 let hl = aura_pulse
                     .filter(|&(s, u, _)| s == CombatSide::You && u == snap.uid)
                     .map(|(_, _, a)| a);
@@ -3326,9 +3409,11 @@ fn sync_core_hud_and_overlays(
                         spilled,
                     } => {
                         if !pb.you.is_empty() && !pb.enemy.is_empty() {
-                            let (epos, _, _) = combat_card_pose(pb, CombatSide::Enemy, 0);
-                            let (ypos, _, _) = combat_card_pose(pb, CombatSide::You, 0);
-                            let seam_y = (epos.y + ypos.y) * 0.5;
+                            let (epos, ez, esc) = combat_card_pose(pb, CombatSide::Enemy, 0);
+                            let (ypos, yz, ysc) = combat_card_pose(pb, CombatSide::You, 0);
+                            let enemy_bottom = epos.y + card_screen_half_h(esc, ez);
+                            let you_top = ypos.y - card_screen_half_h(ysc, yz);
+                            let seam_y = (enemy_bottom + you_top) * 0.5;
                             let badge_txt = match extra_side {
                                 Some(CombatSide::You) if *spilled => {
                                     format!("▲ ★ EXTRA STRIKE -{you_dmg} · SPILL!")
@@ -3345,7 +3430,7 @@ fn sync_core_hud_and_overlays(
                                 Node {
                                     position_type: PositionType::Absolute,
                                     left: Val::Px(epos.x - 108.0),
-                                    top: Val::Px(seam_y - 16.0),
+                                    top: Val::Px(seam_y - 15.0),
                                     width: Val::Px(216.0),
                                     padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
                                     justify_content: JustifyContent::Center,
@@ -3735,7 +3820,12 @@ fn sync_core_hud_and_overlays(
                 } else {
                     "RUN ENDED — 0 LIVES REMAINING"
                 };
+                let summary = format!(
+                    "Round {round} / {CORE_MAX_ROUNDS}  ·  {}W – {}D – {}L  ·  Champion: {}",
+                    session.run.wins, session.run.draws, session.run.losses, champ.title
+                );
                 spawn_sym_text(card, heading, &fonts, 26.0, BRASS_HI, true);
+                spawn_sym_text(card, &summary, &fonts, 16.0, PARCHMENT, false);
                 spawn_action_btn(
                     card,
                     &fonts,
@@ -3760,6 +3850,9 @@ struct CoreWalkRunner {
     output_dir: PathBuf,
     step: usize,
     wait: u32,
+    frame_dts_ms: Vec<f32>,
+    warmup_frames: u32,
+    held_discover: Option<crate::core_run::PendingDiscover>,
 }
 
 impl CoreWalkRunner {
@@ -3769,28 +3862,110 @@ impl CoreWalkRunner {
             output_dir,
             step: 0,
             wait: 36,
+            frame_dts_ms: Vec::with_capacity(512),
+            warmup_frames: 12,
+            held_discover: None,
         }
+    }
+
+    fn write_telemetry(&self) {
+        let mut sorted = self.frame_dts_ms.clone();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        let total_frames = sorted.len();
+        // Steady-state frames exclude one-off PNG readback/bake spikes (> 50ms) so Metal render
+        // cadence (~60 FPS / 16.67 ms vsync) is clearly separated from screenshot disk I/O.
+        let steady: Vec<f32> = sorted.iter().copied().filter(|&ms| ms <= 50.0).collect();
+        let steady_n = steady.len().max(1);
+        let steady_avg_ms: f32 = steady.iter().sum::<f32>() / steady_n as f32;
+        let steady_fps = if steady_avg_ms > 0.0 {
+            1000.0 / steady_avg_ms
+        } else {
+            0.0
+        };
+        let p50_ms = sorted
+            .get(total_frames / 2)
+            .copied()
+            .unwrap_or(0.0);
+        let p95_steady_ms = steady
+            .get(((steady.len() as f32 * 0.95) as usize).min(steady.len().saturating_sub(1)))
+            .copied()
+            .unwrap_or(0.0);
+        let min_ms = sorted.first().copied().unwrap_or(0.0);
+
+        let json = format!(
+            "{{\n  \"total_frames\": {total_frames},\n  \"steady_frames\": {},\n  \"steady_avg_ms\": {steady_avg_ms:.2},\n  \"steady_avg_fps\": {steady_fps:.1},\n  \"p50_ms\": {p50_ms:.2},\n  \"p95_steady_ms\": {p95_steady_ms:.2},\n  \"min_ms\": {min_ms:.2}\n}}\n",
+            steady.len()
+        );
+        let _ = std::fs::write(self.output_dir.join("telemetry.json"), &json);
+        info!(
+            "CORE_WALK_TELEMETRY frames={total_frames} steady={} steady_avg_fps={steady_fps:.1} steady_avg_ms={steady_avg_ms:.2} p50_ms={p50_ms:.2} p95_steady_ms={p95_steady_ms:.2}",
+            steady.len()
+        );
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn drive_core_walk(
     mut commands: Commands,
     mut runner: ResMut<CoreWalkRunner>,
     mut session: ResMut<CoreSession>,
+    art: Res<CardArtEngine>,
+    mut images: ResMut<Assets<Image>>,
+    time: Res<Time>,
     mut exit: MessageWriter<AppExit>,
 ) {
+    if runner.warmup_frames > 0 {
+        runner.warmup_frames -= 1;
+    } else {
+        let dt_ms = time.delta_secs() * 1000.0;
+        if dt_ms > 0.0 && dt_ms < 5000.0 {
+            runner.frame_dts_ms.push(dt_ms);
+        }
+    }
+
     if runner.wait > 0 {
         runner.wait -= 1;
         return;
     }
 
     match runner.step {
-        // Step 0: Fresh Round 1 Prep/Shop — buy slot 0 into Hand, deploy to Slot 1, then shoot!
+        // State 1: Shop / Prep — 5-card Tier III Shop, full 5-slot lineup with tucked ◈ Unit Auras
+        // & ✦ ARMOR team flank, full 8-slot fanned Hand, Gold/Round/Lives HUD.
         0 => {
-            let _ = session.run.buy(0);
-            if !session.run.hand.is_empty() {
-                let _ = session.run.deploy_from_hand(0, None);
+            session.run.jump_to_round(6);
+            session.run.board.clear();
+            session.run.hand.clear();
+
+            let mut knight = session.run.alloc_unit("knight", false);
+            knight.shop_auras.add(UnitAuraKind::Shield, 2);
+            let mut squire = session.run.alloc_unit("squire", false);
+            squire.shop_auras.add(UnitAuraKind::Thorns, 1);
+            let captain = session.run.alloc_unit("captain", false);
+            let druid = session.run.alloc_unit("druid", false);
+            let bm = session.run.alloc_unit("beastmaster", false);
+
+            session.run.board.push(knight);
+            session.run.board.push(squire);
+            session.run.board.push(captain);
+            session.run.board.push(druid);
+            session.run.board.push(bm);
+
+            for cid in [
+                "archer",
+                "dual_wielder",
+                "hexer",
+                "bannerman",
+                "dragon_egg",
+                "cultist",
+                "reaper",
+                "mimic",
+            ] {
+                let u = session.run.alloc_unit(cid, false);
+                session.run.hand.push(u);
             }
+            session.set_toast(
+                "Round 6 Prep · 5-Card Shop · 5-Slot Lineup · 8/8 Fanned Hand · Tucked ◈ Auras",
+            );
             session.mark_dirty();
             runner.step = 1;
             runner.wait = 24;
@@ -3798,35 +3973,39 @@ fn drive_core_walk(
         1 => {
             commands
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(runner.output_dir.join("prep_shop.png")));
+                .observe(save_to_disk(runner.output_dir.join("01_prep_shop.png")));
             runner.step = 2;
             runner.wait = 10;
         }
-        // Step 2: Open Today's Champion slide-down overlay over live Shop -> shoot!
+
+        // State 2: Today's Champion Slide-Down Overlay visibly hovering over the intact live Shop.
         2 => {
             session.champion_overlay_open = true;
             session.ui_dirty = true;
             runner.step = 3;
-            runner.wait = 22;
+            runner.wait = 20;
         }
         3 => {
             commands
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(runner.output_dir.join("champion_overlay.png")));
+                .observe(save_to_disk(runner.output_dir.join("02_champion_overlay.png")));
             runner.step = 4;
             runner.wait = 10;
         }
-        // Step 4: Close Champion overlay, stage curated resonant pair (Knight + Archer -> Vanguard),
-        // graft Archer onto Knight, test Free Ungraft (0g) & re-graft, add Squire & Druid for shop auras!
+
+        // State 3a: Unified Dual-Border Grafted Card (`Knight ◆ I ◆ Archer` with Host portrait,
+        // FusionSeam, summed stats, tinted grafted clause, tucked ◈ SHIELD ×2, Dormant ◇ Vanguard crest).
         4 => {
             session.champion_overlay_open = false;
+            session.run.jump_to_round(1);
             session.run.board.clear();
             session.run.hand.clear();
+
             let mut knight = session.run.alloc_unit("knight", false);
             knight.shop_auras.add(UnitAuraKind::Shield, 2);
-            let archer = session.run.alloc_unit("archer", false);
             let squire = session.run.alloc_unit("squire", false);
             let druid = session.run.alloc_unit("druid", false);
+            let archer = session.run.alloc_unit("archer", false);
             let dw = session.run.alloc_unit("dual_wielder", false);
             let hexer = session.run.alloc_unit("hexer", false);
 
@@ -3837,21 +4016,13 @@ fn drive_core_walk(
             session.run.hand.push(dw);
             session.run.hand.push(hexer);
 
-            // Graft Archer onto Knight -> Free Ungraft -> Re-graft cleanly!
-            session.run.graft_from_hand(0, 0).expect("walk graft");
-            session.run.ungraft_board(0).expect("walk free ungraft");
-            let archer_idx = session
-                .run
-                .hand
-                .iter()
-                .position(|u| u.card_id == "archer")
-                .expect("archer returned to hand");
-            session
-                .run
-                .graft_from_hand(archer_idx, 0)
-                .expect("walk re-graft");
+            session.run.graft_from_hand(0, 0).expect("walk graft Knight+Archer");
+            // Run End-of-Shop so Squire gives +3 PWR & Druid gives ◈ Thorns ×1 permanently onto Host!
+            session.run.resolve_end_of_shop();
             session.selected = Some(Selection::Board(0));
-            session.set_toast("Grafted Knight ◆ I ◆ Archer (0g) · Ungraft & Re-graft verified!");
+            session.set_toast(
+                "Unified Grafted Card: Knight ◆ I ◆ Archer (0g) · Both Ideas Active · ◇ Vanguard",
+            );
             session.mark_dirty();
             runner.step = 5;
             runner.wait = 24;
@@ -3859,41 +4030,158 @@ fn drive_core_walk(
         5 => {
             commands
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(runner.output_dir.join("grafted_card.png")));
+                .observe(save_to_disk(runner.output_dir.join("03_grafted_card.png")));
             runner.step = 6;
             runner.wait = 10;
         }
-        // Step 6: Stage full 5-unit board with Beastmaster (5 -> 6+ combat slot expansion!),
-        // Captain (✦ ARMOR), Knight×Archer (curated pair charging for True Fusion!), Dual Wielder,
-        // and Squire, jump to Round 5, start Queue Clash & step to a 6+ slot Vertical Slot-1 Clash!
+
+        // State 4: Explicit `0g` Ungraft — clean split back to Host on board (retaining Squire's
+        // permanent +3 PWR shop buff & ◈ Shield ×2) + Graft (`Archer`) returned cleanly to Hand!
         6 => {
-            session.run.jump_to_round(5);
-            let mut knight_archer = session.run.board.remove(0);
-            knight_archer.bonus_pwr += 2;
-            knight_archer.bonus_hp += 4;
+            let gold_before = session.run.gold;
+            session.run.ungraft_board(0).expect("walk free ungraft");
+            assert_eq!(session.run.gold, gold_before, "Ungraft must cost 0g");
+            assert!(
+                !session.run.board[0].is_grafted(),
+                "Host Knight must be cleanly ungrafted on Board"
+            );
+            assert!(
+                session.run.board[0].bonus_pwr >= 3,
+                "Permanent Squire shop buff (+3 PWR) must remain on Host Knight after Ungraft"
+            );
+            assert!(
+                session.run.hand.iter().any(|u| u.card_id == "archer"),
+                "Graft Archer must return cleanly to Hand"
+            );
+            session.selected = Some(Selection::Board(0));
+            session.set_toast(
+                "Ungrafted cleanly (0g) · Host Knight kept +3 PWR & ◈ Shield ×2 · Archer returned to Hand",
+            );
+            session.mark_dirty();
+            runner.step = 7;
+            runner.wait = 24;
+        }
+        7 => {
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(runner.output_dir.join("04_ungraft_split.png")));
+            runner.step = 8;
+            runner.wait = 10;
+        }
+
+        // State 5: Golden ★ Triple + Tier+1 Discover Pick-1-of-3 Overlay!
+        8 => {
+            session.selected = None;
+            session.run.jump_to_round(3);
             session.run.board.clear();
             session.run.hand.clear();
 
+            let k = session.run.alloc_unit("knight", false);
+            let dw1 = session.run.alloc_unit("dual_wielder", false);
+            let dw2 = session.run.alloc_unit("dual_wielder", false);
+            let sq = session.run.alloc_unit("squire", false);
+            session.run.board.push(k);
+            session.run.board.push(dw1);
+            session.run.board.push(sq);
+            session.run.hand.push(dw2);
+            session.run.shop[0] = Some(crate::core_run::ShopOffer {
+                card_id: "dual_wielder".into(),
+                frozen: false,
+            });
+            session.run.gold = 10;
+            session.run.buy(0).expect("buy 3rd Dual Wielder for Golden Triple");
+            assert!(
+                session.run.board[1].golden,
+                "3rd copy must merge into radiant 24k Golden ★ Dual Wielder on Board"
+            );
+            assert!(
+                !session.run.pending_discovers.is_empty(),
+                "Golden Triple must queue Tier+1 Discover"
+            );
+            session.set_toast(
+                "★ Golden Triple (Dual Wielder: Strikes 3 times) + Free Tier II Discover!",
+            );
+            session.mark_dirty();
+            runner.step = 9;
+            runner.wait = 24;
+        }
+        9 => {
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(
+                    runner.output_dir.join("05_golden_triple_discover.png"),
+                ));
+            runner.step = 10;
+            runner.wait = 10;
+        }
+
+        // State 7a & 7b: Stage full 5-unit board (Knight×Archer charging for Vanguard, Captain,
+        // Golden Dual Wielder, Bannerman, Beastmaster) -> Round 5 Queue Clash with 6+ combat slots!
+        10 => {
+            session.run.pick_discover(0).expect("pick Golden Triple discover");
+            session.run.jump_to_round(5);
+            session.run.board.clear();
+            session.run.hand.clear();
+
+            let mut knight = session.run.alloc_unit("knight", false);
+            knight.shop_auras.add(UnitAuraKind::Shield, 2);
+            knight.bonus_pwr += 2;
+            knight.bonus_hp += 4;
+            let archer = session.run.alloc_unit("archer", false);
             let captain = session.run.alloc_unit("captain", false);
-            let dw = session.run.alloc_unit("dual_wielder", false);
+            let mut dw = session.run.alloc_unit("dual_wielder", false);
+            dw.golden = true;
             let bannerman = session.run.alloc_unit("bannerman", false);
             let bm = session.run.alloc_unit("beastmaster", false);
 
-            session.run.board.push(knight_archer);
+            session.run.board.push(knight);
             session.run.board.push(captain);
             session.run.board.push(dw);
             session.run.board.push(bannerman);
             session.run.board.push(bm);
+            session.run.hand.push(archer);
+            session
+                .run
+                .graft_from_hand(0, 0)
+                .expect("graft Archer onto Knight before battle");
 
             session.start_combat();
-            // Step combat until You board has expanded to >= 6 combat slots AND a FrontClash lunge is active!
+            // Advance to a Start-of-Turn Backline Beat (Archer projectile or Beastmaster 6-slot Wolf summon)
             if let Some(pb) = session.playback.as_mut() {
-                let mut saw_six_slots = false;
+                for _ in 0..50 {
+                    if !pb.step_one_event() {
+                        break;
+                    }
+                    if matches!(
+                        pb.active_beat,
+                        Some(CombatVisualBeat::Projectile { .. })
+                            | Some(CombatVisualBeat::SummonPop { .. })
+                    ) {
+                        break;
+                    }
+                }
+            }
+            session.mark_dirty();
+            runner.step = 11;
+            runner.wait = 24;
+        }
+        11 => {
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(runner.output_dir.join("06_backline_beats.png")));
+            runner.step = 12;
+            runner.wait = 10;
+        }
+
+        // Advance same fight to 6+ combat slots + active Vertical Slot-1 Clash lunge!
+        12 => {
+            if let Some(pb) = session.playback.as_mut() {
+                let mut saw_six_slots = pb.you.len() >= 6 || pb.enemy.len() >= 6;
                 for _ in 0..80 {
                     if !pb.step_one_event() {
                         break;
                     }
-                    if pb.you.len() >= 6 {
+                    if pb.you.len() >= 6 || pb.enemy.len() >= 6 {
                         saw_six_slots = true;
                     }
                     if saw_six_slots && pb.clash_lunge > 0.0 {
@@ -3902,38 +4190,31 @@ fn drive_core_walk(
                 }
             }
             session.mark_dirty();
-            runner.step = 7;
+            runner.step = 13;
             runner.wait = 24;
         }
-        7 => {
+        13 => {
             commands
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(runner.output_dir.join("vertical_clash.png")));
-            runner.step = 8;
+                .observe(save_to_disk(runner.output_dir.join("07_vertical_clash.png")));
+            runner.step = 14;
             runner.wait = 10;
         }
-        // Step 8: Finish battle -> Knight×Archer Fusion Crest is NOW LIT (`★ FUSE · Vanguard`)!
-        // Also stage a Golden ★ card in Prep + simulate live Drag-to-Graft Preview (GlobalZIndex above drag ghost)
-        // to visually verify Lit Fusion Crest, Golden ★ foil sheen, and Drag-to-Graft preview in one crisp frame!
-        8 => {
+
+        // State 3b: Finish battle -> Knight×Archer Fusion Crest is NOW LIT (`★ Evolve Vanguard`),
+        // Golden ★ Dual Wielder on Board, plus live Drag-to-Graft preview (`Dual Wielder ◆ Beastmaster -> Pack Leader`)!
+        14 => {
             session.finish_combat();
             assert!(
                 matches!(session.run.fusion_crest(0), FusionCrest::Ready { .. }),
                 "Knight × Archer must be FusionCrest::Ready after 1 battle together"
             );
-            // Make Slot 2 (`Dual Wielder`) Golden ★ for up-close Prep Golden foil inspection,
-            // and put a `Hexer` in Hand dragged over Slot 4 (`Beastmaster`) or `Knight` / `Archer`
-            // — even better, put `Bannerman` in Hand dragged over ungrafted `Dual Wielder` or `Captain`!
-            if let Some(dw) = session.run.board.get_mut(2) {
-                dw.golden = true;
-            }
-            let drag_partner = session.run.alloc_unit("hexer", false);
-            session.run.hand.clear();
-            session.run.hand.push(drag_partner);
-            // Drag Hexer (Hand 0) over Slot 3 (`Bannerman`) — or Slot 4 (`Beastmaster`) — let's drag over Slot 3 (`Bannerman`)
-            // Wait: `Dual Wielder` + `Beastmaster` = `Pack Leader` (resonant pair!). Let's drag `Dual Wielder` over `Beastmaster` (Slot 4)!
+            let hexer = session.run.alloc_unit("hexer", false);
             let dw_hand = session.run.alloc_unit("dual_wielder", false);
+            session.run.hand.clear();
+            session.run.hand.push(hexer);
             session.run.hand.push(dw_hand);
+
             let target_pos = Vec2::new(PREP_XS[4], YOU_ROW_Y);
             session.cursor_design = target_pos + Vec2::new(26.0, 24.0);
             session.drag = Some(DragState {
@@ -3942,67 +4223,76 @@ fn drive_core_walk(
                 active: true,
             });
             session.drag_target = Some(DragTarget::BoardGraft(4));
-            session.set_toast("★ Lit Fusion Crest (Vanguard) · Golden ★ Foil · Live Drag-to-Graft Preview!");
+            session.set_toast(
+                "★ Lit Fusion Crest (Vanguard) · Golden ★ Foil · Live Drag-to-Graft Preview!",
+            );
             session.mark_dirty();
-            runner.step = 9;
+            runner.step = 15;
             runner.wait = 24;
         }
-        9 => {
+        15 => {
             commands
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(runner.output_dir.join("drag_graft_preview.png")));
-            runner.step = 10;
+                .observe(save_to_disk(
+                    runner.output_dir.join("08_drag_graft_preview.png"),
+                ));
+            runner.step = 16;
             runner.wait = 10;
         }
-        // Step 10: Clear drag preview, evolve Lit Knight×Archer into True Fusion `Vanguard`
-        // (+ Discover Pick-1-of-3 modal!) -> shoot!
-        10 => {
+
+        // State 6a: Trigger Lit Fusion Crest -> capture mid-flip 3D Y-axis rotation revealing bespoke Vanguard!
+        16 => {
             session.drag = None;
             session.drag_target = None;
-            session
-                .run
-                .evolve_true_fusion(0)
-                .expect("walk true fusion evolution");
-            session.set_toast("★ True Fusion Vanguard evolved + Discover Pick-1-of-3!");
+            session.trigger_true_fusion(0, &art, &mut images);
+            // Temporarily hold the Discover modal so Slot 1's 3D Y-axis flip is 100% visible on the table!
+            runner.held_discover = session.run.pending_discovers.pop_front();
+            if let Some(flip) = session.fusion_flip.as_mut() {
+                flip.elapsed = flip.duration * 0.74;
+            }
+            session.set_toast(
+                "★ 3D Y-Axis True Fusion Flip → Bespoke Vanguard (Fresh Graft Slot Open!)",
+            );
             session.mark_dirty();
-            runner.step = 11;
-            runner.wait = 24;
+            runner.step = 17;
+            runner.wait = 20;
         }
-        11 => {
+        17 => {
             commands
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(runner.output_dir.join("fusion_discover.png")));
-            runner.step = 12;
+                .observe(save_to_disk(runner.output_dir.join("09_fusion_flip.png")));
+            runner.step = 18;
             runner.wait = 10;
         }
-        // Step 12: Pick Discover reward, also exercise a Golden Triple cleanly, advance to Round 12
-        // Today's Visible Champion fight & step into the vertical clash -> shoot!
-        12 => {
-            session.run.pick_discover(0).expect("walk discover pick");
-            // Verify Golden Triple end-to-end inside the walk too
-            let d1 = session.run.alloc_unit("dual_wielder", false);
-            let d2 = session.run.alloc_unit("dual_wielder", false);
-            let d3 = session.run.alloc_unit("dual_wielder", false);
-            session.run.hand.clear();
-            session.run.hand.push(d1);
-            session.run.hand.push(d2);
-            session.run.shop[0] = Some(crate::core_run::ShopOffer {
-                card_id: d3.card_id.clone(),
-                frozen: false,
-            });
-            session.run.gold = 10;
-            session.run.buy(0).expect("buy 3rd Dual Wielder for Golden Triple");
-            assert!(
-                !session.run.pending_discovers.is_empty(),
-                "Golden Triple must queue Tier+1 Discover"
-            );
-            session
-                .run
-                .pick_discover(0)
-                .expect("pick Golden Triple Discover");
 
-            // Jump to Round 12 Champion fight with evolved Vanguard + strong team!
+        // State 6b: Complete flip & restore True Fusion Discover Pick-1-of-3 modal!
+        18 => {
+            session.fusion_flip = None;
+            if let Some(disc) = runner.held_discover.take() {
+                session.run.pending_discovers.push_front(disc);
+            }
+            session.set_toast("★ True Fusion Vanguard evolved + Tier II Discover Pick-1-of-3!");
+            session.mark_dirty();
+            runner.step = 19;
+            runner.wait = 20;
+        }
+        19 => {
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(runner.output_dir.join("10_fusion_discover.png")));
+            runner.step = 20;
+            runner.wait = 10;
+        }
+
+        // State 8a: Pick Discover, scale Round 12 champion-ready board, fight Round 12 Today's Champion!
+        20 => {
+            session.run.pick_discover(0).expect("walk fusion discover pick");
             session.run.jump_to_round(CORE_MAX_ROUNDS);
+            // Realistic late-game Round-12 shop scaling so our evolved Vanguard squad defeats Today's Champion!
+            for (i, u) in session.run.board.iter_mut().enumerate() {
+                u.bonus_pwr += 68 - (i as i32 * 4);
+                u.bonus_hp += 52 - (i as i32 * 3);
+            }
             session.start_combat();
             if let Some(pb) = session.playback.as_mut() {
                 for _ in 0..40 {
@@ -4015,17 +4305,47 @@ fn drive_core_walk(
                 }
             }
             session.mark_dirty();
-            runner.step = 13;
+            runner.step = 21;
             runner.wait = 24;
         }
-        13 => {
+        21 => {
             commands
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(runner.output_dir.join("round12_champion.png")));
-            runner.step = 14;
+                .observe(save_to_disk(
+                    runner.output_dir.join("11_round12_champion.png"),
+                ));
+            runner.step = 22;
+            runner.wait = 10;
+        }
+
+        // State 8b: Finish Round 12 Champion fight -> Run Resolution Victory Banner!
+        22 => {
+            if let Some(pb) = session.playback.as_mut() {
+                while !pb.finished {
+                    pb.step_one_event();
+                }
+            }
+            session.finish_combat();
+            assert_eq!(
+                session.stage,
+                CoreStage::RunOver,
+                "Round 12 Champion battle must transition to RunOver resolution"
+            );
+            session.mark_dirty();
+            runner.step = 23;
+            runner.wait = 20;
+        }
+        23 => {
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(
+                    runner.output_dir.join("12_run_resolution.png"),
+                ));
+            runner.step = 24;
             runner.wait = 12;
         }
         _ => {
+            runner.write_telemetry();
             exit.write(AppExit::Success);
         }
     }
@@ -4035,6 +4355,26 @@ fn drive_core_walk(
 mod tests {
     use super::*;
     use crate::core_cards::CoreCatalog;
+
+    fn dummy_snap(uid: u64, name: &str) -> CombatUnitSnapshot {
+        CombatUnitSnapshot {
+            uid,
+            source_id: uid,
+            card_id: "knight".into(),
+            name: name.into(),
+            graft_card_id: None,
+            graft_name: None,
+            primary: CardColor::Solar,
+            secondary: None,
+            golden: false,
+            pwr: 4,
+            hp: 6,
+            max_hp: 6,
+            auras: UnitAuras::ZERO,
+            is_token: false,
+            token_note: None,
+        }
+    }
 
     #[test]
     fn fusion_display_name_capitalizes_curated_and_fallback_ids() {
@@ -4046,20 +4386,66 @@ mod tests {
     }
 
     #[test]
+    fn vertical_clash_badge_stays_clear_of_both_slot1_cards_at_5_6_and_7_slots() {
+        for slot_count in [5usize, 6, 7] {
+            let you: Vec<CombatUnitSnapshot> = (0..slot_count)
+                .map(|i| dummy_snap(i as u64 + 1, "Vanguard"))
+                .collect();
+            let enemy: Vec<CombatUnitSnapshot> = (0..slot_count)
+                .map(|i| dummy_snap(i as u64 + 100, "Doombringer"))
+                .collect();
+            let pb = CombatPlaybackState {
+                opponent_label: "Test".into(),
+                is_champion: true,
+                report: CombatReport {
+                    outcome: CombatOutcome::Victory,
+                    turns: 1,
+                    events: Vec::new(),
+                    max_slots_reached: [slot_count, slot_count],
+                    survivors: [Vec::new(), Vec::new()],
+                    next_shop_bonus_gold: [0, 0],
+                    permanent_hp_gains: Vec::new(),
+                },
+                event_idx: 0,
+                beat_timer: 0.0,
+                current_turn: 1,
+                you,
+                enemy,
+                clash_lunge: 1.0,
+                extra_strike_side: None,
+                hit_flash_uids: Vec::new(),
+                active_beat: None,
+                callout: String::new(),
+                finished: false,
+            };
+
+            let (epos, ez, esc) = combat_card_pose(&pb, CombatSide::Enemy, 0);
+            let (ypos, yz, ysc) = combat_card_pose(&pb, CombatSide::You, 0);
+            let enemy_bottom = epos.y + card_screen_half_h(esc, ez);
+            let you_top = ypos.y - card_screen_half_h(ysc, yz);
+            let gap = you_top - enemy_bottom;
+            assert!(
+                gap >= 44.0,
+                "slot_count={slot_count}: vertical gap ({gap:.1}px) between lunging Slot-1 cards must leave room for the 30px ★ CLASH badge without touching either card header/body"
+            );
+        }
+    }
+
+    #[test]
     fn combat_aura_chip_anchoring_avoids_clash_seam_and_tracks_player_lunge() {
         let sc = 0.77;
-        let enemy_y = TOP_ROW_Y + 76.0;
-        let you_y = YOU_ROW_Y - 84.0;
-        let enemy_chip_y = combat_aura_chip_y(CombatSide::Enemy, 0, enemy_y, sc, 1.0);
-        let you_chip_y = combat_aura_chip_y(CombatSide::You, 0, you_y, sc, 1.0);
+        let enemy_y = TOP_ROW_Y + 34.0;
+        let you_y = YOU_ROW_Y - 34.0;
+        let enemy_chip_y = combat_aura_chip_y(CombatSide::Enemy, 0, enemy_y, CLASH_Z, sc, 1.0);
+        let you_chip_y = combat_aura_chip_y(CombatSide::You, 0, you_y, CLASH_Z + 0.08, sc, 1.0);
 
         // Enemy Slot-1 lunging down puts its aura chips ABOVE the card, never on the clash seam
         assert!(
-            enemy_chip_y < enemy_y - LANE_H * 0.5 * sc,
-            "Enemy Slot-1 lunging aura chip ({enemy_chip_y}) must stay above card top"
+            enemy_chip_y < enemy_y - card_screen_half_h(sc, CLASH_Z),
+            "Enemy Slot-1 lunging aura chip ({enemy_chip_y}) must stay above perspective card top"
         );
-        // Player Slot-1 lunging up keeps its aura chips tucked directly underneath its bottom edge
-        let you_bottom = you_y + LANE_H * 0.5 * sc;
+        // Player Slot-1 lunging up keeps its aura chips tucked directly underneath its rendered bottom edge
+        let you_bottom = you_y + card_screen_half_h(sc, CLASH_Z + 0.08);
         assert!(
             (you_chip_y - you_bottom).abs() <= 10.0,
             "Player Slot-1 aura chip ({you_chip_y}) must stay tucked snugly under lunging bottom ({you_bottom})"
