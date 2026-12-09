@@ -68,12 +68,16 @@ const HAND_HOVER_SCALE: f32 = 1.12;
 const HAND_SPAN: f32 = 1180.0;
 
 const DRAG_THRESHOLD_PX: f32 = 10.0;
+const FUSION_FLIP_DURATION: f32 = 0.65;
+const SELL_ZONE_RECT: (f32, f32, f32, f32) = (1650.0, 910.0, 1894.0, 1050.0);
 
 const BRASS: Color = Color::srgb(0.88, 0.74, 0.44);
 const BRASS_HI: Color = Color::srgb(0.98, 0.86, 0.56);
 const BRASS_DIM: Color = Color::srgba(0.80, 0.65, 0.37, 0.45);
 const PARCHMENT: Color = Color::srgb(0.94, 0.90, 0.82);
 const MUTED: Color = Color::srgba(0.86, 0.80, 0.69, 0.68);
+const DISABLED_BG: Color = Color::srgba(0.10, 0.085, 0.075, 0.72);
+const DISABLED_TEXT: Color = Color::srgba(0.62, 0.57, 0.50, 0.62);
 const CRIMSON: Color = Color::srgb(0.88, 0.30, 0.25);
 const EMERALD: Color = Color::srgb(0.30, 0.80, 0.50);
 const COBALT: Color = Color::srgb(0.34, 0.68, 0.96);
@@ -82,6 +86,25 @@ const OVERLAY_BG: Color = Color::srgba(0.05, 0.04, 0.032, 0.96);
 const BTN_BG: Color = Color::srgba(0.12, 0.092, 0.066, 0.95);
 const BTN_PRIMARY_BG: Color = Color::srgba(0.28, 0.20, 0.09, 0.98);
 const BTN_FUSE_BG: Color = Color::srgba(0.36, 0.25, 0.08, 0.99);
+
+/// Returns a properly capitalized display name for any card or curated fusion id
+/// (e.g. `"vanguard"` → `"Vanguard"`, `"battle_mage"` → `"Battle Mage"`).
+pub(crate) fn fusion_display_name(catalog: &crate::core_cards::CoreCatalog, id: &str) -> String {
+    if let Some(def) = catalog.card(id) {
+        return def.name.clone();
+    }
+    id.split('_')
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
 // ---------------------------------------------------------------------------
 // Plugin & CLI Walk Config
@@ -123,7 +146,7 @@ impl Plugin for CoreTabletopPlugin {
 fn is_sym_glyph(c: char) -> bool {
     matches!(
         c,
-        '★' | '☆' | '◆' | '◇' | '◈' | '✦' | '♥' | '↳' | '▲' | '▼' | '◀' | '▶' | '×' | '❄'
+        '★' | '☆' | '◆' | '◇' | '◈' | '✦' | '♥' | '↳' | '▲' | '▼' | '◀' | '▶' | '×' | '❄' | '→'
     )
 }
 
@@ -228,6 +251,63 @@ fn combat_slot_layout(max_row_count: usize, idx: usize) -> (f32, f32) {
         _ => (285.0 + idx as f32 * 202.0, 0.70),
     }
 }
+
+/// Exact 1920×1080 center position, Z elevation, and scale of a combat card (shared by both 3D
+/// mesh placement and tucked `◈` Aura chip anchoring so chips stay glued to lunging Slot-1 cards).
+fn combat_card_pose(
+    pb: &CombatPlaybackState,
+    side: CombatSide,
+    idx: usize,
+) -> (Vec2, f32, f32) {
+    let max_len = pb.you.len().max(pb.enemy.len());
+    let (x, sc) = combat_slot_layout(max_len, idx);
+    match side {
+        CombatSide::Enemy => {
+            let lunge = if idx == 0 && pb.clash_lunge > 0.0 {
+                match pb.extra_strike_side {
+                    Some(CombatSide::You) => -14.0 * pb.clash_lunge,
+                    _ => 62.0 * pb.clash_lunge,
+                }
+            } else {
+                0.0
+            };
+            let z = if idx == 0 && pb.clash_lunge > 0.0 {
+                CLASH_Z
+            } else {
+                REST_Z
+            };
+            (Vec2::new(x, TOP_ROW_Y + lunge), z, sc)
+        }
+        CombatSide::You => {
+            let lunge = if idx == 0 && pb.clash_lunge > 0.0 {
+                match pb.extra_strike_side {
+                    Some(CombatSide::Enemy) => 14.0 * pb.clash_lunge,
+                    _ => -68.0 * pb.clash_lunge,
+                }
+            } else {
+                0.0
+            };
+            let z = if idx == 0 && pb.clash_lunge > 0.0 {
+                CLASH_Z + 0.08
+            } else {
+                REST_Z
+            };
+            (Vec2::new(x, YOU_ROW_Y + lunge), z, sc)
+        }
+    }
+}
+
+/// Computes the vertical Y anchor (design px) for a combat card's tucked `◈` Aura chip row.
+/// Player cards always tuck snugly underneath their actual rendered bottom edge (riding up with
+/// Slot-1 lunge); Enemy Slot-1 lunging downward tucks above its top edge to stay clear of the clash seam.
+fn combat_aura_chip_y(side: CombatSide, idx: usize, card_y: f32, scale: f32, clash_lunge: f32) -> f32 {
+    let half_h = LANE_H * 0.5 * scale;
+    if side == CombatSide::Enemy && idx == 0 && clash_lunge > 0.1 {
+        (card_y - half_h - 30.0).max(66.0)
+    } else {
+        card_y + half_h + 6.0
+    }
+}
 fn hand_slot_layout(count: usize, idx: usize) -> (Vec2, f32, f32) {
     if count == 0 {
         return (Vec2::new(HAND_CENTER_X, HAND_BASE_Y), 0.0, HAND_SCALE);
@@ -279,6 +359,39 @@ struct DragState {
 }
 
 #[derive(Debug, Clone)]
+enum CombatVisualBeat {
+    Projectile {
+        source_side: CombatSide,
+        source_uid: u64,
+        target_side: CombatSide,
+        target_uid: u64,
+        label: String,
+        damage: i32,
+    },
+    SummonPop {
+        side: CombatSide,
+        uid: u64,
+        name: String,
+    },
+    BuffPulse {
+        side: CombatSide,
+        uid: u64,
+        text: String,
+    },
+    AuraPulse {
+        side: CombatSide,
+        uid: u64,
+        aura: UnitAuraKind,
+    },
+    ClashImpact {
+        you_dmg: i32,
+        enemy_dmg: i32,
+        extra_side: Option<CombatSide>,
+        spilled: bool,
+    },
+}
+
+#[derive(Debug, Clone)]
 struct CombatPlaybackState {
     opponent_label: String,
     is_champion: bool,
@@ -290,6 +403,8 @@ struct CombatPlaybackState {
     enemy: Vec<CombatUnitSnapshot>,
     clash_lunge: f32,
     extra_strike_side: Option<CombatSide>,
+    hit_flash_uids: Vec<u64>,
+    active_beat: Option<CombatVisualBeat>,
     callout: String,
     finished: bool,
 }
@@ -311,6 +426,8 @@ impl CombatPlaybackState {
             enemy,
             clash_lunge: 0.0,
             extra_strike_side: None,
+            hit_flash_uids: Vec::new(),
+            active_beat: None,
             callout: format!("Round {round} — Queue Clash!"),
             finished: false,
         }
@@ -322,12 +439,16 @@ impl CombatPlaybackState {
             self.finished = true;
             self.clash_lunge = 0.0;
             self.extra_strike_side = None;
+            self.hit_flash_uids.clear();
+            self.active_beat = None;
             return false;
         }
         let ev = self.report.events[self.event_idx].clone();
         self.event_idx += 1;
         self.clash_lunge = 0.0;
         self.extra_strike_side = None;
+        self.hit_flash_uids.clear();
+        self.active_beat = None;
 
         match ev {
             CombatEvent::BattleStart { you, enemy } => {
@@ -353,6 +474,11 @@ impl CombatPlaybackState {
                         UnitAuraKind::Hex => u.auras.hex = total_charges,
                     }
                     self.callout = format!("{} gained ◈ {} ×{total_charges}", u.name, aura.name());
+                    self.active_beat = Some(CombatVisualBeat::AuraPulse {
+                        side,
+                        uid: target_uid,
+                        aura,
+                    });
                 }
             }
             CombatEvent::AuraTriggered {
@@ -369,6 +495,11 @@ impl CombatPlaybackState {
                         UnitAuraKind::Hex => u.auras.hex = remaining_charges,
                     }
                     self.callout = format!("◈ {} triggered on {}", aura.name(), u.name);
+                    self.active_beat = Some(CombatVisualBeat::AuraPulse {
+                        side,
+                        uid: target_uid,
+                        aura,
+                    });
                 }
             }
             CombatEvent::TeamAuraTriggered { side, aura, amount } => {
@@ -391,16 +522,30 @@ impl CombatPlaybackState {
                         u.max_hp = new_hp;
                     }
                     self.callout = format!("{} +{pwr_delta}/+{hp_delta}", u.name);
+                    self.active_beat = Some(CombatVisualBeat::BuffPulse {
+                        side,
+                        uid: target_uid,
+                        text: format!("+{pwr_delta}/+{hp_delta}"),
+                    });
                 }
             }
             CombatEvent::FrontClash {
                 turn,
+                you_uid,
+                enemy_uid,
                 you_raw_dmg,
                 enemy_raw_dmg,
-                ..
             } => {
                 self.current_turn = turn;
                 self.clash_lunge = 1.0;
+                self.hit_flash_uids.push(you_uid);
+                self.hit_flash_uids.push(enemy_uid);
+                self.active_beat = Some(CombatVisualBeat::ClashImpact {
+                    you_dmg: you_raw_dmg,
+                    enemy_dmg: enemy_raw_dmg,
+                    extra_side: None,
+                    spilled: false,
+                });
                 self.callout = format!(
                     "Turn {turn} · Vertical Slot-1 Clash ({you_raw_dmg} vs {enemy_raw_dmg})"
                 );
@@ -408,20 +553,48 @@ impl CombatPlaybackState {
             CombatEvent::ExtraStrike {
                 turn,
                 side,
+                target_uid,
                 strike_number,
                 raw_dmg,
                 spilled,
                 ..
             } => {
                 self.current_turn = turn;
-                self.clash_lunge = 0.85;
+                self.clash_lunge = 0.88;
                 self.extra_strike_side = Some(side);
+                self.hit_flash_uids.push(target_uid);
+                let (you_dmg, enemy_dmg) = match side {
+                    CombatSide::You => (raw_dmg, 0),
+                    CombatSide::Enemy => (0, raw_dmg),
+                };
+                self.active_beat = Some(CombatVisualBeat::ClashImpact {
+                    you_dmg,
+                    enemy_dmg,
+                    extra_side: Some(side),
+                    spilled,
+                });
                 let spill_tag = if spilled { " · SPILL!" } else { "" };
                 self.callout =
                     format!("★ Strike #{strike_number} ({raw_dmg} dmg{spill_tag})");
             }
-            CombatEvent::AbilityShot { label, damage, .. } => {
+            CombatEvent::AbilityShot {
+                side: source_side,
+                source_uid,
+                target_side,
+                target_uid,
+                label,
+                damage,
+            } => {
+                self.hit_flash_uids.push(target_uid);
                 self.callout = format!("{label}: {damage} dmg");
+                self.active_beat = Some(CombatVisualBeat::Projectile {
+                    source_side,
+                    source_uid,
+                    target_side,
+                    target_uid,
+                    label,
+                    damage,
+                });
             }
             CombatEvent::Damage {
                 target_side,
@@ -433,7 +606,9 @@ impl CombatPlaybackState {
                 let board = self.board_mut(target_side);
                 if let Some(u) = board.iter_mut().find(|u| u.uid == target_uid) {
                     u.hp = remaining_hp;
-                    self.callout = format!("{} took -{amount} dmg", u.name);
+                    let uname = u.name.clone();
+                    self.callout = format!("{uname} took -{amount} dmg");
+                    self.hit_flash_uids.push(target_uid);
                 }
             }
             CombatEvent::Heal {
@@ -449,6 +624,11 @@ impl CombatPlaybackState {
                         u.max_hp = new_hp;
                     }
                     self.callout = format!("{} stole +{amount} HP", u.name);
+                    self.active_beat = Some(CombatVisualBeat::BuffPulse {
+                        side,
+                        uid: target_uid,
+                        text: format!("+{amount} HP"),
+                    });
                 }
             }
             CombatEvent::UnitSummoned {
@@ -458,17 +638,20 @@ impl CombatPlaybackState {
                 board_len,
             } => {
                 let name = unit.name.clone();
+                let uid = unit.uid;
                 let board = self.board_mut(side);
                 let idx = slot.min(board.len());
                 board.insert(idx, unit);
                 self.callout =
                     format!("Summoned {name} ({board_len}/{MAX_COMBAT_SLOTS} Combat Slots)");
+                self.active_beat = Some(CombatVisualBeat::SummonPop { side, uid, name });
             }
             CombatEvent::UnitDied { side, uid, name, .. } => {
                 let board = self.board_mut(side);
                 if let Some(u) = board.iter_mut().find(|u| u.uid == uid) {
                     u.hp = 0;
                 }
+                self.hit_flash_uids.push(uid);
                 self.callout = format!("{name} fell!");
             }
             CombatEvent::BoardSlide { side, order } => {
@@ -504,6 +687,14 @@ impl CombatPlaybackState {
             }
         }
         true
+    }
+
+    fn unit_index(&self, side: CombatSide, uid: u64) -> Option<usize> {
+        let board = match side {
+            CombatSide::You => &self.you,
+            CombatSide::Enemy => &self.enemy,
+        };
+        board.iter().position(|u| u.uid == uid)
     }
 
     fn board_mut(&mut self, side: CombatSide) -> &mut Vec<CombatUnitSnapshot> {
@@ -553,18 +744,56 @@ impl CombatPlaybackState {
 #[derive(Component)]
 struct CoreCamera;
 
+/// Tagged on the 5 recessed Prep sockets so they smoothly fade out during Queue Clash combat
+/// (avoiding misalignment under 6–7 compacted combat cards) and light up on drag targets.
+#[derive(Component)]
+struct CorePrepSocket(usize);
+
+/// Stable identity key for persistent 3D card meshes so combat slides, 5→7 compaction,
+/// summon pops, and 3D Y-axis True Fusion flips animate smoothly instead of respawning.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum CardEntityKey {
+    Shop(usize, String),
+    RunUnit(u64),
+    CombatUnit(CombatSide, u64),
+}
+
 #[derive(Component)]
 struct CoreCardMesh {
+    key: CardEntityKey,
     zone: CardZone,
     target_pos: Vec2,
     target_z: f32,
     target_scale: f32,
     target_rot_z: f32,
+    is_dual: bool,
+    is_golden: bool,
+    fusion_ready: bool,
+    hit_flash: f32,
+    dying: bool,
     shadow_ent: Entity,
 }
 
 #[derive(Component)]
 struct CoreCardShadow;
+
+/// Active 3D Y-axis flip animation when evolving a Ready grafted pair into a bespoke True Fusion.
+#[derive(Debug, Clone)]
+struct FusionFlipAnim {
+    unit_id: u64,
+    elapsed: f32,
+    duration: f32,
+    post_tex: Handle<Image>,
+    swapped: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DragTarget {
+    BoardGraft(usize),
+    BoardAlreadyGrafted(usize),
+    BoardDeploy,
+    SellZone,
+}
 
 #[derive(Component)]
 struct CoreHudRoot;
@@ -611,7 +840,7 @@ struct CoreFaceKey {
     pwr: i32,
     hp: i32,
     golden: bool,
-    fusion_ready: Option<bool>,
+    fusion_crest: Option<(bool, String)>,
     is_token: bool,
     token_note: Option<String>,
 }
@@ -621,10 +850,13 @@ struct CoreSession {
     run: CoreRunState,
     stage: CoreStage,
     champion_overlay_open: bool,
+    champ_slide: f32,
     selected: Option<Selection>,
     hovered: Option<CardZone>,
     drag: Option<DragState>,
+    drag_target: Option<DragTarget>,
     cursor_design: Vec2,
+    fusion_flip: Option<FusionFlipAnim>,
     playback: Option<CombatPlaybackState>,
     face_cache: HashMap<CoreFaceKey, Handle<Image>>,
     toast: Option<(String, f32)>,
@@ -638,10 +870,13 @@ impl CoreSession {
             run: CoreRunState::new(seed),
             stage: CoreStage::Prep,
             champion_overlay_open: false,
+            champ_slide: 0.0,
             selected: None,
             hovered: None,
             drag: None,
+            drag_target: None,
             cursor_design: Vec2::new(DESIGN_W * 0.5, DESIGN_H * 0.5),
+            fusion_flip: None,
             playback: None,
             face_cache: HashMap::new(),
             toast: Some((
@@ -651,6 +886,37 @@ impl CoreSession {
             )),
             cards_dirty: true,
             ui_dirty: true,
+        }
+    }
+
+    /// Triggers an irreversible True Fusion evolution at `board_idx` and queues the 3D Y-axis flip!
+    fn trigger_true_fusion(
+        &mut self,
+        board_idx: usize,
+        art: &CardArtEngine,
+        images: &mut Assets<Image>,
+    ) {
+        let pre_unit_id = self.run.board.get(board_idx).map(|u| u.id);
+        match self.run.evolve_true_fusion(board_idx) {
+            Ok(fid) => {
+                let fname = fusion_display_name(&self.run.catalog, &fid);
+                if let (Some(uid), Some(new_unit)) = (pre_unit_id, self.run.board.get(board_idx).cloned()) {
+                    let post_tex =
+                        self.face_for_run_unit(&new_unit, &FusionCrest::None, art, images);
+                    // Preserve unit id continuity across the 3D Y-axis flip if evolve allocated a new id
+                    self.fusion_flip = Some(FusionFlipAnim {
+                        unit_id: new_unit.id,
+                        elapsed: 0.0,
+                        duration: FUSION_FLIP_DURATION,
+                        post_tex,
+                        swapped: uid != new_unit.id,
+                    });
+                }
+                self.set_toast(format!("★ Evolved True Fusion: {fname}!"));
+                self.selected = None;
+                self.mark_dirty();
+            }
+            Err(e) => self.set_toast(format!("{e}")),
         }
     }
 
@@ -704,10 +970,14 @@ impl CoreSession {
         images: &mut Assets<Image>,
     ) -> Handle<Image> {
         let (pwr, hp) = unit.total_stats(&self.run.catalog);
-        let fusion_ready = match crest {
+        let fusion_crest = match crest {
             FusionCrest::None => None,
-            FusionCrest::Dormant { .. } => Some(false),
-            FusionCrest::Ready { .. } => Some(true),
+            FusionCrest::Dormant { fusion_id } => {
+                Some((false, fusion_display_name(&self.run.catalog, fusion_id)))
+            }
+            FusionCrest::Ready { fusion_id } => {
+                Some((true, fusion_display_name(&self.run.catalog, fusion_id)))
+            }
         };
         let key = CoreFaceKey {
             card_id: unit.card_id.clone(),
@@ -716,7 +986,7 @@ impl CoreSession {
             pwr,
             hp,
             golden: unit.golden,
-            fusion_ready,
+            fusion_crest: fusion_crest.clone(),
             is_token: false,
             token_note: None,
         };
@@ -734,8 +1004,9 @@ impl CoreSession {
                 .card(&g.card_id)
                 .map(|def| (def, g.golden))
         });
+        let crest_ref = fusion_crest.as_ref().map(|(r, name)| (*r, name.as_str()));
         let handle =
-            art.spawn_core_card_face(images, host, graft, pwr, hp, unit.golden, fusion_ready);
+            art.spawn_core_card_face(images, host, graft, pwr, hp, unit.golden, crest_ref);
         self.face_cache.insert(key, handle.clone());
         handle
     }
@@ -759,7 +1030,7 @@ impl CoreSession {
             pwr: def.base_pwr,
             hp: def.base_hp,
             golden: false,
-            fusion_ready: None,
+            fusion_crest: None,
             is_token: false,
             token_note: None,
         };
@@ -792,7 +1063,7 @@ impl CoreSession {
             pwr: snap.pwr,
             hp: snap.hp.max(0),
             golden: snap.golden,
-            fusion_ready: None,
+            fusion_crest: None,
             is_token: snap.is_token,
             token_note: snap.token_note.clone(),
         };
@@ -945,6 +1216,7 @@ fn setup_core_tabletop(
             Mesh3d(socket_mesh.clone()),
             MeshMaterial3d(mat),
             Transform::from_xyz(pos.x, pos.y, SOCKET_Z).with_scale(Vec3::splat(LANE_SCALE)),
+            CorePrepSocket(idx),
         ));
     }
 
@@ -1026,6 +1298,8 @@ fn cursor_to_design(window: &Window) -> Option<Vec2> {
 #[allow(clippy::too_many_arguments)]
 fn handle_core_buttons(
     mut session: ResMut<CoreSession>,
+    art: Res<CardArtEngine>,
+    mut images: ResMut<Assets<Image>>,
     q: Query<(&Interaction, &CoreActionButton), Changed<Interaction>>,
 ) {
     for (interaction, action) in &q {
@@ -1089,21 +1363,22 @@ fn handle_core_buttons(
                 }
                 Err(e) => session.set_toast(format!("{e}")),
             },
-            CoreButton::UngraftBoard(idx) => match session.run.ungraft_board(idx) {
-                Ok(_) => {
-                    session.set_toast("Ungrafted cleanly (0g) — partner returned to Hand");
-                    session.mark_dirty();
+            CoreButton::UngraftBoard(idx) => {
+                if session.run.hand.len() >= CORE_HAND_SLOTS {
+                    session.set_toast("Hand is 8/8 full — free 1 Hand slot to Ungraft (0g)");
+                } else {
+                    match session.run.ungraft_board(idx) {
+                        Ok(_) => {
+                            session.set_toast("Ungrafted cleanly (0g) — partner returned to Hand");
+                            session.mark_dirty();
+                        }
+                        Err(e) => session.set_toast(format!("{e}")),
+                    }
                 }
-                Err(e) => session.set_toast(format!("{e}")),
-            },
-            CoreButton::EvolveFusion(idx) => match session.run.evolve_true_fusion(idx) {
-                Ok(fid) => {
-                    session.set_toast(format!("★ Evolved True Fusion: {}!", fid.to_uppercase()));
-                    session.selected = None;
-                    session.mark_dirty();
-                }
-                Err(e) => session.set_toast(format!("{e}")),
-            },
+            }
+            CoreButton::EvolveFusion(idx) => {
+                session.trigger_true_fusion(idx, &art, &mut images);
+            }
             CoreButton::SellBoard(idx) => match session.run.sell_board(idx) {
                 Ok(val) => {
                     session.selected = None;
@@ -1182,8 +1457,48 @@ fn find_hovered_zone(session: &CoreSession, cursor: Vec2) -> Option<CardZone> {
     None
 }
 
+fn in_sell_zone(pos: Vec2) -> bool {
+    pos.x >= SELL_ZONE_RECT.0
+        && pos.x <= SELL_ZONE_RECT.2
+        && pos.y >= SELL_ZONE_RECT.1
+        && pos.y <= SELL_ZONE_RECT.3
+}
+
+/// Evaluates the live drop target while dragging a Hand or Board card so the tabletop can render
+/// the real-time Drag-to-Graft Preview (`GlobalZIndex(45)`) and Sell Drop Zone highlight.
+fn compute_drag_target(session: &CoreSession, from: Selection, cursor: Vec2) -> Option<DragTarget> {
+    if in_sell_zone(cursor) {
+        return Some(DragTarget::SellZone);
+    }
+    for i in 0..session.run.board.len() {
+        if from == Selection::Board(i) {
+            continue;
+        }
+        let center = Vec2::new(PREP_XS[i.min(4)], YOU_ROW_Y);
+        if hit_test_card(cursor, center, LANE_SCALE) {
+            let host = &session.run.board[i];
+            let src_grafted = match from {
+                Selection::Board(s) => session.run.board.get(s).is_some_and(CoreUnit::is_grafted),
+                Selection::Hand(h) => session.run.hand.get(h).is_some_and(CoreUnit::is_grafted),
+            };
+            if host.is_grafted() || src_grafted {
+                return Some(DragTarget::BoardAlreadyGrafted(i));
+            }
+            return Some(DragTarget::BoardGraft(i));
+        }
+    }
+    if matches!(from, Selection::Hand(_)) && (cursor.y - YOU_ROW_Y).abs() < 165.0 {
+        return Some(DragTarget::BoardDeploy);
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
 fn handle_core_input(
     mut session: ResMut<CoreSession>,
+    art: Res<CardArtEngine>,
+    mut images: ResMut<Assets<Image>>,
+    walk_runner: Option<Res<CoreWalkRunner>>,
     windows: Query<&Window>,
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -1195,6 +1510,24 @@ fn handle_core_input(
             session.toast = None;
             session.ui_dirty = true;
         }
+    }
+
+    // Smooth Champion slide-down drawer interpolation (instant in `--core-walk`)
+    let target_slide = if session.champion_overlay_open { 1.0 } else { 0.0 };
+    if walk_runner.is_some() {
+        session.champ_slide = target_slide;
+    } else if (session.champ_slide - target_slide).abs() > 0.005 {
+        let rate = (time.delta_secs() * 14.0).clamp(0.05, 1.0);
+        session.champ_slide += (target_slide - session.champ_slide) * rate;
+        if (session.champ_slide - target_slide).abs() <= 0.01 {
+            session.champ_slide = target_slide;
+        }
+        session.ui_dirty = true;
+    }
+
+    // Skip mouse input overwrites during deterministic `--core-walk`
+    if walk_runner.is_some() {
+        return;
     }
 
     if keys.just_pressed(KeyCode::Tab) {
@@ -1224,11 +1557,15 @@ fn handle_core_input(
         || session.champion_overlay_open
         || !session.run.pending_discovers.is_empty()
     {
-        session.drag = None;
+        if session.drag.is_some() || session.drag_target.is_some() {
+            session.drag = None;
+            session.drag_target = None;
+            session.ui_dirty = true;
+        }
         return;
     }
 
-    // Mouse Press: start drag or buy Shop card
+    // Mouse Press: start drag, click lit Fusion Crest divider directly, or buy Shop card
     if mouse.just_pressed(MouseButton::Left) {
         match session.hovered {
             Some(CardZone::Shop(slot)) => match session.run.buy(slot) {
@@ -1248,6 +1585,15 @@ fn handle_core_input(
                 session.ui_dirty = true;
             }
             Some(CardZone::Board(idx)) => {
+                // Clicking directly on the lit Fusion Crest divider or footer band of a Ready
+                // board card triggers the irreversible 3D Y-axis True Fusion flip!
+                let card_center = Vec2::new(PREP_XS[idx.min(4)], YOU_ROW_Y);
+                let rel_y = (cursor.y - card_center.y) / (LANE_H * 0.5 * LANE_SCALE);
+                let on_crest_band = (0.04..=0.26).contains(&rel_y) || (0.68..=0.92).contains(&rel_y);
+                if on_crest_band && matches!(session.run.fusion_crest(idx), FusionCrest::Ready { .. }) {
+                    session.trigger_true_fusion(idx, &art, &mut images);
+                    return;
+                }
                 session.selected = Some(Selection::Board(idx));
                 session.drag = Some(DragState {
                     from: Selection::Board(idx),
@@ -1260,69 +1606,104 @@ fn handle_core_input(
         }
     }
 
-    // Mouse Hold: promote drag past threshold
+    // Mouse Hold: promote drag past threshold & update live Drag-to-Graft preview target
     if mouse.pressed(MouseButton::Left)
         && let Some(drag) = session.drag.as_mut()
-        && !drag.active
-        && cursor.distance(drag.start_px) >= DRAG_THRESHOLD_PX
     {
-        drag.active = true;
-    }
-
-    // Mouse Release: drop to Deploy, Graft (0g), or Reorder
-    if mouse.just_released(MouseButton::Left)
-        && let Some(drag) = session.drag.take()
-        && drag.active
-    {
-        // Check if dropped onto an existing Board unit -> Universal Graft!
-        let mut dropped_board_idx = None;
-        for i in 0..session.run.board.len() {
-            let center = Vec2::new(PREP_XS[i.min(4)], YOU_ROW_Y);
-            if hit_test_card(cursor, center, LANE_SCALE) {
-                dropped_board_idx = Some(i);
-                break;
+        let mut newly_active = false;
+        if !drag.active && cursor.distance(drag.start_px) >= DRAG_THRESHOLD_PX {
+            drag.active = true;
+            newly_active = true;
+        }
+        if drag.active {
+            let from = drag.from;
+            let new_target = compute_drag_target(&session, from, cursor);
+            if newly_active || new_target != session.drag_target {
+                session.drag_target = new_target;
+                session.ui_dirty = true;
             }
         }
-        let in_board_band = (cursor.y - YOU_ROW_Y).abs() < 165.0;
+    }
 
-        match (drag.from, dropped_board_idx) {
-            (Selection::Hand(h_idx), Some(host_idx)) => {
-                match session.run.graft_from_hand(h_idx, host_idx) {
-                    Ok(crest) => {
-                        let msg = match crest {
-                            FusionCrest::Dormant { fusion_id } => format!(
-                                "Grafted (0g)! Curated pair: fight 1 battle to unlock {}",
-                                fusion_id.to_uppercase()
-                            ),
-                            _ => "Grafted (0g)! Both ideas now run on one body".into(),
-                        };
-                        session.selected = Some(Selection::Board(host_idx));
-                        session.set_toast(msg);
-                        session.mark_dirty();
+    // Mouse Release: drop to Deploy, Graft (0g), or Sell
+    if mouse.just_released(MouseButton::Left) {
+        let was_active = session.drag.as_ref().is_some_and(|d| d.active);
+        let drag_opt = session.drag.take();
+        let target_opt = session.drag_target.take();
+        if was_active {
+            session.ui_dirty = true;
+        }
+        if let Some(drag) = drag_opt
+            && drag.active
+        {
+            match (drag.from, target_opt) {
+                (Selection::Hand(h_idx), Some(DragTarget::SellZone)) => {
+                    match session.run.sell_hand(h_idx) {
+                        Ok(val) => {
+                            session.selected = None;
+                            session.set_toast(format!("Sold hand unit (+{val}g)"));
+                            session.mark_dirty();
+                        }
+                        Err(e) => session.set_toast(format!("{e}")),
                     }
-                    Err(e) => session.set_toast(format!("{e}")),
                 }
-            }
-            (Selection::Hand(h_idx), None) if in_board_band => {
-                match session.run.deploy_from_hand(h_idx, None) {
-                    Ok(b_idx) => {
-                        session.selected = Some(Selection::Board(b_idx));
-                        session.mark_dirty();
+                (Selection::Board(b_idx), Some(DragTarget::SellZone)) => {
+                    match session.run.sell_board(b_idx) {
+                        Ok(val) => {
+                            session.selected = None;
+                            session.set_toast(format!("Sold unit (+{val}g)"));
+                            session.mark_dirty();
+                        }
+                        Err(e) => session.set_toast(format!("{e}")),
                     }
-                    Err(e) => session.set_toast(format!("{e}")),
                 }
-            }
-            (Selection::Board(src_idx), Some(host_idx)) if src_idx != host_idx => {
-                match session.run.graft_board_to_board(src_idx, host_idx) {
-                    Ok((new_host, _)) => {
-                        session.selected = Some(Selection::Board(new_host));
-                        session.set_toast("Grafted board unit (0g)!");
-                        session.mark_dirty();
+                (Selection::Hand(h_idx), Some(DragTarget::BoardGraft(host_idx))) => {
+                    match session.run.graft_from_hand(h_idx, host_idx) {
+                        Ok(crest) => {
+                            let msg = match crest {
+                                FusionCrest::Dormant { fusion_id } => format!(
+                                    "Grafted (0g)! Resonant pair: fight 1 battle to unlock {}",
+                                    fusion_display_name(&session.run.catalog, &fusion_id)
+                                ),
+                                _ => "Grafted (0g)! Both ideas now run on one body".into(),
+                            };
+                            session.selected = Some(Selection::Board(host_idx));
+                            session.set_toast(msg);
+                            session.mark_dirty();
+                        }
+                        Err(e) => session.set_toast(format!("{e}")),
                     }
-                    Err(e) => session.set_toast(format!("{e}")),
                 }
+                (Selection::Hand(h_idx), Some(DragTarget::BoardDeploy)) => {
+                    match session.run.deploy_from_hand(h_idx, None) {
+                        Ok(b_idx) => {
+                            session.selected = Some(Selection::Board(b_idx));
+                            session.mark_dirty();
+                        }
+                        Err(e) => session.set_toast(format!("{e}")),
+                    }
+                }
+                (Selection::Board(src_idx), Some(DragTarget::BoardGraft(host_idx)))
+                    if src_idx != host_idx =>
+                {
+                    match session.run.graft_board_to_board(src_idx, host_idx) {
+                        Ok((new_host, crest)) => {
+                            let msg = match crest {
+                                FusionCrest::Dormant { fusion_id } => format!(
+                                    "Grafted board unit (0g)! Fight 1 battle to unlock {}",
+                                    fusion_display_name(&session.run.catalog, &fusion_id)
+                                ),
+                                _ => "Grafted board unit (0g)!".into(),
+                            };
+                            session.selected = Some(Selection::Board(new_host));
+                            session.set_toast(msg);
+                            session.mark_dirty();
+                        }
+                        Err(e) => session.set_toast(format!("{e}")),
+                    }
+                }
+                _ => {}
             }
-            _ => {}
         }
     }
 }
@@ -1368,36 +1749,36 @@ fn reconcile_core_cards(
     mut session: ResMut<CoreSession>,
     art: Res<CardArtEngine>,
     card_meshes: Res<CoreMeshes>,
+    walk_runner: Option<Res<CoreWalkRunner>>,
     mut images: ResMut<Assets<Image>>,
     mut surface_mats: ResMut<Assets<CardSurfaceMaterial>>,
     mut shadow_mats: ResMut<Assets<ShadowMaterial>>,
-    existing_cards: Query<(Entity, &CoreCardMesh)>,
-    existing_shadows: Query<Entity, With<CoreCardShadow>>,
+    mut existing_cards: Query<(Entity, &mut CoreCardMesh, &MeshMaterial3d<CardSurfaceMaterial>)>,
 ) {
     if !session.cards_dirty {
         return;
     }
     session.cards_dirty = false;
 
-    for (ent, _) in &existing_cards {
-        commands.entity(ent).despawn();
-    }
-    for ent in &existing_shadows {
-        commands.entity(ent).despawn();
-    }
-
     struct DesiredCard {
+        key: CardEntityKey,
         zone: CardZone,
         tex: Handle<Image>,
         pos: Vec2,
+        spawn_pos: Vec2,
+        spawn_scale: f32,
         z: f32,
         scale: f32,
         rot_z: f32,
         is_dual: bool,
         is_golden: bool,
+        fusion_ready: bool,
+        hit_flash: f32,
+        dying: bool,
     }
 
     let mut desired: Vec<DesiredCard> = Vec::new();
+    let instant = walk_runner.is_some();
 
     match session.stage {
         CoreStage::Prep | CoreStage::RunOver => {
@@ -1415,15 +1796,22 @@ fn reconcile_core_cards(
                 };
                 let tex = session.face_for_catalog_id(&card_id, &art, &mut images);
                 let (x, sc) = row_slot_layout(shop_len, i);
+                let pos = Vec2::new(x, TOP_ROW_Y);
                 desired.push(DesiredCard {
+                    key: CardEntityKey::Shop(i, card_id),
                     zone: CardZone::Shop(i),
                     tex,
-                    pos: Vec2::new(x, TOP_ROW_Y),
+                    pos,
+                    spawn_pos: if instant { pos } else { Vec2::new(x, TOP_ROW_Y - 120.0) },
+                    spawn_scale: sc,
                     z: REST_Z,
                     scale: sc,
                     rot_z: 0.0,
                     is_dual: false,
                     is_golden: false,
+                    fusion_ready: false,
+                    hit_flash: 0.0,
+                    dying: false,
                 });
             }
 
@@ -1431,16 +1819,24 @@ fn reconcile_core_cards(
             let board_units = session.run.board.clone();
             for (i, unit) in board_units.iter().enumerate() {
                 let crest = session.run.fusion_crest(i);
+                let fusion_ready = matches!(crest, FusionCrest::Ready { .. });
                 let tex = session.face_for_run_unit(unit, &crest, &art, &mut images);
+                let pos = Vec2::new(PREP_XS[i.min(4)], YOU_ROW_Y);
                 desired.push(DesiredCard {
+                    key: CardEntityKey::RunUnit(unit.id),
                     zone: CardZone::Board(i),
                     tex,
-                    pos: Vec2::new(PREP_XS[i.min(4)], YOU_ROW_Y),
+                    pos,
+                    spawn_pos: pos,
+                    spawn_scale: LANE_SCALE,
                     z: REST_Z,
                     scale: LANE_SCALE,
                     rot_z: 0.0,
                     is_dual: unit.is_grafted() || unit.is_true_fusion,
                     is_golden: unit.golden,
+                    fusion_ready,
+                    hit_flash: 0.0,
+                    dying: false,
                 });
             }
 
@@ -1451,89 +1847,131 @@ fn reconcile_core_cards(
                 let tex = session.face_for_run_unit(unit, &FusionCrest::None, &art, &mut images);
                 let (pos, rot, sc) = hand_slot_layout(hand_len, i);
                 desired.push(DesiredCard {
+                    key: CardEntityKey::RunUnit(unit.id),
                     zone: CardZone::Hand(i),
                     tex,
                     pos,
+                    spawn_pos: if instant { pos } else { pos + Vec2::new(0.0, 90.0) },
+                    spawn_scale: sc,
                     z: REST_Z + 0.04 * i as f32,
                     scale: sc,
                     rot_z: rot,
                     is_dual: unit.is_grafted() || unit.is_true_fusion,
                     is_golden: unit.golden,
+                    fusion_ready: false,
+                    hit_flash: 0.0,
+                    dying: false,
                 });
             }
         }
         CoreStage::Combat => {
             if let Some(pb) = session.playback.clone() {
-                let max_len = pb.you.len().max(pb.enemy.len());
                 for (i, snap) in pb.enemy.iter().enumerate() {
                     let tex = session.face_for_snapshot(snap, &art, &mut images);
-                    let (x, sc) = combat_slot_layout(max_len, i);
-                    let lunge = if i == 0 && pb.clash_lunge > 0.0 {
-                        match pb.extra_strike_side {
-                            Some(CombatSide::You) => -12.0 * pb.clash_lunge,
-                            _ => 80.0 * pb.clash_lunge,
-                        }
-                    } else {
-                        0.0
-                    };
-                    let z = if i == 0 && pb.clash_lunge > 0.0 {
-                        CLASH_Z
-                    } else {
-                        REST_Z
-                    };
+                    let (pos, z, sc) = combat_card_pose(&pb, CombatSide::Enemy, i);
+                    let is_summon_pop = matches!(
+                        pb.active_beat,
+                        Some(CombatVisualBeat::SummonPop { side: CombatSide::Enemy, uid, .. }) if uid == snap.uid
+                    );
+                    let hit = if pb.hit_flash_uids.contains(&snap.uid) { 0.55 } else { 0.0 };
                     desired.push(DesiredCard {
+                        key: CardEntityKey::CombatUnit(CombatSide::Enemy, snap.uid),
                         zone: CardZone::CombatEnemy(i),
                         tex,
-                        pos: Vec2::new(x, TOP_ROW_Y + lunge),
+                        pos,
+                        spawn_pos: if instant || is_summon_pop {
+                            pos
+                        } else {
+                            Vec2::new(pos.x, TOP_ROW_Y - 140.0)
+                        },
+                        spawn_scale: if !instant && is_summon_pop { 0.25 } else { sc },
                         z,
                         scale: sc,
                         rot_z: 0.0,
                         is_dual: snap.secondary.is_some(),
                         is_golden: snap.golden,
+                        fusion_ready: false,
+                        hit_flash: hit,
+                        dying: snap.hp <= 0,
                     });
                 }
 
                 for (i, snap) in pb.you.iter().enumerate() {
                     let tex = session.face_for_snapshot(snap, &art, &mut images);
-                    let (x, sc) = combat_slot_layout(max_len, i);
-                    let lunge = if i == 0 && pb.clash_lunge > 0.0 {
-                        match pb.extra_strike_side {
-                            Some(CombatSide::Enemy) => 12.0 * pb.clash_lunge,
-                            _ => -88.0 * pb.clash_lunge,
-                        }
-                    } else {
-                        0.0
-                    };
-                    let z = if i == 0 && pb.clash_lunge > 0.0 {
-                        CLASH_Z + 0.08
-                    } else {
-                        REST_Z
-                    };
+                    let (pos, z, sc) = combat_card_pose(&pb, CombatSide::You, i);
+                    let is_summon_pop = matches!(
+                        pb.active_beat,
+                        Some(CombatVisualBeat::SummonPop { side: CombatSide::You, uid, .. }) if uid == snap.uid
+                    );
+                    let hit = if pb.hit_flash_uids.contains(&snap.uid) { 0.55 } else { 0.0 };
                     desired.push(DesiredCard {
+                        key: CardEntityKey::CombatUnit(CombatSide::You, snap.uid),
                         zone: CardZone::CombatYou(i),
                         tex,
-                        pos: Vec2::new(x, YOU_ROW_Y + lunge),
+                        pos,
+                        spawn_pos: pos,
+                        spawn_scale: if !instant && is_summon_pop { 0.25 } else { sc },
                         z,
                         scale: sc,
                         rot_z: 0.0,
                         is_dual: snap.secondary.is_some(),
                         is_golden: snap.golden,
+                        fusion_ready: false,
+                        hit_flash: hit,
+                        dying: snap.hp <= 0,
                     });
                 }
             }
         }
     }
 
+    // Diff persistent entities by CardEntityKey so BoardSlide, 5->7 compaction, summon pops,
+    // and 3D Y-axis True Fusion flips animate smoothly instead of snapping!
+    let mut existing_by_key: HashMap<CardEntityKey, Entity> = HashMap::new();
+    for (ent, card, _) in &existing_cards {
+        existing_by_key.insert(card.key.clone(), ent);
+    }
+
+    let mut kept_keys: std::collections::HashSet<CardEntityKey> = std::collections::HashSet::new();
     for d in desired {
-        let shadow_pos = to_world_at(d.pos + Vec2::new(10.0, 14.0), SHADOW_Z);
+        kept_keys.insert(d.key.clone());
+        if let Some(&ent) = existing_by_key.get(&d.key)
+            && let Ok((_, mut card, mat_handle)) = existing_cards.get_mut(ent)
+        {
+            card.zone = d.zone;
+            card.target_pos = d.pos;
+            card.target_z = d.z;
+            card.target_scale = d.scale;
+            card.target_rot_z = d.rot_z;
+            card.is_dual = d.is_dual;
+            card.is_golden = d.is_golden;
+            card.fusion_ready = d.fusion_ready;
+            card.dying = d.dying;
+            if d.hit_flash > card.hit_flash {
+                card.hit_flash = d.hit_flash;
+            }
+            // Don't prematurely overwrite texture during the first half of a 3D Y-axis flip!
+            let flip_holding = session.fusion_flip.as_ref().is_some_and(|f| {
+                !f.swapped && matches!(d.key, CardEntityKey::RunUnit(uid) if uid == f.unit_id)
+            });
+            if !flip_holding && let Some(mat) = surface_mats.get_mut(&mat_handle.0) {
+                mat.face_texture = d.tex;
+                mat.state.w = if d.is_dual { 1.0 } else { 0.0 };
+                mat.fx.y = if d.is_golden { 1.0 } else { 0.0 };
+            }
+            continue;
+        }
+
+        // Spawn new persistent 3D card mesh + crisp walnut drop shadow
+        let shadow_pos = to_world_at(d.spawn_pos + Vec2::new(8.0, 12.0), SHADOW_Z);
         let shadow_ent = commands
             .spawn((
                 Mesh3d(card_meshes.shadow.clone()),
                 MeshMaterial3d(shadow_mats.add(ShadowMaterial {
-                    params: Vec4::new(0.45, 0.0, 0.0, 0.0),
+                    params: Vec4::new(0.10, 0.56, 0.0, 0.0),
                 })),
                 Transform::from_xyz(shadow_pos.x, shadow_pos.y, SHADOW_Z)
-                    .with_scale(Vec3::splat(d.scale))
+                    .with_scale(Vec3::splat(d.spawn_scale))
                     .with_rotation(Quat::from_rotation_z(d.rot_z)),
                 CoreCardShadow,
             ))
@@ -1541,34 +1979,134 @@ fn reconcile_core_cards(
 
         let mat = surface_mats.add(CardSurfaceMaterial {
             state: Vec4::new(0.0, 0.0, 0.0, if d.is_dual { 1.0 } else { 0.0 }),
-            fx: Vec4::new(0.0, if d.is_golden { 1.0 } else { 0.0 }, 0.0, 0.0),
+            fx: Vec4::new(
+                d.hit_flash,
+                if d.is_golden { 1.0 } else { 0.0 },
+                if d.fusion_ready { 0.65 } else { 0.0 },
+                0.0,
+            ),
             face_texture: d.tex,
         });
-        let cw = to_world_at(d.pos, d.z);
+        let cw = to_world_at(d.spawn_pos, d.z);
         commands.spawn((
             Mesh3d(card_meshes.card.clone()),
             MeshMaterial3d(mat),
             Transform::from_xyz(cw.x, cw.y, d.z)
-                .with_scale(Vec3::splat(d.scale))
+                .with_scale(Vec3::splat(d.spawn_scale))
                 .with_rotation(Quat::from_rotation_z(d.rot_z)),
             CoreCardMesh {
+                key: d.key,
                 zone: d.zone,
                 target_pos: d.pos,
                 target_z: d.z,
                 target_scale: d.scale,
                 target_rot_z: d.rot_z,
+                is_dual: d.is_dual,
+                is_golden: d.is_golden,
+                fusion_ready: d.fusion_ready,
+                hit_flash: d.hit_flash,
+                dying: d.dying,
                 shadow_ent,
             },
         ));
     }
+
+    // Despawn removed cards & their shadows
+    for (ent, card, _) in &existing_cards {
+        if !kept_keys.contains(&card.key) {
+            commands.entity(card.shadow_ent).despawn();
+            commands.entity(ent).despawn();
+        }
+    }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn animate_core_cards(
-    session: Res<CoreSession>,
-    mut cards: Query<(&CoreCardMesh, &mut Transform), Without<CoreCardShadow>>,
-    mut shadows: Query<&mut Transform, With<CoreCardShadow>>,
+    mut session: ResMut<CoreSession>,
+    walk_runner: Option<Res<CoreWalkRunner>>,
+    time: Res<Time>,
+    mut surface_mats: ResMut<Assets<CardSurfaceMaterial>>,
+    mut shadow_mats: ResMut<Assets<ShadowMaterial>>,
+    mut socket_mats: ResMut<Assets<SocketMaterial>>,
+    mut cards: Query<
+        (
+            &mut CoreCardMesh,
+            &mut Transform,
+            &MeshMaterial3d<CardSurfaceMaterial>,
+        ),
+        Without<CoreCardShadow>,
+    >,
+    mut shadows: Query<
+        (&mut Transform, &MeshMaterial3d<ShadowMaterial>),
+        With<CoreCardShadow>,
+    >,
+    sockets: Query<(&CorePrepSocket, &MeshMaterial3d<SocketMaterial>)>,
 ) {
-    for (card, mut tf) in &mut cards {
+    let dt = time.delta_secs();
+    let elapsed = time.elapsed_secs();
+    let instant = walk_runner.is_some();
+
+    // 1. Update 5 Prep sockets: hide/fade cleanly during Queue Clash combat so 6-7 compacted
+    // combat cards never misalign over static 5-slot prep frames; highlight valid/resonant graft targets!
+    let dragged_card_id: Option<String> = session
+        .drag
+        .as_ref()
+        .filter(|d| d.active)
+        .and_then(|d| match d.from {
+            Selection::Hand(i) => session.run.hand.get(i).map(|u| u.card_id.clone()),
+            Selection::Board(i) => session.run.board.get(i).map(|u| u.card_id.clone()),
+        });
+    let target_fade = if session.stage == CoreStage::Combat { 1.0 } else { 0.0 };
+    for (sock, mat_handle) in &sockets {
+        if let Some(mat) = socket_mats.get_mut(&mat_handle.0) {
+            if instant {
+                mat.params.w = target_fade;
+            } else {
+                let rate = (dt * 14.0).clamp(0.08, 1.0);
+                mat.params.w += (target_fade - mat.params.w) * rate;
+            }
+            let target_hl = if session.stage != CoreStage::Prep {
+                0.0
+            } else if session.drag_target == Some(DragTarget::BoardGraft(sock.0)) {
+                1.0
+            } else if let Some(ref d_cid) = dragged_card_id {
+                // Softly highlight curated resonant partner slots on the board while dragging!
+                if let Some(host) = session.run.board.get(sock.0)
+                    && !host.is_grafted()
+                    && session
+                        .run
+                        .catalog
+                        .fusion_for_pair(&host.card_id, d_cid)
+                        .is_some()
+                {
+                    0.72 + 0.18 * (elapsed * 6.0).sin()
+                } else if sock.0 == 0 {
+                    0.35
+                } else {
+                    0.0
+                }
+            } else if sock.0 == 0 {
+                0.45
+            } else {
+                0.0
+            };
+            mat.params.z += (target_hl - mat.params.z) * 0.25;
+        }
+    }
+
+    // 2. Advance clickable 3D Y-axis True Fusion flip animation
+    let mut flip_done = false;
+    if let Some(flip) = session.fusion_flip.as_mut() {
+        flip.elapsed += dt;
+        if flip.elapsed >= flip.duration {
+            flip_done = true;
+        }
+    }
+    let active_flip = session.fusion_flip.clone();
+
+    // 3. Animate 3D card meshes, Golden foil sheen, Lit Fusion Crest glow & drop shadows
+    let lerp_k = if instant { 0.55 } else { 0.34 };
+    for (mut card, mut tf, mat_handle) in &mut cards {
         let is_dragged = session.drag.as_ref().is_some_and(|d| {
             d.active
                 && (matches!(
@@ -1580,9 +2118,20 @@ fn animate_core_cards(
                 ))
         });
         let is_hovered = session.hovered == Some(card.zone);
+        let is_graft_target = matches!(
+            (card.zone, session.drag_target),
+            (CardZone::Board(i), Some(DragTarget::BoardGraft(t))) if i == t
+        );
 
-        let (pos, z, sc, rot_z) = if is_dragged {
-            (session.cursor_design, DRAG_Z, LANE_SCALE * 1.04, 0.0)
+        let (mut pos, mut z, mut sc, mut rot_z) = if is_dragged {
+            (session.cursor_design, DRAG_Z, LANE_SCALE * 1.05, 0.0)
+        } else if is_graft_target {
+            (
+                card.target_pos + Vec2::new(0.0, -8.0),
+                HOVER_Z * 0.55,
+                card.target_scale * 1.07,
+                0.0,
+            )
         } else if is_hovered && matches!(card.zone, CardZone::Hand(_)) {
             (
                 Vec2::new(card.target_pos.x, HAND_HOVER_Y),
@@ -1598,20 +2147,109 @@ fn animate_core_cards(
                 card.target_rot_z,
             )
         } else {
-            (card.target_pos, card.target_z, card.target_scale, card.target_rot_z)
+            (
+                card.target_pos,
+                card.target_z,
+                card.target_scale,
+                card.target_rot_z,
+            )
         };
 
-        let world = to_world_at(pos, z).extend(z);
-        tf.translation = tf.translation.lerp(world, 0.38);
-        tf.scale = tf.scale.lerp(Vec3::splat(sc), 0.38);
-        tf.rotation = tf.rotation.slerp(Quat::from_rotation_z(rot_z), 0.38);
-
-        if let Ok(mut stf) = shadows.get_mut(card.shadow_ent) {
-            let sw = to_world_at(pos + Vec2::new(10.0, 14.0), SHADOW_Z).extend(SHADOW_Z);
-            stf.translation = stf.translation.lerp(sw, 0.38);
-            stf.scale = stf.scale.lerp(Vec3::splat(sc), 0.38);
-            stf.rotation = stf.rotation.slerp(Quat::from_rotation_z(rot_z), 0.38);
+        // Dying combat unit shatter tilt & shrink before BoardSlide clears it
+        if card.dying {
+            sc *= 0.86;
+            rot_z += 0.14;
+            pos.y += 10.0;
         }
+
+        // 3D Y-axis flip rotation (`0 -> 2π`) + mid-flip lift & texture swap at 90° edge-on
+        let mut rot_y = 0.0f32;
+        let mut flip_glow = 0.0f32;
+        if let Some(ref flip) = active_flip
+            && matches!(card.key, CardEntityKey::RunUnit(uid) if uid == flip.unit_id)
+        {
+            let t = (flip.elapsed / flip.duration).clamp(0.0, 1.0);
+            let smooth = t * t * (3.0 - 2.0 * t);
+            rot_y = smooth * std::f32::consts::TAU;
+            let arc = (t * std::f32::consts::PI).sin();
+            z += arc * 1.65;
+            sc *= 1.0 + arc * 0.16;
+            flip_glow = arc;
+            if t >= 0.5
+                && let Some(f_mut) = session.fusion_flip.as_mut()
+                && !f_mut.swapped
+            {
+                f_mut.swapped = true;
+                if let Some(mat) = surface_mats.get_mut(&mat_handle.0) {
+                    mat.face_texture = flip.post_tex.clone();
+                }
+            }
+        }
+
+        let world = to_world_at(pos, z).extend(z);
+        tf.translation = tf.translation.lerp(world, lerp_k);
+        tf.scale = tf.scale.lerp(Vec3::splat(sc), lerp_k);
+        let desired_rot = Quat::from_rotation_y(rot_y) * Quat::from_rotation_z(rot_z);
+        if rot_y.abs() > 1e-3 {
+            tf.rotation = desired_rot;
+        } else {
+            tf.rotation = tf.rotation.slerp(desired_rot, lerp_k);
+        }
+
+        // Update shader uniforms: tilt sheen, Golden foil shimmer phase, Lit Fusion Crest glow, hit-flash
+        if !instant && card.hit_flash > 0.0 {
+            card.hit_flash = (card.hit_flash - dt * 2.4).max(0.0);
+        }
+        if let Some(mat) = surface_mats.get_mut(&mat_handle.0) {
+            let tilt_x = if is_dragged {
+                ((session.cursor_design.x - card.target_pos.x) / 260.0).clamp(-0.85, 0.85)
+            } else if is_hovered {
+                ((session.cursor_design.x - pos.x) / 140.0).clamp(-0.65, 0.65)
+            } else {
+                0.0
+            };
+            let tilt_y = if is_hovered {
+                ((session.cursor_design.y - pos.y) / 180.0).clamp(-0.55, 0.55)
+            } else {
+                0.0
+            };
+            mat.state.x = tilt_x;
+            mat.state.y = tilt_y;
+            mat.state.z = if is_hovered || is_dragged { 1.0 } else { 0.0 };
+            mat.fx.x = if card.dying { 0.65 } else { card.hit_flash };
+            mat.fx.y = if card.is_golden { 1.0 } else { flip_glow };
+            let crest_pulse = if card.fusion_ready {
+                if is_hovered {
+                    1.0
+                } else {
+                    0.55 + 0.35 * (elapsed * 4.2).sin()
+                }
+            } else if is_graft_target {
+                1.0
+            } else {
+                0.0
+            };
+            mat.fx.z = crest_pulse;
+            mat.fx.w = if instant { 0.6 } else { elapsed };
+        }
+
+        // Dynamic lifted drop shadow matching card elevation & rotation
+        if let Ok((mut stf, smat_handle)) = shadows.get_mut(card.shadow_ent) {
+            let lift = (z - REST_Z).max(0.0);
+            let offset = Vec2::new(8.0 + lift * 9.0, 12.0 + lift * 12.0);
+            let sw = to_world_at(pos + offset, SHADOW_Z).extend(SHADOW_Z);
+            stf.translation = stf.translation.lerp(sw, lerp_k);
+            stf.scale = stf.scale.lerp(Vec3::splat(sc * (1.0 + lift * 0.04)), lerp_k);
+            stf.rotation = stf.rotation.slerp(Quat::from_rotation_z(rot_z), lerp_k);
+            if let Some(smat) = shadow_mats.get_mut(&smat_handle.0) {
+                smat.params.x = (0.09 + lift * 0.045).clamp(0.08, 0.22);
+                smat.params.y = (0.58 - lift * 0.08).clamp(0.32, 0.62);
+            }
+        }
+    }
+
+    if flip_done {
+        session.fusion_flip = None;
     }
 }
 
@@ -1655,42 +2293,57 @@ fn spawn_tucked_auras(
     fonts: &CardFonts,
     auras: &UnitAuras,
     center_x: f32,
-    bottom_y: f32,
+    top_y: f32,
+    row_width: f32,
+    highlight: Option<UnitAuraKind>,
 ) {
     let entries = auras.entries();
     if entries.is_empty() {
         return;
     }
-    root.spawn(Node {
-        position_type: PositionType::Absolute,
-        left: Val::Px(center_x - 104.0),
-        top: Val::Px(bottom_y),
-        width: Val::Px(208.0),
-        flex_direction: FlexDirection::Row,
-        justify_content: JustifyContent::Center,
-        column_gap: Val::Px(6.0),
-        ..default()
-    })
+    let compact = row_width < 185.0;
+    let font_sz = if compact { 11.0 } else { 12.5 };
+    let pad_x = if compact { 5.0 } else { 8.0 };
+    root.spawn((
+        GlobalZIndex(6),
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(center_x - row_width * 0.5),
+            top: Val::Px(top_y),
+            width: Val::Px(row_width),
+            flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::Center,
+            column_gap: Val::Px(if compact { 4.0 } else { 6.0 }),
+            ..default()
+        },
+    ))
     .with_children(|row| {
         for (kind, charges) in entries {
             let accent = color_accent(kind.color());
+            let pulsed = highlight == Some(kind);
+            let bg = if pulsed {
+                Color::srgba(0.24, 0.19, 0.10, 0.98)
+            } else {
+                PANEL_BG
+            };
+            let border = if pulsed { BRASS_HI } else { accent };
             row.spawn((
                 Node {
-                    padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
-                    border: UiRect::all(Val::Px(1.5)),
+                    padding: UiRect::axes(Val::Px(pad_x), Val::Px(3.0)),
+                    border: UiRect::all(Val::Px(if pulsed { 2.0 } else { 1.5 })),
                     border_radius: BorderRadius::all(Val::Px(5.0)),
                     ..default()
                 },
-                BackgroundColor(PANEL_BG),
-                BorderColor::all(accent),
+                BackgroundColor(bg),
+                BorderColor::all(border),
             ))
             .with_children(|chip| {
                 spawn_sym_text(
                     chip,
                     &format!("◈ {} ×{charges}", kind.name()),
                     fonts,
-                    12.5,
-                    accent,
+                    font_sz,
+                    if pulsed { BRASS_HI } else { accent },
                     true,
                 );
             });
@@ -1769,7 +2422,8 @@ fn sync_core_hud_and_overlays(
 
     // Pre-bake any textures needed for Champion Overlay or Discover Overlay before spawning UI
     let champ = session.run.todays_champion().clone();
-    let champ_textures: Vec<Handle<Image>> = if session.champion_overlay_open {
+    let champ_visible = session.champion_overlay_open || session.champ_slide > 0.02;
+    let champ_textures: Vec<Handle<Image>> = if champ_visible {
         champ
             .units
             .iter()
@@ -1806,8 +2460,131 @@ fn sync_core_hud_and_overlays(
     let board_len = session.run.board.len();
     let hand_len = session.run.hand.len();
     let champ_open = session.champion_overlay_open;
+    let champ_slide = session.champ_slide;
     let selected = session.selected;
+    let drag_active = session.drag.as_ref().filter(|d| d.active).cloned();
+    let drag_target = session.drag_target;
     let toast = session.toast.as_ref().map(|(s, _)| s.clone());
+
+    // Precompute Live Drag-to-Graft preview info before borrowing `root` closure
+    struct GraftPreviewData {
+        host_slot: usize,
+        host_name: String,
+        host_color: CardColor,
+        graft_name: String,
+        graft_color: CardColor,
+        sum_pwr: i32,
+        sum_hp: i32,
+        resonant_fusion: Option<String>,
+        already_grafted: bool,
+    }
+    let graft_preview: Option<GraftPreviewData> = if stage == CoreStage::Prep
+        && let Some(ref drag) = drag_active
+    {
+        let src_unit = match drag.from {
+            Selection::Hand(i) => session.run.hand.get(i),
+            Selection::Board(i) => session.run.board.get(i),
+        };
+        match (src_unit, drag_target) {
+            (Some(src), Some(DragTarget::BoardGraft(host_idx)))
+                if host_idx < session.run.board.len() =>
+            {
+                let host = &session.run.board[host_idx];
+                let hdef = session.run.catalog.card(&host.card_id);
+                let gdef = session.run.catalog.card(&src.card_id);
+                if let (Some(hd), Some(gd)) = (hdef, gdef) {
+                    let (hpwr, hhp) = host.own_stats(&session.run.catalog);
+                    let (gpwr, ghp) = src.own_stats(&session.run.catalog);
+                    let resonant_fusion = session
+                        .run
+                        .catalog
+                        .fusion_for_pair(&host.card_id, &src.card_id)
+                        .map(|f| f.name.clone());
+                    Some(GraftPreviewData {
+                        host_slot: host_idx,
+                        host_name: hd.name.clone(),
+                        host_color: hd.primary,
+                        graft_name: gd.name.clone(),
+                        graft_color: gd.primary,
+                        sum_pwr: hpwr + gpwr,
+                        sum_hp: hhp + ghp,
+                        resonant_fusion,
+                        already_grafted: false,
+                    })
+                } else {
+                    None
+                }
+            }
+            (Some(src), Some(DragTarget::BoardAlreadyGrafted(host_idx)))
+                if host_idx < session.run.board.len() =>
+            {
+                let host = &session.run.board[host_idx];
+                let hdef = session.run.catalog.card(&host.card_id);
+                let gdef = session.run.catalog.card(&src.card_id);
+                if let (Some(hd), Some(gd)) = (hdef, gdef) {
+                    let (hpwr, hhp) = host.total_stats(&session.run.catalog);
+                    Some(GraftPreviewData {
+                        host_slot: host_idx,
+                        host_name: hd.name.clone(),
+                        host_color: hd.primary,
+                        graft_name: gd.name.clone(),
+                        graft_color: gd.primary,
+                        sum_pwr: hpwr,
+                        sum_hp: hhp,
+                        resonant_fusion: None,
+                        already_grafted: true,
+                    })
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+
+    let drag_sell_value: Option<u32> = if stage == CoreStage::Prep
+        && let Some(ref drag) = drag_active
+    {
+        match drag.from {
+            Selection::Hand(_) => Some(CORE_SELL_VALUE),
+            Selection::Board(i) => session.run.board.get(i).map(|u| {
+                if u.is_grafted() {
+                    CORE_SELL_GRAFTED_VALUE
+                } else {
+                    CORE_SELL_VALUE
+                }
+            }),
+        }
+    } else {
+        None
+    };
+
+    let board_crest_names: Vec<(bool, FusionCrest, Option<String>)> = (0..board_len)
+        .map(|i| {
+            let crest = session.run.fusion_crest(i);
+            let label = match &crest {
+                FusionCrest::Dormant { fusion_id } | FusionCrest::Ready { fusion_id } => {
+                    Some(fusion_display_name(&session.run.catalog, fusion_id))
+                }
+                FusionCrest::None => None,
+            };
+            (session.run.board[i].is_grafted(), crest, label)
+        })
+        .collect();
+    let discover_title: Option<String> = pending_discover.as_ref().map(|disc| match &disc.source {
+        DiscoverSource::GoldenTriple { card_id } => format!(
+            "★ GOLDEN TRIPLE ({}) — Discover Tier {} (Pick 1 of 3)",
+            fusion_display_name(&session.run.catalog, card_id),
+            disc.target_tier
+        ),
+        DiscoverSource::TrueFusion { fusion_id } => format!(
+            "★ TRUE FUSION ({}) — Discover Tier {} (Pick 1 of 3)",
+            fusion_display_name(&session.run.catalog, fusion_id),
+            disc.target_tier
+        ),
+    });
     let shop_frozen: Vec<Option<bool>> = session
         .run
         .shop
@@ -1819,9 +2596,6 @@ fn sync_core_hud_and_overlays(
         .board
         .iter()
         .map(CoreUnit::total_shop_auras)
-        .collect();
-    let board_crests: Vec<(bool, FusionCrest)> = (0..board_len)
-        .map(|i| (session.run.board[i].is_grafted(), session.run.fusion_crest(i)))
         .collect();
     let prep_team_auras = session.prep_team_auras();
     let playback = session.playback.clone();
@@ -2093,23 +2867,27 @@ fn sync_core_hud_and_overlays(
             // Tucked ◈ Unit Auras + Fusion Crest / Clickable Evolution button under each Prep unit
             for (i, auras) in board_auras.iter().enumerate() {
                 let lx = PREP_XS[i.min(4)];
-                spawn_tucked_auras(root, &fonts, auras, lx, YOU_ROW_Y + 142.0);
-                let (_, ref crest) = board_crests[i];
+                spawn_tucked_auras(root, &fonts, auras, lx, YOU_ROW_Y + 142.0, 208.0, None);
+                let (_, ref crest, ref fname_opt) = board_crest_names[i];
+                let fname = fname_opt.as_deref().unwrap_or("Fusion");
                 match crest {
-                    FusionCrest::Ready { fusion_id } => {
-                        root.spawn(Node {
-                            position_type: PositionType::Absolute,
-                            left: Val::Px(lx - 96.0),
-                            top: Val::Px(YOU_ROW_Y + 172.0),
-                            width: Val::Px(192.0),
-                            justify_content: JustifyContent::Center,
-                            ..default()
-                        })
+                    FusionCrest::Ready { .. } => {
+                        root.spawn((
+                            GlobalZIndex(8),
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: Val::Px(lx - 104.0),
+                                top: Val::Px(YOU_ROW_Y + 172.0),
+                                width: Val::Px(208.0),
+                                justify_content: JustifyContent::Center,
+                                ..default()
+                            },
+                        ))
                         .with_children(|wrap| {
                             spawn_action_btn(
                                 wrap,
                                 &fonts,
-                                &format!("★ Evolve {}", fusion_id.replace('_', " ").to_uppercase()),
+                                &format!("★ Evolve {fname}"),
                                 CoreButton::EvolveFusion(i),
                                 BTN_FUSE_BG,
                                 BRASS_HI,
@@ -2118,13 +2896,14 @@ fn sync_core_hud_and_overlays(
                             );
                         });
                     }
-                    FusionCrest::Dormant { fusion_id } => {
+                    FusionCrest::Dormant { .. } => {
                         root.spawn((
+                            GlobalZIndex(7),
                             Node {
                                 position_type: PositionType::Absolute,
-                                left: Val::Px(lx - 96.0),
+                                left: Val::Px(lx - 104.0),
                                 top: Val::Px(YOU_ROW_Y + 174.0),
-                                width: Val::Px(192.0),
+                                width: Val::Px(208.0),
                                 justify_content: JustifyContent::Center,
                                 padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
                                 border: UiRect::all(Val::Px(1.0)),
@@ -2137,7 +2916,7 @@ fn sync_core_hud_and_overlays(
                         .with_children(|wrap| {
                             spawn_sym_text(
                                 wrap,
-                                &format!("◇ {} · Fight 1 Battle", fusion_id.replace('_', " ")),
+                                &format!("◇ {fname} · Fight 1 Battle"),
                                 &fonts,
                                 12.0,
                                 MUTED,
@@ -2155,11 +2934,12 @@ fn sync_core_hud_and_overlays(
             // Contextual action bar for Selected Board or Hand unit
             if let Some(sel) = selected {
                 root.spawn((
+                    GlobalZIndex(10),
                     Node {
                         position_type: PositionType::Absolute,
-                        left: Val::Px(520.0),
+                        left: Val::Px(480.0),
                         top: Val::Px(796.0),
-                        width: Val::Px(880.0),
+                        width: Val::Px(960.0),
                         flex_direction: FlexDirection::Row,
                         justify_content: JustifyContent::Center,
                         column_gap: Val::Px(10.0),
@@ -2169,7 +2949,7 @@ fn sync_core_hud_and_overlays(
                 ))
                 .with_children(|bar| match sel {
                     Selection::Board(idx) if idx < board_len => {
-                        let (is_grafted, ref crest) = board_crests[idx];
+                        let (is_grafted, ref crest, ref fname_opt) = board_crest_names[idx];
                         if idx > 0 {
                             spawn_action_btn(
                                 bar,
@@ -2195,21 +2975,48 @@ fn sync_core_hud_and_overlays(
                             );
                         }
                         if is_grafted {
-                            spawn_action_btn(
-                                bar,
-                                &fonts,
-                                "Ungraft (0g)",
-                                CoreButton::UngraftBoard(idx),
-                                BTN_PRIMARY_BG,
-                                EMERALD,
-                                EMERALD,
-                                14.0,
-                            );
-                            if let FusionCrest::Ready { fusion_id } = crest {
+                            if hand_len >= CORE_HAND_SLOTS {
+                                // Clear disabled cue when Hand is 8/8 full!
+                                bar.spawn((
+                                    Node {
+                                        padding: UiRect::axes(Val::Px(14.0), Val::Px(8.0)),
+                                        border: UiRect::all(Val::Px(1.5)),
+                                        border_radius: BorderRadius::all(Val::Px(6.0)),
+                                        justify_content: JustifyContent::Center,
+                                        align_items: AlignItems::Center,
+                                        ..default()
+                                    },
+                                    BackgroundColor(DISABLED_BG),
+                                    BorderColor::all(DISABLED_TEXT),
+                                ))
+                                .with_children(|b| {
+                                    spawn_sym_text(
+                                        b,
+                                        "Ungraft (0g · Hand 8/8 Full)",
+                                        &fonts,
+                                        13.5,
+                                        DISABLED_TEXT,
+                                        true,
+                                    );
+                                });
+                            } else {
                                 spawn_action_btn(
                                     bar,
                                     &fonts,
-                                    &format!("★ Evolve {}", fusion_id.to_uppercase()),
+                                    "Ungraft (0g)",
+                                    CoreButton::UngraftBoard(idx),
+                                    BTN_PRIMARY_BG,
+                                    EMERALD,
+                                    EMERALD,
+                                    14.0,
+                                );
+                            }
+                            if matches!(crest, FusionCrest::Ready { .. }) {
+                                let fname = fname_opt.as_deref().unwrap_or("Fusion");
+                                spawn_action_btn(
+                                    bar,
+                                    &fonts,
+                                    &format!("★ Evolve {fname}"),
                                     CoreButton::EvolveFusion(idx),
                                     BTN_FUSE_BG,
                                     BRASS_HI,
@@ -2260,16 +3067,181 @@ fn sync_core_hud_and_overlays(
                     _ => {}
                 });
             }
+
+            // Live Drag-to-Graft Preview Chip (`GlobalZIndex(45)` strictly ABOVE the floating drag ghost!)
+            if let Some(ref gp) = graft_preview {
+                let anchor_x = PREP_XS[gp.host_slot.min(4)];
+                let preview_w = 340.0;
+                let left = (anchor_x - preview_w * 0.5).clamp(24.0, DESIGN_W - preview_w - 24.0);
+                let top = (YOU_ROW_Y - 252.0).max(74.0);
+                let border_col = if gp.already_grafted {
+                    CRIMSON
+                } else if gp.resonant_fusion.is_some() {
+                    BRASS_HI
+                } else {
+                    color_accent(gp.graft_color)
+                };
+                root.spawn((
+                    GlobalZIndex(45),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(left),
+                        top: Val::Px(top),
+                        width: Val::Px(preview_w),
+                        padding: UiRect::axes(Val::Px(14.0), Val::Px(10.0)),
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        row_gap: Val::Px(6.0),
+                        border: UiRect::all(Val::Px(2.0)),
+                        border_radius: BorderRadius::all(Val::Px(9.0)),
+                        ..default()
+                    },
+                    BackgroundColor(OVERLAY_BG),
+                    BorderColor::all(border_col),
+                ))
+                .with_children(|chip| {
+                    // Dual-color seam header: `Host A ◆ Graft B`
+                    chip.spawn(Node {
+                        flex_direction: FlexDirection::Row,
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        column_gap: Val::Px(8.0),
+                        ..default()
+                    })
+                    .with_children(|hdr| {
+                        spawn_sym_text(
+                            hdr,
+                            &gp.host_name,
+                            &fonts,
+                            15.0,
+                            color_accent(gp.host_color),
+                            true,
+                        );
+                        spawn_sym_text(hdr, "◆", &fonts, 14.0, BRASS_HI, true);
+                        spawn_sym_text(
+                            hdr,
+                            &gp.graft_name,
+                            &fonts,
+                            15.0,
+                            color_accent(gp.graft_color),
+                            true,
+                        );
+                    });
+
+                    if gp.already_grafted {
+                        spawn_sym_text(
+                            chip,
+                            "Already Grafted (max 1 graft per unit)",
+                            &fonts,
+                            13.0,
+                            CRIMSON,
+                            true,
+                        );
+                    } else {
+                        // Summed stats row (`A + B`)
+                        chip.spawn(Node {
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            justify_content: JustifyContent::Center,
+                            column_gap: Val::Px(12.0),
+                            ..default()
+                        })
+                        .with_children(|stats| {
+                            spawn_sym_text(
+                                stats,
+                                &format!("Summed Stats: {} / {}", gp.sum_pwr, gp.sum_hp),
+                                &fonts,
+                                14.5,
+                                PARCHMENT,
+                                true,
+                            );
+                            spawn_sym_text(stats, "· 0g", &fonts, 13.5, EMERALD, true);
+                        });
+
+                        // Curated Resonance or Universal Graft badge
+                        if let Some(ref fname) = gp.resonant_fusion {
+                            spawn_sym_text(
+                                chip,
+                                &format!("★ Resonant Pair · Fight 1 Battle → {fname}"),
+                                &fonts,
+                                13.0,
+                                BRASS_HI,
+                                true,
+                            );
+                        } else {
+                            spawn_sym_text(
+                                chip,
+                                "◆ Universal Graft · Both Ideas Active",
+                                &fonts,
+                                12.5,
+                                MUTED,
+                                true,
+                            );
+                        }
+                    }
+                });
+            }
+
+            // Bottom-right Drag-to-Sell Drop Zone (visible whenever dragging a Hand or Board card)
+            if let Some(sell_val) = drag_sell_value {
+                let hot = drag_target == Some(DragTarget::SellZone);
+                root.spawn((
+                    GlobalZIndex(40),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(SELL_ZONE_RECT.0),
+                        top: Val::Px(SELL_ZONE_RECT.1),
+                        width: Val::Px(SELL_ZONE_RECT.2 - SELL_ZONE_RECT.0),
+                        height: Val::Px(SELL_ZONE_RECT.3 - SELL_ZONE_RECT.1),
+                        flex_direction: FlexDirection::Column,
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        row_gap: Val::Px(4.0),
+                        border: UiRect::all(Val::Px(if hot { 2.5 } else { 1.5 })),
+                        border_radius: BorderRadius::all(Val::Px(10.0)),
+                        ..default()
+                    },
+                    BackgroundColor(if hot {
+                        Color::srgba(0.32, 0.10, 0.08, 0.96)
+                    } else {
+                        PANEL_BG
+                    }),
+                    BorderColor::all(if hot { BRASS_HI } else { CRIMSON }),
+                ))
+                .with_children(|zone| {
+                    spawn_sym_text(
+                        zone,
+                        &format!("Drop to Sell (+{sell_val}g)"),
+                        &fonts,
+                        16.0,
+                        if hot { BRASS_HI } else { CRIMSON },
+                        true,
+                    );
+                    spawn_sym_text(
+                        zone,
+                        if sell_val >= CORE_SELL_GRAFTED_VALUE {
+                            "Grafted Refund"
+                        } else {
+                            "Unit Refund"
+                        },
+                        &fonts,
+                        12.5,
+                        MUTED,
+                        false,
+                    );
+                });
+            }
         }
 
         // -------------------------------------------------------------------
-        // 3. Combat Mode HUD, Tucked ◈ Auras, ✦ Team Flank & Clash Banner
+        // 3. Combat Mode HUD, Tucked ◈ Auras, Visual Beats, ✦ Team Flank & Clash Banner
         // -------------------------------------------------------------------
         if stage == CoreStage::Combat
             && let Some(ref pb) = playback
         {
             // Center-right midline clash status banner (clear of vertical Slot-1 clash on the left!)
             root.spawn((
+                GlobalZIndex(10),
                 Node {
                     position_type: PositionType::Absolute,
                     left: Val::Px(560.0),
@@ -2306,15 +3278,207 @@ fn sync_core_hud_and_overlays(
                 );
             });
 
-            // Tucked ◈ Auras under Enemy & You combat cards
-            let max_len = pb.you.len().max(pb.enemy.len());
+            // Tightly anchored Tucked ◈ Auras following exact combat card poses (including Slot-1 lunge!)
+            let aura_pulse = match pb.active_beat {
+                Some(CombatVisualBeat::AuraPulse { side, uid, aura }) => Some((side, uid, aura)),
+                _ => None,
+            };
             for (i, snap) in pb.enemy.iter().enumerate() {
-                let (x, _) = combat_slot_layout(max_len, i);
-                spawn_tucked_auras(root, &fonts, &snap.auras, x, TOP_ROW_Y + 132.0);
+                let (pos, _, sc) = combat_card_pose(pb, CombatSide::Enemy, i);
+                let chip_y = combat_aura_chip_y(CombatSide::Enemy, i, pos.y, sc, pb.clash_lunge);
+                let hl = aura_pulse
+                    .filter(|&(s, u, _)| s == CombatSide::Enemy && u == snap.uid)
+                    .map(|(_, _, a)| a);
+                spawn_tucked_auras(
+                    root,
+                    &fonts,
+                    &snap.auras,
+                    pos.x,
+                    chip_y,
+                    (LANE_W * sc + 16.0).min(212.0),
+                    hl,
+                );
             }
             for (i, snap) in pb.you.iter().enumerate() {
-                let (x, _) = combat_slot_layout(max_len, i);
-                spawn_tucked_auras(root, &fonts, &snap.auras, x, YOU_ROW_Y + 138.0);
+                let (pos, _, sc) = combat_card_pose(pb, CombatSide::You, i);
+                let chip_y = combat_aura_chip_y(CombatSide::You, i, pos.y, sc, pb.clash_lunge);
+                let hl = aura_pulse
+                    .filter(|&(s, u, _)| s == CombatSide::You && u == snap.uid)
+                    .map(|(_, _, a)| a);
+                spawn_tucked_auras(
+                    root,
+                    &fonts,
+                    &snap.auras,
+                    pos.x,
+                    chip_y,
+                    (LANE_W * sc + 16.0).min(212.0),
+                    hl,
+                );
+            }
+
+            // Crisp Start-of-Turn Backline Visual Beats & Vertical Slot-1 Clash Impact Badge
+            if let Some(ref beat) = pb.active_beat {
+                match beat {
+                    CombatVisualBeat::ClashImpact {
+                        you_dmg,
+                        enemy_dmg,
+                        extra_side,
+                        spilled,
+                    } => {
+                        if !pb.you.is_empty() && !pb.enemy.is_empty() {
+                            let (epos, _, _) = combat_card_pose(pb, CombatSide::Enemy, 0);
+                            let (ypos, _, _) = combat_card_pose(pb, CombatSide::You, 0);
+                            let seam_y = (epos.y + ypos.y) * 0.5;
+                            let badge_txt = match extra_side {
+                                Some(CombatSide::You) if *spilled => {
+                                    format!("▲ ★ EXTRA STRIKE -{you_dmg} · SPILL!")
+                                }
+                                Some(CombatSide::You) => format!("▲ ★ EXTRA STRIKE -{you_dmg}"),
+                                Some(CombatSide::Enemy) if *spilled => {
+                                    format!("▼ ★ EXTRA STRIKE -{enemy_dmg} · SPILL!")
+                                }
+                                Some(CombatSide::Enemy) => format!("▼ ★ EXTRA STRIKE -{enemy_dmg}"),
+                                None => format!("★ CLASH  {you_dmg}  vs  {enemy_dmg}"),
+                            };
+                            root.spawn((
+                                GlobalZIndex(14),
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    left: Val::Px(epos.x - 108.0),
+                                    top: Val::Px(seam_y - 16.0),
+                                    width: Val::Px(216.0),
+                                    padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
+                                    justify_content: JustifyContent::Center,
+                                    align_items: AlignItems::Center,
+                                    border: UiRect::all(Val::Px(2.0)),
+                                    border_radius: BorderRadius::all(Val::Px(7.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgba(0.24, 0.09, 0.05, 0.96)),
+                                BorderColor::all(BRASS_HI),
+                            ))
+                            .with_children(|b| {
+                                spawn_sym_text(b, &badge_txt, &fonts, 13.0, BRASS_HI, true);
+                            });
+                        }
+                    }
+                    CombatVisualBeat::Projectile {
+                        source_side,
+                        source_uid,
+                        target_side,
+                        target_uid,
+                        label,
+                        damage,
+                    } => {
+                        if let (Some(si), Some(ti)) = (
+                            pb.unit_index(*source_side, *source_uid),
+                            pb.unit_index(*target_side, *target_uid),
+                        ) {
+                            let (spos, _, _) = combat_card_pose(pb, *source_side, si);
+                            let (tpos, _, _) = combat_card_pose(pb, *target_side, ti);
+                            // Dotted crimson-gold trajectory beads from backline shooter to target
+                            for step in 1..=5 {
+                                let frac = step as f32 / 6.0;
+                                let p = spos.lerp(tpos, frac);
+                                root.spawn((
+                                    GlobalZIndex(13),
+                                    Node {
+                                        position_type: PositionType::Absolute,
+                                        left: Val::Px(p.x - 5.0),
+                                        top: Val::Px(p.y - 5.0),
+                                        width: Val::Px(10.0),
+                                        height: Val::Px(10.0),
+                                        border_radius: BorderRadius::all(Val::Px(5.0)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(if step == 5 { BRASS_HI } else { CRIMSON }),
+                                ));
+                            }
+                            root.spawn((
+                                GlobalZIndex(14),
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    left: Val::Px(tpos.x - 86.0),
+                                    top: Val::Px(tpos.y - 18.0),
+                                    width: Val::Px(172.0),
+                                    padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                                    justify_content: JustifyContent::Center,
+                                    border: UiRect::all(Val::Px(1.5)),
+                                    border_radius: BorderRadius::all(Val::Px(6.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgba(0.28, 0.08, 0.07, 0.96)),
+                                BorderColor::all(CRIMSON),
+                            ))
+                            .with_children(|b| {
+                                spawn_sym_text(
+                                    b,
+                                    &format!("★ {label} -{damage}"),
+                                    &fonts,
+                                    13.0,
+                                    BRASS_HI,
+                                    true,
+                                );
+                            });
+                        }
+                    }
+                    CombatVisualBeat::SummonPop { side, uid, name } => {
+                        if let Some(idx) = pb.unit_index(*side, *uid) {
+                            let (pos, _, sc) = combat_card_pose(pb, *side, idx);
+                            root.spawn((
+                                GlobalZIndex(14),
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    left: Val::Px(pos.x - 80.0),
+                                    top: Val::Px(pos.y - LANE_H * 0.5 * sc - 26.0),
+                                    width: Val::Px(160.0),
+                                    padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
+                                    justify_content: JustifyContent::Center,
+                                    border: UiRect::all(Val::Px(1.5)),
+                                    border_radius: BorderRadius::all(Val::Px(6.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgba(0.08, 0.22, 0.14, 0.96)),
+                                BorderColor::all(EMERALD),
+                            ))
+                            .with_children(|b| {
+                                spawn_sym_text(
+                                    b,
+                                    &format!("✦ Summoned {name}!"),
+                                    &fonts,
+                                    12.5,
+                                    EMERALD,
+                                    true,
+                                );
+                            });
+                        }
+                    }
+                    CombatVisualBeat::BuffPulse { side, uid, text } => {
+                        if let Some(idx) = pb.unit_index(*side, *uid) {
+                            let (pos, _, sc) = combat_card_pose(pb, *side, idx);
+                            root.spawn((
+                                GlobalZIndex(14),
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    left: Val::Px(pos.x - 60.0),
+                                    top: Val::Px(pos.y - LANE_H * 0.5 * sc - 26.0),
+                                    width: Val::Px(120.0),
+                                    padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
+                                    justify_content: JustifyContent::Center,
+                                    border: UiRect::all(Val::Px(1.5)),
+                                    border_radius: BorderRadius::all(Val::Px(6.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgba(0.10, 0.24, 0.14, 0.96)),
+                                BorderColor::all(EMERALD),
+                            ))
+                            .with_children(|b| {
+                                spawn_sym_text(b, &format!("▲ {text}"), &fonts, 13.5, EMERALD, true);
+                            });
+                        }
+                    }
+                    CombatVisualBeat::AuraPulse { .. } => {}
+                }
             }
 
             // Left-flank ✦ Team Auras for Enemy & You
@@ -2358,13 +3522,14 @@ fn sync_core_hud_and_overlays(
         // -------------------------------------------------------------------
         // 4. Today's Champion Top Slide-Down Overlay (never replaces Shop!)
         // -------------------------------------------------------------------
-        if champ_open {
+        if champ_visible {
+            let drawer_top = -460.0 + (66.0 + 460.0) * champ_slide;
             root.spawn((
                 GlobalZIndex(20),
                 Node {
                     position_type: PositionType::Absolute,
                     left: Val::Px(140.0),
-                    top: Val::Px(66.0),
+                    top: Val::Px(drawer_top),
                     width: Val::Px(1640.0),
                     padding: UiRect::all(Val::Px(20.0)),
                     flex_direction: FlexDirection::Column,
@@ -2478,7 +3643,7 @@ fn sync_core_hud_and_overlays(
         // -------------------------------------------------------------------
         // 5. Discover Pick-1-of-3 Modal Overlay (Golden Triple / True Fusion)
         // -------------------------------------------------------------------
-        if let Some(ref disc) = pending_discover {
+        if let Some(ref title) = discover_title {
             root.spawn((
                 GlobalZIndex(30),
                 Node {
@@ -2498,19 +3663,7 @@ fn sync_core_hud_and_overlays(
                 BorderColor::all(BRASS_HI),
             ))
             .with_children(|modal| {
-                let title = match &disc.source {
-                    DiscoverSource::GoldenTriple { card_id } => format!(
-                        "★ GOLDEN TRIPLE ({}) — Discover Tier {} (Pick 1 of 3)",
-                        card_id.to_uppercase(),
-                        disc.target_tier
-                    ),
-                    DiscoverSource::TrueFusion { fusion_id } => format!(
-                        "★ TRUE FUSION ({}) — Discover Tier {} (Pick 1 of 3)",
-                        fusion_id.replace('_', " ").to_uppercase(),
-                        disc.target_tier
-                    ),
-                };
-                spawn_sym_text(modal, &title, &fonts, 23.0, BRASS_HI, true);
+                spawn_sym_text(modal, title, &fonts, 23.0, BRASS_HI, true);
 
                 modal
                     .spawn(Node {
@@ -2759,19 +3912,37 @@ fn drive_core_walk(
             runner.step = 8;
             runner.wait = 10;
         }
-        // Step 8: Finish battle -> Knight×Archer Fusion Crest is NOW LIT! Evolve into True Fusion
-        // `Vanguard` (+ trigger Golden Triple + Discover Pick-1-of-3 modal!) -> shoot!
+        // Step 8: Finish battle -> Knight×Archer Fusion Crest is NOW LIT (`★ FUSE · Vanguard`)!
+        // Also stage a Golden ★ card in Prep + simulate live Drag-to-Graft Preview (GlobalZIndex above drag ghost)
+        // to visually verify Lit Fusion Crest, Golden ★ foil sheen, and Drag-to-Graft preview in one crisp frame!
         8 => {
             session.finish_combat();
             assert!(
                 matches!(session.run.fusion_crest(0), FusionCrest::Ready { .. }),
                 "Knight × Archer must be FusionCrest::Ready after 1 battle together"
             );
-            session
-                .run
-                .evolve_true_fusion(0)
-                .expect("walk true fusion evolution");
-            session.set_toast("★ True Fusion Vanguard evolved + Discover Pick-1-of-3!");
+            // Make Slot 2 (`Dual Wielder`) Golden ★ for up-close Prep Golden foil inspection,
+            // and put a `Hexer` in Hand dragged over Slot 4 (`Beastmaster`) or `Knight` / `Archer`
+            // — even better, put `Bannerman` in Hand dragged over ungrafted `Dual Wielder` or `Captain`!
+            if let Some(dw) = session.run.board.get_mut(2) {
+                dw.golden = true;
+            }
+            let drag_partner = session.run.alloc_unit("hexer", false);
+            session.run.hand.clear();
+            session.run.hand.push(drag_partner);
+            // Drag Hexer (Hand 0) over Slot 3 (`Bannerman`) — or Slot 4 (`Beastmaster`) — let's drag over Slot 3 (`Bannerman`)
+            // Wait: `Dual Wielder` + `Beastmaster` = `Pack Leader` (resonant pair!). Let's drag `Dual Wielder` over `Beastmaster` (Slot 4)!
+            let dw_hand = session.run.alloc_unit("dual_wielder", false);
+            session.run.hand.push(dw_hand);
+            let target_pos = Vec2::new(PREP_XS[4], YOU_ROW_Y);
+            session.cursor_design = target_pos + Vec2::new(26.0, 24.0);
+            session.drag = Some(DragState {
+                from: Selection::Hand(1),
+                start_px: Vec2::new(HAND_CENTER_X, HAND_BASE_Y),
+                active: true,
+            });
+            session.drag_target = Some(DragTarget::BoardGraft(4));
+            session.set_toast("★ Lit Fusion Crest (Vanguard) · Golden ★ Foil · Live Drag-to-Graft Preview!");
             session.mark_dirty();
             runner.step = 9;
             runner.wait = 24;
@@ -2779,13 +3950,34 @@ fn drive_core_walk(
         9 => {
             commands
                 .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(runner.output_dir.join("fusion_discover.png")));
+                .observe(save_to_disk(runner.output_dir.join("drag_graft_preview.png")));
             runner.step = 10;
             runner.wait = 10;
         }
-        // Step 10: Pick Discover reward, also exercise a Golden Triple cleanly, advance to Round 12
-        // Today's Visible Champion fight & step into the vertical clash -> shoot!
+        // Step 10: Clear drag preview, evolve Lit Knight×Archer into True Fusion `Vanguard`
+        // (+ Discover Pick-1-of-3 modal!) -> shoot!
         10 => {
+            session.drag = None;
+            session.drag_target = None;
+            session
+                .run
+                .evolve_true_fusion(0)
+                .expect("walk true fusion evolution");
+            session.set_toast("★ True Fusion Vanguard evolved + Discover Pick-1-of-3!");
+            session.mark_dirty();
+            runner.step = 11;
+            runner.wait = 24;
+        }
+        11 => {
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(runner.output_dir.join("fusion_discover.png")));
+            runner.step = 12;
+            runner.wait = 10;
+        }
+        // Step 12: Pick Discover reward, also exercise a Golden Triple cleanly, advance to Round 12
+        // Today's Visible Champion fight & step into the vertical clash -> shoot!
+        12 => {
             session.run.pick_discover(0).expect("walk discover pick");
             // Verify Golden Triple end-to-end inside the walk too
             let d1 = session.run.alloc_unit("dual_wielder", false);
@@ -2823,18 +4015,123 @@ fn drive_core_walk(
                 }
             }
             session.mark_dirty();
-            runner.step = 11;
+            runner.step = 13;
             runner.wait = 24;
         }
-        11 => {
+        13 => {
             commands
                 .spawn(Screenshot::primary_window())
                 .observe(save_to_disk(runner.output_dir.join("round12_champion.png")));
-            runner.step = 12;
+            runner.step = 14;
             runner.wait = 12;
         }
         _ => {
             exit.write(AppExit::Success);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core_cards::CoreCatalog;
+
+    #[test]
+    fn fusion_display_name_capitalizes_curated_and_fallback_ids() {
+        let cat = CoreCatalog::starter();
+        assert_eq!(fusion_display_name(&cat, "vanguard"), "Vanguard");
+        assert_eq!(fusion_display_name(&cat, "battle_mage"), "Battle Mage");
+        assert_eq!(fusion_display_name(&cat, "pack_leader"), "Pack Leader");
+        assert_eq!(fusion_display_name(&cat, "custom_blade_master"), "Custom Blade Master");
+    }
+
+    #[test]
+    fn combat_aura_chip_anchoring_avoids_clash_seam_and_tracks_player_lunge() {
+        let sc = 0.77;
+        let enemy_y = TOP_ROW_Y + 76.0;
+        let you_y = YOU_ROW_Y - 84.0;
+        let enemy_chip_y = combat_aura_chip_y(CombatSide::Enemy, 0, enemy_y, sc, 1.0);
+        let you_chip_y = combat_aura_chip_y(CombatSide::You, 0, you_y, sc, 1.0);
+
+        // Enemy Slot-1 lunging down puts its aura chips ABOVE the card, never on the clash seam
+        assert!(
+            enemy_chip_y < enemy_y - LANE_H * 0.5 * sc,
+            "Enemy Slot-1 lunging aura chip ({enemy_chip_y}) must stay above card top"
+        );
+        // Player Slot-1 lunging up keeps its aura chips tucked directly underneath its bottom edge
+        let you_bottom = you_y + LANE_H * 0.5 * sc;
+        assert!(
+            (you_chip_y - you_bottom).abs() <= 10.0,
+            "Player Slot-1 aura chip ({you_chip_y}) must stay tucked snugly under lunging bottom ({you_bottom})"
+        );
+    }
+
+    #[test]
+    fn golden_foil_and_grafted_fusion_crest_render_distinctly_with_zero_tofu() {
+        use arena_card_render::badges::{H, W};
+        let art = CardArtEngine::load_default();
+        let cat = CoreCatalog::starter();
+        let knight = cat.card("knight").unwrap();
+        let archer = cat.card("archer").unwrap();
+        let mut images = Assets::<Image>::default();
+
+        let base_h = art.spawn_core_card_face(&mut images, knight, None, 2, 3, false, None);
+        let golden_h = art.spawn_core_card_face(&mut images, knight, None, 4, 6, true, None);
+        let grafted_dormant_h = art.spawn_core_card_face(
+            &mut images,
+            knight,
+            Some((archer, false)),
+            4,
+            5,
+            false,
+            Some((false, "Vanguard")),
+        );
+        let grafted_lit_h = art.spawn_core_card_face(
+            &mut images,
+            knight,
+            Some((archer, false)),
+            4,
+            5,
+            false,
+            Some((true, "Vanguard")),
+        );
+
+        let base_px = images.get(&base_h).unwrap().data.as_ref().unwrap();
+        let golden_px = images.get(&golden_h).unwrap().data.as_ref().unwrap();
+        let dormant_px = images.get(&grafted_dormant_h).unwrap().data.as_ref().unwrap();
+        let lit_px = images.get(&grafted_lit_h).unwrap().data.as_ref().unwrap();
+
+        assert_eq!(base_px.len(), W * H * 4);
+        assert_eq!(golden_px.len(), W * H * 4);
+        assert_eq!(dormant_px.len(), W * H * 4);
+        assert_eq!(lit_px.len(), W * H * 4);
+
+        // Golden ★ card must visibly differ from base card across the outer bezel rail
+        let mut border_diff = 0usize;
+        for x in 60..580usize {
+            let o = (24 * W + x) * 4;
+            if base_px[o..o + 3] != golden_px[o..o + 3] {
+                border_diff += 1;
+            }
+        }
+        assert!(
+            border_diff > 200,
+            "Golden foil bezel must visibly differ from base card border (diff={border_diff})"
+        );
+
+        // Lit Fusion Crest must visibly differ from Dormant crest around the Tier divider & footer
+        let mut crest_diff = 0usize;
+        for y in 460..550usize {
+            for x in 265..375usize {
+                let o = (y * W + x) * 4;
+                if dormant_px[o..o + 3] != lit_px[o..o + 3] {
+                    crest_diff += 1;
+                }
+            }
+        }
+        assert!(
+            crest_diff > 150,
+            "Lit Fusion Crest divider halo must visibly differ from Dormant crest (diff={crest_diff})"
+        );
     }
 }
