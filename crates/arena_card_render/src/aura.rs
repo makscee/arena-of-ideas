@@ -32,7 +32,9 @@ pub fn bake_aura_chrome_cached(
     let cid = aura.color.as_str();
     let s = seed + aura.seed_offset;
     let su = (s * 100.0) as u32;
-    let cp = &pal.colors[cid];
+    let cp = pal
+        .resolve_color(cid)
+        .unwrap_or_else(|| panic!("unknown aura color '{cid}'"));
     let p = RgbPal::from(cp);
     let cm = RgbCommon::from(&pal.common);
 
@@ -220,7 +222,9 @@ pub fn composite_aura_portrait(
     tilt: [f32; 2],
     hover_energy: f32,
 ) -> CardRenderOutput {
-    let cp = &pal.colors[aura.color.as_str()];
+    let cp = pal
+        .resolve_color(aura.color.as_str())
+        .unwrap_or_else(|| panic!("unknown aura color '{}'", aura.color));
     let (ax0, ay0, pw, ph) = (AURA_PORTRAIT_X0, AURA_PORTRAIT_Y0, AURA_PORTRAIT_W, AURA_PORTRAIT_H);
     let pres = render_portrait_3d(scene, pw, ph, cp, None, |_, _| 0, cached.seed, tilt, hover_energy);
 
@@ -274,7 +278,9 @@ pub fn composite_aura_recipe(
     time_s: f32,
 ) -> Result<Vec<u8>, String> {
     let cid = aura.color.as_str();
-    let cp = pal.colors.get(cid).ok_or_else(|| format!("unknown aura color '{cid}'"))?;
+    let cp = pal
+        .resolve_color(cid)
+        .ok_or_else(|| format!("unknown aura color '{cid}'"))?;
     let (ax0, ay0, pw, ph) = (AURA_PORTRAIT_X0, AURA_PORTRAIT_Y0, AURA_PORTRAIT_W, AURA_PORTRAIT_H);
     let rgb = render_portrait_v2_full(recipe, pw, ph, cp, None, 0, tilt, time_s, 6);
 
@@ -302,7 +308,7 @@ pub fn render_aura_card_recipe(
     tilt: [f32; 2],
 ) -> Result<Vec<u8>, String> {
     let cid = aura.color.as_str();
-    if !pal.colors.contains_key(cid) {
+    if !pal.has_color(cid) {
         return Err(format!("unknown aura color '{cid}'"));
     }
     let cached = bake_aura_chrome_cached(aura, pal, fonts, recipe.seed as f32 * 0.01);

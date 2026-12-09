@@ -307,7 +307,7 @@ fn wipe_at_zero_hp_safe_slot_protection_and_recruit_kit_recovery() {
         exp.hp = 1;
         let champ = seeded_champion_pool(&defs).remove(0);
         exp.map.nodes[n1].kind = NodeKind::Skirmish {
-            color: CardColor::Gold,
+            color: CardColor::Solar,
             encounter: champ.board,
         };
     }
@@ -352,7 +352,7 @@ fn elite_pve_grants_guaranteed_aura_and_two_true_ticks_revealing_awoken_spec() {
         let exp = ow.expedition.as_mut().unwrap();
         exp.depth = 6; // enough budget for Knight (1★) + Paladin (4★)
         exp.map.nodes[d1].kind = NodeKind::Skirmish {
-            color: CardColor::Gold,
+            color: CardColor::Solar,
             encounter: single_enemy_board(
                 "Skirmish Tick 1",
                 1,
@@ -377,7 +377,7 @@ fn elite_pve_grants_guaranteed_aura_and_two_true_ticks_revealing_awoken_spec() {
     ow.continue_to_map().unwrap();
     let d2 = ow.expedition.as_ref().unwrap().reachable_nodes()[0];
     ow.expedition.as_mut().unwrap().map.nodes[d2].kind = NodeKind::Elite {
-        color: CardColor::Gold,
+        color: CardColor::Solar,
         encounter: single_enemy_board(
             "Warden Elite",
             1,
@@ -548,7 +548,7 @@ fn salvage_to_ink_press_and_one_fight_aura_burn() {
 
     let n0 = ow.expedition.as_ref().unwrap().reachable_nodes()[0];
     ow.expedition.as_mut().unwrap().map.nodes[n0].kind = NodeKind::Skirmish {
-        color: CardColor::Gold,
+        color: CardColor::Solar,
         encounter: single_enemy_board("Aura Burn Check", 0, vec![EncounterUnit::plain("Squire")]),
     };
     ow.choose_node(n0).unwrap();
@@ -670,7 +670,7 @@ fn all_five_print_marks_exercise_real_effects_in_outworld_runs() {
         ow.depart().unwrap();
         let n0 = ow.expedition.as_ref().unwrap().reachable_nodes()[0];
         ow.expedition.as_mut().unwrap().map.nodes[n0].kind = NodeKind::Skirmish {
-            color: CardColor::Gold,
+            color: CardColor::Solar,
             encounter: single_enemy_board(
                 "Volatile Target",
                 0,
@@ -972,7 +972,7 @@ fn multi_seed_expedition_invariants_budget_hand_cap_and_shrine_clamp() {
             exp_mut.hand[8] = Some(filler1);
             exp_mut.hand[9] = Some(filler2);
             exp_mut.map.nodes[d2].kind = NodeKind::Skirmish {
-                color: CardColor::Gold,
+                color: CardColor::Solar,
                 encounter: single_enemy_board("Cap Check", 0, vec![EncounterUnit::plain("Squire")]),
             };
         }

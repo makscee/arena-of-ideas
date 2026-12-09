@@ -1211,8 +1211,8 @@ pub fn seeded_shadow_pool(defs: &[CardDef]) -> Vec<ShadowEntry> {
 
 fn color_squad_name(color: CardColor, elite: bool) -> &'static str {
     match (color, elite) {
-        (CardColor::Gold, false) => "Sunshield Patrol",
-        (CardColor::Gold, true) => "Gilded Warden",
+        (CardColor::Solar, false) => "Sunshield Patrol",
+        (CardColor::Solar, true) => "Gilded Warden",
         (CardColor::Crimson, false) => "Crimson Vanguard",
         (CardColor::Crimson, true) => "Ember Warlord",
         (CardColor::Cobalt, false) => "Mirror Scouts",
@@ -1340,7 +1340,7 @@ fn build_elite_encounter(
     }
 
     let leader_aura = match color {
-        CardColor::Gold => AuraId::Shield,
+        CardColor::Solar => AuraId::Shield,
         CardColor::Emerald => AuraId::Thorns,
         CardColor::Cobalt => AuraId::Hex,
         CardColor::Crimson => AuraId::Shield,
@@ -1377,7 +1377,7 @@ pub fn generate_map_graph(
     let mut rng = SplitMix64::new(seed ^ 0x4D41_505F_3031);
     let shadows = seeded_shadow_pool(defs);
     let colors = [
-        CardColor::Gold,
+        CardColor::Solar,
         CardColor::Crimson,
         CardColor::Cobalt,
         CardColor::Emerald,
@@ -1563,7 +1563,7 @@ pub fn generate_tabletop_map_graph(
     let mut rng = SplitMix64::new(seed ^ 0x5441_424C_4550);
     let shadows = seeded_shadow_pool(defs);
     let colors = [
-        CardColor::Gold,
+        CardColor::Solar,
         CardColor::Crimson,
         CardColor::Cobalt,
         CardColor::Emerald,
@@ -3820,6 +3820,7 @@ impl OutworldState {
         let mut placed_you_ids: [Vec<UnitId>; LANES] = Default::default();
         let mut placed_count = 0usize;
         let mut dead_you_ids: HashSet<UnitId> = HashSet::new();
+        #[allow(clippy::type_complexity)]
         let mut summoned_you: Vec<(usize, UnitId, String, i32, i32, u32, Option<String>)> =
             Vec::new();
 
@@ -4944,7 +4945,7 @@ mod tests {
             exp.depth = 4;
             exp.hp = 16;
             exp.map.nodes[n0].kind = NodeKind::Elite {
-                color: CardColor::Gold,
+                color: CardColor::Solar,
                 encounter: EncounterBoard {
                     name: "Weakened Elite".into(),
                     subtitle: "test".into(),
@@ -5094,7 +5095,7 @@ mod tests {
             let exp = ow.expedition.as_mut().unwrap();
             exp.hp = 15;
             exp.map.nodes[n0].kind = NodeKind::Skirmish {
-                color: CardColor::Gold,
+                color: CardColor::Solar,
                 encounter: enc,
             };
         }
@@ -5139,7 +5140,7 @@ mod tests {
             auras: Vec::new(),
         };
         ow_cap.expedition.as_mut().unwrap().map.nodes[n1].kind = NodeKind::Skirmish {
-            color: CardColor::Gold,
+            color: CardColor::Solar,
             encounter: enc2,
         };
         ow_cap.choose_node(n1).unwrap();
@@ -5587,7 +5588,7 @@ mod tests {
                 placement: AuraPlacement::Team,
             });
             exp.map.nodes[d1_id].kind = NodeKind::Skirmish {
-                color: CardColor::Gold,
+                color: CardColor::Solar,
                 encounter: EncounterBoard {
                     name: "Training Dummy".into(),
                     subtitle: "1★".into(),
@@ -5622,7 +5623,7 @@ mod tests {
         {
             let exp = st.expedition.as_mut().unwrap();
             exp.map.nodes[d2_id].kind = NodeKind::Skirmish {
-                color: CardColor::Gold,
+                color: CardColor::Solar,
                 encounter: EncounterBoard {
                     name: "Training Dummy 2".into(),
                     subtitle: "1★".into(),

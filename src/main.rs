@@ -5,6 +5,10 @@ pub(crate) use arena_of_ideas::battle;
 mod board;
 mod card_ui;
 pub(crate) use arena_of_ideas::cards;
+pub(crate) use arena_of_ideas::core_cards;
+pub(crate) use arena_of_ideas::core_combat;
+pub(crate) use arena_of_ideas::core_run;
+mod core_tabletop;
 mod forge_ui;
 mod hud;
 mod layout;
@@ -58,6 +62,7 @@ use board::{
     setup_board, spawn_summons, update_fps_text,
 };
 use card_ui::CardArtEngine;
+use core_tabletop::{CoreTabletopPlugin, CoreWalkConfig};
 use forge_ui::{ForgeStudio, handle_forge_input, setup_forge_ui, update_forge_ui};
 use hud::{dock_buttons, fit_stage, setup_hud, update_hud};
 use materials::{CardSurfaceMaterial, DeskMaterial, ShadowMaterial, SocketMaterial};
@@ -182,14 +187,17 @@ impl Default for PvpLaunchConfig {
     }
 }
 
-fn parse_cli() -> (
-    AppMode,
-    Option<TabletopShotsConfig>,
-    Option<OutworldWalkConfig>,
-    Option<RarityLadderShotConfig>,
-    PvpLaunchConfig,
-    Option<AutoRun>,
-) {
+struct CliConfig {
+    app_mode: AppMode,
+    core_walk: Option<CoreWalkConfig>,
+    tabletop_shots: Option<TabletopShotsConfig>,
+    outworld_walk: Option<OutworldWalkConfig>,
+    rarity_ladder: Option<RarityLadderShotConfig>,
+    pvp_config: PvpLaunchConfig,
+    auto_run: Option<AutoRun>,
+}
+
+fn parse_cli() -> CliConfig {
     let mut args = std::env::args().skip(1);
     let mut server_url = std::env::var("ARENA_PVP_URL")
         .ok()
@@ -202,6 +210,7 @@ fn parse_cli() -> (
         .unwrap_or_else(|| "You".to_string());
     let mut legacy_requested = false;
     let mut outworld_legacy_requested = false;
+    let mut core_walk_dir: Option<PathBuf> = None;
     let mut tabletop_shots_dir: Option<PathBuf> = None;
     let mut outworld_walk_dir: Option<PathBuf> = None;
     let mut rarity_ladder_path: Option<PathBuf> = None;
@@ -233,6 +242,9 @@ fn parse_cli() -> (
     let mut settle = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--core-walk" => {
+                core_walk_dir = args.next().map(PathBuf::from);
+            }
             "--tabletop-shots" => {
                 tabletop_shots_dir = args.next().map(PathBuf::from);
             }
@@ -376,7 +388,9 @@ fn parse_cli() -> (
             _ => {}
         }
     }
-    let mode = if tabletop_shots_dir.is_some() {
+    let mode = if core_walk_dir.is_some() {
+        AppMode::CoreAutobattler
+    } else if tabletop_shots_dir.is_some() {
         AppMode::Tabletop
     } else if outworld_legacy_requested
         || outworld_walk_dir.is_some()
@@ -386,8 +400,12 @@ fn parse_cli() -> (
     } else if legacy_requested {
         AppMode::PureLegacy
     } else {
-        AppMode::Tabletop
+        AppMode::CoreAutobattler
     };
+    let core_walk = core_walk_dir.map(|output_dir| CoreWalkConfig {
+        output_dir,
+        seed: outworld_seed,
+    });
     let tabletop_shots = tabletop_shots_dir.map(|output_dir| TabletopShotsConfig {
         output_dir,
         seed: outworld_seed,
@@ -432,21 +450,30 @@ fn parse_cli() -> (
         taken: false,
         exit_countdown: 15,
     });
-    (
-        mode,
+    CliConfig {
+        app_mode: mode,
+        core_walk,
         tabletop_shots,
         outworld_walk,
         rarity_ladder,
-        PvpLaunchConfig {
+        pvp_config: PvpLaunchConfig {
             server_url,
             player_tag,
         },
-        auto,
-    )
+        auto_run: auto,
+    }
 }
 
 fn main() {
-    let (app_mode, tabletop_shots, outworld_walk, rarity_ladder, pvp_config, auto_run) = parse_cli();
+    let CliConfig {
+        app_mode,
+        core_walk,
+        tabletop_shots,
+        outworld_walk,
+        rarity_ladder,
+        pvp_config,
+        auto_run,
+    } = parse_cli();
     let mut app = App::new();
 
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -463,6 +490,7 @@ fn main() {
         MaterialPlugin::<DeskMaterial>::default(),
         MaterialPlugin::<ShadowMaterial>::default(),
         MaterialPlugin::<SocketMaterial>::default(),
+        CoreTabletopPlugin,
         TabletopPlugin,
         OutworldPlugin,
     ))
@@ -499,6 +527,10 @@ fn main() {
             .run_if(is_pure_legacy_mode),
     )
     .add_systems(Update, manual_screenshot);
+
+    if let Some(cfg) = core_walk {
+        app.insert_resource(cfg);
+    }
 
     if let Some(cfg) = tabletop_shots {
         app.insert_resource(cfg);

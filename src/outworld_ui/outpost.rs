@@ -57,7 +57,7 @@ const PARCHMENT_SEAL_BG: Color = Color::srgb(0.925, 0.894, 0.820);
 
 pub fn card_color_dot(c: CardColor) -> Color {
     match c {
-        CardColor::Gold => Color::srgb(0.831, 0.753, 0.541),
+        CardColor::Solar => Color::srgb(0.831, 0.753, 0.541),
         CardColor::Crimson => Color::srgb(0.722, 0.278, 0.224),
         CardColor::Cobalt => Color::srgb(0.643, 0.776, 0.831),
         CardColor::Emerald => Color::srgb(0.576, 0.729, 0.616),
@@ -549,7 +549,7 @@ fn build_stash_and_scout_view(
 
                         // 5 Color filter pills (24×24 touch/pointer targets).
                         let all_colors = [
-                            CardColor::Gold,
+                            CardColor::Solar,
                             CardColor::Crimson,
                             CardColor::Cobalt,
                             CardColor::Emerald,

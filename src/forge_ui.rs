@@ -256,7 +256,7 @@ pub enum ModuleSlot {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ForgeFilter {
-    Gold,
+    Solar,
     Crimson,
     Cobalt,
     Emerald,
@@ -268,7 +268,7 @@ pub enum ForgeFilter {
 
 impl ForgeFilter {
     const ALL: [Self; 8] = [
-        Self::Gold,
+        Self::Solar,
         Self::Crimson,
         Self::Cobalt,
         Self::Emerald,
@@ -280,7 +280,7 @@ impl ForgeFilter {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Gold => "Gold",
+            Self::Solar => "Solar",
             Self::Crimson => "Crimson",
             Self::Cobalt => "Cobalt",
             Self::Emerald => "Emerald",
@@ -302,7 +302,7 @@ impl ForgeFilter {
             return self == Self::Fusions;
         }
         match self {
-            Self::Gold => card.primary == CardColor::Gold,
+            Self::Solar => card.primary == CardColor::Solar,
             Self::Crimson => card.primary == CardColor::Crimson,
             Self::Cobalt => card.primary == CardColor::Cobalt,
             Self::Emerald => card.primary == CardColor::Emerald,
@@ -549,7 +549,7 @@ pub fn setup_forge_ui(
         cards: cards.clone(),
         auras: auras.clone(),
         token_start,
-        filter: ForgeFilter::Gold,
+        filter: ForgeFilter::Solar,
         card_idx,
         active_aura: None,
         patches: patches.clone(),

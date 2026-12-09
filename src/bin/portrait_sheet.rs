@@ -401,7 +401,9 @@ fn main() {
         .enumerate()
         .filter(|(idx, c)| match filter.as_str() {
             "all" => true,
-            "gold" => *idx < token_start && c.secondary.is_none() && c.primary == CardColor::Gold,
+            "solar" | "gold" => {
+                *idx < token_start && c.secondary.is_none() && c.primary == CardColor::Solar
+            }
             "crimson" => {
                 *idx < token_start && c.secondary.is_none() && c.primary == CardColor::Crimson
             }
@@ -426,7 +428,7 @@ fn main() {
         .iter()
         .filter(|a| match filter.as_str() {
             "all" | "auras" => true,
-            "gold" => a.color == CardColor::Gold,
+            "solar" | "gold" => a.color == CardColor::Solar,
             "crimson" => a.color == CardColor::Crimson,
             "cobalt" => a.color == CardColor::Cobalt,
             "emerald" => a.color == CardColor::Emerald,

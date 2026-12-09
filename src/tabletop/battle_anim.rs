@@ -276,6 +276,7 @@ impl BattlePlayback {
     }
 
     /// Advances playback by `dt`, returning `true` when `table` mutated (cards/textures need refresh).
+    #[allow(clippy::too_many_arguments)]
     pub fn tick(
         &mut self,
         dt: f32,

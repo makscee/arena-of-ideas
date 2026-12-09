@@ -126,7 +126,7 @@ fn to_rich_runs(def: &CardDef, awoken: bool) -> Vec<RichRun> {
         out.push(RichRun {
             t: format!("\n★ AWOKEN · {}★ tier cost", def.tier.num()),
             style: "power".to_string(),
-            color: Some("gold".to_string()),
+            color: Some("solar".to_string()),
         });
     }
     out

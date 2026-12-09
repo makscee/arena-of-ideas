@@ -285,7 +285,9 @@ pub fn draw_rich_text_adaptive(
                 "legendary" => if dark_bg { [252.0, 212.0, 122.0] } else { [143.0, 106.0, 32.0] },
                 "copied" => if dark_bg { [145.0, 175.0, 238.0] } else { [51.0, 64.0, 158.0] },
                 "aura"   => {
-                    let cp = &pal.colors[&t.color];
+                    let cp = pal
+                        .resolve_color(&t.color)
+                        .unwrap_or_else(|| panic!("unknown aura text color '{}'", t.color));
                     hex_rgb(if dark_bg { &cp.aura_text_accent } else { &cp.text_accent })
                 }
                 _ => hex_rgb(if dark_bg { &pal.common.aura_text_cream } else { &pal.common.paper_ink }),
