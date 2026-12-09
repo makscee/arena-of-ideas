@@ -184,7 +184,7 @@ Settled with Maks after a 4-round 3-provider council (`games#28`): **20 base car
 
 ---
 
-## Outworld Extraction — Settled Vertical Slice Spec (2026-12-07, `makscee/games#35`)
+## Outworld Extraction — Settled Vertical Slice Spec (2026-12-07, `makscee/games#35`) *(superseded by Core Autobattler Redesign below, 2026-12-09)*
 
 Settled with Maks after cross-provider second opinions (Opus + Sol), a 2-round design grill, and AI image-gen UI/rarity concept verification. Replaces the two-mode Pure/Collection split with **one unified disposable-card extraction game** built directly on the existing 5-lane tabletop engine, `above`/`below` stacking, 20 base cards + 10 curated fusions + 5 auras, and Portrait Forge v2.
 
@@ -231,6 +231,105 @@ Keep boards and Outpost calm, dark-walnut/obsidian, and sparse (zero decorative 
 1. **Outpost Screen:** Stash grid (color/rarity filters, drag-to-fuse True pairs, Salvage → Ink) · Ink Aura shelf · 100% visible Outpost Champion preview + `Depart` · bottom 10-card Pack (Safe Slot #1) + 3-slot Aura Belt.
 2. **Parchment Map Overlay:** Hand-inked archival parchment 10-depth route chart unfolding over the walnut tabletop between fights while Expedition HP, Depth/Tier Budget, 10-card Hand, and 3-slot Aura Belt stay visible.
 3. **Battle Prep Tabletop:** Existing 5-lane walnut board with enemy top row visible (PvE/Elite) or `?` silhouettes (Hidden PvP Shadow), carry-over `20 HP` bar, Tier Budget counter, and the same bottom 10-card Hand + Safe Slot #1 + 3-slot Aura Belt.
+
+---
+
+## Core Autobattler Redesign — Queue Clash & Universal Grafting (Settled 2026-12-09, `makscee/games#43`)
+
+Settled with Maks after a 3-round design grill to restore tight, engine-building autobattler depth with zero guardrails and maximum flexibility for community-pitched ideas. Retires Outworld Extraction as the player-facing mode and replaces 5-lane opposite-slot chess with a **5-slot Queue Clash lineup + Universal Grafting + Shop-Phase Engines + 12-Round Sprint to Today's Champion**, reusing 100% of existing Portrait Forge v2 assets (20 base cards, 10 curated fusions, 3 tokens, 5 auras) and the 16:9 3D walnut tabletop.
+
+### 1. Board, Slots, Colors & Tabletop UI
+
+- **Five Colors:** **`Solar`** *(renamed from Gold so **Golden** unambiguously names 3-copy Triples)*, **Crimson**, **Cobalt**, **Emerald**, **Violet**.
+- **Prep Board (`5` slots, flat cap):** `Slot 1 (Front/Leftmost) → Slot 5 (Back/Rightmost)`. No Tier Budget math.
+- **Combat Slot Expansion (`5 → 7`):** During battle, the lineup smoothly expands up to **7 combat slots** so summons (`Wolf`, `Dragon`, `Skeleton`) do not fizzle on a full 5-unit board.
+- **Live 3D Top-Row Shop:** During Prep, the top row of the walnut table holds `3` Shop cards (Tier I), `4` (Tier II), or `5` (Tiers III–IV). Pressing **Fight** sweeps the Shop away and deals the Enemy onto that top row.
+- **Today's Champion Slide-Down Overlay:** Inspectable from Round 1 via a top-edge crest/tab that slides down an overlay showing Today's Champion's 5 cards without replacing or hiding the live Shop.
+- **8-Slot Fanned Hand:** Unified bottom holding tray for graft partners, Triples, and Champion counter-tech.
+
+### 2. Combat (Simultaneous Front-vs-Front Queue Clash)
+
+- **Horizontal Top-vs-Bottom Layout:** `Enemy 1–5` across top, `You 1–5` across bottom. **Slot 1** is always the vertical clash focal point (clean vertical collision animations; no cross-board lane-matching).
+- **Victory Condition:** **Last Team Standing** (drop the per-battle `10 Battle HP` bar). Win = advance, Lose = `-1 Run Life`, Draw = `0 Lives lost`. Escalating anti-stall fatigue begins after Combat Turn 12.
+- **3-Step Combat Turn Cadence:**
+  1. **`Start of battle`** (once, `Slot 1 → 5`).
+  2. **`Start of turn`** (`Slot 1 → 5`): backline ranged shots, summons, and buffs act every turn so Slots `2–5` stay active.
+  3. **`Front Clash`** at Slot 1: `You Slot 1` and `Enemy Slot 1` strike each other **simultaneously**. Extra strikes (`Strikes twice` / `3 times`) hit **one-way** (no second counter-damage; if strike 1 kills Enemy Slot 1, strike 2 spills onto the next unit sliding into Slot 1).
+  4. **`Deaths & Slide`**: `On death` / `When ally dies` triggers resolve (`On death` summons spawn into the dying unit's slot; `Start of turn` summons spawn in front of the summoner up to the 7-slot combat cap); dead units clear and survivors slide left into Slot 1.
+
+### 3. Single Card Type (Unit Cards) & Tucked Auras
+
+- **Only Unit Cards appear in the Shop** (no separate Aura cards).
+- **Tucked Auras:** `◈` Unit Auras tuck directly underneath their unit card (`◈ SHIELD`, `◈ THORNS` = deals `2` damage back on *any* hit taken including ranged/ability hits, `◈ HEX`, plus any future player-invented status); `✦` Team Auras sit on the left flank (`✦ ARMOR`, `✦ VENGEANCE`).
+- **Shop vs. Battle Persistence:** Stat buffs and `◈` Auras applied during the **Shop phase** persist permanently on the unit for the run; buffs and auras applied during **Battle** reset after combat.
+
+### 4. Universal Grafting, Golden Triples & Level-2 True Fusions
+
+- **Universal Grafting (Zero Guardrails, Zero Fusion Points):**
+  - Drag Card `B` onto an ungrafted Host `A` (Hand → Board or Board → Board) to form **one unified dual-border card** (`0g` extra cost, **max 1 graft per unit**):
+    - **Visual:** Keeps Host `A`'s portrait, splits outer frame via `FusionSeam` (`A` / `B` colors), shows `A ◆ Tier ◆ B` on the divider, and displays **both intact sentences** cleanly in the Idea box (grafted clause tinted in `B`'s color/indigo — no peeking second card behind it).
+    - **Stats:** **Sum (`A + B`)**.
+    - **Rule Evaluation:** Both intact ideas run on the same body (no trigger hijacking; zero phase fences or `1/turn` patches).
+  - **Free Ungraft (`0g`, requires 1 open Hand slot):** Anytime in Prep, split Host `A` and Graft `B` back cleanly (`A` stays on board, `B` returns to Hand). Each remembers its own stats/auras; permanent shop buffs earned while grafted remain on Host `A`. Grafted cards never auto-pull into Triples; ungrafting resets the 1-battle Fusion charge. Selling a grafted card directly pays `2g`.
+- **Golden Triples (3 Identical Ungrafted Base Copies):**
+  - Holding 3 identical ungrafted copies across Hand + Board merges them into a **Golden (`★`)** card: **`2×` stats + `2×` idea numbers** (or `Strikes 3 times` for `Dual Wielder`) + a **free Tier+1 Discover (Pick 1 of 3)**, while keeping its **1 Graft slot open**.
+- **True Fusion (Level-2 Evolution After Grafting):**
+  - Grafting a curated/community resonant pair displays a dormant **Fusion Crest** on the divider.
+  - After fighting **1 battle** together, the crest lights up in Prep; clicking it **irreversibly** 3D-flips into the bespoke Dual-Color Fusion:
+    - Inherits `max(base_fusion_stats, grafted_stats) + 2/+2` plus permanent shop auras on Host `A`.
+    - If **at least 1 parent was Golden**, the result becomes a **Golden True Fusion** (`2×` Fusion numbers).
+    - Grants a **free Discover Pick** of the Fusion's tier.
+    - **Opens 1 fresh Graft slot** on the True Fusion.
+
+### 5. 12-Round Sprint Economy & Async PvP
+
+- **Run Length & Lives:** **12 Rounds**, **3 Run Lives**. Units return intact after every fight.
+- **Economy:** Gold climbs `4g → 10g` (`+1g/round`, capped at `10g` from Round 7). **Buy** `= 3g`, **Sell** `= 1g` (`2g` if grafted), **Reroll** `= 1g`, **Freeze** `= free`.
+- **Auto-Tier Unlocks:** `R1: Tier I`, `R3: Tier II`, `R6: Tier III`, `R9: Tier IV` (no manual shop upgrade button).
+- **Async PvP:** Rounds `1–11` face blind same-round async ghosts; **Round 12** faces **Today's Visible Champion**. Collection remains purely cosmetic / creator credit (never pay-to-win or disposable).
+
+### 6. Re-authored Starter Card Set (20 Base Cards + 10 Curated True Fusions)
+
+Reuses all existing Portrait Forge recipes (`assets/cards/forge_recipes.json`). Every color appears in Tiers I, II, and III (8 T1 / 7 T2 / 5 T3).
+
+| Card | Color · Tier | PWR/HP | Idea |
+|---|---|---|---|
+| **Knight** | Solar · I | 2/3 | **Start of battle:** Add `◈ Shield ×2` to me. |
+| **Squire** | Solar · I | 1/3 | **End of shop:** Give the ally ahead of me `+1/+2` permanently. |
+| **Captain** | Solar · II | 2/5 | **While I live:** Your team has `✦ Armor` (take 1 less damage from hits, min 1). |
+| **Paladin** | Solar · III | 3/6 | **Start of battle:** Add `◈ Shield ×2` to me. **While I live:** When any friendly `◈ Shield` breaks, give your front ally `+2/+2`. |
+| **Dual Wielder** | Crimson · I | 2/2 | **Strikes twice.** *(2nd strike hits one-way; spills to next enemy if front dies. Golden: Strikes 3 times.)* |
+| **Archer** | Crimson · I | 2/2 | **Start of turn:** Deal `1` damage to the enemy front. |
+| **Bannerman** | Crimson · II | 2/4 | **When the ally ahead of me strikes:** Give it `+2 PWR`. |
+| **Berserker** | Crimson · III | 4/5 | **On strike:** Deal `2` damage to the enemy back unit. |
+| **Hexer** | Cobalt · I | 2/3 | **Start of battle:** Add `◈ Hex ×2` to the enemy front *(next 2 strikes deal `-2` dmg, min 0)*. |
+| **Mimic** | Cobalt · II | 2/4 | **Start of battle:** Copy the enemy front unit's ideas *(including grafted ideas)*. |
+| **Apprentice** | Cobalt · II | 2/4 | **When the ally ahead of me dies:** Inherit all of its ideas and `◈` Auras. |
+| **Enchanter** | Cobalt · III | 2/5 | **End of shop:** Add `+1` charge to all `◈` Auras on me and adjacent allies *(if none, gain `◈ Shield ×1`)*. |
+| **Dragon Egg** | Emerald · I | 0/2 | **On death:** Summon a `4/3` Dragon here. |
+| **Druid** | Emerald · I | 1/3 | **End of shop:** Add `◈ Thorns ×1` permanently to me and the ally ahead of me. |
+| **Beastmaster** | Emerald · II | 2/3 | **Start of turn:** Summon a `2/1` Wolf in front of me *(uses combat slots up to 7)*. |
+| **Treant** | Emerald · III | 3/7 | **End of shop:** Give all allies `+1/+1` permanently *(twice for Grafted allies)*. |
+| **Cultist** | Violet · I | 2/2 | **Start of battle:** Destroy myself; give all allies `+2/+2` and gain `+1 Gold` next shop. |
+| **Reaper** | Violet · II | 2/4 | **While I live:** Your team has `✦ Vengeance` (when an ally dies, your allies gain `+1 PWR`). |
+| **Necromancer** | Violet · II | 2/4 | **When a non-Skeleton ally dies:** Summon a `2/1` Skeleton in its place. |
+| **Vampire** | Violet · III | 3/5 | **On strike:** Steal `2 HP` from my target *(on kill, permanently gain `+1 HP`)*. |
+
+**Curated True Fusions (10):**
+
+| Fusion | Tier · Colors | Pair | Base PWR/HP | Idea |
+|---|---|---|---|---|
+| **Vanguard** | II · Solar/Crimson | `Knight × Archer` | 5/6 | **Start of battle:** Add `◈ Shield ×3` to me. **When a `◈ Shield` breaks on me:** Deal my PWR to the enemy front. |
+| **Thornblade** | II · Solar/Emerald | `Squire × Druid` | 4/7 | **End of shop:** Give me and the ally ahead `+1/+2` and `◈ Thorns ×2` permanently. |
+| **Plague Drake** | II · Emerald/Violet | `Dragon Egg × Cultist` | 5/5 | **Start of battle:** Give all allies `+2/+2`. **On death:** Summon a `6/4` Dragon here that deals `2` to all enemies on entry. |
+| **Lich** | III · Cobalt/Violet | `Mimic × Necromancer` | 5/7 | **When an enemy dies:** Summon a `2/2` Skeleton in front of me with that enemy's ideas. |
+| **Pack Leader** | III · Emerald/Crimson | `Beastmaster × Dual Wielder` | 5/6 | **Strikes twice. Start of turn:** Summon a `2/2` Wolf in front of me that also **Strikes twice**. |
+| **Runeguard** | III · Solar/Cobalt | `Captain × Hexer` | 5/9 | **While I live:** Your team has `✦ Armor`. **Start of turn:** Add `◈ Hex ×1` to the enemy front. |
+| **Battle Mage** | III · Crimson/Cobalt | `Bannerman × Apprentice` | 5/6 | **Start of battle:** Copy the ally ahead's ideas. **When the ally ahead strikes:** Deal `3` damage to the enemy front. |
+| **Soulwarden** | IV · Solar/Violet | `Paladin × Vampire` | 7/10 | **Start of battle:** Add `◈ Shield ×3` to me. **When any friendly `◈ Shield` breaks:** Steal `2 HP` from the enemy front and give your front ally `+2/+2`. |
+| **Doombringer** | IV · Crimson/Violet | `Berserker × Reaper` | 7/9 | **While I live:** Your team has `✦ Vengeance`. **On strike:** Deal `2` to the enemy back unit for each ally that died this battle. |
+| **Grovekeeper** | IV · Cobalt/Emerald | `Enchanter × Treant` | 6/10 | **End of shop:** Add `+2` charges to all `◈` Auras on your board and give every ally with an Aura `+2/+2` permanently. |
+
 
 
 
