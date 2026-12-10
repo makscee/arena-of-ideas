@@ -541,8 +541,8 @@ pub fn bake_unit_chrome_angle(
     };
     let ivory_f = hex_rgb(&pal.common.name_ivory);
     let ivory = [ivory_f[0] as u8, ivory_f[1] as u8, ivory_f[2] as u8];
-    let mut name_sz = 44.0f32;
-    while name_sz > 30.0 && measure_str_with_symbols(fonts, &fonts.bold, &display_name, name_sz) > 312.0 {
+    let mut name_sz = 48.0f32;
+    while name_sz > 32.0 && measure_str_with_symbols(fonts, &fonts.bold, &display_name, name_sz) > 316.0 {
         name_sz -= 2.0;
     }
     let sf_name = fonts.bold.as_scaled(PxScale::from(name_sz));
@@ -591,8 +591,8 @@ pub fn bake_unit_chrome_angle(
         draw_outlined_centered(&mut base_rgba, &fonts.symbols, "▲", 446.0, 121.0, 20.0, [72, 228, 138], [10, 9, 12], 2);
     }
 
-    draw_outlined_centered(&mut base_rgba, &fonts.bold, &card.pwr.to_string(), 446.0, 73.0, 46.0, [250, 246, 236], [10, 9, 12], 3);
-    draw_outlined_centered(&mut base_rgba, &fonts.bold, &card.hp.to_string(), 550.0, 74.0, 46.0, [250, 246, 236], [10, 9, 12], 3);
+    draw_outlined_centered(&mut base_rgba, &fonts.bold, &card.pwr.to_string(), 446.0, 73.0, 50.0, [250, 246, 236], [10, 9, 12], 3);
+    draw_outlined_centered(&mut base_rgba, &fonts.bold, &card.hp.to_string(), 550.0, 74.0, 50.0, [250, 246, 236], [10, 9, 12], 3);
     let tier_sz = match card.tier.len() {
         1 => 42.0,
         2 => if card.tier == "IV" { 36.0 } else { 39.0 },
@@ -613,20 +613,22 @@ pub fn bake_unit_chrome_angle(
             let m = mix3(c, [248.0, 244.0, 236.0], 0.38);
             [m[0] as u8, m[1] as u8, m[2] as u8]
         };
-        let mut lin_sz = 17.5f32;
-        while lin_sz > 11.0
-            && (measure_str(&fonts.bold, l_txt, lin_sz) > 172.0
-                || measure_str(&fonts.bold, r_txt, lin_sz) > 172.0)
+        let mut lin_sz = 25.0f32;
+        while lin_sz > 20.0
+            && (measure_str(&fonts.bold, l_txt, lin_sz) > 196.0
+                || measure_str(&fonts.bold, r_txt, lin_sz) > 196.0)
         {
             lin_sz -= 1.0;
         }
         let sf_l = fonts.bold.as_scaled(PxScale::from(lin_sz));
         let ly = 507.0 + sf_l.ascent() * 0.34;
         let lw0 = measure_str(&fonts.bold, l_txt, lin_sz);
-        draw_text_alpha(&mut base_rgba, &fonts.bold, l_txt, 226.0 - lw0, ly + 1.5, lin_sz, [8, 7, 10]);
-        draw_text_alpha(&mut base_rgba, &fonts.bold, l_txt, 226.0 - lw0, ly, lin_sz, to_u8(l_glow));
-        draw_text_alpha(&mut base_rgba, &fonts.bold, r_txt, 414.0, ly + 1.5, lin_sz, [8, 7, 10]);
-        draw_text_alpha(&mut base_rgba, &fonts.bold, r_txt, 414.0, ly, lin_sz, to_u8(r_glow));
+        let lx = (232.0 - lw0).max(40.0);
+        let rx = 408.0_f32.min(600.0 - measure_str(&fonts.bold, r_txt, lin_sz));
+        draw_text_alpha(&mut base_rgba, &fonts.bold, l_txt, lx, ly + 1.5, lin_sz, [8, 7, 10]);
+        draw_text_alpha(&mut base_rgba, &fonts.bold, l_txt, lx, ly, lin_sz, to_u8(l_glow));
+        draw_text_alpha(&mut base_rgba, &fonts.bold, r_txt, rx, ly + 1.5, lin_sz, [8, 7, 10]);
+        draw_text_alpha(&mut base_rgba, &fonts.bold, r_txt, rx, ly, lin_sz, to_u8(r_glow));
     }
 
     let has_mark = card.mark.as_deref().is_some_and(|m| !m.trim().is_empty());
@@ -635,15 +637,15 @@ pub fn bake_unit_chrome_angle(
         || card.footer_label.is_some()
         || card.fusion_crest_ready.is_some();
     let (idea_cy, idea_max_h) = if has_footer_band {
-        (668.0, 176.0)
+        (674.0, 192.0)
     } else if has_mark {
-        (676.0, 190.0)
+        (676.0, 198.0)
     } else {
-        (689.0, 212.0)
+        (691.0, 226.0)
     };
     let layout = draw_rich_text_adaptive(
-        &mut base_rgba, fonts, &card.idea, 320.0, idea_cy, 448.0, idea_max_h,
-        &[40.0, 36.0, 32.0, 28.0, 25.0, 22.0], false, pal, cid1,
+        &mut base_rgba, fonts, &card.idea, 320.0, idea_cy, 482.0, idea_max_h,
+        &[46.0, 42.0, 38.0, 35.0, 32.0, 30.0, 28.0, 26.0, 24.5], false, pal, cid1,
     );
 
     // Clean integrated footer inside the reserved lower parchment band (y = 771..808) — zero corner overlap!
@@ -727,7 +729,7 @@ pub fn bake_unit_chrome_angle(
 
         if highlight_pill {
             // Subtle warm gilded sheen behind Lit Fusion Crest / Golden footer strip
-            for py in 774..810usize {
+            for py in 778..814usize {
                 for px in rule_x0..rule_x1 {
                     let t = ((px - rule_x0) as f32 / (rule_x1 - rule_x0).max(1) as f32) * std::f32::consts::PI;
                     let a = t.sin() * 0.28;
@@ -745,20 +747,20 @@ pub fn bake_unit_chrome_angle(
         for px in rule_x0..rule_x1 {
             let t = ((px - rule_x0) as f32 / (rule_x1 - rule_x0).max(1) as f32) * std::f32::consts::PI;
             let a = t.sin() * 0.48;
-            let o = (771 * W + px) * 4;
+            let o = (776 * W + px) * 4;
             if base_rgba[o + 3] > 2 {
                 base_rgba[o]     = (base_rgba[o] as f32 * (1.0 - a) + 143.0 * a).round() as u8;
                 base_rgba[o + 1] = (base_rgba[o + 1] as f32 * (1.0 - a) + 106.0 * a).round() as u8;
                 base_rgba[o + 2] = (base_rgba[o + 2] as f32 * (1.0 - a) + 32.0 * a).round() as u8;
             }
         }
-        let mut fsz = 27.0f32;
+        let mut fsz = 25.0f32;
         while fsz > 19.0 && measure_str_with_symbols(fonts, &fonts.bold, &footer_txt, fsz) > 410.0 {
             fsz -= 1.5;
         }
         let fw = measure_str_with_symbols(fonts, &fonts.bold, &footer_txt, fsz);
         let sf_f = fonts.bold.as_scaled(PxScale::from(fsz));
-        let fy_base = 793.0 + sf_f.ascent() * 0.34;
+        let fy_base = 797.0 + sf_f.ascent() * 0.34;
         draw_text_with_symbols(
             &mut base_rgba,
             fonts,

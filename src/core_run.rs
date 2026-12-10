@@ -682,6 +682,41 @@ impl CoreRunState {
         Ok(())
     }
 
+    /// Reorders a unit inside the 8-slot Prep Hand (`from_idx` → `to_idx`).
+    pub fn move_hand_unit(&mut self, from_idx: usize, to_idx: usize) -> Result<(), CoreRunError> {
+        self.ensure_prep_ready()?;
+        if from_idx >= self.hand.len() {
+            return Err(CoreRunError::InvalidHandSlot(from_idx));
+        }
+        if to_idx >= self.hand.len() {
+            return Err(CoreRunError::InvalidHandSlot(to_idx));
+        }
+        if from_idx == to_idx {
+            return Ok(());
+        }
+        let unit = self.hand.remove(from_idx);
+        self.hand.insert(to_idx, unit);
+        Ok(())
+    }
+
+    /// Atomically swaps a Hand unit with an occupied Board slot (works even when Board is 5/5 full
+    /// and Hand is 8/8 full).
+    pub fn swap_hand_with_board(
+        &mut self,
+        hand_idx: usize,
+        board_idx: usize,
+    ) -> Result<(), CoreRunError> {
+        self.ensure_prep_ready()?;
+        if hand_idx >= self.hand.len() {
+            return Err(CoreRunError::InvalidHandSlot(hand_idx));
+        }
+        if board_idx >= self.board.len() {
+            return Err(CoreRunError::InvalidBoardSlot(board_idx));
+        }
+        std::mem::swap(&mut self.hand[hand_idx], &mut self.board[board_idx]);
+        Ok(())
+    }
+
     /// Sells a unit from Hand (`1g`, or `2g` if grafted).
     pub fn sell_hand(&mut self, hand_idx: usize) -> Result<u32, CoreRunError> {
         self.ensure_prep_ready()?;
@@ -799,6 +834,33 @@ impl CoreRunState {
         // Now that Host A and Graft B are ungrafted again, check if 3 ungrafted base copies exist!
         self.resolve_golden_triples();
         Ok(partner_id)
+    }
+
+    /// Swaps Host `A` and Graft `B` on a grafted Board unit (`0g`, needs 0 open Hand slots).
+    /// Exchanges the full unit records so historical buffs/auras stay with their original unit while
+    /// future permanent shop gains accrue to the new Host. Preserves total stats, fusion resonance,
+    /// and `graft_battles_together`. Returns the new Host's unit ID.
+    pub fn swap_graft_host(&mut self, board_idx: usize) -> Result<u64, CoreRunError> {
+        self.ensure_prep_ready()?;
+        if board_idx >= self.board.len() {
+            return Err(CoreRunError::InvalidBoardSlot(board_idx));
+        }
+        if !self.board[board_idx].is_grafted() {
+            return Err(CoreRunError::NotGrafted);
+        }
+        let battles = self.board[board_idx].graft_battles_together;
+        let mut new_host = *self.board[board_idx]
+            .graft
+            .take()
+            .expect("checked is_grafted");
+        new_host.graft = None;
+        new_host.graft_battles_together = battles;
+        let mut old_host = std::mem::replace(&mut self.board[board_idx], new_host);
+        old_host.graft = None;
+        old_host.graft_battles_together = 0;
+        let new_host_id = self.board[board_idx].id;
+        self.board[board_idx].graft = Some(Box::new(old_host));
+        Ok(new_host_id)
     }
 
     /// Level-2 True Fusion Evolution: clicks the lit Fusion crest on `board_idx` (after fighting 1
@@ -2029,5 +2091,82 @@ mod tests {
             CoreRunStatus::Eliminated,
             "second R12 draw must end the run as a failed clear (no infinite draw scaling)"
         );
+    }
+
+    #[test]
+    fn swap_graft_host_preserves_charge_stats_and_ungrafts_cleanly() {
+        let mut run = CoreRunState::new(0x5A01);
+        run.board.clear();
+        run.hand.clear();
+
+        let mut knight = run.alloc_unit("knight", false);
+        knight.bonus_pwr = 3;
+        knight.shop_auras.add(UnitAuraKind::Shield, 1);
+        let knight_id = knight.id;
+
+        let mut archer = run.alloc_unit("archer", false);
+        archer.bonus_hp = 2;
+        archer.golden = true;
+        let archer_id = archer.id;
+
+        run.board.push(knight);
+        run.hand.push(archer);
+        run.graft_from_hand(0, 0).unwrap();
+        run.board[0].graft_battles_together = 2;
+
+        let stats_before = run.board[0].total_stats(&run.catalog);
+        let auras_before = run.board[0].total_shop_auras();
+        let crest_before = run.fusion_crest(0);
+
+        // First swap: Archer becomes Host, Knight becomes Graft
+        let new_id = run.swap_graft_host(0).unwrap();
+        assert_eq!(new_id, archer_id);
+        assert_eq!(run.board[0].card_id, "archer");
+        assert!(run.board[0].golden);
+        assert_eq!(run.board[0].bonus_hp, 2);
+        assert_eq!(run.board[0].bonus_pwr, 0);
+        assert_eq!(run.board[0].graft_battles_together, 2);
+        assert_eq!(run.board[0].graft.as_ref().unwrap().id, knight_id);
+        assert_eq!(run.board[0].graft.as_ref().unwrap().bonus_pwr, 3);
+        assert_eq!(run.board[0].total_stats(&run.catalog), stats_before);
+        assert_eq!(run.board[0].total_shop_auras(), auras_before);
+        assert_eq!(run.fusion_crest(0), crest_before);
+
+        // Double swap returns to exact original arrangement
+        let back_id = run.swap_graft_host(0).unwrap();
+        assert_eq!(back_id, knight_id);
+        assert_eq!(run.board[0].card_id, "knight");
+        assert_eq!(run.board[0].bonus_pwr, 3);
+        assert_eq!(run.board[0].graft.as_ref().unwrap().card_id, "archer");
+        assert_eq!(run.board[0].graft_battles_together, 2);
+
+        // Swap again so Archer is Host, then Ungraft -> Knight returns to Hand with its +3 PWR & Shield!
+        run.swap_graft_host(0).unwrap();
+        let returned_id = run.ungraft_board(0).unwrap();
+        assert_eq!(returned_id, knight_id);
+        assert_eq!(run.board[0].card_id, "archer");
+        assert_eq!(run.hand.last().unwrap().card_id, "knight");
+        assert_eq!(run.hand.last().unwrap().bonus_pwr, 3);
+        assert_eq!(run.hand.last().unwrap().shop_auras.shield, 1);
+    }
+
+    #[test]
+    fn swap_hand_with_board_works_at_full_capacity() {
+        let mut run = CoreRunState::new(0x5A02);
+        run.board.clear();
+        run.hand.clear();
+        for _ in 0..CORE_BOARD_SLOTS {
+            let u = run.alloc_unit("knight", false);
+            run.board.push(u);
+        }
+        for _ in 0..CORE_HAND_SLOTS {
+            let u = run.alloc_unit("archer", false);
+            run.hand.push(u);
+        }
+        let hand_id = run.hand[2].id;
+        let board_id = run.board[1].id;
+        run.swap_hand_with_board(2, 1).unwrap();
+        assert_eq!(run.board[1].id, hand_id);
+        assert_eq!(run.hand[2].id, board_id);
     }
 }

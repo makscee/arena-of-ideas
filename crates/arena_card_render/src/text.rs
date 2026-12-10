@@ -247,7 +247,7 @@ pub fn draw_rich_text_adaptive(
             cur.push(t);
         }
         if !cur.is_empty() { lines.push(cur); }
-        let line_h = size * 1.24;
+        let line_h = size * if size <= 30.0 { 1.15 } else { 1.22 };
         let total_h = (lines.len() as f32) * line_h;
         let widest = lines.iter().map(|ln| ln.iter().map(|t| t.w).sum::<f32>()).fold(0.0f32, f32::max);
         (lines, total_h, widest)
@@ -267,7 +267,116 @@ pub fn draw_rich_text_adaptive(
         }
     }
 
-    let line_h = chosen_sz * 1.24;
+    // Balance ragged lines: if any multi-line block (including the first paragraph of a grafted
+    // card before `\n`) leaves a single orphan word alone on its line (e.g. "me."), gently narrow
+    // wrap width in 14px steps down to 70% and keep the first balanced wrap with the exact same
+    // line count and ZERO single-word lines!
+    let has_orphan_line = |lns: &[Vec<Tok>]| -> bool {
+        lns.len() > 1
+            && lns
+                .iter()
+                .any(|ln| ln.iter().filter(|t| !t.text.trim().is_empty()).count() == 1)
+    };
+    if has_orphan_line(&chosen_lines) {
+        let target_line_count = chosen_lines.len();
+        let mut try_w = max_w - 14.0;
+        let min_w = max_w * 0.70;
+        while try_w >= min_w {
+            let mut toks = Vec::new();
+            let measure_tok = |text: &str, style: &str| -> f32 {
+                let base_f = if style == "bold"
+                    || style == "aura"
+                    || style == "power"
+                    || style == "legendary"
+                    || style == "grafted_bold"
+                {
+                    &fonts.bold
+                } else {
+                    &fonts.regular
+                };
+                let mut total = 0.0f32;
+                for ch in text.chars() {
+                    let (f, sz) = if is_symbol_char(ch) {
+                        (&fonts.symbols, chosen_sz * 0.78)
+                    } else {
+                        (base_f, chosen_sz)
+                    };
+                    total += measure_str(f, &ch.to_string(), sz);
+                }
+                total
+            };
+            for r in runs {
+                let col = r.color.clone().unwrap_or_else(|| card_color.to_string());
+                for (li, seg) in r.t.split('\n').enumerate() {
+                    if li > 0 {
+                        toks.push(Tok {
+                            text: "\n".to_string(),
+                            style: "plain".to_string(),
+                            color: col.clone(),
+                            w: 0.0,
+                        });
+                    }
+                    let parts: Vec<&str> = seg.split(' ').collect();
+                    for (i, p) in parts.iter().enumerate() {
+                        if !p.is_empty() {
+                            toks.push(Tok {
+                                text: (*p).to_string(),
+                                style: r.style.clone(),
+                                color: col.clone(),
+                                w: measure_tok(p, &r.style),
+                            });
+                        }
+                        if i + 1 < parts.len() {
+                            toks.push(Tok {
+                                text: " ".to_string(),
+                                style: "plain".to_string(),
+                                color: col.clone(),
+                                w: measure_str(&fonts.regular, " ", chosen_sz),
+                            });
+                        }
+                    }
+                }
+            }
+            let mut lines: Vec<Vec<Tok>> = Vec::new();
+            let mut cur: Vec<Tok> = Vec::new();
+            let mut cur_w = 0.0f32;
+            for t in toks {
+                if t.text == "\n" {
+                    while cur.last().map(|x| x.text == " ").unwrap_or(false) {
+                        cur.pop();
+                    }
+                    lines.push(cur);
+                    cur = Vec::new();
+                    cur_w = 0.0;
+                    continue;
+                }
+                let is_sp = t.text == " ";
+                if !cur.is_empty() && cur_w + t.w > try_w && !is_sp {
+                    while cur.last().map(|x| x.text == " ").unwrap_or(false) {
+                        cur.pop();
+                    }
+                    lines.push(cur);
+                    cur = Vec::new();
+                    cur_w = 0.0;
+                }
+                if cur.is_empty() && is_sp {
+                    continue;
+                }
+                cur_w += t.w;
+                cur.push(t);
+            }
+            if !cur.is_empty() {
+                lines.push(cur);
+            }
+            if lines.len() == target_line_count && !has_orphan_line(&lines) {
+                chosen_lines = lines;
+                break;
+            }
+            try_w -= 14.0;
+        }
+    }
+
+    let line_h = chosen_sz * if chosen_sz <= 30.0 { 1.15 } else { 1.22 };
     let y_start = cy - ((chosen_lines.len().saturating_sub(1)) as f32 * line_h) * 0.5;
     let sf = fonts.regular.as_scaled(PxScale::from(chosen_sz));
     let mut line_strings = Vec::with_capacity(chosen_lines.len());
