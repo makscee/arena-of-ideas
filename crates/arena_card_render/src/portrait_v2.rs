@@ -171,6 +171,7 @@ fn set_px(buf: &mut [[f32; 3]], w: usize, h: usize, x: i32, y: i32, col: [f32; 3
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_line_2d_dual(
     buf: &mut [[f32; 3]],
     zbuf: Option<&[f32]>,
@@ -392,7 +393,7 @@ fn render_background(
         }
         BgKind::ScanHorizon => {
             let line_gap = (4.0 / sc).round().max(2.0) as usize;
-            let sweep_y = ((time_s * 14.0).rem_euclid(lh as f32)) as f32;
+            let sweep_y = (time_s * 14.0).rem_euclid(lh as f32) ;
             for y in 0..lh {
                 let d_sweep = (y as f32 - sweep_y).abs().min(lh as f32 - (y as f32 - sweep_y).abs());
                 let sweep_boost = (1.0 - d_sweep / 8.0).clamp(0.0, 1.0) * 0.35;
@@ -405,9 +406,8 @@ fn render_background(
                         let band = (1.0 - dy.abs() * 0.7).clamp(0.15, 1.0);
                         buf[y * lw + x] = scale3(ramp.c1, (0.65 + sweep_boost) * inten * band);
                     }
-                    if (r - 0.72).abs() < 0.012 || (r - 1.08).abs() < 0.010 {
-                        if ((x + y) % 3) != 0 { buf[y * lw + x] = scale3(ramp.c2, 0.55 * inten); }
-                    }
+                    if ((r - 0.72).abs() < 0.012 || (r - 1.08).abs() < 0.010)
+                        && ((x + y) % 3) != 0 { buf[y * lw + x] = scale3(ramp.c2, 0.55 * inten); }
                     if y == lh / 2 && (x % 12) < 4 {
                         buf[y * lw + x] = scale3(ramp.c3, 0.45 * inten);
                     }
@@ -456,6 +456,7 @@ fn render_background(
 /// ============================================================================
 /// STAGE 5: MASK-AWARE SIGNATURE PARTICLE GENERATORS
 /// ============================================================================
+#[allow(clippy::too_many_arguments)]
 fn render_particles(
     buf: &mut [[f32; 3]],
     hit: &[bool],
@@ -705,7 +706,7 @@ fn render_particles(
                 for i in 0..n {
                     let phase = (time_s * 8.5 * spd + i as f32 * 0.37).floor() as i32;
                     let side_l = (i % 2) == 0;
-                    let frac = (i / 2) as f32 / ((n + 1) / 2).max(1) as f32;
+                    let frac = (i / 2) as f32 / n.div_ceil(2).max(1) as f32;
                     let start_x = if side_l { 8.0 } else { lw as f32 - 9.0 };
                     // Keep rays aimed inside the shield flanks so gentle hover never flickers rays off top/bottom tips
                     let start_y = lh as f32 * 0.24 + frac * (lh as f32 * 0.52) + (rng_f32(pseed + 13, i as u32) - 0.5) * 6.0;
@@ -788,6 +789,7 @@ fn render_particles(
 /// ============================================================================
 /// STAGE 6: PIXEL-ART POST-FX & APERTURE CORNER FRAMING
 /// ============================================================================
+#[allow(clippy::too_many_arguments)]
 fn apply_post_fx(
     buf: &mut [[f32; 3]],
     hit: &[bool],
@@ -863,11 +865,10 @@ fn apply_post_fx(
                         if hit[i] { continue; }
                         let sx = x as i32 - ox;
                         let sy = y as i32 - oy;
-                        if sx >= 0 && sy >= 0 && (sx as usize) < lw && (sy as usize) < lh {
-                            if hit[(sy as usize) * lw + (sx as usize)] && ((x + y) & 1) == 0 {
+                        if sx >= 0 && sy >= 0 && (sx as usize) < lw && (sy as usize) < lh
+                            && hit[(sy as usize) * lw + (sx as usize)] && ((x + y) & 1) == 0 {
                                 buf[i] = scale3(dr.at(x, y, lw, lh).glow, 0.58);
                             }
-                        }
                     }
                 }
             }
@@ -877,7 +878,7 @@ fn apply_post_fx(
                 for py in 0..lh {
                     for px in 0..lw {
                         let u = px as f32 / lw as f32;
-                        if u < 0.08 || u > 0.92 { continue; }
+                        if !(0.08..=0.92).contains(&u) { continue; }
                         let env = ((u - 0.08) / 0.84 * PI).sin().powf(0.8);
                         let local_th = th * env;
                         let yc = yc_base + (px as f32 - lw as f32 * 0.5) * slope;
@@ -925,11 +926,10 @@ fn apply_post_fx(
                                     for dx in 0..sz {
                                         let px = bx + sx * dx;
                                         let py = by + sy * dy;
-                                        if px >= 0 && py >= 0 && (px as usize) < lw && (py as usize) < lh && !hit[(py as usize) * lw + (px as usize)] {
-                                            if !hollow || dx == 0 || dy == 0 || dx == sz - 1 || dy == sz - 1 {
+                                        if px >= 0 && py >= 0 && (px as usize) < lw && (py as usize) < lh && !hit[(py as usize) * lw + (px as usize)]
+                                            && (!hollow || dx == 0 || dy == 0 || dx == sz - 1 || dy == sz - 1) {
                                                 buf[(py as usize) * lw + (px as usize)] = col;
                                             }
-                                        }
                                     }
                                 }
                             }
@@ -978,6 +978,7 @@ fn apply_post_fx(
 /// MAIN 6-STAGE PORTRAIT RENDERER (Supports Arbitrary-Angle Fusion, 2.5D Clean
 /// Surface Paradigms, Multi-Layer 3D Meshes, 10 Shaders, & Live Animation!)
 /// ============================================================================
+#[allow(clippy::too_many_arguments)]
 pub fn render_portrait_v2_seam(
     recipe: &PortraitRecipe,
     w: usize,
@@ -1388,6 +1389,7 @@ pub fn render_portrait_v2_seam(
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_portrait_v2_full(
     recipe: &PortraitRecipe,
     w: usize,

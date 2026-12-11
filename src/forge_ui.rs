@@ -22,15 +22,14 @@ use bevy::{
 };
 
 use crate::{
-    board::{
-        CARD_H as CARD_WORLD_H, CARD_W as CARD_WORLD_W, CardMeshes, INSPECT_SCALE, INSPECT_Z,
-        REST_Z, SHADOW_Z, TableCamera, cursor_on_plane_z,
-    },
     card_ui::{CardArtEngine, CardFonts},
     cards::{AURAS, AuraDef, CardColor, CardDef, TOKENS, starter_cards, token_card},
-    hud::Stage,
     layout::{CAM_Z, DESIGN_H, DESIGN_W},
     materials::{CardSurfaceMaterial, ShadowMaterial},
+    table::{
+        CARD_H as CARD_WORLD_H, CARD_W as CARD_WORLD_W, CardMeshes, GridStage as Stage,
+        INSPECT_SCALE, INSPECT_Z, REST_Z, SHADOW_Z, TableCamera, cursor_on_plane_z,
+    },
 };
 
 fn hex_color(hex: &str, fallback: Color) -> Color {

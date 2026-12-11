@@ -59,6 +59,7 @@ pub fn measure_str_with_symbols(fonts: &FontPack, base: &FontRef, text: &str, si
     total
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn draw_text_with_symbols(
     rgba: &mut [u8],
     fonts: &FontPack,
@@ -120,6 +121,7 @@ pub fn draw_text_alpha(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn draw_outlined_text(
     rgba: &mut [u8],
     font: &FontRef,
@@ -141,6 +143,7 @@ pub fn draw_outlined_text(
     draw_text_alpha(rgba, font, text, x, y_baseline, size, fill);
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn draw_outlined_centered(
     rgba: &mut [u8],
     font: &FontRef,
@@ -174,6 +177,7 @@ pub struct RichTextLayout {
 
 /// Adaptive rich-text engine: automatically picks the largest crisp PT Serif size (42 -> 38 -> 34px)
 /// that fits cleanly within `(max_w, max_h)` — making 2-line ideas 1.25x larger & crisp at 210px!
+#[allow(clippy::too_many_arguments)]
 pub fn draw_rich_text_adaptive(
     rgba: &mut [u8],
     fonts: &FontPack,

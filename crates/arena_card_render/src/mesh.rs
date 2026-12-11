@@ -228,11 +228,10 @@ fn build_extrude_raw(poly: &[[f32; 2]], depth: f32, bevel: f32, mirror_x: bool) 
         let mut merged = poly.to_vec();
         for p in poly.iter().rev() {
             let mp = [-p[0], p[1]];
-            if let Some(last) = merged.last() {
-                if (last[0] - mp[0]).hypot(last[1] - mp[1]) < 1e-4 {
+            if let Some(last) = merged.last()
+                && (last[0] - mp[0]).hypot(last[1] - mp[1]) < 1e-4 {
                     continue;
                 }
-            }
             merged.push(mp);
         }
         if merged.len() > 2 {
@@ -477,6 +476,7 @@ fn edge_key(a: Vec3, b: Vec3) -> ((i32, i32, i32), (i32, i32, i32)) {
 
 fn annotate_feature_edges(raw: Vec<[Vec3; 3]>, role: PartRole) -> Vec<Tri> {
     let mut normals = Vec::with_capacity(raw.len());
+    #[allow(clippy::type_complexity)]
     let mut adj: HashMap<((i32, i32, i32), (i32, i32, i32)), Vec<usize>> = HashMap::new();
 
     for (ti, t) in raw.iter().enumerate() {

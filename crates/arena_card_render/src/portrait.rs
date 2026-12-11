@@ -74,6 +74,7 @@ fn composition_offset(comp: CompositionPreset) -> (f32, f32) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_line(
     buf: &mut [[f32; 3]],
     zbuf: &[f32],
@@ -144,6 +145,7 @@ fn projected_bbox_area(mesh: &BuiltMesh, cam: CameraPreset) -> f32 {
 /// 1. Part silhouette coverage floor (< 1.0% of aperture flags collapsed slabs)
 /// 2. Detached-part connectivity (> 0.18 aperture width away from main mass for non-satellite parts)
 /// 3. Camera degeneracy (< 25% of max projected area across all 5 camera presets)
+#[allow(clippy::too_many_arguments)]
 fn analyze_readability(
     scene: &PortraitScene,
     full_mesh: &BuiltMesh,
@@ -175,6 +177,7 @@ fn analyze_readability(
     };
 
     let ap_area = (w * h) as f32;
+    #[allow(clippy::type_complexity)]
     let mut part_boxes: Vec<(usize, bool, bool, f32, f32, f32, f32, f32)> = Vec::new();
     let mut min_cov = 100.0f32;
 
@@ -245,6 +248,7 @@ fn analyze_readability(
 /// Renders a validated 3D PortraitScene into `w * h` RGB pixels on pure #000000.
 /// Supports true 3D tilt parallax (`tilt_x, tilt_y` in -1..1), hover energy (`0..1`),
 /// feature-edge-only crease lines, dark-first sculptural shading, and seamless Fusion split!
+#[allow(clippy::too_many_arguments)]
 pub fn render_portrait_3d<F>(
     scene: &PortraitScene,
     w: usize,
@@ -473,15 +477,14 @@ where
                 let side = if is_dual { seam_fn(fx / w as f32, fy / h as f32) } else { 0 };
 
                 // Optional rightward pixel dissolve
-                if let Some((d_start, sec_only)) = dissolve_eff {
-                    if !sec_only || side == 1 {
+                if let Some((d_start, sec_only)) = dissolve_eff
+                    && (!sec_only || side == 1) {
                         let dt = ((fx / w as f32 - d_start) / 0.28).clamp(0.0, 1.0);
                         let n = hash21_u32((px / 2) as u32, (py / 2) as u32, seed_u + 17);
                         if n < dt * 0.92 {
                             continue;
                         }
                     }
-                }
 
                 // Feature-edge-only distance test (ZERO coplanar triangle diagonals!)
                 let mut is_feat_edge = false;
@@ -663,11 +666,10 @@ where
                             } else if bayer(px, py) < 0.50 {
                                 img[idx] = l_sl.trim;
                             }
-                        } else if dy < t_base * 3.2 && dy > th * 0.8 {
-                            if hash21_u32((px / 2) as u32, (py / 2) as u32, seed_u + 33) > 0.978 {
+                        } else if dy < t_base * 3.2 && dy > th * 0.8
+                            && hash21_u32((px / 2) as u32, (py / 2) as u32, seed_u + 33) > 0.978 {
                                 img[idx] = l_sl.glow;
                             }
-                        }
                     }
                 }
             }
