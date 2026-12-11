@@ -38,7 +38,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let inside = 1.0 - smoothstep(-1.0, 1.0, d);
     let wall_shadow = smoothstep(-26.0, 0.0, d) * (0.55 + 0.45 * smoothstep(half.y, -half.y, p.y));
     // Semi-opaque so the walnut grain still reads through the groove floor.
-    let floor_col = srgb(vec3<f32>(0.040, 0.029, 0.021)) * (1.0 - wall_shadow * 0.6);
+    let floor_col = srgb(vec3<f32>(0.028, 0.065, 0.058)) * (1.0 - wall_shadow * 0.6);
     col = mix(col, floor_col, inside);
     alpha = max(alpha, inside * (0.62 + wall_shadow * 0.25));
 
@@ -61,6 +61,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let bracket_a = bracket * (0.7 + 0.3 * hl);
     col = mix(col, bracket_col, bracket_a);
     alpha = max(alpha, bracket_a);
+
+    // A stamped, double-line lozenge frames each empty position number.
+    let lozenge = abs(q.x + q.y - 62.0);
+    let stamp = 1.0 - smoothstep(0.1, 1.45, abs(lozenge - 3.0));
+    col = mix(col, brass, stamp * (0.16 + hl * 0.22) * inside);
 
     // Drop highlight: warm brass glow along the rim and a lifted floor.
     let glow = (1.0 - smoothstep(0.0, 9.0, abs(d))) * hl;

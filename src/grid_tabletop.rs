@@ -6,13 +6,14 @@
 //! - Top Header (`1860×52px`): Round, Unlocked Tier, Gold + carryover hint, Lives, Champion Inspect toggle
 //! - Left Column (`700×950px`): Your 3×3 Grid (`198×278px`, `14px` gaps), faint brass `1..9` empty socket
 //!   indices, controller-relative directional hover arrows (`▲ Above / ▼ Below / ◀ Left / ▶ Right`)
-//! - Center Column (`430×950px` exact): Enemy & You Vitals (`84px` each, HP bar, Shield, Poison/8,
+//! - Center column: round progress, formation size, Reroll and Fight during preparation.
+//!   In battle: Enemy & You Vitals (`84px` each, HP bar, Shield, Poison/8,
 //!   `REFLECT ½` / `REFLECT FULL` badges), Active Beat Callout (`86px`), Pending Queue (`54px`),
-//!   Controls (`84px`: Fight / Step / Autoplay / Speed / Reroll / Prep), clickable Last 3 Beats (`108px`
+//!   Controls (`84px`: Step / Autoplay / Speed / Finish battle), clickable Last 3 Beats (`108px`
 //!   → Full Battle Log modal), and Dedicated Card Inspector (`410px`)
 //! - Right Column (`700×950px`): Horizontally mirrored Enemy / Champion 3×3 Grid in Battle/Champion view;
 //!   `3+2` Shop (`184×258px`, Buy `3g`, Reroll `1g`, per-slot Freeze `free`) + `2`-slot Reserve Bench
-//!   (`166×232px`, exact `788px` total height) in Prep, with drag-only Sell Drop Banner (`+2g/+4g/+6g`)
+//!   (`166×232px`, exact `830px` total height) in Prep, with drag-only Sell Drop Banner (`+2g/+4g/+6g`)
 //! - Full-Width Bottom Rewind Scrubber (`1860×52px`): color-coded clickable ticks per `BattleFrame`
 //! - True single-sided 3D flip (`0° → +90°`, swap at `t = 0.5`, `-90° → 0°`), `1.25×` (`248×348px`)
 //!   Z-elevated Spotlight, glowing 3D directional target beams, and atomic preview-then-commit beats.
@@ -89,10 +90,10 @@ const DRAG_GHOST_Z: f32 = 2.05;
 const SHOP_CARD_W: f32 = 184.0;
 const SHOP_CARD_H: f32 = 258.0;
 const SHOP_ROW_GAP: f32 = 16.0;
-const SHOP_TO_BENCH_GAP: f32 = 24.0;
+const SHOP_TO_BENCH_GAP: f32 = 66.0;
 const BENCH_CARD_W: f32 = 166.0;
 const BENCH_CARD_H: f32 = 232.0;
-// Shop + Bench exact total height: 258 + 16 + 258 + 24 + 232 = 788px!
+// Shop + Bench exact total height: 258 + 16 + 258 + 24 + 232 = 830px!
 const SHOP_BENCH_TOP: f32 = STAGE_TOP + 76.0;
 
 const SELL_BANNER_LEFT: f32 = RIGHT_COL_X + 26.0;
@@ -144,6 +145,7 @@ impl Plugin for GridTabletopPlugin {
                 tick_autoplay_and_flips,
                 reconcile_grid_scene,
                 sync_grid_hud,
+                update_table_controls,
             )
                 .chain(),
         );
@@ -236,6 +238,7 @@ impl GridTableState {
         }
         let clamped = next.min(trace.frames.len() - 1);
         if clamped != self.frame_idx {
+            self.inspected = None;
             self.prev_frame_idx = Some(self.frame_idx);
             self.frame_idx = clamped;
             self.dirty = true;
@@ -379,6 +382,7 @@ enum GridButton {
 struct GridWalkRunner {
     output_dir: PathBuf,
     step: usize,
+    opening_captured: bool,
     wait_frames: u32,
     done_exit_frames: u32,
 }
@@ -409,21 +413,21 @@ pub(crate) fn grid_slot_center(side: Side, slot: usize) -> Vec2 {
 }
 
 /// Design-space center for an active `1.25×` spotlighted card, clamped cleanly below the
-/// column header (`STAGE_TOP + 38px`) and above the bottom Rewind Scrubber (`SCRUBBER_TOP - 8px`).
+/// column header (`STAGE_TOP + 52px`) and above the bottom Rewind Scrubber (`SCRUBBER_TOP - 8px`).
 pub(crate) fn spotlight_card_center(side: Side, slot: usize) -> Vec2 {
     let base = grid_slot_center(side, slot);
     let half_h = GRID_CARD_H * SPOTLIGHT_SCALE * 0.5;
-    let min_y = STAGE_TOP + 38.0 + half_h;
+    let min_y = STAGE_TOP + 52.0 + half_h;
     let max_y = SCRUBBER_TOP - 8.0 - half_h;
     Vec2::new(base.x, base.y.clamp(min_y, max_y))
 }
 
 /// Design-space center `(x, y)` of shop offer `0..5` in `3+2` layout on the Right column.
-pub(crate) fn shop_slot_center(idx: usize) -> Vec2 {
+pub(crate) fn shop_slot_center(idx: usize, slots: usize) -> Vec2 {
     let (row, col, count) = if idx < 3 {
         (0, idx, 3)
     } else {
-        (1, idx - 3, 2)
+        (1, idx - 3, slots.saturating_sub(3).clamp(1, 2))
     };
     let gap = 16.0;
     let row_w = count as f32 * SHOP_CARD_W + (count - 1) as f32 * gap;
@@ -434,7 +438,7 @@ pub(crate) fn shop_slot_center(idx: usize) -> Vec2 {
     )
 }
 
-/// Design-space center `(x, y)` of Reserve Bench slot `0..2` below Shop (total Shop+Bench = 788px).
+/// Design-space center `(x, y)` of Reserve Bench slot `0..2` below Shop (total Shop+Bench = 830px).
 pub(crate) fn bench_slot_center(idx: usize) -> Vec2 {
     let gap = 24.0;
     let row_w = BENCH_SLOTS as f32 * BENCH_CARD_W + (BENCH_SLOTS - 1) as f32 * gap;
@@ -627,8 +631,195 @@ fn compute_spotlight_beams(
 }
 
 // ---------------------------------------------------------------------------
-// Text Helper (zero tofu symbols via DejaVuSans-Bold)
+// Phase-specific controls and preparation panel
 // ---------------------------------------------------------------------------
+
+#[derive(Component)]
+struct PhaseOnly(TablePhase);
+
+#[derive(Component)]
+struct PrepSummary;
+
+const INK: Color = Color::srgb(0.16, 0.115, 0.08);
+const OCHRE: Color = Color::srgb(0.44, 0.24, 0.095);
+const PAPER: Color = Color::srgb(0.91, 0.85, 0.73);
+const FELT: Color = Color::srgb(0.056, 0.135, 0.125);
+
+fn update_table_controls(
+    state: Res<GridTableState>,
+    mut phases: Query<(&PhaseOnly, &mut Node, Option<&GridButton>)>,
+    mut buttons: Query<(&Interaction, &GridButton, &mut BackgroundColor), Changed<Interaction>>,
+) {
+    if state.is_changed() {
+        for (phase, mut node, action) in &mut phases {
+            let hide_reroll = state.champion_inspect && matches!(action, Some(GridButton::Reroll));
+            node.display = if phase.0 == state.phase && !hide_reroll {
+                Display::Flex
+            } else {
+                Display::None
+            };
+        }
+    }
+    for (interaction, button, mut bg) in &mut buttons {
+        if matches!(
+            button,
+            GridButton::ScrubTo(_) | GridButton::FreezeOffer(_) | GridButton::NewRun
+        ) {
+            continue;
+        }
+        bg.0 = match (button, interaction) {
+            (GridButton::Fight, Interaction::Pressed) => BRASS,
+            (GridButton::Fight, Interaction::Hovered) => BRASS_HI,
+            (GridButton::Fight, _) => SOLAR,
+            (_, Interaction::Hovered) => Color::srgb(0.25, 0.28, 0.21),
+            (_, Interaction::Pressed) => FELT,
+            (GridButton::ToggleFullLog, _) => PANEL_BG,
+            _ => SUBPANEL_BG,
+        };
+    }
+}
+
+fn prep_panel(c: &mut ChildSpawnerCommands, fonts: &CardFonts) {
+    c.spawn((
+        PhaseOnly(TablePhase::Prep),
+        Node {
+            width: Val::Percent(100.0),
+            height: Val::Px(STAGE_H - INSPECTOR_H - 14.0),
+            margin: UiRect::bottom(Val::Px(14.0)),
+            padding: UiRect::all(Val::Px(10.0)),
+            border: UiRect::all(Val::Px(2.0)),
+            ..default()
+        },
+        BackgroundColor(FELT),
+        BorderColor::all(BRASS),
+    ))
+    .with_children(|panel| {
+        panel
+            .spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    flex_direction: FlexDirection::Column,
+                    padding: UiRect::all(Val::Px(22.0)),
+                    border: UiRect::all(Val::Px(1.0)),
+                    row_gap: Val::Px(12.0),
+                    ..default()
+                },
+                BorderColor::all(BRASS_DIM),
+            ))
+            .with_children(|inner| {
+                inner.spawn((
+                    PrepSummary,
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::SpaceEvenly,
+                        flex_grow: 1.0,
+                        ..default()
+                    },
+                ));
+                for (label, action, primary) in [
+                    ("Reroll shop   ·   1g", GridButton::Reroll, false),
+                    ("F I G H T", GridButton::Fight, true),
+                ] {
+                    inner
+                        .spawn((
+                            Button,
+                            action,
+                            PhaseOnly(TablePhase::Prep),
+                            Node {
+                                height: Val::Px(if primary { 70.0 } else { 48.0 }),
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
+                                border: UiRect::all(Val::Px(2.0)),
+                                ..default()
+                            },
+                            BorderColor::all(if primary { BRASS_HI } else { BRASS_DIM }),
+                            BackgroundColor(if primary { SOLAR } else { SUBPANEL_BG }),
+                        ))
+                        .with_children(|b| {
+                            spawn_sym_text(
+                                b,
+                                label,
+                                fonts,
+                                if primary { 27.0 } else { 20.0 },
+                                if primary { INK } else { PARCHMENT },
+                                true,
+                                false,
+                            );
+                        });
+                }
+            });
+    });
+}
+
+fn prep_summary(p: &mut ChildSpawnerCommands, state: &GridTableState, fonts: &CardFonts) {
+    let run = &state.run;
+    let count = run.grid.iter().flatten().count();
+    spawn_sym_text(
+        p,
+        "✦    P R E P A R A T I O N    ✦",
+        fonts,
+        16.0,
+        BRASS,
+        true,
+        false,
+    );
+    spawn_sym_text(
+        p,
+        &format!("Round {}", run.round),
+        fonts,
+        46.0,
+        PARCHMENT,
+        true,
+        false,
+    );
+    p.spawn(Node {
+        column_gap: Val::Px(12.0),
+        ..default()
+    })
+    .with_children(|row| {
+        for n in 1..=MAX_ROUNDS {
+            let mark = if n == MAX_ROUNDS {
+                "★"
+            } else if n <= run.round {
+                "◆"
+            } else {
+                "◇"
+            };
+            spawn_sym_text(
+                row,
+                mark,
+                fonts,
+                21.0,
+                if n <= run.round { BRASS_HI } else { MUTED },
+                true,
+                false,
+            );
+        }
+    });
+    spawn_sym_text(
+        p,
+        &format!("{} gold    ·    {count} / 9 in play", run.gold),
+        fonts,
+        24.0,
+        BRASS_HI,
+        true,
+        false,
+    );
+    let hint = if state.champion_inspect {
+        "Study the champion’s mirrored grid.\nReturn to the shop to edit your grid."
+    } else if count == 0 {
+        "Drag a card from the shop to your grid.\nCards reveal in order, from 1 to 9."
+    } else {
+        "Stack matching cards to strengthen them.\nThree copies make a Golden card."
+    };
+    p.spawn((
+        Text::new(hint),
+        fonts.font(&fonts.serif_regular, 18.0),
+        TextColor(PARCHMENT),
+        TextLayout::new_with_justify(Justify::Center),
+    ));
+}
 
 fn is_sym_glyph(c: char) -> bool {
     matches!(
@@ -749,14 +940,6 @@ pub(crate) fn setup_grid_tabletop(
 
     let seed = walk_cfg.as_ref().map_or(0xA2E4_0053, |c| c.seed);
     let run = GridRunState::new(GridCatalog::starter(), seed);
-    let first_inspected = Some(InspectedCard {
-        card_id: "sun_idol".to_string(),
-        copies: 1,
-        warded: false,
-        sealed: false,
-        source_label: "Starter Catalog".to_string(),
-    });
-
     commands.insert_resource(GridTableState {
         run,
         phase: TablePhase::Prep,
@@ -771,8 +954,8 @@ pub(crate) fn setup_grid_tabletop(
         autoplay_timer: 0.0,
         full_log_open: false,
         sell_banner_forced: false,
-        status_banner: "Drag cards to place/stack/sell · Click any card to inspect".to_string(),
-        inspected: first_inspected,
+        status_banner: "Drag to buy or move   ·   Click to inspect   ·   Drag an owned card to the sell area to refund it".to_string(),
+        inspected: None,
         hovered_grid: None,
         drag: None,
         flips: Vec::new(),
@@ -784,6 +967,7 @@ pub(crate) fn setup_grid_tabletop(
         commands.insert_resource(GridWalkRunner {
             output_dir: cfg.output_dir.clone(),
             step: 0,
+            opening_captured: false,
             wait_frames: 16,
             done_exit_frames: 0,
         });
@@ -840,13 +1024,14 @@ pub(crate) fn setup_grid_tabletop(
                 h.spawn((
                     Node {
                         align_items: AlignItems::Center,
-                        column_gap: Val::Px(18.0),
+                        column_gap: Val::Px(36.0),
                         ..default()
                     },
                     HeaderInfoRoot,
                 ));
 
                 h.spawn((
+                    PhaseOnly(TablePhase::Prep),
                     Button,
                     Node {
                         padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)),
@@ -860,8 +1045,8 @@ pub(crate) fn setup_grid_tabletop(
                 ))
                 .with_children(|btn| {
                     btn.spawn((
-                        Text::new("★ CHAMPION INSPECT"),
-                        fonts.font(&fonts.serif_bold, 14.5),
+                        Text::new("View champion"),
+                        fonts.font(&fonts.serif_bold, 17.0),
                         TextColor(BRASS_HI),
                         TextLayout::new_with_linebreak(LineBreak::NoWrap),
                         ChampionBtnText,
@@ -874,7 +1059,7 @@ pub(crate) fn setup_grid_tabletop(
                 Node {
                     position_type: PositionType::Absolute,
                     left: Val::Px(LEFT_COL_X),
-                    top: Val::Px(STAGE_TOP),
+                    top: Val::Px(STAGE_TOP + 20.0),
                     width: Val::Px(LEFT_COL_W),
                     height: Val::Px(28.0),
                     justify_content: JustifyContent::Center,
@@ -886,9 +1071,9 @@ pub(crate) fn setup_grid_tabletop(
             .with_children(|l| {
                 spawn_sym_text(
                     l,
-                    "YOUR 3×3 GRID  ·  SWEEP 1 → 9",
+                    "Your formation     ·     1 → 9",
                     &fonts,
-                    15.5,
+                    24.0,
                     BRASS,
                     true,
                     false,
@@ -900,7 +1085,7 @@ pub(crate) fn setup_grid_tabletop(
                 Node {
                     position_type: PositionType::Absolute,
                     left: Val::Px(RIGHT_COL_X),
-                    top: Val::Px(STAGE_TOP),
+                    top: Val::Px(STAGE_TOP + 20.0),
                     width: Val::Px(RIGHT_COL_W),
                     height: Val::Px(28.0),
                     justify_content: JustifyContent::Center,
@@ -911,8 +1096,8 @@ pub(crate) fn setup_grid_tabletop(
             ))
             .with_children(|r| {
                 r.spawn((
-                    Text::new("SHOP (3g · Reroll 1g · Freeze free)  &  2-SLOT BENCH"),
-                    fonts.font(&fonts.serif_bold, 15.5),
+                    Text::new("Shop     ·     3 gold per card"),
+                    fonts.font(&fonts.serif_bold, 24.0),
                     TextColor(BRASS),
                     TextLayout::new_with_linebreak(LineBreak::NoWrap),
                     RightPanelTitle,
@@ -964,8 +1149,10 @@ pub(crate) fn setup_grid_tabletop(
                 Pickable::IGNORE,
             ))
             .with_children(|c| {
+                prep_panel(c, &fonts);
                 // 1. Enemy Vitals (84px + 7px gap)
                 c.spawn((
+                    PhaseOnly(TablePhase::Battle),
                     Node {
                         width: Val::Px(CENTER_COL_W),
                         height: Val::Px(VITALS_H),
@@ -983,6 +1170,7 @@ pub(crate) fn setup_grid_tabletop(
 
                 // 2. You Vitals (84px + 7px gap)
                 c.spawn((
+                    PhaseOnly(TablePhase::Battle),
                     Node {
                         width: Val::Px(CENTER_COL_W),
                         height: Val::Px(VITALS_H),
@@ -1000,6 +1188,7 @@ pub(crate) fn setup_grid_tabletop(
 
                 // 3. Active Beat Callout (86px + 7px gap)
                 c.spawn((
+                    PhaseOnly(TablePhase::Battle),
                     Node {
                         width: Val::Px(CENTER_COL_W),
                         height: Val::Px(BEAT_CALLOUT_H),
@@ -1011,13 +1200,14 @@ pub(crate) fn setup_grid_tabletop(
                         border: UiRect::all(Val::Px(1.2)),
                         ..default()
                     },
-                    BackgroundColor(SUBPANEL_BG),
+                    BackgroundColor(FELT),
                     BorderColor::all(BRASS),
                     BeatCalloutRoot,
                 ));
 
                 // 4. Pending Queue Strip (54px + 7px gap)
                 c.spawn((
+                    PhaseOnly(TablePhase::Battle),
                     Node {
                         width: Val::Px(CENTER_COL_W),
                         height: Val::Px(QUEUE_STRIP_H),
@@ -1033,7 +1223,7 @@ pub(crate) fn setup_grid_tabletop(
                 .with_children(|b| {
                     b.spawn((
                         Text::new("QUEUE: empty · Sweep 1 → 9"),
-                        fonts.font(&fonts.serif_regular, 13.5),
+                        fonts.font(&fonts.serif_regular, 16.0),
                         TextColor(MUTED),
                         QueueStripText,
                     ));
@@ -1041,6 +1231,7 @@ pub(crate) fn setup_grid_tabletop(
 
                 // 5. Controls (84px + 6px gap)
                 c.spawn((
+                    PhaseOnly(TablePhase::Battle),
                     Node {
                         width: Val::Px(CENTER_COL_W),
                         height: Val::Px(CONTROLS_H),
@@ -1064,38 +1255,18 @@ pub(crate) fn setup_grid_tabletop(
                         Pickable::IGNORE,
                     ))
                     .with_children(|r1| {
-                        let row1 = [
-                            ("FIGHT", GridButton::Fight, SOLAR, true),
-                            ("◀ Step", GridButton::StepBack, COBALT, false),
-                            ("Step ▶", GridButton::StepForward, COBALT, false),
-                        ];
-                        for (label, tag, border_col, primary) in row1 {
+                        for (label, tag) in [("◀ Back", GridButton::StepBack), ("Step ▶", GridButton::StepForward)] {
                             r1.spawn((
                                 Button,
                                 Node {
-                                    padding: UiRect::axes(Val::Px(11.0), Val::Px(7.0)),
-                                    border: UiRect::all(Val::Px(1.5)),
+                                    padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)),
+                                    border: UiRect::all(Val::Px(1.0)),
                                     ..default()
                                 },
-                                BackgroundColor(if primary {
-                                    Color::srgba(0.32, 0.23, 0.08, 0.96)
-                                } else {
-                                    SUBPANEL_BG
-                                }),
-                                BorderColor::all(border_col),
+                                BackgroundColor(SUBPANEL_BG),
+                                BorderColor::all(BRASS_DIM),
                                 tag,
-                            ))
-                            .with_children(|btn| {
-                                spawn_sym_text(
-                                    btn,
-                                    label,
-                                    &fonts,
-                                    13.5,
-                                    if primary { BRASS_HI } else { PARCHMENT },
-                                    true,
-                                    false,
-                                );
-                            });
+                            )).with_children(|btn| spawn_sym_text(btn, label, &fonts, 17.0, PARCHMENT, true, false));
                         }
 
                         // Autoplay toggle button
@@ -1113,7 +1284,7 @@ pub(crate) fn setup_grid_tabletop(
                         .with_children(|btn| {
                             btn.spawn((
                                 Text::new("Auto"),
-                                fonts.font(&fonts.serif_bold, 13.5),
+                                fonts.font(&fonts.serif_bold, 17.0),
                                 TextColor(PARCHMENT),
                                 TextLayout::new_with_linebreak(LineBreak::NoWrap),
                                 AutoplayBtnText,
@@ -1135,7 +1306,7 @@ pub(crate) fn setup_grid_tabletop(
                         .with_children(|btn| {
                             btn.spawn((
                                 Text::new("1×"),
-                                fonts.font(&fonts.serif_bold, 13.5),
+                                fonts.font(&fonts.serif_bold, 17.0),
                                 TextColor(BRASS),
                                 TextLayout::new_with_linebreak(LineBreak::NoWrap),
                                 SpeedBtnText,
@@ -1143,7 +1314,7 @@ pub(crate) fn setup_grid_tabletop(
                         });
                     });
 
-                    // Row 2: Prep actions + Manual Step keyboard legend
+                    // Row 2: Finish battle and keyboard shortcuts
                     ctrl.spawn((
                         Node {
                             width: Val::Percent(100.0),
@@ -1155,35 +1326,30 @@ pub(crate) fn setup_grid_tabletop(
                         Pickable::IGNORE,
                     ))
                     .with_children(|r2| {
-                        for (label, tag, border_col) in [
-                            ("Reroll 1g", GridButton::Reroll, BRASS),
-                            ("Prep", GridButton::BackToPrep, EMERALD),
-                        ] {
-                            r2.spawn((
-                                Button,
-                                Node {
-                                    padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
-                                    border: UiRect::all(Val::Px(1.2)),
-                                    ..default()
-                                },
-                                BackgroundColor(SUBPANEL_BG),
-                                BorderColor::all(border_col),
-                                tag,
-                            ))
-                            .with_children(|btn| {
-                                btn.spawn((
-                                    Text::new(label),
-                                    fonts.font(&fonts.serif_bold, 13.0),
-                                    TextColor(PARCHMENT),
-                                    TextLayout::new_with_linebreak(LineBreak::NoWrap),
-                                ));
-                            });
-                        }
+                        r2.spawn((
+                            Button,
+                            Node {
+                                padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
+                                border: UiRect::all(Val::Px(1.2)),
+                                ..default()
+                            },
+                            BackgroundColor(SUBPANEL_BG),
+                            BorderColor::all(BRASS),
+                            GridButton::BackToPrep,
+                        ))
+                        .with_children(|btn| {
+                            btn.spawn((
+                                Text::new("Finish battle"),
+                                fonts.font(&fonts.serif_bold, 16.0),
+                                TextColor(PARCHMENT),
+                                TextLayout::new_with_linebreak(LineBreak::NoWrap),
+                            ));
+                        });
                         spawn_sym_text(
                             r2,
-                            "Keys: Space / → step · ← rewind",
+                            "Space / → Step     ← Rewind",
                             &fonts,
-                            12.5,
+                            16.0,
                             MUTED,
                             false,
                             false,
@@ -1193,6 +1359,7 @@ pub(crate) fn setup_grid_tabletop(
 
                 // 6. Last 3 Beats Log (108px + 6px gap) — clickable for Full Battle Log modal!
                 c.spawn((
+                    PhaseOnly(TablePhase::Battle),
                     Button,
                     Node {
                         width: Val::Px(CENTER_COL_W),
@@ -1222,11 +1389,11 @@ pub(crate) fn setup_grid_tabletop(
                     .with_children(|hdr| {
                         hdr.spawn((
                             Text::new("LAST 3 BEATS"),
-                            fonts.font(&fonts.serif_bold, 12.0),
+                            fonts.font(&fonts.serif_bold, 15.0),
                             TextColor(BRASS),
                             TextLayout::new_with_linebreak(LineBreak::NoWrap),
                         ));
-                        spawn_sym_text(hdr, "CLICK FOR FULL LOG ▸", &fonts, 11.0, MUTED, false, false);
+                        spawn_sym_text(hdr, "Full log ▸", &fonts, 15.0, MUTED, false, false);
                     });
                     b.spawn((
                         Text::new("Log ready."),
@@ -1248,7 +1415,7 @@ pub(crate) fn setup_grid_tabletop(
                         overflow: Overflow::clip(),
                         ..default()
                     },
-                    BackgroundColor(PANEL_BG),
+                    BackgroundColor(PAPER),
                     BorderColor::all(BRASS),
                     InspectorRoot,
                 ));
@@ -1326,7 +1493,7 @@ pub(crate) fn setup_grid_tabletop(
                     .with_children(|btn| {
                         btn.spawn((
                             Text::new("Close (Esc)"),
-                            fonts.font(&fonts.serif_bold, 13.5),
+                            fonts.font(&fonts.serif_bold, 17.0),
                             TextColor(PARCHMENT),
                             TextLayout::new_with_linebreak(LineBreak::NoWrap),
                         ));
@@ -1448,6 +1615,7 @@ fn handle_grid_buttons(
             GridButton::ToggleChampion => {
                 if state.phase == TablePhase::Prep {
                     state.champion_inspect = !state.champion_inspect;
+                    state.inspected = None;
                     state.sell_banner_forced = false;
                     state.drag = None;
                     if state.champion_inspect {
@@ -1475,9 +1643,14 @@ fn handle_grid_buttons(
             GridButton::Reroll => {
                 if state.phase == TablePhase::Prep
                     && !state.champion_inspect
-                    && state.run.reroll_shop().is_ok()
                 {
-                    state.status_banner = "Rerolled shop (-1g)".to_string();
+                    state.status_banner = match state.run.reroll_shop() {
+                        Ok(()) => {
+                            state.inspected = None;
+                            "New offers   ·   Spent 1 gold".into()
+                        }
+                        Err(error) => format!("Cannot reroll   ·   {error}"),
+                    };
                     state.dirty = true;
                 }
             }
@@ -1545,6 +1718,7 @@ fn handle_grid_buttons(
                     if let Some(b) = state.battle.take() {
                         state.run.finish_battle_to_next_shop(b.outcome);
                     }
+                    state.inspected = None;
                     state.phase = TablePhase::Prep;
                     state.frame_idx = 0;
                     state.prev_frame_idx = None;
@@ -1573,7 +1747,7 @@ fn handle_grid_buttons(
                             );
                             state.enemy_board = ghost.board.slots;
                             state.status_banner =
-                                "Returned to Prep (battle-is-a-copy restored intact)".to_string();
+                                "Your formation is ready for the next round.".to_string();
                         }
                     } else {
                         state.status_banner = match state.run.status {
@@ -1598,6 +1772,7 @@ fn handle_grid_buttons(
             }
             GridButton::NewRun => {
                 let next_seed = state.run.rng_state.wrapping_add(1);
+                state.inspected = None;
                 state.run = GridRunState::new(GridCatalog::starter(), next_seed);
                 state.phase = TablePhase::Prep;
                 state.champion_inspect = false;
@@ -1650,6 +1825,8 @@ fn handle_pointer_interaction(
     };
     let cursor = world_to_design(world);
 
+    if state.full_log_open || state.run.status != RunStatus::InProgress { return; }
+
     // Update hover slot for controller-relative directional arrows
     let mut new_hover: Option<(Side, usize)> = None;
     for slot in 0..GRID_SLOTS {
@@ -1672,7 +1849,9 @@ fn handle_pointer_interaction(
     }
 
     // Update active drag position
-    if let Some(drag) = state.drag.as_mut() {
+    if state.drag.as_ref().is_some_and(|d| d.design_pos != cursor)
+        && let Some(drag) = state.drag.as_mut()
+    {
         drag.design_pos = cursor;
         drag.over_sell =
             matches!(drag.source, DragSource::Owned(_)) && in_sell_banner(cursor);
@@ -1732,7 +1911,7 @@ fn handle_pointer_interaction(
                 } else {
                     // 2. Shop offers (3+2)
                     for (idx, offer) in state.run.shop.iter().enumerate().take(5) {
-                        if hit_rect(cursor, shop_slot_center(idx), SHOP_CARD_W, SHOP_CARD_H - 22.0)
+                        if hit_rect(cursor, shop_slot_center(idx, state.run.shop.len()) - Vec2::Y * 11.0, SHOP_CARD_W, SHOP_CARD_H - 22.0)
                             && let Some(off) = offer.clone()
                         {
                             state.inspected = Some(InspectedCard {
@@ -1740,7 +1919,7 @@ fn handle_pointer_interaction(
                                 copies: 1,
                                 warded: false,
                                 sealed: false,
-                                source_label: format!("Shop Offer #{} (3g)", idx + 1),
+                                source_label: format!("Shop offer {} · 3 gold", idx + 1),
                             });
                             state.drag = Some(DragState {
                                 source: DragSource::Shop(idx),
@@ -1815,6 +1994,7 @@ fn handle_pointer_interaction(
                         None
                     });
                 if let Some(insp) = inspected {
+                    state.autoplay = false;
                     state.inspected = Some(insp);
                     state.dirty = true;
                 }
@@ -1826,11 +2006,13 @@ fn handle_pointer_interaction(
     if mouse.just_released(MouseButton::Left)
         && let Some(drag) = state.drag.take()
     {
-        if matches!(drag.source, DragSource::Owned(_)) && in_sell_banner(cursor) {
+        let name = state.run.catalog.card(&drag.card_id).map(|d| d.name.clone()).unwrap_or_default();
+        if !state.champion_inspect && matches!(drag.source, DragSource::Owned(_)) && in_sell_banner(cursor) {
             if let DragSource::Owned(slot) = drag.source
                 && let Ok(refund) = state.run.sell(slot)
             {
-                state.status_banner = format!("Sold {} for +{refund}g", drag.card_id);
+                state.inspected = None;
+                state.status_banner = format!("Sold {name} for {refund} gold");
             }
         } else {
             let mut drop_target: Option<OwnedSlot> = None;
@@ -1840,7 +2022,7 @@ fn handle_pointer_interaction(
                     break;
                 }
             }
-            if drop_target.is_none() {
+            if drop_target.is_none() && !state.champion_inspect {
                 for idx in 0..BENCH_SLOTS {
                     if hit_rect(cursor, bench_slot_center(idx), BENCH_CARD_W, BENCH_CARD_H) {
                         drop_target = Some(OwnedSlot::Bench(idx));
@@ -1848,19 +2030,27 @@ fn handle_pointer_interaction(
                     }
                 }
             }
-            if let Some(target) = drop_target {
-                match drag.source {
-                    DragSource::Shop(shop_idx) => {
-                        if let Ok(dest) = state.run.buy_to_slot(shop_idx, target) {
-                            state.status_banner = format!("Bought {} → {:?}", drag.card_id, dest);
+            if let Some(target) = drop_target && drag.source != DragSource::Owned(target) {
+                let result = match drag.source {
+                    DragSource::Shop(idx) => state.run.buy_to_slot(idx, target),
+                    DragSource::Owned(from) => state.run.move_or_stack(from, target),
+                };
+                state.status_banner = match result {
+                    Ok(dest) => {
+                        let place = match dest {
+                            OwnedSlot::Grid(i) => format!("Grid {}", i + 1),
+                            OwnedSlot::Bench(i) => format!("Reserve {}", i + 1),
+                        };
+                        if let Some(card) = state.run.get_owned(dest) {
+                            state.inspected = Some(InspectedCard {
+                                card_id: card.card_id.clone(), copies: card.copies,
+                                warded: card.next_battle_ward, sealed: false, source_label: place.clone(),
+                            });
                         }
+                        format!("{name}  →  {place}")
                     }
-                    DragSource::Owned(from) => {
-                        if let Ok(dest) = state.run.move_or_stack(from, target) {
-                            state.status_banner = format!("Placed {} → {:?}", drag.card_id, dest);
-                        }
-                    }
-                }
+                    Err(error) => format!("{name}   ·   {error}"),
+                };
             }
         }
         state.dirty = true;
@@ -1931,7 +2121,7 @@ fn tick_autoplay_and_flips(
 }
 
 // ---------------------------------------------------------------------------
-// Extended `--grid-walk <dir>` Driver (8 Complete 1080p Verification Captures)
+// Extended `--grid-walk <dir>` Driver (Opening + 10 verification captures)
 // ---------------------------------------------------------------------------
 
 fn drive_grid_walk(
@@ -1949,6 +2139,14 @@ fn drive_grid_walk(
     }
     if runner.wait_frames > 0 {
         runner.wait_frames -= 1;
+        return;
+    }
+
+    if !runner.opening_captured {
+        let path = runner.output_dir.join("00_opening.png");
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+        runner.opening_captured = true;
+        runner.wait_frames = 4;
         return;
     }
 
@@ -1986,7 +2184,7 @@ fn drive_grid_walk(
                 sealed: false,
                 source_label: "Your Grid · TM (#2) · Sigil Art".into(),
             });
-            state.status_banner = "Walk 1/8: Prep Shop (3+2) + Bench + Sigil Art + Hover Arrows".into();
+            state.status_banner = "Venom Vial  →  Reserve 1".into();
             state.dirty = true;
             runner.step = 1;
             runner.wait_frames = 14;
@@ -2233,7 +2431,7 @@ fn drive_grid_walk(
             let p = runner.output_dir.join("10_run_end_screen.png");
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
             eprintln!(
-                "grid_walk_ok: dir={} captures=10 final_status={:?} r8_attempts={}",
+                "grid_walk_ok: dir={} captures=11 final_status={:?} r8_attempts={}",
                 runner.output_dir.display(),
                 state.run.status,
                 state.run.r8_attempts
@@ -2396,7 +2594,7 @@ fn reconcile_grid_scene(
                 // 3+2 Shop (4 slots R1–2, 5 slots R3–8) + 2-slot Reserve Bench
                 let shop_slots = state.run.shop.len().min(5);
                 for idx in 0..shop_slots {
-                    let c = shop_slot_center(idx);
+                    let c = shop_slot_center(idx, state.run.shop.len());
                     let frozen = state.run.shop[idx].as_ref().is_some_and(|o| o.frozen);
                     sockets_to_spawn.push((c, SHOP_CARD_W, SHOP_CARD_H, if frozen { 0.65 } else { 0.0 }));
                     if let Some(off) = &state.run.shop[idx]
@@ -2761,7 +2959,6 @@ fn build_vitals_panel(
     reflect: Option<ReflectKind>,
     pending_echoes: u8,
     bar_color: Color,
-    is_hidden_prep: bool,
 ) {
     // Row 1: Name + HP/25 + DMG dealt
     parent
@@ -2781,11 +2978,7 @@ fn build_vitals_panel(
                 TextColor(BRASS_HI),
                 TextLayout::new_with_linebreak(LineBreak::NoWrap),
             ));
-            let right_txt = if is_hidden_prep {
-                "HP 25/25  ·  BLIND GHOST".to_string()
-            } else {
-                format!("HP {hp}/25  ·  DMG {dmg_dealt}")
-            };
+            let right_txt = format!("HP {hp}/25  ·  DMG {dmg_dealt}");
             r.spawn((
                 Text::new(right_txt),
                 fonts.font(&fonts.serif_bold, 15.0),
@@ -2887,6 +3080,7 @@ fn sync_grid_hud(
     state: Res<GridTableState>,
     fonts: Res<CardFonts>,
     roots: HudRoots,
+    summary: Query<(Entity, Option<&Children>), With<PrepSummary>>,
     mut texts: HudTexts,
     mut sell_q: Query<&mut Node, (With<SellBannerNode>, Without<FullLogModal>, Without<RunEndModal>)>,
     mut modal_q: Query<&mut Node, (With<FullLogModal>, Without<SellBannerNode>, Without<RunEndModal>)>,
@@ -2896,12 +3090,18 @@ fn sync_grid_hud(
         return;
     }
 
+    if state.phase == TablePhase::Prep && let Ok((entity, children)) = summary.single() {
+        clear_children(&mut commands, children);
+        commands.entity(entity).with_children(|p| prep_summary(p, &state, &fonts));
+    }
+
     // 1. Top Header info (Round, Unlocked Tier, Gold + carryover hint, Lives)
     if let Ok((e, ch)) = roots.header_info.single() {
         clear_children(&mut commands, ch);
         let carry = state.run.gold.min(MAX_GOLD_CARRYOVER);
         let hearts = "♥".repeat(state.run.lives.max(0) as usize);
         commands.entity(e).with_children(|h| {
+            spawn_sym_text(h, "✦    Arena of Ideas    /", &fonts, 24.0, PARCHMENT, true, false);
             spawn_sym_text(
                 h,
                 &format!("ROUND {}/8", state.run.round),
@@ -2915,25 +3115,25 @@ fn sync_grid_hud(
                 h,
                 &format!("·  {}", unlocked_tier_label(state.run.round)),
                 &fonts,
-                15.0,
-                VIOLET,
+                18.0,
+                BRASS,
                 true,
                 false,
             );
             spawn_sym_text(
                 h,
-                &format!("·  GOLD {}g (+{}g carries, max 3g)", state.run.gold, carry),
+                &format!("·  {} gold   ({} of 3 carry over)", state.run.gold, carry),
                 &fonts,
-                15.5,
+                18.0,
                 SOLAR,
                 true,
                 false,
             );
             spawn_sym_text(
                 h,
-                &format!("·  {hearts} LIVES {}/3", state.run.lives),
+                &format!("·  {hearts}   {}/3 lives", state.run.lives),
                 &fonts,
-                15.5,
+                18.0,
                 CRIMSON,
                 true,
                 false,
@@ -2945,7 +3145,7 @@ fn sync_grid_hud(
                 spawn_sym_text(
                     h,
                     &format!(
-                        "·  ★ COUNTER-TUNE ATTEMPT {}/{}",
+                        "·  ★ Attempt {}/{}",
                         state.run.r8_attempts + 1,
                         R8_MAX_ATTEMPTS
                     ),
@@ -2956,23 +3156,14 @@ fn sync_grid_hud(
                     false,
                 );
             }
-            spawn_sym_text(
-                h,
-                &format!("·  {}", state.status_banner),
-                &fonts,
-                13.5,
-                MUTED,
-                false,
-                false,
-            );
         });
     }
 
     if let Ok(mut ct) = texts.champ_btn.single_mut() {
         ct.0 = if state.champion_inspect {
-            "◀ BACK TO SHOP".to_string()
+            "Return to shop".to_string()
         } else {
-            "★ CHAMPION INSPECT".to_string()
+            "View champion".to_string()
         };
     }
 
@@ -3125,7 +3316,7 @@ fn sync_grid_hud(
     if let Ok(mut rt) = texts.right_title.single_mut() {
         rt.0 = match (state.phase, state.champion_inspect) {
             (TablePhase::Prep, true) => {
-                "★ TODAY'S CHAMPION (MIRRORED 3×3 · TR NEAR CENTER)".to_string()
+                "Today’s champion     ·     Mirrored".to_string()
             }
             (TablePhase::Prep, false)
                 if state.run.round == MAX_ROUNDS
@@ -3133,16 +3324,16 @@ fn sync_grid_hud(
                     && state.run.status == RunStatus::InProgress =>
             {
                 format!(
-                    "★ R8 COUNTER-TUNE SHOP (Attempt {}/{} · {}g Retry + Carryover)  &  BENCH",
+                    "Retry shop   ·   Attempt {}/{}   ·   +{} gold",
                     state.run.r8_attempts + 1,
                     R8_MAX_ATTEMPTS,
                     R8_RETRY_STIPEND
                 )
             }
             (TablePhase::Prep, false) => {
-                "SHOP (3g · Reroll 1g · Freeze free)  &  2-SLOT BENCH".to_string()
+                "Shop     ·     3 gold per card".to_string()
             }
-            (TablePhase::Battle, _) => "ENEMY 3×3 GRID (MIRRORED · TR NEAR CENTER)".to_string(),
+            (TablePhase::Battle, _) => "Opponent     ·     Mirrored".to_string(),
         };
     }
 
@@ -3168,22 +3359,6 @@ fn sync_grid_hud(
                     ev.reflect,
                     ev.pending_echoes,
                     CRIMSON,
-                    false,
-                );
-            } else {
-                let show_champ = state.champion_inspect || state.run.round == MAX_ROUNDS;
-                build_vitals_panel(
-                    p,
-                    &fonts,
-                    if show_champ { "CHAMPION (R8)" } else { "ENEMY" },
-                    25,
-                    0,
-                    0,
-                    0,
-                    None,
-                    0,
-                    CRIMSON,
-                    !show_champ,
                 );
             }
         });
@@ -3205,10 +3380,7 @@ fn sync_grid_hud(
                     yv.reflect,
                     yv.pending_echoes,
                     EMERALD,
-                    false,
                 );
-            } else {
-                build_vitals_panel(p, &fonts, "YOU", 25, 0, 0, 0, None, 0, EMERALD, false);
             }
         });
     }
@@ -3238,51 +3410,16 @@ fn sync_grid_hud(
                     ),
                     _ => format!("BEAT {}/{total} · {:?}", frame.index, frame.kind),
                 };
-                spawn_sym_text(p, &headline, &fonts, 14.0, BRASS_HI, true, true);
+                spawn_sym_text(p, &headline, &fonts, 16.0, BRASS_HI, true, true);
                 if !frame.preview_chips.is_empty() {
                     let chip_line = format!(
-                        "PREVIEW (HP uncommitted): {}",
+                        "Pending   ·   {}",
                         frame.preview_chips.join(" · ")
                     );
-                    spawn_sym_text(p, &chip_line, &fonts, 13.0, SOLAR, true, true);
+                    spawn_sym_text(p, &chip_line, &fonts, 16.0, SOLAR, true, true);
                 } else if let Some(last_log) = frame.log.last() {
                     spawn_sym_text(p, last_log, &fonts, 13.0, PARCHMENT, false, true);
                 }
-            } else if state.champion_inspect {
-                spawn_sym_text(
-                    p,
-                    "CHAMPION INSPECT — Click any Champion card to study its Golden payoff.",
-                    &fonts,
-                    14.0,
-                    BRASS_HI,
-                    true,
-                    true,
-                );
-            } else if state.run.round == MAX_ROUNDS && state.run.r8_attempts > 0 {
-                spawn_sym_text(
-                    p,
-                    &format!(
-                        "R8 COUNTER-TUNE (Attempt {}/{}) — {}g retry stipend + Start-of-Shop pass. Inspect Champion & pivot!",
-                        state.run.r8_attempts + 1,
-                        R8_MAX_ATTEMPTS,
-                        R8_RETRY_STIPEND
-                    ),
-                    &fonts,
-                    13.5,
-                    SOLAR,
-                    true,
-                    true,
-                );
-            } else {
-                spawn_sym_text(
-                    p,
-                    "PREP PHASE — Drag Shop/Grid cards to Buy (3g), Stack (◆◆ → ★), or Sell.",
-                    &fonts,
-                    14.0,
-                    BRASS_HI,
-                    true,
-                    true,
-                );
             }
         });
     }
@@ -3297,7 +3434,7 @@ fn sync_grid_hud(
                 }
             };
             t.0 = format!(
-                "ECHO: Y[{}] E[{}]  |  REWIND: Y[{}] E[{}]",
+                "Echo   You {}  /  Foe {}     ·     Rewind   You {}  /  Foe {}",
                 fmt_slots(&frame.pending_echo_slots[0]),
                 fmt_slots(&frame.pending_echo_slots[1]),
                 fmt_slots(&frame.pending_rewind_slots[0]),
@@ -3325,13 +3462,6 @@ fn sync_grid_hud(
                     .join("\n")
             };
         }
-    } else {
-        if let Ok(mut t) = texts.queue.single_mut() {
-            t.0 = "QUEUE: ready for battle sweep (Top-Left 1 → 9)".to_string();
-        }
-        if let Ok(mut t) = texts.log.single_mut() {
-            t.0 = state.status_banner.clone();
-        }
     }
 
     // 6. Dedicated Card Inspector (410px)
@@ -3351,20 +3481,35 @@ fn sync_grid_hud(
                 source_label: format!("Active Beat · {:?} @ {}", side, slot_name(slot)),
             })
         });
-        let display_insp = active_revealed.or_else(|| state.inspected.clone());
+        // An explicit choice lasts until the next beat. During prep, open the
+        // study on an actual offer, even after a purchase or reroll.
+        let display_insp = state.inspected.clone().or(active_revealed).or_else(|| {
+            if state.phase != TablePhase::Prep || state.champion_inspect {
+                return None;
+            }
+            let (idx, offer) = state.run.shop.iter().enumerate()
+                .find_map(|(i, o)| o.as_ref().map(|offer| (i, offer)))?;
+            Some(InspectedCard {
+                card_id: offer.card_id.clone(),
+                copies: 1,
+                warded: false,
+                sealed: false,
+                source_label: format!("Shop offer {} · 3 gold", idx + 1),
+            })
+        });
 
         commands.entity(e).with_children(|insp| {
             insp.spawn((
-                Text::new("CARD INSPECTOR"),
+                Text::new("CARD STUDY"),
                 fonts.font(&fonts.serif_bold, 13.0),
-                TextColor(BRASS),
+                TextColor(OCHRE),
                 TextLayout::new_with_linebreak(LineBreak::NoWrap),
             ));
 
             if let Some(ic) = display_insp
                 && let Some(def) = state.run.catalog.card(&ic.card_id)
             {
-                let col = color_for_grid_color(def.color);
+
                 let lvl_txt = match ic.copies {
                     1 => "◆ Lv.1",
                     2 => "◆◆ Lv.2 (2/3)",
@@ -3374,21 +3519,15 @@ fn sync_grid_hud(
                     insp,
                     &format!("{}   {}", def.name, lvl_txt),
                     &fonts,
-                    20.0,
-                    if ic.copies >= 3 { BRASS_HI } else { PARCHMENT },
+                    27.0,
+                    INK,
                     true,
                     true,
                 );
-                let art_kind = if def.portrait_recipe.is_some() {
-                    "Portrait Forge"
-                } else {
-                    "Geometric Sigil"
-                };
                 let mut meta = format!(
-                    "{} · Tier {} · {} · {}",
+                    "{} · Tier {} · {}",
                     def.color.id().to_uppercase(),
                     if def.is_token { "T" } else { def.tier.roman() },
-                    art_kind,
                     ic.source_label
                 );
                 if ic.warded {
@@ -3397,7 +3536,7 @@ fn sync_grid_hud(
                 if ic.sealed {
                     meta.push_str(" · SEALED");
                 }
-                spawn_sym_text(insp, &meta, &fonts, 13.0, col, true, true);
+                spawn_sym_text(insp, &meta, &fonts, 15.0, INK, true, true);
 
                 // Base Copy block
                 insp.spawn((
@@ -3409,12 +3548,12 @@ fn sync_grid_hud(
                         border: UiRect::all(Val::Px(1.0)),
                         ..default()
                     },
-                    BackgroundColor(SUBPANEL_BG),
+                    BackgroundColor(Color::srgba(1.0, 0.98, 0.88, 0.45)),
                     BorderColor::all(BRASS_DIM),
                 ))
                 .with_children(|box_n| {
-                    spawn_sym_text(box_n, "◆ BASE EFFECT", &fonts, 12.5, BRASS, true, false);
-                    spawn_sym_text(box_n, &def.base_copy, &fonts, 15.0, PARCHMENT, false, true);
+                    spawn_sym_text(box_n, "◆ BASE EFFECT", &fonts, 15.0, OCHRE, true, false);
+                    spawn_sym_text(box_n, &def.base_copy, &fonts, 18.0, INK, false, true);
                 });
 
                 // Golden Preview block
@@ -3427,16 +3566,16 @@ fn sync_grid_hud(
                         border: UiRect::all(Val::Px(1.5)),
                         ..default()
                     },
-                    BackgroundColor(Color::srgba(0.16, 0.12, 0.05, 0.92)),
-                    BorderColor::all(SOLAR),
+                    BackgroundColor(Color::srgba(0.91, 0.66, 0.21, 0.23)),
+                    BorderColor::all(BRASS),
                 ))
                 .with_children(|box_n| {
                     spawn_sym_text(
                         box_n,
                         "★ GOLDEN PAYOFF (3 COPIES)",
                         &fonts,
-                        12.5,
-                        BRASS_HI,
+                        15.0,
+                        OCHRE,
                         true,
                         false,
                     );
@@ -3444,8 +3583,8 @@ fn sync_grid_hud(
                         box_n,
                         &def.golden_copy,
                         &fonts,
-                        15.0,
-                        BRASS_HI,
+                        18.0,
+                        INK,
                         false,
                         true,
                     );
@@ -3456,25 +3595,29 @@ fn sync_grid_hud(
                     tags.push("Start-of-Shop trigger");
                 }
                 if def.tags.no_copy {
-                    tags.push("no_copy");
+                    tags.push("Cannot be copied");
                 }
                 if def.tags.no_resurrect {
-                    tags.push("no_resurrect");
+                    tags.push("Cannot be revived");
                 }
                 let sell_g = (ic.copies.clamp(1, 3) as i32) * 2;
                 let footer = if tags.is_empty() {
-                    format!("Sell refund: +{sell_g}g · Zero PWR/HP")
+                    format!("Sell value   ·   {sell_g} gold")
                 } else {
                     format!("{} · Sell: +{sell_g}g", tags.join(" · "))
                 };
-                spawn_sym_text(insp, &footer, &fonts, 12.5, MUTED, false, true);
+                spawn_sym_text(insp, &footer, &fonts, 15.0, INK, false, true);
             } else {
                 spawn_sym_text(
                     insp,
-                    "All cards start face-down behind colored backs.\n\nStep forward (Space / →) or click any revealed card to inspect its Base & Golden effects.",
+                    if state.phase == TablePhase::Battle {
+                        "Cards begin face down.\n\nPress Space to reveal the next beat, or select Auto to watch the fight. Click a revealed card to read its effects."
+                    } else {
+                        "Click a card to study its effects.\n\nFreeze a shop card to keep it through a reroll. Place a card in reserve to save it for later."
+                    },
                     &fonts,
-                    15.0,
-                    MUTED,
+                    19.0,
+                    INK,
                     false,
                     true,
                 );
@@ -3491,9 +3634,9 @@ fn sync_grid_hud(
             spawn_sym_text(
                 bar,
                 &if total > 0 {
-                    format!("REWIND SCRUBBER ({}/{})", cur, total - 1)
+                    format!("Timeline   {}/{}   ", cur, total - 1)
                 } else {
-                    "REWIND SCRUBBER".to_string()
+                    "✦   ".to_string()
                 },
                 &fonts,
                 13.5,
@@ -3544,10 +3687,10 @@ fn sync_grid_hud(
             } else {
                 spawn_sym_text(
                     bar,
-                    "Start a Fight to scrub any BattleFrame (Sweep · Echo · Rewind · Trap · Poison) without mutating Shop or RNG.",
+                    &state.status_banner,
                     &fonts,
-                    13.0,
-                    MUTED,
+                    19.0,
+                    PARCHMENT,
                     false,
                     false,
                 );
@@ -3622,15 +3765,15 @@ fn sync_grid_hud(
             if state.phase == TablePhase::Prep && !state.champion_inspect {
                 for (idx, offer) in state.run.shop.iter().enumerate().take(5) {
                     if let Some(off) = offer {
-                        let c = shop_slot_center(idx);
+                        let c = shop_slot_center(idx, state.run.shop.len());
                         ov.spawn((
                             Button,
                             Node {
                                 position_type: PositionType::Absolute,
-                                left: Val::Px(c.x - 48.0),
-                                top: Val::Px(c.y + SHOP_CARD_H * 0.5 - 24.0),
-                                width: Val::Px(96.0),
-                                height: Val::Px(22.0),
+                                left: Val::Px(c.x - 66.0),
+                                top: Val::Px(c.y + SHOP_CARD_H * 0.5 - 22.0),
+                                width: Val::Px(132.0),
+                                height: Val::Px(32.0),
                                 justify_content: JustifyContent::Center,
                                 align_items: AlignItems::Center,
                                 border: UiRect::all(Val::Px(1.2)),
@@ -3648,19 +3791,19 @@ fn sync_grid_hud(
                         .with_children(|btn| {
                             spawn_sym_text(
                                 btn,
-                                if off.frozen { "◈ FROZEN" } else { "FREEZE" },
+                                if off.frozen { "◈ Frozen" } else { "Freeze · Free" },
                                 &fonts,
-                                11.0,
-                                if off.frozen { COBALT } else { MUTED },
+                                15.0,
+                                if off.frozen { COBALT } else { PARCHMENT },
                                 true,
                                 false,
                             );
                         });
                     }
                 }
-                // Reserve Bench caption tucked cleanly in the 24px gap between Shop Row 2 and Bench
+                // Reserve Bench caption tucked cleanly in the gap between Shop Row 2 and Bench
                 let bench_label_y =
-                    SHOP_BENCH_TOP + 2.0 * SHOP_CARD_H + SHOP_ROW_GAP + 3.0;
+                    SHOP_BENCH_TOP + 2.0 * SHOP_CARD_H + SHOP_ROW_GAP + 27.0;
                 ov.spawn((
                     Node {
                         position_type: PositionType::Absolute,
@@ -3677,10 +3820,10 @@ fn sync_grid_hud(
                 .with_children(|lbl| {
                     spawn_sym_text(
                         lbl,
-                        "RESERVE BENCH (2 SLOTS · NO COMBAT/SHOP TRIGGERS)",
+                        "Reserve     ·     Inactive until placed",
                         &fonts,
-                        12.0,
-                        MUTED,
+                        18.0,
+                        BRASS,
                         true,
                         false,
                     );
@@ -3783,6 +3926,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shop_rows_stay_centered_and_clear_of_reserve() {
+        let center = RIGHT_COL_X + RIGHT_COL_W * 0.5;
+        assert_eq!(shop_slot_center(3, 4).x, center);
+        assert_eq!((shop_slot_center(3, 5).x + shop_slot_center(4, 5).x) / 2.0, center);
+        let bench_top = bench_slot_center(0).y - BENCH_CARD_H * 0.5;
+        assert!(shop_slot_center(3, 4).y + SHOP_CARD_H * 0.5 + 32.0 < bench_top);
+        assert!(bench_top + BENCH_CARD_H < SCRUBBER_TOP);
+    }
+
+    #[test]
     fn exact_1920x1080_layout_budget_matches_spec() {
         // 3 columns: 700 + 15 + 430 + 15 + 700 = 1860
         assert_eq!(LEFT_COL_W + 15.0 + CENTER_COL_W + 15.0 + RIGHT_COL_W, HEADER_W);
@@ -3800,9 +3953,9 @@ mod tests {
         assert_eq!(3.0 * GRID_CARD_W + 2.0 * GRID_GAP, 622.0);
         assert_eq!(3.0 * GRID_CARD_H + 2.0 * GRID_GAP, 862.0);
 
-        // Shop + Bench exact total height = 788px
+        // Shop + Bench exact total height = 830px
         let shop_bench_h = 2.0 * SHOP_CARD_H + SHOP_ROW_GAP + SHOP_TO_BENCH_GAP + BENCH_CARD_H;
-        assert_eq!(shop_bench_h, 788.0);
+        assert_eq!(shop_bench_h, 830.0);
 
         // Header + Stage + Scrubber fit inside 1080p cleanly
         assert_eq!(HEADER_H, 52.0);

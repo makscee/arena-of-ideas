@@ -67,6 +67,27 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     col *= 0.32 + 1.05 * lamp;
     col += srgb(vec3<f32>(0.05, 0.03, 0.012)) * lamp * 0.25;
 
+    // Paired baize mats with clipped corners, stamped foil and a fine woven nap.
+    // The mirrored local coordinates follow the two 700px wings of the grid.
+    if (u.params.y < 0.0) {
+        let local = vec2<f32>(abs(d.x - 960.0) - 580.0, d.y - 543.0);
+        let edge = abs(local) - vec2<f32>(345.0, 469.0);
+        let dist = max(max(edge.x, edge.y), (edge.x + edge.y + 24.0) * 0.7071);
+        let nap = hash21(floor(d * 1.5));
+        let felt = srgb(vec3<f32>(0.085, 0.172, 0.157)) *
+            (0.53 + 0.5 * lamp + nap * 0.23 + figure * 0.12);
+        col = mix(col * 1.65, felt, 1.0 - smoothstep(-1.0, 1.0, dist));
+        let foil = srgb(vec3<f32>(0.71, 0.55, 0.31)) * (0.63 + nap * 0.37);
+        let rim = min(abs(dist + 2.0), abs(dist + 8.0) + 0.55);
+        col = mix(col, foil, (1.0 - smoothstep(0.35, 1.65, rim)) * 0.72);
+        // Engraved rules either side of the title, finished with diamond tips.
+        let rule = abs(local.y + 441.0);
+        let x = abs(local.x);
+        let tip = abs(x - 234.0) + rule;
+        let line = (1.0 - smoothstep(0.0, 1.35, rule)) * step(234.0, x) * step(x, 309.0);
+        col = mix(col, foil, max(line, 1.0 - smoothstep(4.0, 5.5, tip)));
+    }
+
     // Optional brass midline (disabled when u.params.y < 0.0 for the 3-column side-by-side layout).
     if (u.params.y >= 0.0) {
         let mid_y = select(u.params.y, MID_Y, u.params.y <= 0.0);
