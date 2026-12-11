@@ -1,0 +1,2457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Arena of Ideas — 3×3 Flip-Reveal Chain Grid Prototype v2</title>
+<style>
+  :root {
+    --bg: #14110f;
+    --desk: #1e1915;
+    --panel: #25201b;
+    --panel-hi: #302922;
+    --border: #463b2f;
+    --brass: #c9a15a;
+    --brass-dim: #7c6236;
+    --ink: #efe6d5;
+    --ink-dim: #a99b86;
+    --parchment: #f1e6cf;
+    --parchment-ink: #221b14;
+    --solar: #e6b44c;
+    --crimson: #d95248;
+    --violet: #a86ce0;
+    --emerald: #48b878;
+    --cobalt: #4c9be8;
+    --poison: #6cd65c;
+    --shield: #78b9f0;
+  }
+
+  * { box-sizing: border-box; user-select: none; }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: Georgia, "Times New Roman", serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  header {
+    background: #100d0b;
+    border-bottom: 1px solid var(--border);
+    padding: 10px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+
+  .title-block h1 {
+    margin: 0;
+    font-size: 16px;
+    letter-spacing: 0.04em;
+    color: var(--brass);
+  }
+  .title-block p {
+    margin: 3px 0 0;
+    font-size: 12px;
+    color: var(--ink-dim);
+    font-family: system-ui, -apple-system, sans-serif;
+    max-width: 820px;
+  }
+
+  .mode-tabs { display: flex; gap: 6px; }
+  .tab-btn {
+    background: var(--panel);
+    color: var(--ink-dim);
+    border: 1px solid var(--border);
+    padding: 7px 14px;
+    border-radius: 5px;
+    cursor: pointer;
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+    transition: all 0.12s;
+  }
+  .tab-btn:hover { border-color: var(--brass-dim); color: var(--ink); }
+  .tab-btn.active { background: var(--brass); color: #16110c; border-color: var(--brass); }
+
+  main {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr 290px 1fr;
+    gap: 14px;
+    padding: 14px 18px 18px;
+    max-width: 1620px;
+    width: 100%;
+    margin: 0 auto;
+    align-items: start;
+  }
+
+  .side-panel {
+    background: var(--desk);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    position: relative;
+  }
+  .side-panel.sell-hot {
+    border-color: var(--crimson);
+    box-shadow: 0 0 0 2px rgba(217, 82, 72, 0.35) inset;
+  }
+
+  .side-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .side-title {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--brass);
+  }
+  .side-sub {
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 12px;
+    color: var(--ink-dim);
+  }
+
+  /* 3x3 Grid */
+  .grid-3x3 {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+  }
+
+  .slot {
+    aspect-ratio: 5 / 6.3;
+    min-height: 164px;
+    border-radius: 8px;
+    border: 1px dashed #3d3328;
+    background: #181410;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.12s;
+  }
+  .slot.center-slot {
+    border-color: #6a542f;
+    background: radial-gradient(circle at center, #241d15 0%, #17130f 100%);
+  }
+  .slot.drag-over {
+    border: 2px solid var(--brass);
+    background: #2c2419;
+    transform: scale(1.02);
+  }
+  .slot.pick-target {
+    border: 2px dashed var(--brass);
+    cursor: pointer;
+  }
+  .slot.stack-target {
+    box-shadow: 0 0 0 3px var(--solar), 0 0 18px rgba(230, 180, 76, 0.55);
+    cursor: pointer;
+    z-index: 6;
+  }
+  .slot.stack-target::before {
+    content: "▲ STACK LV+1";
+    position: absolute;
+    top: -11px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--solar);
+    color: #16110c;
+    font-family: system-ui, sans-serif;
+    font-size: 10px;
+    font-weight: 800;
+    padding: 1px 7px;
+    border-radius: 99px;
+    z-index: 12;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .slot.active-actor {
+    transform: scale(1.06);
+    z-index: 10;
+    box-shadow: 0 0 0 3px var(--brass), 0 10px 26px rgba(0, 0, 0, 0.78);
+  }
+  .slot.affected-target {
+    box-shadow: 0 0 0 3px var(--crimson), 0 0 18px rgba(217, 82, 72, 0.55);
+    z-index: 8;
+  }
+  .slot.affected-buff {
+    box-shadow: 0 0 0 3px var(--emerald), 0 0 18px rgba(72, 184, 120, 0.55);
+    z-index: 8;
+  }
+
+  .slot-coord {
+    position: absolute;
+    top: 5px;
+    left: 7px;
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 10px;
+    font-weight: 700;
+    color: #5c4e3e;
+    letter-spacing: 0.04em;
+    pointer-events: none;
+  }
+  .slot.center-slot .slot-coord { color: var(--brass-dim); }
+
+  .slot-empty-hint {
+    margin: auto;
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 11px;
+    color: #4a3f33;
+    text-align: center;
+    padding: 6px;
+    pointer-events: none;
+  }
+
+  /* Card */
+  .card {
+    width: 100%;
+    height: 100%;
+    border-radius: 7px;
+    border: 2px solid var(--border);
+    background: var(--panel);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    cursor: grab;
+    position: relative;
+    transition: opacity 0.15s, filter 0.15s;
+  }
+  .card:active { cursor: grabbing; }
+  .card.no-drag { cursor: default; }
+
+  .card.color-solar   { border-color: var(--solar); }
+  .card.color-crimson { border-color: var(--crimson); }
+  .card.color-violet  { border-color: var(--violet); }
+  .card.color-emerald { border-color: var(--emerald); }
+  .card.color-cobalt  { border-color: var(--cobalt); }
+  .card.color-token   { border-color: #8c8276; }
+
+  .card.lvl-2 { box-shadow: 0 0 0 1px rgba(230, 180, 76, 0.45) inset; }
+  .card.lvl-3 { box-shadow: 0 0 0 2px rgba(230, 180, 76, 0.85) inset; }
+
+  .card-head {
+    padding: 6px 8px 5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    background: rgba(0,0,0,0.38);
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+  }
+  .card-name {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .card-head-right {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .lv-badge {
+    font-family: system-ui, sans-serif;
+    font-size: 10px;
+    font-weight: 800;
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: var(--solar);
+    color: #16110c;
+  }
+  .lv-badge.lv3 {
+    background: linear-gradient(135deg, #ffe08a, #d89b2b);
+  }
+  .tier-tag {
+    font-family: system-ui, sans-serif;
+    font-size: 9px;
+    font-weight: 800;
+    padding: 1px 4px;
+    border-radius: 3px;
+    background: rgba(255,255,255,0.09);
+    color: var(--ink-dim);
+  }
+
+  .card-art {
+    height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 22px;
+    background: radial-gradient(circle at center, rgba(255,255,255,0.06), rgba(0,0,0,0.25));
+    position: relative;
+  }
+
+  .card-body {
+    flex: 1;
+    background: var(--parchment);
+    color: var(--parchment-ink);
+    padding: 7px 9px;
+    font-size: 12.5px;
+    line-height: 1.36;
+    display: flex;
+    align-items: center;
+  }
+  .card-text {
+    width: 100%;
+    text-align: left;
+  }
+  .card-text b { color: #000; }
+  .card-text .up { color: #8c4b00; font-weight: 800; }
+
+  .card-foot {
+    background: #1b1612;
+    padding: 3px 7px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 10px;
+    color: var(--ink-dim);
+    min-height: 22px;
+  }
+
+  .pips { display: flex; gap: 3px; align-items: center; }
+  .pip {
+    width: 7px; height: 7px; border-radius: 50%;
+    border: 1px solid var(--brass-dim);
+    background: transparent;
+  }
+  .pip.used { background: var(--brass); border-color: var(--brass); }
+  .pip.max  { background: var(--crimson); border-color: var(--crimson); }
+
+  /* Card battle states */
+  .card.state-hidden {
+    background: repeating-linear-gradient(
+      135deg,
+      #211b16,
+      #211b16 8px,
+      #1a1511 8px,
+      #1a1511 16px
+    );
+  }
+  .card.state-hidden .card-body {
+    background: rgba(18, 14, 11, 0.84);
+    color: #8b7d6b;
+    font-style: italic;
+  }
+  .card.state-hidden .card-text {
+    text-align: center;
+    font-size: 11px;
+  }
+  .card.state-hidden .card-art { opacity: 0.35; }
+  .card.state-hidden.own-peek:hover .card-body {
+    background: var(--parchment);
+    color: var(--parchment-ink);
+    font-style: normal;
+  }
+  .card.state-hidden.own-peek:hover .card-text {
+    text-align: left;
+    font-size: 12.5px;
+  }
+
+  .card.state-sealed { filter: grayscale(0.75) brightness(0.68); }
+  .card.state-sealed::after {
+    content: "SEALED";
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(15, 22, 34, 0.62);
+    color: #9ecbff;
+    font-family: system-ui, sans-serif;
+    font-weight: 800;
+    font-size: 13px;
+    letter-spacing: 0.14em;
+    pointer-events: none;
+  }
+
+  .badge-ward {
+    background: rgba(230, 180, 76, 0.25);
+    color: var(--solar);
+    border: 1px solid var(--solar);
+    padding: 0 5px;
+    border-radius: 3px;
+    font-size: 9px;
+    font-weight: 800;
+  }
+  .badge-cost {
+    background: rgba(230, 180, 76, 0.2);
+    color: var(--solar);
+    padding: 1px 6px;
+    border-radius: 3px;
+    font-weight: 700;
+  }
+  .badge-order { color: var(--brass); font-weight: 700; }
+  .badge-stackable {
+    color: var(--solar);
+    font-weight: 800;
+    font-size: 10px;
+  }
+
+  .destroyed-mark {
+    margin: auto;
+    font-family: system-ui, sans-serif;
+    font-size: 11px;
+    color: #7c4540;
+    text-align: center;
+  }
+
+  /* Center Column */
+  .center-col { display: flex; flex-direction: column; gap: 10px; }
+
+  .vitals-box, .control-box {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .vital-row { display: flex; flex-direction: column; gap: 4px; }
+  .vital-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-family: system-ui, sans-serif;
+    font-size: 12px;
+  }
+  .vital-name { font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
+  .hp-bar-track {
+    height: 12px;
+    background: #120f0d;
+    border-radius: 6px;
+    overflow: hidden;
+    border: 1px solid #3c3228;
+  }
+  .hp-bar-fill { height: 100%; transition: width 0.25s ease; }
+  .hp-you { background: linear-gradient(90deg, #3da368, #5ed48e); }
+  .hp-enemy { background: linear-gradient(90deg, #b83b33, #e66157); }
+
+  .status-chips {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-family: system-ui, sans-serif;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .chip {
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: #191511;
+    border: 1px solid #3a3026;
+  }
+  .chip.shield { color: var(--shield); border-color: rgba(120,185,240,0.45); }
+  .chip.poison { color: var(--poison); border-color: rgba(108,214,92,0.45); }
+  .chip.amp    { color: var(--solar); border-color: rgba(230,180,76,0.6); background: rgba(230,180,76,0.14); }
+  .chip.gold   { color: var(--solar); }
+  .chip.tier   { color: #c7b8ff; border-color: rgba(168,108,224,0.45); }
+
+  .btn {
+    background: var(--panel-hi);
+    color: var(--ink);
+    border: 1px solid var(--border);
+    padding: 8px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-family: system-ui, sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+    transition: all 0.12s;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--brass); background: #3a3128; }
+  .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+  .btn.primary { background: var(--brass); color: #16110c; border-color: var(--brass); font-weight: 800; }
+  .btn.primary:hover:not(:disabled) { background: #ddb66e; }
+  .btn.frozen { border-color: var(--cobalt); color: #8bc4f7; background: rgba(76,155,232,0.15); }
+  .btn.danger { border-color: #7c3b36; color: #f0958e; }
+  .btn-row { display: flex; gap: 6px; }
+  .btn-row .btn { flex: 1; }
+
+  .callout {
+    background: #17130f;
+    border: 1px solid var(--brass-dim);
+    border-radius: 7px;
+    padding: 9px 10px;
+    font-family: system-ui, sans-serif;
+    font-size: 12.5px;
+    line-height: 1.42;
+    min-height: 68px;
+    color: var(--ink);
+  }
+  .callout strong { color: var(--brass); }
+
+  .scrubber-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-family: system-ui, sans-serif;
+    font-size: 11px;
+    color: var(--ink-dim);
+  }
+  input[type="range"] { width: 100%; accent-color: var(--brass); cursor: pointer; }
+
+  .log-box {
+    background: #14110e;
+    border: 1px solid #322920;
+    border-radius: 7px;
+    padding: 8px;
+    max-height: 220px;
+    overflow-y: auto;
+    font-family: system-ui, sans-serif;
+    font-size: 11.5px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .log-entry {
+    padding: 4px 6px;
+    border-radius: 4px;
+    color: var(--ink-dim);
+    cursor: pointer;
+    line-height: 1.32;
+  }
+  .log-entry:hover { background: #231e18; color: var(--ink); }
+  .log-entry.current {
+    background: rgba(201, 161, 90, 0.18);
+    color: var(--ink);
+    border-left: 2px solid var(--brass);
+  }
+
+  /* Shop & Bench */
+  .shop-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+  .shop-card-wrap { min-height: 148px; }
+  .shop-card-wrap.selected .card { box-shadow: 0 0 0 3px var(--brass); }
+
+  .bench-wrap {
+    border-top: 1px solid var(--border);
+    padding-top: 10px;
+    margin-top: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .bench-title {
+    font-family: system-ui, sans-serif;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--ink-dim);
+  }
+  .bench-row {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+  .bench-slot {
+    min-height: 132px;
+    border-radius: 8px;
+    border: 1px dashed #4a3e31;
+    background: #17130f;
+    display: flex;
+    position: relative;
+  }
+  .bench-slot.drag-over, .bench-slot.pick-target {
+    border: 2px dashed var(--brass);
+    background: #282018;
+    cursor: pointer;
+  }
+
+  .sell-banner {
+    background: rgba(217, 82, 72, 0.12);
+    border: 1px dashed rgba(217, 82, 72, 0.45);
+    color: #f0a19a;
+    border-radius: 6px;
+    padding: 7px 10px;
+    font-family: system-ui, sans-serif;
+    font-size: 12px;
+    text-align: center;
+  }
+
+  /* Sandbox Drawer */
+  .sandbox-bar {
+    max-width: 1620px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 10px 18px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .scenario-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .scenario-desc {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--brass);
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-family: system-ui, sans-serif;
+    font-size: 12.5px;
+    color: var(--ink);
+  }
+  .palette-strip {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 4px 2px 6px;
+  }
+  .palette-chip {
+    flex-shrink: 0;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 5px 9px;
+    font-family: system-ui, sans-serif;
+    font-size: 12px;
+    color: var(--ink);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .palette-chip:hover { border-color: var(--brass); }
+  .palette-chip.selected { background: var(--brass); color: #14100b; font-weight: 700; }
+
+  .banner-result {
+    text-align: center;
+    padding: 8px;
+    border-radius: 6px;
+    font-family: system-ui, sans-serif;
+    font-weight: 800;
+    font-size: 14px;
+    letter-spacing: 0.04em;
+  }
+  .res-win  { background: rgba(72, 184, 120, 0.2); color: #7ce6a7; border: 1px solid var(--emerald); }
+  .res-loss { background: rgba(217, 82, 72, 0.2); color: #f5948d; border: 1px solid var(--crimson); }
+  .res-draw { background: rgba(201, 161, 90, 0.2); color: var(--solar); border: 1px solid var(--brass); }
+
+  .rules-mini {
+    font-family: system-ui, sans-serif;
+    font-size: 11px;
+    color: var(--ink-dim);
+    line-height: 1.45;
+    border-top: 1px solid #342b22;
+    padding-top: 8px;
+  }
+
+  @media (max-width: 1150px) {
+    main { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="title-block">
+    <h1>ARENA OF IDEAS · 3×3 FLIP-REVEAL PROTOTYPE v2 (STACKING + 3 TIERS + 8 ROUNDS)</h1>
+    <p>
+      <strong>What changed in v2:</strong> Direct <strong>Stacking (Lv.1 → Lv.3)</strong> on duplicate cards (+1 max reveal per level!), <strong>8-Round 3-Tier progression</strong>, <strong>2-slot Reserve Bench</strong> + <code>2g×Lv</code> sell refunds for easy pivoting, decaying Poison + Purifier counter, clear <strong>War Horn = "Next card Reveals twice"</strong>, and <strong>Manual Step (Space / ← →)</strong> by default.
+    </p>
+  </div>
+  <div class="mode-tabs">
+    <button class="tab-btn active" id="tab-run">8-Round Run vs Champion</button>
+    <button class="tab-btn" id="tab-sandbox">Sandbox &amp; Guided Scenarios</button>
+  </div>
+</header>
+
+<div class="sandbox-bar" id="sandbox-bar" style="display:none;">
+  <div class="scenario-row" id="scenario-buttons"></div>
+  <div class="scenario-desc" id="scenario-desc"></div>
+  <div class="palette-strip" id="palette-strip"></div>
+</div>
+
+<main>
+  <!-- LEFT: YOUR 3x3 GRID -->
+  <section class="side-panel" id="you-panel">
+    <div class="side-header">
+      <div>
+        <div class="side-title">Your 3×3 Grid</div>
+        <div class="side-sub" id="you-sub">Drag duplicates onto each other to Stack (Lv.1 → Lv.3)!</div>
+      </div>
+      <div class="status-chips" id="you-run-chips"></div>
+    </div>
+    <div class="grid-3x3" id="you-grid"></div>
+  </section>
+
+  <!-- CENTER: VITALS, TIMELINE, LOG -->
+  <section class="center-col">
+    <div class="vitals-box">
+      <div class="vital-row">
+        <div class="vital-head">
+          <span class="vital-name" style="color:#7ce6a7;">You</span>
+          <span id="you-hp-text">25 / 25 HP</span>
+        </div>
+        <div class="hp-bar-track"><div class="hp-bar-fill hp-you" id="you-hp-bar" style="width:100%"></div></div>
+        <div class="status-chips" id="you-status"></div>
+      </div>
+
+      <div class="vital-row">
+        <div class="vital-head">
+          <span class="vital-name" style="color:#f0867f;" id="enemy-name-label">Enemy</span>
+          <span id="enemy-hp-text">25 / 25 HP</span>
+        </div>
+        <div class="hp-bar-track"><div class="hp-bar-fill hp-enemy" id="enemy-hp-bar" style="width:100%"></div></div>
+        <div class="status-chips" id="enemy-status"></div>
+      </div>
+
+      <div id="result-banner" style="display:none;"></div>
+    </div>
+
+    <div class="control-box">
+      <div class="callout" id="beat-callout">
+        Arrange your 3×3 grid, stack duplicates to level up, and press <strong>Fight</strong>.
+      </div>
+
+      <div id="prep-controls">
+        <div class="btn-row">
+          <button class="btn primary" id="btn-fight">⚔ Fight Round</button>
+        </div>
+        <div class="btn-row" style="margin-top:6px;">
+          <button class="btn" id="btn-reroll">🎲 Reroll (1g)</button>
+          <button class="btn" id="btn-freeze">❄️ Freeze</button>
+        </div>
+        <div class="btn-row" style="margin-top:6px;">
+          <button class="btn" id="btn-champion">👑 Today's Champion (R8)</button>
+        </div>
+      </div>
+
+      <div id="battle-controls" style="display:none;">
+        <div class="btn-row">
+          <button class="btn" id="btn-prev" title="Left Arrow">◀ Step</button>
+          <button class="btn primary" id="btn-next" title="Space or Right Arrow">Step ▶ (Space)</button>
+        </div>
+        <div class="btn-row" style="margin-top:6px;">
+          <button class="btn" id="btn-playpause">▶ Auto-Play</button>
+          <button class="btn" id="btn-speed">Speed: 1× (1.0s)</button>
+        </div>
+        <div class="scrubber-wrap" style="margin-top:6px;">
+          <div style="display:flex; justify-content:space-between;">
+            <span id="beat-counter">Beat 0 / 0</span>
+            <span style="color:var(--brass-dim);">Keys: Space / ← →</span>
+          </div>
+          <input type="range" id="beat-slider" min="0" max="0" value="0">
+        </div>
+        <div class="btn-row" style="margin-top:6px;">
+          <button class="btn primary" id="btn-continue" style="display:none;">Next Round →</button>
+          <button class="btn" id="btn-back-edit" style="display:none;">← Back to Edit</button>
+        </div>
+      </div>
+
+      <div class="log-box" id="beat-log"></div>
+
+      <div class="rules-mini">
+        <strong>Core Rules:</strong> All cards start face-down and reveal top-left → bottom-right one by one. <strong>Stacking</strong> a copy raises a card's Level (<code>Lv.1→2→3</code>), boosting its effect AND its max reveals (<code>2→3→4</code>). <strong>Poison</strong> deals damage on every Reveal (ignores Shield) and <strong>decays by 1</strong> each tick. Highest HP when all face-down cards finish (or 0 HP KO) wins.
+      </div>
+    </div>
+  </section>
+
+  <!-- RIGHT: SHOP / BENCH / CHAMPION / ENEMY GRID -->
+  <section class="side-panel" id="right-panel">
+    <div class="side-header">
+      <div>
+        <div class="side-title" id="right-title">Shop</div>
+        <div class="side-sub" id="right-sub">Buy = 3g · Drag duplicates onto your cards to Stack · Drag back here to Sell (2g×Lv)</div>
+      </div>
+      <div class="status-chips" id="right-chips"></div>
+    </div>
+
+    <div id="shop-view">
+      <div class="shop-grid" id="shop-grid"></div>
+
+      <div class="bench-wrap">
+        <div class="bench-title">Reserve Bench (2 slots · park pivot or stack cards here; doesn't fight)</div>
+        <div class="bench-row" id="bench-row"></div>
+      </div>
+
+      <div class="sell-banner" id="sell-banner" style="margin-top:8px;">
+        Drag any card from your Grid or Bench onto this panel to sell (+2g × Level)
+      </div>
+    </div>
+
+    <div id="enemy-view" style="display:none;">
+      <div class="grid-3x3" id="enemy-grid"></div>
+    </div>
+  </section>
+</main>
+
+<!-- ====================================================================== -->
+<!-- PURE SIMULATION ENGINE MODULE (ZERO DOM REFERENCES — LIFTABLE TO RUST) -->
+<!-- ====================================================================== -->
+<script>
+const Engine = (() => {
+  const MAX_HP = 25;
+  const MAX_LEVEL = 3;
+  const MAX_BEATS = 60;
+
+  const SLOT_NAMES = ['TL', 'TM', 'TR', 'ML', 'CENTER', 'MR', 'BL', 'BM', 'BR'];
+  const CORNERS = new Set([0, 2, 6, 8]);
+
+  function maxRevealsForLevel(lv) {
+    return 1 + Math.min(MAX_LEVEL, Math.max(1, lv)); // Lv1=2, Lv2=3, Lv3=4
+  }
+
+  function v(lv, a, b, c) {
+    return lv <= 1 ? a : lv === 2 ? b : c;
+  }
+  function hl(lv, a, b, c) {
+    const val = v(lv, a, b, c);
+    return lv > 1 ? `<span class="up">${val}</span>` : `<b>${val}</b>`;
+  }
+
+  const CARDS = {
+    // --- TIER I (Foundations, R1+) ---
+    pyromancer: {
+      id: 'pyromancer', name: 'Pyromancer', color: 'crimson', tier: 1, icon: '🔥',
+      text: (lv) => `Deal ${hl(lv,4,6,9)} damage. If in a <b>Corner</b>, deal ${hl(lv,6,9,13)} instead.`
+    },
+    sun_idol: {
+      id: 'sun_idol', name: 'Sun Idol', color: 'solar', tier: 1, icon: '☀️',
+      text: (lv) => `Gain ${hl(lv,3,5,8)} Shield. If in <b>Center</b>, gain ${hl(lv,6,9,13)} instead.`
+    },
+    bastion: {
+      id: 'bastion', name: 'Bastion', color: 'solar', tier: 1, icon: '🛡️',
+      text: (lv) => `Gain ${hl(lv,3,5,8)} Shield. Give adjacent allies <b>Ward</b>.`
+    },
+    purifier: {
+      id: 'purifier', name: 'Purifier', color: 'solar', tier: 1, icon: '🕊️',
+      text: (lv) => `<b>Cleanse</b> all your Poison. Gain ${hl(lv,3,5,7)} Shield (+${hl(lv,2,3,4)} per Poison cleansed).`
+    },
+    venom_vial: {
+      id: 'venom_vial', name: 'Venom Vial', color: 'emerald', tier: 1, icon: '🧪',
+      text: (lv) => `Apply ${hl(lv,3,5,7)} <b>Poison</b> (deals dmg on enemy Reveal &amp; decays by 1).`
+    },
+    hermit: {
+      id: 'hermit', name: 'Hermit', color: 'emerald', tier: 1, icon: '🌿',
+      text: (lv) => `Deal ${hl(lv,3,5,7)}, plus +${hl(lv,2,3,4)} per <b>empty</b> adjacent slot.`
+    },
+    mirror_trap: {
+      id: 'mirror_trap', name: 'Mirror Trap', color: 'cobalt', tier: 1, icon: '⚡',
+      text: (lv) => `While <b>face-down</b>: blocks enemy Seal/Destroy/Swap &amp; deals ${hl(lv,6,9,13)}! Reveal: +${hl(lv,3,5,7)} Shield.`
+    },
+
+    // --- TIER II (Engine Drivers & Counters, R3+) ---
+    unbinder: {
+      id: 'unbinder', name: 'Unbinder', color: 'solar', tier: 2, icon: '🔄',
+      text: (lv) => lv >= 3
+        ? `Flip cards <b>above &amp; below</b> face-down (re-arms them). Gain ${hl(lv,2,4,6)} Shield.`
+        : `Flip card <b>above</b> me face-down (re-arms it). Gain ${hl(lv,2,4,6)} Shield.`
+    },
+    war_horn: {
+      id: 'war_horn', name: 'War Horn', color: 'crimson', tier: 2, icon: '📯',
+      text: (lv) => lv === 1
+        ? `Your <b>next</b> card Reveals <b>twice</b> in a row!`
+        : lv === 2
+        ? `Your <b>next</b> card Reveals <span class="up">twice</span> &amp; gain <span class="up">4</span> Shield.`
+        : `Your <b>next</b> card Reveals <span class="up">3 times</span> in a row!`
+    },
+    blood_altar: {
+      id: 'blood_altar', name: 'Blood Altar', color: 'crimson', tier: 2, icon: '🩸',
+      text: (lv) => `<b>Destroy</b> card <b>below</b> me → deal ${hl(lv,7,11,15)} &amp; heal ${hl(lv,3,5,7)}.`
+    },
+    necromancer: {
+      id: 'necromancer', name: 'Necromancer', color: 'violet', tier: 2, icon: '💀',
+      text: (lv) => `Summon face-down <b>Skeletons</b> (Deal ${hl(lv,2,3,4)}) in all <b>empty</b> adjacent slots.`
+    },
+    vampire: {
+      id: 'vampire', name: 'Vampire', color: 'violet', tier: 2, icon: '🦇',
+      text: (lv) => `Deal ${hl(lv,3,5,7)} &amp; heal ${hl(lv,3,5,7)}. If foe has <b>0 Shield</b>, ${hl(lv,5,8,11)} instead.`
+    },
+    witch: {
+      id: 'witch', name: 'Witch', color: 'cobalt', tier: 2, icon: '🔮',
+      text: (lv) => lv >= 2
+        ? `<b>Seal</b> opposite foe card <span class="up">(ignores Ward)</span>. If face-up, deal ${hl(lv,4,7,11)}.`
+        : `<b>Seal</b> opposite foe card (skips Reveal). If already face-up, deal ${hl(lv,4,7,11)}.`
+    },
+    plague_rat: {
+      id: 'plague_rat', name: 'Plague Rat', color: 'emerald', tier: 2, icon: '🐀',
+      text: (lv) => `1st reveal: <b>Swap</b> with opposite foe card (lands face-down). Else: <b>Poison</b> owner ${hl(lv,4,6,9)}.`
+    },
+
+    // --- TIER III (Capstones & Payoffs, R6+) ---
+    aegis_pulse: {
+      id: 'aegis_pulse', name: 'Aegis Pulse', color: 'solar', tier: 3, icon: '✨',
+      text: (lv) => lv === 1
+        ? `Deal damage equal to your <b>Shield</b> (keep Shield).`
+        : lv === 2
+        ? `Gain <span class="up">3 Shield</span>, then deal damage equal to your <b>Shield</b>.`
+        : `Gain <span class="up">5 Shield</span>, then deal <span class="up">1.5×</span> your <b>Shield</b>.`
+    },
+    clockmaker: {
+      id: 'clockmaker', name: 'Clockmaker', color: 'crimson', tier: 3, icon: '⏱️',
+      text: (lv) => lv === 1
+        ? `Re-flip card to my <b>left</b> &amp; <b>Reveal</b> it immediately!`
+        : lv === 2
+        ? `Re-flip cards to my <span class="up">left &amp; right</span> &amp; Reveal them now!`
+        : `Re-flip <span class="up">all adjacent</span> cards &amp; Reveal them now!`
+    },
+    soul_furnace: {
+      id: 'soul_furnace', name: 'Soul Furnace', color: 'violet', tier: 3, icon: '⚱️',
+      text: (lv) => `<b>Destroy</b> all friendly <b>Skeletons</b>. Deal ${hl(lv,4,6,9)} damage each.`
+    },
+    lich: {
+      id: 'lich', name: 'Lich', color: 'violet', tier: 3, icon: '👑',
+      text: (lv) => `Resurrect your last ${hl(lv,1,2,3)} <b>destroyed</b> card(s) face-down in empty adjacent slots.`
+    },
+    plague_alchemist: {
+      id: 'plague_alchemist', name: 'Alchemist', color: 'emerald', tier: 3, icon: '⚗️',
+      text: (lv) => lv === 1
+        ? `<b>Double</b> enemy Poison (if 0, apply <b>3 Poison</b>).`
+        : `<b>Double</b> enemy Poison (if 0, apply ${hl(lv,3,5,7)}) &amp; trigger <span class="up">1 immediate tick</span>!`
+    },
+    assassin: {
+      id: 'assassin', name: 'Assassin', color: 'cobalt', tier: 3, icon: '🗡️',
+      text: (lv) => lv === 1
+        ? `<b>Destroy</b> opposite enemy card. If empty, deal <b>4</b> damage.`
+        : `<b>Destroy</b> opposite enemy card &amp; deal ${hl(lv,0,4,7)} (if empty, deal ${hl(lv,4,7,11)}).`
+    },
+    mimic: {
+      id: 'mimic', name: 'Mimic', color: 'cobalt', tier: 3, icon: '🪞',
+      text: (lv) => lv === 1
+        ? `Copy &amp; fire the <b>opposite</b> enemy card's effect as your own.`
+        : lv === 2
+        ? `Copy opposite enemy card's effect + deal <span class="up">3</span> bonus damage.`
+        : `Copy opposite enemy card's effect <span class="up">TWICE</span>!`
+    },
+
+    // Token
+    skeleton: {
+      id: 'skeleton', name: 'Skeleton', color: 'token', tier: 0, icon: '🦴', token: true,
+      text: (lv) => `Deal ${hl(lv,2,3,4)} damage. Stays on board as a body.`
+    }
+  };
+
+  function shopPoolForTier(maxTier) {
+    return Object.values(CARDS).filter(c => !c.token && c.tier <= maxTier).map(c => c.id);
+  }
+  const ALL_COLLECTIBLE = Object.values(CARDS).filter(c => !c.token).map(c => c.id);
+
+  function neighbors(idx) {
+    const r = Math.floor(idx / 3), c = idx % 3;
+    const out = [];
+    if (r > 0) out.push(idx - 3);
+    if (r < 2) out.push(idx + 3);
+    if (c > 0) out.push(idx - 1);
+    if (c < 2) out.push(idx + 1);
+    return out;
+  }
+  function above(idx) { return idx >= 3 ? idx - 3 : -1; }
+  function below(idx) { return idx <= 5 ? idx + 3 : -1; }
+  function leftOf(idx) { return idx % 3 > 0 ? idx - 1 : -1; }
+  function rightOf(idx) { return idx % 3 < 2 ? idx + 1 : -1; }
+
+  // Normalize entry: null | 'cardId' | { id, lv }
+  function normalizeEntry(entry) {
+    if (!entry) return null;
+    if (typeof entry === 'string') return { id: entry, lv: 1 };
+    return { id: entry.id, lv: Math.min(MAX_LEVEL, Math.max(1, entry.lv || 1)) };
+  }
+
+  function makeSlotCard(entry) {
+    const norm = normalizeEntry(entry);
+    if (!norm) return null;
+    return {
+      cardId: norm.id,
+      lv: norm.lv,
+      state: 'hidden', // 'hidden' | 'revealed' | 'sealed'
+      reveals: 0,
+      maxReveals: maxRevealsForLevel(norm.lv),
+      ward: false,
+      swapped: false
+    };
+  }
+
+  function cloneState(st) { return JSON.parse(JSON.stringify(st)); }
+
+  function firstHiddenSlot(grid) {
+    for (let i = 0; i < 9; i++) {
+      if (grid[i] && grid[i].state === 'hidden') return i;
+    }
+    return -1;
+  }
+
+  function applyDamage(targetPlayer, amount, ignoreShield = false) {
+    if (amount <= 0) return { shieldLost: 0, hpLost: 0 };
+    let rem = amount;
+    let shieldLost = 0;
+    if (!ignoreShield && targetPlayer.shield > 0) {
+      shieldLost = Math.min(targetPlayer.shield, rem);
+      targetPlayer.shield -= shieldLost;
+      rem -= shieldLost;
+    }
+    const hpLost = Math.min(targetPlayer.hp, rem);
+    targetPlayer.hp -= hpLost;
+    return { shieldLost, hpLost };
+  }
+
+  function healPlayer(player, amount) {
+    if (amount <= 0) return 0;
+    const before = player.hp;
+    player.hp = Math.min(MAX_HP, player.hp + amount);
+    return player.hp - before;
+  }
+
+  function tickPoison(player) {
+    if (player.poison <= 0) return 0;
+    const dmg = player.poison;
+    const res = applyDamage(player, dmg, true);
+    player.poison = Math.max(0, player.poison - 1); // decays by 1 each tick!
+    return res.hpLost;
+  }
+
+  function simulateBattle(youEntries, enemyEntries, firstSide = 'you') {
+    const state = {
+      you: { hp: MAX_HP, shield: 0, poison: 0, extraTriggers: 0, graveyard: [], grid: youEntries.map(makeSlotCard) },
+      enemy: { hp: MAX_HP, shield: 0, poison: 0, extraTriggers: 0, graveyard: [], grid: enemyEntries.map(makeSlotCard) },
+      destroyedSlots: { you: Array(9).fill(false), enemy: Array(9).fill(false) },
+      outcome: null
+    };
+
+    const frames = [];
+    const queue = []; // { side, idx, reason, freeEcho?: bool }
+
+    function pushFrame(summary, actor = null, targets = []) {
+      frames.push({
+        beat: frames.length,
+        summary,
+        actor,
+        targets,
+        state: cloneState(state)
+      });
+    }
+
+    pushFrame(
+      `Battle starts — all cards face-down. ${firstSide === 'you' ? 'You uncover' : 'Enemy uncovers'} first. Press <strong>Step ▶</strong> (or <strong>Space</strong>) to watch beat by beat.`
+    );
+
+    function checkKO() {
+      if (state.you.hp <= 0 && state.enemy.hp <= 0) { state.outcome = 'draw'; return true; }
+      if (state.enemy.hp <= 0) { state.outcome = 'win'; return true; }
+      if (state.you.hp <= 0) { state.outcome = 'loss'; return true; }
+      return false;
+    }
+
+    function tryHostile(attackerSide, targetSide, targetIdx, actionName, ignoreWard = false) {
+      const defender = state[targetSide];
+      const attacker = state[attackerSide];
+      const slot = defender.grid[targetIdx];
+      if (!slot) return { blocked: false, empty: true, note: '' };
+
+      if (slot.cardId === 'mirror_trap' && slot.state === 'hidden') {
+        slot.state = 'revealed';
+        slot.reveals = Math.min(slot.maxReveals, slot.reveals + 1);
+        const dmgVal = v(slot.lv, 6, 9, 13);
+        const dmg = applyDamage(attacker, dmgVal, false);
+        return {
+          blocked: true,
+          note: `⚡ Mirror Trap Lv.${slot.lv} sprang! Blocked ${actionName} & dealt ${dmgVal} (${dmg.hpLost} HP)`
+        };
+      }
+
+      if (slot.ward && !ignoreWard) {
+        slot.ward = false;
+        return {
+          blocked: true,
+          note: `🛡️ Ward broke on ${CARDS[slot.cardId].name}, blocking ${actionName}!`
+        };
+      }
+
+      return { blocked: false, empty: false, note: '' };
+    }
+
+    function executeCardEffect(side, idx, cardId, lv, targetsOut, actorSlot) {
+      const oppSide = side === 'you' ? 'enemy' : 'you';
+      const me = state[side];
+      const opp = state[oppSide];
+      const notes = [];
+
+      const deal = (amt) => {
+        if (amt <= 0) return;
+        const r = applyDamage(opp, amt, false);
+        notes.push(`deals ${amt}${r.shieldLost ? ` (${r.shieldLost} blocked)` : ''}`);
+      };
+      const gainShield = (amt) => {
+        me.shield += amt;
+        notes.push(`+${amt} Shield`);
+      };
+      const addPoison = (amt) => {
+        opp.poison += amt;
+        notes.push(`+${amt} Poison to foe`);
+      };
+      const heal = (amt) => {
+        const h = healPlayer(me, amt);
+        notes.push(`heals ${h}`);
+      };
+
+      switch (cardId) {
+        case 'pyromancer': {
+          const isCorner = CORNERS.has(idx);
+          deal(isCorner ? v(lv, 6, 9, 13) : v(lv, 4, 6, 9));
+          if (isCorner) notes.push('(Corner!)');
+          break;
+        }
+        case 'sun_idol': {
+          const isCenter = idx === 4;
+          gainShield(isCenter ? v(lv, 6, 9, 13) : v(lv, 3, 5, 8));
+          if (isCenter) notes.push('(Center!)');
+          break;
+        }
+        case 'bastion': {
+          gainShield(v(lv, 3, 5, 8));
+          let warded = 0;
+          for (const n of neighbors(idx)) {
+            if (me.grid[n]) {
+              me.grid[n].ward = true;
+              targetsOut.push({ side, idx: n, kind: 'buff' });
+              warded++;
+            }
+          }
+          if (warded) notes.push(`Wards ${warded} adjacent`);
+          break;
+        }
+        case 'purifier': {
+          const had = me.poison;
+          me.poison = 0;
+          const totalShield = v(lv, 3, 5, 7) + had * v(lv, 2, 3, 4);
+          if (had > 0) notes.push(`cleanses ${had} Poison!`);
+          gainShield(totalShield);
+          break;
+        }
+        case 'venom_vial': {
+          addPoison(v(lv, 3, 5, 7));
+          break;
+        }
+        case 'hermit': {
+          const emptyCount = neighbors(idx).filter(n => !me.grid[n]).length;
+          deal(v(lv, 3, 5, 7) + emptyCount * v(lv, 2, 3, 4));
+          notes.push(`(${emptyCount} empty adj)`);
+          break;
+        }
+        case 'mirror_trap': {
+          gainShield(v(lv, 3, 5, 7));
+          break;
+        }
+        case 'unbinder': {
+          gainShield(v(lv, 2, 4, 6));
+          const dirs = lv >= 3 ? [above(idx), below(idx)] : [above(idx)];
+          let flipped = 0;
+          for (const d of dirs) {
+            if (d >= 0 && me.grid[d]) {
+              const u = me.grid[d];
+              if (u.reveals < u.maxReveals) {
+                u.state = 'hidden';
+                targetsOut.push({ side, idx: d, kind: 'buff' });
+                notes.push(`flips ${CARDS[u.cardId].name} face-down!`);
+                flipped++;
+              } else {
+                notes.push(`${CARDS[u.cardId].name} exhausted (${u.reveals}/${u.maxReveals})`);
+              }
+            }
+          }
+          if (!flipped && notes.length === 1) notes.push('no target to flip');
+          break;
+        }
+        case 'war_horn': {
+          const extra = lv >= 3 ? 2 : 1; // +1 extra = reveals twice; +2 extra = reveals 3x
+          me.extraTriggers += extra;
+          if (lv === 2) gainShield(4);
+          notes.push(`next card will Reveal ${1 + me.extraTriggers}× in a row!`);
+          break;
+        }
+        case 'blood_altar': {
+          const dn = below(idx);
+          if (dn >= 0 && me.grid[dn]) {
+            const sac = me.grid[dn];
+            me.graveyard.push({ id: sac.cardId, lv: sac.lv });
+            me.grid[dn] = null;
+            state.destroyedSlots[side][dn] = true;
+            targetsOut.push({ side, idx: dn, kind: 'hit' });
+            notes.push(`sacrifices ${CARDS[sac.cardId].name}`);
+            deal(v(lv, 7, 11, 15));
+            heal(v(lv, 3, 5, 7));
+          } else {
+            notes.push('no card below to sacrifice');
+          }
+          break;
+        }
+        case 'necromancer': {
+          let summoned = 0;
+          for (const n of neighbors(idx)) {
+            if (!me.grid[n]) {
+              me.grid[n] = makeSlotCard({ id: 'skeleton', lv });
+              state.destroyedSlots[side][n] = false;
+              targetsOut.push({ side, idx: n, kind: 'buff' });
+              summoned++;
+            }
+          }
+          notes.push(summoned ? `summons ${summoned} Lv.${lv} Skeleton${summoned > 1 ? 's' : ''}` : 'no empty adj slots');
+          break;
+        }
+        case 'vampire': {
+          const amt = opp.shield === 0 ? v(lv, 5, 8, 11) : v(lv, 3, 5, 7);
+          deal(amt);
+          heal(amt);
+          if (opp.shield === 0) notes.push('(unshielded!)');
+          break;
+        }
+        case 'witch': {
+          const foeCard = opp.grid[idx];
+          targetsOut.push({ side: oppSide, idx, kind: 'hit' });
+          if (!foeCard) {
+            notes.push('opposite slot empty');
+          } else if (foeCard.state === 'revealed') {
+            deal(v(lv, 4, 7, 11));
+          } else {
+            const check = tryHostile(side, oppSide, idx, 'Seal', lv >= 2);
+            if (check.blocked) {
+              notes.push(check.note);
+            } else {
+              foeCard.state = 'sealed';
+              notes.push(`Seals foe's ${CARDS[foeCard.cardId].name}${lv >= 2 ? ' (pierced Ward)' : ''}!`);
+            }
+          }
+          break;
+        }
+        case 'plague_rat': {
+          if (actorSlot && !actorSlot.swapped) {
+            const check = tryHostile(side, oppSide, idx, 'Swap', false);
+            targetsOut.push({ side: oppSide, idx, kind: 'hit' });
+            if (check.blocked) {
+              notes.push(check.note);
+            } else {
+              const foeCard = opp.grid[idx];
+              actorSlot.swapped = true;
+              actorSlot.state = 'hidden';
+              opp.grid[idx] = actorSlot;
+              me.grid[idx] = foeCard;
+              notes.push(
+                foeCard
+                  ? `SWAPS with foe's ${CARDS[foeCard.cardId].name}! Rat lands face-down on foe's board.`
+                  : `jumps face-down onto foe's ${SLOT_NAMES[idx]} slot!`
+              );
+            }
+          } else {
+            const amt = v(lv, 4, 6, 9);
+            me.poison += amt;
+            notes.push(`betrays owner → +${amt} Poison!`);
+          }
+          break;
+        }
+        case 'aegis_pulse': {
+          if (lv === 2) gainShield(3);
+          if (lv >= 3) gainShield(5);
+          const dmg = lv >= 3 ? Math.ceil(me.shield * 1.5) : me.shield;
+          if (dmg > 0) deal(dmg);
+          else notes.push('0 Shield → 0 damage');
+          break;
+        }
+        case 'clockmaker': {
+          const targets = lv === 1 ? [leftOf(idx)]
+            : lv === 2 ? [leftOf(idx), rightOf(idx)]
+            : neighbors(idx);
+          let fired = 0;
+          for (const t of targets) {
+            if (t >= 0 && me.grid[t]) {
+              const card = me.grid[t];
+              if (card.reveals < card.maxReveals) {
+                card.state = 'hidden';
+                targetsOut.push({ side, idx: t, kind: 'buff' });
+                queue.push({ side, idx: t, reason: 'Clockmaker' });
+                notes.push(`rewinds ${CARDS[card.cardId].name} (${SLOT_NAMES[t]})!`);
+                fired++;
+              } else {
+                notes.push(`${CARDS[card.cardId].name} exhausted`);
+              }
+            }
+          }
+          if (!fired && notes.length === 0) notes.push('no valid neighbor to rewind');
+          break;
+        }
+        case 'soul_furnace': {
+          let count = 0;
+          for (let i = 0; i < 9; i++) {
+            if (me.grid[i] && me.grid[i].cardId === 'skeleton') {
+              me.graveyard.push({ id: 'skeleton', lv: me.grid[i].lv });
+              me.grid[i] = null;
+              state.destroyedSlots[side][i] = true;
+              targetsOut.push({ side, idx: i, kind: 'hit' });
+              count++;
+            }
+          }
+          if (count > 0) {
+            notes.push(`burns ${count} Skeleton${count > 1 ? 's' : ''}`);
+            deal(count * v(lv, 4, 6, 9));
+          } else {
+            notes.push('no Skeletons to burn');
+          }
+          break;
+        }
+        case 'lich': {
+          const emptyAdj = neighbors(idx).filter(n => !me.grid[n]);
+          const revivable = [...me.graveyard].reverse().filter(g => g.id !== 'lich');
+          const count = Math.min(lv, emptyAdj.length, revivable.length);
+          if (count > 0) {
+            for (let k = 0; k < count; k++) {
+              const dst = emptyAdj[k];
+              const g = revivable[k];
+              me.grid[dst] = makeSlotCard(g);
+              state.destroyedSlots[side][dst] = false;
+              targetsOut.push({ side, idx: dst, kind: 'buff' });
+              notes.push(`resurrects ${CARDS[g.id].name} at ${SLOT_NAMES[dst]}`);
+            }
+          } else {
+            notes.push(revivable.length === 0 ? 'graveyard empty' : 'no empty adjacent slot');
+          }
+          break;
+        }
+        case 'plague_alchemist': {
+          if (opp.poison > 0) {
+            opp.poison *= 2;
+            notes.push(`doubles foe Poison → ${opp.poison}!`);
+          } else {
+            addPoison(v(lv, 3, 5, 7));
+          }
+          if (lv >= 2 && opp.poison > 0) {
+            const pDmg = tickPoison(opp);
+            notes.push(`triggers instant ☠ tick (${pDmg} dmg, now ${opp.poison})`);
+          }
+          break;
+        }
+        case 'assassin': {
+          const foeCard = opp.grid[idx];
+          targetsOut.push({ side: oppSide, idx, kind: 'hit' });
+          if (!foeCard) {
+            deal(v(lv, 4, 7, 11));
+          } else {
+            const check = tryHostile(side, oppSide, idx, 'Destroy', false);
+            if (check.blocked) {
+              notes.push(check.note);
+            } else {
+              opp.graveyard.push({ id: foeCard.cardId, lv: foeCard.lv });
+              opp.grid[idx] = null;
+              state.destroyedSlots[oppSide][idx] = true;
+              notes.push(`DESTROYS foe's ${CARDS[foeCard.cardId].name}!`);
+              const bonus = v(lv, 0, 4, 7);
+              if (bonus > 0) deal(bonus);
+            }
+          }
+          break;
+        }
+        case 'mimic': {
+          const foeCard = opp.grid[idx];
+          targetsOut.push({ side: oppSide, idx, kind: 'hit' });
+          if (foeCard && foeCard.cardId !== 'mimic') {
+            const times = lv >= 3 ? 2 : 1;
+            for (let t = 0; t < times; t++) {
+              notes.push(`copies ${CARDS[foeCard.cardId].name}:`);
+              notes.push(executeCardEffect(side, idx, foeCard.cardId, foeCard.lv, targetsOut, actorSlot));
+            }
+            if (lv === 2) deal(3);
+          } else {
+            deal(v(lv, 3, 5, 8));
+          }
+          break;
+        }
+        case 'skeleton': {
+          deal(v(lv, 2, 3, 4));
+          break;
+        }
+      }
+      return notes.join(' · ');
+    }
+
+    let turnSide = firstSide;
+    let steps = 0;
+
+    while (steps < MAX_BEATS && !state.outcome) {
+      let pick = null;
+
+      if (queue.length > 0) {
+        const nextQ = queue.shift();
+        const s = state[nextQ.side].grid[nextQ.idx];
+        if (!s) continue;
+        if (nextQ.freeEcho) {
+          // War Horn echo fires the same card immediately without consuming reveal cap
+          pick = { side: nextQ.side, idx: nextQ.idx, forced: nextQ.reason, freeEcho: true };
+        } else if (s.state === 'hidden' && s.reveals < s.maxReveals) {
+          pick = { side: nextQ.side, idx: nextQ.idx, forced: nextQ.reason, freeEcho: false };
+        } else {
+          continue;
+        }
+      } else {
+        const a = firstHiddenSlot(state[turnSide].grid);
+        const other = turnSide === 'you' ? 'enemy' : 'you';
+        const b = firstHiddenSlot(state[other].grid);
+        if (a >= 0) {
+          pick = { side: turnSide, idx: a, freeEcho: false };
+          turnSide = other;
+        } else if (b >= 0) {
+          pick = { side: other, idx: b, freeEcho: false };
+        } else {
+          break;
+        }
+      }
+
+      steps++;
+      const { side, idx, forced, freeEcho } = pick;
+      const player = state[side];
+      const slot = player.grid[idx];
+      if (!slot) continue;
+
+      if (!freeEcho) {
+        slot.state = 'revealed';
+        slot.reveals += 1;
+      }
+
+      // Queue War Horn extra echoes right after this card!
+      if (!freeEcho && slot.cardId !== 'war_horn' && player.extraTriggers > 0) {
+        const nExtra = player.extraTriggers;
+        player.extraTriggers = 0;
+        for (let k = 0; k < nExtra; k++) {
+          queue.unshift({ side, idx, reason: `📯 War Horn Echo #${k + 2}`, freeEcho: true });
+        }
+      }
+
+      const targets = [];
+      const cardDef = CARDS[slot.cardId];
+      const effectText = executeCardEffect(side, idx, slot.cardId, slot.lv, targets, slot);
+
+      // Poison ticks on normal Reveals (not War Horn echoes) and decays by 1
+      let poisonNote = '';
+      if (!freeEcho && player.poison > 0 && !checkKO()) {
+        const pDmg = tickPoison(player);
+        poisonNote = ` · ☠ Poison deals ${pDmg} (now ${player.poison})`;
+      }
+
+      const who = side === 'you' ? 'YOU' : 'ENEMY';
+      const prefix = forced ? `⚡ ${forced} → ` : '';
+      const lvTag = slot.lv > 1 ? ` Lv.${slot.lv}` : '';
+      const summary = `${prefix}<strong>${who} [${SLOT_NAMES[idx]}] ${cardDef.icon} ${cardDef.name}${lvTag}:</strong> ${effectText}${poisonNote}`;
+
+      checkKO();
+      pushFrame(summary, { side, idx }, targets);
+    }
+
+    // Final Poison tick at end of cascade
+    if (!state.outcome && (state.you.poison > 0 || state.enemy.poison > 0)) {
+      const parts = [];
+      if (state.you.poison > 0) parts.push(`You take ${tickPoison(state.you)} final Poison`);
+      if (state.enemy.poison > 0) parts.push(`Enemy takes ${tickPoison(state.enemy)} final Poison`);
+      checkKO();
+      pushFrame(`<strong>End of Cascade:</strong> ☠ ${parts.join(' · ')}`);
+    }
+
+    if (!state.outcome) {
+      if (state.you.hp > state.enemy.hp) state.outcome = 'win';
+      else if (state.you.hp < state.enemy.hp) state.outcome = 'loss';
+      else state.outcome = 'draw';
+      const verdict =
+        state.outcome === 'win'  ? `🏆 VICTORY (${state.you.hp} HP vs ${state.enemy.hp} HP)` :
+        state.outcome === 'loss' ? `💀 DEFEAT (${state.you.hp} HP vs ${state.enemy.hp} HP)` :
+                                   `⚖️ DRAW (${state.you.hp} HP vs ${state.enemy.hp} HP)`;
+      pushFrame(`<strong>All cards revealed!</strong> ${verdict}`);
+    } else {
+      const verdict =
+        state.outcome === 'win'  ? `🏆 KNOCKOUT VICTORY!` :
+        state.outcome === 'loss' ? `💀 KNOCKOUT DEFEAT!` :
+                                   `⚖️ DOUBLE KO DRAW!`;
+      pushFrame(`<strong>${verdict}</strong>`);
+    }
+
+    return { frames, outcome: state.outcome };
+  }
+
+  return {
+    CARDS, ALL_COLLECTIBLE, shopPoolForTier, SLOT_NAMES, CORNERS,
+    MAX_HP, MAX_LEVEL, maxRevealsForLevel, normalizeEntry, simulateBattle
+  };
+})();
+</script>
+
+<!-- ====================================================================== -->
+<!-- THROWAWAY UI SHELL (8-ROUND 3-TIER RUN + STACKING + BENCH + SANDBOX)   -->
+<!-- ====================================================================== -->
+<script>
+(() => {
+  const {
+    CARDS, ALL_COLLECTIBLE, shopPoolForTier, SLOT_NAMES,
+    MAX_HP, MAX_LEVEL, maxRevealsForLevel, normalizeEntry, simulateBattle
+  } = Engine;
+
+  const c = (id, lv = 1) => ({ id, lv });
+
+  // 8-Round Escalating Async Ghosts + Round 8 Today's Champion
+  const RUN_OPPONENTS = [
+    {
+      round: 1, name: 'R1 Ghost · Hearth Initiate',
+      grid: [c('pyromancer'), null, null, null, c('sun_idol'), null, null, null, null]
+    },
+    {
+      round: 2, name: 'R2 Ghost · Moss & Venom',
+      grid: [c('venom_vial'), null, null, null, c('hermit'), null, null, null, c('bastion')]
+    },
+    {
+      round: 3, name: 'R3 Ghost · Crypt Apprentice',
+      grid: [null, c('necromancer'), null, null, c('vampire'), null, c('pyromancer', 2), null, null]
+    },
+    {
+      round: 4, name: 'R4 Ghost · Sun Rewind',
+      grid: [c('pyromancer', 2), null, null, c('unbinder'), c('sun_idol', 2), null, null, c('purifier'), null]
+    },
+    {
+      round: 5, name: 'R5 Ghost · Blood & Hex',
+      grid: [c('witch'), c('bastion', 2), null, c('war_horn'), c('blood_altar'), c('vampire'), null, c('hermit'), null]
+    },
+    {
+      round: 6, name: 'R6 Ghost · Plague Architect',
+      grid: [c('venom_vial', 2), c('bastion'), c('mirror_trap'), c('unbinder'), c('plague_alchemist'), null, null, c('purifier'), c('hermit', 2)]
+    },
+    {
+      round: 7, name: 'R7 Ghost · Clockwork Guard',
+      grid: [null, c('bastion', 2), c('assassin'), c('war_horn', 2), c('sun_idol', 2), c('clockmaker'), null, c('aegis_pulse'), c('mimic')]
+    },
+    {
+      round: 8, name: "👑 TODAY'S CHAMPION · The Iron Lich",
+      grid: [c('pyromancer', 2), c('bastion', 2), c('mirror_trap', 2), c('war_horn', 2), c('necromancer', 2), c('clockmaker'), null, c('soul_furnace', 2), c('lich')]
+    }
+  ];
+
+  const SCENARIOS = [
+    {
+      id: 'stack_engine',
+      name: '1. Lv.2/3 Flip Chain + War Horn',
+      desc: 'War Horn makes your next card Reveal TWICE in a row (zero ambiguity!). Unbinder flips Lv.2 Pyromancer back face-down so it fires up to 3 times!',
+      you: [c('pyromancer', 2), null, null, c('unbinder', 2), c('sun_idol', 2), null, c('war_horn'), c('aegis_pulse'), null],
+      enemy: [null, c('bastion', 2), null, null, c('vampire', 2), null, c('pyromancer', 2), null, c('pyromancer')]
+    },
+    {
+      id: 'necro_furnace',
+      name: '2. Necromancer + Soul Furnace',
+      desc: 'Lv.2 Necromancer in Center fills all 4 empty orthogonal slots with Lv.2 Skeletons (3 dmg each). Soul Furnace then burns all 4 for huge burst!',
+      you: [null, null, null, null, c('necromancer', 2), null, null, null, c('soul_furnace', 2)],
+      enemy: [c('bastion', 2), null, c('pyromancer', 2), null, c('sun_idol', 2), null, null, c('vampire', 2), null]
+    },
+    {
+      id: 'poison_purify',
+      name: '3. Decaying Poison + Purifier Counter',
+      desc: 'Poison now decays by 1 each Reveal tick, AND Purifier cleanses all your Poison and converts it into massive Shield!',
+      you: [c('venom_vial', 2), c('plague_alchemist', 2), null, c('unbinder'), null, null, null, null, c('hermit', 2)],
+      enemy: [c('pyromancer', 2), c('sun_idol', 2), null, c('purifier', 2), c('unbinder'), null, c('war_horn'), c('aegis_pulse'), null]
+    },
+    {
+      id: 'champion_counter',
+      name: '4. Countering the R8 Champion',
+      desc: 'Plague Rat steals the Champion\'s Center Lv.2 Necromancer; Witch Lv.2 pierces Bastion\'s Ward; Assassin triggers Mirror Trap at Top-Right!',
+      you: [null, null, c('assassin'), null, c('plague_rat', 2), null, null, c('witch', 2), c('pyromancer', 2)],
+      enemy: RUN_OPPONENTS[7].grid.map(e => e ? { ...e } : null)
+    },
+    {
+      id: 'clockmaker_lv2',
+      name: '5. Lv.2 Clockmaker Dual Rewind',
+      desc: 'Watch a stacked Lv.2 Clockmaker rewind BOTH left AND right neighbors immediately in one chain!',
+      you: [null, null, null, c('venom_vial', 2), c('clockmaker', 2), c('plague_alchemist'), null, c('sun_idol', 2), null],
+      enemy: [c('bastion', 2), c('sun_idol', 2), null, null, c('vampire', 2), null, c('pyromancer', 2), null, null]
+    }
+  ];
+
+  function unlockedTierForRound(r) {
+    if (r >= 6) return 3;
+    if (r >= 3) return 2;
+    return 1;
+  }
+
+  function shopCountForRound(r) {
+    return r >= 3 ? 5 : 4;
+  }
+
+  const app = {
+    mode: 'run',
+    phase: 'prep',
+    round: 1,
+    lives: 3,
+    gold: 6,
+    frozen: false,
+    youGrid: Array(9).fill(null),
+    bench: [null, null],
+    enemyGrid: Array(9).fill(null),
+    shop: [],
+    selectedShopIdx: null,
+    selectedPaletteId: 'necromancer',
+    inspectChampion: false,
+    activeScenario: SCENARIOS[0].id,
+    battle: null,
+    timer: null,
+    dragPayload: null
+  };
+
+  const SPEEDS = [
+    { label: '0.5× (1.7s)', ms: 1700 },
+    { label: '1× (1.0s)',   ms: 1000 },
+    { label: '2× (0.5s)',   ms: 500 }
+  ];
+  let speedIdx = 1;
+
+  function rollShop(round) {
+    const maxTier = unlockedTierForRound(round);
+    const count = shopCountForRound(round);
+    // Weight higher tiers slightly so newly unlocked tiers feel exciting
+    const pool = shopPoolForTier(maxTier);
+    const weighted = [];
+    for (const id of pool) {
+      const t = CARDS[id].tier;
+      const w = t === maxTier ? 3 : (t === maxTier - 1 ? 2 : 1);
+      for (let i = 0; i < w; i++) weighted.push(id);
+    }
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      const pick = weighted[Math.floor(Math.random() * weighted.length)];
+      out.push(pick);
+    }
+    return out;
+  }
+
+  function startNewRun() {
+    stopTimer();
+    app.mode = 'run';
+    app.phase = 'prep';
+    app.round = 1;
+    app.lives = 3;
+    app.gold = 6;
+    app.frozen = false;
+    app.youGrid = Array(9).fill(null);
+    app.bench = [null, null];
+    app.shop = rollShop(1);
+    app.selectedShopIdx = null;
+    app.inspectChampion = false;
+    app.battle = null;
+    render();
+  }
+
+  function loadScenario(id) {
+    stopTimer();
+    const sc = SCENARIOS.find(s => s.id === id) || SCENARIOS[0];
+    app.activeScenario = sc.id;
+    app.phase = 'prep';
+    app.youGrid = sc.you.map(e => e ? { ...e } : null);
+    app.enemyGrid = sc.enemy.map(e => e ? { ...e } : null);
+    app.battle = null;
+    render();
+  }
+
+  function stopTimer() {
+    if (app.timer) { clearInterval(app.timer); app.timer = null; }
+  }
+
+  function startPlayback() {
+    stopTimer();
+    if (!app.battle) return;
+    app.battle.playing = true;
+    app.timer = setInterval(() => {
+      if (!app.battle || !app.battle.playing) { stopTimer(); return; }
+      if (app.battle.beatIdx < app.battle.frames.length - 1) {
+        app.battle.beatIdx++;
+        render();
+      } else {
+        app.battle.playing = false;
+        stopTimer();
+        render();
+      }
+    }, SPEEDS[speedIdx].ms);
+    render();
+  }
+
+  function togglePlayPause() {
+    if (!app.battle) return;
+    if (app.battle.playing) {
+      app.battle.playing = false;
+      stopTimer();
+      render();
+    } else {
+      if (app.battle.beatIdx >= app.battle.frames.length - 1) app.battle.beatIdx = 0;
+      startPlayback();
+    }
+  }
+
+  function stepForward() {
+    if (!app.battle || app.battle.beatIdx >= app.battle.frames.length - 1) return;
+    app.battle.playing = false;
+    stopTimer();
+    app.battle.beatIdx++;
+    render();
+  }
+
+  function stepBackward() {
+    if (!app.battle || app.battle.beatIdx <= 0) return;
+    app.battle.playing = false;
+    stopTimer();
+    app.battle.beatIdx--;
+    render();
+  }
+
+  function launchBattle() {
+    if (app.youGrid.every(x => !x)) {
+      alert('Place at least 1 card on your 3×3 grid first!');
+      return;
+    }
+    const foeGrid = app.mode === 'run'
+      ? RUN_OPPONENTS[app.round - 1].grid
+      : app.enemyGrid;
+    const firstSide = (app.mode === 'run' && app.round % 2 === 0) ? 'enemy' : 'you';
+    const sim = simulateBattle(app.youGrid, foeGrid, firstSide);
+    app.phase = 'battle';
+    app.inspectChampion = false;
+    app.selectedShopIdx = null;
+    // Start paused in Manual Step mode so player can read at their own pace (or hit Auto-Play)
+    app.battle = {
+      frames: sim.frames,
+      outcome: sim.outcome,
+      beatIdx: 0,
+      playing: false
+    };
+    stopTimer();
+    render();
+  }
+
+  function advanceAfterBattle() {
+    stopTimer();
+    const outcome = app.battle.outcome;
+    if (outcome === 'loss') app.lives -= 1;
+    if (app.lives <= 0) {
+      alert('Run over — 0 Lives left! Starting a fresh 8-round run.');
+      startNewRun();
+      return;
+    }
+    if (app.round >= 8 && outcome === 'win') {
+      alert('🏆 YOU DEFEATED TODAY\'S CHAMPION! Starting a fresh run.');
+      startNewRun();
+      return;
+    }
+    if (app.round < 8) app.round += 1;
+    app.gold = Math.min(10, 5 + app.round); // R2=7g, R3=8g, R4=9g, R5-8=10g
+    if (!app.frozen) {
+      app.shop = rollShop(app.round);
+    } else {
+      // Keep frozen unsold cards and fill empty shop slots
+      const fresh = rollShop(app.round);
+      const targetLen = shopCountForRound(app.round);
+      while (app.shop.length < targetLen) app.shop.push(null);
+      for (let i = 0; i < targetLen; i++) {
+        if (!app.shop[i]) app.shop[i] = fresh[i % fresh.length];
+      }
+      app.frozen = false;
+    }
+    app.phase = 'prep';
+    app.battle = null;
+    render();
+  }
+
+  function ownsCardId(cardId) {
+    return app.youGrid.some(x => x && x.id === cardId && x.lv < MAX_LEVEL)
+      || app.bench.some(x => x && x.id === cardId && x.lv < MAX_LEVEL);
+  }
+
+  function tryStackOrPlace(srcEntry, targetArr, targetIdx) {
+    const existing = targetArr[targetIdx];
+    if (!existing) {
+      targetArr[targetIdx] = { id: srcEntry.id, lv: srcEntry.lv };
+      return { ok: true, stacked: false };
+    }
+    if (existing.id === srcEntry.id && existing.lv < MAX_LEVEL) {
+      existing.lv = Math.min(MAX_LEVEL, existing.lv + srcEntry.lv);
+      return { ok: true, stacked: true };
+    }
+    return { ok: false };
+  }
+
+  function buyShopCardToTarget(shopIdx, targetArr, targetIdx) {
+    const cardId = app.shop[shopIdx];
+    if (!cardId) return;
+    if (app.gold < 3) {
+      alert('Not enough gold (cards cost 3g).');
+      return;
+    }
+    const res = tryStackOrPlace({ id: cardId, lv: 1 }, targetArr, targetIdx);
+    if (!res.ok) {
+      alert('Drop onto an empty slot, OR onto a matching card (< Lv.3) to Stack it!');
+      return;
+    }
+    app.gold -= 3;
+    app.shop[shopIdx] = null;
+    app.selectedShopIdx = null;
+    render();
+  }
+
+  function moveOrStackBetween(srcArr, srcIdx, dstArr, dstIdx) {
+    if (srcArr === dstArr && srcIdx === dstIdx) return;
+    const src = srcArr[srcIdx];
+    const dst = dstArr[dstIdx];
+    if (!src) return;
+    if (dst && dst.id === src.id && dst.lv < MAX_LEVEL) {
+      dst.lv = Math.min(MAX_LEVEL, dst.lv + src.lv);
+      srcArr[srcIdx] = null;
+    } else {
+      dstArr[dstIdx] = src;
+      srcArr[srcIdx] = dst;
+    }
+    render();
+  }
+
+  // Rendering
+  function createCardEl(cardId, lv = 1, opts = {}) {
+    const def = CARDS[cardId];
+    const el = document.createElement('div');
+    el.className = `card color-${def.color}` + (lv >= 2 ? ` lvl-${lv}` : '');
+    if (opts.state) el.classList.add(`state-${opts.state}`);
+    if (opts.ownPeek) el.classList.add('own-peek');
+    if (opts.noDrag) el.classList.add('no-drag');
+
+    const descHtml = def.text(lv);
+    const bodyHtml = opts.state === 'hidden'
+      ? (opts.ownPeek
+          ? `Face-Down<br><small>(hover to peek)</small>`
+          : `Face-Down`)
+      : descHtml;
+
+    let footLeft = '';
+    if (opts.cost) {
+      footLeft = `<span class="badge-cost">${opts.cost}g</span>`;
+    } else if (typeof opts.reveals === 'number') {
+      const maxR = opts.maxReveals || maxRevealsForLevel(lv);
+      const pips = [];
+      for (let i = 0; i < maxR; i++) {
+        const cls = i < opts.reveals ? (opts.reveals >= maxR ? 'pip max' : 'pip used') : 'pip';
+        pips.push(`<span class="${cls}"></span>`);
+      }
+      footLeft = `<span class="pips" title="Reveals used (${opts.reveals}/${maxR})">${pips.join('')}</span>`;
+    } else if (opts.orderNum) {
+      footLeft = `<span class="badge-order">#${opts.orderNum}</span>`;
+    }
+
+    let footRight = '';
+    if (opts.ward) footRight = `<span class="badge-ward">WARD</span>`;
+    else if (opts.stackHint) footRight = `<span class="badge-stackable">▲ STACK</span>`;
+    else if (opts.state === 'hidden' && opts.ownPeek) footRight = 'Ready';
+    else if (!opts.cost && !opts.state && def.tier > 0) footRight = `Max ${maxRevealsForLevel(lv)} rev`;
+
+    const lvPill = lv > 1
+      ? `<span class="lv-badge ${lv >= 3 ? 'lv3' : ''}">Lv.${lv}</span>`
+      : (def.tier > 0 ? `<span class="tier-tag">T${def.tier}</span>` : '');
+
+    el.innerHTML = `
+      <div class="card-head">
+        <span class="card-name">${def.name}</span>
+        <span class="card-head-right">${lvPill}</span>
+      </div>
+      <div class="card-art">${def.icon}</div>
+      <div class="card-body"><div class="card-text">${bodyHtml}</div></div>
+      <div class="card-foot"><span>${footLeft}</span><span>${footRight}</span></div>
+    `;
+
+    if (opts.state === 'hidden' && opts.ownPeek) {
+      el.addEventListener('mouseenter', () => {
+        el.querySelector('.card-text').innerHTML = descHtml;
+      });
+      el.addEventListener('mouseleave', () => {
+        el.querySelector('.card-text').innerHTML = `Face-Down<br><small>(hover to peek)</small>`;
+      });
+    }
+
+    return el;
+  }
+
+  function activeSelectedCardId() {
+    if (app.mode === 'run' && app.selectedShopIdx !== null) return app.shop[app.selectedShopIdx];
+    if (app.dragPayload) {
+      if (app.dragPayload.source === 'shop') return app.shop[app.dragPayload.shopIdx];
+      if (app.dragPayload.source === 'you') return app.youGrid[app.dragPayload.idx]?.id || null;
+      if (app.dragPayload.source === 'bench') return app.bench[app.dragPayload.idx]?.id || null;
+    }
+    return null;
+  }
+
+  function renderGrid(container, side) {
+    container.innerHTML = '';
+    const isBattle = app.phase === 'battle' && app.battle;
+    const frame = isBattle ? app.battle.frames[app.battle.beatIdx] : null;
+    const prepGrid = side === 'you'
+      ? app.youGrid
+      : (app.mode === 'run' && app.inspectChampion ? RUN_OPPONENTS[7].grid : app.enemyGrid);
+
+    let orderCounter = 0;
+    const orderMap = prepGrid.map(x => (x ? ++orderCounter : 0));
+    const heldId = side === 'you' ? activeSelectedCardId() : null;
+
+    for (let i = 0; i < 9; i++) {
+      const slot = document.createElement('div');
+      slot.className = 'slot' + (i === 4 ? ' center-slot' : '');
+      const coord = document.createElement('span');
+      coord.className = 'slot-coord';
+      coord.textContent = SLOT_NAMES[i];
+      slot.appendChild(coord);
+
+      if (isBattle) {
+        const sCard = frame.state[side].grid[i];
+        const wasDestroyed = frame.state.destroyedSlots[side][i];
+        if (frame.actor && frame.actor.side === side && frame.actor.idx === i) {
+          slot.classList.add('active-actor');
+        }
+        const hitTarget = frame.targets.find(t => t.side === side && t.idx === i);
+        if (hitTarget) {
+          slot.classList.add(hitTarget.kind === 'buff' ? 'affected-buff' : 'affected-target');
+        }
+
+        if (sCard) {
+          slot.appendChild(createCardEl(sCard.cardId, sCard.lv, {
+            state: sCard.state,
+            reveals: sCard.reveals,
+            maxReveals: sCard.maxReveals,
+            ward: sCard.ward,
+            ownPeek: side === 'you',
+            noDrag: true
+          }));
+        } else if (wasDestroyed) {
+          const d = document.createElement('div');
+          d.className = 'destroyed-mark';
+          d.innerHTML = '💥<br>Destroyed';
+          slot.appendChild(d);
+        } else {
+          const e = document.createElement('div');
+          e.className = 'slot-empty-hint';
+          e.textContent = i === 4 ? 'Center' : 'Empty';
+          slot.appendChild(e);
+        }
+      } else {
+        const entry = prepGrid[i];
+        const editable = (side === 'you') || (app.mode === 'sandbox');
+
+        if (side === 'you' && app.mode === 'run' && heldId) {
+          if (!entry && app.selectedShopIdx !== null) {
+            slot.classList.add('pick-target');
+          } else if (entry && entry.id === heldId && entry.lv < MAX_LEVEL) {
+            // Don't highlight the card being dragged onto itself
+            const selfDrag = app.dragPayload && app.dragPayload.source === 'you' && app.dragPayload.idx === i;
+            if (!selfDrag) slot.classList.add('stack-target');
+          }
+        }
+
+        if (entry) {
+          const cardEl = createCardEl(entry.id, entry.lv, {
+            orderNum: orderMap[i],
+            noDrag: !editable
+          });
+          if (editable) {
+            cardEl.draggable = true;
+            cardEl.addEventListener('dragstart', (ev) => {
+              app.dragPayload = { source: side, idx: i };
+              ev.dataTransfer.setData('text/plain', `${side}:${i}`);
+            });
+            cardEl.addEventListener('dragend', () => {
+              app.dragPayload = null;
+              document.getElementById('right-panel').classList.remove('sell-hot');
+              render();
+            });
+            if (app.mode === 'sandbox') {
+              cardEl.title = 'Click same palette card to level up · Drag to swap · Right-click to remove';
+              cardEl.addEventListener('contextmenu', (ev) => {
+                ev.preventDefault();
+                if (side === 'you') app.youGrid[i] = null;
+                else app.enemyGrid[i] = null;
+                render();
+              });
+            }
+          }
+          slot.appendChild(cardEl);
+        } else {
+          const e = document.createElement('div');
+          e.className = 'slot-empty-hint';
+          e.textContent = i === 4 ? 'CENTER' : 'Empty';
+          slot.appendChild(e);
+        }
+
+        if (editable) {
+          slot.addEventListener('click', () => {
+            if (app.mode === 'run' && side === 'you' && app.selectedShopIdx !== null) {
+              buyShopCardToTarget(app.selectedShopIdx, app.youGrid, i);
+            } else if (app.mode === 'sandbox' && app.selectedPaletteId) {
+              const arr = side === 'you' ? app.youGrid : app.enemyGrid;
+              const cur = arr[i];
+              if (cur && cur.id === app.selectedPaletteId) {
+                if (cur.lv < MAX_LEVEL) cur.lv += 1;
+                else arr[i] = null;
+              } else {
+                arr[i] = { id: app.selectedPaletteId, lv: 1 };
+              }
+              render();
+            }
+          });
+          slot.addEventListener('dragover', (ev) => {
+            ev.preventDefault();
+            slot.classList.add('drag-over');
+          });
+          slot.addEventListener('dragleave', () => slot.classList.remove('drag-over'));
+          slot.addEventListener('drop', (ev) => {
+            ev.preventDefault();
+            slot.classList.remove('drag-over');
+            if (!app.dragPayload) return;
+            const p = app.dragPayload;
+            app.dragPayload = null;
+            if (p.source === 'shop' && side === 'you') {
+              buyShopCardToTarget(p.shopIdx, app.youGrid, i);
+            } else if (p.source === 'bench' && side === 'you') {
+              moveOrStackBetween(app.bench, p.idx, app.youGrid, i);
+            } else if (p.source === side) {
+              const arr = side === 'you' ? app.youGrid : app.enemyGrid;
+              moveOrStackBetween(arr, p.idx, arr, i);
+            }
+          });
+        }
+      }
+
+      container.appendChild(slot);
+    }
+  }
+
+  function renderShopAndBench() {
+    const shopGrid = document.getElementById('shop-grid');
+    shopGrid.innerHTML = '';
+    app.shop.forEach((cardId, idx) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'shop-card-wrap' + (app.selectedShopIdx === idx ? ' selected' : '');
+      if (cardId) {
+        const cardEl = createCardEl(cardId, 1, {
+          cost: 3,
+          stackHint: ownsCardId(cardId)
+        });
+        cardEl.draggable = true;
+        cardEl.addEventListener('dragstart', (ev) => {
+          app.dragPayload = { source: 'shop', shopIdx: idx };
+          ev.dataTransfer.setData('text/plain', `shop:${idx}`);
+        });
+        cardEl.addEventListener('dragend', () => {
+          app.dragPayload = null;
+          render();
+        });
+        cardEl.addEventListener('click', () => {
+          app.selectedShopIdx = (app.selectedShopIdx === idx) ? null : idx;
+          render();
+        });
+        wrap.appendChild(cardEl);
+      } else {
+        wrap.innerHTML = `<div class="slot" style="min-height:148px;"><div class="slot-empty-hint">Sold</div></div>`;
+      }
+      shopGrid.appendChild(wrap);
+    });
+
+    const benchRow = document.getElementById('bench-row');
+    benchRow.innerHTML = '';
+    for (let b = 0; b < 2; b++) {
+      const bSlot = document.createElement('div');
+      bSlot.className = 'bench-slot';
+      const entry = app.bench[b];
+
+      if (app.selectedShopIdx !== null) {
+        const selId = app.shop[app.selectedShopIdx];
+        if (!entry) bSlot.classList.add('pick-target');
+        else if (entry.id === selId && entry.lv < MAX_LEVEL) bSlot.classList.add('stack-target');
+      }
+
+      if (entry) {
+        const cEl = createCardEl(entry.id, entry.lv, {});
+        cEl.draggable = true;
+        cEl.addEventListener('dragstart', (ev) => {
+          app.dragPayload = { source: 'bench', idx: b };
+          ev.dataTransfer.setData('text/plain', `bench:${b}`);
+        });
+        cEl.addEventListener('dragend', () => {
+          app.dragPayload = null;
+          document.getElementById('right-panel').classList.remove('sell-hot');
+          render();
+        });
+        bSlot.appendChild(cEl);
+      } else {
+        const hint = document.createElement('div');
+        hint.className = 'slot-empty-hint';
+        hint.textContent = `Reserve #${b + 1}`;
+        bSlot.appendChild(hint);
+      }
+
+      bSlot.addEventListener('click', () => {
+        if (app.selectedShopIdx !== null) {
+          buyShopCardToTarget(app.selectedShopIdx, app.bench, b);
+        }
+      });
+      bSlot.addEventListener('dragover', (ev) => {
+        ev.preventDefault();
+        bSlot.classList.add('drag-over');
+      });
+      bSlot.addEventListener('dragleave', () => bSlot.classList.remove('drag-over'));
+      bSlot.addEventListener('drop', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation(); // don't trigger right-panel sell!
+        bSlot.classList.remove('drag-over');
+        if (!app.dragPayload) return;
+        const p = app.dragPayload;
+        app.dragPayload = null;
+        if (p.source === 'shop') {
+          buyShopCardToTarget(p.shopIdx, app.bench, b);
+        } else if (p.source === 'you') {
+          moveOrStackBetween(app.youGrid, p.idx, app.bench, b);
+        } else if (p.source === 'bench') {
+          moveOrStackBetween(app.bench, p.idx, app.bench, b);
+        }
+      });
+
+      benchRow.appendChild(bSlot);
+    }
+  }
+
+  function renderVitals() {
+    const isBattle = app.phase === 'battle' && app.battle;
+    const frame = isBattle ? app.battle.frames[app.battle.beatIdx] : null;
+    const you = frame ? frame.state.you : { hp: MAX_HP, shield: 0, poison: 0, extraTriggers: 0 };
+    const foe = frame ? frame.state.enemy : { hp: MAX_HP, shield: 0, poison: 0, extraTriggers: 0 };
+
+    document.getElementById('you-hp-text').textContent = `${you.hp} / ${MAX_HP} HP`;
+    document.getElementById('enemy-hp-text').textContent = `${foe.hp} / ${MAX_HP} HP`;
+    document.getElementById('you-hp-bar').style.width = `${Math.max(0, (you.hp / MAX_HP) * 100)}%`;
+    document.getElementById('enemy-hp-bar').style.width = `${Math.max(0, (foe.hp / MAX_HP) * 100)}%`;
+
+    document.getElementById('enemy-name-label').textContent =
+      app.mode === 'run' ? RUN_OPPONENTS[app.round - 1].name : 'Sandbox Enemy';
+
+    const mkChips = (p) => {
+      const out = [];
+      if (p.shield > 0) out.push(`<span class="chip shield">🛡️ ${p.shield} Shield</span>`);
+      if (p.poison > 0) out.push(`<span class="chip poison">☠ ${p.poison} Poison</span>`);
+      if (p.extraTriggers > 0) out.push(`<span class="chip amp">📯 Next ×${1 + p.extraTriggers}</span>`);
+      if (out.length === 0) out.push(`<span class="chip" style="color:#6d6051;">No status</span>`);
+      return out.join('');
+    };
+    document.getElementById('you-status').innerHTML = mkChips(you);
+    document.getElementById('enemy-status').innerHTML = mkChips(foe);
+
+    const resEl = document.getElementById('result-banner');
+    if (isBattle && app.battle.beatIdx === app.battle.frames.length - 1) {
+      resEl.style.display = 'block';
+      resEl.className = 'banner-result ' + (
+        app.battle.outcome === 'win' ? 'res-win' :
+        app.battle.outcome === 'loss' ? 'res-loss' : 'res-draw'
+      );
+      resEl.textContent =
+        app.battle.outcome === 'win' ? '🏆 VICTORY' :
+        app.battle.outcome === 'loss' ? '💀 DEFEAT (−1 Life)' : '⚖️ DRAW (0 Lives lost)';
+    } else {
+      resEl.style.display = 'none';
+    }
+  }
+
+  function renderSandboxBar() {
+    const bar = document.getElementById('sandbox-bar');
+    bar.style.display = app.mode === 'sandbox' ? 'flex' : 'none';
+    if (app.mode !== 'sandbox') return;
+
+    const btnRow = document.getElementById('scenario-buttons');
+    btnRow.innerHTML = '';
+    SCENARIOS.forEach(sc => {
+      const b = document.createElement('button');
+      b.className = 'tab-btn' + (app.activeScenario === sc.id ? ' active' : '');
+      b.textContent = sc.name;
+      b.addEventListener('click', () => loadScenario(sc.id));
+      btnRow.appendChild(b);
+    });
+    const clearBtn = document.createElement('button');
+    clearBtn.className = 'btn danger';
+    clearBtn.style.marginLeft = 'auto';
+    clearBtn.textContent = 'Clear Both Grids';
+    clearBtn.addEventListener('click', () => {
+      stopTimer();
+      app.phase = 'prep';
+      app.battle = null;
+      app.youGrid = Array(9).fill(null);
+      app.enemyGrid = Array(9).fill(null);
+      render();
+    });
+    btnRow.appendChild(clearBtn);
+
+    const activeSc = SCENARIOS.find(s => s.id === app.activeScenario);
+    document.getElementById('scenario-desc').innerHTML =
+      `<strong>Scenario:</strong> ${activeSc ? activeSc.desc : 'Free sandbox.'} <em>(Click any slot to place; click again with the same card to level it up Lv.1→Lv.3; right-click to clear.)</em>`;
+
+    const pal = document.getElementById('palette-strip');
+    pal.innerHTML = '';
+    ALL_COLLECTIBLE.forEach(id => {
+      const def = CARDS[id];
+      const chip = document.createElement('button');
+      chip.className = 'palette-chip' + (app.selectedPaletteId === id ? ' selected' : '');
+      chip.innerHTML = `<span>${def.icon}</span><span>${def.name}</span><small style="opacity:.65">T${def.tier}</small>`;
+      chip.title = def.text(1).replace(/<[^>]+>/g, '');
+      chip.addEventListener('click', () => {
+        app.selectedPaletteId = id;
+        render();
+      });
+      pal.appendChild(chip);
+    });
+  }
+
+  function render() {
+    document.getElementById('tab-run').classList.toggle('active', app.mode === 'run');
+    document.getElementById('tab-sandbox').classList.toggle('active', app.mode === 'sandbox');
+
+    renderSandboxBar();
+    renderVitals();
+
+    const maxTier = unlockedTierForRound(app.round);
+    const runChips = document.getElementById('you-run-chips');
+    if (app.mode === 'run') {
+      runChips.innerHTML = `
+        <span class="chip">Round ${app.round}/8</span>
+        <span class="chip tier">Tier ${maxTier} Pool</span>
+        <span class="chip gold">🪙 ${app.gold}g</span>
+        <span class="chip" style="color:#f0867f;">${'❤️'.repeat(app.lives)}</span>
+      `;
+    } else {
+      runChips.innerHTML = `<span class="chip">Sandbox · Click card again to Level Up</span>`;
+    }
+
+    document.getElementById('you-sub').textContent =
+      app.phase === 'battle'
+        ? 'Revealing top-left → bottom-right · Hover face-down cards to peek'
+        : (app.mode === 'run'
+            ? 'Drop matching cards onto each other to Stack (Lv.1→3) · Drag to Shop to sell (2g×Lv)'
+            : 'Click slot to place · Click again to Stack Lv.1→3 · Right-click to remove');
+
+    renderGrid(document.getElementById('you-grid'), 'you');
+
+    const shopView = document.getElementById('shop-view');
+    const enemyView = document.getElementById('enemy-view');
+    const rTitle = document.getElementById('right-title');
+    const rSub = document.getElementById('right-sub');
+    const rChips = document.getElementById('right-chips');
+
+    if (app.phase === 'battle') {
+      shopView.style.display = 'none';
+      enemyView.style.display = 'block';
+      rTitle.textContent = app.mode === 'run' ? RUN_OPPONENTS[app.round - 1].name : 'Enemy 3×3 Grid';
+      rSub.textContent = 'Mirrored slots: your Center ↔ Enemy Center, Top-Right ↔ Enemy Top-Right';
+      rChips.innerHTML = '';
+      renderGrid(document.getElementById('enemy-grid'), 'enemy');
+    } else if (app.mode === 'sandbox') {
+      shopView.style.display = 'none';
+      enemyView.style.display = 'block';
+      rTitle.textContent = 'Enemy 3×3 Grid (Editable)';
+      rSub.textContent = 'Click to place / stack Lv.1→3 · Right-click to remove';
+      rChips.innerHTML = '';
+      renderGrid(document.getElementById('enemy-grid'), 'enemy');
+    } else if (app.inspectChampion) {
+      shopView.style.display = 'none';
+      enemyView.style.display = 'block';
+      rTitle.textContent = "👑 Today's Champion (Round 8)";
+      rSub.textContent = 'Plan mirror-slot counters from Round 1!';
+      rChips.innerHTML = `<button class="btn" id="btn-close-champ" style="padding:4px 9px; font-size:12px;">← Back to Shop</button>`;
+      document.getElementById('btn-close-champ').addEventListener('click', () => {
+        app.inspectChampion = false;
+        render();
+      });
+      renderGrid(document.getElementById('enemy-grid'), 'enemy');
+    } else {
+      shopView.style.display = 'block';
+      enemyView.style.display = 'none';
+      const tierLabel = maxTier === 1 ? 'T1 Foundations (T2 at R3)' : maxTier === 2 ? 'T1–T2 Engines (T3 at R6)' : 'T1–T3 Full Pool';
+      rTitle.textContent = `Shop · ${tierLabel}`;
+      rSub.textContent = 'Buy = 3g · ▲ STACK highlights cards you already own · Drag here to Sell (+2g×Lv)';
+      rChips.innerHTML = app.frozen ? `<span class="chip" style="color:#8bc4f7;">❄️ Frozen</span>` : '';
+      renderShopAndBench();
+    }
+
+    const prepCtrl = document.getElementById('prep-controls');
+    const batCtrl = document.getElementById('battle-controls');
+    const callout = document.getElementById('beat-callout');
+    const logBox = document.getElementById('beat-log');
+
+    if (app.phase === 'prep') {
+      prepCtrl.style.display = 'block';
+      batCtrl.style.display = 'none';
+      document.getElementById('btn-fight').textContent =
+        app.mode === 'run'
+          ? (app.round === 8 ? '👑 Fight Today\'s Champion!' : `⚔ Fight Round ${app.round}`)
+          : '⚔ Run Battle Cascade';
+      document.getElementById('btn-reroll').style.display = app.mode === 'run' ? 'block' : 'none';
+      document.getElementById('btn-freeze').style.display = app.mode === 'run' ? 'block' : 'none';
+      document.getElementById('btn-champion').style.display = app.mode === 'run' ? 'block' : 'none';
+      document.getElementById('btn-reroll').disabled = app.gold < 1;
+      const frBtn = document.getElementById('btn-freeze');
+      frBtn.classList.toggle('frozen', app.frozen);
+      frBtn.textContent = app.frozen ? '❄️ Frozen (Free)' : '❄️ Freeze Shop';
+
+      callout.innerHTML = app.mode === 'run'
+        ? `<strong>Prep (Round ${app.round}/8 · Tier ${maxTier}):</strong> Stack duplicates to level up (<code>Lv.1→2→3</code>) and gain extra reveals. Park pivot pieces on the 2-slot Reserve Bench.`
+        : `<strong>Sandbox Prep:</strong> Pick a Guided Scenario or click slots to place/level cards, then press <strong>Run Battle Cascade</strong>.`;
+      logBox.innerHTML = `<div class="log-entry" style="cursor:default;">Battle beat-by-beat log appears here. Click any line to jump straight to that beat!</div>`;
+    } else {
+      prepCtrl.style.display = 'none';
+      batCtrl.style.display = 'block';
+      const frames = app.battle.frames;
+      const cur = frames[app.battle.beatIdx];
+      callout.innerHTML = cur.summary;
+
+      document.getElementById('beat-counter').textContent = `Beat ${app.battle.beatIdx} / ${frames.length - 1}`;
+      const slider = document.getElementById('beat-slider');
+      slider.max = frames.length - 1;
+      slider.value = app.battle.beatIdx;
+
+      document.getElementById('btn-prev').disabled = app.battle.beatIdx <= 0;
+      document.getElementById('btn-next').disabled = app.battle.beatIdx >= frames.length - 1;
+      document.getElementById('btn-playpause').textContent = app.battle.playing ? '⏸ Pause' : '▶ Auto-Play';
+      document.getElementById('btn-speed').textContent = `Speed: ${SPEEDS[speedIdx].label}`;
+
+      const atEnd = app.battle.beatIdx === frames.length - 1;
+      const btnCont = document.getElementById('btn-continue');
+      const btnEdit = document.getElementById('btn-back-edit');
+      if (app.mode === 'run') {
+        btnCont.style.display = 'block';
+        btnEdit.style.display = 'none';
+        btnCont.textContent = atEnd
+          ? (app.round === 8 && app.battle.outcome === 'win' ? '🏆 New Run' : 'Next Round →')
+          : 'Skip to Next Round →';
+      } else {
+        btnCont.style.display = 'none';
+        btnEdit.style.display = 'block';
+      }
+
+      logBox.innerHTML = '';
+      frames.forEach((f, idx) => {
+        const row = document.createElement('div');
+        row.className = 'log-entry' + (idx === app.battle.beatIdx ? ' current' : '');
+        row.innerHTML = `<span style="color:var(--brass-dim);">#${idx}</span> ${f.summary}`;
+        row.addEventListener('click', () => {
+          app.battle.playing = false;
+          stopTimer();
+          app.battle.beatIdx = idx;
+          render();
+        });
+        logBox.appendChild(row);
+      });
+      const activeRow = logBox.querySelector('.current');
+      if (activeRow) activeRow.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  // Controls
+  document.getElementById('tab-run').addEventListener('click', () => {
+    if (app.mode !== 'run') startNewRun();
+  });
+  document.getElementById('tab-sandbox').addEventListener('click', () => {
+    app.mode = 'sandbox';
+    loadScenario(app.activeScenario);
+  });
+
+  document.getElementById('btn-fight').addEventListener('click', launchBattle);
+  document.getElementById('btn-reroll').addEventListener('click', () => {
+    if (app.gold < 1) return;
+    app.gold -= 1;
+    app.frozen = false;
+    app.shop = rollShop(app.round);
+    app.selectedShopIdx = null;
+    render();
+  });
+  document.getElementById('btn-freeze').addEventListener('click', () => {
+    app.frozen = !app.frozen;
+    render();
+  });
+  document.getElementById('btn-champion').addEventListener('click', () => {
+    app.inspectChampion = !app.inspectChampion;
+    render();
+  });
+
+  document.getElementById('btn-prev').addEventListener('click', stepBackward);
+  document.getElementById('btn-next').addEventListener('click', stepForward);
+  document.getElementById('btn-playpause').addEventListener('click', togglePlayPause);
+  document.getElementById('btn-speed').addEventListener('click', () => {
+    speedIdx = (speedIdx + 1) % SPEEDS.length;
+    if (app.battle && app.battle.playing) startPlayback();
+    else render();
+  });
+  document.getElementById('beat-slider').addEventListener('input', (ev) => {
+    if (!app.battle) return;
+    app.battle.playing = false;
+    stopTimer();
+    app.battle.beatIdx = Number(ev.target.value);
+    render();
+  });
+  document.getElementById('btn-continue').addEventListener('click', advanceAfterBattle);
+  document.getElementById('btn-back-edit').addEventListener('click', () => {
+    stopTimer();
+    app.phase = 'prep';
+    app.battle = null;
+    render();
+  });
+
+  // Keyboard stepping during battle (Space / ArrowRight / ArrowLeft)
+  document.addEventListener('keydown', (ev) => {
+    if (app.phase !== 'battle' || !app.battle) return;
+    if (ev.code === 'Space' || ev.code === 'ArrowRight') {
+      ev.preventDefault();
+      stepForward();
+    } else if (ev.code === 'ArrowLeft') {
+      ev.preventDefault();
+      stepBackward();
+    }
+  });
+
+  // Drag Grid/Bench card onto Right Shop Panel = Sell (+2g × Level)
+  const rightPanel = document.getElementById('right-panel');
+  rightPanel.addEventListener('dragover', (ev) => {
+    if (app.mode === 'run' && app.phase === 'prep' && !app.inspectChampion && app.dragPayload &&
+        (app.dragPayload.source === 'you' || app.dragPayload.source === 'bench')) {
+      ev.preventDefault();
+      rightPanel.classList.add('sell-hot');
+    }
+  });
+  rightPanel.addEventListener('dragleave', () => rightPanel.classList.remove('sell-hot'));
+  rightPanel.addEventListener('drop', (ev) => {
+    rightPanel.classList.remove('sell-hot');
+    if (app.mode === 'run' && app.phase === 'prep' && !app.inspectChampion && app.dragPayload) {
+      const p = app.dragPayload;
+      app.dragPayload = null;
+      if (p.source === 'you' && app.youGrid[p.idx]) {
+        const lv = app.youGrid[p.idx].lv;
+        app.youGrid[p.idx] = null;
+        app.gold += 2 * lv;
+        render();
+      } else if (p.source === 'bench' && app.bench[p.idx]) {
+        const lv = app.bench[p.idx].lv;
+        app.bench[p.idx] = null;
+        app.gold += 2 * lv;
+        render();
+      }
+    }
+  });
+
+  startNewRun();
+})();
+</script>
+</body>
+</html>
