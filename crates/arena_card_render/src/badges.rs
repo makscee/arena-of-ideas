@@ -220,6 +220,73 @@ fn blend_rarity_pip(
     col
 }
 
+/// Draws the chamfered Tier I–III octagon (`320, 506`) and flanking rarity divider pips WITHOUT
+/// legacy PWR/HP badges (used by zero-stat 3×3 Chain Grid cards).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_tier_and_rarity_only(
+    img: &mut [[f32; 3]],
+    rarity: CardRarity,
+    cp: &ColorPalette,
+    p: &RgbPal,
+    cm: &RgbCommon,
+) {
+    let r_pip = rarity_pip_colors(rarity);
+    for y in 458..=554 {
+        let fy = y as f32;
+        for x in 150..=490 {
+            let fx = x as f32;
+            let idx = y * W + x;
+            let bv = bayer(x / 2, y / 2);
+            let chk = (((x / 2) + (y / 2)) & 1) == 0;
+
+            let d_tier = sd_octagon(fx - 320.0, fy - 506.0, 40.0);
+            if d_tier < 3.0 {
+                let rim_c = if cp.frame_style.use_aura_rail_on_unit {
+                    p.aura_rail
+                } else {
+                    p.trim_hi
+                };
+                let rim_brass = mix3(rim_c, [201.0, 173.0, 112.0], 0.38);
+                img[idx] = if d_tier >= 0.0 {
+                    cm.black
+                } else if d_tier >= -5.6 {
+                    if fy < 506.0 {
+                        if bv < 0.72 { rim_brass } else { rim_c }
+                    } else if bv < 0.55 {
+                        scale3(rim_brass, 0.84)
+                    } else {
+                        scale3(p.mid, 0.76)
+                    }
+                } else if d_tier >= -8.2 {
+                    cm.black
+                } else {
+                    let rad = ((fx - 320.0).hypot(fy - 506.0) / 34.0).clamp(0.0, 1.0);
+                    let well_top = mix3([47.0, 41.0, 32.0], p.tier_bg, 0.45);
+                    let well_bot = mix3([22.0, 19.0, 15.0], scale3(p.tier_bg, 0.65), 0.45);
+                    let mut c = mix3(well_top, well_bot, rad);
+                    if chk {
+                        c = mix3(c, scale3(p.mid, 0.52), 0.18);
+                    }
+                    c
+                };
+            }
+
+            if (fy - 506.0).abs() < 42.0 {
+                for &(cx, rad, key) in &[
+                    (196.0f32, 15.0f32, 4.0f32),
+                    (444.0, 15.0, 4.0),
+                    (238.0, 23.0, 4.6),
+                    (402.0, 23.0, 4.6),
+                ] {
+                    if (fx - cx).abs() < rad + 18.0 {
+                        img[idx] = blend_rarity_pip(img[idx], fx, fy, cx, 506.0, rad, key, &r_pip);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Draws 100% locked Lich-standard PWR diamond, HP heater shield, crisp Tier I–IV octagon,
 /// enlarged flanking WoW rarity `◆ I ◆` divider pips, and Fusion Origin Lineage Nameplates.
 #[allow(clippy::too_many_arguments)]
