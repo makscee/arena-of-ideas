@@ -4,6 +4,7 @@ pub mod bevy_bridge;
 pub mod deform;
 pub mod forge;
 pub mod frame;
+pub mod grid;
 pub mod mesh;
 pub mod portrait;
 pub mod portrait_v2;

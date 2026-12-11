@@ -1,13 +1,14 @@
-//! Static asset exporter for the Arena of Ideas Web Codex (`arena.makscee.ru/codex`).
+//! Static asset exporter for the Arena of Ideas 3×3 Chain Grid Web Codex (`makscee/games#53`).
 //!
-//! Exports ONLY cards and auras that have a finished Portrait Forge recipe in
-//! `assets/cards/forge_recipes.json` (ignoring legacy procedural recipes).
+//! Exports every card in [`GridCatalog::starter()`] using zero-stat `640×896` card chrome
+//! (`arena_card_render::grid`), reusing Portrait Forge v2 recipes from
+//! `assets/cards/forge_recipes.json` and falling back to geometric color-sigil plates.
 //!
 //! For each card, writes:
-//!   - `<out>/cards/<id>.png`        — resting 640×896 card face (for grid + instant inspect)
-//!   - `<out>/cards/<id>_awoken.png` — Awoken 640×896 card face (for base cards with Awoken form)
-//!   - `<out>/masks/<id>.png`        — 1-channel 640×896 portrait aperture mask (for GPU compositing)
-//!   - `<out>/plates/<file>.png`     — 2.5D POM relief plate (for live WASM tilt parallax)
+//!   - `<out>/cards/<id>.png`        — resting Base `640×896` card face
+//!   - `<out>/cards/<id>_golden.png` — Golden `640×896` card face
+//!   - `<out>/masks/<id>.png`        — 1-channel `640×896` portrait aperture mask
+//!   - `<out>/plates/<file>.png`     — 2.5D POM relief plate (when forged)
 //!
 //! Plus `<out>/codex.json` and `<out>/ui_tokens.json`.
 //!
@@ -19,26 +20,23 @@ use std::fs::{self, File};
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
-use arena_card_render::aura::{bake_aura_chrome_cached, composite_aura_forge_into};
 use arena_card_render::badges::{H as CARD_H, W as CARD_W};
-use arena_card_render::forge::{ForgeChain, ForgeMesh, ForgeReliefPlate, ForgeSession};
-use arena_card_render::frame::{bake_unit_chrome_cached, composite_unit_forge_into};
-use arena_card_render::schema::{AuraCardSpec, PaletteFile, PortraitScene, RichRun, UnitCardSpec};
+use arena_card_render::forge::{
+    ForgeChain, ForgeMesh, ForgeReliefPlate, ForgeSession, apply_rarity_to_forge_chain,
+};
+use arena_card_render::frame::composite_unit_forge_into;
+use arena_card_render::grid::{GridCardSpec, bake_grid_chrome_cached, render_sigil_plate};
+use arena_card_render::schema::{CardRarity, PaletteFile, RichRun};
 use arena_card_render::text::FontPack;
 use arena_card_render::theme::UiTokens;
 use serde::{Deserialize, Serialize};
 
-use arena_of_ideas::cards::{
-    AURAS, AuraDef, AuraKind, CardDef, TOKENS, starter_cards, token_card,
-};
-use arena_of_ideas::rich_text::{self, Style};
+use arena_of_ideas::grid_cards::{GridCardDef, GridCatalog};
 
 #[derive(Debug, Default, Deserialize)]
 struct ForgeCatalog {
     #[serde(default)]
     cards: HashMap<String, ForgeChain>,
-    #[serde(default)]
-    auras: HashMap<String, ForgeChain>,
 }
 
 #[derive(Debug, Serialize)]
@@ -53,43 +51,29 @@ struct CodexManifest {
 }
 
 #[derive(Debug, Serialize)]
-struct CodexAwoken {
-    pwr: u8,
-    hp: u8,
-    idea_plain: String,
+struct CodexGolden {
+    copy: String,
     face: String,
 }
 
 #[derive(Debug, Serialize)]
 struct CodexEntry {
     id: String,
-    kind: &'static str, // "unit" | "fusion" | "token" | "aura"
-    #[serde(skip_serializing_if = "Option::is_none")]
-    aura_kind: Option<&'static str>, // "lane" | "team"
+    kind: &'static str, // "card" | "token"
     name: String,
     color: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    secondary: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tier: Option<u8>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tier_roman: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pwr: Option<u8>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    hp: Option<u8>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    lineage: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    author: Option<String>,
-    idea_plain: String,
+    tier: u8,
+    tier_roman: String,
+    is_shop_card: bool,
+    has_forged_portrait: bool,
+    base_copy: String,
     face: String,
     mask: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     plate: Option<String>,
+    golden: CodexGolden,
     #[serde(skip_serializing_if = "Option::is_none")]
-    awoken: Option<CodexAwoken>,
-    chain: ForgeChain,
+    chain: Option<ForgeChain>,
 }
 
 fn assets_root() -> PathBuf {
@@ -100,137 +84,32 @@ fn assets_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("assets")
 }
 
-fn to_rich_runs(def: &CardDef, awoken: bool) -> Vec<RichRun> {
-    let parsed = rich_text::parse(def.idea_text_for(awoken));
-    let mut out = Vec::with_capacity(parsed.len() + 1);
-    for r in parsed {
-        let style = match r.style {
-            Style::Plain => "plain",
-            Style::Trigger => "bold",
-            Style::Damage => "damage",
-            Style::Power => "power",
-            Style::LaneAura | Style::TeamAura => "aura",
-            Style::Copied => "copied",
-        };
-        let t = match r.style.glyph() {
-            Some(g) => format!("{g}\u{00A0}{}", r.text),
-            None => r.text,
-        };
-        out.push(RichRun {
-            t,
-            style: style.to_string(),
-            color: Some(def.primary.id().to_string()),
-        });
-    }
-    if awoken {
-        out.push(RichRun {
-            t: format!("\n★ AWOKEN · {}★ tier cost", def.tier.num()),
-            style: "power".to_string(),
-            color: Some("solar".to_string()),
-        });
-    }
-    out
-}
-
-fn plain_text(markup: &str) -> String {
-    rich_text::parse(markup)
-        .into_iter()
-        .map(|r| match r.style.glyph() {
-            Some(g) => format!("{g} {}", r.text),
-            None => r.text,
-        })
-        .collect::<Vec<_>>()
-        .join("")
-}
-
-fn build_unit_spec(def: &CardDef, awoken: bool) -> UnitCardSpec {
-    let (pwr, hp) = def.stats_for(awoken);
-    let lineage = def.lineage.and_then(|l| {
-        let (a, b) = l.split_once(" × ")?;
-        Some([a.to_string(), b.to_string()])
-    });
-    let seam_angle_deg = if def.is_combined() {
-        Some(def.seam_angle_deg.unwrap_or(0.0))
-    } else {
-        None
-    };
-    let name = if awoken {
-        format!("★ {}", def.name)
-    } else {
-        def.name.to_string()
-    };
-    UnitCardSpec {
-        id: def.recipe_id.to_string(),
-        name,
-        color: def.primary.id().to_string(),
-        secondary: def.secondary.map(|c| c.id().to_string()),
-        lineage,
-        tier: def.tier.roman().to_string(),
-        pwr: pwr.clamp(0, 99) as u8,
-        hp: hp.clamp(0, 99) as u8,
-        pwr_buffed: awoken,
-        author: Some(def.author.to_string()),
-        portrait: def.recipe_id.to_string(),
-        seed_offset: def.paper_seed,
-        default_seam: 0,
-        seam_angle_deg,
-        rarity: Default::default(),
-        is_true: awoken,
-        is_golden: false,
-        fusion_crest_ready: None,
-        fusion_target: None,
-        footer_label: None,
-        mark: None,
-        print_seed: 0,
-        legendary_note: None,
-        idea: to_rich_runs(def, awoken),
-    }
-}
-
-fn build_aura_spec(def: &AuraDef) -> AuraCardSpec {
-    let id = def.name.to_lowercase();
-    let (glyph, scope, badge, subline) = match def.kind {
-        AuraKind::Lane => ("◈", "LANE AURA", "×2", "USES 1 CHARGE · STACKS"),
-        AuraKind::Team => ("✦", "TEAM AURA", "✦", "TEAM-WIDE"),
-    };
-    let idea = rich_text::parse(def.text)
-        .into_iter()
-        .map(|r| RichRun {
-            t: r.text,
-            style: match r.style {
-                Style::Plain => "plain",
-                Style::Trigger => "bold",
-                Style::Damage => "damage",
-                Style::Power => "power",
-                Style::LaneAura | Style::TeamAura => "aura",
-                Style::Copied => "copied",
-            }
-            .to_string(),
-            color: Some(def.color.id().to_string()),
-        })
-        .collect();
-    AuraCardSpec {
-        id: id.clone(),
-        name: def.name.to_uppercase(),
-        glyph: glyph.to_string(),
-        scope: scope.to_string(),
-        badge: badge.to_string(),
+fn build_spec(def: &GridCardDef, golden: bool) -> GridCardSpec {
+    GridCardSpec {
+        id: def.id.clone(),
+        name: def.name.clone(),
         color: def.color.id().to_string(),
-        portrait: id,
-        seed_offset: 0.0,
-        subline: Some(subline.to_string()),
-        idea,
-    }
-}
-
-fn dummy_scene() -> PortraitScene {
-    PortraitScene {
-        camera: Default::default(),
-        composition: Default::default(),
-        fill: 0.70,
-        wire_primary: false,
-        parts: Vec::new(),
-        effects: Vec::new(),
+        tier: if def.is_token {
+            "T".to_string()
+        } else {
+            def.tier.roman().to_string()
+        },
+        copies: if golden { 3 } else { 1 },
+        golden,
+        warded: false,
+        sealed: false,
+        is_shop_card: def.is_shop_card,
+        seed_offset: (def.id.len() as f32) * 1.37,
+        print_seed: def
+            .id
+            .bytes()
+            .fold(17u64, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u64)),
+        author: Some("3×3 Chain Grid".to_string()),
+        idea: vec![RichRun {
+            t: def.printed_copy(golden).to_string(),
+            style: "plain".to_string(),
+            color: Some(def.color.id().to_string()),
+        }],
     }
 }
 
@@ -353,132 +232,80 @@ fn main() {
         fs::read(root.join("fonts/DejaVuSans-Bold.ttf")).expect("read DejaVuSans-Bold.ttf");
     let fonts = FontPack::from_bytes(&bold_bytes, &reg_bytes, &sym_bytes).expect("valid fonts");
 
-    let all_starter = starter_cards();
-    let all_tokens: Vec<CardDef> = TOKENS.iter().copied().map(token_card).collect();
-    let total_roster = all_starter.len() + all_tokens.len() + AURAS.len();
+    let catalog = GridCatalog::starter();
+    let total_roster = catalog.cards.len();
 
-    let mut entries = Vec::new();
+    let mut entries = Vec::with_capacity(total_roster);
     let mut copied_plates = HashSet::new();
-    let dummy = dummy_scene();
 
-    // 1. Units & Curated Fusions with Forge recipes
-    for (def, kind) in all_starter
-        .iter()
-        .map(|d| (d, if d.is_combined() { "fusion" } else { "unit" }))
-        .chain(all_tokens.iter().map(|d| (d, "token")))
-    {
-        let Some(chain) = forge_catalog.cards.get(def.recipe_id) else {
-            continue;
+    for def in &catalog.cards {
+        let recipe_key = def.portrait_recipe.as_deref().or(Some(def.id.as_str()));
+        let base_chain = recipe_key.and_then(|k| forge_catalog.cards.get(k)).cloned();
+
+        let base_spec = build_spec(def, false);
+        let base_chrome = bake_grid_chrome_cached(&base_spec, &palettes, &fonts, 0.0);
+        let mut base_rgba = base_chrome.base_rgba.clone();
+
+        let gold_spec = build_spec(def, true);
+        let gold_chrome = bake_grid_chrome_cached(&gold_spec, &palettes, &fonts, 0.0);
+        let mut gold_rgba = gold_chrome.base_rgba.clone();
+
+        let (plate, has_forged_portrait) = if let Some(chain) = &base_chain {
+            let mut session = make_forge_session(&root, &ui_tokens, chain);
+            let portrait = session.render_rgba(chain, 0.0).0.to_vec();
+            composite_unit_forge_into(&mut base_rgba, &base_chrome, &portrait)
+                .expect("composite base portrait");
+
+            let gchain = apply_rarity_to_forge_chain(chain, CardRarity::Legendary, gold_spec.print_seed);
+            let mut gsession = make_forge_session(&root, &ui_tokens, &gchain);
+            let gportrait = gsession.render_rgba(&gchain, 0.0).0.to_vec();
+            composite_unit_forge_into(&mut gold_rgba, &gold_chrome, &gportrait)
+                .expect("composite golden portrait");
+
+            (copy_plate(&root, &plates_dir, chain, &mut copied_plates), true)
+        } else {
+            let base_plate = render_sigil_plate(def.color.id(), false, base_spec.seed_offset, &palettes);
+            composite_unit_forge_into(&mut base_rgba, &base_chrome, &base_plate)
+                .expect("composite base sigil");
+            let gold_plate = render_sigil_plate(def.color.id(), true, gold_spec.seed_offset, &palettes);
+            composite_unit_forge_into(&mut gold_rgba, &gold_chrome, &gold_plate)
+                .expect("composite golden sigil");
+            (None, false)
         };
-        let mut session = make_forge_session(&root, &ui_tokens, chain);
-        let portrait = session.render_rgba(chain, 0.0).0.to_vec();
 
-        let spec = build_unit_spec(def, false);
-        let chrome = bake_unit_chrome_cached(&spec, &dummy, &palettes, &fonts, None, 0.0);
-        let mut rgba = chrome.base_rgba.clone();
-        composite_unit_forge_into(&mut rgba, &chrome, &portrait).expect("composite unit");
+        let face_rel = format!("cards/{}.png", def.id);
+        write_rgba_png(&out_dir.join(&face_rel), CARD_W as u32, CARD_H as u32, &base_rgba);
 
-        let face_rel = format!("cards/{}.png", def.recipe_id);
-        write_rgba_png(&out_dir.join(&face_rel), CARD_W as u32, CARD_H as u32, &rgba);
+        let gold_face_rel = format!("cards/{}_golden.png", def.id);
+        write_rgba_png(&out_dir.join(&gold_face_rel), CARD_W as u32, CARD_H as u32, &gold_rgba);
 
-        let mask = build_aperture_mask(&chrome.d_port, 62, 136, 516, 332);
-        let mask_rel = format!("masks/{}.png", def.recipe_id);
+        let mask = build_aperture_mask(&base_chrome.d_port, 62, 136, 516, 332);
+        let mask_rel = format!("masks/{}.png", def.id);
         write_gray_png(&out_dir.join(&mask_rel), CARD_W as u32, CARD_H as u32, &mask);
 
-        let awoken = def.awoken.map(|aw| {
-            let aw_spec = build_unit_spec(def, true);
-            let aw_chrome = bake_unit_chrome_cached(&aw_spec, &dummy, &palettes, &fonts, None, 0.0);
-            let mut aw_rgba = aw_chrome.base_rgba.clone();
-            composite_unit_forge_into(&mut aw_rgba, &aw_chrome, &portrait)
-                .expect("composite awoken unit");
-            let aw_face_rel = format!("cards/{}_awoken.png", def.recipe_id);
-            write_rgba_png(
-                &out_dir.join(&aw_face_rel),
-                CARD_W as u32,
-                CARD_H as u32,
-                &aw_rgba,
-            );
-            CodexAwoken {
-                pwr: aw.pwr,
-                hp: aw.hp,
-                idea_plain: plain_text(aw.idea_text),
-                face: aw_face_rel,
-            }
-        });
-
-        let plate = copy_plate(&root, &plates_dir, chain, &mut copied_plates);
         entries.push(CodexEntry {
-            id: def.recipe_id.to_string(),
-            kind,
-            aura_kind: None,
-            name: def.name.to_string(),
-            color: def.primary.id().to_string(),
-            secondary: def.secondary.map(|c| c.id().to_string()),
-            tier: Some(def.tier.num()),
-            tier_roman: Some(def.tier.roman().to_string()),
-            pwr: Some(def.pwr),
-            hp: Some(def.hp),
-            lineage: def.lineage.map(|s| s.to_string()),
-            author: Some(def.author.to_string()),
-            idea_plain: plain_text(def.idea_text),
-            face: face_rel,
-            mask: mask_rel,
-            plate,
-            awoken,
-            chain: chain.clone(),
-        });
-    }
-
-    // 2. Auras with Forge recipes
-    for def in &AURAS {
-        let key = def.name.to_lowercase();
-        let Some(chain) = forge_catalog.auras.get(&key) else {
-            continue;
-        };
-        let mut session = make_forge_session(&root, &ui_tokens, chain);
-        let portrait = session.render_rgba(chain, 0.0).0.to_vec();
-
-        let spec = build_aura_spec(def);
-        let chrome = bake_aura_chrome_cached(&spec, &palettes, &fonts, 0.0);
-        let mut rgba = chrome.base_rgba.clone();
-        composite_aura_forge_into(&mut rgba, &chrome, &portrait).expect("composite aura");
-
-        let id = format!("aura_{key}");
-        let face_rel = format!("cards/{id}.png");
-        write_rgba_png(&out_dir.join(&face_rel), CARD_W as u32, CARD_H as u32, &rgba);
-
-        let mask = build_aperture_mask(&chrome.d_port, 80, 158, 480, 348);
-        let mask_rel = format!("masks/{id}.png");
-        write_gray_png(&out_dir.join(&mask_rel), CARD_W as u32, CARD_H as u32, &mask);
-
-        let plate = copy_plate(&root, &plates_dir, chain, &mut copied_plates);
-        entries.push(CodexEntry {
-            id,
-            kind: "aura",
-            aura_kind: Some(match def.kind {
-                AuraKind::Lane => "lane",
-                AuraKind::Team => "team",
-            }),
-            name: def.name.to_string(),
+            id: def.id.clone(),
+            kind: if def.is_token { "token" } else { "card" },
+            name: def.name.clone(),
             color: def.color.id().to_string(),
-            secondary: None,
-            tier: None,
-            tier_roman: None,
-            pwr: None,
-            hp: None,
-            lineage: None,
-            author: None,
-            idea_plain: plain_text(def.text),
+            tier: def.tier.num(),
+            tier_roman: def.tier.roman().to_string(),
+            is_shop_card: def.is_shop_card,
+            has_forged_portrait,
+            base_copy: def.base_copy.clone(),
             face: face_rel,
             mask: mask_rel,
             plate,
-            awoken: None,
-            chain: chain.clone(),
+            golden: CodexGolden {
+                copy: def.golden_copy.clone(),
+                face: gold_face_rel,
+            },
+            chain: base_chain,
         });
     }
 
     let manifest = CodexManifest {
-        version: 1,
+        version: 2,
         card_width: CARD_W,
         card_height: CARD_H,
         portrait_width: arena_card_render::forge::FORGE_W,
@@ -491,7 +318,7 @@ fn main() {
     fs::write(out_dir.join("codex.json"), manifest_json).expect("write codex.json");
 
     println!(
-        "Exported {} forged cards ({} total roster) into {}",
+        "Exported {} 3×3 Grid cards ({} total roster) into {}",
         manifest.cards.len(),
         total_roster,
         out_dir.display()
