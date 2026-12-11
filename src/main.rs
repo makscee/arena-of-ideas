@@ -6,8 +6,6 @@
 
 mod card_ui;
 #[allow(dead_code)]
-pub(crate) use arena_of_ideas::cards;
-#[allow(dead_code)]
 mod forge_ui;
 pub(crate) use arena_of_ideas::grid_cards;
 pub(crate) use arena_of_ideas::grid_combat;
@@ -18,8 +16,6 @@ mod layout;
 mod materials;
 #[allow(dead_code)]
 mod portraits;
-#[allow(dead_code)]
-pub(crate) use arena_of_ideas::rich_text;
 #[allow(dead_code)]
 mod table;
 
@@ -70,10 +66,15 @@ fn main() {
     let CliConfig { grid_walk } = parse_cli();
     let mut app = App::new();
 
+    let win_res = if grid_walk.is_some() {
+        WindowResolution::new(1280, 720)
+    } else {
+        WindowResolution::new(1600, 900)
+    };
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
             title: "Arena of Ideas — 3×3 Chain Grid".into(),
-            resolution: WindowResolution::new(1600, 900),
+            resolution: win_res,
             ..default()
         }),
         ..default()

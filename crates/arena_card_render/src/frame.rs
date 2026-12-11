@@ -42,7 +42,7 @@ pub fn compute_seam(x: f32, y: f32, mode: u8, seed: f32) -> u8 {
 }
 
 /// 100% data-driven unit chrome pixel evaluator — ZERO hardcoded color-name branches!
-fn sample_unit_chrome_px(
+pub(crate) fn sample_unit_chrome_px(
     x: usize,
     y: usize,
     cp: &ColorPalette,
