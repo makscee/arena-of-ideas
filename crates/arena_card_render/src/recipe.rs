@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 /// 2. Extensible (each stage is an orthogonal component registry players/mods can extend)
 /// 3. Failure-proof for frontier AI agents & deterministic from `seed`
 /// 4. Rendered bit-identically in Native Bevy and Browser WASM
+///
 /// ============================================================================
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -58,8 +59,10 @@ fn default_true() -> bool { true }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum BgKind {
     SolidVoid,
+    #[default]
     VoidGrid,      // Hollow signature: subtle technical grid + radial fade
     SporeCorners,  // Spore signature: dark field + faint cellular dust
     SunburstRays,  // Gold signature: dithered cathedral light rays & astrolabe rings
@@ -68,9 +71,6 @@ pub enum BgKind {
     VortexWell,    // Violet alt: concentric warped stipple gravity rings
 }
 
-impl Default for BgKind {
-    fn default() -> Self { Self::VoidGrid }
-}
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -100,8 +100,10 @@ impl Default for BackgroundSpec {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum ArchetypeKind {
     // --- Faceted & Smooth 3D Mesh Archetypes ---
+    #[default]
     WarpedTorus,     // Hollow-style irregular faceted abyssal ring / halo
     CrystalCluster,  // Spore-style erupting cluster of sharp asymmetric shards
     ShardBurst,      // Explosive radiating angular obsidian/metal splinters
@@ -127,9 +129,6 @@ pub enum ArchetypeKind {
     CustomParts,     // Explicit PartSpec list for hand-authored / agent-authored forms
 }
 
-impl Default for ArchetypeKind {
-    fn default() -> Self { Self::WarpedTorus }
-}
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -252,7 +251,9 @@ fn default_crumble() -> f32 { 0.12 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum FillShader {
+    #[default]
     BayerDots,       // Classic Hollow / Spore ordered 4x4 Bayer + checkerboard dot gradients!
     StippleGrain,    // Stochastic etched-stone stipple dots
     HalftoneCluster, // Bold graphic clustered halftone dot screens (super readable at 210px!)
@@ -265,13 +266,12 @@ pub enum FillShader {
     RimVoid,         // Pitch-black negative-space interior with blazing Fresnel grazing rim!
 }
 
-impl Default for FillShader {
-    fn default() -> Self { Self::BayerDots }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum EdgeStyle {
+    #[default]
     BrightRim,      // Hollow signature: crisp 1-cell pale highlight silhouette & bright creases
     DarkInk,        // Spore signature: deep black inked creases + subtle lit top-edge
     DoubleEtch,     // Offset bright + shadow engraved bevel edge
@@ -281,22 +281,18 @@ pub enum EdgeStyle {
     None,
 }
 
-impl Default for EdgeStyle {
-    fn default() -> Self { Self::BrightRim }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum ToneMode {
+    #[default]
     ColorTinted, // Uses the card's color ramp (Hollow violet-silver, Gold brass, Cobalt steel-blue)
     DarkMineral, // Spore signature: moody dark charcoal/mineral-slate facets with color accents!
     HighContrast,// Stark ink-black & pale highlight engraving with punchy color glow
     InvertedCore,// Dark outer edges with luminous dithered inner core
 }
 
-impl Default for ToneMode {
-    fn default() -> Self { Self::ColorTinted }
-}
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -495,8 +491,10 @@ pub fn lint_recipe(r: &PortraitRecipe) -> Result<(), Vec<String>> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum WaveKind {
     /// sin(t * speed + phase) in [-1, 1]
+    #[default]
     Sin,
     /// cos(t * speed + phase) in [-1, 1]
     Cos,
@@ -514,9 +512,6 @@ pub enum WaveKind {
     Step,
 }
 
-impl Default for WaveKind {
-    fn default() -> Self { Self::Sin }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]

@@ -1087,7 +1087,7 @@ pub fn build_reaper_mesh(thorns_amt: f32, decay_amt: f32) -> ForgeMesh {
         let w_frac = if u <= 0.5 { u * 2.0 } else { (1.0 - u) * 2.0 };
         let actual_w = (width - notch * w_frac.powi(4)).max(0.002);
         let mut thick = 0.024 * (1.0 - 0.75 * t);
-        if w_frac >= 0.22 && w_frac < 0.72 {
+        if (0.22..0.72).contains(&w_frac) {
             thick *= 0.45 + 0.35 * ((w_frac - 0.22) * std::f32::consts::TAU).cos();
         } else if w_frac >= 0.72 {
             thick *= ((1.0 - w_frac) / 0.28 * 0.55).max(0.03);
@@ -2634,8 +2634,8 @@ pub fn apply_rarity_portrait_finish(
                     let n = hash2(cx as i32 * 5 + 17, cy as i32 * 7 + 41);
                     let b = BAYER4[((cy & 3) * 4) + (cx & 3)] as f32 / 16.0;
                     let dust_delta = ((n - 0.5) * 18.0) + ((b - 0.5) * 14.0);
-                    for ch in 0..3 {
-                        c[ch] = (c[ch] + dust_delta).clamp(0.0, 255.0);
+                    for ch in &mut c {
+                        *ch = (*ch + dust_delta).clamp(0.0, 255.0);
                     }
                     // Occasional pale archival dust speck
                     if n > 0.945 {
@@ -2646,8 +2646,8 @@ pub fn apply_rarity_portrait_finish(
                     // Weathered dark matte inner border
                     if edge_d < 22.0 {
                         let vt = (1.0 - edge_d / 22.0).powi(2) * 0.34;
-                        for ch in 0..3 {
-                            c[ch] *= 1.0 - vt;
+                        for ch in &mut c {
+                            *ch *= 1.0 - vt;
                         }
                     }
                     rgba[o] = c[0].round().clamp(0.0, 255.0) as u8;
@@ -2674,8 +2674,8 @@ pub fn apply_rarity_portrait_finish(
                     // Crisp 1x1 Bayer micro-dither snap
                     let b = BAYER4[(((py + seed_oy) & 3) * 4) + ((px + seed_ox) & 3)] as f32 / 16.0;
                     let crisp = (b - 0.5) * 6.5;
-                    for ch in 0..3 {
-                        c[ch] = (c[ch] + crisp).clamp(0.0, 255.0);
+                    for ch in &mut c {
+                        *ch = (*ch + crisp).clamp(0.0, 255.0);
                     }
 
                     // Clean silver-ice upper rim sheen (subtle directional bias from print_seed)
@@ -3308,7 +3308,7 @@ mod tests {
             for x in 0..pw {
                 let nx = x as f32 / pw as f32;
                 let ny = y as f32 / ph as f32;
-                let lum = ((1.0 - ny * 0.7) * 0.65 + (nx * 3.14).sin().abs() * 0.30).clamp(0.0, 1.0);
+                let lum = ((1.0 - ny * 0.7) * 0.65 + (nx * std::f32::consts::PI).sin().abs() * 0.30).clamp(0.0, 1.0);
                 let o = (y * pw + x) * 4;
                 rgba[o] = (lum * 255.0) as u8;
                 rgba[o + 1] = 140;
@@ -3347,7 +3347,7 @@ mod tests {
         for y in 0..ph {
             for x in 0..pw {
                 let o = (y * pw + x) * 4;
-                if x >= 32 && x <= 64 && y >= 16 && y <= 80 {
+                if (32..=64).contains(&x) && (16..=80).contains(&y) {
                     rgba[o] = if x >= 62 { 245 } else { 30 };
                     rgba[o + 1] = 128;
                     rgba[o + 2] = 128;

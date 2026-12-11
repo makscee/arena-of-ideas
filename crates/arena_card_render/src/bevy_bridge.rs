@@ -33,6 +33,7 @@ pub struct BevyCardTexture {
 }
 
 impl BevyCardTexture {
+    #[allow(clippy::too_many_arguments)]
     pub fn from_unit(
         card: &UnitCardSpec,
         scene: &PortraitScene,

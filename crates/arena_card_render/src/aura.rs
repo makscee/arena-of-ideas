@@ -87,7 +87,7 @@ pub fn bake_aura_chrome_cached(
             }
 
             let bh = hash21_u32((x / 6) as u32, (y / 6) as u32, su + 67);
-            let in_break = ((x < 56 || x > 584) && (fy - 420.0).abs() < 54.0)
+            let in_break = (!(56..=584).contains(&x) && (fy - 420.0).abs() < 54.0)
                 || (x > 395 && x < 465 && y < 66);
             if in_break && bh > 0.78 && d_outer < 10.0 { col = scale3(p.margin, 0.85); }
             let in_deb = ((x > 16 && x < 44) || (x > 596 && x < 624)) && (fy - 420.0).abs() < 62.0;
@@ -110,7 +110,7 @@ pub fn bake_aura_chrome_cached(
             } else { d_p0 };
             let c_cut = sd_box(ap_x.abs() - 240.0, ap_y.abs() - 174.0, 24.0, 24.0);
             dp = dp.max(-c_cut);
-            if dp >= 0.0 && dp < 3.5 {
+            if (0.0..3.5).contains(&dp) {
                 col = cm.black;
                 if dp < 1.8 { col = if (ap_x + ap_y) < 0.0 { p.mid } else { p.aura_rail }; }
             } else if dp < 0.0 {

@@ -95,6 +95,7 @@ pub fn recompute_feature_edges(tris: &mut [Tri], crease_deg: f32) {
     let q = |v: Vec3| -> [i32; 3] {
         [(v[0] * 1000.0).round() as i32, (v[1] * 1000.0).round() as i32, (v[2] * 1000.0).round() as i32]
     };
+    #[allow(clippy::type_complexity)]
     let mut edge_map: HashMap<([i32; 3], [i32; 3]), Vec<(usize, usize)>> = HashMap::new();
     for (ti, t) in tris.iter().enumerate() {
         let qv = [q(t.v[0]), q(t.v[1]), q(t.v[2])];
@@ -123,6 +124,7 @@ pub fn recompute_feature_edges(tris: &mut [Tri], crease_deg: f32) {
 }
 
 /// Helper: build a sharp faceted crystal / obelisk prism (closed, manifold)
+#[allow(clippy::too_many_arguments)]
 fn add_crystal_shard(
     tris: &mut Vec<Tri>,
     sides: usize,
@@ -547,7 +549,7 @@ pub fn build_archetype_mesh(
         }
 
         // 12. CUSTOM PARTS (PASS-THROUGH TO EXISTING SAFE PRIMITIVES!)
-        ArchetypeKind::CustomParts | _ => {
+        _ => {
             mesh = build_scene_mesh(parts);
         }
     }
@@ -742,7 +744,7 @@ pub fn apply_deformers(mesh: &mut BuiltMesh, deformers: &[DeformSpec], seed: u32
             DeformSpec::RadialWarp { amount, lobes } => {
                 let amp = amount.clamp(0.0, 0.45);
                 let lb = (*lobes).clamp(2, 12) as f32;
-                let phase = rng_f32(dseed, 1) * 6.283;
+                let phase = rng_f32(dseed, 1) * std::f32::consts::TAU;
                 let warp_v = |v: Vec3| -> Vec3 {
                     let q = [v[0] - center[0], v[1] - center[1], v[2] - center[2]];
                     let a = q[1].atan2(q[0]);
