@@ -1,316 +1,300 @@
-//! Pure-Rust default Pure Mode card catalog (Slice #28 curated starter set), seeded Day-0 Daily
-//! Champion, and deterministic seeded R1–R11 bot ghosts (used both when the server pool is sparse
-//! and for offline fallback).
+//! Deterministic 3×3 Flip-Reveal Chain Grid default catalog, Day-0 Daily Champion,
+//! and 6-archetype bot ghost synthesizer for fresh rotations (`< 20` player ghosts)
+//! (`makscee/games#50` §5, Slice 2 `makscee/games#52`).
 
-use crate::battle::LANES;
-use crate::cards::starter_run_catalog;
-use crate::run::{CardCatalog, MAX_ROUNDS, SnapshotCard, tier_budget};
+use crate::grid_cards::{GridCardDef, GridCatalog};
+use crate::grid_combat::{GRID_SLOTS, GridBoardInput, GridSlotInput};
+use crate::grid_run::{MAX_ROUNDS, unlocked_shop_tier};
 
-use super::protocol::{ChampionRecord, GhostRecord, GhostSource, PlayerBoardSnapshot};
+use super::protocol::{ChampionRecord, GhostRecord, GhostSource, GridBoardSnapshot};
 
-/// Pure-Rust default Pure Mode [`CardCatalog`]: Slice #28's curated Starter Card Set
-/// (20 base cards across 5 colors & Tiers I–III + 10 dual-color curated fusions across Tiers II–IV),
-/// with zero Bevy dependencies.
-///
-/// `--catalog <path>` on `arena_server` can still override with any custom [`CardCatalog`].
-pub fn default_pure_catalog() -> CardCatalog {
-    starter_run_catalog()
+/// The 6 named archetype bots used for fresh-rotation ghost seeding & admission simulations.
+pub const ARCHETYPE_BOTS: &[(&str, &[&str])] = &[
+    (
+        "FlipChain",
+        &[
+            "cinder",
+            "pyromancer",
+            "unbinder",
+            "war_horn",
+            "clockmaker",
+            "sun_idol",
+        ],
+    ),
+    (
+        "NecroFurnace",
+        &[
+            "vampire",
+            "necromancer",
+            "blood_altar",
+            "soul_furnace",
+            "lich",
+            "soul_crucible",
+        ],
+    ),
+    (
+        "ShieldAegis",
+        &[
+            "sun_idol",
+            "purifier",
+            "bastion",
+            "thorn_wall",
+            "aegis_pulse",
+            "tax_shrine",
+        ],
+    ),
+    (
+        "PoisonControl",
+        &[
+            "venom_vial",
+            "hermit",
+            "thorn_wall",
+            "plague_rat",
+            "alchemist",
+            "purifier",
+        ],
+    ),
+    (
+        "DisruptSwap",
+        &[
+            "mirror_trap",
+            "plague_rat",
+            "witch",
+            "assassin",
+            "inquisitor",
+            "cinder",
+        ],
+    ),
+    (
+        "ChampionCounter",
+        &[
+            "pyromancer",
+            "vampire",
+            "war_horn",
+            "witch",
+            "mimic",
+            "inquisitor",
+        ],
+    ),
+];
+
+/// Pure-Rust default 3×3 Chain Grid [`GridCatalog`] (27 starter cards + `skeleton` token).
+pub fn default_grid_catalog() -> GridCatalog {
+    GridCatalog::starter()
 }
 
-fn try_build_preset_board(
-    catalog: &CardCatalog,
+fn splitmix64(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+fn hash_str(s: &str) -> u64 {
+    let mut h: u64 = 0xCBF2_9CE4_8422_2325;
+    for b in s.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    h
+}
+
+fn target_cards_for_round(round: u32) -> usize {
+    match round {
+        1 => 2,
+        2 => 3,
+        3 => 4,
+        4 => 5,
+        5 => 6,
+        6 => 7,
+        7 => 8,
+        _ => 7,
+    }
+}
+
+/// Synthesizes a valid deterministic 3×3 board for one archetype bot within `catalog` and `round`'s
+/// unlocked shop tier. Works with ANY custom/rotated catalog (never panics on missing starter IDs).
+fn synthesize_archetype_board(
+    catalog: &GridCatalog,
+    pool_version: &str,
+    round: u32,
+    archetype_name: &str,
+    preferred_ids: &[&str],
+    seed: u64,
+) -> GridBoardSnapshot {
+    let max_tier = unlocked_shop_tier(round);
+    let eligible: Vec<&GridCardDef> = catalog
+        .shop_cards()
+        .into_iter()
+        .filter(|c| c.tier <= max_tier)
+        .collect();
+    let preferred: Vec<&GridCardDef> = preferred_ids
+        .iter()
+        .filter_map(|id| catalog.card(id))
+        .filter(|c| !c.is_token && c.tier <= max_tier)
+        .collect();
+
+    let count = target_cards_for_round(round).min(GRID_SLOTS);
+    let mut rng = splitmix64(
+        seed ^ hash_str(pool_version)
+            ^ hash_str(archetype_name)
+            ^ u64::from(round).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+    );
+
+    let mut slots: GridBoardInput = Default::default();
+    let mut slot_order: Vec<usize> = (0..GRID_SLOTS).collect();
+    for i in (1..slot_order.len()).rev() {
+        rng = splitmix64(rng);
+        let j = (rng as usize) % (i + 1);
+        slot_order.swap(i, j);
+    }
+
+    for &slot in slot_order.iter().take(count) {
+        rng = splitmix64(rng);
+        let pool = if !preferred.is_empty() && (rng % 10) < 8 {
+            &preferred
+        } else {
+            &eligible
+        };
+        if pool.is_empty() {
+            break;
+        }
+        rng = splitmix64(rng);
+        let def = pool[(rng as usize) % pool.len()];
+        rng = splitmix64(rng);
+        let golden = round >= 5 && rng.is_multiple_of(5);
+        slots[slot] = Some(GridSlotInput {
+            card_id: def.id.clone(),
+            golden,
+            warded: false,
+        });
+    }
+
+    GridBoardSnapshot {
+        round,
+        pool_version: pool_version.to_string(),
+        slots,
+        player_tag: format!("Bot:{archetype_name}"),
+    }
+}
+
+/// Generates all 6 deterministic archetype bot ghosts for `(pool_version, round)` (`1..=7`),
+/// used to auto-seed fresh rotations (`< 20` player ghosts).
+pub fn seeded_archetype_ghosts(
+    catalog: &GridCatalog,
+    pool_version: &str,
+    round: u32,
+) -> Vec<GhostRecord> {
+    let r = round.clamp(1, MAX_ROUNDS - 1);
+    ARCHETYPE_BOTS
+        .iter()
+        .enumerate()
+        .map(|(idx, &(name, prefs))| {
+            let board = synthesize_archetype_board(
+                catalog,
+                pool_version,
+                r,
+                name,
+                prefs,
+                0x5EED_B070 ^ (idx as u64),
+            );
+            GhostRecord {
+                ghost_id: format!("bot-{pool_version}-r{r}-{}", name.to_ascii_lowercase()),
+                round: r,
+                pool_version: pool_version.to_string(),
+                player_tag: board.player_tag.clone(),
+                board,
+                source: GhostSource::SeededBot,
+            }
+        })
+        .collect()
+}
+
+/// Deterministic blind same-round bot ghost for Rounds 1–7 (used for offline fallback or sparse pools).
+pub fn seeded_ghost_for_round(
+    catalog: &GridCatalog,
+    pool_version: &str,
+    round: u32,
+    seed: u64,
+) -> GhostRecord {
+    let ghosts = seeded_archetype_ghosts(catalog, pool_version, round);
+    ghosts[(seed as usize) % ghosts.len()].clone()
+}
+
+fn try_build_preset_grid(
+    catalog: &GridCatalog,
+    pool_version: &str,
     round: u32,
     player_tag: &str,
-    lane_specs: [&[(&str, bool)]; LANES],
-) -> Option<PlayerBoardSnapshot> {
-    let mut lanes: [Vec<SnapshotCard>; LANES] = Default::default();
-    let mut budget = 0u32;
-    for (lane_idx, specs) in lane_specs.iter().enumerate() {
-        for &(card_id, awoken) in *specs {
-            let def = catalog.card(card_id)?;
-            budget += def.budget_cost();
-            lanes[lane_idx].push(SnapshotCard {
-                card_id: def.id.clone(),
-                awoken,
-            });
+    entries: &[(usize, &str, bool)],
+) -> Option<GridBoardSnapshot> {
+    let max_tier = unlocked_shop_tier(round);
+    let mut slots: GridBoardInput = Default::default();
+    for &(idx, id, golden) in entries {
+        if idx >= GRID_SLOTS {
+            return None;
         }
+        let def = catalog.card(id)?;
+        if def.is_token || def.tier > max_tier {
+            return None;
+        }
+        slots[idx] = Some(GridSlotInput {
+            card_id: def.id.clone(),
+            golden,
+            warded: false,
+        });
     }
-    if budget == 0 || budget > tier_budget(round) {
-        return None;
-    }
-    Some(PlayerBoardSnapshot {
+    Some(GridBoardSnapshot {
         round,
-        lanes,
-        tier_budget_sum: budget,
+        pool_version: pool_version.to_string(),
+        slots,
         player_tag: player_tag.to_string(),
     })
 }
 
-/// Deterministic fallback board synthesizer that works with ANY valid [`CardCatalog`]
-/// (including expanded rosters from Slice 2 or minimal test catalogs).
-fn synthesize_catalog_board(
-    catalog: &CardCatalog,
-    round: u32,
-    player_tag: &str,
-    seed: u64,
-) -> PlayerBoardSnapshot {
-    let limit = tier_budget(round);
-    let mut rng = splitmix64(seed ^ u64::from(round).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-    let mut lanes: [Vec<SnapshotCard>; LANES] = Default::default();
-    let mut used = 0u32;
-
-    // Prefer cards up to effective shop tier, allowing fusions on late rounds (8+).
-    let max_tier = if round >= 8 {
-        4
-    } else {
-        catalog.effective_shop_tier(round)
-    };
-    let mut eligible: Vec<&crate::run::CatalogCard> = catalog
-        .cards
-        .iter()
-        .filter(|c| c.tier <= max_tier && (!c.is_fusion || round >= 8))
-        .collect();
-    if eligible.is_empty() {
-        eligible = catalog.cards.iter().collect();
-    }
-
-    // Fill deterministically within tier_budget(round).
-    let mut attempts = 0usize;
-    while used < limit && attempts < 24 && !eligible.is_empty() {
-        attempts += 1;
-        rng = splitmix64(rng);
-        let remaining = limit - used;
-        let fitting: Vec<_> = eligible
-            .iter()
-            .copied()
-            .filter(|c| c.budget_cost() <= remaining)
-            .collect();
-        if fitting.is_empty() {
-            break;
-        }
-        let card = fitting[(rng as usize) % fitting.len()];
-        rng = splitmix64(rng);
-        // Leave Lane 5 open on Round 12 for readable counterplay when possible.
-        let lane_cap = if round == MAX_ROUNDS {
-            LANES - 1
-        } else {
-            LANES
-        };
-        let lane = (rng as usize) % lane_cap;
-        let awoken = round >= 6 && !card.is_fusion && (rng & 3 == 0);
-        lanes[lane].push(SnapshotCard {
-            card_id: card.id.clone(),
-            awoken,
-        });
-        used += card.budget_cost();
-    }
-
-    PlayerBoardSnapshot {
-        round,
-        lanes,
-        tier_budget_sum: used,
-        player_tag: player_tag.to_string(),
-    }
-}
-
-fn splitmix64(mut x: u64) -> u64 {
-    x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    x ^ (x >> 31)
-}
-
-/// Builds the seeded Day-0 Daily Champion for `day_key` (budget `12★`, Round 12).
-/// Matches `pure_mode::daily_champion` ("Archon Mira") whenever Slice #28 starter cards exist in
-/// `catalog` (`1+3 + 3 + 1+4 = 12★`, leaving Lanes 4–5 open as readable counter angles),
-/// and falls back to a deterministic catalog-synthesized 12★ board for custom catalogs.
+/// Builds the seeded Day-0 Daily Champion ("Archon Mira") for `(day_key, pool_version)` on Round 8.
+/// Leaves clean counter angles on the 3×3 grid so counter-built Round 8 boards can deterministically
+/// defeat it, and falls back to a deterministic catalog-synthesized board for custom catalogs.
 pub fn seeded_daily_champion(
-    catalog: &CardCatalog,
+    catalog: &GridCatalog,
+    pool_version: &str,
     day_key: &str,
     crowned_at_unix: i64,
 ) -> ChampionRecord {
-    let board = try_build_preset_board(
+    let board = try_build_preset_grid(
         catalog,
+        pool_version,
         MAX_ROUNDS,
         "Archon Mira",
-        [
-            &[("Squire", true), ("Pack Leader", false)],
-            &[("Runeguard", false)],
-            &[("Hexer", true), ("Soulwarden", false)],
-            &[],
-            &[],
+        &[
+            (0, "pyromancer", false),
+            (1, "bastion", false),
+            (4, "sun_idol", true),
+            (5, "vampire", false),
+            (7, "aegis_pulse", false),
         ],
     )
     .unwrap_or_else(|| {
-        synthesize_catalog_board(catalog, MAX_ROUNDS, "Archon Mira", 0xA12E_DA11_u64)
+        let mut b = synthesize_archetype_board(
+            catalog,
+            pool_version,
+            MAX_ROUNDS,
+            "ChampionCounter",
+            ARCHETYPE_BOTS[5].1,
+            0xA12E_DA11,
+        );
+        b.player_tag = "Archon Mira".to_string();
+        b
     });
 
     ChampionRecord {
         day_key: day_key.to_string(),
-        champion_id: format!("champ-{day_key}-seed0"),
+        pool_version: pool_version.to_string(),
+        champion_id: format!("champ-{day_key}-{pool_version}-seed0"),
         player_tag: board.player_tag.clone(),
         board,
         crowned_at_unix,
         is_seeded_default: true,
         reign_record: "Seeded Day-0 Champion · Locked 24h".to_string(),
-    }
-}
-
-type LanePreset = [&'static [(&'static str, bool)]; LANES];
-
-/// Deterministic blind same-round bot ghost for Rounds 1–11 (used when SQLite pool is sparse or
-/// when running offline). Always respects `tier_budget(round)`.
-pub fn seeded_ghost_for_round(catalog: &CardCatalog, round: u32, seed: u64) -> GhostRecord {
-    let r = round.clamp(1, MAX_ROUNDS - 1);
-    let preset: Option<(&str, LanePreset)> = match (r, seed % 2) {
-        (1, 0) => Some((
-            "Squire Orin",
-            [&[("Knight", false)], &[], &[("Archer", false)], &[], &[]],
-        )),
-        (1, _) => Some((
-            "Novice Fenn",
-            [
-                &[("Dragon Egg", false)],
-                &[],
-                &[],
-                &[("Dual Wielder", false)],
-                &[],
-            ],
-        )),
-        (2, 0) => Some((
-            "Scout Vex",
-            [
-                &[("Squire", false), ("Dual Wielder", false)],
-                &[],
-                &[("Hexer", false)],
-                &[],
-                &[],
-            ],
-        )),
-        (2, _) => Some((
-            "Spearhead Lyn",
-            [
-                &[("Knight", false), ("Archer", false)],
-                &[],
-                &[("Druid", false)],
-                &[],
-                &[],
-            ],
-        )),
-        (3, 0) => Some((
-            "Warden Talia",
-            [
-                &[("Druid", false), ("Dual Wielder", false)],
-                &[],
-                &[("Captain", false)],
-                &[],
-                &[],
-            ],
-        )),
-        (3, _) => Some((
-            "Ash Stalker",
-            [
-                &[("Archer", false)],
-                &[("Reaper", false)],
-                &[],
-                &[("Cultist", false)],
-                &[],
-            ],
-        )),
-        (4, _) => Some((
-            "Houndmaster",
-            [
-                &[("Cultist", false), ("Dragon Egg", false)],
-                &[("Beastmaster", false)],
-                &[("Archer", false)],
-                &[],
-                &[],
-            ],
-        )),
-        (5, _) => Some((
-            "Crypt Keeper",
-            [
-                &[("Knight", false)],
-                &[("Necromancer", false)],
-                &[("Reaper", false)],
-                &[],
-                &[("Dual Wielder", false)],
-            ],
-        )),
-        (6, _) => Some((
-            "Mirror Mage",
-            [
-                &[("Knight", true), ("Archer", false)],
-                &[("Mimic", false)],
-                &[("Bannerman", false)],
-                &[("Druid", false)],
-                &[],
-            ],
-        )),
-        (7, _) => Some((
-            "Dusk Legion",
-            [
-                &[("Squire", false), ("Paladin", false)],
-                &[("Reaper", false)],
-                &[("Hexer", false)],
-                &[("Dual Wielder", true)],
-                &[],
-            ],
-        )),
-        (8, _) => Some((
-            "Alpha Caller",
-            [
-                &[("Cultist", false), ("Beastmaster", true)],
-                &[("Vanguard", false)],
-                &[("Squire", false)],
-                &[("Treant", false)],
-                &[],
-            ],
-        )),
-        (9, _) => Some((
-            "Iron Reliquary",
-            [
-                &[("Knight", true), ("Pack Leader", false)],
-                &[("Thornblade", false)],
-                &[("Enchanter", false)],
-                &[("Archer", true)],
-                &[],
-            ],
-        )),
-        (10, _) => Some((
-            "Pale Choir",
-            [
-                &[("Knight", true), ("Vanguard", false)],
-                &[("Vampire", false)],
-                &[("Cultist", false), ("Lich", false)],
-                &[("Dual Wielder", true)],
-                &[],
-            ],
-        )),
-        _ => Some((
-            "Gatekeeper Sol",
-            [
-                &[("Squire", true), ("Battle Mage", false)],
-                &[("Runeguard", false)],
-                &[("Doombringer", false)],
-                &[("Hexer", true)],
-                &[],
-            ],
-        )),
-    };
-
-    let board = preset
-        .and_then(|(tag, lanes)| try_build_preset_board(catalog, r, tag, lanes))
-        .unwrap_or_else(|| {
-            let tag = format!("Ghost Bot R{r}");
-            synthesize_catalog_board(catalog, r, &tag, seed ^ 0x5EED_6057)
-        });
-
-    GhostRecord {
-        ghost_id: format!("seed-r{r}-{}", seed % 2),
-        round: r,
-        player_tag: board.player_tag.clone(),
-        board,
-        source: GhostSource::SeededFallback,
     }
 }

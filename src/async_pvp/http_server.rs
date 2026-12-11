@@ -2,11 +2,11 @@
 //!
 //! Endpoints:
 //! - `GET  /health`
-//! - `GET  /champion` (`?day_key=YYYY-MM-DD` or `?champion_id=...`)
+//! - `GET  /champion` (`?day_key=YYYY-MM-DD&pool_version=...` or `?champion_id=...`)
 //! - `POST /ghosts`
-//! - `GET  /ghosts?round=R[&budget=B][&exclude_player=...][&exclude_run=...][&seed=S]`
+//! - `GET  /ghosts?round=R[&pool_version=...][&cards=N][&exclude_player=...][&exclude_run=...][&seed=S]`
 //! - `POST /crown`
-//! - `GET  /contenders` (`?day_key=YYYY-MM-DD`)
+//! - `GET  /contenders` (`?day_key=YYYY-MM-DD[&pool_version=...]`)
 //! - `POST /admin/coronate`
 
 use std::collections::HashMap;
@@ -136,9 +136,10 @@ fn handle_request(mut req: Request, service: &AsyncPvpService) {
         (Method::Get, "/health") => service.health().and_then(|v| ok_json(200, &v)),
         (Method::Get, "/champion") => {
             let day_key = query.get("day_key").map(String::as_str);
+            let pool_version = query.get("pool_version").map(String::as_str);
             let champion_id = query.get("champion_id").map(String::as_str);
             service
-                .get_champion(day_key, champion_id)
+                .get_champion(day_key, pool_version, champion_id)
                 .and_then(|v| ok_json(200, &v))
         }
         (Method::Post, "/ghosts") => read_json_body::<SubmitGhostRequest>(&mut req)
@@ -146,11 +147,19 @@ fn handle_request(mut req: Request, service: &AsyncPvpService) {
             .and_then(|v| ok_json(201, &v)),
         (Method::Get, "/ghosts") => parse_u32_param(&query, "round")
             .and_then(|round| {
-                let budget = parse_opt_u32_param(&query, "budget")?;
+                let pool_version = query.get("pool_version").map(String::as_str);
+                let target_cards = parse_opt_usize_param(&query, "cards")?;
                 let seed = parse_opt_u64_param(&query, "seed")?.unwrap_or(0);
                 let exclude_player = query.get("exclude_player").map(String::as_str);
                 let exclude_run = query.get("exclude_run").map(String::as_str);
-                service.fetch_ghost(round, budget, exclude_player, exclude_run, seed)
+                service.fetch_ghost(
+                    round,
+                    pool_version,
+                    target_cards,
+                    exclude_player,
+                    exclude_run,
+                    seed,
+                )
             })
             .and_then(|v| ok_json(200, &v)),
         (Method::Post, "/crown") => read_json_body::<CrownSubmitRequest>(&mut req)
@@ -158,8 +167,9 @@ fn handle_request(mut req: Request, service: &AsyncPvpService) {
             .and_then(|v| ok_json(200, &v)),
         (Method::Get, "/contenders") => {
             let day_key = query.get("day_key").map(String::as_str);
+            let pool_version = query.get("pool_version").map(String::as_str);
             service
-                .get_contenders(day_key)
+                .get_contenders(day_key, pool_version)
                 .and_then(|v| ok_json(200, &v))
         }
         (Method::Post, "/admin/coronate") => read_json_body::<CoronationRequest>(&mut req)
@@ -197,9 +207,12 @@ fn error_status_code(err: &AsyncPvpError) -> u16 {
     match err {
         AsyncPvpError::InvalidRound { .. }
         | AsyncPvpError::EmptyBoard
+        | AsyncPvpError::EmptyPoolVersion
+        | AsyncPvpError::UnknownPoolVersion(_)
         | AsyncPvpError::UnknownCard(_)
-        | AsyncPvpError::OverTierBudget { .. }
-        | AsyncPvpError::BudgetMismatch { .. }
+        | AsyncPvpError::TokenCardDisallowed(_)
+        | AsyncPvpError::CardTierLocked { .. }
+        | AsyncPvpError::PoolVersionMismatch { .. }
         | AsyncPvpError::InvalidDayKey(_)
         | AsyncPvpError::ChampionMismatch { .. }
         | AsyncPvpError::BadRequest(_) => 400,
@@ -262,13 +275,13 @@ fn parse_u32_param(query: &HashMap<String, String>, name: &str) -> Result<u32, A
         .map_err(|_| AsyncPvpError::BadRequest(format!("invalid integer for '{name}': '{raw}'")))
 }
 
-fn parse_opt_u32_param(
+fn parse_opt_usize_param(
     query: &HashMap<String, String>,
     name: &str,
-) -> Result<Option<u32>, AsyncPvpError> {
+) -> Result<Option<usize>, AsyncPvpError> {
     match query.get(name) {
         None => Ok(None),
-        Some(raw) => raw.parse::<u32>().map(Some).map_err(|_| {
+        Some(raw) => raw.parse::<usize>().map(Some).map_err(|_| {
             AsyncPvpError::BadRequest(format!("invalid integer for '{name}': '{raw}'"))
         }),
     }

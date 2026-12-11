@@ -693,6 +693,15 @@ impl<'a> BattleState<'a> {
                     }
                 }
                 expansion_succeeded = Some(copied_any);
+            } else if expansion_succeeded == Some(true)
+                && matches!(
+                    &clause.condition,
+                    Condition::Not(inner) if matches!(inner.as_ref(), Condition::IfPreviousSucceeded)
+                )
+            {
+                // CopyRevealedOpposite succeeded: omit its fallback clause so a copied Phase-2
+                // clause failing (e.g., copied Blood Altar with empty Below) never triggers Mimic's
+                // "else deal 3/6 dmg" fallback.
             } else {
                 expanded.push(clause.clone());
             }
