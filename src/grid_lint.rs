@@ -851,10 +851,13 @@ pub fn run_golden_comparison_fixture(
                     (8, slot_in(golden)),
                 ])
             };
-            let b = simulate(catalog, &mk(false), &empty);
-            let g = simulate(catalog, &mk(true), &empty);
+            // Give opponent a Golden Sun Idol in Center (+15 Shield) so Base doesn't saturate at 0 HP
+            // and Golden's strictly higher damage + healing is cleanly observable.
+            let tank = board_with(&[(4, GridSlotInput::golden("sun_idol"))]);
+            let b = simulate(catalog, &mk(false), &tank);
+            let g = simulate(catalog, &mk(true), &tank);
             if g.final_vitals[1].hp < b.final_vitals[1].hp {
-                return Ok("soul_furnace: Golden burns 4 Skeletons (16 dmg) > Base 3 (9 dmg)".into());
+                return Ok("soul_furnace: Golden burns 4 Skeletons (8 + 20 dmg) > Base 3 (5 + 12 dmg)".into());
             }
         }
         "lich" => {

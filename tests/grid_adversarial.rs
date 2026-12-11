@@ -106,7 +106,7 @@ fn war_horn_into_golden_payoffs_never_two_card_ko_from_zero_shield() {
         assert_eq!(t_hermit.final_vitals[1].hp, START_HP - 22);
 
         // 3. War Horn -> Golden Aegis Pulse (from 0 starting Shield):
-        //    Base War Horn (0 SH): Golden Aegis +4 -> 4 dmg, Base Echo -> 4 dmg = 8 dmg (< 25)
+        //    Base War Horn (+3 SH): Golden Aegis +4 -> 7 dmg, Base Echo -> 7 dmg = 14 dmg (< 25)
         //    Golden War Horn (+8 SH): Golden Aegis +4 -> 12 dmg, Base Echo -> 12 dmg = 24 dmg (< 25!)
         let aegis_board = board_with(&[
             (0, horn.clone()),
@@ -118,11 +118,11 @@ fn war_horn_into_golden_payoffs_never_two_card_ko_from_zero_shield() {
             "War Horn (golden={horn_golden}) -> Golden Aegis Pulse must NOT KO from 0 Shield (hp={})",
             t_aegis.final_vitals[1].hp
         );
-        let expected_aegis_dmg = if horn_golden { 24 } else { 8 };
+        let expected_aegis_dmg = if horn_golden { 24 } else { 14 };
         assert_eq!(t_aegis.final_vitals[1].hp, START_HP - expected_aegis_dmg);
 
         // 4. War Horn -> Golden Blood Altar (with sacrifice below):
-        //    Primary destroys below -> 14 dmg; Base Echo has no card below -> 0 dmg = 14 dmg (< 25!)
+        //    Primary destroys below -> 12 dmg; Base Echo has no card below -> 0 dmg = 12 dmg (< 25!)
         let altar_board = board_with(&[
             (0, horn.clone()),
             (4, GridSlotInput::golden("blood_altar")),
@@ -134,7 +134,7 @@ fn war_horn_into_golden_payoffs_never_two_card_ko_from_zero_shield() {
             "War Horn (golden={horn_golden}) -> Golden Blood Altar must NOT KO from 0 Shield (hp={})",
             t_altar.final_vitals[1].hp
         );
-        assert_eq!(t_altar.final_vitals[1].hp, START_HP - 14);
+        assert_eq!(t_altar.final_vitals[1].hp, START_HP - 12);
     }
 }
 
@@ -206,13 +206,13 @@ fn golden_necromancer_plus_soul_furnace_ignores_friendly_ward_and_friendly_trap(
         .count();
     assert_eq!(remaining, 0, "all 4 friendly Warded Skeletons destroyed by Golden Soul Furnace");
 
-    // 2. Base Soul Furnace destroys 3 of 4 friendly Warded Skeletons -> 12 + 9 = 21 dmg, 1 Skeleton left.
+    // 2. Base Soul Furnace destroys 3 of 4 friendly Warded Skeletons -> 8 (Necro) + 12 (Skels) + 5 + 12 (Furnace) -> KO, 1 Skeleton left.
     let you_base = board_with(&[
         (4, GridSlotInput::golden("necromancer")),
         (8, GridSlotInput::base("soul_furnace")),
     ]);
     let t_base = simulate(&cat, &you_base, &empty);
-    assert_eq!(t_base.final_vitals[1].hp, START_HP - 21);
+    assert_eq!(t_base.final_vitals[1].hp, 0);
     let remaining_base = t_base.final_grids[0]
         .iter()
         .flatten()
@@ -228,7 +228,7 @@ fn golden_necromancer_plus_soul_furnace_ignores_friendly_ward_and_friendly_trap(
     ]);
     let t_trap = simulate(&cat, &altar_trap, &empty);
     assert_eq!(t_trap.final_vitals[0].hp, START_HP, "friendly Trap must never deal self-dmg");
-    assert_eq!(t_trap.final_vitals[1].hp, START_HP - 14);
+    assert_eq!(t_trap.final_vitals[1].hp, START_HP - 12);
     assert!(t_trap.final_grids[0][4].is_none());
 }
 
@@ -262,7 +262,7 @@ fn purifier_at_lethal_poison_saves_controller_from_poison_tick() {
     );
     assert_eq!(trace.final_vitals[0].hp, 6);
     assert_eq!(trace.final_vitals[0].poison, 0);
-    assert_eq!(trace.final_vitals[0].shield, 3 + (3 + 2 * 8));
+    assert_eq!(trace.final_vitals[0].shield, 5 + (4 + 8));
 
     // Golden Purifier additionally transfers half cleansed Poison (4) to foe!
     let you_gold = board_with(&[

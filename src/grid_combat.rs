@@ -992,22 +992,40 @@ impl<'a> BattleState<'a> {
             }
         }
 
-        let mut already_destroyed_slots: HashSet<(usize, usize)> = HashSet::new();
+        // Credit every actor that simultaneously qualified to destroy `(t_side, t_slot)`,
+        // then remove each unique slot once and push graveyard entries in deterministic
+        // slot order (`0..GRID_SLOTS`) so graveyard top is 100% seat-independent for `Lich`.
+        let mut destroyed_by_side: [Vec<(usize, GraveyardEntry)>; 2] = [Vec::new(), Vec::new()];
+        let mut removed_slots: HashSet<(usize, usize)> = HashSet::new();
         for (actor_side, t_side, t_slot) in to_destroy {
-            if !already_destroyed_slots.insert((t_side, t_slot)) {
-                continue;
-            }
-            if let Some(removed) = self.grids[t_side][t_slot].take() {
-                destroyed_uids.insert(removed.uid);
-                // Enters PairSnapshot controller's graveyard (t_side == PairSnapshot controller).
-                self.graveyards[t_side].push(GraveyardEntry {
-                    card_id: removed.card_id,
-                    golden: removed.golden,
-                });
-                if let Some(a) = &mut actors[actor_side] {
-                    a.destroyed_count += 1;
-                    a.phase2_succeeded = Some(true);
+            let slot_removed_now = if removed_slots.insert((t_side, t_slot)) {
+                if let Some(removed) = self.grids[t_side][t_slot].take() {
+                    destroyed_uids.insert(removed.uid);
+                    destroyed_by_side[t_side].push((
+                        t_slot,
+                        GraveyardEntry {
+                            card_id: removed.card_id,
+                            golden: removed.golden,
+                        },
+                    ));
+                    true
+                } else {
+                    false
                 }
+            } else {
+                true
+            };
+            if slot_removed_now
+                && let Some(a) = &mut actors[actor_side]
+            {
+                a.destroyed_count += 1;
+                a.phase2_succeeded = Some(true);
+            }
+        }
+        for (t_side, entries) in destroyed_by_side.iter_mut().enumerate() {
+            entries.sort_by_key(|(slot, _)| *slot);
+            for (_, entry) in entries.drain(..) {
+                self.graveyards[t_side].push(entry);
             }
         }
 
@@ -2347,10 +2365,10 @@ mod tests {
         let cat = synthetic_catalog();
 
         // Pair 1: Enemy applies 8 Poison to You (does NOT tick in Pair 1).
-        // Pair 2: You reveal Thorn Wall (+4 Shield, cleanse 2 Poison -> surviving_old = 6).
+        // Pair 2: You reveal Thorn Wall (+3 Shield, cleanse 2 Poison -> surviving_old = 6).
         // Ticking reveal: You take 6 Poison damage (ignoring Shield!), decay 6 - ceil(6/2) = 3.
         // End-of-cascade final tick: You take 3 Poison damage, decay 3 - ceil(3/2) = 1.
-        // Total HP lost by You = 6 + 3 = 9 -> 16 HP, 4 Shield untouched, 1 Poison left.
+        // Total HP lost by You = 6 + 3 = 9 -> 16 HP, 8 Shield untouched (5 Sun Idol + 3 Thorn Wall), 1 Poison left.
         let you = board_with(&[
             (0, GridSlotInput::base("sun_idol")),
             (1, GridSlotInput::base("thorn_wall")),
@@ -2358,7 +2376,7 @@ mod tests {
         let enemy = board_with(&[(0, GridSlotInput::base("synth_mega_poison"))]);
         let trace = simulate(&cat, &you, &enemy);
         assert_eq!(trace.final_vitals[0].hp, START_HP - 9, "6 (Pair 2) + 3 (Final) = 9 Poison dmg");
-        assert_eq!(trace.final_vitals[0].shield, 7, "Poison ignores Shield (3 Sun Idol + 4 Thorn Wall)");
+        assert_eq!(trace.final_vitals[0].shield, 9, "Poison ignores Shield (5 Sun Idol + 4 synthetic Thorn Wall)");
         assert_eq!(trace.final_vitals[0].poison, 1, "8 - 2 = 6 -> 3 -> 1");
 
         // Non-ticking Poison cleanse on War Horn Echo:
@@ -2384,13 +2402,13 @@ mod tests {
         let cat = synthetic_catalog();
 
         // Aligned Pair 1: You Assassin (slot 0) vs Enemy FaceDown Mirror Trap (slot 0).
-        // Pre-Phase-1 Trap classification cancels Enemy Mirror Trap's OnReveal (+3 Shield),
-        // blocks Assassin's Destroy, and deals 6 Trap damage to You!
+        // Pre-Phase-1 Trap classification cancels Enemy Mirror Trap's OnReveal (+5 Shield & 2 dmg),
+        // blocks Assassin's Destroy, and deals 7 Trap damage to You!
         let you = board_with(&[(0, GridSlotInput::base("assassin"))]);
         let enemy = board_with(&[(0, GridSlotInput::base("mirror_trap"))]);
         let trace = simulate(&cat, &you, &enemy);
         assert_eq!(trace.final_vitals[1].shield, 0, "sprung Mirror Trap must NEVER gain Reveal Shield");
-        assert_eq!(trace.final_vitals[0].hp, START_HP - 6, "Mirror Trap deals 6 dmg");
+        assert_eq!(trace.final_vitals[0].hp, START_HP - 7, "Mirror Trap deals 7 dmg");
         assert!(trace.final_grids[1][0].is_some(), "Mirror Trap survived blocked Destroy");
         assert_eq!(
             trace.final_grids[1][0].as_ref().unwrap().face,
@@ -2398,12 +2416,12 @@ mod tests {
             "Base Mirror Trap flips Revealed"
         );
 
-        // Golden Mirror Trap re-hides once (Phase 2g) and deals 11!
+        // Golden Mirror Trap re-hides once (Phase 2g) and deals 12!
         let enemy_gold = board_with(&[(0, GridSlotInput::golden("mirror_trap"))]);
         let trace_g = simulate(&cat, &you, &enemy_gold);
-        // After Pair 1, Golden Mirror Trap re-hid FaceDown, so Pair 2 sweeps it cleanly (+7 Shield)!
-        assert_eq!(trace_g.final_vitals[0].hp, START_HP - 11);
-        assert_eq!(trace_g.final_vitals[1].shield, 7, "re-hidden Golden Trap reveals on Pair 2 for +7 SH");
+        // After Pair 1, Golden Mirror Trap re-hid FaceDown, so Pair 2 sweeps it cleanly (+9 Shield & 5 dmg)!
+        assert_eq!(trace_g.final_vitals[0].hp, START_HP - 12 - 5);
+        assert_eq!(trace_g.final_vitals[1].shield, 9, "re-hidden Golden Trap reveals on Pair 2 for +9 SH");
     }
 
     #[test]
@@ -2469,9 +2487,8 @@ mod tests {
     fn no_copy_and_no_resurrect_tags_are_enforced() {
         let cat = synthetic_catalog();
 
-        // 1. Mimic opposite Revealed Mimic (no_copy = true) falls back to 3 dmg instead of copying.
-        // Offset placement: Enemy Mimic at slot 0, You filler at slot 0? No, Mimic copies opposite slot 4:
-        // Pair 1: Enemy reveals Mimic at slot 4 (3 dmg), You reveal Sun Idol at slot 0 (+3 SH).
+        // 1. Mimic opposite Revealed Mimic (no_copy = true) falls back to 3 dmg (synthetic Mimic) instead of copying.
+        // Pair 1: Enemy reveals Mimic at slot 4 (3 dmg), You reveal Sun Idol at slot 0 (+5 SH).
         // Pair 2: You reveal Mimic at slot 4 opposite Enemy's Revealed Mimic -> no_copy prevents copy -> fallback 3 dmg!
         let you = board_with(&[
             (0, GridSlotInput::base("sun_idol")),
@@ -2530,10 +2547,10 @@ mod tests {
     fn spend_half_shield_runs_after_defense_in_phase_3c() {
         let cat = synthetic_catalog();
 
-        // Pair 1: You Sun Idol in Center (+6 SH), Enemy Sun Idol in slot 0 (+3 SH).
+        // Pair 1: You Sun Idol in Center (+9 SH), Enemy Sun Idol in slot 0 (+5 SH).
         // Pair 2: You Aegis Pulse (slot 8) vs Enemy Pyromancer in Corner (slot 2, 6 dmg).
-        // Aegis Pulse deals 6 dmg (snapshot Shield = 6) AND its 6 Shield defends Enemy's 6 dmg in Phase 3b
-        // (taking 0 HP dmg!), then Phase 3c spends half of remaining 0 Shield = 0.
+        // Aegis Pulse deals 9 dmg (snapshot Shield = 9) AND its 9 Shield defends Enemy's 6 dmg in Phase 3b
+        // (taking 0 HP dmg, 3 SH left!), then Phase 3c spends half of remaining 3 Shield (ceil(3/2)=2 -> 1 SH left).
         let you = board_with(&[
             (4, GridSlotInput::base("sun_idol")),
             (8, GridSlotInput::base("aegis_pulse")),
@@ -2544,7 +2561,8 @@ mod tests {
         ]);
         let trace = simulate(&cat, &you, &enemy);
         assert_eq!(trace.final_vitals[0].hp, START_HP, "Aegis Pulse Shield defended Pyromancer BEFORE Phase 3c debit");
-        assert_eq!(trace.final_vitals[1].hp, START_HP - 3, "Enemy had 3 Shield vs 6 Aegis Pulse dmg -> 3 HP lost");
+        assert_eq!(trace.final_vitals[0].shield, 1, "Phase 3c spent ceil(3/2)=2 of remaining 3 Shield");
+        assert_eq!(trace.final_vitals[1].hp, START_HP - 4, "Enemy had 5 Shield vs 9 Aegis Pulse dmg -> 4 HP lost");
     }
 
     #[test]
@@ -2564,10 +2582,47 @@ mod tests {
         assert_eq!(trace.frames[1].vitals[0].hp, START_HP);
         assert_eq!(trace.frames[1].vitals[1].hp, START_HP);
         assert_eq!(trace.frames[2].kind, FrameKind::Commit);
-        assert_eq!(trace.frames[2].vitals[1].hp, START_HP - 6 + 5); // Pyro 6, Vampire 5+5 (0 SH)
+        assert_eq!(trace.frames[2].vitals[1].hp, START_HP - 6 + 3); // Pyro 6, Vampire 3+3 (0 SH)
         // Pair 2 (1-sided You Sun Idol): Frame 3 = Commit immediately
         assert_eq!(trace.frames[3].kind, FrameKind::Commit);
         assert_eq!(trace.frames[3].active_side, Some(Side::You));
-        assert_eq!(trace.frames[3].vitals[0].shield, 6);
+        assert_eq!(trace.frames[3].vitals[0].shield, 9);
+    }
+
+    #[test]
+    fn simultaneous_hostile_and_friendly_destroy_preserves_seat_symmetry_and_graveyard_order() {
+        let cat = GridCatalog::starter();
+
+        // Case 1: Hostile Assassin destroys Enemy's slot 0 (Blood Altar) in the same Phase 2d where
+        // Enemy's Blood Altar destroys Enemy's slot 3 (Mimic); Lich later pops top of Enemy graveyard.
+        // Must produce identical mirrored results regardless of which side is seat 0 vs seat 1!
+        let a = board_with(&[(0, GridSlotInput::base("assassin"))]);
+        let b = board_with(&[
+            (0, GridSlotInput::base("blood_altar")),
+            (3, GridSlotInput::base("mimic")),
+            (7, GridSlotInput::base("lich")),
+        ]);
+        let ab = simulate(&cat, &a, &b);
+        let ba = simulate(&cat, &b, &a);
+        assert_eq!(ab.outcome.mirrored(), ba.outcome);
+        assert_eq!(ab.final_vitals[0], ba.final_vitals[1]);
+        assert_eq!(ab.final_vitals[1], ba.final_vitals[0]);
+        assert_eq!(ab.pairs_resolved, ba.pairs_resolved);
+        assert_eq!(ab.frames.len(), ba.frames.len());
+
+        // Case 2: Hostile Assassin at slot 3 and Enemy's Blood Altar at slot 0 BOTH target Enemy's slot 3
+        // in the exact same Phase 2d — both must be credited symmetrically!
+        let c = board_with(&[(3, GridSlotInput::base("assassin"))]);
+        let d = board_with(&[
+            (0, GridSlotInput::base("blood_altar")),
+            (3, GridSlotInput::base("sun_idol")),
+        ]);
+        let cd = simulate(&cat, &c, &d);
+        let dc = simulate(&cat, &d, &c);
+        assert_eq!(cd.outcome.mirrored(), dc.outcome);
+        assert_eq!(cd.final_vitals[0], dc.final_vitals[1]);
+        assert_eq!(cd.final_vitals[1], dc.final_vitals[0]);
+        assert_eq!(cd.pairs_resolved, dc.pairs_resolved);
+        assert_eq!(cd.frames.len(), dc.frames.len());
     }
 }
