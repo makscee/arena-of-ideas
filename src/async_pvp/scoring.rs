@@ -1,82 +1,38 @@
-//! Deterministic Crown Fight verification & round-robin Contender Pool ranking using Slice 3's
-//! Pure Mode battle engine (`fight_pure_with_config`).
+//! Deterministic Round 8 Crown Fight verification & pairwise round-robin Contender Pool ranking
+//! powered by the atomic 6-phase 3×3 combat engine (`crate::grid_combat::simulate`).
 
-use crate::battle::{Battle, BattleEvent, Outcome, PureConfig, Side, fight_pure_with_config};
-use crate::run::CardCatalog;
+use crate::grid_cards::GridCatalog;
+use crate::grid_combat::{BattleOutcome, simulate};
 
-use super::protocol::{AsyncPvpError, ContenderRecord, PlayerBoardSnapshot};
+use super::protocol::{AsyncPvpError, ContenderRecord, GridBoardSnapshot};
 
-/// Result of verifying a Round 12 board against a locked Daily Champion.
+/// Result of verifying a Round 8 board against a locked Daily Champion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CrownVerification {
-    pub outcome: Outcome,
-    pub battle_rounds: u32,
+    pub outcome: BattleOutcome,
+    pub pairs_resolved: usize,
     pub player_hp_remaining: i32,
     pub champion_hp_remaining: i32,
 }
 
 impl CrownVerification {
-    pub fn won(&self) -> bool {
-        self.outcome == Outcome::Victory
+    pub const fn won(&self) -> bool {
+        matches!(self.outcome, BattleOutcome::YouWin)
     }
 }
 
-/// Extracts final Battle HP for `(You, Enemy)` and rounds fought from a [`Battle`] trace.
-pub fn battle_summary(battle: &Battle, config: PureConfig) -> (u32, i32, i32) {
-    let mut rounds = 0u32;
-    let mut hp = [config.starting_battle_hp; 2];
-    for e in &battle.events {
-        match *e {
-            BattleEvent::RoundStart { round, .. } => rounds = round,
-            BattleEvent::FaceStrike {
-                defender, hp_after, ..
-            }
-            | BattleEvent::FatigueFace {
-                side: defender,
-                hp_after,
-                ..
-            }
-            | BattleEvent::PlayerDamaged {
-                side: defender,
-                hp_after,
-                ..
-            }
-            | BattleEvent::PlayerHealed {
-                side: defender,
-                hp_after,
-                ..
-            } => {
-                let idx = match defender {
-                    Side::You => 0,
-                    Side::Enemy => 1,
-                };
-                hp[idx] = hp_after;
-            }
-            BattleEvent::BattleEnd { round, .. } => rounds = rounds.max(round),
-            _ => {}
-        }
-    }
-    (rounds, hp[0], hp[1])
-}
-
-/// Verifies a challenger's Round 12 board against the locked Daily Champion using Slice 3's
-/// deterministic Pure Mode battle engine.
+/// Verifies a challenger's Round 8 board against the locked Daily Champion using `grid_combat::simulate`.
 pub fn verify_crown_victory(
-    catalog: &CardCatalog,
-    config: PureConfig,
-    challenger: &PlayerBoardSnapshot,
-    champion: &PlayerBoardSnapshot,
+    catalog: &GridCatalog,
+    challenger: &GridBoardSnapshot,
+    champion: &GridBoardSnapshot,
 ) -> Result<CrownVerification, AsyncPvpError> {
-    let you = challenger.to_stacked_team(catalog)?;
-    let enemy = champion.to_stacked_team(catalog)?;
-    let battle = fight_pure_with_config(&you, &enemy, config);
-    let (battle_rounds, player_hp_remaining, champion_hp_remaining) =
-        battle_summary(&battle, config);
+    let trace = simulate(catalog, &challenger.slots, &champion.slots);
     Ok(CrownVerification {
-        outcome: battle.outcome,
-        battle_rounds,
-        player_hp_remaining,
-        champion_hp_remaining,
+        outcome: trace.outcome,
+        pairs_resolved: trace.pairs_resolved,
+        player_hp_remaining: trace.final_vitals[0].hp,
+        champion_hp_remaining: trace.final_vitals[1].hp,
     })
 }
 
@@ -85,17 +41,16 @@ pub fn verify_crown_victory(
 pub struct ContenderInput {
     pub contender_id: String,
     pub day_key: String,
+    pub pool_version: String,
     pub player_tag: String,
-    pub board: PlayerBoardSnapshot,
+    pub board: GridBoardSnapshot,
     pub submitted_at_unix: i64,
 }
 
 /// Deterministically simulates pairwise round-robin matches among all contenders in the pool
-/// (home-and-away so first-mover parity is balanced) and ranks them by straightforward plain
-/// win count (with fewer losses, earlier submission, and contender ID as deterministic tiebreakers).
+/// (home-and-away) and ranks them by plain win count (fewer losses, earlier submission, ID tiebreak).
 pub fn rank_contenders(
-    catalog: &CardCatalog,
-    config: PureConfig,
+    catalog: &GridCatalog,
     contenders: &[ContenderInput],
 ) -> Result<Vec<ContenderRecord>, AsyncPvpError> {
     let n = contenders.len();
@@ -103,33 +58,27 @@ pub fn rank_contenders(
         return Ok(Vec::new());
     }
 
-    let mut teams = Vec::with_capacity(n);
-    for c in contenders {
-        teams.push(c.board.to_stacked_team(catalog)?);
-    }
-
     let mut wins = vec![0u32; n];
     let mut losses = vec![0u32; n];
     let mut draws = vec![0u32; n];
     let mut played = vec![0u32; n];
 
-    // Pairwise home-and-away round-robin so every contender plays 2 * (N - 1) balanced games.
     for i in 0..n {
         for j in (i + 1)..n {
             for (home, away) in [(i, j), (j, i)] {
-                let battle = fight_pure_with_config(&teams[home], &teams[away], config);
+                let trace = simulate(catalog, &contenders[home].board.slots, &contenders[away].board.slots);
                 played[home] += 1;
                 played[away] += 1;
-                match battle.outcome {
-                    Outcome::Victory => {
+                match trace.outcome {
+                    BattleOutcome::YouWin => {
                         wins[home] += 1;
                         losses[away] += 1;
                     }
-                    Outcome::Defeat => {
+                    BattleOutcome::EnemyWin => {
                         losses[home] += 1;
                         wins[away] += 1;
                     }
-                    Outcome::Draw => {
+                    BattleOutcome::Draw => {
                         draws[home] += 1;
                         draws[away] += 1;
                     }
@@ -140,7 +89,6 @@ pub fn rank_contenders(
 
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by(|&a, &b| {
-        // Plain win count descending, then fewer losses, then earlier submission, then ID.
         wins[b]
             .cmp(&wins[a])
             .then_with(|| losses[a].cmp(&losses[b]))
@@ -164,6 +112,7 @@ pub fn rank_contenders(
         ranked.push(ContenderRecord {
             contender_id: c.contender_id.clone(),
             day_key: c.day_key.clone(),
+            pool_version: c.pool_version.clone(),
             rank: pos + 1,
             player_tag: c.player_tag.clone(),
             board: c.board.clone(),

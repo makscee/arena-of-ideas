@@ -1,16 +1,22 @@
-//! Shared Async PvP wire schema, board snapshot validation, and UTC day-key helpers.
+//! Shared Async PvP wire schema, 3×3 `GridBoardSnapshot` validation, pool versioning,
+//! and UTC day-key helpers (`makscee/games#50` §5, Slice 2 `makscee/games#52`).
 //!
 //! Pure Rust, zero Bevy dependencies — consumed directly by `arena_server`, `AsyncArenaClient`,
-//! and Slice 6's Bevy tabletop integration.
+//! and the Bevy 3×3 tabletop.
 
 use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::battle::{LANES, Outcome, StackedTeam};
-use crate::run::{BoardSnapshot, CardCatalog, MAX_ROUNDS, RunError, SnapshotCard, tier_budget};
+use crate::grid_cards::GridCatalog;
+use crate::grid_combat::{BattleOutcome, GridBoardInput};
+use crate::grid_run::{GridRunState, MAX_ROUNDS, RunError, unlocked_shop_tier};
 
+/// Default active pool version for the 27-card 3×3 Flip-Reveal Chain Grid starter roster.
+pub const DEFAULT_POOL_VERSION: &str = "grid-v1";
+/// Fresh rotations with fewer than 20 player ghosts auto-seed deterministic archetype bot ghosts.
+pub const MIN_PLAYER_GHOSTS_FOR_ROTATION: usize = 20;
 /// Default player tag when none or blank is supplied.
 pub const DEFAULT_PLAYER_TAG: &str = "Wanderer";
 /// Maximum character length for a player tag/handle.
@@ -25,15 +31,19 @@ pub enum AsyncPvpError {
         max: u32,
     },
     EmptyBoard,
+    EmptyPoolVersion,
+    UnknownPoolVersion(String),
     UnknownCard(String),
-    OverTierBudget {
-        used: u32,
-        limit: u32,
+    TokenCardDisallowed(String),
+    CardTierLocked {
+        card_id: String,
+        card_tier: u8,
+        unlocked_tier: u8,
         round: u32,
     },
-    BudgetMismatch {
-        claimed: u32,
-        actual: u32,
+    PoolVersionMismatch {
+        expected: String,
+        got: String,
     },
     InvalidDayKey(String),
     ChampionMismatch {
@@ -53,20 +63,26 @@ impl fmt::Display for AsyncPvpError {
             AsyncPvpError::InvalidRound { round, min, max } => {
                 write!(f, "invalid round {round} (expected {min}..={max})")
             }
-            AsyncPvpError::EmptyBoard => write!(f, "board snapshot must contain at least one card"),
+            AsyncPvpError::EmptyBoard => write!(f, "3×3 board snapshot must contain at least one card"),
+            AsyncPvpError::EmptyPoolVersion => write!(f, "pool_version must be non-empty"),
+            AsyncPvpError::UnknownPoolVersion(v) => write!(f, "unknown pool_version '{v}'"),
             AsyncPvpError::UnknownCard(id) => write!(f, "unknown card '{id}'"),
-            AsyncPvpError::OverTierBudget { used, limit, round } => {
-                write!(
-                    f,
-                    "round {round} board uses {used}★, exceeding {limit}★ budget"
-                )
+            AsyncPvpError::TokenCardDisallowed(id) => {
+                write!(f, "non-shop token card '{id}' cannot be placed in a board snapshot")
             }
-            AsyncPvpError::BudgetMismatch { claimed, actual } => {
-                write!(
-                    f,
-                    "board tier_budget_sum ({claimed}★) does not match actual catalog sum ({actual}★)"
-                )
-            }
+            AsyncPvpError::CardTierLocked {
+                card_id,
+                card_tier,
+                unlocked_tier,
+                round,
+            } => write!(
+                f,
+                "card '{card_id}' (Tier {card_tier}) is locked on round {round} (max Tier {unlocked_tier})"
+            ),
+            AsyncPvpError::PoolVersionMismatch { expected, got } => write!(
+                f,
+                "pool_version mismatch: expected '{expected}', got '{got}'"
+            ),
             AsyncPvpError::InvalidDayKey(k) => {
                 write!(f, "invalid UTC day_key '{k}' (expected YYYY-MM-DD)")
             }
@@ -112,59 +128,58 @@ pub fn normalize_player_tag(raw: &str) -> String {
     }
 }
 
-/// Serializable Async PvP board snapshot: 5-lane stacks (`bottom → top`), card IDs, Awoken flags,
-/// round number, verified Tier Budget sum, and player tag/handle.
+/// Serializable 3×3 Async PvP board snapshot (`0..8`: TL, TM, TR, ML, CENTER, MR, BL, BM, BR),
+/// pinned to a `pool_version` and round (`1..=8`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlayerBoardSnapshot {
+pub struct GridBoardSnapshot {
     pub round: u32,
-    /// Bottom → top stacks per lane.
-    pub lanes: [Vec<SnapshotCard>; LANES],
-    /// Sum of base Tier Budget costs (`★`) across all cards on the board.
-    pub tier_budget_sum: u32,
+    pub pool_version: String,
+    pub slots: GridBoardInput,
     pub player_tag: String,
 }
 
-impl PlayerBoardSnapshot {
-    /// Builds a validated [`PlayerBoardSnapshot`] from Slice 3's [`BoardSnapshot`].
-    pub fn from_board_snapshot(
-        snapshot: &BoardSnapshot,
-        catalog: &CardCatalog,
+impl GridBoardSnapshot {
+    /// Builds a validated [`GridBoardSnapshot`] from an active [`GridRunState`].
+    pub fn from_run(
+        run: &GridRunState,
+        pool_version: impl Into<String>,
         player_tag: impl Into<String>,
     ) -> Result<Self, AsyncPvpError> {
-        let tier_budget_sum = snapshot.budget_used(catalog)?;
         let out = Self {
-            round: snapshot.round,
-            lanes: snapshot.lanes.clone(),
-            tier_budget_sum,
+            round: run.round,
+            pool_version: pool_version.into(),
+            slots: run.to_battle_input(),
             player_tag: normalize_player_tag(&player_tag.into()),
         };
-        out.validate_for_range(catalog, 1, MAX_ROUNDS)?;
-        Ok(out)
+        out.validate_for_range(&run.catalog, 1, MAX_ROUNDS)
     }
 
-    /// Converts back to Slice 3's [`BoardSnapshot`].
-    pub fn to_board_snapshot(&self) -> BoardSnapshot {
-        BoardSnapshot {
-            round: self.round,
-            lanes: self.lanes.clone(),
-        }
+    /// Builds a validated [`GridBoardSnapshot`] directly from a 3×3 [`GridBoardInput`].
+    pub fn from_slots(
+        round: u32,
+        pool_version: impl Into<String>,
+        slots: GridBoardInput,
+        catalog: &GridCatalog,
+        player_tag: impl Into<String>,
+    ) -> Result<Self, AsyncPvpError> {
+        let out = Self {
+            round,
+            pool_version: pool_version.into(),
+            slots,
+            player_tag: normalize_player_tag(&player_tag.into()),
+        };
+        out.validate_for_range(catalog, 1, MAX_ROUNDS)
     }
 
-    /// Converts all 5 lane stacks into Slice 3's [`StackedTeam`] for deterministic simulation.
-    pub fn to_stacked_team(&self, catalog: &CardCatalog) -> Result<StackedTeam, AsyncPvpError> {
-        Ok(self.to_board_snapshot().to_stacked_team(catalog)?)
-    }
-
-    /// Total number of cards across all 5 lanes.
+    /// Number of occupied slots on the 3×3 grid (`0..=9`).
     pub fn card_count(&self) -> usize {
-        self.lanes.iter().map(Vec::len).sum()
+        self.slots.iter().flatten().count()
     }
 
-    /// Validates card IDs, non-emptiness, round range, and Tier Budget compliance.
-    /// Returns a normalized copy with canonical `player_tag` and verified `tier_budget_sum`.
+    /// Validates round bounds, pool_version, non-emptiness, known non-token card IDs, and tier unlocks.
     pub fn validate_for_range(
         &self,
-        catalog: &CardCatalog,
+        catalog: &GridCatalog,
         min_round: u32,
         max_round: u32,
     ) -> Result<Self, AsyncPvpError> {
@@ -175,96 +190,100 @@ impl PlayerBoardSnapshot {
                 max: max_round,
             });
         }
+        let pv = self.pool_version.trim();
+        if pv.is_empty() {
+            return Err(AsyncPvpError::EmptyPoolVersion);
+        }
         if self.card_count() == 0 {
             return Err(AsyncPvpError::EmptyBoard);
         }
-        let actual = self.to_board_snapshot().budget_used(catalog)?;
-        if self.tier_budget_sum != 0 && self.tier_budget_sum != actual {
-            return Err(AsyncPvpError::BudgetMismatch {
-                claimed: self.tier_budget_sum,
-                actual,
-            });
-        }
-        let limit = tier_budget(self.round);
-        if actual > limit {
-            return Err(AsyncPvpError::OverTierBudget {
-                used: actual,
-                limit,
-                round: self.round,
-            });
+        let unlocked = unlocked_shop_tier(self.round);
+        for slot in self.slots.iter().flatten() {
+            let def = catalog
+                .card(&slot.card_id)
+                .ok_or_else(|| AsyncPvpError::UnknownCard(slot.card_id.clone()))?;
+            if def.is_token {
+                return Err(AsyncPvpError::TokenCardDisallowed(slot.card_id.clone()));
+            }
+            if def.tier > unlocked {
+                return Err(AsyncPvpError::CardTierLocked {
+                    card_id: slot.card_id.clone(),
+                    card_tier: def.tier.num(),
+                    unlocked_tier: unlocked.num(),
+                    round: self.round,
+                });
+            }
         }
         Ok(Self {
             round: self.round,
-            lanes: self.lanes.clone(),
-            tier_budget_sum: actual,
+            pool_version: pv.to_string(),
+            slots: self.slots.clone(),
             player_tag: normalize_player_tag(&self.player_tag),
         })
     }
 
-    /// Compact human-readable lane summary for HUD/Contender views.
-    pub fn summary(&self, catalog: &CardCatalog) -> String {
+    /// Compact human-readable 3×3 summary for HUD/Contender views.
+    pub fn summary(&self, catalog: &GridCatalog) -> String {
         let mut parts = Vec::new();
-        for (lane_idx, stack) in self.lanes.iter().enumerate() {
-            if stack.is_empty() {
+        for (idx, slot) in self.slots.iter().enumerate() {
+            let Some(c) = slot else {
                 continue;
-            }
-            let cards: Vec<String> = stack
-                .iter()
-                .map(|c| {
-                    let label = catalog
-                        .card(&c.card_id)
-                        .map_or(c.card_id.as_str(), |def| def.name.as_str());
-                    if c.awoken {
-                        format!("★{label}")
-                    } else {
-                        label.to_string()
-                    }
-                })
-                .collect();
-            parts.push(format!("L{}: {}", lane_idx + 1, cards.join("/")));
+            };
+            let label = catalog
+                .card(&c.card_id)
+                .map_or(c.card_id.as_str(), |d| d.name.as_str());
+            let prefix = if c.golden { "★" } else { "" };
+            let ward = if c.warded { "[W]" } else { "" };
+            parts.push(format!(
+                "{}:{prefix}{label}{ward}",
+                crate::grid_combat::slot_name(idx)
+            ));
         }
         parts.join(" · ")
     }
 }
 
-/// Origin of a matched R1–R11 ghost.
+/// Origin of a matched R1–R7 ghost.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GhostSource {
     PlayerPool,
-    SeededFallback,
+    SeededBot,
 }
 
-/// A blind same-round opponent ghost returned for Rounds 1–11.
+/// A blind same-round opponent ghost returned for Rounds 1–7 (strictly within `pool_version`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GhostRecord {
     pub ghost_id: String,
     pub round: u32,
+    pub pool_version: String,
     pub player_tag: String,
-    pub board: PlayerBoardSnapshot,
+    pub board: GridBoardSnapshot,
     pub source: GhostSource,
 }
 
-/// Locked 24h Daily Champion snapshot (inspectable from Round 1, faced on Round 12).
+/// Locked 24h Daily Champion snapshot (inspectable from Round 1, faced on Round 8).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChampionRecord {
     pub day_key: String,
+    pub pool_version: String,
     pub champion_id: String,
     pub player_tag: String,
-    pub board: PlayerBoardSnapshot,
+    pub board: GridBoardSnapshot,
     pub crowned_at_unix: i64,
     pub is_seeded_default: bool,
     pub reign_record: String,
 }
 
-/// A live Contender who defeated Today's Champion on Round 12.
+/// A live Contender who defeated Today's Champion on Round 8.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContenderRecord {
     pub contender_id: String,
     pub day_key: String,
+    pub pool_version: String,
     pub rank: usize,
     pub player_tag: String,
-    pub board: PlayerBoardSnapshot,
+    pub board: GridBoardSnapshot,
     pub wins: u32,
     pub losses: u32,
     pub draws: u32,
@@ -274,11 +293,13 @@ pub struct ContenderRecord {
     pub submitted_at_unix: i64,
 }
 
-/// Pinned run context captured on Round 1 so a run never switches Champion mid-run across midnight.
+/// Pinned run context captured at Round 1 start: pins `(pool_version, champion_id)` so rollover
+/// applies only to new runs (`makscee/games#50` §5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PinnedRunContext {
     pub run_id: String,
     pub day_key: String,
+    pub pool_version: String,
     pub champion_id: String,
     pub champion: ChampionRecord,
 }
@@ -291,6 +312,7 @@ pub struct PinnedRunContext {
 pub struct HealthResponse {
     pub status: String,
     pub day_key: String,
+    pub pool_version: String,
     pub catalog_cards: usize,
     pub champion_id: String,
 }
@@ -299,14 +321,15 @@ pub struct HealthResponse {
 pub struct SubmitGhostRequest {
     #[serde(default)]
     pub run_id: Option<String>,
-    pub board: PlayerBoardSnapshot,
+    pub board: GridBoardSnapshot,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubmitGhostResponse {
     pub ghost_id: String,
     pub round: u32,
-    pub tier_budget_sum: u32,
+    pub pool_version: String,
+    pub card_count: usize,
     pub stored: bool,
 }
 
@@ -314,6 +337,8 @@ pub struct SubmitGhostResponse {
 pub struct FetchGhostResponse {
     pub ghost: GhostRecord,
     pub pool_size: usize,
+    pub player_pool_size: usize,
+    pub auto_seeded_bots_active: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -326,20 +351,22 @@ pub struct ChampionResponse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CrownSubmitRequest {
     pub day_key: String,
+    pub pool_version: String,
     pub champion_id: String,
     #[serde(default)]
     pub run_id: Option<String>,
-    pub board: PlayerBoardSnapshot,
+    pub board: GridBoardSnapshot,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CrownSubmitResponse {
     pub accepted: bool,
-    pub battle_outcome: Outcome,
-    pub battle_rounds: u32,
+    pub battle_outcome: BattleOutcome,
+    pub pairs_resolved: usize,
     pub player_hp_remaining: i32,
     pub champion_hp_remaining: i32,
     pub day_key: String,
+    pub pool_version: String,
     pub champion_id: String,
     pub contender: Option<ContenderRecord>,
     pub champion_beaten_today: bool,
@@ -350,6 +377,7 @@ pub struct CrownSubmitResponse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContendersResponse {
     pub day_key: String,
+    pub pool_version: String,
     pub champion_id: String,
     pub champion_beaten_today: bool,
     pub total_contenders: usize,
@@ -362,12 +390,15 @@ pub struct CoronationRequest {
     pub from_day_key: String,
     #[serde(default)]
     pub to_day_key: Option<String>,
+    #[serde(default)]
+    pub pool_version: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CoronationResponse {
     pub from_day_key: String,
     pub to_day_key: String,
+    pub pool_version: String,
     pub new_champion: ChampionRecord,
     pub contenders_evaluated: usize,
     pub carried_over_champion: bool,
@@ -460,24 +491,24 @@ fn days_in_month(y: i32, m: u32) -> u32 {
 fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
     let y = i64::from(y) - if m <= 2 { 1 } else { 0 };
     let era = y.div_euclid(400);
-    let yoe = y - era * 400; // [0, 399]
+    let yoe = y - era * 400;
     let m = i64::from(m);
     let d = i64::from(d);
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1; // [0, 365]
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy; // [0, 146096]
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe - 719_468
 }
 
 fn civil_from_days(z: i64) -> (i32, u32, u32) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097; // [0, 146096]
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
     let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
-    let mp = (5 * doy + 2) / 153; // [0, 11]
-    let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
-    let m = mp + if mp < 10 { 3 } else { -9 }; // [1, 12]
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
     let year = y + if m <= 2 { 1 } else { 0 };
     (year as i32, m as u32, d as u32)
 }
