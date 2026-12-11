@@ -486,15 +486,15 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             Some("knight"),
             CardTags::default(),
-            "+3 Shield. In Center: +6 Shield instead.",
-            "+8 Shield. In Center: +14 Shield & heal half Shield.",
+            "+5 Shield. In Center: +9 Shield instead.",
+            "+10 Shield. In Center: +15 Shield & heal half Shield.",
             vec![
-                EffectClause::new(OnReveal, Condition::not(InCenter), GainShield, Player(Controller), Const(3)),
-                EffectClause::new(OnReveal, InCenter, GainShield, Player(Controller), Const(6)),
+                EffectClause::new(OnReveal, Condition::not(InCenter), GainShield, Player(Controller), Const(5)),
+                EffectClause::new(OnReveal, InCenter, GainShield, Player(Controller), Const(9)),
             ],
             vec![
-                EffectClause::new(OnReveal, Condition::not(InCenter), GainShield, Player(Controller), Const(8)),
-                EffectClause::new(OnReveal, InCenter, GainShield, Player(Controller), Const(14)),
+                EffectClause::new(OnReveal, Condition::not(InCenter), GainShield, Player(Controller), Const(10)),
+                EffectClause::new(OnReveal, InCenter, GainShield, Player(Controller), Const(15)),
                 EffectClause::new(
                     OnReveal,
                     InCenter,
@@ -513,8 +513,8 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             Some("paladin"),
             CardTags::default(),
-            "Cleanse Poison. +3 Shield (+2 per Poison).",
-            "Cleanse Poison. +6 Shield (+3/Poison), send half Poison to foe.",
+            "Cleanse Poison. +4 Shield (+1/Poison) & deal 2 dmg.",
+            "Cleanse Poison. +8 Shield (+2/Poison), send half & 5 dmg.",
             vec![
                 EffectClause::new(OnReveal, Always, CleansePoison, Player(Controller), Const(99)),
                 EffectClause::new(
@@ -522,8 +522,9 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
                     Always,
                     GainShield,
                     Player(Controller),
-                    CleansedPoison { base: 3, step: 2 },
+                    CleansedPoison { base: 4, step: 1 },
                 ),
+                EffectClause::new(OnReveal, Always, DealDamage, Player(Foe), Const(2)),
             ],
             vec![
                 EffectClause::new(OnReveal, Always, CleansePoison, Player(Controller), Const(99)),
@@ -532,7 +533,7 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
                     Always,
                     GainShield,
                     Player(Controller),
-                    CleansedPoison { base: 6, step: 3 },
+                    CleansedPoison { base: 8, step: 2 },
                 ),
                 EffectClause::new(
                     OnReveal,
@@ -541,6 +542,7 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
                     Player(Foe),
                     CleansedPoison { base: 0, step: 1 },
                 ),
+                EffectClause::new(OnReveal, Always, DealDamage, Player(Foe), Const(5)),
             ],
         ),
         // 3. Tax Shrine (Shop)
@@ -552,8 +554,8 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             true,
             Some("squire"),
             CardTags::default(),
-            "Shop: +1g per empty adj (max 2). Reveal: +2 Shield.",
-            "Shop: +2g per empty adj & Ward left. Reveal: +6 Shield.",
+            "Shop: +1g per empty adj (max 2). Reveal: +5 Shield.",
+            "Shop: +2g per empty adj & Ward left. Reveal: +10 Shield.",
             vec![
                 EffectClause::new(
                     StartOfShop,
@@ -562,7 +564,7 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
                     Player(Controller),
                     PerEmptyAdjacent { base: 0, step: 1, cap: 2 },
                 ),
-                EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(2)),
+                EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(5)),
             ],
             vec![
                 EffectClause::new(
@@ -573,7 +575,7 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
                     PerEmptyAdjacent { base: 0, step: 2, cap: 8 },
                 ),
                 EffectClause::new(StartOfShop, Always, GrantNextBattleWard, Slot(Left), Const(1)),
-                EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(6)),
+                EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(10)),
             ],
         ),
         // 4. Pyromancer
@@ -606,14 +608,14 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             None,
             CardTags::default(),
-            "Deal 3 dmg. On Pair 1: deal 6 instead.",
-            "Deal 7 dmg. On Pair 1: deal 12 instead & +5 Shield.",
+            "Deal 4 dmg. On Pair 1: deal 6 instead.",
+            "Deal 8 dmg. On Pair 1: deal 12 instead & +5 Shield.",
             vec![
-                EffectClause::new(OnReveal, Condition::not(IsOpeningPair), DealDamage, Player(Foe), Const(3)),
+                EffectClause::new(OnReveal, Condition::not(IsOpeningPair), DealDamage, Player(Foe), Const(4)),
                 EffectClause::new(OnReveal, IsOpeningPair, DealDamage, Player(Foe), Const(6)),
             ],
             vec![
-                EffectClause::new(OnReveal, Condition::not(IsOpeningPair), DealDamage, Player(Foe), Const(7)),
+                EffectClause::new(OnReveal, Condition::not(IsOpeningPair), DealDamage, Player(Foe), Const(8)),
                 EffectClause::new(OnReveal, IsOpeningPair, DealDamage, Player(Foe), Const(12)),
                 EffectClause::new(OnReveal, IsOpeningPair, GainShield, Player(Controller), Const(5)),
             ],
@@ -627,20 +629,20 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             Some("vampire"),
             CardTags::default(),
-            "Deal 3 & heal 3. Against 0 Shield: 5 & 5 instead.",
-            "Steal 6 Shield; deal 8 & heal 8 (0 Shield: 11 & 11 instead).",
+            "Deal 2 & heal 2. Against 0 Shield: 3 & 3 instead.",
+            "Steal 4 Shield; deal 5 & heal 5 (0 Shield: 7 & 6 instead).",
             vec![
-                EffectClause::new(OnReveal, Condition::not(EnemyZeroShield), DealDamage, Player(Foe), Const(3)),
-                EffectClause::new(OnReveal, Condition::not(EnemyZeroShield), Heal, Player(Controller), Const(3)),
-                EffectClause::new(OnReveal, EnemyZeroShield, DealDamage, Player(Foe), Const(5)),
-                EffectClause::new(OnReveal, EnemyZeroShield, Heal, Player(Controller), Const(5)),
+                EffectClause::new(OnReveal, Condition::not(EnemyZeroShield), DealDamage, Player(Foe), Const(2)),
+                EffectClause::new(OnReveal, Condition::not(EnemyZeroShield), Heal, Player(Controller), Const(2)),
+                EffectClause::new(OnReveal, EnemyZeroShield, DealDamage, Player(Foe), Const(3)),
+                EffectClause::new(OnReveal, EnemyZeroShield, Heal, Player(Controller), Const(3)),
             ],
             vec![
-                EffectClause::new(OnReveal, Always, StealShield, Player(Foe), Const(6)),
-                EffectClause::new(OnReveal, EnemyZeroShield, DealDamage, Player(Foe), Const(11)),
-                EffectClause::new(OnReveal, EnemyZeroShield, Heal, Player(Controller), Const(11)),
-                EffectClause::new(OnReveal, Condition::not(EnemyZeroShield), DealDamage, Player(Foe), Const(8)),
-                EffectClause::new(OnReveal, Condition::not(EnemyZeroShield), Heal, Player(Controller), Const(8)),
+                EffectClause::new(OnReveal, Always, StealShield, Player(Foe), Const(4)),
+                EffectClause::new(OnReveal, EnemyZeroShield, DealDamage, Player(Foe), Const(7)),
+                EffectClause::new(OnReveal, EnemyZeroShield, Heal, Player(Controller), Const(6)),
+                EffectClause::new(OnReveal, Condition::not(EnemyZeroShield), DealDamage, Player(Foe), Const(5)),
+                EffectClause::new(OnReveal, Condition::not(EnemyZeroShield), Heal, Player(Controller), Const(5)),
             ],
         ),
         // 7. Venom Vial
@@ -704,18 +706,19 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             Some("hexer"),
             CardTags::default(),
-            "Face-down: block hostile & deal 6. Reveal: +3 Shield.",
-            "Block hostile & deal 11, re-hide once. Reveal: +7 Shield.",
+            "Face-down: block hostile & deal 7. Reveal: +5 Shield & 2 dmg.",
+            "Block hostile & deal 12, re-hide once. Reveal: +9 Shield & 5 dmg.",
             vec![
                 EffectClause::new(
                     OnHostileTargetWhileFaceDown,
                     Always,
                     DealDamage,
                     Player(Foe),
-                    Const(6),
+                    Const(7),
                 )
                 .with_flags(ClauseFlags::cancels_hostile()),
-                EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(3)),
+                EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(5)),
+                EffectClause::new(OnReveal, Always, DealDamage, Player(Foe), Const(2)),
             ],
             vec![
                 EffectClause::new(
@@ -723,7 +726,7 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
                     Always,
                     DealDamage,
                     Player(Foe),
-                    Const(11),
+                    Const(12),
                 )
                 .with_flags(ClauseFlags::cancels_hostile()),
                 EffectClause::new(
@@ -733,7 +736,8 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
                     Slot(SelfSlot),
                     Const(1),
                 ),
-                EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(7)),
+                EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(9)),
+                EffectClause::new(OnReveal, Always, DealDamage, Player(Foe), Const(5)),
             ],
         ),
 
@@ -747,14 +751,14 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             Some("captain"),
             CardTags::default(),
-            "+3 Shield. Give adjacent allies Ward.",
-            "+9 Shield. Give your Row & Column Ward.",
+            "+5 Shield. Give adjacent allies Ward.",
+            "+11 Shield. Give your Row & Column Ward.",
             vec![
-                EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(3)),
+                EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(5)),
                 EffectClause::new(OnReveal, Always, GrantWard, Slot(AdjacentAllies), Const(1)),
             ],
             vec![
-                EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(9)),
+                EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(11)),
                 EffectClause::new(OnReveal, Always, GrantWard, Slot(RowAndColumn), Const(1)),
             ],
         ),
@@ -787,15 +791,12 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             Some("bannerman"),
             CardTags::default(),
-            "Next Reveal triggers twice (base effect on echo).",
+            "Next Reveal triggers twice (base echo). +3 Shield.",
             "Next Reveal triggers twice (base echo). +8 Shield & Ward.",
-            vec![EffectClause::new(
-                OnReveal,
-                Always,
-                SetNextEcho,
-                Player(Controller),
-                Const(1),
-            )],
+            vec![
+                EffectClause::new(OnReveal, Always, SetNextEcho, Player(Controller), Const(1)),
+                EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(3)),
+            ],
             vec![
                 EffectClause::new(OnReveal, Always, SetNextEcho, Player(Controller), Const(1)),
                 EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(8)),
@@ -811,17 +812,17 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             Some("berserker"),
             CardTags::default(),
-            "Destroy card below → deal 7 dmg & heal 3.",
-            "Destroy below → deal 14, heal 6 & flip above down.",
+            "Destroy card below → deal 6 dmg & heal 2.",
+            "Destroy below → deal 12, heal 4 & flip above down.",
             vec![
                 EffectClause::new(OnReveal, Always, Destroy, Slot(Below), Const(1)),
-                EffectClause::new(OnReveal, IfPreviousSucceeded, DealDamage, Player(Foe), Const(7)),
-                EffectClause::new(OnReveal, IfPreviousSucceeded, Heal, Player(Controller), Const(3)),
+                EffectClause::new(OnReveal, IfPreviousSucceeded, DealDamage, Player(Foe), Const(6)),
+                EffectClause::new(OnReveal, IfPreviousSucceeded, Heal, Player(Controller), Const(2)),
             ],
             vec![
                 EffectClause::new(OnReveal, Always, Destroy, Slot(Below), Const(1)),
-                EffectClause::new(OnReveal, IfPreviousSucceeded, DealDamage, Player(Foe), Const(14)),
-                EffectClause::new(OnReveal, IfPreviousSucceeded, Heal, Player(Controller), Const(6)),
+                EffectClause::new(OnReveal, IfPreviousSucceeded, DealDamage, Player(Foe), Const(12)),
+                EffectClause::new(OnReveal, IfPreviousSucceeded, Heal, Player(Controller), Const(4)),
                 EffectClause::new(OnReveal, IfPreviousSucceeded, FlipFaceDown, Slot(Above), Const(1)),
             ],
         ),
@@ -834,22 +835,28 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             Some("necromancer"),
             CardTags::default(),
-            "Summon Skeletons (2 dmg) in empty adj slots.",
-            "Summon Warded Skeletons (3 dmg) in empty adj slots.",
-            vec![EffectClause::new(
-                OnReveal,
-                Always,
-                SummonToken { warded: false },
-                Slot(EmptyAdjacent),
-                Const(2),
-            )],
-            vec![EffectClause::new(
-                OnReveal,
-                Always,
-                SummonToken { warded: true },
-                Slot(EmptyAdjacent),
-                Const(3),
-            )],
+            "Deal 6 dmg; summon Skeletons (2 dmg) in empty adj slots.",
+            "Deal 9 dmg; summon Warded Skeletons (3 dmg) in empty adj.",
+            vec![
+                EffectClause::new(OnReveal, Always, DealDamage, Player(Foe), Const(6)),
+                EffectClause::new(
+                    OnReveal,
+                    Always,
+                    SummonToken { warded: false },
+                    Slot(EmptyAdjacent),
+                    Const(2),
+                ),
+            ],
+            vec![
+                EffectClause::new(OnReveal, Always, DealDamage, Player(Foe), Const(9)),
+                EffectClause::new(
+                    OnReveal,
+                    Always,
+                    SummonToken { warded: true },
+                    Slot(EmptyAdjacent),
+                    Const(3),
+                ),
+            ],
         ),
         // 15. Soul Crucible (Shop)
         grid_card(
@@ -860,8 +867,8 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             true,
             Some("cultist"),
             CardTags::default(),
-            "Shop: Destroy below → +3g. Reveal: deal 3 dmg.",
-            "Shop: Destroy below → +3g, +1 copy above. Reveal: 5 dmg.",
+            "Shop: Destroy below → +3g. Reveal: deal 5 dmg.",
+            "Shop: Destroy below → +3g, +1 copy above. Reveal: 9 dmg.",
             vec![
                 EffectClause::new(StartOfShop, Always, DestroyNeighbor, Slot(Below), Const(1)),
                 EffectClause::new(
@@ -871,7 +878,7 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
                     Player(Controller),
                     Const(3),
                 ),
-                EffectClause::new(OnReveal, Always, DealDamage, Player(Foe), Const(3)),
+                EffectClause::new(OnReveal, Always, DealDamage, Player(Foe), Const(5)),
             ],
             vec![
                 EffectClause::new(StartOfShop, Always, DestroyNeighbor, Slot(Below), Const(1)),
@@ -892,7 +899,7 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
                     Slot(Above),
                     Const(1),
                 ),
-                EffectClause::new(OnReveal, Always, DealDamage, Player(Foe), Const(5)),
+                EffectClause::new(OnReveal, Always, DealDamage, Player(Foe), Const(9)),
             ],
         ),
         // 16. Plague Rat
@@ -904,8 +911,8 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             Some("wolf"),
             CardTags::default(),
-            "1st Reveal: Swap opposite (face-down). Else: +4 Poison self.",
-            "1st: Swap opposite (pierces Ward), +3 Poison. Else: +7 self.",
+            "1st Reveal: Swap opposite (face-down). Else: +1 Poison self.",
+            "1st: Swap opposite (pierces Ward), +1 Poison. Else: +3 self.",
             vec![
                 EffectClause::new(OnReveal, FirstRevealOfCard, SwapOpposite, Slot(Opposite), Const(1)),
                 EffectClause::new(
@@ -913,19 +920,19 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
                     Condition::not(FirstRevealOfCard),
                     ApplyPoison,
                     Player(Controller),
-                    Const(4),
+                    Const(1),
                 ),
             ],
             vec![
                 EffectClause::new(OnReveal, FirstRevealOfCard, SwapOpposite, Slot(Opposite), Const(1))
                     .with_flags(ClauseFlags::pierces_ward()),
-                EffectClause::new(OnReveal, FirstRevealOfCard, ApplyPoison, Player(Foe), Const(3)),
+                EffectClause::new(OnReveal, FirstRevealOfCard, ApplyPoison, Player(Foe), Const(1)),
                 EffectClause::new(
                     OnReveal,
                     Condition::not(FirstRevealOfCard),
                     ApplyPoison,
                     Player(Controller),
-                    Const(7),
+                    Const(3),
                 ),
             ],
         ),
@@ -938,10 +945,10 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             Some("beastmaster"),
             CardTags::default(),
-            "+4 Shield, cleanse 2 Poison, Reflect ½ (6+ hit).",
-            "+10 Shield, cleanse all Poison, Reflect Full (6+ hit).",
+            "+3 Shield, cleanse 2 Poison, Reflect ½ (6+ hit).",
+            "+8 Shield, cleanse all Poison, Reflect Full (6+ hit).",
             vec![
-                EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(4)),
+                EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(3)),
                 EffectClause::new(OnReveal, Always, CleansePoison, Player(Controller), Const(2)),
                 EffectClause::new(
                     OnReveal,
@@ -952,7 +959,7 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
                 ),
             ],
             vec![
-                EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(10)),
+                EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(8)),
                 EffectClause::new(OnReveal, Always, CleansePoison, Player(Controller), Const(99)),
                 EffectClause::new(
                     OnReveal,
@@ -972,16 +979,18 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             None,
             CardTags::default(),
-            "Seal opposite card (if Revealed, deal 4 dmg).",
-            "Pierces Ward; Seal opposite & gain its Ward (else 10).",
+            "Seal opposite card & +4 Shield (if Revealed, deal 6 dmg).",
+            "Pierces Ward; Seal opposite, steal Ward & +7 Shield (else 10).",
             vec![
                 EffectClause::new(OnReveal, Always, Seal, Slot(Opposite), Const(1)),
-                EffectClause::new(OnReveal, OppositeRevealed, DealDamage, Player(Foe), Const(4)),
+                EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(4)),
+                EffectClause::new(OnReveal, OppositeRevealed, DealDamage, Player(Foe), Const(6)),
             ],
             vec![
                 EffectClause::new(OnReveal, Always, Seal, Slot(Opposite), Const(1))
                     .with_flags(ClauseFlags::pierces_ward()),
                 EffectClause::new(OnReveal, Always, StealWard, Slot(Opposite), Const(1)),
+                EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(7)),
                 EffectClause::new(OnReveal, OppositeRevealed, DealDamage, Player(Foe), Const(10)),
                 EffectClause::new(OnReveal, OppositeEmpty, DealDamage, Player(Foe), Const(10)),
             ],
@@ -1101,26 +1110,28 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             Some("reaper"),
             CardTags::default(),
-            "Destroy up to 3 Skeletons → deal 3 dmg each.",
-            "Destroy up to 4 Skeletons → deal 4 & heal 2 each.",
+            "Deal 5 dmg. Destroy up to 3 Skeletons → +4 dmg each.",
+            "Deal 8 dmg. Destroy up to 4 Skeletons → +5 & heal 2 each.",
             vec![
+                EffectClause::new(OnReveal, Always, DealDamage, Player(Foe), Const(5)),
                 EffectClause::new(OnReveal, Always, Destroy, Slot(FriendlyTokens(3)), Const(1)),
                 EffectClause::new(
                     OnReveal,
                     IfPreviousSucceeded,
                     DealDamage,
                     Player(Foe),
-                    DestroyedCount(3),
+                    DestroyedCount(4),
                 ),
             ],
             vec![
+                EffectClause::new(OnReveal, Always, DealDamage, Player(Foe), Const(8)),
                 EffectClause::new(OnReveal, Always, Destroy, Slot(FriendlyTokens(4)), Const(1)),
                 EffectClause::new(
                     OnReveal,
                     IfPreviousSucceeded,
                     DealDamage,
                     Player(Foe),
-                    DestroyedCount(4),
+                    DestroyedCount(5),
                 ),
                 EffectClause::new(
                     OnReveal,
@@ -1143,22 +1154,30 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
                 no_copy: false,
                 no_resurrect: true,
             },
-            "Resurrect last destroyed card face-down adj.",
-            "Resurrect up to 3 destroyed cards face-down on grid.",
-            vec![EffectClause::new(
-                OnReveal,
-                Always,
-                Resurrect,
-                Slot(FirstEmptyAdjacent),
-                Const(1),
-            )],
-            vec![EffectClause::new(
-                OnReveal,
-                Always,
-                Resurrect,
-                Slot(EmptySlotsGridOrder(3)),
-                Const(3),
-            )],
+            "+5 Shield & 3 dmg. Resurrect last destroyed card adj.",
+            "+10 Shield & 6 dmg. Resurrect up to 3 destroyed cards.",
+            vec![
+                EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(5)),
+                EffectClause::new(OnReveal, Always, DealDamage, Player(Foe), Const(3)),
+                EffectClause::new(
+                    OnReveal,
+                    Always,
+                    Resurrect,
+                    Slot(FirstEmptyAdjacent),
+                    Const(1),
+                ),
+            ],
+            vec![
+                EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(10)),
+                EffectClause::new(OnReveal, Always, DealDamage, Player(Foe), Const(6)),
+                EffectClause::new(
+                    OnReveal,
+                    Always,
+                    Resurrect,
+                    Slot(EmptySlotsGridOrder(3)),
+                    Const(3),
+                ),
+            ],
         ),
         // 24. Alchemist
         grid_card(
@@ -1202,16 +1221,17 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             None,
             CardTags::default(),
-            "Destroy opposite card (if empty, deal 4 dmg).",
-            "Destroy opposite card & deal 7 (if empty, deal 12).",
+            "Destroy opposite card & deal 5 dmg (empty: 8).",
+            "Destroy opposite card & deal 9 (empty: 14).",
             vec![
                 EffectClause::new(OnReveal, Condition::not(OppositeEmpty), Destroy, Slot(Opposite), Const(1)),
-                EffectClause::new(OnReveal, OppositeEmpty, DealDamage, Player(Foe), Const(4)),
+                EffectClause::new(OnReveal, Condition::not(OppositeEmpty), DealDamage, Player(Foe), Const(5)),
+                EffectClause::new(OnReveal, OppositeEmpty, DealDamage, Player(Foe), Const(8)),
             ],
             vec![
                 EffectClause::new(OnReveal, Condition::not(OppositeEmpty), Destroy, Slot(Opposite), Const(1)),
-                EffectClause::new(OnReveal, Condition::not(OppositeEmpty), DealDamage, Player(Foe), Const(7)),
-                EffectClause::new(OnReveal, OppositeEmpty, DealDamage, Player(Foe), Const(12)),
+                EffectClause::new(OnReveal, Condition::not(OppositeEmpty), DealDamage, Player(Foe), Const(9)),
+                EffectClause::new(OnReveal, OppositeEmpty, DealDamage, Player(Foe), Const(14)),
             ],
         ),
         // 26. Mimic
@@ -1226,8 +1246,8 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
                 no_copy: true,
                 no_resurrect: false,
             },
-            "Copy Revealed opposite effect (else deal 3 dmg).",
-            "Copy Revealed opposite base effect twice (else 6 dmg).",
+            "Copy Revealed opposite effect (else deal 6 dmg).",
+            "Copy Revealed opposite base effect twice (else 10 dmg).",
             vec![
                 EffectClause::new(
                     OnReveal,
@@ -1244,7 +1264,7 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
                     Condition::not(IfPreviousSucceeded),
                     DealDamage,
                     Player(Foe),
-                    Const(3),
+                    Const(6),
                 ),
             ],
             vec![
@@ -1263,7 +1283,7 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
                     Condition::not(IfPreviousSucceeded),
                     DealDamage,
                     Player(Foe),
-                    Const(6),
+                    Const(10),
                 ),
             ],
         ),
@@ -1276,14 +1296,16 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             None,
             CardTags::default(),
-            "Strip 4 Shield, break opposite column Wards, Seal opposite.",
-            "Strip all Shield, break column Wards, Seal opposite & 1 adj.",
+            "Deal 4 dmg; strip 4 Shield, break column Wards, Seal opposite.",
+            "Deal 7 dmg; strip all Shield, break column Wards, Seal 2.",
             vec![
+                EffectClause::new(OnReveal, Always, DealDamage, Player(Foe), Const(4)),
                 EffectClause::new(OnReveal, Always, StripShield, Player(Foe), Const(4)),
                 EffectClause::new(OnReveal, Always, BreakWard, Slot(OppositeColumn), Const(1)),
                 EffectClause::new(OnReveal, Always, Seal, Slot(Opposite), Const(1)),
             ],
             vec![
+                EffectClause::new(OnReveal, Always, DealDamage, Player(Foe), Const(7)),
                 EffectClause::new(OnReveal, Always, StripShield, Player(Foe), Const(99)),
                 EffectClause::new(OnReveal, Always, BreakWard, Slot(OppositeColumn), Const(1)),
                 EffectClause::new(OnReveal, Always, Seal, Slot(OppositePlusFirstAdjacent), Const(1)),

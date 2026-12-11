@@ -276,33 +276,33 @@ Settled with Maks after playtesting the HTML prototype (`proto-chain-grid`, `835
 
 | # | Card | Tier · Color | Art | Base Printed Copy | Golden Printed Copy |
 |---|---|---|---|---|---|
-| 1 | **Sun Idol** | I · Solar | `knight` | +3 Shield. In Center: +6 Shield instead. | +8 Shield. In Center: +14 Shield & heal half Shield. |
-| 2 | **Purifier** | I · Solar | `paladin` | Cleanse Poison. +3 Shield (+2 per Poison). | Cleanse Poison. +6 Shield (+3/Poison), send half Poison to foe. |
-| 3 | **Tax Shrine** *(Shop)* | I · Solar | `squire` | Shop: +1g per empty adj (max 2). Reveal: +2 Shield. | Shop: +2g per empty adj & Ward left. Reveal: +6 Shield. |
+| 1 | **Sun Idol** | I · Solar | `knight` | +5 Shield. In Center: +9 Shield instead. | +10 Shield. In Center: +15 Shield & heal half Shield. |
+| 2 | **Purifier** | I · Solar | `paladin` | Cleanse Poison. +4 Shield (+1/Poison) & deal 2 dmg. | Cleanse Poison. +8 Shield (+2/Poison), send half & 5 dmg. |
+| 3 | **Tax Shrine** *(Shop)* | I · Solar | `squire` | Shop: +1g per empty adj (max 2). Reveal: +5 Shield. | Shop: +2g per empty adj & Ward left. Reveal: +10 Shield. |
 | 4 | **Pyromancer** | I · Crimson | `archer` | Deal 4 dmg. From a Corner: deal 6 instead. | Deal 9 dmg. From a Corner: deal 13 instead & gain Ward. |
-| 5 | **Cinder** | I · Crimson | *(sigil)* | Deal 3 dmg. On Pair 1: deal 6 instead. | Deal 7 dmg. On Pair 1: deal 12 instead & +5 Shield. |
-| 6 | **Vampire** | I · Violet | `vampire` | Deal 3 & heal 3. Against 0 Shield: 5 & 5 instead. | Steal 6 Shield; deal 8 & heal 8 (0 Shield: 11 & 11 instead). |
+| 5 | **Cinder** | I · Crimson | *(sigil)* | Deal 4 dmg. On Pair 1: deal 6 instead. | Deal 8 dmg. On Pair 1: deal 12 instead & +5 Shield. |
+| 6 | **Vampire** | I · Violet | `vampire` | Deal 2 & heal 2. Against 0 Shield: 3 & 3 instead. | Steal 4 Shield; deal 5 & heal 5 (0 Shield: 7 & 6 instead). |
 | 7 | **Venom Vial** | I · Emerald | `druid` | Apply 3 Poison to the enemy. | Apply 6 Poison; enemy's next tick skips decay. |
 | 8 | **Hermit** | I · Emerald | `treant` | Deal 3 dmg (+1 per empty adj slot). | Deal 7 dmg (+2 dmg & +2 Shield per empty adj). |
-| 9 | **Mirror Trap** | I · Cobalt | `hexer` | Face-down: block hostile & deal 6. Reveal: +3 Shield. | Block hostile & deal 11, re-hide once. Reveal: +7 Shield. |
-| 10 | **Bastion** | II · Solar | `captain` | +3 Shield. Give adjacent allies Ward. | +9 Shield. Give your Row & Column Ward. |
+| 9 | **Mirror Trap** | I · Cobalt | `hexer` | Face-down: block hostile & deal 7. Reveal: +5 Shield & 2 dmg. | Block hostile & deal 12, re-hide once. Reveal: +9 Shield & 5 dmg. |
+| 10 | **Bastion** | II · Solar | `captain` | +5 Shield. Give adjacent allies Ward. | +11 Shield. Give your Row & Column Ward. |
 | 11 | **Unbinder** | II · Solar | *(sigil)* | Flip card above face-down. +2 Shield. | Flip up to 2 Revealed adj cards face-down. +6 Shield. |
-| 12 | **War Horn** | II · Crimson | `bannerman` | Next Reveal triggers twice (base effect on echo). | Next Reveal triggers twice (base echo). +8 Shield & Ward. |
-| 13 | **Blood Altar** | II · Crimson | `berserker` | Destroy card below → deal 7 dmg & heal 3. | Destroy below → deal 14, heal 6 & flip above down. |
-| 14 | **Necromancer** | II · Violet | `necromancer` | Summon Skeletons (2 dmg) in empty adj slots. | Summon Warded Skeletons (3 dmg) in empty adj slots. |
-| 15 | **Soul Crucible** *(Shop)* | II · Violet | `cultist` | Shop: Destroy below → +3g. Reveal: deal 3 dmg. | Shop: Destroy below → +3g, +1 copy above. Reveal: 5 dmg. |
-| 16 | **Plague Rat** | II · Emerald | `wolf` | 1st Reveal: Swap opposite (face-down). Else: +4 Poison self. | 1st: Swap opposite (pierces Ward), +3 Poison. Else: +7 self. |
-| 17 | **Thorn Wall** | II · Emerald | `beastmaster` | +4 Shield, cleanse 2 Poison, Reflect ½ (6+ hit). | +10 Shield, cleanse all Poison, Reflect Full (6+ hit). |
-| 18 | **Witch** | II · Cobalt | *(sigil)* | Seal opposite card (if Revealed, deal 4 dmg). | Pierces Ward; Seal opposite & gain its Ward (else 10). |
+| 12 | **War Horn** | II · Crimson | `bannerman` | Next Reveal triggers twice (base echo). +3 Shield. | Next Reveal triggers twice (base echo). +8 Shield & Ward. |
+| 13 | **Blood Altar** | II · Crimson | `berserker` | Destroy card below → deal 6 dmg & heal 2. | Destroy below → deal 12, heal 4 & flip above down. |
+| 14 | **Necromancer** | II · Violet | `necromancer` | Deal 6 dmg; summon Skeletons (2 dmg) in empty adj slots. | Deal 9 dmg; summon Warded Skeletons (3 dmg) in empty adj. |
+| 15 | **Soul Crucible** *(Shop)* | II · Violet | `cultist` | Shop: Destroy below → +3g. Reveal: deal 5 dmg. | Shop: Destroy below → +3g, +1 copy above. Reveal: 9 dmg. |
+| 16 | **Plague Rat** | II · Emerald | `wolf` | 1st Reveal: Swap opposite (face-down). Else: +1 Poison self. | 1st: Swap opposite (pierces Ward), +1 Poison. Else: +3 self. |
+| 17 | **Thorn Wall** | II · Emerald | `beastmaster` | +3 Shield, cleanse 2 Poison, Reflect ½ (6+ hit). | +8 Shield, cleanse all Poison, Reflect Full (6+ hit). |
+| 18 | **Witch** | II · Cobalt | *(sigil)* | Seal opposite card & +4 Shield (if Revealed, deal 6 dmg). | Pierces Ward; Seal opposite, steal Ward & +7 Shield (else 10). |
 | 19 | **Apprentice** *(Shop)* | II · Cobalt | `apprentice` | Shop: Become copy of card above. Reveal: deal 1 dmg. | Shop: Become Golden copy of card above. Reveal: deal 4 dmg. |
 | 20 | **Aegis Pulse** | III · Solar | *(sigil)* | Deal dmg = Shield (max 12), then lose half Shield. | +4 Shield; deal dmg = Shield (max 18), keep Shield. |
 | 21 | **Clockmaker** | III · Crimson | `dual_wielder` | Re-flip card left & Reveal it after this pair. | Re-flip all adjacent cards & Reveal after this pair. |
-| 22 | **Soul Furnace** | III · Violet | `reaper` | Destroy up to 3 Skeletons → deal 3 dmg each. | Destroy up to 4 Skeletons → deal 4 & heal 2 each. |
-| 23 | **Lich** | III · Violet | `lich` | Resurrect last destroyed card face-down adj. | Resurrect up to 3 destroyed cards face-down on grid. |
+| 22 | **Soul Furnace** | III · Violet | `reaper` | Deal 5 dmg. Destroy up to 3 Skeletons → +4 dmg each. | Deal 8 dmg. Destroy up to 4 Skeletons → +5 & heal 2 each. |
+| 23 | **Lich** | III · Violet | `lich` | +5 Shield & 3 dmg. Resurrect last destroyed card adj. | +10 Shield & 6 dmg. Resurrect up to 3 destroyed cards. |
 | 24 | **Alchemist** | III · Emerald | `enchanter` | Double enemy Poison (max +6; if 0, apply 3). | Double enemy Poison (max +8; if 0, 5) & deal 6 dmg. |
-| 25 | **Assassin** | III · Cobalt | *(sigil)* | Destroy opposite card (if empty, deal 4 dmg). | Destroy opposite card & deal 7 (if empty, deal 12). |
-| 26 | **Mimic** | III · Cobalt | `mimic` | Copy Revealed opposite effect (else deal 3 dmg). | Copy Revealed opposite base effect twice (else 6 dmg). |
-| 27 | **Inquisitor** | III · Cobalt | *(sigil)* | Strip 4 Shield, break opposite column Wards, Seal opposite. | Strip all Shield, break column Wards, Seal opposite & 1 adj. |
+| 25 | **Assassin** | III · Cobalt | *(sigil)* | Destroy opposite card & deal 5 dmg (empty: 8). | Destroy opposite card & deal 9 (empty: 14). |
+| 26 | **Mimic** | III · Cobalt | `mimic` | Copy Revealed opposite effect (else deal 6 dmg). | Copy Revealed opposite base effect twice (else 10 dmg). |
+| 27 | **Inquisitor** | III · Cobalt | *(sigil)* | Deal 4 dmg; strip 4 Shield, break column Wards, Seal opposite. | Deal 7 dmg; strip all Shield, break column Wards, Seal 2. |
 
 **Token:** **Skeleton** (`skeleton`, non-shop, `no_resurrect`) — *Spawns face-down. Deal 2 dmg (Golden Necromancer: 3 dmg + Ward). Once revealed, stays on board as a body.*
 
