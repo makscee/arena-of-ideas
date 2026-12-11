@@ -22,18 +22,22 @@ pub fn sd_box(x: f32, y: f32, bx: f32, by: f32) -> f32 {
 #[inline]
 pub fn sd_chamfer_box(x: f32, y: f32, bx: f32, by: f32, c: f32) -> f32 {
     let (ax, ay) = (x.abs(), y.abs());
-    (ax - bx).max(ay - by).max((ax + ay - (bx + by - c)) * 0.70710678)
+    (ax - bx)
+        .max(ay - by)
+        .max((ax + ay - (bx + by - c)) * std::f32::consts::FRAC_1_SQRT_2)
 }
 
 #[inline]
 pub fn sd_diamond(x: f32, y: f32, r: f32) -> f32 {
-    (x.abs() + y.abs() - r) * 0.70710678
+    (x.abs() + y.abs() - r) * std::f32::consts::FRAC_1_SQRT_2
 }
 
 #[inline]
 pub fn sd_octagon(x: f32, y: f32, r: f32) -> f32 {
     let (ax, ay) = (x.abs(), y.abs());
-    (ax - r).max(ay - r).max((ax + ay - r * 1.41421356) * 0.70710678)
+    (ax - r)
+        .max(ay - r)
+        .max((ax + ay - r * std::f32::consts::SQRT_2) * std::f32::consts::FRAC_1_SQRT_2)
 }
 
 #[inline]
@@ -162,6 +166,7 @@ fn rarity_pip_colors(rarity: CardRarity) -> RarityPipColors {
 /// Evaluates one faceted WoW rarity diamond pip with solid dark keyline (zero collision
 /// against Cobalt/Violet/Crimson/Gold frames) and optional outer rarity bloom.
 #[inline]
+#[allow(clippy::too_many_arguments)]
 fn blend_rarity_pip(
     dst: [f32; 3],
     px: f32,
@@ -215,8 +220,76 @@ fn blend_rarity_pip(
     col
 }
 
+/// Draws the chamfered Tier I–III octagon (`320, 506`) and flanking rarity divider pips WITHOUT
+/// legacy PWR/HP badges (used by zero-stat 3×3 Chain Grid cards).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_tier_and_rarity_only(
+    img: &mut [[f32; 3]],
+    rarity: CardRarity,
+    cp: &ColorPalette,
+    p: &RgbPal,
+    cm: &RgbCommon,
+) {
+    let r_pip = rarity_pip_colors(rarity);
+    for y in 458..=554 {
+        let fy = y as f32;
+        for x in 150..=490 {
+            let fx = x as f32;
+            let idx = y * W + x;
+            let bv = bayer(x / 2, y / 2);
+            let chk = (((x / 2) + (y / 2)) & 1) == 0;
+
+            let d_tier = sd_octagon(fx - 320.0, fy - 506.0, 40.0);
+            if d_tier < 3.0 {
+                let rim_c = if cp.frame_style.use_aura_rail_on_unit {
+                    p.aura_rail
+                } else {
+                    p.trim_hi
+                };
+                let rim_brass = mix3(rim_c, [201.0, 173.0, 112.0], 0.38);
+                img[idx] = if d_tier >= 0.0 {
+                    cm.black
+                } else if d_tier >= -5.6 {
+                    if fy < 506.0 {
+                        if bv < 0.72 { rim_brass } else { rim_c }
+                    } else if bv < 0.55 {
+                        scale3(rim_brass, 0.84)
+                    } else {
+                        scale3(p.mid, 0.76)
+                    }
+                } else if d_tier >= -8.2 {
+                    cm.black
+                } else {
+                    let rad = ((fx - 320.0).hypot(fy - 506.0) / 34.0).clamp(0.0, 1.0);
+                    let well_top = mix3([47.0, 41.0, 32.0], p.tier_bg, 0.45);
+                    let well_bot = mix3([22.0, 19.0, 15.0], scale3(p.tier_bg, 0.65), 0.45);
+                    let mut c = mix3(well_top, well_bot, rad);
+                    if chk {
+                        c = mix3(c, scale3(p.mid, 0.52), 0.18);
+                    }
+                    c
+                };
+            }
+
+            if (fy - 506.0).abs() < 42.0 {
+                for &(cx, rad, key) in &[
+                    (196.0f32, 15.0f32, 4.0f32),
+                    (444.0, 15.0, 4.0),
+                    (238.0, 23.0, 4.6),
+                    (402.0, 23.0, 4.6),
+                ] {
+                    if (fx - cx).abs() < rad + 18.0 {
+                        img[idx] = blend_rarity_pip(img[idx], fx, fy, cx, 506.0, rad, key, &r_pip);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Draws 100% locked Lich-standard PWR diamond, HP heater shield, crisp Tier I–IV octagon,
 /// enlarged flanking WoW rarity `◆ I ◆` divider pips, and Fusion Origin Lineage Nameplates.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_locked_badges_and_tier_rarity(
     img: &mut [[f32; 3]],
     is_dual: bool,
@@ -242,13 +315,13 @@ pub fn draw_locked_badges_and_tier_rarity(
             let chk = (((x / 2) + (y / 2)) & 1) == 0;
 
             // 0. Color-locked Origin Lineage Nameplates & Angle-Driven Tier Connector Tabs (Fusions!)
-            if is_dual && y >= 484 && y <= 528 && x >= 40 && x <= 600 {
+            if is_dual && (484..=528).contains(&y) && (40..=600).contains(&x) {
                 // Left wing: [44, 280], Right wing: [360, 596]
                 let d_wl = sd_chamfer_box(fx - 162.0, fy - 506.0, 118.0, 15.0, 6.0);
                 let d_wr = sd_chamfer_box(fx - 478.0, fy - 506.0, 118.0, 15.0, 6.0);
                 // Angle-driven connector tabs bridging each nameplate into its matching half of Tier octagon!
-                let in_tab_l = fx >= 274.0 && fx <= 290.0 && (fy - (506.0 + l_tab_dy)).abs() <= 4.5;
-                let in_tab_r = fx >= 350.0 && fx <= 366.0 && (fy - (506.0 + r_tab_dy)).abs() <= 4.5;
+                let in_tab_l = (274.0..=290.0).contains(&fx) && (fy - (506.0 + l_tab_dy)).abs() <= 4.5;
+                let in_tab_r = (350.0..=366.0).contains(&fx) && (fy - (506.0 + r_tab_dy)).abs() <= 4.5;
 
                 if in_tab_l {
                     img[idx] = if (fy - (506.0 + l_tab_dy)).abs() > 2.8 { cm.black } else { left_p.trim_hi };
@@ -277,9 +350,7 @@ pub fn draw_locked_badges_and_tier_rarity(
                 let (cp, p) = if is_dual && side == 1 { (cp2, p2) } else { (cp1, p1) };
                 let rim_c = if cp.frame_style.use_aura_rail_on_unit { p.aura_rail } else { p.trim_hi };
                 let rim_brass = mix3(rim_c, [201.0, 173.0, 112.0], 0.38);
-                img[idx] = if d_tier >= 0.0 {
-                    cm.black
-                } else if is_dual && on_tier_seam && d_tier >= -12.0 {
+                img[idx] = if d_tier >= 0.0 || (is_dual && on_tier_seam && d_tier >= -12.0) {
                     cm.black
                 } else if d_tier >= -5.6 {
                     if fy < 506.0 {
@@ -369,6 +440,7 @@ pub fn draw_locked_badges_and_tier_rarity(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn draw_locked_badges_and_tier_ex(
     img: &mut [[f32; 3]],
     is_dual: bool,

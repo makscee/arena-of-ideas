@@ -67,15 +67,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     col *= 0.32 + 1.05 * lamp;
     col += srgb(vec3<f32>(0.05, 0.03, 0.012)) * lamp * 0.25;
 
-    // Brass midline between Enemy and You, with a small centre diamond.
-    let mid_y = select(u.params.y, MID_Y, u.params.y <= 0.0);
-    let along = 1.0 - smoothstep(560.0, 660.0, abs(d.x - 960.0));
-    let line = (1.0 - smoothstep(0.4, 1.4, abs(d.y - mid_y))) * along;
-    let brass = srgb(vec3<f32>(0.62, 0.50, 0.30));
-    col = mix(col, brass, line * 0.38);
-    let dd = abs(d.x - 960.0) + abs(d.y - mid_y);
-    col = mix(col, srgb(vec3<f32>(0.16, 0.12, 0.08)), 1.0 - smoothstep(6.0, 7.2, dd));
-    col = mix(col, brass, (1.0 - smoothstep(0.6, 1.6, abs(dd - 6.6))) * 0.7);
+    // Optional brass midline (disabled when u.params.y < 0.0 for the 3-column side-by-side layout).
+    if (u.params.y >= 0.0) {
+        let mid_y = select(u.params.y, MID_Y, u.params.y <= 0.0);
+        let along = 1.0 - smoothstep(560.0, 660.0, abs(d.x - 960.0));
+        let line = (1.0 - smoothstep(0.4, 1.4, abs(d.y - mid_y))) * along;
+        let brass = srgb(vec3<f32>(0.62, 0.50, 0.30));
+        col = mix(col, brass, line * 0.38);
+        let dd = abs(d.x - 960.0) + abs(d.y - mid_y);
+        col = mix(col, srgb(vec3<f32>(0.16, 0.12, 0.08)), 1.0 - smoothstep(6.0, 7.2, dd));
+        col = mix(col, brass, (1.0 - smoothstep(0.6, 1.6, abs(dd - 6.6))) * 0.7);
+    }
 
     return vec4<f32>(max(col, vec3<f32>(0.0)), 1.0);
 }

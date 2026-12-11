@@ -42,7 +42,7 @@ pub fn compute_seam(x: f32, y: f32, mode: u8, seed: f32) -> u8 {
 }
 
 /// 100% data-driven unit chrome pixel evaluator — ZERO hardcoded color-name branches!
-fn sample_unit_chrome_px(
+pub(crate) fn sample_unit_chrome_px(
     x: usize,
     y: usize,
     cp: &ColorPalette,
@@ -56,9 +56,9 @@ fn sample_unit_chrome_px(
     // Crisp 2x2 pixel-art dot matrix matching Hollow & Spore reference shading!
     let bv = bayer(x / 2, y / 2);
     let chk = (((x / 2) + (y / 2)) & 1) == 0;
-    let diag = ((x + y) % 3) == 0;
+    let diag = (x + y).is_multiple_of(3);
     let horz = (y & 1) == 0;
-    let grid24 = (x % 24) == 0 || (y % 24) == 0;
+    let grid24 = x.is_multiple_of(24) || y.is_multiple_of(24);
     let rail_hi = if fs.use_aura_rail_on_unit { p.aura_rail } else { p.trim_hi };
     let rail_main = if fs.use_aura_rail_on_unit { p.aura_rail } else { p.trim };
 
@@ -145,7 +145,7 @@ fn sample_unit_chrome_px(
                 let ds = cx.abs().max(cy.abs());
                 col = if ds > 9.5 || (ds < 5.5 && ds > 3.5) { p.trim } else { p.body };
             }
-            if (x < 22 || x > 618) && (y % 44) < 2 && y > 60 && y < 830 && hash21_u32((y / 44) as u32, 0, su) > 0.45 {
+            if !(22..=618).contains(&x) && (y % 44) < 2 && y > 60 && y < 830 && hash21_u32((y / 44) as u32, 0, su) > 0.45 {
                 col = scale3(p.trim, 0.78);
             }
         }
@@ -161,7 +161,7 @@ fn sample_unit_chrome_px(
             let cy = (fy - 448.0).abs() - 413.0;
             if cx.abs() < 9.5 && cy.abs() < 9.5 {
                 let ds = cx.abs().max(cy.abs());
-                col = if ds > 6.5 || ds < 3.0 { p.trim_hi } else { p.body };
+                col = if !(3.0..=6.5).contains(&ds) { p.trim_hi } else { p.body };
             }
         }
         _ => {}
@@ -169,7 +169,7 @@ fn sample_unit_chrome_px(
 
     // 4. Recessed Header Nameplate
     let d_hdr = sd_chamfer_box(fx - 320.0, fy - 72.0, 260.0, 35.0, 9.0);
-    if d_hdr < 2.2 && d_hdr >= 0.0 {
+    if (0.0..2.2).contains(&d_hdr) {
         col = cm.black;
     } else if d_hdr < 0.0 {
         col = mix3(p.margin, p.body, 0.25);
@@ -193,16 +193,16 @@ fn sample_unit_chrome_px(
         _ => {}
     }
 
-    if fs.aperture_style == "stepped_nested" && d_port >= 0.0 && d_port < 10.0 {
+    if fs.aperture_style == "stepped_nested" && (0.0..10.0).contains(&d_port) {
         if horz { col = scale3(p.mid, 0.75); }
-        if d_port >= 5.5 && d_port < 7.0 { col = scale3(p.glow, 0.82); }
+        if (5.5..7.0).contains(&d_port) { col = scale3(p.glow, 0.82); }
     }
-    if d_port >= 0.0 && d_port < 4.5 {
+    if (0.0..4.5).contains(&d_port) {
         col = cm.black;
         if d_port < 2.2 { col = if tl_lit(320.0, 302.0) { p.mid } else { rail_hi }; }
     } else if d_port < 0.0 {
         col = [0.0, 0.0, 0.0];
-        if fs.aperture_interior == "scanline_tint" && (y % 3) == 0 {
+        if fs.aperture_interior == "scanline_tint" && y.is_multiple_of(3) {
             col = [6.0, 13.0, 24.0];
         } else if fs.aperture_interior == "vram_grid" && grid24 {
             let ep = (1.0 - (-d_port) / 86.0).clamp(0.0, 1.0);
@@ -212,7 +212,7 @@ fn sample_unit_chrome_px(
 
     // 6. Data-driven Middle Divider Ribbon
     let d_div = sd_box(fx - 320.0, fy - 506.0, 278.0, 17.0);
-    if d_div < 2.0 && d_div >= 0.0 {
+    if (0.0..2.0).contains(&d_div) {
         col = cm.black;
     } else if d_div < 0.0 {
         col = match fs.divider_style.as_str() {
@@ -241,7 +241,7 @@ fn sample_unit_chrome_px(
         col = if hash21_u32(x as u32, y as u32, su + 83) > 0.91 { cm.paper_grain } else { cm.paper_base };
         // Hollow/Spore signature crisp 2x2 dot-dither shadow along top inner parchment rim!
         let top_dist = fy - 560.0;
-        if top_dist >= 0.0 && top_dist < 16.0 {
+        if (0.0..16.0).contains(&top_dist) {
             let dt = (1.0 - top_dist / 16.0) * 0.72;
             if dt > bv { col = mix3(cm.paper_rule, p.mid, 0.42); }
         }
@@ -265,7 +265,7 @@ fn sample_unit_chrome_px(
             let d_br = ((fx - 576.0) / 138.0).hypot((fy - 462.0) / 120.0);
             let d_bl = ((fx - 42.0) / 56.0).hypot((fy - 834.0) / 56.0);
             let d_tr = ((fx - 560.0) / 32.0).hypot((fy - 568.0) / 32.0);
-            let prox_ap = if y >= 134 && y <= 470 && x >= 54 && x <= 586 {
+            let prox_ap = if (134..=470).contains(&y) && (54..=586).contains(&x) {
                 (1.0 - d_tl).max(1.0 - d_br)
             } else { 0.0 };
             let prox = prox_ap.max((1.0 - d_bl) * 0.42).max((1.0 - d_tr) * 0.48);
@@ -282,7 +282,7 @@ fn sample_unit_chrome_px(
             if x > 518 && x < 580 && y > 548 && y < 606 {
                 let bd = ((fx - 578.0) / 56.0).hypot((fy - 552.0) / 52.0);
                 if bd < 0.72 + (vh - 0.5) * 0.42 {
-                    col = if (x % 8) == 0 || (y % 8) == 0 { scale3(p.mid, 0.72) } else { p.margin };
+                    col = if x.is_multiple_of(8) || y.is_multiple_of(8) { scale3(p.mid, 0.72) } else { p.margin };
                 }
             }
             if ((fx - 32.0).abs() < 9.0 || (fx - 608.0).abs() < 9.0) && y > 130 && y < 810 && vh > 0.87 { col = p.margin; }
@@ -397,7 +397,7 @@ pub fn bake_unit_chrome_angle(
                 } else {
                     sample_unit_chrome_px(x, y, cp1, &p1, &cm, s)
                 };
-                let in_div_ribbon = y >= 486 && y <= 526;
+                let in_div_ribbon = (486..=526).contains(&y);
                 // Crisp 1-cell beveled crack (side-1 = p2.trim_hi, side-0 = dark ink) — no muddy blend!
                 let final_c = if on_edge && dpap > 0.0 && dp > 0.0 && y < 844 && !in_div_ribbon {
                     if side == 1 { p2.trim_hi } else { cm.black }
@@ -515,7 +515,7 @@ pub fn bake_unit_chrome_angle(
                 let d_oct = crate::badges::sd_octagon(fx - 320.0, fy - 506.0, 41.0);
                 if ready {
                     // Luminous burnished-gold Fusion Crest bloom around Tier octagon
-                    if d_oct >= 0.0 && d_oct < 13.0 {
+                    if (0.0..13.0).contains(&d_oct) {
                         let t = (1.0 - d_oct / 13.0).powf(1.4);
                         let glow_c = if d_oct < 3.2 { [255.0, 236.0, 152.0] } else { [248.0, 192.0, 56.0] };
                         img[idx] = mix3(img[idx], glow_c, (t * 0.88).clamp(0.0, 1.0));
@@ -889,6 +889,7 @@ pub fn composite_unit_portrait(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_unit_card(
     card: &UnitCardSpec,
     scene: &PortraitScene,
@@ -932,8 +933,7 @@ pub fn composite_unit_recipe_into(
     let (ax0, ay0, pw, ph) = (62usize, 136usize, 516usize, 332usize);
     let rgb = render_portrait_v2_seam(recipe, pw, ph, cp1, cp2, cached.seam_spec, tilt, time_s, 6);
     let mut port_rgba = vec![255u8; pw * ph * 4];
-    for i in 0..(pw * ph) {
-        let c = rgb[i];
+    for (i, c) in rgb.iter().enumerate().take(pw * ph) {
         let o = i * 4;
         port_rgba[o]     = c[0].round().clamp(0.0, 255.0) as u8;
         port_rgba[o + 1] = c[1].round().clamp(0.0, 255.0) as u8;
@@ -1036,11 +1036,10 @@ pub fn render_unit_card_recipe(
     if !pal.has_color(cid) {
         return Err(format!("unknown palette color '{cid}'"));
     }
-    if let Some(c2) = card.secondary.as_deref() {
-        if !c2.is_empty() && !pal.has_color(c2) {
+    if let Some(c2) = card.secondary.as_deref()
+        && !c2.is_empty() && !pal.has_color(c2) {
             return Err(format!("unknown secondary color '{c2}'"));
         }
-    }
     let dummy_scene = PortraitScene {
         camera: recipe.form.camera,
         composition: Default::default(),

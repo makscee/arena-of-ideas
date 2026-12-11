@@ -133,8 +133,9 @@ impl FusionSeam {
     }
 
     /// Deterministic Left/Right origin nameplate assignment for any angle 0..360:
-    ///   - If C1 is Left, Top-Left, Bottom-Left, or Top (`nx >= -1e-4`): Left = C1, Right = C2.
-    ///   - Otherwise (`nx < -1e-4`): Left = C2, Right = C1.
+    /// - If C1 is Left, Top-Left, Bottom-Left, or Top (`nx >= -1e-4`): Left = C1, Right = C2.
+    /// - Otherwise (`nx < -1e-4`): Left = C2, Right = C1.
+    ///
     /// Returns `(left_is_c1, left_tab_dy, right_tab_dy)` where `tab_dy` smoothly shifts
     /// the Tier connector tabs up/down by `∓8 * sin(θ)` so at 90° horizontal, the Top color's
     /// nameplate visibly links into the Top half of the Tier octagon and Bottom links into Bottom!

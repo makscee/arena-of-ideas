@@ -1,27 +1,13 @@
-//! Shared Pure Mode engine and Async PvP library for Arena of Ideas (`arena-of-ideas` & `arena_server`).
+//! Shared library for Arena of Ideas (`arena-of-ideas` & `arena_server`).
 //!
-//! Exposes the Bevy-free deterministic battle engine ([`battle`]), 12-round run engine ([`run`]),
-//! and Async PvP wire protocol, HTTP+SQLite server, and offline-capable client ([`async_pvp`]).
+//! Exposes the 3×3 Flip-Reveal Chain Grid modules ([`grid_cards`], [`grid_combat`],
+//! [`grid_lint`], [`grid_run`]) and the rewired [`async_pvp`] backend (`makscee/games#50`).
 
-#[allow(dead_code)]
-// engine's wider vocabulary (Empower, Thorns, Buff…) is exercised by tests & Slice 4
-pub mod battle;
+pub mod async_pvp;
+pub mod grid_cards;
+pub mod grid_combat;
+pub mod grid_lint;
+pub mod grid_run;
 
 #[allow(dead_code)]
 pub mod rich_text;
-
-#[allow(dead_code)]
-pub mod cards;
-
-#[allow(dead_code)]
-// Pure Mode Run Engine (slice #29); wired into Bevy in slice #30 & Async PvP in slice #31
-pub mod run;
-
-pub mod async_pvp;
-
-pub mod outworld;
-
-pub mod core_cards;
-pub mod core_combat;
-pub mod core_run;
-pub mod core_sim;

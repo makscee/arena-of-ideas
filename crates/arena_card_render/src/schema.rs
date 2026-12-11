@@ -114,8 +114,10 @@ pub struct ColorPalette {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum CameraPreset {
     #[serde(rename = "hero_3q")]
+    #[default]
     Hero3q,
     LowHeroic,
     Iso,
@@ -124,9 +126,6 @@ pub enum CameraPreset {
     TopRing,
 }
 
-impl Default for CameraPreset {
-    fn default() -> Self { Self::Hero3q }
-}
 
 pub const ALL_CAMERAS: [CameraPreset; 5] = [
     CameraPreset::Hero3q, CameraPreset::LowHeroic, CameraPreset::Iso, CameraPreset::Front3q, CameraPreset::TopRing,
@@ -134,29 +133,27 @@ pub const ALL_CAMERAS: [CameraPreset; 5] = [
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum CompositionPreset {
+    #[default]
     Centered,
     Rising,
     Diagonal,
     SplitPair,
 }
 
-impl Default for CompositionPreset {
-    fn default() -> Self { Self::Centered }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum PartRole {
+    #[default]
     Solid,
     DarkSolid,
     Wire,
     Glow,
 }
 
-impl Default for PartRole {
-    fn default() -> Self { Self::Solid }
-}
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -325,9 +322,8 @@ pub fn mirror_poly(poly: &[[f32; 2]]) -> Vec<[f32; 2]> {
     let mut merged = poly.to_vec();
     for p in poly.iter().rev() {
         let mp = [-p[0], p[1]];
-        if let Some(last) = merged.last() {
-            if (last[0] - mp[0]).hypot(last[1] - mp[1]) < 1e-4 { continue; }
-        }
+        if let Some(last) = merged.last()
+            && (last[0] - mp[0]).hypot(last[1] - mp[1]) < 1e-4 { continue; }
         merged.push(mp);
     }
     if merged.len() > 2 {
@@ -387,8 +383,8 @@ fn check_hull_non_coplanar(pts: &[[f32; 3]]) -> Result<(), String> {
         for j in (i + 1)..pts.len() {
             let b = [pts[j][0] - p0[0], pts[j][1] - p0[1], pts[j][2] - p0[2]];
             let cx = [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
-            for k in (j + 1)..pts.len() {
-                let c = [pts[k][0] - p0[0], pts[k][1] - p0[1], pts[k][2] - p0[2]];
+            for pt in &pts[(j + 1)..] {
+                let c = [pt[0] - p0[0], pt[1] - p0[1], pt[2] - p0[2]];
                 let v = (cx[0]*c[0] + cx[1]*c[1] + cx[2]*c[2]).abs();
                 if v > max_vol { max_vol = v; }
             }

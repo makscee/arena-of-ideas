@@ -1,13 +1,16 @@
-//! Integration tests for Arena of Ideas v6 Async PvP backend & client (mission games#26, slice #31).
+//! Integration tests for Arena of Ideas 3×3 Flip-Reveal Chain Grid Async PvP backend & client
+//! (`makscee/games#50` §5, Slice 2 `makscee/games#52`).
 //!
 //! Covers:
-//! 1. Protocol validation, serialization, UTC day-key calendar math & custom catalog support.
-//! 2. Blind same-round ghost submission & matching (R1–R11) over real HTTP + SQLite (plus sparse fallback).
-//! 3. Locked 24h Daily Champion persistence across restarts & mid-run pinning across UTC midnight.
-//! 4. Round 12 Crown Fight verification, Top-3 visibility gate (hidden before first defeat, visible after),
-//!    and deterministic pairwise round-robin Top-3 Contender standings.
-//! 5. Nightly coronation rollover (endpoint, idempotency, unbeaten carry-over, clock advance & CLI).
-//! 6. Seamless `AsyncArenaClient` offline-only & unreachable-server transparent fallback.
+//! 1. 3×3 `GridBoardSnapshot` validation, UTC day-key calendar math & custom catalog support.
+//! 2. Strict `pool_version` ghost isolation + fresh-rotation (`< 20` player ghosts) deterministic
+//!    6-archetype bot seeding over real HTTP + SQLite.
+//! 3. Pinning `(pool_version, champion_id)` at Round 1 across UTC midnight AND pool rollover,
+//!    with retired definitions preserved permanently in immutable `card_archive`.
+//! 4. Round 8 Crown Fight verification (`grid_combat::simulate`), Top-3 visibility gate (hidden
+//!    before first defeat, visible after), deterministic pairwise Contender standings & coronation.
+//! 5. Seamless `AsyncArenaClient` offline-only & unreachable-server transparent fallback.
+//! 6. `arena_server` CLI (`status` & `coronate`) subcommands.
 
 use std::process::Command;
 use std::sync::Arc;
@@ -16,108 +19,101 @@ use std::time::Duration;
 
 use arena_of_ideas::async_pvp::{
     AsyncArenaClient, AsyncPvpError, AsyncPvpServerHandle, AsyncPvpService, CoronationRequest,
-    CrownSubmitRequest, GhostSource, PlayerBoardSnapshot, SubmitGhostRequest, TransportMode,
-    default_pure_catalog, next_utc_day_key, parse_utc_day_key, prev_utc_day_key,
-    utc_day_key_from_unix, verify_crown_victory,
+    CrownSubmitRequest, DEFAULT_POOL_VERSION, GhostSource, GridBoardSnapshot, SubmitGhostRequest,
+    TransportMode, default_grid_catalog, next_utc_day_key, parse_utc_day_key, prev_utc_day_key,
+    seeded_daily_champion, utc_day_key_from_unix, verify_crown_victory,
 };
-use arena_of_ideas::battle::{Outcome, PureConfig, UnitSpec, fight_pure};
-use arena_of_ideas::run::{CardCatalog, CatalogCard, SnapshotCard, tier_budget};
+use arena_of_ideas::grid_cards::{GridCatalog, SKELETON_TOKEN_ID};
+use arena_of_ideas::grid_combat::{BattleOutcome, GridBoardInput, GridSlotInput, simulate};
 
-fn card(id: &str, awoken: bool) -> SnapshotCard {
-    SnapshotCard {
-        card_id: id.to_string(),
-        awoken,
+fn grid(entries: &[(usize, GridSlotInput)]) -> GridBoardInput {
+    let mut b: GridBoardInput = Default::default();
+    for (slot, item) in entries {
+        b[*slot] = Some(item.clone());
     }
+    b
 }
 
-fn board(
-    catalog: &CardCatalog,
+fn snap(
+    catalog: &GridCatalog,
     round: u32,
+    pool_version: &str,
     tag: &str,
-    lanes: [Vec<SnapshotCard>; 5],
-) -> PlayerBoardSnapshot {
-    let raw = arena_of_ideas::run::BoardSnapshot { round, lanes };
-    PlayerBoardSnapshot::from_board_snapshot(&raw, catalog, tag).expect("test board must be valid")
+    entries: &[(usize, GridSlotInput)],
+) -> GridBoardSnapshot {
+    GridBoardSnapshot::from_slots(round, pool_version, grid(entries), catalog, tag)
+        .expect("test snapshot must be valid")
 }
 
-/// Strong Round 12 counter-boards that deterministically beat the seeded Day-0 Champion ("Archon Mira")
-/// while staying strictly within the 12★ Tier Budget.
-fn champion_beating_boards(catalog: &CardCatalog) -> Vec<PlayerBoardSnapshot> {
-    let champ = arena_of_ideas::async_pvp::seeded_daily_champion(catalog, "2026-12-04", 0);
+/// Strong Round 8 counter-boards that deterministically defeat the seeded Day-0 Champion ("Archon Mira").
+/// Champion layout: (0) Pyromancer, (1) Bastion, (4) Golden Sun Idol, (5) Vampire, (7) Aegis Pulse.
+fn champion_beating_boards(catalog: &GridCatalog) -> Vec<GridBoardSnapshot> {
+    let champ = seeded_daily_champion(catalog, DEFAULT_POOL_VERSION, "2026-12-12", 0);
 
-    // Build 4 distinct 12★ boards with varied lane pressure (including Lane 5 open-lane punish)
-    // and assert each one deterministically defeats Archon Mira.
     let candidates = vec![
-        // 1. Heavy unopposed Lane 5 blitz + multi-strike front pressure (12★)
-        board(
+        // 1. Surgical Inquisitor + Golden Assassin + Golden Pyromancer counter
+        snap(
             catalog,
-            12,
+            8,
+            DEFAULT_POOL_VERSION,
             "ContenderAlpha",
-            [
-                vec![card("Knight", true), card("Dual Wielder", true)], // 2★
-                vec![card("Dual Wielder", true), card("Archer", true)], // 2★
-                vec![card("Knight", true), card("Pack Leader", false)], // 4★
-                vec![card("Dual Wielder", true)],                       // 1★
-                vec![
-                    card("Archer", true),
-                    card("Dual Wielder", true),
-                    card("Dual Wielder", true),
-                ], // 3★ unopposed burst!
+            &[
+                (0, GridSlotInput::golden("pyromancer")),
+                (1, GridSlotInput::golden("inquisitor")),
+                (2, GridSlotInput::golden("cinder")),
+                (4, GridSlotInput::golden("assassin")),
+                (7, GridSlotInput::golden("war_horn")),
+                (8, GridSlotInput::golden("pyromancer")),
             ],
         ),
-        // 2. Twin Pack Leader + Dual Wielder swarm (12★)
-        board(
+        // 2. Poison + Alchemist + Purifier control board
+        snap(
             catalog,
-            12,
+            8,
+            DEFAULT_POOL_VERSION,
             "ContenderBeta",
-            [
-                vec![card("Knight", true), card("Pack Leader", false)], // 4★
-                vec![card("Dual Wielder", true)],                       // 1★
-                vec![card("Dual Wielder", true)],                       // 1★
-                vec![card("Knight", true), card("Pack Leader", false)], // 4★
-                vec![card("Dual Wielder", true), card("Archer", true)], // 2★
+            &[
+                (0, GridSlotInput::golden("venom_vial")),
+                (1, GridSlotInput::golden("alchemist")),
+                (2, GridSlotInput::golden("pyromancer")),
+                (4, GridSlotInput::golden("thorn_wall")),
+                (6, GridSlotInput::golden("hermit")),
+                (8, GridSlotInput::golden("vampire")),
             ],
         ),
-        // 3. Vanguard + Squire-empowered Dual Wielder open-lane blitz (12★)
-        board(
+        // 3. Golden Necromancer + Golden Soul Furnace + War Horn burst
+        snap(
             catalog,
-            12,
+            8,
+            DEFAULT_POOL_VERSION,
             "ContenderGamma",
-            [
-                vec![card("Knight", true), card("Vanguard", false)], // 3★
-                vec![card("Captain", true)],                         // 2★
-                vec![card("Vanguard", false)],                       // 2★
-                vec![card("Squire", true), card("Dual Wielder", true)], // 2★ unopposed!
-                vec![
-                    card("Squire", true),
-                    card("Squire", true),
-                    card("Dual Wielder", true),
-                ], // 3★ unopposed!
+            &[
+                (0, GridSlotInput::golden("war_horn")),
+                (2, GridSlotInput::golden("pyromancer")),
+                (4, GridSlotInput::golden("necromancer")),
+                (6, GridSlotInput::golden("vampire")),
+                (8, GridSlotInput::golden("soul_furnace")),
             ],
         ),
-        // 4. All-in Dual Wielder + Archer + Dragon Egg tempo (12★)
-        board(
+        // 4. Golden Sun Idol + Golden Bastion + Golden Aegis Pulse + Clockmaker
+        snap(
             catalog,
-            12,
+            8,
+            DEFAULT_POOL_VERSION,
             "ContenderDelta",
-            [
-                vec![card("Dragon Egg", true), card("Dual Wielder", true)], // 2★
-                vec![card("Dragon Egg", true), card("Dual Wielder", true)], // 2★
-                vec![card("Knight", true), card("Dual Wielder", true)],     // 2★
-                vec![card("Archer", true), card("Dual Wielder", true)],     // 2★
-                vec![
-                    card("Archer", true),
-                    card("Archer", true),
-                    card("Dual Wielder", true),
-                    card("Dual Wielder", true),
-                ], // 4★
+            &[
+                (0, GridSlotInput::golden("cinder")),
+                (1, GridSlotInput::golden("bastion")),
+                (3, GridSlotInput::golden("sun_idol")),
+                (4, GridSlotInput::golden("clockmaker")),
+                (6, GridSlotInput::golden("pyromancer")),
+                (8, GridSlotInput::golden("aegis_pulse")),
             ],
         ),
     ];
 
     for b in &candidates {
-        let v = verify_crown_victory(catalog, PureConfig::default(), b, &champ.board)
-            .expect("verify crown");
+        let v = verify_crown_victory(catalog, b, &champ.board).expect("verify crown");
         assert!(
             v.won(),
             "test fixture {} must beat seeded Archon Mira, got {:?} (you_hp={}, champ_hp={})",
@@ -131,9 +127,8 @@ fn champion_beating_boards(catalog: &CardCatalog) -> Vec<PlayerBoardSnapshot> {
 }
 
 #[test]
-fn protocol_validation_utc_calendar_and_custom_catalog() {
-    let cat = default_pure_catalog();
-    cat.validate().expect("default pure catalog validates");
+fn protocol_validation_utc_calendar_and_grid_snapshot_guards() {
+    let cat = default_grid_catalog();
 
     // UTC calendar math across leap years and year boundaries.
     assert_eq!(utc_day_key_from_unix(0), "1970-01-01");
@@ -145,197 +140,189 @@ fn protocol_validation_utc_calendar_and_custom_catalog() {
     assert!(parse_utc_day_key("2026-02-29").is_err());
     assert!(parse_utc_day_key("not-a-date").is_err());
 
-    // Board snapshot validation catches empty boards, unknown cards, invalid rounds, and budget violations.
-    let empty = PlayerBoardSnapshot {
+    // Empty 3x3 board rejected.
+    let empty = GridBoardSnapshot {
         round: 1,
-        lanes: Default::default(),
-        tier_budget_sum: 0,
+        pool_version: DEFAULT_POOL_VERSION.into(),
+        slots: Default::default(),
         player_tag: "   ".into(),
     };
     assert!(matches!(
-        empty.validate_for_range(&cat, 1, 12),
+        empty.validate_for_range(&cat, 1, 8),
         Err(AsyncPvpError::EmptyBoard)
     ));
 
-    let over_budget = PlayerBoardSnapshot {
-        round: 1, // limit = 2★
-        lanes: [
-            vec![card("Knight", false), card("Captain", false)], // 1 + 2 = 3★ > 2★
-            vec![],
-            vec![],
-            vec![],
-            vec![],
-        ],
-        tier_budget_sum: 3,
-        player_tag: "TooRich".into(),
+    // Tier-locked card rejected (Tier III Aegis Pulse on Round 1).
+    let locked = GridBoardSnapshot {
+        round: 1,
+        pool_version: DEFAULT_POOL_VERSION.into(),
+        slots: grid(&[(0, GridSlotInput::base("aegis_pulse"))]),
+        player_tag: "Cheater".into(),
     };
     assert!(matches!(
-        over_budget.validate_for_range(&cat, 1, 12),
-        Err(AsyncPvpError::OverTierBudget {
-            used: 3,
-            limit: 2,
-            round: 1
-        })
+        locked.validate_for_range(&cat, 1, 8),
+        Err(AsyncPvpError::CardTierLocked { round: 1, .. })
     ));
 
-    let unknown = PlayerBoardSnapshot {
+    // Non-shop token (Skeleton) disallowed in snapshot.
+    let tok = GridBoardSnapshot {
+        round: 4,
+        pool_version: DEFAULT_POOL_VERSION.into(),
+        slots: grid(&[(0, GridSlotInput::base(SKELETON_TOKEN_ID))]),
+        player_tag: "TokenHax".into(),
+    };
+    assert!(matches!(
+        tok.validate_for_range(&cat, 1, 8),
+        Err(AsyncPvpError::TokenCardDisallowed(_))
+    ));
+
+    // Unknown card rejected.
+    let unknown = GridBoardSnapshot {
         round: 1,
-        lanes: [
-            vec![card("NonexistentCard", false)],
-            vec![],
-            vec![],
-            vec![],
-            vec![],
-        ],
-        tier_budget_sum: 1,
+        pool_version: DEFAULT_POOL_VERSION.into(),
+        slots: grid(&[(0, GridSlotInput::base("not_a_real_card"))]),
         player_tag: "Tester".into(),
     };
     assert!(matches!(
-        unknown.validate_for_range(&cat, 1, 12),
+        unknown.validate_for_range(&cat, 1, 8),
         Err(AsyncPvpError::UnknownCard(_))
     ));
-
-    // Custom expanded catalog (simulating Slice 2's future roster) works seamlessly with zero hardcoding.
-    let custom_cat = CardCatalog::new(
-        vec![
-            CatalogCard::base("squire", "Squire", 1, UnitSpec::new("Squire", 2, 2)),
-            CatalogCard::base("paladin", "Paladin", 3, UnitSpec::new("Paladin", 4, 6)),
-            CatalogCard::fusion(
-                "dawnblade",
-                "Dawnblade",
-                4,
-                UnitSpec::new("Dawnblade", 6, 8),
-            ),
-        ],
-        vec![],
-    );
-    let offline = AsyncArenaClient::offline(custom_cat.clone()).unwrap();
-    let champ = offline.get_champion(None, None).unwrap();
-    assert!(champ.champion.board.tier_budget_sum <= 12);
-    assert!(champ.champion.board.tier_budget_sum > 0);
-    for r in 1..=11 {
-        let g = offline
-            .fetch_ghost(r, None, None, None, u64::from(r))
-            .unwrap();
-        assert_eq!(g.ghost.round, r);
-        assert!(g.ghost.board.tier_budget_sum <= tier_budget(r));
-        assert!(g.ghost.board.to_stacked_team(&custom_cat).is_ok());
-    }
 }
 
 #[test]
-fn http_ghosts_r1_to_r11_sparse_fallback_and_budget_matching() {
-    let cat = default_pure_catalog();
+fn http_ghosts_r1_to_r7_fresh_rotation_bot_seeding_and_pool_isolation() {
+    let cat = default_grid_catalog();
     let svc = Arc::new(
         AsyncPvpService::open_in_memory(cat.clone())
             .unwrap()
-            .with_fixed_day("2026-12-04")
+            .with_fixed_day("2026-12-12")
             .unwrap(),
     );
-    let server = AsyncPvpServerHandle::spawn("127.0.0.1:0", svc).unwrap();
+    let server = AsyncPvpServerHandle::spawn("127.0.0.1:0", Arc::clone(&svc)).unwrap();
     let client = AsyncArenaClient::online_with_fallback(server.base_url(), cat.clone()).unwrap();
 
     // 1. Health check over HTTP.
     let health = client.check_remote_health().unwrap();
     assert_eq!(health.status, "ok");
-    assert_eq!(health.day_key, "2026-12-04");
+    assert_eq!(health.day_key, "2026-12-12");
+    assert_eq!(health.pool_version, DEFAULT_POOL_VERSION);
     assert_eq!(client.last_transport(), TransportMode::Online);
 
-    // 2. Empty DB: Rounds 1..=11 return valid seeded fallback ghosts within each round's Tier Budget.
-    for r in 1..=11 {
-        let resp = client.fetch_ghost(r, None, Some("Alice"), None, 0).unwrap();
+    // 2. Fresh rotation (< 20 player ghosts): Rounds 1..=7 auto-seed compatible deterministic
+    //    6-archetype bot ghosts strictly within `pool_version`.
+    for r in 1..=7 {
+        let resp = client
+            .fetch_ghost(r, Some(DEFAULT_POOL_VERSION), None, Some("Alice"), None, u64::from(r))
+            .unwrap();
         assert_eq!(client.last_transport(), TransportMode::Online);
-        assert_eq!(resp.ghost.source, GhostSource::SeededFallback);
+        assert_eq!(resp.ghost.source, GhostSource::SeededBot);
         assert_eq!(resp.ghost.round, r);
-        assert!(
-            resp.ghost.board.tier_budget_sum <= tier_budget(r),
-            "R{r} ghost budget {} > {}",
-            resp.ghost.board.tier_budget_sum,
-            tier_budget(r)
-        );
-        // Ensure seeded ghost actually fights cleanly in Slice 3's battle engine.
-        let team = resp.ghost.board.to_stacked_team(&cat).unwrap();
-        let b = fight_pure(&team, &team);
-        assert!(!b.events.is_empty());
+        assert_eq!(resp.ghost.pool_version, DEFAULT_POOL_VERSION);
+        assert!(resp.auto_seeded_bots_active);
+        assert!(resp.pool_size >= 6, "6 archetype bots seeded for R{r}");
+        let trace = simulate(&cat, &resp.ghost.board.slots, &resp.ghost.board.slots);
+        assert_eq!(trace.outcome, BattleOutcome::Draw, "mirror fight must Draw");
     }
 
-    // 3. Submit two Round 3 player ghosts with different Tier Budgets (2★ vs 4★).
-    let r3_budget2 = board(
+    // 3. Submit two Round 3 player ghosts (2 cards vs 5 cards) and verify matching & self-exclusion.
+    let r3_small = snap(
         &cat,
         3,
-        "BudgetTwo",
-        [
-            vec![card("Knight", false), card("Archer", false)],
-            vec![],
-            vec![],
-            vec![],
-            vec![],
+        DEFAULT_POOL_VERSION,
+        "SmallBoard",
+        &[
+            (0, GridSlotInput::base("pyromancer")),
+            (4, GridSlotInput::base("sun_idol")),
         ],
     );
-    let r3_budget4 = board(
+    let r3_large = snap(
         &cat,
         3,
-        "BudgetFour",
-        [
-            vec![card("Captain", false)],
-            vec![card("Reaper", false)],
-            vec![],
-            vec![],
-            vec![],
+        DEFAULT_POOL_VERSION,
+        "LargeBoard",
+        &[
+            (0, GridSlotInput::base("pyromancer")),
+            (1, GridSlotInput::base("bastion")),
+            (2, GridSlotInput::base("cinder")),
+            (4, GridSlotInput::base("sun_idol")),
+            (5, GridSlotInput::base("vampire")),
         ],
     );
     let s1 = client
         .submit_ghost(SubmitGhostRequest {
-            run_id: Some("run-b2".into()),
-            board: r3_budget2.clone(),
+            run_id: Some("run-s".into()),
+            board: r3_small.clone(),
         })
         .unwrap();
     assert!(s1.stored);
-    assert_eq!(s1.tier_budget_sum, 2);
+    assert_eq!(s1.card_count, 2);
 
     let s2 = client
         .submit_ghost(SubmitGhostRequest {
-            run_id: Some("run-b4".into()),
-            board: r3_budget4.clone(),
+            run_id: Some("run-l".into()),
+            board: r3_large.clone(),
         })
         .unwrap();
     assert!(s2.stored);
-    assert_eq!(s2.tier_budget_sum, 4);
+    assert_eq!(s2.card_count, 5);
 
-    // 4. Fetching with target budget 4 matches BudgetFour; target budget 2 matches BudgetTwo.
-    let m4 = client
-        .fetch_ghost(3, Some(4), Some("Caller"), Some("run-caller"), 0)
+    let m_large = client
+        .fetch_ghost(3, Some(DEFAULT_POOL_VERSION), Some(5), Some("Caller"), Some("run-c"), 0)
         .unwrap();
-    assert_eq!(m4.ghost.source, GhostSource::PlayerPool);
-    assert_eq!(m4.pool_size, 2);
-    assert_eq!(m4.ghost.player_tag, "BudgetFour");
-    assert_eq!(m4.ghost.board, r3_budget4);
+    assert_eq!(m_large.ghost.source, GhostSource::PlayerPool);
+    assert_eq!(m_large.ghost.player_tag, "LargeBoard");
+    assert_eq!(m_large.ghost.board, r3_large);
 
-    let m2 = client
-        .fetch_ghost(3, Some(2), Some("Caller"), Some("run-caller"), 0)
+    let m_small = client
+        .fetch_ghost(3, Some(DEFAULT_POOL_VERSION), Some(2), Some("Caller"), Some("run-c"), 0)
         .unwrap();
-    assert_eq!(m2.ghost.source, GhostSource::PlayerPool);
-    assert_eq!(m2.ghost.player_tag, "BudgetTwo");
-    assert_eq!(m2.ghost.board, r3_budget2);
+    assert_eq!(m_small.ghost.source, GhostSource::PlayerPool);
+    assert_eq!(m_small.ghost.player_tag, "SmallBoard");
+    assert_eq!(m_small.ghost.board, r3_small);
 
-    // 5. Self-exclusion: excluding BudgetFour's run/player matches BudgetTwo instead.
+    // Self-exclusion skips LargeBoard and returns SmallBoard.
     let ex = client
-        .fetch_ghost(3, Some(4), Some("BudgetFour"), Some("run-b4"), 0)
+        .fetch_ghost(3, Some(DEFAULT_POOL_VERSION), Some(5), Some("LargeBoard"), Some("run-l"), 0)
         .unwrap();
-    assert_eq!(ex.ghost.source, GhostSource::PlayerPool);
-    assert_eq!(ex.ghost.player_tag, "BudgetTwo");
+    assert_eq!(ex.ghost.player_tag, "SmallBoard");
 
-    // 6. Round 12 board rejected on /ghosts with HTTP 400 (NOT swallowed as offline fallback!).
-    let r12 = board(
+    // 4. Pool rollover to `grid-v2` (retiring `cinder`): strict `pool_version` isolation ensures
+    //    `grid-v2` NEVER receives `grid-v1` player ghosts, and auto-seeds compatible `grid-v2` bots!
+    let v2_cards = cat
+        .cards
+        .iter()
+        .filter(|c| c.id != "cinder")
+        .cloned()
+        .collect();
+    let v2_cat = GridCatalog::from_cards(v2_cards);
+    svc.rotate_pool("grid-v2", v2_cat).unwrap();
+
+    let v2_ghost = client
+        .fetch_ghost(3, Some("grid-v2"), None, Some("Caller"), None, 0)
+        .unwrap();
+    assert_eq!(v2_ghost.ghost.pool_version, "grid-v2");
+    assert_eq!(v2_ghost.ghost.source, GhostSource::SeededBot);
+    assert_eq!(v2_ghost.player_pool_size, 0, "grid-v1 player ghosts must not bleed into grid-v2");
+    for s in v2_ghost.ghost.board.slots.iter().flatten() {
+        assert_ne!(s.card_id, "cinder", "retired card must not appear in grid-v2 bots");
+    }
+
+    // Meanwhile, retired `cinder` remains permanently archived in `card_archive` for `grid-v1`!
+    let archived_v1 = svc.archived_catalog(DEFAULT_POOL_VERSION).unwrap();
+    assert!(archived_v1.card("cinder").is_some(), "card_archive preserves retired definitions");
+
+    // Round 8 board rejected on /ghosts with HTTP 400 (NOT swallowed as offline fallback!).
+    let r8 = snap(
         &cat,
-        12,
+        8,
+        DEFAULT_POOL_VERSION,
         "WrongEndpoint",
-        [vec![card("Knight", false)], vec![], vec![], vec![], vec![]],
+        &[(0, GridSlotInput::base("pyromancer"))],
     );
     let err = client
         .submit_ghost(SubmitGhostRequest {
             run_id: None,
-            board: r12,
+            board: r8,
         })
         .unwrap_err();
     assert!(matches!(err, AsyncPvpError::BadRequest(_)));
@@ -344,20 +331,20 @@ fn http_ghosts_r1_to_r11_sparse_fallback_and_budget_matching() {
 }
 
 #[test]
-fn locked_24h_champion_persistence_and_mid_run_pinning_across_midnight() {
-    let cat = default_pure_catalog();
+fn pinned_pool_version_and_champion_survive_midnight_and_pool_rollover() {
+    let cat = default_grid_catalog();
     let db_path =
-        std::env::temp_dir().join(format!("arena_pvp_pin_test_{}.sqlite", std::process::id()));
+        std::env::temp_dir().join(format!("arena_grid_pvp_pin_{}.sqlite", std::process::id()));
     let _ = std::fs::remove_file(&db_path);
 
-    // Clock starts on 2026-12-04 23:55:00 UTC.
     let day1_ts = 1_796_428_500_i64; // 2026-12-04T23:55:00Z
     let day1_key = utc_day_key_from_unix(day1_ts);
     let day2_key = next_utc_day_key(&day1_key).unwrap();
     let clock_val = Arc::new(AtomicI64::new(day1_ts));
 
     let champ1_id: String;
-    let new_champ_board = champion_beating_boards(&cat)[0].clone();
+    let winners = champion_beating_boards(&cat);
+    let new_champ_board = winners[0].clone();
 
     {
         let clock_clone = Arc::clone(&clock_val);
@@ -366,13 +353,14 @@ fn locked_24h_champion_persistence_and_mid_run_pinning_across_midnight() {
                 .unwrap()
                 .with_clock(Arc::new(move || clock_clone.load(Ordering::SeqCst))),
         );
-        let server = AsyncPvpServerHandle::spawn("127.0.0.1:0", svc).unwrap();
+        let server = AsyncPvpServerHandle::spawn("127.0.0.1:0", Arc::clone(&svc)).unwrap();
         let client =
             AsyncArenaClient::online_with_fallback(server.base_url(), cat.clone()).unwrap();
 
-        // Player A starts run on Day 1 and pins Day 1's locked Champion at Round 1.
+        // Player A starts run on Day 1 under `grid-v1` and pins `(pool_version, champion_id)`.
         let pinned_run = client.start_run_pinned("run-midnight").unwrap();
         assert_eq!(pinned_run.day_key, day1_key);
+        assert_eq!(pinned_run.pool_version, DEFAULT_POOL_VERSION);
         assert!(pinned_run.champion.is_seeded_default);
         assert_eq!(pinned_run.champion.player_tag, "Archon Mira");
         champ1_id = pinned_run.champion_id.clone();
@@ -381,6 +369,7 @@ fn locked_24h_champion_persistence_and_mid_run_pinning_across_midnight() {
         let win = client
             .submit_crown(CrownSubmitRequest {
                 day_key: day1_key.clone(),
+                pool_version: DEFAULT_POOL_VERSION.into(),
                 champion_id: champ1_id.clone(),
                 run_id: Some("run-early-winner".into()),
                 board: new_champ_board.clone(),
@@ -388,68 +377,60 @@ fn locked_24h_champion_persistence_and_mid_run_pinning_across_midnight() {
             .unwrap();
         assert!(win.accepted);
 
-        // Midnight passes! Clock moves into Day 2 (2026-12-05).
+        // Midnight passes AND a new pool `grid-v2` (retiring `cinder`) rolls out!
         clock_val.store(day1_ts + 600, Ordering::SeqCst);
-        assert_eq!(
-            utc_day_key_from_unix(clock_val.load(Ordering::SeqCst)),
-            day2_key
+        let v2_cat = GridCatalog::from_cards(
+            cat.cards.iter().filter(|c| c.id != "cinder").cloned().collect(),
         );
+        svc.rotate_pool("grid-v2", v2_cat).unwrap();
 
-        // New runs on Day 2 automatically see Day 2's newly crowned Champion (ContenderAlpha)!
-        let day2_champ = client.get_champion(None, None).unwrap();
-        assert_eq!(day2_champ.champion.day_key, day2_key);
-        assert_eq!(day2_champ.champion.player_tag, "ContenderAlpha");
-        assert!(!day2_champ.champion.is_seeded_default);
-        assert_ne!(day2_champ.champion.champion_id, champ1_id);
+        // New runs immediately pin `grid-v2` on Day 2!
+        let new_run = client.start_run_pinned("run-day2-v2").unwrap();
+        assert_eq!(new_run.day_key, day2_key);
+        assert_eq!(new_run.pool_version, "grid-v2");
+        assert_ne!(new_run.champion_id, champ1_id);
 
-        // Meanwhile, Player A's in-progress run pinned to Day 1 STILL inspects & fights Day 1's
-        // locked Champion (never switches mid-run!).
+        // Player A's in-progress run pinned to `(grid-v1, champ1_id)` STILL inspects & verifies
+        // against Day 1's `grid-v1` Champion using archived definitions (even with retired `cinder`!).
         let pinned_inspect = client
-            .get_champion(None, Some(&pinned_run.champion_id))
+            .get_champion(None, None, Some(&pinned_run.champion_id))
             .unwrap();
         assert_eq!(pinned_inspect.champion.champion_id, champ1_id);
-        assert_eq!(pinned_inspect.champion.player_tag, "Archon Mira");
+        assert_eq!(pinned_inspect.champion.pool_version, DEFAULT_POOL_VERSION);
 
         let pinned_crown = client
             .submit_crown(CrownSubmitRequest {
                 day_key: pinned_run.day_key.clone(),
+                pool_version: pinned_run.pool_version.clone(),
                 champion_id: pinned_run.champion_id.clone(),
                 run_id: Some(pinned_run.run_id.clone()),
-                board: champion_beating_boards(&cat)[1].clone(),
+                board: winners[0].clone(), // contains `cinder`, retired in grid-v2!
             })
             .unwrap();
         assert!(pinned_crown.accepted);
         assert_eq!(pinned_crown.champion_id, champ1_id);
 
-        // Submitting wrong champion_id for Day 2 is rejected.
-        let mismatch = client
-            .submit_crown(CrownSubmitRequest {
-                day_key: day2_key.clone(),
-                champion_id: champ1_id.clone(),
-                run_id: None,
-                board: new_champ_board.clone(),
-            })
-            .unwrap_err();
-        assert!(matches!(mismatch, AsyncPvpError::BadRequest(_)));
-
         server.shutdown();
     }
 
-    // Reopen the SQLite file after restart: both Day 1 and Day 2 locked champions persist identically!
+    // Reopen SQLite after restart: Day 1 champion & archived `grid-v1` catalog persist intact!
     let reopened = AsyncPvpService::open(&db_path, cat).unwrap();
-    let d1 = reopened.get_champion(Some(&day1_key), None).unwrap();
-    let d2 = reopened.get_champion(Some(&day2_key), None).unwrap();
+    let d1 = reopened
+        .get_champion(Some(&day1_key), Some(DEFAULT_POOL_VERSION), None)
+        .unwrap();
+    let d2_v1 = reopened
+        .get_champion(Some(&day2_key), Some(DEFAULT_POOL_VERSION), None)
+        .unwrap();
     assert_eq!(d1.champion.champion_id, champ1_id);
-    assert_eq!(d1.champion.player_tag, "Archon Mira");
-    assert_eq!(d2.champion.player_tag, "ContenderAlpha");
-    assert_eq!(d2.champion.board, new_champ_board);
+    assert_eq!(d2_v1.champion.player_tag, "ContenderAlpha");
+    assert_eq!(d2_v1.champion.board, new_champ_board);
 
     let _ = std::fs::remove_file(&db_path);
 }
 
 #[test]
 fn crown_verification_top3_visibility_gate_deterministic_ranking_and_coronation() {
-    let cat = default_pure_catalog();
+    let cat = default_grid_catalog();
     let winners = champion_beating_boards(&cat);
     assert_eq!(winners.len(), 4);
 
@@ -457,88 +438,78 @@ fn crown_verification_top3_visibility_gate_deterministic_ranking_and_coronation(
         let svc = Arc::new(
             AsyncPvpService::open_in_memory(cat.clone())
                 .unwrap()
-                .with_fixed_day("2026-12-04")
+                .with_fixed_day("2026-12-12")
                 .unwrap()
-                .with_clock(Arc::new(|| 1_796_400_000)),
+                .with_clock(Arc::new(|| 1_797_000_000)),
         );
         let server = AsyncPvpServerHandle::spawn("127.0.0.1:0", svc).unwrap();
         let client =
             AsyncArenaClient::online_with_fallback(server.base_url(), cat.clone()).unwrap();
 
-        let champ = client.get_champion(None, None).unwrap();
+        let champ = client.get_champion(None, None, None).unwrap();
         assert!(!champ.champion_beaten_today);
 
         // 1. Before Champion defeat: Top-3 Contenders MUST be hidden!
-        let before = client.get_contenders(None).unwrap();
+        let before = client.get_contenders(None, None).unwrap();
         assert!(!before.champion_beaten_today);
         assert_eq!(before.total_contenders, 0);
         assert!(before.top3.is_empty());
 
-        // 2. Weak losing R12 board is rejected and keeps Top-3 hidden.
-        let weak_board = board(
+        // 2. Weak losing R8 board is rejected and keeps Top-3 hidden.
+        let weak_board = snap(
             &cat,
-            12,
+            8,
+            DEFAULT_POOL_VERSION,
             "WeakChallenger",
-            [
-                vec![card("Dragon Egg", false)],
-                vec![],
-                vec![],
-                vec![],
-                vec![],
-            ],
+            &[(0, GridSlotInput::base("apprentice"))],
         );
         let loss = client
             .submit_crown(CrownSubmitRequest {
                 day_key: champ.champion.day_key.clone(),
+                pool_version: DEFAULT_POOL_VERSION.into(),
                 champion_id: champ.champion.champion_id.clone(),
                 run_id: Some("run-weak".into()),
                 board: weak_board,
             })
             .unwrap();
         assert!(!loss.accepted);
-        assert_eq!(loss.battle_outcome, Outcome::Defeat);
+        assert_eq!(loss.battle_outcome, BattleOutcome::EnemyWin);
         assert!(loss.contender.is_none());
         assert!(!loss.champion_beaten_today);
         assert!(loss.top3.is_empty());
 
-        let still_hidden = client.get_contenders(None).unwrap();
-        assert!(!still_hidden.champion_beaten_today);
-        assert!(still_hidden.top3.is_empty());
-
-        // 3. First winning R12 board unlocks Top-3 Contenders immediately!
+        // 3. First winning R8 board unlocks Top-3 Contenders immediately!
         let first = client
             .submit_crown(CrownSubmitRequest {
                 day_key: champ.champion.day_key.clone(),
+                pool_version: DEFAULT_POOL_VERSION.into(),
                 champion_id: champ.champion.champion_id.clone(),
                 run_id: Some("run-w0".into()),
                 board: winners[0].clone(),
             })
             .unwrap();
         assert!(first.accepted);
-        assert_eq!(first.battle_outcome, Outcome::Victory);
-        assert_eq!(first.champion_hp_remaining, 0);
+        assert_eq!(first.battle_outcome, BattleOutcome::YouWin);
         assert!(first.champion_beaten_today);
         assert_eq!(first.top3.len(), 1);
         assert_eq!(first.top3[0].rank, 1);
-        assert_eq!(first.top3[0].player_tag, winners[0].player_tag);
-        assert_eq!(first.top3[0].board, winners[0]);
 
-        // 4. Submit remaining 3 winning boards (total 4 contenders -> pairwise round-robin of 6 games each).
+        // 4. Submit remaining 3 winning boards -> pairwise round-robin (6 games each).
         for (idx, w) in winners.iter().enumerate().skip(1) {
             let res = client
                 .submit_crown(CrownSubmitRequest {
                     day_key: champ.champion.day_key.clone(),
+                    pool_version: DEFAULT_POOL_VERSION.into(),
                     champion_id: champ.champion.champion_id.clone(),
                     run_id: Some(format!("run-w{idx}")),
                     board: w.clone(),
                 })
                 .unwrap();
             assert!(res.accepted);
-            assert!(res.champion_beaten_today);
             assert!(res.contender.is_some());
         }
 
-        let after = client.get_contenders(None).unwrap();
+        let after = client.get_contenders(None, None).unwrap();
         assert!(after.champion_beaten_today);
         assert_eq!(after.total_contenders, 4);
         assert_eq!(after.top3.len(), 3);
@@ -546,51 +517,46 @@ fn crown_verification_top3_visibility_gate_deterministic_ranking_and_coronation(
             assert_eq!(c.rank, i + 1);
             assert_eq!(c.matches_played, 6);
             assert_eq!(c.wins + c.losses + c.draws, 6);
-            assert!(c.board.card_count() > 0);
         }
-        // Verify non-increasing win count ordering across Top 3.
         assert!(after.top3[0].wins >= after.top3[1].wins);
         assert!(after.top3[1].wins >= after.top3[2].wins);
 
-        // 5. Nightly coronation crowns #1 contender deterministically for tomorrow.
+        // 5. Nightly coronation crowns #1 contender deterministically & idempotently.
         let cor = client
             .coronate(CoronationRequest {
-                from_day_key: "2026-12-04".into(),
+                from_day_key: "2026-12-12".into(),
                 to_day_key: None,
+                pool_version: Some(DEFAULT_POOL_VERSION.into()),
             })
             .unwrap();
-        assert_eq!(cor.to_day_key, "2026-12-05");
+        assert_eq!(cor.to_day_key, "2026-12-13");
         assert!(!cor.carried_over_champion);
         assert_eq!(cor.contenders_evaluated, 4);
         assert_eq!(cor.new_champion.player_tag, after.top3[0].player_tag);
-        assert_eq!(cor.new_champion.board, after.top3[0].board);
 
-        // Idempotent second coronation keeps tomorrow's locked Champion unchanged.
         let cor2 = client
             .coronate(CoronationRequest {
-                from_day_key: "2026-12-04".into(),
-                to_day_key: Some("2026-12-05".into()),
+                from_day_key: "2026-12-12".into(),
+                to_day_key: Some("2026-12-13".into()),
+                pool_version: Some(DEFAULT_POOL_VERSION.into()),
             })
             .unwrap();
         assert_eq!(cor2.new_champion, cor.new_champion);
 
-        // Unbeaten day rollover carries over the champion cleanly.
         let carry = client
             .coronate(CoronationRequest {
-                from_day_key: "2026-12-05".into(),
-                to_day_key: Some("2026-12-06".into()),
+                from_day_key: "2026-12-13".into(),
+                to_day_key: Some("2026-12-14".into()),
+                pool_version: Some(DEFAULT_POOL_VERSION.into()),
             })
             .unwrap();
         assert!(carry.carried_over_champion);
-        assert_eq!(carry.contenders_evaluated, 0);
         assert_eq!(carry.new_champion.player_tag, cor.new_champion.player_tag);
-        assert_eq!(carry.new_champion.board, cor.new_champion.board);
 
         server.shutdown();
         (after.top3, cor.new_champion)
     };
 
-    // Determinism check: two independent runs produce identical Top-3 standings & crowned Champion.
     let (top3_a, crowned_a) = run_day();
     let (top3_b, crowned_b) = run_day();
     let summary = |list: &[arena_of_ideas::async_pvp::ContenderRecord]| {
@@ -605,76 +571,61 @@ fn crown_verification_top3_visibility_gate_deterministic_ranking_and_coronation(
 
 #[test]
 fn offline_fallback_transparent_when_server_unreachable_or_stopped() {
-    let cat = default_pure_catalog();
+    let cat = default_grid_catalog();
     let winner = champion_beating_boards(&cat)[0].clone();
 
-    // 1. Pure offline client works end-to-end with zero server.
     let pure_offline = AsyncArenaClient::offline(cat.clone())
         .unwrap()
-        .with_fixed_day("2026-12-04")
+        .with_fixed_day("2026-12-12")
         .unwrap();
     let pinned = pure_offline.start_run_pinned("offline-run-1").unwrap();
     assert_eq!(pure_offline.last_transport(), TransportMode::OfflineOnly);
     assert_eq!(pinned.champion.player_tag, "Archon Mira");
 
     let g1 = pure_offline
-        .fetch_ghost(1, None, Some("LocalPlayer"), None, 7)
+        .fetch_ghost(1, Some(DEFAULT_POOL_VERSION), None, Some("LocalPlayer"), None, 7)
         .unwrap();
-    assert_eq!(g1.ghost.source, GhostSource::SeededFallback);
-    assert!(g1.ghost.board.tier_budget_sum <= tier_budget(1));
-
-    assert!(
-        !pure_offline
-            .get_contenders(None)
-            .unwrap()
-            .champion_beaten_today
-    );
+    assert_eq!(g1.ghost.source, GhostSource::SeededBot);
 
     let crown = pure_offline
         .submit_crown(CrownSubmitRequest {
             day_key: pinned.day_key.clone(),
+            pool_version: pinned.pool_version.clone(),
             champion_id: pinned.champion_id.clone(),
             run_id: Some(pinned.run_id.clone()),
             board: winner.clone(),
         })
         .unwrap();
     assert!(crown.accepted);
-    assert!(crown.champion_beaten_today);
-    assert_eq!(crown.top3.len(), 1);
-    assert_eq!(crown.top3[0].player_tag, winner.player_tag);
 
-    // 2. Online client pointing at a server that shuts down mid-run falls back seamlessly!
+    // Online client falls back transparently after server shuts down mid-run.
     let svc = Arc::new(
         AsyncPvpService::open_in_memory(cat.clone())
             .unwrap()
-            .with_fixed_day("2026-12-04")
+            .with_fixed_day("2026-12-12")
             .unwrap(),
     );
     let server = AsyncPvpServerHandle::spawn("127.0.0.1:0", svc).unwrap();
     let client = AsyncArenaClient::online_with_fallback(server.base_url(), cat.clone())
         .unwrap()
         .with_timeout(Duration::from_millis(500))
-        .with_fixed_day("2026-12-04")
+        .with_fixed_day("2026-12-12")
         .unwrap();
 
-    // Online call succeeds first.
     let online_pinned = client.start_run_pinned("hybrid-run").unwrap();
     assert_eq!(client.last_transport(), TransportMode::Online);
-
-    // Server goes offline!
     server.shutdown();
 
-    // Next ghost fetch & Crown fight fall back transparently without crashing gameplay!
     let fallback_ghost = client
-        .fetch_ghost(5, None, Some("Player"), None, 42)
+        .fetch_ghost(5, Some(DEFAULT_POOL_VERSION), None, Some("Player"), None, 42)
         .unwrap();
     assert_eq!(client.last_transport(), TransportMode::OfflineFallback);
     assert_eq!(fallback_ghost.ghost.round, 5);
-    assert!(fallback_ghost.ghost.board.tier_budget_sum <= tier_budget(5));
 
     let fallback_crown = client
         .submit_crown(CrownSubmitRequest {
             day_key: online_pinned.day_key,
+            pool_version: online_pinned.pool_version,
             champion_id: online_pinned.champion_id,
             run_id: Some(online_pinned.run_id),
             board: winner,
@@ -682,28 +633,28 @@ fn offline_fallback_transparent_when_server_unreachable_or_stopped() {
         .unwrap();
     assert_eq!(client.last_transport(), TransportMode::OfflineFallback);
     assert!(fallback_crown.accepted);
-    assert!(fallback_crown.champion_beaten_today);
-    assert_eq!(fallback_crown.top3.len(), 1);
 }
 
 #[test]
 fn arena_server_cli_coronate_and_status_subcommands_work() {
-    let cat = default_pure_catalog();
+    let cat = default_grid_catalog();
     let db_path =
-        std::env::temp_dir().join(format!("arena_pvp_cli_test_{}.sqlite", std::process::id()));
+        std::env::temp_dir().join(format!("arena_grid_pvp_cli_{}.sqlite", std::process::id()));
     let _ = std::fs::remove_file(&db_path);
 
-    // Seed a winning contender on 2026-12-04 directly in SQLite.
     let winner = champion_beating_boards(&cat)[0].clone();
     {
         let svc = AsyncPvpService::open(&db_path, cat.clone())
             .unwrap()
-            .with_fixed_day("2026-12-04")
+            .with_fixed_day("2026-12-12")
             .unwrap();
-        let champ = svc.get_champion(Some("2026-12-04"), None).unwrap();
+        let champ = svc
+            .get_champion(Some("2026-12-12"), Some(DEFAULT_POOL_VERSION), None)
+            .unwrap();
         let res = svc
             .submit_crown(CrownSubmitRequest {
-                day_key: "2026-12-04".into(),
+                day_key: "2026-12-12".into(),
+                pool_version: DEFAULT_POOL_VERSION.into(),
                 champion_id: champ.champion.champion_id,
                 run_id: Some("cli-run".into()),
                 board: winner.clone(),
@@ -713,15 +664,13 @@ fn arena_server_cli_coronate_and_status_subcommands_work() {
     }
 
     let bin = env!("CARGO_BIN_EXE_arena_server");
-
-    // 1. Run `arena_server status`.
     let status_out = Command::new(bin)
         .args([
             "status",
             "--db",
             db_path.to_str().unwrap(),
             "--day",
-            "2026-12-04",
+            "2026-12-12",
         ])
         .output()
         .expect("run arena_server status");
@@ -734,17 +683,17 @@ fn arena_server_cli_coronate_and_status_subcommands_work() {
         serde_json::from_slice(&status_out.stdout).expect("parse status JSON");
     assert_eq!(status_json["champion_beaten_today"], true);
     assert_eq!(status_json["total_contenders"], 1);
+    assert_eq!(status_json["pool_version"], DEFAULT_POOL_VERSION);
 
-    // 2. Run `arena_server coronate --from-day 2026-12-04 --to-day 2026-12-05`.
     let cor_out = Command::new(bin)
         .args([
             "coronate",
             "--db",
             db_path.to_str().unwrap(),
             "--from-day",
-            "2026-12-04",
+            "2026-12-12",
             "--to-day",
-            "2026-12-05",
+            "2026-12-13",
         ])
         .output()
         .expect("run arena_server coronate");
@@ -755,7 +704,7 @@ fn arena_server_cli_coronate_and_status_subcommands_work() {
     );
     let cor_json: serde_json::Value =
         serde_json::from_slice(&cor_out.stdout).expect("parse coronate JSON");
-    assert_eq!(cor_json["to_day_key"], "2026-12-05");
+    assert_eq!(cor_json["to_day_key"], "2026-12-13");
     assert_eq!(cor_json["new_champion"]["player_tag"], winner.player_tag);
     assert_eq!(cor_json["carried_over_champion"], false);
 

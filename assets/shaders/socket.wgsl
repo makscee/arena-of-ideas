@@ -26,7 +26,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let hl = u.params.z;
     // Local design px from the socket centre, y down.
     let p = (in.uv - 0.5) * size;
-    let half = LANE * 0.5 + vec2<f32>(4.0);
+    let half = max(size * 0.5 - vec2<f32>(5.0), vec2<f32>(20.0));
 
     let d = sd_rounded_box(p, half, 14.0);
     // Soft dark lip just outside the groove.

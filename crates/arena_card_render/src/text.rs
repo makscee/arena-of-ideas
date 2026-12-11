@@ -20,7 +20,10 @@ impl<'a> FontPack<'a> {
 }
 
 pub fn is_symbol_char(ch: char) -> bool {
-    matches!(ch, '◈' | '✦' | '★' | '☆' | '◆' | '◇' | '↳' | '▲' | '▼')
+    matches!(
+        ch,
+        '◈' | '✦' | '★' | '☆' | '◆' | '◇' | '↳' | '▲' | '▼' | '◀' | '▶' | '→'
+    )
 }
 
 /// Returns true iff `ch` resolves to a real non-`.notdef` glyph in the font that will render it.
@@ -59,6 +62,7 @@ pub fn measure_str_with_symbols(fonts: &FontPack, base: &FontRef, text: &str, si
     total
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn draw_text_with_symbols(
     rgba: &mut [u8],
     fonts: &FontPack,
@@ -120,6 +124,7 @@ pub fn draw_text_alpha(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn draw_outlined_text(
     rgba: &mut [u8],
     font: &FontRef,
@@ -141,6 +146,7 @@ pub fn draw_outlined_text(
     draw_text_alpha(rgba, font, text, x, y_baseline, size, fill);
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn draw_outlined_centered(
     rgba: &mut [u8],
     font: &FontRef,
@@ -174,6 +180,7 @@ pub struct RichTextLayout {
 
 /// Adaptive rich-text engine: automatically picks the largest crisp PT Serif size (42 -> 38 -> 34px)
 /// that fits cleanly within `(max_w, max_h)` — making 2-line ideas 1.25x larger & crisp at 210px!
+#[allow(clippy::too_many_arguments)]
 pub fn draw_rich_text_adaptive(
     rgba: &mut [u8],
     fonts: &FontPack,
@@ -182,6 +189,39 @@ pub fn draw_rich_text_adaptive(
     cy: f32,
     max_w: f32,
     max_h: f32,
+    candidate_sizes: &[f32],
+    dark_bg: bool,
+    pal: &PaletteFile,
+    card_color: &str,
+) -> RichTextLayout {
+    draw_rich_text_bounded(
+        rgba,
+        fonts,
+        runs,
+        cx,
+        cy,
+        max_w,
+        max_h,
+        None,
+        candidate_sizes,
+        dark_bg,
+        pal,
+        card_color,
+    )
+}
+
+/// Adaptive rich-text engine with an optional strict `max_lines` cap (used by 3×3 Grid cards
+/// to enforce `≤ 3`-line PT Serif layout with zero overflow or clipping).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_rich_text_bounded(
+    rgba: &mut [u8],
+    fonts: &FontPack,
+    runs: &[RichRun],
+    cx: f32,
+    cy: f32,
+    max_w: f32,
+    max_h: f32,
+    max_lines: Option<usize>,
     candidate_sizes: &[f32],
     dark_bg: bool,
     pal: &PaletteFile,
@@ -261,7 +301,8 @@ pub fn draw_rich_text_adaptive(
         let (lns, th, mw) = wrap_at(sz);
         chosen_sz = sz;
         chosen_lines = lns;
-        if th <= max_h && mw <= max_w + 1.0 {
+        let lines_ok = max_lines.is_none_or(|cap| chosen_lines.len() <= cap);
+        if lines_ok && th <= max_h && mw <= max_w + 1.0 {
             overflow = false;
             break;
         }

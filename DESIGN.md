@@ -234,101 +234,84 @@ Keep boards and Outpost calm, dark-walnut/obsidian, and sparse (zero decorative 
 
 ---
 
-## Core Autobattler Redesign — Queue Clash & Universal Grafting (Settled 2026-12-09, `makscee/games#43`)
+## 3×3 Flip-Reveal Chain Grid Spec (Settled 2026-12-12, `makscee/games#50`)
 
-Settled with Maks after a 3-round design grill to restore tight, engine-building autobattler depth with zero guardrails and maximum flexibility for community-pitched ideas. Retires Outworld Extraction as the player-facing mode and replaces 5-lane opposite-slot chess with a **5-slot Queue Clash lineup + Universal Grafting + Shop-Phase Engines + 12-Round Sprint to Today's Champion**, reusing 100% of existing Portrait Forge v2 assets (20 base cards, 10 curated fusions, 3 tokens, 5 auras) and the 16:9 3D walnut tabletop.
+Settled with Maks after playtesting the HTML prototype (`proto-chain-grid`, `835f9061f`) and running a 5-round 3-provider Council (Neon `9.5`, Opus `8.8`, Sol `8.6`). Replaces *Core Autobattler Redesign — Queue Clash & Universal Grafting*.
 
-### 1. Board, Slots, Colors & Tabletop UI
+### 1. Non-Negotiable Premise & Player-Settled Constraints
 
-- **Five Colors:** **`Solar`** *(renamed from Gold so **Golden** unambiguously names 3-copy Triples)*, **Crimson**, **Cobalt**, **Emerald**, **Violet**.
-- **Prep Board (`5` slots, flat cap):** `Slot 1 (Front/Leftmost) → Slot 5 (Back/Rightmost)`. No Tier Budget math.
-- **Combat Slot Expansion (`5 → 7`):** During battle, the lineup smoothly expands up to **7 combat slots** so summons (`Wolf`, `Dragon`, `Skeleton`) do not fizzle on a full 5-unit board.
-- **Live 3D Top-Row Shop:** During Prep, the top row of the walnut table holds `3` Shop cards (Tier I), `4` (Tier II), or `5` (Tiers III–IV). Pressing **Fight** sweeps the Shop away and deals the Enemy onto that top row.
-- **Today's Champion Slide-Down Overlay:** Inspectable from Round 1 via a top-edge crest/tab that slides down an overlay showing Today's Champion's 5 cards without replacing or hiding the live Shop.
-- **8-Slot Fanned Hand:** Unified bottom holding tray for graft partners, Triples, and Champion counter-tech.
+1. **Game made by players:** Flood the pool with player-pitched RPG ideas and drop weak ones rapidly without breaking balance, maintaining pairwise recipes, or blocking on custom art.
+2. **Async PvP:** Blind same-round async ghosts (Rounds 1–7) + **Today's Visible Champion** (Round 8, inspectable from Round 1 for surgical mirror-slot counter-building).
+3. **Zero unit `PWR` / `HP`:** No combat stat sticks. Cards are triggers/engines on a **3×3 mirrored grid** with no artificial board card cap.
+4. **True face-down mystery & colored backs:** Every card starts **completely face-down** in battle — **no name, art, level, Golden foil, or text visible before reveal** on either side. Face-down backs show **only** color border/sigil plus `Ward` halo or `Sealed` chains.
+5. **One-time top-left sweep where flips drive engines:** Uncover one card per presentation beat from top-left (`0 → 8`). Battle ends on `0 HP` KO or when neither side has an unsealed `FaceDown` card left. **No "Max Reveals" stat or pips on cards.**
+6. **Stacking (`Lv.1 → Lv.2 → Golden`):** `Lv.2` (2 copies) is a **pure investment** (zero extra combat stats). A 3rd copy **instantly collapses into `Golden`** (Golden foil + upgraded baseline + bespoke feature unlock). Never called "Awakened".
+7. **Shop-phase cards:** Cards on your 3×3 grid may act at `Start of Shop` using a closed set of 5 bounded levers.
+8. **Progressive art ("Earn Your Portrait"):** Existing Portrait Forge v2 recipes (`assets/cards/forge_recipes.json`) are reused automatically; any card without a recipe renders with an intentional geometric color-sigil plate and earns bespoke art once it proves fun.
 
-### 2. Combat (Simultaneous Front-vs-Front Queue Clash)
+### 2. Core Combat Rules (Atomic 6-Phase Seat-Independent Resolution Contract)
 
-- **Horizontal Top-vs-Bottom Layout:** `Enemy 1–5` across top, `You 1–5` across bottom. **Slot 1** is always the vertical clash focal point (clean vertical collision animations; no cross-board lane-matching).
-- **Victory Condition:** **Last Team Standing** (drop the per-battle `10 Battle HP` bar). Win = advance, Lose = `-1 Run Life`, Draw = `0 Lives lost`. Escalating anti-stall fatigue begins at Combat Turn 12 (`max(step, ceil(25% × maxHP × step))`, ignores Armor and strips 1 Shield charge per turn).
-- **3-Step Combat Turn Cadence:**
-  1. **`Start of battle`** (once, `Slot 1 → 5`).
-  2. **`Start of turn`** (`Slot 1 → 5`): backline ranged shots, summons, and buffs act every turn from a shared pre-phase snapshot per slot (symmetrical across opposing seats before deaths clear) so Slots `2–5` stay active.
-  3. **`Front Clash`** at Slot 1: `You Slot 1` and `Enemy Slot 1` strike each other **simultaneously**. Extra strikes (`Strikes twice` / `3 times`) resolve **simultaneously per strike index** across both eligible frontliners (one-way against non-extra-striking opponents; if strike 1 kills Enemy Slot 1, strike 2 spills onto the next unit sliding into Slot 1).
-  4. **`Deaths & Slide`**: `On death` / `When ally dies` triggers resolve (`On death` summons spawn into the dying unit's slot; `Start of turn` Wolf rallies spawn behind the summoner up to the 7-slot combat cap); dead units clear and survivors slide left into Slot 1.
+- **Mirrored 3×3 Grid (`0..8`: `TL, TM, TR, ML, CENTER, MR, BL, BM, BR`):** Your grid runs left→right; Enemy's grid mirrors horizontally across the center so `Opposite` (same slot index) sits directly across the desk. Fixed neighbor order everywhere: **`Above → Left → Right → Below`**.
+- **Glossary & Hostile Action:** All committed effects bind to `PairSnapshot` controller. An action is **hostile** only when `source.snapshot_controller != target.snapshot_controller` and primitive is `Seal`, `Destroy`, or `SwapOpposite`. Friendly `Destroy` (`Soul Furnace`, `Blood Altar`) ignores `Ward` and never springs a friendly `Mirror Trap`. Battle is a copy; only Shop-phase effects persist.
+- **Vitals, Halving Poison & Reflect:** Both players start at **`25 HP`**, **`0 Shield`**, **`0 Poison`**. Damage hits Shield first; overflow reduces HP (0 HP Lock prevents Phase 4 heal after hitting 0 HP in Phase 3). Poison caps at **`max 8`** with numeric partial cleanse (`surviving_old = max(0, old - cleansed)`), halving decay (`decayed = surviving_old - ceil(surviving_old / 2)` unless `SkipNextPoisonDecay`), non-ticking cleanse on Echo/Trap/idle pairs, and 1 simultaneous end-of-cascade final tick. `Reflect` (`Thorn Wall`) consumes on the next single raw pre-Shield hit `≥ 6` (`ceil(raw/2)` or `raw`; never re-reflects).
+- **Atomic 6-Phase Commit (`simulate(A, B)` mirrored == `simulate(B, A)`, `0%` delta):**
+  - Pre-Phase-1: Expand `CopyRevealedOpposite` against `PairSnapshot`; classify sprung `FaceDown` `Mirror Trap`s and cancel their normal `OnReveal` before Phase 1.
+  - **Phase 1 (Self-Setup):** `CleansePoison` → `GainShield`, `GrantWard`, `GrantReflect`.
+  - **Phase 2 (Hostile Board & Traps):** `(2a)` Sprung Trap flip → `(2b) BreakWard` → `(2c) Ward` check → `(2d) Destroy` → `(2e) Seal + StealWard` → `(2f) SwapOpposite` (surviving unsealed only) → `(2g) RehideTrapOnce`.
+  - **Phase 3 (Shield, Damage, Reflect & Self-Debit):** `(3a) StripShield / StealShield` → `(3b)` Simultaneous Damage & Reflect → `(3c) SpendHalfShield` (post-defense debit).
+  - **Phase 4 (Healing):** Simultaneous `Heal` if `!hit_zero`.
+  - **Phase 5 (Poison):** Simultaneous tick/cleanse, halving decay, `TransferPoison`, merge `new_poison` (cap `8`).
+  - **Phase 6 (Board/Queue & KO):** `SummonToken` (`FaceDown`), `Resurrect` (`FaceDown`), `FlipFaceDown`, `ImmediateReveal`, `SetNextEcho` (non-stacking; Echo always runs Base `OnReveal`), KO check.
+- **Queues, Flip Guard & 60-Beat Cap:** Priority 1 = `War Horn` Echoes (Base-only, non-ticking Poison); Priority 2 = `Clockmaker` Rewinds (FIFO, ticks Poison); Priority 3 = top-left sweep. Any `(source_uid, target_uid)` flips/rewinds at most once per battle. Unconditional `60`-frame cap preserves already-queued Echoes, resolves frozen `FaceDown` cards directly, then runs 1 final Poison tick. Two-sided pairs emit `Preview` (Frame 1, committed HP unchanged) then `Commit` (Frame 2).
 
-### 3. Single Card Type (Unit Cards) & Tucked Auras
+### 3. Economy, Stacking, Provenance & 8-Round Run
 
-- **Only Unit Cards appear in the Shop** (no separate Aura cards).
-- **Tucked Auras:** `◈` Unit Auras tuck directly underneath their unit card (`◈ SHIELD` max 2 charges/unit, `◈ THORNS` = deals `2` damage back on *any* unblocked hit taken including ranged/ability hits, `◈ HEX` = `-2` dmg on next strike min 0, max 3 charges/unit for Thorns/Hex); `✦` Team Auras sit on the left flank (`✦ ARMOR` takes highest value, non-stacking, applies to Front Clash strikes only so ranged/Thorns/AoE/LifeSteal bypass Armor; `✦ VENGEANCE`).
-- **Shop vs. Battle Persistence:** Stat buffs and `◈` Auras applied during the **Shop phase** persist permanently on the unit for the run; buffs and auras applied during **Battle** reset after combat.
+- **8-Round Structure:** Rounds `1–7` face blind same-round async ghosts and always advance (`Loss = -1` of `3` Lives + `+1g` catch-up next Shop; `Draw = 0` Lives, `0` catch-up; `0` Lives = immediate Run Defeat). **Round 8 (Today's Visible Champion)** has a hard max of **`3` total attempts** (bounded by Lives and **at most `1` Draw replay**); retries open a Counter-Tune Shop (`6g` retry stipend + carryover + `+1g` on loss + fresh Start-of-Shop pass); any non-winning 3rd attempt ends as **Failed Clear**.
+- **Gold & Caps:** Base `R1: 6g`, `R2: 7g`, `R3: 8g`, `R4: 9g`, `R5–R8: 10g` (`6g` R8 retry). Buy `3g`, Reroll `1g`, Freeze `free`, Sell `2g × copies` (`2g / 4g / 6g`). Carryover `max 3g`; combined Shop-card bonus gold capped at **`+3g/visit`**.
+- **Start-of-Shop Pass:** Runs once in slot order `0 → 8` over initial Grid identities (never Bench) after scheduled gold arrives.
+- **Finite Bag & Provenance:** `4` slots (`R1–R2`, `100% T1`), `5` slots (`R3–R5`: `40/60`, `R6–R8`: `20/35/45`), SplitMix64 RNG. Bag holds `9` T1 / `7` T2 / `6` T3 copies. `Apprentice` returns own `bag_copies` as `Apprentice` and outputs `synthetic` (`bag_copies = 0`) copies; `Soul Crucible` returns destroyed `bag_copies` and Golden Crucible pulls `1` real bag copy (`T1–T2` only); selling returns ONLY `bag_copies`.
+- **Stacking & 3/4-Copy Collapse:** Manual `Lv.2` (`0` extra stats). Instant 3-copy `Golden` collapse into participating slot priority: (1) manual drop slot, (2) target above for Golden `Soul Crucible`, (3) card above for `Apprentice`, (4) lowest Grid slot (Grid before Bench). 4-copy `Lv.2 Apprentice` copying `Lv.2` above places `Golden` above and leaves `1` spare `Lv.1` (`synthetic`) in `Apprentice`'s slot. 2-slot Reserve Bench under Shop.
 
-### 4. Universal Grafting, Golden Triples & Level-2 True Fusions
+### 4. Starter Card Roster (27 Cards + `Skeleton` Token — Closed AST, ≤ 3 Lines PT Serif 13.5px)
 
-- **Universal Grafting (Zero Guardrails, Zero Fusion Points):**
-  - Drag Card `B` onto an ungrafted Host `A` (Hand → Board or Board → Board) to form **one unified dual-border card** (`0g` extra cost, **max 1 graft per unit**):
-    - **Visual:** Keeps Host `A`'s portrait, splits outer frame via `FusionSeam` (`A` / `B` colors), shows `A ◆ Tier ◆ B` on the divider, and displays **both intact sentences** cleanly in the Idea box (grafted clause tinted in `B`'s color/indigo — no peeking second card behind it).
-    - **Stats:** **Sum (`A + B`)**.
-    - **Rule Evaluation:** Both intact ideas run on the same body (no trigger hijacking; zero phase fences or `1/turn` patches).
-  - **Free Ungraft (`0g`, requires 1 open Hand slot):** Anytime in Prep, split Host `A` and Graft `B` back cleanly (`A` stays on board, `B` returns to Hand). Each remembers its own stats/auras; permanent shop buffs earned while grafted remain on Host `A`. Grafted cards never auto-pull into Triples; ungrafting resets the 1-battle Fusion charge. Selling a grafted card directly pays `2g`.
-- **Golden Triples (3 Identical Ungrafted Base Copies):**
-  - Holding 3 identical ungrafted copies across Hand + Board merges them into a **Golden (`★`)** card: **`2×` stats + `2×` idea numbers** (or `Strikes 3 times` for `Dual Wielder`) + a **free Tier+1 Discover (Pick 1 of 3)**, while keeping its **1 Graft slot open**.
-- **True Fusion (Level-2 Evolution After Grafting):**
-  - Grafting a curated/community resonant pair displays a dormant **Fusion Crest** on the divider.
-  - After fighting **1 battle** together, the crest lights up in Prep; clicking it **irreversibly** 3D-flips into the bespoke Dual-Color Fusion:
-    - Inherits `max(base_fusion_stats, grafted_stats)` plus **`+2/+2` per extra battle held grafted** (up to `+4/+4` at 3+ battles, giving genuine tempo-vs-greed tension against immediate evolution) plus permanent shop auras on Host `A`.
-    - If **at least 1 parent was Golden**, the result becomes a **Golden True Fusion** (`2×` Fusion numbers).
-    - Grants a **free Discover Pick** of the Fusion's tier.
-    - **Opens 1 fresh Graft slot** on the True Fusion.
+| # | Card | Tier · Color | Art | Base Printed Copy | Golden Printed Copy |
+|---|---|---|---|---|---|
+| 1 | **Sun Idol** | I · Solar | `knight` | +5 Shield. In Center: +9 Shield instead. | +10 Shield. In Center: +15 Shield & heal half Shield. |
+| 2 | **Purifier** | I · Solar | `paladin` | Cleanse Poison. +4 Shield (+1/Poison) & deal 2 dmg. | Cleanse Poison. +8 Shield (+2/Poison), send half & 5 dmg. |
+| 3 | **Tax Shrine** *(Shop)* | I · Solar | `squire` | Shop: +1g per empty adj (max 2). Reveal: +5 Shield. | Shop: +2g per empty adj & Ward left. Reveal: +10 Shield. |
+| 4 | **Pyromancer** | I · Crimson | `archer` | Deal 4 dmg. From a Corner: deal 6 instead. | Deal 9 dmg. From a Corner: deal 13 instead & gain Ward. |
+| 5 | **Cinder** | I · Crimson | *(sigil)* | Deal 4 dmg. On Pair 1: deal 6 instead. | Deal 8 dmg. On Pair 1: deal 12 instead & +5 Shield. |
+| 6 | **Vampire** | I · Violet | `vampire` | Deal 2 & heal 2. Against 0 Shield: 3 & 3 instead. | Steal 4 Shield; deal 5 & heal 5 (0 Shield: 7 & 6 instead). |
+| 7 | **Venom Vial** | I · Emerald | `druid` | Apply 3 Poison to the enemy. | Apply 6 Poison; enemy's next tick skips decay. |
+| 8 | **Hermit** | I · Emerald | `treant` | Deal 3 dmg (+1 per empty adj slot). | Deal 7 dmg (+2 dmg & +2 Shield per empty adj). |
+| 9 | **Mirror Trap** | I · Cobalt | `hexer` | Face-down: block hostile & deal 7. Reveal: +5 Shield & 2 dmg. | Block hostile & deal 12, re-hide once. Reveal: +9 Shield & 5 dmg. |
+| 10 | **Bastion** | II · Solar | `captain` | +5 Shield. Give adjacent allies Ward. | +11 Shield. Give your Row & Column Ward. |
+| 11 | **Unbinder** | II · Solar | *(sigil)* | Flip card above face-down. +2 Shield. | Flip up to 2 Revealed adj cards face-down. +6 Shield. |
+| 12 | **War Horn** | II · Crimson | `bannerman` | Next Reveal triggers twice (base echo). +3 Shield. | Next Reveal triggers twice (base echo). +8 Shield & Ward. |
+| 13 | **Blood Altar** | II · Crimson | `berserker` | Destroy card below → deal 6 dmg & heal 2. | Destroy below → deal 12, heal 4 & flip above down. |
+| 14 | **Necromancer** | II · Violet | `necromancer` | Deal 6 dmg; summon Skeletons (2 dmg) in empty adj slots. | Deal 9 dmg; summon Warded Skeletons (3 dmg) in empty adj. |
+| 15 | **Soul Crucible** *(Shop)* | II · Violet | `cultist` | Shop: Destroy below → +3g. Reveal: deal 5 dmg. | Shop: Destroy below → +3g, +1 copy above. Reveal: 9 dmg. |
+| 16 | **Plague Rat** | II · Emerald | `wolf` | 1st Reveal: Swap opposite (face-down). Else: +1 Poison self. | 1st: Swap opposite (pierces Ward), +1 Poison. Else: +3 self. |
+| 17 | **Thorn Wall** | II · Emerald | `beastmaster` | +3 Shield, cleanse 2 Poison, Reflect ½ (6+ hit). | +8 Shield, cleanse all Poison, Reflect Full (6+ hit). |
+| 18 | **Witch** | II · Cobalt | *(sigil)* | Seal opposite card & +4 Shield (if Revealed, deal 6 dmg). | Pierces Ward; Seal opposite, steal Ward & +7 Shield (else 10). |
+| 19 | **Apprentice** *(Shop)* | II · Cobalt | `apprentice` | Shop: Become copy of card above. Reveal: deal 1 dmg. | Shop: Become Golden copy of card above. Reveal: deal 4 dmg. |
+| 20 | **Aegis Pulse** | III · Solar | *(sigil)* | Deal dmg = Shield (max 12), then lose half Shield. | +4 Shield; deal dmg = Shield (max 18), keep Shield. |
+| 21 | **Clockmaker** | III · Crimson | `dual_wielder` | Re-flip card left & Reveal it after this pair. | Re-flip all adjacent cards & Reveal after this pair. |
+| 22 | **Soul Furnace** | III · Violet | `reaper` | Deal 5 dmg. Destroy up to 3 Skeletons → +4 dmg each. | Deal 8 dmg. Destroy up to 4 Skeletons → +5 & heal 2 each. |
+| 23 | **Lich** | III · Violet | `lich` | +5 Shield & 3 dmg. Resurrect last destroyed card adj. | +10 Shield & 6 dmg. Resurrect up to 3 destroyed cards. |
+| 24 | **Alchemist** | III · Emerald | `enchanter` | Double enemy Poison (max +6; if 0, apply 3). | Double enemy Poison (max +8; if 0, 5) & deal 6 dmg. |
+| 25 | **Assassin** | III · Cobalt | *(sigil)* | Destroy opposite card & deal 5 dmg (empty: 8). | Destroy opposite card & deal 9 (empty: 14). |
+| 26 | **Mimic** | III · Cobalt | `mimic` | Copy Revealed opposite effect (else deal 6 dmg). | Copy Revealed opposite base effect twice (else 10 dmg). |
+| 27 | **Inquisitor** | III · Cobalt | *(sigil)* | Deal 4 dmg; strip 4 Shield, break column Wards, Seal opposite. | Deal 7 dmg; strip all Shield, break column Wards, Seal 2. |
 
-### 5. 12-Round Sprint Economy & Async PvP
+**Token:** **Skeleton** (`skeleton`, non-shop, `no_resurrect`) — *Spawns face-down. Deal 2 dmg (Golden Necromancer: 3 dmg + Ward). Once revealed, stays on board as a body.*
 
-- **Run Length & Lives:** **12 Rounds**, **3 Run Lives**. Units return intact after every fight. Round 12 allows at most **1 free Draw replay** per run; a second Round 12 Draw ends the run as a failed clear (prevents unbounded shop scaling).
-- **Economy:** Gold climbs `4g → 10g` (`+1g/round`, capped at `10g` from Round 7). **Buy** `= 3g`, **Sell** `= 1g` (`2g` if grafted), **Reroll** `= 1g`, **Freeze** `= free`.
-- **Auto-Tier Unlocks:** `R1: Tier I`, `R3: Tier II`, `R6: Tier III`, `R9: Tier IV` (no manual shop upgrade button).
-- **Async PvP:** Rounds `1–11` face blind same-round async ghosts; **Round 12** faces **Today's Visible Champion**. Collection remains purely cosmetic / creator credit (never pay-to-win or disposable).
+### 5. Closed AST, `lint_card`, Pool Versioning & 1920×1080 Tabletop
 
-### 6. Re-authored Starter Card Set (20 Base Cards + 10 Curated True Fusions)
-
-Reuses all existing Portrait Forge recipes (`assets/cards/forge_recipes.json`). Every color appears in Tiers I, II, and III (8 T1 / 7 T2 / 5 T3).
-
-| Card | Color · Tier | PWR/HP | Idea |
-|---|---|---|---|
-| **Knight** | Solar · I | 2/4 | **Start of battle:** Add `◈ Shield ×1` to me. |
-| **Squire** | Solar · I | 2/3 | **End of shop:** Give the ally ahead of me `+3 PWR` permanently. |
-| **Captain** | Solar · II | 4/5 | **While I live:** Your team has `✦ Armor` (take 1 less damage from strikes, min 1; non-stacking). |
-| **Paladin** | Solar · III | 5/3 | **Start of battle:** Add `◈ Shield ×1` to me. **While I live:** When any friendly `◈ Shield` breaks, give your front ally `+2 PWR`. |
-| **Dual Wielder** | Crimson · I | 2/4 | **Strikes twice.** *(Extra strikes resolve simultaneously per strike index; spills to next enemy if front dies. Golden: Strikes 3 times.)* |
-| **Archer** | Crimson · I | 2/3 | **Start of turn:** Deal `1` damage to the enemy front. |
-| **Bannerman** | Crimson · II | 3/4 | **When the ally ahead of me strikes:** Give it `+2 PWR`. |
-| **Berserker** | Crimson · III | 4/5 | **On strike:** Deal `3` damage to the enemy back unit. |
-| **Hexer** | Cobalt · I | 2/5 | **Start of battle:** Add `◈ Hex ×2` *(Golden `×3`)* to the enemy front *(next strikes deal `-2` dmg, min 0)*. |
-| **Mimic** | Cobalt · II | 1/2 | **Start of battle:** Copy the enemy front unit's ideas *(including grafted ideas)*. |
-| **Apprentice** | Cobalt · II | 5/4 | **When the ally ahead of me dies:** Gain `+1/+1` *(Golden `+2/+2`, carried on the ability)* and inherit all of its ideas and `◈` Auras. |
-| **Enchanter** | Cobalt · III | 4/4 | **End of shop:** Add `+1` charge to all `◈` Auras on me and adjacent allies *(if none can charge, gain `◈ Shield ×1`)*. |
-| **Dragon Egg** | Emerald · I | 1/3 | **On death:** Summon a `5/5` Dragon here. |
-| **Druid** | Emerald · I | 2/4 | **End of shop:** Add `◈ Thorns ×1` permanently to me and the ally ahead of me. |
-| **Beastmaster** | Emerald · II | 3/4 | **Start of turn:** If you have no Wolf, summon a `4/2` Wolf behind me *(uses combat slots up to 7)*. |
-| **Treant** | Emerald · III | 5/6 | **End of shop:** Give all allies `+1 PWR` permanently *(adjacent Grafted allies gain `+2 PWR` instead)*. |
-| **Cultist** | Violet · I | 2/3 | **Start of battle:** If you have another ally, destroy myself *(requires living body per sacrifice)*; give all allies `+3/+2` and gain `+2 Gold` next shop. |
-| **Reaper** | Violet · II | 3/4 | **While I live:** Your team has `✦ Vengeance` (when an ally dies, your allies gain `+1 PWR`). |
-| **Necromancer** | Violet · II | 3/4 | **When a non-Skeleton ally dies:** Summon a `4/1` Skeleton in its place. |
-| **Vampire** | Violet · III | 5/4 | **On strike:** Steal `2 HP` from my target *(on kill, permanently gain `+1 HP`)*. |
-
-**Curated True Fusions (10):**
-
-| Fusion | Tier · Colors | Pair | Base PWR/HP | Idea |
-|---|---|---|---|---|
-| **Vanguard** | II · Solar/Crimson | `Knight × Archer` | 4/3 | **Start of battle:** Add `◈ Shield ×2` to me. **When a `◈ Shield` breaks on me:** Deal half my PWR (rounded up; Golden: full PWR) to the enemy front. |
-| **Thornblade** | II · Solar/Emerald | `Squire × Druid` | 8/7 | **End of shop:** Give me and the ally ahead `+4 PWR` and `◈ Thorns ×2` *(Golden `×3`)* permanently. |
-| **Plague Drake** | II · Emerald/Violet | `Dragon Egg × Cultist` | 5/5 | **Start of battle:** Give all allies `+2/+1`. **On death:** Summon a `6/4` Dragon here that deals `3` to all enemies on entry. |
-| **Lich** | III · Cobalt/Violet | `Mimic × Necromancer` | 6/5 | **When a non-Token enemy dies:** Summon a `2/2` Skeleton in front of me with that enemy's ideas. |
-| **Pack Leader** | III · Emerald/Crimson | `Beastmaster × Dual Wielder` | 8/6 | **Strikes twice. Start of turn:** If you have no Wolf, summon a `5/2` Wolf behind me that also **Strikes twice**. |
-| **Runeguard** | III · Solar/Cobalt | `Captain × Hexer` | 9/7 | **While I live:** Your team has `✦ Armor`. **Start of battle & turn:** Add `◈ Hex ×1` to the enemy front. |
-| **Battle Mage** | III · Crimson/Cobalt | `Bannerman × Apprentice` | 4/3 | **Start of battle:** Copy the ally ahead's ideas. **When the ally ahead strikes:** Deal `2` damage to the enemy front. |
-| **Soulwarden** | IV · Solar/Violet | `Paladin × Vampire` | 7/4 | **Start of battle:** Add `◈ Shield ×2` to me. **When any friendly `◈ Shield` breaks:** Steal `1 HP` from the enemy front and give your front ally `+2 PWR`. |
-| **Doombringer** | IV · Crimson/Violet | `Berserker × Reaper` | 9/8 | **While I live:** Your team has `✦ Vengeance`. **On strike:** Deal `3` to the enemy back unit for each ally that died this battle. |
-| **Grovekeeper** | IV · Cobalt/Emerald | `Enchanter × Treant` | 9/6 | **End of shop:** Add `+1` charge to all `◈` Auras on your board; give allies with an Aura `+3 PWR` and others `+1 PWR` permanently. |
+- **Closed AST (`src/grid_cards.rs`):** 2 tags (`no_copy`, `no_resurrect`), 2 flags (`pierces_ward`, `cancels_hostile_action`), 3 triggers, 10 conditions + `Not`, 2 player targets, 14 slot targets, 7 scalars, 1 expansion (`CopyRevealedOpposite`), 24 combat primitives pinned to Phases 1–6, and 5 Shop primitives. Zero card-name exceptions.
+- **`lint_card` (`src/grid_lint.rs`):** Enforces lossless AST round-trip, static tier budget, real PT Serif `13.5px` glyph-wrap (`≤ 3` lines on `184×258` Shop & `198×278` Grid), allowed glossary (`dmg`, `adj`, `1st`; conditional replacements say `instead`), Portrait Forge recipe or sigil fallback, and per-card executable Golden comparison fixtures.
+- **Pool Versioning & Async PvP (`src/async_pvp/`):** Runs pin `(pool_version, champion_id)` at Round 1; rollover applies only to new runs; retired card definitions live permanently in immutable `card_archive`. Rounds `1–7` match strictly within `pool_version`; fresh rotations (`< 20` player ghosts) auto-seed compatible ghosts deterministically from the 6 archetype bots.
+- **1920×1080 Tabletop (`src/grid_tabletop.rs`):** Top Header (`1860×52`), Main Stage (`700 + 15 + 430 + 15 + 700 = 1860×950`) with Left Your 3×3 Grid (`198×278`), Center Vitals + Active Beat + Pending Queue + Controls + Log + Card Inspector (`430×410`), Right Mirrored Enemy 3×3 or `3+2` Shop (`184×258`) + `2` Bench (`166×232`) + drag-only Sell Drop Banner, and Bottom Full-Width Rewind Scrubber (`1860×52`).
 
 
 

@@ -145,7 +145,7 @@ fn warp_domain_2d(mut u: f32, mut v: f32, roll_deg: f32, deformers: &[DeformSpec
                 let amp = amount.clamp(0.0, 0.40);
                 let lb = (*lobes).clamp(2, 12) as f32;
                 let a = v.atan2(u);
-                let ph = rng_f32(dseed, 1) * 6.283;
+                let ph = rng_f32(dseed, 1) * std::f32::consts::TAU;
                 let m = 1.0 / (1.0 + (a * lb + ph).sin() * amp).max(0.45);
                 u *= m;
                 v *= m;
@@ -267,8 +267,6 @@ pub fn render_surface_paradigm(
                         } else if d_core_carved <= 0.0 && hex_p < 0.10 {
                             surf.role[i] = PartRole::DarkSolid;
                             surf.crease[i] = true;
-                        } else if d_wings <= 0.0 {
-                            surf.role[i] = PartRole::Solid;
                         } else {
                             surf.role[i] = PartRole::Solid;
                         }
@@ -350,6 +348,7 @@ pub fn render_surface_paradigm(
             let mut hbuf = vec![0.0f32; lw * lh];
             let strokes = ((comp as usize) / 3).clamp(2, 4);
             // Generate sweeping diagonal calligraphic arcs
+            #[allow(clippy::type_complexity)]
             let mut segs: Vec<([f32; 2], [f32; 2], f32, f32, bool)> = Vec::new();
             for s in 0..strokes {
                 let fs = s as f32;
@@ -493,7 +492,7 @@ pub fn render_surface_paradigm(
         ArchetypeKind::PhyllotaxisLotus => {
             let mut hbuf = vec![0.0f32; lw * lh];
             let count = (comp as usize * 3).clamp(18, 44);
-            let golden = 2.39996323f32; // 137.508° in radians
+            let golden = 2.399_963_1_f32; // 137.508° in radians
             let mut seeds_pts: Vec<([f32; 2], f32, f32)> = Vec::with_capacity(count);
             let rot_t = time_s * 0.12;
             for k in 0..count {
@@ -712,7 +711,7 @@ pub fn render_surface_paradigm(
 
                     // Crisp degree ticks around outer dial
                     let tick_ang = ((ang + PI) / (2.0 * PI) * 24.0).fract();
-                    let on_tick = r > 0.72 && r < 0.82 && (tick_ang < 0.12 || tick_ang > 0.88);
+                    let on_tick = r > 0.72 && r < 0.82 && !(0.12..=0.88).contains(&tick_ang);
 
                     let d_all = d_r1.min(d_r2).min(d_r3).min(d_bar).min(d_core);
                     if d_all <= 0.0 || on_tick {
@@ -723,11 +722,10 @@ pub fn render_surface_paradigm(
                         surf.inside_d[i] = (-d_all).max(0.01) * scale;
                         surf.flow[i] = [-v / r.max(0.01), u / r.max(0.01)];
                         surf.role[i] = if d_core <= 0.0 { PartRole::Glow } else { PartRole::Solid };
-                    } else if (r - 0.66).abs() < 0.010 || (r - 0.38).abs() < 0.009 || u.abs() < 0.009 || v.abs() < 0.009 {
-                        if r < 0.96 && ((x + y) & 1) == 0 {
+                    } else if ((r - 0.66).abs() < 0.010 || (r - 0.38).abs() < 0.009 || u.abs() < 0.009 || v.abs() < 0.009)
+                        && r < 0.96 && ((x + y) & 1) == 0 {
                             surf.line_ink[i] = 0.55;
                         }
-                    }
                 }
             }
             synthesize_relief_normals(surf, &hbuf, 3.6);
@@ -846,12 +844,11 @@ pub fn render_surface_paradigm(
         for y in 0..lh {
             for x in 0..lw {
                 let i = y * lw + x;
-                if surf.hit[i] && surf.inside_d[i] < 6.0 {
-                    if hash21_u32((x / 2) as u32, (y / 2) as u32, seed + 911) < crumble_amt * 0.85 {
+                if surf.hit[i] && surf.inside_d[i] < 6.0
+                    && hash21_u32((x / 2) as u32, (y / 2) as u32, seed + 911) < crumble_amt * 0.85 {
                         surf.hit[i] = false;
                         surf.z[i] = 1e9;
                     }
-                }
             }
         }
     }

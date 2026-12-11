@@ -1,7 +1,7 @@
-//! Client transport (`AsyncArenaClient`) for Arena of Ideas Pure Mode Async PvP.
+//! Client transport (`AsyncArenaClient`) for Arena of Ideas 3×3 Flip-Reveal Chain Grid Async PvP.
 //!
 //! Talks to the Rust HTTP+SQLite Async PvP server when configured and reachable, and
-//! transparently falls back to an in-memory deterministic local engine (seeded R1–R11 bot ghosts,
+//! transparently falls back to an in-memory deterministic local engine (6-archetype bot ghosts,
 //! locked 24h Daily Champion, and local Contender Pool) when offline or unconfigured.
 
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -10,8 +10,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::battle::PureConfig;
-use crate::run::CardCatalog;
+use crate::grid_cards::GridCatalog;
 
 use super::protocol::{
     AsyncPvpError, ChampionResponse, ContendersResponse, CoronationRequest, CoronationResponse,
@@ -20,7 +19,7 @@ use super::protocol::{
 };
 use super::store::{AsyncPvpService, ClockFn};
 
-/// Indicates how the client served its most recent call (useful for subtle HUD badges in Slice 6).
+/// Indicates how the client served its most recent call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransportMode {
     Online,
@@ -54,7 +53,7 @@ enum RemoteCall<T> {
     Unreachable,
 }
 
-/// Ergonomic Async PvP client usable by Bevy (Slice 6), CLI tools, and tests.
+/// Ergonomic Async PvP client usable by Bevy, CLI tools, and tests.
 pub struct AsyncArenaClient {
     base_url: Option<String>,
     agent: ureq::Agent,
@@ -63,9 +62,9 @@ pub struct AsyncArenaClient {
 }
 
 impl AsyncArenaClient {
-    /// Pure offline client: never makes network calls, immediately uses deterministic local bot
-    /// ghosts, locked Daily Champion, and local Contender Pool.
-    pub fn offline(catalog: CardCatalog) -> Result<Self, AsyncPvpError> {
+    /// Pure offline client: never makes network calls, uses deterministic local bot ghosts,
+    /// locked Daily Champion, and local Contender Pool.
+    pub fn offline(catalog: GridCatalog) -> Result<Self, AsyncPvpError> {
         let offline = AsyncPvpService::open_in_memory(catalog)?;
         Ok(Self {
             base_url: None,
@@ -75,11 +74,10 @@ impl AsyncArenaClient {
         })
     }
 
-    /// Online client targeting `base_url` (e.g. `"http://127.0.0.1:8788"`) with transparent
-    /// deterministic offline fallback whenever the server is unreachable.
+    /// Online client targeting `base_url` with transparent deterministic offline fallback.
     pub fn online_with_fallback(
         base_url: impl Into<String>,
-        catalog: CardCatalog,
+        catalog: GridCatalog,
     ) -> Result<Self, AsyncPvpError> {
         let offline = AsyncPvpService::open_in_memory(catalog)?;
         let trimmed = base_url.into().trim().trim_end_matches('/').to_string();
@@ -97,7 +95,7 @@ impl AsyncArenaClient {
     }
 
     /// Reads `ARENA_PVP_URL` from the environment: online with fallback if set, else pure offline.
-    pub fn from_env(catalog: CardCatalog) -> Result<Self, AsyncPvpError> {
+    pub fn from_env(catalog: GridCatalog) -> Result<Self, AsyncPvpError> {
         match std::env::var("ARENA_PVP_URL") {
             Ok(url) if !url.trim().is_empty() => Self::online_with_fallback(url, catalog),
             _ => Self::offline(catalog),
@@ -106,11 +104,6 @@ impl AsyncArenaClient {
 
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.agent = build_agent(timeout);
-        self
-    }
-
-    pub fn with_config(mut self, config: PureConfig) -> Self {
-        self.offline = self.offline.with_config(config);
         self
     }
 
@@ -136,7 +129,7 @@ impl AsyncArenaClient {
         self.last_mode.store(mode.to_u8(), Ordering::Relaxed);
     }
 
-    /// Probes `GET /health` without falling back (returns `Ok` only when the remote server answers).
+    /// Probes `GET /health` without falling back.
     pub fn check_remote_health(&self) -> Result<HealthResponse, AsyncPvpError> {
         let Some(ref base) = self.base_url else {
             return Err(AsyncPvpError::Transport(
@@ -158,25 +151,27 @@ impl AsyncArenaClient {
         }
     }
 
-    /// Fetches and pins Today's locked 24h Daily Champion at Round 1 so the run never switches
-    /// Champion mid-run even across a UTC midnight boundary.
+    /// Fetches and pins `(pool_version, champion_id)` at Round 1 start so rollover applies only to
+    /// new runs (`makscee/games#50` §5).
     pub fn start_run_pinned(
         &self,
         run_id: impl Into<String>,
     ) -> Result<PinnedRunContext, AsyncPvpError> {
-        let resp = self.get_champion(None, None)?;
+        let resp = self.get_champion(None, None, None)?;
         Ok(PinnedRunContext {
             run_id: run_id.into(),
             day_key: resp.champion.day_key.clone(),
+            pool_version: resp.champion.pool_version.clone(),
             champion_id: resp.champion.champion_id.clone(),
             champion: resp.champion,
         })
     }
 
-    /// Fetches Today's locked Daily Champion (or a specific pinned `day_key` / `champion_id`).
+    /// Fetches Today's locked Daily Champion (or a specific pinned `day_key` / `pool_version` / `champion_id`).
     pub fn get_champion(
         &self,
         day_key: Option<&str>,
+        pool_version: Option<&str>,
         champion_id: Option<&str>,
     ) -> Result<ChampionResponse, AsyncPvpError> {
         if let Some(ref base) = self.base_url {
@@ -186,6 +181,12 @@ impl AsyncArenaClient {
                 url.push(sep);
                 url.push_str("day_key=");
                 url.push_str(&percent_encode(dk));
+                sep = '&';
+            }
+            if let Some(pv) = pool_version {
+                url.push(sep);
+                url.push_str("pool_version=");
+                url.push_str(&percent_encode(pv));
                 sep = '&';
             }
             if let Some(cid) = champion_id {
@@ -204,10 +205,11 @@ impl AsyncArenaClient {
         } else {
             self.set_mode(TransportMode::OfflineOnly);
         }
-        self.offline.get_champion(day_key, champion_id)
+        self.offline
+            .get_champion(day_key, pool_version, champion_id)
     }
 
-    /// Submits a player's Round 1–11 board snapshot into the blind same-round ghost pool.
+    /// Submits a player's Round 1–7 3×3 board snapshot into the blind same-round ghost pool.
     pub fn submit_ghost(
         &self,
         req: SubmitGhostRequest,
@@ -227,19 +229,24 @@ impl AsyncArenaClient {
         self.offline.submit_ghost(req)
     }
 
-    /// Fetches a blind same-round opponent ghost for Round `1..=11` matching Round and Tier Budget.
+    /// Fetches a blind same-round opponent ghost for Round `1..=7` strictly within `pool_version`.
     pub fn fetch_ghost(
         &self,
         round: u32,
-        target_budget: Option<u32>,
+        pool_version: Option<&str>,
+        target_cards: Option<usize>,
         exclude_player: Option<&str>,
         exclude_run: Option<&str>,
         seed: u64,
     ) -> Result<FetchGhostResponse, AsyncPvpError> {
         if let Some(ref base) = self.base_url {
             let mut url = format!("{base}/ghosts?round={round}&seed={seed}");
-            if let Some(b) = target_budget {
-                url.push_str(&format!("&budget={b}"));
+            if let Some(pv) = pool_version {
+                url.push_str("&pool_version=");
+                url.push_str(&percent_encode(pv));
+            }
+            if let Some(c) = target_cards {
+                url.push_str(&format!("&cards={c}"));
             }
             if let Some(p) = exclude_player {
                 url.push_str("&exclude_player=");
@@ -260,12 +267,18 @@ impl AsyncArenaClient {
         } else {
             self.set_mode(TransportMode::OfflineOnly);
         }
-        self.offline
-            .fetch_ghost(round, target_budget, exclude_player, exclude_run, seed)
+        self.offline.fetch_ghost(
+            round,
+            pool_version,
+            target_cards,
+            exclude_player,
+            exclude_run,
+            seed,
+        )
     }
 
-    /// Submits a Round 12 Crown Fight board for deterministic verification against the run's
-    /// pinned Daily Champion and immediate Contender Pool ranking on victory.
+    /// Submits a Round 8 Crown Fight board for deterministic verification against the run's
+    /// pinned `(pool_version, champion_id)`.
     pub fn submit_crown(
         &self,
         req: CrownSubmitRequest,
@@ -289,12 +302,22 @@ impl AsyncArenaClient {
     pub fn get_contenders(
         &self,
         day_key: Option<&str>,
+        pool_version: Option<&str>,
     ) -> Result<ContendersResponse, AsyncPvpError> {
         if let Some(ref base) = self.base_url {
-            let url = match day_key {
-                Some(dk) => format!("{base}/contenders?day_key={}", percent_encode(dk)),
-                None => format!("{base}/contenders"),
-            };
+            let mut url = format!("{base}/contenders");
+            let mut sep = '?';
+            if let Some(dk) = day_key {
+                url.push(sep);
+                url.push_str("day_key=");
+                url.push_str(&percent_encode(dk));
+                sep = '&';
+            }
+            if let Some(pv) = pool_version {
+                url.push(sep);
+                url.push_str("pool_version=");
+                url.push_str(&percent_encode(pv));
+            }
             match self.remote_get::<ContendersResponse>(&url) {
                 RemoteCall::Ok(v) => {
                     self.set_mode(TransportMode::Online);
@@ -306,10 +329,10 @@ impl AsyncArenaClient {
         } else {
             self.set_mode(TransportMode::OfflineOnly);
         }
-        self.offline.get_contenders(day_key)
+        self.offline.get_contenders(day_key, pool_version)
     }
 
-    /// Triggers deterministic nightly coronation rollover (online or on the offline engine).
+    /// Triggers deterministic nightly coronation rollover.
     pub fn coronate(&self, req: CoronationRequest) -> Result<CoronationResponse, AsyncPvpError> {
         if let Some(ref base) = self.base_url {
             match self.remote_post::<_, CoronationResponse>(&format!("{base}/admin/coronate"), &req)

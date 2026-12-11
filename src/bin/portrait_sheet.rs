@@ -1,55 +1,35 @@
-//! Headless Portrait Forge Contact-Sheet & Variant Explorer CLI.
+//! Headless Portrait Forge Contact-Sheet & Variant Explorer CLI (`makscee/games#53`).
 //!
-//! Renders real `640×896` Arena of Ideas cards bit-identically via `arena_card_render`
-//! (no Bevy window required) for fast side-by-side art direction and tabletop readability checks.
+//! Renders real zero-stat `640×896` 3×3 Chain Grid cards bit-identically via `arena_card_render`
+//! (reusing Portrait Forge v2 recipes or geometric sigil fallback plates) and colored card backs.
 //!
 //! Usage:
-//!   # Render a 6-variant Forge exploration sheet for one card from a 2.5D relief plate or .glb:
-//!   cargo run --bin portrait_sheet -- --card knight --plate assets/plates/knight.png --out /tmp/knight_sheet.png
-//!   cargo run --bin portrait_sheet -- --card reaper --out /tmp/reaper_sheet.png
-//!
-//!   # Render a color family or full roster contact sheet (top: half-res 320x448, bottom: real tabletop 224x314):
-//!   cargo run --bin portrait_sheet -- --filter gold --out /tmp/gold_sheet.png
+//!   cargo run --bin portrait_sheet -- --card sun_idol --out /tmp/sun_idol_sheet.png
 //!   cargo run --bin portrait_sheet -- --filter all --out /tmp/all_sheet.png
+//!   cargo run --bin portrait_sheet -- --filter backs --out /tmp/backs_sheet.png
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use arena_card_render::aura::{
-    bake_aura_chrome_cached, composite_aura_forge_into, composite_aura_recipe,
-};
 use arena_card_render::badges::{H as CARD_H, W as CARD_W};
 use arena_card_render::forge::{
     ForgeChain, ForgeMesh, ForgeReliefPlate, ForgeSession, PrintMode, color_starter_chain,
 };
-use arena_card_render::frame::{
-    bake_unit_chrome_cached, composite_unit_forge_into, composite_unit_recipe_into,
+use arena_card_render::frame::composite_unit_forge_into;
+use arena_card_render::grid::{
+    GridCardSpec, bake_grid_chrome_cached, render_grid_card_back, render_sigil_plate,
 };
-use arena_card_render::recipe::PortraitRecipe;
-use arena_card_render::schema::{AuraCardSpec, PaletteFile, PortraitScene, RichRun, UnitCardSpec};
+use arena_card_render::schema::{PaletteFile, RichRun};
 use arena_card_render::text::FontPack;
 use arena_card_render::theme::UiTokens;
 use serde::Deserialize;
 
-use arena_of_ideas::cards::{
-    AURAS, AuraDef, AuraKind, CardColor, CardDef, TOKENS, starter_cards, token_card,
-};
-use arena_of_ideas::rich_text::{self, Style};
-
-#[derive(Debug, Default, Deserialize)]
-struct RecipeCatalog {
-    #[serde(default)]
-    cards: HashMap<String, PortraitRecipe>,
-    #[serde(default)]
-    auras: HashMap<String, PortraitRecipe>,
-}
+use arena_of_ideas::grid_cards::{GridCardDef, GridCatalog, GridColor};
 
 #[derive(Debug, Default, Deserialize)]
 struct ForgeCatalog {
     #[serde(default)]
     cards: HashMap<String, ForgeChain>,
-    #[serde(default)]
-    auras: HashMap<String, ForgeChain>,
 }
 
 fn assets_root() -> PathBuf {
@@ -60,72 +40,33 @@ fn assets_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("assets")
 }
 
-fn to_rich_runs(def: &CardDef) -> Vec<RichRun> {
-    let parsed = rich_text::parse(def.idea_text);
-    let mut out = Vec::with_capacity(parsed.len());
-    for r in parsed {
-        let style = match r.style {
-            Style::Plain => "plain",
-            Style::Trigger => "bold",
-            Style::Damage => "damage",
-            Style::Power => "power",
-            Style::LaneAura | Style::TeamAura => "aura",
-            Style::Copied => "copied",
-        };
-        let t = match r.style.glyph() {
-            Some(g) => format!("{g}\u{00A0}{}", r.text),
-            None => r.text,
-        };
-        out.push(RichRun {
-            t,
-            style: style.into(),
-            color: Some(def.primary.id().into()),
-        });
-    }
-    out
-}
-
-fn build_spec(def: &CardDef) -> UnitCardSpec {
-    let lineage = def.lineage.and_then(|s| {
-        let mut it = s.split(" × ");
-        Some([it.next()?.to_string(), it.next()?.to_string()])
-    });
-    UnitCardSpec {
-        id: def.recipe_id.into(),
-        name: def.name.into(),
-        color: def.primary.id().into(),
-        secondary: def.secondary.map(|c| c.id().into()),
-        lineage,
-        tier: def.tier.roman().into(),
-        pwr: def.pwr,
-        hp: def.hp,
-        pwr_buffed: false,
-        author: Some(def.author.into()),
-        portrait: def.recipe_id.into(),
-        seed_offset: def.paper_seed,
-        default_seam: 0,
-        seam_angle_deg: def.seam_angle_deg.or_else(|| def.secondary.map(|_| 0.0)),
-        rarity: Default::default(),
-        is_true: false,
-        is_golden: false,
-        fusion_crest_ready: None,
-        fusion_target: None,
-        footer_label: None,
-        mark: None,
-        print_seed: 0,
-        legendary_note: None,
-        idea: to_rich_runs(def),
-    }
-}
-
-fn dummy_scene() -> PortraitScene {
-    PortraitScene {
-        camera: Default::default(),
-        composition: Default::default(),
-        fill: 0.70,
-        wire_primary: false,
-        parts: Vec::new(),
-        effects: Vec::new(),
+fn build_spec(def: &GridCardDef, golden: bool) -> GridCardSpec {
+    let copies = if golden { 3 } else { 1 };
+    GridCardSpec {
+        id: def.id.clone(),
+        name: def.name.clone(),
+        color: def.color.id().into(),
+        tier: if def.is_token {
+            "T".into()
+        } else {
+            def.tier.roman().into()
+        },
+        copies,
+        golden,
+        warded: false,
+        sealed: false,
+        is_shop_card: def.is_shop_card,
+        seed_offset: (def.id.len() as f32) * 1.37,
+        print_seed: def
+            .id
+            .bytes()
+            .fold(17u64, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u64)),
+        author: Some("3×3 Chain Grid".into()),
+        idea: vec![RichRun {
+            t: def.printed_copy(golden).into(),
+            style: "plain".into(),
+            color: Some(def.color.id().into()),
+        }],
     }
 }
 
@@ -254,6 +195,7 @@ fn main() {
     let mut single_card: Option<String> = None;
     let mut plate_override: Option<PathBuf> = None;
     let mut mesh_override: Option<PathBuf> = None;
+    let mut golden = false;
     let mut out_path = PathBuf::from("portrait_sheet.png");
 
     let mut i = 0;
@@ -275,6 +217,10 @@ fn main() {
                 mesh_override = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
             }
+            "--golden" => {
+                golden = true;
+                i += 1;
+            }
             "--out" if i + 1 < args.len() => {
                 out_path = PathBuf::from(&args[i + 1]);
                 i += 2;
@@ -288,10 +234,6 @@ fn main() {
         &std::fs::read_to_string(root.join("cards/palettes.json")).expect("read palettes.json"),
     )
     .expect("parse palettes.json");
-    let recipes: RecipeCatalog = serde_json::from_str(
-        &std::fs::read_to_string(root.join("cards/recipes.json")).expect("read recipes.json"),
-    )
-    .expect("parse recipes.json");
     let forge_cat: ForgeCatalog = std::fs::read_to_string(root.join("cards/forge_recipes.json"))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -305,36 +247,27 @@ fn main() {
     let sym = std::fs::read(root.join("fonts/DejaVuSans-Bold.ttf")).expect("read sym font");
     let fonts = FontPack::from_bytes(&bold, &reg, &sym).expect("load fonts");
 
-    let mut all_cards = starter_cards();
-    let token_start = all_cards.len();
-    all_cards.extend(TOKENS.map(token_card));
+    let catalog = GridCatalog::starter();
 
-    // MODE 1: Single-card 6-print-mode variant explorer (top row 320x448, bottom row real tabletop 224x314)
+    // MODE 1: Single-card 6-print-mode variant explorer (top row 320x448, bottom row 198x278 Grid)
     if let Some(card_id) = single_card {
-        let def = all_cards
+        let def = catalog
+            .cards
             .iter()
-            .find(|c| c.recipe_id == card_id || c.name.to_lowercase() == card_id)
-            .unwrap_or_else(|| panic!("unknown card '{card_id}'"));
-        let spec = build_spec(def);
-        let chrome = bake_unit_chrome_cached(
-            &spec,
-            &dummy_scene(),
-            &palettes,
-            &fonts,
-            None,
-            spec.seed_offset,
-        );
+            .find(|c| {
+                c.id == card_id
+                    || c.name.to_lowercase() == card_id
+                    || c.portrait_recipe.as_deref() == Some(card_id.as_str())
+            })
+            .unwrap_or_else(|| panic!("unknown grid card '{card_id}'"));
+        let spec = build_spec(def, golden);
+        let chrome = bake_grid_chrome_cached(&spec, &palettes, &fonts, 0.0);
+        let recipe_key = def.portrait_recipe.as_deref().unwrap_or(def.id.as_str());
         let base = forge_cat
             .cards
-            .get(def.recipe_id)
+            .get(recipe_key)
             .cloned()
-            .unwrap_or_else(|| {
-                color_starter_chain(
-                    def.primary.id(),
-                    def.secondary.map(|s| s.id()),
-                    spec.seam_angle_deg,
-                )
-            });
+            .unwrap_or_else(|| color_starter_chain(def.color.id(), None, None));
 
         let variants: Vec<(&str, PrintMode)> = vec![
             ("Mezzotint", PrintMode::Mezzotint),
@@ -353,13 +286,12 @@ fn main() {
             mesh_override.as_deref(),
         );
         let (big_w, big_h) = (320usize, 448usize);
-        let (tbl_w, tbl_h) = (224usize, 314usize);
+        let (tbl_w, tbl_h) = (198usize, 278usize);
         let pad = 18usize;
         let cols = variants.len();
         let sheet_w = cols * big_w + (cols + 1) * pad;
         let sheet_h = pad + big_h + pad + tbl_h + pad;
         let mut sheet = vec![0u8; sheet_w * sheet_h * 4];
-        // Warm dark walnut backdrop matching tabletop
         for px in sheet.chunks_exact_mut(4) {
             px.copy_from_slice(&[20, 17, 15, 255]);
         }
@@ -391,7 +323,7 @@ fn main() {
         }
         write_png(&out_path, sheet_w, sheet_h, &sheet);
         println!(
-            "Saved {} ({}×{}, 6 variants + 224×314 tabletop row)",
+            "Saved {} ({}×{}, 6 variants + 198×278 tabletop row)",
             out_path.display(),
             sheet_w,
             sheet_h
@@ -399,52 +331,72 @@ fn main() {
         return;
     }
 
-    // MODE 2: Color family or full roster contact sheet (at real tabletop 224x314 scale)
-    let selected_units: Vec<&CardDef> = all_cards
+    // MODE 2: Colored Risograph Card Backs sheet (5 colors × Normal / Ward / Sealed / Ward+Sealed)
+    if filter == "backs" {
+        let colors = [
+            GridColor::Solar,
+            GridColor::Crimson,
+            GridColor::Cobalt,
+            GridColor::Emerald,
+            GridColor::Violet,
+        ];
+        let states = [(false, false), (true, false), (false, true), (true, true)];
+        let (cw, ch, pad) = (198usize, 278usize, 16usize);
+        let cols = colors.len();
+        let rows = states.len();
+        let sheet_w = cols * cw + (cols + 1) * pad;
+        let sheet_h = rows * ch + (rows + 1) * pad;
+        let mut sheet = vec![0u8; sheet_w * sheet_h * 4];
+        for px in sheet.chunks_exact_mut(4) {
+            px.copy_from_slice(&[20, 17, 15, 255]);
+        }
+        for (r, &(warded, sealed)) in states.iter().enumerate() {
+            for (c, &col) in colors.iter().enumerate() {
+                let back = render_grid_card_back(col.id(), warded, sealed, &palettes, &fonts);
+                let small = resize_rgba_box(&back, CARD_W, CARD_H, cw, ch);
+                blit_rgba(
+                    &mut sheet,
+                    sheet_w,
+                    sheet_h,
+                    &small,
+                    cw,
+                    ch,
+                    pad + c * (cw + pad),
+                    pad + r * (ch + pad),
+                );
+            }
+        }
+        write_png(&out_path, sheet_w, sheet_h, &sheet);
+        println!(
+            "Saved {} (20 colored backs, {}×{})",
+            out_path.display(),
+            sheet_w,
+            sheet_h
+        );
+        return;
+    }
+
+    // MODE 3: Color family or full 28-card roster contact sheet (at real 198×278 Grid scale)
+    let selected: Vec<&GridCardDef> = catalog
+        .cards
         .iter()
-        .enumerate()
-        .filter(|(idx, c)| match filter.as_str() {
+        .filter(|c| match filter.as_str() {
             "all" => true,
-            "solar" | "gold" => {
-                *idx < token_start && c.secondary.is_none() && c.primary == CardColor::Solar
-            }
-            "crimson" => {
-                *idx < token_start && c.secondary.is_none() && c.primary == CardColor::Crimson
-            }
-            "cobalt" => {
-                *idx < token_start && c.secondary.is_none() && c.primary == CardColor::Cobalt
-            }
-            "emerald" => {
-                *idx < token_start && c.secondary.is_none() && c.primary == CardColor::Emerald
-            }
-            "violet" => {
-                *idx < token_start && c.secondary.is_none() && c.primary == CardColor::Violet
-            }
-            "fusions" => *idx < token_start && c.secondary.is_some(),
-            "tokens" => *idx >= token_start,
-            "auras" => false,
+            "solar" | "gold" => !c.is_token && c.color == GridColor::Solar,
+            "crimson" => !c.is_token && c.color == GridColor::Crimson,
+            "cobalt" => !c.is_token && c.color == GridColor::Cobalt,
+            "emerald" => !c.is_token && c.color == GridColor::Emerald,
+            "violet" => !c.is_token && c.color == GridColor::Violet,
+            "tokens" => c.is_token,
+            "sigils" => c.portrait_recipe.is_none(),
             _ => true,
         })
-        .map(|(_, c)| c)
         .collect();
 
-    let selected_auras: Vec<&AuraDef> = AURAS
-        .iter()
-        .filter(|a| match filter.as_str() {
-            "all" | "auras" => true,
-            "solar" | "gold" => a.color == CardColor::Solar,
-            "crimson" => a.color == CardColor::Crimson,
-            "cobalt" => a.color == CardColor::Cobalt,
-            "emerald" => a.color == CardColor::Emerald,
-            "violet" => a.color == CardColor::Violet,
-            _ => false,
-        })
-        .collect();
-
-    let total = selected_units.len() + selected_auras.len();
+    let total = selected.len();
     let cols = if total <= 6 { total.max(1) } else { 5 };
     let rows = total.div_ceil(cols);
-    let (cw, ch, pad) = (224usize, 314usize, 16usize);
+    let (cw, ch, pad) = (198usize, 278usize, 16usize);
     let sheet_w = cols * cw + (cols + 1) * pad;
     let sheet_h = rows * ch + (rows + 1) * pad;
     let mut sheet = vec![0u8; sheet_w * sheet_h * 4];
@@ -452,32 +404,18 @@ fn main() {
         px.copy_from_slice(&[20, 17, 15, 255]);
     }
 
-    let mut slot = 0usize;
-    for def in &selected_units {
-        let spec = build_spec(def);
-        let chrome = bake_unit_chrome_cached(
-            &spec,
-            &dummy_scene(),
-            &palettes,
-            &fonts,
-            None,
-            spec.seed_offset,
-        );
+    for (slot, def) in selected.iter().enumerate() {
+        let spec = build_spec(def, golden);
+        let chrome = bake_grid_chrome_cached(&spec, &palettes, &fonts, 0.0);
         let mut card_rgba = chrome.base_rgba.clone();
-        if let Some(chain) = forge_cat.cards.get(def.recipe_id) {
+        let recipe_key = def.portrait_recipe.as_deref().or(Some(def.id.as_str()));
+        if let Some(chain) = recipe_key.and_then(|k| forge_cat.cards.get(k)) {
             let mut session = load_session(&tokens, &root, chain, None, None);
             let (portrait, _) = session.render_rgba(chain, 0.0);
             let _ = composite_unit_forge_into(&mut card_rgba, &chrome, portrait);
-        } else if let Some(rec) = recipes.cards.get(def.recipe_id) {
-            let _ = composite_unit_recipe_into(
-                &mut card_rgba,
-                &chrome,
-                &spec,
-                rec,
-                &palettes,
-                [0.0, 0.0],
-                0.0,
-            );
+        } else {
+            let plate = render_sigil_plate(def.color.id(), golden, spec.seed_offset, &palettes);
+            let _ = composite_unit_forge_into(&mut card_rgba, &chrome, &plate);
         }
         let small = resize_rgba_box(&card_rgba, CARD_W, CARD_H, cw, ch);
         let r = slot / cols;
@@ -492,68 +430,6 @@ fn main() {
             pad + c * (cw + pad),
             pad + r * (ch + pad),
         );
-        slot += 1;
-    }
-
-    for adef in &selected_auras {
-        let aid = adef.name.to_lowercase();
-        let (glyph, scope, badge, subline) = match adef.kind {
-            AuraKind::Lane => ("◈", "LANE AURA", "×2", "USES 1 CHARGE · STACKS"),
-            AuraKind::Team => ("✦", "TEAM AURA", "✦", "TEAM-WIDE"),
-        };
-        let idea = rich_text::parse(adef.text)
-            .into_iter()
-            .map(|r| RichRun {
-                t: r.text,
-                style: match r.style {
-                    Style::Plain => "plain",
-                    Style::Trigger => "bold",
-                    Style::Damage => "damage",
-                    Style::Power => "power",
-                    Style::LaneAura | Style::TeamAura => "aura",
-                    Style::Copied => "copied",
-                }
-                .to_string(),
-                color: Some(adef.color.id().to_string()),
-            })
-            .collect();
-        let spec = AuraCardSpec {
-            id: aid.clone(),
-            name: adef.name.to_uppercase(),
-            glyph: glyph.into(),
-            scope: scope.into(),
-            badge: badge.into(),
-            color: adef.color.id().into(),
-            portrait: aid.clone(),
-            seed_offset: 0.0,
-            subline: Some(subline.into()),
-            idea,
-        };
-        let achrome = bake_aura_chrome_cached(&spec, &palettes, &fonts, 0.0);
-        let mut card_rgba = achrome.base_rgba.clone();
-        if let Some(chain) = forge_cat.auras.get(&aid) {
-            let mut session = load_session(&tokens, &root, chain, None, None);
-            let (portrait, _) = session.render_rgba(chain, 0.0);
-            let _ = composite_aura_forge_into(&mut card_rgba, &achrome, portrait);
-        } else if let Some(rec) = recipes.auras.get(&aid)
-            && let Ok(baked) = composite_aura_recipe(&achrome, &spec, rec, &palettes, [0.0, 0.0], 0.0)
-        {
-            card_rgba = baked;
-        }
-        let small = resize_rgba_box(&card_rgba, CARD_W, CARD_H, cw, ch);
-        let r = slot / cols;
-        let c = slot % cols;
-        blit_rgba(
-            &mut sheet,
-            sheet_w,
-            sheet_h,
-            &small,
-            cw,
-            ch,
-            pad + c * (cw + pad),
-            pad + r * (ch + pad),
-        );
-        slot += 1;
     }
 
     write_png(&out_path, sheet_w, sheet_h, &sheet);
