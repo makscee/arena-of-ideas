@@ -8,7 +8,8 @@
 use std::collections::BTreeSet;
 
 use arena_of_ideas::async_pvp::{
-    AsyncPvpService, DEFAULT_POOL_VERSION, DEFAULT_TABLETOP_DAY_KEY, tabletop_opponent_for_round,
+    AsyncPvpService, DEFAULT_POOL_VERSION, DEFAULT_TABLETOP_DAY_KEY,
+    default_tabletop_champion_board, seeded_daily_champion, tabletop_opponent_for_round,
     tabletop_pinned_champion,
 };
 use arena_of_ideas::grid_cards::{GridCatalog, GridTier};
@@ -315,11 +316,20 @@ fn canonical_seed_has_reachable_win_and_loss_from_same_offers_and_fixed_blind_op
 }
 
 #[test]
-fn pinned_champion_matches_async_pvp_backend_seed_and_stays_pinned() {
+fn pinned_tabletop_champion_keeps_nine_card_board_and_leaves_backend_archon_mira_unchanged() {
     let catalog = GridCatalog::starter();
     let pinned =
         tabletop_pinned_champion(&catalog, DEFAULT_POOL_VERSION, DEFAULT_TABLETOP_DAY_KEY);
+    let expected_nine = default_tabletop_champion_board();
 
+    // Tabletop local playtest pins the 9-card champion board from e694e2968 (keeping R8 challenge intact).
+    assert_eq!(pinned.board.slots, expected_nine);
+    assert_eq!(pinned.board.slots.iter().flatten().count(), 9);
+    assert_eq!(pinned.player_tag, "Tabletop Champion");
+    assert_eq!(pinned.pool_version, DEFAULT_POOL_VERSION);
+    assert!(pinned.champion_id.ends_with("-tabletop9"));
+
+    // Backend Day-0 seed champion ("Archon Mira", 5 cards) remains unchanged and distinct.
     let service = AsyncPvpService::open_with_pool_version(
         ":memory:",
         DEFAULT_POOL_VERSION,
@@ -336,13 +346,18 @@ fn pinned_champion_matches_async_pvp_backend_seed_and_stays_pinned() {
             None,
         )
         .expect("fetch backend seed champion");
+    let seed_champ =
+        seeded_daily_champion(&catalog, DEFAULT_POOL_VERSION, DEFAULT_TABLETOP_DAY_KEY, 0);
 
-    assert_eq!(pinned.champion_id, backend_resp.champion.champion_id);
-    assert_eq!(pinned.player_tag, backend_resp.champion.player_tag);
-    assert_eq!(pinned.board.slots, backend_resp.champion.board.slots);
-    assert_eq!(pinned.pool_version, DEFAULT_POOL_VERSION);
+    assert_eq!(backend_resp.champion.player_tag, "Archon Mira");
+    assert_eq!(backend_resp.champion.board.slots, seed_champ.board.slots);
+    assert_eq!(backend_resp.champion.board.slots.iter().flatten().count(), 5);
+    assert_ne!(
+        pinned.board.slots, backend_resp.champion.board.slots,
+        "local playtest 9-card champion and backend 5-card Archon Mira are intentionally distinct"
+    );
 
-    // R1..=7 select blind ghosts; R8 selects the exact pinned champion board.
+    // R1..=7 select blind ghosts; R8 selects the exact pinned 9-card champion board.
     for round in 1..MAX_ROUNDS {
         let opp = tabletop_opponent_for_round(
             &catalog,
@@ -357,5 +372,5 @@ fn pinned_champion_matches_async_pvp_backend_seed_and_stays_pinned() {
     let r8 = tabletop_opponent_for_round(&catalog, DEFAULT_POOL_VERSION, MAX_ROUNDS, 0x9999, &pinned);
     assert!(r8.is_champion);
     assert!(r8.ghost_id.is_none());
-    assert_eq!(r8.board, pinned.board.slots);
+    assert_eq!(r8.board, expected_nine);
 }

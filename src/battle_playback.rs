@@ -1651,17 +1651,7 @@ mod tests {
     use crate::grid_combat::{GridBoardInput, GridSlotInput, simulate};
 
     fn champion_board_e694e2968() -> GridBoardInput {
-        let mut b: GridBoardInput = Default::default();
-        b[0] = Some(GridSlotInput::golden("pyromancer").with_ward());
-        b[1] = Some(GridSlotInput::base("bastion"));
-        b[2] = Some(GridSlotInput::golden("mirror_trap"));
-        b[3] = Some(GridSlotInput::base("war_horn"));
-        b[4] = Some(GridSlotInput::golden("sun_idol"));
-        b[5] = Some(GridSlotInput::base("thorn_wall"));
-        b[6] = Some(GridSlotInput::base("necromancer"));
-        b[7] = Some(GridSlotInput::base("witch"));
-        b[8] = Some(GridSlotInput::golden("aegis_pulse"));
-        b
+        crate::async_pvp::default_tabletop_champion_board()
     }
 
     fn reproducer_player_board() -> GridBoardInput {

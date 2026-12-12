@@ -2471,10 +2471,10 @@ fn drive_grid_walk(
             state.champion_inspect = true;
             state.inspected = Some(InspectedCard {
                 card_id: "aegis_pulse".into(),
-                copies: 1,
+                copies: 3,
                 warded: false,
                 sealed: false,
-                source_label: "Today's Champion · BM (#8) · Sigil Art".into(),
+                source_label: "Today's Champion · BR (#9) · Sigil Art".into(),
             });
             state.status_banner = "Walk 4/8: Today's Champion Inspect (Mirrored 3×3 Grid)".into();
             state.dirty = true;
@@ -5672,13 +5672,18 @@ mod tests {
             dirty: false,
         };
 
-        // 1. Initial first shop: 2-card Tier I blind ghost + pinned Archon Mira champion
+        // 1. Initial first shop: 2-card Tier I blind ghost + pinned 9-card tabletop champion
         assert_eq!(ts.run.round, 1);
         assert_eq!(ts.run.gold, 6);
         assert_eq!(ts.run.lives, 3);
         assert!(!ts.enemy_opponent.is_champion);
         assert_eq!(ts.enemy_board.iter().flatten().count(), 2);
-        assert_eq!(ts.champion_record.player_tag, "Archon Mira");
+        assert_eq!(ts.champion_record.player_tag, "Tabletop Champion");
+        assert_eq!(ts.champion_board.iter().flatten().count(), 9);
+        assert_eq!(
+            ts.champion_board,
+            arena_of_ideas::async_pvp::default_tabletop_champion_board()
+        );
         assert_eq!(ts.champion_board, ts.champion_record.board.slots);
 
         // Same opening offers have BOTH a reachable win and a reachable loss against the fixed R1 ghost.
