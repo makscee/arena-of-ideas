@@ -4404,15 +4404,29 @@ fn sync_grid_hud(
             if state.phase == TablePhase::Battle
                 && let (Some(trace), Some(frame)) = (&state.battle, active_frame)
             {
-                build_battle_inspector(
-                    insp,
-                    &fonts,
-                    &state.run.catalog,
-                    trace,
-                    frame,
-                    state.battle_inspect,
-                    state.is_champion_battle,
-                );
+                insp.spawn((
+                    Node {
+                        width: Val::Percent(100.0),
+                        flex_grow: 1.0,
+                        padding: UiRect::all(Val::Px(6.0)),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(6.0),
+                        overflow: Overflow::clip(),
+                        ..default()
+                    },
+                    BackgroundColor(PANEL_BG),
+                ))
+                .with_children(|battle_insp| {
+                    build_battle_inspector(
+                        battle_insp,
+                        &fonts,
+                        &state.run.catalog,
+                        trace,
+                        frame,
+                        state.battle_inspect,
+                        state.is_champion_battle,
+                    );
+                });
             } else {
                 insp.spawn((
                     Text::new("CARD INSPECTOR"),
