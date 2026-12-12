@@ -634,7 +634,9 @@ pub fn format_queue_strip(frame: &BattleFrame, is_champion: bool) -> String {
         || !frame.pending_rewind_slots[0].is_empty()
         || !frame.pending_rewind_slots[1].is_empty();
     if !has_queues {
-        if next.is_empty() {
+        if frame.kind == FrameKind::Preview {
+            "Simultaneous reveal — vitals uncommitted · Resolving next".to_string()
+        } else if next.is_empty() {
             "Cascade complete · No remaining reveals".to_string()
         } else {
             format!("{next}  ·  No queued Echoes or Rewinds")
@@ -1523,6 +1525,7 @@ pub fn find_decisive_exchange(
                     | ResolvedEventKind::DamageDealt { .. }
                     | ResolvedEventKind::ActionBlocked { .. }
             ) || matches!(e.kind, ResolvedEventKind::ShieldGained { amount } if amount >= 8)
+                || matches!(e.kind, ResolvedEventKind::Healed { effective, .. } if effective >= 4)
                 || matches!(e.kind, ResolvedEventKind::PoisonTicked { hp_lost, .. } if hp_lost > 0)
         })
         .take(2)

@@ -242,6 +242,7 @@ struct GridTableState {
     verdict_open: bool,
     recall_held: bool,
     recall_btn_held: bool,
+    recall_forced: bool,
     original_lineup: [Option<OriginalLineupCard>; GRID_SLOTS],
     battle_inspect: BattleInspectTarget,
     frame_idx: usize,
@@ -304,6 +305,7 @@ impl GridTableState {
         self.verdict_open = false;
         self.recall_held = false;
         self.recall_btn_held = false;
+        self.recall_forced = false;
         self.original_lineup = Default::default();
         self.battle_inspect = BattleInspectTarget::ActiveExchange;
         self.frame_idx = 0;
@@ -352,6 +354,7 @@ impl GridTableState {
         self.verdict_open = false;
         self.recall_held = false;
         self.recall_btn_held = false;
+        self.recall_forced = false;
         self.battle_inspect = BattleInspectTarget::ActiveExchange;
         self.frame_idx = 0;
         self.prev_frame_idx = None;
@@ -378,6 +381,7 @@ impl GridTableState {
         self.full_log_open = false;
         self.recall_held = false;
         self.recall_btn_held = false;
+        self.recall_forced = false;
         if self.frame_idx != last {
             self.prev_frame_idx = Some(self.frame_idx);
             self.frame_idx = last;
@@ -400,6 +404,7 @@ impl GridTableState {
         self.verdict_open = false;
         self.recall_held = false;
         self.recall_btn_held = false;
+        self.recall_forced = false;
         self.run.finish_battle_to_next_shop(b.outcome);
         self.phase = TablePhase::Prep;
         self.frame_idx = 0;
@@ -971,6 +976,7 @@ pub(crate) fn setup_grid_tabletop(
         verdict_open: false,
         recall_held: false,
         recall_btn_held: false,
+        recall_forced: false,
         original_lineup: Default::default(),
         battle_inspect: BattleInspectTarget::ActiveExchange,
         frame_idx: 0,
@@ -1531,7 +1537,7 @@ pub(crate) fn setup_grid_tabletop(
                     overflow: Overflow::clip(),
                     ..default()
                 },
-                BackgroundColor(Color::srgba(0.04, 0.032, 0.026, 0.98)),
+                BackgroundColor(Color::srgb(0.045, 0.036, 0.028)),
                 BorderColor::all(BRASS),
                 GlobalZIndex(35),
                 FullLogModal,
@@ -1968,7 +1974,9 @@ fn handle_grid_keyboard(mut state: ResMut<GridTableState>, keys: Res<ButtonInput
     }
     if state.phase == TablePhase::Battle {
         let key_recall = keys.pressed(KeyCode::KeyR) || keys.pressed(KeyCode::Tab);
-        let want_recall = (key_recall || state.recall_btn_held) && !state.verdict_open && !state.full_log_open;
+        let want_recall = (key_recall || state.recall_btn_held || state.recall_forced)
+            && !state.verdict_open
+            && !state.full_log_open;
         if want_recall != state.recall_held {
             state.recall_held = want_recall;
             state.dirty = true;
@@ -2774,6 +2782,7 @@ fn drive_playback_walk(
         }
         // 8: Hold-to-Recall separate Original Lineup view
         8 => {
+            state.recall_forced = true;
             state.recall_held = true;
             state.dirty = true;
             runner.step = 9;
@@ -2787,6 +2796,7 @@ fn drive_playback_walk(
         }
         // 10: Release Recall, jump to Champion's 31 Shield frame, inspect Shield sources
         10 => {
+            state.recall_forced = false;
             state.recall_held = false;
             let idx = state
                 .battle
@@ -4371,7 +4381,7 @@ fn sync_grid_hud(
                     ))
                     .with_children(|row| {
                         spawn_sym_text(row, &entry.headline, &fonts, 13.5, BRASS_HI, true, true);
-                        for line in entry.lines.iter().take(3) {
+                        for line in entry.lines.iter().take(4) {
                             spawn_sym_text(row, line, &fonts, 12.5, PARCHMENT, false, true);
                         }
                     });
@@ -5111,33 +5121,8 @@ fn sync_grid_hud(
                         }
                     }
 
-                    // Compact impact labels along resolved beams (capped cleanly so stage stays uncluttered)
-                    let mut placed_labels: Vec<Vec2> = Vec::new();
-                    for (src, dst, col, _dashed, lbl) in resolved_beam_geometry(frame).into_iter().take(6) {
-                        let mut mid = src.lerp(dst, 0.56);
-                        while placed_labels.iter().any(|p| p.distance(mid) < 34.0) {
-                            mid.y += 28.0;
-                        }
-                        mid.y = mid.y.clamp(STAGE_TOP + 34.0, SCRUBBER_TOP - 34.0);
-                        placed_labels.push(mid);
-                        ov.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: Val::Px((mid.x - 78.0).clamp(HEADER_LEFT, DESIGN_W - 170.0)),
-                                top: Val::Px(mid.y - 12.0),
-                                padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
-                                border: UiRect::all(Val::Px(1.4)),
-                                ..default()
-                            },
-                            BackgroundColor(Color::srgba(0.06, 0.05, 0.04, 0.95)),
-                            BorderColor::all(col),
-                            GlobalZIndex(22),
-                            Pickable::IGNORE,
-                        ))
-                        .with_children(|p| {
-                            spawn_sym_text(p, &lbl, &fonts, 12.0, col, true, false);
-                        });
-                    }
+                    // Keep beam paths clean without overlapping Center Column text; slot badges above
+                    // plus Vitals deltas and the Simultaneous Resolution Study carry exact numbers.
                 }
             }
         });
@@ -5594,6 +5579,7 @@ mod tests {
             verdict_open: false,
             recall_held: false,
             recall_btn_held: false,
+            recall_forced: false,
             original_lineup: Default::default(),
             battle_inspect: BattleInspectTarget::ActiveExchange,
             frame_idx: 0,
@@ -5654,6 +5640,7 @@ mod tests {
             verdict_open: false,
             recall_held: false,
             recall_btn_held: false,
+            recall_forced: false,
             original_lineup: Default::default(),
             battle_inspect: BattleInspectTarget::ActiveExchange,
             frame_idx: 0,
