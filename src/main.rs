@@ -36,21 +36,37 @@ use materials::{CardSurfaceMaterial, DeskMaterial, ShadowMaterial, SocketMateria
 
 struct CliConfig {
     grid_walk: Option<GridWalkConfig>,
+    window_size: Option<(u32, u32)>,
 }
 
 fn parse_cli() -> CliConfig {
     let mut args = std::env::args().skip(1);
     let mut grid_walk_dir: Option<PathBuf> = None;
+    let mut playback_focus = false;
     let mut seed: u64 = 0xA2E4_0051;
+    let mut window_size: Option<(u32, u32)> = None;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--grid-walk" => {
                 grid_walk_dir = args.next().map(PathBuf::from);
+                playback_focus = false;
+            }
+            "--playback-walk" => {
+                grid_walk_dir = args.next().map(PathBuf::from);
+                playback_focus = true;
             }
             "--seed" => {
                 if let Some(s) = args.next().and_then(|v| v.parse::<u64>().ok()) {
                     seed = s;
+                }
+            }
+            "--window" => {
+                if let Some(raw) = args.next()
+                    && let Some((w, h)) = raw.split_once('x')
+                    && let (Ok(w), Ok(h)) = (w.parse::<u32>(), h.parse::<u32>())
+                {
+                    window_size = Some((w.max(640), h.max(360)));
                 }
             }
             _ => {}
@@ -58,19 +74,30 @@ fn parse_cli() -> CliConfig {
     }
 
     CliConfig {
-        grid_walk: grid_walk_dir.map(|output_dir| GridWalkConfig { output_dir, seed }),
+        grid_walk: grid_walk_dir.map(|output_dir| GridWalkConfig {
+            output_dir,
+            seed,
+            playback_focus,
+        }),
+        window_size,
     }
 }
 
 fn main() {
-    let CliConfig { grid_walk } = parse_cli();
+    let CliConfig {
+        grid_walk,
+        window_size,
+    } = parse_cli();
     let mut app = App::new();
 
-    let win_res = if grid_walk.is_some() {
-        WindowResolution::new(1280, 720)
-    } else {
-        WindowResolution::new(1600, 900)
-    };
+    let (w, h) = window_size.unwrap_or_else(|| {
+        if grid_walk.is_some() {
+            (1280, 720)
+        } else {
+            (1600, 900)
+        }
+    });
+    let win_res = WindowResolution::new(w, h);
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
             title: "Arena of Ideas — 3×3 Chain Grid".into(),
