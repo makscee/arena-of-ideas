@@ -23,7 +23,7 @@ pub use protocol::{
 pub use scoring::{ContenderInput, CrownVerification, rank_contenders, verify_crown_victory};
 pub use seed::{
     ARCHETYPE_BOTS, DEFAULT_TABLETOP_DAY_KEY, TabletopOpponent, default_grid_catalog,
-    seeded_archetype_ghosts, seeded_daily_champion, seeded_ghost_for_round,
-    tabletop_opponent_for_round, tabletop_pinned_champion,
+    default_tabletop_champion_board, seeded_archetype_ghosts, seeded_daily_champion,
+    seeded_ghost_for_round, tabletop_opponent_for_round, tabletop_pinned_champion,
 };
 pub use store::{AsyncPvpService, ClockFn};

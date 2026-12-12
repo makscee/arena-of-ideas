@@ -23,8 +23,8 @@ use std::process::ExitCode;
 use serde::Serialize;
 
 use arena_of_ideas::async_pvp::{
-    DEFAULT_POOL_VERSION, DEFAULT_TABLETOP_DAY_KEY, tabletop_opponent_for_round,
-    tabletop_pinned_champion,
+    DEFAULT_POOL_VERSION, DEFAULT_TABLETOP_DAY_KEY, seeded_daily_champion,
+    tabletop_opponent_for_round, tabletop_pinned_champion,
 };
 use arena_of_ideas::grid_cards::{GridCatalog, GridTier, SKELETON_TOKEN_ID};
 use arena_of_ideas::grid_combat::{
@@ -1938,7 +1938,11 @@ fn main() -> ExitCode {
     let mut rng = SimRng::new(opts.seed);
     let pinned_champ =
         tabletop_pinned_champion(&catalog, DEFAULT_POOL_VERSION, DEFAULT_TABLETOP_DAY_KEY);
-    let default_champ = pinned_champ.board.slots.clone();
+    // Keep the rolling bot stress pool seeded from the unchanged 5-card backend Day-0 champion
+    // ("Archon Mira"), distinct from the 9-card local playtest tabletop champion.
+    let backend_seed_champ =
+        seeded_daily_champion(&catalog, DEFAULT_POOL_VERSION, DEFAULT_TABLETOP_DAY_KEY, 0);
+    let default_champ = backend_seed_champ.board.slots.clone();
 
     // 1. Warmup pass for the Rolling Bot Population Stress Test [ARTIFICIAL FIXTURE]:
     //    seed round-matched bot ghost pools (R1..=R7) + R8 champions from real bot runs.
@@ -2243,7 +2247,7 @@ fn main() -> ExitCode {
 
     let tabletop_population = tabletop_pop.into_report(
         "tabletop_exact",
-        "Tabletop Opponent Selection (Seeded Blind Ghosts R1-7 + Pinned Champion)",
+        "Tabletop Opponent Selection (Seeded Blind Ghosts R1-7 + Pinned 9-Card Tabletop Champion)",
         false,
         Some(pinned_champ.champion_id.clone()),
     );
@@ -2348,7 +2352,9 @@ fn print_population_section(pop: &PopulationReport) {
     };
     println!("\n  --- {}{} ---", pop.label, fixture_tag);
     if let Some(cid) = &pop.pinned_champion_id {
-        println!("  Pinned Champion: {cid}");
+        println!(
+            "  Pinned Champion: {cid} (9-card local playtest champion; backend Day-0 seed Archon Mira remains 5 cards)"
+        );
     }
     println!(
         "  Runs: {} | Total Battles: {} | R8 Reaches: {} ({:.1}%) | 1st Champ Attempts: {} (W={} D={} L={} KOs={}) | Champ Clears: {} ({:.2}% of runs, {:.2}% of reaches)",

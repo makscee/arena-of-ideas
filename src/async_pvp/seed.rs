@@ -302,6 +302,25 @@ pub fn seeded_daily_champion(
 /// Canonical UTC day key used by offline tabletop playtests and deterministic simulator runs.
 pub const DEFAULT_TABLETOP_DAY_KEY: &str = "2026-12-12";
 
+/// Canonical nine-card local playtest champion board (preserved from `e694e2968`), shared by
+/// the Bevy tabletop, `arena_sim`, and playback regression tests.
+///
+/// Intentionally distinct from the five-card async PvP backend Day-0 seed champion
+/// (`seeded_daily_champion`, "Archon Mira"), which stays unchanged for backend protocol tests.
+pub fn default_tabletop_champion_board() -> GridBoardInput {
+    let mut b: GridBoardInput = Default::default();
+    b[0] = Some(GridSlotInput::golden("pyromancer").with_ward());
+    b[1] = Some(GridSlotInput::base("bastion"));
+    b[2] = Some(GridSlotInput::golden("mirror_trap"));
+    b[3] = Some(GridSlotInput::base("war_horn"));
+    b[4] = Some(GridSlotInput::golden("sun_idol"));
+    b[5] = Some(GridSlotInput::base("thorn_wall"));
+    b[6] = Some(GridSlotInput::base("necromancer"));
+    b[7] = Some(GridSlotInput::base("witch"));
+    b[8] = Some(GridSlotInput::golden("aegis_pulse"));
+    b
+}
+
 /// Resolved opponent for one round of a tabletop run (either a blind R1–7 ghost or the pinned R8 Champion).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TabletopOpponent {
@@ -312,13 +331,42 @@ pub struct TabletopOpponent {
     pub board: GridBoardInput,
 }
 
-/// Pins the single visible Daily Champion for a tabletop run, matching the async PvP backend seed champion.
+/// Pins the single visible nine-card local playtest champion for a tabletop run (shared with
+/// `arena_sim`), keeping the Round 8 playtest challenge intact while leaving the backend Day-0
+/// seed champion (`seeded_daily_champion`, five-card "Archon Mira") unchanged.
+/// Falls back to [`seeded_daily_champion`] only for custom catalogs missing starter cards.
 pub fn tabletop_pinned_champion(
     catalog: &GridCatalog,
     pool_version: &str,
     day_key: &str,
 ) -> ChampionRecord {
-    seeded_daily_champion(catalog, pool_version, day_key, 0)
+    let slots = default_tabletop_champion_board();
+    let max_tier = unlocked_shop_tier(MAX_ROUNDS);
+    let all_valid = slots.iter().flatten().all(|entry| {
+        catalog
+            .card(&entry.card_id)
+            .is_some_and(|def| !def.is_token && def.tier <= max_tier)
+    });
+    if !all_valid {
+        return seeded_daily_champion(catalog, pool_version, day_key, 0);
+    }
+
+    let player_tag = "Tabletop Champion".to_string();
+    ChampionRecord {
+        day_key: day_key.to_string(),
+        pool_version: pool_version.to_string(),
+        champion_id: format!("champ-{day_key}-{pool_version}-tabletop9"),
+        player_tag: player_tag.clone(),
+        board: GridBoardSnapshot {
+            round: MAX_ROUNDS,
+            pool_version: pool_version.to_string(),
+            slots,
+            player_tag,
+        },
+        crowned_at_unix: 0,
+        is_seeded_default: true,
+        reign_record: "Local Playtest 9-Card Champion · Pinned per Run".to_string(),
+    }
 }
 
 /// Canonical opponent selector shared by the Bevy tabletop (initial R1, R2–8 transitions, and New Run)
