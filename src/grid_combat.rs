@@ -3233,10 +3233,10 @@ fn build_pending_intents(
                 .clauses
                 .iter()
                 .find_map(|c| {
-                    if c.primitive == Primitive::DealDamage {
-                        if let Scalar::Const(n) = c.scalar {
-                            return Some(n);
-                        }
+                    if c.primitive == Primitive::DealDamage
+                        && let Scalar::Const(n) = c.scalar
+                    {
+                        return Some(n);
                     }
                     None
                 })
