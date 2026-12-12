@@ -29,7 +29,10 @@ use bevy::{
     text::LineBreak,
 };
 
-use arena_of_ideas::async_pvp::seed::seeded_ghost_for_round;
+use arena_of_ideas::async_pvp::{
+    ChampionRecord, DEFAULT_POOL_VERSION, DEFAULT_TABLETOP_DAY_KEY, TabletopOpponent,
+    tabletop_opponent_for_round, tabletop_pinned_champion,
+};
 
 use crate::{
     card_ui::{CardArtEngine, CardFonts, GridCardRenderKey},
@@ -123,8 +126,19 @@ const TRAP_MAGENTA: Color = Color::srgb(0.96, 0.28, 0.48);
 // Public Plugin & Walk Config
 // ---------------------------------------------------------------------------
 
+pub const DEFAULT_TABLETOP_SEED: u64 = 0xA2E4_0053;
+
+#[derive(Resource, Debug, Clone, Copy)]
+pub struct TabletopSeed(pub u64);
+
 #[derive(Resource, Debug, Clone)]
 pub struct GridWalkConfig {
+    pub output_dir: PathBuf,
+    pub seed: u64,
+}
+
+#[derive(Resource, Debug, Clone)]
+pub struct OpeningWalkConfig {
     pub output_dir: PathBuf,
     pub seed: u64,
 }
@@ -138,6 +152,7 @@ impl Plugin for GridTabletopPlugin {
             (
                 fit_grid_stage,
                 drive_grid_walk.run_if(resource_exists::<GridWalkRunner>),
+                drive_opening_walk.run_if(resource_exists::<OpeningWalkRunner>),
                 handle_grid_buttons,
                 handle_grid_keyboard,
                 handle_pointer_interaction,
@@ -200,7 +215,9 @@ struct GridTableState {
     run: GridRunState,
     phase: TablePhase,
     champion_inspect: bool,
+    champion_record: ChampionRecord,
     champion_board: GridBoardInput,
+    enemy_opponent: TabletopOpponent,
     enemy_board: GridBoardInput,
     battle: Option<BattleTrace>,
     frame_idx: usize,
@@ -219,6 +236,54 @@ struct GridTableState {
 }
 
 impl GridTableState {
+    fn new_run_parts(seed: u64) -> (GridRunState, ChampionRecord, TabletopOpponent) {
+        let run = GridRunState::new(GridCatalog::starter(), seed);
+        let champion = tabletop_pinned_champion(
+            &run.catalog,
+            DEFAULT_POOL_VERSION,
+            DEFAULT_TABLETOP_DAY_KEY,
+        );
+        let opponent = tabletop_opponent_for_round(
+            &run.catalog,
+            DEFAULT_POOL_VERSION,
+            run.round,
+            run.rng_state,
+            &champion,
+        );
+        (run, champion, opponent)
+    }
+
+    fn assign_round_opponent(&mut self) {
+        let opp = tabletop_opponent_for_round(
+            &self.run.catalog,
+            DEFAULT_POOL_VERSION,
+            self.run.round,
+            self.run.rng_state,
+            &self.champion_record,
+        );
+        self.enemy_board = opp.board.clone();
+        self.enemy_opponent = opp;
+    }
+
+    fn reset_run_for_seed(&mut self, seed: u64) {
+        let (run, champion, opponent) = Self::new_run_parts(seed);
+        self.run = run;
+        self.champion_board = champion.board.slots.clone();
+        self.champion_record = champion;
+        self.enemy_board = opponent.board.clone();
+        self.enemy_opponent = opponent;
+        self.phase = TablePhase::Prep;
+        self.champion_inspect = false;
+        self.battle = None;
+        self.frame_idx = 0;
+        self.prev_frame_idx = None;
+        self.autoplay = false;
+        self.full_log_open = false;
+        self.drag = None;
+        self.flips.clear();
+        self.dirty = true;
+    }
+
     fn sell_banner_visible(&self) -> bool {
         self.phase == TablePhase::Prep
             && !self.champion_inspect
@@ -383,6 +448,16 @@ struct GridWalkRunner {
     done_exit_frames: u32,
 }
 
+#[derive(Resource)]
+struct OpeningWalkRunner {
+    output_dir: PathBuf,
+    step: usize,
+    wait_frames: u32,
+    done_exit_frames: u32,
+    run1_outcome: Option<BattleOutcome>,
+    run1_has_tax: bool,
+}
+
 // ---------------------------------------------------------------------------
 // Exact Geometry & Flip Math Helpers
 // ---------------------------------------------------------------------------
@@ -476,7 +551,10 @@ fn unlocked_tier_label(round: u32) -> &'static str {
     }
 }
 
-fn default_enemy_board() -> GridBoardInput {
+/// Artificial 6-card showcase opponent fixture used ONLY inside `--grid-walk` step 8
+/// to demonstrate Ward halo + Sealed chains + Reflect badges on a Round 3 staged board.
+/// Normal runs (initial R1, R2–8, and New Run) never use this fixture.
+fn walk_fixture_enemy_board() -> GridBoardInput {
     let mut b: GridBoardInput = Default::default();
     b[0] = Some(GridSlotInput::base("vampire").with_ward());
     b[1] = Some(GridSlotInput::base("venom_vial"));
@@ -484,20 +562,6 @@ fn default_enemy_board() -> GridBoardInput {
     b[4] = Some(GridSlotInput::base("sun_idol"));
     b[6] = Some(GridSlotInput::base("cinder"));
     b[8] = Some(GridSlotInput::base("pyromancer"));
-    b
-}
-
-fn default_champion_board() -> GridBoardInput {
-    let mut b: GridBoardInput = Default::default();
-    b[0] = Some(GridSlotInput::golden("pyromancer").with_ward());
-    b[1] = Some(GridSlotInput::base("bastion"));
-    b[2] = Some(GridSlotInput::golden("mirror_trap"));
-    b[3] = Some(GridSlotInput::base("war_horn"));
-    b[4] = Some(GridSlotInput::golden("sun_idol"));
-    b[5] = Some(GridSlotInput::base("thorn_wall"));
-    b[6] = Some(GridSlotInput::base("necromancer"));
-    b[7] = Some(GridSlotInput::base("witch"));
-    b[8] = Some(GridSlotInput::golden("aegis_pulse"));
     b
 }
 
@@ -708,7 +772,9 @@ pub(crate) fn setup_grid_tabletop(
     asset_server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut desk_mats: ResMut<Assets<DeskMaterial>>,
+    seed_cfg: Option<Res<TabletopSeed>>,
     walk_cfg: Option<Res<GridWalkConfig>>,
+    opening_cfg: Option<Res<OpeningWalkConfig>>,
 ) {
     let fonts = CardFonts {
         serif_regular: asset_server.load("fonts/PTSerif-Regular.ttf"),
@@ -747,8 +813,15 @@ pub(crate) fn setup_grid_tabletop(
         Transform::from_xyz(0.0, 0.0, DESK_Z),
     ));
 
-    let seed = walk_cfg.as_ref().map_or(0xA2E4_0053, |c| c.seed);
-    let run = GridRunState::new(GridCatalog::starter(), seed);
+    let seed = walk_cfg
+        .as_ref()
+        .map(|c| c.seed)
+        .or_else(|| opening_cfg.as_ref().map(|c| c.seed))
+        .or_else(|| seed_cfg.as_ref().map(|c| c.0))
+        .unwrap_or(DEFAULT_TABLETOP_SEED);
+    let (run, champion_record, enemy_opponent) = GridTableState::new_run_parts(seed);
+    let champion_board = champion_record.board.slots.clone();
+    let enemy_board = enemy_opponent.board.clone();
     let first_inspected = Some(InspectedCard {
         card_id: "sun_idol".to_string(),
         copies: 1,
@@ -761,8 +834,10 @@ pub(crate) fn setup_grid_tabletop(
         run,
         phase: TablePhase::Prep,
         champion_inspect: false,
-        champion_board: default_champion_board(),
-        enemy_board: default_enemy_board(),
+        champion_record,
+        champion_board,
+        enemy_opponent,
+        enemy_board,
         battle: None,
         frame_idx: 0,
         prev_frame_idx: None,
@@ -786,6 +861,16 @@ pub(crate) fn setup_grid_tabletop(
             step: 0,
             wait_frames: 16,
             done_exit_frames: 0,
+        });
+    } else if let Some(cfg) = opening_cfg {
+        let _ = std::fs::create_dir_all(&cfg.output_dir);
+        commands.insert_resource(OpeningWalkRunner {
+            output_dir: cfg.output_dir.clone(),
+            step: 0,
+            wait_frames: 16,
+            done_exit_frames: 0,
+            run1_outcome: None,
+            run1_has_tax: false,
         });
     }
 
@@ -1552,8 +1637,8 @@ fn handle_grid_buttons(
                     state.flips.clear();
                     state.full_log_open = false;
                     if state.run.status == RunStatus::InProgress {
+                        state.assign_round_opponent();
                         if state.run.round == MAX_ROUNDS {
-                            state.enemy_board = state.champion_board.clone();
                             state.status_banner = if state.run.r8_attempts > 0 {
                                 format!(
                                     "R8 Counter-Tune Shop · Attempt {}/{} ({}g retry stipend)",
@@ -1565,13 +1650,6 @@ fn handle_grid_buttons(
                                 "Round 8: Today's Visible Champion awaits!".to_string()
                             };
                         } else {
-                            let ghost = seeded_ghost_for_round(
-                                &state.run.catalog,
-                                "v1-starter",
-                                state.run.round,
-                                state.run.rng_state,
-                            );
-                            state.enemy_board = ghost.board.slots;
                             state.status_banner =
                                 "Returned to Prep (battle-is-a-copy restored intact)".to_string();
                         }
@@ -1598,20 +1676,9 @@ fn handle_grid_buttons(
             }
             GridButton::NewRun => {
                 let next_seed = state.run.rng_state.wrapping_add(1);
-                state.run = GridRunState::new(GridCatalog::starter(), next_seed);
-                state.phase = TablePhase::Prep;
-                state.champion_inspect = false;
-                state.enemy_board = default_enemy_board();
-                state.battle = None;
-                state.frame_idx = 0;
-                state.prev_frame_idx = None;
-                state.autoplay = false;
-                state.full_log_open = false;
-                state.drag = None;
-                state.flips.clear();
+                state.reset_run_for_seed(next_seed);
                 state.status_banner =
                     "New 8-Round Run started — Drag Shop/Grid cards to Buy, Stack, or Sell".into();
-                state.dirty = true;
             }
         }
     }
@@ -2062,10 +2129,10 @@ fn drive_grid_walk(
             state.champion_inspect = true;
             state.inspected = Some(InspectedCard {
                 card_id: "aegis_pulse".into(),
-                copies: 3,
+                copies: 1,
                 warded: false,
                 sealed: false,
-                source_label: "Today's Champion · BR (#9) · Sigil Art".into(),
+                source_label: "Today's Champion · BM (#8) · Sigil Art".into(),
             });
             state.status_banner = "Walk 4/8: Today's Champion Inspect (Mirrored 3×3 Grid)".into();
             state.dirty = true;
@@ -2087,7 +2154,7 @@ fn drive_grid_walk(
             }
             let grid_before = state.run.grid.clone();
             let you_in = state.run.to_battle_input();
-            let enemy = state.enemy_board.clone();
+            let enemy = walk_fixture_enemy_board();
             let trace_a = simulate(&state.run.catalog, &you_in, &enemy);
             let trace_b = simulate(&state.run.catalog, &you_in, &enemy);
             assert_eq!(trace_a, trace_b, "grid-walk battle determinism check failed!");
@@ -2239,6 +2306,296 @@ fn drive_grid_walk(
                 state.run.r8_attempts
             );
             runner.step = 20;
+            runner.done_exit_frames = 20;
+        }
+        _ => {}
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Deterministic `--opening-walk <dir>` Driver (Real R1 Shop -> Result -> R2 Shop -> New Run -> R1 Result)
+// ---------------------------------------------------------------------------
+
+fn find_legal_r1_pair_with_outcome(
+    run: &GridRunState,
+    enemy: &GridBoardInput,
+    want: BattleOutcome,
+) -> Option<(usize, usize, usize, usize)> {
+    for i in 0..run.shop.len() {
+        if run.shop[i].is_none() {
+            continue;
+        }
+        for j in (i + 1)..run.shop.len() {
+            if run.shop[j].is_none() {
+                continue;
+            }
+            for slot_a in 0..GRID_SLOTS {
+                for slot_b in 0..GRID_SLOTS {
+                    if slot_a == slot_b {
+                        continue;
+                    }
+                    let mut probe = run.clone();
+                    if probe.buy_to_slot(i, OwnedSlot::Grid(slot_a)).is_ok()
+                        && probe.buy_to_slot(j, OwnedSlot::Grid(slot_b)).is_ok()
+                    {
+                        let trace = simulate(&probe.catalog, &probe.to_battle_input(), enemy);
+                        if trace.outcome == want {
+                            return Some((i, j, slot_a, slot_b));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn drive_opening_walk(
+    mut commands: Commands,
+    mut runner: ResMut<OpeningWalkRunner>,
+    mut state: ResMut<GridTableState>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if runner.done_exit_frames > 0 {
+        runner.done_exit_frames -= 1;
+        if runner.done_exit_frames == 0 {
+            exit.write(AppExit::Success);
+        }
+        return;
+    }
+    if runner.wait_frames > 0 {
+        runner.wait_frames -= 1;
+        return;
+    }
+
+    match runner.step {
+        // 1/5: Real initial R1 opening shop (4 Tier I offers, 6g, 3 lives, blind 2-card R1 ghost)
+        0 => {
+            assert_eq!(state.run.round, 1);
+            assert_eq!(state.run.gold, 6);
+            assert_eq!(state.run.lives, 3);
+            assert!(!state.enemy_opponent.is_champion);
+            assert_eq!(
+                state.enemy_board.iter().flatten().count(),
+                2,
+                "initial R1 enemy must be a 2-card blind ghost"
+            );
+            let offers: Vec<String> = state
+                .run
+                .shop
+                .iter()
+                .flatten()
+                .map(|o| o.card_id.clone())
+                .collect();
+            let opp_cards: Vec<String> = state
+                .enemy_board
+                .iter()
+                .enumerate()
+                .filter_map(|(s, c)| c.as_ref().map(|x| format!("{}@{}", x.card_id, s + 1)))
+                .collect();
+            eprintln!(
+                "opening_walk_run1_shop: round={} gold={} lives={} champion={} offers=[{}] blind_ghost={} cards=[{}]",
+                state.run.round,
+                state.run.gold,
+                state.run.lives,
+                state.champion_record.champion_id,
+                offers.join(","),
+                state.enemy_opponent.ghost_id.as_deref().unwrap_or("none"),
+                opp_cards.join(","),
+            );
+            let p = runner.output_dir.join("01_run1_r1_shop.png");
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            runner.step = 1;
+            runner.wait_frames = 12;
+        }
+        // 2/5: Buy legal R1 pair from actual offers (prefer loss to verify life & +1g catch-up gold) & fight
+        1 => {
+            let (i, j, sa, sb) =
+                find_legal_r1_pair_with_outcome(&state.run, &state.enemy_board, BattleOutcome::EnemyWin)
+                    .or_else(|| {
+                        find_legal_r1_pair_with_outcome(
+                            &state.run,
+                            &state.enemy_board,
+                            BattleOutcome::YouWin,
+                        )
+                    })
+                    .unwrap_or((0, 1, 0, 1));
+            let c1 = state.run.shop[i].as_ref().unwrap().card_id.clone();
+            let c2 = state.run.shop[j].as_ref().unwrap().card_id.clone();
+            runner.run1_has_tax = c1 == "tax_shrine" || c2 == "tax_shrine";
+            state.run.buy_to_slot(i, OwnedSlot::Grid(sa)).unwrap();
+            state.run.buy_to_slot(j, OwnedSlot::Grid(sb)).unwrap();
+            let enemy = state.enemy_board.clone();
+            let trace = state.run.fight(&enemy);
+            let last_idx = trace.frames.len().saturating_sub(1);
+            runner.run1_outcome = Some(trace.outcome);
+            eprintln!(
+                "opening_walk_run1_battle: buys=[{}@{},{}@{}] outcome={:?} you_hp={} enemy_hp={} frames={}",
+                c1,
+                sa + 1,
+                c2,
+                sb + 1,
+                trace.outcome,
+                trace.final_vitals[0].hp,
+                trace.final_vitals[1].hp,
+                trace.frames.len(),
+            );
+            state.battle = Some(trace);
+            state.phase = TablePhase::Battle;
+            state.frame_idx = last_idx;
+            state.prev_frame_idx = None;
+            state.champion_inspect = false;
+            state.dirty = true;
+            runner.step = 2;
+            runner.wait_frames = 14;
+        }
+        2 => {
+            let p = runner.output_dir.join("02_run1_r1_result.png");
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            runner.step = 3;
+            runner.wait_frames = 12;
+        }
+        // 3/5: Finish battle to R2 Shop — verify real life & catch-up gold update + R2 blind ghost
+        3 => {
+            if let Some(b) = state.battle.take() {
+                state.run.finish_battle_to_next_shop(b.outcome);
+            }
+            state.phase = TablePhase::Prep;
+            state.frame_idx = 0;
+            state.prev_frame_idx = None;
+            state.flips.clear();
+            state.assign_round_opponent();
+            assert_eq!(state.run.round, 2);
+            if runner.run1_outcome == Some(BattleOutcome::EnemyWin) {
+                assert_eq!(state.run.lives, 2, "R1 loss must decrement lives 3 -> 2");
+                if !runner.run1_has_tax {
+                    assert_eq!(
+                        state.run.gold, 8,
+                        "R1 loss with 0 carryover must grant 7g R2 base + 1g catch-up = 8g"
+                    );
+                }
+            }
+            assert_eq!(
+                state.enemy_board.iter().flatten().count(),
+                3,
+                "R2 blind ghost must have 3 Tier I cards"
+            );
+            eprintln!(
+                "opening_walk_run1_r2_shop: round={} gold={} lives={} r2_ghost={} r2_cards={}",
+                state.run.round,
+                state.run.gold,
+                state.run.lives,
+                state.enemy_opponent.ghost_id.as_deref().unwrap_or("none"),
+                state.enemy_board.iter().flatten().count(),
+            );
+            state.dirty = true;
+            runner.step = 4;
+            runner.wait_frames = 14;
+        }
+        4 => {
+            let p = runner.output_dir.join("03_run1_r2_shop.png");
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            runner.step = 5;
+            runner.wait_frames = 12;
+        }
+        // 4/5: Trigger New Run — verify fresh R1 blind ghost, reset lives/gold, pinned champion
+        5 => {
+            let next_seed = state.run.rng_state.wrapping_add(1);
+            state.reset_run_for_seed(next_seed);
+            assert_eq!(state.run.round, 1);
+            assert_eq!(state.run.gold, 6);
+            assert_eq!(state.run.lives, 3);
+            assert!(!state.enemy_opponent.is_champion);
+            assert_eq!(
+                state.enemy_board.iter().flatten().count(),
+                2,
+                "New Run R1 enemy must be a 2-card blind ghost"
+            );
+            let offers: Vec<String> = state
+                .run
+                .shop
+                .iter()
+                .flatten()
+                .map(|o| o.card_id.clone())
+                .collect();
+            let opp_cards: Vec<String> = state
+                .enemy_board
+                .iter()
+                .enumerate()
+                .filter_map(|(s, c)| c.as_ref().map(|x| format!("{}@{}", x.card_id, s + 1)))
+                .collect();
+            eprintln!(
+                "opening_walk_run2_new_run: seed={next_seed} round={} gold={} lives={} champion={} offers=[{}] blind_ghost={} cards=[{}]",
+                state.run.round,
+                state.run.gold,
+                state.run.lives,
+                state.champion_record.champion_id,
+                offers.join(","),
+                state.enemy_opponent.ghost_id.as_deref().unwrap_or("none"),
+                opp_cards.join(","),
+            );
+            runner.step = 6;
+            runner.wait_frames = 14;
+        }
+        6 => {
+            let p = runner.output_dir.join("04_run2_new_run_r1_shop.png");
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            runner.step = 7;
+            runner.wait_frames = 12;
+        }
+        // 5/5: Buy legal R1 pair in Run 2 (prefer winning placement) & fight
+        7 => {
+            let (i, j, sa, sb) =
+                find_legal_r1_pair_with_outcome(&state.run, &state.enemy_board, BattleOutcome::YouWin)
+                    .or_else(|| {
+                        find_legal_r1_pair_with_outcome(
+                            &state.run,
+                            &state.enemy_board,
+                            BattleOutcome::EnemyWin,
+                        )
+                    })
+                    .unwrap_or((0, 1, 0, 1));
+            let c1 = state.run.shop[i].as_ref().unwrap().card_id.clone();
+            let c2 = state.run.shop[j].as_ref().unwrap().card_id.clone();
+            state.run.buy_to_slot(i, OwnedSlot::Grid(sa)).unwrap();
+            state.run.buy_to_slot(j, OwnedSlot::Grid(sb)).unwrap();
+            let enemy = state.enemy_board.clone();
+            let trace = state.run.fight(&enemy);
+            let last_idx = trace.frames.len().saturating_sub(1);
+            eprintln!(
+                "opening_walk_run2_battle: buys=[{}@{},{}@{}] outcome={:?} you_hp={} enemy_hp={} frames={}",
+                c1,
+                sa + 1,
+                c2,
+                sb + 1,
+                trace.outcome,
+                trace.final_vitals[0].hp,
+                trace.final_vitals[1].hp,
+                trace.frames.len(),
+            );
+            state.battle = Some(trace);
+            state.phase = TablePhase::Battle;
+            state.frame_idx = last_idx;
+            state.prev_frame_idx = None;
+            state.dirty = true;
+            runner.step = 8;
+            runner.wait_frames = 14;
+        }
+        8 => {
+            let p = runner.output_dir.join("05_run2_r1_result.png");
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            eprintln!("opening_walk_ok: dir={} captures=5", runner.output_dir.display());
+            runner.step = 9;
             runner.done_exit_frames = 20;
         }
         _ => {}
@@ -3850,7 +4207,8 @@ mod tests {
 
     #[test]
     fn rewind_scrubber_restores_exact_state_without_mutating_run_or_rng() {
-        let mut run = GridRunState::new(GridCatalog::starter(), 0x53);
+        let (mut run, champion_record, enemy_opponent) =
+            GridTableState::new_run_parts(0x53);
         run.gold = 20;
         run.shop = vec![
             Some(ShopOffer { card_id: "pyromancer".into(), frozen: false }),
@@ -3858,7 +4216,7 @@ mod tests {
         ];
         run.buy_to_slot(0, OwnedSlot::Grid(0)).unwrap();
         run.buy_to_slot(1, OwnedSlot::Grid(4)).unwrap();
-        let enemy = default_enemy_board();
+        let enemy = enemy_opponent.board.clone();
         let trace = run.fight(&enemy);
 
         let gold_snap = run.gold;
@@ -3870,7 +4228,9 @@ mod tests {
             run,
             phase: TablePhase::Battle,
             champion_inspect: false,
-            champion_board: default_champion_board(),
+            champion_board: champion_record.board.slots.clone(),
+            champion_record,
+            enemy_opponent,
             enemy_board: enemy,
             battle: Some(trace.clone()),
             frame_idx: 0,
@@ -3898,5 +4258,113 @@ mod tests {
         assert_eq!(ts.run.rng_state, rng_snap);
         assert_eq!(ts.run.shop, shop_snap);
         assert_eq!(ts.run.grid, grid_snap);
+    }
+
+    #[test]
+    fn first_shop_and_new_run_use_blind_r1_ghosts_and_update_life_and_catchup_gold() {
+        let (run, champion_record, enemy_opponent) =
+            GridTableState::new_run_parts(DEFAULT_TABLETOP_SEED);
+        let mut ts = GridTableState {
+            run,
+            phase: TablePhase::Prep,
+            champion_inspect: false,
+            champion_board: champion_record.board.slots.clone(),
+            champion_record,
+            enemy_board: enemy_opponent.board.clone(),
+            enemy_opponent,
+            battle: None,
+            frame_idx: 0,
+            prev_frame_idx: None,
+            autoplay: false,
+            speed_fast: false,
+            autoplay_timer: 0.0,
+            full_log_open: false,
+            sell_banner_forced: false,
+            status_banner: String::new(),
+            inspected: None,
+            hovered_grid: None,
+            drag: None,
+            flips: Vec::new(),
+            dirty: false,
+        };
+
+        // 1. Initial first shop: 2-card Tier I blind ghost + pinned Archon Mira champion
+        assert_eq!(ts.run.round, 1);
+        assert_eq!(ts.run.gold, 6);
+        assert_eq!(ts.run.lives, 3);
+        assert!(!ts.enemy_opponent.is_champion);
+        assert_eq!(ts.enemy_board.iter().flatten().count(), 2);
+        assert_eq!(ts.champion_record.player_tag, "Archon Mira");
+        assert_eq!(ts.champion_board, ts.champion_record.board.slots);
+
+        // Same opening offers have BOTH a reachable win and a reachable loss against the fixed R1 ghost.
+        let win_pair =
+            find_legal_r1_pair_with_outcome(&ts.run, &ts.enemy_board, BattleOutcome::YouWin)
+                .expect("default seed must have reachable R1 win");
+        let loss_pair =
+            find_legal_r1_pair_with_outcome(&ts.run, &ts.enemy_board, BattleOutcome::EnemyWin)
+                .expect("default seed must have reachable R1 loss");
+        assert_ne!(win_pair, loss_pair);
+
+        // Play the losing placement on the first shop -> real EnemyWin -> R2 lives=2, +1g catch-up
+        let c1 = ts.run.shop[loss_pair.0].as_ref().unwrap().card_id.clone();
+        let c2 = ts.run.shop[loss_pair.1].as_ref().unwrap().card_id.clone();
+        let has_tax = c1 == "tax_shrine" || c2 == "tax_shrine";
+        ts.run
+            .buy_to_slot(loss_pair.0, OwnedSlot::Grid(loss_pair.2))
+            .unwrap();
+        ts.run
+            .buy_to_slot(loss_pair.1, OwnedSlot::Grid(loss_pair.3))
+            .unwrap();
+        let trace = ts.run.fight(&ts.enemy_board.clone());
+        assert_eq!(trace.outcome, BattleOutcome::EnemyWin);
+        ts.run.finish_battle_to_next_shop(trace.outcome);
+        ts.assign_round_opponent();
+
+        assert_eq!(ts.run.round, 2);
+        assert_eq!(ts.run.lives, 2);
+        if !has_tax {
+            assert_eq!(ts.run.gold, 8, "R2 base 7g + 1g loss catch-up");
+        }
+        assert!(!ts.enemy_opponent.is_champion);
+        assert_eq!(ts.enemy_board.iter().flatten().count(), 3);
+
+        // 2. Separately exercise New Run from mid-run state
+        let next_seed = ts.run.rng_state.wrapping_add(1);
+        ts.reset_run_for_seed(next_seed);
+        assert_eq!(ts.run.round, 1);
+        assert_eq!(ts.run.gold, 6);
+        assert_eq!(ts.run.lives, 3);
+        assert!(ts.run.grid.iter().all(Option::is_none));
+        assert!(!ts.enemy_opponent.is_champion);
+        assert_eq!(
+            ts.enemy_board.iter().flatten().count(),
+            2,
+            "New Run must use the 2-card blind R1 ghost path, never a 6-card fixture"
+        );
+        assert_eq!(ts.champion_board, ts.champion_record.board.slots);
+
+        // Real fight in New Run produces a valid result and advances to R2 cleanly.
+        let new_run_pair =
+            find_legal_r1_pair_with_outcome(&ts.run, &ts.enemy_board, BattleOutcome::YouWin)
+                .or_else(|| {
+                    find_legal_r1_pair_with_outcome(
+                        &ts.run,
+                        &ts.enemy_board,
+                        BattleOutcome::EnemyWin,
+                    )
+                })
+                .expect("New Run R1 opening must produce a decisive legal matchup");
+        ts.run
+            .buy_to_slot(new_run_pair.0, OwnedSlot::Grid(new_run_pair.2))
+            .unwrap();
+        ts.run
+            .buy_to_slot(new_run_pair.1, OwnedSlot::Grid(new_run_pair.3))
+            .unwrap();
+        let r2_trace = ts.run.fight(&ts.enemy_board.clone());
+        ts.run.finish_battle_to_next_shop(r2_trace.outcome);
+        ts.assign_round_opponent();
+        assert_eq!(ts.run.round, 2);
+        assert_eq!(ts.enemy_board.iter().flatten().count(), 3);
     }
 }
