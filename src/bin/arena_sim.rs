@@ -22,7 +22,10 @@ use std::process::ExitCode;
 
 use serde::Serialize;
 
-use arena_of_ideas::async_pvp::seed::seeded_daily_champion;
+use arena_of_ideas::async_pvp::{
+    DEFAULT_POOL_VERSION, DEFAULT_TABLETOP_DAY_KEY, tabletop_opponent_for_round,
+    tabletop_pinned_champion,
+};
 use arena_of_ideas::grid_cards::{GridCatalog, GridTier, SKELETON_TOKEN_ID};
 use arena_of_ideas::grid_combat::{
     BattleOutcome, CardFaceState, GRID_SLOTS, GridBoardInput, GridSlotInput, START_HP, is_center,
@@ -1537,6 +1540,43 @@ fn run_paired_card_trials(
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize)]
+struct RoundOutcomeRow {
+    round: u32,
+    reaches: usize,
+    battles: usize,
+    wins: usize,
+    losses: usize,
+    draws: usize,
+    kos: usize,
+    you_kos: usize,
+    enemy_kos: usize,
+    win_rate_pct: f64,
+    draw_rate_pct: f64,
+    ko_rate_pct: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct PopulationReport {
+    population_id: String,
+    label: String,
+    is_artificial_fixture: bool,
+    pinned_champion_id: Option<String>,
+    runs: usize,
+    total_battles: usize,
+    r8_reaches: usize,
+    first_champion_attempts: usize,
+    first_champion_wins: usize,
+    first_champion_draws: usize,
+    first_champion_losses: usize,
+    first_champion_kos: usize,
+    champion_clears: usize,
+    champion_clear_rate_pct: f64,
+    champion_clear_of_reaches_pct: f64,
+    rounds: Vec<RoundOutcomeRow>,
+    archetypes: Vec<ArchetypeStatRow>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 struct ArchetypeStatRow {
     archetype: String,
     runs: usize,
@@ -1562,6 +1602,7 @@ struct PassGates {
 struct SimReport {
     seed: u64,
     full_runs: usize,
+    matched_seed_count: usize,
     paired_trials_per_card: usize,
     total_run_battles: usize,
     total_symmetry_checks: usize,
@@ -1587,6 +1628,8 @@ struct SimReport {
     max_card_wr_pct: f64,
     min_card_wr_pct: f64,
     cards_outside_45_58: Vec<String>,
+    tabletop_population: PopulationReport,
+    bot_stress_population: PopulationReport,
     archetypes: Vec<ArchetypeStatRow>,
     cards: Vec<CardStatRow>,
     adversarial: Vec<AdversarialFixtureResult>,
@@ -1665,6 +1708,223 @@ struct ArchAcc {
     visits: usize,
 }
 
+#[derive(Default)]
+struct RoundAcc {
+    reaches: usize,
+    battles: usize,
+    wins: usize,
+    losses: usize,
+    draws: usize,
+    kos: usize,
+    you_kos: usize,
+    enemy_kos: usize,
+}
+
+#[derive(Default)]
+struct PopAcc {
+    runs: usize,
+    total_battles: usize,
+    rounds: [RoundAcc; 8],
+    first_champion_attempts: usize,
+    first_champion_wins: usize,
+    first_champion_draws: usize,
+    first_champion_losses: usize,
+    first_champion_kos: usize,
+    champion_clears: usize,
+    arch_acc: BTreeMap<usize, ArchAcc>,
+}
+
+impl PopAcc {
+    fn record_round_reach(&mut self, round: u32) {
+        if (1..=MAX_ROUNDS).contains(&round) {
+            self.rounds[(round - 1) as usize].reaches += 1;
+        }
+    }
+
+    fn record_battle(
+        &mut self,
+        round: u32,
+        is_first_champion_attempt: bool,
+        outcome: BattleOutcome,
+        you_hp: i32,
+        enemy_hp: i32,
+    ) {
+        self.total_battles += 1;
+        let ko = you_hp <= 0 || enemy_hp <= 0;
+        let you_ko = enemy_hp <= 0;
+        let enemy_ko = you_hp <= 0;
+
+        if (1..=MAX_ROUNDS).contains(&round) {
+            let r = &mut self.rounds[(round - 1) as usize];
+            r.battles += 1;
+            match outcome {
+                BattleOutcome::YouWin => r.wins += 1,
+                BattleOutcome::EnemyWin => r.losses += 1,
+                BattleOutcome::Draw => r.draws += 1,
+            }
+            if ko {
+                r.kos += 1;
+            }
+            if you_ko {
+                r.you_kos += 1;
+            }
+            if enemy_ko {
+                r.enemy_kos += 1;
+            }
+        }
+
+        if is_first_champion_attempt {
+            self.first_champion_attempts += 1;
+            match outcome {
+                BattleOutcome::YouWin => self.first_champion_wins += 1,
+                BattleOutcome::Draw => self.first_champion_draws += 1,
+                BattleOutcome::EnemyWin => self.first_champion_losses += 1,
+            }
+            if ko {
+                self.first_champion_kos += 1;
+            }
+        }
+    }
+
+    fn record_run_end(
+        &mut self,
+        arch_i: usize,
+        run_battles: usize,
+        run_score_sum: f64,
+        status: RunStatus,
+        final_round: u32,
+        tele: &ShopTelemetry,
+    ) {
+        self.runs += 1;
+        if status == RunStatus::ChampionVictory {
+            self.champion_clears += 1;
+        }
+        let e = self.arch_acc.entry(arch_i).or_default();
+        e.runs += 1;
+        e.battles += run_battles;
+        e.score_sum += run_score_sum;
+        if status == RunStatus::ChampionVictory {
+            e.champ_clears += 1;
+        }
+        e.round_sum += final_round as usize;
+        e.rerolls += tele.rerolls;
+        e.visits += tele.shop_visits;
+    }
+
+    fn into_report(
+        self,
+        population_id: &str,
+        label: &str,
+        is_artificial_fixture: bool,
+        pinned_champion_id: Option<String>,
+    ) -> PopulationReport {
+        let rounds: Vec<RoundOutcomeRow> = self
+            .rounds
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let b = r.battles.max(1) as f64;
+                let score = r.wins as f64 + 0.5 * r.draws as f64;
+                RoundOutcomeRow {
+                    round: (i + 1) as u32,
+                    reaches: r.reaches,
+                    battles: r.battles,
+                    wins: r.wins,
+                    losses: r.losses,
+                    draws: r.draws,
+                    kos: r.kos,
+                    you_kos: r.you_kos,
+                    enemy_kos: r.enemy_kos,
+                    win_rate_pct: if r.battles > 0 { (score / b) * 100.0 } else { 0.0 },
+                    draw_rate_pct: if r.battles > 0 {
+                        (r.draws as f64 / b) * 100.0
+                    } else {
+                        0.0
+                    },
+                    ko_rate_pct: if r.battles > 0 {
+                        (r.kos as f64 / b) * 100.0
+                    } else {
+                        0.0
+                    },
+                }
+            })
+            .collect();
+
+        let r8_reaches = rounds[7].reaches;
+        let archetypes = build_archetype_rows(&self.arch_acc);
+
+        PopulationReport {
+            population_id: population_id.to_string(),
+            label: label.to_string(),
+            is_artificial_fixture,
+            pinned_champion_id,
+            runs: self.runs,
+            total_battles: self.total_battles,
+            r8_reaches,
+            first_champion_attempts: self.first_champion_attempts,
+            first_champion_wins: self.first_champion_wins,
+            first_champion_draws: self.first_champion_draws,
+            first_champion_losses: self.first_champion_losses,
+            first_champion_kos: self.first_champion_kos,
+            champion_clears: self.champion_clears,
+            champion_clear_rate_pct: if self.runs > 0 {
+                (self.champion_clears as f64 / self.runs as f64) * 100.0
+            } else {
+                0.0
+            },
+            champion_clear_of_reaches_pct: if r8_reaches > 0 {
+                (self.champion_clears as f64 / r8_reaches as f64) * 100.0
+            } else {
+                0.0
+            },
+            rounds,
+            archetypes,
+        }
+    }
+}
+
+fn build_archetype_rows(arch_acc: &BTreeMap<usize, ArchAcc>) -> Vec<ArchetypeStatRow> {
+    Archetype::ALL
+        .iter()
+        .enumerate()
+        .map(|(i, arch)| {
+            let a = arch_acc.get(&i);
+            let runs = a.map_or(0, |x| x.runs);
+            let battles = a.map_or(0, |x| x.battles);
+            let score_sum = a.map_or(0.0, |x| x.score_sum);
+            let clears = a.map_or(0, |x| x.champ_clears);
+            let round_sum = a.map_or(0, |x| x.round_sum);
+            let rerolls = a.map_or(0, |x| x.rerolls);
+            let visits = a.map_or(0, |x| x.visits);
+            ArchetypeStatRow {
+                archetype: arch.name().to_string(),
+                runs,
+                battles,
+                battle_win_rate_pct: if battles > 0 {
+                    (score_sum / battles as f64) * 100.0
+                } else {
+                    0.0
+                },
+                champion_clear_rate_pct: if runs > 0 {
+                    (clears as f64 / runs as f64) * 100.0
+                } else {
+                    0.0
+                },
+                avg_round_reached: if runs > 0 {
+                    round_sum as f64 / runs as f64
+                } else {
+                    0.0
+                },
+                avg_rerolls_per_visit: if visits > 0 {
+                    rerolls as f64 / visits as f64
+                } else {
+                    0.0
+                },
+            }
+        })
+        .collect()
+}
+
 fn main() -> ExitCode {
     let opts = match parse_args() {
         Ok(o) => o,
@@ -1676,9 +1936,12 @@ fn main() -> ExitCode {
 
     let catalog = GridCatalog::starter();
     let mut rng = SimRng::new(opts.seed);
-    let default_champ = seeded_daily_champion(&catalog, "v1-starter", "2026-12-12", 0).board.slots;
+    let pinned_champ =
+        tabletop_pinned_champion(&catalog, DEFAULT_POOL_VERSION, DEFAULT_TABLETOP_DAY_KEY);
+    let default_champ = pinned_champ.board.slots.clone();
 
-    // 1. Warmup pass: seed realistic round-matched ghost pools (R1..=R7) + R8 champions from real bot runs.
+    // 1. Warmup pass for the Rolling Bot Population Stress Test [ARTIFICIAL FIXTURE]:
+    //    seed round-matched bot ghost pools (R1..=R7) + R8 champions from real bot runs.
     let mut ghost_pool: [Vec<GridBoardInput>; 8] = Default::default();
     let mut champion_pool: Vec<GridBoardInput> = vec![default_champ.clone()];
     let mut warmup_tele = ShopTelemetry::default();
@@ -1713,33 +1976,109 @@ fn main() -> ExitCode {
         }
     }
 
-    // 2. Measured N >= 500 full 8-round runs across all 6 named archetype bots.
+    // Generate one matched list of run seeds shared across BOTH opponent populations.
+    let matched_run_seeds: Vec<u64> = (0..opts.runs).map(|_| rng.next_u64()).collect();
+
+    // 2A. Exact Tabletop Opponent Selection Population (real tabletop R1–7 blind ghosts + pinned Champion)
     let mut sym_checks = 0usize;
     let mut sym_mismatches = 0usize;
+    let mut tabletop_pop = PopAcc::default();
+    let mut tabletop_tele = ShopTelemetry::default();
+
+    for (run_idx, &run_seed) in matched_run_seeds.iter().enumerate() {
+        let arch_i = run_idx % Archetype::ALL.len();
+        let arch = Archetype::ALL[arch_i];
+        let mut run = GridRunState::new(catalog.clone(), run_seed);
+        let mut run_tele = ShopTelemetry::default();
+        let mut run_battles = 0usize;
+        let mut run_score_sum = 0.0f64;
+        let mut reached_round = 0u32;
+
+        while run.status == RunStatus::InProgress {
+            if run.round > reached_round {
+                tabletop_pop.record_round_reach(run.round);
+                reached_round = run.round;
+            }
+            // Select this round's blind opponent BEFORE shop actions (exact tabletop timing).
+            let opp = tabletop_opponent_for_round(
+                &run.catalog,
+                DEFAULT_POOL_VERSION,
+                run.round,
+                run.rng_state,
+                &pinned_champ,
+            );
+            bot_take_shop_turn(&mut run, arch, Some(&pinned_champ.board.slots), &mut run_tele);
+            let my_board = run.to_battle_input();
+            let is_first_champ_attempt = run.round == MAX_ROUNDS && run.r8_attempts == 0;
+
+            let trace = simulate_with_symmetry_check(
+                &catalog,
+                &my_board,
+                &opp.board,
+                &mut sym_checks,
+                &mut sym_mismatches,
+            );
+            run.last_battle = Some(trace.clone());
+
+            let sc = outcome_score(trace.outcome);
+            run_battles += 1;
+            run_score_sum += sc;
+            tabletop_pop.record_battle(
+                run.round,
+                is_first_champ_attempt,
+                trace.outcome,
+                trace.final_vitals[0].hp,
+                trace.final_vitals[1].hp,
+            );
+
+            run.finish_battle_to_next_shop(trace.outcome);
+        }
+
+        tabletop_tele.shop_bonus_gold_violations += run_tele.shop_bonus_gold_violations;
+        tabletop_tele.bag_conservation_errors += run_tele.bag_conservation_errors;
+        tabletop_tele.max_shop_bonus_gold_per_visit = tabletop_tele
+            .max_shop_bonus_gold_per_visit
+            .max(run_tele.max_shop_bonus_gold_per_visit);
+        tabletop_pop.record_run_end(
+            arch_i,
+            run_battles,
+            run_score_sum,
+            run.status,
+            run.round,
+            &run_tele,
+        );
+    }
+
+    // 2B. Rolling Bot Population Stress Test [ARTIFICIAL FIXTURE] on the EXACT SAME matched seeds.
     let mut all_beat_counts: Vec<usize> = Vec::with_capacity(opts.runs * 8);
     let mut mid_late_beats: Vec<usize> = Vec::with_capacity(opts.runs * 5);
     let mut beats_by_round: [Vec<usize>; 8] = Default::default();
     let mut cap_60_hits = 0usize;
     let mut total_run_battles = 0usize;
     let mut global_tele = ShopTelemetry::default();
+    let mut bot_stress_pop = PopAcc::default();
 
-    let mut arch_acc: BTreeMap<usize, ArchAcc> = BTreeMap::new();
     // Per-card natural run battle stats: (score_sum, appearances)
     let mut natural_card_stats: BTreeMap<String, (f64, usize)> = BTreeMap::new();
     // Captured snapshots for paired replacement trials.
     let mut captured_snapshots: Vec<CapturedSnapshot> = Vec::with_capacity(opts.runs * 4);
 
-    for run_idx in 0..opts.runs {
+    for (run_idx, &run_seed) in matched_run_seeds.iter().enumerate() {
         let arch_i = run_idx % Archetype::ALL.len();
         let arch = Archetype::ALL[arch_i];
-        let mut run = GridRunState::new(catalog.clone(), rng.next_u64());
+        let mut run = GridRunState::new(catalog.clone(), run_seed);
         let champ = champion_pool[rng.gen_usize(champion_pool.len())].clone();
         let mut run_tele = ShopTelemetry::default();
 
         let mut run_battles = 0usize;
         let mut run_score_sum = 0.0f64;
+        let mut reached_round = 0u32;
 
         while run.status == RunStatus::InProgress {
+            if run.round > reached_round {
+                bot_stress_pop.record_round_reach(run.round);
+                reached_round = run.round;
+            }
             bot_take_shop_turn(&mut run, arch, Some(&champ), &mut run_tele);
             let r = run.round as usize;
             let my_board = run.to_battle_input();
@@ -1748,6 +2087,7 @@ fn main() -> ExitCode {
             } else {
                 champ.clone()
             };
+            let is_first_champ_attempt = run.round == MAX_ROUNDS && run.r8_attempts == 0;
 
             // Save snapshot for paired per-card replacement trials.
             if run.grid.iter().flatten().count() >= 2 {
@@ -1783,6 +2123,13 @@ fn main() -> ExitCode {
 
             let sc = outcome_score(trace.outcome);
             run_score_sum += sc;
+            bot_stress_pop.record_battle(
+                run.round,
+                is_first_champ_attempt,
+                trace.outcome,
+                trace.final_vitals[0].hp,
+                trace.final_vitals[1].hp,
+            );
 
             // Record natural win rate for each distinct card present on the player's board.
             let mut seen_ids = std::collections::HashSet::new();
@@ -1821,17 +2168,21 @@ fn main() -> ExitCode {
         global_tele.shop_bonus_gold_violations += run_tele.shop_bonus_gold_violations;
         global_tele.bag_conservation_errors += run_tele.bag_conservation_errors;
 
-        let e = arch_acc.entry(arch_i).or_default();
-        e.runs += 1;
-        e.battles += run_battles;
-        e.score_sum += run_score_sum;
-        if run.status == RunStatus::ChampionVictory {
-            e.champ_clears += 1;
-        }
-        e.round_sum += run.round as usize;
-        e.rerolls += run_tele.rerolls;
-        e.visits += run_tele.shop_visits;
+        bot_stress_pop.record_run_end(
+            arch_i,
+            run_battles,
+            run_score_sum,
+            run.status,
+            run.round,
+            &run_tele,
+        );
     }
+
+    global_tele.max_shop_bonus_gold_per_visit = global_tele
+        .max_shop_bonus_gold_per_visit
+        .max(tabletop_tele.max_shop_bonus_gold_per_visit);
+    global_tele.shop_bonus_gold_violations += tabletop_tele.shop_bonus_gold_violations;
+    global_tele.bag_conservation_errors += tabletop_tele.bag_conservation_errors;
 
     // 3. Paired per-card replacement trials (`>= 400` per card across all 27 cards).
     let card_rows = run_paired_card_trials(
@@ -1890,45 +2241,19 @@ fn main() -> ExitCode {
         .map(|r| format!("{} ({:.1}%)", r.card_id, r.paired_win_rate_pct))
         .collect();
 
-    let archetypes: Vec<ArchetypeStatRow> = Archetype::ALL
-        .iter()
-        .enumerate()
-        .map(|(i, arch)| {
-            let a = arch_acc.get(&i);
-            let runs = a.map_or(0, |x| x.runs);
-            let battles = a.map_or(0, |x| x.battles);
-            let score_sum = a.map_or(0.0, |x| x.score_sum);
-            let clears = a.map_or(0, |x| x.champ_clears);
-            let round_sum = a.map_or(0, |x| x.round_sum);
-            let rerolls = a.map_or(0, |x| x.rerolls);
-            let visits = a.map_or(0, |x| x.visits);
-            ArchetypeStatRow {
-                archetype: arch.name().to_string(),
-                runs,
-                battles,
-                battle_win_rate_pct: if battles > 0 {
-                    (score_sum / battles as f64) * 100.0
-                } else {
-                    0.0
-                },
-                champion_clear_rate_pct: if runs > 0 {
-                    (clears as f64 / runs as f64) * 100.0
-                } else {
-                    0.0
-                },
-                avg_round_reached: if runs > 0 {
-                    round_sum as f64 / runs as f64
-                } else {
-                    0.0
-                },
-                avg_rerolls_per_visit: if visits > 0 {
-                    rerolls as f64 / visits as f64
-                } else {
-                    0.0
-                },
-            }
-        })
-        .collect();
+    let tabletop_population = tabletop_pop.into_report(
+        "tabletop_exact",
+        "Tabletop Opponent Selection (Seeded Blind Ghosts R1-7 + Pinned Champion)",
+        false,
+        Some(pinned_champ.champion_id.clone()),
+    );
+    let bot_stress_population = bot_stress_pop.into_report(
+        "bot_stress_pool",
+        "Rolling Bot Population Stress Test",
+        true,
+        None,
+    );
+    let archetypes = bot_stress_population.archetypes.clone();
 
     let adversarial_failures = adversarial.iter().filter(|a| !a.passed).count();
     let visits_f = global_tele.shop_visits.max(1) as f64;
@@ -1961,6 +2286,7 @@ fn main() -> ExitCode {
     let report = SimReport {
         seed: opts.seed,
         full_runs: opts.runs,
+        matched_seed_count: matched_run_seeds.len(),
         paired_trials_per_card: opts.card_trials,
         total_run_battles,
         total_symmetry_checks: sym_checks,
@@ -1986,6 +2312,8 @@ fn main() -> ExitCode {
         max_card_wr_pct,
         min_card_wr_pct,
         cards_outside_45_58,
+        tabletop_population,
+        bot_stress_population,
         archetypes,
         cards: card_rows,
         adversarial,
@@ -2010,6 +2338,72 @@ fn main() -> ExitCode {
 
 fn gate_tag(ok: bool) -> &'static str {
     if ok { "PASS" } else { "FAIL" }
+}
+
+fn print_population_section(pop: &PopulationReport) {
+    let fixture_tag = if pop.is_artificial_fixture {
+        " [ARTIFICIAL FIXTURE]"
+    } else {
+        " [REAL TABLETOP PATH]"
+    };
+    println!("\n  --- {}{} ---", pop.label, fixture_tag);
+    if let Some(cid) = &pop.pinned_champion_id {
+        println!("  Pinned Champion: {cid}");
+    }
+    println!(
+        "  Runs: {} | Total Battles: {} | R8 Reaches: {} ({:.1}%) | 1st Champ Attempts: {} (W={} D={} L={} KOs={}) | Champ Clears: {} ({:.2}% of runs, {:.2}% of reaches)",
+        pop.runs,
+        pop.total_battles,
+        pop.r8_reaches,
+        if pop.runs > 0 {
+            (pop.r8_reaches as f64 / pop.runs as f64) * 100.0
+        } else {
+            0.0
+        },
+        pop.first_champion_attempts,
+        pop.first_champion_wins,
+        pop.first_champion_draws,
+        pop.first_champion_losses,
+        pop.first_champion_kos,
+        pop.champion_clears,
+        pop.champion_clear_rate_pct,
+        pop.champion_clear_of_reaches_pct,
+    );
+    println!(
+        "  {:<5} {:>7} {:>8} {:>6} {:>6} {:>6} {:>6} {:>7} {:>7} {:>7}",
+        "Round", "Reaches", "Battles", "Wins", "Draws", "Loss", "KOs", "Win%", "Draw%", "KO%"
+    );
+    for rr in &pop.rounds {
+        println!(
+            "  R{:<4} {:>7} {:>8} {:>6} {:>6} {:>6} {:>6} {:>6.1}% {:>6.1}% {:>6.1}%",
+            rr.round,
+            rr.reaches,
+            rr.battles,
+            rr.wins,
+            rr.draws,
+            rr.losses,
+            rr.kos,
+            rr.win_rate_pct,
+            rr.draw_rate_pct,
+            rr.ko_rate_pct,
+        );
+    }
+    println!(
+        "  {:<16} {:>5} {:>7} {:>9} {:>10} {:>9} {:>10}",
+        "Archetype", "Runs", "Battles", "BattleWR", "ChampClr%", "AvgRound", "Reroll/Vis"
+    );
+    for a in &pop.archetypes {
+        println!(
+            "  {:<16} {:>5} {:>7} {:>8.2}% {:>9.2}% {:>9.2} {:>10.2}",
+            a.archetype,
+            a.runs,
+            a.battles,
+            a.battle_win_rate_pct,
+            a.champion_clear_rate_pct,
+            a.avg_round_reached,
+            a.avg_rerolls_per_visit
+        );
+    }
 }
 
 fn print_human_report(r: &SimReport) {
@@ -2076,7 +2470,14 @@ fn print_human_report(r: &SimReport) {
         r.adversarial.len()
     );
 
-    println!("\n[2] ECONOMY & REROLL TELEMETRY ({} shop visits)", r.shop_visits);
+    println!(
+        "\n[2] MATCHED-SEED DUAL-POPULATION COMPARISON ({} matched run seeds)",
+        r.matched_seed_count
+    );
+    print_population_section(&r.tabletop_population);
+    print_population_section(&r.bot_stress_population);
+
+    println!("\n[3] ECONOMY & REROLL TELEMETRY ({} shop visits, Bot Stress Pool [ARTIFICIAL FIXTURE])", r.shop_visits);
     println!(
         "  Rerolls/visit: {:.2} | Freezes/visit: {:.2} | Buys/visit: {:.2} | Sells/visit: {:.2}",
         r.avg_rerolls_per_visit,
@@ -2089,26 +2490,8 @@ fn print_human_report(r: &SimReport) {
         r.avg_goldens_per_run, r.avg_shop_bonus_gold_per_visit, r.max_shop_bonus_gold_per_visit
     );
 
-    println!("\n[3] 6 ARCHETYPE BOTS (full 8-round runs, Draws = 0.5)");
     println!(
-        "  {:<16} {:>5} {:>7} {:>9} {:>10} {:>9} {:>10}",
-        "Archetype", "Runs", "Battles", "BattleWR", "ChampClr%", "AvgRound", "Reroll/Vis"
-    );
-    for a in &r.archetypes {
-        println!(
-            "  {:<16} {:>5} {:>7} {:>8.2}% {:>9.2}% {:>9.2} {:>10.2}",
-            a.archetype,
-            a.runs,
-            a.battles,
-            a.battle_win_rate_pct,
-            a.champion_clear_rate_pct,
-            a.avg_round_reached,
-            a.avg_rerolls_per_visit
-        );
-    }
-
-    println!(
-        "\n[4] ALL 27 STARTER CARDS — PAIRED REPLACEMENT TRIALS ({} pairs/card, Draws = 0.5)",
+        "\n[4] ALL 27 STARTER CARDS — PAIRED REPLACEMENT TRIALS ({} pairs/card, Draws = 0.5, Bot Stress Pool [ARTIFICIAL FIXTURE])",
         r.paired_trials_per_card
     );
     println!(
@@ -2144,7 +2527,7 @@ fn print_human_report(r: &SimReport) {
         );
     }
 
-    println!("\n[5] FIXED ADVERSARIAL FIXTURES");
+    println!("\n[5] FIXED ADVERSARIAL FIXTURES [ARTIFICIAL FIXTURES]");
     for a in &r.adversarial {
         println!("  [{}] {:<68} {}", gate_tag(a.passed), a.name, a.detail);
     }

@@ -298,3 +298,56 @@ pub fn seeded_daily_champion(
         reign_record: "Seeded Day-0 Champion · Locked 24h".to_string(),
     }
 }
+
+/// Canonical UTC day key used by offline tabletop playtests and deterministic simulator runs.
+pub const DEFAULT_TABLETOP_DAY_KEY: &str = "2026-12-12";
+
+/// Resolved opponent for one round of a tabletop run (either a blind R1–7 ghost or the pinned R8 Champion).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabletopOpponent {
+    pub round: u32,
+    pub is_champion: bool,
+    pub label: String,
+    pub ghost_id: Option<String>,
+    pub board: GridBoardInput,
+}
+
+/// Pins the single visible Daily Champion for a tabletop run, matching the async PvP backend seed champion.
+pub fn tabletop_pinned_champion(
+    catalog: &GridCatalog,
+    pool_version: &str,
+    day_key: &str,
+) -> ChampionRecord {
+    seeded_daily_champion(catalog, pool_version, day_key, 0)
+}
+
+/// Canonical opponent selector shared by the Bevy tabletop (initial R1, R2–8 transitions, and New Run)
+/// and `arena_sim`. Rounds `1..=7` select a blind same-round seeded ghost via [`seeded_ghost_for_round`];
+/// Round `8` faces the run's pinned visible [`ChampionRecord`].
+pub fn tabletop_opponent_for_round(
+    catalog: &GridCatalog,
+    pool_version: &str,
+    round: u32,
+    selection_seed: u64,
+    pinned_champion: &ChampionRecord,
+) -> TabletopOpponent {
+    if round >= MAX_ROUNDS {
+        TabletopOpponent {
+            round: MAX_ROUNDS,
+            is_champion: true,
+            label: pinned_champion.player_tag.clone(),
+            ghost_id: None,
+            board: pinned_champion.board.slots.clone(),
+        }
+    } else {
+        let r = round.clamp(1, MAX_ROUNDS - 1);
+        let ghost = seeded_ghost_for_round(catalog, pool_version, r, selection_seed);
+        TabletopOpponent {
+            round: r,
+            is_champion: false,
+            label: ghost.player_tag,
+            ghost_id: Some(ghost.ghost_id),
+            board: ghost.board.slots,
+        }
+    }
+}
