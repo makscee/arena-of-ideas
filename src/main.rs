@@ -31,42 +31,65 @@ use bevy::{
 
 use card_ui::CardArtEngine;
 use forge_ui::{handle_forge_input, setup_forge_ui, update_forge_ui};
-use grid_tabletop::{GridTabletopPlugin, GridWalkConfig};
+use grid_tabletop::{
+    DEFAULT_TABLETOP_SEED, GridTabletopPlugin, GridWalkConfig, OpeningWalkConfig, TabletopSeed,
+};
 use materials::{CardSurfaceMaterial, DeskMaterial, ShadowMaterial, SocketMaterial};
 
 struct CliConfig {
+    seed: Option<u64>,
     grid_walk: Option<GridWalkConfig>,
+    opening_walk: Option<OpeningWalkConfig>,
 }
 
 fn parse_cli() -> CliConfig {
     let mut args = std::env::args().skip(1);
     let mut grid_walk_dir: Option<PathBuf> = None;
-    let mut seed: u64 = 0xA2E4_0051;
+    let mut opening_walk_dir: Option<PathBuf> = None;
+    let mut explicit_seed: Option<u64> = None;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--grid-walk" => {
                 grid_walk_dir = args.next().map(PathBuf::from);
             }
+            "--opening-walk" => {
+                opening_walk_dir = args.next().map(PathBuf::from);
+            }
             "--seed" => {
                 if let Some(s) = args.next().and_then(|v| v.parse::<u64>().ok()) {
-                    seed = s;
+                    explicit_seed = Some(s);
                 }
             }
             _ => {}
         }
     }
 
+    let walk_seed = explicit_seed.unwrap_or(0xA2E4_0051);
+    let opening_seed = explicit_seed.unwrap_or(DEFAULT_TABLETOP_SEED);
+
     CliConfig {
-        grid_walk: grid_walk_dir.map(|output_dir| GridWalkConfig { output_dir, seed }),
+        seed: explicit_seed,
+        grid_walk: grid_walk_dir.map(|output_dir| GridWalkConfig {
+            output_dir,
+            seed: walk_seed,
+        }),
+        opening_walk: opening_walk_dir.map(|output_dir| OpeningWalkConfig {
+            output_dir,
+            seed: opening_seed,
+        }),
     }
 }
 
 fn main() {
-    let CliConfig { grid_walk } = parse_cli();
+    let CliConfig {
+        seed,
+        grid_walk,
+        opening_walk,
+    } = parse_cli();
     let mut app = App::new();
 
-    let win_res = if grid_walk.is_some() {
+    let win_res = if grid_walk.is_some() || opening_walk.is_some() {
         WindowResolution::new(1280, 720)
     } else {
         WindowResolution::new(1600, 900)
@@ -92,7 +115,13 @@ fn main() {
     .add_systems(Startup, setup_forge_ui.after(grid_tabletop::setup_grid_tabletop))
     .add_systems(Update, (handle_forge_input, update_forge_ui, manual_screenshot));
 
+    if let Some(s) = seed {
+        app.insert_resource(TabletopSeed(s));
+    }
     if let Some(cfg) = grid_walk {
+        app.insert_resource(cfg);
+    }
+    if let Some(cfg) = opening_walk {
         app.insert_resource(cfg);
     }
 
