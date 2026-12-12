@@ -4,6 +4,7 @@
 //! [`grid_lint`], [`grid_run`]) and the rewired [`async_pvp`] backend (`makscee/games#50`).
 
 pub mod async_pvp;
+pub mod battle_playback;
 pub mod grid_cards;
 pub mod grid_combat;
 pub mod grid_lint;
