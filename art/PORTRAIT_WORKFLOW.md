@@ -18,7 +18,7 @@ For [games#64](https://github.com/makscee/games/issues/64), this section superse
 
 ### Rebuild the gallery
 
-Run from the repository root with Rust, Git, tar and Python 3 with Pillow installed. This reads the committed plates and previews without fetching museum files or running a depth model.
+Run from the repository root with Rust and Python 3 with Pillow installed. This reads the committed plates and previews without fetching museum files or running a depth model.
 
 ```sh
 cargo test --locked --test portrait_roster
@@ -27,7 +27,7 @@ python3 scripts/portrait_gallery.py /tmp/arena-prints
 # open /tmp/arena-prints/arena-portraits.html and /tmp/arena-prints/contact.jpg
 ```
 
-The script uses the local Blackletter renderer. For a checkout before the UI merge, fetch the verification commit first if it is missing (`git fetch origin mission-57`). The script extracts just that renderer, tokens and fonts from `ecc6d2aa` into a temporary directory. It renders all 101 faces before compressing previews. The sheet uses 152 px cards. The gallery also offers 163, 228 and 244 px, the two shop and two battle sizes across those displays. Choose any card to see the print, plate and both faces, then select an image to enlarge it.
+The local Blackletter renderer produces all 101 faces before the script compresses previews. The sheet uses 152 px cards. The gallery also offers 163, 228 and 244 px, the two shop and two battle sizes across those displays. Choose any card to see the print, plate and both faces, then select an image to enlarge it.
 
 ## Individual redesigns
 

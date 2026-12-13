@@ -6,7 +6,6 @@ import collections
 import io
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 
@@ -14,9 +13,6 @@ from PIL import Image, ImageDraw, ImageFont
 
 RAMPS = dict(Solar="gilded_ash", Crimson="blood_wire", Violet="abyssal_zine",
              Emerald="phosphor", Cobalt="cobalt_optic")
-CRATE = Path("crates/arena_card_render")
-# Blackletter verification merge, for checkouts predating the UI landing on main.
-BLACKLETTER = "ecc6d2aac03595ada447911b045b54c8976f5800"
 
 
 def roster():
@@ -77,20 +73,7 @@ def faces(records):
 
 def render(records, tmp):
     (tmp / "faces.json").write_text(json.dumps(list(faces(records))))
-    # Isolate the small renderer from the game's Bevy build and keep the checkout intact.
-    paths = [str(CRATE), "assets/fonts", "assets/ui_tokens.json", "Cargo.lock"]
-    if (CRATE / "src/grid/print.rs").exists():
-        for path in map(Path, paths):
-            (tmp / path).parent.mkdir(parents=True, exist_ok=True)
-            (shutil.copytree if path.is_dir() else shutil.copyfile)(path, tmp / path)
-    else:
-        archive = subprocess.check_output(["git", "archive", BLACKLETTER, *paths])
-        subprocess.run(["tar", "-xf", "-", "-C", tmp], input=archive, check=True)
-        example = CRATE / "examples/portrait_gallery.rs"
-        (tmp / example).parent.mkdir(exist_ok=True)
-        shutil.copyfile(example, tmp / example)
-    shutil.copyfile(tmp / "Cargo.lock", tmp / CRATE / "Cargo.lock")
-    subprocess.run(["cargo", "run", "--release", "--manifest-path", tmp / CRATE / "Cargo.toml",
+    subprocess.run(["cargo", "run", "--release", "--locked", "-p", "arena_card_render",
                     "--example", "portrait_gallery", "--", tmp], check=True)
 
 
