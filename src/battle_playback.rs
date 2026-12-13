@@ -18,7 +18,7 @@ use crate::grid_combat::{
     ResolvedEventKind, Side, slot_name,
 };
 use crate::grid_run::{
-    GridRunState, MAX_GOLD_CARRYOVER, MAX_ROUNDS, R8_MAX_ATTEMPTS, R8_MAX_DRAW_REPLAYS,
+    GridRunState, MAX_GOLD_CARRYOVER, R8_MAX_ATTEMPTS, R8_MAX_DRAW_REPLAYS,
     R8_RETRY_STIPEND, base_allowance,
 };
 
@@ -1742,7 +1742,7 @@ fn compute_run_consequence(
     outcome: BattleOutcome,
 ) -> (String, String, String) {
     let carry = run.gold.min(MAX_GOLD_CARRYOVER);
-    if run.round < MAX_ROUNDS {
+    if run.round < run.final_round {
         match outcome {
             BattleOutcome::YouWin => {
                 let next_round = run.round + 1;
@@ -1796,7 +1796,7 @@ fn compute_run_consequence(
                     (
                         format!("-1 Life ({next_lives}/3) · Final Champion attempt {next_attempt}/{R8_MAX_ATTEMPTS} used."),
                         "Continue to Run Summary".to_string(),
-                        "Failed Clear — all 3 Round 8 attempts used.".to_string(),
+                        "Failed Clear — all 3 Champion attempts used.".to_string(),
                     )
                 } else if next_lives == 0 {
                     (
@@ -1819,7 +1819,7 @@ fn compute_run_consequence(
                     (
                         format!("Lives unchanged ({}/3) · Draw replay limit reached.", run.lives),
                         "Continue to Run Summary".to_string(),
-                        "Failed Clear — no Round 8 attempts remaining.".to_string(),
+                        "Failed Clear — no Champion attempts remaining.".to_string(),
                     )
                 } else {
                     let next_gold = carry + R8_RETRY_STIPEND;
@@ -2152,7 +2152,7 @@ mod tests {
 
         // Verdict names KO loss, life consequence, and real decisive exchange
         let mut run = GridRunState::new(cat.clone(), 1);
-        run.round = MAX_ROUNDS;
+        run.round = crate::grid_run::MAX_ROUNDS;
         let verdict = compute_verdict(&cat, &trace, &run, true);
         assert_eq!(verdict.outcome, BattleOutcome::EnemyWin);
         assert!(matches!(
@@ -2193,7 +2193,7 @@ mod tests {
         assert_eq!(trace.final_vitals[1].hp, 6);
 
         let mut run = GridRunState::new(cat.clone(), 1);
-        run.round = MAX_ROUNDS;
+        run.round = crate::grid_run::MAX_ROUNDS;
         let verdict = compute_verdict(&cat, &trace, &run, true);
         assert_eq!(verdict.outcome, BattleOutcome::YouWin);
         assert!(matches!(

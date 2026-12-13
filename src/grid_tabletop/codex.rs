@@ -925,7 +925,7 @@ pub(super) fn walk(
         18 => {
             keys.release(KeyCode::KeyB);
             assert!(
-                book.open && book.game && book.prints.len() == GridCatalog::starter().cards.len()
+                book.open && book.game && book.prints.len() == GridCatalog::campaign().cards.len()
             );
             point(window, tile(1) + Vec2::new(124., -125.));
         }
@@ -954,7 +954,7 @@ pub(super) fn walk(
             runner.final_capture = Some(capture("12_golden.png"));
         }
         25 => {
-            eprintln!("blackletter_walk_ok: captures=12 settled=1 codex=in-play");
+            eprintln!("blackletter_walk_ok: captures=13 settled=1 codex=in-play");
             runner.done_exit_frames = 6;
         }
         _ => unreachable!(),

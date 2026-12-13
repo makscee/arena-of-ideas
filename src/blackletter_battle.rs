@@ -391,15 +391,7 @@ pub(crate) fn spawn_battle_shell(root: &mut ChildSpawnerCommands, fonts: &CardFo
                     GridButton::NewRun,
                 ))
                 .with_children(|btn| {
-                    spawn_sym_text(
-                        btn,
-                        "★  NEW 8-ROUND RUN",
-                        fonts,
-                        18.0,
-                        BRASS_HI,
-                        true,
-                        false,
-                    );
+                    spawn_sym_text(btn, "★  NEW RUN", fonts, 18.0, BRASS_HI, true, false);
                 });
             });
     });
@@ -957,7 +949,7 @@ fn build_battle_spine(
     let round = if state.practice {
         "Practice".into()
     } else {
-        format!("Round {} / 8", state.run.round)
+        format!("Round {} / {}", state.run.round, state.run.final_round)
     };
     spawn_sym_text(sp, &round, fonts, 26., BRASS_HI, true, false);
     if frame.pair_number > 0 {
@@ -1201,34 +1193,34 @@ fn build_battle_spine(
         Pickable::IGNORE,
     ))
     .with_children(|tr| {
-        // Prev button
-        tr.spawn((
-            Button,
-            Node {
-                width: Val::Px(58.0),
-                height: Val::Px(58.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(1.5)),
-                border_radius: BorderRadius::MAX,
-                ..default()
-            },
-            BackgroundColor(Color::srgb(0.027, 0.035, 0.086)),
-            BorderColor::all(if at_start { INK_HAIR } else { INK_LINE }),
-            GridButton::StepBack,
-        ))
-        .with_children(|b| {
-            spawn_sym_text(
-                b,
-                "←",
-                fonts,
-                22.0,
-                if at_start { INK_MUTED } else { PALE_TEXT },
-                true,
-                false,
-            );
-        });
-
+        if !state.autoplay {
+            tr.spawn((
+                Button,
+                Node {
+                    width: Val::Px(58.0),
+                    height: Val::Px(58.0),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    border: UiRect::all(Val::Px(1.5)),
+                    border_radius: BorderRadius::MAX,
+                    ..default()
+                },
+                BackgroundColor(Color::srgb(0.027, 0.035, 0.086)),
+                BorderColor::all(if at_start { INK_HAIR } else { INK_LINE }),
+                GridButton::StepBack,
+            ))
+            .with_children(|b| {
+                spawn_sym_text(
+                    b,
+                    "←",
+                    fonts,
+                    22.0,
+                    if at_start { INK_MUTED } else { PALE_TEXT },
+                    true,
+                    false,
+                );
+            });
+        }
         // Play / Pause / Replay centerpiece button
         let go_glyph = if state.autoplay {
             "❚❚"
@@ -1266,33 +1258,34 @@ fn build_battle_spine(
             );
         });
 
-        // Next button
-        tr.spawn((
-            Button,
-            Node {
-                width: Val::Px(58.0),
-                height: Val::Px(58.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(1.5)),
-                border_radius: BorderRadius::MAX,
-                ..default()
-            },
-            BackgroundColor(Color::srgb(0.027, 0.035, 0.086)),
-            BorderColor::all(if at_end { INK_HAIR } else { INK_LINE }),
-            GridButton::StepForward,
-        ))
-        .with_children(|b| {
-            spawn_sym_text(
-                b,
-                "→",
-                fonts,
-                22.0,
-                if at_end { INK_MUTED } else { PALE_TEXT },
-                true,
-                false,
-            );
-        });
+        if !state.autoplay {
+            tr.spawn((
+                Button,
+                Node {
+                    width: Val::Px(58.0),
+                    height: Val::Px(58.0),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    border: UiRect::all(Val::Px(1.5)),
+                    border_radius: BorderRadius::MAX,
+                    ..default()
+                },
+                BackgroundColor(Color::srgb(0.027, 0.035, 0.086)),
+                BorderColor::all(if at_end { INK_HAIR } else { INK_LINE }),
+                GridButton::StepForward,
+            ))
+            .with_children(|b| {
+                spawn_sym_text(
+                    b,
+                    "→",
+                    fonts,
+                    22.0,
+                    if at_end { INK_MUTED } else { PALE_TEXT },
+                    true,
+                    false,
+                );
+            });
+        }
     });
 
     // 4. Tools Row (Speed | Skip | Battle log | Lineup (R))
@@ -1310,9 +1303,11 @@ fn build_battle_spine(
         let speed_lbl = state.speed.label();
         spawn_tool_btn(tools, fonts, speed_lbl, GridButton::ToggleSpeed, false);
         spawn_tool_btn(tools, fonts, "Skip", GridButton::SkipToVerdict, true);
-        spawn_tool_btn(tools, fonts, "Battle log", GridButton::ToggleFullLog, true);
-        spawn_tool_btn(tools, fonts, "Lineup · hold", GridButton::HoldRecall, true);
-        spawn_tool_btn(tools, fonts, "Guide & settings", GridButton::Guide, false);
+        if !state.autoplay {
+            spawn_tool_btn(tools, fonts, "Battle log", GridButton::ToggleFullLog, true);
+            spawn_tool_btn(tools, fonts, "Lineup · hold", GridButton::HoldRecall, true);
+            spawn_tool_btn(tools, fonts, "Guide & settings", GridButton::Guide, false);
+        }
     });
 }
 
@@ -1456,12 +1451,12 @@ fn build_detail_modal(
             let paragraphs: &[(&str, &str)] = match page {
                 0 => &[
                     (
-                        "Beat the Champion in Round 8",
+                        "Defeat the Champion",
                         "You have three lives. Lose a battle and you lose one life. The Champion allows up to three attempts and one draw replay.",
                     ),
                     (
                         "Build your board",
-                        "Select a card and a destination, or drag it there. Three copies make a Golden card. Save up to 3 gold. Freeze keeps unsold cards.",
+                        "Drop on another card to sell and replace it. Three copies make Golden. Save up to 3 gold. Tier IV opens in round 7.",
                     ),
                     (
                         "Follow the order",
@@ -2072,13 +2067,42 @@ fn build_verdict_modal(
             true,
             false,
         );
-        if state.run.round == 8 {
+        if state.run.round == state.run.final_round {
             format!("Retry Champion · {}/3", next.r8_attempts + 1)
         } else {
             format!("Continue to Round {}", next.round)
         }
     };
 
+    if let Some(h) = verdict.decisive_exchange {
+        use crate::grid_combat::ResolvedEventKind::*;
+        let frame = &trace.frames[h.frame_index];
+        let label = frame
+            .events
+            .iter()
+            .filter_map(|ev| {
+                let loss = match ev.kind {
+                    DamageDealt { hp_lost, .. } | PoisonTicked { hp_lost, .. } => hp_lost,
+                    _ => 0,
+                };
+                let name = if matches!(ev.kind, PoisonTicked { .. }) {
+                    "Poison"
+                } else {
+                    &state.run.catalog.card(ev.source.card_id.as_deref()?)?.name
+                };
+                (loss > 0).then(|| (loss, format!("▶  {name}  ·  {loss} HP damage")))
+            })
+            .max_by_key(|x| x.0)
+            .map(|x| x.1)
+            .unwrap_or_else(|| format!("▶  Watch reveal {}", h.pair_number));
+        spawn_tool_btn(
+            m,
+            fonts,
+            &label,
+            GridButton::Highlight(h.frame_index),
+            false,
+        );
+    }
     // Footer buttons: Inspect Battle vs Continue (single-settlement)
     m.spawn(Node {
         margin: UiRect::top(Val::Px(8.0)),
@@ -2129,16 +2153,23 @@ fn build_run_end_modal(m: &mut ChildSpawnerCommands, fonts: &CardFonts, state: &
     };
     spawn_sym_text(m, title, fonts, 41., accent, true, false);
     let mut stats = format!(
-        "Round {} / 8    ·    {} lives",
-        state.run.round, state.run.lives
+        "Round {} / {}    ·    {} lives",
+        state.run.round, state.run.final_round, state.run.lives
     );
-    if state.run.round == 8 {
+    if state.run.round == state.run.final_round {
         stats.push_str(&format!(
             "    ·    Attempt {} / {}",
             state.run.r8_attempts, R8_MAX_ATTEMPTS
         ));
     }
     spawn_sym_text(m, &stats, fonts, 24., IVORY, true, false);
+    spawn_tool_btn(
+        m,
+        fonts,
+        &format!("Replay seed {}", state.run.seed),
+        GridButton::ReplaySeed,
+        false,
+    );
     if let Some(trace) = &state.run.last_battle {
         let mut totals = std::collections::BTreeMap::new();
         for event in trace.frames.iter().flat_map(|f| &f.events) {

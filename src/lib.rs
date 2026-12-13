@@ -5,6 +5,7 @@
 
 pub mod async_pvp;
 pub mod battle_playback;
+pub mod campaign;
 pub mod grid_cards;
 pub mod grid_combat;
 pub mod grid_lint;

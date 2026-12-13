@@ -41,6 +41,7 @@ use grid_tabletop::{
 use materials::{CardSurfaceMaterial, DeskMaterial, ShadowMaterial, SocketMaterial};
 
 struct CliConfig {
+    rounds: u32,
     seed: Option<u64>,
     grid_walk: Option<GridWalkConfig>,
     opening_walk: Option<OpeningWalkConfig>,
@@ -56,6 +57,7 @@ fn parse_cli() -> CliConfig {
     let mut opening_walk_dir: Option<PathBuf> = None;
     let mut showcase = false;
     let mut blackletter_walk_dir: Option<PathBuf> = None;
+    let mut rounds = arena_of_ideas::campaign::DEFAULT_ROUNDS;
     let mut explicit_seed: Option<u64> = None;
     let mut window_size: Option<(u32, u32)> = None;
 
@@ -76,6 +78,13 @@ fn parse_cli() -> CliConfig {
             "--blackletter-walk" | "--blackletter-showcase" => {
                 showcase = arg == "--blackletter-showcase";
                 blackletter_walk_dir = args.next().map(PathBuf::from);
+            }
+            "--rounds" => {
+                rounds = args
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|r| arena_of_ideas::campaign::LENGTHS.contains(r))
+                    .expect("--rounds expects 8, 10 or 12");
             }
             "--seed" => {
                 if let Some(s) = args.next().and_then(|v| v.parse::<u64>().ok()) {
@@ -98,6 +107,7 @@ fn parse_cli() -> CliConfig {
     let opening_seed = explicit_seed.unwrap_or(DEFAULT_TABLETOP_SEED);
 
     CliConfig {
+        rounds,
         seed: explicit_seed,
         grid_walk: grid_walk_dir.map(|output_dir| GridWalkConfig {
             output_dir,
@@ -120,6 +130,7 @@ fn parse_cli() -> CliConfig {
 
 fn main() {
     let CliConfig {
+        rounds,
         seed,
         grid_walk,
         opening_walk,
@@ -166,9 +177,10 @@ fn main() {
         ),
     );
 
-    if let Some(s) = seed {
-        app.insert_resource(TabletopSeed(s));
-    }
+    app.insert_resource(TabletopSeed(
+        seed.unwrap_or_else(arena_of_ideas::campaign::fresh_seed),
+        rounds,
+    ));
     if let Some(cfg) = grid_walk {
         app.insert_resource(cfg);
     }
