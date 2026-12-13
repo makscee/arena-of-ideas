@@ -193,15 +193,21 @@ fn chain(x: f32, y: f32) -> Option<Ink> {
             continue;
         }
         let u = (x + slope * y) * 0.922;
-        let d = sd_rounded_box((u + 16.).rem_euclid(32.) - 16., v, 19., 10., 9.).abs();
-        if v.abs() < 3. && d < 11. {
-            return Some([174, 178, 193]);
-        }
-        if d < 2.6 {
-            return Some(if v < 0. {
-                [230, 215, 179]
+        // A broad oval alternates with a foreshortened joining link.
+        let along = u.rem_euclid(44.) - 22.;
+        if along.abs() > 10. && v.abs() < 5. {
+            return Some(if v.abs() > 3.5 {
+                [20, 13, 31]
             } else {
-                [136, 134, 157]
+                [195, 188, 178]
+            });
+        }
+        let d = sd_rounded_box(along, v, 16., 9., 9.).abs();
+        if d < 3. {
+            return Some(if v < 0. {
+                [246, 226, 186]
+            } else {
+                [146, 144, 163]
             });
         }
         if d < 5. {
