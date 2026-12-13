@@ -1,30 +1,18 @@
-//! Zero-Stat 3×3 Chain Grid Card Chrome, Progressive Color-Sigil Portrait Plates &
-//! Colored Risograph Card Backs (`makscee/games#50` §6, Slice 3 `makscee/games#53`).
-//!
-//! - **Card Face (`640×896`)**: Zero PWR/HP badges anywhere; full-width header with Card Name +
-//!   `◆` (Lv.1) / `◆◆` (Lv.2) / `★ GOLDEN` (Golden, with 24k metallic foil); `516×332` portrait
-//!   aperture reusing Portrait Forge v2 recipes or automatic geometric color-sigil plates;
-//!   width-verified `≤ 3`-line PT Serif Idea box.
-//! - **Card Back (`640×896`)**: True face-down mystery showing **ONLY** color risograph border/sigil
-//!   plus optional `Ward` halo or `Sealed` chains — never revealing name, art, level, Golden foil,
-//!   or text.
+//! Blackletter tabletop prints. Backs accept only public information.
+mod lettering;
+mod print;
 
-use ab_glyph::{Font, PxScale, ScaleFont};
-use serde::{Deserialize, Serialize};
-
-use crate::badges::{
-    H, RgbCommon, RgbPal, W, apply_structural_clip, draw_tier_and_rarity_only, mix3,
-    sd_chamfer_box, sd_diamond, sd_octagon, sd_rounded_box,
-};
+use crate::badges::{H, RgbPal, W, mix3, sd_diamond, sd_octagon};
 use crate::forge::{FORGE_H, FORGE_W};
-use crate::frame::{CachedUnitChrome, sample_unit_chrome_px};
-use crate::portrait::{bayer, hash21_u32, hex_rgb};
+use crate::frame::CachedUnitChrome;
+use crate::portrait::{bayer, hash21_u32};
 use crate::schema::{CardRarity, PaletteFile, RichRun};
 use crate::seam::FusionSplitSpec;
-use crate::text::{
-    FontPack, draw_outlined_centered, draw_rich_text_bounded, draw_rotated_stamp_seal,
-    draw_text_alpha, draw_text_with_symbols, measure_str, measure_str_with_symbols,
-};
+use crate::text::FontPack;
+use print::{Family, Print};
+use serde::{Deserialize, Serialize};
+
+const ART_H: usize = 387;
 
 /// Zero-stat 3×3 Chain Grid card specification (contains no PWR or HP fields).
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -33,7 +21,7 @@ pub struct GridCardSpec {
     pub name: String,
     pub color: String,
     pub tier: String,
-    /// `1` = Lv.1 (`◆`), `2` = Lv.2 (`◆◆`), `3` = Golden (`★ GOLDEN`).
+    /// `1` = single, `2` = stacked, `3` = Golden.
     pub copies: u8,
     pub golden: bool,
     pub warded: bool,
@@ -48,338 +36,29 @@ pub struct GridCardSpec {
     pub idea: Vec<RichRun>,
 }
 
-/// Bakes static `640×896` zero-stat 3×3 Chain Grid card chrome (ZERO PWR/HP badges!).
-///
-/// Returns [`CachedUnitChrome`] so [`crate::frame::composite_unit_forge_into`] works identically
-/// for both Portrait Forge v2 recipes and [`render_sigil_plate`] fallback plates.
+/// Static print plus a reusable aperture mask for Portrait Forge.
 pub fn bake_grid_chrome_cached(
     card: &GridCardSpec,
-    pal: &PaletteFile,
+    _pal: &PaletteFile,
     fonts: &FontPack,
     seed: f32,
 ) -> CachedUnitChrome {
-    let cid = card.color.as_str();
-    let cp = pal
-        .resolve_color(cid)
-        .unwrap_or_else(|| panic!("unknown palette color '{cid}'"));
-    let p = RgbPal::from(cp);
-    let cm = RgbCommon::from(&pal.common);
-    let s = seed + card.seed_offset;
-    let is_golden = card.golden || card.copies >= 3;
-    let rarity = if is_golden {
-        CardRarity::Legendary
-    } else if card.copies == 2 {
-        CardRarity::Rare
+    let copies = if card.golden {
+        3
     } else {
-        CardRarity::Common
+        card.copies.clamp(1, 3)
     };
-
-    let mut img = vec![[0.0f32; 3]; W * H];
-    let mut d_port = vec![0.0f32; W * H];
-    let mut d_paper_buf = vec![0.0f32; W * H];
-
-    for y in 0..H {
-        for x in 0..W {
-            let idx = y * W + x;
-            let (col, dp, dpap) = sample_unit_chrome_px(x, y, cp, &p, &cm, s);
-            img[idx] = col;
-            d_port[idx] = dp;
-            d_paper_buf[idx] = dpap;
-        }
-    }
-
-    // Golden (★) Foil Finish: radiant 24k metallic gold bezel rim & 2×2 dithered diagonal sheen
-    // across the chrome frame while keeping portrait aperture & parchment crisp.
-    if is_golden {
-        let gold_hi = [255.0f32, 234.0, 152.0];
-        let gold_mid = [228.0f32, 180.0, 70.0];
-        let gold_lo = [150.0f32, 104.0, 28.0];
-        for y in 0..H {
-            let fy = y as f32;
-            for x in 0..W {
-                let idx = y * W + x;
-                if d_port[idx] < 0.0 || d_paper_buf[idx] < 0.0 {
-                    continue;
-                }
-                let fx = x as f32;
-                let bv = bayer(x / 2, y / 2);
-                let d_outer = sd_rounded_box(fx - 320.0, fy - 448.0, 304.0, 432.0, 18.0);
-                let d_rail_in = sd_rounded_box(fx - 320.0, fy - 448.0, 274.0, 402.0, 10.0);
-                let diag = ((fx * 0.62 + fy * 0.48 - 320.0) / 145.0).sin() * 0.5 + 0.5;
-                let spec = diag.powf(2.4);
-                let foil_tone = if spec > 0.55 {
-                    mix3(gold_mid, gold_hi, (spec - 0.55) / 0.45)
-                } else {
-                    mix3(gold_lo, gold_mid, spec / 0.55)
-                };
-                if d_outer < 0.0 && d_rail_in > 0.0 {
-                    let lit = (fx - 320.0) + (fy - 448.0) < 0.0;
-                    let rail_c = if d_outer > -3.5 || d_rail_in < 2.5 {
-                        if lit { gold_hi } else { gold_mid }
-                    } else if spec * 0.82 > bv {
-                        gold_hi
-                    } else {
-                        foil_tone
-                    };
-                    img[idx] = mix3(img[idx], rail_c, 0.82);
-                } else {
-                    let collar_boost = if d_port[idx] < 10.0 || d_paper_buf[idx] < 14.0 {
-                        0.46
-                    } else {
-                        0.22 + spec * 0.24
-                    };
-                    if collar_boost > bv * 0.75 {
-                        img[idx] = mix3(img[idx], foil_tone, collar_boost);
-                    }
-                }
-            }
-        }
-    }
-
-    // Tier I–III octagon & flanking pips ONLY — zero PWR/HP orbs!
-    draw_tier_and_rarity_only(&mut img, rarity, cp, &p, &cm);
-
-    // Optional right-aligned header pill for Lv.2 (`◆◆`) or Golden (`★ GOLDEN`) inside nameplate
-    let (pill_x0, pill_x1, pill_label, pill_text_rgb, pill_sym_rgb) = if is_golden {
-        (
-            394.0f32,
-            568.0f32,
-            "★ GOLDEN",
-            [255u8, 234, 150],
-            [255u8, 218, 96],
-        )
-    } else if card.copies == 2 {
-        (
-            484.0f32,
-            568.0f32,
-            "◆◆",
-            [250u8, 214, 114],
-            [250u8, 214, 114],
-        )
-    } else {
-        let hi = mix3(p.trim_hi, [246.0, 238.0, 224.0], 0.45);
-        let c = [hi[0] as u8, hi[1] as u8, hi[2] as u8];
-        (518.0f32, 568.0f32, "◆", c, c)
+    let print = Print {
+        family: Family::new(&card.color),
+        copies,
+        warded: card.warded,
+        sealed: card.sealed,
     };
-
-    if is_golden || card.copies == 2 {
-        let pcx = (pill_x0 + pill_x1) * 0.5;
-        let pbx = (pill_x1 - pill_x0) * 0.5;
-        for y in 44..=100 {
-            let fy = y as f32;
-            for x in (pill_x0 as usize).saturating_sub(4)..=((pill_x1 as usize) + 4).min(W - 1) {
-                let fx = x as f32;
-                let d_pill = sd_chamfer_box(fx - pcx, fy - 72.0, pbx, 22.0, 7.0);
-                if d_pill < 2.0 {
-                    let idx = y * W + x;
-                    let bv = bayer(x / 2, y / 2);
-                    if is_golden {
-                        let grad = ((fy - 50.0) / 44.0).clamp(0.0, 1.0);
-                        img[idx] = if d_pill >= 0.0 {
-                            cm.black
-                        } else if d_pill >= -2.6 {
-                            [255.0, 232.0, 134.0]
-                        } else if grad * 0.55 > bv {
-                            [30.0, 22.0, 10.0]
-                        } else {
-                            [46.0, 33.0, 14.0]
-                        };
-                    } else {
-                        img[idx] = if d_pill >= 0.0 {
-                            cm.black
-                        } else if d_pill >= -2.0 {
-                            [226.0, 184.0, 86.0]
-                        } else {
-                            [42.0, 32.0, 22.0]
-                        };
-                    }
-                }
-            }
-        }
-    }
-
-    // Subtle SHOP badge pill on left divider wing for Shop-phase cards
-    if card.is_shop_card {
-        for y in 490..=522 {
-            let fy = y as f32;
-            for x in 54..=164 {
-                let fx = x as f32;
-                let d_shop = sd_chamfer_box(fx - 109.0, fy - 506.0, 50.0, 13.0, 5.0);
-                if d_shop < 2.0 {
-                    let idx = y * W + x;
-                    img[idx] = if d_shop >= 0.0 {
-                        cm.black
-                    } else if d_shop >= -1.8 {
-                        [236.0, 194.0, 92.0]
-                    } else {
-                        [44.0, 34.0, 20.0]
-                    };
-                }
-            }
-        }
-    }
-
-    // Luminous gold Ward rim around portrait aperture on revealed Warded cards
-    if card.warded {
-        let ward_hi = [255.0f32, 232.0, 136.0];
-        let ward_mid = [238.0f32, 186.0, 58.0];
-        for y in 120..484 {
-            for x in 46..594 {
-                let idx = y * W + x;
-                let dp = d_port[idx];
-                if (0.0..12.0).contains(&dp) {
-                    let t = (1.0 - dp / 12.0).powf(1.3);
-                    let wc = if dp < 4.0 { ward_hi } else { ward_mid };
-                    img[idx] = mix3(img[idx], wc, (t * 0.90).clamp(0.0, 1.0));
-                }
-            }
-        }
-    }
-
-    let mut base_rgba = apply_structural_clip(&img, cm.black);
-
-    // Header Card Name (left-aligned inside full nameplate, cleanly clearing the right Level badge)
-    let ivory_f = hex_rgb(&pal.common.name_ivory);
-    let ivory = [ivory_f[0] as u8, ivory_f[1] as u8, ivory_f[2] as u8];
-    let max_name_w = (pill_x0 - 86.0).max(200.0);
-    let mut name_sz = 46.0f32;
-    while name_sz > 28.0 && measure_str_with_symbols(fonts, &fonts.bold, &card.name, name_sz) > max_name_w {
-        name_sz -= 2.0;
-    }
-    let sf_name = fonts.bold.as_scaled(PxScale::from(name_sz));
-    let name_y = 72.0 + sf_name.ascent() * 0.34;
-    draw_text_with_symbols(
-        &mut base_rgba,
-        fonts,
-        &fonts.bold,
-        &card.name,
-        74.0,
-        name_y + 2.5,
-        name_sz,
-        [9, 8, 10],
-        None,
-    );
-    draw_text_with_symbols(
-        &mut base_rgba,
-        fonts,
-        &fonts.bold,
-        &card.name,
-        74.0,
-        name_y,
-        name_sz,
-        ivory,
-        Some([246, 206, 106]),
-    );
-
-    // Header right Level badge (`◆` / `◆◆` / `★ GOLDEN`) via DejaVuSans-Bold symbols
-    let pill_sz = if is_golden {
-        26.0
-    } else if card.copies == 2 {
-        28.0
-    } else {
-        30.0
-    };
-    let pill_w = measure_str_with_symbols(fonts, &fonts.bold, pill_label, pill_sz);
-    let sf_pill = fonts.bold.as_scaled(PxScale::from(pill_sz));
-    let pill_cx = (pill_x0 + pill_x1) * 0.5;
-    let pill_y = 72.0 + sf_pill.ascent() * 0.34;
-    draw_text_with_symbols(
-        &mut base_rgba,
-        fonts,
-        &fonts.bold,
-        pill_label,
-        pill_cx - pill_w * 0.5,
-        pill_y + 2.0,
-        pill_sz,
-        [9, 8, 10],
-        Some([9, 8, 10]),
-    );
-    draw_text_with_symbols(
-        &mut base_rgba,
-        fonts,
-        &fonts.bold,
-        pill_label,
-        pill_cx - pill_w * 0.5,
-        pill_y,
-        pill_sz,
-        pill_text_rgb,
-        Some(pill_sym_rgb),
-    );
-
-    // Tier Roman Numeral inside center divider octagon
-    let tier_sz = match card.tier.len() {
-        1 => 42.0,
-        2 => 38.0,
-        _ => 32.0,
-    };
-    draw_outlined_centered(
-        &mut base_rgba,
-        &fonts.bold,
-        &card.tier,
-        320.0,
-        506.5,
-        tier_sz,
-        [250, 245, 234],
-        [9, 8, 12],
-        3,
-    );
-
-    if card.is_shop_card {
-        draw_outlined_centered(
-            &mut base_rgba,
-            &fonts.bold,
-            "SHOP",
-            109.0,
-            506.5,
-            21.0,
-            [248, 224, 148],
-            [10, 8, 10],
-            2,
-        );
-    }
-
-    // Width-verified ≤ 3-line PT Serif Idea box (unobstructed full parchment height!)
-    let (idea_cy, idea_max_h) = if card.warded || card.sealed {
-        (676.0, 198.0)
-    } else {
-        (690.0, 226.0)
-    };
-    let layout = draw_rich_text_bounded(
-        &mut base_rgba,
-        fonts,
-        &card.idea,
-        320.0,
-        idea_cy,
-        486.0,
-        idea_max_h,
-        Some(3),
-        &[48.0, 46.0, 44.0, 42.0, 40.0, 38.0, 36.0, 34.0, 32.0, 30.0],
-        false,
-        pal,
-        cid,
-    );
-
-    if card.sealed {
-        draw_rotated_stamp_seal(&mut base_rgba, fonts, "SEALED", 482.0, 796.0, -5.0);
-    } else if card.warded {
-        draw_rotated_stamp_seal(&mut base_rgba, fonts, "WARD", 494.0, 796.0, -4.0);
-    }
-
-    // Subtle archival footer credit
-    let author_str = card.author.as_deref().unwrap_or("3×3 Chain Grid");
-    let cred_f = hex_rgb(&pal.common.credit_muted);
-    let cred = [cred_f[0] as u8, cred_f[1] as u8, cred_f[2] as u8];
-    let cw = measure_str(&fonts.regular, author_str, 19.0);
-    draw_text_alpha(
-        &mut base_rgba,
-        &fonts.regular,
-        author_str,
-        320.0 - cw * 0.5,
-        871.0,
-        19.0,
-        cred,
-    );
-
+    let mut base_rgba = vec![0; W * H * 4];
+    let mut d_port = vec![0.; W * H];
+    print.draw(&mut base_rgba, Some(&mut d_port));
+    print::tabs(&mut base_rgba, &mut d_port, copies);
+    let layout = lettering::draw(&mut base_rgba, fonts, card, &print.family, copies == 3);
     CachedUnitChrome {
         base_rgba,
         d_port,
@@ -393,6 +72,45 @@ pub fn bake_grid_chrome_cached(
         print_seed: card.print_seed,
         is_dual: false,
     }
+}
+
+/// Center-crop the untouched Forge plate to cover the top 48.6% of the card.
+pub(crate) fn composite(dst: &mut [u8], chrome: &CachedUnitChrome, plate: &[u8]) {
+    let crop_h = ART_H * FORGE_W / W;
+    for y in 0..ART_H {
+        let sy = (FORGE_H - crop_h) / 2 + y * FORGE_W / W;
+        for x in 0..W {
+            let i = y * W + x;
+            let a = -chrome.d_port[i];
+            if a <= 0. {
+                continue;
+            }
+            let src = (sy * FORGE_W + x * FORGE_W / W) * 4;
+            for c in 0..3 {
+                let base = chrome.base_rgba[i * 4 + c] as f32;
+                dst[i * 4 + c] = (base + a * (plate[src + c] as f32 - base)).round() as u8;
+            }
+        }
+    }
+}
+
+/// Independent of face identity, hidden copy state, rarity and portrait assets.
+pub fn render_grid_card_back(
+    color_id: &str,
+    warded: bool,
+    sealed: bool,
+    _pal: &PaletteFile,
+    _fonts: &FontPack,
+) -> Vec<u8> {
+    let mut rgba = vec![0; W * H * 4];
+    Print {
+        family: Family::new(color_id),
+        copies: 0,
+        warded,
+        sealed,
+    }
+    .draw(&mut rgba, None);
+    rgba
 }
 
 /// Renders an intentional, high-craft `516×332` geometric color-sigil portrait plate for cards
@@ -416,11 +134,7 @@ pub fn render_sigil_plate(
     } else {
         mix3(p.trim_hi, [248.0, 242.0, 230.0], 0.40)
     };
-    let glow = if golden {
-        [244.0, 192.0, 72.0]
-    } else {
-        p.glow
-    };
+    let glow = if golden { [244.0, 192.0, 72.0] } else { p.glow };
     let dark = mix3(p.margin, [10.0, 9.0, 11.0], 0.65);
     let mid = mix3(p.body, p.mid, 0.45);
     let su = (seed_offset * 100.0) as u32;
@@ -487,19 +201,32 @@ pub fn render_sigil_plate(
                         col = if chk { accent } else { mid };
                     }
                     if r < 34.0 {
-                        col = if r > 28.0 { hi } else if bv < 0.65 { glow } else { accent };
+                        col = if r > 28.0 {
+                            hi
+                        } else if bv < 0.65 {
+                            glow
+                        } else {
+                            accent
+                        };
                     }
                 }
                 "crimson" => {
                     // Twin ascending flame chevrons + forged spearhead diamond
                     let chev1 = ((dx.abs() * 0.75 + (dy + 22.0)) - 76.0).abs();
                     let chev2 = ((dx.abs() * 0.75 + (dy - 26.0)) - 76.0).abs();
-                    if (chev1 < 6.5 || chev2 < 6.5) && dy > -104.0 && dy < 108.0 && dx.abs() < 116.0 {
+                    if (chev1 < 6.5 || chev2 < 6.5) && dy > -104.0 && dy < 108.0 && dx.abs() < 116.0
+                    {
                         col = if chev1 < 2.8 || chev2 < 2.8 { hi } else { glow };
                     }
                     let spear = (dx.abs() * 1.45 + dy.abs() * 0.65) - 68.0;
                     if spear < 0.0 {
-                        col = if spear > -5.0 { hi } else if bv < 0.55 { accent } else { dark };
+                        col = if spear > -5.0 {
+                            hi
+                        } else if bv < 0.55 {
+                            accent
+                        } else {
+                            dark
+                        };
                     }
                     if dx.abs() < 2.4 && dy.abs() < 104.0 {
                         col = hi;
@@ -547,7 +274,13 @@ pub fn render_sigil_plate(
                     // Violet: eclipsed lunar crescent inside twin ritual rings + vertical spire
                     let r_eclipse = (dx - 28.0).hypot(dy + 6.0);
                     if r < 76.0 && r_eclipse > 62.0 {
-                        col = if r > 69.0 || r_eclipse < 67.0 { hi } else if bv < 0.65 { glow } else { accent };
+                        col = if r > 69.0 || r_eclipse < 67.0 {
+                            hi
+                        } else if bv < 0.65 {
+                            glow
+                        } else {
+                            accent
+                        };
                     }
                     if (r - 92.0).abs() < 2.6 || (r - 108.0).abs() < 1.8 {
                         col = hi;
@@ -577,266 +310,6 @@ pub fn render_sigil_plate(
     rgba
 }
 
-/// Renders a `640×896` colored risograph card back showing **ONLY**:
-/// 1. Color-locked risograph border, archival lattice, and color sigil
-/// 2. Optional luminous golden **`Ward` halo** (`warded == true`)
-/// 3. Optional bold iron **`Sealed` chains** (`sealed == true`)
-///
-/// Takes NO card name, art, level, Golden flag, or text — guaranteeing true face-down mystery.
-pub fn render_grid_card_back(
-    color_id: &str,
-    warded: bool,
-    sealed: bool,
-    pal: &PaletteFile,
-    fonts: &FontPack,
-) -> Vec<u8> {
-    let cp = pal
-        .resolve_color(color_id)
-        .unwrap_or_else(|| panic!("unknown palette color '{color_id}'"));
-    let p = RgbPal::from(cp);
-    let cm = RgbCommon::from(&pal.common);
-
-    let accent = p.trim;
-    let accent_hi = mix3(p.trim_hi, [250.0, 244.0, 232.0], 0.32);
-    let accent_lo = p.mid;
-    let bg_dark = mix3(p.margin, [10.0, 9.0, 11.0], 0.65);
-    let bg_mid = mix3(p.body, p.margin, 0.38);
-    let ward_hi = [255.0f32, 236.0, 152.0];
-    let ward_gold = [242.0f32, 192.0, 62.0];
-    let iron_hi = [196.0f32, 206.0, 220.0];
-    let iron_mid = [118.0f32, 128.0, 144.0];
-    let iron_dark = [36.0f32, 40.0, 48.0];
-
-    let mut img = vec![[0.0f32; 3]; W * H];
-
-    for y in 0..H {
-        let fy = y as f32;
-        for x in 0..W {
-            let fx = x as f32;
-            let idx = y * W + x;
-            let bv = bayer(x / 2, y / 2);
-            let chk = (((x / 2) + (y / 2)) & 1) == 0;
-            let lit = (fx - 320.0) + (fy - 448.0) < 0.0;
-
-            let dx_s = fx - 320.0;
-            let dy_s = fy - 448.0;
-            let d_outer = sd_chamfer_box(dx_s, dy_s, 290.0, 418.0, 32.0);
-            let d_mid = sd_chamfer_box(dx_s, dy_s, 270.0, 398.0, 26.0);
-            let d_inner = sd_chamfer_box(dx_s, dy_s, 250.0, 378.0, 20.0);
-
-            let mut col = bg_dark;
-            if d_outer < 0.0 && d_mid > 0.0 {
-                col = if bv < 0.56 { accent_hi } else { accent };
-                if d_outer.abs() < 2.4 {
-                    col = if lit { accent_hi } else { accent_lo };
-                }
-            } else if d_mid <= 0.0 && d_mid > -3.5 {
-                col = cm.black;
-            } else if d_mid <= -3.5 && d_inner > 0.0 {
-                col = if chk { accent_lo } else { bg_mid };
-            } else if d_inner <= 0.0 {
-                let dx = dx_s.abs();
-                let dy = dy_s.abs();
-                let lattice =
-                    ((dx + dy) as i32 % 38 == 0) || ((dx - dy).abs() as i32 % 38 == 0);
-                let radial =
-                    (1.0 - ((dx / 270.0).powi(2) + (dy / 390.0).powi(2)).sqrt()).clamp(0.0, 1.0);
-                col = if radial * 0.65 > bv { bg_mid } else { bg_dark };
-                if lattice {
-                    col = mix3(col, accent_lo, 0.36);
-                }
-
-                // Corner geometric finials
-                let cx_c = dx - 216.0;
-                let cy_c = dy - 344.0;
-                if cx_c.abs() < 16.0 && cy_c.abs() < 16.0 {
-                    let ds = cx_c.abs().max(cy_c.abs());
-                    if ds > 12.0 || (ds < 7.0 && ds > 4.0) {
-                        col = accent_hi;
-                    }
-                }
-
-                // Central archival medallion
-                let d_oct = sd_octagon(dx_s, dy_s, 122.0);
-                let d_oct_in = sd_octagon(dx_s, dy_s, 96.0);
-                let d_diam = (dx + dy * 0.85) - 68.0;
-                if d_oct.abs() < 3.6 || d_oct_in.abs() < 2.2 {
-                    col = if bv < 0.68 { accent_hi } else { accent };
-                } else if d_oct < 0.0 && d_oct_in > 0.0 {
-                    col = if chk { mix3(bg_mid, accent, 0.45) } else { bg_dark };
-                }
-                if d_diam < 0.0 {
-                    col = if d_diam > -4.8 {
-                        accent_hi
-                    } else if bv < 0.48 {
-                        accent
-                    } else {
-                        bg_mid
-                    };
-                }
-            }
-
-            // Optional Ward halo: radiant burnished-gold protective ring + outer gold rim shimmer
-            if warded {
-                let r = dx_s.hypot(dy_s);
-                let ring_d = (r - 166.0).abs();
-                if ring_d < 22.0 {
-                    let glow_t = (1.0 - ring_d / 22.0).powf(1.5);
-                    if ring_d < 6.5 {
-                        col = if bv < 0.72 { ward_hi } else { ward_gold };
-                    } else {
-                        col = mix3(col, ward_gold, glow_t * 0.72);
-                    }
-                }
-                // Cardinal gold diamond sparks at N/S/E/W of the Ward halo
-                for &(wx, wy) in &[
-                    (0.0f32, -166.0f32),
-                    (0.0, 166.0),
-                    (-166.0, 0.0),
-                    (166.0, 0.0),
-                ] {
-                    let dd = sd_diamond(dx_s - wx, dy_s - wy, 15.0);
-                    if dd < 2.0 {
-                        col = if dd >= 0.0 { cm.black } else { ward_hi };
-                    }
-                }
-                // Warm golden rim aura along outer chamfer border
-                if d_outer < 6.0 && d_outer > -14.0 {
-                    let rim_t = (1.0 - (d_outer + 4.0).abs() / 10.0).clamp(0.0, 1.0);
-                    col = mix3(col, ward_hi, rim_t * 0.58);
-                }
-                // Bottom recessed WARD badge plaque
-                let d_wb = sd_chamfer_box(dx_s, dy_s - 294.0, 92.0, 26.0, 8.0);
-                if d_wb < 2.4 {
-                    col = if d_wb >= 0.0 {
-                        cm.black
-                    } else if d_wb >= -2.5 {
-                        ward_hi
-                    } else {
-                        [48.0, 36.0, 14.0]
-                    };
-                }
-            }
-
-            // Optional Sealed chains: cool desaturated wash + bold diagonal iron chains + lock bar
-            if sealed {
-                let luma = col[0] * 0.299 + col[1] * 0.587 + col[2] * 0.114;
-                col = mix3(col, [luma * 0.62, luma * 0.66, luma * 0.78], 0.58);
-
-                // Two heavy diagonal chains crossing the entire card back
-                let c1 = (dx_s * 0.80 - dy_s * 0.56).abs();
-                let c2 = (dx_s * 0.80 + dy_s * 0.56).abs();
-                let along1 = dx_s * 0.56 + dy_s * 0.80;
-                let along2 = dx_s * 0.56 - dy_s * 0.80;
-                for &(dist, along) in &[(c1, along1), (c2, along2)] {
-                    if dist < 24.0 && d_outer < 0.0 {
-                        // Drop shadow edge
-                        if dist > 17.0 {
-                            col = mix3(col, cm.black, 0.75);
-                        } else {
-                            // Alternating sculpted oval iron chain links
-                            let seg = ((along + 1000.0) % 34.0) - 17.0;
-                            let is_even = (((along + 1000.0) / 34.0).floor() as i32 & 1) == 0;
-                            let link_rim = if is_even {
-                                (seg.abs() / 15.0).hypot(dist / 13.0)
-                            } else {
-                                (seg.abs() / 16.0).hypot(dist / 7.5)
-                            };
-                            if link_rim <= 1.05 {
-                                if link_rim > 0.55 || !is_even {
-                                    col = if dist < 6.0 && bv < 0.75 {
-                                        iron_hi
-                                    } else if link_rim > 0.90 {
-                                        iron_dark
-                                    } else {
-                                        iron_mid
-                                    };
-                                } else {
-                                    // Inner hollow link gap shows dark iron shadow
-                                    col = mix3(col, iron_dark, 0.65);
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Central heavy iron SEALED lock bar
-                let d_lock = sd_chamfer_box(dx_s, dy_s, 134.0, 34.0, 10.0);
-                if d_lock < 3.0 {
-                    col = if d_lock >= 0.0 {
-                        cm.black
-                    } else if d_lock >= -3.0 {
-                        iron_hi
-                    } else if d_lock >= -5.5 {
-                        iron_dark
-                    } else {
-                        [24.0, 30.0, 42.0]
-                    };
-                }
-            }
-
-            img[idx] = col;
-        }
-    }
-
-    let mut rgba = apply_structural_clip(&img, cm.black);
-
-    // Center color sigil (hidden behind the lock bar only when Sealed, else centered prominently)
-    let glyph = match color_id {
-        "solar" | "gold" => "✦",
-        "crimson" => "▲",
-        "cobalt" => "◈",
-        "emerald" => "◆",
-        "violet" => "◇",
-        _ => "✦",
-    };
-    if !sealed {
-        draw_outlined_centered(
-            &mut rgba,
-            &fonts.symbols,
-            glyph,
-            320.0,
-            452.0,
-            72.0,
-            [
-                accent_hi[0].round().clamp(0.0, 255.0) as u8,
-                accent_hi[1].round().clamp(0.0, 255.0) as u8,
-                accent_hi[2].round().clamp(0.0, 255.0) as u8,
-            ],
-            [10, 9, 12],
-            3,
-        );
-    } else {
-        draw_outlined_centered(
-            &mut rgba,
-            &fonts.bold,
-            "SEALED",
-            320.0,
-            449.0,
-            40.0,
-            [176, 214, 255],
-            [10, 12, 18],
-            3,
-        );
-    }
-
-    if warded {
-        draw_outlined_centered(
-            &mut rgba,
-            &fonts.bold,
-            "WARD",
-            320.0,
-            743.0,
-            30.0,
-            [255, 232, 138],
-            [14, 10, 6],
-            3,
-        );
-    }
-
-    rgba
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -854,11 +327,8 @@ mod tests {
         (pal, fb, fr, fs)
     }
 
-    #[test]
-    fn grid_card_face_has_no_pwr_or_hp_orbs_and_fits_three_lines() {
-        let (pal, fb, fr, fs) = load_test_assets();
-        let fonts = FontPack::from_bytes(&fb, &fr, &fs).unwrap();
-        let spec = GridCardSpec {
+    fn sample() -> GridCardSpec {
+        GridCardSpec {
             id: "cinder".into(),
             name: "Cinder".into(),
             color: "crimson".into(),
@@ -876,11 +346,162 @@ mod tests {
                 style: "plain".into(),
                 color: Some("crimson".into()),
             }],
-        };
+        }
+    }
+
+    #[test]
+    fn fonts_cover_blackletter_serif_and_tabletop_symbols() {
+        use ab_glyph::Font;
+        let (_, fb, fr, fs) = load_test_assets();
+        let fonts = FontPack::from_bytes(&fb, &fr, &fs).unwrap();
+        for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'- ".chars() {
+            assert_ne!(fonts.blackletter.glyph_id(ch).0, 0, "title {ch}");
+            assert_ne!(fonts.bold.glyph_id(ch).0, 0, "rule {ch}");
+        }
+        for ch in "★◆◈✦❄✧♥↻↑↓→".chars() {
+            assert!(
+                crate::text::is_symbol_char(ch) && crate::text::has_glyph(&fonts, ch),
+                "{ch}"
+            );
+        }
+    }
+
+    #[test]
+    fn five_distinct_mirrored_family_prints_and_four_line_fit() {
+        use crate::text::measure_str_with_symbols;
+        let (pal, fb, fr, fs) = load_test_assets();
+        let fonts = FontPack::from_bytes(&fb, &fr, &fs).unwrap();
+        let mut shapes = std::collections::HashSet::new();
+        let mut card = sample();
+        card.name = "The Last Keeper of the Moonlit Archive".into();
+        card.idea[0].t = "Deal 4 damage. Give all adjacent cards Ward, summon 2 Skeletons and gain 12 Shield. Heal 7 and apply 5 Poison.".into();
+        for color in ["solar", "crimson", "emerald", "cobalt", "violet"] {
+            card.color = color.into();
+            let chrome = bake_grid_chrome_cached(&card, &pal, &fonts, 0.);
+            let px = |x: usize, y: usize| &chrome.base_rgba[(y * W + x) * 4..][..3];
+            let mut shape = vec![];
+            for y in 398..472 {
+                for x in 22..83 {
+                    let lit = |x| px(x, y).iter().copied().max().unwrap() > 90;
+                    // The grain behind mirrored ink is independent on each side.
+                    let other = px(W - 1 - x, y);
+                    assert!(
+                        px(x, y)
+                            .iter()
+                            .zip(other)
+                            .all(|(a, b)| a.abs_diff(*b) <= 32)
+                    );
+                    shape.push(lit(x));
+                }
+            }
+            assert!(shape.iter().filter(|v| **v).count() > 40);
+            assert!(shapes.insert(shape));
+            assert_eq!(chrome.lines.join(" "), card.idea[0].t);
+            assert_eq!(chrome.lines.len(), 4);
+            for line in &chrome.lines {
+                assert!(
+                    measure_str_with_symbols(&fonts, &fonts.bold, line, chrome.body_font_size)
+                        <= 575.
+                );
+            }
+            assert!((30..610).all(|x| px(x, 755).iter().all(|c| *c < 50)));
+        }
+    }
+
+    #[test]
+    fn copy_dots_stack_and_gilding_do_not_regrade_the_plate() {
+        use crate::frame::composite_unit_forge_into;
+        let (pal, fb, fr, fs) = load_test_assets();
+        let fonts = FontPack::from_bytes(&fb, &fr, &fs).unwrap();
+        let plate = render_sigil_plate("crimson", false, 1., &pal);
+        let mut card = sample();
+        let mut art = Vec::new();
+        for copies in 1..=3 {
+            card.copies = copies;
+            card.golden = copies == 3;
+            let chrome = bake_grid_chrome_cached(&card, &pal, &fonts, 0.);
+            let mut rgba = chrome.base_rgba.clone();
+            composite_unit_forge_into(&mut rgba, &chrome, &plate).unwrap();
+            let at = |x: usize, y: usize| rgba[(y * W + x) * 4];
+            for i in 0..3 {
+                assert_eq!(
+                    at(537 + i * 28, if copies == 3 { 50 } else { 43 }) > 200,
+                    i < copies as usize
+                );
+            }
+            assert_eq!(at(320, 775) > 160, copies == 2);
+            assert!(at(320, 782) < 60);
+            assert_eq!(at(320, 15) > 230, copies == 3);
+            let center: Vec<_> = (106..385)
+                .flat_map(|y| &rgba[(y * W + 90) * 4..(y * W + 550) * 4])
+                .copied()
+                .collect();
+            if copies == 1 {
+                art = center;
+            } else {
+                assert!(art == center);
+            }
+        }
+    }
+
+    #[test]
+    fn revealed_ward_and_seal_leave_the_rules_clear_on_repeated_forge_updates() {
+        use crate::frame::composite_unit_forge_into;
+        let (pal, fb, fr, fs) = load_test_assets();
+        let fonts = FontPack::from_bytes(&fb, &fr, &fs).unwrap();
+        let mut card = sample();
+        let base = bake_grid_chrome_cached(&card, &pal, &fonts, 0.);
+        card.warded = true;
+        card.sealed = true;
+        let chrome = bake_grid_chrome_cached(&card, &pal, &fonts, 0.);
+        let mut rgba = chrome.base_rgba.clone();
+        let plate = vec![0; FORGE_W * FORGE_H * 4];
+        composite_unit_forge_into(&mut rgba, &chrome, &plate).unwrap();
+        let first = rgba.clone();
+        composite_unit_forge_into(&mut rgba, &chrome, &plate).unwrap();
+        assert!(rgba == first);
+        assert!(rgba[(221 * W + 320) * 4] > 100, "seal link missing");
+        assert!(rgba[(220 * W + 18) * 4 + 1] > 200, "ward rim missing");
+        for y in 490..755 {
+            let rule = (y * W + 38) * 4..(y * W + 602) * 4;
+            assert_eq!(rgba[rule.clone()], base.base_rgba[rule]);
+        }
+    }
+
+    #[test]
+    fn hidden_identity_never_affects_the_print() {
+        let (pal, fb, fr, fs) = load_test_assets();
+        let fonts = FontPack::from_bytes(&fb, &fr, &fs).unwrap();
+        let back =
+            |c: &GridCardSpec| render_grid_card_back(&c.color, c.warded, c.sealed, &pal, &fonts);
+        for (warded, sealed) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut a = sample();
+            a.warded = warded;
+            a.sealed = sealed;
+            let mut b = a.clone();
+            b.id = "other".into();
+            b.name = "Other".into();
+            b.tier = "III".into();
+            b.copies = 3;
+            b.golden = true;
+            b.print_seed += 1;
+            assert!(back(&a) == back(&b));
+        }
+    }
+
+    #[test]
+    fn grid_card_face_has_no_pwr_or_hp_orbs_and_fits_three_lines() {
+        let (pal, fb, fr, fs) = load_test_assets();
+        let fonts = FontPack::from_bytes(&fb, &fr, &fs).unwrap();
+        let spec = sample();
         let chrome = bake_grid_chrome_cached(&spec, &pal, &fonts, 0.0);
         assert_eq!(chrome.base_rgba.len(), W * H * 4);
         assert!(!chrome.text_overflow);
-        assert!(chrome.lines.len() <= 3, "expected <= 3 lines, got {:?}", chrome.lines);
+        assert!(
+            chrome.lines.len() <= 3,
+            "expected <= 3 lines, got {:?}",
+            chrome.lines
+        );
         // Old PWR center (446, 72) and HP center (550, 73) must NOT contain the old crimson/emerald orbs
         let o_pwr = (72 * W + 446) * 4;
         // Inside dark recessed nameplate background (low luminance), NOT bright orange PWR orb!
@@ -930,9 +551,17 @@ mod tests {
         for (i, p) in plates.iter().enumerate() {
             assert_eq!(p.len(), FORGE_W * FORGE_H * 4);
             let gold = render_sigil_plate(colors[i], true, 1.0, &pal);
-            assert_ne!(*p, gold, "{} Golden sigil plate must differ from base", colors[i]);
+            assert_ne!(
+                *p, gold,
+                "{} Golden sigil plate must differ from base",
+                colors[i]
+            );
             for j in (i + 1)..plates.len() {
-                assert_ne!(plates[i], plates[j], "{} and {} sigils must differ", colors[i], colors[j]);
+                assert_ne!(
+                    plates[i], plates[j],
+                    "{} and {} sigils must differ",
+                    colors[i], colors[j]
+                );
             }
         }
     }
