@@ -46,6 +46,7 @@ pub const fn initial_bag_copies(tier: GridTier) -> u32 {
         GridTier::I => BAG_COPIES_T1,
         GridTier::II => BAG_COPIES_T2,
         GridTier::III => BAG_COPIES_T3,
+        GridTier::IV => 5,
     }
 }
 
@@ -190,6 +191,9 @@ impl std::error::Error for RunError {}
 /// Complete 8-round 3×3 Flip-Reveal Chain Grid run state.
 #[derive(Debug, Clone)]
 pub struct GridRunState {
+    pub seed: u64,
+    pub final_round: u32,
+    pub tier_four: Option<u32>,
     pub catalog: GridCatalog,
     pub round: u32,
     pub lives: i32,
@@ -215,6 +219,9 @@ impl GridRunState {
             bag.insert(card.id.clone(), initial_bag_copies(card.tier));
         }
         let mut run = Self {
+            seed,
+            final_round: MAX_ROUNDS,
+            tier_four: None,
             catalog,
             round: 1,
             lives: START_LIVES,
@@ -249,6 +256,36 @@ impl GridRunState {
     }
 
     /// Returns remaining copies of `card_id` currently in the finite bag.
+    pub fn max_tier(&self) -> GridTier {
+        if self.tier_four.is_some_and(|r| self.round >= r) {
+            GridTier::IV
+        } else {
+            unlocked_shop_tier(self.round)
+        }
+    }
+
+    /// Validate both halves before committing an occupied-slot purchase.
+    pub fn buy_or_replace(
+        &mut self,
+        index: usize,
+        target: OwnedSlot,
+    ) -> Result<OwnedSlot, RunError> {
+        if self.replacement(index, target).is_none() {
+            return self.buy_to_slot(index, target);
+        }
+        let mut next = self.clone();
+        next.sell(target)?;
+        let dest = next.buy_to_slot(index, target)?;
+        *self = next;
+        Ok(dest)
+    }
+
+    pub fn replacement(&self, index: usize, target: OwnedSlot) -> Option<&OwnedCard> {
+        let offer = self.shop.get(index)?.as_ref()?;
+        self.get_owned(target)
+            .filter(|old| old.card_id != offer.card_id)
+    }
+
     pub fn bag_count(&self, card_id: &str) -> u32 {
         self.bag.get(card_id).copied().unwrap_or(0)
     }
@@ -273,22 +310,31 @@ impl GridRunState {
     }
 
     /// Draws one card from the finite bag respecting current round tier odds.
-    fn draw_from_bag_for_round(&mut self) -> Option<String> {
-        let (p1, p2, _p3) = tier_odds(self.round);
+    fn draw_from_bag_for_round(&mut self, featured: bool) -> Option<String> {
+        let (p1, p2, p3) = if self.max_tier() == GridTier::IV {
+            (12, 23, 35)
+        } else {
+            tier_odds(self.round)
+        };
         let roll = (self.next_u64() % 100) as u32;
-        let preferred_tier = if roll < p1 {
+        let preferred_tier = if featured {
+            GridTier::IV
+        } else if roll < p1 {
             GridTier::I
         } else if roll < p1 + p2 {
             GridTier::II
-        } else {
+        } else if roll < p1 + p2 + p3 {
             GridTier::III
+        } else {
+            GridTier::IV
         };
 
-        let max_tier = unlocked_shop_tier(self.round);
+        let max_tier = self.max_tier();
         let candidate_tiers = match preferred_tier {
-            GridTier::I => [GridTier::I, GridTier::II, GridTier::III],
-            GridTier::II => [GridTier::II, GridTier::I, GridTier::III],
-            GridTier::III => [GridTier::III, GridTier::II, GridTier::I],
+            GridTier::I => [GridTier::I, GridTier::II, GridTier::III, GridTier::IV],
+            GridTier::II => [GridTier::II, GridTier::I, GridTier::III, GridTier::IV],
+            GridTier::III => [GridTier::III, GridTier::II, GridTier::I, GridTier::IV],
+            GridTier::IV => [GridTier::IV, GridTier::III, GridTier::II, GridTier::I],
         };
 
         for tier in candidate_tiers {
@@ -298,7 +344,11 @@ impl GridRunState {
             let mut total_weight: u32 = 0;
             let mut choices: Vec<(String, u32)> = Vec::new();
             for card in self.catalog.shop_cards() {
-                if card.tier == tier {
+                if card.tier == tier
+                    && !(featured
+                        && tier == GridTier::IV
+                        && self.shop.iter().flatten().any(|o| o.card_id == card.id))
+                {
                     let count = self.bag_count(&card.id);
                     if count > 0 {
                         total_weight += count;
@@ -330,6 +380,10 @@ impl GridRunState {
     /// Unbought non-frozen offers are returned to the bag before drawing fresh offers;
     /// frozen offers stay locked and carry across Shop visits.
     pub fn roll_shop(&mut self) {
+        self.deal_shop(true);
+    }
+
+    fn deal_shop(&mut self, fresh: bool) {
         let target_len = shop_slot_count(self.round);
         // Return unbought non-frozen offers to the bag first.
         let prev_shop = std::mem::take(&mut self.shop);
@@ -349,7 +403,28 @@ impl GridRunState {
             if self.shop[i].is_some() {
                 continue;
             }
-            if let Some(card_id) = self.draw_from_bag_for_round() {
+            // Reserve the last available offer for a missing Tier IV. At
+            // unlock, give a choice of two distinct capstones. Respect freezes.
+            let feature = fresh && self.max_tier() == GridTier::IV && {
+                let wanted = if self.tier_four == Some(self.round) {
+                    2
+                } else {
+                    1
+                };
+                let seen = self
+                    .shop
+                    .iter()
+                    .flatten()
+                    .filter(|o| {
+                        self.catalog
+                            .card(&o.card_id)
+                            .is_some_and(|c| c.tier == GridTier::IV)
+                    })
+                    .map(|o| &o.card_id)
+                    .collect::<std::collections::BTreeSet<_>>();
+                seen.len() + self.shop[i..].iter().filter(|x| x.is_none()).count() <= wanted
+            };
+            if let Some(card_id) = self.draw_from_bag_for_round(feature) {
                 self.shop[i] = Some(ShopOffer {
                     card_id,
                     frozen: false,
@@ -378,7 +453,7 @@ impl GridRunState {
         for offer in self.shop.iter_mut().flatten() {
             offer.frozen = false;
         }
-        self.roll_shop();
+        self.deal_shop(false);
         Ok(())
     }
 
@@ -449,7 +524,11 @@ impl GridRunState {
     /// - Matching non-Golden `target`: stacks manually (`Lv.1 → Lv.2`, zero extra combat stats).
     /// - If total non-Golden owned copies of `card_id` reach `3`, instantly collapses into
     ///   `1` Golden card at `target` (priority 1: manual drop slot).
-    pub fn buy_to_slot(&mut self, shop_idx: usize, target: OwnedSlot) -> Result<OwnedSlot, RunError> {
+    pub fn buy_to_slot(
+        &mut self,
+        shop_idx: usize,
+        target: OwnedSlot,
+    ) -> Result<OwnedSlot, RunError> {
         if self.status != RunStatus::InProgress {
             return Err(RunError::RunEnded(self.status));
         }
@@ -721,7 +800,8 @@ impl GridRunState {
                             }
                             _ => 0,
                         };
-                        let remaining_cap = (SHOP_BONUS_GOLD_CAP - self.shop_bonus_gold_earned).max(0);
+                        let remaining_cap =
+                            (SHOP_BONUS_GOLD_CAP - self.shop_bonus_gold_earned).max(0);
                         let grant = raw.max(0).min(remaining_cap);
                         if grant > 0 {
                             self.gold += grant;
@@ -815,9 +895,7 @@ impl GridRunState {
                                 if t_def.is_token {
                                     return None;
                                 }
-                                if max_unlocked_tier
-                                    && t_def.tier > unlocked_shop_tier(self.round)
-                                {
+                                if max_unlocked_tier && t_def.tier > self.max_tier() {
                                     return None;
                                 }
                                 Some(c.card_id.clone())
@@ -897,7 +975,7 @@ impl GridRunState {
             card.next_battle_ward = false;
         }
 
-        if self.round < MAX_ROUNDS {
+        if self.round < self.final_round {
             let loss_bonus = match outcome {
                 BattleOutcome::EnemyWin => {
                     self.lives = (self.lives - 1).max(0);
@@ -940,9 +1018,7 @@ impl GridRunState {
                 }
                 BattleOutcome::Draw => {
                     self.r8_draws += 1;
-                    if self.r8_attempts >= R8_MAX_ATTEMPTS
-                        || self.r8_draws > R8_MAX_DRAW_REPLAYS
-                    {
+                    if self.r8_attempts >= R8_MAX_ATTEMPTS || self.r8_draws > R8_MAX_DRAW_REPLAYS {
                         self.status = RunStatus::FailedClear;
                         return;
                     }
@@ -1054,7 +1130,10 @@ mod tests {
     fn buy_stack_lv2_collapse_golden_sell_and_battle_is_a_copy() {
         let mut run = GridRunState::new(GridCatalog::starter(), 0x51);
         run.gold = 20;
-        set_test_shop(&mut run, &["pyromancer", "pyromancer", "pyromancer", "sun_idol"]);
+        set_test_shop(
+            &mut run,
+            &["pyromancer", "pyromancer", "pyromancer", "sun_idol"],
+        );
         run.check_bag_conservation().unwrap();
 
         // Buy 1st Pyromancer to TL (0) -> Lv.1
@@ -1077,7 +1156,8 @@ mod tests {
         run.check_bag_conservation().unwrap();
 
         // Move Golden Pyromancer back to Grid(0)
-        run.move_or_stack(OwnedSlot::Bench(0), OwnedSlot::Grid(0)).unwrap();
+        run.move_or_stack(OwnedSlot::Bench(0), OwnedSlot::Grid(0))
+            .unwrap();
         assert!(run.grid[0].as_ref().unwrap().is_golden());
 
         // Buy Sun Idol to Grid(4) and sell it (+2g)
@@ -1144,7 +1224,10 @@ mod tests {
         let mut run = GridRunState::new(GridCatalog::starter(), 0x101);
         run.gold = 20;
         // Place two Tax Shrines on Grid (slots 0 and 8, each has 2 empty adj = +2g each -> 4g raw, capped at +3g!)
-        set_test_shop(&mut run, &["tax_shrine", "tax_shrine", "pyromancer", "sun_idol"]);
+        set_test_shop(
+            &mut run,
+            &["tax_shrine", "tax_shrine", "pyromancer", "sun_idol"],
+        );
         run.buy_to_slot(0, OwnedSlot::Grid(0)).unwrap();
         run.buy_to_slot(1, OwnedSlot::Grid(8)).unwrap();
         run.gold = 9; // carryover capped at 3g!
@@ -1179,7 +1262,10 @@ mod tests {
         run.round = 3; // T2 unlocked
         run.gold = 30;
         // Put Pyromancer Lv.2 at slot 1 (Above), Golden Soul Crucible at slot 4 (Center), Cinder Lv.1 at slot 7 (Below)
-        set_test_shop(&mut run, &["pyromancer", "pyromancer", "cinder", "soul_crucible"]);
+        set_test_shop(
+            &mut run,
+            &["pyromancer", "pyromancer", "cinder", "soul_crucible"],
+        );
         run.buy_to_slot(0, OwnedSlot::Grid(1)).unwrap();
         run.buy_to_slot(1, OwnedSlot::Grid(1)).unwrap();
         run.buy_to_slot(2, OwnedSlot::Grid(7)).unwrap();
@@ -1195,12 +1281,18 @@ mod tests {
         run.gold = 0;
         run.finish_battle_to_next_shop(BattleOutcome::YouWin); // -> R4 (9g base + 3g crucible = 12g)
 
-        assert_eq!(run.gold, 9 + 3, "Crucible gives +3g only (no extra sell gold for Cinder)");
+        assert_eq!(
+            run.gold,
+            9 + 3,
+            "Crucible gives +3g only (no extra sell gold for Cinder)"
+        );
         assert!(run.grid[7].is_none(), "Cinder below was destroyed");
         // Cinder's bag_copy returned to bag (maybe rolled into shop, so check full conservation!)
         run.check_bag_conservation().unwrap();
         assert!(
-            run.grid[1].as_ref().is_some_and(|c| c.card_id == "pyromancer" && c.is_golden() && c.bag_copies == 3),
+            run.grid[1]
+                .as_ref()
+                .is_some_and(|c| c.card_id == "pyromancer" && c.is_golden() && c.bag_copies == 3),
             "Golden Crucible +1 copy pulled from bag and triggered Golden Pyromancer in target's slot (1)"
         );
         // Verify bag_count delta accounted for (conservation already proves exactness)
@@ -1214,7 +1306,10 @@ mod tests {
         run.gold = 30;
 
         // Place Pyromancer Lv.2 at slot 1 (Above) and Apprentice Lv.2 at slot 4 (Center).
-        set_test_shop(&mut run, &["pyromancer", "pyromancer", "apprentice", "apprentice"]);
+        set_test_shop(
+            &mut run,
+            &["pyromancer", "pyromancer", "apprentice", "apprentice"],
+        );
         run.buy_to_slot(0, OwnedSlot::Grid(1)).unwrap();
         run.buy_to_slot(1, OwnedSlot::Grid(1)).unwrap();
         run.buy_to_slot(2, OwnedSlot::Grid(4)).unwrap();
@@ -1228,13 +1323,20 @@ mod tests {
         run.finish_battle_to_next_shop(BattleOutcome::YouWin);
         run.check_bag_conservation().unwrap();
 
-        let above = run.grid[1].as_ref().expect("Golden Pyromancer in target slot 1");
+        let above = run.grid[1]
+            .as_ref()
+            .expect("Golden Pyromancer in target slot 1");
         assert_eq!(above.card_id, "pyromancer");
         assert_eq!(above.copies, 3);
         assert!(above.is_golden());
-        assert_eq!(above.bag_copies, 2, "Golden retains target's 2 bag copies + 1 synthetic");
+        assert_eq!(
+            above.bag_copies, 2,
+            "Golden retains target's 2 bag copies + 1 synthetic"
+        );
 
-        let spare = run.grid[4].as_ref().expect("Spare Lv.1 synthetic Pyromancer in Apprentice slot 4");
+        let spare = run.grid[4]
+            .as_ref()
+            .expect("Spare Lv.1 synthetic Pyromancer in Apprentice slot 4");
         assert_eq!(spare.card_id, "pyromancer");
         assert_eq!(spare.copies, 1);
         assert_eq!(spare.bag_copies, 0, "spare copy is purely synthetic");

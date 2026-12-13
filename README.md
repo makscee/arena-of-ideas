@@ -20,6 +20,29 @@ CARGO_TARGET_DIR=~/Work/cache/arena-target cargo run
 
 For faster incremental rebuilds while iterating on Rust code, add `--features fast-dev`.
 
+## Local campaigns
+
+Choose **8, 10 or 12** in the opening shop before buying. The default is 10. New runs draw fresh seeds. Use Replay seed to try another approach to the same start. To reproduce a particular game, run `cargo run --bin arena-of-ideas -- --seed 197 --rounds 10`. The online pool stays at eight rounds.
+
+Scout the Champion before committing to a build. Point at a destination with a purchase selected to preview replacement and net cost. Drop on an occupied space to sell and replace in one move, or onto a matching card to stack. Undo reverses the replacement. Battle highlight pauses on a decisive event.
+
+Tier IV opens in round 7 with two distinct offers, then at least one per fresh shop while stock and unfrozen slots allow. Paid rerolls have ordinary odds. The playable versions of Guardian Angel, Ragnarok, Death Choir, Eternal Spring and Time Spiral use the tabletop reveal rules. See the in-play Codex for their effects and Golden upgrades.
+
+### Comparing campaign lengths
+
+Reproduce the [campaign report](CAMPAIGN.md) on the build host with Python 3 and Rust.
+
+```sh
+cargo test --workspace
+cargo run --bin arena_sim -- --campaign 600 7 > run-7.csv
+cargo run --bin arena_sim -- --campaign 600 8 > run-8.csv
+python3 scripts/campaign_report.py run-7.csv run-8.csv > CAMPAIGN.md
+```
+
+The last argument sets the unlock round for the experiment. Each file covers seeds 1–600 across six strategies and three lengths. Bots can reposition, sell and reroll. They play without a bench or freezing and can scout the Champion. The Champion scales with length, so these compare complete routes. Consecutive rows record visits, including retries. Reach and clear use all starts, counting each campaign once. Other Champion metrics use the first visit only. Golden IV means at least one Golden Tier IV on that board. Each named card counts once per entrant, so field rates overlap. A roster change means IDs or Golden status changed, excluding movement and progress to a second copy. Skipping the shop keeps the incoming formation against the identical opponent. A changed win/draw/loss can be good or bad. Intervals use a normal approximation with a cluster-robust standard error across seeds.
+
+Ten rounds gives four Tier IV shops and keeps more final shops active than twelve. Twelve gives more time for Golden upgrades. Opening losses cost a heart in roughly one in six trials. PoisonControl leads ShieldAegis by 14 points in default clears. These bot associations may reflect purchase policy and survivor selection. They do not measure enjoyment or isolate a card's strength.
+
 ## Card Codex
 
 Press **B** or choose **Codex** in the shop. The Codex opens on playable cards. Press **/** to search by name or rule. The design gallery also includes cards outside the playable pool.

@@ -187,6 +187,7 @@ fn base_card_power(card_id: &str, tier: GridTier, round: u32) -> i32 {
         GridTier::I => 46,
         GridTier::II => 60,
         GridTier::III => 74,
+        GridTier::IV => 86,
     };
     let round_adj = match card_id {
         "tax_shrine" => {
@@ -256,6 +257,16 @@ fn score_shop_candidate(
         return -999;
     };
     let mut score = base_card_power(card_id, def.tier, run.round);
+    if matches!(
+        (arch, card_id),
+        (Archetype::FlipChain, "time_spiral")
+            | (Archetype::ShieldAegis, "guardian_angel")
+            | (Archetype::NecroFurnace, "death_choir")
+            | (Archetype::PoisonControl, "eternal_spring")
+            | (Archetype::DisruptSwap, "ragnarok")
+    ) {
+        score += 26;
+    }
 
     if arch.core_cards().contains(&card_id) {
         score += 34;
@@ -793,6 +804,7 @@ fn first_empty_grid(run: &GridRunState) -> Option<OwnedSlot> {
 }
 
 fn first_empty_bench(run: &GridRunState) -> Option<OwnedSlot> {
+    if run.tier_four.is_some(){return None;}
     (0..BENCH_SLOTS)
         .find(|&i| run.bench[i].is_none())
         .map(OwnedSlot::Bench)
@@ -953,7 +965,7 @@ fn bot_take_shop_turn(
     // Free Freeze any remaining high-value offer (especially pair/triple or core capstone) for next Shop.
     let mut frozen_this_turn = 0usize;
     for idx in 0..run.shop.len() {
-        if frozen_this_turn >= 2 {
+        if run.tier_four.is_some() || frozen_this_turn >= 2 {
             break;
         }
         if let Some(off) = &run.shop[idx]
@@ -981,7 +993,7 @@ fn bot_take_shop_turn(
     }
 
     // Optimize positional 3×3 layout for this archetype (and R8 Champion counterplay).
-    let champ_opt = if run.round == MAX_ROUNDS {
+    let champ_opt = if run.round == run.final_round {
         champion
     } else {
         None
@@ -1403,6 +1415,7 @@ fn run_paired_card_trials(
             GridTier::I => 1,
             GridTier::II => 3,
             GridTier::III => 6,
+            GridTier::IV => 8,
         };
         let peers: Vec<&String> = peers_by_tier[&card.tier]
             .iter()
@@ -1925,7 +1938,92 @@ fn build_archetype_rows(arch_acc: &BTreeMap<usize, ArchAcc>) -> Vec<ArchetypeSta
         .collect()
 }
 
+/// Matched board-only campaigns. Output per visit so selection effects and
+/// retries can be separated from first attempts in the analysis.
+fn compare_campaigns(seeds: usize, unlock: u32) -> ExitCode {
+    use arena_of_ideas::campaign::{LENGTHS, campaign, champion, opponent};
+    println!(
+        "seed,arch,length,round,attempt,lives,shop_iv,board_iv,golden_iv,distinct_iv,changed,buys,sells,beats,outcome,status,hero,without_shop,iv_ids"
+    );
+    for seed in 1..=seeds as u64 {
+        for arch in Archetype::ALL {
+            for length in LENGTHS {
+                let mut run = campaign(seed, length);
+                run.tier_four = Some(unlock);
+                let boss = champion(&run);
+                while run.status == RunStatus::InProgress {
+                    let opp = opponent(&run, &boss);
+                    let round = run.round;
+                    let attempt = run.r8_attempts;
+                    let lives = run.lives;
+                    let iv = |id: &str| run.catalog.card(id).unwrap().tier == GridTier::IV;
+                    let offers = run.shop.iter().flatten().filter(|o| iv(&o.card_id)).count();
+                    let mut tele = ShopTelemetry::default();
+                    let roster = |r: &GridRunState| {
+                        let mut cards: Vec<_> = r
+                            .grid
+                            .iter()
+                            .flatten()
+                            .map(|o| (o.card_id.clone(), o.is_golden()))
+                            .collect();
+                        cards.sort();
+                        cards
+                    };
+                    let before = roster(&run);
+                    // Counterfactual only. Never feed an opponent or result into shopping.
+                    let unchanged=simulate(&run.catalog,&run.to_battle_input(),&opp.board).outcome;
+                    bot_take_shop_turn(&mut run, arch, Some(&boss.board.slots), &mut tele);
+                    assert!(run.bench.iter().all(Option::is_none));
+                    run.check_bag_conservation().unwrap();
+                    let after = roster(&run);
+                    let top: Vec<_> = after
+                        .iter()
+                        .filter(|(id, _)| run.catalog.card(id).unwrap().tier == GridTier::IV)
+                        .collect();
+                    let distinct = top
+                        .iter()
+                        .map(|x| &x.0)
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len();
+                    let trace = run.fight(&opp.board);
+                    run.finish_battle_to_next_shop(trace.outcome);
+                    println!(
+                        "{seed},{},{length},{round},{attempt},{lives},{offers},{},{},{distinct},{},{},{},{},{:?},{:?},{},{unchanged:?},{}",
+                        arch.name(),
+                        top.len(),
+                        top.iter().filter(|o| o.1).count(),
+                        before != after,
+                        tele.buys,
+                        tele.sells,
+                        trace.frames.len(),
+                        trace.outcome,
+                        run.status,
+                        boss.board.slots[6].as_ref().unwrap().card_id,
+                        top.iter().map(|x|x.0.as_str()).collect::<Vec<_>>().join("|")
+                    );
+                }
+            }
+        }
+    }
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
+    if env::args().nth(1).as_deref() == Some("--campaign") {
+        let unlock = env::args()
+            .nth(3)
+            .map(|s| s.parse().expect("expected unlock round"))
+            .unwrap_or(arena_of_ideas::campaign::TIER_IV_ROUND);
+        assert!(matches!(unlock, 7 | 8));
+        return compare_campaigns(
+            env::args()
+                .nth(2)
+                .map(|s| s.parse().expect("expected seed count"))
+                .unwrap_or(300),
+            unlock,
+        );
+    }
+
     let opts = match parse_args() {
         Ok(o) => o,
         Err(e) => {

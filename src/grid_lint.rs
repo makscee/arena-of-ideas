@@ -230,6 +230,7 @@ pub const fn static_tier_budget_caps(tier: GridTier) -> (i32, i32) {
         GridTier::I => (15, 34),
         GridTier::II => (20, 42),
         GridTier::III => (26, 52),
+        GridTier::IV => (32, 64),
     }
 }
 

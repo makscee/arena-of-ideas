@@ -56,6 +56,7 @@ pub enum GridTier {
     I,
     II,
     III,
+    IV,
 }
 
 impl GridTier {
@@ -64,6 +65,7 @@ impl GridTier {
             GridTier::I => 1,
             GridTier::II => 2,
             GridTier::III => 3,
+            GridTier::IV => 4,
         }
     }
 
@@ -72,6 +74,7 @@ impl GridTier {
             GridTier::I => "I",
             GridTier::II => "II",
             GridTier::III => "III",
+            GridTier::IV => "IV",
         }
     }
 }
@@ -429,6 +432,173 @@ impl GridCatalog {
     }
 }
 
+impl GridCatalog {
+    /// Reveal-based versions of the five gallery capstones. The legacy daily
+    /// catalog stays fixed so existing match records remain reproducible.
+    pub fn campaign() -> Self {
+        use Condition::*;
+        use GridColor::*;
+        use PlayerTarget::*;
+        use Primitive::*;
+        use Scalar::*;
+        use SlotTarget::*;
+        use Target::*;
+        use Trigger::*;
+        let mut catalog = Self::starter();
+        let clause = |p, t, s| EffectClause::new(OnReveal, Always, p, t, Const(s));
+        let shield = |v| clause(GainShield, Player(Controller), v);
+        let hit = |v| clause(DealDamage, Player(Foe), v);
+        let heal = |v| clause(Heal, Player(Controller), v);
+        let echo = || clause(SetNextEcho, Player(Controller), 1);
+        for card in &mut catalog.cards {
+            match card.id.as_str() {
+                "cinder" => {
+                    card.base_copy = "Deal 3. If first in battle, Echo your next card.".into();
+                    card.golden_copy =
+                        "Deal 7. If first, gain 5 Shield and Echo your next card.".into();
+                    let opening = EffectClause::new(
+                        OnReveal,
+                        IsOpeningPair,
+                        SetNextEcho,
+                        Player(Controller),
+                        Const(1),
+                    );
+                    card.base_clauses = vec![hit(3), opening.clone()];
+                    card.golden_clauses = vec![
+                        hit(7),
+                        opening,
+                        EffectClause::new(
+                            OnReveal,
+                            IsOpeningPair,
+                            GainShield,
+                            Player(Controller),
+                            Const(5),
+                        ),
+                    ];
+                }
+                "thorn_wall" => {
+                    card.base_copy = "Gain 5 Shield. Reflect half the next hit of 6+.".into();
+                    card.golden_copy = "Gain 10 Shield. Reflect the next hit of 6+ in full.".into();
+                    card.base_clauses = vec![
+                        shield(5),
+                        clause(GrantReflect { full: false }, Player(Controller), 1),
+                    ];
+                    card.golden_clauses = vec![
+                        shield(10),
+                        clause(GrantReflect { full: true }, Player(Controller), 1),
+                    ];
+                }
+                "inquisitor" => {
+                    card.base_copy = "Break column Wards. Strip 6 Shield. Deal 5.".into();
+                    card.base_clauses = vec![
+                        clause(BreakWard, Slot(OppositeColumn), 1),
+                        clause(StripShield, Player(Foe), 6),
+                        hit(5),
+                    ];
+                }
+                _ => {}
+            }
+        }
+        let mut add = |id: &str, name: &str, color, base: &str, gold: &str, b, g| {
+            catalog.cards.push(grid_card(
+                id,
+                name,
+                GridTier::IV,
+                color,
+                false,
+                Some(id),
+                CardTags::default(),
+                base,
+                gold,
+                b,
+                g,
+            ))
+        };
+        add(
+            "guardian_angel",
+            "Guardian Angel",
+            Solar,
+            "Gain 8 Shield. Ward neighbors. Heal 5.",
+            "Gain 13 Shield. Ward row and column. Heal 9.",
+            vec![
+                shield(8),
+                clause(GrantWard, Slot(AdjacentAllies), 1),
+                heal(5),
+            ],
+            vec![
+                shield(13),
+                clause(GrantWard, Slot(RowAndColumn), 1),
+                heal(9),
+            ],
+        );
+        add(
+            "ragnarok",
+            "Ragnarok",
+            Crimson,
+            "Strip 5 Shield. Deal 7. Echo your next card.",
+            "Strip 10 Shield. Deal 12. Echo your next card.",
+            vec![clause(StripShield, Player(Foe), 5), hit(7), echo()],
+            vec![clause(StripShield, Player(Foe), 10), hit(12), echo()],
+        );
+        add(
+            "time_spiral",
+            "Time Spiral",
+            Cobalt,
+            "Turn 2 revealed neighbors face-down. Gain 7 Shield.",
+            "Turn revealed neighbors face-down. Gain 12 Shield.",
+            vec![
+                clause(FlipFaceDown, Slot(RevealedAdjacent(2)), 1),
+                shield(7),
+            ],
+            vec![
+                clause(FlipFaceDown, Slot(RevealedAdjacent(4)), 1),
+                shield(12),
+            ],
+        );
+        let transfer = EffectClause::new(
+            OnReveal,
+            Always,
+            TransferPoison,
+            Player(Foe),
+            CleansedPoison { base: 0, step: 1 },
+        );
+        let spring = |hp, n| {
+            vec![
+                heal(hp),
+                clause(CleansePoison, Player(Controller), 99),
+                transfer.clone(),
+                clause(ApplyPoison, Player(Foe), n),
+            ]
+        };
+        add(
+            "eternal_spring",
+            "Eternal Spring",
+            Emerald,
+            "Heal 7. Cleanse. Send half cleared Poison plus 4.",
+            "Heal 12. Cleanse. Send half cleared Poison plus 7.",
+            spring(7, 4),
+            spring(12, 7),
+        );
+        let choir = |n, d| {
+            vec![
+                hit(d),
+                clause(Resurrect, Slot(EmptySlotsGridOrder(n)), i32::from(n)),
+                clause(SummonToken { warded: true }, Slot(EmptyAdjacent), 3),
+            ]
+        };
+        add(
+            "death_choir",
+            "Death Choir",
+            Violet,
+            "Deal 6. Revive 2. Fill empty neighbors with Warded Skeletons.",
+            "Deal 10. Revive 3. Fill empty neighbors with Warded Skeletons.",
+            choir(2, 6),
+            choir(3, 10),
+        );
+        catalog
+    }
+}
+
 /// Token ID used by `SummonToken` (`Skeleton`).
 pub const SKELETON_TOKEN_ID: &str = "skeleton";
 
@@ -587,7 +757,7 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             Some("archer"),
             CardTags::default(),
-            "4 damage. Corners deal 6 instead.",
+            "Deal 4 damage, or 6 in a corner instead.",
             "9 damage. Corners deal 13 instead & grant Ward.",
             vec![
                 EffectClause::new(OnReveal, Condition::not(InCorner), DealDamage, Player(Foe), Const(4)),
@@ -629,7 +799,7 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             Some("vampire"),
             CardTags::default(),
-            "Deal 2 & heal 2. Against 0 Shield: 3 & 3 instead.",
+            "Deal 2 and heal 2. Foe starts unshielded: 3 each instead.",
             "Steal 4 Shield; deal 5 & heal 5 (0 Shield: 7 & 6 instead).",
             vec![
                 EffectClause::new(OnReveal, Condition::not(EnemyZeroShield), DealDamage, Player(Foe), Const(2)),
@@ -706,8 +876,8 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             Some("hexer"),
             CardTags::default(),
-            "Face-down: block hostile & deal 7. Reveal: +5 Shield & 2 dmg.",
-            "Block hostile & deal 12, re-hide once. Reveal: +9 Shield & 5 dmg.",
+            "Hidden: block enemy targeting. Hit 7. Reveal: +5 Shield, hit 2.",
+            "Hidden: counter for 12. Re-hide once. Reveal: +9 Shield, hit 5.",
             vec![
                 EffectClause::new(
                     OnHostileTargetWhileFaceDown,
@@ -771,7 +941,7 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             Some("squire"),
             CardTags::default(),
-            "Flip card above face-down. +2 Shield.",
+            "Turn the card above face-down. Gain 2 Shield.",
             "Turn 2 revealed neighbors face-down. +6 Shield.",
             vec![
                 EffectClause::new(OnReveal, Always, FlipFaceDown, Slot(Above), Const(1)),
@@ -812,7 +982,7 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             Some("blood_altar"),
             CardTags::default(),
-            "Destroy card below → deal 6 dmg & heal 2.",
+            "Sacrifice the ally below to deal 6 and heal 2.",
             "Destroy below → deal 12, heal 4 & flip above down.",
             vec![
                 EffectClause::new(OnReveal, Always, Destroy, Slot(Below), Const(1)),
@@ -868,7 +1038,7 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             Some("cultist"),
             CardTags::default(),
             "Shop: Destroy below → +3g. Reveal: deal 5 dmg.",
-            "Shop: Destroy below → +3g, +1 copy above. Reveal: 9 dmg.",
+            "Shop: Sacrifice below. +3g, copy above (I–II). Deal 9.",
             vec![
                 EffectClause::new(StartOfShop, Always, DestroyNeighbor, Slot(Below), Const(1)),
                 EffectClause::new(
@@ -911,8 +1081,8 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             Some("wolf"),
             CardTags::default(),
-            "1st Reveal: Swap opposite (face-down). Else: +1 Poison self.",
-            "1st: Swap opposite (pierces Ward), +1 Poison. Else: +3 self.",
+            "First time: swap with opposite. Later: poison your side 1.",
+            "Swap through Ward. Poison foe 1. Later: poison own side 3.",
             vec![
                 EffectClause::new(OnReveal, FirstRevealOfCard, SwapOpposite, Slot(Opposite), Const(1)),
                 EffectClause::new(
@@ -979,8 +1149,8 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             Some("witch"),
             CardTags::default(),
-            "Seal opposite card & +4 Shield (if Revealed, deal 6 dmg).",
-            "Pierce & steal Ward. Seal opposite. +7 Shield (else 10).",
+            "Gain 4 Shield. Seal opposite. Already revealed: deal 6.",
+            "+7 Shield. Steal Ward. Seal opposite. Empty or revealed: deal 10.",
             vec![
                 EffectClause::new(OnReveal, Always, Seal, Slot(Opposite), Const(1)),
                 EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(4)),
@@ -1004,7 +1174,7 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             true,
             Some("apprentice"),
             CardTags::default(),
-            "Shop: Become copy of card above. Reveal: deal 1 dmg.",
+            "Next shop: Copy the card above. Reveal: deal 1 dmg.",
             "Shop: Become Golden copy of card above. Reveal: deal 4 dmg.",
             vec![
                 EffectClause::new(
@@ -1084,8 +1254,8 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             false,
             Some("dual_wielder"),
             CardTags::default(),
-            "After this reveal, re-flip the card on the left.",
-            "After this reveal, re-flip all neighbors.",
+            "Immediately reveal the card on your left again.",
+            "Immediately reveal all neighbors again.",
             vec![EffectClause::new(
                 OnReveal,
                 Always,
@@ -1154,7 +1324,7 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
                 no_copy: false,
                 no_resurrect: true,
             },
-            "+5 Shield & 3 damage. Revive the last destroyed card nearby.",
+            "+5 Shield & 3 damage. Revive the last ally in an empty neighbor.",
             "+10 Shield & 6 dmg. Resurrect up to 3 destroyed cards.",
             vec![
                 EffectClause::new(OnReveal, Always, GainShield, Player(Controller), Const(5)),
@@ -1297,7 +1467,7 @@ pub fn starter_grid_cards() -> Vec<GridCardDef> {
             Some("enchanter"),
             CardTags::default(),
             "Break column Wards. Seal opposite. Strip 4 Shield. Deal 4.",
-            "Break column Wards. Seal 2. Strip all Shield. Deal 7.",
+            "Break column Wards. Seal opposite + neighbor. Strip Shield. Hit 7.",
             vec![
                 EffectClause::new(OnReveal, Always, DealDamage, Player(Foe), Const(4)),
                 EffectClause::new(OnReveal, Always, StripShield, Player(Foe), Const(4)),

@@ -281,7 +281,24 @@ impl GridTableState {
         }
         let lethal = matches!(q.current().kind, DamageDealt { .. } | PoisonTicked { .. })
             && q.frame.vitals.iter().any(|v| v.hp <= 0);
-        if q.elapsed >= if lethal { 1.35 } else { 0.94 } {
+        let setup = matches!(
+            q.current().kind,
+            WardGranted { .. }
+                | WardBroken
+                | EchoArmed
+                | EchoQueued { .. }
+                | ReflectGranted { .. }
+                | TokenSummoned { .. }
+        );
+        if q.elapsed
+            >= if lethal {
+                1.35
+            } else if setup {
+                0.70
+            } else {
+                0.94
+            }
+        {
             let previous = q.events.pop_front().unwrap();
             q.overflow = matches!(previous.kind,DamageDealt{shield_absorbed:n,..} if n>0)
                 && q.events.front().is_some_and(|e| {

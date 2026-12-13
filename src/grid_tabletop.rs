@@ -27,10 +27,7 @@ use bevy::{
 };
 
 use arena_of_ideas::{
-    async_pvp::{
-        ChampionRecord, DEFAULT_POOL_VERSION, DEFAULT_TABLETOP_DAY_KEY, TabletopOpponent,
-        tabletop_opponent_for_round, tabletop_pinned_champion,
-    },
+    async_pvp::{ChampionRecord, TabletopOpponent},
     battle_playback::{
         OriginalLineupCard, StatusEffectGroup, StatusEffectKind as EffectKind, VitalsView,
         inspect_card_in_battle, revealed_copies, settle_once, snapshot_player_lineup,
@@ -61,7 +58,7 @@ use crate::{
         BattleFrame, BattleOutcome, BattleTrace, BeatOrigin, CardFaceState, EventTarget, FrameKind,
         GRID_SLOTS, GridBoardInput, GridSlotInput, ReflectKind, Side, simulate, slot_name,
     },
-    grid_run::{BUY_COST, GridRunState, MAX_ROUNDS, OwnedCard, OwnedSlot, RunStatus, ShopOffer},
+    grid_run::{BUY_COST, GridRunState, OwnedCard, OwnedSlot, RunStatus, ShopOffer},
     layout::{CAM_Z, DESIGN_H, DESIGN_W, PX_PER_UNIT, fit_fov, fit_scale, to_world_at},
     materials::{CardSurfaceMaterial, DeskMaterial, ShadowMaterial, SocketMaterial},
     table::{
@@ -114,7 +111,7 @@ pub(crate) const POISON_GREEN: Color = Color::srgb(0.694, 0.914, 0.471); // #b1e
 pub const DEFAULT_TABLETOP_SEED: u64 = 0xA2E4_0053;
 
 #[derive(Resource, Debug, Clone, Copy)]
-pub struct TabletopSeed(pub u64);
+pub struct TabletopSeed(pub u64, pub u32);
 
 #[derive(Resource, Debug, Clone)]
 pub struct GridWalkConfig {
@@ -295,6 +292,7 @@ pub(crate) struct GridTableState {
     pub autoplay: bool,
     pub speed: PlaybackSpeed,
     pub autoplay_timer: f32,
+    pub pause_after: Option<usize>,
     pub sequence: Option<action::Sequence>,
     pub reduced_motion: bool,
     pub order: bool,
@@ -325,40 +323,30 @@ impl GridTableState {
     pub fn turning(&self) -> bool {
         !self.flips.is_empty()
     }
-    fn new_run_parts(seed: u64) -> (GridRunState, ChampionRecord, TabletopOpponent) {
-        let run = GridRunState::new(GridCatalog::starter(), seed);
-        let champion =
-            tabletop_pinned_champion(&run.catalog, DEFAULT_POOL_VERSION, DEFAULT_TABLETOP_DAY_KEY);
-        let opponent = tabletop_opponent_for_round(
-            &run.catalog,
-            DEFAULT_POOL_VERSION,
-            run.round,
-            run.rng_state,
-            &champion,
-        );
+    fn new_run_parts(seed: u64, rounds: u32) -> (GridRunState, ChampionRecord, TabletopOpponent) {
+        let run = arena_of_ideas::campaign::campaign(seed, rounds);
+        let champion = arena_of_ideas::campaign::champion(&run);
+        let opponent = arena_of_ideas::campaign::opponent(&run, &champion);
         (run, champion, opponent)
     }
 
     fn assign_round_opponent(&mut self) {
-        let opp = tabletop_opponent_for_round(
-            &self.run.catalog,
-            DEFAULT_POOL_VERSION,
-            self.run.round,
-            self.run.rng_state,
-            &self.champion_record,
-        );
+        let opp = arena_of_ideas::campaign::opponent(&self.run, &self.champion_record);
         self.enemy_board = opp.board.clone();
         self.enemy_opponent = opp;
     }
 
     fn reset_run_for_seed(&mut self, seed: u64) {
+        self.status_banner.clear();
+        self.hovered_grid = None;
+        self.pause_after = None;
         self.undo_sale = None;
         self.notice_time = 0.;
         self.change_time = 0.;
         self.practice = false;
         self.sequence = None;
         self.autoplay_timer = 0.;
-        let (run, champion, opponent) = Self::new_run_parts(seed);
+        let (run, champion, opponent) = Self::new_run_parts(seed, self.run.final_round);
         self.run = run;
         self.champion_board = champion.board.slots.clone();
         self.champion_record = champion;
@@ -413,6 +401,10 @@ impl GridTableState {
         if clamped != self.frame_idx {
             self.prev_frame_idx = Some(self.frame_idx);
             self.frame_idx = clamped;
+            if self.pause_after == Some(clamped) {
+                self.autoplay = false;
+                self.pause_after = None;
+            }
             self.reached_frame_idx = self.reached_frame_idx.max(clamped);
             self.detail_modal = None;
             self.dirty = true;
@@ -444,6 +436,16 @@ impl GridTableState {
         })
     }
 
+    fn undo_trade(&mut self) {
+        if let Some(old) = self.undo_sale.take() {
+            self.run = old;
+            self.selected_shop_slot = None;
+            self.gild_flash = None;
+            self.status_banner.clear();
+            self.dirty = true;
+        }
+    }
+
     fn shop_action(&mut self, action: GridButton) {
         if self.phase != TablePhase::Prep
             || self.run.status != RunStatus::InProgress
@@ -452,12 +454,7 @@ impl GridTableState {
         {
             return;
         }
-        if matches!(
-            action,
-            GridButton::Fight | GridButton::Reroll | GridButton::ToggleFreezeShop
-        ) {
-            self.undo_sale = None;
-        }
+
         self.notice_time = 2.;
         self.change_time = 0.;
         match action {
@@ -465,15 +462,18 @@ impl GridTableState {
                 self.champion_inspect = !self.champion_inspect;
                 self.selected_shop_slot = None;
                 self.sell_banner_forced = false;
-                self.status_banner = "Returned to The Merchant.".into();
+                self.status_banner.clear();
             }
             GridButton::Fight if self.run.grid.iter().all(Option::is_none) => {
                 self.status_banner = "Choose a card and place it on your board first.".into()
             }
-            GridButton::Fight if self.champion_inspect && self.run.round < 8 => {
+            GridButton::Fight if self.champion_inspect && self.run.round < self.run.final_round => {
                 self.shop_action(GridButton::ToggleChampion)
             }
-            GridButton::Fight => self.start_battle(),
+            GridButton::Fight => {
+                self.undo_sale = None;
+                self.start_battle()
+            }
             _ if self.champion_inspect => return,
             GridButton::NextNotice if !self.run.shop_log.is_empty() => {
                 self.shop_notice = (self.shop_notice + 1) % self.run.shop_log.len();
@@ -487,6 +487,7 @@ impl GridTableState {
                 self.selected_shop_slot = None;
                 self.status_banner = match self.run.reroll_shop() {
                     Ok(()) => {
+                        self.undo_sale = None;
                         self.deal_time = Some(0.);
                         format!(
                             "Fresh cards from The Merchant (−{}g).",
@@ -501,6 +502,7 @@ impl GridTableState {
                     return;
                 };
                 self.selected_shop_slot = None;
+                self.undo_sale = None;
                 self.status_banner = if frozen {
                     "Shop frozen."
                 } else {
@@ -601,7 +603,14 @@ impl GridTableState {
         self.dirty = true;
     }
 
+    fn watch_highlight(&mut self, i: usize) {
+        self.jump_to_beat(i.saturating_sub(1));
+        self.pause_after = Some(i);
+        self.autoplay = true;
+    }
+
     fn jump_to_beat(&mut self, index: usize) {
+        self.pause_after = None;
         if self.phase != TablePhase::Battle || index > self.reached_frame_idx {
             return;
         }
@@ -689,11 +698,12 @@ impl GridTableState {
         self.autoplay_timer = 0.;
         let enemy = self.enemy_board.clone();
         self.original_lineup = snapshot_player_lineup(&self.run);
-        self.is_champion_battle = self.run.round == MAX_ROUNDS;
+        self.is_champion_battle = self.run.round == self.run.final_round;
         let trace = self.run.fight(&enemy);
         self.begin_trace(trace);
     }
     fn begin_trace(&mut self, trace: BattleTrace) {
+        self.pause_after = None;
         self.practice = false;
         self.log_detail = None;
         self.change_time = 0.;
@@ -792,6 +802,7 @@ impl GridTableState {
     }
 
     fn skip_to_verdict(&mut self) {
+        self.pause_after = None;
         self.sequence = None;
         self.autoplay_timer = 0.;
         self.dirty = true;
@@ -986,6 +997,9 @@ pub(crate) enum GridButton {
     LogPageNewer,
     LogPageOlder,
     NewRun,
+    Length(u32),
+    ReplaySeed,
+    Highlight(usize),
 }
 
 #[derive(Resource)]
@@ -1066,8 +1080,9 @@ pub(crate) fn flip_y_angle_and_second_half(t_norm: f32) -> (f32, bool) {
 pub(crate) fn unlocked_tier_label(round: u32) -> &'static str {
     match round {
         1..=2 => "TIER I",
-        3..=5 => "TIER I–II",
-        _ => "TIER I–III",
+        3..=5 => "TIER II",
+        6 => "TIER III",
+        _ => "TIER IV",
     }
 }
 
@@ -1313,7 +1328,12 @@ pub(crate) fn setup_grid_tabletop(
         .or_else(|| opening_cfg.as_ref().map(|c| c.seed))
         .or_else(|| seed_cfg.as_ref().map(|c| c.0))
         .unwrap_or(DEFAULT_TABLETOP_SEED);
-    let (run, champion_record, enemy_opponent) = GridTableState::new_run_parts(seed);
+    let (run, champion_record, enemy_opponent) = GridTableState::new_run_parts(
+        seed,
+        seed_cfg
+            .as_ref()
+            .map_or(arena_of_ideas::campaign::DEFAULT_ROUNDS, |c| c.1),
+    );
     let champion_board = champion_record.board.slots.clone();
     let enemy_board = enemy_opponent.board.clone();
 
@@ -1339,6 +1359,7 @@ pub(crate) fn setup_grid_tabletop(
         autoplay: false,
         speed: PlaybackSpeed::Normal,
         autoplay_timer: 0.0,
+        pause_after: None,
         sequence: None,
         reduced_motion: false,
         order: false,
@@ -1533,14 +1554,22 @@ fn handle_grid_buttons(
         if state.verdict_open
             && !matches!(
                 btn,
-                GridButton::ToggleVerdict | GridButton::ContinueAfterBattle
+                GridButton::ToggleVerdict
+                    | GridButton::Highlight(_)
+                    | GridButton::ContinueAfterBattle
             )
         {
             continue;
         }
         if state.phase == TablePhase::Prep
             && state.run.status != RunStatus::InProgress
-            && !matches!(btn, GridButton::NewRun | GridButton::FinalReview)
+            && !matches!(
+                btn,
+                GridButton::NewRun
+                    | GridButton::ReplaySeed
+                    | GridButton::Length(_)
+                    | GridButton::FinalReview
+            )
         {
             continue;
         }
@@ -1577,14 +1606,7 @@ fn handle_grid_buttons(
                 state.order = !state.order;
                 state.dirty = true;
             }
-            GridButton::UndoSale => {
-                if let Some(old) = state.undo_sale.take() {
-                    state.run = old;
-                    state.selected_shop_slot = None;
-                    state.status_banner.clear();
-                    state.dirty = true;
-                }
-            }
+            GridButton::UndoSale => state.undo_trade(),
             GridButton::Codex => {}
             GridButton::ToggleChampion
             | GridButton::Reroll
@@ -1670,10 +1692,29 @@ fn handle_grid_buttons(
             GridButton::ToggleFullLog => state.toggle_log(),
             GridButton::LogPageNewer => state.scroll_log(-(LOG_ROWS_PER_PAGE as isize)),
             GridButton::LogPageOlder => state.scroll_log(LOG_ROWS_PER_PAGE as isize),
+            GridButton::Length(rounds) => {
+                if state.phase == TablePhase::Prep
+                    && state.run.round == 1
+                    && state.run.grid.iter().all(Option::is_none)
+                    && state.run.gold == 6
+                {
+                    state.run.final_round = rounds;
+                    state.champion_record = arena_of_ideas::campaign::champion(&state.run);
+                    state.champion_board = state.champion_record.board.slots.clone();
+                    state.dirty = true;
+                } else if state.run.status != RunStatus::InProgress {
+                    state.run.final_round = rounds;
+                    state.reset_run_for_seed(arena_of_ideas::campaign::fresh_seed());
+                }
+            }
+            GridButton::ReplaySeed => {
+                let seed = state.run.seed;
+                state.reset_run_for_seed(seed);
+            }
+            GridButton::Highlight(i) => state.watch_highlight(i),
             GridButton::NewRun => {
-                let next_seed = state.run.rng_state.wrapping_add(1);
-                state.reset_run_for_seed(next_seed);
-                state.status_banner = "New 8-Round Run started.".into();
+                state.reset_run_for_seed(arena_of_ideas::campaign::fresh_seed());
+                state.status_banner.clear();
             }
         }
     }
@@ -1913,11 +1954,7 @@ fn handle_pointer_interaction(
                             warded: champ.warded,
                             sealed: false,
                             owned: false,
-                            source_label: format!(
-                                "Today's Champion · {} (#{})",
-                                slot_name(slot),
-                                slot + 1
-                            ),
+                            source_label: format!("Champion · {} (#{})", slot_name(slot), slot + 1),
                         }));
                         state.dirty = true;
                     }
@@ -1981,22 +2018,28 @@ fn handle_pointer_interaction(
 fn apply_shop_move_or_buy(state: &mut GridTableState, src: DragSource, target: OwnedSlot) {
     state.notice_time = 1.6;
     let was_golden = matches!(src, DragSource::Owned(from) if state.run.get_owned(from).is_some_and(OwnedCard::is_golden));
+    let replacement = match src {
+        DragSource::Shop(i) => state.run.replacement(i, target).map(|_| state.run.clone()),
+        _ => None,
+    };
     let result = match src {
-        DragSource::Shop(index) => state.run.buy_to_slot(index, target),
+        DragSource::Shop(index) => state.run.buy_or_replace(index, target),
         DragSource::Owned(from) => state.run.move_or_stack(from, target),
     };
     state.selected_shop_slot = None;
     state.gild_flash = None;
     state.status_banner = match result {
         Ok(dest) => {
-            state.undo_sale = None;
+            state.undo_sale = replacement;
             let card = state.run.get_owned(dest).expect("successful placement");
             let name = state
                 .run
                 .catalog
                 .card(&card.card_id)
                 .map_or("card", |d| d.name.as_str());
-            if !was_golden && card.is_golden() {
+            if state.undo_sale.is_some() {
+                format!("Replaced with {name}  ·  {}g left", state.run.gold)
+            } else if !was_golden && card.is_golden() {
                 if let OwnedSlot::Grid(slot) = dest {
                     state.gild_flash = Some((slot, 0.));
                 }
@@ -2078,11 +2121,10 @@ fn tick_autoplay_and_flips(
         } else if let Some(trace) = &state.battle {
             let end = state.frame_idx + 1 >= trace.frames.len();
             let delay = match trace.frames[state.frame_idx].kind {
-                FrameKind::Start if state.run.round == 1 => 3.2,
-                FrameKind::Start => 1.15,
-                FrameKind::Preview => 1.05,
+                FrameKind::Start => 0.18,
+                FrameKind::Preview => 0.72,
                 _ if end => 1.2,
-                _ => 0.45,
+                _ => 0.25,
             };
             state.autoplay_timer += dt;
             if state.autoplay_timer >= delay {
@@ -2477,8 +2519,44 @@ fn drive_blackletter_walk(
             commands
                 .spawn(Screenshot::primary_window())
                 .observe(save_to_disk(p));
-            runner.step = 15;
+            runner.step = 40;
             runner.wait_frames = 10;
+        }
+        40 => {
+            let h = arena_of_ideas::battle_playback::find_decisive_exchange(
+                &state.run.catalog,
+                state.battle.as_ref().unwrap(),
+                state.is_champion_battle,
+            )
+            .unwrap();
+            state.watch_highlight(h.frame_index);
+            runner.step = 41;
+        }
+        41 => {
+            if state.autoplay {
+                return;
+            }
+            let h = arena_of_ideas::battle_playback::find_decisive_exchange(
+                &state.run.catalog,
+                state.battle.as_ref().unwrap(),
+                state.is_champion_battle,
+            )
+            .unwrap();
+            assert_eq!(state.frame_idx, h.frame_index);
+            assert!(!state.verdict_open && !state.battle_settled);
+            runner.step = 42;
+            runner.wait_frames = 10;
+        }
+        42 => {
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(runner.output_dir.join("highlight.png")));
+            runner.step = 43;
+            runner.wait_frames = 10;
+        }
+        43 => {
+            state.skip_to_verdict();
+            runner.step = 15;
         }
         // 9/9: Continue once into next Shop (verify single settlement!)
         15 => {
@@ -2527,6 +2605,7 @@ fn drive_blackletter_walk(
 // ---------------------------------------------------------------------------
 
 fn drive_grid_walk(
+    mut window: Single<&mut Window>,
     mut commands: Commands,
     mut runner: ResMut<GridWalkRunner>,
     mut state: ResMut<GridTableState>,
@@ -2542,7 +2621,7 @@ fn drive_grid_walk(
     }
 
     if runner.playback_focus {
-        drive_playback_walk(&mut commands, &mut runner, &mut state);
+        drive_playback_walk(&mut commands, &mut runner, &mut state, &mut window);
         return;
     }
 
@@ -2707,7 +2786,7 @@ fn drive_grid_walk(
             assert_eq!(refund, 2);
             assert_eq!(state.run.gold, gold_before + 2);
             state.champion_inspect = true;
-            state.status_banner = "Walk 4/8: Today's Champion Inspect".into();
+            state.status_banner = "Walk 4/8: Champion Inspect".into();
             state.dirty = true;
             runner.step = 7;
             runner.wait_frames = 14;
@@ -2831,7 +2910,7 @@ fn drive_grid_walk(
             runner.wait_frames = 12;
         }
         16 => {
-            state.run.round = MAX_ROUNDS;
+            state.run.round = state.run.final_round;
             state.run.lives = 3;
             state.run.gold = 3;
             state.run.r8_attempts = 0;
@@ -2893,6 +2972,7 @@ fn drive_playback_walk(
     commands: &mut Commands,
     runner: &mut GridWalkRunner,
     state: &mut GridTableState,
+    window: &mut Window,
 ) {
     match runner.step {
         90 => {
@@ -2931,6 +3011,7 @@ fn drive_playback_walk(
         96 => {
             state.detail_modal = None;
             state.selected_shop_slot = Some(DragSource::Owned(OwnedSlot::Grid(6)));
+            codex::point(window, shop_board_slot_center(Side::You, 4));
             state.dirty = true;
             runner.step = 92;
             runner.wait_frames = 12;
@@ -2939,8 +3020,51 @@ fn drive_playback_walk(
             commands
                 .spawn(Screenshot::primary_window())
                 .observe(save_to_disk(runner.output_dir.join("placement.png")));
-            runner.step = 2;
+            runner.step = 97;
+            runner.wait_frames = 10;
+        }
+        97 => {
+            let index = state
+                .run
+                .shop
+                .iter()
+                .position(|o| {
+                    o.as_ref().is_some_and(|o| {
+                        state.run.catalog.card(&o.card_id).unwrap().tier
+                            == crate::grid_cards::GridTier::IV
+                    })
+                })
+                .unwrap();
+            state.selected_shop_slot = Some(DragSource::Shop(index));
+            state.dirty = true;
+            runner.step = 98;
             runner.wait_frames = 12;
+        }
+        98 => {
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(runner.output_dir.join("replace.png")));
+            runner.step = 101;
+            runner.wait_frames = 10;
+        }
+        101 => {
+            apply_shop_move_or_buy(state, state.selected_shop_slot.unwrap(), OwnedSlot::Grid(4));
+            assert!(state.undo_sale.is_some());
+            runner.step = 102;
+            runner.wait_frames = 12;
+        }
+        102 => {
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(runner.output_dir.join("undo.png")));
+            runner.step = 103;
+            runner.wait_frames = 10;
+        }
+        103 => {
+            state.undo_trade();
+            assert_eq!(state.run.grid[4].as_ref().unwrap().card_id, "witch");
+            runner.step = 2;
+            runner.wait_frames = 10;
         }
         100 => {
             if state.verdict_open {
@@ -2963,7 +3087,8 @@ fn drive_playback_walk(
             }
         }
         0 => {
-            state.run.round = MAX_ROUNDS;
+            state.run.round = state.run.final_round;
+            state.run.roll_shop();
             state.run.lives = 3;
             state.run.gold = 3;
             let entries: [(usize, &str, u8, bool); 9] = [
@@ -2987,7 +3112,7 @@ fn drive_playback_walk(
             }
             state.enemy_board = playback_reproducer_champion_board();
             state.champion_board = state.enemy_board.clone();
-            state.status_banner = "Round 8 Prep — ready to Fight Today's Champion".into();
+            state.status_banner = "Ready to fight the Champion".into();
             state.dirty = true;
             runner.step = 1;
             runner.wait_frames = 14;
@@ -3480,7 +3605,7 @@ fn reconcile_grid_scene(
             }
 
             if state.champion_inspect {
-                // Mirrored Right 3×3: Today's Champion
+                // Mirrored Right 3×3: Champion
                 for slot in 0..GRID_SLOTS {
                     let c = shop_board_slot_center(Side::Enemy, slot);
                     let hl = if state.hovered_grid == Some((Side::Enemy, slot)) {
@@ -4272,7 +4397,7 @@ mod tests {
 
     #[test]
     fn rewind_restores_exact_state_without_mutating_run_or_rng() {
-        let (mut run, champion_record, enemy_opponent) = GridTableState::new_run_parts(0x53);
+        let (mut run, champion_record, enemy_opponent) = GridTableState::new_run_parts(0x53, 8);
         run.gold = 20;
         run.shop = vec![
             Some(ShopOffer {
@@ -4316,6 +4441,7 @@ mod tests {
             autoplay: false,
             speed: PlaybackSpeed::Normal,
             autoplay_timer: 0.0,
+            pause_after: None,
             sequence: None,
             reduced_motion: false,
             order: false,
@@ -4384,9 +4510,24 @@ mod tests {
         assert_eq!(ts.phase, TablePhase::Prep);
     }
 
+    #[test]
+    fn undo_replacement_restores_offer_gold_board_and_bag() {
+        let mut state = shop_fixture();
+        let target = OwnedSlot::Grid(0);
+        state.run.buy_to_slot(0, target).unwrap();
+        let before = state.run.clone();
+        apply_shop_move_or_buy(&mut state, DragSource::Shop(1), target);
+        assert_ne!(before.grid, state.run.grid);
+        state.undo_trade();
+        assert_eq!(before.grid, state.run.grid);
+        assert_eq!(before.shop, state.run.shop);
+        assert_eq!(before.gold, state.run.gold);
+        assert_eq!(before.bag, state.run.bag);
+        assert_eq!(before.rng_state, state.run.rng_state);
+    }
     fn shop_fixture() -> GridTableState {
         let (run, champion_record, enemy_opponent) =
-            GridTableState::new_run_parts(DEFAULT_TABLETOP_SEED);
+            GridTableState::new_run_parts(DEFAULT_TABLETOP_SEED, 8);
         GridTableState {
             run,
             phase: TablePhase::Prep,
@@ -4409,6 +4550,7 @@ mod tests {
             autoplay: false,
             speed: PlaybackSpeed::Normal,
             autoplay_timer: 0.0,
+            pause_after: None,
             sequence: None,
             reduced_motion: false,
             order: false,

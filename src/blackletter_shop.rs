@@ -2,9 +2,9 @@
 //!
 //! Preparation and shop layout:
 //! - Left (`42.1%`): `Your Board` 3×3 grid (`244×303px` cards at `1920×1080`, `240:298` aspect)
-//! - Center (`15.8%`): Vertical brass `aside` spine (brass rules + center diamonds, Round dial,
+//! - Center (`15.8%`): Vertical brass `aside` spine (brass rules + center diamonds, round and length selector,
 //!   Lives hearts, Gold coin + amount, `Fight` CTA, `Champion` preview toggle)
-//! - Right (`42.1%`): `The Merchant` `3+2` grid (4 cards R1–R2, 5 cards R3+), `Reroll 1g` +
+//! - Right (`42.1%`): `The Merchant` `2×2 / 3+2` grid (4 cards R1–R2, 5 cards R3+), `Reroll 1g` +
 //!   whole-shop `Freeze shop` buttons, contextual notice + action buttons, drag-only Sell drop zone.
 //!   No Reserve Bench placement is rendered in the Shop UI.
 
@@ -14,8 +14,8 @@ use crate::{
     card_ui::CardFonts,
     grid_combat::Side,
     grid_run::{
-        BUY_COST, MAX_GOLD_CARRYOVER, MAX_ROUNDS, OwnedSlot, R8_MAX_ATTEMPTS, R8_RETRY_STIPEND,
-        REROLL_COST, RunStatus,
+        BUY_COST, MAX_GOLD_CARRYOVER, OwnedSlot, R8_MAX_ATTEMPTS, R8_RETRY_STIPEND, REROLL_COST,
+        RunStatus,
     },
     grid_tabletop::{
         BRASS, BRASS_DIM, BRASS_HI, CRIMSON, CRIMSON_LIFE, DARK_INDIGO_BTN, DARK_INDIGO_PANEL,
@@ -93,7 +93,9 @@ pub(crate) fn shop_board_slot_center(side: Side, slot: usize) -> Vec2 {
 /// Design-space center `(x, y)` of merchant offer `idx` (`0..total`, 4 on R1–R2, 5 on R3+).
 pub(crate) fn shop_offer_slot_center(idx: usize, total_slots: usize) -> Vec2 {
     let row2_count = total_slots.saturating_sub(3).clamp(1, 2);
-    let (row, col, count) = if idx < 3 {
+    let (row, col, count) = if total_slots == 4 {
+        (idx / 2, idx % 2, 2)
+    } else if idx < 3 {
         (0, idx, total_slots.clamp(1, 3))
     } else {
         (1, idx - 3, row2_count)
@@ -246,55 +248,17 @@ fn spawn_vertical_brass_rule(
         });
 }
 
-fn astrolabe(dial: &mut ChildSpawnerCommands) {
-    dial.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            width: px(122),
-            height: px(122),
-            border_radius: BorderRadius::MAX,
-            border: UiRect::all(px(1.5)),
-            ..default()
-        },
-        BorderColor::all(BRASS_DIM),
-    ));
-    for i in 0..48 {
-        let angle = i as f32 * std::f32::consts::TAU / 48.;
-        let (sin, cos) = angle.sin_cos();
-        let major = i % 4 == 0;
-        let h = if major { 12. } else { 6. };
-        dial.spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(74.5 + sin * 68.),
-                top: px(75.5 - cos * 68. - h * 0.5),
-                width: px(2),
-                height: px(h),
-                ..default()
-            },
-            UiTransform::from_rotation(Rot2::radians(angle)),
-            BackgroundColor(if major { BRASS_HI } else { BRASS_DIM }),
-        ));
-        if i % 12 == 0 {
-            dial.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(70.5 + sin * 77.),
-                    top: px(70.5 - cos * 77.),
-                    width: px(10),
-                    height: px(10),
-                    ..default()
-                },
-                UiTransform::from_rotation(Rot2::degrees(45.)),
-                BackgroundColor(BRASS_HI),
-            ));
-        }
-    }
-}
-
 fn shop_message(state: &GridTableState, message: &str) -> String {
     // Engine messages use zero-based slots and catalog ids. Keep the actual outcome.
-    let mut text = message.to_owned();
+    let mut text = message
+        .replace("Shop slot", "Board slot")
+        .replace("granted next-battle Ward to slot", "gave Ward to slot")
+        .replace(" (fizzled)", "");
+    if let Some((effect, detail)) = text.rsplit_once(" (")
+        && (detail.starts_with("returned ") || detail.ends_with(" synthetic)."))
+    {
+        text = format!("{effect}.");
+    }
     for i in 0..state.run.grid.len() {
         text = text.replace(&format!("slot {i}"), &format!("slot #{}", i + 1));
     }
@@ -365,13 +329,21 @@ pub(crate) fn shop_highlights(ov: &mut ChildSpawnerCommands, state: &GridTableSt
     for (slot, card) in state.run.grid.iter().enumerate() {
         let center = shop_board_slot_center(Side::You, slot);
         let selected = source == Some(DragSource::Owned(OwnedSlot::Grid(slot)));
+        if selected {
+            ov.spawn((
+                outline(center, 5.),
+                BorderColor::all(ICE_TEXT),
+                GlobalZIndex(14),
+                Pickable::IGNORE,
+            ));
+        }
         if !selected
             && card
                 .as_ref()
                 .is_some_and(|c| !c.is_golden() && matching == Some(c.card_id.as_str()))
         {
             ov.spawn((
-                outline(center, 4.),
+                outline(center, 2.),
                 BorderColor::all(BRASS_HI),
                 GlobalZIndex(11),
                 Pickable::IGNORE,
@@ -433,7 +405,7 @@ pub(crate) fn spawn_shop_shell(root: &mut ChildSpawnerCommands, fonts: &CardFont
             Some(ShopRightTitleText),
         );
 
-        // Center Spine (`aside`, 15.8%): vertical brass rules, Round dial, Lives, Gold, Fight, Champion
+        // Center Spine (`aside`, 15.8%): vertical brass rules, round and length selector, Lives, Gold, Fight, Champion
         shop.spawn((
             Node {
                 position_type: PositionType::Absolute,
@@ -569,34 +541,25 @@ pub(crate) fn sync_shop_hud(
 
     // 1. Right Column Title
     right_title.0 = if state.champion_inspect {
-        "Round 8 Champion".to_string()
-    } else if state.run.round == MAX_ROUNDS
-        && state.run.r8_attempts > 0
-        && state.run.status == RunStatus::InProgress
-    {
-        format!(
-            "Champion retry · {}/{}",
-            state.run.r8_attempts + 1,
-            R8_MAX_ATTEMPTS
-        )
+        format!("Round {} Champion", state.run.final_round)
     } else {
-        "The Merchant".to_string()
+        "Merchant  ·  3g each".to_string()
     };
 
-    merchant_controls_node.display = if state.champion_inspect || state.sell_banner_visible() {
+    merchant_controls_node.display = if state.champion_inspect {
         Display::None
     } else {
         Display::Flex
     };
 
-    // 2. Center Spine (`aside`): Brass rules, Round dial, Lives, Gold, Fight, Champion toggle
+    // 2. Center Spine (`aside`): Brass rules, round and length selector, Lives, Gold, Fight, Champion toggle
     clear_children(commands, spine.1);
     commands.entity(spine.0).with_children(|aside| {
         spawn_vertical_brass_rule(aside, fonts, 1.0, 32.0);
 
         spawn_sym_text(
             aside,
-            &format!("ROUND {} / 8", state.run.round),
+            &format!("ROUND {} / {}", state.run.round, state.run.final_round),
             fonts,
             20.0,
             PALE_TEXT,
@@ -604,45 +567,41 @@ pub(crate) fn sync_shop_hud(
             false,
         );
 
-        // Circular Brass Round Dial
-        aside
-            .spawn((
-                Node {
-                    width: px(156),
-                    height: px(156),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    border: UiRect::all(Val::Px(2.5)),
-                    border_radius: BorderRadius::MAX,
+        spawn_sym_text(
+            aside,
+            unlocked_tier_label(state.run.round),
+            fonts,
+            24.,
+            BRASS_HI,
+            true,
+            false,
+        );
+        if state.run.round == 1
+            && state.run.gold == 6
+            && state.run.grid.iter().all(Option::is_none)
+            && !state.champion_inspect
+        {
+            spawn_sym_text(aside, "Run length", fonts, 18., PALE_TEXT, false, false);
+            aside
+                .spawn(Node {
+                    column_gap: px(5.),
                     ..default()
-                },
-                BackgroundColor(DARK_INDIGO_PANEL),
-                BorderColor::all(BRASS),
-                Pickable::IGNORE,
-            ))
-            .with_children(|dial| {
-                astrolabe(dial);
-                spawn_sym_text(
-                    dial,
-                    &format!("{}", state.run.round),
-                    fonts,
-                    58.0,
-                    IVORY,
-                    true,
-                    false,
-                );
-                spawn_sym_text(
-                    dial,
-                    unlocked_tier_label(state.run.round),
-                    fonts,
-                    17.,
-                    BRASS,
-                    true,
-                    false,
-                );
-            });
-
+                })
+                .with_children(|row| {
+                    for n in arena_of_ideas::campaign::LENGTHS {
+                        let active = n == state.run.final_round;
+                        spawn_action_btn(
+                            row,
+                            fonts,
+                            &n.to_string(),
+                            GridButton::Length(n),
+                            if active { BRASS_HI } else { INK_LINE },
+                            if active { BRASS_HI } else { DARK_INDIGO_BTN },
+                            if active { DARK_INDIGO_BTN } else { IVORY },
+                        );
+                    }
+                });
+        }
         // Lives hearts
         let hearts = if state.run.lives > 0 {
             vec!["♥"; state.run.lives as usize].join(" ")
@@ -650,7 +609,7 @@ pub(crate) fn sync_shop_hud(
             "0".to_string()
         };
         spawn_sym_text(aside, &hearts, fonts, 32.0, CRIMSON_LIFE, true, false);
-        if state.run.round == MAX_ROUNDS && state.run.r8_attempts > 0 {
+        if state.run.round == state.run.final_round && state.run.r8_attempts > 0 {
             spawn_sym_text(
                 aside,
                 &format!(
@@ -711,6 +670,17 @@ pub(crate) fn sync_shop_hud(
                 );
             });
 
+        if state.run.shop_bonus_gold_earned > 0 {
+            spawn_sym_text(
+                aside,
+                &format!("+{} from cards", state.run.shop_bonus_gold_earned),
+                fonts,
+                18.,
+                BRASS_HI,
+                true,
+                false,
+            );
+        }
         let carry = state.run.gold.min(MAX_GOLD_CARRYOVER);
         spawn_sym_text(
             aside,
@@ -725,9 +695,11 @@ pub(crate) fn sync_shop_hud(
         spawn_vertical_brass_rule(aside, fonts, 0.35, 22.0);
 
         let empty = state.run.grid.iter().all(Option::is_none);
-        if empty {
+        if state.drag.as_ref().is_some_and(|d| d.moved) {
+            spawn_sym_text(aside, "Choose a space", fonts, 24., BRASS_HI, true, false);
+        } else if empty {
             spawn_sym_text(aside, "Buy a card  →", fonts, 27., BRASS_HI, true, false);
-        } else if !(state.champion_inspect && state.run.round < 8) {
+        } else if !(state.champion_inspect && state.run.round < state.run.final_round) {
             aside
                 .spawn((
                     Button,
@@ -782,7 +754,7 @@ pub(crate) fn sync_shop_hud(
                 let lbl = if state.champion_inspect {
                     "◀  Back to Shop"
                 } else {
-                    "★  Round 8 Champion"
+                    "Scout Champion"
                 };
                 spawn_sym_text(
                     btn,
@@ -834,7 +806,7 @@ pub(crate) fn sync_shop_hud(
             spawn_action_btn(
                 aside,
                 fonts,
-                "Undo sale",
+                "Undo trade",
                 GridButton::UndoSale,
                 BRASS_HI,
                 DARK_INDIGO_BTN,
@@ -853,6 +825,9 @@ pub(crate) fn sync_shop_hud(
     let shop_frozen = state.run.is_shop_frozen();
 
     commands.entity(commands_body.0).with_children(|row| {
+        if state.sell_banner_visible() {
+            return;
+        }
         // Reroll button
         row.spawn((
             Button,
@@ -964,6 +939,9 @@ pub(crate) fn sync_shop_hud(
                 Pickable::IGNORE,
             ))
             .with_children(|acts| {
+                if state.drag.as_ref().is_some_and(|d| d.moved) {
+                    return;
+                }
                 if state.selected_shop_slot.is_some() {
                     spawn_action_btn(
                         acts,
@@ -1081,7 +1059,85 @@ fn spawn_action_btn(
 }
 
 fn describe_shop_context(state: &GridTableState) -> (String, String, Option<i32>) {
-    if let Some(sel) = state.selected_shop_slot {
+    let selected = state
+        .drag
+        .as_ref()
+        .map(|d| d.source)
+        .or(state.selected_shop_slot);
+    if let (Some(src), Some((Side::You, i))) = (selected, state.hovered_grid) {
+        let dest = OwnedSlot::Grid(i);
+        let mut r = state.run.clone();
+        let name = |id: &str| {
+            state
+                .run
+                .catalog
+                .card(id)
+                .map(|d| d.name.clone())
+                .unwrap_or_default()
+        };
+        let mut action = String::new();
+        let res = match src {
+            DragSource::Shop(index) => {
+                if let Some(old) = r.replacement(index, dest) {
+                    action = format!(
+                        "Sell {} for {}g · Buy for {BUY_COST}g",
+                        name(&old.card_id),
+                        old.sell_value()
+                    );
+                }
+                r.buy_or_replace(index, dest)
+            }
+            DragSource::Owned(from) => {
+                if let Some(old) = r.get_owned(dest)
+                    && from != dest
+                    && r.get_owned(from).is_some_and(|x| x.card_id != old.card_id)
+                {
+                    action = format!("Swap with {}", name(&old.card_id));
+                }
+                r.move_or_stack(from, dest)
+            }
+        };
+        if let Ok(slot) = res
+            && let Some(new) = r.get_owned(slot)
+        {
+            let mut hint = placement(&r, i);
+            if let DragSource::Owned(OwnedSlot::Grid(j)) = src
+                && i != j
+            {
+                let before = placement(&state.run, j);
+                if !before.is_empty() && before != hint && !hint.is_empty() {
+                    hint = format!("{before} → {hint}");
+                }
+            }
+            if state
+                .run
+                .get_owned(dest)
+                .is_some_and(|old| old.card_id == new.card_id && old.copies < new.copies)
+            {
+                action = if new.is_golden() {
+                    "Forge Golden"
+                } else {
+                    "Stack · 2/3"
+                }
+                .into();
+            }
+            if matches!(src, DragSource::Shop(_)) {
+                if !action.is_empty() {
+                    action.push_str(" · ")
+                }
+                action.push_str(&format!("{}g left", r.gold));
+            }
+            return (format!("{}   {}", name(&new.card_id), hint), action, None);
+        }
+        if res.is_err() {
+            return (
+                "Cannot place here".into(),
+                "Choose another space.".into(),
+                None,
+            );
+        }
+    }
+    if let Some(sel) = selected {
         match sel {
             DragSource::Shop(idx) => {
                 if let Some(Some(off)) = state.run.shop.get(idx)
@@ -1097,7 +1153,7 @@ fn describe_shop_context(state: &GridTableState) -> (String, String, Option<i32>
                         .map(|c| c.copies)
                         .sum();
                     let note = if state.run.gold < BUY_COST {
-                        format!("You need {BUY_COST} gold to buy this card.")
+                        "Replace an ally to use its sale value.".into()
                     } else if copies >= 2 {
                         format!(
                             "Buy for {BUY_COST}g to forge Golden {}. Choose the destination slot.",
@@ -1109,7 +1165,7 @@ fn describe_shop_context(state: &GridTableState) -> (String, String, Option<i32>
                             def.name
                         )
                     } else {
-                        format!("Choose a slot on Your Board to buy for {BUY_COST} gold.")
+                        "Choose a space. Replacing an ally sells it.".into()
                     };
                     return (head, note, None);
                 }
@@ -1137,7 +1193,11 @@ fn describe_shop_context(state: &GridTableState) -> (String, String, Option<i32>
     }
     if state.run.grid.iter().all(Option::is_none) && state.run.gold >= BUY_COST {
         return (
-            "Beat the Champion in Round 8".into(),
+            format!(
+                "Champion in round {} · Tier IV in round {}",
+                state.run.final_round,
+                arena_of_ideas::campaign::TIER_IV_ROUND
+            ),
             "Pick a card, then choose a space on the left.".into(),
             None,
         );
@@ -1147,20 +1207,26 @@ fn describe_shop_context(state: &GridTableState) -> (String, String, Option<i32>
     } else {
         if state.run.round == 1 {
             "Reveal left to right, then down. Empty spaces are skipped.".into()
-        } else if state.run.round == 8 {
+        } else if state.run.round == state.run.final_round {
             "Defeat the Champion".into()
         } else {
-            String::new()
+            arena_of_ideas::campaign::clue(&state.run).into()
         }
     };
     let sub = if state.run.is_shop_frozen() {
         "Unsold cards stay for the next round. Reroll clears the freeze.".to_string()
     } else if state.run.gold < BUY_COST {
-        format!("Buying costs {BUY_COST}g. Select a board card to sell, or fight.")
+        "Replace an ally, sell or fight.".into()
     } else if state.run.shop.iter().all(Option::is_none) {
         format!("No offers left. Reroll for {REROLL_COST}g or fight.")
     } else {
-        "Three copies make a Golden card. Right-click any card to inspect.".to_string()
+        if state.run.round <= 2 {
+            "Three copies make a Golden card.".into()
+        } else if Some(state.run.round) == state.run.tier_four {
+            "Tier IV unlocked".into()
+        } else {
+            String::new()
+        }
     };
     (head, sub, None)
 }
@@ -1244,6 +1310,8 @@ fn placement(run: &crate::grid_run::GridRunState, slot: usize) -> String {
     let damage = amount(Primitive::DealDamage);
     let shield = amount(Primitive::GainShield);
     match c.card_id.as_str() {
+        "cinder" if first && g => format!("{damage} damage · 5 Shield · Echo"),
+        "cinder" if first => format!("{damage} damage · Echo"),
         "hermit" | "cinder" if shield > 0 => format!("{damage} dmg  +{shield} Shield"),
         "hermit" | "cinder" => format!("{damage} damage"),
         "sun_idol" => format!(
@@ -1264,7 +1332,16 @@ fn placement(run: &crate::grid_run::GridRunState, slot: usize) -> String {
         "apprentice" if slot >= 3 && run.grid[slot - 3].is_some() => "Copies above".into(),
         "clockmaker" if g => format!("Re-flip {} neighbors", neighbors(slot).len() as i32 - n),
         "clockmaker" if slot % 3 > 0 && run.grid[slot - 1].is_some() => "Re-flip left".into(),
-        "bastion" if !g => format!("Ward {} allies", neighbors(slot).len() as i32 - n),
+        "time_spiral" => format!(
+            "{} earlier neighbors",
+            neighbors(slot)
+                .into_iter()
+                .filter(|&j| j < slot && run.grid[j].is_some())
+                .count()
+        ),
+        "guardian_angel" | "bastion" if !g => {
+            format!("Ward {} allies", neighbors(slot).len() as i32 - n)
+        }
         "necromancer" if n > 0 => format!("{n} empty neighbors"),
         "unbinder" if !g && slot >= 3 && run.grid[slot - 3].is_some() => "Flip above".into(),
         "witch" | "assassin" | "mimic" | "plague_rat" | "inquisitor" => {
@@ -1305,22 +1382,13 @@ pub(crate) fn board_guide(
             let c = shop_board_slot_center(Side::You, *slot);
             chip(ov, c - Vec2::Y * 40., msg, BRASS_HI, 240.);
         }
-        if state.run.shop_bonus_gold_earned > 0 {
-            chip(
-                ov,
-                Vec2::new(960., 545.),
-                &format!("+{} shop gold", state.run.shop_bonus_gold_earned),
-                BRASS_HI,
-                194.,
-            );
-        }
     }
     let src = state
         .drag
         .as_ref()
         .map(|d| d.source)
         .or(state.selected_shop_slot);
-    let order = state.order || state.champion_inspect || (state.run.round == 1 && src.is_none());
+    let order = state.order || state.champion_inspect;
     let mut rank = 0;
     for (i, card) in state.run.grid.iter().enumerate() {
         let c = shop_board_slot_center(Side::You, i);
@@ -1340,47 +1408,55 @@ pub(crate) fn board_guide(
             }
         }
         if let Some(src) = src {
-            let mut r = state.run.clone();
             let dest = OwnedSlot::Grid(i);
+            let mut r = state.run.clone();
             let result = match src {
-                DragSource::Shop(index) => r.buy_to_slot(index, dest),
+                DragSource::Shop(index) => r.buy_or_replace(index, dest),
                 DragSource::Owned(from) => r.move_or_stack(from, dest),
             };
             if result != Ok(dest) {
                 continue;
             }
-            let new = r.grid[i].as_ref().unwrap();
-            let (action, color) = match card {
-                Some(old) if old.card_id == new.card_id && old.copies < new.copies => {
-                    (if new.is_golden() { "Golden" } else { "Stack" }, BRASS_HI)
-                }
-                Some(_) if src == DragSource::Owned(dest) => ("Here", IVORY),
-                Some(_) => ("Swap", ICE_TEXT),
-                None => ("Place", PALE_TEXT),
-            };
-            let hint = placement(&r, i);
+            let Some(new) = &r.grid[i] else { continue };
             let boosted = match new.card_id.as_str() {
                 "pyromancer" => crate::grid_combat::is_corner(i),
                 "sun_idol" => crate::grid_combat::is_center(i),
                 "cinder" => r.grid[..i].iter().all(Option::is_none),
                 _ => false,
             };
-            if boosted {
+            let focus = state.hovered_grid == Some((Side::You, i));
+            let stack = card
+                .as_ref()
+                .is_some_and(|old| old.card_id == new.card_id && old.copies < new.copies);
+            if focus || boosted || stack || card.is_none() {
                 ov.spawn((
-                    outline(c, 4.),
-                    BorderColor::all(BRASS_HI),
+                    outline(c, if focus { 5. } else { 2. }),
+                    BorderColor::all(if focus {
+                        IVORY
+                    } else if boosted || stack {
+                        BRASS_HI
+                    } else {
+                        ICE_TEXT.with_alpha(0.38)
+                    }),
                     GlobalZIndex(12),
                     Pickable::IGNORE,
                 ));
             }
-            if state.hovered_grid == Some((Side::You, i))
+            if focus
                 && matches!(
                     new.card_id.as_str(),
-                    "tax_shrine" | "hermit" | "bastion" | "necromancer"
+                    "tax_shrine"
+                        | "hermit"
+                        | "bastion"
+                        | "necromancer"
+                        | "guardian_angel"
+                        | "death_choir"
                 )
             {
                 for j in crate::grid_combat::neighbors(i) {
-                    if (new.card_id == "bastion") == r.grid[j].is_some() {
+                    if matches!(new.card_id.as_str(), "bastion" | "guardian_angel")
+                        == r.grid[j].is_some()
+                    {
                         ov.spawn((
                             outline(shop_board_slot_center(Side::You, j), 3.),
                             BorderColor::all(ICE_TEXT),
@@ -1389,29 +1465,6 @@ pub(crate) fn board_guide(
                         ));
                     }
                 }
-            }
-            let point = if card.is_some() { c - Vec2::Y * 52. } else { c };
-            let hovered = state.hovered_grid == Some((Side::You, i));
-            if card.is_some() && action != "Here" && (hovered || action != "Swap") {
-                chip(
-                    ov,
-                    if hint.is_empty() {
-                        point
-                    } else {
-                        point - Vec2::Y * 39.
-                    },
-                    action,
-                    color,
-                    106.,
-                );
-            }
-            if !hint.is_empty() {
-                chip(ov, point, &hint, BRASS_HI, 224.);
-            }
-        } else if state.hovered_grid == Some((Side::You, i)) || state.order {
-            let hint = placement(&state.run, i);
-            if !hint.is_empty() {
-                chip(ov, c - Vec2::Y * 25., &hint, BRASS_HI, 218.);
             }
         }
     }
@@ -1462,15 +1515,13 @@ pub(crate) fn board_guide(
             .filter(|x| x.card_id == o.card_id && !x.is_golden())
             .map(|x| x.copies)
             .sum();
-        let afford = state.run.gold >= BUY_COST;
-        if state.run.grid.iter().all(Option::is_none) && src.is_none() && i == 0 && afford {
-            ov.spawn((
-                outline(c, 3.),
-                BorderColor::all(BRASS_HI),
-                GlobalZIndex(11),
-                Pickable::IGNORE,
-            ));
-        }
+        let afford = state.run.gold >= BUY_COST
+            || state
+                .run
+                .grid
+                .iter()
+                .flatten()
+                .any(|c| c.card_id != o.card_id && state.run.gold + c.sell_value() >= BUY_COST);
         if !afford {
             ov.spawn((
                 outline(c, 0.),
@@ -1479,17 +1530,20 @@ pub(crate) fn board_guide(
                 Pickable::IGNORE,
             ));
         }
+        if owned == 0 {
+            continue;
+        }
         let price = match owned {
             0 => format!("{BUY_COST}g"),
-            1 => format!("{BUY_COST}g · 2/3"),
-            _ => format!("{BUY_COST}g · Golden"),
+            1 => "2/3".to_string(),
+            _ => "Golden".to_string(),
         };
         chip(
             ov,
             c + Vec2::new(0., -141.),
             &price,
             if afford { BRASS_HI } else { PALE_TEXT },
-            if owned == 0 { 62. } else { 150. },
+            if owned == 1 { 70. } else { 106. },
         );
     }
 }
