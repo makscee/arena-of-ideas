@@ -77,6 +77,7 @@ pub(super) struct Tilt {
     width: f32,
     current: Vec2,
     zoom: bool,
+    worker: Option<Box<Worker>>,
 }
 impl Tilt {
     pub(super) fn new(center: Vec2, width: f32) -> Self {
@@ -85,6 +86,7 @@ impl Tilt {
             width,
             current: Vec2::ZERO,
             zoom: false,
+            worker: None,
         }
     }
 }
@@ -244,11 +246,22 @@ pub(super) struct Focus {
 }
 
 impl Focus {
-    pub(super) fn drag(def: &GridCardDef, copies: u8, warded: bool) -> Self {
-        Self {
-            spec: crate::card_ui::build_grid_card_spec(def, copies, warded, false),
-            recipe: def.portrait_recipe.clone().unwrap_or_else(|| def.id.clone()),
-        }
+    // Look up only the face currently bound to this mesh. Backs have no entry,
+    // even when an upcoming flip already has its destination in the cache.
+    fn displayed(
+        texture: &Handle<Image>,
+        cache: &GridTextureCache,
+        catalog: &GridCatalog,
+    ) -> Option<Self> {
+        let (key, _) = cache.faces.iter().find(|(_, handle)| *handle == texture)?;
+        let def = catalog.card(&key.id)?;
+        Some(Self {
+            spec: crate::card_ui::build_grid_card_spec(def, key.copies, key.warded, key.sealed),
+            recipe: def
+                .portrait_recipe
+                .clone()
+                .unwrap_or_else(|| def.id.clone()),
+        })
     }
 }
 
@@ -462,12 +475,10 @@ pub(super) fn draw(
                 zoom,
                 ..Tilt::new(center, width)
             });
-            if zoom {
-                entity.insert(Focus {
-                    spec: spec.clone(),
-                    recipe: pair.recipe.clone(),
-                });
-            }
+            entity.insert(Focus {
+                spec: spec.clone(),
+                recipe: pair.recipe.clone(),
+            });
         }
     };
     if let Some(i) = book.selected {
@@ -512,9 +523,10 @@ impl Relief {
         (self, pixels)
     }
 }
-#[derive(Default)]
-pub(super) struct Worker {
-    entity: Option<Entity>,
+// Each moving mesh owns its in-flight frame and its temporary GPU texture.
+// Dropping it at rest cancels stale work and releases the Forge session.
+struct Worker {
+    rest: Handle<Image>,
     ready: Option<Relief>,
     task: Option<Task<(Relief, Vec<u8>)>>,
     last: Vec2,
@@ -527,7 +539,6 @@ pub(super) fn animate(
     state: Res<GridTableState>,
     book: Res<Book>,
     mut cards: Query<(
-        Entity,
         &mut Tilt,
         &mut Transform,
         &MeshMaterial3d<CardSurfaceMaterial>,
@@ -539,7 +550,7 @@ pub(super) fn animate(
     mut materials: ResMut<Assets<CardSurfaceMaterial>>,
     mut images: ResMut<Assets<Image>>,
     art: Res<CardArtEngine>,
-    mut worker: Local<Worker>,
+    cache: Res<GridTextureCache>,
 ) {
     let p = windows
         .single()
@@ -547,10 +558,7 @@ pub(super) fn animate(
         .and_then(cursor)
         .unwrap_or(Vec2::splat(-5000.));
     let dt = time.delta_secs().max(0.001);
-    if !book.showing() && state.drag.is_none() && worker.entity.is_some() {
-        *worker = Worker::default();
-    }
-    for (entity, mut t, mut tf, handle, table, ghost, focus, sheet) in &mut cards {
+    for (mut t, mut tf, handle, table, ghost, focus, sheet) in &mut cards {
         if sheet != book.showing() {
             continue;
         }
@@ -580,7 +588,7 @@ pub(super) fn animate(
         } else {
             Vec2::ZERO
         };
-        if !ghost && focus.is_none() && target == t.current {
+        if !ghost && t.worker.is_none() && target == t.current {
             continue;
         }
         t.current = t.current.lerp(target, 1. - (-20. * dt).exp());
@@ -600,31 +608,51 @@ pub(super) fn animate(
         };
         mat.state.x = tilt.x;
         mat.state.y = tilt.y;
-        let Some(focus) = focus else {
+        if tilt == Vec2::ZERO {
+            if let Some(worker) = t.worker.take() {
+                mat.face_texture = worker.rest;
+            }
             continue;
-        };
-        if worker.entity != Some(entity) {
-            let chain = art.forge_catalog.cards[&focus.recipe].clone();
-            *worker = Worker {
-                entity: Some(entity),
+        }
+        if t.worker.is_none() {
+            let displayed;
+            let focus = if let Some(focus) = focus {
+                focus
+            } else {
+                let Some(face) = Focus::displayed(&mat.face_texture, &cache, &state.run.catalog)
+                else {
+                    continue;
+                };
+                displayed = face;
+                &displayed
+            };
+            let Some(chain) = art.forge_chain_for(&focus.recipe) else {
+                continue;
+            };
+            t.worker = Some(Box::new(Worker {
+                rest: mat.face_texture.clone(),
                 ready: Some(Relief {
                     session: art.make_forge_session(&chain),
                     chain,
                     chrome: bake_grid_chrome_cached(&focus.spec, &art.palettes, &art.fonts(), 0.),
                 }),
-                ..default()
-            };
+                last: Vec2::ZERO,
+                task: None,
+            }));
         }
+        let worker = t.worker.as_mut().unwrap();
         if let Some(task) = worker.task.as_mut()
             && let Some((renderer, pixels)) = block_on(future::poll_once(task))
         {
-            if let Some(texture) = images.get_mut(&mat.face_texture) {
+            if mat.face_texture == worker.rest {
+                mat.face_texture = images.add(image(pixels));
+            } else if let Some(texture) = images.get_mut(&mat.face_texture) {
                 texture.data = Some(pixels);
             }
             worker.ready = Some(renderer);
             worker.task = None;
         }
-        if (worker.last.distance(tilt) > 0.012 || (tilt == Vec2::ZERO && worker.last != tilt))
+        if worker.last.distance(tilt) > 0.012
             && let Some(renderer) = worker.ready.take()
         {
             worker.last = tilt;
@@ -632,6 +660,52 @@ pub(super) fn animate(
                 Some(AsyncComputeTaskPool::get().spawn(async move { renderer.render(tilt) }));
         }
     }
+}
+
+/// Compare the texture data before projection. A rotating static quad must fail.
+#[derive(SystemParam)]
+pub(super) struct WalkFaces<'w, 's> {
+    cards: Query<
+        'w,
+        's,
+        (
+            &'static Tilt,
+            &'static MeshMaterial3d<CardSurfaceMaterial>,
+            Has<Sheet>,
+        ),
+    >,
+    materials: Res<'w, Assets<CardSurfaceMaterial>>,
+    images: Res<'w, Assets<Image>>,
+}
+
+impl WalkFaces<'_, '_> {
+    pub(super) fn check_hover(&self, sheet: bool) {
+        let (tilt, handle, _) = self
+            .cards
+            .iter()
+            .find(|(t, _, in_book)| *in_book == sheet && !t.zoom && t.current.length() > 0.4)
+            .expect("walk must tilt a normal-size face");
+        let rest = &tilt.worker.as_ref().expect("live relief").rest;
+        let active = &self.materials.get(&handle.0).unwrap().face_texture;
+        let before = self.images.get(rest).unwrap().data.as_ref().unwrap();
+        let after = self.images.get(active).unwrap().data.as_ref().unwrap();
+        let portrait = 110 * W * 4..350 * W * 4;
+        assert!(
+            before[portrait.clone()] != after[portrait],
+            "tilted portrait is flat"
+        );
+        assert!(
+            before[400 * W * 4..] == after[400 * W * 4..],
+            "tilt moved the text"
+        );
+    }
+}
+
+pub(super) fn point(window: &mut Window, p: Vec2) {
+    let size = Vec2::new(window.width(), window.height());
+    window.set_cursor_position(Some(
+        (p - Vec2::new(960., 540.)) * fit_scale(size) + size * 0.5,
+    ));
 }
 
 /// Exercise the actual input path, including letterboxing and the rear-card hit area.
@@ -643,12 +717,6 @@ pub(super) fn walk(
     mouse: &mut ButtonInput<MouseButton>,
     window: &mut Window,
 ) {
-    let point = |window: &mut Window, p: Vec2| {
-        let size = Vec2::new(window.width(), window.height());
-        window.set_cursor_position(Some(
-            (p - Vec2::new(960., 540.)) * fit_scale(size) + size * 0.5,
-        ));
-    };
     let mut capture = |name: &str| {
         let path = runner.output_dir.join(name);
         commands
@@ -661,30 +729,33 @@ pub(super) fn walk(
         18 => {
             keys.release(KeyCode::KeyB);
             assert!(book.open && book.prints.len() == 51);
-            capture("10_codex.png");
+            point(window, tile(1) + Vec2::new(124., -125.));
         }
         19 => {
+            capture("10_codex.png");
+        }
+        20 => {
             point(window, tile(1));
             mouse.press(MouseButton::Left);
         }
-        20 => {
+        21 => {
             mouse.release(MouseButton::Left);
             assert_eq!(book.selected, Some(1));
             point(window, FRONT + Vec2::new(220., -220.));
         }
-        21 => {
+        22 => {
             capture("11_tilt.png");
         }
-        22 => {
+        23 => {
             point(window, FRONT + Vec2::new(415., 0.));
             mouse.press(MouseButton::Left);
         }
-        23 => {
+        24 => {
             mouse.release(MouseButton::Left);
             assert!(book.golden);
             runner.final_capture = Some(capture("12_golden.png"));
         }
-        24 => {
+        25 => {
             eprintln!("blackletter_walk_ok: captures=12 settled=1 codex=51");
             runner.done_exit_frames = 6;
         }
@@ -692,4 +763,25 @@ pub(super) fn walk(
     }
     runner.step += 1;
     runner.wait_frames = 12;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_displayed_face_can_start_relief() {
+        let catalog = GridCatalog::starter();
+        let card = catalog.card("purifier").unwrap();
+        let art = CardArtEngine::load_default();
+        let mut images = Assets::<Image>::default();
+        let mut cache = GridTextureCache::default();
+        let back = cache.back(&art, &mut images, card.color, true, false);
+        let face = cache.face(&art, &mut images, card, 3, true, false);
+        assert!(Focus::displayed(&back, &cache, &catalog).is_none());
+        let shown = Focus::displayed(&face, &cache, &catalog).unwrap();
+        assert_eq!(shown.spec.id, card.id);
+        assert!(shown.spec.golden && shown.spec.warded);
+        assert!(!shown.spec.sealed);
+    }
 }

@@ -1956,6 +1956,7 @@ fn drive_blackletter_walk(
     mut commands: Commands,
     mut runner: ResMut<BlackletterWalkRunner>,
     book: Res<codex::Book>,
+    faces: codex::WalkFaces,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut mouse: ResMut<ButtonInput<MouseButton>>,
     mut window: Single<&mut Window>,
@@ -2262,16 +2263,23 @@ fn drive_blackletter_walk(
             );
             assert_eq!(state.phase, TablePhase::Prep);
             assert_eq!(state.run.round, round_before + 1);
+            let offer = state.run.shop.iter().position(Option::is_some).unwrap();
+            let center = shop_offer_slot_center(offer, state.run.shop.len());
+            codex::point(&mut window, center + Vec2::new(92., -98.));
             runner.step = 16;
-            runner.wait_frames = 14;
+            runner.wait_frames = 30;
         }
         16 => {
+            faces.check_hover(false);
             let p = runner.output_dir.join("09_next_shop.png");
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
             runner.step = 17;
             runner.wait_frames = 8;
         }
-        17..=24 => {
+        17..=25 => {
+            if runner.step == 19 {
+                faces.check_hover(true);
+            }
             codex::walk(&mut runner, &mut commands, &book, &mut keys, &mut mouse, &mut window);
         }
         _ => {}
@@ -3394,9 +3402,6 @@ fn reconcile_grid_scene(
             drag.warded,
             false,
         );
-        // Live relief must never overwrite the stationary copy in the shared cache.
-        let drag_image = assets.images.get(&tex).expect("cached face").clone();
-        let tex = assets.images.add(drag_image);
         let scale = SHOP_CARD_W / PX_PER_UNIT / CARD_W * (CAM_Z - DRAG_GHOST_Z) / CAM_Z;
         let pos = to_world_at(drag.design_pos, DRAG_GHOST_Z);
         let mat_handle = assets.surface_mats.add(CardSurfaceMaterial {
@@ -3417,7 +3422,6 @@ fn reconcile_grid_scene(
                 .with_rotation(Quat::from_rotation_z(-0.04)),
             DragGhostVisual,
             codex::Tilt::new(drag.design_pos, SHOP_CARD_W),
-            codex::Focus::drag(def, drag.copies, drag.warded),
         ));
     }
 }

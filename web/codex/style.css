@@ -600,3 +600,15 @@ body.modal-open {
     margin-left: 0;
   }
 }
+
+.card-tile {
+  touch-action: pan-y pinch-zoom;
+}
+.card-frame #inspect-canvas {
+  position: absolute;
+  inset: 0;
+}
+.card-frame:has(#inspect-canvas)::after {
+  /* The active surface already draws the frame highlights. */
+  display: none;
+}

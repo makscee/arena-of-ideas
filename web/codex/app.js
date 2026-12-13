@@ -1,5 +1,5 @@
 // Arena of Ideas — Hybrid Web Codex
-// Grid: pre-baked lossless card faces with damped 3D hover tilt + frame highlights.
+// Grid and inspector share a live Forge worker and one WebGL surface.
 // Inspect: WebGL2 exact port of assets/shaders/card_surface.wgsl + live WASM 2.5D POM
 // portrait parallax from crates/arena_card_render.
 
@@ -66,11 +66,13 @@ function ensurePomWorker() {
 async function fetchPlateBytes(platePath) {
   if (!platePath) return null;
   if (plateCache.has(platePath)) return plateCache.get(platePath);
-  const res = await fetch(`./${platePath}`);
-  if (!res.ok) throw new Error(`plate ${platePath}: HTTP ${res.status}`);
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  plateCache.set(platePath, bytes);
-  return bytes;
+  const pending = fetch(`./${platePath}`).then(async res => {
+    if (!res.ok) throw new Error(`plate ${platePath}: ${res.status}`);
+    return new Uint8Array(await res.arrayBuffer());
+  });
+  plateCache.set(platePath, pending);
+  pending.catch(() => plateCache.delete(platePath));
+  return pending;
 }
 
 function loadImage(relPath) {
@@ -83,6 +85,7 @@ function loadImage(relPath) {
     img.src = `./${relPath}`;
   });
   imageCache.set(relPath, p);
+  p.catch(() => imageCache.delete(relPath));
   return p;
 }
 
@@ -100,11 +103,17 @@ layout(location = 1) in vec2 a_uv;
 uniform vec2 u_tilt;      // xy in [-1..1] (+x right, +y top)
 uniform float u_max_angle;
 uniform bool u_rear;
+uniform bool u_grid;
 
 out vec2 v_uv;
 
 void main() {
   v_uv = a_uv;
+  if (u_grid) {
+    // The whole tile already rotates in CSS space, including its shadow.
+    gl_Position = vec4(a_pos, 0., 1.);
+    return;
+  }
   if (u_rear) {
     gl_Position = vec4((a_pos * vec2(280.,348.25) + vec2(128.,0.)) / vec2(480.,470.),0.,1.);
     return;
@@ -276,6 +285,7 @@ class InspectRenderer {
 
     this.uTilt = gl.getUniformLocation(prog, "u_tilt");
     this.uMaxAngle = gl.getUniformLocation(prog, "u_max_angle");
+    this.uGrid = gl.getUniformLocation(prog, "u_grid");
     this.uRear = gl.getUniformLocation(prog, "u_rear");
     this.uState = gl.getUniformLocation(prog, "u_state");
     this.uFx = gl.getUniformLocation(prog, "u_fx");
@@ -345,6 +355,11 @@ class InspectRenderer {
   }
 
   resize() {
+    if (this.gridFrame) {
+      if (this.canvas.width !== 640) this.canvas.width = 640;
+      if (this.canvas.height !== 796) this.canvas.height = 796;
+      return;
+    }
     const rect = this.canvas.getBoundingClientRect();
     const dpr = Math.min(3, Math.max(window.devicePixelRatio || 1, 960 / rect.width));
     const w = Math.max(1, Math.round(rect.width * dpr));
@@ -371,14 +386,14 @@ class InspectRenderer {
     const facePath = this.golden && entry.golden ? entry.golden.face : entry.face;
     const [faceImg, rearImg, maskImg] = await Promise.all([
       loadImage(facePath),
-      loadImage(golden ? entry.face : entry.golden.face),
+      this.gridFrame ? null : loadImage(golden ? entry.face : entry.golden.face),
       loadImage(golden ? entry.golden.mask : entry.mask),
     ]);
     if (token !== this.loadToken) return;
     this.uploadImage(this.faceTex, faceImg);
-    this.uploadImage(this.rearTex, rearImg);
+    if (rearImg) this.uploadImage(this.rearTex, rearImg);
     this.uploadImage(this.maskTex, maskImg);
-    this.canvas.style.visibility = "visible";
+    if (!this.gridFrame) this.canvas.style.visibility = "visible";
 
     // Fetch plate and initialize off-thread WASM ForgeSession
     try {
@@ -429,6 +444,18 @@ class InspectRenderer {
     const dt = Math.min((now - this.lastFrameTime) / 1000, 0.05);
     this.lastFrameTime = now;
 
+    if (this.gridFrame) {
+      const t = gridTilts.get(this.gridFrame);
+      if (!t) return;
+      this.tilt.x = t.x;
+      this.tilt.y = t.y;
+    } else {
+      this.smoothTilt(dt);
+    }
+    this.draw();
+  }
+
+  smoothTilt(dt) {
     const tiltSmooth = 1.0 - Math.exp(-20.0 * dt);
     this.tilt.x += (this.targetTilt.x - this.tilt.x) * tiltSmooth;
     this.tilt.y += (this.targetTilt.y - this.tilt.y) * tiltSmooth;
@@ -441,6 +468,13 @@ class InspectRenderer {
       this.tilt.y = 0;
     }
 
+    // Shift floating shadow subtly opposite to tilt
+    const sx = (-this.tilt.x * 16).toFixed(1);
+    const sy = (20 + this.tilt.y * 12).toFixed(1);
+    els.shadow.style.transform = `translate3d(${sx}px, ${sy}px, 0)`;
+  }
+
+  draw() {
     // Stream live 2.5D POM portrait updates off-thread whenever tilt moved
     if (this.hasLivePortrait) {
       const moved = Math.hypot(
@@ -451,11 +485,6 @@ class InspectRenderer {
         this.dispatchTilt(this.tilt.x, this.tilt.y);
       }
     }
-
-    // Shift floating shadow subtly opposite to tilt
-    const sx = (-this.tilt.x * 16).toFixed(1);
-    const sy = (20 + this.tilt.y * 12).toFixed(1);
-    els.shadow.style.transform = `translate3d(${sx}px, ${sy}px, 0)`;
 
     this.resize();
     const gl = this.gl;
@@ -481,20 +510,53 @@ class InspectRenderer {
     gl.uniform1f(this.uMaxAngle, 0.24);
 
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.rearTex);
-    gl.uniform1i(this.uRear, 1);
-    gl.uniform2f(this.uState, 0, 0);
-    gl.uniform2f(this.uFx, 0, 0);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.uniform1i(this.uGrid, Number(Boolean(this.gridFrame)));
+    if (!this.gridFrame) {
+      gl.bindTexture(gl.TEXTURE_2D, this.rearTex);
+      gl.uniform1i(this.uRear, 1);
+      gl.uniform2f(this.uState, 0, 0);
+      gl.uniform2f(this.uFx, 0, 0);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
     gl.bindTexture(gl.TEXTURE_2D, this.faceTex);
     gl.uniform1i(this.uRear, 0);
     gl.uniform2f(this.uState, this.tilt.x, this.tilt.y);
     gl.uniform2f(this.uFx, Number(this.hasLivePortrait), Number(this.golden));
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (this.gridFrame && this.hasLivePortrait) this.canvas.style.visibility = "visible";
   }
 }
 
 let inspectRenderer = null;
+
+// Move one surface between tiles. Each setCard/stop invalidates in-flight
+// responses, so rapid pointer movement cannot paint a previous portrait.
+function showGridRelief(frame, entry, golden) {
+  if (inspectRenderer?.gridFrame === frame || !els.modal.hidden) return;
+  inspectRenderer ??= new InspectRenderer(els.canvas);
+  inspectRenderer.gridFrame = frame;
+  frame.appendChild(els.canvas);
+  inspectRenderer.setCard(entry, golden);
+  inspectRenderer.start();
+}
+
+function releaseGridRelief() {
+  if (!inspectRenderer?.gridFrame) return;
+  inspectRenderer.stop();
+  inspectRenderer.gridFrame = null;
+  inspectRenderer.tilt = { x: 0, y: 0 };
+  els.canvasWrap.appendChild(els.canvas);
+}
+
+// Request the relief alongside visible tiles so it is ready on first hover.
+const visiblePrints = new IntersectionObserver(records => {
+  for (const {target, isIntersecting} of records) {
+    if (!isIntersecting) continue;
+    visiblePrints.unobserve(target);
+    fetchPlateBytes(target.dataset.plate).catch(console.warn);
+    loadImage(target.dataset.mask).catch(console.warn);
+  }
+});
 
 // ---------------------------------------------------------------------------
 // Grid Hover Tilt (smooth damped 3D tilt + frame highlights, 60fps CSS vars)
@@ -529,6 +591,7 @@ function ensureGridAnim() {
         t.e = t.te;
         if (t.tx === 0 && t.ty === 0 && t.te === 0) {
           gridTilts.delete(frame);
+          if (inspectRenderer?.gridFrame === frame) releaseGridRelief();
         }
       } else {
         anyActive = true;
@@ -560,32 +623,44 @@ function ensureGridAnim() {
   gridAnimRaf = requestAnimationFrame(step);
 }
 
-function attachGridTilt(tile, frame) {
-  tile.addEventListener("pointermove", (e) => {
-    if (e.pointerType === "touch") return;
-    const rect = frame.getBoundingClientRect();
-    const rx = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / rect.width) * 2 - 1));
-    const ry = Math.max(-1, Math.min(1, 1 - ((e.clientY - rect.top) / rect.height) * 2));
-    let t = gridTilts.get(frame);
-    if (!t) {
-      t = { x: 0, y: 0, e: 0, tx: rx, ty: ry, te: 1 };
-      gridTilts.set(frame, t);
-    } else {
-      t.tx = rx;
-      t.ty = ry;
-      t.te = 1;
-    }
-    ensureGridAnim();
+function attachGridTilt(tile, frame, entry, golden) {
+  frame.dataset.plate = entry.plate;
+  frame.dataset.mask = golden ? entry.golden.mask : entry.mask;
+  visiblePrints.observe(frame);
+  let press = null;
+  let dragged = false;
+  tile.addEventListener("pointerdown", e => {
+    press = [e.clientX, e.clientY];
+    dragged = false;
   });
-
-  tile.addEventListener("pointerleave", () => {
+  tile.addEventListener("click", e => {
+    if (dragged && e.detail) e.stopImmediatePropagation();
+  });
+  function move(e) {
+    if (press && Math.hypot(e.clientX - press[0], e.clientY - press[1]) > 8) dragged = true;
+    if (!e.isPrimary || !els.modal.hidden) return;
+    const rect = frame.getBoundingClientRect();
+    const tx = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / rect.width) * 2 - 1));
+    const ty = Math.max(-1, Math.min(1, 1 - ((e.clientY - rect.top) / rect.height) * 2));
+    const t = gridTilts.get(frame) || { x: 0, y: 0, e: 0 };
+    gridTilts.set(frame, Object.assign(t, { tx, ty, te: 1 }));
+    ensureGridAnim();
+    showGridRelief(frame, entry, golden);
+  }
+  function leave() {
+    press = null;
     const t = gridTilts.get(frame);
-    if (t) {
-      t.tx = 0;
-      t.ty = 0;
-      t.te = 0;
-      ensureGridAnim();
-    }
+    if (!t) return;
+    Object.assign(t, { tx: 0, ty: 0, te: 0 });
+    ensureGridAnim();
+  }
+  tile.addEventListener("pointerenter", move);
+  tile.addEventListener("pointermove", move);
+  tile.addEventListener("pointerleave", leave);
+  tile.addEventListener("pointercancel", leave);
+  tile.addEventListener("pointerup", e => {
+    press = null;
+    if (e.pointerType === "touch") leave();
   });
 }
 
@@ -680,6 +755,8 @@ function computeFiltered() {
 }
 
 function renderGrid() {
+  releaseGridRelief();
+  visiblePrints.disconnect();
   gridTilts.clear();
   state.filtered = computeFiltered();
   els.count.textContent = `${state.filtered.length} prints · ${state.playable ? "In play" : "Collection"}`;
@@ -714,7 +791,7 @@ function renderGrid() {
     caption.append(nameSpan, metaSpan);
 
     tile.append(frame, caption);
-    attachGridTilt(tile, frame);
+    attachGridTilt(tile, frame, entry, useGolden);
     tile.addEventListener("click", () => openInspect(idx));
     els.grid.appendChild(tile);
   });
@@ -754,6 +831,7 @@ function updateInspectInfo(entry) {
 
 function openInspect(idx, updateHash = true) {
   if (idx < 0 || idx >= state.filtered.length) return;
+  releaseGridRelief();
   state.activeIndex = idx;
   const entry = state.filtered[idx];
   state.inspectGolden = state.gridGolden && Boolean(entry.golden);
