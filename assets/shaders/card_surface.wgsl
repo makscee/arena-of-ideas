@@ -1,3 +1,4 @@
+#import bevy_pbr::mesh_view_bindings::globals
 #import bevy_pbr::forward_io::VertexOutput
 
 struct CardSurfaceUniforms {
@@ -16,7 +17,16 @@ var face_sampler: sampler;
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let sample = textureSample(face_texture, face_sampler, in.uv);
+    // Grid cards shrink by 3–5x on the table. Integrate the fine engraved
+    // strokes and dither across the pixel instead of sampling one texel.
+    let dx = dpdx(in.uv) * 0.25;
+    let dy = dpdy(in.uv) * 0.25;
+    let sample = 0.25 * (
+        textureSample(face_texture, face_sampler, in.uv - dx - dy)
+        + textureSample(face_texture, face_sampler, in.uv + dx - dy)
+        + textureSample(face_texture, face_sampler, in.uv - dx + dy)
+        + textureSample(face_texture, face_sampler, in.uv + dx + dy)
+    );
     if (sample.a < 0.01) {
         discard;
     }
@@ -40,26 +50,22 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Edge distance in UV space for crisp gilt Awoken rim and partner-hint outline
     let edge_d = min(min(in.uv.x, 1.0 - in.uv.x), min(in.uv.y, 1.0 - in.uv.y));
 
-    // Awoken / Golden (★) metallic foil treatment: warm burnished-gold border rim +
-    // tilt-reactive diagonal specular foil sheen (keeps parchment idea box crisp & readable)
+    // A single diagonal pass every 5.2s. Screen blend keeps bright ink bright.
+    // The material only enables this for revealed Golden cards.
     if (awoken > 0.01) {
-        let rim = smoothstep(0.062, 0.010, edge_d);
-        let top_crest = smoothstep(0.14, 0.02, in.uv.y) * smoothstep(0.45, 0.0, abs(in.uv.x - 0.5));
-        let gold_col = vec3<f32>(0.99, 0.80, 0.30);
-        let gold_hi = vec3<f32>(1.00, 0.93, 0.64);
-        // Diagonal metallic sheen sweeping across the border & top half with tilt/time phase
-        let phase = u.fx.w;
-        let sheen_coord = in.uv.x * 0.85 + in.uv.y * 0.55 - 0.70 + tilt.x * 0.35 - tilt.y * 0.25 + sin(phase * 1.4) * 0.22;
-        let foil_band = exp(-pow(sheen_coord * 5.2, 2.0));
-        let in_parchment = step(0.11, in.uv.x) * step(in.uv.x, 0.89) * step(0.62, in.uv.y) * step(in.uv.y, 0.91);
-        let foil_mask = mix(1.0, 0.14, in_parchment);
-        col = mix(col, gold_col, rim * 0.68 * awoken);
-        col += gold_hi * (foil_band * 0.22 * foil_mask + top_crest * 0.16) * awoken;
+        let phase = fract(globals.time / 5.2);
+        let sweep = mix(-0.4, 2.0, smoothstep(0.55, 0.90, phase));
+        let offset = in.uv.x + in.uv.y * 0.65 + tilt.x * 0.12 - sweep;
+        let band = exp(-offset * offset * 70.0);
+        let mask = max(1.0 - smoothstep(0.59, 0.614, in.uv.y),
+                       1.0 - smoothstep(0.02, 0.04, edge_d));
+        let shine = vec3<f32>(1.0, 0.87, 0.47) * (0.15 * band * mask * awoken);
+        col += (vec3<f32>(1.0) - col) * shine;
     }
 
     // Fusion partner hint glow: crisp amber-cyan perimeter highlight in Shop / Hand / Board
     if (partner_hint > 0.01) {
-        let p_rim = smoothstep(0.068, 0.014, edge_d);
+        let p_rim = 1.0 - smoothstep(0.006, 0.035, edge_d);
         let hint_col = vec3<f32>(0.96, 0.84, 0.38);
         col = mix(col, hint_col, p_rim * 0.52 * partner_hint);
     }

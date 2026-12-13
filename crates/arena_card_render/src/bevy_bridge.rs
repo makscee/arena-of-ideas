@@ -20,7 +20,7 @@
 //! + `composite_unit_portrait` and write into the existing `Assets<Image>` handle for instant hot-reload.
 
 use crate::aura::render_aura_card;
-use crate::badges::{H, W};
+use crate::badges::{UNIT_H as H, W};
 use crate::frame::render_unit_card;
 use crate::schema::{AuraCardSpec, PaletteFile, PortraitScene, UnitCardSpec};
 use crate::text::FontPack;
