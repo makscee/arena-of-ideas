@@ -6,7 +6,7 @@
     <title>Arena of Ideas — Card Codex</title>
     <meta
       name="description"
-      content="Interactive Card Codex for Arena of Ideas — inspect every forged card with real 2.5D parallax & satin foil tilt."
+      content="Interactive Card Codex for Arena of Ideas — inspect every forged card with real 2.5D parallax & frame highlights."
     />
     <link
       rel="icon"
@@ -39,11 +39,11 @@
           <button
             type="button"
             class="pill pill-toggle"
-            id="grid-awoken-btn"
+            id="grid-golden-btn"
             aria-pressed="false"
-            title="Preview Awoken forms in the grid"
+            title="Preview Golden forms in the grid"
           >
-            <span class="star">★</span> Awoken
+            <span class="star">★</span> Golden
           </button>
         </div>
       </section>
@@ -75,11 +75,12 @@
         <div class="inspect-stage">
           <div class="inspect-canvas-wrap" id="inspect-canvas-wrap">
             <div class="inspect-shadow" id="inspect-shadow" aria-hidden="true"></div>
+            <button type="button" id="rear-card" aria-label="Bring Golden forward"></button>
             <canvas id="inspect-canvas" aria-label="Interactive 3D card preview"></canvas>
           </div>
           <div class="inspect-hint">
             <span id="pom-status" class="pom-pill">2.5D POM</span>
-            <span class="hint-text">Move cursor or drag card to tilt</span>
+            <span class="hint-text">Move or drag to tilt · Tap rear card to swap</span>
           </div>
         </div>
 
@@ -98,34 +99,17 @@
           </div>
 
           <h2 class="inspect-title" id="inspect-title"></h2>
-          <p class="inspect-lineage" id="inspect-lineage" hidden></p>
-
-          <div class="inspect-stats" id="inspect-stats" hidden>
-            <div class="stat-chip">
-              <span class="stat-label">PWR</span>
-              <span class="stat-value" id="stat-pwr">0</span>
-            </div>
-            <div class="stat-chip">
-              <span class="stat-label">HP</span>
-              <span class="stat-value" id="stat-hp">0</span>
-            </div>
-            <div class="stat-chip" id="stat-tier-wrap">
-              <span class="stat-label">TIER</span>
-              <span class="stat-value" id="stat-tier">I</span>
-            </div>
-          </div>
-
           <p class="inspect-idea" id="inspect-idea"></p>
 
           <div class="inspect-actions">
             <button
               type="button"
-              class="action-btn action-awoken"
-              id="inspect-awoken-btn"
+              class="action-btn action-golden"
+              id="inspect-golden-btn"
               aria-pressed="false"
               hidden
             >
-              <span class="star">★</span> Toggle Awoken
+              <span class="star">★</span> Toggle Golden
             </button>
             <button type="button" class="action-btn" id="inspect-copy-link">
               Copy link

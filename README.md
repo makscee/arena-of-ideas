@@ -20,6 +20,12 @@ CARGO_TARGET_DIR=~/Work/cache/arena-target cargo run
 
 For faster incremental rebuilds while iterating on Rust code, add `--features fast-dev`.
 
+## Card Codex
+
+Press **B** or choose **Codex** in the shop. **Collection** shows the 50 approved designs and Skeleton. **In play** shows the current 27 playable cards and Skeleton with their battle text. The [web codex](https://arena.makscee.ru/codex/) has the same two views.
+
+Click a print to zoom, then move across it to tilt the portrait. Click the exposed rear card or press **G** to swap Base and Golden. Use **←** and **→** to browse and **Esc** to return. You can also right-click an offer or owned card, or click a revealed battle card.
+
 ## Controls
 
 - **Drag** a card from the tray (between the rows) into one of your lanes; drop on a filled lane to swap, anywhere else to send it back

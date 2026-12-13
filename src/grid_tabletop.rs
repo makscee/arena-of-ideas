@@ -10,6 +10,7 @@
 //!   - [`crate::blackletter_log`] (`.book` Battle Log overlay bounded by `reached_frame_idx`)
 //! - Deterministic CLI walk drivers: `--blackletter-walk`, `--blackletter-showcase`, `--grid-walk`, `--playback-walk`, `--opening-walk`.
 
+mod codex;
 mod showcase;
 
 use std::collections::HashMap;
@@ -143,6 +144,7 @@ pub struct GridTabletopPlugin;
 
 impl Plugin for GridTabletopPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<codex::Book>();
         app.add_systems(Startup, setup_grid_tabletop).add_systems(
             Update,
             (
@@ -158,12 +160,16 @@ impl Plugin for GridTabletopPlugin {
                     tick_autoplay_and_flips,
                 )
                     .chain()
-                    .run_if(|forge: Res<crate::forge_ui::ForgeStudio>| !forge.open),
-                crate::forge_ui::handle_forge_input,
+                    .run_if(|forge: Res<crate::forge_ui::ForgeStudio>| !forge.open)
+                    .run_if(codex::playing),
+                codex::input,
+                crate::forge_ui::handle_forge_input.run_if(codex::playing),
                 focus_log,
                 crate::blackletter_shop::animate_gild,
                 sync_grid_hud,
                 reconcile_grid_scene,
+                codex::draw,
+                codex::animate,
                 crate::blackletter_battle::animate_battle_hud,
                 crate::blackletter_battle::update_effect_tips,
             )
@@ -799,6 +805,7 @@ struct DynamicOverlayRoot;
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GridButton {
+    Codex,
     ToggleChampion,
     Reroll,
     ToggleFreezeShop,
@@ -1392,6 +1399,7 @@ fn handle_grid_buttons(
             continue;
         }
         match *btn {
+            GridButton::Codex => {}
             GridButton::ToggleChampion
             | GridButton::Reroll
             | GridButton::ToggleFreezeShop
@@ -1940,12 +1948,17 @@ fn tick_autoplay_and_flips(
 }
 
 // ---------------------------------------------------------------------------
-// End-to-End `--blackletter-walk <dir>` Driver (9 Verified Captures)
+// End-to-End `--blackletter-walk <dir>` Driver (Tabletop and Codex)
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
 fn drive_blackletter_walk(
     mut commands: Commands,
     mut runner: ResMut<BlackletterWalkRunner>,
+    book: Res<codex::Book>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut mouse: ResMut<ButtonInput<MouseButton>>,
+    mut window: Single<&mut Window>,
     mut state: ResMut<GridTableState>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -2254,16 +2267,12 @@ fn drive_blackletter_walk(
         }
         16 => {
             let p = runner.output_dir.join("09_next_shop.png");
-            runner.final_capture = Some(p.clone());
-            commands
-                .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(p));
-            eprintln!(
-                "blackletter_walk_ok: captures=9 round={} settled=1",
-                state.run.round
-            );
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
             runner.step = 17;
-            runner.done_exit_frames = 6;
+            runner.wait_frames = 8;
+        }
+        17..=24 => {
+            codex::walk(&mut runner, &mut commands, &book, &mut keys, &mut mouse, &mut window);
         }
         _ => {}
     }
@@ -3352,6 +3361,7 @@ fn reconcile_grid_scene(
         commands.spawn((
             Mesh3d(card_meshes.card.clone()),
             MeshMaterial3d(mat_handle.clone()),
+            codex::Tilt::new(c.center, c.w_px),
             Transform::from_xyz(pos.x, pos.y, c.z)
                 .with_scale(Vec3::splat(card_scale))
                 .with_rotation(
@@ -3384,7 +3394,10 @@ fn reconcile_grid_scene(
             drag.warded,
             false,
         );
-        let scale = ((SHOP_CARD_W * 0.88) / PX_PER_UNIT) / CARD_W;
+        // Live relief must never overwrite the stationary copy in the shared cache.
+        let drag_image = assets.images.get(&tex).expect("cached face").clone();
+        let tex = assets.images.add(drag_image);
+        let scale = SHOP_CARD_W / PX_PER_UNIT / CARD_W * (CAM_Z - DRAG_GHOST_Z) / CAM_Z;
         let pos = to_world_at(drag.design_pos, DRAG_GHOST_Z);
         let mat_handle = assets.surface_mats.add(CardSurfaceMaterial {
             state: Vec4::new(0.18, -0.10, 1.0, 0.0),
@@ -3403,6 +3416,8 @@ fn reconcile_grid_scene(
                 .with_scale(Vec3::splat(scale))
                 .with_rotation(Quat::from_rotation_z(-0.04)),
             DragGhostVisual,
+            codex::Tilt::new(drag.design_pos, SHOP_CARD_W),
+            codex::Focus::drag(def, drag.copies, drag.warded),
         ));
     }
 }
@@ -3590,7 +3605,6 @@ fn sync_grid_hud(
     mut images: ResMut<Assets<Image>>,
     icons: Local<BattleIcons>,
     showcase: Option<Res<ShowcaseVitals>>,
-    mut cache: ResMut<GridTextureCache>,
 ) {
     // Rebuild only on user actions or a new frame, never on an autoplay timer tick.
     if !state.dirty {
@@ -3679,30 +3693,6 @@ fn sync_grid_hud(
             verdict_body,
             run_end_body,
         );
-        // Keep the shared Base/Golden comparison and show the actual selected face.
-        if let Some(DetailModalContent::ShopCard(card)) = &state.detail_modal
-            && let Some(def) = state.run.catalog.card(&card.card_id)
-        {
-            let face = cache.face(
-                &art,
-                &mut images,
-                def,
-                card.copies,
-                card.warded,
-                card.sealed,
-            );
-            commands.entity(detail_body.0).with_children(|panel| {
-                panel.spawn((
-                    Node {
-                        width: px(360),
-                        height: px(447),
-                        align_self: AlignSelf::Center,
-                        ..default()
-                    },
-                    ImageNode::new(face),
-                ));
-            });
-        }
     }
 
     // 3. Modular Blackletter Battle Log Overlay

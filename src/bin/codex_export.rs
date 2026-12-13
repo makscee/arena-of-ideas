@@ -1,20 +1,4 @@
-//! Static asset exporter for the Arena of Ideas 3×3 Chain Grid Web Codex (`makscee/games#53`).
-//!
-//! Exports every card in [`GridCatalog::starter()`] using zero-stat `640×896` card chrome
-//! (`arena_card_render::grid`), reusing Portrait Forge v2 recipes from
-//! `assets/cards/forge_recipes.json` and falling back to geometric color-sigil plates.
-//!
-//! For each card, writes:
-//!   - `<out>/cards/<id>.png`        — resting Base `640×896` card face
-//!   - `<out>/cards/<id>_golden.png` — Golden `640×896` card face
-//!   - `<out>/masks/<id>.png`        — 1-channel `640×896` portrait aperture mask
-//!   - `<out>/plates/<file>.png`     — 2.5D POM relief plate (when forged)
-//!
-//! Plus `<out>/codex.json` and `<out>/ui_tokens.json`.
-//!
-//! Usage:
-//!   cargo run --bin codex_export -- --out web/codex/dist
-
+//! Export Blackletter faces, per-variant aperture masks and relief plates for both collections.
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::BufWriter;
@@ -23,13 +7,16 @@ use std::path::{Path, PathBuf};
 use arena_card_render::badges::{H as CARD_H, W as CARD_W};
 use arena_card_render::forge::{ForgeChain, ForgeMesh, ForgeReliefPlate, ForgeSession};
 use arena_card_render::frame::composite_unit_forge_into;
-use arena_card_render::grid::{GridCardSpec, bake_grid_chrome_cached, render_sigil_plate};
-use arena_card_render::schema::{PaletteFile, RichRun};
+use arena_card_render::grid::bake_grid_chrome_cached;
+use arena_card_render::schema::PaletteFile;
 use arena_card_render::text::FontPack;
 use arena_card_render::theme::UiTokens;
 use serde::{Deserialize, Serialize};
 
-use arena_of_ideas::grid_cards::{GridCardDef, GridCatalog};
+use arena_of_ideas::{
+    codex::{PrintPair, collection},
+    grid_cards::GridCatalog,
+};
 
 #[derive(Debug, Default, Deserialize)]
 struct ForgeCatalog {
@@ -50,6 +37,7 @@ struct CodexManifest {
 
 #[derive(Debug, Serialize)]
 struct CodexGolden {
+    mask: String,
     copy: String,
     face: String,
 }
@@ -62,7 +50,7 @@ struct CodexEntry {
     color: String,
     tier: u8,
     tier_roman: String,
-    is_shop_card: bool,
+    playable: bool,
     has_forged_portrait: bool,
     base_copy: String,
     face: String,
@@ -80,35 +68,6 @@ fn assets_root() -> PathBuf {
         return local;
     }
     Path::new(env!("CARGO_MANIFEST_DIR")).join("assets")
-}
-
-fn build_spec(def: &GridCardDef, golden: bool) -> GridCardSpec {
-    GridCardSpec {
-        id: def.id.clone(),
-        name: def.name.clone(),
-        color: def.color.id().to_string(),
-        tier: if def.is_token {
-            "T".to_string()
-        } else {
-            def.tier.roman().to_string()
-        },
-        copies: if golden { 3 } else { 1 },
-        golden,
-        warded: false,
-        sealed: false,
-        is_shop_card: def.is_shop_card,
-        seed_offset: (def.id.len() as f32) * 1.37,
-        print_seed: def
-            .id
-            .bytes()
-            .fold(17u64, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u64)),
-        author: Some("3×3 Chain Grid".to_string()),
-        idea: vec![RichRun {
-            t: def.printed_copy(golden).to_string(),
-            style: "plain".to_string(),
-            color: Some(def.color.id().to_string()),
-        }],
-    }
 }
 
 fn make_forge_session(root: &Path, tokens: &UiTokens, chain: &ForgeChain) -> ForgeSession {
@@ -141,30 +100,6 @@ fn write_rgba_png(path: &Path, w: u32, h: u32, rgba: &[u8]) {
     enc.set_compression(png::Compression::High);
     let mut writer = enc.write_header().expect("write png header");
     writer.write_image_data(rgba).expect("write png data");
-}
-
-fn write_gray_png(path: &Path, w: u32, h: u32, gray: &[u8]) {
-    let file = File::create(path).unwrap_or_else(|e| panic!("create {}: {e}", path.display()));
-    let mut enc = png::Encoder::new(BufWriter::new(file), w, h);
-    enc.set_color(png::ColorType::Grayscale);
-    enc.set_depth(png::BitDepth::Eight);
-    enc.set_compression(png::Compression::High);
-    let mut writer = enc.write_header().expect("write mask png header");
-    writer.write_image_data(gray).expect("write mask png data");
-}
-
-fn build_aperture_mask(d_port: &[f32], ax0: usize, ay0: usize, pw: usize, ph: usize) -> Vec<u8> {
-    let mut mask = vec![0u8; CARD_W * CARD_H];
-    for py in 0..ph {
-        let row = (ay0 + py) * CARD_W;
-        for px in 0..pw {
-            let idx = row + ax0 + px;
-            if d_port[idx] < 0.0 {
-                mask[idx] = 255;
-            }
-        }
-    }
-    mask
 }
 
 fn copy_plate(
@@ -218,8 +153,7 @@ fn main() {
             .expect("read forge_recipes.json"),
     )
     .expect("parse forge_recipes.json");
-    let tokens_json =
-        fs::read_to_string(root.join("ui_tokens.json")).expect("read ui_tokens.json");
+    let tokens_json = fs::read_to_string(root.join("ui_tokens.json")).expect("read ui_tokens.json");
     let ui_tokens = UiTokens::from_json(&tokens_json).expect("parse ui_tokens.json");
     fs::write(out_dir.join("ui_tokens.json"), &tokens_json).expect("write ui_tokens.json");
 
@@ -230,77 +164,81 @@ fn main() {
         fs::read(root.join("fonts/DejaVuSans-Bold.ttf")).expect("read DejaVuSans-Bold.ttf");
     let fonts = FontPack::from_bytes(&bold_bytes, &reg_bytes, &sym_bytes).expect("valid fonts");
 
-    let catalog = GridCatalog::starter();
-    let total_roster = catalog.cards.len();
-
-    let mut entries = Vec::with_capacity(total_roster);
+    let mut entries = Vec::new();
     let mut copied_plates = HashSet::new();
-
-    for def in &catalog.cards {
-        let recipe_key = def.portrait_recipe.as_deref().or(Some(def.id.as_str()));
-        let base_chain = recipe_key.and_then(|k| forge_catalog.cards.get(k)).cloned();
-
-        let base_spec = build_spec(def, false);
-        let base_chrome = bake_grid_chrome_cached(&base_spec, &palettes, &fonts, 0.0);
-        let mut base_rgba = base_chrome.base_rgba.clone();
-
-        let gold_spec = build_spec(def, true);
-        let gold_chrome = bake_grid_chrome_cached(&gold_spec, &palettes, &fonts, 0.0);
-        let mut gold_rgba = gold_chrome.base_rgba.clone();
-
-        let (plate, has_forged_portrait) = if let Some(chain) = &base_chain {
-            let mut session = make_forge_session(&root, &ui_tokens, chain);
-            let portrait = session.render_rgba(chain, 0.0).0.to_vec();
-            composite_unit_forge_into(&mut base_rgba, &base_chrome, &portrait)
-                .expect("composite base portrait");
-
-            composite_unit_forge_into(&mut gold_rgba, &gold_chrome, &portrait)
-                .expect("composite golden portrait");
-
-            (copy_plate(&root, &plates_dir, chain, &mut copied_plates), true)
+    let roster = collection().into_iter().map(|p| (false, p));
+    let game = GridCatalog::starter();
+    for (playable, pair) in roster.chain(game.cards.iter().map(|d| (true, PrintPair::from_game(d))))
+    {
+        let def = &pair.base;
+        let id = if playable {
+            format!("game-{}", def.id)
         } else {
-            let base_plate = render_sigil_plate(def.color.id(), false, base_spec.seed_offset, &palettes);
-            composite_unit_forge_into(&mut base_rgba, &base_chrome, &base_plate)
-                .expect("composite base sigil");
-            let gold_plate = render_sigil_plate(def.color.id(), true, gold_spec.seed_offset, &palettes);
-            composite_unit_forge_into(&mut gold_rgba, &gold_chrome, &gold_plate)
-                .expect("composite golden sigil");
-            (None, false)
+            def.id.clone()
         };
-
-        let face_rel = format!("cards/{}.png", def.id);
-        write_rgba_png(&out_dir.join(&face_rel), CARD_W as u32, CARD_H as u32, &base_rgba);
-
-        let gold_face_rel = format!("cards/{}_golden.png", def.id);
-        write_rgba_png(&out_dir.join(&gold_face_rel), CARD_W as u32, CARD_H as u32, &gold_rgba);
-
-        let mask = build_aperture_mask(&base_chrome.d_port, 62, 136, 516, 332);
-        let mask_rel = format!("masks/{}.png", def.id);
-        write_gray_png(&out_dir.join(&mask_rel), CARD_W as u32, CARD_H as u32, &mask);
-
+        let chain = &forge_catalog.cards[&pair.recipe];
+        let mut session = make_forge_session(&root, &ui_tokens, chain);
+        let portrait = session.render_rgba(chain, 0.).0;
+        let mut variants = [&pair.base, &pair.golden]
+            .map(|spec| {
+                let suffix = if spec.golden { "_golden" } else { "" };
+                let chrome = bake_grid_chrome_cached(spec, &palettes, &fonts, 0.);
+                let mut rgba = chrome.base_rgba.clone();
+                composite_unit_forge_into(&mut rgba, &chrome, portrait).unwrap();
+                let face = format!("cards/{id}{suffix}.png");
+                let mask = format!("masks/{id}{suffix}.png");
+                write_rgba_png(&out_dir.join(&face), CARD_W as u32, CARD_H as u32, &rgba);
+                // Keep the uncomposited ink under translucent ornaments. The WebGL
+                // fragment mixes it with the moving plate exactly once.
+                let mut aperture = chrome.base_rgba;
+                for (px, a) in aperture.chunks_exact_mut(4).zip(chrome.d_port) {
+                    px[3] = (-a * 255.).round() as u8;
+                    if px[3] == 0 {
+                        px.fill(0);
+                    }
+                }
+                write_rgba_png(
+                    &out_dir.join(&mask),
+                    CARD_W as u32,
+                    CARD_H as u32,
+                    &aperture,
+                );
+                CodexGolden {
+                    face,
+                    mask,
+                    copy: spec.idea[0].t.clone(),
+                }
+            })
+            .into_iter();
+        let base = variants.next().unwrap();
         entries.push(CodexEntry {
-            id: def.id.clone(),
-            kind: if def.is_token { "token" } else { "card" },
+            id,
+            playable,
+            kind: if def.tier == "T" { "token" } else { "card" },
             name: def.name.clone(),
-            color: def.color.id().to_string(),
-            tier: def.tier.num(),
-            tier_roman: def.tier.roman().to_string(),
-            is_shop_card: def.is_shop_card,
-            has_forged_portrait,
-            base_copy: def.base_copy.clone(),
-            face: face_rel,
-            mask: mask_rel,
-            plate,
-            golden: CodexGolden {
-                copy: def.golden_copy.clone(),
-                face: gold_face_rel,
+            color: def.color.clone(),
+            tier: match def.tier.as_str() {
+                "I" => 1,
+                "II" => 2,
+                "III" => 3,
+                "IV" => 4,
+                _ => 0,
             },
-            chain: base_chain,
+            tier_roman: def.tier.clone(),
+            has_forged_portrait: true,
+            base_copy: base.copy,
+            face: base.face,
+            mask: base.mask,
+            plate: Some(
+                copy_plate(&root, &plates_dir, chain, &mut copied_plates).expect("missing plate"),
+            ),
+            golden: variants.next().unwrap(),
+            chain: Some(chain.clone()),
         });
     }
-
+    let total_roster = entries.len();
     let manifest = CodexManifest {
-        version: 2,
+        version: 3,
         card_width: CARD_W,
         card_height: CARD_H,
         portrait_width: arena_card_render::forge::FORGE_W,

@@ -788,6 +788,7 @@ pub(crate) fn sync_shop_hud(
                 );
             });
 
+        spawn_action_btn(aside, fonts, "Codex   B", GridButton::Codex, INK_LINE, DARK_INDIGO_BTN, BRASS_HI);
         spawn_vertical_brass_rule(aside, fonts, 1.0, 28.0);
     });
 

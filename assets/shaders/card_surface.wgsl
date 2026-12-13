@@ -1,4 +1,3 @@
-#import bevy_pbr::mesh_view_bindings::globals
 #import bevy_pbr::forward_io::VertexOutput
 
 struct CardSurfaceUniforms {
@@ -33,34 +32,21 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     var col = sample.rgb;
 
-    // Subtle directional paper shading as the card tilts
     let tilt = u.state.xy;
-    let _energy = u.state.z;
-    // Negative state.w carries death dissolve progress (0..1); positive state.w stays reserved for legacy is_dual
     let dissolve = clamp(-u.state.w, 0.0, 1.0);
-    let awoken = u.fx.y;
     let partner_hint = u.fx.z;
-
-    // Soft overhead studio key light reacting to tilt
-    let light_dir = normalize(vec3<f32>(-0.28 + tilt.x * 0.55, 0.35 - tilt.y * 0.55, 1.0));
-    let normal = normalize(vec3<f32>(tilt.x * 0.35, -tilt.y * 0.35, 1.0));
-    let diffuse = 0.88 + 0.16 * clamp(dot(normal, light_dir), 0.0, 1.0);
-    col *= diffuse;
-
-    // Edge distance in UV space for crisp gilt Awoken rim and partner-hint outline
     let edge_d = min(min(in.uv.x, 1.0 - in.uv.x), min(in.uv.y, 1.0 - in.uv.y));
 
-    // A single diagonal pass every 5.2s. Screen blend keeps bright ink bright.
-    // The material only enables this for revealed Golden cards.
-    if (awoken > 0.01) {
-        let phase = fract(globals.time / 5.2);
-        let sweep = mix(-0.4, 2.0, smoothstep(0.55, 0.90, phase));
-        let offset = in.uv.x + in.uv.y * 0.65 + tilt.x * 0.12 - sweep;
-        let band = exp(-offset * offset * 70.0);
-        let mask = max(1.0 - smoothstep(0.59, 0.614, in.uv.y),
-                       1.0 - smoothstep(0.02, 0.04, edge_d));
-        let shine = vec3<f32>(1.0, 0.87, 0.47) * (0.15 * band * mask * awoken);
-        col += (vec3<f32>(1.0) - col) * shine;
+    // Blackletter outer rule, Golden keyline and horizontal rule only.
+    let p = in.uv * vec2<f32>(640., 796.);
+    let q = abs(p - vec2<f32>(320.,398.)) - vec2<f32>(290.,368.);
+    let edge = 30. - length(max(q, vec2<f32>(0.))) - min(max(q.x,q.y),0.);
+    let line = (edge > 1.5 && edge < 7.5) || (u.fx.y > 0.5 && edge > 14. && edge < 17.) ||
+        (p.y > 484. && p.y < 490. && p.x > 10. && p.x < 630.);
+    if (line) {
+        let offset = in.uv.x + in.uv.y * 0.65 - 0.825 + dot(tilt,vec2<f32>(0.53,-0.34));
+        let shine = exp(-offset*offset*46.) * min(length(tilt),1.) * 0.32;
+        col += (vec3<f32>(1.) - col) * vec3<f32>(1.,0.91,0.68) * shine;
     }
 
     // Fusion partner hint glow: crisp amber-cyan perimeter highlight in Shop / Hand / Board
