@@ -1,6 +1,6 @@
 //! Card Art Engine for the 3×3 Flip-Reveal Chain Grid (`makscee/games#50` §6, Slice 3 `#53`).
 //!
-//! Renders zero-stat `640×896` card faces via `arena_card_render::grid` (reusing Portrait Forge v2
+//! Renders zero-stat `640×796` card faces via `arena_card_render::grid` (reusing Portrait Forge v2
 //! recipes from `assets/cards/forge_recipes.json` automatically and falling back to high-craft
 //! geometric color-sigil plates), plus true hidden colored risograph card backs showing ONLY
 //! color border/sigil, `Ward` halo, and `Sealed` chains.
@@ -8,15 +8,15 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use arena_card_render::badges::{H, W};
+use arena_card_render::badges::{H, W, downscale_rgba};
 use arena_card_render::forge::{
-    ForgeChain, ForgeMesh, ForgeReliefPlate, ForgeSession, apply_rarity_to_forge_chain,
+    FORGE_H, FORGE_W, ForgeChain, ForgeMesh, ForgeReliefPlate, ForgeSession,
 };
 use arena_card_render::frame::{CachedUnitChrome, composite_unit_forge_into};
 use arena_card_render::grid::{
     GridCardSpec, bake_grid_chrome_cached, render_grid_card_back, render_sigil_plate,
 };
-use arena_card_render::schema::{CardRarity, PaletteFile, RichRun};
+use arena_card_render::schema::{PaletteFile, RichRun};
 use arena_card_render::text::FontPack;
 use arena_card_render::theme::UiTokens;
 use bevy::{
@@ -31,7 +31,7 @@ use crate::grid_cards::{GridCardDef, GridColor};
 pub const CARD_TEX_W: u32 = W as u32;
 pub const CARD_TEX_H: u32 = H as u32;
 
-/// Immutable render key for caching `640×896` 3×3 Grid card face textures.
+/// Immutable render key for caching `640×796` 3×3 Grid card face textures.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct GridCardRenderKey {
     pub id: String,
@@ -91,6 +91,7 @@ pub fn build_grid_card_spec(
 
 #[derive(Resource, Clone)]
 pub struct CardFonts {
+    pub blackletter: Handle<Font>,
     pub serif_regular: Handle<Font>,
     pub serif_bold: Handle<Font>,
     /// DejaVu Sans Bold: the `◈ ✦ ◆ ◇ ▲ ▼ ◀ ▶ → ★ ♥` glyphs PT Serif lacks.
@@ -100,11 +101,12 @@ pub struct CardFonts {
 impl CardFonts {
     /// Bevy 0.18 resolves a face by family + weight, so bold faces must ask for bold.
     pub fn font(&self, face: &Handle<Font>, size: f32) -> TextFont {
-        let weight = if *face == self.serif_regular {
-            FontWeight::NORMAL
-        } else {
-            FontWeight::BOLD
-        };
+        let weight =
+            if *face == self.blackletter || *face == self.serif_bold || *face == self.symbols {
+                FontWeight::BOLD
+            } else {
+                FontWeight::NORMAL
+            };
         TextFont {
             font: face.clone(),
             font_size: size,
@@ -132,6 +134,7 @@ pub struct CardArtEngine {
     bold_bytes: Vec<u8>,
     reg_bytes: Vec<u8>,
     sym_bytes: Vec<u8>,
+    thumbnails: HashMap<String, Handle<Image>>,
     assets_root: PathBuf,
     pub reload_generation: u64,
 }
@@ -177,6 +180,7 @@ impl CardArtEngine {
             bold_bytes,
             reg_bytes,
             sym_bytes,
+            thumbnails: HashMap::new(),
             assets_root: root,
             reload_generation: 0,
         }
@@ -225,12 +229,22 @@ impl CardArtEngine {
     }
 
     pub fn set_forge_chain_live(&mut self, recipe_id: &str, chain: ForgeChain) {
-        self.forge_catalog.cards.insert(recipe_id.to_string(), chain);
+        self.thumbnails.clear();
+        self.forge_catalog
+            .cards
+            .insert(recipe_id.to_string(), chain);
         self.reload_generation += 1;
     }
 
-    pub fn save_forge_chain(&mut self, recipe_id: &str, chain: ForgeChain) -> Result<PathBuf, String> {
-        self.forge_catalog.cards.insert(recipe_id.to_string(), chain);
+    pub fn save_forge_chain(
+        &mut self,
+        recipe_id: &str,
+        chain: ForgeChain,
+    ) -> Result<PathBuf, String> {
+        self.thumbnails.clear();
+        self.forge_catalog
+            .cards
+            .insert(recipe_id.to_string(), chain);
         self.write_forge_catalog()
     }
 
@@ -250,12 +264,58 @@ impl CardArtEngine {
         bake_grid_chrome_cached(&spec, &self.palettes, &fonts, 0.0)
     }
 
-    fn render_forge_tilted(
-        session: &mut ForgeSession,
-        base: &ForgeChain,
-        tilt: [f32; 2],
-    ) -> Vec<u8> {
-        session.render_tilted_rgba(base, tilt, 0.0).0.to_vec()
+    fn portrait(&self, def: &GridCardDef) -> Vec<u8> {
+        // Neither the Forge recipe nor the sigil is graded by copy count.
+        let recipes = &self.forge_catalog.cards;
+        if let Some(chain) = def
+            .portrait_recipe
+            .as_deref()
+            .and_then(|key| recipes.get(key))
+            .or_else(|| recipes.get(&def.id))
+        {
+            return self
+                .make_forge_session(chain)
+                .render_tilted_rgba(chain, [0., 0.], 0.)
+                .0
+                .to_vec();
+        }
+        render_sigil_plate(
+            def.color.id(),
+            false,
+            def.id.len() as f32 * 1.37,
+            &self.palettes,
+        )
+    }
+
+    /// Cached 96px square center crop for revealed Battle Log entries.
+    #[allow(dead_code)] // Called by the following Battle Log slice.
+    pub fn portrait_thumbnail(
+        &mut self,
+        images: &mut Assets<Image>,
+        def: &GridCardDef,
+    ) -> Handle<Image> {
+        if let Some(image) = self.thumbnails.get(&def.id) {
+            return image.clone();
+        }
+        let plate = self.portrait(def);
+        let mut crop = Vec::with_capacity(FORGE_H * FORGE_H * 4);
+        let left = (FORGE_W - FORGE_H) / 2 * 4;
+        for row in plate.chunks_exact(FORGE_W * 4) {
+            crop.extend_from_slice(&row[left..left + FORGE_H * 4]);
+        }
+        let image = images.add(Image::new(
+            Extent3d {
+                width: 96,
+                height: 96,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            downscale_rgba(&crop, FORGE_H, FORGE_H, 96, 96),
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        ));
+        self.thumbnails.insert(def.id.clone(), image.clone());
+        image
     }
 
     pub fn fonts(&self) -> FontPack<'_> {
@@ -263,7 +323,7 @@ impl CardArtEngine {
             .expect("fonts validated at load")
     }
 
-    /// Bakes a zero-stat `640×896` 3×3 Chain Grid card face directly from [`GridCardDef`].
+    /// Bakes a zero-stat `640×796` 3×3 Chain Grid card face directly from [`GridCardDef`].
     /// Automatically renders Portrait Forge v2 recipes from `assets/cards/forge_recipes.json`
     /// when available, or falls back to a color-specific geometric sigil plate.
     pub fn render_grid_card_face_rgba(
@@ -277,27 +337,8 @@ impl CardArtEngine {
         let fonts = self.fonts();
         let chrome = bake_grid_chrome_cached(&spec, &self.palettes, &fonts, 0.0);
         let mut rgba = chrome.base_rgba.clone();
-        let rarity = if spec.golden {
-            CardRarity::Legendary
-        } else {
-            CardRarity::Common
-        };
-
-        // Check card's configured portrait_recipe key first, then its own card id in forge_recipes.json
-        let recipe_key = def.portrait_recipe.as_deref().or(Some(def.id.as_str()));
-        let forged_chain = recipe_key
-            .and_then(|key| self.forge_chain_for(key))
-            .map(|c| apply_rarity_to_forge_chain(&c, rarity, spec.print_seed));
-
-        if let Some(chain) = forged_chain {
-            let mut session = self.make_forge_session(&chain);
-            let portrait = Self::render_forge_tilted(&mut session, &chain, [0.0, 0.0]);
-            let _ = composite_unit_forge_into(&mut rgba, &chrome, &portrait);
-        } else {
-            let plate =
-                render_sigil_plate(def.color.id(), spec.golden, spec.seed_offset, &self.palettes);
-            let _ = composite_unit_forge_into(&mut rgba, &chrome, &plate);
-        }
+        composite_unit_forge_into(&mut rgba, &chrome, &self.portrait(def))
+            .expect("grid and Forge dimensions");
         rgba
     }
 
@@ -323,7 +364,7 @@ impl CardArtEngine {
         ))
     }
 
-    /// Procedural `640×896` colored risograph card back showing **ONLY** color border/sigil plus
+    /// Procedural `640×796` colored risograph card back showing **ONLY** color border/sigil plus
     /// optional `Ward` halo or `Sealed` chains — zero name, art, level, Golden foil, or text.
     pub fn spawn_grid_card_back(
         &self,
@@ -345,5 +386,59 @@ impl CardArtEngine {
             TextureFormat::Rgba8UnormSrgb,
             RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::grid_cards::GridCatalog;
+
+    #[test]
+    fn golden_uses_upgraded_copy_and_identical_forge_or_sigil_pixels() {
+        let engine = CardArtEngine::load_default();
+        let catalog = GridCatalog::starter();
+        for forged in [true, false] {
+            let def = catalog
+                .cards
+                .iter()
+                .find(|def| {
+                    def.portrait_recipe.is_some() == forged
+                        && (forged || !engine.forge_catalog.cards.contains_key(&def.id))
+                })
+                .unwrap();
+            let base = engine.render_grid_card_face_rgba(def, 1, false, false);
+            let gold = engine.render_grid_card_face_rgba(def, 3, false, false);
+            for y in 110..380 {
+                let row = (y * W + 90) * 4..(y * W + 550) * 4;
+                assert_eq!(base[row.clone()], gold[row], "portrait changed at y={y}");
+            }
+            assert_eq!(
+                build_grid_card_spec(def, 3, false, false).idea[0].t,
+                def.printed_copy(true)
+            );
+            assert_ne!(
+                &base[510 * W * 4..600 * W * 4],
+                &gold[510 * W * 4..600 * W * 4]
+            );
+        }
+    }
+
+    #[test]
+    fn thumbnails_reuse_handles_until_a_forge_edit() {
+        let mut engine = CardArtEngine::load_default();
+        let catalog = GridCatalog::starter();
+        let def = catalog
+            .cards
+            .iter()
+            .find(|def| def.portrait_recipe.is_some())
+            .unwrap();
+        let mut images = Assets::default();
+        let thumb = engine.portrait_thumbnail(&mut images, def);
+        assert_eq!(images.get(&thumb).unwrap().size(), UVec2::splat(96));
+        assert_eq!(thumb, engine.portrait_thumbnail(&mut images, def));
+        let key = def.portrait_recipe.as_deref().unwrap();
+        engine.set_forge_chain_live(key, engine.forge_chain_for(key).unwrap());
+        assert_ne!(thumb, engine.portrait_thumbnail(&mut images, def));
     }
 }

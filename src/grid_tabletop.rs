@@ -855,6 +855,7 @@ pub(crate) fn setup_grid_tabletop(
     blackletter_cfg: Option<Res<BlackletterWalkConfig>>,
 ) {
     let fonts = CardFonts {
+        blackletter: asset_server.load("fonts/UnifrakturCook-Bold.ttf"),
         serif_regular: asset_server.load("fonts/PTSerif-Regular.ttf"),
         serif_bold: asset_server.load("fonts/PTSerif-Bold.ttf"),
         symbols: asset_server.load("fonts/DejaVuSans-Bold.ttf"),

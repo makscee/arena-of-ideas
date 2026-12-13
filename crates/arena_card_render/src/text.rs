@@ -1,9 +1,10 @@
-use crate::badges::{H, W};
+use crate::badges::{UNIT_H as H, W};
 use crate::portrait::hex_rgb;
 use crate::schema::{PaletteFile, RichRun};
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 
 pub struct FontPack<'a> {
+    pub blackletter: FontRef<'static>,
     pub bold: FontRef<'a>,
     pub regular: FontRef<'a>,
     pub symbols: FontRef<'a>,
@@ -12,6 +13,8 @@ pub struct FontPack<'a> {
 impl<'a> FontPack<'a> {
     pub fn from_bytes(bold: &'a [u8], regular: &'a [u8], symbols: &'a [u8]) -> Result<Self, String> {
         Ok(Self {
+            blackletter: FontRef::try_from_slice(include_bytes!("../../../assets/fonts/UnifrakturCook-Bold.ttf"))
+                .map_err(|e| format!("blackletter font: {e}"))?,
             bold: FontRef::try_from_slice(bold).map_err(|e| format!("bold font: {e}"))?,
             regular: FontRef::try_from_slice(regular).map_err(|e| format!("regular font: {e}"))?,
             symbols: FontRef::try_from_slice(symbols).map_err(|e| format!("symbols font: {e}"))?,
@@ -23,6 +26,7 @@ pub fn is_symbol_char(ch: char) -> bool {
     matches!(
         ch,
         '◈' | '✦' | '★' | '☆' | '◆' | '◇' | '↳' | '▲' | '▼' | '◀' | '▶' | '→'
+            | '❄' | '✧' | '♥' | '↻' | '↑' | '↓' | '←' | '▸' | '❚' | '●' | '○'
     )
 }
 
@@ -49,14 +53,25 @@ pub fn measure_str(font: &FontRef, text: &str, size: f32) -> f32 {
     w
 }
 
+// Titles can include characters outside the Blackletter alphabet. Always
+// measure with the same fallback face that will supply the glyph.
+fn face_for<'a>(fonts: &'a FontPack, base: &'a FontRef, ch: char) -> &'a FontRef<'a> {
+    if is_symbol_char(ch) {
+        &fonts.symbols
+    } else if base.glyph_id(ch).0 != 0 {
+        base
+    } else if fonts.bold.glyph_id(ch).0 != 0 {
+        &fonts.bold
+    } else {
+        &fonts.symbols
+    }
+}
+
 pub fn measure_str_with_symbols(fonts: &FontPack, base: &FontRef, text: &str, size: f32) -> f32 {
     let mut total = 0.0;
     for ch in text.chars() {
-        let (f, sz) = if is_symbol_char(ch) {
-            (&fonts.symbols, size * 0.82)
-        } else {
-            (base, size)
-        };
+        let f = face_for(fonts, base, ch);
+        let sz = if is_symbol_char(ch) { size * 0.82 } else { size };
         total += measure_str(f, &ch.to_string(), sz);
     }
     total
@@ -77,10 +92,11 @@ pub fn draw_text_with_symbols(
     let mut pen_x = x;
     for ch in text.chars() {
         let s = ch.to_string();
-        let (f, sz, c) = if is_symbol_char(ch) {
-            (&fonts.symbols, size * 0.82, symbol_col.unwrap_or(col))
+        let f = face_for(fonts, base, ch);
+        let (sz, c) = if is_symbol_char(ch) {
+            (size * 0.82, symbol_col.unwrap_or(col))
         } else {
-            (base, size, col)
+            (size, col)
         };
         draw_text_alpha(rgba, f, &s, pen_x, y_baseline, sz, c);
         pen_x += measure_str(f, &s, sz);
@@ -108,7 +124,7 @@ pub fn draw_text_alpha(
             og.draw(|gx, gy, cov| {
                 let px = bb.min.x as i32 + gx as i32;
                 let py = bb.min.y as i32 + gy as i32;
-                if px < 0 || py < 0 || px >= W as i32 || py >= H as i32 { return; }
+                if px < 0 || py < 0 || px >= W as i32 || py >= (rgba.len() / (4 * W)) as i32 { return; }
                 let a = cov.clamp(0.0, 1.0);
                 if a <= 0.004 { return; }
                 let idx = ((py as usize) * W + (px as usize)) * 4;

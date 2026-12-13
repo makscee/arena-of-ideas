@@ -1,5 +1,5 @@
 use crate::badges::{
-    apply_structural_clip, mix3, scale3, sd_box, sd_chamfer_box, sd_octagon, RgbCommon, RgbPal, H, W,
+    apply_structural_clip, mix3, scale3, sd_box, sd_chamfer_box, sd_octagon, RgbCommon, RgbPal, UNIT_H as H, W,
 };
 use crate::frame::{compute_card_metrics, CardRenderOutput};
 use crate::portrait::{bayer, hash21_u32, hex_rgb, render_portrait_3d};
