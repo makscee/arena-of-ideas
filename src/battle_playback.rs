@@ -279,6 +279,8 @@ pub fn exchange_event(catalog: &GridCatalog, ev: &ResolvedEvent, champion: bool)
         ShieldGained { amount } => format!("+{amount} Shield"),
         WardBroken => format!("Broke Ward on {target}"),
         CardsSwapped { .. } => format!("Swapped with {target}"),
+        TokenSummoned { .. } => format!("Summoned face-down in {target}"),
+        CardResurrected { .. } => format!("Revived face-down in {target}"),
         CardSealed { .. } => format!("Sealed {target}"),
         CardDestroyed { .. } => format!("Destroyed card in {target}"),
         WardGranted { already_warded } => if already_warded {

@@ -70,7 +70,7 @@ pub(crate) fn build_battle_log_rows(
             continue;
         }
         let current_preview = f.kind == FrameKind::Commit
-            && f.index == current + 1
+            && f.index == current.saturating_add(1)
             && seen
                 .get(current)
                 .is_some_and(|p| p.kind == FrameKind::Preview);
@@ -140,7 +140,7 @@ fn build_side_cell(
         }),
     }
     .to_string();
-    let repeat_badge = actor.and_then(|_| match f.origin {
+    let repeat_badge = actor.and(match f.origin {
         BeatOrigin::Echo => Some("↻ Echo"),
         BeatOrigin::Rewind => Some("↻ Re-flip"),
         _ => None,
@@ -167,7 +167,7 @@ fn build_side_cell(
             let mut events = f.events.iter().filter(|e| {
                 e.source.side == side && actor.is_some_and(|a| e.source.uid == Some(a.uid))
             });
-            if let Some(first) = events.next() {
+            let mut outcome = if let Some(first) = events.next() {
                 tint = match first.kind {
                     Event::DamageDealt { .. } => CRIMSON_LIFE,
                     Event::ShieldGained { .. }
@@ -188,7 +188,7 @@ fn build_side_cell(
                 let mut more = 0;
                 for e in events {
                     let part = exchange_event(catalog, e, champion);
-                    if more == 0 && line.chars().count() + part.chars().count() < 38 {
+                    if more == 0 && line.chars().count() + part.chars().count() < 60 {
                         line.push_str(" · ");
                         line.push_str(&part);
                     } else {
@@ -207,7 +207,22 @@ fn build_side_cell(
                 "No effect".into()
             } else {
                 String::new()
+            };
+            // Poison is attributed to the other player, without a card UID.
+            // Explain the HP loss on the side that actually took the tick.
+            if let Some(loss) = f.events.iter().find_map(|e| match e.kind {
+                Event::PoisonTicked { hp_lost, .. } if e.target == EventTarget::Player(side) => {
+                    Some(hp_lost)
+                }
+                _ => None,
+            }) && outcome.chars().count() < 48
+            {
+                if !outcome.is_empty() {
+                    outcome.push_str(" · ");
+                }
+                outcome.push_str(&format!("Poison −{loss} HP"));
             }
+            outcome
         }
     };
     SideLogCell {
@@ -268,10 +283,9 @@ impl Icon {
             Self::Status(Effect::Poison) => {
                 let skull = x * x + (y + 0.14).powi(2) < 0.66 || (x < 0.48 && y > 0. && y < 0.9);
                 let eye = (x - 0.34).powi(2) + y * y < 0.045;
-                skull
-                    && !eye
-                    && !(y > 0.58 && (x - 0.18).abs() < 0.07)
-                    && !(x < 0.09 && (0.25..0.45).contains(&y))
+                let teeth = y > 0.58 && (x - 0.18).abs() < 0.07;
+                let nose = x < 0.09 && (0.25..0.45).contains(&y);
+                skull && !(eye || teeth || nose)
             }
         }
     }
