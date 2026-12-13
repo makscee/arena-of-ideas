@@ -13,20 +13,18 @@
 use bevy::{prelude::*, text::LineBreak};
 
 use arena_of_ideas::battle_playback::{
-    card_display_name, compute_verdict, format_event, inspect_card_in_battle,
-    inspect_shield_sources, side_name,
+    StatusEffectGroup, StatusEffectKind as EffectKind, VitalsView, card_display_name,
+    compute_verdict, effect_history, exchange_side, inspect_card_in_battle, inspect_shield_sources,
+    side_name,
 };
 
 use crate::{
     card_ui::CardFonts,
-    grid_combat::{
-        BattleFrame, BattleOutcome, BattleTrace, BeatOrigin, FrameKind, MAX_HP, ReflectKind, Side,
-        slot_name,
-    },
+    grid_combat::{BattleFrame, BattleOutcome, BattleTrace, FrameKind, Side, slot_name},
     grid_run::{R8_MAX_ATTEMPTS, RunStatus},
     grid_tabletop::{
         BRASS, BRASS_DIM, BRASS_HI, COBALT, CRIMSON, CRIMSON_LIFE, DARK_INDIGO_BTN,
-        DARK_INDIGO_PANEL, DARK_INDIGO_SUB, DetailModalContent, EMERALD, EffectKind, GridButton,
+        DARK_INDIGO_PANEL, DARK_INDIGO_SUB, DetailModalContent, EMERALD, GridButton,
         GridTableState, HP_BAR_BG, HP_BAR_FILL, INK_HAIR, INK_LINE, INK_MUTED, IVORY, IVORY_SOFT,
         PALE_TEXT, POISON_GREEN, SCRIM_BG, SHIELD_BLUE, SOLAR, TablePhase, VIOLET, clear_children,
         color_for_grid_color, roman_round, spawn_sym_text,
@@ -59,7 +57,7 @@ pub(crate) const BATTLE_CARD_W: f32 = 228.0;
 pub(crate) const BATTLE_CARD_H: f32 = BATTLE_CARD_W * CARD_ASPECT_H / CARD_ASPECT_W; // 283.1px
 pub(crate) const BATTLE_GRID_GAP_X: f32 = 16.0;
 pub(crate) const BATTLE_GRID_GAP_Y: f32 = 16.0;
-pub(crate) const BATTLE_SPOTLIGHT_SCALE: f32 = 1.15;
+pub(crate) const BATTLE_SPOTLIGHT_SCALE: f32 = 1.025;
 
 // ---------------------------------------------------------------------------
 // Geometry Helpers
@@ -177,8 +175,8 @@ pub(crate) fn spawn_battle_shell(root: &mut ChildSpawnerCommands, fonts: &CardFo
                 height: Val::Px(BATTLE_VITALS_H),
                 flex_direction: FlexDirection::Column,
                 justify_content: JustifyContent::FlexStart,
-                row_gap: Val::Px(10.0),
-                padding: UiRect::top(Val::Px(8.0)),
+                row_gap: Val::Px(3.0),
+                padding: UiRect::top(Val::Px(2.0)),
                 ..default()
             },
             Pickable::IGNORE,
@@ -195,8 +193,8 @@ pub(crate) fn spawn_battle_shell(root: &mut ChildSpawnerCommands, fonts: &CardFo
                 height: Val::Px(BATTLE_VITALS_H),
                 flex_direction: FlexDirection::Column,
                 justify_content: JustifyContent::FlexStart,
-                row_gap: Val::Px(10.0),
-                padding: UiRect::top(Val::Px(8.0)),
+                row_gap: Val::Px(3.0),
+                padding: UiRect::top(Val::Px(2.0)),
                 ..default()
             },
             Pickable::IGNORE,
@@ -439,36 +437,19 @@ pub(crate) fn sync_battle_hud(
         .as_ref()
         .and_then(|b| b.frames.get(state.frame_idx));
 
-    if is_battle
-        && let (Some(trace), Some(frame)) = (&state.battle, active_frame)
-    {
-        let prev_vitals = if matches!(frame.kind, FrameKind::Commit | FrameKind::FinalPoison) {
-            trace.frames[0..state.frame_idx]
-                .iter()
-                .rev()
-                .find(|f| matches!(f.kind, FrameKind::Start | FrameKind::Commit))
-                .map(|f| &f.vitals)
-        } else {
-            None
-        };
-
-        // 1. Left (You) & Right (Opponent/Champion) Vitals Headers
-        clear_children(commands, you_vitals.1);
-        let you_hp_d = prev_vitals.map_or(0, |pv| frame.vitals[0].hp - pv[0].hp);
-        commands.entity(you_vitals.0).with_children(|p| {
-            build_blackletter_vitals(p, fonts, Side::You, "You", &frame.vitals[0], you_hp_d);
-        });
-
-        clear_children(commands, enemy_vitals.1);
-        let opp_label = if state.is_champion_battle {
-            "Champion"
-        } else {
-            "Opponent"
-        };
-        let opp_hp_d = prev_vitals.map_or(0, |pv| frame.vitals[1].hp - pv[1].hp);
-        commands.entity(enemy_vitals.0).with_children(|p| {
-            build_blackletter_vitals(p, fonts, Side::Enemy, opp_label, &frame.vitals[1], opp_hp_d);
-        });
+    if is_battle && let (Some(trace), Some(frame)) = (&state.battle, active_frame) {
+        let previous = state
+            .frame_idx
+            .checked_sub(1)
+            .and_then(|i| trace.frames.get(i));
+        for (side, (entity, children)) in [(Side::You, you_vitals), (Side::Enemy, enemy_vitals)] {
+            clear_children(commands, children);
+            let view = VitalsView::from_frame(frame, previous, side);
+            let label = side_name(side, state.is_champion_battle);
+            commands
+                .entity(entity)
+                .with_children(|p| build_blackletter_vitals(p, fonts, side, label, &view));
+        }
 
         // 2. Center Spine (Astrolabe Round dial, current-pair exchange, transport, tools)
         clear_children(commands, spine.1);
@@ -538,268 +519,415 @@ pub(crate) fn sync_battle_hud(
 // Vitals Header (Bound to Real grid_combat::MAX_HP and Active-Only Effects)
 // ---------------------------------------------------------------------------
 
+#[derive(Component)]
+pub(crate) struct HpMote;
+#[derive(Component)]
+pub(crate) struct EffectTip;
+
+/// Keep time outside the rebuilt header so pausing or hovering doesn't replay the hit.
+pub(crate) fn animate_battle_hud(
+    time: Res<Time>,
+    state: Res<GridTableState>,
+    mut clock: Local<(Option<usize>, f32)>,
+    mut motes: Query<(&mut UiTransform, &mut TextColor), With<HpMote>>,
+    mut tips: Query<(&ChildOf, &mut Node), With<EffectTip>>,
+    buttons: Query<&Interaction, With<Button>>,
+) {
+    let cursor = (state.phase == TablePhase::Battle).then_some(state.frame_idx);
+    if clock.0 != cursor {
+        *clock = (cursor, 0.0);
+    }
+    clock.1 += time.delta_secs();
+    let t = (clock.1 / 1.15).min(1.0);
+    for (mut transform, mut color) in &mut motes {
+        transform.translation = Val2::px(0., -26. * t);
+        color.0.set_alpha((2.5 * (1. - t)).min(1.));
+    }
+    for (parent, mut node) in &mut tips {
+        let hovered = matches!(buttons.get(parent.parent()), Ok(Interaction::Hovered));
+        let display = if hovered {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+    }
+}
+
+fn absolute(x: f32, y: f32, w: f32, h: f32) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        left: px(x),
+        top: px(y),
+        width: px(w),
+        height: px(h),
+        ..default()
+    }
+}
+
+fn diamond(parent: &mut ChildSpawnerCommands, x: f32, y: f32, size: f32, color: Color) {
+    parent.spawn((
+        Node {
+            border: UiRect::all(px(1.)),
+            ..absolute(x - size * 0.5, y - size * 0.5, size, size)
+        },
+        UiTransform::from_rotation(Rot2::degrees(45.)),
+        BackgroundColor(color),
+        BorderColor::all(IVORY),
+        BoxShadow::new(BRASS_HI.with_alpha(0.65), px(0.), px(0.), px(1.), px(9.)),
+        Pickable::IGNORE,
+    ));
+}
+
+pub(crate) fn mark_active_pair(overlay: &mut ChildSpawnerCommands, frame: &BattleFrame) {
+    for actor in frame.actors.iter().flatten() {
+        let center = battle_spotlight_center(actor.side, actor.slot);
+        let w = BATTLE_CARD_W * BATTLE_SPOTLIGHT_SCALE + 6.;
+        let h = BATTLE_CARD_H * BATTLE_SPOTLIGHT_SCALE + 6.;
+        overlay
+            .spawn((
+                Node {
+                    border: UiRect::all(px(2.)),
+                    border_radius: BorderRadius::all(px(5.)),
+                    ..absolute(center.x - w * 0.5, center.y - h * 0.5, w, h)
+                },
+                BorderColor::all(Color::srgb_u8(255, 243, 194)),
+                GlobalZIndex(16),
+                Pickable::IGNORE,
+            ))
+            .with_children(|rim| {
+                // Concentric translucent strokes keep the glow off the printed face.
+                for (gap, opacity) in [(2., 0.45), (4., 0.26), (6., 0.14), (8., 0.07)] {
+                    rim.spawn((
+                        Node {
+                            border: UiRect::all(px(2.)),
+                            border_radius: BorderRadius::all(px(5. + gap)),
+                            ..absolute(-2. - gap, -2. - gap, w + 2. * gap, h + 2. * gap)
+                        },
+                        BorderColor::all(Color::srgba(1., 0.76, 0.33, opacity)),
+                        Pickable::IGNORE,
+                    ));
+                }
+                for y in [-2., h - 2.] {
+                    diamond(rim, w * 0.5 - 2., y, 12., IVORY);
+                }
+            });
+    }
+}
+
+fn effect_ink(kind: EffectKind) -> (&'static str, Color) {
+    match kind {
+        EffectKind::Shield => ("◈", SHIELD_BLUE),
+        EffectKind::Regeneration => ("♥", Color::srgb_u8(104, 230, 188)),
+        EffectKind::Mana => ("✦", Color::srgb_u8(147, 170, 255)),
+        EffectKind::Reflect => ("◇", BRASS_HI),
+        EffectKind::Poison => ("◆", POISON_GREEN),
+        EffectKind::Weakness => ("↓", Color::srgb_u8(219, 163, 255)),
+    }
+}
+
 fn build_blackletter_vitals(
     parent: &mut ChildSpawnerCommands,
     fonts: &CardFonts,
     side: Side,
     label: &str,
-    vitals: &crate::grid_combat::PlayerVitals,
-    hp_delta: i32,
+    view: &VitalsView,
 ) {
-    // Row 1: Side Name | Equally Scaled HP Bar | ♥ HP / MAX_HP
     parent
         .spawn((
             Node {
-                width: Val::Percent(100.0),
-                height: Val::Px(46.0),
+                width: percent(100.),
+                height: px(50.),
                 align_items: AlignItems::Center,
-                column_gap: Val::Px(16.0),
+                column_gap: px(18.),
                 ..default()
             },
             Pickable::IGNORE,
         ))
-        .with_children(|hdr| {
-            // Side title + brass accent rule
-            hdr.spawn((
-                Node {
-                    width: Val::Px(156.0),
-                    align_items: AlignItems::Center,
-                    column_gap: Val::Px(10.0),
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ))
-            .with_children(|title| {
-                title.spawn((
-                    Text::new(label.to_string()),
-                    fonts.font(&fonts.serif_bold, 30.0),
-                    TextColor(IVORY),
-                    TextLayout::new_with_linebreak(LineBreak::NoWrap),
-                ));
-                if side == Side::You {
+        .with_children(|header| {
+            header
+                .spawn((
+                    Node {
+                        width: px(183.),
+                        align_items: AlignItems::Center,
+                        column_gap: px(14.),
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ))
+                .with_children(|title| {
                     title.spawn((
+                        Text::new(label),
+                        fonts.font(&fonts.serif_bold, 34.),
+                        TextColor(IVORY),
+                        TextLayout::new_with_linebreak(LineBreak::NoWrap),
+                    ));
+                    if side == Side::You {
+                        title.spawn((
+                            Node {
+                                flex_grow: 1.,
+                                height: px(1.),
+                                ..default()
+                            },
+                            BackgroundColor(BRASS_DIM),
+                        ));
+                    }
+                });
+
+            const BAR: f32 = 340.;
+            header
+                .spawn((
+                    Node {
+                        width: px(BAR),
+                        height: px(24.),
+                        border: UiRect::all(px(1.5)),
+                        padding: UiRect::all(px(3.)),
+                        ..default()
+                    },
+                    BackgroundColor(HP_BAR_BG),
+                    BorderColor::all(BRASS),
+                    Pickable::IGNORE,
+                ))
+                .with_children(|bar| {
+                    bar.spawn((
                         Node {
-                            flex_grow: 1.0,
-                            height: Val::Px(1.5),
+                            width: percent(100.),
+                            height: percent(100.),
                             ..default()
                         },
-                        BackgroundColor(BRASS_DIM),
                         Pickable::IGNORE,
-                    ));
-                }
-            });
+                    ))
+                    .with_children(|track| {
+                        track.spawn((
+                            Node {
+                                width: percent(100. * view.fraction()),
+                                height: percent(100.),
+                                ..default()
+                            },
+                            BackgroundGradient::from(LinearGradient::to_bottom(vec![
+                                Color::srgb_u8(255, 153, 131).into(),
+                                HP_BAR_FILL.into(),
+                                Color::srgb_u8(174, 36, 46).into(),
+                                Color::srgb_u8(251, 106, 81).into(),
+                            ])),
+                            Pickable::IGNORE,
+                        ));
+                        for i in 1..6 {
+                            track.spawn((
+                                Node {
+                                    left: percent(i as f32 * 100. / 6.),
+                                    height: percent(100.),
+                                    ..absolute(0., 0., 1.5, 0.)
+                                },
+                                BackgroundColor(Color::srgba(0.14, 0.05, 0.10, 0.7)),
+                                Pickable::IGNORE,
+                            ));
+                        }
+                    });
+                    for x in [-1.5, BAR - 1.5] {
+                        diamond(bar, x, 10.5, 10., Color::srgb_u8(113, 74, 47));
+                    }
+                    if view.hp_delta != 0 {
+                        bar.spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: px(BAR + 84.),
+                                top: px(55.),
+                                ..default()
+                            },
+                            Text::new(format!("{:+}", view.hp_delta)),
+                            fonts.font(&fonts.serif_bold, 27.),
+                            TextColor(if view.hp_delta > 0 {
+                                EMERALD
+                            } else {
+                                CRIMSON_LIFE
+                            }),
+                            TextShadow::default(),
+                            HpMote,
+                            Pickable::IGNORE,
+                        ));
+                    }
+                });
 
-            // Equally scaled HP bar (bound dynamically to grid_combat::MAX_HP)
-            let pct = ((vitals.hp.clamp(0, MAX_HP) as f32) / (MAX_HP.max(1) as f32) * 100.0)
-                .clamp(0.0, 100.0);
-            hdr.spawn((
+            header
+                .spawn((
+                    Node {
+                        flex_grow: 1.,
+                        justify_content: JustifyContent::FlexEnd,
+                        align_items: AlignItems::Center,
+                        column_gap: px(6.),
+                        ..default()
+                    },
+                    Pickable::IGNORE,
+                ))
+                .with_children(|hp| {
+                    spawn_sym_text(hp, "♥", fonts, 27., CRIMSON, true, false);
+                    spawn_sym_text(hp, &view.hp.to_string(), fonts, 35., IVORY, true, false);
+                    spawn_sym_text(
+                        hp,
+                        &format!("/ {} HP", view.max_hp),
+                        fonts,
+                        20.,
+                        IVORY_SOFT,
+                        true,
+                        false,
+                    );
+                });
+        });
+
+    for group in [StatusEffectGroup::Buff, StatusEffectGroup::Debuff] {
+        let (shown, overflow) = view.compact(group);
+        if shown.is_empty() {
+            continue;
+        }
+        parent
+            .spawn((
                 Node {
-                    flex_grow: 1.0,
-                    height: Val::Px(24.0),
-                    padding: UiRect::all(Val::Px(3.0)),
-                    border: UiRect::all(Val::Px(1.5)),
+                    height: px(32.),
                     align_items: AlignItems::Center,
+                    column_gap: px(12.),
                     ..default()
                 },
-                BackgroundColor(HP_BAR_BG),
-                BorderColor::all(Color::srgb(0.596, 0.514, 0.392)), // #988364
                 Pickable::IGNORE,
             ))
-            .with_children(|bar| {
-                bar.spawn((
+            .with_children(|row| {
+                let open = GridButton::InspectGroup(side, group);
+                row.spawn((
+                    Button,
                     Node {
-                        width: Val::Percent(pct),
-                        height: Val::Percent(100.0),
+                        width: px(92.),
                         ..default()
                     },
-                    BackgroundColor(HP_BAR_FILL),
-                    Pickable::IGNORE,
-                ));
-            });
-
-            // HP Readout + optional signed delta badge
-            hdr.spawn((
-                Node {
-                    min_width: Val::Px(154.0),
-                    justify_content: JustifyContent::FlexEnd,
-                    align_items: AlignItems::Baseline,
-                    column_gap: Val::Px(6.0),
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ))
-            .with_children(|hp| {
-                spawn_sym_text(hp, "♥", fonts, 24.0, CRIMSON, true, false);
-                spawn_sym_text(
-                    hp,
-                    &format!("{}", vitals.hp),
-                    fonts,
-                    29.0,
-                    IVORY,
-                    true,
-                    false,
-                );
-                spawn_sym_text(
-                    hp,
-                    &format!("/ {MAX_HP} HP"),
-                    fonts,
-                    16.5,
-                    Color::srgb(0.890, 0.788, 0.733), // #e3c9bb
-                    false,
-                    false,
-                );
-                if hp_delta != 0 {
-                    let (txt, col) = if hp_delta > 0 {
-                        (format!("+{hp_delta}"), EMERALD)
+                    open,
+                ))
+                .with_children(|b| {
+                    spawn_sym_text(b, group.title(), fonts, 20., PALE_TEXT, true, false)
+                });
+                for entry in shown {
+                    let (icon, ink) = effect_ink(entry.kind);
+                    let name = if entry.kind == EffectKind::Reflect {
+                        "Reflect "
                     } else {
-                        (format!("−{}", hp_delta.abs()), CRIMSON_LIFE)
+                        ""
                     };
-                    spawn_sym_text(hp, &txt, fonts, 18.0, col, true, false);
+                    row.spawn((
+                        Button,
+                        Node {
+                            padding: UiRect::horizontal(px(9.)),
+                            border: UiRect::all(px(1.)),
+                            border_radius: BorderRadius::all(px(4.)),
+                            ..default()
+                        },
+                        BorderColor::all(ink.with_alpha(0.45)),
+                        BackgroundColor(DARK_INDIGO_PANEL),
+                        GridButton::InspectEffect(side, entry.kind),
+                    ))
+                    .with_children(|chip| {
+                        spawn_sym_text(
+                            chip,
+                            &format!("{icon} {name}{}", entry.display_value()),
+                            fonts,
+                            21.,
+                            ink,
+                            true,
+                            false,
+                        );
+                        chip.spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                top: px(35.),
+                                left: px(-32.),
+                                width: px(340.),
+                                flex_direction: FlexDirection::Column,
+                                row_gap: px(6.),
+                                padding: UiRect::all(px(15.)),
+                                border: UiRect::all(px(1.)),
+                                display: Display::None,
+                                ..default()
+                            },
+                            BackgroundColor(DARK_INDIGO_PANEL),
+                            BorderColor::all(ink),
+                            GlobalZIndex(29),
+                            Pickable::IGNORE,
+                            EffectTip,
+                        ))
+                        .with_children(|tip| {
+                            spawn_sym_text(tip, entry.kind.name(), fonts, 22., ink, true, false);
+                            spawn_sym_text(
+                                tip,
+                                &entry.kind.description(),
+                                fonts,
+                                18.,
+                                IVORY_SOFT,
+                                false,
+                                true,
+                            );
+                        });
+                    });
+                }
+                if overflow > 0 {
+                    row.spawn((
+                        Button,
+                        Node {
+                            padding: UiRect::horizontal(px(10.)),
+                            ..default()
+                        },
+                        BackgroundColor(DARK_INDIGO_SUB),
+                        open,
+                    ))
+                    .with_children(|b| {
+                        spawn_sym_text(
+                            b,
+                            &format!("+{overflow}"),
+                            fonts,
+                            21.,
+                            BRASS_HI,
+                            true,
+                            false,
+                        )
+                    });
                 }
             });
-        });
+    }
+}
 
-    // Row 2: Active-Only Buffs & Debuffs (never renders zero/sample counters)
-    let has_buffs = vitals.shield > 0 || vitals.reflect.is_some() || vitals.pending_echoes > 0;
-    let has_debuffs = vitals.poison > 0;
-
-    parent
-        .spawn((
+/// Concentric brass scales with longer hour marks and four ivory compass points.
+fn compass(dial: &mut ChildSpawnerCommands) {
+    for r in [80., 87., 100.] {
+        dial.spawn((
             Node {
-                width: Val::Percent(100.0),
-                min_height: Val::Px(42.0),
-                align_items: AlignItems::Center,
-                column_gap: Val::Px(18.0),
-                border: UiRect::top(Val::Px(1.0)),
-                padding: UiRect::top(Val::Px(6.0)),
-                ..default()
+                border: UiRect::all(px(1.)),
+                border_radius: BorderRadius::MAX,
+                ..absolute(104. - r, 104. - r, 2. * r, 2. * r)
             },
-            BorderColor::all(INK_HAIR),
+            BorderColor::all(BRASS_DIM),
             Pickable::IGNORE,
-        ))
-        .with_children(|row| {
-            if has_buffs {
-                row.spawn((
-                    Node {
-                        align_items: AlignItems::Center,
-                        column_gap: Val::Px(10.0),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ))
-                .with_children(|grp| {
-                    spawn_sym_text(
-                        grp,
-                        "BUFFS",
-                        fonts,
-                        15.0,
-                        Color::srgb(0.600, 0.792, 0.769), // #99cac4
-                        true,
-                        false,
-                    );
-                    if vitals.shield > 0 {
-                        spawn_effect_pill(
-                            grp,
-                            fonts,
-                            side,
-                            EffectKind::Shield,
-                            &format!("◈ {}", vitals.shield),
-                            SHIELD_BLUE,
-                        );
-                    }
-                    if let Some(refl) = vitals.reflect {
-                        let lbl = match refl {
-                            ReflectKind::Half => "✦ ½",
-                            ReflectKind::Full => "✦ Full",
-                        };
-                        spawn_effect_pill(grp, fonts, side, EffectKind::Reflect, lbl, BRASS_HI);
-                    }
-                    if vitals.pending_echoes > 0 {
-                        spawn_effect_pill(
-                            grp,
-                            fonts,
-                            side,
-                            EffectKind::Echo,
-                            &format!("↻ {}", vitals.pending_echoes),
-                            Color::srgb(0.576, 0.667, 1.0),
-                        );
-                    }
-                });
-            }
-
-            if has_buffs && has_debuffs {
-                row.spawn((
-                    Node {
-                        width: Val::Px(1.5),
-                        height: Val::Px(22.0),
-                        ..default()
-                    },
-                    BackgroundColor(INK_HAIR),
-                    Pickable::IGNORE,
-                ));
-            }
-
-            if has_debuffs {
-                row.spawn((
-                    Node {
-                        align_items: AlignItems::Center,
-                        column_gap: Val::Px(10.0),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ))
-                .with_children(|grp| {
-                    spawn_sym_text(
-                        grp,
-                        "DEBUFFS",
-                        fonts,
-                        15.0,
-                        Color::srgb(0.875, 0.667, 0.655), // #dfaaa7
-                        true,
-                        false,
-                    );
-                    spawn_effect_pill(
-                        grp,
-                        fonts,
-                        side,
-                        EffectKind::Poison,
-                        &format!("◆ {}", vitals.poison),
-                        POISON_GREEN,
-                    );
-                });
-            }
-        });
+        ));
+    }
+    for i in 0..60 {
+        let angle = i as f32 * std::f32::consts::TAU / 60.;
+        let (sin, cos) = angle.sin_cos();
+        let major = i % 5 == 0;
+        let h = if major { 13. } else { 6. };
+        let r = 99. - h * 0.5;
+        dial.spawn((
+            absolute(
+                103. + sin * r,
+                104. - cos * r - h * 0.5,
+                if major { 2. } else { 1. },
+                h,
+            ),
+            UiTransform::from_rotation(Rot2::radians(angle)),
+            BackgroundColor(if major { BRASS } else { BRASS_DIM }),
+            Pickable::IGNORE,
+        ));
+        if i % 15 == 0 {
+            diamond(dial, 104. + sin * 106., 104. - cos * 106., 10., BRASS_HI);
+        }
+    }
 }
-
-fn spawn_effect_pill(
-    parent: &mut ChildSpawnerCommands,
-    fonts: &CardFonts,
-    side: Side,
-    kind: EffectKind,
-    label: &str,
-    color: Color,
-) {
-    parent
-        .spawn((
-            Button,
-            Node {
-                padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
-                border: UiRect::all(Val::Px(1.2)),
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.05, 0.07, 0.14, 0.85)),
-            BorderColor::all(color.with_alpha(0.55)),
-            GridButton::InspectEffect(side, kind),
-        ))
-        .with_children(|b| {
-            spawn_sym_text(b, label, fonts, 18.0, color, true, false);
-        });
-}
-
-// ---------------------------------------------------------------------------
-// Center Spine (Astrolabe Round Dial, Pair Exchange, Transport, Tools)
-// ---------------------------------------------------------------------------
 
 fn build_battle_spine(
     sp: &mut ChildSpawnerCommands,
@@ -813,28 +941,29 @@ fn build_battle_spine(
     // 1. Astrolabe Round Dial (centered at top of spine)
     sp.spawn((
         Node {
-            width: Val::Px(190.0),
-            height: Val::Px(190.0),
+            width: Val::Px(212.0),
+            height: Val::Px(212.0),
             margin: UiRect::top(Val::Px(10.0)),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
-            border: UiRect::all(Val::Px(2.5)),
+            border: UiRect::all(Val::Px(2.0)),
             border_radius: BorderRadius::MAX,
             ..default()
         },
-        BackgroundColor(Color::srgba(0.06, 0.07, 0.14, 0.94)),
+        BackgroundColor(Color::srgb(0.06, 0.07, 0.14)),
         BorderColor::all(BRASS),
         Pickable::IGNORE,
     ))
     .with_children(|dial| {
+        compass(dial);
         if at_end {
             let (word, accent) = match trace.outcome {
-                BattleOutcome::YouWin => ("VICTORY", EMERALD),
-                BattleOutcome::EnemyWin => ("DEFEAT", CRIMSON_LIFE),
-                BattleOutcome::Draw => ("DRAW", SOLAR),
+                BattleOutcome::YouWin => ("Victory", EMERALD),
+                BattleOutcome::EnemyWin => ("Defeat", CRIMSON_LIFE),
+                BattleOutcome::Draw => ("Draw", SOLAR),
             };
-            spawn_sym_text(dial, word, fonts, 20.0, accent, true, false);
+            spawn_sym_text(dial, word, fonts, 26.0, accent, true, false);
             spawn_sym_text(
                 dial,
                 &format!("{} HP", frame.vitals[0].hp),
@@ -845,7 +974,7 @@ fn build_battle_spine(
                 false,
             );
         } else {
-            spawn_sym_text(dial, "ROUND", fonts, 20.0, PALE_TEXT, true, false);
+            spawn_sym_text(dial, "ROUND", fonts, 22.0, PALE_TEXT, true, false);
             spawn_sym_text(
                 dial,
                 roman_round(state.run.round),
@@ -961,7 +1090,7 @@ fn build_battle_spine(
         .with_children(|b| {
             spawn_sym_text(
                 b,
-                "◀",
+                "←",
                 fonts,
                 22.0,
                 if at_start { INK_MUTED } else { PALE_TEXT },
@@ -985,12 +1114,14 @@ fn build_battle_spine(
                 height: Val::Px(78.0),
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(2.5)),
+                border: UiRect::all(Val::Px(2.0)),
                 border_radius: BorderRadius::MAX,
                 ..default()
             },
             BackgroundColor(Color::srgb(0.098, 0.086, 0.133)), // #191622
             BorderColor::all(Color::srgb(0.839, 0.741, 0.537)), // #d6bd89
+            Outline::new(px(1.5), px(4.), BRASS),
+            BoxShadow::new(BRASS_DIM, px(0.), px(0.), px(1.), px(18.)),
             GridButton::ToggleAutoplay,
         ))
         .with_children(|b| {
@@ -1024,7 +1155,7 @@ fn build_battle_spine(
         .with_children(|b| {
             spawn_sym_text(
                 b,
-                "▶",
+                "→",
                 fonts,
                 22.0,
                 if at_end { INK_MUTED } else { PALE_TEXT },
@@ -1045,7 +1176,7 @@ fn build_battle_spine(
         Pickable::IGNORE,
     ))
     .with_children(|tools| {
-        let speed_lbl = if state.speed_fast { "2×" } else { "1×" };
+        let speed_lbl = state.speed.label();
         spawn_tool_btn(tools, fonts, speed_lbl, GridButton::ToggleSpeed, false);
         spawn_tool_btn(tools, fonts, "Skip", GridButton::SkipToVerdict, true);
         spawn_tool_btn(tools, fonts, "Battle log", GridButton::ToggleFullLog, true);
@@ -1060,95 +1191,126 @@ fn build_exchange_side(
     frame: &BattleFrame,
     side: Side,
 ) {
-    let s_idx = side.idx();
-    let base_label = side_name(side, state.is_champion_battle);
-    let repeat_tag = match frame.origin {
-        BeatOrigin::Rewind => " · ↻ Re-flip",
-        BeatOrigin::Echo => " · ↻ Echo",
-        _ => "",
+    let exchange = exchange_side(&state.run.catalog, frame, side, state.is_champion_battle);
+    let preview = frame.kind == FrameKind::Preview;
+    let phase = match frame.kind {
+        FrameKind::Preview => " · Pending",
+        FrameKind::Commit | FrameKind::FinalPoison => " · Resolved",
+        FrameKind::Start => "",
     };
-
-    let (title, detail, detail_col) = match frame.kind {
-        FrameKind::Start => (
-            format!("{MAX_HP} HP"),
-            "All cards face down".to_string(),
-            PALE_TEXT,
-        ),
-        FrameKind::FinalPoison => {
-            let psn = frame.vitals[s_idx].poison;
-            let txt = if psn > 0 {
-                format!("End-of-battle Poison ({psn})")
-            } else {
-                "No Poison remaining".to_string()
-            };
-            ("Final Poison".to_string(), txt, POISON_GREEN)
-        }
-        FrameKind::Preview => {
-            if let Some(actor) = &frame.actors[s_idx] {
-                let name = state
-                    .run
-                    .catalog
-                    .card(&actor.card_id)
-                    .map_or(actor.card_id.as_str(), |d| d.name.as_str());
-                let intent = if frame.pending_intents[s_idx].is_empty() {
-                    "Pending reveal...".to_string()
-                } else {
-                    format!("Pending: {}", frame.pending_intents[s_idx].join(" · "))
-                };
-                (name.to_string(), intent, SOLAR)
-            } else {
-                ("—".to_string(), "No reveal this beat".to_string(), INK_MUTED)
-            }
-        }
-        FrameKind::Commit => {
-            if let Some(actor) = &frame.actors[s_idx] {
-                let name = state
-                    .run
-                    .catalog
-                    .card(&actor.card_id)
-                    .map_or(actor.card_id.as_str(), |d| d.name.as_str());
-                let lines: Vec<String> = frame
-                    .events
-                    .iter()
-                    .filter(|e| e.source.uid == Some(actor.uid))
-                    .take(2)
-                    .map(|e| format_event(&state.run.catalog, e, state.is_champion_battle))
-                    .collect();
-                let desc = if lines.is_empty() {
-                    "Resolved cleanly".to_string()
-                } else {
-                    lines.join("\n")
-                };
-                (name.to_string(), desc, IVORY_SOFT)
-            } else {
-                ("—".to_string(), "No reveal this beat".to_string(), INK_MUTED)
-            }
-        }
-    };
-
-    let header_txt = if frame.actors[s_idx].is_some() && !repeat_tag.is_empty() {
-        format!("{base_label}{repeat_tag}")
+    let label = format!(
+        "{}{}{phase}",
+        side_name(side, state.is_champion_battle),
+        exchange.repeat
+    );
+    let tone = if exchange.waiting {
+        INK_MUTED
+    } else if preview {
+        BRASS_HI
     } else {
-        base_label.to_string()
+        PALE_TEXT
     };
-
     parent
         .spawn((
             Node {
-                width: Val::Percent(100.0),
-                min_height: Val::Px(114.0),
+                width: percent(100.),
+                min_height: px(152.),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
-                row_gap: Val::Px(6.0),
+                row_gap: px(6.),
                 ..default()
             },
             Pickable::IGNORE,
         ))
-        .with_children(|blk| {
-            spawn_sym_text(blk, &header_txt, fonts, 18.0, PALE_TEXT, true, false);
-            spawn_sym_text(blk, &title, fonts, 28.0, IVORY, true, true);
-            spawn_sym_text(blk, &detail, fonts, 17.5, detail_col, frame.kind == FrameKind::Preview, true);
+        .with_children(|block| {
+            spawn_sym_text(block, &label, fonts, 20., tone, true, false);
+            if exchange.waiting {
+                spawn_sym_text(block, &exchange.title, fonts, 32., INK_MUTED, false, false);
+            } else {
+                block.spawn((
+                    Text::new(&exchange.title),
+                    fonts.font(&fonts.serif_bold, 31.),
+                    TextColor(IVORY),
+                    TextLayout::new_with_justify(Justify::Center),
+                ));
+            }
+            let size = if exchange.detail.chars().count() > 96 {
+                17.
+            } else {
+                21.
+            };
+            block
+                .spawn((
+                    Text::new(""),
+                    fonts.font(&fonts.serif_regular, size),
+                    TextColor(tone),
+                    TextLayout::new_with_justify(Justify::Center),
+                ))
+                .with_children(|text| {
+                    for word in exchange.detail.split_inclusive(char::is_whitespace) {
+                        let key = word
+                            .trim_matches(|c: char| !c.is_alphabetic())
+                            .to_ascii_lowercase();
+                        let color = match key.as_str() {
+                            "damage" | "destroyed" | "lost" => CRIMSON_LIFE,
+                            "shield" | "ward" => SHIELD_BLUE,
+                            "healed" | "heal" => EMERALD,
+                            "poison" => POISON_GREEN,
+                            "seal" | "sealed" | "echo" | "trap" => VIOLET,
+                            "reflect" | "reflected" => BRASS_HI,
+                            _ => IVORY_SOFT,
+                        };
+                        let ink = if preview || exchange.waiting {
+                            tone
+                        } else {
+                            color
+                        };
+                        text.spawn((
+                            TextSpan::new(word),
+                            fonts.font(&fonts.serif_regular, size),
+                            TextColor(ink),
+                        ));
+                    }
+                });
+            if matches!(frame.kind, FrameKind::Commit | FrameKind::FinalPoison)
+                && let Some(prev) = state
+                    .frame_idx
+                    .checked_sub(1)
+                    .and_then(|i| state.battle.as_ref()?.frames.get(i))
+            {
+                let v = &frame.vitals[side.idx()];
+                let p = &prev.vitals[side.idx()];
+                let changes = [
+                    (
+                        v.hp - p.hp,
+                        "HP",
+                        if v.hp < p.hp { CRIMSON_LIFE } else { EMERALD },
+                    ),
+                    (v.shield - p.shield, "Shield", SHIELD_BLUE),
+                    (v.poison - p.poison, "Poison", POISON_GREEN),
+                ];
+                block
+                    .spawn(Node {
+                        column_gap: px(12.),
+                        ..default()
+                    })
+                    .with_children(|row| {
+                        for (delta, unit, ink) in changes {
+                            if delta != 0 {
+                                spawn_sym_text(
+                                    row,
+                                    &format!("{delta:+} {unit}"),
+                                    fonts,
+                                    19.,
+                                    ink,
+                                    true,
+                                    false,
+                                );
+                            }
+                        }
+                    });
+            }
         });
 }
 
@@ -1163,7 +1325,7 @@ fn spawn_tool_btn(
         .spawn((
             Button,
             Node {
-                padding: UiRect::axes(Val::Px(13.0), Val::Px(6.0)),
+                padding: UiRect::axes(Val::Px(11.0), Val::Px(6.0)),
                 border: if left_divider {
                     UiRect::left(Val::Px(1.2))
                 } else {
@@ -1204,10 +1366,15 @@ fn build_detail_modal(
             slot + 1,
             slot_name(*slot)
         ),
-        DetailModalContent::BattleEffect { side, effect } => format!(
+        DetailModalContent::EffectGroup { side, group } => format!(
             "{} · {}",
             side_name(*side, state.is_champion_battle),
-            effect_title(*effect)
+            group.title()
+        ),
+        DetailModalContent::BattleEffect { side, effect, .. } => format!(
+            "{} · {}",
+            side_name(*side, state.is_champion_battle),
+            effect.name()
         ),
     };
 
@@ -1333,7 +1500,20 @@ fn build_detail_modal(
                 let display_name = card_display_name(&state.run.catalog, &rec.card_id, rec.golden);
                 let accent = def.map_or(BRASS_HI, |d| color_for_grid_color(d.color));
                 let tier_str = def.map_or("I", |d| if d.is_token { "T" } else { d.tier.roman() });
-                let tags = rec.status_tags.join(" · ");
+                let mut tags = rec.status_tags.join(" · ");
+                if *side == Side::You
+                    && let Some(card) = &trace.frames[state.frame_idx].grids[side.idx()][*slot]
+                    && let Some(count) = arena_of_ideas::battle_playback::revealed_copies(
+                        &trace.frames[0],
+                        &state.original_lineup,
+                        card,
+                    )
+                {
+                    tags.push_str(&format!(
+                        " · {count} {}",
+                        if count == 1 { "copy" } else { "copies" }
+                    ));
+                }
                 spawn_sym_text(
                     body,
                     &format!("{display_name}  ·  Tier {tier_str}  ·  {tags}"),
@@ -1413,7 +1593,7 @@ fn build_detail_modal(
             } else {
                 spawn_sym_text(
                     body,
-                    "This card is still face-down — hidden identity cannot be inspected.",
+                    "Only revealed cards can be inspected.",
                     fonts,
                     18.0,
                     PALE_TEXT,
@@ -1422,165 +1602,187 @@ fn build_detail_modal(
                 );
             }
         }
-        DetailModalContent::BattleEffect { side, effect } => {
-            if let Some(trace) = &state.battle
-                && let Some(frame) = trace.frames.get(state.frame_idx)
+        DetailModalContent::EffectGroup { side, group } => {
+            if let Some(frame) = state
+                .battle
+                .as_ref()
+                .and_then(|b| b.frames.get(state.frame_idx))
             {
-                let v = &frame.vitals[side.idx()];
-                let (cur_txt, col, desc) = effect_summary(*effect, v);
-                spawn_sym_text(body, &cur_txt, fonts, 24.0, col, true, false);
-                spawn_sym_text(body, desc, fonts, 17.0, PALE_TEXT, false, true);
+                let view = VitalsView::from_frame(frame, None, *side);
+                for entry in view.group(*group) {
+                    let (icon, ink) = effect_ink(entry.kind);
+                    body.spawn((
+                        Button,
+                        Node {
+                            width: percent(100.),
+                            flex_direction: FlexDirection::Column,
+                            padding: UiRect::all(px(14.)),
+                            row_gap: px(6.),
+                            ..default()
+                        },
+                        BackgroundColor(DARK_INDIGO_SUB),
+                        GridButton::InspectEffect(*side, entry.kind),
+                    ))
+                    .with_children(|row| {
+                        spawn_sym_text(
+                            row,
+                            &format!("{icon} {} {}   ▸", entry.kind.name(), entry.display_value()),
+                            fonts,
+                            23.,
+                            ink,
+                            true,
+                            false,
+                        );
+                        spawn_sym_text(
+                            row,
+                            &entry.kind.description(),
+                            fonts,
+                            18.,
+                            IVORY_SOFT,
+                            false,
+                            true,
+                        );
+                    });
+                }
+            }
+        }
+        DetailModalContent::BattleEffect {
+            side,
+            effect,
+            history_page,
+            source_page,
+        } => {
+            let Some(trace) = &state.battle else { return };
+            let Some(frame) = trace.frames.get(state.frame_idx) else {
+                return;
+            };
+            let current = effect.read(&frame.vitals[side.idx()]);
+            let (icon, ink) = effect_ink(*effect);
+            spawn_sym_text(
+                body,
+                &format!("{icon} {} {}", effect.name(), current.display_value()),
+                fonts,
+                28.,
+                ink,
+                true,
+                false,
+            );
+            spawn_sym_text(
+                body,
+                &effect.description(),
+                fonts,
+                20.,
+                IVORY_SOFT,
+                false,
+                true,
+            );
 
-                // For Shield, also render exact Shield source breakdown
-                if *effect == EffectKind::Shield {
-                    let bd = inspect_shield_sources(&state.run.catalog, frame, *side);
-                    if !bd.sources.is_empty() {
-                        body.spawn((
+            if *effect == EffectKind::Shield {
+                let breakdown = inspect_shield_sources(&state.run.catalog, frame, *side);
+                let label = format!(
+                    "Shield sources  ·  {} gained  ·  {} used or lost",
+                    breakdown.total_gained, breakdown.total_consumed
+                );
+                const SOURCES: usize = 6;
+                page_heading(
+                    body,
+                    fonts,
+                    &label,
+                    *source_page,
+                    breakdown.sources.len().div_ceil(SOURCES),
+                    |n| GridButton::EffectPage(*history_page, n),
+                );
+                for src in breakdown
+                    .sources
+                    .iter()
+                    .rev()
+                    .skip(source_page * SOURCES)
+                    .take(SOURCES)
+                {
+                    spawn_sym_text(body, &src.label, fonts, 18., IVORY_SOFT, false, true);
+                }
+            }
+
+            let history = effect_history(trace, state.frame_idx, *side, *effect);
+            const POINTS: usize = 27;
+            page_heading(
+                body,
+                fonts,
+                "History  ·  Select a reveal to jump",
+                *history_page,
+                history.len().div_ceil(POINTS),
+                |n| GridButton::EffectPage(n, *source_page),
+            );
+            let end = history.len().saturating_sub(history_page * POINTS);
+            body.spawn((
+                Node {
+                    width: percent(100.),
+                    flex_wrap: FlexWrap::Wrap,
+                    column_gap: px(10.),
+                    row_gap: px(10.),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .with_children(|strip| {
+                for point in &history[end.saturating_sub(POINTS)..end] {
+                    let latest = Some(point) == history.last();
+                    strip
+                        .spawn((
+                            Button,
                             Node {
-                                width: Val::Percent(100.0),
-                                padding: UiRect::all(Val::Px(12.0)),
+                                width: px(74.),
+                                padding: UiRect::vertical(px(8.)),
                                 flex_direction: FlexDirection::Column,
-                                row_gap: Val::Px(5.0),
-                                border: UiRect::all(Val::Px(1.2)),
+                                align_items: AlignItems::Center,
+                                border: UiRect::all(px(1.5)),
                                 ..default()
                             },
                             BackgroundColor(DARK_INDIGO_SUB),
-                            BorderColor::all(SHIELD_BLUE.with_alpha(0.45)),
+                            BorderColor::all(if latest { BRASS_HI } else { INK_LINE }),
+                            GridButton::JumpToBeat(point.frame_index),
                         ))
-                        .with_children(|b| {
+                        .with_children(|chip| {
+                            spawn_sym_text(chip, &point.label, fonts, 16., PALE_TEXT, false, false);
                             spawn_sym_text(
-                                b,
-                                &format!(
-                                    "SHIELD SOURCES (gained {}, absorbed {})",
-                                    bd.total_gained, bd.total_consumed
-                                ),
+                                chip,
+                                &point.effect.display_value(),
                                 fonts,
-                                13.5,
-                                SHIELD_BLUE,
+                                22.,
+                                ink,
                                 true,
                                 false,
                             );
-                            for src in bd.sources.iter().take(5) {
-                                spawn_sym_text(b, &src.label, fonts, 16.0, IVORY_SOFT, false, true);
-                            }
                         });
-                    }
                 }
-
-                // Per-reveal history chips strictly through current frame_idx (never leaks future!)
-                spawn_sym_text(
-                    body,
-                    "HISTORY THROUGH CURRENT REVEAL (CLICK TO JUMP):",
-                    fonts,
-                    13.5,
-                    BRASS,
-                    true,
-                    false,
-                );
-                body.spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        flex_wrap: FlexWrap::Wrap,
-                        column_gap: Val::Px(10.0),
-                        row_gap: Val::Px(10.0),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ))
-                .with_children(|chips| {
-                    for f in trace.frames.iter().take(state.frame_idx + 1) {
-                        if !matches!(
-                            f.kind,
-                            FrameKind::Start | FrameKind::Commit | FrameKind::FinalPoison
-                        ) {
-                            continue;
-                        }
-                        let val_txt = effect_short_val(*effect, &f.vitals[side.idx()]);
-                        let tag_lbl = if f.kind == FrameKind::Start {
-                            "Start".to_string()
-                        } else {
-                            format!("#{}", f.pair_number)
-                        };
-                        let is_cur = f.index == state.frame_idx;
-                        chips
-                            .spawn((
-                                Button,
-                                Node {
-                                    min_width: Val::Px(64.0),
-                                    padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
-                                    flex_direction: FlexDirection::Column,
-                                    align_items: AlignItems::Center,
-                                    row_gap: Val::Px(2.0),
-                                    border: UiRect::all(Val::Px(if is_cur { 1.8 } else { 1.2 })),
-                                    ..default()
-                                },
-                                BackgroundColor(DARK_INDIGO_SUB),
-                                BorderColor::all(if is_cur { BRASS_HI } else { INK_LINE }),
-                                GridButton::JumpToBeat(f.index),
-                            ))
-                            .with_children(|c| {
-                                spawn_sym_text(c, &tag_lbl, fonts, 12.5, INK_MUTED, false, false);
-                                spawn_sym_text(c, &val_txt, fonts, 18.0, col, true, false);
-                            });
-                    }
-                });
-            }
+            });
         }
     }
 }
 
-fn effect_title(kind: EffectKind) -> &'static str {
-    match kind {
-        EffectKind::Shield => "Shield",
-        EffectKind::Poison => "Poison",
-        EffectKind::Reflect => "Reflect",
-        EffectKind::Echo => "Pending Echoes",
-    }
-}
-
-fn effect_summary(
-    kind: EffectKind,
-    v: &crate::grid_combat::PlayerVitals,
-) -> (String, Color, &'static str) {
-    match kind {
-        EffectKind::Shield => (
-            format!("◈ {} Shield", v.shield),
-            SHIELD_BLUE,
-            "Absorbs incoming direct damage before HP is lost.",
-        ),
-        EffectKind::Poison => (
-            format!("◆ {} Poison", v.poison),
-            POISON_GREEN,
-            "Deals damage directly to HP when Poison ticks.",
-        ),
-        EffectKind::Reflect => (
-            match v.reflect {
-                Some(ReflectKind::Full) => "✦ Full Reflect".to_string(),
-                Some(ReflectKind::Half) => "✦ Half Reflect (½)".to_string(),
-                None => "Reflect Inactive".to_string(),
-            },
-            BRASS_HI,
-            "Reflects incoming large hits back at the attacker.",
-        ),
-        EffectKind::Echo => (
-            format!("↻ {} Pending Echo", v.pending_echoes),
-            Color::srgb(0.576, 0.667, 1.0),
-            "Repeats the next Reveal at base power.",
-        ),
-    }
-}
-
-fn effect_short_val(kind: EffectKind, v: &crate::grid_combat::PlayerVitals) -> String {
-    match kind {
-        EffectKind::Shield => format!("{}", v.shield),
-        EffectKind::Poison => format!("{}", v.poison),
-        EffectKind::Reflect => match v.reflect {
-            Some(ReflectKind::Full) => "Full".to_string(),
-            Some(ReflectKind::Half) => "½".to_string(),
-            None => "0".to_string(),
-        },
-        EffectKind::Echo => format!("{}", v.pending_echoes),
-    }
+fn page_heading(
+    body: &mut ChildSpawnerCommands,
+    fonts: &CardFonts,
+    label: &str,
+    page: usize,
+    total: usize,
+    action: impl Fn(usize) -> GridButton,
+) {
+    body.spawn(Node {
+        align_items: AlignItems::Center,
+        column_gap: px(16.),
+        margin: UiRect::top(px(10.)),
+        ..default()
+    })
+    .with_children(|row| {
+        spawn_sym_text(row, label, fonts, 19., BRASS, true, false);
+        if page + 1 < total {
+            spawn_tool_btn(row, fonts, "← Older", action(page + 1), true);
+        }
+        if page > 0 {
+            spawn_tool_btn(row, fonts, "Newer →", action(page - 1), true);
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -1603,7 +1805,7 @@ fn build_recall_drawer(
     );
     spawn_sym_text(
         body,
-        "Release R / Tab to return to the live battle grid. Shows only your starting cards — never swapped opponent cards or future outcomes.",
+        "Release Lineup, R or Tab to return to battle.",
         fonts,
         14.0,
         PALE_TEXT,
@@ -1721,8 +1923,8 @@ fn build_verdict_modal(
         BattleOutcome::Draw => SOLAR,
     };
     spawn_sym_text(m, &verdict.title, fonts, 34.0, accent, true, false);
-    spawn_sym_text(m, &verdict.reason_text, fonts, 18.0, IVORY, true, true);
-    spawn_sym_text(m, &verdict.score_line, fonts, 16.0, BRASS_HI, true, true);
+    spawn_sym_text(m, &verdict.reason_text, fonts, 20.0, IVORY, true, true);
+    spawn_sym_text(m, &verdict.score_line, fonts, 18.0, BRASS_HI, true, true);
 
     // Run Consequence
     m.spawn((
@@ -1739,8 +1941,24 @@ fn build_verdict_modal(
     ))
     .with_children(|box_n| {
         spawn_sym_text(box_n, "RUN CONSEQUENCE", fonts, 13.0, BRASS, true, false);
-        spawn_sym_text(box_n, &verdict.life_consequence, fonts, 16.0, IVORY, true, true);
-        spawn_sym_text(box_n, &verdict.next_action_detail, fonts, 15.0, PALE_TEXT, false, true);
+        spawn_sym_text(
+            box_n,
+            &verdict.life_consequence,
+            fonts,
+            16.0,
+            IVORY,
+            true,
+            true,
+        );
+        spawn_sym_text(
+            box_n,
+            &verdict.next_action_detail,
+            fonts,
+            18.0,
+            PALE_TEXT,
+            false,
+            true,
+        );
     });
 
     // Factual Decisive Exchange box with direct Jump button
@@ -1767,7 +1985,7 @@ fn build_verdict_modal(
                 true,
                 true,
             );
-            spawn_sym_text(box_n, &ex.summary, fonts, 15.5, IVORY_SOFT, false, true);
+            spawn_sym_text(box_n, &ex.summary, fonts, 18., IVORY_SOFT, false, true);
             box_n
                 .spawn((
                     Button,
