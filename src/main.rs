@@ -4,6 +4,9 @@
 //! with Portrait Forge (`forge_ui`) preserved, and exposes `--grid-walk <dir>` for deterministic
 //! vertical walk verification.
 
+mod blackletter_battle;
+mod blackletter_log;
+mod blackletter_shop;
 mod card_ui;
 #[allow(dead_code)]
 mod forge_ui;
@@ -32,7 +35,8 @@ use bevy::{
 use card_ui::CardArtEngine;
 use forge_ui::{handle_forge_input, setup_forge_ui, update_forge_ui};
 use grid_tabletop::{
-    DEFAULT_TABLETOP_SEED, GridTabletopPlugin, GridWalkConfig, OpeningWalkConfig, TabletopSeed,
+    BlackletterWalkConfig, DEFAULT_TABLETOP_SEED, GridTabletopPlugin, GridWalkConfig,
+    OpeningWalkConfig, TabletopSeed,
 };
 use materials::{CardSurfaceMaterial, DeskMaterial, ShadowMaterial, SocketMaterial};
 
@@ -40,6 +44,7 @@ struct CliConfig {
     seed: Option<u64>,
     grid_walk: Option<GridWalkConfig>,
     opening_walk: Option<OpeningWalkConfig>,
+    blackletter_walk: Option<BlackletterWalkConfig>,
     window_size: Option<(u32, u32)>,
 }
 
@@ -48,6 +53,7 @@ fn parse_cli() -> CliConfig {
     let mut grid_walk_dir: Option<PathBuf> = None;
     let mut playback_focus = false;
     let mut opening_walk_dir: Option<PathBuf> = None;
+    let mut blackletter_walk_dir: Option<PathBuf> = None;
     let mut explicit_seed: Option<u64> = None;
     let mut window_size: Option<(u32, u32)> = None;
 
@@ -63,6 +69,9 @@ fn parse_cli() -> CliConfig {
             }
             "--opening-walk" => {
                 opening_walk_dir = args.next().map(PathBuf::from);
+            }
+            "--blackletter-walk" => {
+                blackletter_walk_dir = args.next().map(PathBuf::from);
             }
             "--seed" => {
                 if let Some(s) = args.next().and_then(|v| v.parse::<u64>().ok()) {
@@ -95,6 +104,10 @@ fn parse_cli() -> CliConfig {
             output_dir,
             seed: opening_seed,
         }),
+        blackletter_walk: blackletter_walk_dir.map(|output_dir| BlackletterWalkConfig {
+            output_dir,
+            seed: opening_seed,
+        }),
         window_size,
     }
 }
@@ -104,12 +117,13 @@ fn main() {
         seed,
         grid_walk,
         opening_walk,
+        blackletter_walk,
         window_size,
     } = parse_cli();
     let mut app = App::new();
 
     let (w, h) = window_size.unwrap_or_else(|| {
-        if grid_walk.is_some() || opening_walk.is_some() {
+        if grid_walk.is_some() || opening_walk.is_some() || blackletter_walk.is_some() {
             (1280, 720)
         } else {
             (1600, 900)
@@ -118,7 +132,7 @@ fn main() {
     let win_res = WindowResolution::new(w, h);
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
-            title: "Arena of Ideas — 3×3 Chain Grid".into(),
+            title: "Arena of Ideas — Blackletter Tabletop".into(),
             resolution: win_res,
             ..default()
         }),
@@ -132,7 +146,7 @@ fn main() {
         MaterialPlugin::<SocketMaterial>::default(),
         GridTabletopPlugin,
     ))
-    .insert_resource(ClearColor(Color::srgb(0.02, 0.016, 0.014)))
+    .insert_resource(ClearColor(Color::srgb(0.004, 0.004, 0.020)))
     .insert_resource(CardArtEngine::load_default())
     .add_systems(Startup, setup_forge_ui.after(grid_tabletop::setup_grid_tabletop))
     .add_systems(Update, (handle_forge_input, update_forge_ui, manual_screenshot));
@@ -144,6 +158,9 @@ fn main() {
         app.insert_resource(cfg);
     }
     if let Some(cfg) = opening_walk {
+        app.insert_resource(cfg);
+    }
+    if let Some(cfg) = blackletter_walk {
         app.insert_resource(cfg);
     }
 

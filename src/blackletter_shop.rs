@@ -1,0 +1,872 @@
+//! Modular 16:9 Blackletter Shop UI (`42.1% | 15.8% | 42.1%`, `makscee/games#58`).
+//!
+//! Disjoint ownership for Wave 3 (`Slice 4` Shop polish):
+//! - Left (`42.1%`): `Your Board` 3×3 grid (`244×303px` cards at `1920×1080`, `240:298` aspect)
+//! - Center (`15.8%`): Vertical brass `aside` spine (brass rules + center diamonds, Round dial,
+//!   Lives hearts, Gold coin + amount, `Fight` CTA, `Champion` preview toggle)
+//! - Right (`42.1%`): `The Merchant` `3+2` grid (4 cards R1–R2, 5 cards R3+), `Reroll 1g` +
+//!   whole-shop `Freeze shop` buttons, contextual notice + action buttons, drag-only Sell drop zone.
+//!   No Reserve Bench placement is rendered in the Shop UI.
+
+use bevy::{prelude::*, text::LineBreak};
+
+use crate::{
+    card_ui::CardFonts,
+    grid_combat::Side,
+    grid_run::{BUY_COST, MAX_GOLD_CARRYOVER, MAX_ROUNDS, OwnedSlot, R8_MAX_ATTEMPTS, R8_RETRY_STIPEND, REROLL_COST, RunStatus},
+    grid_tabletop::{
+        BRASS, BRASS_HI, CRIMSON, CRIMSON_LIFE, DARK_INDIGO_BTN, DARK_INDIGO_PANEL,
+        DARK_INDIGO_SUB, DragSource, GridButton, GridTableState, ICE_ACTIVE_BG, ICE_ACTIVE_BORDER,
+        ICE_TEXT, INK_HAIR, INK_LINE, INK_MUTED, IVORY, IVORY_SOFT, PALE_TEXT, SELL_BG, SOLAR,
+        TablePhase, clear_children, roman_round, spawn_sym_text, unlocked_tier_label,
+    },
+    layout::DESIGN_W,
+    table::{CARD_ASPECT_H, CARD_ASPECT_W},
+};
+
+// ---------------------------------------------------------------------------
+// Exact 1920×1080 Shop 42.1% | 15.8% | 42.1% Layout Budget
+// ---------------------------------------------------------------------------
+
+pub(crate) const SHOP_OUTER_PAD_X: f32 = 32.0;
+#[cfg(test)]
+pub(crate) const SHOP_INNER_W: f32 = DESIGN_W - 2.0 * SHOP_OUTER_PAD_X; // 1856px
+
+pub(crate) const SHOP_LEFT_X: f32 = SHOP_OUTER_PAD_X; // 32px
+pub(crate) const SHOP_LEFT_W: f32 = 782.0; // 42.13% of 1856
+pub(crate) const SHOP_CENTER_X: f32 = SHOP_LEFT_X + SHOP_LEFT_W; // 814px
+pub(crate) const SHOP_CENTER_W: f32 = 292.0; // 15.73% of 1856
+pub(crate) const SHOP_RIGHT_X: f32 = SHOP_CENTER_X + SHOP_CENTER_W; // 1106px
+pub(crate) const SHOP_RIGHT_W: f32 = 782.0; // 42.13% of 1856
+
+pub(crate) const SHOP_HEADER_TOP: f32 = 14.0;
+pub(crate) const SHOP_HEADER_H: f32 = 72.0;
+pub(crate) const SHOP_GRID_TOP: f32 = 96.0;
+
+/// Generous `244×303px` cards at `1920×1080` matching the Blackletter `240:298` ratio.
+pub(crate) const SHOP_CARD_W: f32 = 244.0;
+pub(crate) const SHOP_CARD_H: f32 = SHOP_CARD_W * CARD_ASPECT_H / CARD_ASPECT_W; // 302.9667px
+pub(crate) const SHOP_BOARD_GAP_X: f32 = 20.0;
+pub(crate) const SHOP_BOARD_GAP_Y: f32 = 18.0;
+
+pub(crate) const SHOP_OFFER_GAP_X: f32 = 20.0;
+pub(crate) const SHOP_OFFER_ROW_GAP: f32 = 24.0;
+
+pub(crate) const SHOP_COMMANDS_TOP: f32 =
+    SHOP_GRID_TOP + 2.0 * SHOP_CARD_H + SHOP_OFFER_ROW_GAP + 24.0; // ~750px
+pub(crate) const SHOP_COMMANDS_H: f32 = 68.0;
+#[cfg(test)]
+pub(crate) const SHOP_NOTICE_TOP: f32 = SHOP_COMMANDS_TOP + SHOP_COMMANDS_H + 18.0; // ~836px
+pub(crate) const SHOP_NOTICE_H: f32 = 208.0;
+
+pub(crate) const SHOP_SELL_LEFT: f32 = SHOP_RIGHT_X + 16.0;
+pub(crate) const SHOP_SELL_TOP: f32 = SHOP_COMMANDS_TOP;
+pub(crate) const SHOP_SELL_W: f32 = SHOP_RIGHT_W - 32.0;
+pub(crate) const SHOP_SELL_H: f32 = 104.0;
+
+// ---------------------------------------------------------------------------
+// Geometry Helpers
+// ---------------------------------------------------------------------------
+
+/// Design-space center `(x, y)` of slot `0..9` on `Side` during Shop / Champion Preview.
+pub(crate) fn shop_board_slot_center(side: Side, slot: usize) -> Vec2 {
+    let row = slot / 3;
+    let col = slot % 3;
+    let vis_col = match side {
+        Side::You => col,
+        Side::Enemy => 2 - col, // Mirrored for Champion preview
+    };
+    let total_w = 3.0 * SHOP_CARD_W + 2.0 * SHOP_BOARD_GAP_X; // 772px
+    let col_x0 = match side {
+        Side::You => SHOP_LEFT_X + (SHOP_LEFT_W - total_w) * 0.5,
+        Side::Enemy => SHOP_RIGHT_X + (SHOP_RIGHT_W - total_w) * 0.5,
+    };
+    Vec2::new(
+        col_x0 + SHOP_CARD_W * 0.5 + vis_col as f32 * (SHOP_CARD_W + SHOP_BOARD_GAP_X),
+        SHOP_GRID_TOP + SHOP_CARD_H * 0.5 + row as f32 * (SHOP_CARD_H + SHOP_BOARD_GAP_Y),
+    )
+}
+
+/// Design-space center `(x, y)` of merchant offer `idx` (`0..total`, 4 on R1–R2, 5 on R3+).
+pub(crate) fn shop_offer_slot_center(idx: usize, total_slots: usize) -> Vec2 {
+    let row2_count = total_slots.saturating_sub(3).clamp(1, 2);
+    let (row, col, count) = if idx < 3 {
+        (0, idx, total_slots.clamp(1, 3))
+    } else {
+        (1, idx - 3, row2_count)
+    };
+    let row_w = count as f32 * SHOP_CARD_W + (count - 1) as f32 * SHOP_OFFER_GAP_X;
+    let x0 = SHOP_RIGHT_X + (SHOP_RIGHT_W - row_w) * 0.5;
+    Vec2::new(
+        x0 + SHOP_CARD_W * 0.5 + col as f32 * (SHOP_CARD_W + SHOP_OFFER_GAP_X),
+        SHOP_GRID_TOP + SHOP_CARD_H * 0.5 + row as f32 * (SHOP_CARD_H + SHOP_OFFER_ROW_GAP),
+    )
+}
+
+pub(crate) fn in_shop_sell_banner(p: Vec2) -> bool {
+    p.x >= SHOP_SELL_LEFT
+        && p.x <= SHOP_SELL_LEFT + SHOP_SELL_W
+        && p.y >= SHOP_SELL_TOP
+        && p.y <= SHOP_SELL_TOP + SHOP_SELL_H
+}
+
+// ---------------------------------------------------------------------------
+// Shop UI Components
+// ---------------------------------------------------------------------------
+
+#[derive(Component)]
+pub(crate) struct ShopShellRoot;
+
+#[derive(Component)]
+pub(crate) struct ShopSpineBody;
+
+#[derive(Component)]
+pub(crate) struct ShopRightTitleText;
+
+#[derive(Component)]
+pub(crate) struct ShopMerchantControlsRoot;
+
+#[derive(Component)]
+pub(crate) struct ShopCommandsBody;
+
+#[derive(Component)]
+pub(crate) struct ShopNoticeBody;
+
+#[derive(Component)]
+pub(crate) struct ShopSellBannerNode;
+
+#[derive(Component)]
+pub(crate) struct ShopSellBannerText;
+
+// ---------------------------------------------------------------------------
+// Ornamental Helpers
+// ---------------------------------------------------------------------------
+
+fn spawn_section_heading(
+    parent: &mut ChildSpawnerCommands,
+    fonts: &CardFonts,
+    left: f32,
+    width: f32,
+    title: &str,
+    marker: Option<ShopRightTitleText>,
+) {
+    parent
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(left),
+                top: Val::Px(SHOP_HEADER_TOP),
+                width: Val::Px(width),
+                height: Val::Px(SHOP_HEADER_H),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                column_gap: Val::Px(16.0),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|h| {
+            // Left hairline + brass diamond cap
+            h.spawn((
+                Node {
+                    flex_grow: 1.0,
+                    height: Val::Px(1.5),
+                    ..default()
+                },
+                BackgroundColor(INK_LINE),
+                Pickable::IGNORE,
+            ));
+            spawn_sym_text(h, "◆", fonts, 11.0, INK_MUTED, true, false);
+
+            let mut title_cmd = h.spawn((
+                Text::new(title.to_string()),
+                fonts.font(&fonts.serif_bold, 34.0),
+                TextColor(IVORY_SOFT),
+                TextLayout::new_with_linebreak(LineBreak::NoWrap),
+            ));
+            if let Some(m) = marker {
+                title_cmd.insert(m);
+            }
+
+            spawn_sym_text(h, "◆", fonts, 11.0, INK_MUTED, true, false);
+            h.spawn((
+                Node {
+                    flex_grow: 1.0,
+                    height: Val::Px(1.5),
+                    ..default()
+                },
+                BackgroundColor(INK_LINE),
+                Pickable::IGNORE,
+            ));
+        });
+}
+
+fn spawn_vertical_brass_rule(parent: &mut ChildSpawnerCommands, fonts: &CardFonts, flex_grow: f32, min_h: f32) {
+    parent
+        .spawn((
+            Node {
+                width: Val::Px(24.0),
+                flex_grow,
+                min_height: Val::Px(min_h),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|r| {
+            r.spawn((
+                Node {
+                    width: Val::Px(1.5),
+                    flex_grow: 1.0,
+                    ..default()
+                },
+                BackgroundColor(INK_LINE),
+                Pickable::IGNORE,
+            ));
+            spawn_sym_text(r, "◇", fonts, 13.0, INK_MUTED, true, false);
+            r.spawn((
+                Node {
+                    width: Val::Px(1.5),
+                    flex_grow: 1.0,
+                    ..default()
+                },
+                BackgroundColor(INK_LINE),
+                Pickable::IGNORE,
+            ));
+        });
+}
+
+// ---------------------------------------------------------------------------
+// Shop Shell Spawn
+// ---------------------------------------------------------------------------
+
+pub(crate) fn spawn_shop_shell(root: &mut ChildSpawnerCommands, fonts: &CardFonts) {
+    root.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(0.0),
+            top: Val::Px(0.0),
+            width: Val::Px(DESIGN_W),
+            height: Val::Px(1080.0),
+            ..default()
+        },
+        Pickable::IGNORE,
+        ShopShellRoot,
+    ))
+    .with_children(|shop| {
+        // Left Header: Your Board
+        spawn_section_heading(shop, fonts, SHOP_LEFT_X, SHOP_LEFT_W, "Your Board", None);
+
+        // Right Header: The Merchant (switches dynamically to Today's Champion on toggle)
+        spawn_section_heading(
+            shop,
+            fonts,
+            SHOP_RIGHT_X,
+            SHOP_RIGHT_W,
+            "The Merchant",
+            Some(ShopRightTitleText),
+        );
+
+        // Center Spine (`aside`, 15.8%): vertical brass rules, Round dial, Lives, Gold, Fight, Champion
+        shop.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(SHOP_CENTER_X),
+                top: Val::Px(32.0),
+                width: Val::Px(SHOP_CENTER_W),
+                height: Val::Px(1016.0),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::SpaceBetween,
+                row_gap: Val::Px(10.0),
+                padding: UiRect::vertical(Val::Px(8.0)),
+                ..default()
+            },
+            Pickable::IGNORE,
+            ShopSpineBody,
+        ));
+
+        // Right Lower Controls Container (hidden when Champion preview is toggled on)
+        shop.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(SHOP_RIGHT_X),
+                top: Val::Px(SHOP_COMMANDS_TOP),
+                width: Val::Px(SHOP_RIGHT_W),
+                height: Val::Px(SHOP_COMMANDS_H + 18.0 + SHOP_NOTICE_H),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(18.0),
+                ..default()
+            },
+            Pickable::IGNORE,
+            ShopMerchantControlsRoot,
+        ))
+        .with_children(|mc| {
+            // Reroll 1g + Freeze shop buttons
+            mc.spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Px(SHOP_COMMANDS_H),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(22.0),
+                    ..default()
+                },
+                Pickable::IGNORE,
+                ShopCommandsBody,
+            ));
+
+            // Contextual Notice + Action Buttons (.notice)
+            mc.spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Px(SHOP_NOTICE_H),
+                    padding: UiRect::new(Val::Px(16.0), Val::Px(16.0), Val::Px(16.0), Val::Px(10.0)),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::FlexStart,
+                    row_gap: Val::Px(12.0),
+                    border: UiRect::top(Val::Px(1.5)),
+                    ..default()
+                },
+                BorderColor::all(INK_HAIR),
+                Pickable::IGNORE,
+                ShopNoticeBody,
+            ));
+        });
+
+        // Drag-only Sell Drop Zone over Merchant lower controls
+        shop.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(SHOP_SELL_LEFT),
+                top: Val::Px(SHOP_SELL_TOP),
+                width: Val::Px(SHOP_SELL_W),
+                height: Val::Px(SHOP_SELL_H),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border: UiRect::all(Val::Px(2.5)),
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(SELL_BG),
+            BorderColor::all(CRIMSON),
+            GlobalZIndex(25),
+            ShopSellBannerNode,
+        ))
+        .with_children(|s| {
+            s.spawn((
+                Node {
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                ShopSellBannerText,
+            ));
+        });
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Shop HUD Sync
+// ---------------------------------------------------------------------------
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sync_shop_hud(
+    commands: &mut Commands,
+    state: &GridTableState,
+    fonts: &CardFonts,
+    shell_node: &mut Node,
+    merchant_controls_node: &mut Node,
+    sell_banner_node: &mut Node,
+    right_title: &mut Text,
+    spine: (Entity, Option<&Children>),
+    commands_body: (Entity, Option<&Children>),
+    notice_body: (Entity, Option<&Children>),
+    sell_text: (Entity, Option<&Children>),
+) {
+    let is_shop = state.phase == TablePhase::Prep;
+    shell_node.display = if is_shop { Display::Flex } else { Display::None };
+    if !is_shop {
+        sell_banner_node.display = Display::None;
+        return;
+    }
+
+    // 1. Right Column Title
+    right_title.0 = if state.champion_inspect {
+        "Today's Champion".to_string()
+    } else if state.run.round == MAX_ROUNDS
+        && state.run.r8_attempts > 0
+        && state.run.status == RunStatus::InProgress
+    {
+        format!(
+            "Counter-Tune · Attempt {}/{}",
+            state.run.r8_attempts + 1,
+            R8_MAX_ATTEMPTS
+        )
+    } else {
+        "The Merchant".to_string()
+    };
+
+    merchant_controls_node.display = if state.champion_inspect {
+        Display::None
+    } else {
+        Display::Flex
+    };
+
+    // 2. Center Spine (`aside`): Brass rules, Round dial, Lives, Gold, Fight, Champion toggle
+    clear_children(commands, spine.1);
+    commands.entity(spine.0).with_children(|aside| {
+        spawn_vertical_brass_rule(aside, fonts, 1.0, 32.0);
+
+        spawn_sym_text(aside, "ROUND", fonts, 20.0, PALE_TEXT, true, false);
+
+        // Circular Brass Round Dial
+        aside
+            .spawn((
+                Node {
+                    width: Val::Px(124.0),
+                    height: Val::Px(124.0),
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    border: UiRect::all(Val::Px(2.5)),
+                    border_radius: BorderRadius::MAX,
+                    ..default()
+                },
+                BackgroundColor(DARK_INDIGO_PANEL),
+                BorderColor::all(BRASS),
+                Pickable::IGNORE,
+            ))
+            .with_children(|dial| {
+                spawn_sym_text(
+                    dial,
+                    &format!("{}", state.run.round),
+                    fonts,
+                    50.0,
+                    IVORY,
+                    true,
+                    false,
+                );
+                spawn_sym_text(
+                    dial,
+                    &format!("{} · {}", roman_round(state.run.round), unlocked_tier_label(state.run.round)),
+                    fonts,
+                    12.5,
+                    BRASS,
+                    true,
+                    false,
+                );
+            });
+
+        // Lives hearts
+        let hearts = if state.run.lives > 0 {
+            vec!["♥"; state.run.lives as usize].join(" ")
+        } else {
+            "0".to_string()
+        };
+        spawn_sym_text(aside, &hearts, fonts, 28.0, CRIMSON_LIFE, true, false);
+        if state.run.round == MAX_ROUNDS && state.run.r8_attempts > 0 {
+            spawn_sym_text(
+                aside,
+                &format!(
+                    "Attempt {}/{} ({}g retry)",
+                    state.run.r8_attempts + 1,
+                    R8_MAX_ATTEMPTS,
+                    R8_RETRY_STIPEND
+                ),
+                fonts,
+                13.0,
+                SOLAR,
+                true,
+                false,
+            );
+        }
+
+        spawn_vertical_brass_rule(aside, fonts, 0.45, 28.0);
+
+        spawn_sym_text(aside, "GOLD", fonts, 20.0, PALE_TEXT, true, false);
+
+        // Gold coin + amount
+        aside
+            .spawn((
+                Node {
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    column_gap: Val::Px(10.0),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .with_children(|g| {
+                g.spawn((
+                    Node {
+                        width: Val::Px(32.0),
+                        height: Val::Px(32.0),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        border: UiRect::all(Val::Px(2.0)),
+                        border_radius: BorderRadius::MAX,
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb(0.55, 0.37, 0.14)),
+                    BorderColor::all(BRASS_HI),
+                    Pickable::IGNORE,
+                ))
+                .with_children(|coin| {
+                    spawn_sym_text(coin, "●", fonts, 14.0, BRASS_HI, true, false);
+                });
+                spawn_sym_text(
+                    g,
+                    &format!("{}", state.run.gold),
+                    fonts,
+                    48.0,
+                    BRASS_HI,
+                    true,
+                    false,
+                );
+            });
+
+        let carry = state.run.gold.min(MAX_GOLD_CARRYOVER);
+        spawn_sym_text(
+            aside,
+            &format!("+{carry}g carries (max {MAX_GOLD_CARRYOVER}g)"),
+            fonts,
+            13.5,
+            INK_MUTED,
+            false,
+            false,
+        );
+
+        spawn_vertical_brass_rule(aside, fonts, 0.35, 22.0);
+
+        // Primary Fight CTA
+        aside
+            .spawn((
+                Button,
+                Node {
+                    width: Val::Px(216.0),
+                    height: Val::Px(54.0),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    border: UiRect::all(Val::Px(2.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgb(0.14, 0.11, 0.08)),
+                BorderColor::all(BRASS_HI),
+                GridButton::Fight,
+            ))
+            .with_children(|btn| {
+                spawn_sym_text(btn, "FIGHT  ›", fonts, 22.0, BRASS_HI, true, false);
+            });
+
+        // Champion Preview Toggle
+        aside
+            .spawn((
+                Button,
+                Node {
+                    width: Val::Px(216.0),
+                    height: Val::Px(44.0),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    border: UiRect::all(Val::Px(1.5)),
+                    ..default()
+                },
+                BackgroundColor(if state.champion_inspect {
+                    Color::srgb(0.16, 0.14, 0.24)
+                } else {
+                    DARK_INDIGO_BTN
+                }),
+                BorderColor::all(if state.champion_inspect { BRASS_HI } else { INK_LINE }),
+                GridButton::ToggleChampion,
+            ))
+            .with_children(|btn| {
+                let lbl = if state.champion_inspect {
+                    "◀  Back to Shop"
+                } else {
+                    "★  Champion"
+                };
+                spawn_sym_text(
+                    btn,
+                    lbl,
+                    fonts,
+                    16.5,
+                    if state.champion_inspect { BRASS_HI } else { PALE_TEXT },
+                    true,
+                    false,
+                );
+            });
+
+        spawn_vertical_brass_rule(aside, fonts, 1.0, 28.0);
+    });
+
+    // 3. Merchant Commands Row (`Reroll 1g` + `Freeze shop`)
+    clear_children(commands, commands_body.1);
+    let can_reroll = state.run.gold >= REROLL_COST && state.run.status == RunStatus::InProgress;
+    let has_offers = state.run.shop.iter().any(Option::is_some);
+    let shop_frozen = state.run.is_shop_frozen();
+
+    commands.entity(commands_body.0).with_children(|row| {
+        // Reroll button
+        row.spawn((
+            Button,
+            Node {
+                width: Val::Px(320.0),
+                height: Val::Px(SHOP_COMMANDS_H),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(10.0),
+                border: UiRect::all(Val::Px(1.8)),
+                ..default()
+            },
+            BackgroundColor(if can_reroll {
+                DARK_INDIGO_SUB
+            } else {
+                Color::srgba(0.04, 0.05, 0.09, 0.55)
+            }),
+            BorderColor::all(if can_reroll { INK_LINE } else { INK_HAIR }),
+            GridButton::Reroll,
+        ))
+        .with_children(|btn| {
+            let fg = if can_reroll { IVORY_SOFT } else { INK_MUTED };
+            spawn_sym_text(btn, "↻  Reroll", fonts, 24.0, fg, true, false);
+            spawn_sym_text(
+                btn,
+                &format!("{REROLL_COST}g"),
+                fonts,
+                21.0,
+                if can_reroll { BRASS_HI } else { INK_MUTED },
+                true,
+                false,
+            );
+        });
+
+        // Whole-shop Freeze toggle
+        row.spawn((
+            Button,
+            Node {
+                width: Val::Px(320.0),
+                height: Val::Px(SHOP_COMMANDS_H),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                column_gap: Val::Px(10.0),
+                border: UiRect::all(Val::Px(1.8)),
+                ..default()
+            },
+            BackgroundColor(if shop_frozen {
+                ICE_ACTIVE_BG
+            } else if has_offers {
+                DARK_INDIGO_SUB
+            } else {
+                Color::srgba(0.04, 0.05, 0.09, 0.55)
+            }),
+            BorderColor::all(if shop_frozen {
+                ICE_ACTIVE_BORDER
+            } else if has_offers {
+                INK_LINE
+            } else {
+                INK_HAIR
+            }),
+            GridButton::ToggleFreezeShop,
+        ))
+        .with_children(|btn| {
+            let lbl = if shop_frozen {
+                "❄  Unfreeze"
+            } else {
+                "❄  Freeze shop"
+            };
+            let col = if shop_frozen {
+                Color::srgb(0.90, 0.98, 1.0)
+            } else if has_offers {
+                ICE_TEXT
+            } else {
+                INK_MUTED
+            };
+            spawn_sym_text(btn, lbl, fonts, 24.0, col, true, false);
+        });
+    });
+
+    // 4. Contextual Notice + Action Buttons (.notice)
+    clear_children(commands, notice_body.1);
+    commands.entity(notice_body.0).with_children(|notice| {
+        let (headline, subline, selected_owned_sell) = describe_shop_context(state);
+        spawn_sym_text(notice, &headline, fonts, 22.0, IVORY, true, true);
+        spawn_sym_text(notice, &subline, fonts, 17.5, PALE_TEXT, false, true);
+
+        notice
+            .spawn((
+                Node {
+                    margin: UiRect::top(Val::Px(6.0)),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    column_gap: Val::Px(14.0),
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .with_children(|acts| {
+                if state.selected_shop_slot.is_some() {
+                    spawn_action_btn(acts, fonts, "Inspect", GridButton::InspectSelected, BRASS, DARK_INDIGO_BTN, IVORY);
+                    if let Some(sell_val) = selected_owned_sell {
+                        spawn_action_btn(
+                            acts,
+                            fonts,
+                            &format!("Sell +{sell_val}g"),
+                            GridButton::SellSelected,
+                            CRIMSON_LIFE,
+                            Color::srgb(0.18, 0.07, 0.09),
+                            IVORY,
+                        );
+                    }
+                    spawn_action_btn(acts, fonts, "Cancel", GridButton::CancelSelection, INK_LINE, DARK_INDIGO_BTN, PALE_TEXT);
+                } else if state.inspected.is_some() {
+                    spawn_action_btn(acts, fonts, "Inspect Card", GridButton::InspectSelected, INK_LINE, DARK_INDIGO_BTN, PALE_TEXT);
+                }
+            });
+    });
+
+    // 5. Drag-Only Sell Drop Banner
+    sell_banner_node.display = if state.sell_banner_visible() {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    clear_children(commands, sell_text.1);
+    let sell_msg = if let Some(drag) = &state.drag {
+        let refund = (drag.copies.clamp(1, 3) as i32) * 2;
+        let name = state
+            .run
+            .catalog
+            .card(&drag.card_id)
+            .map_or(drag.card_id.as_str(), |d| d.name.as_str());
+        format!("DROP TO SELL  {name}  →  +{refund}g")
+    } else {
+        "DROP TO SELL  ·  1 copy +2g  ·  2 copies +4g  ·  Golden +6g".to_string()
+    };
+    commands.entity(sell_text.0).with_children(|s| {
+        spawn_sym_text(s, &sell_msg, fonts, 22.0, IVORY, true, false);
+    });
+}
+
+fn spawn_action_btn(
+    parent: &mut ChildSpawnerCommands,
+    fonts: &CardFonts,
+    label: &str,
+    btn_tag: GridButton,
+    border: Color,
+    bg: Color,
+    fg: Color,
+) {
+    parent
+        .spawn((
+            Button,
+            Node {
+                padding: UiRect::axes(Val::Px(22.0), Val::Px(10.0)),
+                border: UiRect::all(Val::Px(1.5)),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(bg),
+            BorderColor::all(border),
+            btn_tag,
+        ))
+        .with_children(|b| {
+            spawn_sym_text(b, label, fonts, 19.0, fg, true, false);
+        });
+}
+
+fn describe_shop_context(state: &GridTableState) -> (String, String, Option<i32>) {
+    if let Some(sel) = state.selected_shop_slot {
+        match sel {
+            DragSource::Shop(idx) => {
+                if let Some(Some(off)) = state.run.shop.get(idx)
+                    && let Some(def) = state.run.catalog.card(&off.card_id)
+                {
+                    let head = format!("{} · 1 copy · Tier {}", def.name, def.tier.roman());
+                    let can_merge = state.run.grid.iter().flatten().any(|c| {
+                        c.card_id == off.card_id && !c.is_golden()
+                    });
+                    let note = if state.run.gold < BUY_COST {
+                        format!("You need {BUY_COST} gold to buy this card.")
+                    } else if can_merge {
+                        format!("Click an empty slot to buy ({BUY_COST}g) or click your matching {} to merge.", def.name)
+                    } else {
+                        format!("Choose a slot on Your Board to buy for {BUY_COST} gold.")
+                    };
+                    return (head, note, None);
+                }
+            }
+            DragSource::Owned(OwnedSlot::Grid(slot)) => {
+                if let Some(owned) = &state.run.grid[slot]
+                    && let Some(def) = state.run.catalog.card(&owned.card_id)
+                {
+                    let lvl = match owned.copies {
+                        1 => "1 copy",
+                        2 => "2 copies",
+                        _ => "Golden",
+                    };
+                    let head = format!("{} · {} · Tier {}", def.name, lvl, def.tier.roman());
+                    let note = "Choose another board slot to move, swap, or stack — or Sell / Inspect.".to_string();
+                    return (head, note, Some(owned.sell_value()));
+                }
+            }
+            DragSource::Owned(OwnedSlot::Bench(_)) => {}
+        }
+    }
+
+    let head = if !state.status_banner.is_empty() {
+        state.status_banner.clone()
+    } else {
+        format!("Buy for {BUY_COST} gold or drag/click a card to arrange Your Board.")
+    };
+    let sub = if state.run.is_shop_frozen() {
+        "Shop frozen — unsold cards stay for the next round. Reroll clears the freeze.".to_string()
+    } else {
+        "Three copies merge into Golden. Click a card for actions or press Fight.".to_string()
+    };
+    (head, sub, None)
+}
+
+// ---------------------------------------------------------------------------
+// Unit Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::DESIGN_H;
+
+    #[test]
+    fn shop_16_9_proportions_and_cards_fit_cleanly() {
+        assert_eq!(SHOP_LEFT_W + SHOP_CENTER_W + SHOP_RIGHT_W, SHOP_INNER_W);
+        assert!((SHOP_LEFT_W / SHOP_INNER_W - 0.421).abs() < 0.005);
+        assert!((SHOP_CENTER_W / SHOP_INNER_W - 0.158).abs() < 0.005);
+        assert!((SHOP_RIGHT_W / SHOP_INNER_W - 0.421).abs() < 0.005);
+
+        // Aspect ratio matches 240:298
+        assert!((SHOP_CARD_H / SHOP_CARD_W - 298.0 / 240.0).abs() < 1e-4);
+
+        // All 9 board slots sit inside Left column & 1080p height
+        for slot in 0..9 {
+            let c = shop_board_slot_center(Side::You, slot);
+            assert!(c.x - SHOP_CARD_W * 0.5 >= SHOP_LEFT_X - 0.1);
+            assert!(c.x + SHOP_CARD_W * 0.5 <= SHOP_LEFT_X + SHOP_LEFT_W + 0.1);
+            assert!(c.y - SHOP_CARD_H * 0.5 >= SHOP_HEADER_TOP + SHOP_HEADER_H);
+            assert!(c.y + SHOP_CARD_H * 0.5 <= DESIGN_H - 20.0);
+        }
+
+        // All 5 merchant offers fit above commands row
+        for idx in 0..5 {
+            let c = shop_offer_slot_center(idx, 5);
+            assert!(c.x - SHOP_CARD_W * 0.5 >= SHOP_RIGHT_X - 0.1);
+            assert!(c.x + SHOP_CARD_W * 0.5 <= SHOP_RIGHT_X + SHOP_RIGHT_W + 0.1);
+            assert!(c.y + SHOP_CARD_H * 0.5 <= SHOP_COMMANDS_TOP - 10.0);
+        }
+
+        // Commands + Notice fit cleanly inside 1080p
+        const { assert!(SHOP_NOTICE_TOP + SHOP_NOTICE_H <= DESIGN_H - 20.0) };
+    }
+}

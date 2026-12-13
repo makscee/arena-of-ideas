@@ -391,6 +391,31 @@ impl GridRunState {
         Ok(offer.frozen)
     }
 
+    /// Returns `true` if at least one unsold offer remains and every remaining offer is frozen.
+    pub fn is_shop_frozen(&self) -> bool {
+        let mut any = false;
+        for offer in self.shop.iter().flatten() {
+            any = true;
+            if !offer.frozen {
+                return false;
+            }
+        }
+        any
+    }
+
+    /// Whole-shop freeze toggle (Blackletter shop contract): freezes or unfreezes all non-empty
+    /// offers together; returns `Err(RunError::EmptyOffer)` when no offers remain.
+    pub fn toggle_freeze_shop(&mut self) -> Result<bool, RunError> {
+        if !self.shop.iter().any(Option::is_some) {
+            return Err(RunError::EmptyOffer);
+        }
+        let target = !self.is_shop_frozen();
+        for offer in self.shop.iter_mut().flatten() {
+            offer.frozen = target;
+        }
+        Ok(target)
+    }
+
     pub fn get_owned(&self, slot: OwnedSlot) -> Option<&OwnedCard> {
         match slot {
             OwnedSlot::Grid(i) => self.grid.get(i)?.as_ref(),
@@ -1280,5 +1305,38 @@ mod tests {
         run_dead.finish_battle_to_next_shop(BattleOutcome::EnemyWin);
         assert_eq!(run_dead.status, RunStatus::RunDefeat);
         assert_eq!(run_dead.lives, 0);
+    }
+
+    #[test]
+    fn whole_shop_freeze_toggle_and_reroll_clear() {
+        let mut run = GridRunState::new(GridCatalog::starter(), 0x505);
+        assert!(!run.is_shop_frozen());
+
+        // Freeze all present offers
+        assert!(run.toggle_freeze_shop().unwrap());
+        assert!(run.is_shop_frozen());
+        assert!(run.shop.iter().flatten().all(|o| o.frozen));
+
+        // Toggle again unfreezes all offers
+        assert!(!run.toggle_freeze_shop().unwrap());
+        assert!(!run.is_shop_frozen());
+        assert!(run.shop.iter().flatten().all(|o| !o.frozen));
+
+        // Partial freeze (legacy per-slot) -> toggle_freeze_shop freezes the remaining offers
+        run.toggle_freeze(0).unwrap();
+        assert!(!run.is_shop_frozen());
+        assert!(run.toggle_freeze_shop().unwrap());
+        assert!(run.is_shop_frozen());
+
+        // Reroll clears whole-shop freeze
+        run.reroll_shop().unwrap();
+        assert!(!run.is_shop_frozen());
+
+        // Empty shop cannot be frozen
+        for slot in &mut run.shop {
+            *slot = None;
+        }
+        assert!(!run.is_shop_frozen());
+        assert_eq!(run.toggle_freeze_shop(), Err(RunError::EmptyOffer));
     }
 }

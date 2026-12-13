@@ -5,9 +5,13 @@ use bevy::prelude::*;
 
 use crate::layout::{LANE_W, PX_PER_UNIT};
 
-/// Card size in world units: 5:7 aspect ratio.
+/// Blackletter card aspect ratio (`240:298` = `1:1.2417`, matching `640×796` Wave 2 faces).
+pub const CARD_ASPECT_W: f32 = 240.0;
+pub const CARD_ASPECT_H: f32 = 298.0;
+
+/// Card size in world units: Blackletter 240:298 aspect ratio.
 pub const CARD_W: f32 = LANE_W / PX_PER_UNIT;
-pub const CARD_H: f32 = CARD_W * 7.0 / 5.0;
+pub const CARD_H: f32 = CARD_W * CARD_ASPECT_H / CARD_ASPECT_W;
 
 /// Depths: the desk sits well behind the rest plane so tilted cards never clip into it.
 pub(crate) const DESK_Z: f32 = -0.80;

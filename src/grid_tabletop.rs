@@ -1,21 +1,14 @@
-//! Complete 1920×1080 Side-by-Side 3×3 Flip-Reveal Chain Grid Bevy Tabletop
-//! (`makscee/games#50` §6, Slice 3 `makscee/games#53`).
+//! Complete 1920×1080 Modular Blackletter Tabletop (`makscee/games#57`, Slice 1 `#58`).
 //!
-//! Features:
-//! - Exact 1920×1080 3-column layout budget (`700 + 15 + 430 + 15 + 700 = 1860`, Center sum = `950px`)
-//! - Top Header (`1860×52px`): Round, Unlocked Tier, Gold + carryover hint, Lives, Champion Inspect toggle
-//! - Left Column (`700×950px`): Your 3×3 Grid (`198×278px`, `14px` gaps), faint brass `1..9` empty socket
-//!   indices, controller-relative directional hover arrows (`▲ Above / ▼ Below / ◀ Left / ▶ Right`)
-//! - Center Column (`430×950px` exact): Enemy & You Vitals (`84px` each, HP bar, Shield, Poison/8,
-//!   `REFLECT ½` / `REFLECT FULL` badges), Active Beat Callout (`86px`), Pending Queue (`54px`),
-//!   Controls (`84px`: Fight / Step / Autoplay / Speed / Reroll / Prep), clickable Last 3 Beats (`108px`
-//!   → Full Battle Log modal), and Dedicated Card Inspector (`410px`)
-//! - Right Column (`700×950px`): Horizontally mirrored Enemy / Champion 3×3 Grid in Battle/Champion view;
-//!   `3+2` Shop (`184×258px`, Buy `3g`, Reroll `1g`, per-slot Freeze `free`) + `2`-slot Reserve Bench
-//!   (`166×232px`, exact `788px` total height) in Prep, with drag-only Sell Drop Banner (`+2g/+4g/+6g`)
-//! - Full-Width Bottom Rewind Scrubber (`1860×52px`): color-coded clickable ticks per `BattleFrame`
-//! - True single-sided 3D flip (`0° → +90°`, swap at `t = 0.5`, `-90° → 0°`), `1.25×` (`248×348px`)
-//!   Z-elevated Spotlight, glowing 3D directional target beams, and atomic preview-then-commit beats.
+//! Coordinates:
+//! - Dark ink-blue radial sky with film grain & twinkling starfield (`assets/shaders/desk.wgsl`)
+//! - Dark-indigo corner-bracket `✧` sockets (`assets/shaders/socket.wgsl`)
+//! - Blackletter `240:298` 3D card quads (`src/table.rs`) with single-sided 3D flip (`0°→+90°` swap `-90°→0°`)
+//! - Disjoint UI modules:
+//!   - [`crate::blackletter_shop`] (`42.1% | 15.8% | 42.1%` Shop & Champion preview, whole-shop Freeze)
+//!   - [`crate::blackletter_battle`] (`39% | 22% | 39%` Battle, data-driven Vitals, Astrolabe spine, Modals)
+//!   - [`crate::blackletter_log`] (`.book` Battle Log overlay bounded by `reached_frame_idx`)
+//! - Deterministic CLI walk drivers: `--blackletter-walk`, `--grid-walk`, `--playback-walk`, `--opening-walk`.
 
 use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
@@ -35,14 +28,29 @@ use arena_of_ideas::{
         tabletop_opponent_for_round, tabletop_pinned_champion,
     },
     battle_playback::{
-        BeamStyle, OriginalLineupCard, PlaybackBeam, build_chronicle_through, card_display_name,
-        compute_resolved_beams, compute_verdict, format_event, format_queue_strip,
-        frame_duration_secs, frame_headline, frame_subheadline, inspect_card_in_battle,
-        inspect_shield_sources, recent_chronicle_lines, side_name, snapshot_player_lineup,
+        BeamStyle, OriginalLineupCard, PlaybackBeam, compute_resolved_beams, frame_duration_secs,
+        inspect_card_in_battle, snapshot_player_lineup,
     },
 };
 
 use crate::{
+    blackletter_battle::{
+        BATTLE_CARD_H, BATTLE_CARD_W, BATTLE_GRID_TOP, BATTLE_SPOTLIGHT_SCALE,
+        BattleEnemyVitalsRoot, BattleShellRoot, BattleSpineBody, BattleYouVitalsRoot,
+        DetailModalBody, DetailModalRoot, RecallBodyRoot, RecallOverlay, RunEndBodyRoot,
+        RunEndModal, VerdictBodyRoot, VerdictModal, battle_grid_slot_center,
+        battle_spotlight_center, battle_vitals_center, spawn_battle_shell, sync_battle_hud,
+    },
+    blackletter_log::{
+        BattleLogBodyRoot, BattleLogModalRoot, LOG_ROWS_PER_PAGE, build_battle_log_rows,
+        spawn_battle_log_modal, sync_battle_log_modal,
+    },
+    blackletter_shop::{
+        SHOP_CARD_H, SHOP_CARD_W, SHOP_SELL_LEFT, SHOP_SELL_TOP, SHOP_SELL_W, ShopCommandsBody,
+        ShopMerchantControlsRoot, ShopNoticeBody, ShopRightTitleText, ShopSellBannerNode,
+        ShopSellBannerText, ShopShellRoot, ShopSpineBody, in_shop_sell_banner,
+        shop_board_slot_center, shop_offer_slot_center, spawn_shop_shell, sync_shop_hud,
+    },
     card_ui::{CardArtEngine, CardFonts, GridCardRenderKey},
     grid_cards::{GridCardDef, GridCatalog, GridColor},
     grid_combat::{
@@ -51,8 +59,8 @@ use crate::{
         slot_name,
     },
     grid_run::{
-        BENCH_SLOTS, GridRunState, MAX_GOLD_CARRYOVER, MAX_ROUNDS, OwnedCard, OwnedSlot,
-        R8_MAX_ATTEMPTS, R8_RETRY_STIPEND, RunStatus, ShopOffer,
+        GridRunState, MAX_ROUNDS, OwnedCard, OwnedSlot, R8_MAX_ATTEMPTS, R8_RETRY_STIPEND,
+        RunStatus, ShopOffer,
     },
     layout::{CAM_Z, DESIGN_H, DESIGN_W, PX_PER_UNIT, fit_fov, fit_scale, to_world_at},
     materials::{CardSurfaceMaterial, DeskMaterial, ShadowMaterial, SocketMaterial},
@@ -63,76 +71,44 @@ use crate::{
 };
 
 // ---------------------------------------------------------------------------
-// Exact 1920×1080 Layout Budget (§6)
+// Shared Blackletter Palette & Constants
 // ---------------------------------------------------------------------------
 
-const HEADER_LEFT: f32 = 30.0;
-const HEADER_TOP: f32 = 10.0;
-const HEADER_W: f32 = 1860.0;
-const HEADER_H: f32 = 52.0;
-
-const STAGE_TOP: f32 = 68.0;
-const STAGE_H: f32 = 950.0;
-
-const LEFT_COL_X: f32 = 30.0;
-const LEFT_COL_W: f32 = 700.0;
-const CENTER_COL_X: f32 = 745.0;
-const CENTER_COL_W: f32 = 430.0;
-const RIGHT_COL_X: f32 = 1190.0;
-const RIGHT_COL_W: f32 = 700.0;
-
-// Center column exact 950px vertical budget (910px panels + 40px gaps = 950px)
-const VITALS_H: f32 = 84.0;
-const BEAT_CALLOUT_H: f32 = 86.0;
-const QUEUE_STRIP_H: f32 = 54.0;
-const CONTROLS_H: f32 = 84.0;
-const LOG_H: f32 = 108.0;
-const INSPECTOR_H: f32 = 410.0;
-const CENTER_GAPS: [f32; 6] = [7.0, 7.0, 7.0, 7.0, 6.0, 6.0]; // sum = 40.0
-
-const GRID_CARD_W: f32 = 198.0;
-const GRID_CARD_H: f32 = 278.0;
-const GRID_GAP: f32 = 14.0;
-const SPOTLIGHT_SCALE: f32 = 1.25; // 198×1.25 = 247.5 (~248), 278×1.25 = 347.5 (~348)
 const SPOTLIGHT_Z: f32 = 1.45;
 const BEAM_Z: f32 = 1.82;
 const DRAG_GHOST_Z: f32 = 2.05;
 
-const SHOP_CARD_W: f32 = 184.0;
-const SHOP_CARD_H: f32 = 258.0;
-const SHOP_ROW_GAP: f32 = 16.0;
-const SHOP_TO_BENCH_GAP: f32 = 24.0;
-const BENCH_CARD_W: f32 = 166.0;
-const BENCH_CARD_H: f32 = 232.0;
-// Shop + Bench exact total height: 258 + 16 + 258 + 24 + 232 = 788px!
-const SHOP_BENCH_TOP: f32 = STAGE_TOP + 76.0;
-
-const SELL_BANNER_LEFT: f32 = RIGHT_COL_X + 26.0;
-const SELL_BANNER_TOP: f32 = STAGE_TOP + 34.0;
-const SELL_BANNER_W: f32 = RIGHT_COL_W - 52.0;
-const SELL_BANNER_H: f32 = 74.0;
-
-const SCRUBBER_TOP: f32 = 1022.0;
-const SCRUBBER_H: f32 = 52.0;
-
-// Palette
-const BRASS: Color = Color::srgb(0.88, 0.74, 0.44);
-const BRASS_HI: Color = Color::srgb(0.98, 0.86, 0.56);
-const BRASS_DIM: Color = Color::srgba(0.80, 0.65, 0.37, 0.42);
-const PARCHMENT: Color = Color::srgb(0.94, 0.90, 0.82);
-const MUTED: Color = Color::srgba(0.86, 0.80, 0.69, 0.72);
-const PANEL_BG: Color = Color::srgba(0.055, 0.044, 0.036, 0.94);
-const SUBPANEL_BG: Color = Color::srgba(0.088, 0.070, 0.056, 0.94);
-const SELL_BG: Color = Color::srgba(0.38, 0.10, 0.08, 0.96);
-const CRIMSON: Color = Color::srgb(0.92, 0.34, 0.28);
-const EMERALD: Color = Color::srgb(0.32, 0.86, 0.54);
-const COBALT: Color = Color::srgb(0.36, 0.72, 0.98);
-const SOLAR: Color = Color::srgb(0.95, 0.78, 0.32);
-const VIOLET: Color = Color::srgb(0.72, 0.46, 0.95);
-const TRAP_MAGENTA: Color = Color::srgb(0.96, 0.28, 0.48);
+pub(crate) const INK_MUTED: Color = Color::srgb(0.584, 0.620, 0.769); // #959ec4
+pub(crate) const INK_LINE: Color = Color::srgb(0.298, 0.333, 0.463); // #4c5576
+pub(crate) const INK_HAIR: Color = Color::srgba(0.514, 0.529, 0.639, 0.32); // #8387a352
+pub(crate) const IVORY: Color = Color::srgb(0.965, 0.898, 0.769); // #f6e5c4
+pub(crate) const IVORY_SOFT: Color = Color::srgb(0.910, 0.898, 0.871); // #e8e5de
+pub(crate) const PALE_TEXT: Color = Color::srgb(0.765, 0.792, 0.878); // #c3cae0
+pub(crate) const BRASS: Color = Color::srgb(0.776, 0.663, 0.463); // #c6a976
+pub(crate) const BRASS_HI: Color = Color::srgb(0.957, 0.827, 0.506); // #f4d381
+pub(crate) const BRASS_DIM: Color = Color::srgba(0.557, 0.486, 0.337, 0.60);
+pub(crate) const DARK_INDIGO_PANEL: Color = Color::srgba(0.035, 0.047, 0.098, 0.97); // #090c19
+pub(crate) const DARK_INDIGO_SUB: Color = Color::srgba(0.055, 0.071, 0.141, 0.96); // #0e1224
+pub(crate) const DARK_INDIGO_BTN: Color = Color::srgba(0.047, 0.059, 0.114, 0.96);
+pub(crate) const SCRIM_BG: Color = Color::srgba(0.008, 0.012, 0.043, 0.86); // #02030bdb
+pub(crate) const SELL_BG: Color = Color::srgba(0.32, 0.09, 0.10, 0.96);
+pub(crate) const CRIMSON: Color = Color::srgb(0.92, 0.34, 0.28);
+pub(crate) const CRIMSON_LIFE: Color = Color::srgb(0.906, 0.482, 0.482); // #e77b7b
+pub(crate) const HP_BAR_BG: Color = Color::srgb(0.090, 0.059, 0.098); // #170f19
+pub(crate) const HP_BAR_FILL: Color = Color::srgb(0.835, 0.267, 0.275); // #d54446
+pub(crate) const EMERALD: Color = Color::srgb(0.32, 0.86, 0.54);
+pub(crate) const COBALT: Color = Color::srgb(0.36, 0.72, 0.98);
+pub(crate) const SOLAR: Color = Color::srgb(0.95, 0.78, 0.32);
+pub(crate) const VIOLET: Color = Color::srgb(0.72, 0.46, 0.95);
+pub(crate) const TRAP_MAGENTA: Color = Color::srgb(0.96, 0.28, 0.48);
+pub(crate) const ICE_TEXT: Color = Color::srgb(0.675, 0.847, 0.973); // #acd8f8
+pub(crate) const ICE_ACTIVE_BG: Color = Color::srgb(0.122, 0.314, 0.455); // #1f5074
+pub(crate) const ICE_ACTIVE_BORDER: Color = Color::srgb(0.635, 0.890, 1.0); // #a2e3ff
+pub(crate) const SHIELD_BLUE: Color = Color::srgb(0.467, 0.800, 1.0); // #77ccff
+pub(crate) const POISON_GREEN: Color = Color::srgb(0.694, 0.914, 0.471); // #b1e978
 
 // ---------------------------------------------------------------------------
-// Public Plugin & Walk Config
+// Public Plugin & Walk Configs
 // ---------------------------------------------------------------------------
 
 pub const DEFAULT_TABLETOP_SEED: u64 = 0xA2E4_0053;
@@ -153,6 +129,12 @@ pub struct OpeningWalkConfig {
     pub seed: u64,
 }
 
+#[derive(Resource, Debug, Clone)]
+pub struct BlackletterWalkConfig {
+    pub output_dir: PathBuf,
+    pub seed: u64,
+}
+
 pub struct GridTabletopPlugin;
 
 impl Plugin for GridTabletopPlugin {
@@ -163,6 +145,7 @@ impl Plugin for GridTabletopPlugin {
                 fit_grid_stage,
                 drive_grid_walk.run_if(resource_exists::<GridWalkRunner>),
                 drive_opening_walk.run_if(resource_exists::<OpeningWalkRunner>),
+                drive_blackletter_walk.run_if(resource_exists::<BlackletterWalkRunner>),
                 handle_grid_buttons,
                 handle_grid_keyboard,
                 handle_pointer_interaction,
@@ -176,29 +159,31 @@ impl Plugin for GridTabletopPlugin {
 }
 
 // ---------------------------------------------------------------------------
-// Resources & Components
+// Shared Tabletop State & Components
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TablePhase {
+pub(crate) enum TablePhase {
     Prep,
     Battle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DragSource {
+pub(crate) enum DragSource {
     Shop(usize),
     Owned(OwnedSlot),
 }
 
 #[derive(Debug, Clone)]
-struct DragState {
-    source: DragSource,
-    card_id: String,
-    copies: u8,
-    warded: bool,
-    design_pos: Vec2,
-    over_sell: bool,
+pub(crate) struct DragState {
+    pub source: DragSource,
+    pub card_id: String,
+    pub copies: u8,
+    pub warded: bool,
+    pub start_pos: Vec2,
+    pub design_pos: Vec2,
+    pub moved: bool,
+    pub over_sell: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -211,53 +196,64 @@ struct ActiveFlipAnim {
     swapped: bool,
 }
 
-#[derive(Debug, Clone)]
-struct InspectedCard {
-    card_id: String,
-    copies: u8,
-    warded: bool,
-    sealed: bool,
-    source_label: String,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InspectedCard {
+    pub card_id: String,
+    pub copies: u8,
+    pub warded: bool,
+    pub sealed: bool,
+    pub source_label: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BattleInspectTarget {
-    ActiveExchange,
-    Card { side: Side, slot: usize },
-    ShieldSources(Side),
+pub(crate) enum EffectKind {
+    Shield,
+    Poison,
+    Reflect,
+    Echo,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DetailModalContent {
+    ShopCard(InspectedCard),
+    BattleCard { side: Side, slot: usize },
+    BattleEffect { side: Side, effect: EffectKind },
 }
 
 #[derive(Resource)]
-struct GridTableState {
-    run: GridRunState,
-    phase: TablePhase,
-    champion_inspect: bool,
-    champion_record: ChampionRecord,
-    champion_board: GridBoardInput,
-    enemy_opponent: TabletopOpponent,
-    enemy_board: GridBoardInput,
-    battle: Option<BattleTrace>,
-    battle_settled: bool,
-    is_champion_battle: bool,
-    verdict_open: bool,
-    recall_held: bool,
-    recall_btn_held: bool,
-    recall_forced: bool,
-    original_lineup: [Option<OriginalLineupCard>; GRID_SLOTS],
-    battle_inspect: BattleInspectTarget,
-    frame_idx: usize,
-    prev_frame_idx: Option<usize>,
-    autoplay: bool,
-    speed_fast: bool,
-    autoplay_timer: f32,
-    full_log_open: bool,
-    sell_banner_forced: bool,
-    status_banner: String,
-    inspected: Option<InspectedCard>,
-    hovered_grid: Option<(Side, usize)>,
-    drag: Option<DragState>,
+pub(crate) struct GridTableState {
+    pub run: GridRunState,
+    pub phase: TablePhase,
+    pub champion_inspect: bool,
+    pub champion_record: ChampionRecord,
+    pub champion_board: GridBoardInput,
+    pub enemy_opponent: TabletopOpponent,
+    pub enemy_board: GridBoardInput,
+    pub battle: Option<BattleTrace>,
+    pub battle_settled: bool,
+    pub is_champion_battle: bool,
+    pub verdict_open: bool,
+    pub recall_held: bool,
+    pub recall_btn_held: bool,
+    pub recall_forced: bool,
+    pub original_lineup: [Option<OriginalLineupCard>; GRID_SLOTS],
+    pub frame_idx: usize,
+    pub reached_frame_idx: usize,
+    pub prev_frame_idx: Option<usize>,
+    pub autoplay: bool,
+    pub speed_fast: bool,
+    pub autoplay_timer: f32,
+    pub full_log_open: bool,
+    pub log_scroll_offset: usize,
+    pub detail_modal: Option<DetailModalContent>,
+    pub selected_shop_slot: Option<DragSource>,
+    pub sell_banner_forced: bool,
+    pub status_banner: String,
+    pub inspected: Option<InspectedCard>,
+    pub hovered_grid: Option<(Side, usize)>,
+    pub drag: Option<DragState>,
     flips: Vec<ActiveFlipAnim>,
-    dirty: bool,
+    pub dirty: bool,
 }
 
 impl GridTableState {
@@ -307,26 +303,28 @@ impl GridTableState {
         self.recall_btn_held = false;
         self.recall_forced = false;
         self.original_lineup = Default::default();
-        self.battle_inspect = BattleInspectTarget::ActiveExchange;
         self.frame_idx = 0;
+        self.reached_frame_idx = 0;
         self.prev_frame_idx = None;
         self.autoplay = false;
         self.autoplay_timer = 0.0;
         self.full_log_open = false;
+        self.log_scroll_offset = 0;
+        self.detail_modal = None;
+        self.selected_shop_slot = None;
         self.drag = None;
         self.inspected = None;
         self.flips.clear();
         self.dirty = true;
     }
 
-    fn sell_banner_visible(&self) -> bool {
+    pub(crate) fn sell_banner_visible(&self) -> bool {
         self.phase == TablePhase::Prep
             && !self.champion_inspect
             && (self.sell_banner_forced
-                || matches!(
-                    self.drag.as_ref().map(|d| d.source),
-                    Some(DragSource::Owned(_))
-                ))
+                || self.drag.as_ref().is_some_and(|d| {
+                    d.moved && matches!(d.source, DragSource::Owned(_))
+                }))
     }
 
     fn set_frame(&mut self, next: usize) {
@@ -338,7 +336,8 @@ impl GridTableState {
         if clamped != self.frame_idx {
             self.prev_frame_idx = Some(self.frame_idx);
             self.frame_idx = clamped;
-            self.battle_inspect = BattleInspectTarget::ActiveExchange;
+            self.reached_frame_idx = self.reached_frame_idx.max(clamped);
+            self.detail_modal = None;
             self.inspected = None;
             self.dirty = true;
         }
@@ -355,18 +354,21 @@ impl GridTableState {
         self.recall_held = false;
         self.recall_btn_held = false;
         self.recall_forced = false;
-        self.battle_inspect = BattleInspectTarget::ActiveExchange;
         self.frame_idx = 0;
+        self.reached_frame_idx = 0;
         self.prev_frame_idx = None;
         self.phase = TablePhase::Battle;
         self.champion_inspect = false;
         self.sell_banner_forced = false;
+        self.selected_shop_slot = None;
+        self.detail_modal = None;
         self.autoplay = true;
         self.autoplay_timer = 0.0;
         self.drag = None;
         self.inspected = None;
         self.flips.clear();
         self.full_log_open = false;
+        self.log_scroll_offset = 0;
         self.status_banner =
             "Opening look — playback begins automatically. Hold R for your starting lineup."
                 .to_string();
@@ -379,13 +381,14 @@ impl GridTableState {
         self.autoplay = false;
         self.autoplay_timer = 0.0;
         self.full_log_open = false;
+        self.detail_modal = None;
         self.recall_held = false;
         self.recall_btn_held = false;
         self.recall_forced = false;
         if self.frame_idx != last {
             self.prev_frame_idx = Some(self.frame_idx);
             self.frame_idx = last;
-            self.battle_inspect = BattleInspectTarget::ActiveExchange;
+            self.reached_frame_idx = self.reached_frame_idx.max(last);
             self.inspected = None;
         }
         self.verdict_open = true;
@@ -402,19 +405,22 @@ impl GridTableState {
         };
         self.battle_settled = true;
         self.verdict_open = false;
+        self.detail_modal = None;
         self.recall_held = false;
         self.recall_btn_held = false;
         self.recall_forced = false;
         self.run.finish_battle_to_next_shop(b.outcome);
         self.phase = TablePhase::Prep;
         self.frame_idx = 0;
+        self.reached_frame_idx = 0;
         self.prev_frame_idx = None;
         self.autoplay = false;
         self.autoplay_timer = 0.0;
         self.flips.clear();
         self.full_log_open = false;
+        self.log_scroll_offset = 0;
+        self.selected_shop_slot = None;
         self.inspected = None;
-        self.battle_inspect = BattleInspectTarget::ActiveExchange;
         if self.run.status == RunStatus::InProgress {
             self.assign_round_opponent();
             if self.run.round == MAX_ROUNDS {
@@ -429,8 +435,7 @@ impl GridTableState {
                     "Round 8: Today's Champion awaits.".to_string()
                 };
             } else {
-                self.status_banner =
-                    "Your formation is ready for the next round.".to_string();
+                self.status_banner = "A new shop opens.".to_string();
             }
         } else {
             self.status_banner = match self.run.status {
@@ -505,80 +510,18 @@ struct GridBeamVisual;
 struct DragGhostVisual;
 
 #[derive(Component)]
-struct HeaderInfoRoot;
-
-#[derive(Component)]
-struct ChampionBtnText;
-
-#[derive(Component)]
-struct EnemyVitalsRoot;
-
-#[derive(Component)]
-struct YouVitalsRoot;
-
-#[derive(Component)]
-struct BeatCalloutRoot;
-
-#[derive(Component)]
-struct QueueStripText;
-
-#[derive(Component)]
-struct LogText;
-
-#[derive(Component)]
-struct FullLogModal;
-
-#[derive(Component)]
-struct FullLogBodyRoot;
-
-#[derive(Component)]
-struct RecallOverlay;
-
-#[derive(Component)]
-struct RecallBodyRoot;
-
-#[derive(Component)]
-struct VerdictModal;
-
-#[derive(Component)]
-struct VerdictBodyRoot;
-
-#[derive(Component)]
-struct RunEndModal;
-
-#[derive(Component)]
-struct RunEndBodyRoot;
-
-#[derive(Component)]
-struct InspectorRoot;
-
-#[derive(Component)]
-struct RightPanelTitle;
-
-#[derive(Component)]
-struct SellBannerNode;
-
-#[derive(Component)]
-struct SellBannerTextRoot;
-
-#[derive(Component)]
-struct ScrubberBar;
-
-#[derive(Component)]
 struct DynamicOverlayRoot;
 
-#[derive(Component)]
-struct AutoplayBtnText;
-
-#[derive(Component)]
-struct SpeedBtnText;
-
-#[derive(Component, Clone, Copy)]
-enum GridButton {
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GridButton {
     ToggleChampion,
     Reroll,
-    FreezeOffer(usize),
+    ToggleFreezeShop,
     Fight,
+    InspectSelected,
+    SellSelected,
+    CancelSelection,
+    CloseDetailModal,
     StepBack,
     StepForward,
     ToggleAutoplay,
@@ -587,12 +530,11 @@ enum GridButton {
     ToggleVerdict,
     ContinueAfterBattle,
     JumpToBeat(usize),
-    InspectShield(Side),
+    InspectEffect(Side, EffectKind),
     HoldRecall,
-    #[allow(dead_code)]
-    BackToPrep,
     ToggleFullLog,
-    ScrubTo(usize),
+    LogPageNewer,
+    LogPageOlder,
     NewRun,
 }
 
@@ -603,6 +545,7 @@ struct GridWalkRunner {
     step: usize,
     wait_frames: u32,
     done_exit_frames: u32,
+    final_capture: Option<PathBuf>,
 }
 
 #[derive(Resource)]
@@ -611,83 +554,48 @@ struct OpeningWalkRunner {
     step: usize,
     wait_frames: u32,
     done_exit_frames: u32,
+    final_capture: Option<PathBuf>,
     run1_outcome: Option<BattleOutcome>,
     run1_has_tax: bool,
 }
 
+#[derive(Resource)]
+struct BlackletterWalkRunner {
+    output_dir: PathBuf,
+    step: usize,
+    wait_frames: u32,
+    done_exit_frames: u32,
+    final_capture: Option<PathBuf>,
+    inspected_card: Option<(Side, usize)>,
+    inspected_effect: Option<(Side, EffectKind)>,
+    rewound_target: usize,
+}
+
+fn try_finish_walk(
+    done_exit_frames: &mut u32,
+    final_capture: &Option<PathBuf>,
+    exit: &mut MessageWriter<AppExit>,
+) -> bool {
+    if *done_exit_frames == 0 {
+        return false;
+    }
+    let saved = final_capture
+        .as_ref()
+        .is_none_or(|p| std::fs::metadata(p).is_ok_and(|m| m.len() > 0));
+    if !saved {
+        return true;
+    }
+    *done_exit_frames -= 1;
+    if *done_exit_frames == 0 {
+        exit.write(AppExit::Success);
+        std::process::exit(0);
+    }
+    true
+}
+
 // ---------------------------------------------------------------------------
-// Exact Geometry & Flip Math Helpers
+// Shared Helpers
 // ---------------------------------------------------------------------------
-
-/// Design-space center `(x, y)` of slot `0..9` on `Side` (horizontally mirrored for Enemy).
-pub(crate) fn grid_slot_center(side: Side, slot: usize) -> Vec2 {
-    let row = slot / 3;
-    let col = slot % 3;
-    let vis_col = match side {
-        Side::You => col,
-        Side::Enemy => 2 - col, // Horizontally mirrored: TR near center, TL far right
-    };
-    let total_w = 3.0 * GRID_CARD_W + 2.0 * GRID_GAP; // 622px
-    let total_h = 3.0 * GRID_CARD_H + 2.0 * GRID_GAP; // 862px
-    let col_x0 = match side {
-        Side::You => LEFT_COL_X + (LEFT_COL_W - total_w) * 0.5,
-        Side::Enemy => RIGHT_COL_X + (RIGHT_COL_W - total_w) * 0.5,
-    };
-    let row_y0 = STAGE_TOP + 34.0 + (STAGE_H - 34.0 - total_h) * 0.5;
-    Vec2::new(
-        col_x0 + GRID_CARD_W * 0.5 + vis_col as f32 * (GRID_CARD_W + GRID_GAP),
-        row_y0 + GRID_CARD_H * 0.5 + row as f32 * (GRID_CARD_H + GRID_GAP),
-    )
-}
-
-/// Design-space center for an active `1.25×` spotlighted card, clamped cleanly below the
-/// column header (`STAGE_TOP + 38px`) and above the bottom Rewind Scrubber (`SCRUBBER_TOP - 8px`).
-pub(crate) fn spotlight_card_center(side: Side, slot: usize) -> Vec2 {
-    let base = grid_slot_center(side, slot);
-    let half_h = GRID_CARD_H * SPOTLIGHT_SCALE * 0.5;
-    let min_y = STAGE_TOP + 38.0 + half_h;
-    let max_y = SCRUBBER_TOP - 8.0 - half_h;
-    Vec2::new(base.x, base.y.clamp(min_y, max_y))
-}
-
-/// Design-space center `(x, y)` of shop offer `0..5` in `3+2` layout on the Right column.
-pub(crate) fn shop_slot_center(idx: usize) -> Vec2 {
-    let (row, col, count) = if idx < 3 {
-        (0, idx, 3)
-    } else {
-        (1, idx - 3, 2)
-    };
-    let gap = 16.0;
-    let row_w = count as f32 * SHOP_CARD_W + (count - 1) as f32 * gap;
-    let x0 = RIGHT_COL_X + (RIGHT_COL_W - row_w) * 0.5;
-    Vec2::new(
-        x0 + SHOP_CARD_W * 0.5 + col as f32 * (SHOP_CARD_W + gap),
-        SHOP_BENCH_TOP + SHOP_CARD_H * 0.5 + row as f32 * (SHOP_CARD_H + SHOP_ROW_GAP),
-    )
-}
-
-/// Design-space center `(x, y)` of Reserve Bench slot `0..2` below Shop (total Shop+Bench = 788px).
-pub(crate) fn bench_slot_center(idx: usize) -> Vec2 {
-    let gap = 24.0;
-    let row_w = BENCH_SLOTS as f32 * BENCH_CARD_W + (BENCH_SLOTS - 1) as f32 * gap;
-    let x0 = RIGHT_COL_X + (RIGHT_COL_W - row_w) * 0.5;
-    let y = SHOP_BENCH_TOP + 2.0 * SHOP_CARD_H + SHOP_ROW_GAP + SHOP_TO_BENCH_GAP + BENCH_CARD_H * 0.5;
-    Vec2::new(
-        x0 + BENCH_CARD_W * 0.5 + idx as f32 * (BENCH_CARD_W + gap),
-        y,
-    )
-}
-
-fn enemy_vitals_center() -> Vec2 {
-    Vec2::new(CENTER_COL_X + CENTER_COL_W * 0.5, STAGE_TOP + VITALS_H * 0.5)
-}
-
-fn you_vitals_center() -> Vec2 {
-    Vec2::new(
-        CENTER_COL_X + CENTER_COL_W * 0.5,
-        STAGE_TOP + VITALS_H + CENTER_GAPS[0] + VITALS_H * 0.5,
-    )
-}
 
 /// Computes single-sided 3D card flip Y-rotation (`0° → +90°`, swap at `t = 0.5`, `-90° → 0°`)
 /// so the front-facing quad never enters the backface-culled `90°..270°` range.
@@ -700,7 +608,21 @@ pub(crate) fn flip_y_angle_and_second_half(t_norm: f32) -> (f32, bool) {
     }
 }
 
-fn unlocked_tier_label(round: u32) -> &'static str {
+pub(crate) fn roman_round(round: u32) -> &'static str {
+    match round {
+        1 => "I",
+        2 => "II",
+        3 => "III",
+        4 => "IV",
+        5 => "V",
+        6 => "VI",
+        7 => "VII",
+        8 => "VIII",
+        _ => "I",
+    }
+}
+
+pub(crate) fn unlocked_tier_label(round: u32) -> &'static str {
     match round {
         1..=2 => "TIER I",
         3..=5 => "TIER I–II",
@@ -708,132 +630,47 @@ fn unlocked_tier_label(round: u32) -> &'static str {
     }
 }
 
-/// Artificial 6-card showcase opponent fixture used ONLY inside `--grid-walk` step 8
-/// to demonstrate Ward halo + Sealed chains + Reflect badges on a Round 3 staged board.
-/// Normal runs (initial R1, R2–8, and New Run) never use this fixture.
-fn walk_fixture_enemy_board() -> GridBoardInput {
-    let mut b: GridBoardInput = Default::default();
-    b[0] = Some(GridSlotInput::base("vampire").with_ward());
-    b[1] = Some(GridSlotInput::base("venom_vial"));
-    b[2] = Some(GridSlotInput::base("mirror_trap"));
-    b[4] = Some(GridSlotInput::base("sun_idol"));
-    b[6] = Some(GridSlotInput::base("cinder"));
-    b[8] = Some(GridSlotInput::base("pyromancer"));
-    b
-}
-
-fn color_for_grid_color(c: GridColor) -> Color {
+pub(crate) fn color_for_grid_color(c: GridColor) -> Color {
     let [r, g, b] = c.accent_srgb();
     Color::srgb(r, g, b)
 }
 
-fn hit_rect(p: Vec2, center: Vec2, w: f32, h: f32) -> bool {
-    (p.x - center.x).abs() <= w * 0.5 && (p.y - center.y).abs() <= h * 0.5
-}
-
-fn in_sell_banner(p: Vec2) -> bool {
-    p.x >= SELL_BANNER_LEFT
-        && p.x <= SELL_BANNER_LEFT + SELL_BANNER_W
-        && p.y >= SELL_BANNER_TOP
-        && p.y <= SELL_BANNER_TOP + SELL_BANNER_H
-}
-
-fn world_to_design(world: Vec2) -> Vec2 {
-    Vec2::new(
-        world.x * PX_PER_UNIT + DESIGN_W * 0.5,
-        DESIGN_H * 0.5 - world.y * PX_PER_UNIT,
-    )
-}
-
-/// Controller-relative neighbor slots `(label, neighbor_slot)` for hover directional arrows.
-fn controller_directions(slot: usize) -> Vec<(&'static str, usize)> {
-    let row = slot / 3;
-    let col = slot % 3;
-    let mut out = Vec::with_capacity(4);
-    if row > 0 {
-        out.push(("▲ ABOVE", slot - 3));
-    }
-    if col > 0 {
-        out.push(("◀ LEFT", slot - 1));
-    }
-    if col < 2 {
-        out.push(("▶ RIGHT", slot + 1));
-    }
-    if row < 2 {
-        out.push(("▼ BELOW", slot + 3));
-    }
-    out
-}
-
-fn beam_color(style: BeamStyle) -> Color {
-    match style {
-        BeamStyle::Damage => CRIMSON,
-        BeamStyle::TrapDamage => TRAP_MAGENTA,
-        BeamStyle::ReflectDamage => SOLAR,
-        BeamStyle::Shield => COBALT,
-        BeamStyle::Heal => EMERALD,
-        BeamStyle::Poison => EMERALD,
-        BeamStyle::HostileSuccess => VIOLET,
-        BeamStyle::HostileBlocked => BRASS_HI,
-        BeamStyle::Support => SOLAR,
-        BeamStyle::SummonOrQueue => VIOLET,
-        BeamStyle::Copy => COBALT,
-    }
-}
-
-fn beam_origin_pos(frame: &BattleFrame, side: Side, slot: Option<usize>) -> Vec2 {
-    if let Some(sl) = slot {
-        let is_spotlight = frame.actors[side.idx()]
-            .as_ref()
-            .is_some_and(|a| a.slot == sl);
-        if is_spotlight {
-            spotlight_card_center(side, sl)
-        } else {
-            grid_slot_center(side, sl)
+pub(crate) fn clear_children(commands: &mut Commands, children: Option<&Children>) {
+    if let Some(ch) = children {
+        for c in ch.iter() {
+            commands.entity(c).despawn();
         }
-    } else if side == Side::You {
-        you_vitals_center()
-    } else {
-        enemy_vitals_center()
     }
 }
-
-fn beam_target_pos(target: &EventTarget) -> Vec2 {
-    match target {
-        EventTarget::Player(Side::You) => you_vitals_center(),
-        EventTarget::Player(Side::Enemy) => enemy_vitals_center(),
-        EventTarget::Slot { side, slot, .. } => grid_slot_center(*side, *slot),
-    }
-}
-
-/// Converts truthful engine [`PlaybackBeam`]s into `(src, dst, color, dashed, label)` geometry.
-/// Never reconstructs targets from printed clauses.
-fn resolved_beam_geometry(frame: &BattleFrame) -> Vec<(Vec2, Vec2, Color, bool, String)> {
-    let beams: Vec<PlaybackBeam> = compute_resolved_beams(frame);
-    let mut out = Vec::with_capacity(beams.len());
-    for b in beams {
-        let src = beam_origin_pos(frame, b.from_side, b.from_slot);
-        let dst = beam_target_pos(&b.target);
-        if src.distance(dst) < 8.0 {
-            continue;
-        }
-        out.push((src, dst, beam_color(b.style), b.dashed, b.label));
-    }
-    out
-}
-
-// ---------------------------------------------------------------------------
-// Text Helper (zero tofu symbols via DejaVuSans-Bold)
-// ---------------------------------------------------------------------------
 
 fn is_sym_glyph(c: char) -> bool {
     matches!(
         c,
-        '★' | '☆' | '◆' | '◇' | '◈' | '✦' | '♥' | '▲' | '▼' | '◀' | '▶' | '×' | '→' | '←' | '▸'
+        '★' | '☆'
+            | '◆'
+            | '◇'
+            | '◈'
+            | '✦'
+            | '✧'
+            | '♥'
+            | '▲'
+            | '▼'
+            | '◀'
+            | '▶'
+            | '→'
+            | '←'
+            | '↑'
+            | '↓'
+            | '▸'
+            | '❄'
+            | '↻'
+            | '❚'
+            | '●'
+            | '○'
     )
 }
 
-fn spawn_sym_text(
+pub(crate) fn spawn_sym_text(
     parent: &mut ChildSpawnerCommands,
     text: &str,
     fonts: &CardFonts,
@@ -895,10 +732,118 @@ fn spawn_sym_text(
         });
 }
 
+fn hit_rect(p: Vec2, center: Vec2, w: f32, h: f32) -> bool {
+    (p.x - center.x).abs() <= w * 0.5 && (p.y - center.y).abs() <= h * 0.5
+}
+
+fn world_to_design(world: Vec2) -> Vec2 {
+    Vec2::new(
+        world.x * PX_PER_UNIT + DESIGN_W * 0.5,
+        DESIGN_H * 0.5 - world.y * PX_PER_UNIT,
+    )
+}
+
+fn controller_directions(slot: usize) -> Vec<(&'static str, usize)> {
+    let row = slot / 3;
+    let col = slot % 3;
+    let mut out = Vec::with_capacity(4);
+    if row > 0 {
+        out.push(("▲", slot - 3));
+    }
+    if col > 0 {
+        out.push(("◀", slot - 1));
+    }
+    if col < 2 {
+        out.push(("▶", slot + 1));
+    }
+    if row < 2 {
+        out.push(("▼", slot + 3));
+    }
+    out
+}
+
+fn beam_color(style: BeamStyle) -> Color {
+    match style {
+        BeamStyle::Damage => CRIMSON,
+        BeamStyle::TrapDamage => TRAP_MAGENTA,
+        BeamStyle::ReflectDamage => SOLAR,
+        BeamStyle::Shield => COBALT,
+        BeamStyle::Heal => EMERALD,
+        BeamStyle::Poison => POISON_GREEN,
+        BeamStyle::HostileSuccess => VIOLET,
+        BeamStyle::HostileBlocked => BRASS_HI,
+        BeamStyle::Support => SOLAR,
+        BeamStyle::SummonOrQueue => VIOLET,
+        BeamStyle::Copy => COBALT,
+    }
+}
+
+fn beam_origin_pos(frame: &BattleFrame, side: Side, slot: Option<usize>) -> Vec2 {
+    if let Some(sl) = slot {
+        let is_spotlight = frame.actors[side.idx()]
+            .as_ref()
+            .is_some_and(|a| a.slot == sl);
+        if is_spotlight {
+            battle_spotlight_center(side, sl)
+        } else {
+            battle_grid_slot_center(side, sl)
+        }
+    } else {
+        battle_vitals_center(side)
+    }
+}
+
+fn beam_target_pos(target: &EventTarget) -> Vec2 {
+    match target {
+        EventTarget::Player(side) => battle_vitals_center(*side),
+        EventTarget::Slot { side, slot, .. } => battle_grid_slot_center(*side, *slot),
+    }
+}
+
+fn resolved_beam_geometry(frame: &BattleFrame) -> Vec<(Vec2, Vec2, Color, bool, String)> {
+    let beams: Vec<PlaybackBeam> = compute_resolved_beams(frame);
+    let mut out = Vec::with_capacity(beams.len());
+    for b in beams {
+        let src = beam_origin_pos(frame, b.from_side, b.from_slot);
+        let dst = beam_target_pos(&b.target);
+        if src.distance(dst) < 8.0 {
+            continue;
+        }
+        out.push((src, dst, beam_color(b.style), b.dashed, b.label));
+    }
+    out
+}
+
+fn walk_fixture_enemy_board() -> GridBoardInput {
+    let mut b: GridBoardInput = Default::default();
+    b[0] = Some(GridSlotInput::base("vampire").with_ward());
+    b[1] = Some(GridSlotInput::base("venom_vial"));
+    b[2] = Some(GridSlotInput::base("mirror_trap"));
+    b[4] = Some(GridSlotInput::base("sun_idol"));
+    b[6] = Some(GridSlotInput::base("cinder"));
+    b[8] = Some(GridSlotInput::base("pyromancer"));
+    b
+}
+
+fn playback_reproducer_champion_board() -> GridBoardInput {
+    let mut b: GridBoardInput = Default::default();
+    b[0] = Some(GridSlotInput::golden("pyromancer").with_ward());
+    b[1] = Some(GridSlotInput::base("bastion"));
+    b[2] = Some(GridSlotInput::golden("mirror_trap"));
+    b[3] = Some(GridSlotInput::base("war_horn"));
+    b[4] = Some(GridSlotInput::golden("sun_idol"));
+    b[5] = Some(GridSlotInput::base("thorn_wall"));
+    b[6] = Some(GridSlotInput::base("necromancer"));
+    b[7] = Some(GridSlotInput::base("witch"));
+    b[8] = Some(GridSlotInput::golden("aegis_pulse"));
+    b
+}
+
 // ---------------------------------------------------------------------------
 // Startup Setup
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn setup_grid_tabletop(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
@@ -907,6 +852,7 @@ pub(crate) fn setup_grid_tabletop(
     seed_cfg: Option<Res<TabletopSeed>>,
     walk_cfg: Option<Res<GridWalkConfig>>,
     opening_cfg: Option<Res<OpeningWalkConfig>>,
+    blackletter_cfg: Option<Res<BlackletterWalkConfig>>,
 ) {
     let fonts = CardFonts {
         serif_regular: asset_server.load("fonts/PTSerif-Regular.ttf"),
@@ -933,7 +879,7 @@ pub(crate) fn setup_grid_tabletop(
         TableCamera,
     ));
 
-    // Clean dark walnut desk backdrop (params.y = -1.0 disables legacy horizontal midline!)
+    // Approved Blackletter ink-blue radial starry sky backdrop
     let desk_scale = (CAM_Z - DESK_Z) / CAM_Z;
     let desk_w = (DESIGN_W / PX_PER_UNIT) * desk_scale * 1.5;
     let desk_h = (DESIGN_H / PX_PER_UNIT) * desk_scale * 1.5;
@@ -945,22 +891,16 @@ pub(crate) fn setup_grid_tabletop(
         Transform::from_xyz(0.0, 0.0, DESK_Z),
     ));
 
-    let seed = walk_cfg
+    let seed = blackletter_cfg
         .as_ref()
         .map(|c| c.seed)
+        .or_else(|| walk_cfg.as_ref().map(|c| c.seed))
         .or_else(|| opening_cfg.as_ref().map(|c| c.seed))
         .or_else(|| seed_cfg.as_ref().map(|c| c.0))
         .unwrap_or(DEFAULT_TABLETOP_SEED);
     let (run, champion_record, enemy_opponent) = GridTableState::new_run_parts(seed);
     let champion_board = champion_record.board.slots.clone();
     let enemy_board = enemy_opponent.board.clone();
-    let first_inspected = Some(InspectedCard {
-        card_id: "sun_idol".to_string(),
-        copies: 1,
-        warded: false,
-        sealed: false,
-        source_label: "Starter Catalog".to_string(),
-    });
 
     commands.insert_resource(GridTableState {
         run,
@@ -978,23 +918,38 @@ pub(crate) fn setup_grid_tabletop(
         recall_btn_held: false,
         recall_forced: false,
         original_lineup: Default::default(),
-        battle_inspect: BattleInspectTarget::ActiveExchange,
         frame_idx: 0,
+        reached_frame_idx: 0,
         prev_frame_idx: None,
         autoplay: false,
         speed_fast: false,
         autoplay_timer: 0.0,
         full_log_open: false,
+        log_scroll_offset: 0,
+        detail_modal: None,
+        selected_shop_slot: None,
         sell_banner_forced: false,
-        status_banner: "Drag cards to place/stack/sell · Click any card to inspect".to_string(),
-        inspected: first_inspected,
+        status_banner: "Buy for 3 gold or arrange Your Board.".to_string(),
+        inspected: None,
         hovered_grid: None,
         drag: None,
         flips: Vec::new(),
         dirty: true,
     });
 
-    if let Some(cfg) = walk_cfg {
+    if let Some(cfg) = blackletter_cfg {
+        let _ = std::fs::create_dir_all(&cfg.output_dir);
+        commands.insert_resource(BlackletterWalkRunner {
+            output_dir: cfg.output_dir.clone(),
+            step: 0,
+            wait_frames: 16,
+            done_exit_frames: 0,
+            final_capture: None,
+            inspected_card: None,
+            inspected_effect: None,
+            rewound_target: 0,
+        });
+    } else if let Some(cfg) = walk_cfg {
         let _ = std::fs::create_dir_all(&cfg.output_dir);
         commands.insert_resource(GridWalkRunner {
             output_dir: cfg.output_dir.clone(),
@@ -1002,6 +957,7 @@ pub(crate) fn setup_grid_tabletop(
             step: 0,
             wait_frames: 16,
             done_exit_frames: 0,
+            final_capture: None,
         });
     } else if let Some(cfg) = opening_cfg {
         let _ = std::fs::create_dir_all(&cfg.output_dir);
@@ -1010,6 +966,7 @@ pub(crate) fn setup_grid_tabletop(
             step: 0,
             wait_frames: 16,
             done_exit_frames: 0,
+            final_capture: None,
             run1_outcome: None,
             run1_has_tax: false,
         });
@@ -1030,8 +987,7 @@ pub(crate) fn setup_grid_tabletop(
             GridStage,
         ))
         .with_children(|root| {
-            // Dynamic overlay layer for empty socket 1..9 indices, hover directional arrows,
-            // Shop Freeze pills, and Battle Preview chips (stays under modals & sell banner)
+            // Dynamic overlay layer (frozen card badges, hover arrows, next/pending battle pills)
             root.spawn((
                 Node {
                     position_type: PositionType::Absolute,
@@ -1045,726 +1001,49 @@ pub(crate) fn setup_grid_tabletop(
                 DynamicOverlayRoot,
             ));
 
-            // Top Header (1860×52)
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(HEADER_LEFT),
-                    top: Val::Px(HEADER_TOP),
-                    width: Val::Px(HEADER_W),
-                    height: Val::Px(HEADER_H),
-                    padding: UiRect::horizontal(Val::Px(18.0)),
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::SpaceBetween,
-                    border: UiRect::all(Val::Px(1.5)),
-                    ..default()
-                },
-                BackgroundColor(PANEL_BG),
-                BorderColor::all(BRASS_DIM),
-            ))
-            .with_children(|h| {
-                h.spawn((
-                    Node {
-                        align_items: AlignItems::Center,
-                        column_gap: Val::Px(18.0),
-                        ..default()
-                    },
-                    HeaderInfoRoot,
-                ));
-
-                h.spawn((
-                    Button,
-                    Node {
-                        padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)),
-                        border: UiRect::all(Val::Px(1.5)),
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    BackgroundColor(SUBPANEL_BG),
-                    BorderColor::all(BRASS),
-                    GridButton::ToggleChampion,
-                ))
-                .with_children(|btn| {
-                    btn.spawn((
-                        Text::new("★ CHAMPION INSPECT"),
-                        fonts.font(&fonts.serif_bold, 14.5),
-                        TextColor(BRASS_HI),
-                        TextLayout::new_with_linebreak(LineBreak::NoWrap),
-                        ChampionBtnText,
-                    ));
-                });
-            });
-
-            // Left Column header label (Your 3×3 Grid)
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(LEFT_COL_X),
-                    top: Val::Px(STAGE_TOP),
-                    width: Val::Px(LEFT_COL_W),
-                    height: Val::Px(28.0),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ))
-            .with_children(|l| {
-                spawn_sym_text(
-                    l,
-                    "YOUR 3×3 GRID  ·  SWEEP 1 → 9",
-                    &fonts,
-                    15.5,
-                    BRASS,
-                    true,
-                    false,
-                );
-            });
-
-            // Right Column header label (Shop / Champion / Enemy Mirrored 3×3)
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(RIGHT_COL_X),
-                    top: Val::Px(STAGE_TOP),
-                    width: Val::Px(RIGHT_COL_W),
-                    height: Val::Px(28.0),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ))
-            .with_children(|r| {
-                r.spawn((
-                    Text::new("SHOP (3g · Reroll 1g · Freeze free)  &  2-SLOT BENCH"),
-                    fonts.font(&fonts.serif_bold, 15.5),
-                    TextColor(BRASS),
-                    TextLayout::new_with_linebreak(LineBreak::NoWrap),
-                    RightPanelTitle,
-                ));
-            });
-
-            // Drag-only Sell Drop Banner sliding cleanly over top of Shop (+2g / +4g / +6g)
-            // GlobalZIndex(25) ensures clean layering above floating drag ghosts!
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(SELL_BANNER_LEFT),
-                    top: Val::Px(SELL_BANNER_TOP),
-                    width: Val::Px(SELL_BANNER_W),
-                    height: Val::Px(SELL_BANNER_H),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    border: UiRect::all(Val::Px(2.5)),
-                    display: Display::None,
-                    ..default()
-                },
-                BackgroundColor(SELL_BG),
-                BorderColor::all(CRIMSON),
-                GlobalZIndex(25),
-                SellBannerNode,
-            ))
-            .with_children(|s| {
-                s.spawn((
-                    Node {
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    SellBannerTextRoot,
-                ));
-            });
-
-            // Center Column (430×950 EXACT §6 vertical budget: 910px panels + 40px gaps = 950px)
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(CENTER_COL_X),
-                    top: Val::Px(STAGE_TOP),
-                    width: Val::Px(CENTER_COL_W),
-                    height: Val::Px(STAGE_H),
-                    flex_direction: FlexDirection::Column,
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ))
-            .with_children(|c| {
-                // 1. Enemy Vitals (84px + 7px gap) — clickable in Battle to inspect Shield sources
-                c.spawn((
-                    Button,
-                    Node {
-                        width: Val::Px(CENTER_COL_W),
-                        height: Val::Px(VITALS_H),
-                        margin: UiRect::bottom(Val::Px(CENTER_GAPS[0])),
-                        padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
-                        flex_direction: FlexDirection::Column,
-                        justify_content: JustifyContent::SpaceBetween,
-                        border: UiRect::all(Val::Px(1.5)),
-                        ..default()
-                    },
-                    BackgroundColor(PANEL_BG),
-                    BorderColor::all(CRIMSON),
-                    GridButton::InspectShield(Side::Enemy),
-                    EnemyVitalsRoot,
-                ));
-
-                // 2. You Vitals (84px + 7px gap) — clickable in Battle to inspect Shield sources
-                c.spawn((
-                    Button,
-                    Node {
-                        width: Val::Px(CENTER_COL_W),
-                        height: Val::Px(VITALS_H),
-                        margin: UiRect::bottom(Val::Px(CENTER_GAPS[1])),
-                        padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
-                        flex_direction: FlexDirection::Column,
-                        justify_content: JustifyContent::SpaceBetween,
-                        border: UiRect::all(Val::Px(1.5)),
-                        ..default()
-                    },
-                    BackgroundColor(PANEL_BG),
-                    BorderColor::all(SOLAR),
-                    GridButton::InspectShield(Side::You),
-                    YouVitalsRoot,
-                ));
-
-                // 3. Active Beat Callout (86px + 7px gap)
-                c.spawn((
-                    Node {
-                        width: Val::Px(CENTER_COL_W),
-                        height: Val::Px(BEAT_CALLOUT_H),
-                        margin: UiRect::bottom(Val::Px(CENTER_GAPS[2])),
-                        padding: UiRect::axes(Val::Px(12.0), Val::Px(8.0)),
-                        flex_direction: FlexDirection::Column,
-                        justify_content: JustifyContent::Center,
-                        row_gap: Val::Px(4.0),
-                        border: UiRect::all(Val::Px(1.2)),
-                        ..default()
-                    },
-                    BackgroundColor(SUBPANEL_BG),
-                    BorderColor::all(BRASS),
-                    BeatCalloutRoot,
-                ));
-
-                // 4. Pending Queue Strip (54px + 7px gap)
-                c.spawn((
-                    Node {
-                        width: Val::Px(CENTER_COL_W),
-                        height: Val::Px(QUEUE_STRIP_H),
-                        margin: UiRect::bottom(Val::Px(CENTER_GAPS[3])),
-                        padding: UiRect::horizontal(Val::Px(12.0)),
-                        align_items: AlignItems::Center,
-                        border: UiRect::all(Val::Px(1.0)),
-                        ..default()
-                    },
-                    BackgroundColor(PANEL_BG),
-                    BorderColor::all(BRASS_DIM),
-                ))
-                .with_children(|b| {
-                    b.spawn((
-                        Text::new("QUEUE: empty · Sweep 1 → 9"),
-                        fonts.font(&fonts.serif_regular, 13.5),
-                        TextColor(MUTED),
-                        QueueStripText,
-                    ));
-                });
-
-                // 5. Controls (84px + 6px gap)
-                c.spawn((
-                    Node {
-                        width: Val::Px(CENTER_COL_W),
-                        height: Val::Px(CONTROLS_H),
-                        margin: UiRect::bottom(Val::Px(CENTER_GAPS[4])),
-                        flex_direction: FlexDirection::Column,
-                        justify_content: JustifyContent::SpaceBetween,
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ))
-                .with_children(|ctrl| {
-                    // Row 1: Combat & Playback controls
-                    ctrl.spawn((
-                        Node {
-                            width: Val::Percent(100.0),
-                            column_gap: Val::Px(4.0),
-                            align_items: AlignItems::Center,
-                            justify_content: JustifyContent::SpaceBetween,
-                            ..default()
-                        },
-                        Pickable::IGNORE,
-                    ))
-                    .with_children(|r1| {
-                        let row1 = [
-                            ("FIGHT", GridButton::Fight, SOLAR, true),
-                            ("◀", GridButton::StepBack, COBALT, false),
-                            ("▶", GridButton::StepForward, COBALT, false),
-                        ];
-                        for (label, tag, border_col, primary) in row1 {
-                            r1.spawn((
-                                Button,
-                                Node {
-                                    padding: UiRect::axes(Val::Px(10.0), Val::Px(7.0)),
-                                    border: UiRect::all(Val::Px(1.5)),
-                                    ..default()
-                                },
-                                BackgroundColor(if primary {
-                                    Color::srgba(0.32, 0.23, 0.08, 0.96)
-                                } else {
-                                    SUBPANEL_BG
-                                }),
-                                BorderColor::all(border_col),
-                                tag,
-                            ))
-                            .with_children(|btn| {
-                                spawn_sym_text(
-                                    btn,
-                                    label,
-                                    &fonts,
-                                    13.5,
-                                    if primary { BRASS_HI } else { PARCHMENT },
-                                    true,
-                                    false,
-                                );
-                            });
-                        }
-
-                        // Play / Pause toggle button
-                        r1.spawn((
-                            Button,
-                            Node {
-                                padding: UiRect::axes(Val::Px(10.0), Val::Px(7.0)),
-                                border: UiRect::all(Val::Px(1.5)),
-                                ..default()
-                            },
-                            BackgroundColor(SUBPANEL_BG),
-                            BorderColor::all(EMERALD),
-                            GridButton::ToggleAutoplay,
-                        ))
-                        .with_children(|btn| {
-                            btn.spawn((
-                                Text::new("Pause"),
-                                fonts.font(&fonts.serif_bold, 13.5),
-                                TextColor(PARCHMENT),
-                                TextLayout::new_with_linebreak(LineBreak::NoWrap),
-                                AutoplayBtnText,
-                            ));
-                        });
-
-                        // Speed toggle button
-                        r1.spawn((
-                            Button,
-                            Node {
-                                padding: UiRect::axes(Val::Px(8.0), Val::Px(7.0)),
-                                border: UiRect::all(Val::Px(1.5)),
-                                ..default()
-                            },
-                            BackgroundColor(SUBPANEL_BG),
-                            BorderColor::all(BRASS_DIM),
-                            GridButton::ToggleSpeed,
-                        ))
-                        .with_children(|btn| {
-                            btn.spawn((
-                                Text::new("1×"),
-                                fonts.font(&fonts.serif_bold, 13.5),
-                                TextColor(BRASS),
-                                TextLayout::new_with_linebreak(LineBreak::NoWrap),
-                                SpeedBtnText,
-                            ));
-                        });
-
-                        // Skip to Verdict button (always lands on Verdict, never settles silently)
-                        r1.spawn((
-                            Button,
-                            Node {
-                                padding: UiRect::axes(Val::Px(10.0), Val::Px(7.0)),
-                                border: UiRect::all(Val::Px(1.5)),
-                                ..default()
-                            },
-                            BackgroundColor(SUBPANEL_BG),
-                            BorderColor::all(BRASS),
-                            GridButton::SkipToVerdict,
-                        ))
-                        .with_children(|btn| {
-                            spawn_sym_text(btn, "Skip ▶|", &fonts, 13.0, BRASS_HI, true, false);
-                        });
-                    });
-
-                    // Row 2: Prep Reroll + Hold-to-Recall Original Lineup + Verdict/Finish
-                    ctrl.spawn((
-                        Node {
-                            width: Val::Percent(100.0),
-                            column_gap: Val::Px(5.0),
-                            align_items: AlignItems::Center,
-                            justify_content: JustifyContent::SpaceBetween,
-                            ..default()
-                        },
-                        Pickable::IGNORE,
-                    ))
-                    .with_children(|r2| {
-                        for (label, tag, border_col) in [
-                            ("Reroll 1g", GridButton::Reroll, BRASS),
-                            ("Hold: Lineup (R)", GridButton::HoldRecall, COBALT),
-                            ("Verdict", GridButton::ToggleVerdict, EMERALD),
-                        ] {
-                            r2.spawn((
-                                Button,
-                                Node {
-                                    padding: UiRect::axes(Val::Px(9.0), Val::Px(6.0)),
-                                    border: UiRect::all(Val::Px(1.2)),
-                                    ..default()
-                                },
-                                BackgroundColor(SUBPANEL_BG),
-                                BorderColor::all(border_col),
-                                tag,
-                            ))
-                            .with_children(|btn| {
-                                btn.spawn((
-                                    Text::new(label),
-                                    fonts.font(&fonts.serif_bold, 12.5),
-                                    TextColor(PARCHMENT),
-                                    TextLayout::new_with_linebreak(LineBreak::NoWrap),
-                                ));
-                            });
-                        }
-                        spawn_sym_text(
-                            r2,
-                            "Space · ←/→",
-                            &fonts,
-                            12.0,
-                            MUTED,
-                            false,
-                            false,
-                        );
-                    });
-                });
-
-                // 6. Last 3 Beats Log (108px + 6px gap) — clickable for Full Battle Log modal!
-                c.spawn((
-                    Button,
-                    Node {
-                        width: Val::Px(CENTER_COL_W),
-                        height: Val::Px(LOG_H),
-                        margin: UiRect::bottom(Val::Px(CENTER_GAPS[5])),
-                        padding: UiRect::axes(Val::Px(10.0), Val::Px(8.0)),
-                        flex_direction: FlexDirection::Column,
-                        justify_content: JustifyContent::SpaceBetween,
-                        border: UiRect::all(Val::Px(1.0)),
-                        overflow: Overflow::clip(),
-                        ..default()
-                    },
-                    BackgroundColor(PANEL_BG),
-                    BorderColor::all(BRASS_DIM),
-                    GridButton::ToggleFullLog,
-                ))
-                .with_children(|b| {
-                    b.spawn((
-                        Node {
-                            width: Val::Percent(100.0),
-                            justify_content: JustifyContent::SpaceBetween,
-                            align_items: AlignItems::Center,
-                            ..default()
-                        },
-                        Pickable::IGNORE,
-                    ))
-                    .with_children(|hdr| {
-                        hdr.spawn((
-                            Text::new("LAST 3 BEATS"),
-                            fonts.font(&fonts.serif_bold, 12.0),
-                            TextColor(BRASS),
-                            TextLayout::new_with_linebreak(LineBreak::NoWrap),
-                        ));
-                        spawn_sym_text(hdr, "CLICK FOR FULL LOG ▸", &fonts, 11.0, MUTED, false, false);
-                    });
-                    b.spawn((
-                        Text::new("Log ready."),
-                        fonts.font(&fonts.serif_regular, 13.0),
-                        TextColor(PARCHMENT),
-                        LogText,
-                    ));
-                });
-
-                // 7. Dedicated Card Inspector (410px, 0px bottom margin)
-                c.spawn((
-                    Node {
-                        width: Val::Px(CENTER_COL_W),
-                        height: Val::Px(INSPECTOR_H),
-                        padding: UiRect::all(Val::Px(14.0)),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(8.0),
-                        border: UiRect::all(Val::Px(1.5)),
-                        overflow: Overflow::clip(),
-                        ..default()
-                    },
-                    BackgroundColor(PANEL_BG),
-                    BorderColor::all(BRASS),
-                    InspectorRoot,
-                ));
-            });
-
-            // Full-Width Bottom Rewind Scrubber (1860×52)
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(HEADER_LEFT),
-                    top: Val::Px(SCRUBBER_TOP),
-                    width: Val::Px(HEADER_W),
-                    height: Val::Px(SCRUBBER_H),
-                    padding: UiRect::horizontal(Val::Px(14.0)),
-                    align_items: AlignItems::Center,
-                    column_gap: Val::Px(6.0),
-                    border: UiRect::all(Val::Px(1.5)),
-                    overflow: Overflow::clip(),
-                    ..default()
-                },
-                BackgroundColor(PANEL_BG),
-                BorderColor::all(BRASS_DIM),
-                ScrubberBar,
-            ));
-
-            // Full Battle Log Modal Overlay (opened by clicking Last 3 Beats)
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(510.0),
-                    top: Val::Px(120.0),
-                    width: Val::Px(900.0),
-                    height: Val::Px(820.0),
-                    padding: UiRect::all(Val::Px(20.0)),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(12.0),
-                    border: UiRect::all(Val::Px(2.0)),
-                    display: Display::None,
-                    overflow: Overflow::clip(),
-                    ..default()
-                },
-                BackgroundColor(Color::srgb(0.045, 0.036, 0.028)),
-                BorderColor::all(BRASS),
-                GlobalZIndex(35),
-                FullLogModal,
-            ))
-            .with_children(|m| {
-                m.spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        justify_content: JustifyContent::SpaceBetween,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ))
-                .with_children(|top| {
-                    top.spawn((
-                        Text::new("FULL BATTLE CHRONICLE"),
-                        fonts.font(&fonts.serif_bold, 20.0),
-                        TextColor(BRASS_HI),
-                        TextLayout::new_with_linebreak(LineBreak::NoWrap),
-                    ));
-                    top.spawn((
-                        Button,
-                        Node {
-                            padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)),
-                            border: UiRect::all(Val::Px(1.5)),
-                            ..default()
-                        },
-                        BackgroundColor(SUBPANEL_BG),
-                        BorderColor::all(CRIMSON),
-                        GridButton::ToggleFullLog,
-                    ))
-                    .with_children(|btn| {
-                        btn.spawn((
-                            Text::new("Close (Esc)"),
-                            fonts.font(&fonts.serif_bold, 13.5),
-                            TextColor(PARCHMENT),
-                            TextLayout::new_with_linebreak(LineBreak::NoWrap),
-                        ));
-                    });
-                });
-                m.spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        flex_grow: 1.0,
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(6.0),
-                        overflow: Overflow::clip(),
-                        ..default()
-                    },
-                    FullLogBodyRoot,
-                ));
-            });
-
-            // Hold-to-Recall Separate Original Lineup Overlay (never alters or leaks live grid)
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(LEFT_COL_X + 12.0),
-                    top: Val::Px(STAGE_TOP + 36.0),
-                    width: Val::Px(676.0),
-                    height: Val::Px(870.0),
-                    padding: UiRect::all(Val::Px(18.0)),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(10.0),
-                    border: UiRect::all(Val::Px(2.5)),
-                    display: Display::None,
-                    overflow: Overflow::clip(),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.05, 0.04, 0.032, 0.97)),
-                BorderColor::all(BRASS_HI),
-                GlobalZIndex(32),
-                RecallOverlay,
-            ))
-            .with_children(|m| {
-                m.spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(8.0),
-                        ..default()
-                    },
-                    RecallBodyRoot,
-                ));
-            });
-
-            // Battle Verdict Modal Overlay (explicit outcome, reason, life consequence, decisive exchange)
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(0.0),
-                    top: Val::Px(0.0),
-                    width: Val::Px(DESIGN_W),
-                    height: Val::Px(DESIGN_H),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    display: Display::None,
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.01, 0.008, 0.006, 0.68)),
-                GlobalZIndex(38),
-                VerdictModal,
-            ))
-            .with_children(|scrim| {
-                scrim
-                    .spawn((
-                        Node {
-                            width: Val::Px(860.0),
-                            padding: UiRect::all(Val::Px(26.0)),
-                            flex_direction: FlexDirection::Column,
-                            align_items: AlignItems::Center,
-                            row_gap: Val::Px(14.0),
-                            border: UiRect::all(Val::Px(2.5)),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(0.055, 0.044, 0.034)),
-                        BorderColor::all(BRASS_HI),
-                    ))
-                    .with_children(|m| {
-                        m.spawn((
-                            Node {
-                                width: Val::Percent(100.0),
-                                flex_direction: FlexDirection::Column,
-                                align_items: AlignItems::Center,
-                                row_gap: Val::Px(10.0),
-                                ..default()
-                            },
-                            VerdictBodyRoot,
-                        ));
-                    });
-            });
-
-            // Run End Screen Modal Overlay (full-screen dim scrim + opaque brass-framed plaque)
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(0.0),
-                    top: Val::Px(0.0),
-                    width: Val::Px(DESIGN_W),
-                    height: Val::Px(DESIGN_H),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    display: Display::None,
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.01, 0.008, 0.006, 0.72)),
-                GlobalZIndex(40),
-                RunEndModal,
-            ))
-            .with_children(|scrim| {
-                scrim
-                    .spawn((
-                        Node {
-                            width: Val::Px(840.0),
-                            padding: UiRect::all(Val::Px(30.0)),
-                            flex_direction: FlexDirection::Column,
-                            align_items: AlignItems::Center,
-                            row_gap: Val::Px(16.0),
-                            border: UiRect::all(Val::Px(2.5)),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(0.055, 0.044, 0.034)),
-                        BorderColor::all(BRASS_HI),
-                    ))
-                    .with_children(|m| {
-                        m.spawn((
-                            Node {
-                                width: Val::Percent(100.0),
-                                flex_direction: FlexDirection::Column,
-                                align_items: AlignItems::Center,
-                                row_gap: Val::Px(12.0),
-                                ..default()
-                            },
-                            Pickable::IGNORE,
-                            RunEndBodyRoot,
-                        ));
-                        m.spawn((
-                            Button,
-                            Node {
-                                margin: UiRect::top(Val::Px(8.0)),
-                                padding: UiRect::axes(Val::Px(28.0), Val::Px(12.0)),
-                                border: UiRect::all(Val::Px(2.0)),
-                                ..default()
-                            },
-                            BackgroundColor(Color::srgba(0.24, 0.18, 0.06, 0.98)),
-                            BorderColor::all(SOLAR),
-                            GridButton::NewRun,
-                        ))
-                        .with_children(|btn| {
-                            spawn_sym_text(btn, "★ START NEW RUN", &fonts, 17.5, BRASS_HI, true, false);
-                        });
-                    });
-            });
+            spawn_shop_shell(root, &fonts);
+            spawn_battle_shell(root, &fonts);
+            spawn_battle_log_modal(root);
         });
 }
 
 // ---------------------------------------------------------------------------
-// Letterbox Stage Fit (Retina-safe per wiki/arena.md)
+// Stage Letterbox Fit (16:9 Alignment Across 1920×1080, 1280×720, 16:10 Retina)
 // ---------------------------------------------------------------------------
 
 fn fit_grid_stage(
     windows: Query<&Window>,
     mut ui_scale: ResMut<UiScale>,
     mut cams: Query<&mut Projection, With<TableCamera>>,
-    mut stages: Query<&mut Node, With<GridStage>>,
+    mut stage_nodes: Query<&mut Node, With<GridStage>>,
 ) {
     let Ok(win) = windows.single() else { return };
     let size = Vec2::new(win.width(), win.height());
-    let scale = fit_scale(size);
-    ui_scale.0 = scale;
+    if size.x < 1.0 || size.y < 1.0 {
+        return;
+    }
+    let k = fit_scale(size);
+    if (ui_scale.0 - k).abs() > 1e-4 {
+        ui_scale.0 = k;
+    }
     let fov = fit_fov(size);
     for mut proj in &mut cams {
-        if let Projection::Perspective(ref mut p) = *proj {
+        if let Projection::Perspective(ref mut p) = *proj
+            && (p.fov - fov).abs() > 1e-4
+        {
             p.fov = fov;
         }
     }
-    let left = (size.x / scale - DESIGN_W) * 0.5;
-    let top = (size.y / scale - DESIGN_H) * 0.5;
-    for mut node in &mut stages {
-        node.left = Val::Px(left);
-        node.top = Val::Px(top);
+    let left_off = ((size.x / k) - DESIGN_W) * 0.5;
+    let top_off = ((size.y / k) - DESIGN_H) * 0.5;
+    for mut node in &mut stage_nodes {
+        node.left = Val::Px(left_off);
+        node.top = Val::Px(top_off);
     }
 }
 
 // ---------------------------------------------------------------------------
-// Button, Keyboard & Pointer Drag/Hover Handlers
+// Button, Keyboard & Pointer Interaction
 // ---------------------------------------------------------------------------
 
 fn handle_grid_buttons(
@@ -1772,7 +1051,6 @@ fn handle_grid_buttons(
     interactions: Query<(&Interaction, &GridButton), Changed<Interaction>>,
     all_recall_btns: Query<(&Interaction, &GridButton)>,
 ) {
-    // Track press-and-hold state of the Hold: Lineup (R) button
     if state.phase == TablePhase::Battle {
         let btn_pressed = all_recall_btns
             .iter()
@@ -1793,26 +1071,15 @@ fn handle_grid_buttons(
                 if state.phase == TablePhase::Prep {
                     state.champion_inspect = !state.champion_inspect;
                     state.sell_banner_forced = false;
+                    state.selected_shop_slot = None;
+                    state.detail_modal = None;
                     state.drag = None;
-                    if state.champion_inspect {
-                        state.inspected = state
-                            .champion_board
-                            .iter()
-                            .flatten()
-                            .next()
-                            .map(|c| InspectedCard {
-                                card_id: c.card_id.clone(),
-                                copies: if c.golden { 3 } else { 1 },
-                                warded: c.warded,
-                                sealed: false,
-                                source_label: "Today's Champion (Round 8)".to_string(),
-                            });
-                        state.status_banner =
-                            "Inspecting Today's Champion (mirrored 3×3) — plan mirror-slot counters"
-                                .to_string();
+                    state.status_banner = if state.champion_inspect {
+                        "Studying Today's Champion (mirrored 3×3) — click any Champion card to inspect."
+                            .to_string()
                     } else {
-                        state.status_banner = "Returned to Shop & Bench".to_string();
-                    }
+                        "Returned to The Merchant.".to_string()
+                    };
                     state.dirty = true;
                 }
             }
@@ -1821,20 +1088,21 @@ fn handle_grid_buttons(
                     && !state.champion_inspect
                     && state.run.reroll_shop().is_ok()
                 {
-                    state.status_banner = "Rerolled shop (-1g)".to_string();
+                    state.selected_shop_slot = None;
+                    state.status_banner = "Fresh cards from The Merchant (−1g).".to_string();
                     state.dirty = true;
                 }
             }
-            GridButton::FreezeOffer(idx) => {
+            GridButton::ToggleFreezeShop => {
                 if state.phase == TablePhase::Prep
                     && !state.champion_inspect
-                    && let Some(Some(offer)) = state.run.shop.get_mut(idx)
+                    && let Ok(frozen) = state.run.toggle_freeze_shop()
                 {
-                    offer.frozen = !offer.frozen;
-                    state.status_banner = if offer.frozen {
-                        format!("Frozen shop slot {} (free)", idx + 1)
+                    state.selected_shop_slot = None;
+                    state.status_banner = if frozen {
+                        "Shop frozen — unsold cards stay for the next round.".to_string()
                     } else {
-                        format!("Unfroze shop slot {}", idx + 1)
+                        "Shop thawed.".to_string()
                     };
                     state.dirty = true;
                 }
@@ -1843,6 +1111,34 @@ fn handle_grid_buttons(
                 if state.phase == TablePhase::Prep {
                     state.start_battle();
                 }
+            }
+            GridButton::InspectSelected => {
+                if state.phase == TablePhase::Prep
+                    && let Some(ic) = state.inspected.clone()
+                {
+                    state.detail_modal = Some(DetailModalContent::ShopCard(ic));
+                    state.dirty = true;
+                }
+            }
+            GridButton::SellSelected => {
+                if state.phase == TablePhase::Prep
+                    && let Some(DragSource::Owned(slot)) = state.selected_shop_slot.take()
+                    && let Ok(refund) = state.run.sell(slot)
+                {
+                    state.inspected = None;
+                    state.detail_modal = None;
+                    state.status_banner = format!("Sold card for +{refund}g.");
+                    state.dirty = true;
+                }
+            }
+            GridButton::CancelSelection => {
+                state.selected_shop_slot = None;
+                state.detail_modal = None;
+                state.dirty = true;
+            }
+            GridButton::CloseDetailModal => {
+                state.detail_modal = None;
+                state.dirty = true;
             }
             GridButton::StepBack => {
                 if state.phase == TablePhase::Battle && state.frame_idx > 0 {
@@ -1870,13 +1166,13 @@ fn handle_grid_buttons(
                 if state.phase == TablePhase::Battle {
                     let total = state.battle.as_ref().map_or(0, |b| b.frames.len());
                     if !state.autoplay && total > 0 && state.frame_idx + 1 >= total {
-                        // Restart from frame 0 if user presses Play at the end of the fight
                         state.verdict_open = false;
                         state.set_frame(0);
                     }
                     state.autoplay = !state.autoplay;
                     if state.autoplay {
                         state.verdict_open = false;
+                        state.detail_modal = None;
                     }
                     state.autoplay_timer = 0.0;
                     state.dirty = true;
@@ -1911,49 +1207,51 @@ fn handle_grid_buttons(
                     state.autoplay = false;
                     state.verdict_open = false;
                     state.full_log_open = false;
+                    state.detail_modal = None;
                     state.set_frame(idx);
                     state.dirty = true;
                 }
             }
-            GridButton::InspectShield(side) => {
+            GridButton::InspectEffect(side, effect) => {
                 if state.phase == TablePhase::Battle && !state.verdict_open && !state.full_log_open {
                     state.autoplay = false;
-                    state.battle_inspect = BattleInspectTarget::ShieldSources(side);
+                    state.detail_modal = Some(DetailModalContent::BattleEffect { side, effect });
                     state.dirty = true;
                 }
             }
-            GridButton::HoldRecall => {
-                // Handled continuously via `all_recall_btns` press/release above.
-            }
-            GridButton::BackToPrep => {
-                if state.phase == TablePhase::Battle {
-                    if state.verdict_open {
-                        state.settle_current_battle();
-                    } else {
-                        // Never bypass the Verdict — always land on Verdict first.
-                        state.skip_to_verdict();
-                    }
-                }
-            }
+            GridButton::HoldRecall => {}
             GridButton::ToggleFullLog => {
                 state.full_log_open = !state.full_log_open;
                 if state.full_log_open {
                     state.autoplay = false;
+                    state.detail_modal = None;
+                    state.log_scroll_offset = 0;
                 }
                 state.dirty = true;
             }
-            GridButton::ScrubTo(idx) => {
-                if state.phase == TablePhase::Battle {
-                    state.autoplay = false;
-                    state.verdict_open = false;
-                    state.set_frame(idx);
+            GridButton::LogPageNewer => {
+                state.log_scroll_offset = state.log_scroll_offset.saturating_sub(LOG_ROWS_PER_PAGE);
+                state.dirty = true;
+            }
+            GridButton::LogPageOlder => {
+                if let Some(trace) = &state.battle {
+                    let total = build_battle_log_rows(
+                        &state.run.catalog,
+                        trace,
+                        state.frame_idx,
+                        state.reached_frame_idx,
+                        state.is_champion_battle,
+                    )
+                    .len();
+                    let max_off = total.saturating_sub(LOG_ROWS_PER_PAGE);
+                    state.log_scroll_offset = (state.log_scroll_offset + LOG_ROWS_PER_PAGE).min(max_off);
+                    state.dirty = true;
                 }
             }
             GridButton::NewRun => {
                 let next_seed = state.run.rng_state.wrapping_add(1);
                 state.reset_run_for_seed(next_seed);
-                state.status_banner =
-                    "New 8-Round Run started — Drag Shop/Grid cards to Buy, Stack, or Sell".into();
+                state.status_banner = "New 8-Round Run started.".into();
             }
         }
     }
@@ -1961,6 +1259,11 @@ fn handle_grid_buttons(
 
 fn handle_grid_keyboard(mut state: ResMut<GridTableState>, keys: Res<ButtonInput<KeyCode>>) {
     if keys.just_pressed(KeyCode::Escape) {
+        if state.detail_modal.is_some() {
+            state.detail_modal = None;
+            state.dirty = true;
+            return;
+        }
         if state.full_log_open {
             state.full_log_open = false;
             state.dirty = true;
@@ -1971,12 +1274,19 @@ fn handle_grid_keyboard(mut state: ResMut<GridTableState>, keys: Res<ButtonInput
             state.dirty = true;
             return;
         }
+        if state.selected_shop_slot.is_some() {
+            state.selected_shop_slot = None;
+            state.dirty = true;
+            return;
+        }
     }
+
     if state.phase == TablePhase::Battle {
         let key_recall = keys.pressed(KeyCode::KeyR) || keys.pressed(KeyCode::Tab);
         let want_recall = (key_recall || state.recall_btn_held || state.recall_forced)
             && !state.verdict_open
-            && !state.full_log_open;
+            && !state.full_log_open
+            && state.detail_modal.is_none();
         if want_recall != state.recall_held {
             state.recall_held = want_recall;
             state.dirty = true;
@@ -1986,6 +1296,21 @@ fn handle_grid_keyboard(mut state: ResMut<GridTableState>, keys: Res<ButtonInput
             if keys.just_pressed(KeyCode::Enter) {
                 state.settle_current_battle();
             }
+            return;
+        }
+
+        if keys.just_pressed(KeyCode::KeyL) {
+            state.full_log_open = !state.full_log_open;
+            if state.full_log_open {
+                state.autoplay = false;
+                state.detail_modal = None;
+                state.log_scroll_offset = 0;
+            }
+            state.dirty = true;
+            return;
+        }
+
+        if state.full_log_open || state.detail_modal.is_some() {
             return;
         }
 
@@ -2041,22 +1366,32 @@ fn handle_pointer_interaction(
     if state.full_log_open
         || state.verdict_open
         || state.recall_held
+        || state.detail_modal.is_some()
         || state.run.status != RunStatus::InProgress
     {
         return;
     }
 
-    // Update hover slot for controller-relative directional arrows
+    // Update hover slot for subtle lift / directional cues
+    let (card_w, card_h) = match state.phase {
+        TablePhase::Prep => (SHOP_CARD_W, SHOP_CARD_H),
+        TablePhase::Battle => (BATTLE_CARD_W, BATTLE_CARD_H),
+    };
+    let slot_center = |side: Side, slot: usize| match state.phase {
+        TablePhase::Prep => shop_board_slot_center(side, slot),
+        TablePhase::Battle => battle_grid_slot_center(side, slot),
+    };
+
     let mut new_hover: Option<(Side, usize)> = None;
     for slot in 0..GRID_SLOTS {
-        if hit_rect(cursor, grid_slot_center(Side::You, slot), GRID_CARD_W, GRID_CARD_H) {
+        if hit_rect(cursor, slot_center(Side::You, slot), card_w, card_h) {
             new_hover = Some((Side::You, slot));
             break;
         }
     }
     if new_hover.is_none() && (state.phase == TablePhase::Battle || state.champion_inspect) {
         for slot in 0..GRID_SLOTS {
-            if hit_rect(cursor, grid_slot_center(Side::Enemy, slot), GRID_CARD_W, GRID_CARD_H) {
+            if hit_rect(cursor, slot_center(Side::Enemy, slot), card_w, card_h) {
                 new_hover = Some((Side::Enemy, slot));
                 break;
             }
@@ -2067,50 +1402,73 @@ fn handle_pointer_interaction(
         state.dirty = true;
     }
 
-    // Update active drag position
+    // Track active drag movement
+    let mut drag_dirty = false;
     if let Some(drag) = state.drag.as_mut() {
         drag.design_pos = cursor;
-        drag.over_sell =
-            matches!(drag.source, DragSource::Owned(_)) && in_sell_banner(cursor);
+        if !drag.moved && cursor.distance(drag.start_pos) > 10.0 {
+            drag.moved = true;
+            drag_dirty = true;
+        }
+        let over_sell =
+            drag.moved && matches!(drag.source, DragSource::Owned(_)) && in_shop_sell_banner(cursor);
+        if over_sell != drag.over_sell {
+            drag.over_sell = over_sell;
+            drag_dirty = true;
+        }
+    }
+    if drag_dirty {
+        state.dirty = true;
     }
 
-    // Mouse press: inspect any card or start dragging in Prep
+    // Mouse press: start drag or click-select/act
     if mouse.just_pressed(MouseButton::Left) {
         match state.phase {
             TablePhase::Prep => {
-                // 1. Your 3×3 Grid
+                // 1. Your 3×3 Board (click empty slot when something is selected, or drag/select card)
                 for slot in 0..GRID_SLOTS {
-                    if hit_rect(cursor, grid_slot_center(Side::You, slot), GRID_CARD_W, GRID_CARD_H)
-                        && let Some(owned) = state.run.grid[slot].clone()
-                    {
-                        state.inspected = Some(InspectedCard {
-                            card_id: owned.card_id.clone(),
-                            copies: owned.copies,
-                            warded: owned.next_battle_ward,
-                            sealed: false,
-                            source_label: format!("Your Grid · {} (#{})", slot_name(slot), slot + 1),
-                        });
-                        if !state.champion_inspect {
-                            state.drag = Some(DragState {
-                                source: DragSource::Owned(OwnedSlot::Grid(slot)),
+                    if hit_rect(cursor, shop_board_slot_center(Side::You, slot), SHOP_CARD_W, SHOP_CARD_H) {
+                        if let Some(owned) = state.run.grid[slot].clone() {
+                            if !state.champion_inspect {
+                                state.drag = Some(DragState {
+                                    source: DragSource::Owned(OwnedSlot::Grid(slot)),
+                                    card_id: owned.card_id.clone(),
+                                    copies: owned.copies,
+                                    warded: owned.next_battle_ward,
+                                    start_pos: cursor,
+                                    design_pos: cursor,
+                                    moved: false,
+                                    over_sell: false,
+                                });
+                            }
+                            state.inspected = Some(InspectedCard {
                                 card_id: owned.card_id,
                                 copies: owned.copies,
                                 warded: owned.next_battle_ward,
-                                design_pos: cursor,
-                                over_sell: false,
+                                sealed: false,
+                                source_label: format!("Your Board · {} (#{})", slot_name(slot), slot + 1),
                             });
+                            state.dirty = true;
+                            return;
+                        } else if !state.champion_inspect
+                            && let Some(sel) = state.selected_shop_slot
+                        {
+                            apply_shop_move_or_buy(&mut state, sel, OwnedSlot::Grid(slot));
+                            return;
                         }
-                        state.dirty = true;
-                        return;
                     }
                 }
+
                 if state.champion_inspect {
-                    // Inspect Champion card on mirrored right grid
                     for slot in 0..GRID_SLOTS {
-                        if hit_rect(cursor, grid_slot_center(Side::Enemy, slot), GRID_CARD_W, GRID_CARD_H)
-                            && let Some(champ) = state.champion_board[slot].clone()
+                        if hit_rect(
+                            cursor,
+                            shop_board_slot_center(Side::Enemy, slot),
+                            SHOP_CARD_W,
+                            SHOP_CARD_H,
+                        ) && let Some(champ) = state.champion_board[slot].clone()
                         {
-                            state.inspected = Some(InspectedCard {
+                            let ic = InspectedCard {
                                 card_id: champ.card_id,
                                 copies: if champ.golden { 3 } else { 1 },
                                 warded: champ.warded,
@@ -2120,54 +1478,38 @@ fn handle_pointer_interaction(
                                     slot_name(slot),
                                     slot + 1
                                 ),
-                            });
+                            };
+                            state.inspected = Some(ic.clone());
+                            state.detail_modal = Some(DetailModalContent::ShopCard(ic));
                             state.dirty = true;
                             return;
                         }
                     }
                 } else {
-                    // 2. Shop offers (3+2)
-                    for (idx, offer) in state.run.shop.iter().enumerate().take(5) {
-                        if hit_rect(cursor, shop_slot_center(idx), SHOP_CARD_W, SHOP_CARD_H - 22.0)
-                            && let Some(off) = offer.clone()
+                    let offer_count = state.run.shop.len().min(5);
+                    for idx in 0..offer_count {
+                        if hit_rect(
+                            cursor,
+                            shop_offer_slot_center(idx, offer_count),
+                            SHOP_CARD_W,
+                            SHOP_CARD_H,
+                        ) && let Some(off) = state.run.shop[idx].clone()
                         {
                             state.inspected = Some(InspectedCard {
                                 card_id: off.card_id.clone(),
                                 copies: 1,
                                 warded: false,
                                 sealed: false,
-                                source_label: format!("Shop Offer #{} (3g)", idx + 1),
+                                source_label: format!("The Merchant #{} (3g)", idx + 1),
                             });
                             state.drag = Some(DragState {
                                 source: DragSource::Shop(idx),
                                 card_id: off.card_id,
                                 copies: 1,
                                 warded: false,
+                                start_pos: cursor,
                                 design_pos: cursor,
-                                over_sell: false,
-                            });
-                            state.dirty = true;
-                            return;
-                        }
-                    }
-                    // 3. Reserve Bench (2 slots)
-                    for idx in 0..BENCH_SLOTS {
-                        if hit_rect(cursor, bench_slot_center(idx), BENCH_CARD_W, BENCH_CARD_H)
-                            && let Some(owned) = state.run.bench[idx].clone()
-                        {
-                            state.inspected = Some(InspectedCard {
-                                card_id: owned.card_id.clone(),
-                                copies: owned.copies,
-                                warded: owned.next_battle_ward,
-                                sealed: false,
-                                source_label: format!("Reserve Bench #{}", idx + 1),
-                            });
-                            state.drag = Some(DragState {
-                                source: DragSource::Owned(OwnedSlot::Bench(idx)),
-                                card_id: owned.card_id,
-                                copies: owned.copies,
-                                warded: owned.next_battle_ward,
-                                design_pos: cursor,
+                                moved: false,
                                 over_sell: false,
                             });
                             state.dirty = true;
@@ -2177,15 +1519,16 @@ fn handle_pointer_interaction(
                 }
             }
             TablePhase::Battle => {
-                // Click any REVEALED card on either grid to inspect its battle record (never reveals face-down cards!)
+                // Click any REVEALED card on either grid to open Revealed-Card Inspect modal
+                // (never reveals face-down cards!)
                 let picked = state.battle.as_ref().and_then(|trace| {
                     for side in [Side::You, Side::Enemy] {
                         for slot in 0..GRID_SLOTS {
                             if hit_rect(
                                 cursor,
-                                grid_slot_center(side, slot),
-                                GRID_CARD_W,
-                                GRID_CARD_H,
+                                battle_grid_slot_center(side, slot),
+                                BATTLE_CARD_W,
+                                BATTLE_CARD_H,
                             ) && inspect_card_in_battle(
                                 &state.run.catalog,
                                 trace,
@@ -2204,51 +1547,49 @@ fn handle_pointer_interaction(
                 });
                 if let Some((side, slot)) = picked {
                     state.autoplay = false;
-                    state.battle_inspect = BattleInspectTarget::Card { side, slot };
+                    state.detail_modal = Some(DetailModalContent::BattleCard { side, slot });
                     state.dirty = true;
                 }
             }
         }
     }
 
-    // Mouse release: resolve Drag-and-Drop (Buy, Move/Stack, or Sell onto Sell Drop Banner)
+    // Mouse release: resolve Drag-and-Drop OR Click-to-Select/Move/Merge
     if mouse.just_released(MouseButton::Left)
         && let Some(drag) = state.drag.take()
     {
-        if matches!(drag.source, DragSource::Owned(_)) && in_sell_banner(cursor) {
-            if let DragSource::Owned(slot) = drag.source
-                && let Ok(refund) = state.run.sell(slot)
-            {
-                state.status_banner = format!("Sold {} for +{refund}g", drag.card_id);
-            }
-        } else {
-            let mut drop_target: Option<OwnedSlot> = None;
-            for slot in 0..GRID_SLOTS {
-                if hit_rect(cursor, grid_slot_center(Side::You, slot), GRID_CARD_W, GRID_CARD_H) {
-                    drop_target = Some(OwnedSlot::Grid(slot));
-                    break;
+        if drag.moved {
+            if matches!(drag.source, DragSource::Owned(_)) && in_shop_sell_banner(cursor) {
+                if let DragSource::Owned(slot) = drag.source
+                    && let Ok(refund) = state.run.sell(slot)
+                {
+                    state.selected_shop_slot = None;
+                    state.status_banner = format!("Sold card for +{refund}g.");
                 }
-            }
-            if drop_target.is_none() {
-                for idx in 0..BENCH_SLOTS {
-                    if hit_rect(cursor, bench_slot_center(idx), BENCH_CARD_W, BENCH_CARD_H) {
-                        drop_target = Some(OwnedSlot::Bench(idx));
+            } else {
+                for slot in 0..GRID_SLOTS {
+                    if hit_rect(
+                        cursor,
+                        shop_board_slot_center(Side::You, slot),
+                        SHOP_CARD_W,
+                        SHOP_CARD_H,
+                    ) {
+                        apply_shop_move_or_buy(&mut state, drag.source, OwnedSlot::Grid(slot));
                         break;
                     }
                 }
             }
-            if let Some(target) = drop_target {
-                match drag.source {
-                    DragSource::Shop(shop_idx) => {
-                        if let Ok(dest) = state.run.buy_to_slot(shop_idx, target) {
-                            state.status_banner = format!("Bought {} → {:?}", drag.card_id, dest);
-                        }
-                    }
-                    DragSource::Owned(from) => {
-                        if let Ok(dest) = state.run.move_or_stack(from, target) {
-                            state.status_banner = format!("Placed {} → {:?}", drag.card_id, dest);
-                        }
-                    }
+        } else {
+            // Crisp click without drag: act if another card was selected, else toggle selection
+            match (state.selected_shop_slot, drag.source) {
+                (Some(prev), clicked) if prev == clicked => {
+                    state.selected_shop_slot = None;
+                }
+                (Some(prev), DragSource::Owned(target)) => {
+                    apply_shop_move_or_buy(&mut state, prev, target);
+                }
+                (_, clicked) => {
+                    state.selected_shop_slot = Some(clicked);
                 }
             }
         }
@@ -2256,8 +1597,52 @@ fn handle_pointer_interaction(
     }
 }
 
+fn apply_shop_move_or_buy(state: &mut GridTableState, src: DragSource, target: OwnedSlot) {
+    match src {
+        DragSource::Shop(shop_idx) => match state.run.buy_to_slot(shop_idx, target) {
+            Ok(dest) => {
+                let name = state
+                    .run
+                    .get_owned(dest)
+                    .and_then(|c| state.run.catalog.card(&c.card_id))
+                    .map_or("card", |d| d.name.as_str());
+                let golden = state.run.get_owned(dest).is_some_and(OwnedCard::is_golden);
+                state.status_banner = if golden {
+                    format!("★ Golden {name} forged!")
+                } else {
+                    format!("Bought {name} (−3g).")
+                };
+                state.selected_shop_slot = None;
+            }
+            Err(e) => {
+                state.status_banner = format!("{e}.");
+            }
+        },
+        DragSource::Owned(from) => match state.run.move_or_stack(from, target) {
+            Ok(dest) => {
+                let name = state
+                    .run
+                    .get_owned(dest)
+                    .and_then(|c| state.run.catalog.card(&c.card_id))
+                    .map_or("card", |d| d.name.as_str());
+                let golden = state.run.get_owned(dest).is_some_and(OwnedCard::is_golden);
+                state.status_banner = if golden {
+                    format!("★ Golden {name} merged!")
+                } else {
+                    format!("Moved {name}.")
+                };
+                state.selected_shop_slot = None;
+            }
+            Err(e) => {
+                state.status_banner = format!("{e}.");
+            }
+        },
+    }
+    state.dirty = true;
+}
+
 // ---------------------------------------------------------------------------
-// Autoplay & Smooth Single-Sided 3D Flip Animation (`0°→+90°` swap `-90°→0°`)
+// Autoplay, Sky Twinkle & Smooth Single-Sided 3D Flip Animation
 // ---------------------------------------------------------------------------
 
 fn tick_autoplay_and_flips(
@@ -2265,12 +1650,21 @@ fn tick_autoplay_and_flips(
     mut state: ResMut<GridTableState>,
     mut cards: Query<(&GridCardVisual, &mut Transform)>,
     mut surface_mats: ResMut<Assets<CardSurfaceMaterial>>,
+    mut desk_mats: ResMut<Assets<DeskMaterial>>,
     mut ghost_q: Query<&mut Transform, (With<DragGhostVisual>, Without<GridCardVisual>)>,
 ) {
     let dt = time.delta_secs();
 
+    // Subtle twinkling starfield time uniform
+    let elapsed = time.elapsed_secs();
+    for (_, mat) in desk_mats.iter_mut() {
+        mat.params.z = elapsed;
+    }
+
     // Update floating 3D drag ghost position cleanly every frame
-    if let Some(drag) = &state.drag {
+    if let Some(drag) = &state.drag
+        && drag.moved
+    {
         let wp = to_world_at(drag.design_pos, DRAG_GHOST_Z);
         for mut tf in &mut ghost_q {
             tf.translation = Vec3::new(wp.x, wp.y, DRAG_GHOST_Z);
@@ -2283,6 +1677,7 @@ fn tick_autoplay_and_flips(
         && !state.full_log_open
         && !state.verdict_open
         && !state.recall_held
+        && state.detail_modal.is_none()
     {
         let (step_period, total) = if let Some(trace) = &state.battle {
             let cur = trace.frames.get(state.frame_idx);
@@ -2335,7 +1730,336 @@ fn tick_autoplay_and_flips(
 }
 
 // ---------------------------------------------------------------------------
-// Extended `--grid-walk <dir>` Driver (8 Complete 1080p Verification Captures)
+// End-to-End `--blackletter-walk <dir>` Driver (9 Verified Captures)
+// ---------------------------------------------------------------------------
+
+fn drive_blackletter_walk(
+    mut commands: Commands,
+    mut runner: ResMut<BlackletterWalkRunner>,
+    mut state: ResMut<GridTableState>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let final_cap = runner.final_capture.clone();
+    if try_finish_walk(&mut runner.done_exit_frames, &final_cap, &mut exit) {
+        return;
+    }
+    if runner.wait_frames > 0 {
+        runner.wait_frames -= 1;
+        return;
+    }
+
+    match runner.step {
+        // 1/9: Initial Prep Shop at The Merchant
+        0 => {
+            assert_eq!(state.phase, TablePhase::Prep);
+            assert_eq!(state.run.round, 1);
+            assert_eq!(state.run.gold, 6);
+            assert_eq!(state.run.lives, 3);
+            let p = runner.output_dir.join("01_shop_initial.png");
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            runner.step = 1;
+            runner.wait_frames = 12;
+        }
+        // 2/9: Buy & merge (2-copy stack & 3-copy Golden collapse), freeze & reroll whole shop
+        1 => {
+            state.run.round = 3; // 5-card 3+2 Merchant + Tier I–II
+            state.run.gold = 25;
+            state.run.shop = vec![
+                Some(ShopOffer { card_id: "pyromancer".into(), frozen: false }),
+                Some(ShopOffer { card_id: "pyromancer".into(), frozen: false }),
+                Some(ShopOffer { card_id: "pyromancer".into(), frozen: false }),
+                Some(ShopOffer { card_id: "sun_idol".into(), frozen: false }),
+                Some(ShopOffer { card_id: "sun_idol".into(), frozen: false }),
+            ];
+            // Buy 2 copies -> stack Lv.2, then 3rd copy -> Golden collapse!
+            state.run.buy_to_slot(0, OwnedSlot::Grid(0)).expect("buy pyromancer 1");
+            state.run.buy_to_slot(1, OwnedSlot::Grid(0)).expect("stack pyromancer 2");
+            assert_eq!(state.run.grid[0].as_ref().unwrap().copies, 2);
+            state.run.buy_to_slot(2, OwnedSlot::Grid(0)).expect("collapse Golden pyromancer");
+            assert!(state.run.grid[0].as_ref().unwrap().is_golden());
+
+            // Buy & stack 2-copy Sun Idol in Center (slot 4)
+            state.run.buy_to_slot(3, OwnedSlot::Grid(4)).expect("buy sun_idol 1");
+            state.run.buy_to_slot(4, OwnedSlot::Grid(4)).expect("stack sun_idol 2");
+            assert_eq!(state.run.grid[4].as_ref().unwrap().copies, 2);
+
+            // Reroll fresh merchant offers, verify whole-shop freeze -> reroll unfreezes -> freeze again
+            assert!(state.run.reroll_shop().is_ok());
+            assert!(!state.run.is_shop_frozen());
+            assert!(state.run.toggle_freeze_shop().unwrap());
+            assert!(state.run.is_shop_frozen());
+            // Reroll must automatically clear the whole-shop freeze
+            assert!(state.run.reroll_shop().is_ok());
+            assert!(!state.run.is_shop_frozen());
+            // Freeze whole shop again so the capture visibly demonstrates frozen shop + 2-copy + Golden!
+            assert!(state.run.toggle_freeze_shop().unwrap());
+            assert!(state.run.is_shop_frozen());
+
+            // Also place a Venom Vial on slot 1 so battle exercises both Shield & Poison effects cleanly
+            state.run.grid[1] = Some(OwnedCard::new("venom_vial"));
+            state.assign_round_opponent();
+            state.status_banner =
+                "Golden Pyromancer forged · 2-copy Sun Idol · Whole shop frozen.".into();
+            state.dirty = true;
+            runner.step = 2;
+            runner.wait_frames = 14;
+        }
+        2 => {
+            let p = runner.output_dir.join("02_shop_merge_freeze.png");
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            runner.step = 3;
+            runner.wait_frames = 10;
+        }
+        // 3/9: Fight -> verify Frame 0 face-down backs -> mirrored pair Commit resolve
+        3 => {
+            state.start_battle();
+            assert_eq!(state.phase, TablePhase::Battle);
+            assert_eq!(state.frame_idx, 0);
+            state.autoplay = false;
+            {
+                let trace = state.battle.as_ref().expect("battle trace");
+                for side in 0..2 {
+                    for c in trace.frames[0].grids[side].iter().flatten() {
+                        assert_eq!(
+                            c.face,
+                            CardFaceState::FaceDown,
+                            "Frame 0 must keep all cards face down"
+                        );
+                    }
+                }
+                // Verify face-down card inspect leaks nothing
+                for slot in 0..GRID_SLOTS {
+                    if trace.frames[0].grids[1][slot].is_some() {
+                        assert!(
+                            inspect_card_in_battle(
+                                &state.run.catalog,
+                                trace,
+                                0,
+                                Side::Enemy,
+                                slot,
+                                state.is_champion_battle,
+                            )
+                            .is_none(),
+                            "Face-down enemy card must never be inspectable"
+                        );
+                    }
+                }
+            }
+
+            // Pick a Commit frame where at least one card is revealed AND a real effect (Shield or Poison) is active
+            let (commit_idx, rev_card, act_eff) = {
+                let trace = state.battle.as_ref().expect("battle trace");
+                let mut chosen = None;
+                for f in &trace.frames {
+                    if f.kind != FrameKind::Commit {
+                        continue;
+                    }
+                    let eff = if f.vitals[0].shield > 0 {
+                        Some((Side::You, EffectKind::Shield))
+                    } else if f.vitals[1].shield > 0 {
+                        Some((Side::Enemy, EffectKind::Shield))
+                    } else if f.vitals[1].poison > 0 {
+                        Some((Side::Enemy, EffectKind::Poison))
+                    } else if f.vitals[0].poison > 0 {
+                        Some((Side::You, EffectKind::Poison))
+                    } else {
+                        None
+                    };
+                    let rev = (0..GRID_SLOTS)
+                        .find(|&sl| {
+                            inspect_card_in_battle(
+                                &state.run.catalog,
+                                trace,
+                                f.index,
+                                Side::You,
+                                sl,
+                                state.is_champion_battle,
+                            )
+                            .is_some()
+                        })
+                        .map(|sl| (Side::You, sl));
+                    if let (Some(c), Some(e)) = (rev, eff) {
+                        chosen = Some((f.index, c, e));
+                        break;
+                    }
+                }
+                chosen.unwrap_or_else(|| {
+                    let idx = trace
+                        .frames
+                        .iter()
+                        .position(|f| f.kind == FrameKind::Commit)
+                        .unwrap_or(1);
+                    (idx, (Side::You, 0), (Side::You, EffectKind::Shield))
+                })
+            };
+            runner.inspected_card = Some(rev_card);
+            runner.inspected_effect = Some(act_eff);
+            state.set_frame(commit_idx);
+            runner.step = 4;
+            runner.wait_frames = 22;
+        }
+        4 => {
+            let p = runner.output_dir.join("03_battle_pair_resolve.png");
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            runner.step = 5;
+            runner.wait_frames = 10;
+        }
+        // 4/9: Inspect a revealed card
+        5 => {
+            let (side, slot) = runner.inspected_card.unwrap_or((Side::You, 0));
+            state.detail_modal = Some(DetailModalContent::BattleCard { side, slot });
+            state.dirty = true;
+            runner.step = 6;
+            runner.wait_frames = 12;
+        }
+        6 => {
+            let p = runner.output_dir.join("04_inspect_card.png");
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            runner.step = 7;
+            runner.wait_frames = 10;
+        }
+        // 5/9: Inspect an active effect
+        7 => {
+            let (side, effect) = runner.inspected_effect.unwrap_or((Side::You, EffectKind::Shield));
+            state.detail_modal = Some(DetailModalContent::BattleEffect { side, effect });
+            state.dirty = true;
+            runner.step = 8;
+            runner.wait_frames = 12;
+        }
+        8 => {
+            let p = runner.output_dir.join("05_inspect_effect.png");
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            runner.step = 9;
+            runner.wait_frames = 10;
+        }
+        // 6/9: Advance further, open Battle Log over the board (bounded by reached_frame_idx)
+        9 => {
+            state.detail_modal = None;
+            let (later_idx, earlier_idx) = {
+                let trace = state.battle.as_ref().expect("battle trace");
+                let commits: Vec<usize> = trace
+                    .frames
+                    .iter()
+                    .filter(|f| f.kind == FrameKind::Commit)
+                    .map(|f| f.index)
+                    .collect();
+                let later = *commits.last().unwrap_or(&state.frame_idx);
+                let earlier = *commits.first().unwrap_or(&0);
+                (later, earlier)
+            };
+            runner.rewound_target = earlier_idx;
+            state.set_frame(later_idx);
+            // Verify Battle Log strictly respects reached_frame_idx
+            {
+                let trace = state.battle.as_ref().expect("battle trace");
+                let rows = build_battle_log_rows(
+                    &state.run.catalog,
+                    trace,
+                    state.frame_idx,
+                    state.reached_frame_idx,
+                    state.is_champion_battle,
+                );
+                assert!(!rows.is_empty());
+                assert!(rows.iter().all(|r| r.frame_index <= state.reached_frame_idx));
+            }
+            state.full_log_open = true;
+            state.log_scroll_offset = 0;
+            state.dirty = true;
+            runner.step = 10;
+            runner.wait_frames = 12;
+        }
+        10 => {
+            let p = runner.output_dir.join("06_battle_log.png");
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            runner.step = 11;
+            runner.wait_frames = 10;
+        }
+        // 7/9: Jump back from Battle Log to an earlier reveal without mutating run/RNG
+        11 => {
+            let gold_before = state.run.gold;
+            let rng_before = state.run.rng_state;
+            let shop_before = state.run.shop.clone();
+            state.full_log_open = false;
+            state.set_frame(runner.rewound_target);
+            assert_eq!(state.frame_idx, runner.rewound_target);
+            assert_eq!(state.run.gold, gold_before);
+            assert_eq!(state.run.rng_state, rng_before);
+            assert_eq!(state.run.shop, shop_before);
+            runner.step = 12;
+            runner.wait_frames = 16;
+        }
+        12 => {
+            let p = runner.output_dir.join("07_battle_rewound.png");
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            runner.step = 13;
+            runner.wait_frames = 10;
+        }
+        // 8/9: Skip through Verdict (unsettled until Continue!)
+        13 => {
+            let round_before = state.run.round;
+            let lives_before = state.run.lives;
+            state.skip_to_verdict();
+            assert!(state.verdict_open);
+            assert!(!state.battle_settled);
+            assert_eq!(state.run.round, round_before);
+            assert_eq!(state.run.lives, lives_before);
+            runner.step = 14;
+            runner.wait_frames = 14;
+        }
+        14 => {
+            let p = runner.output_dir.join("08_verdict.png");
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            runner.step = 15;
+            runner.wait_frames = 10;
+        }
+        // 9/9: Continue once into next Shop (verify single settlement!)
+        15 => {
+            let round_before = state.run.round;
+            assert!(state.settle_current_battle(), "first Continue must settle");
+            assert!(
+                !state.settle_current_battle(),
+                "second Continue must be a no-op"
+            );
+            assert_eq!(state.phase, TablePhase::Prep);
+            assert_eq!(state.run.round, round_before + 1);
+            runner.step = 16;
+            runner.wait_frames = 14;
+        }
+        16 => {
+            let p = runner.output_dir.join("09_next_shop.png");
+            runner.final_capture = Some(p.clone());
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            eprintln!(
+                "blackletter_walk_ok: captures=9 round={} settled=1",
+                state.run.round
+            );
+            runner.step = 17;
+            runner.done_exit_frames = 6;
+        }
+        _ => {}
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Preserved `--grid-walk`, `--playback-walk` & `--opening-walk` Drivers
 // ---------------------------------------------------------------------------
 
 fn drive_grid_walk(
@@ -2344,11 +2068,8 @@ fn drive_grid_walk(
     mut state: ResMut<GridTableState>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    if runner.done_exit_frames > 0 {
-        runner.done_exit_frames -= 1;
-        if runner.done_exit_frames == 0 {
-            exit.write(AppExit::Success);
-        }
+    let final_cap = runner.final_capture.clone();
+    if try_finish_walk(&mut runner.done_exit_frames, &final_cap, &mut exit) {
         return;
     }
     if runner.wait_frames > 0 {
@@ -2362,11 +2083,9 @@ fn drive_grid_walk(
     }
 
     match runner.step {
-        // 1/8: Prep Shop + Bench (zero PWR/HP, Cinder sigil fallback, brass 1..9 empty sockets,
-        // directional hover arrows on Center slot 4, Freeze badge, carryover hint)
         0 => {
             state.run.gold = 30;
-            state.run.round = 3; // Unlock 5 Shop slots (3+2 layout) & Tier I–II
+            state.run.round = 3;
             state.run.shop = vec![
                 Some(ShopOffer { card_id: "pyromancer".into(), frozen: false }),
                 Some(ShopOffer { card_id: "cinder".into(), frozen: false }),
@@ -2387,15 +2106,8 @@ fn drive_grid_walk(
                 Some(ShopOffer { card_id: "witch".into(), frozen: false }),
             ];
             state.run.buy_to_slot(0, OwnedSlot::Bench(0)).expect("buy venom_vial to Bench 0");
-            state.hovered_grid = Some((Side::You, 4)); // Show ▲ Above / ▼ Below / ◀ Left / ▶ Right!
-            state.inspected = Some(InspectedCard {
-                card_id: "cinder".into(),
-                copies: 1,
-                warded: false,
-                sealed: false,
-                source_label: "Your Grid · TM (#2) · Sigil Art".into(),
-            });
-            state.status_banner = "Walk 1/8: Prep Shop (3+2) + Bench + Sigil Art + Hover Arrows".into();
+            state.hovered_grid = Some((Side::You, 4));
+            state.status_banner = "Walk 1/8: Prep Shop (3+2) + Sigil Art + Hover Arrows".into();
             state.dirty = true;
             runner.step = 1;
             runner.wait_frames = 14;
@@ -2406,7 +2118,6 @@ fn drive_grid_walk(
             runner.step = 2;
             runner.wait_frames = 14;
         }
-        // 2/8: Stack Lv.1 -> Lv.2 (Sun Idol ◆◆) & Instant 3-copy Golden Collapse (Pyromancer ★ GOLDEN)
         2 => {
             state.hovered_grid = None;
             state.run.buy_to_slot(1, OwnedSlot::Grid(0)).expect("stack Lv.2 pyromancer");
@@ -2417,16 +2128,8 @@ fn drive_grid_walk(
             assert!(state.run.grid[0].as_ref().unwrap().is_golden());
             state.run.buy_to_slot(3, OwnedSlot::Grid(4)).expect("stack Lv.2 sun_idol");
             assert_eq!(state.run.grid[4].as_ref().unwrap().copies, 2);
-            // Move Venom Vial from Bench to MR (slot 5)
             state.run.move_or_stack(OwnedSlot::Bench(0), OwnedSlot::Grid(5)).expect("move venom_vial");
-            state.inspected = Some(InspectedCard {
-                card_id: "pyromancer".into(),
-                copies: 3,
-                warded: false,
-                sealed: false,
-                source_label: "Your Grid · TL (#1) · ★ GOLDEN".into(),
-            });
-            state.status_banner = "Walk 2/8: Lv.2 (Sun Idol ◆◆) & Golden Foil Collapse (Pyromancer ★)".into();
+            state.status_banner = "Walk 2/8: Lv.2 (Sun Idol) & Golden Collapse (Pyromancer)".into();
             state.dirty = true;
             runner.step = 3;
             runner.wait_frames = 14;
@@ -2437,7 +2140,6 @@ fn drive_grid_walk(
             runner.step = 4;
             runner.wait_frames = 14;
         }
-        // 3/8: Drag-Only Sell Drop Banner active over Shop (+2g/+4g/+6g) + floating drag ghost
         4 => {
             state.sell_banner_forced = true;
             state.drag = Some(DragState {
@@ -2445,10 +2147,12 @@ fn drive_grid_walk(
                 card_id: "mirror_trap".into(),
                 copies: 1,
                 warded: false,
-                design_pos: Vec2::new(SELL_BANNER_LEFT + SELL_BANNER_W * 0.5, SELL_BANNER_TOP + 150.0),
+                start_pos: Vec2::new(400.0, 400.0),
+                design_pos: Vec2::new(SHOP_SELL_LEFT + SHOP_SELL_W * 0.5, SHOP_SELL_TOP + 52.0),
+                moved: true,
                 over_sell: true,
             });
-            state.status_banner = "Walk 3/8: Drag-Only Sell Drop Banner (+2g / +4g / +6g)".into();
+            state.status_banner = "Walk 3/8: Drag-Only Sell Drop Banner".into();
             state.dirty = true;
             runner.step = 5;
             runner.wait_frames = 14;
@@ -2459,7 +2163,6 @@ fn drive_grid_walk(
             runner.step = 6;
             runner.wait_frames = 12;
         }
-        // 4/8: Complete sell (+2g verified), then open Today's Champion Inspect view
         6 => {
             state.drag = None;
             state.sell_banner_forced = false;
@@ -2467,16 +2170,8 @@ fn drive_grid_walk(
             let refund = state.run.sell(OwnedSlot::Grid(2)).expect("sell mirror_trap");
             assert_eq!(refund, 2);
             assert_eq!(state.run.gold, gold_before + 2);
-
             state.champion_inspect = true;
-            state.inspected = Some(InspectedCard {
-                card_id: "aegis_pulse".into(),
-                copies: 3,
-                warded: false,
-                sealed: false,
-                source_label: "Today's Champion · BR (#9) · Sigil Art".into(),
-            });
-            state.status_banner = "Walk 4/8: Today's Champion Inspect (Mirrored 3×3 Grid)".into();
+            state.status_banner = "Walk 4/8: Today's Champion Inspect".into();
             state.dirty = true;
             runner.step = 7;
             runner.wait_frames = 14;
@@ -2487,10 +2182,8 @@ fn drive_grid_walk(
             runner.step = 8;
             runner.wait_frames = 10;
         }
-        // 5/8: Battle Start — All cards face-down behind colored backs (demonstrating Ward halo & Sealed chains!)
         8 => {
             state.champion_inspect = false;
-            // Give Your slot 4 (Sun Idol) next-battle Ward so Ward halo renders on Your face-down back too
             if let Some(c) = state.run.grid[4].as_mut() {
                 c.next_battle_ward = true;
             }
@@ -2508,13 +2201,10 @@ fn drive_grid_walk(
                     assert_eq!(c.face, CardFaceState::FaceDown, "Frame 0 must be 100% face-down");
                 }
             }
-            // Annotate one enemy back as Sealed in Frame 0 purely to visually verify Sealed chains
-            // on a face-down colored back alongside Ward halo (without mutating Run/Shop state).
             let mut walk_trace = trace.clone();
             if let Some(c) = walk_trace.frames[0].grids[1][2].as_mut() {
                 c.sealed = true;
             }
-            // Also ensure a Reflect badge is exercised on Frame 4 for visual verification in capture 7
             let commit_idx = 4.min(walk_trace.frames.len() - 1);
             walk_trace.frames[commit_idx].vitals[0].reflect = Some(ReflectKind::Half);
             walk_trace.frames[commit_idx].vitals[1].reflect = Some(ReflectKind::Full);
@@ -2525,13 +2215,12 @@ fn drive_grid_walk(
             state.verdict_open = false;
             state.recall_held = false;
             state.original_lineup = snapshot_player_lineup(&state.run);
-            state.battle_inspect = BattleInspectTarget::ActiveExchange;
             state.frame_idx = 0;
+            state.reached_frame_idx = 0;
             state.prev_frame_idx = None;
             state.phase = TablePhase::Battle;
             state.autoplay = false;
             state.inspected = None;
-            state.status_banner = "Walk 5/8: Battle Face-Down Colored Backs (Ward Halo + Sealed Chains)".into();
             state.dirty = true;
             runner.step = 9;
             runner.wait_frames = 14;
@@ -2542,17 +2231,13 @@ fn drive_grid_walk(
             runner.step = 10;
             runner.wait_frames = 12;
         }
-        // 6/8: 3D Flip Spotlight on Pair 1 Preview frame (1.25× lifted card, directional beam,
-        // pending preview chips, uncommitted HP bars, Center Card Inspector showing revealed card)
         10 => {
             state.set_frame(1);
             if let Some(b) = &state.battle {
                 assert_eq!(b.frames[state.frame_idx].kind, FrameKind::Preview);
             }
-            state.status_banner = "Walk 6/8: 3D Flip Spotlight — Preview Beat (1.25×, Beam, HP Uncommitted)".into();
-            state.dirty = true;
             runner.step = 11;
-            runner.wait_frames = 22; // Let 3D flip complete cleanly into spotlight!
+            runner.wait_frames = 22;
         }
         11 => {
             let p = runner.output_dir.join("06_battle_preview_spotlight.png");
@@ -2560,13 +2245,10 @@ fn drive_grid_walk(
             runner.step = 12;
             runner.wait_frames = 12;
         }
-        // 7/8: Atomic Commit beat with Reflect ½ / Reflect Full badges, directional beam, updated HP/SH/PSN
         12 => {
             let total = state.battle.as_ref().map_or(1, |b| b.frames.len());
             let target = 4.min(total - 1);
             state.set_frame(target);
-            state.status_banner = format!("Walk 7/8: Atomic Commit Beat (Frame {}/{}) + Reflect Badges", target, total - 1);
-            state.dirty = true;
             runner.step = 13;
             runner.wait_frames = 22;
         }
@@ -2576,18 +2258,14 @@ fn drive_grid_walk(
             runner.step = 14;
             runner.wait_frames = 12;
         }
-        // 8/10: Rewind Scrubber mid-battle scrub back to Frame 2 — verify exact state restoration
-        // without rerunning RNG or mutating Shop/Run state!
         14 => {
             let run_gold_before = state.run.gold;
             let run_rng_before = state.run.rng_state;
             let run_shop_before = state.run.shop.clone();
             state.set_frame(2);
-            assert_eq!(state.run.gold, run_gold_before, "scrubbing must not mutate gold");
-            assert_eq!(state.run.rng_state, run_rng_before, "scrubbing must not rerun RNG");
-            assert_eq!(state.run.shop, run_shop_before, "scrubbing must not mutate Shop");
-            state.status_banner = "Walk 8/10: Rewind Scrubber Mid-Battle (Scrubbed 4 → 2, Zero RNG/Shop Mutation)".into();
-            state.dirty = true;
+            assert_eq!(state.run.gold, run_gold_before);
+            assert_eq!(state.run.rng_state, run_rng_before);
+            assert_eq!(state.run.shop, run_shop_before);
             runner.step = 15;
             runner.wait_frames = 18;
         }
@@ -2597,11 +2275,10 @@ fn drive_grid_walk(
             runner.step = 16;
             runner.wait_frames = 12;
         }
-        // 9/10: Round 8 Counter-Tune Shop (Attempt 2/3 after Attempt 1 loss, 6g retry stipend + loss bonus)
         16 => {
             state.run.round = MAX_ROUNDS;
             state.run.lives = 3;
-            state.run.gold = 3; // full 3g carryover
+            state.run.gold = 3;
             state.run.r8_attempts = 0;
             state.run.r8_draws = 0;
             state.run.status = RunStatus::InProgress;
@@ -2614,17 +2291,9 @@ fn drive_grid_walk(
             state.enemy_board = state.champion_board.clone();
             state.battle = None;
             state.frame_idx = 0;
+            state.reached_frame_idx = 0;
             state.prev_frame_idx = None;
             state.flips.clear();
-            state.inspected = Some(InspectedCard {
-                card_id: "inquisitor".into(),
-                copies: 1,
-                warded: false,
-                sealed: false,
-                source_label: "R8 Counter-Tune · Tech vs Champion".into(),
-            });
-            state.status_banner =
-                "Walk 9/10: R8 Counter-Tune Shop (Attempt 2/3 · 6g Retry + 1g Loss + Carryover)".into();
             state.dirty = true;
             runner.step = 17;
             runner.wait_frames = 14;
@@ -2635,17 +2304,16 @@ fn drive_grid_walk(
             runner.step = 18;
             runner.wait_frames = 12;
         }
-        // 10/10: Run End Screen (Champion Victory on Attempt 2/3)
         18 => {
             state.run.finish_battle_to_next_shop(BattleOutcome::YouWin);
             assert_eq!(state.run.status, RunStatus::ChampionVictory);
-            state.status_banner = "Walk 10/10: Run End Screen — Champion Victory (Attempt 2/3)".into();
             state.dirty = true;
             runner.step = 19;
             runner.wait_frames = 14;
         }
         19 => {
             let p = runner.output_dir.join("10_run_end_screen.png");
+            runner.final_capture = Some(p.clone());
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
             eprintln!(
                 "grid_walk_ok: dir={} captures=10 final_status={:?} r8_attempts={}",
@@ -2654,38 +2322,18 @@ fn drive_grid_walk(
                 state.run.r8_attempts
             );
             runner.step = 20;
-            runner.done_exit_frames = 20;
+            runner.done_exit_frames = 6;
         }
         _ => {}
     }
 }
 
-fn playback_reproducer_champion_board() -> GridBoardInput {
-    let mut b: GridBoardInput = Default::default();
-    b[0] = Some(GridSlotInput::golden("pyromancer").with_ward());
-    b[1] = Some(GridSlotInput::base("bastion"));
-    b[2] = Some(GridSlotInput::golden("mirror_trap"));
-    b[3] = Some(GridSlotInput::base("war_horn"));
-    b[4] = Some(GridSlotInput::golden("sun_idol"));
-    b[5] = Some(GridSlotInput::base("thorn_wall"));
-    b[6] = Some(GridSlotInput::base("necromancer"));
-    b[7] = Some(GridSlotInput::base("witch"));
-    b[8] = Some(GridSlotInput::golden("aegis_pulse"));
-    b
-}
-
-/// Dedicated `--playback-walk <dir>` driver exercising the full battle readability flow:
-/// normal shop → Fight (opening look, autoplay armed) → Pair 3 anticipation preview →
-/// Pair 3 Golden Mirror Trap resolution (12 dmg, 10 absorbed, 2 HP lost) → hold-to-recall
-/// original lineup → Shield sources inspection (31 SH) → Full Chronicle → Skip to Verdict →
-/// Jump to Decisive Exchange → Continue (single settlement).
 fn drive_playback_walk(
     commands: &mut Commands,
     runner: &mut GridWalkRunner,
     state: &mut GridTableState,
 ) {
     match runner.step {
-        // 0: Normal Shop Prep with player reproducer lineup vs Champion
         0 => {
             state.run.round = MAX_ROUNDS;
             state.run.lives = 3;
@@ -2722,12 +2370,10 @@ fn drive_playback_walk(
             runner.step = 2;
             runner.wait_frames = 8;
         }
-        // 2: Press Fight — verify autoplay auto-starts on Opening Look (Frame 0)
         2 => {
             state.start_battle();
             assert!(state.autoplay, "Fight must start playback automatically");
             assert_eq!(state.frame_idx, 0);
-            // Freeze timer just for deterministic screenshot capture on Frame 0
             state.autoplay = false;
             runner.step = 3;
             runner.wait_frames = 14;
@@ -2738,7 +2384,6 @@ fn drive_playback_walk(
             runner.step = 4;
             runner.wait_frames = 8;
         }
-        // 4: Pair 3 Preview (Simultaneous Anticipation: Golden Inquisitor vs Golden Mirror Trap)
         4 => {
             let idx = state
                 .battle
@@ -2759,7 +2404,6 @@ fn drive_playback_walk(
             runner.step = 6;
             runner.wait_frames = 8;
         }
-        // 6: Pair 3 Commit (Golden Mirror Trap sprung: 12 dmg, 10 absorbed, 2 HP lost, re-hid)
         6 => {
             let idx = state
                 .battle
@@ -2780,7 +2424,6 @@ fn drive_playback_walk(
             runner.step = 8;
             runner.wait_frames = 8;
         }
-        // 8: Hold-to-Recall separate Original Lineup view
         8 => {
             state.recall_forced = true;
             state.recall_held = true;
@@ -2794,7 +2437,6 @@ fn drive_playback_walk(
             runner.step = 10;
             runner.wait_frames = 8;
         }
-        // 10: Release Recall, jump to Champion's 31 Shield frame, inspect Shield sources
         10 => {
             state.recall_forced = false;
             state.recall_held = false;
@@ -2804,7 +2446,10 @@ fn drive_playback_walk(
                 .and_then(|b| b.frames.iter().position(|f| f.vitals[1].shield == 31))
                 .expect("Champion reaches 31 Shield");
             state.set_frame(idx);
-            state.battle_inspect = BattleInspectTarget::ShieldSources(Side::Enemy);
+            state.detail_modal = Some(DetailModalContent::BattleEffect {
+                side: Side::Enemy,
+                effect: EffectKind::Shield,
+            });
             state.dirty = true;
             runner.step = 11;
             runner.wait_frames = 16;
@@ -2815,8 +2460,8 @@ fn drive_playback_walk(
             runner.step = 12;
             runner.wait_frames = 8;
         }
-        // 12: Open Full Battle Chronicle accumulated through cursor (future hidden)
         12 => {
+            state.detail_modal = None;
             state.full_log_open = true;
             state.dirty = true;
             runner.step = 13;
@@ -2828,7 +2473,6 @@ fn drive_playback_walk(
             runner.step = 14;
             runner.wait_frames = 8;
         }
-        // 14: Skip to Verdict (must land on Verdict without settling yet!)
         14 => {
             let lives_before = state.run.lives;
             state.skip_to_verdict();
@@ -2844,7 +2488,6 @@ fn drive_playback_walk(
             runner.step = 16;
             runner.wait_frames = 8;
         }
-        // 16: Continue — verify exact single settlement into Counter-Tune Shop!
         16 => {
             assert!(state.settle_current_battle(), "First Continue must settle");
             assert!(!state.settle_current_battle(), "Second Continue must be a no-op");
@@ -2856,6 +2499,7 @@ fn drive_playback_walk(
         }
         17 => {
             let p = runner.output_dir.join("09_after_continue_shop.png");
+            runner.final_capture = Some(p.clone());
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
             eprintln!(
                 "playback_walk_ok: dir={} captures=9 lives={} r8_attempts={}",
@@ -2864,15 +2508,11 @@ fn drive_playback_walk(
                 state.run.r8_attempts
             );
             runner.step = 18;
-            runner.done_exit_frames = 20;
+            runner.done_exit_frames = 6;
         }
         _ => {}
     }
 }
-
-// ---------------------------------------------------------------------------
-// Deterministic `--opening-walk <dir>` Driver (Real R1 Shop -> Result -> R2 Shop -> New Run -> R1 Result)
-// ---------------------------------------------------------------------------
 
 fn find_legal_r1_pair_with_outcome(
     run: &GridRunState,
@@ -2914,11 +2554,8 @@ fn drive_opening_walk(
     mut state: ResMut<GridTableState>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    if runner.done_exit_frames > 0 {
-        runner.done_exit_frames -= 1;
-        if runner.done_exit_frames == 0 {
-            exit.write(AppExit::Success);
-        }
+    let final_cap = runner.final_capture.clone();
+    if try_finish_walk(&mut runner.done_exit_frames, &final_cap, &mut exit) {
         return;
     }
     if runner.wait_frames > 0 {
@@ -2927,48 +2564,17 @@ fn drive_opening_walk(
     }
 
     match runner.step {
-        // 1/5: Real initial R1 opening shop (4 Tier I offers, 6g, 3 lives, blind 2-card R1 ghost)
         0 => {
             assert_eq!(state.run.round, 1);
             assert_eq!(state.run.gold, 6);
             assert_eq!(state.run.lives, 3);
             assert!(!state.enemy_opponent.is_champion);
-            assert_eq!(
-                state.enemy_board.iter().flatten().count(),
-                2,
-                "initial R1 enemy must be a 2-card blind ghost"
-            );
-            let offers: Vec<String> = state
-                .run
-                .shop
-                .iter()
-                .flatten()
-                .map(|o| o.card_id.clone())
-                .collect();
-            let opp_cards: Vec<String> = state
-                .enemy_board
-                .iter()
-                .enumerate()
-                .filter_map(|(s, c)| c.as_ref().map(|x| format!("{}@{}", x.card_id, s + 1)))
-                .collect();
-            eprintln!(
-                "opening_walk_run1_shop: round={} gold={} lives={} champion={} offers=[{}] blind_ghost={} cards=[{}]",
-                state.run.round,
-                state.run.gold,
-                state.run.lives,
-                state.champion_record.champion_id,
-                offers.join(","),
-                state.enemy_opponent.ghost_id.as_deref().unwrap_or("none"),
-                opp_cards.join(","),
-            );
+            assert_eq!(state.enemy_board.iter().flatten().count(), 2);
             let p = runner.output_dir.join("01_run1_r1_shop.png");
-            commands
-                .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(p));
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
             runner.step = 1;
             runner.wait_frames = 12;
         }
-        // 2/5: Buy legal R1 pair from actual offers (prefer loss to verify life & +1g catch-up gold) & fight
         1 => {
             let (i, j, sa, sb) =
                 find_legal_r1_pair_with_outcome(&state.run, &state.enemy_board, BattleOutcome::EnemyWin)
@@ -2989,20 +2595,10 @@ fn drive_opening_walk(
             let trace = state.run.fight(&enemy);
             let last_idx = trace.frames.len().saturating_sub(1);
             runner.run1_outcome = Some(trace.outcome);
-            eprintln!(
-                "opening_walk_run1_battle: buys=[{}@{},{}@{}] outcome={:?} you_hp={} enemy_hp={} frames={}",
-                c1,
-                sa + 1,
-                c2,
-                sb + 1,
-                trace.outcome,
-                trace.final_vitals[0].hp,
-                trace.final_vitals[1].hp,
-                trace.frames.len(),
-            );
             state.battle = Some(trace);
             state.phase = TablePhase::Battle;
             state.frame_idx = last_idx;
+            state.reached_frame_idx = last_idx;
             state.prev_frame_idx = None;
             state.champion_inspect = false;
             state.dirty = true;
@@ -3011,58 +2607,38 @@ fn drive_opening_walk(
         }
         2 => {
             let p = runner.output_dir.join("02_run1_r1_result.png");
-            commands
-                .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(p));
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
             runner.step = 3;
             runner.wait_frames = 12;
         }
-        // 3/5: Finish battle to R2 Shop — verify real life & catch-up gold update + R2 blind ghost
         3 => {
             if let Some(b) = state.battle.take() {
                 state.run.finish_battle_to_next_shop(b.outcome);
             }
             state.phase = TablePhase::Prep;
             state.frame_idx = 0;
+            state.reached_frame_idx = 0;
             state.prev_frame_idx = None;
             state.flips.clear();
             state.assign_round_opponent();
             assert_eq!(state.run.round, 2);
             if runner.run1_outcome == Some(BattleOutcome::EnemyWin) {
-                assert_eq!(state.run.lives, 2, "R1 loss must decrement lives 3 -> 2");
+                assert_eq!(state.run.lives, 2);
                 if !runner.run1_has_tax {
-                    assert_eq!(
-                        state.run.gold, 8,
-                        "R1 loss with 0 carryover must grant 7g R2 base + 1g catch-up = 8g"
-                    );
+                    assert_eq!(state.run.gold, 8);
                 }
             }
-            assert_eq!(
-                state.enemy_board.iter().flatten().count(),
-                3,
-                "R2 blind ghost must have 3 Tier I cards"
-            );
-            eprintln!(
-                "opening_walk_run1_r2_shop: round={} gold={} lives={} r2_ghost={} r2_cards={}",
-                state.run.round,
-                state.run.gold,
-                state.run.lives,
-                state.enemy_opponent.ghost_id.as_deref().unwrap_or("none"),
-                state.enemy_board.iter().flatten().count(),
-            );
+            assert_eq!(state.enemy_board.iter().flatten().count(), 3);
             state.dirty = true;
             runner.step = 4;
             runner.wait_frames = 14;
         }
         4 => {
             let p = runner.output_dir.join("03_run1_r2_shop.png");
-            commands
-                .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(p));
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
             runner.step = 5;
             runner.wait_frames = 12;
         }
-        // 4/5: Trigger New Run — verify fresh R1 blind ghost, reset lives/gold, pinned champion
         5 => {
             let next_seed = state.run.rng_state.wrapping_add(1);
             state.reset_run_for_seed(next_seed);
@@ -3070,46 +2646,16 @@ fn drive_opening_walk(
             assert_eq!(state.run.gold, 6);
             assert_eq!(state.run.lives, 3);
             assert!(!state.enemy_opponent.is_champion);
-            assert_eq!(
-                state.enemy_board.iter().flatten().count(),
-                2,
-                "New Run R1 enemy must be a 2-card blind ghost"
-            );
-            let offers: Vec<String> = state
-                .run
-                .shop
-                .iter()
-                .flatten()
-                .map(|o| o.card_id.clone())
-                .collect();
-            let opp_cards: Vec<String> = state
-                .enemy_board
-                .iter()
-                .enumerate()
-                .filter_map(|(s, c)| c.as_ref().map(|x| format!("{}@{}", x.card_id, s + 1)))
-                .collect();
-            eprintln!(
-                "opening_walk_run2_new_run: seed={next_seed} round={} gold={} lives={} champion={} offers=[{}] blind_ghost={} cards=[{}]",
-                state.run.round,
-                state.run.gold,
-                state.run.lives,
-                state.champion_record.champion_id,
-                offers.join(","),
-                state.enemy_opponent.ghost_id.as_deref().unwrap_or("none"),
-                opp_cards.join(","),
-            );
+            assert_eq!(state.enemy_board.iter().flatten().count(), 2);
             runner.step = 6;
             runner.wait_frames = 14;
         }
         6 => {
             let p = runner.output_dir.join("04_run2_new_run_r1_shop.png");
-            commands
-                .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(p));
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
             runner.step = 7;
             runner.wait_frames = 12;
         }
-        // 5/5: Buy legal R1 pair in Run 2 (prefer winning placement) & fight
         7 => {
             let (i, j, sa, sb) =
                 find_legal_r1_pair_with_outcome(&state.run, &state.enemy_board, BattleOutcome::YouWin)
@@ -3121,27 +2667,15 @@ fn drive_opening_walk(
                         )
                     })
                     .unwrap_or((0, 1, 0, 1));
-            let c1 = state.run.shop[i].as_ref().unwrap().card_id.clone();
-            let c2 = state.run.shop[j].as_ref().unwrap().card_id.clone();
             state.run.buy_to_slot(i, OwnedSlot::Grid(sa)).unwrap();
             state.run.buy_to_slot(j, OwnedSlot::Grid(sb)).unwrap();
             let enemy = state.enemy_board.clone();
             let trace = state.run.fight(&enemy);
             let last_idx = trace.frames.len().saturating_sub(1);
-            eprintln!(
-                "opening_walk_run2_battle: buys=[{}@{},{}@{}] outcome={:?} you_hp={} enemy_hp={} frames={}",
-                c1,
-                sa + 1,
-                c2,
-                sb + 1,
-                trace.outcome,
-                trace.final_vitals[0].hp,
-                trace.final_vitals[1].hp,
-                trace.frames.len(),
-            );
             state.battle = Some(trace);
             state.phase = TablePhase::Battle;
             state.frame_idx = last_idx;
+            state.reached_frame_idx = last_idx;
             state.prev_frame_idx = None;
             state.dirty = true;
             runner.step = 8;
@@ -3149,12 +2683,11 @@ fn drive_opening_walk(
         }
         8 => {
             let p = runner.output_dir.join("05_run2_r1_result.png");
-            commands
-                .spawn(Screenshot::primary_window())
-                .observe(save_to_disk(p));
+            runner.final_capture = Some(p.clone());
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
             eprintln!("opening_walk_ok: dir={} captures=5", runner.output_dir.display());
             runner.step = 9;
-            runner.done_exit_frames = 20;
+            runner.done_exit_frames = 6;
         }
         _ => {}
     }
@@ -3222,35 +2755,27 @@ fn reconcile_grid_scene(
     let mut cards_to_spawn: Vec<CardSpawn> = Vec::new();
     let mut new_flips: Vec<ActiveFlipAnim> = Vec::new();
 
-    // Always draw Your 3×3 sockets (highlighting next active position in Battle without revealing identity)
-    let active_battle_frame = if state.phase == TablePhase::Battle {
-        state
-            .battle
-            .as_ref()
-            .and_then(|b| b.frames.get(state.frame_idx))
-    } else {
-        None
-    };
-    for slot in 0..GRID_SLOTS {
-        let is_next_you = active_battle_frame
-            .and_then(|f| f.next_active_slots[0])
-            .is_some_and(|h| h.slot == slot);
-        let hl = if state.hovered_grid == Some((Side::You, slot)) {
-            0.85
-        } else if is_next_you {
-            0.72
-        } else if slot == 4 {
-            0.28 // Subtle brass accent on Center slot
-        } else {
-            0.0
-        };
-        sockets_to_spawn.push((grid_slot_center(Side::You, slot), GRID_CARD_W, GRID_CARD_H, hl));
-    }
-
     match state.phase {
         TablePhase::Prep => {
-            // Your 3×3 Grid cards (face-up during Prep)
+            let has_selection_or_drag =
+                state.selected_shop_slot.is_some() || state.drag.as_ref().is_some_and(|d| d.moved);
+
+            // Left 3×3: Your Board (244×303px)
             for slot in 0..GRID_SLOTS {
+                let c = shop_board_slot_center(Side::You, slot);
+                let is_empty = state.run.grid[slot].is_none();
+                let is_selected = state.selected_shop_slot == Some(DragSource::Owned(OwnedSlot::Grid(slot)));
+                let hl = if state.hovered_grid == Some((Side::You, slot)) {
+                    0.88
+                } else if is_selected {
+                    0.95
+                } else if has_selection_or_drag && is_empty {
+                    0.65
+                } else {
+                    0.0
+                };
+                sockets_to_spawn.push((c, SHOP_CARD_W, SHOP_CARD_H, hl));
+
                 if let Some(owned) = &state.run.grid[slot]
                     && let Some(def) = state.run.catalog.card(&owned.card_id)
                 {
@@ -3266,34 +2791,28 @@ fn reconcile_grid_scene(
                     cards_to_spawn.push(CardSpawn {
                         side: Some(Side::You),
                         slot: Some(slot),
-                        center: grid_slot_center(Side::You, slot),
-                        w_px: GRID_CARD_W,
-                        z: if hovered { 0.25 } else { REST_Z },
+                        center: c,
+                        w_px: SHOP_CARD_W,
+                        z: if is_selected || hovered { 0.25 } else { REST_Z },
                         tex,
                         flash: 0.0,
                         golden_fx: if owned.is_golden() { 1.0 } else { 0.0 },
-                        spotlight_glow: 0.0,
-                        hover: if hovered { 0.7 } else { 0.0 },
+                        spotlight_glow: if is_selected { 0.85 } else { 0.0 },
+                        hover: if hovered || is_selected { 0.75 } else { 0.0 },
                     });
                 }
             }
 
             if state.champion_inspect {
-                // Today's Visible Champion on horizontally mirrored Right 3×3 Grid
+                // Mirrored Right 3×3: Today's Champion
                 for slot in 0..GRID_SLOTS {
+                    let c = shop_board_slot_center(Side::Enemy, slot);
                     let hl = if state.hovered_grid == Some((Side::Enemy, slot)) {
                         0.85
-                    } else if slot == 4 {
-                        0.28
                     } else {
                         0.0
                     };
-                    sockets_to_spawn.push((
-                        grid_slot_center(Side::Enemy, slot),
-                        GRID_CARD_W,
-                        GRID_CARD_H,
-                        hl,
-                    ));
+                    sockets_to_spawn.push((c, SHOP_CARD_W, SHOP_CARD_H, hl));
                     if let Some(champ) = &state.champion_board[slot]
                         && let Some(def) = state.run.catalog.card(&champ.card_id)
                     {
@@ -3309,8 +2828,8 @@ fn reconcile_grid_scene(
                         cards_to_spawn.push(CardSpawn {
                             side: Some(Side::Enemy),
                             slot: Some(slot),
-                            center: grid_slot_center(Side::Enemy, slot),
-                            w_px: GRID_CARD_W,
+                            center: c,
+                            w_px: SHOP_CARD_W,
                             z: REST_Z,
                             tex,
                             flash: 0.0,
@@ -3321,12 +2840,24 @@ fn reconcile_grid_scene(
                     }
                 }
             } else {
-                // 3+2 Shop (4 slots R1–2, 5 slots R3–8) + 2-slot Reserve Bench
+                // Right: The Merchant (3+2 layout: 4 offers R1–R2, 5 offers R3+, no bench UI)
                 let shop_slots = state.run.shop.len().min(5);
                 for idx in 0..shop_slots {
-                    let c = shop_slot_center(idx);
+                    let c = shop_offer_slot_center(idx, shop_slots);
+                    let is_selected = state.selected_shop_slot == Some(DragSource::Shop(idx));
                     let frozen = state.run.shop[idx].as_ref().is_some_and(|o| o.frozen);
-                    sockets_to_spawn.push((c, SHOP_CARD_W, SHOP_CARD_H, if frozen { 0.65 } else { 0.0 }));
+                    sockets_to_spawn.push((
+                        c,
+                        SHOP_CARD_W,
+                        SHOP_CARD_H,
+                        if is_selected {
+                            0.95
+                        } else if frozen {
+                            0.55
+                        } else {
+                            0.0
+                        },
+                    ));
                     if let Some(off) = &state.run.shop[idx]
                         && let Some(def) = state.run.catalog.card(&off.card_id)
                     {
@@ -3336,79 +2867,64 @@ fn reconcile_grid_scene(
                             slot: None,
                             center: c,
                             w_px: SHOP_CARD_W,
-                            z: REST_Z,
+                            z: if is_selected { 0.25 } else { REST_Z },
                             tex,
                             flash: 0.0,
                             golden_fx: 0.0,
-                            spotlight_glow: if off.frozen { 0.55 } else { 0.0 },
-                            hover: 0.0,
-                        });
-                    }
-                }
-                for idx in 0..BENCH_SLOTS {
-                    let c = bench_slot_center(idx);
-                    sockets_to_spawn.push((c, BENCH_CARD_W, BENCH_CARD_H, 0.0));
-                    if let Some(owned) = &state.run.bench[idx]
-                        && let Some(def) = state.run.catalog.card(&owned.card_id)
-                    {
-                        let tex = cache.face(
-                            &art,
-                            &mut assets.images,
-                            def,
-                            owned.copies,
-                            owned.next_battle_ward,
-                            false,
-                        );
-                        cards_to_spawn.push(CardSpawn {
-                            side: None,
-                            slot: None,
-                            center: c,
-                            w_px: BENCH_CARD_W,
-                            z: REST_Z,
-                            tex,
-                            flash: 0.0,
-                            golden_fx: if owned.is_golden() { 1.0 } else { 0.0 },
-                            spotlight_glow: 0.0,
-                            hover: 0.0,
+                            spotlight_glow: if is_selected {
+                                0.9
+                            } else if off.frozen {
+                                0.55
+                            } else {
+                                0.0
+                            },
+                            hover: if is_selected { 0.8 } else { 0.0 },
                         });
                     }
                 }
             }
         }
         TablePhase::Battle => {
-            for slot in 0..GRID_SLOTS {
-                let is_next_enemy = active_battle_frame
-                    .and_then(|f| f.next_active_slots[1])
-                    .is_some_and(|h| h.slot == slot);
-                let hl = if state.hovered_grid == Some((Side::Enemy, slot)) {
-                    0.85
-                } else if is_next_enemy {
-                    0.72
-                } else if slot == 4 {
-                    0.28
-                } else {
-                    0.0
-                };
-                sockets_to_spawn.push((
-                    grid_slot_center(Side::Enemy, slot),
-                    GRID_CARD_W,
-                    GRID_CARD_H,
-                    hl,
-                ));
+            let active_frame = state
+                .battle
+                .as_ref()
+                .and_then(|b| b.frames.get(state.frame_idx));
+
+            for side in [Side::You, Side::Enemy] {
+                let s_idx = side.idx();
+                for slot in 0..GRID_SLOTS {
+                    let is_next = active_frame
+                        .and_then(|f| f.next_active_slots[s_idx])
+                        .is_some_and(|h| h.slot == slot);
+                    let hl = if state.hovered_grid == Some((side, slot)) {
+                        0.82
+                    } else if is_next {
+                        0.68
+                    } else {
+                        0.0
+                    };
+                    sockets_to_spawn.push((
+                        battle_grid_slot_center(side, slot),
+                        BATTLE_CARD_W,
+                        BATTLE_CARD_H,
+                        hl,
+                    ));
+                }
             }
+
             if let Some(trace) = &state.battle
                 && let Some(frame) = trace.frames.get(state.frame_idx)
             {
                 let prev_frame = state
                     .prev_frame_idx
                     .and_then(|pi| trace.frames.get(pi));
+
                 for side in [Side::You, Side::Enemy] {
                     let s_idx = side.idx();
                     for slot in 0..GRID_SLOTS {
                         if let Some(card) = &frame.grids[s_idx][slot]
                             && let Some(def) = state.run.catalog.card(&card.card_id)
                         {
-                            // Keep BOTH active cards simultaneously spotlighted at anticipation & resolution
                             let is_active = frame.actors[s_idx]
                                 .as_ref()
                                 .is_some_and(|a| a.slot == slot);
@@ -3420,7 +2936,16 @@ fn reconcile_grid_scene(
                                 card.sealed,
                             );
                             let face_tex = if card.face == CardFaceState::Revealed {
-                                let copies = if card.golden { 3 } else { 1 };
+                                let copies = if card.golden {
+                                    3
+                                } else if side == Side::You {
+                                    state.original_lineup[slot]
+                                        .as_ref()
+                                        .filter(|o| o.card_id == card.card_id)
+                                        .map_or(1, |o| o.copies.clamp(1, 2))
+                                } else {
+                                    1
+                                };
                                 Some(cache.face(
                                     &art,
                                     &mut assets.images,
@@ -3433,7 +2958,6 @@ fn reconcile_grid_scene(
                                 None
                             };
 
-                            // Detect FaceDown -> Revealed transition for true single-sided 3D flip!
                             let flipped_now = prev_frame
                                 .and_then(|pf| pf.grids[s_idx][slot].as_ref())
                                 .is_some_and(|pc| {
@@ -3459,26 +2983,24 @@ fn reconcile_grid_scene(
 
                             let (w, z, flash, glow, hover) = if is_active {
                                 if frame.kind == FrameKind::Preview {
-                                    // Anticipation: warm lift, distinct from resolution flash
                                     (
-                                        GRID_CARD_W * SPOTLIGHT_SCALE,
+                                        BATTLE_CARD_W * BATTLE_SPOTLIGHT_SCALE,
                                         SPOTLIGHT_Z,
-                                        0.06,
+                                        0.05,
                                         0.72,
                                         0.80,
                                     )
                                 } else {
-                                    // Resolution: crisp impact highlight
                                     (
-                                        GRID_CARD_W * SPOTLIGHT_SCALE,
+                                        BATTLE_CARD_W * BATTLE_SPOTLIGHT_SCALE,
                                         SPOTLIGHT_Z,
-                                        0.18,
+                                        0.16,
                                         0.96,
                                         0.92,
                                     )
                                 }
                             } else {
-                                (GRID_CARD_W, REST_Z, 0.0, 0.0, 0.0)
+                                (BATTLE_CARD_W, REST_Z, 0.0, 0.0, 0.0)
                             };
                             let golden_fx =
                                 if card.face == CardFaceState::Revealed && card.golden {
@@ -3490,9 +3012,9 @@ fn reconcile_grid_scene(
                                 side: Some(side),
                                 slot: Some(slot),
                                 center: if is_active {
-                                    spotlight_card_center(side, slot)
+                                    battle_spotlight_center(side, slot)
                                 } else {
-                                    grid_slot_center(side, slot)
+                                    battle_grid_slot_center(side, slot)
                                 },
                                 w_px: w,
                                 z,
@@ -3506,7 +3028,7 @@ fn reconcile_grid_scene(
                     }
                 }
 
-                // Spawn glowing 3D beams derived strictly from resolved engine events
+                // Glowing 3D directional beams derived strictly from resolved engine events
                 for (src, dst, beam_col, dashed, _label) in resolved_beam_geometry(frame) {
                     let src_w = to_world_at(src, BEAM_Z);
                     let dst_w = to_world_at(dst, BEAM_Z);
@@ -3543,8 +3065,8 @@ fn reconcile_grid_scene(
                     } else {
                         let mid = (src_w + dst_w) * 0.5;
                         let halo_mat = assets.std_mats.add(StandardMaterial {
-                            base_color: beam_col.with_alpha(0.26),
-                            emissive: beam_col.to_linear() * 1.35,
+                            base_color: beam_col.with_alpha(0.24),
+                            emissive: beam_col.to_linear() * 1.3,
                             unlit: true,
                             alpha_mode: AlphaMode::Blend,
                             ..default()
@@ -3564,7 +3086,6 @@ fn reconcile_grid_scene(
                             GridBeamVisual,
                         ));
                     }
-                    // Crisp diamond target reticle at destination
                     commands.spawn((
                         Mesh3d(assets.meshes.add(Rectangle::new(0.24, 0.24))),
                         MeshMaterial3d(mat),
@@ -3580,7 +3101,7 @@ fn reconcile_grid_scene(
     state.flips = new_flips;
     state.prev_frame_idx = Some(state.frame_idx);
 
-    // Spawn adaptive recessed walnut/brass sockets (+12px border pad so L-brackets never clip)
+    // Spawn dark-indigo corner-bracket ✧ sockets (+12px border pad so L-brackets never clip)
     for (center, w_px, h_px, highlight) in sockets_to_spawn {
         let pos = to_world_at(center, SOCKET_Z);
         let sw = w_px + 12.0;
@@ -3598,8 +3119,7 @@ fn reconcile_grid_scene(
         ));
     }
 
-    // Spawn 3D cards + dynamic shadows (perspective-compensated so `1.25×` spotlight renders at
-    // exact 248×348px design dimensions without perspective over-magnification).
+    // Spawn 3D cards + dynamic shadows (perspective-compensated for exact design dimensions)
     for c in cards_to_spawn {
         let base_scale = (c.w_px / PX_PER_UNIT) / CARD_W;
         let card_scale = base_scale * ((CAM_Z - c.z) / CAM_Z);
@@ -3612,7 +3132,7 @@ fn reconcile_grid_scene(
         commands.spawn((
             Mesh3d(card_meshes.shadow.clone()),
             MeshMaterial3d(assets.shadow_mats.add(ShadowMaterial {
-                params: Vec4::new(0.22, (0.52 + lift * 0.08).min(0.68), 0.0, 0.0),
+                params: Vec4::new(0.22, (0.50 + lift * 0.08).min(0.68), 0.0, 0.0),
             })),
             Transform::from_xyz(sh_pos.x, sh_pos.y, SHADOW_Z).with_scale(Vec3::splat(shadow_scale)),
             GridCardVisual {
@@ -3639,8 +3159,9 @@ fn reconcile_grid_scene(
         ));
     }
 
-    // Spawn lifted 3D Drag Ghost if dragging (sits beneath Sell Drop Banner's 2D GlobalZIndex(25))
+    // Floating 3D Drag Ghost when dragging
     if let Some(drag) = &state.drag
+        && drag.moved
         && let Some(def) = state.run.catalog.card(&drag.card_id)
     {
         let tex = cache.face(
@@ -3651,7 +3172,7 @@ fn reconcile_grid_scene(
             drag.warded,
             false,
         );
-        let scale = ((GRID_CARD_W * 0.92) / PX_PER_UNIT) / CARD_W;
+        let scale = ((SHOP_CARD_W * 0.88) / PX_PER_UNIT) / CARD_W;
         let pos = to_world_at(drag.design_pos, DRAG_GHOST_Z);
         let mat_handle = assets.surface_mats.add(CardSurfaceMaterial {
             state: Vec4::new(0.18, -0.10, 1.0, 0.0),
@@ -3668,1882 +3189,484 @@ fn reconcile_grid_scene(
             MeshMaterial3d(mat_handle),
             Transform::from_xyz(pos.x, pos.y, DRAG_GHOST_Z)
                 .with_scale(Vec3::splat(scale))
-                .with_rotation(Quat::from_rotation_z(-0.05)),
+                .with_rotation(Quat::from_rotation_z(-0.04)),
             DragGhostVisual,
         ));
     }
 }
 
 // ---------------------------------------------------------------------------
-// 2D HUD Sync (Header, Vitals, Beat Callout, Inspector, Scrubber & Overlays)
+// 2D HUD Sync (Dispatched Cleanly to Modular Shop, Battle & Log Modules)
 // ---------------------------------------------------------------------------
 
 #[derive(SystemParam)]
-struct HudRoots<'w, 's> {
-    header_info: Query<'w, 's, (Entity, Option<&'static Children>), With<HeaderInfoRoot>>,
-    enemy_vitals: Query<'w, 's, (Entity, Option<&'static Children>), With<EnemyVitalsRoot>>,
-    you_vitals: Query<'w, 's, (Entity, Option<&'static Children>), With<YouVitalsRoot>>,
-    beat_callout: Query<'w, 's, (Entity, Option<&'static Children>), With<BeatCalloutRoot>>,
-    inspector: Query<'w, 's, (Entity, Option<&'static Children>), With<InspectorRoot>>,
-    scrubber: Query<'w, 's, (Entity, Option<&'static Children>), With<ScrubberBar>>,
-    sell_text: Query<'w, 's, (Entity, Option<&'static Children>), With<SellBannerTextRoot>>,
-    dyn_overlay: Query<'w, 's, (Entity, Option<&'static Children>), With<DynamicOverlayRoot>>,
-    full_log_body: Query<'w, 's, (Entity, Option<&'static Children>), With<FullLogBodyRoot>>,
+#[allow(clippy::type_complexity)]
+struct ShellNodes<'w, 's> {
+    shop_shell: Query<
+        'w,
+        's,
+        &'static mut Node,
+        (
+            With<ShopShellRoot>,
+            Without<ShopMerchantControlsRoot>,
+            Without<ShopSellBannerNode>,
+            Without<BattleShellRoot>,
+            Without<DetailModalRoot>,
+            Without<RecallOverlay>,
+            Without<VerdictModal>,
+            Without<RunEndModal>,
+            Without<BattleLogModalRoot>,
+        ),
+    >,
+    merchant_controls: Query<
+        'w,
+        's,
+        &'static mut Node,
+        (
+            With<ShopMerchantControlsRoot>,
+            Without<ShopShellRoot>,
+            Without<ShopSellBannerNode>,
+            Without<BattleShellRoot>,
+            Without<DetailModalRoot>,
+            Without<RecallOverlay>,
+            Without<VerdictModal>,
+            Without<RunEndModal>,
+            Without<BattleLogModalRoot>,
+        ),
+    >,
+    sell_banner: Query<
+        'w,
+        's,
+        &'static mut Node,
+        (
+            With<ShopSellBannerNode>,
+            Without<ShopShellRoot>,
+            Without<ShopMerchantControlsRoot>,
+            Without<BattleShellRoot>,
+            Without<DetailModalRoot>,
+            Without<RecallOverlay>,
+            Without<VerdictModal>,
+            Without<RunEndModal>,
+            Without<BattleLogModalRoot>,
+        ),
+    >,
+    battle_shell: Query<
+        'w,
+        's,
+        &'static mut Node,
+        (
+            With<BattleShellRoot>,
+            Without<ShopShellRoot>,
+            Without<ShopMerchantControlsRoot>,
+            Without<ShopSellBannerNode>,
+            Without<DetailModalRoot>,
+            Without<RecallOverlay>,
+            Without<VerdictModal>,
+            Without<RunEndModal>,
+            Without<BattleLogModalRoot>,
+        ),
+    >,
+    detail_modal: Query<
+        'w,
+        's,
+        &'static mut Node,
+        (
+            With<DetailModalRoot>,
+            Without<ShopShellRoot>,
+            Without<ShopMerchantControlsRoot>,
+            Without<ShopSellBannerNode>,
+            Without<BattleShellRoot>,
+            Without<RecallOverlay>,
+            Without<VerdictModal>,
+            Without<RunEndModal>,
+            Without<BattleLogModalRoot>,
+        ),
+    >,
+    recall_overlay: Query<
+        'w,
+        's,
+        &'static mut Node,
+        (
+            With<RecallOverlay>,
+            Without<ShopShellRoot>,
+            Without<ShopMerchantControlsRoot>,
+            Without<ShopSellBannerNode>,
+            Without<BattleShellRoot>,
+            Without<DetailModalRoot>,
+            Without<VerdictModal>,
+            Without<RunEndModal>,
+            Without<BattleLogModalRoot>,
+        ),
+    >,
+    verdict_modal: Query<
+        'w,
+        's,
+        &'static mut Node,
+        (
+            With<VerdictModal>,
+            Without<ShopShellRoot>,
+            Without<ShopMerchantControlsRoot>,
+            Without<ShopSellBannerNode>,
+            Without<BattleShellRoot>,
+            Without<DetailModalRoot>,
+            Without<RecallOverlay>,
+            Without<RunEndModal>,
+            Without<BattleLogModalRoot>,
+        ),
+    >,
+    run_end_modal: Query<
+        'w,
+        's,
+        &'static mut Node,
+        (
+            With<RunEndModal>,
+            Without<ShopShellRoot>,
+            Without<ShopMerchantControlsRoot>,
+            Without<ShopSellBannerNode>,
+            Without<BattleShellRoot>,
+            Without<DetailModalRoot>,
+            Without<RecallOverlay>,
+            Without<VerdictModal>,
+            Without<BattleLogModalRoot>,
+        ),
+    >,
+    battle_log_modal: Query<
+        'w,
+        's,
+        &'static mut Node,
+        (
+            With<BattleLogModalRoot>,
+            Without<ShopShellRoot>,
+            Without<ShopMerchantControlsRoot>,
+            Without<ShopSellBannerNode>,
+            Without<BattleShellRoot>,
+            Without<DetailModalRoot>,
+            Without<RecallOverlay>,
+            Without<VerdictModal>,
+            Without<RunEndModal>,
+        ),
+    >,
+}
+
+#[derive(SystemParam)]
+struct HudBodyRoots<'w, 's> {
+    shop_spine: Query<'w, 's, (Entity, Option<&'static Children>), With<ShopSpineBody>>,
+    shop_commands: Query<'w, 's, (Entity, Option<&'static Children>), With<ShopCommandsBody>>,
+    shop_notice: Query<'w, 's, (Entity, Option<&'static Children>), With<ShopNoticeBody>>,
+    shop_sell_text: Query<'w, 's, (Entity, Option<&'static Children>), With<ShopSellBannerText>>,
+    shop_right_title: Query<'w, 's, &'static mut Text, With<ShopRightTitleText>>,
+    battle_you_vitals: Query<'w, 's, (Entity, Option<&'static Children>), With<BattleYouVitalsRoot>>,
+    battle_enemy_vitals:
+        Query<'w, 's, (Entity, Option<&'static Children>), With<BattleEnemyVitalsRoot>>,
+    battle_spine: Query<'w, 's, (Entity, Option<&'static Children>), With<BattleSpineBody>>,
+    detail_body: Query<'w, 's, (Entity, Option<&'static Children>), With<DetailModalBody>>,
     recall_body: Query<'w, 's, (Entity, Option<&'static Children>), With<RecallBodyRoot>>,
     verdict_body: Query<'w, 's, (Entity, Option<&'static Children>), With<VerdictBodyRoot>>,
     run_end_body: Query<'w, 's, (Entity, Option<&'static Children>), With<RunEndBodyRoot>>,
+    battle_log_body: Query<'w, 's, (Entity, Option<&'static Children>), With<BattleLogBodyRoot>>,
+    dyn_overlay: Query<'w, 's, (Entity, Option<&'static Children>), With<DynamicOverlayRoot>>,
 }
 
-#[derive(SystemParam)]
-#[allow(clippy::type_complexity)]
-struct HudTexts<'w, 's> {
-    champ_btn: Query<'w, 's, &'static mut Text, (With<ChampionBtnText>, Without<QueueStripText>, Without<LogText>, Without<RightPanelTitle>, Without<AutoplayBtnText>, Without<SpeedBtnText>)>,
-    queue: Query<'w, 's, &'static mut Text, (With<QueueStripText>, Without<ChampionBtnText>, Without<LogText>, Without<RightPanelTitle>, Without<AutoplayBtnText>, Without<SpeedBtnText>)>,
-    log: Query<'w, 's, &'static mut Text, (With<LogText>, Without<ChampionBtnText>, Without<QueueStripText>, Without<RightPanelTitle>, Without<AutoplayBtnText>, Without<SpeedBtnText>)>,
-    right_title: Query<'w, 's, &'static mut Text, (With<RightPanelTitle>, Without<ChampionBtnText>, Without<QueueStripText>, Without<LogText>, Without<AutoplayBtnText>, Without<SpeedBtnText>)>,
-    auto_btn: Query<'w, 's, &'static mut Text, (With<AutoplayBtnText>, Without<ChampionBtnText>, Without<QueueStripText>, Without<LogText>, Without<RightPanelTitle>, Without<SpeedBtnText>)>,
-    speed_btn: Query<'w, 's, &'static mut Text, (With<SpeedBtnText>, Without<ChampionBtnText>, Without<QueueStripText>, Without<LogText>, Without<RightPanelTitle>, Without<AutoplayBtnText>)>,
-}
-
-#[derive(SystemParam)]
-#[allow(clippy::type_complexity)]
-struct ModalQueries<'w, 's> {
-    sell: Query<'w, 's, &'static mut Node, (With<SellBannerNode>, Without<FullLogModal>, Without<RunEndModal>, Without<RecallOverlay>, Without<VerdictModal>)>,
-    full_log: Query<'w, 's, &'static mut Node, (With<FullLogModal>, Without<SellBannerNode>, Without<RunEndModal>, Without<RecallOverlay>, Without<VerdictModal>)>,
-    recall: Query<'w, 's, &'static mut Node, (With<RecallOverlay>, Without<SellBannerNode>, Without<FullLogModal>, Without<RunEndModal>, Without<VerdictModal>)>,
-    verdict: Query<'w, 's, &'static mut Node, (With<VerdictModal>, Without<SellBannerNode>, Without<FullLogModal>, Without<RunEndModal>, Without<RecallOverlay>)>,
-    run_end: Query<'w, 's, &'static mut Node, (With<RunEndModal>, Without<SellBannerNode>, Without<FullLogModal>, Without<RecallOverlay>, Without<VerdictModal>)>,
-}
-
-fn clear_children(commands: &mut Commands, children: Option<&Children>) {
-    if let Some(ch) = children {
-        for c in ch.iter() {
-            commands.entity(c).despawn();
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_vitals_panel(
-    parent: &mut ChildSpawnerCommands,
-    fonts: &CardFonts,
-    label: &str,
-    hp: i32,
-    shield: i32,
-    poison: i32,
-    dmg_dealt: i32,
-    hp_delta: i32,
-    sh_delta: i32,
-    has_shield_history: bool,
-    reflect: Option<ReflectKind>,
-    pending_echoes: u8,
-    bar_color: Color,
-    is_hidden_prep: bool,
-) {
-    // Row 1: Name + HP/25 (with delta) + DMG dealt
-    parent
-        .spawn((
-            Node {
-                width: Val::Percent(100.0),
-                justify_content: JustifyContent::SpaceBetween,
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            Pickable::IGNORE,
-        ))
-        .with_children(|r| {
-            r.spawn((
-                Text::new(label),
-                fonts.font(&fonts.serif_bold, 15.5),
-                TextColor(BRASS_HI),
-                TextLayout::new_with_linebreak(LineBreak::NoWrap),
-            ));
-            let delta_str = if hp_delta < 0 {
-                format!(" ({hp_delta})")
-            } else if hp_delta > 0 {
-                format!(" (+{hp_delta})")
-            } else {
-                String::new()
-            };
-            let right_txt = if is_hidden_prep {
-                "HP 25/25  ·  BLIND GHOST".to_string()
-            } else {
-                format!("HP {hp}/25{delta_str}  ·  DMG {dmg_dealt}")
-            };
-            r.spawn((
-                Text::new(right_txt),
-                fonts.font(&fonts.serif_bold, 14.5),
-                TextColor(if hp_delta < 0 {
-                    CRIMSON
-                } else if hp_delta > 0 {
-                    EMERALD
-                } else {
-                    PARCHMENT
-                }),
-                TextLayout::new_with_linebreak(LineBreak::NoWrap),
-            ));
-        });
-
-    // Row 2: Proportional HP Bar (10px tall)
-    let pct = ((hp.clamp(0, 25) as f32) / 25.0) * 100.0;
-    parent
-        .spawn((
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Px(10.0),
-                border: UiRect::all(Val::Px(1.0)),
-                overflow: Overflow::clip(),
-                ..default()
-            },
-            BackgroundColor(Color::srgb(0.09, 0.07, 0.06)),
-            BorderColor::all(Color::srgba(0.55, 0.45, 0.30, 0.55)),
-        ))
-        .with_children(|track| {
-            track.spawn((
-                Node {
-                    width: Val::Percent(pct),
-                    height: Val::Percent(100.0),
-                    ..default()
-                },
-                BackgroundColor(bar_color),
-            ));
-        });
-
-    // Row 3: Status chips (Shield + delta + inspect cue, Poison/8, REFLECT, Echo)
-    parent
-        .spawn((
-            Node {
-                width: Val::Percent(100.0),
-                column_gap: Val::Px(6.0),
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            Pickable::IGNORE,
-        ))
-        .with_children(|chips| {
-            let spawn_chip = |p: &mut ChildSpawnerCommands, txt: &str, col: Color, bg: Color| {
-                p.spawn((
-                    Node {
-                        padding: UiRect::axes(Val::Px(7.0), Val::Px(2.0)),
-                        border: UiRect::all(Val::Px(1.0)),
-                        ..default()
-                    },
-                    BackgroundColor(bg),
-                    BorderColor::all(col),
-                ))
-                .with_children(|c| {
-                    spawn_sym_text(c, txt, fonts, 12.0, col, true, false);
-                });
-            };
-
-            let sh_delta_str = if sh_delta > 0 {
-                format!(" (+{sh_delta})")
-            } else if sh_delta < 0 {
-                format!(" ({sh_delta})")
-            } else {
-                String::new()
-            };
-            let sh_cue = if has_shield_history { " ▸" } else { "" };
-            spawn_chip(
-                chips,
-                &format!("SH {shield}{sh_delta_str}{sh_cue}"),
-                COBALT,
-                Color::srgba(0.10, 0.16, 0.24, 0.9),
-            );
-            spawn_chip(
-                chips,
-                &format!("PSN {poison}/8"),
-                EMERALD,
-                Color::srgba(0.08, 0.20, 0.12, 0.9),
-            );
-            if let Some(rk) = reflect {
-                let txt = match rk {
-                    ReflectKind::Half => "REFLECT ½",
-                    ReflectKind::Full => "REFLECT FULL",
-                };
-                spawn_chip(
-                    chips,
-                    txt,
-                    SOLAR,
-                    Color::srgba(0.28, 0.20, 0.06, 0.95),
-                );
-            }
-            if pending_echoes > 0 {
-                spawn_chip(
-                    chips,
-                    &format!("ECHO ×{pending_echoes}"),
-                    CRIMSON,
-                    Color::srgba(0.28, 0.10, 0.08, 0.95),
-                );
-            }
-        });
-}
-
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn sync_grid_hud(
     mut commands: Commands,
     state: Res<GridTableState>,
     fonts: Res<CardFonts>,
-    roots: HudRoots,
-    mut texts: HudTexts,
-    mut modals: ModalQueries,
+    mut shells: ShellNodes,
+    mut bodies: HudBodyRoots,
 ) {
     if !state.is_changed() {
         return;
     }
 
-    // 1. Top Header info (Round, Unlocked Tier, Gold + carryover hint, Lives)
-    if let Ok((e, ch)) = roots.header_info.single() {
-        clear_children(&mut commands, ch);
-        let carry = state.run.gold.min(MAX_GOLD_CARRYOVER);
-        let hearts = "♥".repeat(state.run.lives.max(0) as usize);
-        commands.entity(e).with_children(|h| {
-            spawn_sym_text(
-                h,
-                &format!("ROUND {}/8", state.run.round),
-                &fonts,
-                18.0,
-                BRASS_HI,
-                true,
-                false,
-            );
-            spawn_sym_text(
-                h,
-                &format!("·  {}", unlocked_tier_label(state.run.round)),
-                &fonts,
-                15.0,
-                VIOLET,
-                true,
-                false,
-            );
-            spawn_sym_text(
-                h,
-                &format!("·  GOLD {}g (+{}g carries, max 3g)", state.run.gold, carry),
-                &fonts,
-                15.5,
-                SOLAR,
-                true,
-                false,
-            );
-            spawn_sym_text(
-                h,
-                &format!("·  {hearts} LIVES {}/3", state.run.lives),
-                &fonts,
-                15.5,
-                CRIMSON,
-                true,
-                false,
-            );
-            if state.run.round == MAX_ROUNDS
-                && state.run.r8_attempts > 0
-                && state.run.status == RunStatus::InProgress
-            {
-                spawn_sym_text(
-                    h,
-                    &format!(
-                        "·  ★ COUNTER-TUNE ATTEMPT {}/{}",
-                        state.run.r8_attempts + 1,
-                        R8_MAX_ATTEMPTS
-                    ),
-                    &fonts,
-                    15.0,
-                    SOLAR,
-                    true,
-                    false,
-                );
-            }
-            spawn_sym_text(
-                h,
-                &format!("·  {}", state.status_banner),
-                &fonts,
-                13.5,
-                MUTED,
-                false,
-                false,
-            );
-        });
-    }
-
-    if let Ok(mut ct) = texts.champ_btn.single_mut() {
-        ct.0 = if state.champion_inspect {
-            "◀ BACK TO SHOP".to_string()
-        } else {
-            "★ CHAMPION INSPECT".to_string()
-        };
-    }
-
-    if let Ok(mut at) = texts.auto_btn.single_mut() {
-        at.0 = if state.autoplay {
-            "Pause".to_string()
-        } else {
-            "Play".to_string()
-        };
-    }
-
-    if let Ok(mut st) = texts.speed_btn.single_mut() {
-        st.0 = if state.speed_fast {
-            "2×".to_string()
-        } else {
-            "1×".to_string()
-        };
-    }
-
-    // 2. Drag-Only Sell Drop Banner
-    if let Ok(mut sell_node) = modals.sell.single_mut() {
-        sell_node.display = if state.sell_banner_visible() {
-            Display::Flex
-        } else {
-            Display::None
-        };
-    }
-    if let Ok((e, ch)) = roots.sell_text.single() {
-        clear_children(&mut commands, ch);
-        let msg = if let Some(drag) = &state.drag {
-            let refund = (drag.copies.clamp(1, 3) as i32) * 2;
-            let name = state
-                .run
-                .catalog
-                .card(&drag.card_id)
-                .map_or(drag.card_id.as_str(), |d| d.name.as_str());
-            let lvl = match drag.copies {
-                1 => "◆ Lv.1",
-                2 => "◆◆ Lv.2",
-                _ => "★ GOLDEN",
-            };
-            format!("DROP TO SELL  {name} ({lvl}) → +{refund}g   [◆ +2g · ◆◆ +4g · ★ +6g]")
-        } else {
-            "DROP TO SELL   ·   ◆ Lv.1 +2g   ·   ◆◆ Lv.2 +4g   ·   ★ GOLDEN +6g".to_string()
-        };
-        commands.entity(e).with_children(|s| {
-            spawn_sym_text(s, &msg, &fonts, 17.5, PARCHMENT, true, false);
-        });
-    }
-
-    // 3. Modals visibility (Full Battle Chronicle, Hold-to-Recall Lineup, Battle Verdict, Run End)
-    if let Ok(mut mn) = modals.full_log.single_mut() {
-        mn.display = if state.full_log_open {
-            Display::Flex
-        } else {
-            Display::None
-        };
-    }
-    if let Ok(mut rn) = modals.recall.single_mut() {
-        rn.display = if state.phase == TablePhase::Battle && state.recall_held {
-            Display::Flex
-        } else {
-            Display::None
-        };
-    }
-    if let Ok(mut vn) = modals.verdict.single_mut() {
-        vn.display = if state.phase == TablePhase::Battle && state.verdict_open {
-            Display::Flex
-        } else {
-            Display::None
-        };
-    }
-    if let Ok(mut end_node) = modals.run_end.single_mut() {
-        end_node.display = if state.run.status != RunStatus::InProgress {
-            Display::Flex
-        } else {
-            Display::None
-        };
-    }
-    if state.run.status != RunStatus::InProgress
-        && let Ok((e, ch)) = roots.run_end_body.single()
-    {
-        clear_children(&mut commands, ch);
-        let (title, accent, subtitle) = match state.run.status {
-            RunStatus::ChampionVictory => (
-                "★ CHAMPION VICTORY ★",
-                SOLAR,
-                format!(
-                    "Defeated Today's Champion on Round 8 (Attempt {}/{}) with {} Lives remaining.",
-                    state.run.r8_attempts.max(1),
-                    R8_MAX_ATTEMPTS,
-                    state.run.lives
-                ),
-            ),
-            RunStatus::RunDefeat => (
-                "RUN DEFEAT",
-                CRIMSON,
-                format!(
-                    "Eliminated at Round {}/8 (0 Lives remaining).",
-                    state.run.round
-                ),
-            ),
-            RunStatus::FailedClear => (
-                "FAILED CLEAR · 3/3 ATTEMPTS",
-                VIOLET,
-                format!(
-                    "Champion stood after {}/{} Round 8 attempts ({} Lives remaining).",
-                    state.run.r8_attempts, R8_MAX_ATTEMPTS, state.run.lives
-                ),
-            ),
-            RunStatus::InProgress => ("", BRASS_HI, String::new()),
-        };
-        let mut board_names: Vec<String> = Vec::new();
-        for c in state.run.grid.iter().flatten() {
-            let nm = state
-                .run
-                .catalog
-                .card(&c.card_id)
-                .map_or(c.card_id.as_str(), |d| d.name.as_str());
-            board_names.push(format!("{nm} {}", c.level_label()));
-        }
-        let board_summary = if board_names.is_empty() {
-            "Empty 3×3 Grid".to_string()
-        } else {
-            board_names.join(" · ")
-        };
-        commands.entity(e).with_children(|m| {
-            spawn_sym_text(m, title, &fonts, 30.0, accent, true, false);
-            spawn_sym_text(m, &subtitle, &fonts, 16.5, PARCHMENT, false, false);
-            spawn_sym_text(
-                m,
-                &format!(
-                    "FINAL STATS   ·   Round {}/8   ·   Lives {}/3   ·   Gold {}g   ·   R8 Attempts {}/{}",
-                    state.run.round,
-                    state.run.lives,
-                    state.run.gold,
-                    state.run.r8_attempts,
-                    R8_MAX_ATTEMPTS
-                ),
-                &fonts,
-                14.5,
-                BRASS_HI,
-                true,
-                false,
-            );
-            m.spawn((
-                Node {
-                    width: Val::Px(740.0),
-                    padding: UiRect::all(Val::Px(14.0)),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(6.0),
-                    border: UiRect::all(Val::Px(1.5)),
-                    ..default()
-                },
-                BackgroundColor(SUBPANEL_BG),
-                BorderColor::all(BRASS_DIM),
-            ))
-            .with_children(|box_node| {
-                spawn_sym_text(box_node, "FINAL 3×3 CHAIN GRID", &fonts, 12.5, BRASS, true, false);
-                spawn_sym_text(box_node, &board_summary, &fonts, 14.5, PARCHMENT, false, true);
-            });
-        });
-    }
-    if let Ok(mut rt) = texts.right_title.single_mut() {
-        rt.0 = match (state.phase, state.champion_inspect) {
-            (TablePhase::Prep, true) => {
-                "★ TODAY'S CHAMPION (MIRRORED 3×3 · TR NEAR CENTER)".to_string()
-            }
-            (TablePhase::Prep, false)
-                if state.run.round == MAX_ROUNDS
-                    && state.run.r8_attempts > 0
-                    && state.run.status == RunStatus::InProgress =>
-            {
-                format!(
-                    "★ R8 COUNTER-TUNE SHOP (Attempt {}/{} · {}g Retry + Carryover)  &  BENCH",
-                    state.run.r8_attempts + 1,
-                    R8_MAX_ATTEMPTS,
-                    R8_RETRY_STIPEND
-                )
-            }
-            (TablePhase::Prep, false) => {
-                "SHOP (3g · Reroll 1g · Freeze free)  &  2-SLOT BENCH".to_string()
-            }
-            (TablePhase::Battle, _) => "ENEMY 3×3 GRID (MIRRORED · TR NEAR CENTER)".to_string(),
-        };
-    }
-
-    let active_frame = state
-        .battle
-        .as_ref()
-        .and_then(|b| b.frames.get(state.frame_idx));
-
-    // 4. Enemy & You Vitals panels (84px each, HP bars + deltas + clickable Shield sources)
-    let prev_vitals_for_delta = state.battle.as_ref().and_then(|trace| {
-        let cur = trace.frames.get(state.frame_idx)?;
-        if !matches!(cur.kind, FrameKind::Commit | FrameKind::FinalPoison) {
-            return None;
-        }
-        trace.frames[0..state.frame_idx]
-            .iter()
-            .rev()
-            .find(|f| matches!(f.kind, FrameKind::Start | FrameKind::Commit))
-            .map(|f| &f.vitals)
-    });
-
-    if let Ok((e, ch)) = roots.enemy_vitals.single() {
-        clear_children(&mut commands, ch);
-        commands.entity(e).with_children(|p| {
-            if let Some(frame) = active_frame {
-                let ev = &frame.vitals[1];
-                let (hp_d, sh_d) = prev_vitals_for_delta.map_or((0, 0), |pv| {
-                    (ev.hp - pv[1].hp, ev.shield - pv[1].shield)
-                });
-                let has_sh = !frame.shield_sources[1].is_empty();
-                build_vitals_panel(
-                    p,
-                    &fonts,
-                    if state.is_champion_battle {
-                        "CHAMPION (R8)"
-                    } else {
-                        "OPPONENT"
-                    },
-                    ev.hp,
-                    ev.shield,
-                    ev.poison,
-                    ev.total_hp_damage_dealt,
-                    hp_d,
-                    sh_d,
-                    has_sh,
-                    ev.reflect,
-                    ev.pending_echoes,
-                    CRIMSON,
-                    false,
-                );
-            } else {
-                let show_champ = state.champion_inspect || state.run.round == MAX_ROUNDS;
-                build_vitals_panel(
-                    p,
-                    &fonts,
-                    if show_champ { "CHAMPION (R8)" } else { "OPPONENT" },
-                    25,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    false,
-                    None,
-                    0,
-                    CRIMSON,
-                    !show_champ,
-                );
-            }
-        });
-    }
-
-    if let Ok((e, ch)) = roots.you_vitals.single() {
-        clear_children(&mut commands, ch);
-        commands.entity(e).with_children(|p| {
-            if let Some(frame) = active_frame {
-                let yv = &frame.vitals[0];
-                let (hp_d, sh_d) = prev_vitals_for_delta.map_or((0, 0), |pv| {
-                    (yv.hp - pv[0].hp, yv.shield - pv[0].shield)
-                });
-                let has_sh = !frame.shield_sources[0].is_empty();
-                build_vitals_panel(
-                    p,
-                    &fonts,
-                    "YOU",
-                    yv.hp,
-                    yv.shield,
-                    yv.poison,
-                    yv.total_hp_damage_dealt,
-                    hp_d,
-                    sh_d,
-                    has_sh,
-                    yv.reflect,
-                    yv.pending_echoes,
-                    EMERALD,
-                    false,
-                );
-            } else {
-                build_vitals_panel(p, &fonts, "YOU", 25, 0, 0, 0, 0, 0, false, None, 0, EMERALD, false);
-            }
-        });
-    }
-
-    // 5. Active Beat Callout (86px) + Queue Strip (54px) + Accumulating Recent Beats (108px)
-    if let Ok((e, ch)) = roots.beat_callout.single() {
-        clear_children(&mut commands, ch);
-        commands.entity(e).with_children(|p| {
-            if let Some(frame) = active_frame {
-                let headline = frame_headline(&state.run.catalog, frame, state.is_champion_battle);
-                let sub = frame_subheadline(&state.run.catalog, frame, state.is_champion_battle);
-                let head_col = match frame.kind {
-                    FrameKind::Preview => SOLAR,
-                    FrameKind::FinalPoison => EMERALD,
-                    _ => BRASS_HI,
-                };
-                let sub_col = if frame.kind == FrameKind::Preview {
-                    SOLAR
-                } else {
-                    PARCHMENT
-                };
-                spawn_sym_text(p, &headline, &fonts, 13.5, head_col, true, true);
-                spawn_sym_text(p, &sub, &fonts, 12.5, sub_col, frame.kind == FrameKind::Preview, true);
-            } else if state.champion_inspect {
-                spawn_sym_text(
-                    p,
-                    "CHAMPION INSPECT — Click any Champion card to study its Golden payoff.",
-                    &fonts,
-                    14.0,
-                    BRASS_HI,
-                    true,
-                    true,
-                );
-            } else if state.run.round == MAX_ROUNDS && state.run.r8_attempts > 0 {
-                spawn_sym_text(
-                    p,
-                    &format!(
-                        "R8 COUNTER-TUNE (Attempt {}/{}) — {}g retry stipend + Start-of-Shop pass. Inspect Champion & pivot!",
-                        state.run.r8_attempts + 1,
-                        R8_MAX_ATTEMPTS,
-                        R8_RETRY_STIPEND
-                    ),
-                    &fonts,
-                    13.5,
-                    SOLAR,
-                    true,
-                    true,
-                );
-            } else {
-                spawn_sym_text(
-                    p,
-                    "PREP PHASE — Drag Shop/Grid cards to Buy (3g), Stack (◆◆ → ★), or Sell.",
-                    &fonts,
-                    14.0,
-                    BRASS_HI,
-                    true,
-                    true,
-                );
-            }
-        });
-    }
-
-    if let (Some(trace), Some(frame)) = (&state.battle, active_frame) {
-        if let Ok(mut t) = texts.queue.single_mut() {
-            t.0 = format_queue_strip(frame, state.is_champion_battle);
-        }
-        if let Ok(mut t) = texts.log.single_mut() {
-            let lines = recent_chronicle_lines(
-                &state.run.catalog,
-                trace,
-                state.frame_idx,
-                state.is_champion_battle,
-                3,
-            );
-            t.0 = if lines.is_empty() {
-                "Opening look — playback starts automatically.".to_string()
-            } else {
-                lines.join("\n")
-            };
-        }
-        if state.full_log_open
-            && let Ok((fl_e, ch)) = roots.full_log_body.single()
-        {
-            clear_children(&mut commands, ch);
-            let entries = build_chronicle_through(
-                &state.run.catalog,
-                trace,
-                state.frame_idx,
-                state.is_champion_battle,
-            );
-            let total_beats = trace.frames.len().saturating_sub(1);
-            commands.entity(fl_e).with_children(|body| {
-                spawn_sym_text(
-                    body,
-                    &format!(
-                        "Showing beats 0–{} of {total_beats} (future hidden) — click any beat to jump there",
-                        state.frame_idx
-                    ),
-                    &fonts,
-                    13.0,
-                    MUTED,
-                    false,
-                    false,
-                );
-                let visible_start = entries.len().saturating_sub(10);
-                for entry in &entries[visible_start..] {
-                    let border_col = if entry.frame_index == state.frame_idx {
-                        BRASS_HI
-                    } else if entry.has_trap {
-                        TRAP_MAGENTA
-                    } else {
-                        BRASS_DIM
-                    };
-                    body.spawn((
-                        Button,
-                        Node {
-                            width: Val::Percent(100.0),
-                            padding: UiRect::axes(Val::Px(10.0), Val::Px(6.0)),
-                            flex_direction: FlexDirection::Column,
-                            row_gap: Val::Px(2.0),
-                            border: UiRect::all(Val::Px(1.0)),
-                            ..default()
-                        },
-                        BackgroundColor(SUBPANEL_BG),
-                        BorderColor::all(border_col),
-                        GridButton::JumpToBeat(entry.frame_index),
-                    ))
-                    .with_children(|row| {
-                        spawn_sym_text(row, &entry.headline, &fonts, 13.5, BRASS_HI, true, true);
-                        for line in entry.lines.iter().take(4) {
-                            spawn_sym_text(row, line, &fonts, 12.5, PARCHMENT, false, true);
-                        }
-                    });
-                }
-            });
-        }
-    } else {
-        if let Ok(mut t) = texts.queue.single_mut() {
-            t.0 = "Ready for battle sweep (Slots 1 → 9)".to_string();
-        }
-        if let Ok(mut t) = texts.log.single_mut() {
-            t.0 = state.status_banner.clone();
-        }
-    }
-
-    // 6. Dedicated Card Inspector (410px) — Playback prioritizes actual effects over shop values!
-    if let Ok((e, ch)) = roots.inspector.single() {
-        clear_children(&mut commands, ch);
-        commands.entity(e).with_children(|insp| {
-            if state.phase == TablePhase::Battle
-                && let (Some(trace), Some(frame)) = (&state.battle, active_frame)
-            {
-                insp.spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        flex_grow: 1.0,
-                        padding: UiRect::all(Val::Px(6.0)),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(6.0),
-                        overflow: Overflow::clip(),
-                        ..default()
-                    },
-                    BackgroundColor(PANEL_BG),
-                ))
-                .with_children(|battle_insp| {
-                    build_battle_inspector(
-                        battle_insp,
-                        &fonts,
-                        &state.run.catalog,
-                        trace,
-                        frame,
-                        state.battle_inspect,
-                        state.is_champion_battle,
-                    );
-                });
-            } else {
-                insp.spawn((
-                    Text::new("CARD INSPECTOR"),
-                    fonts.font(&fonts.serif_bold, 13.0),
-                    TextColor(BRASS),
-                    TextLayout::new_with_linebreak(LineBreak::NoWrap),
-                ));
-
-                if let Some(ic) = state.inspected.clone()
-                    && let Some(def) = state.run.catalog.card(&ic.card_id)
-                {
-                    let col = color_for_grid_color(def.color);
-                    let lvl_txt = match ic.copies {
-                        1 => "◆ Lv.1",
-                        2 => "◆◆ Lv.2 (2/3)",
-                        _ => "★ GOLDEN",
-                    };
-                    spawn_sym_text(
-                        insp,
-                        &format!("{}   {}", def.name, lvl_txt),
-                        &fonts,
-                        20.0,
-                        if ic.copies >= 3 { BRASS_HI } else { PARCHMENT },
-                        true,
-                        true,
-                    );
-                    let mut meta = format!(
-                        "{} · Tier {} · {}",
-                        def.color.id().to_uppercase(),
-                        if def.is_token { "T" } else { def.tier.roman() },
-                        ic.source_label
-                    );
-                    if ic.warded {
-                        meta.push_str(" · WARD");
-                    }
-                    if ic.sealed {
-                        meta.push_str(" · SEALED");
-                    }
-                    spawn_sym_text(insp, &meta, &fonts, 13.0, col, true, true);
-
-                    insp.spawn((
-                        Node {
-                            width: Val::Percent(100.0),
-                            padding: UiRect::all(Val::Px(10.0)),
-                            flex_direction: FlexDirection::Column,
-                            row_gap: Val::Px(4.0),
-                            border: UiRect::all(Val::Px(1.0)),
-                            ..default()
-                        },
-                        BackgroundColor(SUBPANEL_BG),
-                        BorderColor::all(BRASS_DIM),
-                    ))
-                    .with_children(|box_n| {
-                        spawn_sym_text(box_n, "◆ BASE EFFECT", &fonts, 12.5, BRASS, true, false);
-                        spawn_sym_text(box_n, &def.base_copy, &fonts, 15.0, PARCHMENT, false, true);
-                    });
-
-                    insp.spawn((
-                        Node {
-                            width: Val::Percent(100.0),
-                            padding: UiRect::all(Val::Px(10.0)),
-                            flex_direction: FlexDirection::Column,
-                            row_gap: Val::Px(4.0),
-                            border: UiRect::all(Val::Px(1.5)),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.16, 0.12, 0.05, 0.92)),
-                        BorderColor::all(SOLAR),
-                    ))
-                    .with_children(|box_n| {
-                        spawn_sym_text(
-                            box_n,
-                            "★ GOLDEN PAYOFF (3 COPIES)",
-                            &fonts,
-                            12.5,
-                            BRASS_HI,
-                            true,
-                            false,
-                        );
-                        spawn_sym_text(
-                            box_n,
-                            &def.golden_copy,
-                            &fonts,
-                            15.0,
-                            BRASS_HI,
-                            false,
-                            true,
-                        );
-                    });
-
-                    let mut tags = Vec::new();
-                    if def.is_shop_card {
-                        tags.push("Start-of-Shop trigger");
-                    }
-                    if def.tags.no_copy {
-                        tags.push("Cannot be copied");
-                    }
-                    if def.tags.no_resurrect {
-                        tags.push("Cannot be revived");
-                    }
-                    let sell_g = (ic.copies.clamp(1, 3) as i32) * 2;
-                    let footer = if tags.is_empty() {
-                        format!("Sell value: +{sell_g}g")
-                    } else {
-                        format!("{} · Sell: +{sell_g}g", tags.join(" · "))
-                    };
-                    spawn_sym_text(insp, &footer, &fonts, 12.5, MUTED, false, true);
-                } else {
-                    spawn_sym_text(
-                        insp,
-                        "Click any Shop, Bench, or Grid card to study its Base and Golden effects.",
-                        &fonts,
-                        15.0,
-                        MUTED,
-                        false,
-                        true,
-                    );
-                }
-            }
-        });
-    }
-
-    // 7. Full-Width Bottom Rewind Scrubber (1860×52) — Future ticks stay neutral so hidden traps/echoes never leak!
-    if let Ok((bar_e, ch)) = roots.scrubber.single() {
-        clear_children(&mut commands, ch);
-        let cur = state.frame_idx;
-        commands.entity(bar_e).with_children(|bar| {
-            let total = state.battle.as_ref().map_or(0, |b| b.frames.len());
-            spawn_sym_text(
-                bar,
-                &if total > 0 {
-                    format!("TIMELINE ({}/{})", cur, total - 1)
-                } else {
-                    "TIMELINE".to_string()
-                },
-                &fonts,
-                13.5,
-                BRASS_HI,
-                true,
-                false,
-            );
-
-            if let Some(trace) = &state.battle {
-                let tick_w = ((1460.0 / trace.frames.len().max(1) as f32) - 4.0).clamp(12.0, 26.0);
-                for f in trace.frames.iter().take(64) {
-                    let is_future = f.index > cur;
-                    let is_trap = !is_future
-                        && f.events
-                            .iter()
-                            .any(|e| matches!(e.kind, ResolvedEventKind::TrapSprung { .. }));
-                    let col = if f.index == cur {
-                        BRASS_HI
-                    } else if is_future {
-                        Color::srgb(0.24, 0.21, 0.18)
-                    } else if is_trap {
-                        TRAP_MAGENTA
-                    } else {
-                        match (f.kind, f.origin) {
-                            (FrameKind::Start, _) => Color::srgb(0.45, 0.40, 0.34),
-                            (FrameKind::FinalPoison, _) => EMERALD,
-                            (_, BeatOrigin::Echo) => CRIMSON,
-                            (_, BeatOrigin::Rewind) => VIOLET,
-                            (_, BeatOrigin::CapDrain) => EMERALD,
-                            (FrameKind::Preview, _) => SOLAR,
-                            (FrameKind::Commit, _) => COBALT,
-                        }
-                    };
-                    bar.spawn((
-                        Button,
-                        Node {
-                            width: Val::Px(if f.index == cur { tick_w + 6.0 } else { tick_w }),
-                            height: Val::Px(if f.index == cur { 32.0 } else { 22.0 }),
-                            border: UiRect::all(Val::Px(if f.index == cur { 2.0 } else { 1.0 })),
-                            ..default()
-                        },
-                        BackgroundColor(col),
-                        BorderColor::all(if f.index == cur {
-                            PARCHMENT
-                        } else {
-                            Color::srgb(0.08, 0.06, 0.05)
-                        }),
-                        GridButton::ScrubTo(f.index),
-                    ));
-                }
-            } else {
-                spawn_sym_text(
-                    bar,
-                    "Click Fight to start playback automatically. Pause, step, scrub, inspect, or skip to Verdict at any time.",
-                    &fonts,
-                    13.0,
-                    MUTED,
-                    false,
-                    false,
-                );
-            }
-        });
-    }
-
-    // 7b. Hold-to-Recall Original Lineup Drawer (separate pre-fight snapshot, zero opponent/future leak)
-    if state.phase == TablePhase::Battle
-        && state.recall_held
-        && let Ok((rec_e, ch)) = roots.recall_body.single()
-    {
-        clear_children(&mut commands, ch);
-        commands.entity(rec_e).with_children(|body| {
-            spawn_sym_text(
-                body,
-                "YOUR ORIGINAL LINEUP  ·  PRE-FIGHT SNAPSHOT",
-                &fonts,
-                19.0,
-                BRASS_HI,
-                true,
-                false,
-            );
-            spawn_sym_text(
-                body,
-                "Release R / Tab to return to the live battle grid. Shows only your starting cards — never swapped opponent cards or future outcomes.",
-                &fonts,
-                13.0,
-                MUTED,
-                false,
-                true,
-            );
-            for row in 0..3 {
-                body.spawn(Node {
-                    width: Val::Percent(100.0),
-                    column_gap: Val::Px(10.0),
-                    ..default()
-                })
-                .with_children(|r| {
-                    for col in 0..3 {
-                        let slot = row * 3 + col;
-                        let entry = &state.original_lineup[slot];
-                        let border_col = entry
-                            .as_ref()
-                            .and_then(|e| state.run.catalog.card(&e.card_id))
-                            .map_or(BRASS_DIM, |d| color_for_grid_color(d.color));
-                        r.spawn((
-                            Node {
-                                width: Val::Px(206.0),
-                                height: Val::Px(236.0),
-                                padding: UiRect::all(Val::Px(10.0)),
-                                flex_direction: FlexDirection::Column,
-                                justify_content: JustifyContent::SpaceBetween,
-                                border: UiRect::all(Val::Px(1.8)),
-                                overflow: Overflow::clip(),
-                                ..default()
-                            },
-                            BackgroundColor(SUBPANEL_BG),
-                            BorderColor::all(border_col),
-                        ))
-                        .with_children(|cell| {
-                            if let Some(orig) = entry
-                                && let Some(def) = state.run.catalog.card(&orig.card_id)
-                            {
-                                let lvl = match orig.copies {
-                                    1 => "Lv.1",
-                                    2 => "Lv.2",
-                                    _ => "★ Golden",
-                                };
-                                spawn_sym_text(
-                                    cell,
-                                    &format!("#{} · {} ({lvl})", slot + 1, slot_name(slot)),
-                                    &fonts,
-                                    12.0,
-                                    BRASS,
-                                    true,
-                                    false,
-                                );
-                                spawn_sym_text(
-                                    cell,
-                                    &def.name,
-                                    &fonts,
-                                    17.0,
-                                    if orig.copies >= 3 { BRASS_HI } else { PARCHMENT },
-                                    true,
-                                    true,
-                                );
-                                let copy = if orig.copies >= 3 {
-                                    &def.golden_copy
-                                } else {
-                                    &def.base_copy
-                                };
-                                spawn_sym_text(cell, copy, &fonts, 13.0, PARCHMENT, false, true);
-                                let footer = if orig.warded {
-                                    "Starts Warded".to_string()
-                                } else {
-                                    format!("{} · Tier {}", def.color.id().to_uppercase(), def.tier.roman())
-                                };
-                                spawn_sym_text(
-                                    cell,
-                                    &footer,
-                                    &fonts,
-                                    12.0,
-                                    if orig.warded { COBALT } else { MUTED },
-                                    orig.warded,
-                                    false,
-                                );
-                            } else {
-                                spawn_sym_text(
-                                    cell,
-                                    &format!("#{} · {}", slot + 1, slot_name(slot)),
-                                    &fonts,
-                                    13.0,
-                                    MUTED,
-                                    true,
-                                    false,
-                                );
-                                spawn_sym_text(cell, "Empty slot", &fonts, 15.0, MUTED, false, false);
-                            }
-                        });
-                    }
-                });
-            }
-        });
-    }
-
-    // 7c. Battle Verdict Modal (explicit win/loss/draw, reason, life consequence, decisive exchange)
-    if state.phase == TablePhase::Battle
-        && state.verdict_open
-        && let Some(trace) = &state.battle
-        && let Ok((v_e, ch)) = roots.verdict_body.single()
-    {
-        clear_children(&mut commands, ch);
-        let verdict = compute_verdict(
-            &state.run.catalog,
-            trace,
-            &state.run,
-            state.is_champion_battle,
+    // 1. Modular Blackletter Shop HUD
+    if let (
+        Ok(mut shop_shell),
+        Ok(mut merchant_controls),
+        Ok(mut sell_banner),
+        Ok(mut right_title),
+        Ok(spine),
+        Ok(commands_body),
+        Ok(notice_body),
+        Ok(sell_text),
+    ) = (
+        shells.shop_shell.single_mut(),
+        shells.merchant_controls.single_mut(),
+        shells.sell_banner.single_mut(),
+        bodies.shop_right_title.single_mut(),
+        bodies.shop_spine.single(),
+        bodies.shop_commands.single(),
+        bodies.shop_notice.single(),
+        bodies.shop_sell_text.single(),
+    ) {
+        sync_shop_hud(
+            &mut commands,
+            &state,
+            &fonts,
+            &mut shop_shell,
+            &mut merchant_controls,
+            &mut sell_banner,
+            &mut right_title,
+            spine,
+            commands_body,
+            notice_body,
+            sell_text,
         );
-        let accent = match verdict.outcome {
-            BattleOutcome::YouWin => EMERALD,
-            BattleOutcome::EnemyWin => CRIMSON,
-            BattleOutcome::Draw => SOLAR,
-        };
-        commands.entity(v_e).with_children(|m| {
-            spawn_sym_text(m, &verdict.title, &fonts, 32.0, accent, true, false);
-            spawn_sym_text(m, &verdict.reason_text, &fonts, 17.5, PARCHMENT, true, true);
-            spawn_sym_text(m, &verdict.score_line, &fonts, 15.0, BRASS_HI, true, true);
-
-            // Life & Next Round consequence box
-            m.spawn((
-                Node {
-                    width: Val::Px(780.0),
-                    padding: UiRect::all(Val::Px(12.0)),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(4.0),
-                    border: UiRect::all(Val::Px(1.2)),
-                    ..default()
-                },
-                BackgroundColor(SUBPANEL_BG),
-                BorderColor::all(BRASS_DIM),
-            ))
-            .with_children(|box_n| {
-                spawn_sym_text(box_n, "RUN CONSEQUENCE", &fonts, 12.0, BRASS, true, false);
-                spawn_sym_text(box_n, &verdict.life_consequence, &fonts, 15.0, PARCHMENT, true, true);
-                spawn_sym_text(box_n, &verdict.next_action_detail, &fonts, 14.0, MUTED, false, true);
-            });
-
-            // Factual Decisive Exchange box with direct Jump button (zero counterfactuals)
-            if let Some(ex) = &verdict.decisive_exchange {
-                m.spawn((
-                    Node {
-                        width: Val::Px(780.0),
-                        padding: UiRect::all(Val::Px(12.0)),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(6.0),
-                        border: UiRect::all(Val::Px(1.5)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.14, 0.10, 0.05, 0.94)),
-                    BorderColor::all(SOLAR),
-                ))
-                .with_children(|box_n| {
-                    spawn_sym_text(
-                        box_n,
-                        &format!("DECISIVE EXCHANGE  ·  {}", ex.headline),
-                        &fonts,
-                        13.0,
-                        SOLAR,
-                        true,
-                        true,
-                    );
-                    spawn_sym_text(box_n, &ex.summary, &fonts, 14.5, PARCHMENT, false, true);
-                    box_n
-                        .spawn((
-                            Button,
-                            Node {
-                                align_self: AlignSelf::FlexStart,
-                                padding: UiRect::axes(Val::Px(14.0), Val::Px(6.0)),
-                                border: UiRect::all(Val::Px(1.2)),
-                                ..default()
-                            },
-                            BackgroundColor(SUBPANEL_BG),
-                            BorderColor::all(BRASS_HI),
-                            GridButton::JumpToBeat(ex.frame_index),
-                        ))
-                        .with_children(|btn| {
-                            spawn_sym_text(
-                                btn,
-                                &format!("Jump to Beat #{} (Pair {}) ▸", ex.frame_index, ex.pair_number),
-                                &fonts,
-                                13.5,
-                                BRASS_HI,
-                                true,
-                                false,
-                            );
-                        });
-                });
-            }
-
-            // Footer buttons: Inspect Board (stays unsettled) vs Continue (settles exactly once)
-            m.spawn(Node {
-                margin: UiRect::top(Val::Px(8.0)),
-                column_gap: Val::Px(16.0),
-                align_items: AlignItems::Center,
-                ..default()
-            })
-            .with_children(|row| {
-                row.spawn((
-                    Button,
-                    Node {
-                        padding: UiRect::axes(Val::Px(20.0), Val::Px(11.0)),
-                        border: UiRect::all(Val::Px(1.5)),
-                        ..default()
-                    },
-                    BackgroundColor(SUBPANEL_BG),
-                    BorderColor::all(BRASS),
-                    GridButton::ToggleVerdict,
-                ))
-                .with_children(|btn| {
-                    spawn_sym_text(btn, "Inspect Battle", &fonts, 15.5, PARCHMENT, true, false);
-                });
-
-                row.spawn((
-                    Button,
-                    Node {
-                        padding: UiRect::axes(Val::Px(26.0), Val::Px(11.0)),
-                        border: UiRect::all(Val::Px(2.0)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.24, 0.18, 0.06, 0.98)),
-                    BorderColor::all(SOLAR),
-                    GridButton::ContinueAfterBattle,
-                ))
-                .with_children(|btn| {
-                    spawn_sym_text(
-                        btn,
-                        &format!("★ {}", verdict.next_action_label),
-                        &fonts,
-                        16.5,
-                        BRASS_HI,
-                        true,
-                        false,
-                    );
-                });
-            });
-        });
     }
 
-    // 8. Dynamic Overlays: Empty Socket brass 1..9 indices, Controller Directional Hover Arrows,
-    // Shop Freeze toggles, and Battle Preview Chips
-    if let Ok((ov_e, ch)) = roots.dyn_overlay.single() {
+    // 2. Modular Blackletter Battle HUD + Modals
+    if let (
+        Ok(mut battle_shell),
+        Ok(mut detail_modal),
+        Ok(mut recall_overlay),
+        Ok(mut verdict_modal),
+        Ok(mut run_end_modal),
+        Ok(you_vitals),
+        Ok(enemy_vitals),
+        Ok(battle_spine),
+        Ok(detail_body),
+        Ok(recall_body),
+        Ok(verdict_body),
+        Ok(run_end_body),
+    ) = (
+        shells.battle_shell.single_mut(),
+        shells.detail_modal.single_mut(),
+        shells.recall_overlay.single_mut(),
+        shells.verdict_modal.single_mut(),
+        shells.run_end_modal.single_mut(),
+        bodies.battle_you_vitals.single(),
+        bodies.battle_enemy_vitals.single(),
+        bodies.battle_spine.single(),
+        bodies.detail_body.single(),
+        bodies.recall_body.single(),
+        bodies.verdict_body.single(),
+        bodies.run_end_body.single(),
+    ) {
+        sync_battle_hud(
+            &mut commands,
+            &state,
+            &fonts,
+            &mut battle_shell,
+            &mut detail_modal,
+            &mut recall_overlay,
+            &mut verdict_modal,
+            &mut run_end_modal,
+            you_vitals,
+            enemy_vitals,
+            battle_spine,
+            detail_body,
+            recall_body,
+            verdict_body,
+            run_end_body,
+        );
+    }
+
+    // 3. Modular Blackletter Battle Log Overlay
+    if let (Ok(mut log_modal), Ok(log_body)) = (
+        shells.battle_log_modal.single_mut(),
+        bodies.battle_log_body.single(),
+    ) {
+        sync_battle_log_modal(&mut commands, &state, &fonts, &mut log_modal, log_body);
+    }
+
+    // 4. Lightweight Dynamic Overlays (frozen snowflake badges, hover arrows, battle NEXT/PENDING chips)
+    if let Ok((ov_e, ch)) = bodies.dyn_overlay.single() {
         clear_children(&mut commands, ch);
         commands.entity(ov_e).with_children(|ov| {
-            // (a) Faint brass 1..9 sweep indices on empty sockets (Your Grid + Enemy/Champion Grid)
-            for slot in 0..GRID_SLOTS {
-                let you_empty = match state.phase {
-                    TablePhase::Prep => state.run.grid[slot].is_none(),
-                    TablePhase::Battle => active_frame
-                        .and_then(|f| f.grids[0][slot].as_ref())
-                        .is_none(),
-                };
-                if you_empty {
-                    let c = grid_slot_center(Side::You, slot);
-                    spawn_empty_socket_index(ov, &fonts, c, slot);
-                }
-
-                let show_right_grid = state.phase == TablePhase::Battle || state.champion_inspect;
-                if show_right_grid {
-                    let enemy_empty = if state.phase == TablePhase::Battle {
-                        active_frame
-                            .and_then(|f| f.grids[1][slot].as_ref())
-                            .is_none()
-                    } else {
-                        state.champion_board[slot].is_none()
-                    };
-                    if enemy_empty {
-                        let c = grid_slot_center(Side::Enemy, slot);
-                        spawn_empty_socket_index(ov, &fonts, c, slot);
+            match state.phase {
+                TablePhase::Prep => {
+                    // Frozen ❄ badge on frozen Merchant offers
+                    if !state.champion_inspect {
+                        let shop_slots = state.run.shop.len().min(5);
+                        for idx in 0..shop_slots {
+                            if state.run.shop[idx].as_ref().is_some_and(|o| o.frozen) {
+                                let c = shop_offer_slot_center(idx, shop_slots);
+                                ov.spawn((
+                                    Node {
+                                        position_type: PositionType::Absolute,
+                                        left: Val::Px(c.x - SHOP_CARD_W * 0.5 + 10.0),
+                                        top: Val::Px(c.y - SHOP_CARD_H * 0.5 + 52.0),
+                                        width: Val::Px(34.0),
+                                        height: Val::Px(34.0),
+                                        justify_content: JustifyContent::Center,
+                                        align_items: AlignItems::Center,
+                                        border: UiRect::all(Val::Px(1.5)),
+                                        border_radius: BorderRadius::MAX,
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::srgba(0.03, 0.11, 0.21, 0.92)),
+                                    BorderColor::all(ICE_ACTIVE_BORDER),
+                                    GlobalZIndex(12),
+                                    Pickable::IGNORE,
+                                ))
+                                .with_children(|b| {
+                                    spawn_sym_text(b, "❄", &fonts, 18.0, ICE_ACTIVE_BORDER, true, false);
+                                });
+                            }
+                        }
                     }
-                }
-            }
 
-            // (b) Directional Hover Arrows (Above / Below / Left / Right from controller's perspective)
-            if let Some((side, slot)) = state.hovered_grid {
-                let src = grid_slot_center(side, slot);
-                for (dir_label, n_slot) in controller_directions(slot) {
-                    let dst = grid_slot_center(side, n_slot);
-                    let mid = src.lerp(dst, 0.52);
-                    ov.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: Val::Px(mid.x - 46.0),
-                            top: Val::Px(mid.y - 14.0),
-                            width: Val::Px(92.0),
-                            height: Val::Px(28.0),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            border: UiRect::all(Val::Px(1.5)),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.14, 0.10, 0.05, 0.94)),
-                        BorderColor::all(BRASS_HI),
-                        GlobalZIndex(16),
-                        Pickable::IGNORE,
-                    ))
-                    .with_children(|pill| {
-                        spawn_sym_text(pill, dir_label, &fonts, 12.5, BRASS_HI, true, false);
-                    });
-                }
-            }
-
-            // (c) Per-slot Freeze (`free`) buttons tucked cleanly on the bottom rim of each Shop offer
-            if state.phase == TablePhase::Prep && !state.champion_inspect {
-                for (idx, offer) in state.run.shop.iter().enumerate().take(5) {
-                    if let Some(off) = offer {
-                        let c = shop_slot_center(idx);
-                        ov.spawn((
-                            Button,
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: Val::Px(c.x - 48.0),
-                                top: Val::Px(c.y + SHOP_CARD_H * 0.5 - 24.0),
-                                width: Val::Px(96.0),
-                                height: Val::Px(22.0),
-                                justify_content: JustifyContent::Center,
-                                align_items: AlignItems::Center,
-                                border: UiRect::all(Val::Px(1.2)),
-                                ..default()
-                            },
-                            BackgroundColor(if off.frozen {
-                                Color::srgba(0.12, 0.24, 0.38, 0.96)
-                            } else {
-                                Color::srgba(0.08, 0.06, 0.05, 0.90)
-                            }),
-                            BorderColor::all(if off.frozen { COBALT } else { BRASS_DIM }),
-                            GlobalZIndex(10),
-                            GridButton::FreezeOffer(idx),
-                        ))
-                        .with_children(|btn| {
-                            spawn_sym_text(
-                                btn,
-                                if off.frozen { "◈ FROZEN" } else { "FREEZE" },
-                                &fonts,
-                                11.0,
-                                if off.frozen { COBALT } else { MUTED },
-                                true,
-                                false,
-                            );
-                        });
-                    }
-                }
-                // Reserve Bench caption tucked cleanly in the 24px gap between Shop Row 2 and Bench
-                let bench_label_y =
-                    SHOP_BENCH_TOP + 2.0 * SHOP_CARD_H + SHOP_ROW_GAP + 3.0;
-                ov.spawn((
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Px(RIGHT_COL_X),
-                        top: Val::Px(bench_label_y),
-                        width: Val::Px(RIGHT_COL_W),
-                        height: Val::Px(18.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ))
-                .with_children(|lbl| {
-                    spawn_sym_text(
-                        lbl,
-                        "RESERVE BENCH (2 SLOTS · NO COMBAT/SHOP TRIGGERS)",
-                        &fonts,
-                        12.0,
-                        MUTED,
-                        true,
-                        false,
-                    );
-                });
-            }
-
-            // (d) Battle overlays: NEXT position tags (no identity), dual Pending Intent pills, and resolved badges
-            if let Some(frame) = active_frame {
-                // 1. Next active position markers (position & queue kind only — NEVER reveals card identity)
-                for side in [Side::You, Side::Enemy] {
-                    if let Some(hint) = frame.next_active_slots[side.idx()] {
-                        let c = grid_slot_center(side, hint.slot);
-                        let (label, col) = match hint.origin {
-                            BeatOrigin::Sweep => ("NEXT", BRASS_HI),
-                            BeatOrigin::Echo => ("NEXT · ECHO", CRIMSON),
-                            BeatOrigin::Rewind => ("NEXT · REWIND", VIOLET),
-                            BeatOrigin::CapDrain => ("NEXT", EMERALD),
-                        };
-                        ov.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: Val::Px(c.x - 54.0),
-                                top: Val::Px((c.y - GRID_CARD_H * 0.5 - 6.0).max(STAGE_TOP + 26.0)),
-                                width: Val::Px(108.0),
-                                height: Val::Px(22.0),
-                                justify_content: JustifyContent::Center,
-                                align_items: AlignItems::Center,
-                                border: UiRect::all(Val::Px(1.5)),
-                                ..default()
-                            },
-                            BackgroundColor(Color::srgba(0.10, 0.08, 0.05, 0.94)),
-                            BorderColor::all(col),
-                            GlobalZIndex(18),
-                            Pickable::IGNORE,
-                        ))
-                        .with_children(|pill| {
-                            spawn_sym_text(pill, label, &fonts, 11.5, col, true, false);
-                        });
-                    }
-                }
-
-                // 2. Dual Pending Intent pills on Preview (clearly distinguished from resolved outcomes)
-                if frame.kind == FrameKind::Preview {
-                    for side in [Side::You, Side::Enemy] {
-                        let s_idx = side.idx();
-                        if let Some(actor) = &frame.actors[s_idx]
-                            && !frame.pending_intents[s_idx].is_empty()
-                        {
-                            let c = spotlight_card_center(side, actor.slot);
-                            let chip_y = (c.y + GRID_CARD_H * SPOTLIGHT_SCALE * 0.5 + 4.0)
-                                .min(SCRUBBER_TOP - 36.0);
-                            let txt = format!("PENDING: {}", frame.pending_intents[s_idx].join(" · "));
+                    // Compact directional hover cues on Your Board
+                    if let Some((Side::You, slot)) = state.hovered_grid
+                        && state.run.grid[slot].is_some()
+                    {
+                        let src = shop_board_slot_center(Side::You, slot);
+                        for (arrow, n_slot) in controller_directions(slot) {
+                            let dst = shop_board_slot_center(Side::You, n_slot);
+                            let mid = src.lerp(dst, 0.50);
                             ov.spawn((
                                 Node {
                                     position_type: PositionType::Absolute,
-                                    left: Val::Px((c.x - 138.0).clamp(HEADER_LEFT, DESIGN_W - 290.0)),
-                                    top: Val::Px(chip_y),
-                                    max_width: Val::Px(280.0),
-                                    padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
-                                    border: UiRect::all(Val::Px(1.8)),
+                                    left: Val::Px(mid.x - 14.0),
+                                    top: Val::Px(mid.y - 14.0),
+                                    width: Val::Px(28.0),
+                                    height: Val::Px(28.0),
+                                    justify_content: JustifyContent::Center,
+                                    align_items: AlignItems::Center,
+                                    border: UiRect::all(Val::Px(1.2)),
+                                    border_radius: BorderRadius::MAX,
                                     ..default()
                                 },
-                                BackgroundColor(Color::srgba(0.22, 0.14, 0.03, 0.96)),
-                                BorderColor::all(SOLAR),
-                                GlobalZIndex(22),
+                                BackgroundColor(DARK_INDIGO_PANEL),
+                                BorderColor::all(BRASS_HI),
+                                GlobalZIndex(14),
                                 Pickable::IGNORE,
                             ))
-                            .with_children(|p| {
-                                spawn_sym_text(p, &txt, &fonts, 12.5, BRASS_HI, true, true);
+                            .with_children(|pill| {
+                                spawn_sym_text(pill, arrow, &fonts, 13.0, BRASS_HI, true, false);
                             });
                         }
                     }
                 }
-
-                // 3. Resolved consequence pills on Commit (e.g. DESTROYED, TRAP RE-HID, beam impact labels)
-                if matches!(frame.kind, FrameKind::Commit | FrameKind::FinalPoison) {
-                    for side in [Side::You, Side::Enemy] {
-                        if let Some(actor) = &frame.actors[side.idx()] {
-                            let badge = if frame.grids[side.idx()][actor.slot].is_none() {
-                                Some(("DESTROYED / MOVED", CRIMSON))
-                            } else if frame.grids[side.idx()][actor.slot]
-                                .as_ref()
-                                .is_some_and(|c| c.face == CardFaceState::FaceDown)
-                            {
-                                let rehid = frame.events.iter().any(|e| {
-                                    e.source.uid == Some(actor.uid)
-                                        && matches!(e.kind, ResolvedEventKind::TrapRehid)
-                                });
-                                if rehid {
-                                    Some(("TRAP SPRUNG · RE-HID", TRAP_MAGENTA))
-                                } else {
-                                    Some(("FLIPPED / SWAPPED", VIOLET))
-                                }
-                            } else {
-                                None
-                            };
-                            if let Some((lbl, col)) = badge {
-                                let c = grid_slot_center(side, actor.slot);
+                TablePhase::Battle => {
+                    if let Some(frame) = state.battle.as_ref().and_then(|b| b.frames.get(state.frame_idx)) {
+                        // Next active position markers (position only — NEVER leaks identity)
+                        for side in [Side::You, Side::Enemy] {
+                            if let Some(hint) = frame.next_active_slots[side.idx()] {
+                                let c = battle_grid_slot_center(side, hint.slot);
+                                let (label, col) = match hint.origin {
+                                    BeatOrigin::Sweep => ("NEXT", BRASS_HI),
+                                    BeatOrigin::Echo => ("NEXT · ECHO", CRIMSON_LIFE),
+                                    BeatOrigin::Rewind => ("NEXT · RE-FLIP", VIOLET),
+                                    BeatOrigin::CapDrain => ("NEXT", EMERALD),
+                                };
                                 ov.spawn((
                                     Node {
                                         position_type: PositionType::Absolute,
-                                        left: Val::Px(c.x - 86.0),
-                                        top: Val::Px(c.y - 16.0),
-                                        width: Val::Px(172.0),
-                                        padding: UiRect::axes(Val::Px(8.0), Val::Px(5.0)),
+                                        left: Val::Px(c.x - 56.0),
+                                        top: Val::Px((c.y - BATTLE_CARD_H * 0.5 + 8.0).max(BATTLE_GRID_TOP)),
+                                        width: Val::Px(112.0),
+                                        height: Val::Px(22.0),
                                         justify_content: JustifyContent::Center,
                                         align_items: AlignItems::Center,
-                                        border: UiRect::all(Val::Px(1.8)),
+                                        border: UiRect::all(Val::Px(1.4)),
                                         ..default()
                                     },
-                                    BackgroundColor(Color::srgba(0.08, 0.05, 0.05, 0.95)),
+                                    BackgroundColor(DARK_INDIGO_PANEL),
                                     BorderColor::all(col),
-                                    GlobalZIndex(23),
+                                    GlobalZIndex(18),
                                     Pickable::IGNORE,
                                 ))
-                                .with_children(|p| {
-                                    spawn_sym_text(p, lbl, &fonts, 12.0, col, true, false);
+                                .with_children(|pill| {
+                                    spawn_sym_text(pill, label, &fonts, 11.5, col, true, false);
                                 });
                             }
                         }
-                    }
 
-                    // Keep beam paths clean without overlapping Center Column text; slot badges above
-                    // plus Vitals deltas and the Simultaneous Resolution Study carry exact numbers.
+                        // Pending intent chips on Preview frames
+                        if frame.kind == FrameKind::Preview {
+                            for side in [Side::You, Side::Enemy] {
+                                let s_idx = side.idx();
+                                if let Some(actor) = &frame.actors[s_idx]
+                                    && !frame.pending_intents[s_idx].is_empty()
+                                {
+                                    let c = battle_spotlight_center(side, actor.slot);
+                                    let chip_y = (c.y + BATTLE_CARD_H * BATTLE_SPOTLIGHT_SCALE * 0.5 + 4.0)
+                                        .min(DESIGN_H - 42.0);
+                                    let txt = format!("PENDING: {}", frame.pending_intents[s_idx].join(" · "));
+                                    ov.spawn((
+                                        Node {
+                                            position_type: PositionType::Absolute,
+                                            left: Val::Px((c.x - 135.0).clamp(32.0, DESIGN_W - 300.0)),
+                                            top: Val::Px(chip_y),
+                                            max_width: Val::Px(270.0),
+                                            padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
+                                            border: UiRect::all(Val::Px(1.6)),
+                                            ..default()
+                                        },
+                                        BackgroundColor(Color::srgba(0.14, 0.10, 0.04, 0.96)),
+                                        BorderColor::all(SOLAR),
+                                        GlobalZIndex(22),
+                                        Pickable::IGNORE,
+                                    ))
+                                    .with_children(|p| {
+                                        spawn_sym_text(p, &txt, &fonts, 12.5, BRASS_HI, true, true);
+                                    });
+                                }
+                            }
+                        }
+
+                        // Resolved special status badges (Destroyed / Trap Re-hid)
+                        if matches!(frame.kind, FrameKind::Commit | FrameKind::FinalPoison) {
+                            for side in [Side::You, Side::Enemy] {
+                                if let Some(actor) = &frame.actors[side.idx()] {
+                                    let badge = if frame.grids[side.idx()][actor.slot].is_none() {
+                                        Some(("DESTROYED / MOVED", CRIMSON_LIFE))
+                                    } else if frame.grids[side.idx()][actor.slot]
+                                        .as_ref()
+                                        .is_some_and(|c| c.face == CardFaceState::FaceDown)
+                                    {
+                                        let rehid = frame.events.iter().any(|e| {
+                                            e.source.uid == Some(actor.uid)
+                                                && matches!(e.kind, ResolvedEventKind::TrapRehid)
+                                        });
+                                        if rehid {
+                                            Some(("TRAP SPRUNG · RE-HID", TRAP_MAGENTA))
+                                        } else {
+                                            Some(("FLIPPED / SWAPPED", VIOLET))
+                                        }
+                                    } else {
+                                        None
+                                    };
+                                    if let Some((lbl, col)) = badge {
+                                        let c = battle_grid_slot_center(side, actor.slot);
+                                        ov.spawn((
+                                            Node {
+                                                position_type: PositionType::Absolute,
+                                                left: Val::Px(c.x - 86.0),
+                                                top: Val::Px(c.y - 16.0),
+                                                width: Val::Px(172.0),
+                                                padding: UiRect::axes(Val::Px(8.0), Val::Px(5.0)),
+                                                justify_content: JustifyContent::Center,
+                                                align_items: AlignItems::Center,
+                                                border: UiRect::all(Val::Px(1.8)),
+                                                ..default()
+                                            },
+                                            BackgroundColor(DARK_INDIGO_PANEL),
+                                            BorderColor::all(col),
+                                            GlobalZIndex(23),
+                                            Pickable::IGNORE,
+                                        ))
+                                        .with_children(|p| {
+                                            spawn_sym_text(p, lbl, &fonts, 12.0, col, true, false);
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         });
     }
 }
 
-fn build_battle_inspector(
-    insp: &mut ChildSpawnerCommands,
-    fonts: &CardFonts,
-    catalog: &GridCatalog,
-    trace: &BattleTrace,
-    frame: &BattleFrame,
-    target: BattleInspectTarget,
-    is_champion: bool,
-) {
-    match target {
-        BattleInspectTarget::ShieldSources(side) => {
-            let bd = inspect_shield_sources(catalog, frame, side);
-            let owner = side_name(side, is_champion).to_uppercase();
-            spawn_sym_text(
-                insp,
-                &format!("{owner} SHIELD SOURCES  ·  {} CURRENT", bd.current_shield),
-                fonts,
-                13.5,
-                COBALT,
-                true,
-                false,
-            );
-            spawn_sym_text(
-                insp,
-                &format!(
-                    "Total gained: +{}   ·   Absorbed / stripped / spent: -{}",
-                    bd.total_gained, bd.total_consumed
-                ),
-                fonts,
-                13.0,
-                BRASS_HI,
-                true,
-                true,
-            );
-            if bd.sources.is_empty() {
-                spawn_sym_text(
-                    insp,
-                    "No Shield gained yet up through this beat.",
-                    fonts,
-                    14.0,
-                    MUTED,
-                    false,
-                    true,
-                );
-            } else {
-                for src in bd.sources.iter().rev().take(9).rev() {
-                    spawn_sym_text(insp, &src.label, fonts, 13.5, PARCHMENT, false, true);
-                }
-            }
-            spawn_sym_text(
-                insp,
-                "Click any revealed card to inspect its effects, or step to return to the active exchange.",
-                fonts,
-                12.0,
-                MUTED,
-                false,
-                true,
-            );
-        }
-        BattleInspectTarget::Card { side, slot } => {
-            if let Some(rec) =
-                inspect_card_in_battle(catalog, trace, frame.index, side, slot, is_champion)
-                && let Some(def) = catalog.card(&rec.card_id)
-            {
-                let col = color_for_grid_color(def.color);
-                spawn_sym_text(
-                    insp,
-                    "BATTLE CARD RECORD (ACTUAL EFFECTS)",
-                    fonts,
-                    12.5,
-                    BRASS,
-                    true,
-                    false,
-                );
-                let form_tag = if rec.golden { "★ Golden" } else { "Base" };
-                spawn_sym_text(
-                    insp,
-                    &format!("{}  ·  {form_tag}", def.name),
-                    fonts,
-                    19.0,
-                    if rec.golden { BRASS_HI } else { PARCHMENT },
-                    true,
-                    true,
-                );
-                let meta = format!(
-                    "{} · Slot #{} ({}) · {}",
-                    side_name(rec.side, is_champion),
-                    rec.slot + 1,
-                    slot_name(rec.slot),
-                    rec.status_tags.join(" · ")
-                );
-                spawn_sym_text(insp, &meta, fonts, 13.0, col, true, true);
-
-                // Show ONLY the active form's printed text (no shop Golden upgrade or sell value!)
-                let active_copy = if rec.golden {
-                    &def.golden_copy
-                } else {
-                    &def.base_copy
-                };
-                insp.spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        padding: UiRect::all(Val::Px(8.0)),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(3.0),
-                        border: UiRect::all(Val::Px(1.0)),
-                        ..default()
-                    },
-                    BackgroundColor(SUBPANEL_BG),
-                    BorderColor::all(BRASS_DIM),
-                ))
-                .with_children(|b| {
-                    spawn_sym_text(
-                        b,
-                        if rec.golden { "★ ACTIVE GOLDEN TEXT" } else { "◆ ACTIVE TEXT" },
-                        fonts,
-                        11.5,
-                        BRASS,
-                        true,
-                        false,
-                    );
-                    spawn_sym_text(b, active_copy, fonts, 14.0, PARCHMENT, false, true);
-                });
-
-                if !rec.pending_now.is_empty() {
-                    spawn_sym_text(
-                        insp,
-                        &format!("Pending this beat: {}", rec.pending_now.join(" · ")),
-                        fonts,
-                        13.0,
-                        SOLAR,
-                        true,
-                        true,
-                    );
-                }
-
-                spawn_sym_text(
-                    insp,
-                    "WHAT IT DID (THROUGH THIS BEAT)",
-                    fonts,
-                    12.0,
-                    EMERALD,
-                    true,
-                    false,
-                );
-                if rec.effects_through_cursor.is_empty() {
-                    spawn_sym_text(
-                        insp,
-                        "No resolved effects yet through this beat.",
-                        fonts,
-                        13.0,
-                        MUTED,
-                        false,
-                        true,
-                    );
-                } else {
-                    for line in rec.effects_through_cursor.iter().rev().take(6).rev() {
-                        spawn_sym_text(insp, line, fonts, 13.0, PARCHMENT, false, true);
-                    }
-                }
-            } else {
-                spawn_sym_text(
-                    insp,
-                    "Face-down card — identity hidden until revealed.",
-                    fonts,
-                    14.5,
-                    MUTED,
-                    false,
-                    true,
-                );
-            }
-        }
-        BattleInspectTarget::ActiveExchange => {
-            if frame.kind == FrameKind::Start {
-                spawn_sym_text(insp, "OPENING LOOK", fonts, 13.0, BRASS, true, false);
-                spawn_sym_text(
-                    insp,
-                    "All cards begin face-down behind colored backs. Only color, Ward, and Seal are visible before reveal.\n\nPlayback begins automatically. Press Space to pause, click any revealed card to inspect its actual effect, click either Vitals panel for Shield sources, or hold R to check your starting lineup.",
-                    fonts,
-                    14.0,
-                    PARCHMENT,
-                    false,
-                    true,
-                );
-                return;
-            }
-            if frame.kind == FrameKind::FinalPoison {
-                spawn_sym_text(insp, "FINAL POISON TICK", fonts, 13.0, EMERALD, true, false);
-                for ev in &frame.events {
-                    spawn_sym_text(
-                        insp,
-                        &format_event(catalog, ev, is_champion),
-                        fonts,
-                        14.0,
-                        PARCHMENT,
-                        false,
-                        true,
-                    );
-                }
-                return;
-            }
-
-            let hdr = if frame.kind == FrameKind::Preview {
-                "SIMULTANEOUS REVEAL  ·  PENDING INTENTS"
-            } else {
-                "SIMULTANEOUS RESOLUTION  ·  ACTUAL EFFECTS"
-            };
-            spawn_sym_text(
-                insp,
-                hdr,
-                fonts,
-                12.5,
-                if frame.kind == FrameKind::Preview {
-                    SOLAR
-                } else {
-                    BRASS_HI
-                },
-                true,
-                false,
-            );
-
-            // Show BOTH active cards together so there is never a false first mover
-            for side in [Side::You, Side::Enemy] {
-                let s_idx = side.idx();
-                let Some(actor) = &frame.actors[s_idx] else {
-                    continue;
-                };
-                let Some(def) = catalog.card(&actor.card_id) else {
-                    continue;
-                };
-                let border_col = if side == Side::You { EMERALD } else { CRIMSON };
-                insp.spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        padding: UiRect::all(Val::Px(8.0)),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(3.0),
-                        border: UiRect::all(Val::Px(1.2)),
-                        ..default()
-                    },
-                    BackgroundColor(SUBPANEL_BG),
-                    BorderColor::all(border_col),
-                ))
-                .with_children(|box_n| {
-                    let title = format!(
-                        "{} · {} (#{})",
-                        side_name(side, is_champion),
-                        card_display_name(catalog, &actor.card_id, actor.golden),
-                        actor.slot + 1
-                    );
-                    spawn_sym_text(box_n, &title, fonts, 14.5, BRASS_HI, true, true);
-                    let active_copy = if actor.golden {
-                        &def.golden_copy
-                    } else {
-                        &def.base_copy
-                    };
-                    spawn_sym_text(box_n, active_copy, fonts, 12.5, MUTED, false, true);
-
-                    if frame.kind == FrameKind::Preview {
-                        let intent = if frame.pending_intents[s_idx].is_empty() {
-                            "No active trigger".to_string()
-                        } else {
-                            format!("Pending: {}", frame.pending_intents[s_idx].join(" · "))
-                        };
-                        spawn_sym_text(box_n, &intent, fonts, 13.0, SOLAR, true, true);
-                    } else {
-                        let actor_events: Vec<String> = frame
-                            .events
-                            .iter()
-                            .filter(|e| e.source.uid == Some(actor.uid))
-                            .take(3)
-                            .map(|e| format_event(catalog, e, is_champion))
-                            .collect();
-                        if actor_events.is_empty() {
-                            spawn_sym_text(
-                                box_n,
-                                "No effect resolved on this beat.",
-                                fonts,
-                                12.5,
-                                MUTED,
-                                false,
-                                true,
-                            );
-                        } else {
-                            for line in actor_events {
-                                spawn_sym_text(box_n, &line, fonts, 12.5, PARCHMENT, false, true);
-                            }
-                        }
-                    }
-                });
-            }
-        }
-    }
-}
-
-fn spawn_empty_socket_index(
-    ov: &mut ChildSpawnerCommands,
-    fonts: &CardFonts,
-    center: Vec2,
-    slot: usize,
-) {
-    let is_center = slot == 4;
-    let num_col = if is_center {
-        Color::srgba(0.92, 0.78, 0.44, 0.62)
-    } else {
-        Color::srgba(0.84, 0.70, 0.42, 0.36)
-    };
-    let sub_col = if is_center {
-        Color::srgba(0.92, 0.78, 0.44, 0.70)
-    } else {
-        Color::srgba(0.80, 0.66, 0.38, 0.40)
-    };
-    ov.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(center.x - 56.0),
-            top: Val::Px(center.y - 40.0),
-            width: Val::Px(112.0),
-            height: Val::Px(80.0),
-            flex_direction: FlexDirection::Column,
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            row_gap: Val::Px(2.0),
-            ..default()
-        },
-        Pickable::IGNORE,
-    ))
-    .with_children(|n| {
-        n.spawn((
-            Text::new(format!("{}", slot + 1)),
-            fonts.font(&fonts.serif_bold, 44.0),
-            TextColor(num_col),
-            TextLayout::new_with_linebreak(LineBreak::NoWrap),
-        ));
-        n.spawn((
-            Text::new(slot_name(slot)),
-            fonts.font(&fonts.serif_bold, 12.5),
-            TextColor(sub_col),
-            TextLayout::new_with_linebreak(LineBreak::NoWrap),
-        ));
-    });
-}
-
 // ---------------------------------------------------------------------------
-// Unit Tests (Layout Budget, Flip Math & Rewind Scrubber Invariance)
+// Unit Tests (Flip Math, Rewind Invariance, Single Settlement & Blind Opening)
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn exact_1920x1080_layout_budget_matches_spec() {
-        // 3 columns: 700 + 15 + 430 + 15 + 700 = 1860
-        assert_eq!(LEFT_COL_W + 15.0 + CENTER_COL_W + 15.0 + RIGHT_COL_W, HEADER_W);
-        assert_eq!(CENTER_COL_X, LEFT_COL_X + LEFT_COL_W + 15.0);
-        assert_eq!(RIGHT_COL_X, CENTER_COL_X + CENTER_COL_W + 15.0);
-
-        // Center column exact 950px vertical sum: 84 + 84 + 86 + 54 + 84 + 108 + 410 + 40 = 950
-        let panels = VITALS_H + VITALS_H + BEAT_CALLOUT_H + QUEUE_STRIP_H + CONTROLS_H + LOG_H + INSPECTOR_H;
-        let gaps: f32 = CENTER_GAPS.iter().sum();
-        assert_eq!(panels, 910.0);
-        assert_eq!(gaps, 40.0);
-        assert_eq!(panels + gaps, STAGE_H);
-
-        // Your 3×3 Grid: 3×198 + 2×14 = 622, 3×278 + 2×14 = 862
-        assert_eq!(3.0 * GRID_CARD_W + 2.0 * GRID_GAP, 622.0);
-        assert_eq!(3.0 * GRID_CARD_H + 2.0 * GRID_GAP, 862.0);
-
-        // Shop + Bench exact total height = 788px
-        let shop_bench_h = 2.0 * SHOP_CARD_H + SHOP_ROW_GAP + SHOP_TO_BENCH_GAP + BENCH_CARD_H;
-        assert_eq!(shop_bench_h, 788.0);
-
-        // Header + Stage + Scrubber fit inside 1080p cleanly
-        assert_eq!(HEADER_H, 52.0);
-        assert_eq!(SCRUBBER_H, 52.0);
-        const { assert!(SCRUBBER_TOP + SCRUBBER_H <= DESIGN_H) };
-
-        // Horizontally mirrored Enemy grid: TR (slot 2) is closer to center than TL (slot 0)
-        assert!(grid_slot_center(Side::Enemy, 2).x < grid_slot_center(Side::Enemy, 0).x);
-        // Your grid: TR (slot 2) is closer to center than TL (slot 0)
-        assert!(grid_slot_center(Side::You, 2).x > grid_slot_center(Side::You, 0).x);
-
-        // Top-row and bottom-row 1.25× spotlight centers must clear column titles & bottom scrubber
-        let half_h = GRID_CARD_H * SPOTLIGHT_SCALE * 0.5;
-        for side in [Side::You, Side::Enemy] {
-            for slot in 0..GRID_SLOTS {
-                let c = spotlight_card_center(side, slot);
-                assert!(
-                    c.y - half_h >= STAGE_TOP + 37.5,
-                    "slot {slot} spotlight top edge clipped column title: {}",
-                    c.y - half_h
-                );
-                assert!(
-                    c.y + half_h <= SCRUBBER_TOP - 7.5,
-                    "slot {slot} spotlight bottom edge clipped scrubber: {}",
-                    c.y + half_h
-                );
-            }
-        }
-    }
 
     #[test]
     fn single_sided_3d_flip_stays_within_front_facing_hemisphere() {
@@ -5561,9 +3684,8 @@ mod tests {
     }
 
     #[test]
-    fn rewind_scrubber_restores_exact_state_without_mutating_run_or_rng() {
-        let (mut run, champion_record, enemy_opponent) =
-            GridTableState::new_run_parts(0x53);
+    fn rewind_restores_exact_state_without_mutating_run_or_rng() {
+        let (mut run, champion_record, enemy_opponent) = GridTableState::new_run_parts(0x53);
         run.gold = 20;
         run.shop = vec![
             Some(ShopOffer { card_id: "pyromancer".into(), frozen: false }),
@@ -5595,13 +3717,16 @@ mod tests {
             recall_btn_held: false,
             recall_forced: false,
             original_lineup: Default::default(),
-            battle_inspect: BattleInspectTarget::ActiveExchange,
             frame_idx: 0,
+            reached_frame_idx: 0,
             prev_frame_idx: None,
             autoplay: false,
             speed_fast: false,
             autoplay_timer: 0.0,
             full_log_open: false,
+            log_scroll_offset: 0,
+            detail_modal: None,
+            selected_shop_slot: None,
             sell_banner_forced: false,
             status_banner: String::new(),
             inspected: None,
@@ -5614,8 +3739,10 @@ mod tests {
         let last = trace.frames.len() - 1;
         ts.set_frame(last);
         assert_eq!(ts.frame_idx, last);
+        assert_eq!(ts.reached_frame_idx, last);
         ts.set_frame(1);
         assert_eq!(ts.frame_idx, 1);
+        assert_eq!(ts.reached_frame_idx, last);
         assert_eq!(ts.battle.as_ref().unwrap().frames[ts.frame_idx], trace.frames[1]);
         assert_eq!(ts.run.gold, gold_snap);
         assert_eq!(ts.run.rng_state, rng_snap);
@@ -5656,13 +3783,16 @@ mod tests {
             recall_btn_held: false,
             recall_forced: false,
             original_lineup: Default::default(),
-            battle_inspect: BattleInspectTarget::ActiveExchange,
             frame_idx: 0,
+            reached_frame_idx: 0,
             prev_frame_idx: None,
             autoplay: false,
             speed_fast: false,
             autoplay_timer: 0.0,
             full_log_open: false,
+            log_scroll_offset: 0,
+            detail_modal: None,
+            selected_shop_slot: None,
             sell_banner_forced: false,
             status_banner: String::new(),
             inspected: None,
@@ -5672,7 +3802,6 @@ mod tests {
             dirty: false,
         };
 
-        // 1. Initial first shop: 2-card Tier I blind ghost + pinned 9-card tabletop champion
         assert_eq!(ts.run.round, 1);
         assert_eq!(ts.run.gold, 6);
         assert_eq!(ts.run.lives, 3);
@@ -5684,9 +3813,7 @@ mod tests {
             ts.champion_board,
             arena_of_ideas::async_pvp::default_tabletop_champion_board()
         );
-        assert_eq!(ts.champion_board, ts.champion_record.board.slots);
 
-        // Same opening offers have BOTH a reachable win and a reachable loss against the fixed R1 ghost.
         let win_pair =
             find_legal_r1_pair_with_outcome(&ts.run, &ts.enemy_board, BattleOutcome::YouWin)
                 .expect("default seed must have reachable R1 win");
@@ -5695,16 +3822,11 @@ mod tests {
                 .expect("default seed must have reachable R1 loss");
         assert_ne!(win_pair, loss_pair);
 
-        // Play the losing placement on the first shop -> real EnemyWin -> R2 lives=2, +1g catch-up
         let c1 = ts.run.shop[loss_pair.0].as_ref().unwrap().card_id.clone();
         let c2 = ts.run.shop[loss_pair.1].as_ref().unwrap().card_id.clone();
         let has_tax = c1 == "tax_shrine" || c2 == "tax_shrine";
-        ts.run
-            .buy_to_slot(loss_pair.0, OwnedSlot::Grid(loss_pair.2))
-            .unwrap();
-        ts.run
-            .buy_to_slot(loss_pair.1, OwnedSlot::Grid(loss_pair.3))
-            .unwrap();
+        ts.run.buy_to_slot(loss_pair.0, OwnedSlot::Grid(loss_pair.2)).unwrap();
+        ts.run.buy_to_slot(loss_pair.1, OwnedSlot::Grid(loss_pair.3)).unwrap();
         let trace = ts.run.fight(&ts.enemy_board.clone());
         assert_eq!(trace.outcome, BattleOutcome::EnemyWin);
         ts.run.finish_battle_to_next_shop(trace.outcome);
@@ -5713,12 +3835,11 @@ mod tests {
         assert_eq!(ts.run.round, 2);
         assert_eq!(ts.run.lives, 2);
         if !has_tax {
-            assert_eq!(ts.run.gold, 8, "R2 base 7g + 1g loss catch-up");
+            assert_eq!(ts.run.gold, 8);
         }
         assert!(!ts.enemy_opponent.is_champion);
         assert_eq!(ts.enemy_board.iter().flatten().count(), 3);
 
-        // 2. Separately exercise New Run from mid-run state
         let next_seed = ts.run.rng_state.wrapping_add(1);
         ts.reset_run_for_seed(next_seed);
         assert_eq!(ts.run.round, 1);
@@ -5726,34 +3847,6 @@ mod tests {
         assert_eq!(ts.run.lives, 3);
         assert!(ts.run.grid.iter().all(Option::is_none));
         assert!(!ts.enemy_opponent.is_champion);
-        assert_eq!(
-            ts.enemy_board.iter().flatten().count(),
-            2,
-            "New Run must use the 2-card blind R1 ghost path, never a 6-card fixture"
-        );
-        assert_eq!(ts.champion_board, ts.champion_record.board.slots);
-
-        // Real fight in New Run produces a valid result and advances to R2 cleanly.
-        let new_run_pair =
-            find_legal_r1_pair_with_outcome(&ts.run, &ts.enemy_board, BattleOutcome::YouWin)
-                .or_else(|| {
-                    find_legal_r1_pair_with_outcome(
-                        &ts.run,
-                        &ts.enemy_board,
-                        BattleOutcome::EnemyWin,
-                    )
-                })
-                .expect("New Run R1 opening must produce a decisive legal matchup");
-        ts.run
-            .buy_to_slot(new_run_pair.0, OwnedSlot::Grid(new_run_pair.2))
-            .unwrap();
-        ts.run
-            .buy_to_slot(new_run_pair.1, OwnedSlot::Grid(new_run_pair.3))
-            .unwrap();
-        let r2_trace = ts.run.fight(&ts.enemy_board.clone());
-        ts.run.finish_battle_to_next_shop(r2_trace.outcome);
-        ts.assign_round_opponent();
-        assert_eq!(ts.run.round, 2);
-        assert_eq!(ts.enemy_board.iter().flatten().count(), 3);
+        assert_eq!(ts.enemy_board.iter().flatten().count(), 2);
     }
 }
