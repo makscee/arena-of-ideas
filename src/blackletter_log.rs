@@ -240,12 +240,12 @@ fn build_side_cell(
 
 // Small monochrome masks, downsampled by the UI. No emoji/font dependency.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Icon {
+pub(crate) enum Icon {
     Heart,
     Status(Effect),
 }
 impl Icon {
-    fn color(self) -> Color {
+    pub(crate) fn color(self) -> Color {
         match self {
             Self::Heart => CRIMSON_LIFE,
             Self::Status(e) => match e {
@@ -291,21 +291,30 @@ impl Icon {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct LogIcons(Vec<(Icon, Handle<Image>)>);
-impl LogIcons {
-    fn get(&mut self, images: &mut Assets<Image>, icon: Icon) -> Handle<Image> {
-        if let Some((_, h)) = self.0.iter().find(|(k, _)| *k == icon) {
-            return h.clone();
-        }
+pub(crate) struct BattleIcons(Vec<(Icon, Handle<Image>)>);
+
+impl FromWorld for BattleIcons {
+    fn from_world(world: &mut World) -> Self {
+        let mut images = world.resource_mut::<Assets<Image>>();
+        Self(
+            std::iter::once(Icon::Heart)
+                .chain(Effect::ALL.map(Icon::Status))
+                .map(|icon| (icon, images.add(icon.mask())))
+                .collect(),
+        )
+    }
+}
+
+impl Icon {
+    fn mask(self) -> Image {
         let mut pixels = Vec::with_capacity(64 * 64 * 4);
         for y in 0..64 {
             for x in 0..64 {
-                let inside = icon.contains((x as f32 - 31.5) / 32., (y as f32 - 31.5) / 32.);
+                let inside = self.contains((x as f32 - 31.5) / 32., (y as f32 - 31.5) / 32.);
                 pixels.extend_from_slice(&[255, 255, 255, if inside { 255 } else { 0 }]);
             }
         }
-        let handle = images.add(Image::new(
+        Image::new(
             Extent3d {
                 width: 64,
                 height: 64,
@@ -315,19 +324,35 @@ impl LogIcons {
             pixels,
             TextureFormat::Rgba8UnormSrgb,
             RenderAssetUsages::default(),
+        )
+    }
+
+    pub(crate) fn spawn(self, p: &mut ChildSpawnerCommands, icons: &BattleIcons, color: Color) {
+        let (_, image) = icons
+            .0
+            .iter()
+            .find(|(k, _)| *k == self)
+            .expect("registered battle icon");
+        p.spawn((
+            Node {
+                width: px(23),
+                height: px(23),
+                ..default()
+            },
+            ImageNode::new(image.clone()).with_color(color),
+            Pickable::IGNORE,
         ));
-        self.0.push((icon, handle.clone()));
-        handle
     }
 }
 
 pub(crate) fn focus_log(
     mut commands: Commands,
     state: Res<GridTableState>,
+    forge: Res<crate::forge_ui::ForgeStudio>,
     camera: Single<(Entity, Has<DepthOfField>), With<TableCamera>>,
 ) {
     let (entity, blurred) = *camera;
-    if state.full_log_open && !blurred {
+    if state.full_log_open && !forge.open && !blurred {
         commands.entity(entity).insert(DepthOfField {
             mode: DepthOfFieldMode::Gaussian,
             focal_distance: 0.5,
@@ -335,7 +360,7 @@ pub(crate) fn focus_log(
             max_circle_of_confusion_diameter: 6.,
             ..default()
         });
-    } else if !state.full_log_open && blurred {
+    } else if (!state.full_log_open || forge.open) && blurred {
         commands.entity(entity).remove::<DepthOfField>();
     }
 }
@@ -464,7 +489,7 @@ fn italic(p: &mut ChildSpawnerCommands, fonts: &CardFonts, label: &str, size: f3
 pub(crate) struct LogArt<'a> {
     pub engine: &'a mut CardArtEngine,
     pub images: &'a mut Assets<Image>,
-    pub icons: &'a mut LogIcons,
+    pub icons: &'a BattleIcons,
 }
 pub(crate) fn sync_battle_log_modal(
     commands: &mut Commands,
@@ -749,7 +774,7 @@ fn cell(
                                 BackgroundColor(col.with_alpha(0.1)),
                             ))
                             .with_children(|chip| {
-                                glyph(chip, art, icon, col);
+                                icon.spawn(chip, art.icons, col);
                                 spawn_sym_text(chip, delta, fonts, 21., col, true, false);
                             });
                     }
@@ -762,20 +787,10 @@ fn cell(
             ..centered(px(74), 40.)
         })
         .with_children(|hp| {
-            glyph(hp, art, Icon::Heart, CRIMSON_LIFE);
+            Icon::Heart.spawn(hp, art.icons, CRIMSON_LIFE);
             spawn_sym_text(hp, &c.hp_after.to_string(), fonts, 26., IVORY, true, false);
         });
     });
-}
-fn glyph(p: &mut ChildSpawnerCommands, art: &mut LogArt, icon: Icon, col: Color) {
-    p.spawn((
-        Node {
-            width: px(23),
-            height: px(23),
-            ..default()
-        },
-        ImageNode::new(art.icons.get(art.images, icon)).with_color(col),
-    ));
 }
 #[cfg(test)]
 mod tests {

@@ -24,8 +24,8 @@ pub(crate) const INSPECT_SCALE: f32 = 1.9;
 #[derive(Component)]
 pub struct TableCamera;
 
-/// Marker component for the grid tabletop HUD root (toggled when Portrait Forge opens).
-#[derive(Component)]
+/// Hide the HUD, sockets, cards and shadows together during Forge inspection.
+#[derive(Component, Default)]
 pub struct GridStage;
 
 /// Shared meshes needed to put a 3D card and its dynamic drop shadow on the table.

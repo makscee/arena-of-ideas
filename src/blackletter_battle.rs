@@ -19,14 +19,15 @@ use arena_of_ideas::battle_playback::{
 };
 
 use crate::{
+    blackletter_log::{BattleIcons, Icon},
     card_ui::CardFonts,
     grid_combat::{BattleFrame, BattleOutcome, BattleTrace, FrameKind, Side, slot_name},
     grid_run::{R8_MAX_ATTEMPTS, RunStatus},
     grid_tabletop::{
-        BRASS, BRASS_DIM, BRASS_HI, COBALT, CRIMSON, CRIMSON_LIFE, DARK_INDIGO_BTN,
-        DARK_INDIGO_PANEL, DARK_INDIGO_SUB, DetailModalContent, EMERALD, GridButton,
-        GridTableState, HP_BAR_BG, HP_BAR_FILL, INK_HAIR, INK_LINE, INK_MUTED, IVORY, IVORY_SOFT,
-        PALE_TEXT, POISON_GREEN, SCRIM_BG, SHIELD_BLUE, SOLAR, TablePhase, VIOLET, clear_children,
+        BRASS, BRASS_DIM, BRASS_HI, COBALT, CRIMSON_LIFE, DARK_INDIGO_BTN, DARK_INDIGO_PANEL,
+        DARK_INDIGO_SUB, DetailModalContent, EMERALD, GridBeamVisual, GridButton, GridTableState,
+        HP_BAR_BG, HP_BAR_FILL, INK_HAIR, INK_LINE, INK_MUTED, IVORY, IVORY_SOFT, PALE_TEXT,
+        POISON_GREEN, SCRIM_BG, SHIELD_BLUE, SOLAR, TablePhase, VIOLET, clear_children,
         color_for_grid_color, roman_round, spawn_sym_text,
     },
     layout::{DESIGN_H, DESIGN_W},
@@ -416,6 +417,8 @@ pub(crate) fn sync_battle_hud(
     commands: &mut Commands,
     state: &GridTableState,
     fonts: &CardFonts,
+    icons: &BattleIcons,
+    showcase: Option<&VitalsView>,
     battle_shell: &mut Node,
     detail_modal: &mut Node,
     recall_overlay: &mut Node,
@@ -444,11 +447,12 @@ pub(crate) fn sync_battle_hud(
             .and_then(|i| trace.frames.get(i));
         for (side, (entity, children)) in [(Side::You, you_vitals), (Side::Enemy, enemy_vitals)] {
             clear_children(commands, children);
-            let view = VitalsView::from_frame(frame, previous, side);
+            let live = VitalsView::from_frame(frame, previous, side);
+            let view = showcase.filter(|_| side == Side::You).unwrap_or(&live);
             let label = side_name(side, state.is_champion_battle);
             commands
                 .entity(entity)
-                .with_children(|p| build_blackletter_vitals(p, fonts, side, label, &view));
+                .with_children(|p| build_blackletter_vitals(p, fonts, icons, side, label, view));
         }
 
         // 2. Center Spine (Astrolabe Round dial, current-pair exchange, transport, tools)
@@ -468,7 +472,7 @@ pub(crate) fn sync_battle_hud(
     if let Some(content) = &state.detail_modal {
         clear_children(commands, detail_body.1);
         commands.entity(detail_body.0).with_children(|body| {
-            build_detail_modal(body, fonts, state, content);
+            build_detail_modal(body, fonts, icons, state, content, showcase);
         });
     }
 
@@ -523,26 +527,54 @@ pub(crate) fn sync_battle_hud(
 pub(crate) struct HpMote;
 #[derive(Component)]
 pub(crate) struct EffectTip;
+#[derive(Component)]
+pub(crate) struct EffectOverflow;
+#[derive(Component)]
+pub(crate) struct PairExchange;
 
 /// Keep time outside the rebuilt header so pausing or hovering doesn't replay the hit.
 pub(crate) fn animate_battle_hud(
     time: Res<Time>,
     state: Res<GridTableState>,
     mut clock: Local<(Option<usize>, f32)>,
+    forge: Res<crate::forge_ui::ForgeStudio>,
+    mut beams: Query<&mut Visibility, With<GridBeamVisual>>,
     mut motes: Query<(&mut UiTransform, &mut TextColor), With<HpMote>>,
-    mut tips: Query<(&ChildOf, &mut Node), With<EffectTip>>,
-    buttons: Query<&Interaction, With<Button>>,
+    mut exchange: Query<&mut Visibility, (With<PairExchange>, Without<GridBeamVisual>)>,
 ) {
     let cursor = (state.phase == TablePhase::Battle).then_some(state.frame_idx);
     if clock.0 != cursor {
         *clock = (cursor, 0.0);
     }
     clock.1 += time.delta_secs();
+    // A diagonal can cross another card's text. Retire the beams after
+    // impact even if paused, and never replay them on a hover rebuild.
+    let turning = state.showing_backs();
+    for mut visibility in &mut beams {
+        visibility.set_if_neq(if clock.1 >= 0.6 || forge.open || turning {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
+    }
+    for mut visibility in &mut exchange {
+        visibility.set_if_neq(if turning {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
+    }
     let t = (clock.1 / 1.15).min(1.0);
     for (mut transform, mut color) in &mut motes {
         transform.translation = Val2::px(0., -26. * t);
         color.0.set_alpha((2.5 * (1. - t)).min(1.));
     }
+}
+
+pub(crate) fn update_effect_tips(
+    mut tips: Query<(&ChildOf, &mut Node), With<EffectTip>>,
+    buttons: Query<&Interaction, With<Button>>,
+) {
     for (parent, mut node) in &mut tips {
         let hovered = matches!(buttons.get(parent.parent()), Ok(Interaction::Hovered));
         let display = if hovered {
@@ -617,20 +649,34 @@ pub(crate) fn mark_active_pair(overlay: &mut ChildSpawnerCommands, frame: &Battl
     }
 }
 
-fn effect_ink(kind: EffectKind) -> (&'static str, Color) {
-    match kind {
-        EffectKind::Shield => ("◈", SHIELD_BLUE),
-        EffectKind::Regeneration => ("♥", Color::srgb_u8(104, 230, 188)),
-        EffectKind::Mana => ("✦", Color::srgb_u8(147, 170, 255)),
-        EffectKind::Reflect => ("◇", BRASS_HI),
-        EffectKind::Poison => ("◆", POISON_GREEN),
-        EffectKind::Weakness => ("↓", Color::srgb_u8(219, 163, 255)),
-    }
+fn effect_label(
+    parent: &mut ChildSpawnerCommands,
+    fonts: &CardFonts,
+    icons: &BattleIcons,
+    kind: EffectKind,
+    label: &str,
+    size: f32,
+) {
+    let icon = Icon::Status(kind);
+    parent
+        .spawn((
+            Node {
+                align_items: AlignItems::Center,
+                column_gap: px(6.),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ))
+        .with_children(|row| {
+            icon.spawn(row, icons, icon.color());
+            spawn_sym_text(row, label, fonts, size, icon.color(), true, false);
+        });
 }
 
 fn build_blackletter_vitals(
     parent: &mut ChildSpawnerCommands,
     fonts: &CardFonts,
+    icons: &BattleIcons,
     side: Side,
     label: &str,
     view: &VitalsView,
@@ -763,7 +809,7 @@ fn build_blackletter_vitals(
                     Pickable::IGNORE,
                 ))
                 .with_children(|hp| {
-                    spawn_sym_text(hp, "♥", fonts, 27., CRIMSON, true, false);
+                    Icon::Heart.spawn(hp, icons, CRIMSON_LIFE);
                     spawn_sym_text(hp, &view.hp.to_string(), fonts, 35., IVORY, true, false);
                     spawn_sym_text(
                         hp,
@@ -785,7 +831,7 @@ fn build_blackletter_vitals(
         parent
             .spawn((
                 Node {
-                    height: px(32.),
+                    height: px(36.),
                     align_items: AlignItems::Center,
                     column_gap: px(12.),
                     ..default()
@@ -797,6 +843,8 @@ fn build_blackletter_vitals(
                 row.spawn((
                     Button,
                     Node {
+                        min_height: px(36.),
+                        align_items: AlignItems::Center,
                         width: px(92.),
                         ..default()
                     },
@@ -806,7 +854,7 @@ fn build_blackletter_vitals(
                     spawn_sym_text(b, group.title(), fonts, 20., PALE_TEXT, true, false)
                 });
                 for entry in shown {
-                    let (icon, ink) = effect_ink(entry.kind);
+                    let ink = Icon::Status(entry.kind).color();
                     let name = if entry.kind == EffectKind::Reflect {
                         "Reflect "
                     } else {
@@ -815,6 +863,8 @@ fn build_blackletter_vitals(
                     row.spawn((
                         Button,
                         Node {
+                            min_height: px(36.),
+                            align_items: AlignItems::Center,
                             padding: UiRect::horizontal(px(9.)),
                             border: UiRect::all(px(1.)),
                             border_radius: BorderRadius::all(px(4.)),
@@ -825,14 +875,13 @@ fn build_blackletter_vitals(
                         GridButton::InspectEffect(side, entry.kind),
                     ))
                     .with_children(|chip| {
-                        spawn_sym_text(
+                        effect_label(
                             chip,
-                            &format!("{icon} {name}{}", entry.display_value()),
                             fonts,
+                            icons,
+                            entry.kind,
+                            &format!("{name}{}", entry.display_value()),
                             21.,
-                            ink,
-                            true,
-                            false,
                         );
                         chip.spawn((
                             Node {
@@ -870,7 +919,10 @@ fn build_blackletter_vitals(
                 if overflow > 0 {
                     row.spawn((
                         Button,
+                        EffectOverflow,
                         Node {
+                            min_height: px(36.),
+                            align_items: AlignItems::Center,
                             padding: UiRect::horizontal(px(10.)),
                             ..default()
                         },
@@ -989,6 +1041,7 @@ fn build_battle_spine(
 
     // 2. Current-Pair Exchange Area (You + ✧ divider + Opponent/Champion)
     sp.spawn((
+        PairExchange,
         Node {
             width: Val::Percent(100.0),
             flex_grow: 1.0,
@@ -1350,8 +1403,10 @@ fn spawn_tool_btn(
 fn build_detail_modal(
     body: &mut ChildSpawnerCommands,
     fonts: &CardFonts,
+    icons: &BattleIcons,
     state: &GridTableState,
     content: &DetailModalContent,
+    showcase: Option<&VitalsView>,
 ) {
     // Modal Top Bar with Close button
     let heading = match content {
@@ -1612,9 +1667,9 @@ fn build_detail_modal(
                 .as_ref()
                 .and_then(|b| b.frames.get(state.frame_idx))
             {
-                let view = VitalsView::from_frame(frame, None, *side);
+                let live = VitalsView::from_frame(frame, None, *side);
+                let view = showcase.filter(|_| *side == Side::You).unwrap_or(&live);
                 for entry in view.group(*group) {
-                    let (icon, ink) = effect_ink(entry.kind);
                     body.spawn((
                         Button,
                         Node {
@@ -1628,14 +1683,13 @@ fn build_detail_modal(
                         GridButton::InspectEffect(*side, entry.kind),
                     ))
                     .with_children(|row| {
-                        spawn_sym_text(
+                        effect_label(
                             row,
-                            &format!("{icon} {} {}   ▸", entry.kind.name(), entry.display_value()),
                             fonts,
+                            icons,
+                            entry.kind,
+                            &format!("{} {}   ▸", entry.kind.name(), entry.display_value()),
                             23.,
-                            ink,
-                            true,
-                            false,
                         );
                         spawn_sym_text(
                             row,
@@ -1661,15 +1715,14 @@ fn build_detail_modal(
                 return;
             };
             let current = effect.read(&frame.vitals[side.idx()]);
-            let (icon, ink) = effect_ink(*effect);
-            spawn_sym_text(
+            let ink = Icon::Status(*effect).color();
+            effect_label(
                 body,
-                &format!("{icon} {} {}", effect.name(), current.display_value()),
                 fonts,
+                icons,
+                *effect,
+                &format!("{} {}", effect.name(), current.display_value()),
                 28.,
-                ink,
-                true,
-                false,
             );
             spawn_sym_text(
                 body,
@@ -2175,6 +2228,8 @@ mod tests {
         let fixture = live.clone().crowded_for_capture();
         for (view, chips, buff_buttons) in [(&live, 1, 1), (&fixture, 4, 2)] {
             let mut world = World::new();
+            world.init_resource::<Assets<Image>>();
+            let icons = BattleIcons::from_world(&mut world);
             let fonts = CardFonts {
                 blackletter: default(),
                 serif_regular: default(),
@@ -2182,7 +2237,7 @@ mod tests {
                 symbols: default(),
             };
             world.commands().spawn_empty().with_children(|row| {
-                build_blackletter_vitals(row, &fonts, Side::You, "You", view);
+                build_blackletter_vitals(row, &fonts, &icons, Side::You, "You", view);
             });
             world.flush();
             let buttons: Vec<_> = world.query::<&GridButton>().iter(&world).copied().collect();
@@ -2201,6 +2256,11 @@ mod tests {
                 buff_buttons
             );
             assert_eq!(world.query::<&EffectTip>().iter(&world).count(), chips);
+            assert_eq!(world.query::<&ImageNode>().iter(&world).count(), chips + 1);
+            assert_eq!(
+                world.query::<&EffectOverflow>().iter(&world).count(),
+                buff_buttons - 1
+            );
         }
     }
 
