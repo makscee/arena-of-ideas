@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Arena portrait gallery</title>
+<style>
+:root{color-scheme:dark;--gold:#e8bc78;--line:#393943;--soft:#bebbc5;--paper:#0e1016}
+*{box-sizing:border-box}
+body{margin:auto;max-width:1390px;padding:24px 16px 64px;background:var(--paper);color:#f3eee6;font:15px/1.45 system-ui,sans-serif}
+h1,h2,p{margin:0 0 8px}h1,h2{font:normal clamp(23px,3vw,34px)/1.2 Georgia,serif}
+a,summary{color:var(--gold)}.meta,small{color:var(--soft)}.meta{font-size:13px}
+nav,.tools,.pager{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:14px 0}
+button,select{background:#181b24;color:inherit;border:1px solid var(--line);border-radius:7px;padding:8px 11px;font:inherit;cursor:pointer}
+button:hover,select:hover,button[aria-pressed=true]{color:var(--gold);border-color:var(--gold)}
+button:focus-visible,select:focus-visible{outline:2px solid white}
+#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--width)),var(--width)));gap:18px 12px;justify-content:center}
+.tile{padding:0;background:none;border:0;text-align:left;display:flex;flex-direction:column;justify-content:flex-end;gap:5px}
+.tile img{width:100%;height:auto}.tile small{display:block;font-size:12px}
+.tile:hover img{outline:1px solid var(--gold);border-radius:6px}
+dialog{width:min(1360px,96%);color:inherit;background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:16px;max-height:94dvh}
+dialog::backdrop{background:#000c}.pager{margin-top:0}.pager h2{flex:1;min-width:140px;font-size:23px}
+#compare{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+figure{margin:0}figcaption{margin-bottom:6px;color:var(--soft)}figure img{width:100%;cursor:zoom-in}
+#zoom{padding:8px;width:fit-content}#zoom img{display:block;max-width:100%;max-height:82dvh;cursor:zoom-out}
+details{margin-top:25px}summary{cursor:pointer}#hidden img{width:min(18%,160px)}
+@media(max-width:720px){body{padding:14px 8px}#compare{grid-template-columns:1fr 1fr}.pager h2{flex-basis:100%}button,select{font-size:14px;padding:7px}dialog{padding:10px}#grid{gap:14px 8px}}
+</style></head>
+<body>
+<!-- first-screen: from here to /first-screen, at most 150 words -->
+<h1>All 50 Arena cards have distinct historical prints</h1>
+<p class="meta">Done · 13 Dec 2026 · <a href="https://github.com/makscee/games/issues/64">Arena portraits (#64)</a></p>
+<p>Time Spiral uses the Strasbourg clock and winding stairs. Base and Golden keep the same ink.</p>
+<p><b>You:</b> Nothing needs you. The game stays offline.</p>
+<p class="meta" id="counts"></p>
+<!-- /first-screen -->
+<nav aria-label="Filter by color"></nav>
+<div class="tools">
+<button id="base" aria-pressed="true">Base</button><button id="golden" aria-pressed="false">Golden</button>
+<select aria-label="Card size" id="size">
+<option value="152">Battle · 152 px</option><option value="163">Shop · 163 px</option>
+<option value="228">Battle · 228 px</option><option value="244">Shop · 244 px</option>
+</select>
+<small>Open a card to compare its scan, plate and both faces.</small>
+</div>
+<main id="grid"></main>
+<details><summary>Five backs show only the color of an unmarked card</summary><div id="hidden"></div></details>
+<details><summary>How to read the gallery</summary>
+<p>Each source opens at its archive. Crop notes give width × height, offsets, black and white points, then gamma. The plate shows the luminance channel before Forge adds relief and ink. The gallery uses compressed previews of the actual renders.</p>
+<p>The 50 cards use the approved copy sheet. The game’s starter pool is separate. Skeleton is a shared token with one face and no surviving source scan.</p></details>
+<dialog id="detail" aria-labelledby="heading">
+<div class="pager"><h2 id="heading"></h2><button id="prev">Previous</button><button id="next">Next</button><button id="close">Close</button></div>
+<p id="info"></p><p id="note"></p>
+<div id="compare"></div><p id="edit" class="meta"></p>
+</dialog>
+<dialog id="zoom" aria-label="Enlarged image"><button id="return">Back</button><img alt=""></dialog>
+<script>
+const {records,backs}=/*DATA*/;
+const $=id=>document.getElementById(id);
+const colors=Object.keys(backs), counts={};
+for(const r of records.slice(0,50)) counts[r.method]=(counts[r.method]||0)+1;
+$("counts").textContent=Object.entries(counts).map(([m,n])=>n+" "+({Retained:"retained prints",Bank:"banked prints","New crop":"new crops"}[m])).join("  ·  ")+"  ·  0 generated scenes  ·  1 separate Skeleton token";
+let filter="All",variant="base",visible=[],index=0;
+function image(src,alt){const img=new Image();img.src=src;img.alt=alt;return img}
+for(const color of colors) $("hidden").append(image(backs[color],color+" back"));
+function draw(){
+  visible=records.filter(r=>filter==="All"||filter===r.color);
+  visible.sort((a,b)=>colors.indexOf(a.color)-colors.indexOf(b.color));
+  for(const b of document.querySelectorAll("nav button")) b.setAttribute("aria-pressed",b.textContent===filter);
+  for(const k of ["base","golden"]) $(k).setAttribute("aria-pressed",k===variant);
+  $("grid").style.setProperty("--width",$("size").value+"px");
+  $("grid").replaceChildren(...visible.map((r,i)=>{
+    const b=document.createElement("button"),label=document.createElement("small");
+    b.className="tile";label.textContent=(r.number||"T")+" · "+r.method;
+    b.append(image(r.images[variant]||r.images.base,r.name),label);b.onclick=()=>inspect(i);return b
+  }));
+}
+function inspect(i){
+  index=(i+visible.length)%visible.length;
+  const r=visible[index],link=document.createElement(r.url?"a":"span");
+  $("heading").textContent=(r.number||"T")+" · "+r.name;
+  link.textContent=r.source;if(r.url){link.href=r.url;link.target="_blank";link.rel="noopener noreferrer"}
+  $("info").replaceChildren(link," · "+r.rights+" · "+r.method);
+  $("note").textContent=r.note||"";$("edit").textContent=r.edit;
+  $("compare").replaceChildren();
+  for(const [k,title] of Object.entries({scan:"Original print",plate:"Plate",base:"Base",golden:"Golden"})){
+    if(!r.images[k])continue;
+    const fig=document.createElement("figure"),caption=document.createElement("figcaption");
+    const img=image(r.images[k],r.name+" "+title);caption.textContent=title;
+    img.tabIndex=0;img.setAttribute("role","button");img.onclick=()=>{
+      const large=$("zoom").querySelector("img");large.src=img.src;large.alt=img.alt;$("zoom").showModal()
+    };
+    img.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();img.click()}};
+    fig.append(caption,img);$("compare").append(fig);
+  }
+  if(!$("detail").open)$("detail").showModal();
+  $("detail").scrollTop=0
+}
+for(const c of ["All",...colors]){
+  const b=document.createElement("button");b.textContent=c;b.onclick=()=>{filter=c;draw()};document.querySelector("nav").append(b)
+}
+for(const k of ["base","golden"])$(k).onclick=()=>{variant=k;draw()};
+$("size").onchange=draw;$("prev").onclick=()=>inspect(index-1);$("next").onclick=()=>inspect(index+1);
+$("close").onclick=()=>$("detail").close();$("zoom").onclick=()=>$("zoom").close();
+$("detail").onkeydown=e=>{if(e.key==="ArrowLeft")inspect(index-1);if(e.key==="ArrowRight")inspect(index+1)};
+draw();
+</script></body></html>

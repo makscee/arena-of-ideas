@@ -1,4 +1,35 @@
-# Portrait Art Workflow (Click-on-Feel Authentic Print Funnel)
+# Portrait art workflow
+
+## Approved 50-card pool · one print per card
+
+For [games#64](https://github.com/makscee/games/issues/64), this section supersedes the six-option stages below. Maks kept Berserker and Pale Rider, rejected the first Time Spiral concept and chose the Strasbourg clock with winding stairs. Both parts of the name have to read in the art. The longer process below remains available for an individual redesign.
+
+1. Match the number, stable ID and color in [portraits.json](portraits.json) to [the copy sheet](../balance/cards.json). Read [SOURCES.md](SOURCES.md) and check the bank first. Compare the artwork itself, since two scans of one engraving count as one claim. Retain proven same-card prints. Move claimed bank files out of the bank and record any retired sources.
+2. Work by color. Choose one strong public-domain or CC0 print per subject. Try a period visual metaphor for a hard spell. Check the actual ink at 152 px before widening the search. If the image fails, change framing or source. Show a small comparison when changing the method. Ask before a generative edit or a fully generated scene. Never run a blanket edit pass.
+3. Preserve the environment, hatching and a clear focal light. Aim for 35–55% deep shadow. Check the smaller center crop under the tier tab. Save a reduced whole-print reference in `art/refs/roster/<id>.jpg`, and record the full source URL, rights and edits. The crop notation is width × height, offsets from top left in the working scan, black and white levels, then gamma. A negative reverses the ink before leveling.
+4. Pack the 516×332 monochrome image and depth map with `scripts/img_to_plate.py --mode scene --depth-map DEPTH.png INPUT.png assets/plates/ID.png`. Register the matching ID in `assets/cards/forge_recipes.json`. Follow [the color recipes](ART_DIRECTION.md). Use one scene for every copy count. Never send an ID or portrait into the back renderer.
+5. Inspect the sheet and both faces in the gallery, then sample the actual shop and battle at 1920×1080 and 1280×720. Record any temporary display substitutions separately from gameplay. Keep rule and balance changes out of portrait work.
+
+### What shipped in the pool
+
+- Two retained prints (Berserker and Druid), three bank claims (Bellkeeper, Blight and Pale Rider), 45 newly sourced crops. The 23 starting card recipes included one token. Five aura recipes were separate. Five of eight bank files remain available. The [claim table](SOURCES.md) includes the old reserved works.
+- No generated scene or generative image edit appears in this set. An early masked hourglass test was discarded. Depth Anything V2 Small estimated relief for the new plates, including both new bank crops, Pale Rider and the clock. It did not draw the visible ink. The two retained plates and Skeleton are unchanged. Skeleton has no known original scan and no separate Golden face.
+- The manifest records individual exceptions, including Mandrake’s herbal facsimile, Rustcap’s negative, the symbolic spells and the retired Lich fusion. Blood Altar uses the approved Violet ink even in the older starter pool, where its rules still say Crimson. The art catalog does not enroll new units in the game.
+
+### Rebuild the gallery
+
+Run from the repository root with Rust, Git, tar and Python 3 with Pillow installed. This reads the committed plates and previews without fetching museum files or running a depth model.
+
+```sh
+cargo test --locked --test portrait_roster
+python3 scripts/portrait_gallery.py /tmp/arena-prints
+# expect: 50 unique scenes, 50 Golden pairs, Skeleton and 5 backs
+# open /tmp/arena-prints/arena-portraits.html and /tmp/arena-prints/contact.jpg
+```
+
+The script uses the local Blackletter renderer. For a checkout before the UI merge, fetch the verification commit first if it is missing (`git fetch origin mission-57`). The script extracts just that renderer, tokens and fonts from `ecc6d2aa` into a temporary directory. It renders all 101 faces before compressing previews. The sheet uses 152 px cards. The gallery also offers 163, 228 and 244 px, the two shop and two battle sizes across those displays. Choose any card to see the print, plate and both faces, then select an image to enlarge it.
+
+## Individual redesigns
 
 Guide Maks through a fast, visual 3-stage funnel to build soulful 2.5D Portrait Forge plates grounded in authentic European dark-fantasy public-domain **line-based graphic prints** (woodcuts, engravings, etchings, wood-engravings) — mixing **0%-AI full-frame prints** with **Faithful Single-Seed ChatGPT Edits (`bin/pics`)**. Keep every intermediate file in scratch until Stage 3 so the repo stays clean.
 
