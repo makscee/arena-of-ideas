@@ -52,6 +52,7 @@ fn parse_cli() -> CliConfig {
     let mut args = std::env::args().skip(1);
     let mut grid_walk_dir: Option<PathBuf> = None;
     let mut playback_focus = false;
+    let mut action_walk = false;
     let mut opening_walk_dir: Option<PathBuf> = None;
     let mut showcase = false;
     let mut blackletter_walk_dir: Option<PathBuf> = None;
@@ -64,7 +65,8 @@ fn parse_cli() -> CliConfig {
                 grid_walk_dir = args.next().map(PathBuf::from);
                 playback_focus = false;
             }
-            "--playback-walk" => {
+            "--playback-walk" | "--action-walk" => {
+                action_walk = arg == "--action-walk";
                 grid_walk_dir = args.next().map(PathBuf::from);
                 playback_focus = true;
             }
@@ -101,6 +103,7 @@ fn parse_cli() -> CliConfig {
             output_dir,
             seed: walk_seed,
             playback_focus,
+            action_walk,
         }),
         opening_walk: opening_walk_dir.map(|output_dir| OpeningWalkConfig {
             output_dir,

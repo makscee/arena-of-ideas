@@ -561,13 +561,77 @@ pub(crate) fn sync_battle_log_modal(
                     .with_children(|p| spawn_sym_text(p, title, fonts, size, col, false, false));
             }
         });
+        if let Some((idx, page)) = state.log_detail
+            && idx <= state.reached_frame_idx
+            && let Some(f) = trace.frames.get(idx)
+        {
+            let limit = 7;
+            let button = |p: &mut ChildSpawnerCommands, tag: GridButton, s: &str| {
+                p.spawn((
+                    Button,
+                    tag,
+                    BackgroundColor(DARK_INDIGO_SUB),
+                    centered(px(250), 55.),
+                ))
+                .with_children(|b| spawn_sym_text(b, s, fonts, 23., BRASS_HI, true, false));
+            };
+            for e in f.events.iter().skip(page * limit).take(limit) {
+                book.spawn(centered(percent(100), 96.))
+                    .with_children(|line| {
+                        let name = e
+                            .source
+                            .card_id
+                            .as_deref()
+                            .and_then(|id| catalog.card(id))
+                            .map_or("", |d| d.name.as_str());
+                        let source = format!(
+                            "{}  {}",
+                            side_name(e.source.side, state.is_champion_battle),
+                            name
+                        );
+                        line.spawn(centered(px(440), 90.)).with_children(|n| {
+                            spawn_sym_text(n, &source, fonts, 24., BRASS_HI, true, true)
+                        });
+                        line.spawn(centered(px(960), 90.)).with_children(|n| {
+                            spawn_sym_text(
+                                n,
+                                &exchange_event(catalog, e, state.is_champion_battle),
+                                fonts,
+                                23.,
+                                IVORY,
+                                false,
+                                true,
+                            )
+                        });
+                    });
+            }
+            book.spawn(centered(percent(100), 80.)).with_children(|r| {
+                button(r, GridButton::LogDetail(None), "Back to log");
+                if page > 0 {
+                    button(r, GridButton::LogDetail(Some((idx, page - 1))), "Previous");
+                }
+                if (page + 1) * limit < f.events.len() {
+                    button(r, GridButton::LogDetail(Some((idx, page + 1))), "More");
+                }
+                button(
+                    r,
+                    GridButton::JumpToBeat(idx),
+                    &format!("View reveal {}", f.pair_number),
+                );
+            });
+            return;
+        }
         for row in rows.iter().skip(offset).take(LOG_ROWS_PER_PAGE) {
             let active = row.is_current;
             let h = if row.frame_index == 0 { 88. } else { 146. };
             book.spawn((
                 Button,
                 FocusPolicy::Block,
-                GridButton::JumpToBeat(row.frame_index),
+                if trace.frames[row.frame_index].events.is_empty() {
+                    GridButton::JumpToBeat(row.frame_index)
+                } else {
+                    GridButton::LogDetail(Some((row.frame_index, 0)))
+                },
                 Node {
                     border: UiRect::bottom(px(1.5)),
                     ..centered(percent(100), h)
@@ -581,7 +645,13 @@ pub(crate) fn sync_battle_log_modal(
             ))
             .with_children(|r| {
                 cell(r, fonts, catalog, &row.you, &mut art);
-                r.spawn(centered(px(124), h)).with_children(|folio| {
+                r.spawn((
+                    Button,
+                    GridButton::JumpToBeat(row.frame_index),
+                    FocusPolicy::Block,
+                    centered(px(124), h),
+                ))
+                .with_children(|folio| {
                     folio.spawn((
                         Node {
                             position_type: PositionType::Absolute,
@@ -648,7 +718,7 @@ pub(crate) fn sync_battle_log_modal(
             italic(
                 foot,
                 fonts,
-                "Choose a reveal to return to that moment.",
+                "Select a row for details or its number to jump.",
                 22.,
                 PALE_TEXT,
             );
@@ -674,7 +744,7 @@ fn cell(
         ..default()
     })
     .with_children(|side| {
-        if !start {
+        if !start && def.is_some() {
             let edge = def.map_or(INK_HAIR, |d| color_for_grid_color(d.color));
             side.spawn((
                 Node {
@@ -722,7 +792,7 @@ fn cell(
             })
             .with_children(|who| {
                 if c.kind == FrameKind::Commit && c.card.is_none() {
-                    italic(who, fonts, &c.title, 25., INK_MUTED);
+                    italic(who, fonts, "—", 25., INK_MUTED);
                 } else if c.card.is_none() {
                     spawn_sym_text(who, &c.title, fonts, 24., PALE_TEXT, false, false);
                 } else {
@@ -757,6 +827,7 @@ fn cell(
                     ..default()
                 })
                 .with_children(|chips| {
+                    spawn_sym_text(chips, "Net", fonts, 17., PALE_TEXT, false, false);
                     for &(icon, ref delta) in &c.changes {
                         let col = if icon == Icon::Heart && delta.starts_with('+') {
                             EMERALD

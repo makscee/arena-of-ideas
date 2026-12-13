@@ -10,6 +10,7 @@
 //!   - [`crate::blackletter_log`] (`.book` Battle Log overlay bounded by `reached_frame_idx`)
 //! - Deterministic CLI walk drivers: `--blackletter-walk`, `--blackletter-showcase`, `--grid-walk`, `--playback-walk`, `--opening-walk`.
 
+pub(crate) mod action;
 mod codex;
 mod showcase;
 
@@ -31,8 +32,7 @@ use arena_of_ideas::{
         tabletop_opponent_for_round, tabletop_pinned_champion,
     },
     battle_playback::{
-        BeamStyle, OriginalLineupCard, PlaybackBeam, StatusEffectGroup,
-        StatusEffectKind as EffectKind, VitalsView, compute_resolved_beams, frame_duration_secs,
+        OriginalLineupCard, StatusEffectGroup, StatusEffectKind as EffectKind, VitalsView,
         inspect_card_in_battle, revealed_copies, settle_once, snapshot_player_lineup,
     },
 };
@@ -59,13 +59,9 @@ use crate::{
     grid_cards::{GridCardDef, GridCatalog, GridColor},
     grid_combat::{
         BattleFrame, BattleOutcome, BattleTrace, BeatOrigin, CardFaceState, EventTarget, FrameKind,
-        GRID_SLOTS, GridBoardInput, GridSlotInput, ReflectKind, ResolvedEventKind, Side, simulate,
-        slot_name,
+        GRID_SLOTS, GridBoardInput, GridSlotInput, ReflectKind, Side, simulate, slot_name,
     },
-    grid_run::{
-        BUY_COST, GridRunState, MAX_ROUNDS, OwnedCard, OwnedSlot, R8_MAX_ATTEMPTS,
-        R8_RETRY_STIPEND, RunStatus, ShopOffer,
-    },
+    grid_run::{BUY_COST, GridRunState, MAX_ROUNDS, OwnedCard, OwnedSlot, RunStatus, ShopOffer},
     layout::{CAM_Z, DESIGN_H, DESIGN_W, PX_PER_UNIT, fit_fov, fit_scale, to_world_at},
     materials::{CardSurfaceMaterial, DeskMaterial, ShadowMaterial, SocketMaterial},
     table::{
@@ -79,7 +75,7 @@ use crate::{
 // ---------------------------------------------------------------------------
 
 const SPOTLIGHT_Z: f32 = 1.45;
-const BEAM_Z: f32 = 1.82;
+
 const DRAG_GHOST_Z: f32 = 2.05;
 
 pub(crate) const INK_MUTED: Color = Color::srgb(0.584, 0.620, 0.769); // #959ec4
@@ -125,6 +121,7 @@ pub struct GridWalkConfig {
     pub output_dir: PathBuf,
     pub seed: u64,
     pub playback_focus: bool,
+    pub action_walk: bool,
 }
 
 #[derive(Resource, Debug, Clone)]
@@ -170,7 +167,10 @@ impl Plugin for GridTabletopPlugin {
                 reconcile_grid_scene,
                 codex::draw,
                 codex::animate,
-                crate::blackletter_battle::animate_battle_hud,
+                action::card_motion,
+                action::animate,
+                action::sound,
+                action::type_size,
                 crate::blackletter_battle::update_effect_tips,
             )
                 .chain(),
@@ -223,6 +223,7 @@ pub(crate) struct InspectedCard {
     pub copies: u8,
     pub warded: bool,
     pub sealed: bool,
+    pub owned: bool,
     pub source_label: String,
 }
 
@@ -253,6 +254,7 @@ impl PlaybackSpeed {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DetailModalContent {
+    Guide(usize),
     ShopCard(InspectedCard),
     BattleCard {
         side: Side,
@@ -293,8 +295,19 @@ pub(crate) struct GridTableState {
     pub autoplay: bool,
     pub speed: PlaybackSpeed,
     pub autoplay_timer: f32,
+    pub sequence: Option<action::Sequence>,
+    pub reduced_motion: bool,
+    pub order: bool,
+    pub sound: bool,
+    pub large_type: bool,
+    pub undo_sale: Option<GridRunState>,
+    pub notice_time: f32,
     pub full_log_open: bool,
     pub log_scroll_offset: usize,
+    pub log_detail: Option<(usize, usize)>,
+    pub practice: bool,
+    pub shop_changes: Vec<(usize, String)>,
+    pub change_time: f32,
     pub detail_modal: Option<DetailModalContent>,
     pub selected_shop_slot: Option<DragSource>,
     pub sell_banner_forced: bool,
@@ -309,13 +322,13 @@ pub(crate) struct GridTableState {
 }
 
 impl GridTableState {
+    pub fn turning(&self) -> bool {
+        !self.flips.is_empty()
+    }
     fn new_run_parts(seed: u64) -> (GridRunState, ChampionRecord, TabletopOpponent) {
         let run = GridRunState::new(GridCatalog::starter(), seed);
-        let champion = tabletop_pinned_champion(
-            &run.catalog,
-            DEFAULT_POOL_VERSION,
-            DEFAULT_TABLETOP_DAY_KEY,
-        );
+        let champion =
+            tabletop_pinned_champion(&run.catalog, DEFAULT_POOL_VERSION, DEFAULT_TABLETOP_DAY_KEY);
         let opponent = tabletop_opponent_for_round(
             &run.catalog,
             DEFAULT_POOL_VERSION,
@@ -339,6 +352,12 @@ impl GridTableState {
     }
 
     fn reset_run_for_seed(&mut self, seed: u64) {
+        self.undo_sale = None;
+        self.notice_time = 0.;
+        self.change_time = 0.;
+        self.practice = false;
+        self.sequence = None;
+        self.autoplay_timer = 0.;
         let (run, champion, opponent) = Self::new_run_parts(seed);
         self.run = run;
         self.champion_board = champion.board.slots.clone();
@@ -376,12 +395,16 @@ impl GridTableState {
         self.phase == TablePhase::Prep
             && !self.champion_inspect
             && (self.sell_banner_forced
-                || self.drag.as_ref().is_some_and(|d| {
-                    d.moved && matches!(d.source, DragSource::Owned(_))
-                }))
+                || self
+                    .drag
+                    .as_ref()
+                    .is_some_and(|d| d.moved && matches!(d.source, DragSource::Owned(_))))
     }
 
     fn set_frame(&mut self, next: usize) {
+        self.sequence = None;
+        self.autoplay_timer = 0.;
+        self.dirty = true;
         let Some(trace) = &self.battle else { return };
         if trace.frames.is_empty() {
             return;
@@ -403,6 +426,7 @@ impl GridTableState {
                 copies: 1,
                 warded: false,
                 sealed: false,
+                owned: false,
                 source_label: format!("The Merchant #{} ({BUY_COST}g)", index + 1),
             },
             DragSource::Owned(OwnedSlot::Grid(index)) => {
@@ -412,6 +436,7 @@ impl GridTableState {
                     copies: card.copies,
                     warded: card.next_battle_ward,
                     sealed: false,
+                    owned: true,
                     source_label: format!("Your Board · {} (#{})", slot_name(index), index + 1),
                 }
             }
@@ -427,6 +452,14 @@ impl GridTableState {
         {
             return;
         }
+        if matches!(
+            action,
+            GridButton::Fight | GridButton::Reroll | GridButton::ToggleFreezeShop
+        ) {
+            self.undo_sale = None;
+        }
+        self.notice_time = 2.;
+        self.change_time = 0.;
         match action {
             GridButton::ToggleChampion => {
                 self.champion_inspect = !self.champion_inspect;
@@ -434,10 +467,21 @@ impl GridTableState {
                 self.sell_banner_forced = false;
                 self.status_banner = "Returned to The Merchant.".into();
             }
+            GridButton::Fight if self.run.grid.iter().all(Option::is_none) => {
+                self.status_banner = "Choose a card and place it on your board first.".into()
+            }
+            GridButton::Fight if self.champion_inspect && self.run.round < 8 => {
+                self.shop_action(GridButton::ToggleChampion)
+            }
             GridButton::Fight => self.start_battle(),
             _ if self.champion_inspect => return,
             GridButton::NextNotice if !self.run.shop_log.is_empty() => {
                 self.shop_notice = (self.shop_notice + 1) % self.run.shop_log.len();
+            }
+            GridButton::Reroll
+                if self.run.gold <= BUY_COST && self.run.grid.iter().all(Option::is_none) =>
+            {
+                self.status_banner = "Keep 3 gold for your first card.".into()
             }
             GridButton::Reroll => {
                 self.selected_shop_slot = None;
@@ -470,12 +514,26 @@ impl GridTableState {
                 }
             }
             GridButton::SellSelected => {
+                let old = self.run.clone();
+                if let Some(DragSource::Owned(slot)) = self.selected_shop_slot
+                    && self.run.grid.iter().flatten().count() == 1
+                    && self
+                        .run
+                        .get_owned(slot)
+                        .is_some_and(|c| c.sell_value() + self.run.gold < BUY_COST)
+                {
+                    self.status_banner = "Keep your last card until you can replace it.".into();
+                    self.selected_shop_slot = None;
+                    self.dirty = true;
+                    return;
+                }
                 if let Some(DragSource::Owned(slot)) = self.selected_shop_slot
                     && let Ok(refund) = self.run.sell(slot)
                 {
                     self.selected_shop_slot = None;
                     self.gild_flash = None;
-                    self.status_banner = format!("Sold card for +{refund}g.");
+                    self.undo_sale = Some(old);
+                    self.status_banner = format!("Sold  +{refund}g");
                 }
             }
             GridButton::CancelSelection => self.selected_shop_slot = None,
@@ -485,6 +543,7 @@ impl GridTableState {
     }
 
     fn press_shop_card(&mut self, source: DragSource, cursor: Vec2, inspect: bool) {
+        self.change_time = 0.;
         let Some(card) = self.shop_card(source) else {
             if !inspect
                 && !self.champion_inspect
@@ -570,11 +629,8 @@ impl GridTableState {
         })
     }
 
-    pub(crate) fn showing_backs(&self) -> bool {
-        self.flips.iter().any(|flip| !flip.swapped)
-    }
-
     fn toggle_log(&mut self) {
+        self.log_detail = None;
         self.full_log_open = !self.full_log_open;
         if self.full_log_open {
             self.autoplay = false;
@@ -598,11 +654,50 @@ impl GridTableState {
         }
     }
 
+    fn practice_battle(&mut self) {
+        if self.phase != TablePhase::Prep || self.run.status != RunStatus::InProgress {
+            return;
+        }
+        let mut sample = self.run.clone();
+        sample.grid = default();
+        sample.grid[0] = Some(OwnedCard::synthetic("pyromancer", 1));
+        sample.grid[4] = Some(OwnedCard::synthetic("sun_idol", 1));
+        let mut opponent: GridBoardInput = default();
+        opponent[0] = Some(GridSlotInput::base("sun_idol"));
+        opponent[1] = Some(GridSlotInput::base("cinder"));
+        let trace = sample.fight(&opponent);
+        self.original_lineup = snapshot_player_lineup(&sample);
+        self.begin_trace(trace);
+        self.practice = true;
+        self.is_champion_battle = false;
+    }
+
+    fn review_final(&mut self) {
+        if self.run.status == RunStatus::InProgress {
+            return;
+        }
+        if let Some(trace) = self.run.last_battle.clone() {
+            let last = trace.frames.len() - 1;
+            self.begin_trace(trace);
+            self.reached_frame_idx = last;
+            self.battle_settled = true;
+        }
+    }
+
     fn start_battle(&mut self) {
+        self.sequence = None;
+        self.autoplay_timer = 0.;
         let enemy = self.enemy_board.clone();
         self.original_lineup = snapshot_player_lineup(&self.run);
         self.is_champion_battle = self.run.round == MAX_ROUNDS;
         let trace = self.run.fight(&enemy);
+        self.begin_trace(trace);
+    }
+    fn begin_trace(&mut self, trace: BattleTrace) {
+        self.practice = false;
+        self.log_detail = None;
+        self.change_time = 0.;
+        self.sequence = None;
         self.battle = Some(trace);
         self.battle_settled = false;
         self.verdict_open = false;
@@ -631,8 +726,44 @@ impl GridTableState {
         self.dirty = true;
     }
 
+    fn step_action(&mut self) {
+        self.autoplay = false;
+        self.verdict_open = false;
+        if self.sequence.is_none() {
+            if self
+                .battle
+                .as_ref()
+                .is_none_or(|b| self.frame_idx + 1 >= b.frames.len())
+            {
+                self.verdict_open = true;
+                self.dirty = true;
+                return;
+            }
+            self.play_next();
+        }
+        if self.sequence.as_ref().is_some_and(|q| q.hit) {
+            self.tick_action(2.);
+        }
+        if let Some(q) = &self.sequence {
+            self.tick_action((action::IMPACT - q.elapsed).max(0.) + 0.001);
+        }
+        self.dirty = true;
+    }
+    fn step_back(&mut self) {
+        if self.phase != TablePhase::Battle {
+            return;
+        }
+        self.autoplay = false;
+        let target = if self.sequence.is_some() {
+            self.frame_idx
+        } else {
+            self.frame_idx.saturating_sub(1)
+        };
+        self.jump_to_beat(target);
+    }
     fn toggle_playback(&mut self) {
         if !self.autoplay
+            && self.sequence.is_none()
             && self
                 .battle
                 .as_ref()
@@ -641,16 +772,12 @@ impl GridTableState {
             self.set_frame(0);
         }
         self.autoplay = !self.autoplay;
-        self.autoplay_timer = 0.0;
         self.verdict_open = false;
         self.dirty = true;
     }
 
     fn inspect_effect(&mut self, side: Side, effect: EffectKind) {
-        if let Some(frame) = self
-            .battle
-            .as_ref()
-            .and_then(|b| b.frames.get(self.frame_idx))
+        if let Some(frame) = self.picture()
             && effect.read(&frame.vitals[side.idx()]).value > 0
         {
             self.autoplay = false;
@@ -665,6 +792,9 @@ impl GridTableState {
     }
 
     fn skip_to_verdict(&mut self) {
+        self.sequence = None;
+        self.autoplay_timer = 0.;
+        self.dirty = true;
         let Some(trace) = &self.battle else { return };
         let last = trace.frames.len().saturating_sub(1);
         self.autoplay = false;
@@ -685,6 +815,21 @@ impl GridTableState {
 
     /// Settles the current battle result into `self.run` AT MOST ONCE and returns to Prep/Run End.
     fn settle_current_battle(&mut self) -> bool {
+        if self.phase == TablePhase::Battle
+            && self.verdict_open
+            && (self.practice || self.run.status != RunStatus::InProgress)
+        {
+            self.practice = false;
+            self.phase = TablePhase::Prep;
+            self.verdict_open = false;
+            self.battle = None;
+            self.sequence = None;
+            self.flips.clear();
+            self.autoplay = false;
+            self.dirty = true;
+            return true;
+        }
+        let before = self.run.grid.clone();
         if self.phase != TablePhase::Battle
             || !self.verdict_open
             || !settle_once(&mut self.run, &mut self.battle, &mut self.battle_settled)
@@ -711,28 +856,31 @@ impl GridTableState {
         self.selected_shop_slot = None;
         if self.run.status == RunStatus::InProgress {
             self.assign_round_opponent();
-            if self.run.round == MAX_ROUNDS {
-                self.status_banner = if self.run.r8_attempts > 0 {
-                    format!(
-                        "Counter-tune shop · Attempt {}/{} ({}g retry stipend)",
-                        self.run.r8_attempts + 1,
-                        R8_MAX_ATTEMPTS,
-                        R8_RETRY_STIPEND
-                    )
-                } else {
-                    "Round 8: Today's Champion awaits.".to_string()
+            self.shop_changes.clear();
+            for (i, (a, b)) in before.iter().zip(&self.run.grid).enumerate() {
+                let name = |c: &OwnedCard| {
+                    self.run
+                        .catalog
+                        .card(&c.card_id)
+                        .map_or("Card", |d| d.name.as_str())
                 };
-            } else {
-                self.status_banner = "A new shop opens.".to_string();
+                let msg = match (a, b) {
+                    (Some(a), None) => format!("{} removed", name(a)),
+                    (Some(a), Some(b)) if a.card_id != b.card_id => {
+                        format!("{} → {}", name(a), name(b))
+                    }
+                    (Some(a), Some(b)) if a.copies != b.copies => {
+                        format!("{} → {} copies", a.copies, b.copies)
+                    }
+                    (_, Some(b)) if b.next_battle_ward => "+ Ward".into(),
+                    _ => continue,
+                };
+                self.shop_changes.push((i, msg));
             }
-        } else {
-            self.status_banner = match self.run.status {
-                RunStatus::ChampionVictory => "Champion defeated — Run Victory!".into(),
-                RunStatus::RunDefeat => "0 Lives remaining — Run Defeat.".into(),
-                RunStatus::FailedClear => "3/3 Round 8 attempts used — Failed Clear.".into(),
-                RunStatus::InProgress => String::new(),
-            };
+            self.change_time = 2.8;
         }
+        self.status_banner.clear();
+        self.notice_time = 0.;
         self.dirty = true;
         true
     }
@@ -794,9 +942,6 @@ struct GridCardVisual {
 struct GridSocketVisual;
 
 #[derive(Component)]
-pub(crate) struct GridBeamVisual;
-
-#[derive(Component)]
 #[require(GridStage)]
 struct DragGhostVisual;
 
@@ -805,6 +950,16 @@ struct DynamicOverlayRoot;
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GridButton {
+    Practice,
+    FinalReview,
+    GuidePage(usize),
+    LogDetail(Option<(usize, usize)>),
+    Guide,
+    Order,
+    Motion,
+    Sound,
+    TypeSize,
+    UndoSale,
     Codex,
     ToggleChampion,
     Reroll,
@@ -837,6 +992,8 @@ pub(crate) enum GridButton {
 struct GridWalkRunner {
     output_dir: PathBuf,
     playback_focus: bool,
+    action_walk: bool,
+    shots: usize,
     step: usize,
     wait_frames: u32,
     done_exit_frames: u32,
@@ -903,20 +1060,6 @@ pub(crate) fn flip_y_angle_and_second_half(t_norm: f32) -> (f32, bool) {
         (t * 2.0 * FRAC_PI_2, false)
     } else {
         (-(1.0 - t) * 2.0 * FRAC_PI_2, true)
-    }
-}
-
-pub(crate) fn roman_round(round: u32) -> &'static str {
-    match round {
-        1 => "I",
-        2 => "II",
-        3 => "III",
-        4 => "IV",
-        5 => "V",
-        6 => "VI",
-        7 => "VII",
-        8 => "VIII",
-        _ => "I",
     }
 }
 
@@ -1021,11 +1164,7 @@ pub(crate) fn spawn_sym_text(
             }
             if !buf.is_empty() {
                 let face = if cur_sym { &fonts.symbols } else { base };
-                t.spawn((
-                    TextSpan::new(buf),
-                    fonts.font(face, size),
-                    TextColor(color),
-                ));
+                t.spawn((TextSpan::new(buf), fonts.font(face, size), TextColor(color)));
             }
         });
 }
@@ -1060,22 +1199,6 @@ fn controller_directions(slot: usize) -> Vec<(&'static str, usize)> {
     out
 }
 
-fn beam_color(style: BeamStyle) -> Color {
-    match style {
-        BeamStyle::Damage => CRIMSON,
-        BeamStyle::TrapDamage => TRAP_MAGENTA,
-        BeamStyle::ReflectDamage => SOLAR,
-        BeamStyle::Shield => COBALT,
-        BeamStyle::Heal => EMERALD,
-        BeamStyle::Poison => POISON_GREEN,
-        BeamStyle::HostileSuccess => VIOLET,
-        BeamStyle::HostileBlocked => BRASS_HI,
-        BeamStyle::Support => SOLAR,
-        BeamStyle::SummonOrQueue => VIOLET,
-        BeamStyle::Copy => COBALT,
-    }
-}
-
 // Slot centers lie on the name strip. Keep the beam and impact marker on the art.
 fn portrait_center(center: Vec2) -> Vec2 {
     center - Vec2::Y * BATTLE_CARD_H * 0.24
@@ -1103,20 +1226,6 @@ fn beam_target_pos(target: &EventTarget) -> Vec2 {
             portrait_center(battle_grid_slot_center(*side, *slot))
         }
     }
-}
-
-fn resolved_beam_geometry(frame: &BattleFrame) -> Vec<(Vec2, Vec2, Color, bool, String)> {
-    let beams: Vec<PlaybackBeam> = compute_resolved_beams(frame);
-    let mut out = Vec::with_capacity(beams.len());
-    for b in beams {
-        let src = beam_origin_pos(frame, b.from_side, b.from_slot);
-        let dst = beam_target_pos(&b.target);
-        if src.distance(dst) < 8.0 {
-            continue;
-        }
-        out.push((src, dst, beam_color(b.style), b.dashed, b.label));
-    }
-    out
 }
 
 fn walk_fixture_enemy_board() -> GridBoardInput {
@@ -1230,8 +1339,19 @@ pub(crate) fn setup_grid_tabletop(
         autoplay: false,
         speed: PlaybackSpeed::Normal,
         autoplay_timer: 0.0,
+        sequence: None,
+        reduced_motion: false,
+        order: false,
+        sound: true,
+        large_type: false,
+        undo_sale: None,
+        notice_time: 0.,
         full_log_open: false,
         log_scroll_offset: 0,
+        log_detail: None,
+        practice: false,
+        shop_changes: vec![],
+        change_time: 0.,
         detail_modal: None,
         selected_shop_slot: None,
         sell_banner_forced: false,
@@ -1270,6 +1390,8 @@ pub(crate) fn setup_grid_tabletop(
         commands.insert_resource(GridWalkRunner {
             output_dir: cfg.output_dir.clone(),
             playback_focus: cfg.playback_focus,
+            action_walk: cfg.action_walk,
+            shots: 0,
             step: 0,
             wait_frames: 16,
             done_exit_frames: 0,
@@ -1376,10 +1498,14 @@ fn handle_grid_buttons(
         if *inter != Interaction::Pressed {
             continue;
         }
+        if state.recall_held && !matches!(btn, GridButton::HoldRecall) {
+            continue;
+        }
         if state.full_log_open
             && !matches!(
                 btn,
                 GridButton::ToggleFullLog
+                    | GridButton::LogDetail(_)
                     | GridButton::JumpToBeat(_)
                     | GridButton::LogPageNewer
                     | GridButton::LogPageOlder
@@ -1391,6 +1517,12 @@ fn handle_grid_buttons(
             && !matches!(
                 btn,
                 GridButton::CloseDetailModal
+                    | GridButton::GuidePage(_)
+                    | GridButton::Practice
+                    | GridButton::ToggleSpeed
+                    | GridButton::Motion
+                    | GridButton::Sound
+                    | GridButton::TypeSize
                     | GridButton::JumpToBeat(_)
                     | GridButton::EffectPage(..)
                     | GridButton::InspectEffect(..)
@@ -1398,7 +1530,61 @@ fn handle_grid_buttons(
         {
             continue;
         }
+        if state.verdict_open
+            && !matches!(
+                btn,
+                GridButton::ToggleVerdict | GridButton::ContinueAfterBattle
+            )
+        {
+            continue;
+        }
+        if state.phase == TablePhase::Prep
+            && state.run.status != RunStatus::InProgress
+            && !matches!(btn, GridButton::NewRun | GridButton::FinalReview)
+        {
+            continue;
+        }
         match *btn {
+            GridButton::Practice => state.practice_battle(),
+            GridButton::FinalReview => state.review_final(),
+            GridButton::LogDetail(choice) => {
+                if state.full_log_open {
+                    state.log_detail = choice;
+                    state.dirty = true;
+                }
+            }
+            GridButton::GuidePage(i) => {
+                state.detail_modal = Some(DetailModalContent::Guide(i));
+                state.dirty = true;
+            }
+            GridButton::Guide => {
+                state.detail_modal = Some(DetailModalContent::Guide(0));
+                state.dirty = true;
+            }
+            GridButton::Motion => {
+                state.reduced_motion = !state.reduced_motion;
+                state.dirty = true;
+            }
+            GridButton::Sound => {
+                state.sound = !state.sound;
+                state.dirty = true;
+            }
+            GridButton::TypeSize => {
+                state.large_type = !state.large_type;
+                state.dirty = true;
+            }
+            GridButton::Order => {
+                state.order = !state.order;
+                state.dirty = true;
+            }
+            GridButton::UndoSale => {
+                if let Some(old) = state.undo_sale.take() {
+                    state.run = old;
+                    state.selected_shop_slot = None;
+                    state.status_banner.clear();
+                    state.dirty = true;
+                }
+            }
             GridButton::Codex => {}
             GridButton::ToggleChampion
             | GridButton::Reroll
@@ -1412,26 +1598,10 @@ fn handle_grid_buttons(
                 state.detail_modal = None;
                 state.dirty = true;
             }
-            GridButton::StepBack => {
-                if state.phase == TablePhase::Battle && state.frame_idx > 0 {
-                    state.autoplay = false;
-                    state.verdict_open = false;
-                    let target = state.frame_idx - 1;
-                    state.set_frame(target);
-                }
-            }
+            GridButton::StepBack => state.step_back(),
             GridButton::StepForward => {
                 if state.phase == TablePhase::Battle {
-                    state.autoplay = false;
-                    let total = state.battle.as_ref().map_or(0, |b| b.frames.len());
-                    if state.frame_idx + 1 < total {
-                        state.verdict_open = false;
-                        let target = state.frame_idx + 1;
-                        state.set_frame(target);
-                    } else if total > 0 {
-                        state.verdict_open = true;
-                        state.dirty = true;
-                    }
+                    state.step_action();
                 }
             }
             GridButton::ToggleAutoplay => {
@@ -1460,6 +1630,13 @@ fn handle_grid_buttons(
             }
             GridButton::ContinueAfterBattle => {
                 if state.phase == TablePhase::Battle {
+                    if state
+                        .battle
+                        .as_ref()
+                        .is_some_and(|b| state.reached_frame_idx + 1 == b.frames.len())
+                    {
+                        state.skip_to_verdict();
+                    }
                     state.settle_current_battle();
                 }
             }
@@ -1515,6 +1692,10 @@ fn handle_grid_keyboard(
             return;
         }
         if state.full_log_open {
+            if state.log_detail.take().is_some() {
+                state.dirty = true;
+                return;
+            }
             state.full_log_open = false;
             state.dirty = true;
             return;
@@ -1539,7 +1720,24 @@ fn handle_grid_keyboard(
         }
     }
 
+    if state.detail_modal.is_some() {
+        return;
+    }
+    if keys.just_pressed(KeyCode::KeyH)
+        && !state.recall_held
+        && !state.verdict_open
+        && !state.full_log_open
+        && state.run.status == RunStatus::InProgress
+        && state.drag.is_none()
+    {
+        state.detail_modal = Some(DetailModalContent::Guide(0));
+        state.dirty = true;
+        return;
+    }
     if state.phase == TablePhase::Prep {
+        if state.run.status != RunStatus::InProgress {
+            return;
+        }
         if keys.just_pressed(KeyCode::KeyF)
             && keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
         {
@@ -1598,20 +1796,10 @@ fn handle_grid_keyboard(
             state.toggle_playback();
         }
         if keys.just_pressed(KeyCode::ArrowRight) {
-            state.autoplay = false;
-            let total = state.battle.as_ref().map_or(0, |b| b.frames.len());
-            if state.frame_idx + 1 < total {
-                let next = state.frame_idx + 1;
-                state.set_frame(next);
-            } else if total > 0 {
-                state.verdict_open = true;
-                state.dirty = true;
-            }
+            state.step_action();
         }
-        if keys.just_pressed(KeyCode::ArrowLeft) && state.frame_idx > 0 {
-            state.autoplay = false;
-            let prev = state.frame_idx - 1;
-            state.set_frame(prev);
+        if keys.just_pressed(KeyCode::ArrowLeft) {
+            state.step_back();
         }
         if keys.just_pressed(KeyCode::KeyS) {
             state.speed = state.speed.next();
@@ -1631,7 +1819,9 @@ fn handle_pointer_interaction(
     mut state: ResMut<GridTableState>,
 ) {
     let Ok(win) = windows.single() else { return };
-    let Ok((cam, cam_gt)) = cams.single() else { return };
+    let Ok((cam, cam_gt)) = cams.single() else {
+        return;
+    };
     let Some(world) = cursor_on_plane_z(cam, cam_gt, win, REST_Z) else {
         if mouse.just_released(MouseButton::Left) && state.drag.take().is_some() {
             state.dirty = true;
@@ -1643,7 +1833,7 @@ fn handle_pointer_interaction(
         || state.verdict_open
         || state.recall_held
         || state.detail_modal.is_some()
-        || state.run.status != RunStatus::InProgress
+        || (state.phase == TablePhase::Prep && state.run.status != RunStatus::InProgress)
     {
         return;
     }
@@ -1692,8 +1882,9 @@ fn handle_pointer_interaction(
             drag.moved = true;
             drag_dirty = true;
         }
-        let over_sell =
-            drag.moved && matches!(drag.source, DragSource::Owned(_)) && in_shop_sell_banner(cursor);
+        let over_sell = drag.moved
+            && matches!(drag.source, DragSource::Owned(_))
+            && in_shop_sell_banner(cursor);
         if over_sell != drag.over_sell {
             drag.over_sell = over_sell;
             drag_dirty = true;
@@ -1721,6 +1912,7 @@ fn handle_pointer_interaction(
                             copies: if champ.golden { 3 } else { 1 },
                             warded: champ.warded,
                             sealed: false,
+                            owned: false,
                             source_label: format!(
                                 "Today's Champion · {} (#{})",
                                 slot_name(slot),
@@ -1748,35 +1940,30 @@ fn handle_pointer_interaction(
             TablePhase::Battle => {
                 // Click any REVEALED card on either grid to open Revealed-Card Inspect modal
                 // (never reveals face-down cards!)
-                let picked = state.battle.as_ref().and_then(|trace| {
-                    for side in [Side::You, Side::Enemy] {
-                        for slot in 0..GRID_SLOTS {
-                            if state.flips.iter().any(|flip| {
-                                flip.side == side && flip.slot == slot && !flip.swapped
-                            }) {
-                                continue;
-                            }
-                            if hit_rect(
-                                cursor,
-                                battle_grid_slot_center(side, slot),
-                                BATTLE_CARD_W,
-                                BATTLE_CARD_H,
-                            ) && inspect_card_in_battle(
-                                &state.run.catalog,
-                                trace,
-                                state.frame_idx,
-                                side,
-                                slot,
-                                state.is_champion_battle,
-                            )
-                            .is_some()
-                            {
-                                return Some((side, slot));
+                let picked =
+                    state.picture().and_then(|frame| {
+                        for side in [Side::You, Side::Enemy] {
+                            for slot in 0..GRID_SLOTS {
+                                if state.flips.iter().any(|flip| {
+                                    flip.side == side && flip.slot == slot && !flip.swapped
+                                }) {
+                                    continue;
+                                }
+                                if hit_rect(
+                                    cursor,
+                                    battle_grid_slot_center(side, slot),
+                                    BATTLE_CARD_W,
+                                    BATTLE_CARD_H,
+                                ) && frame.grids[side.idx()][slot]
+                                    .as_ref()
+                                    .is_some_and(|c| c.face == CardFaceState::Revealed)
+                                {
+                                    return Some((side, slot));
+                                }
                             }
                         }
-                    }
-                    None
-                });
+                        None
+                    });
                 if let Some((side, slot)) = picked {
                     state.autoplay = false;
                     state.detail_modal = Some(DetailModalContent::BattleCard { side, slot });
@@ -1792,6 +1979,7 @@ fn handle_pointer_interaction(
 }
 
 fn apply_shop_move_or_buy(state: &mut GridTableState, src: DragSource, target: OwnedSlot) {
+    state.notice_time = 1.6;
     let was_golden = matches!(src, DragSource::Owned(from) if state.run.get_owned(from).is_some_and(OwnedCard::is_golden));
     let result = match src {
         DragSource::Shop(index) => state.run.buy_to_slot(index, target),
@@ -1801,6 +1989,7 @@ fn apply_shop_move_or_buy(state: &mut GridTableState, src: DragSource, target: O
     state.gild_flash = None;
     state.status_banner = match result {
         Ok(dest) => {
+            state.undo_sale = None;
             let card = state.run.get_owned(dest).expect("successful placement");
             let name = state
                 .run
@@ -1841,7 +2030,19 @@ fn tick_autoplay_and_flips(
     mut ghost_q: Query<&mut Transform, (With<DragGhostVisual>, Without<GridCardVisual>)>,
 ) {
     let dt = time.delta_secs();
-
+    if state.change_time > 0. && state.phase == TablePhase::Prep {
+        state.change_time -= dt;
+        if state.change_time <= 0. {
+            state.dirty = true;
+        }
+    }
+    if state.notice_time > 0. && state.phase == TablePhase::Prep {
+        state.notice_time -= dt;
+        if state.notice_time <= 0. {
+            state.status_banner.clear();
+            state.dirty = true;
+        }
+    }
     // Subtle twinkling starfield time uniform
     let elapsed = time.elapsed_secs();
     for (_, mat) in desk_mats.iter_mut() {
@@ -1866,41 +2067,40 @@ fn tick_autoplay_and_flips(
         && !state.recall_held
         && state.detail_modal.is_none()
     {
-        let (step_period, total) = if let Some(trace) = &state.battle {
-            let cur = trace.frames.get(state.frame_idx);
-            let prev = state
-                .frame_idx
-                .checked_sub(1)
-                .and_then(|i| trace.frames.get(i));
-            let dur = cur.map_or(0.9, |f| {
-                frame_duration_secs(f, prev, state.speed == PlaybackSpeed::Fast)
-            });
-            (
-                if state.speed == PlaybackSpeed::Slow {
-                    dur * 2.0
+        let dt = dt
+            * match state.speed {
+                PlaybackSpeed::Slow => 0.5,
+                PlaybackSpeed::Normal => 1.,
+                PlaybackSpeed::Fast => 2.,
+            };
+        if state.sequence.is_some() {
+            state.tick_action(dt);
+        } else if let Some(trace) = &state.battle {
+            let end = state.frame_idx + 1 >= trace.frames.len();
+            let delay = match trace.frames[state.frame_idx].kind {
+                FrameKind::Start if state.run.round == 1 => 3.2,
+                FrameKind::Start => 1.15,
+                FrameKind::Preview => 1.05,
+                _ if end => 1.2,
+                _ => 0.45,
+            };
+            state.autoplay_timer += dt;
+            if state.autoplay_timer >= delay {
+                if end {
+                    state.autoplay = false;
+                    state.verdict_open = true;
+                    state.dirty = true;
                 } else {
-                    dur
-                },
-                trace.frames.len(),
-            )
-        } else {
-            (0.9, 0)
-        };
-        state.autoplay_timer += dt;
-        if state.autoplay_timer >= step_period {
-            state.autoplay_timer = 0.0;
-            if state.frame_idx + 1 < total {
-                let next = state.frame_idx + 1;
-                state.set_frame(next);
-            } else if total > 0 {
-                state.autoplay = false;
-                state.verdict_open = true;
-                state.dirty = true;
+                    state.play_next();
+                }
             }
         }
     }
 
     // A reroll deals each new offer edge-on, staggered across the merchant.
+    if state.reduced_motion {
+        state.deal_time = None;
+    }
     if let Some(elapsed) = &mut state.deal_time {
         *elapsed += dt;
         for (vis, mut tf) in &mut cards {
@@ -1945,6 +2145,9 @@ fn tick_autoplay_and_flips(
         }
     }
     state.flips.retain(|a| a.elapsed < a.duration);
+    if state.flips.is_empty() {
+        state.dirty = true;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1991,11 +2194,26 @@ fn drive_blackletter_walk(
             state.run.round = 3; // 5-card 3+2 Merchant + Tier I–II
             state.run.gold = 25;
             state.run.shop = vec![
-                Some(ShopOffer { card_id: "pyromancer".into(), frozen: false }),
-                Some(ShopOffer { card_id: "pyromancer".into(), frozen: false }),
-                Some(ShopOffer { card_id: "pyromancer".into(), frozen: false }),
-                Some(ShopOffer { card_id: "sun_idol".into(), frozen: false }),
-                Some(ShopOffer { card_id: "sun_idol".into(), frozen: false }),
+                Some(ShopOffer {
+                    card_id: "pyromancer".into(),
+                    frozen: false,
+                }),
+                Some(ShopOffer {
+                    card_id: "pyromancer".into(),
+                    frozen: false,
+                }),
+                Some(ShopOffer {
+                    card_id: "pyromancer".into(),
+                    frozen: false,
+                }),
+                Some(ShopOffer {
+                    card_id: "sun_idol".into(),
+                    frozen: false,
+                }),
+                Some(ShopOffer {
+                    card_id: "sun_idol".into(),
+                    frozen: false,
+                }),
             ];
             // Buy 2 copies -> stack Lv.2, then 3rd copy -> Golden collapse!
             apply_shop_move_or_buy(&mut state, DragSource::Shop(0), OwnedSlot::Grid(0));
@@ -2005,8 +2223,14 @@ fn drive_blackletter_walk(
             assert!(state.run.grid[0].as_ref().unwrap().is_golden());
 
             // Buy & stack 2-copy Sun Idol in Center (slot 4)
-            state.run.buy_to_slot(3, OwnedSlot::Grid(4)).expect("buy sun_idol 1");
-            state.run.buy_to_slot(4, OwnedSlot::Grid(4)).expect("stack sun_idol 2");
+            state
+                .run
+                .buy_to_slot(3, OwnedSlot::Grid(4))
+                .expect("buy sun_idol 1");
+            state
+                .run
+                .buy_to_slot(4, OwnedSlot::Grid(4))
+                .expect("stack sun_idol 2");
             assert_eq!(state.run.grid[4].as_ref().unwrap().copies, 2);
 
             // Reroll fresh merchant offers, verify whole-shop freeze -> reroll unfreezes -> freeze again
@@ -2186,7 +2410,10 @@ fn drive_blackletter_walk(
                     state.is_champion_battle,
                 );
                 assert!(!rows.is_empty());
-                assert!(rows.iter().all(|r| r.frame_index <= state.reached_frame_idx));
+                assert!(
+                    rows.iter()
+                        .all(|r| r.frame_index <= state.reached_frame_idx)
+                );
             }
             state.toggle_log();
             runner.step = 10;
@@ -2272,7 +2499,9 @@ fn drive_blackletter_walk(
         16 => {
             faces.check_hover(false);
             let p = runner.output_dir.join("09_next_shop.png");
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             runner.step = 17;
             runner.wait_frames = 8;
         }
@@ -2280,7 +2509,14 @@ fn drive_blackletter_walk(
             if runner.step == 19 {
                 faces.check_hover(true);
             }
-            codex::walk(&mut runner, &mut commands, &book, &mut keys, &mut mouse, &mut window);
+            codex::walk(
+                &mut runner,
+                &mut commands,
+                &book,
+                &mut keys,
+                &mut mouse,
+                &mut window,
+            );
         }
         _ => {}
     }
@@ -2315,25 +2551,73 @@ fn drive_grid_walk(
             state.run.gold = 30;
             state.run.round = 3;
             state.run.shop = vec![
-                Some(ShopOffer { card_id: "pyromancer".into(), frozen: false }),
-                Some(ShopOffer { card_id: "cinder".into(), frozen: false }),
-                Some(ShopOffer { card_id: "mirror_trap".into(), frozen: false }),
-                Some(ShopOffer { card_id: "vampire".into(), frozen: false }),
-                Some(ShopOffer { card_id: "sun_idol".into(), frozen: false }),
+                Some(ShopOffer {
+                    card_id: "pyromancer".into(),
+                    frozen: false,
+                }),
+                Some(ShopOffer {
+                    card_id: "cinder".into(),
+                    frozen: false,
+                }),
+                Some(ShopOffer {
+                    card_id: "mirror_trap".into(),
+                    frozen: false,
+                }),
+                Some(ShopOffer {
+                    card_id: "vampire".into(),
+                    frozen: false,
+                }),
+                Some(ShopOffer {
+                    card_id: "sun_idol".into(),
+                    frozen: false,
+                }),
             ];
-            state.run.buy_to_slot(0, OwnedSlot::Grid(0)).expect("buy pyromancer TL");
-            state.run.buy_to_slot(1, OwnedSlot::Grid(1)).expect("buy cinder TM");
-            state.run.buy_to_slot(2, OwnedSlot::Grid(2)).expect("buy mirror_trap TR");
-            state.run.buy_to_slot(3, OwnedSlot::Grid(3)).expect("buy vampire ML");
-            state.run.buy_to_slot(4, OwnedSlot::Grid(4)).expect("buy sun_idol CENTER");
+            state
+                .run
+                .buy_to_slot(0, OwnedSlot::Grid(0))
+                .expect("buy pyromancer TL");
+            state
+                .run
+                .buy_to_slot(1, OwnedSlot::Grid(1))
+                .expect("buy cinder TM");
+            state
+                .run
+                .buy_to_slot(2, OwnedSlot::Grid(2))
+                .expect("buy mirror_trap TR");
+            state
+                .run
+                .buy_to_slot(3, OwnedSlot::Grid(3))
+                .expect("buy vampire ML");
+            state
+                .run
+                .buy_to_slot(4, OwnedSlot::Grid(4))
+                .expect("buy sun_idol CENTER");
             state.run.shop = vec![
-                Some(ShopOffer { card_id: "venom_vial".into(), frozen: false }),
-                Some(ShopOffer { card_id: "pyromancer".into(), frozen: true }),
-                Some(ShopOffer { card_id: "pyromancer".into(), frozen: false }),
-                Some(ShopOffer { card_id: "sun_idol".into(), frozen: false }),
-                Some(ShopOffer { card_id: "witch".into(), frozen: false }),
+                Some(ShopOffer {
+                    card_id: "venom_vial".into(),
+                    frozen: false,
+                }),
+                Some(ShopOffer {
+                    card_id: "pyromancer".into(),
+                    frozen: true,
+                }),
+                Some(ShopOffer {
+                    card_id: "pyromancer".into(),
+                    frozen: false,
+                }),
+                Some(ShopOffer {
+                    card_id: "sun_idol".into(),
+                    frozen: false,
+                }),
+                Some(ShopOffer {
+                    card_id: "witch".into(),
+                    frozen: false,
+                }),
             ];
-            state.run.buy_to_slot(0, OwnedSlot::Bench(0)).expect("buy venom_vial to Bench 0");
+            state
+                .run
+                .buy_to_slot(0, OwnedSlot::Bench(0))
+                .expect("buy venom_vial to Bench 0");
             state.hovered_grid = Some((Side::You, 4));
             state.status_banner = "Walk 1/8: Prep Shop (3+2) + Sigil Art + Hover Arrows".into();
             state.dirty = true;
@@ -2342,21 +2626,38 @@ fn drive_grid_walk(
         }
         1 => {
             let p = runner.output_dir.join("01_prep_shop_bench.png");
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             runner.step = 2;
             runner.wait_frames = 14;
         }
         2 => {
             state.hovered_grid = None;
-            state.run.buy_to_slot(1, OwnedSlot::Grid(0)).expect("stack Lv.2 pyromancer");
+            state
+                .run
+                .buy_to_slot(1, OwnedSlot::Grid(0))
+                .expect("stack Lv.2 pyromancer");
             assert_eq!(state.run.grid[0].as_ref().unwrap().copies, 2);
-            let dest = state.run.buy_to_slot(2, OwnedSlot::Bench(1)).expect("collapse Golden");
+            let dest = state
+                .run
+                .buy_to_slot(2, OwnedSlot::Bench(1))
+                .expect("collapse Golden");
             assert!(state.run.get_owned(dest).unwrap().is_golden());
-            state.run.move_or_stack(dest, OwnedSlot::Grid(0)).expect("move Golden to TL");
+            state
+                .run
+                .move_or_stack(dest, OwnedSlot::Grid(0))
+                .expect("move Golden to TL");
             assert!(state.run.grid[0].as_ref().unwrap().is_golden());
-            state.run.buy_to_slot(3, OwnedSlot::Grid(4)).expect("stack Lv.2 sun_idol");
+            state
+                .run
+                .buy_to_slot(3, OwnedSlot::Grid(4))
+                .expect("stack Lv.2 sun_idol");
             assert_eq!(state.run.grid[4].as_ref().unwrap().copies, 2);
-            state.run.move_or_stack(OwnedSlot::Bench(0), OwnedSlot::Grid(5)).expect("move venom_vial");
+            state
+                .run
+                .move_or_stack(OwnedSlot::Bench(0), OwnedSlot::Grid(5))
+                .expect("move venom_vial");
             state.status_banner = "Walk 2/8: Lv.2 (Sun Idol) & Golden Collapse (Pyromancer)".into();
             state.dirty = true;
             runner.step = 3;
@@ -2364,7 +2665,9 @@ fn drive_grid_walk(
         }
         3 => {
             let p = runner.output_dir.join("02_stack_lv2_golden.png");
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             runner.step = 4;
             runner.wait_frames = 14;
         }
@@ -2387,7 +2690,9 @@ fn drive_grid_walk(
         }
         5 => {
             let p = runner.output_dir.join("03_sell_banner.png");
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             runner.step = 6;
             runner.wait_frames = 12;
         }
@@ -2395,7 +2700,10 @@ fn drive_grid_walk(
             state.drag = None;
             state.sell_banner_forced = false;
             let gold_before = state.run.gold;
-            let refund = state.run.sell(OwnedSlot::Grid(2)).expect("sell mirror_trap");
+            let refund = state
+                .run
+                .sell(OwnedSlot::Grid(2))
+                .expect("sell mirror_trap");
             assert_eq!(refund, 2);
             assert_eq!(state.run.gold, gold_before + 2);
             state.champion_inspect = true;
@@ -2406,7 +2714,9 @@ fn drive_grid_walk(
         }
         7 => {
             let p = runner.output_dir.join("04_champion_inspect.png");
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             runner.step = 8;
             runner.wait_frames = 10;
         }
@@ -2420,13 +2730,23 @@ fn drive_grid_walk(
             let enemy = walk_fixture_enemy_board();
             let trace_a = simulate(&state.run.catalog, &you_in, &enemy);
             let trace_b = simulate(&state.run.catalog, &you_in, &enemy);
-            assert_eq!(trace_a, trace_b, "grid-walk battle determinism check failed!");
+            assert_eq!(
+                trace_a, trace_b,
+                "grid-walk battle determinism check failed!"
+            );
             let mut trace = state.run.fight(&enemy);
             assert_eq!(trace, trace_a);
-            assert_eq!(state.run.grid, grid_before, "battle-is-a-copy restore check failed!");
+            assert_eq!(
+                state.run.grid, grid_before,
+                "battle-is-a-copy restore check failed!"
+            );
             for side in 0..2 {
                 for c in trace.frames[0].grids[side].iter().flatten() {
-                    assert_eq!(c.face, CardFaceState::FaceDown, "Frame 0 must be 100% face-down");
+                    assert_eq!(
+                        c.face,
+                        CardFaceState::FaceDown,
+                        "Frame 0 must be 100% face-down"
+                    );
                 }
             }
             let mut walk_trace = trace.clone();
@@ -2454,7 +2774,9 @@ fn drive_grid_walk(
         }
         9 => {
             let p = runner.output_dir.join("05_battle_facedown_ward_sealed.png");
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             runner.step = 10;
             runner.wait_frames = 12;
         }
@@ -2468,7 +2790,9 @@ fn drive_grid_walk(
         }
         11 => {
             let p = runner.output_dir.join("06_battle_preview_spotlight.png");
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             runner.step = 12;
             runner.wait_frames = 12;
         }
@@ -2481,7 +2805,9 @@ fn drive_grid_walk(
         }
         13 => {
             let p = runner.output_dir.join("07_battle_commit_reflect.png");
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             runner.step = 14;
             runner.wait_frames = 12;
         }
@@ -2498,7 +2824,9 @@ fn drive_grid_walk(
         }
         15 => {
             let p = runner.output_dir.join("08_battle_rewind_scrubber.png");
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             runner.step = 16;
             runner.wait_frames = 12;
         }
@@ -2509,7 +2837,9 @@ fn drive_grid_walk(
             state.run.r8_attempts = 0;
             state.run.r8_draws = 0;
             state.run.status = RunStatus::InProgress;
-            state.run.finish_battle_to_next_shop(BattleOutcome::EnemyWin);
+            state
+                .run
+                .finish_battle_to_next_shop(BattleOutcome::EnemyWin);
             assert_eq!(state.run.r8_attempts, 1);
             assert_eq!(state.run.lives, 2);
             assert_eq!(state.run.status, RunStatus::InProgress);
@@ -2527,7 +2857,9 @@ fn drive_grid_walk(
         }
         17 => {
             let p = runner.output_dir.join("09_r8_counter_tune_shop.png");
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             runner.step = 18;
             runner.wait_frames = 12;
         }
@@ -2541,7 +2873,9 @@ fn drive_grid_walk(
         19 => {
             let p = runner.output_dir.join("10_run_end_screen.png");
             runner.final_capture = Some(p.clone());
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             eprintln!(
                 "grid_walk_ok: dir={} captures=10 final_status={:?} r8_attempts={}",
                 runner.output_dir.display(),
@@ -2561,6 +2895,73 @@ fn drive_playback_walk(
     state: &mut GridTableState,
 ) {
     match runner.step {
+        90 => {
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(runner.output_dir.join("guide.png")));
+            runner.step = 91;
+            runner.wait_frames = 12;
+        }
+        91 => {
+            state.detail_modal = Some(DetailModalContent::Guide(1));
+            state.dirty = true;
+            runner.step = 93;
+            runner.wait_frames = 12;
+        }
+        93 => {
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(runner.output_dir.join("glossary.png")));
+            runner.step = 94;
+            runner.wait_frames = 10;
+        }
+        94 => {
+            state.detail_modal = Some(DetailModalContent::Guide(2));
+            state.dirty = true;
+            runner.step = 95;
+            runner.wait_frames = 12;
+        }
+        95 => {
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(runner.output_dir.join("controls.png")));
+            runner.step = 96;
+            runner.wait_frames = 10;
+        }
+        96 => {
+            state.detail_modal = None;
+            state.selected_shop_slot = Some(DragSource::Owned(OwnedSlot::Grid(6)));
+            state.dirty = true;
+            runner.step = 92;
+            runner.wait_frames = 12;
+        }
+        92 => {
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(runner.output_dir.join("placement.png")));
+            runner.step = 2;
+            runner.wait_frames = 12;
+        }
+        100 => {
+            if state.verdict_open {
+                let path = runner.output_dir.join("verdict.png");
+                commands
+                    .spawn(Screenshot::primary_window())
+                    .observe(save_to_disk(path.clone()));
+                runner.final_capture = Some(path);
+                runner.done_exit_frames = 10;
+                eprintln!("action_walk_ok: shots={}", runner.shots);
+            } else if let Some(q) = &state.sequence
+                && q.frame.pair_number == 3
+            {
+                let name = format!("exchange_{:03}.png", runner.shots);
+                commands
+                    .spawn(Screenshot::primary_window())
+                    .observe(save_to_disk(runner.output_dir.join(name)));
+                runner.shots += 1;
+                runner.wait_frames = 4;
+            }
+        }
         0 => {
             state.run.round = MAX_ROUNDS;
             state.run.lives = 3;
@@ -2592,14 +2993,27 @@ fn drive_playback_walk(
             runner.wait_frames = 14;
         }
         1 => {
+            if runner.action_walk {
+                state.detail_modal = Some(DetailModalContent::Guide(0));
+                state.dirty = true;
+                runner.step = 90;
+                runner.wait_frames = 14;
+                return;
+            }
             let p = runner.output_dir.join("01_shop_prep.png");
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             runner.step = 2;
             runner.wait_frames = 8;
         }
         2 => {
             state.start_battle();
             assert!(state.autoplay, "Fight must start playback automatically");
+            if runner.action_walk {
+                runner.step = 100;
+                return;
+            }
             assert_eq!(state.frame_idx, 0);
             state.autoplay = false;
             runner.step = 3;
@@ -2607,7 +3021,9 @@ fn drive_playback_walk(
         }
         3 => {
             let p = runner.output_dir.join("02_opening_look.png");
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             runner.step = 4;
             runner.wait_frames = 8;
         }
@@ -2627,7 +3043,9 @@ fn drive_playback_walk(
         }
         5 => {
             let p = runner.output_dir.join("03_pair3_anticipation_preview.png");
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             runner.step = 6;
             runner.wait_frames = 8;
         }
@@ -2647,7 +3065,9 @@ fn drive_playback_walk(
         }
         7 => {
             let p = runner.output_dir.join("04_pair3_trap_resolution.png");
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             runner.step = 8;
             runner.wait_frames = 8;
         }
@@ -2660,7 +3080,9 @@ fn drive_playback_walk(
         }
         9 => {
             let p = runner.output_dir.join("05_hold_recall_lineup.png");
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             runner.step = 10;
             runner.wait_frames = 8;
         }
@@ -2680,7 +3102,9 @@ fn drive_playback_walk(
         }
         11 => {
             let p = runner.output_dir.join("06_shield_sources_31.png");
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             runner.step = 12;
             runner.wait_frames = 8;
         }
@@ -2693,7 +3117,9 @@ fn drive_playback_walk(
         }
         13 => {
             let p = runner.output_dir.join("07_full_chronicle_cursor.png");
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             runner.step = 14;
             runner.wait_frames = 8;
         }
@@ -2702,19 +3128,27 @@ fn drive_playback_walk(
             state.skip_to_verdict();
             assert!(state.verdict_open, "Skip must open Verdict");
             assert!(!state.battle_settled, "Skip must not settle battle yet");
-            assert_eq!(state.run.lives, lives_before, "Lives unchanged before Continue");
+            assert_eq!(
+                state.run.lives, lives_before,
+                "Lives unchanged before Continue"
+            );
             runner.step = 15;
             runner.wait_frames = 14;
         }
         15 => {
             let p = runner.output_dir.join("08_verdict_after_skip.png");
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             runner.step = 16;
             runner.wait_frames = 8;
         }
         16 => {
             assert!(state.settle_current_battle(), "First Continue must settle");
-            assert!(!state.settle_current_battle(), "Second Continue must be a no-op");
+            assert!(
+                !state.settle_current_battle(),
+                "Second Continue must be a no-op"
+            );
             assert_eq!(state.phase, TablePhase::Prep);
             assert_eq!(state.run.lives, 2);
             assert_eq!(state.run.r8_attempts, 1);
@@ -2724,7 +3158,9 @@ fn drive_playback_walk(
         17 => {
             let p = runner.output_dir.join("09_after_continue_shop.png");
             runner.final_capture = Some(p.clone());
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             eprintln!(
                 "playback_walk_ok: dir={} captures=9 lives={} r8_attempts={}",
                 runner.output_dir.display(),
@@ -2795,21 +3231,26 @@ fn drive_opening_walk(
             assert!(!state.enemy_opponent.is_champion);
             assert_eq!(state.enemy_board.iter().flatten().count(), 2);
             let p = runner.output_dir.join("01_run1_r1_shop.png");
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             runner.step = 1;
             runner.wait_frames = 12;
         }
         1 => {
-            let (i, j, sa, sb) =
-                find_legal_r1_pair_with_outcome(&state.run, &state.enemy_board, BattleOutcome::EnemyWin)
-                    .or_else(|| {
-                        find_legal_r1_pair_with_outcome(
-                            &state.run,
-                            &state.enemy_board,
-                            BattleOutcome::YouWin,
-                        )
-                    })
-                    .unwrap_or((0, 1, 0, 1));
+            let (i, j, sa, sb) = find_legal_r1_pair_with_outcome(
+                &state.run,
+                &state.enemy_board,
+                BattleOutcome::EnemyWin,
+            )
+            .or_else(|| {
+                find_legal_r1_pair_with_outcome(
+                    &state.run,
+                    &state.enemy_board,
+                    BattleOutcome::YouWin,
+                )
+            })
+            .unwrap_or((0, 1, 0, 1));
             let c1 = state.run.shop[i].as_ref().unwrap().card_id.clone();
             let c2 = state.run.shop[j].as_ref().unwrap().card_id.clone();
             runner.run1_has_tax = c1 == "tax_shrine" || c2 == "tax_shrine";
@@ -2831,7 +3272,9 @@ fn drive_opening_walk(
         }
         2 => {
             let p = runner.output_dir.join("02_run1_r1_result.png");
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             runner.step = 3;
             runner.wait_frames = 12;
         }
@@ -2859,7 +3302,9 @@ fn drive_opening_walk(
         }
         4 => {
             let p = runner.output_dir.join("03_run1_r2_shop.png");
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             runner.step = 5;
             runner.wait_frames = 12;
         }
@@ -2876,21 +3321,26 @@ fn drive_opening_walk(
         }
         6 => {
             let p = runner.output_dir.join("04_run2_new_run_r1_shop.png");
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
             runner.step = 7;
             runner.wait_frames = 12;
         }
         7 => {
-            let (i, j, sa, sb) =
-                find_legal_r1_pair_with_outcome(&state.run, &state.enemy_board, BattleOutcome::YouWin)
-                    .or_else(|| {
-                        find_legal_r1_pair_with_outcome(
-                            &state.run,
-                            &state.enemy_board,
-                            BattleOutcome::EnemyWin,
-                        )
-                    })
-                    .unwrap_or((0, 1, 0, 1));
+            let (i, j, sa, sb) = find_legal_r1_pair_with_outcome(
+                &state.run,
+                &state.enemy_board,
+                BattleOutcome::YouWin,
+            )
+            .or_else(|| {
+                find_legal_r1_pair_with_outcome(
+                    &state.run,
+                    &state.enemy_board,
+                    BattleOutcome::EnemyWin,
+                )
+            })
+            .unwrap_or((0, 1, 0, 1));
             state.run.buy_to_slot(i, OwnedSlot::Grid(sa)).unwrap();
             state.run.buy_to_slot(j, OwnedSlot::Grid(sb)).unwrap();
             let enemy = state.enemy_board.clone();
@@ -2908,8 +3358,13 @@ fn drive_opening_walk(
         8 => {
             let p = runner.output_dir.join("05_run2_r1_result.png");
             runner.final_capture = Some(p.clone());
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
-            eprintln!("opening_walk_ok: dir={} captures=5", runner.output_dir.display());
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(p));
+            eprintln!(
+                "opening_walk_ok: dir={} captures=5",
+                runner.output_dir.display()
+            );
             runner.step = 9;
             runner.done_exit_frames = 6;
         }
@@ -2928,7 +3383,6 @@ struct SceneAssets<'w> {
     surface_mats: ResMut<'w, Assets<CardSurfaceMaterial>>,
     shadow_mats: ResMut<'w, Assets<ShadowMaterial>>,
     socket_mats: ResMut<'w, Assets<SocketMaterial>>,
-    std_mats: ResMut<'w, Assets<StandardMaterial>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2941,7 +3395,7 @@ fn reconcile_grid_scene(
     mut assets: SceneAssets,
     existing_cards: Query<Entity, With<GridCardVisual>>,
     existing_sockets: Query<Entity, With<GridSocketVisual>>,
-    existing_beams: Query<Entity, With<GridBeamVisual>>,
+
     existing_ghosts: Query<Entity, With<DragGhostVisual>>,
 ) {
     if !state.dirty {
@@ -2953,9 +3407,6 @@ fn reconcile_grid_scene(
         commands.entity(e).despawn();
     }
     for e in &existing_sockets {
-        commands.entity(e).despawn();
-    }
-    for e in &existing_beams {
         commands.entity(e).despawn();
     }
     for e in &existing_ghosts {
@@ -2988,7 +3439,8 @@ fn reconcile_grid_scene(
             for slot in 0..GRID_SLOTS {
                 let c = shop_board_slot_center(Side::You, slot);
                 let is_empty = state.run.grid[slot].is_none();
-                let is_selected = state.selected_shop_slot == Some(DragSource::Owned(OwnedSlot::Grid(slot)));
+                let is_selected =
+                    state.selected_shop_slot == Some(DragSource::Owned(OwnedSlot::Grid(slot)));
                 let hl = if state.hovered_grid == Some((Side::You, slot)) {
                     0.88
                 } else if is_selected {
@@ -3041,14 +3493,8 @@ fn reconcile_grid_scene(
                         && let Some(def) = state.run.catalog.card(&champ.card_id)
                     {
                         let copies = if champ.golden { 3 } else { 1 };
-                        let tex = cache.face(
-                            &art,
-                            &mut assets.images,
-                            def,
-                            copies,
-                            champ.warded,
-                            false,
-                        );
+                        let tex =
+                            cache.face(&art, &mut assets.images, def, copies, champ.warded, false);
                         cards_to_spawn.push(CardSpawn {
                             side: Some(Side::Enemy),
                             slot: Some(slot),
@@ -3103,10 +3549,7 @@ fn reconcile_grid_scene(
             }
         }
         TablePhase::Battle => {
-            let active_frame = state
-                .battle
-                .as_ref()
-                .and_then(|b| b.frames.get(state.frame_idx));
+            let active_frame = state.picture();
 
             for side in [Side::You, Side::Enemy] {
                 let s_idx = side.idx();
@@ -3131,11 +3574,9 @@ fn reconcile_grid_scene(
             }
 
             if let Some(trace) = &state.battle
-                && let Some(frame) = trace.frames.get(state.frame_idx)
+                && let Some(frame) = active_frame
             {
-                let prev_frame = state
-                    .prev_frame_idx
-                    .and_then(|pi| trace.frames.get(pi));
+                let prev_frame = state.prev_frame_idx.and_then(|pi| trace.frames.get(pi));
 
                 for side in [Side::You, Side::Enemy] {
                     let s_idx = side.idx();
@@ -3143,9 +3584,13 @@ fn reconcile_grid_scene(
                         if let Some(card) = &frame.grids[s_idx][slot]
                             && let Some(def) = state.run.catalog.card(&card.card_id)
                         {
-                            let is_active = frame.actors[s_idx]
-                                .as_ref()
-                                .is_some_and(|a| a.slot == slot);
+                            let is_active = state.sequence.as_ref().map_or_else(
+                                || frame.actors[s_idx].as_ref().is_some_and(|a| a.slot == slot),
+                                |q| {
+                                    q.current().source.side == side
+                                        && q.current().source.slot == Some(slot)
+                                },
+                            );
                             let back_tex = cache.back(
                                 &art,
                                 &mut assets.images,
@@ -3176,14 +3621,18 @@ fn reconcile_grid_scene(
                                         && card.face == CardFaceState::Revealed
                                 });
 
-                            let flipping = flipped_now && is_active && !state.verdict_open;
+                            let flipping = flipped_now
+                                && is_active
+                                && !state.verdict_open
+                                && !state.reduced_motion
+                                && state.sequence.is_none();
                             let initial_tex = if flipping {
                                 if let Some(ft) = face_tex.clone() {
                                     new_flips.push(ActiveFlipAnim {
                                         side,
                                         slot,
                                         elapsed: 0.0,
-                                        duration: 0.24,
+                                        duration: 0.35,
                                         to_tex: ft,
                                         golden: card.golden,
                                         swapped: false,
@@ -3245,73 +3694,6 @@ fn reconcile_grid_scene(
                             });
                         }
                     }
-                }
-
-                // Glowing 3D directional beams derived strictly from resolved engine events
-                for (src, dst, beam_col, dashed, _label) in resolved_beam_geometry(frame) {
-                    let src_w = to_world_at(src, BEAM_Z);
-                    let dst_w = to_world_at(dst, BEAM_Z);
-                    let delta = dst_w - src_w;
-                    let len = delta.length();
-                    if len < 0.05 {
-                        continue;
-                    }
-                    let ang = delta.y.atan2(delta.x);
-                    let mat = assets.std_mats.add(StandardMaterial {
-                        base_color: beam_col.with_alpha(if dashed { 0.42 } else { 0.60 }),
-                        emissive: beam_col.to_linear() * if dashed { 1.5 } else { 2.2 },
-                        unlit: true,
-                        alpha_mode: AlphaMode::Blend,
-                        ..default()
-                    });
-                    if dashed {
-                        let dir = delta / len;
-                        let step: f32 = 0.42;
-                        let seg_len: f32 = 0.22;
-                        let mut d: f32 = 0.1;
-                        while d < len - 0.12 {
-                            let s_len = seg_len.min(len - d);
-                            let mid = src_w + dir * (d + s_len * 0.5);
-                            commands.spawn((
-                                Mesh3d(assets.meshes.add(Rectangle::new(s_len, 0.05))),
-                                MeshMaterial3d(mat.clone()),
-                                Transform::from_xyz(mid.x, mid.y, BEAM_Z)
-                                    .with_rotation(Quat::from_rotation_z(ang)),
-                                GridBeamVisual,
-                            ));
-                            d += step;
-                        }
-                    } else {
-                        let mid = (src_w + dst_w) * 0.5;
-                        let halo_mat = assets.std_mats.add(StandardMaterial {
-                            base_color: beam_col.with_alpha(0.13),
-                            emissive: beam_col.to_linear() * 1.3,
-                            unlit: true,
-                            alpha_mode: AlphaMode::Blend,
-                            ..default()
-                        });
-                        commands.spawn((
-                            Mesh3d(assets.meshes.add(Rectangle::new(len, 0.085))),
-                            MeshMaterial3d(halo_mat),
-                            Transform::from_xyz(mid.x, mid.y, BEAM_Z - 0.01)
-                                .with_rotation(Quat::from_rotation_z(ang)),
-                            GridBeamVisual,
-                        ));
-                        commands.spawn((
-                            Mesh3d(assets.meshes.add(Rectangle::new(len, 0.025))),
-                            MeshMaterial3d(mat.clone()),
-                            Transform::from_xyz(mid.x, mid.y, BEAM_Z)
-                                .with_rotation(Quat::from_rotation_z(ang)),
-                            GridBeamVisual,
-                        ));
-                    }
-                    commands.spawn((
-                        Mesh3d(assets.meshes.add(Rectangle::new(0.14, 0.14))),
-                        MeshMaterial3d(mat),
-                        Transform::from_xyz(dst_w.x, dst_w.y, BEAM_Z + 0.01)
-                            .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_4)),
-                        GridBeamVisual,
-                    ));
                 }
             }
         }
@@ -3586,7 +3968,8 @@ struct HudBodyRoots<'w, 's> {
     shop_notice: Query<'w, 's, (Entity, Option<&'static Children>), With<ShopNoticeBody>>,
     shop_sell_text: Query<'w, 's, (Entity, Option<&'static Children>), With<ShopSellBannerText>>,
     shop_right_title: Query<'w, 's, &'static mut Text, With<ShopRightTitleText>>,
-    battle_you_vitals: Query<'w, 's, (Entity, Option<&'static Children>), With<BattleYouVitalsRoot>>,
+    battle_you_vitals:
+        Query<'w, 's, (Entity, Option<&'static Children>), With<BattleYouVitalsRoot>>,
     battle_enemy_vitals:
         Query<'w, 's, (Entity, Option<&'static Children>), With<BattleEnemyVitalsRoot>>,
     battle_spine: Query<'w, 's, (Entity, Option<&'static Children>), With<BattleSpineBody>>,
@@ -3607,6 +3990,7 @@ fn sync_grid_hud(
     mut bodies: HudBodyRoots,
     mut art: ResMut<CardArtEngine>,
     mut images: ResMut<Assets<Image>>,
+    mut cache: ResMut<GridTextureCache>,
     icons: Local<BattleIcons>,
     showcase: Option<Res<ShowcaseVitals>>,
 ) {
@@ -3678,7 +4062,26 @@ fn sync_grid_hud(
         bodies.verdict_body.single(),
         bodies.run_end_body.single(),
     ) {
+        let lineup = if state.recall_held || state.run.status != RunStatus::InProgress {
+            let cards = if state.recall_held {
+                state.original_lineup.clone()
+            } else {
+                snapshot_player_lineup(&state.run)
+            };
+            cards.map(|card| {
+                card.and_then(|c| {
+                    state
+                        .run
+                        .catalog
+                        .card(&c.card_id)
+                        .map(|d| cache.face(&art, &mut images, d, c.copies, c.warded, false))
+                })
+            })
+        } else {
+            default()
+        };
         sync_battle_hud(
+            &lineup,
             &mut commands,
             &state,
             &fonts,
@@ -3725,6 +4128,7 @@ fn sync_grid_hud(
             match state.phase {
                 TablePhase::Prep => {
                     crate::blackletter_shop::shop_highlights(ov, &state);
+                    crate::blackletter_shop::board_guide(ov, &fonts, &state);
                     // Frozen ❄ badge on frozen Merchant offers
                     if !state.champion_inspect {
                         let shop_slots = state.run.shop.len().min(5);
@@ -3750,7 +4154,15 @@ fn sync_grid_hud(
                                     Pickable::IGNORE,
                                 ))
                                 .with_children(|b| {
-                                    spawn_sym_text(b, "❄", &fonts, 18.0, ICE_ACTIVE_BORDER, true, false);
+                                    spawn_sym_text(
+                                        b,
+                                        "❄",
+                                        &fonts,
+                                        18.0,
+                                        ICE_ACTIVE_BORDER,
+                                        true,
+                                        false,
+                                    );
                                 });
                             }
                         }
@@ -3789,7 +4201,9 @@ fn sync_grid_hud(
                     }
                 }
                 TablePhase::Battle => {
-                    if let Some(frame) = state.battle.as_ref().and_then(|b| b.frames.get(state.frame_idx)) {
+                    if let Some(q) = &state.sequence {
+                        action::overlay(ov, &fonts, &state, q);
+                    } else if let Some(frame) = state.picture() {
                         // Next active position markers (position only — NEVER leaks identity)
                         for side in [Side::You, Side::Enemy] {
                             if let Some(hint) = frame.next_active_slots[side.idx()] {
@@ -3804,7 +4218,9 @@ fn sync_grid_hud(
                                     Node {
                                         position_type: PositionType::Absolute,
                                         left: Val::Px(c.x - 56.0),
-                                        top: Val::Px((c.y - BATTLE_CARD_H * 0.5 + 8.0).max(BATTLE_GRID_TOP)),
+                                        top: Val::Px(
+                                            (c.y - BATTLE_CARD_H * 0.5 + 8.0).max(BATTLE_GRID_TOP),
+                                        ),
                                         width: Val::Px(112.0),
                                         height: Val::Px(22.0),
                                         justify_content: JustifyContent::Center,
@@ -3824,55 +4240,6 @@ fn sync_grid_hud(
                         }
 
                         crate::blackletter_battle::mark_active_pair(ov, frame);
-
-                        // Resolved special status badges (Destroyed / Trap Re-hid)
-                        if matches!(frame.kind, FrameKind::Commit | FrameKind::FinalPoison) {
-                            for side in [Side::You, Side::Enemy] {
-                                if let Some(actor) = &frame.actors[side.idx()] {
-                                    let badge = if frame.grids[side.idx()][actor.slot].is_none() {
-                                        Some(("DESTROYED / MOVED", CRIMSON_LIFE))
-                                    } else if frame.grids[side.idx()][actor.slot]
-                                        .as_ref()
-                                        .is_some_and(|c| c.face == CardFaceState::FaceDown)
-                                    {
-                                        let rehid = frame.events.iter().any(|e| {
-                                            e.source.uid == Some(actor.uid)
-                                                && matches!(e.kind, ResolvedEventKind::TrapRehid)
-                                        });
-                                        if rehid {
-                                            Some(("TRAP SPRUNG · RE-HID", TRAP_MAGENTA))
-                                        } else {
-                                            Some(("FLIPPED / SWAPPED", VIOLET))
-                                        }
-                                    } else {
-                                        None
-                                    };
-                                    if let Some((lbl, col)) = badge {
-                                        let c = battle_grid_slot_center(side, actor.slot);
-                                        ov.spawn((
-                                            Node {
-                                                position_type: PositionType::Absolute,
-                                                left: Val::Px(c.x - 86.0),
-                                                top: Val::Px(c.y - 16.0),
-                                                width: Val::Px(172.0),
-                                                padding: UiRect::axes(Val::Px(8.0), Val::Px(5.0)),
-                                                justify_content: JustifyContent::Center,
-                                                align_items: AlignItems::Center,
-                                                border: UiRect::all(Val::Px(1.8)),
-                                                ..default()
-                                            },
-                                            BackgroundColor(DARK_INDIGO_PANEL),
-                                            BorderColor::all(col),
-                                            GlobalZIndex(23),
-                                            Pickable::IGNORE,
-                                        ))
-                                        .with_children(|p| {
-                                            spawn_sym_text(p, lbl, &fonts, 12.0, col, true, false);
-                                        });
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -3908,8 +4275,14 @@ mod tests {
         let (mut run, champion_record, enemy_opponent) = GridTableState::new_run_parts(0x53);
         run.gold = 20;
         run.shop = vec![
-            Some(ShopOffer { card_id: "pyromancer".into(), frozen: false }),
-            Some(ShopOffer { card_id: "sun_idol".into(), frozen: false }),
+            Some(ShopOffer {
+                card_id: "pyromancer".into(),
+                frozen: false,
+            }),
+            Some(ShopOffer {
+                card_id: "sun_idol".into(),
+                frozen: false,
+            }),
         ];
         run.buy_to_slot(0, OwnedSlot::Grid(0)).unwrap();
         run.buy_to_slot(1, OwnedSlot::Grid(4)).unwrap();
@@ -3943,8 +4316,19 @@ mod tests {
             autoplay: false,
             speed: PlaybackSpeed::Normal,
             autoplay_timer: 0.0,
+            sequence: None,
+            reduced_motion: false,
+            order: false,
+            sound: true,
+            large_type: false,
+            undo_sale: None,
+            notice_time: 0.,
             full_log_open: false,
             log_scroll_offset: 0,
+            log_detail: None,
+            practice: false,
+            shop_changes: vec![],
+            change_time: 0.,
             detail_modal: None,
             selected_shop_slot: None,
             sell_banner_forced: false,
@@ -3969,7 +4353,10 @@ mod tests {
         assert!(!ts.full_log_open && !ts.autoplay && !ts.battle_settled);
         assert_eq!(ts.frame_idx, 1);
         assert_eq!(ts.reached_frame_idx, last);
-        assert_eq!(ts.battle.as_ref().unwrap().frames[ts.frame_idx], trace.frames[1]);
+        assert_eq!(
+            ts.battle.as_ref().unwrap().frames[ts.frame_idx],
+            trace.frames[1]
+        );
         assert_eq!(ts.run.gold, gold_snap);
         assert_eq!(ts.run.rng_state, rng_snap);
         assert_eq!(ts.run.shop, shop_snap);
@@ -3990,7 +4377,10 @@ mod tests {
         assert_eq!(ts.run.lives, lives_before);
         assert_eq!(ts.run.round, round_before);
         assert!(ts.settle_current_battle());
-        assert!(!ts.settle_current_battle(), "double settlement must be impossible");
+        assert!(
+            !ts.settle_current_battle(),
+            "double settlement must be impossible"
+        );
         assert_eq!(ts.phase, TablePhase::Prep);
     }
 
@@ -4019,8 +4409,19 @@ mod tests {
             autoplay: false,
             speed: PlaybackSpeed::Normal,
             autoplay_timer: 0.0,
+            sequence: None,
+            reduced_motion: false,
+            order: false,
+            sound: true,
+            large_type: false,
+            undo_sale: None,
+            notice_time: 0.,
             full_log_open: false,
             log_scroll_offset: 0,
+            log_detail: None,
+            practice: false,
+            shop_changes: vec![],
+            change_time: 0.,
             detail_modal: None,
             selected_shop_slot: None,
             sell_banner_forced: false,
@@ -4033,6 +4434,74 @@ mod tests {
             flips: Vec::new(),
             dirty: false,
         }
+    }
+
+    #[test]
+    fn shield_and_hp_land_separately_and_practice_never_spends_a_life() {
+        let mut state = shop_fixture();
+        let before = state.run.clone();
+        state.practice_battle();
+        let original = state.battle.clone().unwrap();
+        state.step_action();
+        assert_eq!(state.picture().unwrap().kind, FrameKind::Preview);
+        state.play_next();
+        let before_hit = state.picture().unwrap().vitals.clone();
+        state.tick_action(action::IMPACT - 0.01);
+        assert_eq!(state.picture().unwrap().vitals, before_hit);
+        state.tick_action(0.02);
+        assert_eq!(state.picture().unwrap().vitals[1].shield, 5);
+        state.step_action();
+        assert_eq!(state.picture().unwrap().vitals[1].shield, 0);
+        assert_eq!(state.picture().unwrap().vitals[1].hp, 25);
+        state.step_action();
+        assert!(state.sequence.as_ref().unwrap().overflow);
+        assert_eq!(state.picture().unwrap().vitals[1].hp, 24);
+        assert_eq!(state.battle.as_ref().unwrap(), &original);
+        state.jump_to_beat(0);
+        assert!(state.sequence.is_none());
+        assert_eq!(state.picture().unwrap(), &original.frames[0]);
+        state.skip_to_verdict();
+        assert!(state.settle_current_battle());
+        assert_eq!(state.phase, TablePhase::Prep);
+        assert_eq!(state.run.rng_state, before.rng_state);
+        assert_eq!(state.run.grid, before.grid);
+        assert_eq!(state.run.gold, before.gold);
+        assert_eq!(state.run.lives, before.lives);
+        assert!(state.run.last_battle.is_none());
+    }
+
+    #[test]
+    fn no_empty_board_dead_end_and_no_empty_fight() {
+        let mut state = shop_fixture();
+        for _ in 0..6 {
+            state.shop_action(GridButton::Reroll);
+        }
+        assert_eq!(state.run.gold, BUY_COST);
+        state.shop_action(GridButton::Fight);
+        assert_eq!(state.phase, TablePhase::Prep);
+        state.run.buy_to_slot(0, OwnedSlot::Grid(0)).unwrap();
+        state.selected_shop_slot = Some(DragSource::Owned(OwnedSlot::Grid(0)));
+        state.shop_action(GridButton::SellSelected);
+        assert!(state.run.grid[0].is_some());
+    }
+
+    #[test]
+    fn review_after_elimination_cannot_settle_twice() {
+        let mut state = shop_fixture();
+        state.run.lives = 1;
+        state.enemy_board = default();
+        state.enemy_board[0] = Some(GridSlotInput::golden("pyromancer"));
+        state.start_battle();
+        state.skip_to_verdict();
+        assert!(state.settle_current_battle());
+        assert_eq!(state.run.status, RunStatus::RunDefeat);
+        state.review_final();
+        assert_eq!(state.phase, TablePhase::Battle);
+        state.skip_to_verdict();
+        assert!(state.settle_current_battle());
+        assert_eq!(state.run.lives, 0);
+        assert_eq!(state.run.status, RunStatus::RunDefeat);
+        assert_eq!(state.phase, TablePhase::Prep);
     }
 
     #[test]
@@ -4172,8 +4641,12 @@ mod tests {
         let c1 = ts.run.shop[loss_pair.0].as_ref().unwrap().card_id.clone();
         let c2 = ts.run.shop[loss_pair.1].as_ref().unwrap().card_id.clone();
         let has_tax = c1 == "tax_shrine" || c2 == "tax_shrine";
-        ts.run.buy_to_slot(loss_pair.0, OwnedSlot::Grid(loss_pair.2)).unwrap();
-        ts.run.buy_to_slot(loss_pair.1, OwnedSlot::Grid(loss_pair.3)).unwrap();
+        ts.run
+            .buy_to_slot(loss_pair.0, OwnedSlot::Grid(loss_pair.2))
+            .unwrap();
+        ts.run
+            .buy_to_slot(loss_pair.1, OwnedSlot::Grid(loss_pair.3))
+            .unwrap();
         let trace = ts.run.fight(&ts.enemy_board.clone());
         assert_eq!(trace.outcome, BattleOutcome::EnemyWin);
         ts.run.finish_battle_to_next_shop(trace.outcome);

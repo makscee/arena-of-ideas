@@ -137,7 +137,7 @@ pub(super) fn drive(
         keys.release(k);
     };
     match runner.step {
-        0 => tap(&mut keys, KeyF),
+        0 => tap(&mut keys, F9),
         1 => {
             assert!(forge.open && !state.run.is_shop_frozen());
             shot("forge");
@@ -151,7 +151,7 @@ pub(super) fn drive(
             assert_eq!(state.run.gold, 6, "Forge must consume shop input");
             shot("forge_zoom");
         }
-        4 => tap(&mut keys, KeyF),
+        4 => tap(&mut keys, F9),
         5 => {
             assert!(!forge.open && !state.run.is_shop_frozen());
             keys.press(ShiftLeft);
@@ -249,6 +249,11 @@ pub(super) fn drive(
         }
         22 => tap(&mut keys, ArrowRight),
         23 => {
+            if state.sequence.is_some() {
+                tap(&mut keys, ArrowRight);
+                runner.wait = 3;
+                return;
+            }
             check_backs(&state);
             let f = &state.battle.as_ref().unwrap().frames[state.frame_idx];
             assert_eq!(f.kind, FrameKind::Commit);

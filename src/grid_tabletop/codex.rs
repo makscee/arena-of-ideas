@@ -30,6 +30,10 @@ fn tile(i: usize) -> Vec2 {
 pub(super) struct Book {
     open: bool,
     game: bool,
+    query: String,
+    typing: bool,
+    color: usize,
+    tier: usize,
     page: usize,
     selected: Option<usize>,
     golden: bool,
@@ -38,7 +42,31 @@ pub(super) struct Book {
     dirty: bool,
 }
 
+const COLORS: [&str; 6] = [
+    "All colors",
+    "solar",
+    "crimson",
+    "cobalt",
+    "emerald",
+    "violet",
+];
+const TIERS: [&str; 6] = ["All tiers", "I", "II", "III", "IV", "T"];
 impl Book {
+    fn filter(&mut self, state: &GridTableState) {
+        let query = self.query.to_lowercase();
+        let (color, tier) = (self.color, self.tier);
+        self.load(self.game, state);
+        self.prints.retain(|pair| {
+            let p = &pair.base;
+            (color == 0 || p.color.eq_ignore_ascii_case(COLORS[color]))
+                && (tier == 0 || p.tier == TIERS[tier])
+                && (p.name.to_lowercase().contains(&query)
+                    || p.idea
+                        .iter()
+                        .chain(&pair.golden.idea)
+                        .any(|r| r.t.to_lowercase().contains(&query)))
+        });
+    }
     fn load(&mut self, game: bool, state: &GridTableState) {
         self.game = game;
         self.prints = if game {
@@ -98,6 +126,7 @@ fn cursor(win: &Window) -> Option<Vec2> {
 
 pub(super) fn input(
     mut book: ResMut<Book>,
+    mut input: MessageReader<bevy::input::keyboard::KeyboardInput>,
     state: Res<GridTableState>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -105,6 +134,12 @@ pub(super) fn input(
     buttons: Query<(&GridButton, &Interaction), Changed<Interaction>>,
     forge: Res<crate::forge_ui::ForgeStudio>,
 ) {
+    let typed = input
+        .read()
+        .filter(|e| e.state.is_pressed())
+        .filter_map(|e| e.text.as_ref())
+        .map(|t| t.as_str())
+        .collect::<String>();
     if forge.open {
         return;
     }
@@ -128,11 +163,62 @@ pub(super) fn input(
                 .any(|(b, i)| *b == GridButton::Codex && *i == Interaction::Pressed))
     {
         book.open = true;
-        book.load(false, &state);
+        book.query.clear();
+        book.color = 0;
+        book.tier = 0;
+        book.typing = false;
+        book.load(true, &state);
         return;
     }
     if !book.showing() {
         return;
+    }
+    if book.open && book.selected.is_none() {
+        if book.typing {
+            if key(KeyCode::Escape) || key(KeyCode::Enter) || click {
+                book.typing = false;
+                book.dirty = true;
+                if !click {
+                    return;
+                }
+            } else {
+                if key(KeyCode::Backspace) {
+                    book.query.pop();
+                } else {
+                    for c in typed.chars().filter(|c| !c.is_control()) {
+                        if book.query.chars().count() < 18 {
+                            book.query.push(c);
+                        }
+                    }
+                }
+                if !typed.is_empty() || key(KeyCode::Backspace) {
+                    book.filter(&state);
+                }
+                return;
+            }
+        }
+        if at(200., 1028., 345.) || key(KeyCode::Slash) {
+            book.typing = true;
+            book.dirty = true;
+            return;
+        }
+        if at(1690., 1028., 185.) {
+            book.color = (book.color + 1) % COLORS.len();
+            book.filter(&state);
+            return;
+        }
+        if at(1510., 53., 190.) {
+            book.tier = (book.tier + 1) % TIERS.len();
+            book.filter(&state);
+            return;
+        }
+        if at(1855., 1028., 120.) {
+            book.color = 0;
+            book.tier = 0;
+            book.query.clear();
+            book.filter(&state);
+            return;
+        }
     }
     if book.open && (key(KeyCode::Escape) || key(KeyCode::KeyB) || at(1780., 53., 210.)) {
         if book.selected.take().is_none() || key(KeyCode::KeyB) {
@@ -143,7 +229,12 @@ pub(super) fn input(
     }
     let zoom = book.selected.is_some() || !book.open;
     let c = book.center();
-    if zoom && (key(KeyCode::KeyG) || (click && hit_rect(p, c + Vec2::new(408., 0.), 176., 702.))) {
+    if zoom
+        && ((book.open && click && hit_rect(p, Vec2::new(1440., 540.), WIDTH, 795.))
+            || key(KeyCode::KeyG)
+            || at(c.x + 70., 1028., 420.)
+            || (click && hit_rect(p, c + Vec2::new(408., 0.), 176., 702.)))
+    {
         book.golden = !book.golden;
         book.dirty = true;
     }
@@ -151,7 +242,8 @@ pub(super) fn input(
         return;
     }
     if !zoom && (at(735., 53., 220.) || at(980., 53., 220.)) {
-        book.load(at(980., 53., 220.), &state);
+        book.game = at(980., 53., 220.);
+        book.filter(&state);
         return;
     }
     if !zoom && (key(KeyCode::KeyG) || at(1240., 53., 220.)) {
@@ -167,6 +259,9 @@ pub(super) fn input(
     };
     if dir != 0 {
         let n = book.prints.len();
+        if n == 0 {
+            return;
+        }
         if let Some(i) = book.selected {
             let next = (i as i32 + dir).rem_euclid(n as i32) as usize;
             book.selected = Some(next);
@@ -225,6 +320,7 @@ fn label(
     .with_children(|row| {
         row.spawn((
             Text::new(text),
+            TextLayout::new_with_justify(Justify::Center),
             fonts.font(
                 if title {
                     &fonts.blackletter
@@ -300,19 +396,10 @@ pub(super) fn draw(
         let picked = match detail {
             Some(DetailModalContent::ShopCard(c)) => Some((c.card_id.clone(), c.copies >= 3)),
             Some(DetailModalContent::BattleCard { side, slot }) => state
-                .battle
-                .as_ref()
-                .and_then(|trace| {
-                    inspect_card_in_battle(
-                        &state.run.catalog,
-                        trace,
-                        state.frame_idx,
-                        *side,
-                        *slot,
-                        state.is_champion_battle,
-                    )
-                })
-                .map(|r| (r.card_id, r.golden)),
+                .picture()
+                .and_then(|f| f.grids[side.idx()][*slot].as_ref())
+                .filter(|c| c.face == CardFaceState::Revealed)
+                .map(|c| (c.card_id.clone(), c.golden)),
             _ => None,
         };
         if let Some((id, golden)) = picked
@@ -369,7 +456,54 @@ pub(super) fn draw(
                 label(hud, &fonts, s, x, y, w, false)
             };
             if book.open {
-                label(hud, &fonts, "Card Codex", 212., 53., 390., true);
+                if book.selected.is_some() {
+                    let labels = if book.golden {
+                        ["Golden", "Base"]
+                    } else {
+                        ["Base", "Golden"]
+                    };
+                    for (x, name) in [480., 1440.].into_iter().zip(labels) {
+                        text(hud, name, x, 97., 230.);
+                    }
+                }
+                if let Some(idx) = book.selected
+                    && book.game
+                {
+                    let pair = &book.prints[idx];
+                    let terms = pair
+                        .base
+                        .idea
+                        .iter()
+                        .chain(&pair.golden.idea)
+                        .map(|r| r.t.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .to_lowercase();
+                    let mut y = 235.;
+                    for &(term, description) in crate::blackletter_battle::GLOSSARY {
+                        if terms.contains(&term.to_lowercase()) {
+                            text(hud, term, 960., y, 240.);
+                            text(hud, description, 960., y + 70., 275.);
+                            y += 168.;
+                            if y > 806. {
+                                break;
+                            }
+                        }
+                    }
+                }
+                label(
+                    hud,
+                    &fonts,
+                    if book.game {
+                        "Card Codex"
+                    } else {
+                        "Alternate designs"
+                    },
+                    212.,
+                    53.,
+                    410.,
+                    true,
+                );
                 text(
                     hud,
                     if book.selected.is_some() {
@@ -384,12 +518,41 @@ pub(super) fn draw(
                 text(hud, "‹   Previous", 470., 1028., 200.);
                 text(hud, "Next   ›", 1450., 1028., 200.);
                 if book.selected.is_none() {
+                    let search = if book.typing {
+                        format!("{}|", book.query)
+                    } else if book.query.is_empty() {
+                        "Search   /".to_owned()
+                    } else {
+                        book.query.clone()
+                    };
+                    text(hud, &search, 200., 1028., 345.);
+                    text(hud, COLORS[book.color], 1690., 1028., 185.);
+                    text(hud, TIERS[book.tier], 1510., 53., 190.);
+                    text(hud, "Reset", 1855., 1028., 120.);
+                    if book.prints.is_empty() {
+                        text(
+                            hud,
+                            "No matches. Reset filters to see all cards.",
+                            960.,
+                            540.,
+                            760.,
+                        );
+                    }
+                    if !book.query.is_empty() && book.game {
+                        let term = book.query.to_lowercase();
+                        if let Some((name, description)) = crate::blackletter_battle::GLOSSARY
+                            .iter()
+                            .find(|(k, _)| k.eq_ignore_ascii_case(&term))
+                        {
+                            text(hud, &format!("{name} · {description}"), 960., 961., 1150.);
+                        }
+                    }
                     text(
                         hud,
                         if book.game {
-                            "Collection"
+                            "Design gallery"
                         } else {
-                            "◆  Collection"
+                            "◆  Designs"
                         },
                         735.,
                         53.,
@@ -415,7 +578,15 @@ pub(super) fn draw(
                     );
                     text(
                         hud,
-                        &format!("{}  /  {}", book.page + 1, book.prints.len().div_ceil(PAGE)),
+                        &format!(
+                            "{}  /  {}",
+                            if book.prints.is_empty() {
+                                0
+                            } else {
+                                book.page + 1
+                            },
+                            book.prints.len().div_ceil(PAGE)
+                        ),
                         960.,
                         1028.,
                         240.,
@@ -426,10 +597,12 @@ pub(super) fn draw(
                 let x = book.center().x + 70.;
                 text(
                     hud,
-                    if book.golden {
-                        "Golden   ·   Click the rear card for Base"
+                    if book.open {
+                        "Swap sides   G"
+                    } else if book.golden {
+                        "Golden    /    Show Base   G"
                     } else {
-                        "Base   ·   Click the rear card for Golden"
+                        "Base    /    Show Golden   G"
                     },
                     x,
                     1028.,
@@ -484,16 +657,37 @@ pub(super) fn draw(
     if let Some(i) = book.selected {
         let pair = &book.prints[i];
         let c = book.center();
-        spawn(
-            pair,
-            !book.golden,
-            c + Vec2::new(216., 0.),
-            560.,
-            -2.,
-            false,
-            true,
-        );
-        spawn(pair, book.golden, c, WIDTH, 0., true, true);
+        if book.open {
+            spawn(
+                pair,
+                book.golden,
+                Vec2::new(480., 540.),
+                WIDTH,
+                0.,
+                true,
+                true,
+            );
+            spawn(
+                pair,
+                !book.golden,
+                Vec2::new(1440., 540.),
+                WIDTH,
+                0.,
+                true,
+                true,
+            );
+        } else {
+            spawn(
+                pair,
+                !book.golden,
+                c + Vec2::new(216., 0.),
+                560.,
+                -2.,
+                false,
+                true,
+            );
+            spawn(pair, book.golden, c, WIDTH, 0., true, true);
+        }
     } else {
         for (i, pair) in book
             .prints
@@ -572,7 +766,9 @@ pub(super) fn animate(
             continue;
         }
         let rel = (p - t.center) * Vec2::new(2., -2. * CARD_W / CARD_H) / t.width;
-        let target = if ghost {
+        let target = if state.reduced_motion {
+            Vec2::ZERO
+        } else if ghost {
             let velocity = (p - t.center) / dt;
             t.center = p;
             (Vec2::new(0.12, -0.10) + velocity * Vec2::new(0.00055, -0.00055))
@@ -728,7 +924,9 @@ pub(super) fn walk(
         17 => keys.press(KeyCode::KeyB),
         18 => {
             keys.release(KeyCode::KeyB);
-            assert!(book.open && book.prints.len() == 51);
+            assert!(
+                book.open && book.game && book.prints.len() == GridCatalog::starter().cards.len()
+            );
             point(window, tile(1) + Vec2::new(124., -125.));
         }
         19 => {
@@ -741,13 +939,13 @@ pub(super) fn walk(
         21 => {
             mouse.release(MouseButton::Left);
             assert_eq!(book.selected, Some(1));
-            point(window, FRONT + Vec2::new(220., -220.));
+            point(window, Vec2::new(700., 320.));
         }
         22 => {
             capture("11_tilt.png");
         }
         23 => {
-            point(window, FRONT + Vec2::new(415., 0.));
+            point(window, Vec2::new(1440., 540.));
             mouse.press(MouseButton::Left);
         }
         24 => {
@@ -756,7 +954,7 @@ pub(super) fn walk(
             runner.final_capture = Some(capture("12_golden.png"));
         }
         25 => {
-            eprintln!("blackletter_walk_ok: captures=12 settled=1 codex=51");
+            eprintln!("blackletter_walk_ok: captures=12 settled=1 codex=in-play");
             runner.done_exit_frames = 6;
         }
         _ => unreachable!(),
