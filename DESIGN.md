@@ -340,15 +340,15 @@ The [approved Blackletter study](https://s.makscee.ru/3nRiO6oTGJHl/arena-battle-
 
 Run `cargo run -- --blackletter-walk DIR --window 1920x1080` for the shop through Continue. Repeat with `--blackletter-showcase` for edge cases and at `1280x720` for both. The showcase spells out Mirror Trap’s base rule to exercise four lines. Only the last two views use synthetic status counts.
 
-## 4×3 directional chains and Graft (2026-12-14, [games#67](https://github.com/makscee/games/issues/67))
+## 4×3 directional chains and Infuse (2026-12-14, [games#67](https://github.com/makscee/games/issues/67))
 
 This is the agreed direction for the next prototype. The playable build still uses the 3×3 sweep described above.
 
 ### Building the board
 
-Use four columns and three rows. Each card starts with a simple effect and an arrow. Shop effects and Graft can change the route. A card with a scalable effect has one **Value** that other cards can change. Growth persists across shops. Buying, selling, opening a shop and ending a shop can all trigger effects. Players can invest in a card for its future use, including its economic effects.
+Use four columns and three rows. Each card starts with a simple effect and an arrow. Shop effects can change where arrows point. A card with a scalable effect has one **Value** that other cards can change. Growth persists across shops. Buying, selling, opening a shop and ending a shop can all trigger effects. Players can invest in a card for its future use, including its economic effects.
 
-**Graft** consumes a donor and frees its square. The destination keeps its effect and gains the donor’s arrow alongside its own. For two numbered cards the new Value is `(A + B) / 2`. For example, grafting a Value 2 ↑ donor onto a Value 8 → Spark produces a Value 5 Spark with → and ↑. It gives up 3 damage per activation to reach another branch. Moving the donor also leaves a gap that may break its old route.
+**Infuse** combines two cards in one square, freeing the other square. The fused card keeps both effects. For two numbered cards, both effects use the same new Value, `(A + B) / 2`. For example, combine a Value 8 Spark that deals damage with a Value 2 Guard that grants Shield. The result deals 5 damage and gains 5 Shield when it fires. The freed square can break an existing route or make room for a new one.
 
 ### Resolving a battle
 
@@ -360,4 +360,6 @@ Keep ordinary opponents hidden before combat and the Champion visible. Players c
 
 ### Open design questions
 
-How should rules that need no number interact with Graft and effects that read or modify Value? How should the game handle a half point when two Values have an odd sum?
+- Which arrows survive Infuse? Keeping both could make branching too easy. Keeping one leaves the question of how players create forks.
+- How should rules that need no number interact with Infuse and effects that read or modify Value?
+- How should the game handle a half point when two Values have an odd sum?
