@@ -28,8 +28,9 @@ use arena_of_ideas::{
         tabletop_opponent_for_round, tabletop_pinned_champion,
     },
     battle_playback::{
-        BeamStyle, OriginalLineupCard, PlaybackBeam, compute_resolved_beams, frame_duration_secs,
-        inspect_card_in_battle, snapshot_player_lineup,
+        BeamStyle, OriginalLineupCard, PlaybackBeam, StatusEffectGroup,
+        StatusEffectKind as EffectKind, VitalsView, compute_resolved_beams, frame_duration_secs,
+        inspect_card_in_battle, revealed_copies, settle_once, snapshot_player_lineup,
     },
 };
 
@@ -150,8 +151,9 @@ impl Plugin for GridTabletopPlugin {
                 handle_grid_keyboard,
                 handle_pointer_interaction,
                 tick_autoplay_and_flips,
-                reconcile_grid_scene,
                 sync_grid_hud,
+                reconcile_grid_scene,
+                crate::blackletter_battle::animate_battle_hud,
             )
                 .chain(),
         );
@@ -206,18 +208,47 @@ pub(crate) struct InspectedCard {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum EffectKind {
-    Shield,
-    Poison,
-    Reflect,
-    Echo,
+pub(crate) enum PlaybackSpeed {
+    Normal,
+    Fast,
+    Slow,
+}
+
+impl PlaybackSpeed {
+    fn next(self) -> Self {
+        match self {
+            Self::Normal => Self::Fast,
+            Self::Fast => Self::Slow,
+            Self::Slow => Self::Normal,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Normal => "1×",
+            Self::Fast => "2×",
+            Self::Slow => "0.5×",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DetailModalContent {
     ShopCard(InspectedCard),
-    BattleCard { side: Side, slot: usize },
-    BattleEffect { side: Side, effect: EffectKind },
+    BattleCard {
+        side: Side,
+        slot: usize,
+    },
+    BattleEffect {
+        side: Side,
+        effect: EffectKind,
+        history_page: usize,
+        source_page: usize,
+    },
+    EffectGroup {
+        side: Side,
+        group: StatusEffectGroup,
+    },
 }
 
 #[derive(Resource)]
@@ -241,7 +272,7 @@ pub(crate) struct GridTableState {
     pub reached_frame_idx: usize,
     pub prev_frame_idx: Option<usize>,
     pub autoplay: bool,
-    pub speed_fast: bool,
+    pub speed: PlaybackSpeed,
     pub autoplay_timer: f32,
     pub full_log_open: bool,
     pub log_scroll_offset: usize,
@@ -375,6 +406,39 @@ impl GridTableState {
         self.dirty = true;
     }
 
+    fn toggle_playback(&mut self) {
+        if !self.autoplay
+            && self
+                .battle
+                .as_ref()
+                .is_some_and(|b| self.frame_idx + 1 == b.frames.len())
+        {
+            self.set_frame(0);
+        }
+        self.autoplay = !self.autoplay;
+        self.autoplay_timer = 0.0;
+        self.verdict_open = false;
+        self.dirty = true;
+    }
+
+    fn inspect_effect(&mut self, side: Side, effect: EffectKind) {
+        if let Some(frame) = self
+            .battle
+            .as_ref()
+            .and_then(|b| b.frames.get(self.frame_idx))
+            && effect.read(&frame.vitals[side.idx()]).value > 0
+        {
+            self.autoplay = false;
+            self.detail_modal = Some(DetailModalContent::BattleEffect {
+                side,
+                effect,
+                history_page: 0,
+                source_page: 0,
+            });
+            self.dirty = true;
+        }
+    }
+
     fn skip_to_verdict(&mut self) {
         let Some(trace) = &self.battle else { return };
         let last = trace.frames.len().saturating_sub(1);
@@ -397,19 +461,17 @@ impl GridTableState {
 
     /// Settles the current battle result into `self.run` AT MOST ONCE and returns to Prep/Run End.
     fn settle_current_battle(&mut self) -> bool {
-        if self.phase != TablePhase::Battle || self.battle_settled {
+        if self.phase != TablePhase::Battle
+            || !self.verdict_open
+            || !settle_once(&mut self.run, &mut self.battle, &mut self.battle_settled)
+        {
             return false;
         }
-        let Some(b) = self.battle.take() else {
-            return false;
-        };
-        self.battle_settled = true;
         self.verdict_open = false;
         self.detail_modal = None;
         self.recall_held = false;
         self.recall_btn_held = false;
         self.recall_forced = false;
-        self.run.finish_battle_to_next_shop(b.outcome);
         self.phase = TablePhase::Prep;
         self.frame_idx = 0;
         self.reached_frame_idx = 0;
@@ -531,6 +593,8 @@ pub(crate) enum GridButton {
     ContinueAfterBattle,
     JumpToBeat(usize),
     InspectEffect(Side, EffectKind),
+    InspectGroup(Side, StatusEffectGroup),
+    EffectPage(usize, usize),
     HoldRecall,
     ToggleFullLog,
     LogPageNewer,
@@ -923,7 +987,7 @@ pub(crate) fn setup_grid_tabletop(
         reached_frame_idx: 0,
         prev_frame_idx: None,
         autoplay: false,
-        speed_fast: false,
+        speed: PlaybackSpeed::Normal,
         autoplay_timer: 0.0,
         full_log_open: false,
         log_scroll_offset: 0,
@@ -1050,17 +1114,11 @@ fn fit_grid_stage(
 fn handle_grid_buttons(
     mut state: ResMut<GridTableState>,
     interactions: Query<(&Interaction, &GridButton), Changed<Interaction>>,
-    all_recall_btns: Query<(&Interaction, &GridButton)>,
+    mouse: Res<ButtonInput<MouseButton>>,
 ) {
-    if state.phase == TablePhase::Battle {
-        let btn_pressed = all_recall_btns
-            .iter()
-            .any(|(inter, btn)| matches!(btn, GridButton::HoldRecall) && *inter == Interaction::Pressed);
-        if btn_pressed != state.recall_btn_held {
-            state.recall_btn_held = btn_pressed;
-            state.recall_held = btn_pressed;
-            state.dirty = true;
-        }
+    // A HUD rebuild replaces the pressed button. Keep the drawer open until release.
+    if state.recall_btn_held && !mouse.pressed(MouseButton::Left) {
+        state.recall_btn_held = false;
     }
 
     for (inter, btn) in &interactions {
@@ -1165,22 +1223,11 @@ fn handle_grid_buttons(
             }
             GridButton::ToggleAutoplay => {
                 if state.phase == TablePhase::Battle {
-                    let total = state.battle.as_ref().map_or(0, |b| b.frames.len());
-                    if !state.autoplay && total > 0 && state.frame_idx + 1 >= total {
-                        state.verdict_open = false;
-                        state.set_frame(0);
-                    }
-                    state.autoplay = !state.autoplay;
-                    if state.autoplay {
-                        state.verdict_open = false;
-                        state.detail_modal = None;
-                    }
-                    state.autoplay_timer = 0.0;
-                    state.dirty = true;
+                    state.toggle_playback();
                 }
             }
             GridButton::ToggleSpeed => {
-                state.speed_fast = !state.speed_fast;
+                state.speed = state.speed.next();
                 state.dirty = true;
             }
             GridButton::SkipToVerdict => {
@@ -1214,13 +1261,31 @@ fn handle_grid_buttons(
                 }
             }
             GridButton::InspectEffect(side, effect) => {
-                if state.phase == TablePhase::Battle && !state.verdict_open && !state.full_log_open {
+                if !state.verdict_open && !state.full_log_open {
+                    state.inspect_effect(side, effect);
+                }
+            }
+            GridButton::InspectGroup(side, group) => {
+                if state.phase == TablePhase::Battle && !state.verdict_open && !state.full_log_open
+                {
                     state.autoplay = false;
-                    state.detail_modal = Some(DetailModalContent::BattleEffect { side, effect });
+                    state.detail_modal = Some(DetailModalContent::EffectGroup { side, group });
                     state.dirty = true;
                 }
             }
-            GridButton::HoldRecall => {}
+            GridButton::EffectPage(history, sources) => {
+                if let Some(DetailModalContent::BattleEffect {
+                    history_page,
+                    source_page,
+                    ..
+                }) = &mut state.detail_modal
+                {
+                    *history_page = history;
+                    *source_page = sources;
+                    state.dirty = true;
+                }
+            }
+            GridButton::HoldRecall => state.recall_btn_held = true,
             GridButton::ToggleFullLog => {
                 state.full_log_open = !state.full_log_open;
                 if state.full_log_open {
@@ -1316,15 +1381,7 @@ fn handle_grid_keyboard(mut state: ResMut<GridTableState>, keys: Res<ButtonInput
         }
 
         if keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::KeyP) {
-            let total = state.battle.as_ref().map_or(0, |b| b.frames.len());
-            if !state.autoplay && total > 0 && state.frame_idx + 1 >= total {
-                state.verdict_open = true;
-                state.dirty = true;
-            } else {
-                state.autoplay = !state.autoplay;
-                state.autoplay_timer = 0.0;
-                state.dirty = true;
-            }
+            state.toggle_playback();
         }
         if keys.just_pressed(KeyCode::ArrowRight) {
             state.autoplay = false;
@@ -1343,7 +1400,7 @@ fn handle_grid_keyboard(mut state: ResMut<GridTableState>, keys: Res<ButtonInput
             state.set_frame(prev);
         }
         if keys.just_pressed(KeyCode::KeyS) {
-            state.speed_fast = !state.speed_fast;
+            state.speed = state.speed.next();
             state.dirty = true;
         }
         if keys.just_pressed(KeyCode::KeyK) || keys.just_pressed(KeyCode::End) {
@@ -1353,6 +1410,7 @@ fn handle_grid_keyboard(mut state: ResMut<GridTableState>, keys: Res<ButtonInput
 }
 
 fn handle_pointer_interaction(
+    buttons: Query<&Interaction, With<GridButton>>,
     windows: Query<&Window>,
     cams: Query<(&Camera, &GlobalTransform), With<TableCamera>>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -1370,6 +1428,12 @@ fn handle_pointer_interaction(
         || state.detail_modal.is_some()
         || state.run.status != RunStatus::InProgress
     {
+        return;
+    }
+
+    // A history jump or Close can dismiss an overlay earlier in this same update.
+    // Do not also inspect the card that was underneath the pressed button.
+    if mouse.just_pressed(MouseButton::Left) && buttons.iter().any(|i| *i == Interaction::Pressed) {
         return;
     }
 
@@ -1686,8 +1750,17 @@ fn tick_autoplay_and_flips(
                 .frame_idx
                 .checked_sub(1)
                 .and_then(|i| trace.frames.get(i));
-            let dur = cur.map_or(0.9, |f| frame_duration_secs(f, prev, state.speed_fast));
-            (dur, trace.frames.len())
+            let dur = cur.map_or(0.9, |f| {
+                frame_duration_secs(f, prev, state.speed == PlaybackSpeed::Fast)
+            });
+            (
+                if state.speed == PlaybackSpeed::Slow {
+                    dur * 2.0
+                } else {
+                    dur
+                },
+                trace.frames.len(),
+            )
         } else {
             (0.9, 0)
         };
@@ -1859,17 +1932,12 @@ fn drive_blackletter_walk(
                     if f.kind != FrameKind::Commit {
                         continue;
                     }
-                    let eff = if f.vitals[0].shield > 0 {
-                        Some((Side::You, EffectKind::Shield))
-                    } else if f.vitals[1].shield > 0 {
-                        Some((Side::Enemy, EffectKind::Shield))
-                    } else if f.vitals[1].poison > 0 {
-                        Some((Side::Enemy, EffectKind::Poison))
-                    } else if f.vitals[0].poison > 0 {
-                        Some((Side::You, EffectKind::Poison))
-                    } else {
-                        None
-                    };
+                    let eff = [Side::You, Side::Enemy].into_iter().find_map(|side| {
+                        VitalsView::from_frame(f, None, side)
+                            .effects
+                            .first()
+                            .map(|e| (side, e.kind))
+                    });
                     let rev = (0..GRID_SLOTS)
                         .find(|&sl| {
                             inspect_card_in_battle(
@@ -1888,14 +1956,7 @@ fn drive_blackletter_walk(
                         break;
                     }
                 }
-                chosen.unwrap_or_else(|| {
-                    let idx = trace
-                        .frames
-                        .iter()
-                        .position(|f| f.kind == FrameKind::Commit)
-                        .unwrap_or(1);
-                    (idx, (Side::You, 0), (Side::You, EffectKind::Shield))
-                })
+                chosen.expect("walk needs an active effect and a revealed card")
             };
             runner.inspected_card = Some(rev_card);
             runner.inspected_effect = Some(act_eff);
@@ -1929,8 +1990,10 @@ fn drive_blackletter_walk(
         }
         // 5/9: Inspect an active effect
         7 => {
-            let (side, effect) = runner.inspected_effect.unwrap_or((Side::You, EffectKind::Shield));
-            state.detail_modal = Some(DetailModalContent::BattleEffect { side, effect });
+            let (side, effect) = runner
+                .inspected_effect
+                .expect("walk selected an active effect");
+            state.inspect_effect(side, effect);
             state.dirty = true;
             runner.step = 8;
             runner.wait_frames = 12;
@@ -2447,10 +2510,7 @@ fn drive_playback_walk(
                 .and_then(|b| b.frames.iter().position(|f| f.vitals[1].shield == 31))
                 .expect("Champion reaches 31 Shield");
             state.set_frame(idx);
-            state.detail_modal = Some(DetailModalContent::BattleEffect {
-                side: Side::Enemy,
-                effect: EffectKind::Shield,
-            });
+            state.inspect_effect(Side::Enemy, EffectKind::Shield);
             state.dirty = true;
             runner.step = 11;
             runner.wait_frames = 16;
@@ -2936,17 +2996,9 @@ fn reconcile_grid_scene(
                                 card.warded,
                                 card.sealed,
                             );
-                            let face_tex = if card.face == CardFaceState::Revealed {
-                                let copies = if card.golden {
-                                    3
-                                } else if side == Side::You {
-                                    state.original_lineup[slot]
-                                        .as_ref()
-                                        .filter(|o| o.card_id == card.card_id)
-                                        .map_or(1, |o| o.copies.clamp(1, 2))
-                                } else {
-                                    1
-                                };
+                            let face_tex = if let Some(copies) =
+                                revealed_copies(&trace.frames[0], &state.original_lineup, card)
+                            {
                                 Some(cache.face(
                                     &art,
                                     &mut assets.images,
@@ -2963,10 +3015,11 @@ fn reconcile_grid_scene(
                                 .and_then(|pf| pf.grids[s_idx][slot].as_ref())
                                 .is_some_and(|pc| {
                                     pc.face == CardFaceState::FaceDown
+                                        && pc.uid == card.uid
                                         && card.face == CardFaceState::Revealed
                                 });
 
-                            let initial_tex = if flipped_now {
+                            let initial_tex = if flipped_now && is_active && !state.verdict_open {
                                 if let Some(ft) = face_tex.clone() {
                                     new_flips.push(ActiveFlipAnim {
                                         side,
@@ -3001,7 +3054,12 @@ fn reconcile_grid_scene(
                                     )
                                 }
                             } else {
-                                (BATTLE_CARD_W, REST_Z, 0.0, 0.0, 0.0)
+                                let scale = if card.face == CardFaceState::Revealed {
+                                    0.965
+                                } else {
+                                    1.0
+                                };
+                                (BATTLE_CARD_W * scale, REST_Z, 0.0, 0.0, 0.0)
                             };
                             let golden_fx =
                                 if card.face == CardFaceState::Revealed && card.golden {
@@ -3040,7 +3098,7 @@ fn reconcile_grid_scene(
                     }
                     let ang = delta.y.atan2(delta.x);
                     let mat = assets.std_mats.add(StandardMaterial {
-                        base_color: beam_col.with_alpha(if dashed { 0.72 } else { 0.88 }),
+                        base_color: beam_col.with_alpha(if dashed { 0.42 } else { 0.60 }),
                         emissive: beam_col.to_linear() * if dashed { 1.5 } else { 2.2 },
                         unlit: true,
                         alpha_mode: AlphaMode::Blend,
@@ -3066,21 +3124,21 @@ fn reconcile_grid_scene(
                     } else {
                         let mid = (src_w + dst_w) * 0.5;
                         let halo_mat = assets.std_mats.add(StandardMaterial {
-                            base_color: beam_col.with_alpha(0.24),
+                            base_color: beam_col.with_alpha(0.13),
                             emissive: beam_col.to_linear() * 1.3,
                             unlit: true,
                             alpha_mode: AlphaMode::Blend,
                             ..default()
                         });
                         commands.spawn((
-                            Mesh3d(assets.meshes.add(Rectangle::new(len, 0.14))),
+                            Mesh3d(assets.meshes.add(Rectangle::new(len, 0.085))),
                             MeshMaterial3d(halo_mat),
                             Transform::from_xyz(mid.x, mid.y, BEAM_Z - 0.01)
                                 .with_rotation(Quat::from_rotation_z(ang)),
                             GridBeamVisual,
                         ));
                         commands.spawn((
-                            Mesh3d(assets.meshes.add(Rectangle::new(len, 0.05))),
+                            Mesh3d(assets.meshes.add(Rectangle::new(len, 0.025))),
                             MeshMaterial3d(mat.clone()),
                             Transform::from_xyz(mid.x, mid.y, BEAM_Z)
                                 .with_rotation(Quat::from_rotation_z(ang)),
@@ -3088,7 +3146,7 @@ fn reconcile_grid_scene(
                         ));
                     }
                     commands.spawn((
-                        Mesh3d(assets.meshes.add(Rectangle::new(0.24, 0.24))),
+                        Mesh3d(assets.meshes.add(Rectangle::new(0.14, 0.14))),
                         MeshMaterial3d(mat),
                         Transform::from_xyz(dst_w.x, dst_w.y, BEAM_Z + 0.01)
                             .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_4)),
@@ -3375,7 +3433,8 @@ fn sync_grid_hud(
     mut shells: ShellNodes,
     mut bodies: HudBodyRoots,
 ) {
-    if !state.is_changed() {
+    // Rebuild only on user actions or a new frame, never on an autoplay timer tick.
+    if !state.dirty {
         return;
     }
 
@@ -3573,38 +3632,7 @@ fn sync_grid_hud(
                             }
                         }
 
-                        // Pending intent chips on Preview frames
-                        if frame.kind == FrameKind::Preview {
-                            for side in [Side::You, Side::Enemy] {
-                                let s_idx = side.idx();
-                                if let Some(actor) = &frame.actors[s_idx]
-                                    && !frame.pending_intents[s_idx].is_empty()
-                                {
-                                    let c = battle_spotlight_center(side, actor.slot);
-                                    let chip_y = (c.y + BATTLE_CARD_H * BATTLE_SPOTLIGHT_SCALE * 0.5 + 4.0)
-                                        .min(DESIGN_H - 42.0);
-                                    let txt = format!("PENDING: {}", frame.pending_intents[s_idx].join(" · "));
-                                    ov.spawn((
-                                        Node {
-                                            position_type: PositionType::Absolute,
-                                            left: Val::Px((c.x - 135.0).clamp(32.0, DESIGN_W - 300.0)),
-                                            top: Val::Px(chip_y),
-                                            max_width: Val::Px(270.0),
-                                            padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
-                                            border: UiRect::all(Val::Px(1.6)),
-                                            ..default()
-                                        },
-                                        BackgroundColor(Color::srgba(0.14, 0.10, 0.04, 0.96)),
-                                        BorderColor::all(SOLAR),
-                                        GlobalZIndex(22),
-                                        Pickable::IGNORE,
-                                    ))
-                                    .with_children(|p| {
-                                        spawn_sym_text(p, &txt, &fonts, 12.5, BRASS_HI, true, true);
-                                    });
-                                }
-                            }
-                        }
+                        crate::blackletter_battle::mark_active_pair(ov, frame);
 
                         // Resolved special status badges (Destroyed / Trap Re-hid)
                         if matches!(frame.kind, FrameKind::Commit | FrameKind::FinalPoison) {
@@ -3722,7 +3750,7 @@ mod tests {
             reached_frame_idx: 0,
             prev_frame_idx: None,
             autoplay: false,
-            speed_fast: false,
+            speed: PlaybackSpeed::Normal,
             autoplay_timer: 0.0,
             full_log_open: false,
             log_scroll_offset: 0,
@@ -3753,6 +3781,11 @@ mod tests {
         // Verify skip lands on verdict without settling, and Continue settles exactly once
         let lives_before = ts.run.lives;
         let round_before = ts.run.round;
+        assert!(!ts.settle_current_battle(), "only Verdict can settle");
+        ts.skip_to_verdict();
+        ts.toggle_playback();
+        assert_eq!(ts.frame_idx, 0);
+        assert!(ts.autoplay && !ts.verdict_open);
         ts.skip_to_verdict();
         assert!(ts.verdict_open);
         assert!(!ts.battle_settled);
@@ -3788,7 +3821,7 @@ mod tests {
             reached_frame_idx: 0,
             prev_frame_idx: None,
             autoplay: false,
-            speed_fast: false,
+            speed: PlaybackSpeed::Normal,
             autoplay_timer: 0.0,
             full_log_open: false,
             log_scroll_offset: 0,
