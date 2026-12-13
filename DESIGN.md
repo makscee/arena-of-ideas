@@ -348,6 +348,8 @@ This is the agreed direction for the next prototype. The playable build still us
 
 Use four columns and three rows. Each card starts with a simple effect and an arrow. Shop effects can change where arrows point. A card with a scalable effect has one **Value** that other cards can change. Growth persists across shops. Buying, selling, opening a shop and ending a shop can all trigger effects. Players can invest in a card for its future use, including its economic effects.
 
+**Shop economy**. Gold payouts never scale with Value. Infusing a card with a high-Value partner must not multiply its income. Cards can still support the economy. For example, a card could generate another card that the player can keep or sell for a fixed price.
+
 **Infuse** combines two cards in one square, freeing the other square. The fused card keeps both effects. For two numbered cards, both effects use the same new Value, `(A + B) / 2`. For example, combine a Value 8 Spark that deals damage with a Value 2 Guard that grants Shield. The result deals 5 damage and gains 5 Shield when it fires. The freed square can break an existing route or make room for a new one.
 
 ### Resolving a battle
