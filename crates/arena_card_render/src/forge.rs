@@ -3069,11 +3069,9 @@ pub fn apply_card_tilt(base: &ForgeChain, tilt: [f32; 2]) -> ForgeChain {
     apply_card_tilt_gains(base, tilt, (8.0, 5.5), (11.0, 7.5), (12.0, 8.5), (0.22, 0.16))
 }
 
-/// Close-up inspect tilt profile (used by the interactive Web Codex inspect view):
-/// deeper shadow-box POM parallax (~13px across foreground/background within the cliff-aware
-/// 0.04 UV clamp) and wider Lamp Orb sweep so sculpted depth reads unmistakably up close.
+/// Shared close-up profile. Keep the lamp fixed while the relief shifts beneath the frame.
 pub fn apply_card_tilt_inspect(base: &ForgeChain, tilt: [f32; 2]) -> ForgeChain {
-    apply_card_tilt_gains(base, tilt, (19.0, 14.0), (20.0, 14.0), (24.0, 18.0), (0.36, 0.26))
+    apply_card_tilt_gains(base, tilt, (19.0, 14.0), (20.0, 14.0), (24.0, 18.0), (0.0, 0.0))
 }
 
 fn apply_card_tilt_gains(

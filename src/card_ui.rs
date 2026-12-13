@@ -13,10 +13,8 @@ use arena_card_render::forge::{
     FORGE_H, FORGE_W, ForgeChain, ForgeMesh, ForgeReliefPlate, ForgeSession,
 };
 use arena_card_render::frame::{CachedUnitChrome, composite_unit_forge_into};
-use arena_card_render::grid::{
-    GridCardSpec, bake_grid_chrome_cached, render_grid_card_back, render_sigil_plate,
-};
-use arena_card_render::schema::{PaletteFile, RichRun};
+use arena_card_render::grid::{bake_grid_chrome_cached, render_grid_card_back, render_sigil_plate};
+use arena_card_render::schema::PaletteFile;
 use arena_card_render::text::FontPack;
 use arena_card_render::theme::UiTokens;
 use bevy::{
@@ -51,43 +49,7 @@ impl GridCardRenderKey {
     }
 }
 
-/// Builds the zero-stat [`GridCardSpec`] directly from a frozen [`GridCardDef`].
-pub fn build_grid_card_spec(
-    def: &GridCardDef,
-    copies: u8,
-    warded: bool,
-    sealed: bool,
-) -> GridCardSpec {
-    let copies = copies.clamp(1, 3);
-    let golden = copies >= 3;
-    let print_seed = def
-        .id
-        .bytes()
-        .fold(17u64, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u64));
-    GridCardSpec {
-        id: def.id.clone(),
-        name: def.name.clone(),
-        color: def.color.id().to_string(),
-        tier: if def.is_token {
-            "T".to_string()
-        } else {
-            def.tier.roman().to_string()
-        },
-        copies,
-        golden,
-        warded,
-        sealed,
-        is_shop_card: def.is_shop_card,
-        seed_offset: (def.id.len() as f32) * 1.37,
-        print_seed,
-        author: Some("3×3 Chain Grid".to_string()),
-        idea: vec![RichRun {
-            t: def.printed_copy(golden).to_string(),
-            style: "plain".to_string(),
-            color: Some(def.color.id().to_string()),
-        }],
-    }
-}
+pub use arena_of_ideas::codex::build_grid_card_spec;
 
 #[derive(Resource, Clone)]
 pub struct CardFonts {
@@ -399,14 +361,16 @@ mod tests {
         let engine = CardArtEngine::load_default();
         let catalog = GridCatalog::starter();
         for forged in [true, false] {
-            let def = catalog
+            let mut def = catalog
                 .cards
                 .iter()
-                .find(|def| {
-                    def.portrait_recipe.is_some() == forged
-                        && (forged || !engine.forge_catalog.cards.contains_key(&def.id))
-                })
-                .unwrap();
+                .find(|def| !engine.forge_catalog.cards.contains_key(&def.id))
+                .unwrap()
+                .clone();
+            if !forged {
+                def.portrait_recipe = None;
+            }
+            let def = &def;
             let base = engine.render_grid_card_face_rgba(def, 1, false, false);
             let gold = engine.render_grid_card_face_rgba(def, 3, false, false);
             for y in 110..380 {

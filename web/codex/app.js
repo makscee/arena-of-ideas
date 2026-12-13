@@ -1,56 +1,47 @@
 // Arena of Ideas — Hybrid Web Codex
-// Grid: pre-baked lossless card faces with damped 3D hover tilt + satin foil sheen.
+// Grid: pre-baked lossless card faces with damped 3D hover tilt + frame highlights.
 // Inspect: WebGL2 exact port of assets/shaders/card_surface.wgsl + live WASM 2.5D POM
-// portrait parallax & lamp-orb sweep from crates/arena_card_render.
+// portrait parallax from crates/arena_card_render.
 
-const COLOR_ORDER = ["gold", "crimson", "cobalt", "emerald", "violet"];
+const COLOR_ORDER = ["solar", "crimson", "cobalt", "emerald", "violet"];
 const COLOR_HEX = {
-  gold: "#d6a83d",
+  solar: "#d6a83d",
   crimson: "#d1332e",
   cobalt: "#388fe0",
   emerald: "#2ead61",
   violet: "#9e42d6",
 };
-const KIND_ORDER = ["unit", "fusion", "token", "aura"];
-const KIND_LABEL = {
-  unit: "Units",
-  fusion: "Fusions",
-  token: "Tokens",
-  aura: "Auras",
-};
+const KIND_ORDER = ["card", "token"];
+const KIND_LABEL = { card: "Cards", token: "Tokens" };
 
 const state = {
   manifest: null,
+  playable: false,
   color: "all",
   kind: "all",
-  gridAwoken: false,
+  gridGolden: false,
   filtered: [],
   activeIndex: -1,
-  inspectAwoken: false,
+  inspectGolden: false,
 };
 
 const els = {
   count: document.getElementById("codex-count"),
   colorFilters: document.getElementById("color-filters"),
   kindFilters: document.getElementById("kind-filters"),
-  gridAwokenBtn: document.getElementById("grid-awoken-btn"),
+  gridGoldenBtn: document.getElementById("grid-golden-btn"),
   grid: document.getElementById("card-grid"),
   empty: document.getElementById("empty-state"),
   modal: document.getElementById("inspect-modal"),
+  rear: document.getElementById("rear-card"),
   canvasWrap: document.getElementById("inspect-canvas-wrap"),
   canvas: document.getElementById("inspect-canvas"),
   shadow: document.getElementById("inspect-shadow"),
   pomStatus: document.getElementById("pom-status"),
   eyebrow: document.getElementById("inspect-eyebrow"),
   title: document.getElementById("inspect-title"),
-  lineage: document.getElementById("inspect-lineage"),
-  stats: document.getElementById("inspect-stats"),
-  statPwr: document.getElementById("stat-pwr"),
-  statHp: document.getElementById("stat-hp"),
-  statTierWrap: document.getElementById("stat-tier-wrap"),
-  statTier: document.getElementById("stat-tier"),
   idea: document.getElementById("inspect-idea"),
-  awokenBtn: document.getElementById("inspect-awoken-btn"),
+  goldenBtn: document.getElementById("inspect-golden-btn"),
   copyLinkBtn: document.getElementById("inspect-copy-link"),
   footnote: document.getElementById("inspect-footnote"),
   closeBtn: document.getElementById("inspect-close"),
@@ -108,19 +99,18 @@ layout(location = 1) in vec2 a_uv;
 
 uniform vec2 u_tilt;      // xy in [-1..1] (+x right, +y top)
 uniform float u_max_angle;
-uniform float u_idle_z;
-uniform float u_aspect;   // canvas width / height
+uniform bool u_rear;
 
 out vec2 v_uv;
 
 void main() {
   v_uv = a_uv;
-  // Card quad in world units (aspect 640 / 896)
-  float card_h = 1.62;
-  float card_w = card_h * (640.0 / 896.0);
-  vec3 p = vec3(a_pos.x * card_w * 0.5, a_pos.y * card_h * 0.5, 0.0);
-
-  // Exact EulerRot::YXZ(tilt.x * max_angle, -tilt.y * max_angle, 0.0) from src/board.rs
+  if (u_rear) {
+    gl_Position = vec4((a_pos * vec2(280.,348.25) + vec2(128.,0.)) / vec2(480.,470.),0.,1.);
+    return;
+  }
+  // Same design pixels and perspective as the Bevy table.
+  vec3 p = vec3(a_pos * vec2(320.,398.), 0.);
   float yaw = u_tilt.x * u_max_angle;
   float pitch = -u_tilt.y * u_max_angle;
 
@@ -129,20 +119,9 @@ void main() {
 
   float cy = cos(yaw), sy = sin(yaw);
   vec3 p2 = vec3(p1.x * cy + p1.z * sy, p1.y, -p1.x * sy + p1.z * cy);
-  p2.z += u_idle_z;
+  float depth = 1880. - p2.z;
+  gl_Position = vec4((p2.xy + vec2(-88.,0.)) * 1880. / vec2(480.,470.), 0., depth);
 
-  // Perspective camera at z = 3.25 looking at origin (FOV ~38 deg).
-  // Put depth in clip-space w (do NOT pre-divide by depth) so WebGL performs
-  // true perspective-correct UV interpolation with zero diagonal quad bending.
-  float cam_z = 3.25;
-  float f = 1.0 / tan(radians(19.0));
-  float depth = cam_z - p2.z;
-
-  float clip_x = p2.x * f / u_aspect;
-  float clip_y = p2.y * f;
-  float clip_z = (depth - 0.5) * 0.1;
-
-  gl_Position = vec4(clip_x, clip_y, clip_z, depth);
 }
 `;
 
@@ -156,64 +135,41 @@ uniform sampler2D u_face_tex;
 uniform sampler2D u_mask_tex;
 uniform sampler2D u_portrait_tex;
 
-uniform vec4 u_state;     // xy = tilt (-1..1), z = hover energy (0..1), w = is_dual
-uniform vec4 u_fx;        // x = has_live_portrait, y = awoken gilt, z = is_aura, w = unused
+uniform vec2 u_state;     // tilt
+uniform vec2 u_fx;        // live portrait and Golden keyline
 
-void main() {
-  vec4 base = texture(u_face_tex, v_uv);
-  if (base.a < 0.01) {
-    discard;
-  }
-
-  vec3 col = base.rgb;
-
-  // Composite live 516x332 WASM 2.5D POM portrait inside the exact SDF aperture mask
+// Filter in linear light with the same four sample positions as Bevy.
+vec4 printSample(vec2 uv) {
+  vec4 face = texture(u_face_tex, uv);
   if (u_fx.x > 0.5) {
-    float mask = texture(u_mask_tex, v_uv).r;
-    if (mask > 0.5) {
-      float px = v_uv.x * 640.0;
-      float py = v_uv.y * 896.0;
-      vec2 p_uv;
-      if (u_fx.z > 0.5) {
-        // Aura aperture: (80, 158, 480, 348) cover-cropped from 516x332
-        float scale_x = (480.0 / 348.0) / (516.0 / 332.0);
-        p_uv.x = 0.5 + (((px - 80.0) / 480.0) - 0.5) * scale_x;
-        p_uv.y = (py - 158.0) / 348.0;
-      } else {
-        // Unit / Fusion aperture: (62, 136, 516, 332)
-        p_uv.x = (px - 62.0) / 516.0;
-        p_uv.y = (py - 136.0) / 332.0;
-      }
-      if (p_uv.x >= 0.0 && p_uv.x <= 1.0 && p_uv.y >= 0.0 && p_uv.y <= 1.0) {
-        col = texture(u_portrait_tex, p_uv).rgb;
-      }
+    vec4 ink = texture(u_mask_tex, uv);
+    if (ink.a > 0.) {
+      // Match the integer center crop in grid::composite.
+      ivec2 src = ivec2(uv * vec2(640.,796.)) * 516 / 640 + ivec2(0,10);
+      face.rgb = mix(ink.rgb, texelFetch(u_portrait_tex, src, 0).rgb, ink.a);
     }
   }
+  return vec4(pow(face.rgb, vec3(2.2)),face.a);
+}
 
-  // Exact card_surface.wgsl directional shading (no diagonal glare band)
-  vec2 tilt = u_state.xy;
-  float awoken = u_fx.y;
-
-  // Convert sRGB to linear approximation for faithful blending
-  vec3 lin = pow(max(col, vec3(0.0)), vec3(2.2));
-
-  vec3 light_dir = normalize(vec3(-0.28 + tilt.x * 0.55, 0.35 - tilt.y * 0.55, 1.0));
-  vec3 normal = normalize(vec3(tilt.x * 0.35, -tilt.y * 0.35, 1.0));
-  float diffuse = 0.88 + 0.16 * clamp(dot(normal, light_dir), 0.0, 1.0);
-  lin *= diffuse;
-
-  float edge_d = min(min(v_uv.x, 1.0 - v_uv.x), min(v_uv.y, 1.0 - v_uv.y));
-
-  if (awoken > 0.01) {
-    float rim = smoothstep(0.055, 0.012, edge_d);
-    float top_crest = smoothstep(0.14, 0.02, v_uv.y) * smoothstep(0.45, 0.0, abs(v_uv.x - 0.5));
-    vec3 gold_col = vec3(0.98, 0.78, 0.30);
-    lin = mix(lin, gold_col, rim * 0.62 * awoken);
-    lin += vec3(0.98, 0.82, 0.36) * top_crest * 0.14 * awoken;
+void main() {
+  vec2 dx = dFdx(v_uv) * .25;
+  vec2 dy = dFdy(v_uv) * .25;
+  vec4 base = .25 * (printSample(v_uv-dx-dy) + printSample(v_uv+dx-dy)
+                   + printSample(v_uv-dx+dy) + printSample(v_uv+dx+dy));
+  if (base.a < .01) discard;
+  vec3 col = base.rgb;
+  vec2 p = v_uv * vec2(640.,796.);
+  vec2 q = abs(p - vec2(320.,398.)) - vec2(290.,368.);
+  float edge = 30. - length(max(q, vec2(0.))) - min(max(q.x,q.y),0.);
+  bool line = (edge > 1.5 && edge < 7.5) || (u_fx.y > 0.5 && edge > 14. && edge < 17.) ||
+      (p.y > 484. && p.y < 490. && p.x > 10. && p.x < 630.);
+  if (line) {
+    float offset = v_uv.x + v_uv.y * 0.65 - 0.825 + dot(u_state.xy,vec2(0.53,-0.34));
+    float shine = exp(-offset*offset*46.) * min(length(u_state.xy),1.) * 0.32;
+    col += (vec3(1.)-col) * vec3(1.,0.91,0.68) * shine;
   }
-
-  vec3 srgb = pow(max(lin, vec3(0.0)), vec3(1.0 / 2.2));
-  out_color = vec4(srgb, base.a);
+  out_color = vec4(pow(col,vec3(1./2.2)),base.a);
 }
 `;
 
@@ -231,19 +187,14 @@ class InspectRenderer {
     this.initGL();
     this.tilt = { x: 0, y: 0 };
     this.targetTilt = { x: 0, y: 0 };
-    this.energy = 0.75;
-    this.targetEnergy = 0.75;
     this.lastWasmTilt = { x: 99, y: 99 };
     this.workerBusy = false;
     this.pendingTilt = null;
     this.hasLivePortrait = false;
-    this.isDual = false;
-    this.isAura = false;
-    this.awoken = false;
+    this.golden = false;
     this.running = false;
     this.rafId = 0;
     this.lastFrameTime = 0;
-    this.startTime = performance.now();
     this.loadToken = 0;
     this.bindWorker();
   }
@@ -253,19 +204,14 @@ class InspectRenderer {
     worker.onmessage = (e) => {
       const msg = e.data;
       if (msg.type === "ready") return;
-      if (msg.token !== this.loadToken) {
-        if (msg.type === "frame" || msg.type === "error") {
-          this.workerBusy = false;
-        }
-        return;
-      }
+      if (msg.token !== this.loadToken) return;
       if (msg.type === "frame") {
         this.workerBusy = false;
         const rgba = new Uint8Array(msg.buffer);
         this.uploadPortraitRGBA(rgba, msg.width, msg.height);
         if (!this.hasLivePortrait) {
           this.hasLivePortrait = true;
-          els.pomStatus.textContent = "2.5D POM Live";
+          els.pomStatus.textContent = "Live relief";
           els.pomStatus.classList.add("is-live");
         }
         if (this.pendingTilt) {
@@ -276,7 +222,7 @@ class InspectRenderer {
       } else if (msg.type === "error") {
         this.workerBusy = false;
         console.warn("2.5D POM worker error:", msg.message);
-        els.pomStatus.textContent = "3D Foil";
+        els.pomStatus.textContent = "Static print";
       }
     };
   }
@@ -330,8 +276,7 @@ class InspectRenderer {
 
     this.uTilt = gl.getUniformLocation(prog, "u_tilt");
     this.uMaxAngle = gl.getUniformLocation(prog, "u_max_angle");
-    this.uIdleZ = gl.getUniformLocation(prog, "u_idle_z");
-    this.uAspect = gl.getUniformLocation(prog, "u_aspect");
+    this.uRear = gl.getUniformLocation(prog, "u_rear");
     this.uState = gl.getUniformLocation(prog, "u_state");
     this.uFx = gl.getUniformLocation(prog, "u_fx");
     this.uFaceTex = gl.getUniformLocation(prog, "u_face_tex");
@@ -339,12 +284,12 @@ class InspectRenderer {
     this.uPortraitTex = gl.getUniformLocation(prog, "u_portrait_tex");
 
     this.faceTex = this.createTex(gl.LINEAR);
+    this.rearTex = this.createTex(gl.LINEAR);
     this.maskTex = this.createTex(gl.NEAREST);
     this.portraitTex = this.createTex(gl.LINEAR);
     this.portraitAllocated = false;
 
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.disable(gl.BLEND);
   }
 
   compile(type, src) {
@@ -401,7 +346,7 @@ class InspectRenderer {
 
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(3, Math.max(window.devicePixelRatio || 1, 960 / rect.width));
     const w = Math.max(1, Math.round(rect.width * dpr));
     const h = Math.max(1, Math.round(rect.height * dpr));
     if (this.canvas.width !== w || this.canvas.height !== h) {
@@ -410,11 +355,11 @@ class InspectRenderer {
     }
   }
 
-  async setCard(entry, awoken) {
+  async setCard(entry, golden) {
     const token = ++this.loadToken;
-    this.isDual = Boolean(entry.secondary);
-    this.isAura = entry.kind === "aura";
-    this.awoken = Boolean(awoken && entry.awoken);
+    this.canvas.style.visibility = "hidden";
+    els.rear.setAttribute("aria-label", golden ? "Bring Base forward" : "Bring Golden forward");
+    this.golden = Boolean(golden && entry.golden);
     this.hasLivePortrait = false;
     this.workerBusy = false;
     this.pendingTilt = null;
@@ -423,14 +368,17 @@ class InspectRenderer {
     els.pomStatus.textContent = "Loading 2.5D…";
     els.pomStatus.classList.remove("is-live");
 
-    const facePath = this.awoken && entry.awoken ? entry.awoken.face : entry.face;
-    const [faceImg, maskImg] = await Promise.all([
+    const facePath = this.golden && entry.golden ? entry.golden.face : entry.face;
+    const [faceImg, rearImg, maskImg] = await Promise.all([
       loadImage(facePath),
-      loadImage(entry.mask),
+      loadImage(golden ? entry.face : entry.golden.face),
+      loadImage(golden ? entry.golden.mask : entry.mask),
     ]);
     if (token !== this.loadToken) return;
     this.uploadImage(this.faceTex, faceImg);
+    this.uploadImage(this.rearTex, rearImg);
     this.uploadImage(this.maskTex, maskImg);
+    this.canvas.style.visibility = "visible";
 
     // Fetch plate and initialize off-thread WASM ForgeSession
     try {
@@ -453,15 +401,8 @@ class InspectRenderer {
     } catch (err) {
       if (token !== this.loadToken) return;
       console.warn("2.5D POM fallback to static face:", err);
-      els.pomStatus.textContent = "3D Foil";
+      els.pomStatus.textContent = "Static print";
     }
-  }
-
-  async setAwoken(entry, awoken) {
-    this.awoken = Boolean(awoken && entry.awoken);
-    const facePath = this.awoken && entry.awoken ? entry.awoken.face : entry.face;
-    const faceImg = await loadImage(facePath);
-    this.uploadImage(this.faceTex, faceImg);
   }
 
   start() {
@@ -487,9 +428,7 @@ class InspectRenderer {
   renderFrame(now) {
     const dt = Math.min((now - this.lastFrameTime) / 1000, 0.05);
     this.lastFrameTime = now;
-    const elapsed = (now - this.startTime) / 1000;
 
-    // Exact damping constants from src/board.rs (20.0 for tilt, 12.0 for energy)
     const tiltSmooth = 1.0 - Math.exp(-20.0 * dt);
     this.tilt.x += (this.targetTilt.x - this.tilt.x) * tiltSmooth;
     this.tilt.y += (this.targetTilt.y - this.tilt.y) * tiltSmooth;
@@ -502,16 +441,13 @@ class InspectRenderer {
       this.tilt.y = 0;
     }
 
-    const energySmooth = 1.0 - Math.exp(-12.0 * dt);
-    this.energy += (this.targetEnergy - this.energy) * energySmooth;
-
     // Stream live 2.5D POM portrait updates off-thread whenever tilt moved
     if (this.hasLivePortrait) {
       const moved = Math.hypot(
         this.tilt.x - this.lastWasmTilt.x,
         this.tilt.y - this.lastWasmTilt.y,
       );
-      if (moved > 0.006) {
+      if (moved > 0.006 || (moved && !this.tilt.x && !this.tilt.y)) {
         this.dispatchTilt(this.tilt.x, this.tilt.y);
       }
     }
@@ -531,7 +467,6 @@ class InspectRenderer {
     gl.bindVertexArray(this.vao);
 
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.faceTex);
     gl.uniform1i(this.uFaceTex, 0);
 
     gl.activeTexture(gl.TEXTURE1);
@@ -542,26 +477,19 @@ class InspectRenderer {
     gl.bindTexture(gl.TEXTURE_2D, this.portraitTex);
     gl.uniform1i(this.uPortraitTex, 2);
 
-    const idleZ = Math.sin(elapsed * 1.4) * 0.03;
     gl.uniform2f(this.uTilt, this.tilt.x, this.tilt.y);
     gl.uniform1f(this.uMaxAngle, 0.24);
-    gl.uniform1f(this.uIdleZ, idleZ);
-    gl.uniform1f(this.uAspect, this.canvas.width / Math.max(1, this.canvas.height));
-    gl.uniform4f(
-      this.uState,
-      this.tilt.x,
-      this.tilt.y,
-      this.energy,
-      this.isDual ? 1.0 : 0.0,
-    );
-    gl.uniform4f(
-      this.uFx,
-      this.hasLivePortrait ? 1.0 : 0.0,
-      this.awoken ? 1.0 : 0.0,
-      this.isAura ? 1.0 : 0.0,
-      0.0,
-    );
 
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.rearTex);
+    gl.uniform1i(this.uRear, 1);
+    gl.uniform2f(this.uState, 0, 0);
+    gl.uniform2f(this.uFx, 0, 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindTexture(gl.TEXTURE_2D, this.faceTex);
+    gl.uniform1i(this.uRear, 0);
+    gl.uniform2f(this.uState, this.tilt.x, this.tilt.y);
+    gl.uniform2f(this.uFx, Number(this.hasLivePortrait), Number(this.golden));
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 }
@@ -569,7 +497,7 @@ class InspectRenderer {
 let inspectRenderer = null;
 
 // ---------------------------------------------------------------------------
-// Grid Hover Tilt (smooth damped 3D tilt + satin foil sheen, 60fps CSS vars)
+// Grid Hover Tilt (smooth damped 3D tilt + frame highlights, 60fps CSS vars)
 // ---------------------------------------------------------------------------
 
 const gridTilts = new Map();
@@ -606,14 +534,12 @@ function ensureGridAnim() {
         anyActive = true;
       }
 
-      // Match board.rs ±0.21 rad (~12deg) hover tilt
       const ry = (t.x * 12.0).toFixed(2);
-      const rx = (t.y * 12.0).toFixed(2);
+      const rx = (-t.y * 12.0).toFixed(2);
       const sc = (1 + t.e * 0.035).toFixed(4);
       const sx = (-t.x * 10).toFixed(1);
       const sy = (14 + t.e * 10 + t.y * 8).toFixed(1);
       const sb = (26 + t.e * 16).toFixed(1);
-      const lit = (0.98 + t.e * 0.05 + (t.y * 0.04 - t.x * 0.03)).toFixed(3);
 
       frame.style.setProperty("--ry", `${ry}deg`);
       frame.style.setProperty("--rx", `${rx}deg`);
@@ -621,10 +547,11 @@ function ensureGridAnim() {
       frame.style.setProperty("--sx", `${sx}px`);
       frame.style.setProperty("--sy", `${sy}px`);
       frame.style.setProperty("--sb", `${sb}px`);
-      frame.style.setProperty("--lit", lit);
+      frame.style.setProperty("--shine", Math.min(Math.hypot(t.x,t.y),1)*0.45);
+      frame.style.setProperty("--phase", `${50 - t.x*32 + t.y*21}%`);
     }
 
-    if (anyActive || gridTilts.size > 0) {
+    if (anyActive) {
       gridAnimRaf = requestAnimationFrame(step);
     } else {
       gridAnimRaf = 0;
@@ -667,15 +594,12 @@ function attachGridTilt(tile, frame) {
 // ---------------------------------------------------------------------------
 
 function buildFilters() {
-  const cards = state.manifest.cards;
+  const cards = state.manifest.cards.filter(c => c.playable === state.playable);
 
   // Color filters — only colors present in forged set
   const colorCounts = new Map();
   for (const c of cards) {
     colorCounts.set(c.color, (colorCounts.get(c.color) || 0) + 1);
-    if (c.secondary) {
-      colorCounts.set(c.secondary, (colorCounts.get(c.secondary) || 0) + 1);
-    }
   }
   const colors = COLOR_ORDER.filter((id) => colorCounts.has(id));
   els.colorFilters.innerHTML = "";
@@ -700,6 +624,13 @@ function buildFilters() {
   }
   const kinds = KIND_ORDER.filter((k) => kindCounts.has(k));
   els.kindFilters.innerHTML = "";
+  for (const playable of [false,true]) {
+    const count = state.manifest.cards.filter(c => c.playable === playable).length;
+    els.kindFilters.appendChild(makeFilterPill(playable ? "In play" : "Collection", count, playable === state.playable, null, () => {
+      Object.assign(state,{playable, kind:"all", color:"all"});
+      renderAll();
+    }));
+  }
   if (kinds.length > 1) {
     els.kindFilters.appendChild(makeFilterPill("All Types", cards.length, state.kind === "all", null, () => {
       state.kind = "all";
@@ -737,7 +668,8 @@ function makeFilterPill(label, count, active, gemColor, onClick) {
 
 function computeFiltered() {
   return state.manifest.cards.filter((c) => {
-    if (state.color !== "all" && c.color !== state.color && c.secondary !== state.color) {
+    if (c.playable !== state.playable) return false;
+    if (state.color !== "all" && c.color !== state.color) {
       return false;
     }
     if (state.kind !== "all" && c.kind !== state.kind) {
@@ -748,40 +680,37 @@ function computeFiltered() {
 }
 
 function renderGrid() {
+  gridTilts.clear();
   state.filtered = computeFiltered();
+  els.count.textContent = `${state.filtered.length} prints · ${state.playable ? "In play" : "Collection"}`;
   els.grid.innerHTML = "";
   els.empty.hidden = state.filtered.length > 0;
 
   state.filtered.forEach((entry, idx) => {
-    const useAwoken = state.gridAwoken && Boolean(entry.awoken);
+    const useGolden = state.gridGolden && Boolean(entry.golden);
     const tile = document.createElement("button");
     tile.type = "button";
     tile.className = "card-tile";
     tile.setAttribute("aria-label", `Inspect ${entry.name}`);
 
     const frame = document.createElement("div");
-    frame.className = `card-frame${useAwoken ? " is-awoken" : ""}`;
+    frame.className = `card-frame${useGolden ? " is-golden" : ""}`;
 
     const img = document.createElement("img");
-    img.src = `./${useAwoken ? entry.awoken.face : entry.face}`;
+    img.src = `./${useGolden ? entry.golden.face : entry.face}`;
     img.alt = entry.name;
     img.loading = idx < 8 ? "eager" : "lazy";
     img.width = 640;
-    img.height = 896;
+    img.height = 796;
     frame.appendChild(img);
 
     const caption = document.createElement("div");
     caption.className = "card-caption";
     const nameSpan = document.createElement("span");
-    nameSpan.textContent = useAwoken ? `★ ${entry.name}` : entry.name;
+    nameSpan.textContent = useGolden ? `★ ${entry.name}` : entry.name;
     const metaSpan = document.createElement("span");
     metaSpan.className = "card-caption-meta";
-    metaSpan.textContent =
-      entry.kind === "aura"
-        ? `${entry.aura_kind} aura`
-        : entry.kind === "token"
-          ? "token"
-          : `tier ${entry.tier_roman}`;
+    metaSpan.textContent = entry.kind === "token" ? "token" : `tier ${entry.tier_roman}`;
     caption.append(nameSpan, metaSpan);
 
     tile.append(frame, caption);
@@ -801,52 +730,20 @@ function renderAll() {
 // ---------------------------------------------------------------------------
 
 function updateInspectInfo(entry) {
-  const awoken = state.inspectAwoken && Boolean(entry.awoken);
-  const colorLabel = entry.secondary
-    ? `${entry.color} × ${entry.secondary}`
-    : entry.color;
-  const kindLabel =
-    entry.kind === "aura"
-      ? `${entry.aura_kind} aura`
-      : entry.kind === "token"
-        ? "summoned token"
-        : entry.kind === "fusion"
-          ? `fusion · tier ${entry.tier_roman}`
-          : `tier ${entry.tier_roman} unit`;
-
-  els.eyebrow.textContent = `${colorLabel} · ${kindLabel}`;
+  const golden = state.inspectGolden && Boolean(entry.golden);
+  const kindLabel = entry.kind === "token" ? "summoned token" : `tier ${entry.tier_roman}`;
+  els.eyebrow.textContent = `${entry.color} · ${kindLabel}`;
   els.eyebrow.style.color = COLOR_HEX[entry.color] || "var(--brass)";
-  els.title.textContent = awoken ? `★ ${entry.name}` : entry.name;
+  els.title.textContent = golden ? `★ ${entry.name}` : entry.name;
 
-  if (entry.lineage) {
-    els.lineage.textContent = entry.lineage;
-    els.lineage.hidden = false;
+  els.idea.textContent = golden ? entry.golden.copy : entry.base_copy;
+
+  if (entry.golden) {
+    els.goldenBtn.hidden = false;
+    els.goldenBtn.classList.toggle("is-active", golden);
+    els.goldenBtn.setAttribute("aria-pressed", String(golden));
   } else {
-    els.lineage.hidden = true;
-  }
-
-  if (entry.pwr != null && entry.hp != null) {
-    els.stats.hidden = false;
-    els.statPwr.textContent = String(awoken ? entry.awoken.pwr : entry.pwr);
-    els.statHp.textContent = String(awoken ? entry.awoken.hp : entry.hp);
-    if (entry.tier_roman) {
-      els.statTierWrap.hidden = false;
-      els.statTier.textContent = entry.tier_roman;
-    } else {
-      els.statTierWrap.hidden = true;
-    }
-  } else {
-    els.stats.hidden = true;
-  }
-
-  els.idea.textContent = awoken ? entry.awoken.idea_plain : entry.idea_plain;
-
-  if (entry.awoken) {
-    els.awokenBtn.hidden = false;
-    els.awokenBtn.classList.toggle("is-active", awoken);
-    els.awokenBtn.setAttribute("aria-pressed", String(awoken));
-  } else {
-    els.awokenBtn.hidden = true;
+    els.goldenBtn.hidden = true;
   }
 
   const parts = [];
@@ -859,7 +756,7 @@ function openInspect(idx, updateHash = true) {
   if (idx < 0 || idx >= state.filtered.length) return;
   state.activeIndex = idx;
   const entry = state.filtered[idx];
-  state.inspectAwoken = state.gridAwoken && Boolean(entry.awoken);
+  state.inspectGolden = state.gridGolden && Boolean(entry.golden);
 
   els.modal.hidden = false;
   document.body.classList.add("modal-open");
@@ -869,9 +766,8 @@ function openInspect(idx, updateHash = true) {
     inspectRenderer = new InspectRenderer(els.canvas);
   }
   inspectRenderer.targetTilt = { x: 0, y: 0 };
-  inspectRenderer.targetEnergy = 0.85;
   inspectRenderer.start();
-  inspectRenderer.setCard(entry, state.inspectAwoken);
+  inspectRenderer.setCard(entry, state.inspectGolden);
 
   if (updateHash) {
     history.replaceState(null, "", `#${entry.id}`);
@@ -901,26 +797,24 @@ function stepInspect(delta) {
 function updateInspectTiltFromEvent(e) {
   if (!inspectRenderer) return;
   const rect = els.canvasWrap.getBoundingClientRect();
-  const cx = rect.left + rect.width * 0.5;
+  const cx = rect.left + rect.width * (392 / 960);
   const cy = rect.top + rect.height * 0.5;
-  const halfW = rect.width * 0.38;
-  const halfH = rect.height * 0.42;
+  const halfW = rect.width / 3;
+  const halfH = rect.height * (398 / 940);
   const relX = (e.clientX - cx) / halfW;
   const relY = (cy - e.clientY) / halfH;
-  if (Math.abs(relX) <= 1.45 && Math.abs(relY) <= 1.45) {
+  if (Math.abs(relX) <= 1.35 && Math.abs(relY) <= 1.35) {
     inspectRenderer.targetTilt.x = Math.max(-1, Math.min(1, relX));
     inspectRenderer.targetTilt.y = Math.max(-1, Math.min(1, relY));
-    inspectRenderer.targetEnergy = 1.0;
   } else {
     inspectRenderer.targetTilt.x = 0;
     inspectRenderer.targetTilt.y = 0;
-    inspectRenderer.targetEnergy = 0.75;
   }
 }
 
 els.canvasWrap.addEventListener("pointermove", updateInspectTiltFromEvent);
 els.canvasWrap.addEventListener("pointerdown", (e) => {
-  if (e.pointerType === "touch") {
+  if (e.pointerType === "touch" && e.target !== els.rear) {
     els.canvasWrap.setPointerCapture(e.pointerId);
   }
   updateInspectTiltFromEvent(e);
@@ -929,13 +823,11 @@ els.canvasWrap.addEventListener("pointerleave", () => {
   if (!inspectRenderer) return;
   inspectRenderer.targetTilt.x = 0;
   inspectRenderer.targetTilt.y = 0;
-  inspectRenderer.targetEnergy = 0.75;
 });
 els.canvasWrap.addEventListener("pointerup", (e) => {
   if (!inspectRenderer || e.pointerType !== "touch") return;
   inspectRenderer.targetTilt.x = 0;
   inspectRenderer.targetTilt.y = 0;
-  inspectRenderer.targetEnergy = 0.75;
 });
 
 els.closeBtn.addEventListener("click", closeInspect);
@@ -945,13 +837,14 @@ els.modal.addEventListener("click", (e) => {
   if (e.target === els.modal) closeInspect();
 });
 
-els.awokenBtn.addEventListener("click", () => {
+els.rear.addEventListener("click", () => els.goldenBtn.click());
+els.goldenBtn.addEventListener("click", () => {
   const entry = state.filtered[state.activeIndex];
-  if (!entry || !entry.awoken) return;
-  state.inspectAwoken = !state.inspectAwoken;
+  if (!entry || !entry.golden) return;
+  state.inspectGolden = !state.inspectGolden;
   updateInspectInfo(entry);
   if (inspectRenderer) {
-    inspectRenderer.setAwoken(entry, state.inspectAwoken);
+    inspectRenderer.setCard(entry, state.inspectGolden);
   }
 });
 
@@ -968,16 +861,17 @@ els.copyLinkBtn.addEventListener("click", async () => {
   }
 });
 
-els.gridAwokenBtn.addEventListener("click", () => {
-  state.gridAwoken = !state.gridAwoken;
-  els.gridAwokenBtn.classList.toggle("is-active", state.gridAwoken);
-  els.gridAwokenBtn.setAttribute("aria-pressed", String(state.gridAwoken));
+els.gridGoldenBtn.addEventListener("click", () => {
+  state.gridGolden = !state.gridGolden;
+  els.gridGoldenBtn.classList.toggle("is-active", state.gridGolden);
+  els.gridGoldenBtn.setAttribute("aria-pressed", String(state.gridGolden));
   renderGrid();
 });
 
 window.addEventListener("keydown", (e) => {
   if (els.modal.hidden) return;
   if (e.key === "Escape") closeInspect();
+  else if (e.key.toLowerCase() === "g") els.goldenBtn.click();
   else if (e.key === "ArrowLeft") stepInspect(-1);
   else if (e.key === "ArrowRight") stepInspect(1);
 });
@@ -991,23 +885,12 @@ async function boot() {
   if (!res.ok) throw new Error(`codex.json: HTTP ${res.status}`);
   state.manifest = await res.json();
 
-  // Order cleanly by color family -> card kind (units, fusions, tokens, auras) -> tier -> name
-  state.manifest.cards.sort((a, b) => {
-    const ca = COLOR_ORDER.indexOf(a.color);
-    const cb = COLOR_ORDER.indexOf(b.color);
-    if (ca !== cb) return (ca === -1 ? 99 : ca) - (cb === -1 ? 99 : cb);
-    const ka = KIND_ORDER.indexOf(a.kind);
-    const kb = KIND_ORDER.indexOf(b.kind);
-    if (ka !== kb) return (ka === -1 ? 99 : ka) - (kb === -1 ? 99 : kb);
-    const ta = a.tier ?? 99;
-    const tb = b.tier ?? 99;
-    if (ta !== tb) return ta - tb;
-    return a.name.localeCompare(b.name);
-  });
-
-  const n = state.manifest.cards.length;
-  els.count.textContent = `${n} Forged Card${n === 1 ? "" : "s"}`;
-
+  // Preserve the same page order and previous/next sequence as the game.
+  // Old links for starter-only cards predate the separate In play section.
+  const slug = decodeURIComponent(location.hash.slice(1));
+  const entry = state.manifest.cards.find(c => c.id === slug) ||
+                state.manifest.cards.find(c => c.id === `game-${slug}`);
+  state.playable = entry?.playable ?? false;
   renderAll();
 
   // Warm up off-thread WASM worker quietly after initial grid paint
@@ -1018,12 +901,7 @@ async function boot() {
     setTimeout(warm, 600);
   }
 
-  // Deep-link support: arena.makscee.ru/codex/#reaper
-  if (location.hash.length > 1) {
-    const id = decodeURIComponent(location.hash.slice(1));
-    const idx = state.filtered.findIndex((c) => c.id === id);
-    if (idx >= 0) openInspect(idx, false);
-  }
+  if (entry) openInspect(state.filtered.indexOf(entry), false);
 }
 
 boot().catch((err) => {

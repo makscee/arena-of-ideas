@@ -95,8 +95,8 @@ mod tests {
             }
         }
 
-        assert!(forged_count >= 20, "expected >= 20 Portrait Forge recipes reused, got {forged_count}");
-        assert!(sigil_count >= 5, "expected >= 5 geometric sigil fallback cards, got {sigil_count}");
+        assert_eq!(forged_count, catalog.cards.len());
+        assert_eq!(sigil_count, 0, "all playable cards need relief portraits");
     }
 
     #[test]
