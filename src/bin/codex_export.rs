@@ -21,12 +21,10 @@ use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
 use arena_card_render::badges::{H as CARD_H, W as CARD_W};
-use arena_card_render::forge::{
-    ForgeChain, ForgeMesh, ForgeReliefPlate, ForgeSession, apply_rarity_to_forge_chain,
-};
+use arena_card_render::forge::{ForgeChain, ForgeMesh, ForgeReliefPlate, ForgeSession};
 use arena_card_render::frame::composite_unit_forge_into;
 use arena_card_render::grid::{GridCardSpec, bake_grid_chrome_cached, render_sigil_plate};
-use arena_card_render::schema::{CardRarity, PaletteFile, RichRun};
+use arena_card_render::schema::{PaletteFile, RichRun};
 use arena_card_render::text::FontPack;
 use arena_card_render::theme::UiTokens;
 use serde::{Deserialize, Serialize};
@@ -256,10 +254,7 @@ fn main() {
             composite_unit_forge_into(&mut base_rgba, &base_chrome, &portrait)
                 .expect("composite base portrait");
 
-            let gchain = apply_rarity_to_forge_chain(chain, CardRarity::Legendary, gold_spec.print_seed);
-            let mut gsession = make_forge_session(&root, &ui_tokens, &gchain);
-            let gportrait = gsession.render_rgba(&gchain, 0.0).0.to_vec();
-            composite_unit_forge_into(&mut gold_rgba, &gold_chrome, &gportrait)
+            composite_unit_forge_into(&mut gold_rgba, &gold_chrome, &portrait)
                 .expect("composite golden portrait");
 
             (copy_plate(&root, &plates_dir, chain, &mut copied_plates), true)

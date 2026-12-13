@@ -388,8 +388,8 @@ pub fn bake_grid_chrome_cached(
         text_overflow: layout.overflow,
         seam_mode: 0,
         seam_spec: FusionSplitSpec::default(),
-        seed: s,
-        rarity,
+        seed: seed + card.seed_offset,
+        rarity: CardRarity::Common,
         print_seed: card.print_seed,
         is_dual: false,
     }
