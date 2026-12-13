@@ -1,6 +1,6 @@
 use crate::badges::{
     apply_structural_clip, draw_locked_badges_and_tier_rarity, mix3, scale3, sd_box, sd_chamfer_box,
-    sd_rounded_box, RgbCommon, RgbPal, H, W,
+    sd_rounded_box, RgbCommon, RgbPal, UNIT_H as H, W,
 };
 use crate::forge::apply_rarity_portrait_finish;
 use crate::portrait::{bayer, hash21_u32, hex_rgb, render_portrait_3d, ReadabilityReport};
@@ -964,16 +964,15 @@ pub fn composite_unit_recipe_into(
     Ok(())
 }
 
-/// Zero-allocation in-place composite of a 516×332 RGBA8 Portrait Forge v2 render
-/// into an existing 640×896 card chrome buffer, applying the 4-tier Portrait Forge craft
-/// ladder and clipping strictly to the card's SDF aperture (`d_port < 0.0`).
+/// Composite a 516×332 Forge plate. Grid prints use the original plate and an
+/// opacity mask. Only legacy 640×896 units use the four-tier rarity finish.
 pub fn composite_unit_forge_into(
     dst_rgba: &mut [u8],
     cached: &CachedUnitChrome,
     portrait_rgba: &[u8],
 ) -> Result<(), String> {
-    if dst_rgba.len() != W * H * 4 {
-        return Err(format!("expected {} card RGBA bytes, got {}", W * H * 4, dst_rgba.len()));
+    if dst_rgba.len() != cached.base_rgba.len() {
+        return Err(format!("expected {} card RGBA bytes, got {}", cached.base_rgba.len(), dst_rgba.len()));
     }
     let (ax0, ay0, pw, ph) = (62usize, 136usize, 516usize, 332usize);
     if portrait_rgba.len() != pw * ph * 4 {
@@ -982,6 +981,10 @@ pub fn composite_unit_forge_into(
             pw * ph * 4,
             portrait_rgba.len()
         ));
+    }
+    if dst_rgba.len() == W * crate::badges::H * 4 {
+        crate::grid::composite(dst_rgba, cached, portrait_rgba);
+        return Ok(());
     }
     let mut finished = portrait_rgba.to_vec();
     apply_rarity_portrait_finish(
