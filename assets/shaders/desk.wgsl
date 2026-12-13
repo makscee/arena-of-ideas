@@ -1,7 +1,7 @@
 #import bevy_pbr::forward_io::VertexOutput
 
 struct DeskUniforms {
-    // x = design px per world unit at the desk's depth, yzw = unused
+    // x = design px per world unit at the desk's depth, y = legacy midline (<0 disables), z = time_secs, w = unused
     params: vec4<f32>,
 };
 
@@ -10,7 +10,6 @@ var<uniform> u: DeskUniforms;
 
 // Keep in step with src/layout.rs
 const DESIGN: vec2<f32> = vec2<f32>(1920.0, 1080.0);
-const MID_Y: f32 = 501.0;
 
 fn hash21(p_in: vec2<f32>) -> f32 {
     var p = fract(p_in * vec2<f32>(127.1, 311.7));
@@ -18,7 +17,7 @@ fn hash21(p_in: vec2<f32>) -> f32 {
     return fract(p.x * p.y);
 }
 
-fn noise(p: vec2<f32>) -> f32 {
+fn value_noise(p: vec2<f32>) -> f32 {
     let i = floor(p);
     let f = fract(p);
     let s = f * f * (3.0 - 2.0 * f);
@@ -29,19 +28,34 @@ fn noise(p: vec2<f32>) -> f32 {
     );
 }
 
-fn fbm(p_in: vec2<f32>) -> f32 {
+fn dust_fbm(p_in: vec2<f32>) -> f32 {
     var p = p_in;
     var v = 0.0;
     var a = 0.5;
-    for (var i = 0; i < 4; i = i + 1) {
-        v += a * noise(p);
-        p = p * 2.03 + vec2<f32>(13.1, 7.7);
+    for (var i = 0; i < 3; i = i + 1) {
+        v += a * value_noise(p);
+        p = p * 2.02 + vec2<f32>(19.3, 11.7);
         a *= 0.5;
     }
     return v;
 }
 
-fn srgb(c: vec3<f32>) -> vec3<f32> {
+fn star4(p: vec2<f32>, center: vec2<f32>, rad: f32) -> f32 {
+    let v = abs(p - center);
+    let m = max(v.x, v.y);
+    let c = min(v.x, v.y);
+    let taper = max(0.0, 1.0 - m / rad);
+    let arm_w = 0.20 * rad * taper + 0.35;
+    let arm = (1.0 - smoothstep(0.0, rad, m)) * (1.0 - smoothstep(arm_w * 0.5, arm_w + 0.65, c));
+    let core = 1.0 - smoothstep(rad * 0.14, rad * 0.28, length(v));
+    return clamp(max(arm, core), 0.0, 1.0);
+}
+
+fn star_dot(p: vec2<f32>, center: vec2<f32>, rad: f32) -> f32 {
+    return 1.0 - smoothstep(rad * 0.45, rad + 0.55, length(p - center));
+}
+
+fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return pow(max(c, vec3<f32>(0.0)), vec3<f32>(2.2));
 }
 
@@ -50,34 +64,48 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Design pixels (origin top-left, y down) as seen through the camera.
     let s = in.world_position.xy * u.params.x;
     let d = vec2<f32>(s.x + DESIGN.x * 0.5, DESIGN.y * 0.5 - s.y);
+    let uv = d / DESIGN;
 
-    // Walnut: long horizontal grain, warped by slow figure, with fine pores.
-    let figure = fbm(vec2<f32>(d.x * 0.0012, d.y * 0.006));
-    let grain = fbm(vec2<f32>(d.x * 0.0022 + figure * 0.8, d.y * 0.055 + figure * 3.2));
-    let streak = 0.5 + 0.5 * sin(d.y * 0.11 + figure * 9.0 + grain * 7.0);
-    let pores = (hash21(floor(d * vec2<f32>(0.35, 1.4))) - 0.5) * 0.05;
-    let wood_dark = srgb(vec3<f32>(0.060, 0.040, 0.028));
-    let wood_lit = srgb(vec3<f32>(0.150, 0.098, 0.064));
-    var col = mix(wood_dark, wood_lit, clamp(grain * 0.75 + streak * 0.35 - 0.12, 0.0, 1.0));
-    col *= 1.0 + pores;
+    // Approved Blackletter radial ink-blue sky:
+    // radial-gradient(ellipse at 42% 34%, #0e1227 0%, #050610 58%, #010204 87%)
+    let rel = vec2<f32>((uv.x - 0.42) / 0.58, (uv.y - 0.34) / 0.66);
+    let r = length(rel) * 0.70710678;
 
-    // Top-centre lamp: a warm pool over the board, falling off into the corners.
-    let lp = (d - vec2<f32>(960.0, 260.0)) / vec2<f32>(1050.0, 760.0);
-    let lamp = exp(-dot(lp, lp) * 1.6);
-    col *= 0.32 + 1.05 * lamp;
-    col += srgb(vec3<f32>(0.05, 0.03, 0.012)) * lamp * 0.25;
+    let c0 = vec3<f32>(0.0549, 0.0706, 0.1529); // #0e1227
+    let c1 = vec3<f32>(0.0196, 0.0235, 0.0627); // #050610
+    let c2 = vec3<f32>(0.0039, 0.0078, 0.0157); // #010204
 
-    // Optional brass midline (disabled when u.params.y < 0.0 for the 3-column side-by-side layout).
-    if (u.params.y >= 0.0) {
-        let mid_y = select(u.params.y, MID_Y, u.params.y <= 0.0);
-        let along = 1.0 - smoothstep(560.0, 660.0, abs(d.x - 960.0));
-        let line = (1.0 - smoothstep(0.4, 1.4, abs(d.y - mid_y))) * along;
-        let brass = srgb(vec3<f32>(0.62, 0.50, 0.30));
-        col = mix(col, brass, line * 0.38);
-        let dd = abs(d.x - 960.0) + abs(d.y - mid_y);
-        col = mix(col, srgb(vec3<f32>(0.16, 0.12, 0.08)), 1.0 - smoothstep(6.0, 7.2, dd));
-        col = mix(col, brass, (1.0 - smoothstep(0.6, 1.6, abs(dd - 6.6))) * 0.7);
-    }
+    var col_srgb = select(
+        mix(c0, c1, clamp(r / 0.58, 0.0, 1.0)),
+        mix(c1, c2, clamp((r - 0.58) / 0.29, 0.0, 1.0)),
+        r > 0.58
+    );
 
-    return vec4<f32>(max(col, vec3<f32>(0.0)), 1.0);
+    // Subtle monochrome film grain / dust noise (matches reference feTurbulence baseFrequency 0.67, opacity 0.07).
+    let grain_fine = hash21(floor(d * 0.75)) - 0.5;
+    let grain_soft = dust_fbm(d * 0.22) - 0.45;
+    let dust = clamp((grain_fine * 0.45 + grain_soft * 0.55) * 0.045 + 0.012, -0.02, 0.055);
+    col_srgb = clamp(col_srgb + vec3<f32>(dust), vec3<f32>(0.0), vec3<f32>(1.0));
+
+    // Tiled twinkling starfield (#959ec4 dots & 4-point stars, 211x257 prime pattern tile).
+    let tile_size = vec2<f32>(211.0, 257.0);
+    let tile_id = floor(d / tile_size);
+    let q = d - tile_id * tile_size;
+    let phase = hash21(tile_id + vec2<f32>(3.1, 7.7)) * 6.283185;
+    let twinkle = 0.76 + 0.24 * sin(u.params.z * 1.1 + phase);
+
+    var star = 0.0;
+    star = max(star, star4(q, vec2<f32>(117.0, 55.0), 4.8));
+    star = max(star, star4(q, vec2<f32>(21.0, 171.0), 2.7));
+    star = max(star, star_dot(q, vec2<f32>(87.0, 214.0), 0.90));
+    star = max(star, star_dot(q, vec2<f32>(182.0, 113.0), 0.85));
+    star = max(star, star_dot(q, vec2<f32>(40.0, 24.0), 0.85));
+    star = max(star, star_dot(q, vec2<f32>(12.0, 81.0), 0.80));
+    star = max(star, star_dot(q, vec2<f32>(165.0, 193.0), 0.70));
+
+    let ink_star = vec3<f32>(0.5843, 0.6196, 0.7686); // #959ec4
+    col_srgb = mix(col_srgb, ink_star, star * 0.62 * twinkle);
+
+    let col_linear = srgb_to_linear(col_srgb);
+    return vec4<f32>(max(col_linear, vec3<f32>(0.0)), 1.0);
 }
