@@ -3,7 +3,9 @@ use crate::schema::{CardRarity, ColorPalette, CommonPalette};
 use crate::seam::FusionSeam;
 
 pub const W: usize = 640;
-pub const H: usize = 896;
+/// Tabletop grid cards. The legacy unit / aura renderer keeps its original canvas.
+pub const H: usize = 796;
+pub(crate) const UNIT_H: usize = 896;
 
 #[inline]
 pub fn sd_rounded_box(x: f32, y: f32, bx: f32, by: f32, r: f32) -> f32 {
@@ -306,7 +308,7 @@ pub fn draw_locked_badges_and_tier_rarity(
     let (left_p, right_p) = if left_is_c1 { (p1, p2) } else { (p2, p1) };
     let r_pip = rarity_pip_colors(rarity);
 
-    for y in 0..H {
+    for y in 0..UNIT_H {
         let fy = y as f32;
         for x in 0..W {
             let fx = x as f32;
@@ -487,8 +489,8 @@ pub fn draw_locked_badges_and_tier(
 }
 
 pub fn apply_structural_clip(rgb: &[[f32; 3]], black: [f32; 3]) -> Vec<u8> {
-    let mut rgba = vec![0u8; W * H * 4];
-    for y in 0..H {
+    let mut rgba = vec![0u8; W * UNIT_H * 4];
+    for y in 0..UNIT_H {
         for x in 0..W {
             let d = sd_rounded_box(x as f32 - 320.0, y as f32 - 448.0, 316.0, 444.0, 24.0);
             let idx = y * W + x;
