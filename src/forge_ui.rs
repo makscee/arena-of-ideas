@@ -918,7 +918,7 @@ pub fn setup_forge_ui(
                                 spawn_pill(actions, ForgeBtn::Inspect, "Normals");
                                 spawn_pill(actions, ForgeBtn::ResetPose, "Reset");
                                 spawn_pill(actions, ForgeBtn::Save, "Save JSON");
-                                spawn_pill(actions, ForgeBtn::Close, "Close (F)");
+                                spawn_pill(actions, ForgeBtn::Close, "Close (F9)");
                             });
                         });
 
@@ -1612,7 +1612,7 @@ pub fn handle_forge_input(
     lamp_q: Query<(&Interaction, &UiGlobalTransform, &ComputedNode), With<ForgeLampPad>>,
     sliders_q: Query<(&Interaction, &ForgeSlider, &UiGlobalTransform, &ComputedNode)>,
 ) {
-    if keys.just_pressed(KeyCode::KeyF)
+    if keys.just_pressed(KeyCode::F9)
         && !keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
     {
         if forge.open {

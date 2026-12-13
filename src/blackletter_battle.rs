@@ -1,21 +1,10 @@
-//! Blackletter Battle HUD, vitals, playback and verdict (`makscee/games#60`).
-//!
-//! Mirrored tabletop layout
-//! - Left (`39%`): `You` Vitals header (HP bar bound to `grid_combat::MAX_HP`, active-only Buffs/Debuffs)
-//!   above `You` 3×3 grid (`228×283px` at `1920×1080`, `240:298` aspect)
-//! - Center (`22%`): Astrolabe Round dial, current-pair exchange area (pending vs resolved),
-//!   circular transport (`Prev` / `Play-Pause` / `Next` — no reveal counter or progress markers above Play),
-//!   and tools row (`Speed`, `Skip`, `Battle log`, `Lineup (R)`)
-//! - Right (`39%`): `Opponent` / `Champion` Vitals header above horizontally mirrored 3×3 grid
-//! - Modal shells: Revealed-Card Inspect (leak-free), Effect Inspect (per-reveal history jump),
-//!   Shop Card Inspect, Hold-to-Recall Lineup, Battle Verdict (single-settlement `Continue`), Run End.
+//! Mirrored battle HUD, playback, inspection, guide and results.
 
 use bevy::{prelude::*, text::LineBreak};
 
 use arena_of_ideas::battle_playback::{
     StatusEffectGroup, StatusEffectKind as EffectKind, VitalsView, card_display_name,
-    compute_verdict, effect_history, exchange_side, inspect_card_in_battle, inspect_shield_sources,
-    side_name,
+    compute_verdict, effect_history, inspect_card_in_battle, inspect_shield_sources, side_name,
 };
 
 use crate::{
@@ -24,11 +13,11 @@ use crate::{
     grid_combat::{BattleFrame, BattleOutcome, BattleTrace, FrameKind, Side, slot_name},
     grid_run::{R8_MAX_ATTEMPTS, RunStatus},
     grid_tabletop::{
-        BRASS, BRASS_DIM, BRASS_HI, COBALT, CRIMSON_LIFE, DARK_INDIGO_BTN, DARK_INDIGO_PANEL,
-        DARK_INDIGO_SUB, DetailModalContent, EMERALD, GridBeamVisual, GridButton, GridTableState,
-        HP_BAR_BG, HP_BAR_FILL, INK_HAIR, INK_LINE, INK_MUTED, IVORY, IVORY_SOFT, PALE_TEXT,
-        POISON_GREEN, SCRIM_BG, SHIELD_BLUE, SOLAR, TablePhase, VIOLET, clear_children,
-        color_for_grid_color, roman_round, spawn_sym_text,
+        BRASS, BRASS_DIM, BRASS_HI, CRIMSON_LIFE, DARK_INDIGO_BTN, DARK_INDIGO_PANEL,
+        DARK_INDIGO_SUB, DetailModalContent, EMERALD, GridButton, GridTableState, HP_BAR_BG,
+        HP_BAR_FILL, INK_HAIR, INK_LINE, INK_MUTED, IVORY, IVORY_SOFT, PALE_TEXT, POISON_GREEN,
+        SCRIM_BG, SHIELD_BLUE, SOLAR, TablePhase, VIOLET, action::Motion, clear_children,
+        color_for_grid_color, spawn_sym_text,
     },
     layout::{DESIGN_H, DESIGN_W},
     table::{CARD_ASPECT_H, CARD_ASPECT_W},
@@ -359,7 +348,7 @@ pub(crate) fn spawn_battle_shell(root: &mut ChildSpawnerCommands, fonts: &CardFo
             display: Display::None,
             ..default()
         },
-        BackgroundColor(SCRIM_BG),
+        BackgroundColor(Color::srgb(0.012, 0.013, 0.043)),
         GlobalZIndex(40),
         RunEndModal,
     ))
@@ -402,7 +391,15 @@ pub(crate) fn spawn_battle_shell(root: &mut ChildSpawnerCommands, fonts: &CardFo
                     GridButton::NewRun,
                 ))
                 .with_children(|btn| {
-                    spawn_sym_text(btn, "★  NEW 8-ROUND RUN", fonts, 18.0, BRASS_HI, true, false);
+                    spawn_sym_text(
+                        btn,
+                        "★  NEW 8-ROUND RUN",
+                        fonts,
+                        18.0,
+                        BRASS_HI,
+                        true,
+                        false,
+                    );
                 });
             });
     });
@@ -414,6 +411,7 @@ pub(crate) fn spawn_battle_shell(root: &mut ChildSpawnerCommands, fonts: &CardFo
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_battle_hud(
+    lineup: &[Option<Handle<Image>>; 9],
     commands: &mut Commands,
     state: &GridTableState,
     fonts: &CardFonts,
@@ -433,18 +431,26 @@ pub(crate) fn sync_battle_hud(
     run_end_body: (Entity, Option<&Children>),
 ) {
     let is_battle = state.phase == TablePhase::Battle;
-    battle_shell.display = if is_battle { Display::Flex } else { Display::None };
+    battle_shell.display = if is_battle {
+        Display::Flex
+    } else {
+        Display::None
+    };
 
-    let active_frame = state
-        .battle
-        .as_ref()
-        .and_then(|b| b.frames.get(state.frame_idx));
-
+    let active_frame = state.picture();
     if is_battle && let (Some(trace), Some(frame)) = (&state.battle, active_frame) {
         let previous = state
-            .frame_idx
-            .checked_sub(1)
-            .and_then(|i| trace.frames.get(i));
+            .sequence
+            .as_ref()
+            .filter(|q| {
+                q.hit
+                    && matches!(
+                        q.current().kind,
+                        crate::grid_combat::ResolvedEventKind::DamageDealt { .. }
+                            | crate::grid_combat::ResolvedEventKind::PoisonTicked { .. }
+                    )
+            })
+            .map(|_| &trace.frames[state.frame_idx]);
         for (side, (entity, children)) in [(Side::You, you_vitals), (Side::Enemy, enemy_vitals)] {
             clear_children(commands, children);
             let live = VitalsView::from_frame(frame, previous, side);
@@ -455,11 +461,13 @@ pub(crate) fn sync_battle_hud(
                 .with_children(|p| build_blackletter_vitals(p, fonts, icons, side, label, view));
         }
 
-        // 2. Center Spine (Astrolabe Round dial, current-pair exchange, transport, tools)
+        // The verdict replaces the exchange and its playback controls.
         clear_children(commands, spine.1);
-        commands.entity(spine.0).with_children(|sp| {
-            build_battle_spine(sp, fonts, state, trace, frame);
-        });
+        if !state.verdict_open {
+            commands.entity(spine.0).with_children(|sp| {
+                build_battle_spine(sp, fonts, state, trace, frame);
+            });
+        }
     }
 
     // 3. Detail Modal (Shop Card Inspect, Battle Revealed-Card Inspect, Battle Effect Inspect)
@@ -486,7 +494,8 @@ pub(crate) fn sync_battle_hud(
     if show_recall {
         clear_children(commands, recall_body.1);
         commands.entity(recall_body.0).with_children(|body| {
-            build_recall_drawer(body, fonts, state);
+            spawn_sym_text(body, "Starting lineup", fonts, 27., BRASS_HI, true, false);
+            board_prints(body, lineup, 204.);
         });
     }
 
@@ -505,7 +514,7 @@ pub(crate) fn sync_battle_hud(
     }
 
     // 6. Run End Modal
-    let show_run_end = state.run.status != RunStatus::InProgress;
+    let show_run_end = !is_battle && state.run.status != RunStatus::InProgress;
     run_end_modal.display = if show_run_end {
         Display::Flex
     } else {
@@ -515,6 +524,16 @@ pub(crate) fn sync_battle_hud(
         clear_children(commands, run_end_body.1);
         commands.entity(run_end_body.0).with_children(|body| {
             build_run_end_modal(body, fonts, state);
+            board_prints(body, lineup, 150.);
+            if state.run.last_battle.is_some() {
+                spawn_tool_btn(
+                    body,
+                    fonts,
+                    "Replay final battle",
+                    GridButton::FinalReview,
+                    false,
+                );
+            }
         });
     }
 }
@@ -524,53 +543,9 @@ pub(crate) fn sync_battle_hud(
 // ---------------------------------------------------------------------------
 
 #[derive(Component)]
-pub(crate) struct HpMote;
-#[derive(Component)]
 pub(crate) struct EffectTip;
 #[derive(Component)]
 pub(crate) struct EffectOverflow;
-#[derive(Component)]
-pub(crate) struct PairExchange;
-
-/// Keep time outside the rebuilt header so pausing or hovering doesn't replay the hit.
-pub(crate) fn animate_battle_hud(
-    time: Res<Time>,
-    state: Res<GridTableState>,
-    mut clock: Local<(Option<usize>, f32)>,
-    forge: Res<crate::forge_ui::ForgeStudio>,
-    mut beams: Query<&mut Visibility, With<GridBeamVisual>>,
-    mut motes: Query<(&mut UiTransform, &mut TextColor), With<HpMote>>,
-    mut exchange: Query<&mut Visibility, (With<PairExchange>, Without<GridBeamVisual>)>,
-) {
-    let cursor = (state.phase == TablePhase::Battle).then_some(state.frame_idx);
-    if clock.0 != cursor {
-        *clock = (cursor, 0.0);
-    }
-    clock.1 += time.delta_secs();
-    // A diagonal can cross another card's text. Retire the beams after
-    // impact even if paused, and never replay them on a hover rebuild.
-    let turning = state.showing_backs();
-    for mut visibility in &mut beams {
-        visibility.set_if_neq(if clock.1 >= 0.6 || forge.open || turning {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        });
-    }
-    for mut visibility in &mut exchange {
-        visibility.set_if_neq(if turning {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        });
-    }
-    let t = (clock.1 / 1.15).min(1.0);
-    for (mut transform, mut color) in &mut motes {
-        transform.translation = Val2::px(0., -26. * t);
-        color.0.set_alpha((2.5 * (1. - t)).min(1.));
-    }
-}
-
 pub(crate) fn update_effect_tips(
     mut tips: Query<(&ChildOf, &mut Node), With<EffectTip>>,
     buttons: Query<&Interaction, With<Button>>,
@@ -746,6 +721,50 @@ fn build_blackletter_vitals(
                         Pickable::IGNORE,
                     ))
                     .with_children(|track| {
+                        if view.hp_delta < 0 {
+                            let old = 100. * (view.hp - view.hp_delta) as f32 / view.max_hp as f32;
+                            track.spawn((
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    width: percent(old),
+                                    height: percent(100.),
+                                    ..default()
+                                },
+                                BackgroundColor(BRASS_HI),
+                                Motion::Trail(old, 100. * view.fraction()),
+                                Pickable::IGNORE,
+                            ));
+                        }
+                        for (kind, y, color) in [
+                            (EffectKind::Shield, 22., SHIELD_BLUE),
+                            (EffectKind::Poison, 0., POISON_GREEN),
+                        ] {
+                            if let Some(effect) = view.effects.iter().find(|e| e.kind == kind) {
+                                let poison = kind == EffectKind::Poison;
+                                let val = if poison {
+                                    effect.value.min(view.hp)
+                                } else {
+                                    effect.value.min(view.max_hp)
+                                };
+                                track.spawn((
+                                    Node {
+                                        position_type: PositionType::Absolute,
+                                        top: px(y),
+                                        left: percent(if poison {
+                                            100. * (view.hp - val) as f32 / view.max_hp as f32
+                                        } else {
+                                            0.
+                                        }),
+                                        width: percent(100. * val as f32 / view.max_hp as f32),
+                                        height: px(if poison { 5. } else { 9. }),
+                                        ..default()
+                                    },
+                                    BackgroundColor(color),
+                                    ZIndex(2),
+                                    Pickable::IGNORE,
+                                ));
+                            }
+                        }
                         track.spawn((
                             Node {
                                 width: percent(100. * view.fraction()),
@@ -774,26 +793,6 @@ fn build_blackletter_vitals(
                     });
                     for x in [-1.5, BAR - 1.5] {
                         diamond(bar, x, 10.5, 10., Color::srgb_u8(113, 74, 47));
-                    }
-                    if view.hp_delta != 0 {
-                        bar.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: px(BAR + 84.),
-                                top: px(55.),
-                                ..default()
-                            },
-                            Text::new(format!("{:+}", view.hp_delta)),
-                            fonts.font(&fonts.serif_bold, 27.),
-                            TextColor(if view.hp_delta > 0 {
-                                EMERALD
-                            } else {
-                                CRIMSON_LIFE
-                            }),
-                            TextShadow::default(),
-                            HpMote,
-                            Pickable::IGNORE,
-                        ));
                     }
                 });
 
@@ -946,41 +945,6 @@ fn build_blackletter_vitals(
 }
 
 /// Concentric brass scales with longer hour marks and four ivory compass points.
-fn compass(dial: &mut ChildSpawnerCommands) {
-    for r in [80., 87., 100.] {
-        dial.spawn((
-            Node {
-                border: UiRect::all(px(1.)),
-                border_radius: BorderRadius::MAX,
-                ..absolute(104. - r, 104. - r, 2. * r, 2. * r)
-            },
-            BorderColor::all(BRASS_DIM),
-            Pickable::IGNORE,
-        ));
-    }
-    for i in 0..60 {
-        let angle = i as f32 * std::f32::consts::TAU / 60.;
-        let (sin, cos) = angle.sin_cos();
-        let major = i % 5 == 0;
-        let h = if major { 13. } else { 6. };
-        let r = 99. - h * 0.5;
-        dial.spawn((
-            absolute(
-                103. + sin * r,
-                104. - cos * r - h * 0.5,
-                if major { 2. } else { 1. },
-                h,
-            ),
-            UiTransform::from_rotation(Rot2::radians(angle)),
-            BackgroundColor(if major { BRASS } else { BRASS_DIM }),
-            Pickable::IGNORE,
-        ));
-        if i % 15 == 0 {
-            diamond(dial, 104. + sin * 106., 104. - cos * 106., 10., BRASS_HI);
-        }
-    }
-}
-
 fn build_battle_spine(
     sp: &mut ChildSpawnerCommands,
     fonts: &CardFonts,
@@ -990,128 +954,241 @@ fn build_battle_spine(
 ) {
     let at_end = state.frame_idx + 1 >= trace.frames.len();
 
-    // 1. Astrolabe Round Dial (centered at top of spine)
-    sp.spawn((
-        Node {
-            width: Val::Px(212.0),
-            height: Val::Px(212.0),
-            margin: UiRect::top(Val::Px(10.0)),
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Center,
-            border: UiRect::all(Val::Px(2.0)),
-            border_radius: BorderRadius::MAX,
-            ..default()
-        },
-        BackgroundColor(Color::srgb(0.06, 0.07, 0.14)),
-        BorderColor::all(BRASS),
-        Pickable::IGNORE,
-    ))
-    .with_children(|dial| {
-        compass(dial);
-        if at_end {
-            let (word, accent) = match trace.outcome {
-                BattleOutcome::YouWin => ("Victory", EMERALD),
-                BattleOutcome::EnemyWin => ("Defeat", CRIMSON_LIFE),
-                BattleOutcome::Draw => ("Draw", SOLAR),
-            };
-            spawn_sym_text(dial, word, fonts, 26.0, accent, true, false);
-            spawn_sym_text(
-                dial,
-                &format!("{} HP", frame.vitals[0].hp),
-                fonts,
-                38.0,
-                IVORY,
-                true,
-                false,
-            );
+    let round = if state.practice {
+        "Practice".into()
+    } else {
+        format!("Round {} / 8", state.run.round)
+    };
+    spawn_sym_text(sp, &round, fonts, 26., BRASS_HI, true, false);
+    if frame.pair_number > 0 {
+        let label = if frame.kind == FrameKind::FinalPoison {
+            "Final poison".into()
         } else {
-            spawn_sym_text(dial, "ROUND", fonts, 22.0, PALE_TEXT, true, false);
+            format!("Reveal {}", frame.pair_number)
+        };
+        spawn_sym_text(sp, &label, fonts, 34., IVORY, true, false);
+        for cause in frame.beat_causes.iter().flatten() {
+            let source = card_display_name(
+                &state.run.catalog,
+                &cause.source_card_id,
+                cause.source_golden,
+            );
+            let mode = if cause.origin == crate::grid_combat::BeatOrigin::Echo {
+                "Echo"
+            } else {
+                "Re-flip"
+            };
             spawn_sym_text(
-                dial,
-                roman_round(state.run.round),
+                sp,
+                &format!("{source} · {mode}"),
                 fonts,
-                52.0,
-                IVORY,
+                21.,
+                SOLAR,
                 true,
-                false,
+                true,
             );
         }
+    }
+    sp.spawn(Node {
+        flex_grow: 1.,
+        flex_direction: FlexDirection::Column,
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::Center,
+        row_gap: px(15.),
+        width: percent(100.),
+        ..default()
+    })
+    .with_children(|p| {
+        if let Some(q) = &state.sequence {
+            let e = q.current();
+            let (action, color) = q.label();
+            let source = e
+                .source
+                .card_id
+                .as_deref()
+                .and_then(|id| state.run.catalog.card(id))
+                .map(|d| d.name.as_str())
+                .unwrap_or(
+                    if matches!(
+                        e.kind,
+                        ReflectTriggered { .. }
+                            | DamageDealt {
+                                reflected: true,
+                                ..
+                            }
+                    ) {
+                        "Reflect"
+                    } else {
+                        "Poison"
+                    },
+                );
+            spawn_sym_text(
+                p,
+                side_name(e.source.side, state.is_champion_battle),
+                fonts,
+                23.,
+                PALE_TEXT,
+                false,
+                false,
+            );
+            p.spawn((
+                Text::new(if e.source.golden {
+                    format!("Golden {source}")
+                } else {
+                    source.to_owned()
+                }),
+                fonts.font(&fonts.blackletter, 39.),
+                TextColor(IVORY),
+            ));
+            use crate::grid_combat::ResolvedEventKind::*;
+            let caption = if q.overflow {
+                "Through shield"
+            } else {
+                match e.kind {
+                    DamageDealt {
+                        reflected: true, ..
+                    } => "Reflection",
+                    DamageDealt {
+                        from_trap: true, ..
+                    } => "Trap strike",
+                    DamageDealt {
+                        shield_absorbed: n, ..
+                    } if n > 0 => "Absorbed",
+                    DamageDealt { .. } => "Strike",
+                    PoisonTicked { .. } => "Poison damage",
+                    _ if q.hit => "",
+                    _ => &action,
+                }
+            };
+            spawn_sym_text(p, caption, fonts, 29., color, true, true);
+        } else if frame.kind == FrameKind::Start {
+            spawn_sym_text(p, "Highest HP wins", fonts, 30., IVORY, true, true);
+            spawn_sym_text(
+                p,
+                if state.practice {
+                    "Corner Pyromancer deals 6. Center Sun Idol gives 9 Shield."
+                } else {
+                    "Cards reveal in order. A loss costs one life."
+                },
+                fonts,
+                22.,
+                PALE_TEXT,
+                false,
+                true,
+            );
+        } else if at_end {
+            spawn_sym_text(
+                p,
+                match trace.outcome {
+                    BattleOutcome::YouWin => "Victory",
+                    BattleOutcome::EnemyWin => "Defeat",
+                    _ => "Draw",
+                },
+                fonts,
+                42.,
+                BRASS_HI,
+                true,
+                false,
+            );
+        } else if frame.kind == FrameKind::Preview && !state.turning() {
+            for a in frame.actors.iter().flatten() {
+                spawn_sym_text(
+                    p,
+                    side_name(a.side, state.is_champion_battle),
+                    fonts,
+                    20.,
+                    PALE_TEXT,
+                    false,
+                    false,
+                );
+                spawn_sym_text(
+                    p,
+                    &card_display_name(&state.run.catalog, &a.card_id, a.golden),
+                    fonts,
+                    25.,
+                    IVORY,
+                    true,
+                    true,
+                );
+            }
+        }
+        if state.reached_frame_idx + 1 == trace.frames.len() {
+            spawn_tool_btn(
+                p,
+                fonts,
+                "Continue  →",
+                GridButton::ContinueAfterBattle,
+                false,
+            );
+            if let Some(h) = compute_verdict(
+                &state.run.catalog,
+                trace,
+                &state.run,
+                state.is_champion_battle,
+            )
+            .decisive_exchange
+            {
+                spawn_tool_btn(
+                    p,
+                    fonts,
+                    "Battle highlight",
+                    GridButton::JumpToBeat(h.frame_index),
+                    false,
+                );
+            }
+        }
     });
-
-    // 2. Current-Pair Exchange Area (You + ✧ divider + Opponent/Champion)
-    sp.spawn((
-        PairExchange,
-        Node {
-            width: Val::Percent(100.0),
-            flex_grow: 1.0,
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Center,
-            row_gap: Val::Px(16.0),
-            padding: UiRect::vertical(Val::Px(12.0)),
-            ..default()
-        },
-        Pickable::IGNORE,
-    ))
-    .with_children(|ev| {
-        build_exchange_side(ev, fonts, state, frame, Side::You);
-
-        // Ornamental ✧ divider
-        ev.spawn((
-            Node {
-                width: Val::Percent(100.0),
-                align_items: AlignItems::Center,
-                column_gap: Val::Px(10.0),
-                ..default()
-            },
-            Pickable::IGNORE,
-        ))
-        .with_children(|div| {
-            div.spawn((
-                Node {
-                    flex_grow: 1.0,
-                    height: Val::Px(1.2),
-                    ..default()
-                },
-                BackgroundColor(BRASS_DIM),
-                Pickable::IGNORE,
-            ));
-            spawn_sym_text(div, "✧", fonts, 24.0, BRASS, true, false);
-            div.spawn((
-                Node {
-                    flex_grow: 1.0,
-                    height: Val::Px(1.2),
-                    ..default()
-                },
-                BackgroundColor(BRASS_DIM),
-                Pickable::IGNORE,
-            ));
-        });
-
-        build_exchange_side(ev, fonts, state, frame, Side::Enemy);
-
-        if at_end {
-            ev.spawn((
+    sp.spawn(Node {
+        width: percent(100.),
+        flex_wrap: FlexWrap::Wrap,
+        justify_content: JustifyContent::Center,
+        column_gap: px(4.),
+        row_gap: px(5.),
+        margin: UiRect::bottom(px(18.)),
+        ..default()
+    })
+    .with_children(|p| {
+        for (i, f) in trace
+            .frames
+            .iter()
+            .enumerate()
+            .take(state.reached_frame_idx + 1)
+            .filter(|(_, f)| f.kind != FrameKind::Preview)
+        {
+            let on = i == state.frame_idx
+                || (i + 1 == state.frame_idx && frame.kind == FrameKind::Preview);
+            p.spawn((
                 Button,
+                GridButton::JumpToBeat(i),
                 Node {
-                    margin: UiRect::top(Val::Px(10.0)),
-                    padding: UiRect::axes(Val::Px(22.0), Val::Px(9.0)),
-                    border: UiRect::all(Val::Px(1.8)),
+                    width: px(35.),
+                    height: px(35.),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    border_radius: BorderRadius::MAX,
                     ..default()
                 },
-                BackgroundColor(Color::srgb(0.14, 0.11, 0.08)),
-                BorderColor::all(BRASS_HI),
-                GridButton::ToggleVerdict,
+                BackgroundColor(if on { BRASS_HI } else { DARK_INDIGO_BTN }),
             ))
-            .with_children(|btn| {
-                spawn_sym_text(btn, "★  View Verdict", fonts, 18.0, BRASS_HI, true, false);
+            .with_children(|b| {
+                spawn_sym_text(
+                    b,
+                    &if i == 0 {
+                        "↻".into()
+                    } else if f.kind == FrameKind::FinalPoison {
+                        "P".into()
+                    } else {
+                        f.pair_number.to_string()
+                    },
+                    fonts,
+                    19.,
+                    if on { DARK_INDIGO_PANEL } else { IVORY },
+                    true,
+                    false,
+                )
             });
         }
     });
-
-    // 3. Circular Transport Controls (Prev / Play-Pause-Replay / Next)
-    // Explicitly NO reveal counter and NO progress markers above Play!
     let at_start = state.frame_idx == 0;
     sp.spawn((
         Node {
@@ -1223,6 +1300,7 @@ fn build_battle_spine(
         Node {
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
+            flex_wrap: FlexWrap::Wrap,
             margin: UiRect::bottom(Val::Px(10.0)),
             ..default()
         },
@@ -1233,138 +1311,9 @@ fn build_battle_spine(
         spawn_tool_btn(tools, fonts, speed_lbl, GridButton::ToggleSpeed, false);
         spawn_tool_btn(tools, fonts, "Skip", GridButton::SkipToVerdict, true);
         spawn_tool_btn(tools, fonts, "Battle log", GridButton::ToggleFullLog, true);
-        spawn_tool_btn(tools, fonts, "Lineup (R)", GridButton::HoldRecall, true);
+        spawn_tool_btn(tools, fonts, "Lineup · hold", GridButton::HoldRecall, true);
+        spawn_tool_btn(tools, fonts, "Guide & settings", GridButton::Guide, false);
     });
-}
-
-fn build_exchange_side(
-    parent: &mut ChildSpawnerCommands,
-    fonts: &CardFonts,
-    state: &GridTableState,
-    frame: &BattleFrame,
-    side: Side,
-) {
-    let exchange = exchange_side(&state.run.catalog, frame, side, state.is_champion_battle);
-    let preview = frame.kind == FrameKind::Preview;
-    let phase = match frame.kind {
-        FrameKind::Preview => " · Pending",
-        FrameKind::Commit | FrameKind::FinalPoison => " · Resolved",
-        FrameKind::Start => "",
-    };
-    let label = format!(
-        "{}{}{phase}",
-        side_name(side, state.is_champion_battle),
-        exchange.repeat
-    );
-    let tone = if exchange.waiting {
-        INK_MUTED
-    } else if preview {
-        BRASS_HI
-    } else {
-        PALE_TEXT
-    };
-    parent
-        .spawn((
-            Node {
-                width: percent(100.),
-                min_height: px(152.),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                row_gap: px(6.),
-                ..default()
-            },
-            Pickable::IGNORE,
-        ))
-        .with_children(|block| {
-            spawn_sym_text(block, &label, fonts, 20., tone, true, false);
-            if exchange.waiting {
-                spawn_sym_text(block, &exchange.title, fonts, 32., INK_MUTED, false, false);
-            } else {
-                block.spawn((
-                    Text::new(&exchange.title),
-                    fonts.font(&fonts.blackletter, 36.),
-                    TextColor(IVORY),
-                    TextLayout::new_with_justify(Justify::Center),
-                ));
-            }
-            let size = if exchange.detail.chars().count() > 96 {
-                17.
-            } else {
-                21.
-            };
-            block
-                .spawn((
-                    Text::new(""),
-                    fonts.font(&fonts.serif_regular, size),
-                    TextColor(tone),
-                    TextLayout::new_with_justify(Justify::Center),
-                ))
-                .with_children(|text| {
-                    for word in exchange.detail.split_inclusive(char::is_whitespace) {
-                        let key = word
-                            .trim_matches(|c: char| !c.is_alphabetic())
-                            .to_ascii_lowercase();
-                        let color = match key.as_str() {
-                            "damage" | "destroyed" | "lost" => CRIMSON_LIFE,
-                            "shield" | "ward" => SHIELD_BLUE,
-                            "healed" | "heal" => EMERALD,
-                            "poison" => POISON_GREEN,
-                            "seal" | "sealed" | "echo" | "trap" => VIOLET,
-                            "reflect" | "reflected" => BRASS_HI,
-                            _ => IVORY_SOFT,
-                        };
-                        let ink = if preview || exchange.waiting {
-                            tone
-                        } else {
-                            color
-                        };
-                        text.spawn((
-                            TextSpan::new(word),
-                            fonts.font(&fonts.serif_regular, size),
-                            TextColor(ink),
-                        ));
-                    }
-                });
-            if matches!(frame.kind, FrameKind::Commit | FrameKind::FinalPoison)
-                && let Some(prev) = state
-                    .frame_idx
-                    .checked_sub(1)
-                    .and_then(|i| state.battle.as_ref()?.frames.get(i))
-            {
-                let v = &frame.vitals[side.idx()];
-                let p = &prev.vitals[side.idx()];
-                let changes = [
-                    (
-                        v.hp - p.hp,
-                        "HP",
-                        if v.hp < p.hp { CRIMSON_LIFE } else { EMERALD },
-                    ),
-                    (v.shield - p.shield, "Shield", SHIELD_BLUE),
-                    (v.poison - p.poison, "Poison", POISON_GREEN),
-                ];
-                block
-                    .spawn(Node {
-                        column_gap: px(12.),
-                        ..default()
-                    })
-                    .with_children(|row| {
-                        for (delta, unit, ink) in changes {
-                            if delta != 0 {
-                                spawn_sym_text(
-                                    row,
-                                    &format!("{delta:+} {unit}"),
-                                    fonts,
-                                    19.,
-                                    ink,
-                                    true,
-                                    false,
-                                );
-                            }
-                        }
-                    });
-            }
-        });
 }
 
 fn spawn_tool_btn(
@@ -1372,27 +1321,25 @@ fn spawn_tool_btn(
     fonts: &CardFonts,
     label: &str,
     tag: GridButton,
-    left_divider: bool,
+    _left_divider: bool,
 ) {
     parent
         .spawn((
             Button,
             Node {
-                padding: UiRect::axes(Val::Px(11.0), Val::Px(6.0)),
-                border: if left_divider {
-                    UiRect::left(Val::Px(1.2))
-                } else {
-                    UiRect::ZERO
-                },
+                padding: UiRect::axes(px(10.), px(10.)),
+                margin: UiRect::all(px(3.)),
+                border: UiRect::all(px(1.5)),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            BorderColor::all(INK_LINE),
+            BackgroundColor(DARK_INDIGO_BTN),
+            BorderColor::all(BRASS),
             tag,
         ))
         .with_children(|b| {
-            spawn_sym_text(b, label, fonts, 17.5, PALE_TEXT, true, false);
+            spawn_sym_text(b, label, fonts, 21., IVORY, true, false);
         });
 }
 
@@ -1400,6 +1347,28 @@ fn spawn_tool_btn(
 // Detail Modal (Shop Card Inspect, Battle Revealed-Card Inspect, Effect Inspect)
 // ---------------------------------------------------------------------------
 
+pub(crate) const GLOSSARY: &[(&str, &str)] = &[
+    (
+        "Neighbors",
+        "Spaces sharing an edge. Diagonals do not count.",
+    ),
+    ("Opposite", "The mirrored space on the other board."),
+    ("Shield", "Absorbs damage before HP. Poison bypasses it."),
+    (
+        "Poison",
+        "Damages HP, then normally halves. It ticks again at the end.",
+    ),
+    (
+        "Ward",
+        "Blocks one hostile card effect unless it pierces Ward.",
+    ),
+    ("Seal", "Stops the card from revealing."),
+    ("Reflect", "Returns damage from the next hit of 6 or more."),
+    ("Echo", "Repeats a card’s base effect."),
+    ("Re-flip", "Turns a card face-down to reveal again."),
+    ("Trap", "Reacts to a hostile effect while face-down."),
+    ("Shop", "Triggers when the next shop opens."),
+];
 fn build_detail_modal(
     body: &mut ChildSpawnerCommands,
     fonts: &CardFonts,
@@ -1410,6 +1379,7 @@ fn build_detail_modal(
 ) {
     // Modal Top Bar with Close button
     let heading = match content {
+        DetailModalContent::Guide(_) => "How to play".into(),
         DetailModalContent::ShopCard(ic) => state
             .run
             .catalog
@@ -1468,6 +1438,117 @@ fn build_detail_modal(
     });
 
     match content {
+        DetailModalContent::Guide(page) => {
+            body.spawn(Node {
+                column_gap: px(14.),
+                ..default()
+            })
+            .with_children(|tabs| {
+                for (i, name) in ["First run", "Glossary", "Controls"].iter().enumerate() {
+                    let label = if i == *page {
+                        format!("◆ {name}")
+                    } else {
+                        name.to_string()
+                    };
+                    spawn_tool_btn(tabs, fonts, &label, GridButton::GuidePage(i), false);
+                }
+            });
+            let paragraphs: &[(&str, &str)] = match page {
+                0 => &[
+                    (
+                        "Beat the Champion in Round 8",
+                        "You have three lives. Lose a battle and you lose one life. The Champion allows up to three attempts and one draw replay.",
+                    ),
+                    (
+                        "Build your board",
+                        "Select a card and a destination, or drag it there. Three copies make a Golden card. Save up to 3 gold. Freeze keeps unsold cards.",
+                    ),
+                    (
+                        "Follow the order",
+                        "Reveal left to right, then down. Skip empty and sealed spaces. The enemy board mirrors yours.",
+                    ),
+                    (
+                        "Keep your HP",
+                        "Each battle starts at 25 HP. Reach zero and you can be knocked out. Otherwise higher HP wins after final poison. Ties cost no life.",
+                    ),
+                ],
+                1 => GLOSSARY,
+                _ => &[
+                    (
+                        "Preparation",
+                        "Right-click to inspect. R rerolls. Shift + F freezes. C previews the Champion. B opens the Codex. Enter fights.",
+                    ),
+                    (
+                        "Battle",
+                        "Space pauses or resumes. → steps one effect. ← returns to the previous snapshot. S changes speed. K skips to the result.",
+                    ),
+                    (
+                        "Review",
+                        "Hold R or Tab for your starting lineup. Click a face-up card to inspect. L opens history. Choose a number to jump or a row for details.",
+                    ),
+                    (
+                        "Codex",
+                        "Use / to search names or rules. G swaps Base and Golden. Arrows browse. Esc goes back.",
+                    ),
+                ],
+            };
+            for &(heading, copy) in paragraphs {
+                if *page == 1 {
+                    spawn_sym_text(
+                        body,
+                        &format!("{heading}   ·   {copy}"),
+                        fonts,
+                        20.,
+                        IVORY,
+                        false,
+                        true,
+                    );
+                } else {
+                    spawn_sym_text(body, heading, fonts, 24., BRASS_HI, true, false);
+                    spawn_sym_text(body, copy, fonts, 21., IVORY, false, true);
+                }
+            }
+            if *page == 0 && state.phase == TablePhase::Prep {
+                spawn_tool_btn(
+                    body,
+                    fonts,
+                    "Try a practice battle",
+                    GridButton::Practice,
+                    false,
+                );
+            }
+            body.spawn(Node {
+                flex_wrap: FlexWrap::Wrap,
+                ..default()
+            })
+            .with_children(|r| {
+                for (label, tag) in [
+                    (
+                        if state.reduced_motion {
+                            "Motion off"
+                        } else {
+                            "Motion on"
+                        },
+                        GridButton::Motion,
+                    ),
+                    (
+                        if state.sound { "Sound on" } else { "Sound off" },
+                        GridButton::Sound,
+                    ),
+                    (
+                        if state.large_type {
+                            "Large text"
+                        } else {
+                            "Normal text"
+                        },
+                        GridButton::TypeSize,
+                    ),
+                    (state.speed.label(), GridButton::ToggleSpeed),
+                ] {
+                    spawn_tool_btn(r, fonts, label, tag, false);
+                }
+            });
+        }
         DetailModalContent::ShopCard(ic) => {
             if let Some(def) = state.run.catalog.card(&ic.card_id) {
                 let col = color_for_grid_color(def.color);
@@ -1502,7 +1583,15 @@ fn build_detail_modal(
                     BorderColor::all(INK_LINE),
                 ))
                 .with_children(|b| {
-                    spawn_sym_text(b, "BASE EFFECT (1–2 COPIES)", fonts, 14.0, BRASS, true, false);
+                    spawn_sym_text(
+                        b,
+                        "BASE EFFECT (1–2 COPIES)",
+                        fonts,
+                        14.0,
+                        BRASS,
+                        true,
+                        false,
+                    );
                     spawn_sym_text(b, &def.base_copy, fonts, 19.0, IVORY_SOFT, false, true);
                 });
 
@@ -1532,24 +1621,47 @@ fn build_detail_modal(
                     spawn_sym_text(b, &def.golden_copy, fonts, 19.0, BRASS_HI, false, true);
                 });
 
-                let sell_g = (ic.copies.clamp(1, 3) as i32) * 2;
-                spawn_sym_text(
-                    body,
-                    &format!("Sell value: +{sell_g}g"),
-                    fonts,
-                    15.5,
-                    INK_MUTED,
-                    false,
-                    false,
-                );
+                if ic.owned {
+                    let sell_g = (ic.copies.clamp(1, 3) as i32) * 2;
+                    spawn_sym_text(
+                        body,
+                        &format!("Sell value: +{sell_g}g"),
+                        fonts,
+                        15.5,
+                        INK_MUTED,
+                        false,
+                        false,
+                    );
+                }
+                let rules = format!("{} {}", def.base_copy, def.golden_copy).to_lowercase();
+                for &(term, meaning) in GLOSSARY
+                    .iter()
+                    .filter(|(term, _)| rules.contains(&term.to_lowercase()))
+                    .take(2)
+                {
+                    spawn_sym_text(
+                        body,
+                        &format!("{term}   ·   {meaning}"),
+                        fonts,
+                        18.,
+                        IVORY_SOFT,
+                        false,
+                        true,
+                    );
+                }
             }
         }
         DetailModalContent::BattleCard { side, slot } => {
-            if let Some(trace) = &state.battle
+            let mut view = state.battle.clone();
+            let cursor = state.frame_idx + usize::from(state.sequence.is_some());
+            if let (Some(q), Some(t)) = (&state.sequence, &mut view) {
+                t.frames[cursor] = q.frame.clone();
+            }
+            if let Some(trace) = &view
                 && let Some(rec) = inspect_card_in_battle(
                     &state.run.catalog,
                     trace,
-                    state.frame_idx,
+                    cursor,
                     *side,
                     *slot,
                     state.is_champion_battle,
@@ -1561,7 +1673,7 @@ fn build_detail_modal(
                 let tier_str = def.map_or("I", |d| if d.is_token { "T" } else { d.tier.roman() });
                 let mut tags = rec.status_tags.join(" · ");
                 if *side == Side::You
-                    && let Some(card) = &trace.frames[state.frame_idx].grids[side.idx()][*slot]
+                    && let Some(card) = &trace.frames[cursor].grids[side.idx()][*slot]
                     && let Some(count) = arena_of_ideas::battle_playback::revealed_copies(
                         &trace.frames[0],
                         &state.original_lineup,
@@ -1583,33 +1695,39 @@ fn build_detail_modal(
                     true,
                 );
 
-                if let Some(d) = def {
-                    body.spawn((
-                        Node {
-                            width: Val::Percent(100.0),
-                            padding: UiRect::all(Val::Px(14.0)),
-                            flex_direction: FlexDirection::Column,
-                            row_gap: Val::Px(6.0),
-                            border: UiRect::all(Val::Px(1.2)),
-                            ..default()
-                        },
-                        BackgroundColor(DARK_INDIGO_SUB),
-                        BorderColor::all(INK_LINE),
-                    ))
-                    .with_children(|b| {
-                        spawn_sym_text(b, "PRINTED RULE", fonts, 13.5, BRASS, true, false);
-                        spawn_sym_text(
-                            b,
-                            d.printed_copy(rec.golden),
-                            fonts,
-                            18.5,
-                            IVORY_SOFT,
-                            false,
-                            true,
-                        );
-                    });
+                let mut totals = [0; 4];
+                use crate::grid_combat::ResolvedEventKind::*;
+                for e in trace.frames[..=cursor]
+                    .iter()
+                    .flat_map(|f| &f.events)
+                    .filter(|e| e.source.uid == Some(rec.uid))
+                {
+                    match e.kind {
+                        DamageDealt { hp_lost, .. } => totals[0] += hp_lost,
+                        ShieldGained { amount } => totals[1] += amount,
+                        Healed { effective, .. } => totals[2] += effective,
+                        PoisonApplied { effective, .. } => totals[3] += effective,
+                        _ => {}
+                    }
                 }
-
+                for (n, unit) in totals.into_iter().zip([
+                    "HP damage",
+                    "Shield gained",
+                    "HP healed",
+                    "Poison applied",
+                ]) {
+                    if n > 0 {
+                        spawn_sym_text(
+                            body,
+                            &format!("{n} {unit}"),
+                            fonts,
+                            27.,
+                            IVORY,
+                            true,
+                            false,
+                        );
+                    }
+                }
                 // Resolved Battle History (strictly up to frame_idx — never future frames!)
                 body.spawn((
                     Node {
@@ -1624,15 +1742,7 @@ fn build_detail_modal(
                     BorderColor::all(BRASS_DIM),
                 ))
                 .with_children(|b| {
-                    spawn_sym_text(
-                        b,
-                        &format!("BATTLE RECORD THROUGH FRAME #{}", state.frame_idx),
-                        fonts,
-                        13.5,
-                        BRASS,
-                        true,
-                        false,
-                    );
+                    spawn_sym_text(b, "This battle", fonts, 13.5, BRASS, true, false);
                     if rec.effects_through_cursor.is_empty() {
                         spawn_sym_text(
                             b,
@@ -1644,8 +1754,8 @@ fn build_detail_modal(
                             true,
                         );
                     } else {
-                        for line in rec.effects_through_cursor.iter().take(6) {
-                            spawn_sym_text(b, line, fonts, 16.5, IVORY_SOFT, false, true);
+                        for line in rec.effects_through_cursor.iter().rev().take(5) {
+                            spawn_sym_text(b, line, fonts, 20., IVORY_SOFT, false, true);
                         }
                     }
                 });
@@ -1662,11 +1772,7 @@ fn build_detail_modal(
             }
         }
         DetailModalContent::EffectGroup { side, group } => {
-            if let Some(frame) = state
-                .battle
-                .as_ref()
-                .and_then(|b| b.frames.get(state.frame_idx))
-            {
+            if let Some(frame) = state.picture() {
                 let live = VitalsView::from_frame(frame, None, *side);
                 let view = showcase.filter(|_| *side == Side::You).unwrap_or(&live);
                 for entry in view.group(*group) {
@@ -1711,7 +1817,7 @@ fn build_detail_modal(
             source_page,
         } => {
             let Some(trace) = &state.battle else { return };
-            let Some(frame) = trace.frames.get(state.frame_idx) else {
+            let Some(frame) = state.picture() else {
                 return;
             };
             let current = effect.read(&frame.vitals[side.idx()]);
@@ -1734,7 +1840,7 @@ fn build_detail_modal(
                 true,
             );
 
-            if *effect == EffectKind::Shield {
+            if *effect == EffectKind::Shield && state.sequence.is_none() {
                 let breakdown = inspect_shield_sources(&state.run.catalog, frame, *side);
                 let label = format!(
                     "Shield sources  ·  {} gained  ·  {} used or lost",
@@ -1846,117 +1952,29 @@ fn page_heading(
 // Hold-to-Recall Lineup Drawer, Verdict Modal & Run End Modal
 // ---------------------------------------------------------------------------
 
-fn build_recall_drawer(
-    body: &mut ChildSpawnerCommands,
-    fonts: &CardFonts,
-    state: &GridTableState,
-) {
-    spawn_sym_text(
-        body,
-        "YOUR ORIGINAL LINEUP  ·  PRE-FIGHT SNAPSHOT",
-        fonts,
-        21.0,
-        BRASS_HI,
-        true,
-        false,
-    );
-    spawn_sym_text(
-        body,
-        "Release Lineup, R or Tab to return to battle.",
-        fonts,
-        14.0,
-        PALE_TEXT,
-        false,
-        true,
-    );
-    for row in 0..3 {
+fn board_prints(body: &mut ChildSpawnerCommands, images: &[Option<Handle<Image>>; 9], w: f32) {
+    for row in images.chunks_exact(3) {
         body.spawn(Node {
-            width: Val::Percent(100.0),
-            column_gap: Val::Px(12.0),
+            width: percent(100.),
+            justify_content: JustifyContent::Center,
+            column_gap: px(10.),
             ..default()
         })
         .with_children(|r| {
-            for col in 0..3 {
-                let slot = row * 3 + col;
-                let entry = &state.original_lineup[slot];
-                let border_col = entry
-                    .as_ref()
-                    .and_then(|e| state.run.catalog.card(&e.card_id))
-                    .map_or(INK_LINE, |d| color_for_grid_color(d.color));
-                r.spawn((
+            for image in row {
+                let mut cell = r.spawn((
                     Node {
-                        width: Val::Px(220.0),
-                        height: Val::Px(244.0),
-                        padding: UiRect::all(Val::Px(10.0)),
-                        flex_direction: FlexDirection::Column,
-                        justify_content: JustifyContent::SpaceBetween,
-                        border: UiRect::all(Val::Px(1.8)),
-                        overflow: Overflow::clip(),
+                        width: px(w),
+                        height: px(w * CARD_ASPECT_H / CARD_ASPECT_W),
+                        border: UiRect::all(px(1.)),
                         ..default()
                     },
-                    BackgroundColor(DARK_INDIGO_SUB),
-                    BorderColor::all(border_col),
-                ))
-                .with_children(|cell| {
-                    if let Some(orig) = entry
-                        && let Some(def) = state.run.catalog.card(&orig.card_id)
-                    {
-                        let lvl = match orig.copies {
-                            1 => "1 copy",
-                            2 => "2 copies",
-                            _ => "Golden",
-                        };
-                        spawn_sym_text(
-                            cell,
-                            &format!("#{} · {} ({lvl})", slot + 1, slot_name(slot)),
-                            fonts,
-                            12.5,
-                            BRASS,
-                            true,
-                            false,
-                        );
-                        spawn_sym_text(
-                            cell,
-                            &def.name,
-                            fonts,
-                            18.0,
-                            if orig.copies >= 3 { BRASS_HI } else { IVORY },
-                            true,
-                            true,
-                        );
-                        let copy = if orig.copies >= 3 {
-                            &def.golden_copy
-                        } else {
-                            &def.base_copy
-                        };
-                        spawn_sym_text(cell, copy, fonts, 13.5, IVORY_SOFT, false, true);
-                        let footer = if orig.warded {
-                            "Starts Warded".to_string()
-                        } else {
-                            format!("{} · Tier {}", def.color.id().to_uppercase(), def.tier.roman())
-                        };
-                        spawn_sym_text(
-                            cell,
-                            &footer,
-                            fonts,
-                            12.5,
-                            if orig.warded { COBALT } else { INK_MUTED },
-                            orig.warded,
-                            false,
-                        );
-                    } else {
-                        spawn_sym_text(
-                            cell,
-                            &format!("#{} · {}", slot + 1, slot_name(slot)),
-                            fonts,
-                            13.0,
-                            INK_MUTED,
-                            true,
-                            false,
-                        );
-                        spawn_sym_text(cell, "✧", fonts, 26.0, INK_MUTED, false, false);
-                    }
-                });
+                    BorderColor::all(INK_LINE),
+                    Pickable::IGNORE,
+                ));
+                if let Some(h) = image {
+                    cell.insert(ImageNode::new(h.clone()));
+                }
             }
         });
     }
@@ -1979,96 +1997,87 @@ fn build_verdict_modal(
         BattleOutcome::EnemyWin => CRIMSON_LIFE,
         BattleOutcome::Draw => SOLAR,
     };
-    spawn_sym_text(m, &verdict.title, fonts, 34.0, accent, true, false);
-    spawn_sym_text(m, &verdict.reason_text, fonts, 20.0, IVORY, true, true);
-    spawn_sym_text(m, &verdict.score_line, fonts, 18.0, BRASS_HI, true, true);
-
-    // Run Consequence
-    m.spawn((
-        Node {
-            width: Val::Px(800.0),
-            padding: UiRect::all(Val::Px(14.0)),
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(4.0),
-            border: UiRect::all(Val::Px(1.2)),
-            ..default()
-        },
-        BackgroundColor(DARK_INDIGO_SUB),
-        BorderColor::all(INK_LINE),
-    ))
-    .with_children(|box_n| {
-        spawn_sym_text(box_n, "RUN CONSEQUENCE", fonts, 13.0, BRASS, true, false);
+    if state.practice || state.run.status != RunStatus::InProgress {
         spawn_sym_text(
-            box_n,
-            &verdict.life_consequence,
+            m,
+            if state.practice {
+                "Practice complete"
+            } else {
+                "Replay complete"
+            },
             fonts,
-            16.0,
+            39.,
+            BRASS_HI,
+            true,
+            false,
+        );
+        spawn_sym_text(
+            m,
+            &format!(
+                "{} HP    vs    {} HP",
+                trace.final_vitals[0].hp, trace.final_vitals[1].hp
+            ),
+            fonts,
+            28.,
             IVORY,
             true,
-            true,
-        );
-        spawn_sym_text(
-            box_n,
-            &verdict.next_action_detail,
-            fonts,
-            18.0,
-            PALE_TEXT,
             false,
-            true,
         );
-    });
-
-    // Factual Decisive Exchange box with direct Jump button
-    if let Some(ex) = &verdict.decisive_exchange {
-        m.spawn((
-            Node {
-                width: Val::Px(800.0),
-                padding: UiRect::all(Val::Px(14.0)),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(6.0),
-                border: UiRect::all(Val::Px(1.5)),
-                ..default()
+        spawn_tool_btn(
+            m,
+            fonts,
+            if state.practice {
+                "Back to shop"
+            } else {
+                "Run summary"
             },
-            BackgroundColor(Color::srgba(0.12, 0.10, 0.06, 0.94)),
-            BorderColor::all(SOLAR),
-        ))
-        .with_children(|box_n| {
-            spawn_sym_text(
-                box_n,
-                &format!("DECISIVE EXCHANGE  ·  {}", ex.headline),
-                fonts,
-                14.0,
-                SOLAR,
-                true,
-                true,
-            );
-            spawn_sym_text(box_n, &ex.summary, fonts, 18., IVORY_SOFT, false, true);
-            box_n
-                .spawn((
-                    Button,
-                    Node {
-                        align_self: AlignSelf::FlexStart,
-                        padding: UiRect::axes(Val::Px(16.0), Val::Px(7.0)),
-                        border: UiRect::all(Val::Px(1.2)),
-                        ..default()
-                    },
-                    BackgroundColor(DARK_INDIGO_BTN),
-                    BorderColor::all(BRASS_HI),
-                    GridButton::JumpToBeat(ex.frame_index),
-                ))
-                .with_children(|btn| {
-                    spawn_sym_text(
-                        btn,
-                        &format!("Jump to Beat #{} (Pair {}) ▸", ex.frame_index, ex.pair_number),
-                        fonts,
-                        14.5,
-                        BRASS_HI,
-                        true,
-                        false,
-                    );
-                });
-        });
+            GridButton::ContinueAfterBattle,
+            false,
+        );
+        return;
     }
+    let mut next = state.run.clone();
+    next.finish_battle_to_next_shop(trace.outcome);
+    let hp = &trace.final_vitals;
+    spawn_sym_text(m, &verdict.title, fonts, 52., accent, true, false);
+    spawn_sym_text(
+        m,
+        &format!("{} HP    vs    {} HP", hp[0].hp, hp[1].hp),
+        fonts,
+        32.,
+        IVORY,
+        true,
+        false,
+    );
+    let lives = format!(
+        "{}{}  {}",
+        "♥ ".repeat(next.lives as usize),
+        "♡ ".repeat(3 - next.lives as usize),
+        if next.lives < state.run.lives {
+            "−1 life"
+        } else {
+            ""
+        }
+    );
+    spawn_sym_text(m, &lives, fonts, 27., CRIMSON_LIFE, true, false);
+    let action = if next.status != RunStatus::InProgress {
+        "Run summary".to_string()
+    } else {
+        spawn_sym_text(
+            m,
+            &format!("{} gold next shop", next.gold),
+            fonts,
+            24.,
+            BRASS_HI,
+            true,
+            false,
+        );
+        if state.run.round == 8 {
+            format!("Retry Champion · {}/3", next.r8_attempts + 1)
+        } else {
+            format!("Continue to Round {}", next.round)
+        }
+    };
 
     // Footer buttons: Inspect Battle vs Continue (single-settlement)
     m.spawn(Node {
@@ -2090,7 +2099,7 @@ fn build_verdict_modal(
             GridButton::ToggleVerdict,
         ))
         .with_children(|btn| {
-            spawn_sym_text(btn, "Inspect Battle", fonts, 17.0, IVORY, true, false);
+            spawn_sym_text(btn, "Review battle", fonts, 23.0, IVORY, true, false);
         });
 
         row.spawn((
@@ -2105,101 +2114,57 @@ fn build_verdict_modal(
             GridButton::ContinueAfterBattle,
         ))
         .with_children(|btn| {
-            spawn_sym_text(
-                btn,
-                &format!("★  {}", verdict.next_action_label),
-                fonts,
-                18.0,
-                BRASS_HI,
-                true,
-                false,
-            );
+            spawn_sym_text(btn, &action, fonts, 24., BRASS_HI, true, false);
         });
     });
 }
 
-fn build_run_end_modal(
-    m: &mut ChildSpawnerCommands,
-    fonts: &CardFonts,
-    state: &GridTableState,
-) {
-    let (title, accent, subtitle) = match state.run.status {
-        RunStatus::ChampionVictory => (
-            "★ CHAMPION VICTORY ★",
-            SOLAR,
-            format!(
-                "Defeated Today's Champion on Round 8 (Attempt {}/{}) with {} Lives remaining.",
-                state.run.r8_attempts.max(1),
-                R8_MAX_ATTEMPTS,
-                state.run.lives
-            ),
-        ),
-        RunStatus::RunDefeat => (
-            "RUN DEFEAT",
-            CRIMSON_LIFE,
-            format!("Eliminated at Round {}/8 (0 Lives remaining).", state.run.round),
-        ),
-        RunStatus::FailedClear => (
-            "FAILED CLEAR · 3/3 ATTEMPTS",
-            VIOLET,
-            format!(
-                "Champion stood after {}/{} Round 8 attempts ({} Lives remaining).",
-                state.run.r8_attempts, R8_MAX_ATTEMPTS, state.run.lives
-            ),
-        ),
-        RunStatus::InProgress => ("", BRASS_HI, String::new()),
+fn build_run_end_modal(m: &mut ChildSpawnerCommands, fonts: &CardFonts, state: &GridTableState) {
+    let (title, accent) = match state.run.status {
+        RunStatus::ChampionVictory => ("★   Champion defeated   ★", SOLAR),
+        RunStatus::RunDefeat => ("Out of lives", CRIMSON_LIFE),
+        RunStatus::FailedClear if state.run.r8_draws > 1 => ("Draw replay used", VIOLET),
+        RunStatus::FailedClear => ("No attempts left", VIOLET),
+        RunStatus::InProgress => return,
     };
-
-    let board_names: Vec<String> = state
-        .run
-        .grid
-        .iter()
-        .flatten()
-        .map(|c| {
-            let nm = state
-                .run
-                .catalog
-                .card(&c.card_id)
-                .map_or(c.card_id.as_str(), |d| d.name.as_str());
-            format!("{nm} {}", c.level_label())
-        })
-        .collect();
-    let board_summary = if board_names.is_empty() {
-        "Empty 3×3 Grid".to_string()
-    } else {
-        board_names.join(" · ")
-    };
-
-    spawn_sym_text(m, title, fonts, 32.0, accent, true, false);
-    spawn_sym_text(m, &subtitle, fonts, 17.5, IVORY, false, true);
-    spawn_sym_text(
-        m,
-        &format!(
-            "FINAL STATS  ·  Round {}/8  ·  Lives {}/3  ·  Gold {}g  ·  R8 Attempts {}/{}",
-            state.run.round, state.run.lives, state.run.gold, state.run.r8_attempts, R8_MAX_ATTEMPTS
-        ),
-        fonts,
-        15.5,
-        BRASS_HI,
-        true,
-        false,
+    spawn_sym_text(m, title, fonts, 41., accent, true, false);
+    let mut stats = format!(
+        "Round {} / 8    ·    {} lives",
+        state.run.round, state.run.lives
     );
-    m.spawn((
-        Node {
-            width: Val::Px(760.0),
-            padding: UiRect::all(Val::Px(14.0)),
-            flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(6.0),
-            border: UiRect::all(Val::Px(1.5)),
-            ..default()
-        },
-        BackgroundColor(DARK_INDIGO_SUB),
-        BorderColor::all(INK_LINE),
-    ))
-    .with_children(|box_node| {
-        spawn_sym_text(box_node, "FINAL 3×3 BOARD", fonts, 13.0, BRASS, true, false);
-        spawn_sym_text(box_node, &board_summary, fonts, 15.5, IVORY_SOFT, false, true);
-    });
+    if state.run.round == 8 {
+        stats.push_str(&format!(
+            "    ·    Attempt {} / {}",
+            state.run.r8_attempts, R8_MAX_ATTEMPTS
+        ));
+    }
+    spawn_sym_text(m, &stats, fonts, 24., IVORY, true, false);
+    if let Some(trace) = &state.run.last_battle {
+        let mut totals = std::collections::BTreeMap::new();
+        for event in trace.frames.iter().flat_map(|f| &f.events) {
+            if event.source.side == Side::You
+                && let Some(id) = &event.source.card_id
+                && let crate::grid_combat::ResolvedEventKind::DamageDealt { hp_lost, .. } =
+                    event.kind
+            {
+                *totals.entry(id).or_insert(0) += hp_lost;
+            }
+        }
+        if let Some((id, hp)) = totals.into_iter().max_by_key(|(_, hp)| *hp)
+            && hp > 0
+            && let Some(d) = state.run.catalog.card(id)
+        {
+            spawn_sym_text(
+                m,
+                &format!("{} · {hp} HP damage in the final battle", d.name),
+                fonts,
+                21.,
+                BRASS_HI,
+                true,
+                false,
+            );
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2266,7 +2231,10 @@ mod tests {
 
     #[test]
     fn battle_16_9_proportions_and_mirrored_grids_fit_cleanly() {
-        assert_eq!(BATTLE_LEFT_W + BATTLE_CENTER_W + BATTLE_RIGHT_W, BATTLE_INNER_W);
+        assert_eq!(
+            BATTLE_LEFT_W + BATTLE_CENTER_W + BATTLE_RIGHT_W,
+            BATTLE_INNER_W
+        );
         assert!((BATTLE_LEFT_W / BATTLE_INNER_W - 0.39).abs() < 0.005);
         assert!((BATTLE_CENTER_W / BATTLE_INNER_W - 0.22).abs() < 0.005);
         assert!((BATTLE_RIGHT_W / BATTLE_INNER_W - 0.39).abs() < 0.005);
@@ -2275,7 +2243,9 @@ mod tests {
         assert!((BATTLE_CARD_H / BATTLE_CARD_W - 298.0 / 240.0).abs() < 1e-4);
 
         // Mirrored Enemy grid: TR (slot 2) is closer to center than TL (slot 0)
-        assert!(battle_grid_slot_center(Side::Enemy, 2).x < battle_grid_slot_center(Side::Enemy, 0).x);
+        assert!(
+            battle_grid_slot_center(Side::Enemy, 2).x < battle_grid_slot_center(Side::Enemy, 0).x
+        );
         assert!(battle_grid_slot_center(Side::You, 2).x > battle_grid_slot_center(Side::You, 0).x);
 
         // All 18 cards + spotlights stay below Vitals header and inside 1080p

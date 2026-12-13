@@ -3,6 +3,12 @@
 Locked by the 4-round Council R4 for mission [games#16](https://github.com/makscee/games/issues/16).
 Visual target: the full 16:9 board and a 1:1 detail slice (links on the mission card).
 
+## Reading a battle
+
+The simulator resolves a simultaneous exchange once. Playback keeps the last committed snapshot and presents its successor’s events one at a time in trace order. A cue identifies the source and destination before impact. Shield loss precedes HP loss, then the changed values remain visible before the next cue. Animation order never grants initiative.
+
+`src/grid_tabletop/action.rs` owns the temporary picture. Seeking discards it. History, inspection and review use the recorded battle, and only continuing a live result settles the run. Keep the verdict focused on the outcome, cost and next action. Put the explanation in review and the rules in the guide.
+
 ## Core Vision
 
 Arena of Ideas begins with the **Unit Card** itself: a dark-fantasy `2×2` pixel-art ordered dot-dither card rendered bit-identically across Native Bevy and Browser WASM by the pure-Rust `arena_card_render` crate (`crates/arena_card_render/`), whose portrait is a declarative 6-stage procedural recipe (`assets/cards/recipes.json`) with live time modulation and whose text is the **idea**, written in the simplest, most human-readable way someone actually pitched it.

@@ -6,9 +6,9 @@ Previous milestones are preserved in git history:
 - `v4-final` — Rust / Bevy / SpacetimeDB
 - `v5-final` — TypeScript / web-first battle kernel & mobile client
 
-## Milestone 1: The 5-Lane Tabletop
+## The tabletop
 
-A 16:9 walnut table with 5 lanes per side: set your lanes in prep, then watch the fight play out beat by beat. Cards and the battle engine are placeholders for now (see [DESIGN.md](DESIGN.md), *What is live*).
+Build a 3×3 formation, stack three copies for a Golden card and face the opposing board in mirrored reveal order. Press **H** for the guide, glossary, settings and a practice battle that leaves the run untouched.
 
 ## Run
 
@@ -22,17 +22,24 @@ For faster incremental rebuilds while iterating on Rust code, add `--features fa
 
 ## Card Codex
 
-Press **B** or choose **Codex** in the shop. **Collection** shows the 50 approved designs and Skeleton. **In play** shows the current 27 playable cards and Skeleton with their battle text. The [web codex](https://arena.makscee.ru/codex/) has the same two views.
+Press **B** or choose **Codex** in the shop. The Codex opens on playable cards. Press **/** to search by name or rule. The design gallery also includes cards outside the playable pool.
 
 Click a print to zoom, then move across it to tilt the portrait. Click the exposed rear card or press **G** to swap Base and Golden. Use **←** and **→** to browse and **Esc** to return. You can also right-click an offer or owned card, or click a revealed battle card.
 
 ## Controls
 
-- **Drag** a card from the tray (between the rows) into one of your lanes; drop on a filled lane to swap, anywhere else to send it back
-- **Fight** or **Space** starts the battle; **Space** pauses, **→** steps one beat, **1×/2× Speed** in the dock
-- **Reset** or **R** returns to prep with your lineup intact
-- **Click** a card to inspect it up close; **Click** again or **Esc** to put it back
-- **Edit** any file in `assets/shaders/portraits/*.wgsl` while the app is open to see the portrait hot-reload live
-- **F12** saves a screenshot
+- Select an offer to preview placements or drag it to the board. Right-click for details. **R** rerolls, **Shift+F** freezes the shop and **C** previews the Champion.
+- **Enter** starts a battle. **Space** pauses or resumes. **→** advances one effect and **←** returns to the preceding snapshot. **S** changes speed and **K** skips to the result.
+- Hold **R** or **Tab** during battle to recall both starting formations. **L** opens the history. Select a number to jump or a row for details.
+- **F9** opens the portrait forge. **F12** saves a screenshot.
 
-Scripted captures (no mouse needed): `cargo run -- --screenshot out.png [--walk N] [--reset] [--drag hold|swap|inspect]`.
+## Playback checks
+
+On m4, run the workspace tests and capture a staged exchange in a temporary directory.
+
+```sh
+cargo test --workspace
+shots=$(mktemp -d)
+cargo run --bin arena-of-ideas -- --action-walk "$shots"
+# expect action_walk_ok and numbered exchange frames alongside guide, placement and verdict captures
+```
