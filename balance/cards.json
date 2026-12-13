@@ -1,0 +1,464 @@
+{
+  "status": "Approved card designs. Values provisional. Notes include timing proposals for testing.",
+  "rounds": 10,
+  "lives": 4,
+  "starting_hp": 30,
+  "cards": [
+    {
+      "number": 1,
+      "name": "Divine Judgment",
+      "color": "Solar",
+      "tier": "II",
+      "base": "5 Shield: Deal 11.",
+      "golden": "3 Shield: Deal 15.",
+      "notes": "Pay only if you have the full amount. If you have less, keep your Shield and deal no damage. The draft pays before incoming damage."
+    },
+    {
+      "number": 2,
+      "name": "Bellkeeper",
+      "color": "Solar",
+      "tier": "I",
+      "base": "+7 Shield.",
+      "golden": "+12 Shield. Ward below.",
+      "notes": "Ward protects the ally directly below from one hostile Destroy, Seal or Swap. An unused Ward becomes 2 Shield on that ally’s reveal. An empty slot gets nothing."
+    },
+    {
+      "number": 3,
+      "name": "Tax Shrine",
+      "color": "Solar",
+      "tier": "I",
+      "base": "+3 Shield.\nShop: +1g.",
+      "golden": "+7 Shield.\nShop: +2g.",
+      "notes": "On the grid at shop opening, earn gold up to the shared +3g bonus cap. Shield is a separate battle effect."
+    },
+    {
+      "number": 4,
+      "name": "Purifier",
+      "color": "Solar",
+      "tier": "II",
+      "base": "Cleanse 3. Deal 4 + 1 per stack removed.",
+      "golden": "Cleanse all. Deal 8 + 1 per stack removed.",
+      "notes": "Remove stacks of player debuffs from yourself. Count the stacks actually removed. The draft cleanses Poison first. Seal belongs to a card and stays put."
+    },
+    {
+      "number": 5,
+      "name": "The Citadel",
+      "color": "Solar",
+      "tier": "III",
+      "base": "+4 Shield. Aura: Shield counts as HP at battle end.",
+      "golden": "+9 Shield. Aura: Shield counts as HP at battle end.",
+      "notes": "Only your remaining Shield counts toward the HP comparison at the end of combat. It cannot prevent a knockout once HP reaches zero. The aura ends when The Citadel leaves or turns face down."
+    },
+    {
+      "number": 6,
+      "name": "Royal Patron",
+      "color": "Solar",
+      "tier": "III",
+      "base": "Ward below.\nShop: +1 copy below (I).",
+      "golden": "Ward below. +6 Shield.\nShop: +1 copy below (I–II).",
+      "notes": "At shop opening, add one real copy from the bag to the non-Golden ally directly below if its tier qualifies. A third copy makes it Golden. Ward below works independently of the tier restriction."
+    },
+    {
+      "number": 7,
+      "name": "Blood Pact",
+      "color": "Crimson",
+      "tier": "I",
+      "base": "3 HP: Deal 9.",
+      "golden": "3 HP: Deal 14.",
+      "notes": "The cost bypasses Shield. With exactly 3 HP, the price can kill you and your attack still resolves. As a draft rule, fewer than 3 HP means no payment and no attack."
+    },
+    {
+      "number": 8,
+      "name": "Duelist",
+      "color": "Crimson",
+      "tier": "I",
+      "base": "Deal 5. Ignore Shield if ahead on HP.",
+      "golden": "Deal 9. Ignore Shield if ahead on HP.",
+      "notes": "Compare HP before either card acts. A tie still lets the enemy’s Shield absorb the hit."
+    },
+    {
+      "number": 9,
+      "name": "Executioner",
+      "color": "Crimson",
+      "tier": "II",
+      "base": "Deal 4. At 10 enemy HP or less, deal 10 instead.",
+      "golden": "Deal 8. At 14 enemy HP or less, deal 14 instead.",
+      "notes": "Check enemy HP before either card acts. The stronger hit replaces the smaller one. Shield can absorb it."
+    },
+    {
+      "number": 10,
+      "name": "Berserker",
+      "color": "Crimson",
+      "tier": "II",
+      "base": "Deal your missing HP as damage (max 10).",
+      "golden": "Deal your missing HP as damage (max 16).",
+      "notes": "Subtract your current HP from your maximum HP, then apply the cap. At full HP the hit is zero."
+    },
+    {
+      "number": 11,
+      "name": "Blood Moon",
+      "color": "Crimson",
+      "tier": "III",
+      "base": "Deal 5. Aura: Healing becomes HP loss.",
+      "golden": "Deal 10. Aura: Healing becomes HP loss.",
+      "notes": "While Blood Moon is face up, either player loses the amount they would heal. This loss bypasses Shield. The direct hit happens on reveal only."
+    },
+    {
+      "number": 12,
+      "name": "Martyr",
+      "color": "Violet",
+      "tier": "I",
+      "base": "Deal 3.\nOn Destroy: Deal 5.",
+      "golden": "Deal 6.\nOn Destroy: Deal 9.",
+      "notes": "The extra hit triggers on destruction by either side, even face down. If Martyr revealed earlier, you get both hits."
+    },
+    {
+      "number": 13,
+      "name": "Blood Altar",
+      "color": "Violet",
+      "tier": "II",
+      "base": "Sacrifice the face-down ally below: Deal 8.",
+      "golden": "Sacrifice the face-down ally below: Deal 13 and heal 4.",
+      "notes": "Destroy your face-down ally in the slot immediately below. Only success pays out. A sacrificed Martyr also triggers On Destroy."
+    },
+    {
+      "number": 14,
+      "name": "Necromancer",
+      "color": "Violet",
+      "tier": "II",
+      "base": "Deal 3. Resurrect 1 ally.",
+      "golden": "Deal 6. Resurrect 2 allies.",
+      "notes": "Return your most recently destroyed eligible allies face down to open slots in board order. They keep Golden status. Skip Skeletons. Deal the printed damage even if no ally returns."
+    },
+    {
+      "number": 15,
+      "name": "Bonecaller",
+      "color": "Violet",
+      "tier": "I",
+      "base": "Raise 2 Skeletons.",
+      "golden": "Raise 2 Skeletons. Repeat Skeletons.",
+      "notes": "Summon up to two Skeletons into the first empty slots and reveal them immediately. Golden repeats every friendly Skeleton’s effect once, including the new ones, even if you had no space to summon more."
+    },
+    {
+      "number": 16,
+      "name": "Soul Furnace",
+      "color": "Violet",
+      "tier": "II",
+      "base": "Sacrifice your Skeletons: Deal 4 for each.",
+      "golden": "Sacrifice your Skeletons: Deal 6 and heal 2 for each.",
+      "notes": "Destroy all your Skeletons. Count only those destroyed. Three pay 12 damage at Base or 18 damage and 6 healing at Golden."
+    },
+    {
+      "number": 17,
+      "name": "Lich",
+      "color": "Violet",
+      "tier": "III",
+      "base": "Sacrifice other revealed allies: Raise a Skeleton each.",
+      "golden": "Sacrifice other revealed allies: Raise a Skeleton each. Repeat Skeletons.",
+      "notes": "Destroy all your other face-up cards, including Skeletons. Trigger their destruction effects. Summon and immediately reveal one Skeleton in each vacated slot. Golden then repeats every friendly Skeleton’s effect once."
+    },
+    {
+      "number": 18,
+      "name": "Venom Vial",
+      "color": "Emerald",
+      "tier": "I",
+      "base": "Apply 3 Poison.",
+      "golden": "Apply 5 Poison. Skip its next decay.",
+      "notes": "Poison arrives after the current tick. Without cleansing, Golden ticks for 5, 5, 2 and 1 if enough reveals remain."
+    },
+    {
+      "number": 19,
+      "name": "Mandrake",
+      "color": "Emerald",
+      "tier": "I",
+      "base": "Apply 4 Weakness. Heal 2.",
+      "golden": "Apply 6 Weakness. Heal 2 + 1 per enemy Poison.",
+      "notes": "Weaken the enemy’s next direct hit, including a simultaneous hit. Golden adds healing equal to the Poison already on the enemy."
+    },
+    {
+      "number": 20,
+      "name": "Alchemist",
+      "color": "Emerald",
+      "tier": "II",
+      "base": "Consume all enemy Poison: Deal 2 per stack.",
+      "golden": "Consume all enemy Poison: Deal 2 per stack, ignoring Shield.",
+      "notes": "Remove the enemy’s remaining Poison before it ticks. With 6 stacks, deal 12 now and leave none. The Golden hit bypasses Shield."
+    },
+    {
+      "number": 21,
+      "name": "Druid",
+      "color": "Emerald",
+      "tier": "II",
+      "base": "Heal 2. Gain 3 Regeneration.",
+      "golden": "Heal 5. Gain 5 Regeneration.",
+      "notes": "The immediate heal is separate. Starting on your next reveal, spend a stack of Regeneration to heal 2 when wounded."
+    },
+    {
+      "number": 22,
+      "name": "Ancient Oak",
+      "color": "Emerald",
+      "tier": "II",
+      "base": "Deal 2 + 1 per other revealed ally.",
+      "golden": "Deal 2 + 2 per other revealed ally.",
+      "notes": "Count face-up allies other than Ancient Oak, including Skeletons. Eight allies give a hit of 10 at Base or 18 at Golden."
+    },
+    {
+      "number": 23,
+      "name": "World Tree",
+      "color": "Emerald",
+      "tier": "III",
+      "base": "Aura: Deal damage equal to HP you restore.",
+      "golden": "Aura: Deal damage equal to HP you restore. Heal 5.",
+      "notes": "Only HP you actually restore while World Tree is face up deals damage. Golden activates the aura before its own heal."
+    },
+    {
+      "number": 24,
+      "name": "Stargazer",
+      "color": "Cobalt",
+      "tier": "I",
+      "base": "+2 Mana per empty slot.",
+      "golden": "+3 Mana per empty slot.",
+      "notes": "Count empty slots on your own board at reveal. Two open slots give 4 Mana, or 6 at Golden."
+    },
+    {
+      "number": 25,
+      "name": "Illusionist",
+      "color": "Cobalt",
+      "tier": "II",
+      "base": "2 Mana: Repeat the ally above.",
+      "golden": "2 Mana: Repeat the ally above twice.",
+      "notes": "Trigger the revealed ally directly above, using its current upgrade. Each repeated spell pays its own cost. The ally stays face up."
+    },
+    {
+      "number": 26,
+      "name": "Trickster",
+      "color": "Cobalt",
+      "tier": "III",
+      "base": "3 Mana: Swap with the opposite card.",
+      "golden": "2 Mana: Swap with the opposite card. Pierce Ward.",
+      "notes": "Exchange places with the opposite card. If the opposite slot is empty, take the first occupied enemy slot in reveal order. The incoming card turns face down, and Trickster stays face up on the other side. Golden bypasses Ward."
+    },
+    {
+      "number": 27,
+      "name": "Archmage",
+      "color": "Cobalt",
+      "tier": "III",
+      "base": "4 Mana: Reveal your next 2 cards before the enemy acts.",
+      "golden": "4 Mana: Reveal your next 3 cards before the enemy acts.",
+      "notes": "Once both sides finish their current actions, your next two or three cards reveal in order while the enemy waits. Then both sides resume."
+    },
+    {
+      "number": 28,
+      "name": "Arcane Bolts",
+      "color": "Cobalt",
+      "tier": "I",
+      "base": "Deal 3.\n2 Mana: Hit 2 more times.",
+      "golden": "Deal 4.\n2 Mana: Hit 3 more times.",
+      "notes": "Without enough Mana, only the first hit lands. With Mana, hit three times for 3 each, or four times for 4 each at Golden. Weakness affects only the first hit."
+    },
+    {
+      "number": 29,
+      "name": "Archivist",
+      "color": "Cobalt",
+      "tier": "II",
+      "base": "+1 Mana per other revealed ally.",
+      "golden": "+1 Mana per other revealed card on either side.",
+      "notes": "Count already revealed cards, excluding this Archivist. Golden includes enemy cards as well."
+    },
+    {
+      "number": 30,
+      "name": "Witch",
+      "color": "Cobalt",
+      "tier": "II",
+      "base": "3 Mana: Seal the next face-down enemy card.",
+      "golden": "3 Mana: Seal the next 2 face-down enemy cards.",
+      "notes": "Skip the cards already revealing. Select the next unsealed face-down enemy cards in reveal order. Ward blocks a Seal on its own target."
+    },
+    {
+      "number": 31,
+      "name": "Reckoning",
+      "color": "Crimson",
+      "tier": "III",
+      "base": "Halve both players’ HP. Round up.",
+      "golden": "Halve enemy HP. Round up.",
+      "notes": "Change HP directly, bypassing Shield. Round each remaining HP total up. This cannot drop a living player to zero."
+    },
+    {
+      "number": 32,
+      "name": "Banshee",
+      "color": "Violet",
+      "tier": "III",
+      "base": "Deal 3 per card in your graveyard.",
+      "golden": "Deal 4 per card in your graveyard. Resurrect 1 ally.",
+      "notes": "Count destroyed cards still in your graveyard, including Skeletons. Golden counts first, then returns the latest eligible ally face down."
+    },
+    {
+      "number": 33,
+      "name": "Blight",
+      "color": "Emerald",
+      "tier": "III",
+      "base": "Aura: Enemy Poison never decays.",
+      "golden": "Apply 3 Poison. Aura: Enemy Poison never decays.",
+      "notes": "The enemy still takes Poison damage and can cleanse it. Their Poison stops decaying only while Blight is face up."
+    },
+    {
+      "number": 34,
+      "name": "Guardian Angel",
+      "color": "Solar",
+      "tier": "IV",
+      "base": "Aura: Block 1 lethal hit and heal 5.",
+      "golden": "Aura: Block 2 lethal hits and heal 5 each time.",
+      "notes": "Cancel a lethal hit entirely, then heal 5. Show the remaining charges on the Angel. Golden can prevent two lethal hits."
+    },
+    {
+      "number": 35,
+      "name": "Ragnarok",
+      "color": "Crimson",
+      "tier": "IV",
+      "base": "Aura: Both players deal double direct damage.",
+      "golden": "Aura: Double your direct damage.",
+      "notes": "Double direct hits while face up. Poison and HP costs are unchanged. Golden only doubles your hits."
+    },
+    {
+      "number": 36,
+      "name": "Time Spiral",
+      "color": "Cobalt",
+      "tier": "IV",
+      "base": "6 Mana: Turn all other revealed allies face down.",
+      "golden": "6 Mana: Turn other face-up allies Golden, then face down.",
+      "notes": "Reset other revealed allies for another sweep. Golden first upgrades them for this battle. Face-down auras stop working until revealed again. Repeated spells still require Mana."
+    },
+    {
+      "number": 37,
+      "name": "Eternal Spring",
+      "color": "Emerald",
+      "tier": "IV",
+      "base": "Aura: You can heal past max HP. Heal 6.",
+      "golden": "Aura: Double your healing, even past max HP. Heal 6.",
+      "notes": "Healing can take you above your HP limit. Regeneration can also work while full. Golden doubles healing, including its initial 6."
+    },
+    {
+      "number": 38,
+      "name": "Gatekeeper",
+      "color": "Solar",
+      "tier": "II",
+      "base": "Unseal your allies. Ward your next 3 cards.",
+      "golden": "Unseal your allies. Ward your next 5 cards.",
+      "notes": "Remove all Seals from your cards first. Then Ward the next three or five face-down cards in sweep order, including any that just became eligible. Unused Wards pay up to 6 or 10 Shield in total."
+    },
+    {
+      "number": 39,
+      "name": "Battering Ram",
+      "color": "Crimson",
+      "tier": "II",
+      "base": "Deal 5. If Shield blocks any, hit again.",
+      "golden": "Deal 7. Keep hitting until Shield blocks nothing.",
+      "notes": "The extra hit triggers even if Shield absorbed only part of the damage. Base adds at most one hit. Golden stops after the first fully unblocked hit."
+    },
+    {
+      "number": 40,
+      "name": "Death Choir",
+      "color": "Violet",
+      "tier": "IV",
+      "base": "Aura: Other allies Reveal when destroyed.",
+      "golden": "Aura: Other allies Reveal twice when destroyed.",
+      "notes": "Trigger the destroyed ally’s printed Reveal effect as it dies, even if it already fired. Its On Destroy effect still fires only once. An aura does not linger. Test repeat and resurrection loops before balance tuning."
+    },
+    {
+      "number": 41,
+      "name": "Grave Pact",
+      "color": "Violet",
+      "tier": "II",
+      "base": "Sacrifice below: Destroy next face-down enemy or deal 6.",
+      "golden": "Sacrifice below: Destroy next face-down enemy or deal 6. Raise 2 Skeletons.",
+      "notes": "Sacrifice the ally directly below. If that slot is empty, nothing happens. Destroy the next unsealed, face-down enemy card after both sides finish revealing their current cards. Only if no such card exists, deal 6 instead. Ward blocks destruction without triggering the fallback. Golden also raises up to two Skeletons after a successful sacrifice."
+    },
+    {
+      "number": 42,
+      "name": "Jester",
+      "color": "Cobalt",
+      "tier": "II",
+      "base": "2 Mana: Swap the enemy’s next and last face-down cards.",
+      "golden": "Swap the enemy’s next and last face-down cards.",
+      "notes": "Swap the first and last face-down enemy cards still due to reveal. Both stay face down, including their upgrades. Skip sealed cards and any cards currently revealing. Fewer than two eligible cards means no swap. If either is Warded, consume the first Ward in reveal order and cancel the swap."
+    },
+    {
+      "number": 43,
+      "name": "Riposte",
+      "color": "Crimson",
+      "tier": "II",
+      "base": "Deal 6. If the enemy hits you at the same time, deal 6 more.",
+      "golden": "Deal 9. If the enemy hits you at the same time, deal 9 more.",
+      "notes": "If the enemy hits you as Riposte reveals, hit them one extra time. Even a fully shielded hit counts. Poison and HP costs do not count. Two opposing Ripostes trigger each other once and stop."
+    },
+    {
+      "number": 44,
+      "name": "Rustcap",
+      "color": "Emerald",
+      "tier": "II",
+      "base": "Apply 2 Poison. Remove 1 stack of each enemy buff.",
+      "golden": "Apply 4 Poison. Remove 3 stacks of each enemy buff.",
+      "notes": "Remove the stated number from each of the enemy’s positive player effects, down to zero. This includes Shield, Mana and Regeneration. It leaves Ward, auras and debuffs alone. Apply the full Poison amount even if there were no buffs."
+    },
+    {
+      "number": 45,
+      "name": "Sanctuary",
+      "color": "Solar",
+      "tier": "II",
+      "base": "+4 Shield. Aura: Shield blocks Poison.",
+      "golden": "+8 Shield. Aura: Shield blocks Poison.",
+      "notes": "Poison normally bypasses Shield. With Sanctuary face up, Shield absorbs Poison ticks before HP. Poison still decays normally unless Blight prevents decay. Golden Alchemist’s direct hit still bypasses Shield."
+    },
+    {
+      "number": 46,
+      "name": "Hellfire",
+      "color": "Crimson",
+      "tier": "III",
+      "base": "3 HP: Deal 6. Destroy the newest enemy Aura card.",
+      "golden": "3 HP: Deal 9. Destroy all enemy Aura cards.",
+      "notes": "Pay 3 HP to hit even when the enemy has no active Aura. Destroy the enemy card with the most recently activated Aura, or all active enemy Aura cards at Golden. Only face-up sources qualify. Already resolved effects stay resolved."
+    },
+    {
+      "number": 47,
+      "name": "Briar Queen",
+      "color": "Emerald",
+      "tier": "III",
+      "base": "Aura: After each enemy Reveal, apply 1 Poison.",
+      "golden": "Aura: After each enemy Reveal, apply 1 Poison and heal 1.",
+      "notes": "While face up, add 1 Poison after each subsequent enemy reveal. A Skeleton summoned and revealed counts, as does a card turning face up again. A repeated effect with no flip does not. New Poison cannot tick on the reveal that applied it. Golden also heals you for 1 each time."
+    },
+    {
+      "number": 48,
+      "name": "Mimic",
+      "color": "Cobalt",
+      "tier": "III",
+      "base": "2 Mana: Copy the last enemy Reveal.",
+      "golden": "2 Mana: Copy the last enemy Reveal twice.",
+      "notes": "Copy the instant effect of the enemy’s last completed reveal before this one, at its revealed upgrade. Resolve from Mimic’s slot on your side. Pay the copied costs for each use. Never copy an Aura, Shop, On Destroy or another Mimic. If the last card had no copyable effect, the spell has no target and keeps its Mana."
+    },
+    {
+      "number": 49,
+      "name": "Sun Mirror",
+      "color": "Solar",
+      "tier": "III",
+      "base": "Aura: Reflect damage your Shield blocks.",
+      "golden": "+6 Shield. Aura: Reflect damage your Shield blocks.",
+      "notes": "When your Shield absorbs a direct enemy hit, deal the blocked amount back. Your Shield is spent normally. The opponent’s Shield can absorb reflected damage, but it cannot bounce back again. Poison and HP costs do not trigger this."
+    },
+    {
+      "number": 50,
+      "name": "Pale Rider",
+      "color": "Violet",
+      "tier": "III",
+      "base": "Destroy the last face-down card on each side.",
+      "golden": "Destroy the last face-down card on each side. Resurrect yours.",
+      "notes": "On each side independently, destroy the last face-down card in board order. Skip cards already revealing. Enemy Ward blocks your attack. Your own Ward cannot block friendly destruction. Golden returns the ally you destroyed face down to your first open slot, if eligible. If you have no target, the enemy is still at risk."
+    }
+  ],
+  "tokens": [
+    {
+      "name": "Skeleton",
+      "text": "Deal 2. Cannot be resurrected."
+    }
+  ]
+}

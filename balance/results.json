@@ -1,0 +1,3360 @@
+{
+  "seeds": 2000,
+  "openings": {
+    "baseline": {
+      "shops": 715,
+      "orderedMatchups": 10000,
+      "doublePactWDL": [94,1,5],
+      "vsSelectedPct": 93.768,
+      "shopsSelectingPactPct": 34.888,
+      "bestVsSelected": [7,7]
+    },
+    "pact8": {
+      "shops": 715,
+      "orderedMatchups": 10000,
+      "doublePactWDL": [84,1,15],
+      "vsSelectedPct": 69.124,
+      "shopsSelectingPactPct": 31.122,
+      "bestVsSelected": [2,8]
+    }
+  },
+  "comparison": {
+    "pact8": {
+      "all": {
+        "reach": [-0.107,-0.53,0.315],
+        "clear": [-0.064,-0.426,0.298],
+        "opening": [-0.014,-0.672,0.643],
+        "ivTriple": [0.25,-0.124,0.624]
+      },
+      "byBuild": {
+        "Flex": [-0.6,-1.646,0.446],
+        "Solar": [-0.1,-0.793,0.593],
+        "Crimson": [-0.75,-2.031,0.531],
+        "Violet": [0.2,-0.847,1.247],
+        "Emerald": [0.45,-0.61,1.51],
+        "Cobalt": [0.4,-0.08,0.88],
+        "Spacing": [-0.05,-0.477,0.377]
+      },
+      "clearGains": 300,
+      "clearLosses": 309,
+      "examples": {
+        "reachLoss": {
+          "seed": 2,
+          "build": "Crimson"
+        },
+        "clearLoss": {
+          "seed": 2,
+          "build": "Crimson"
+        },
+        "ivTripleLoss": {
+          "seed": 2,
+          "build": "Cobalt"
+        },
+        "reachGain": {
+          "seed": 4,
+          "build": "Flex"
+        },
+        "openingLoss": {
+          "seed": 6,
+          "build": "Flex"
+        },
+        "ivTripleGain": {
+          "seed": 8,
+          "build": "Crimson"
+        },
+        "openingGain": {
+          "seed": 11,
+          "build": "Violet"
+        },
+        "clearGain": {
+          "seed": 18,
+          "build": "Violet"
+        }
+      }
+    },
+    "iv3": {
+      "all": {
+        "reach": [-0.021,-0.223,0.18],
+        "clear": [-1.064,-1.394,-0.734],
+        "opening": [0,0,0],
+        "ivTriple": [-6.9,-7.464,-6.336]
+      },
+      "byBuild": {
+        "Flex": [-1.5,-2.507,-0.493],
+        "Solar": [0.15,-0.277,0.577],
+        "Crimson": [-0.75,-1.773,0.273],
+        "Violet": [-1.8,-2.915,-0.685],
+        "Emerald": [-3.1,-4.11,-2.09],
+        "Cobalt": [0.15,-0.508,0.808],
+        "Spacing": [-0.6,-1.099,-0.101]
+      },
+      "clearGains": 197,
+      "clearLosses": 346,
+      "examples": {
+        "ivTripleLoss": {
+          "seed": 1,
+          "build": "Flex"
+        },
+        "clearLoss": {
+          "seed": 8,
+          "build": "Flex"
+        },
+        "reachLoss": {
+          "seed": 21,
+          "build": "Emerald"
+        },
+        "reachGain": {
+          "seed": 45,
+          "build": "Spacing"
+        },
+        "clearGain": {
+          "seed": 62,
+          "build": "Flex"
+        },
+        "ivTripleGain": {
+          "seed": 62,
+          "build": "Flex"
+        }
+      }
+    },
+    "noTax": {
+      "all": {
+        "reach": [-1.121,-1.43,-0.813],
+        "clear": [-0.671,-0.958,-0.385],
+        "opening": [0,0,0],
+        "ivTriple": [-0.664,-0.917,-0.411]
+      },
+      "byBuild": {
+        "Flex": [-0.7,-1.629,0.229],
+        "Solar": [-0.95,-1.714,-0.186],
+        "Crimson": [-1.3,-2.336,-0.264],
+        "Violet": [-0.6,-1.359,0.159],
+        "Emerald": [-1.1,-1.858,-0.342],
+        "Cobalt": [-0.1,-0.41,0.21],
+        "Spacing": [0.05,-0.209,0.309]
+      },
+      "clearGains": 153,
+      "clearLosses": 247,
+      "examples": {
+        "clearLoss": {
+          "seed": 2,
+          "build": "Crimson"
+        },
+        "reachLoss": {
+          "seed": 9,
+          "build": "Solar"
+        },
+        "reachGain": {
+          "seed": 10,
+          "build": "Crimson"
+        },
+        "ivTripleLoss": {
+          "seed": 10,
+          "build": "Solar"
+        },
+        "ivTripleGain": {
+          "seed": 10,
+          "build": "Crimson"
+        },
+        "clearGain": {
+          "seed": 35,
+          "build": "Flex"
+        }
+      }
+    }
+  },
+  "stats": {
+    "baseline": {
+      "runs": 14000,
+      "entering": [14000,14000,14000,14000,12834,11014,9003,7221,5742,4514],
+      "surviving": [14000,14000,14000,12834,11014,9003,7221,5742,4514,2837],
+      "fights": 107818,
+      "draws": 10966,
+      "attempts": 6004,
+      "attemptsPerRun": [9486,3267,1004,243],
+      "clears": 2837,
+      "long": 49,
+      "maxSteps": 22,
+      "maxFlips": 34,
+      "capped": 0,
+      "guarded": 6,
+      "rolls": 196538,
+      "rerolls": 88720,
+      "frozen": 10696,
+      "distinctPerRoll": [0,6,1892,19182,44701,79726,51031],
+      "income": 26456,
+      "runsWithIVTriple": 3125,
+      "triplesByTier": [17803,8227,3964,3882],
+      "firstGolden": [1237,0,2506,3050,2944,2865,750,357,199,61,31],
+      "distinctIVPerRun": [4997,533,1363,1806,2568,2733],
+      "byCard": {
+        "Divine Judgment": {
+          "offers": 17429,
+          "picks": 5372,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [4195,939,5379],
+          "pickedPct": 30.822
+        },
+        "Bellkeeper": {
+          "offers": 39749,
+          "picks": 8420,
+          "earlyWDL": [3094,665,1697],
+          "lateWDL": [9106,1261,8256],
+          "pickedPct": 21.183
+        },
+        "Tax Shrine": {
+          "offers": 39549,
+          "picks": 8267,
+          "earlyWDL": [1785,611,3080],
+          "lateWDL": [6676,1100,7789],
+          "pickedPct": 20.903
+        },
+        "Purifier": {
+          "offers": 18011,
+          "picks": 7995,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [7425,1730,7501],
+          "pickedPct": 44.39
+        },
+        "The Citadel": {
+          "offers": 13161,
+          "picks": 3048,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [1802,541,2085],
+          "pickedPct": 23.159
+        },
+        "Royal Patron": {
+          "offers": 13193,
+          "picks": 615,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [352,97,544],
+          "pickedPct": 4.662
+        },
+        "Blood Pact": {
+          "offers": 36927,
+          "picks": 27593,
+          "earlyWDL": [8559,830,5812],
+          "lateWDL": [25205,6700,24639],
+          "pickedPct": 74.723
+        },
+        "Duelist": {
+          "offers": 39612,
+          "picks": 10639,
+          "earlyWDL": [3260,335,2590],
+          "lateWDL": [10564,2781,8579],
+          "pickedPct": 26.858
+        },
+        "Executioner": {
+          "offers": 17755,
+          "picks": 8312,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [8136,2382,7227],
+          "pickedPct": 46.815
+        },
+        "Berserker": {
+          "offers": 17645,
+          "picks": 2459,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2863,788,1695],
+          "pickedPct": 13.936
+        },
+        "Blood Moon": {
+          "offers": 13121,
+          "picks": 3815,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [3318,1192,1927],
+          "pickedPct": 29.076
+        },
+        "Martyr": {
+          "offers": 39752,
+          "picks": 4385,
+          "earlyWDL": [827,178,1377],
+          "lateWDL": [4527,974,3078],
+          "pickedPct": 11.031
+        },
+        "Blood Altar": {
+          "offers": 17535,
+          "picks": 8840,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [8917,2025,7226],
+          "pickedPct": 50.413
+        },
+        "Necromancer": {
+          "offers": 17994,
+          "picks": 2767,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2729,694,2434],
+          "pickedPct": 15.377
+        },
+        "Bonecaller": {
+          "offers": 39878,
+          "picks": 6308,
+          "earlyWDL": [1518,199,1736],
+          "lateWDL": [5394,1281,4764],
+          "pickedPct": 15.818
+        },
+        "Soul Furnace": {
+          "offers": 17435,
+          "picks": 2934,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2734,691,2495],
+          "pickedPct": 16.828
+        },
+        "Lich": {
+          "offers": 13085,
+          "picks": 2264,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [1938,616,1313],
+          "pickedPct": 17.302
+        },
+        "Venom Vial": {
+          "offers": 38661,
+          "picks": 10742,
+          "earlyWDL": [3392,259,2554],
+          "lateWDL": [9811,2022,9199],
+          "pickedPct": 27.785
+        },
+        "Mandrake": {
+          "offers": 38850,
+          "picks": 11290,
+          "earlyWDL": [3064,524,2814],
+          "lateWDL": [10378,1695,10077],
+          "pickedPct": 29.06
+        },
+        "Alchemist": {
+          "offers": 18143,
+          "picks": 6702,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [4658,1299,6612],
+          "pickedPct": 36.94
+        },
+        "Druid": {
+          "offers": 17956,
+          "picks": 2636,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2584,406,2319],
+          "pickedPct": 14.68
+        },
+        "Ancient Oak": {
+          "offers": 17081,
+          "picks": 8469,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [8709,2080,7460],
+          "pickedPct": 49.581
+        },
+        "World Tree": {
+          "offers": 12633,
+          "picks": 4838,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [3417,934,3270],
+          "pickedPct": 38.297
+        },
+        "Stargazer": {
+          "offers": 39044,
+          "picks": 9729,
+          "earlyWDL": [1400,387,3111],
+          "lateWDL": [3728,1007,10019],
+          "pickedPct": 24.918
+        },
+        "Illusionist": {
+          "offers": 18206,
+          "picks": 2602,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [729,230,2830],
+          "pickedPct": 14.292
+        },
+        "Trickster": {
+          "offers": 13044,
+          "picks": 1723,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [401,130,1606],
+          "pickedPct": 13.209
+        },
+        "Archmage": {
+          "offers": 13329,
+          "picks": 1726,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [375,115,1617],
+          "pickedPct": 12.949
+        },
+        "Arcane Bolts": {
+          "offers": 39509,
+          "picks": 10504,
+          "earlyWDL": [2386,426,2926],
+          "lateWDL": [4963,1233,10140],
+          "pickedPct": 26.586
+        },
+        "Archivist": {
+          "offers": 18183,
+          "picks": 4718,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2030,574,5748],
+          "pickedPct": 25.947
+        },
+        "Witch": {
+          "offers": 18024,
+          "picks": 3648,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [1067,335,4517],
+          "pickedPct": 20.24
+        },
+        "Reckoning": {
+          "offers": 13260,
+          "picks": 825,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [426,205,396],
+          "pickedPct": 6.222
+        },
+        "Banshee": {
+          "offers": 13204,
+          "picks": 828,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [470,166,376],
+          "pickedPct": 6.271
+        },
+        "Blight": {
+          "offers": 12921,
+          "picks": 4656,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2973,1004,2934],
+          "pickedPct": 36.034
+        },
+        "Guardian Angel": {
+          "offers": 12114,
+          "picks": 11560,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [8263,2458,6727],
+          "pickedPct": 95.427
+        },
+        "Ragnarok": {
+          "offers": 12791,
+          "picks": 6377,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [3882,1881,3899],
+          "pickedPct": 49.855
+        },
+        "Time Spiral": {
+          "offers": 13249,
+          "picks": 1911,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [572,128,1437],
+          "pickedPct": 14.424
+        },
+        "Eternal Spring": {
+          "offers": 11884,
+          "picks": 11479,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [7570,2434,7126],
+          "pickedPct": 96.592
+        },
+        "Gatekeeper": {
+          "offers": 17430,
+          "picks": 1593,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [1793,265,2322],
+          "pickedPct": 9.139
+        },
+        "Battering Ram": {
+          "offers": 16951,
+          "picks": 11675,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [12445,3564,11108],
+          "pickedPct": 68.875
+        },
+        "Death Choir": {
+          "offers": 13031,
+          "picks": 2218,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [1637,484,859],
+          "pickedPct": 17.021
+        },
+        "Grave Pact": {
+          "offers": 17560,
+          "picks": 8920,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [6511,1463,9377],
+          "pickedPct": 50.797
+        },
+        "Jester": {
+          "offers": 17754,
+          "picks": 2473,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [632,211,2713],
+          "pickedPct": 13.929
+        },
+        "Riposte": {
+          "offers": 16987,
+          "picks": 13777,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [16610,4920,13449],
+          "pickedPct": 81.103
+        },
+        "Rustcap": {
+          "offers": 17594,
+          "picks": 8415,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [6746,1669,8002],
+          "pickedPct": 47.829
+        },
+        "Sanctuary": {
+          "offers": 18236,
+          "picks": 1702,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2133,319,2466],
+          "pickedPct": 9.333
+        },
+        "Hellfire": {
+          "offers": 12456,
+          "picks": 6606,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [4709,1892,4129],
+          "pickedPct": 53.035
+        },
+        "Briar Queen": {
+          "offers": 12256,
+          "picks": 9477,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [6616,2213,7166],
+          "pickedPct": 77.325
+        },
+        "Mimic": {
+          "offers": 13296,
+          "picks": 1778,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [520,150,1655],
+          "pickedPct": 13.372
+        },
+        "Sun Mirror": {
+          "offers": 13198,
+          "picks": 936,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [898,223,1000],
+          "pickedPct": 7.092
+        },
+        "Pale Rider": {
+          "offers": 13188,
+          "picks": 4927,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [3234,924,3275],
+          "pickedPct": 37.36
+        }
+      },
+      "byColor": {
+        "Solar": {
+          "offers": 202070,
+          "picks": 49508,
+          "earlyWDL": [4366,1115,4309],
+          "lateWDL": [23364,5303,22595],
+          "pickedPct": 24.5
+        },
+        "Crimson": {
+          "offers": 197505,
+          "picks": 92078,
+          "earlyWDL": [9918,1060,7381],
+          "lateWDL": [32185,8116,33828],
+          "pickedPct": 46.621
+        },
+        "Violet": {
+          "offers": 202662,
+          "picks": 44391,
+          "earlyWDL": [2003,339,2445],
+          "lateWDL": [15997,3607,17212],
+          "pickedPct": 21.904
+        },
+        "Emerald": {
+          "offers": 197979,
+          "picks": 78704,
+          "earlyWDL": [5528,741,4741],
+          "lateWDL": [26803,6668,27466],
+          "pickedPct": 39.754
+        },
+        "Cobalt": {
+          "offers": 203638,
+          "picks": 40812,
+          "earlyWDL": [2580,693,4936],
+          "lateWDL": [5801,1410,12709],
+          "pickedPct": 20.041
+        }
+      },
+      "removal": {
+        "Divine Judgment": {
+          "early": [0,null,0],
+          "late": [1348,0.074,154]
+        },
+        "Bellkeeper": {
+          "early": [2215,36.524,978],
+          "late": [2840,18.38,805]
+        },
+        "Tax Shrine": {
+          "early": [2356,7.874,275],
+          "late": [2383,5.308,360]
+        },
+        "Purifier": {
+          "early": [0,null,0],
+          "late": [2097,9.49,325]
+        },
+        "The Citadel": {
+          "early": [0,null,0],
+          "late": [510,1.863,134]
+        },
+        "Royal Patron": {
+          "early": [0,null,0],
+          "late": [95,-6.316,23]
+        },
+        "Blood Pact": {
+          "early": [7215,39.598,3823],
+          "late": [9228,16.71,2937]
+        },
+        "Duelist": {
+          "early": [2844,30.591,1071],
+          "late": [3479,11.641,894]
+        },
+        "Executioner": {
+          "early": [0,null,0],
+          "late": [2431,7.98,262]
+        },
+        "Berserker": {
+          "early": [0,null,0],
+          "late": [721,13.315,117]
+        },
+        "Blood Moon": {
+          "early": [0,null,0],
+          "late": [780,14.679,283]
+        },
+        "Martyr": {
+          "early": [1039,14.196,184],
+          "late": [1363,21.387,425]
+        },
+        "Blood Altar": {
+          "early": [0,null,0],
+          "late": [2404,13.686,763]
+        },
+        "Necromancer": {
+          "early": [0,null,0],
+          "late": [712,2.388,137]
+        },
+        "Bonecaller": {
+          "early": [1545,23.689,461],
+          "late": [1760,11.96,455]
+        },
+        "Soul Furnace": {
+          "early": [0,null,0],
+          "late": [804,2.985,183]
+        },
+        "Lich": {
+          "early": [0,null,0],
+          "late": [471,9.979,127]
+        },
+        "Venom Vial": {
+          "early": [2850,30.246,1118],
+          "late": [3237,15.292,970]
+        },
+        "Mandrake": {
+          "early": [2893,24.525,819],
+          "late": [3555,11.744,585]
+        },
+        "Alchemist": {
+          "early": [0,null,0],
+          "late": [1602,-6.586,396]
+        },
+        "Druid": {
+          "early": [0,null,0],
+          "late": [693,7.287,94]
+        },
+        "Ancient Oak": {
+          "early": [0,null,0],
+          "late": [2265,10.618,315]
+        },
+        "World Tree": {
+          "early": [0,null,0],
+          "late": [871,4.592,256]
+        },
+        "Stargazer": {
+          "early": [2405,7.983,398],
+          "late": [2691,5.295,525]
+        },
+        "Illusionist": {
+          "early": [0,null,0],
+          "late": [533,-0.563,52]
+        },
+        "Trickster": {
+          "early": [0,null,0],
+          "late": [264,-5.114,38]
+        },
+        "Archmage": {
+          "early": [0,null,0],
+          "late": [263,-6.654,59]
+        },
+        "Arcane Bolts": {
+          "early": [2638,24.564,754],
+          "late": [3043,14.098,614]
+        },
+        "Archivist": {
+          "early": [0,null,0],
+          "late": [1197,1.003,236]
+        },
+        "Witch": {
+          "early": [0,null,0],
+          "late": [808,-5.693,170]
+        },
+        "Reckoning": {
+          "early": [0,null,0],
+          "late": [134,-7.463,25]
+        },
+        "Banshee": {
+          "early": [0,null,0],
+          "late": [118,0.847,24]
+        },
+        "Blight": {
+          "early": [0,null,0],
+          "late": [807,-0.496,260]
+        },
+        "Guardian Angel": {
+          "early": [0,null,0],
+          "late": [1971,11.416,608]
+        },
+        "Ragnarok": {
+          "early": [0,null,0],
+          "late": [1063,-2.305,322]
+        },
+        "Time Spiral": {
+          "early": [0,null,0],
+          "late": [259,-1.158,21]
+        },
+        "Eternal Spring": {
+          "early": [0,null,0],
+          "late": [1975,5.266,516]
+        },
+        "Gatekeeper": {
+          "early": [0,null,0],
+          "late": [503,6.958,125]
+        },
+        "Battering Ram": {
+          "early": [0,null,0],
+          "late": [3569,8.672,537]
+        },
+        "Death Choir": {
+          "early": [0,null,0],
+          "late": [304,27.303,154]
+        },
+        "Grave Pact": {
+          "early": [0,null,0],
+          "late": [2336,-3.318,829]
+        },
+        "Jester": {
+          "early": [0,null,0],
+          "late": [483,-3.52,44]
+        },
+        "Riposte": {
+          "early": [0,null,0],
+          "late": [4718,17.242,1424]
+        },
+        "Rustcap": {
+          "early": [0,null,0],
+          "late": [2140,3.131,300]
+        },
+        "Sanctuary": {
+          "early": [0,null,0],
+          "late": [623,3.772,147]
+        },
+        "Hellfire": {
+          "early": [0,null,0],
+          "late": [1194,1.633,192]
+        },
+        "Briar Queen": {
+          "early": [0,null,0],
+          "late": [1765,4.448,504]
+        },
+        "Mimic": {
+          "early": [0,null,0],
+          "late": [291,-0.515,46]
+        },
+        "Sun Mirror": {
+          "early": [0,null,0],
+          "late": [245,13.469,71]
+        },
+        "Pale Rider": {
+          "early": [0,null,0],
+          "late": [872,-4.931,185]
+        }
+      },
+      "byBuild": {
+        "Flex": {
+          "runs": 2000,
+          "reached": 813,
+          "clears": 538,
+          "income": 5156,
+          "buys": 45643,
+          "schoolPicks": 0,
+          "rerolls": 13716,
+          "attempts": 1096,
+          "earlyWDL": [1821,366,1813],
+          "lateWDL": [5717,1606,5052],
+          "vs": {
+            "Flex": [1220,417,1165],
+            "Solar": [1353,227,1197],
+            "Crimson": [1203,485,1380],
+            "Violet": [1197,355,1265],
+            "Emerald": [1271,302,1275],
+            "Cobalt": [1294,186,583]
+          }
+        },
+        "Solar": {
+          "runs": 2000,
+          "reached": 641,
+          "clears": 298,
+          "income": 11772,
+          "buys": 39317,
+          "schoolPicks": 14740,
+          "rerolls": 0,
+          "attempts": 881,
+          "earlyWDL": [2056,464,1480],
+          "lateWDL": [5416,778,5913],
+          "vs": {
+            "Flex": [1176,227,1352],
+            "Solar": [1255,201,1267],
+            "Crimson": [1199,320,1466],
+            "Violet": [1318,208,1263],
+            "Emerald": [1067,164,1539],
+            "Cobalt": [1457,122,506]
+          }
+        },
+        "Crimson": {
+          "runs": 2000,
+          "reached": 1081,
+          "clears": 757,
+          "income": 3808,
+          "buys": 47634,
+          "schoolPicks": 25549,
+          "rerolls": 13606,
+          "attempts": 1453,
+          "earlyWDL": [1981,358,1661],
+          "lateWDL": [6696,2228,4568],
+          "vs": {
+            "Flex": [1417,443,1116],
+            "Solar": [1522,287,1104],
+            "Crimson": [1289,900,1192],
+            "Violet": [1393,448,1197],
+            "Emerald": [1632,325,1081],
+            "Cobalt": [1424,183,539]
+          }
+        },
+        "Violet": {
+          "runs": 2000,
+          "reached": 876,
+          "clears": 552,
+          "income": 1490,
+          "buys": 50070,
+          "schoolPicks": 25280,
+          "rerolls": 17685,
+          "attempts": 1150,
+          "earlyWDL": [1717,306,1977],
+          "lateWDL": [6078,1516,4917],
+          "vs": {
+            "Flex": [1309,362,1153],
+            "Solar": [1267,202,1327],
+            "Crimson": [1290,454,1318],
+            "Violet": [1277,380,1192],
+            "Emerald": [1327,268,1307],
+            "Cobalt": [1325,156,597]
+          }
+        },
+        "Emerald": {
+          "runs": 2000,
+          "reached": 818,
+          "clears": 545,
+          "income": 2020,
+          "buys": 48024,
+          "schoolPicks": 28683,
+          "rerolls": 18021,
+          "attempts": 1064,
+          "earlyWDL": [2115,312,1573],
+          "lateWDL": [5942,1153,5399],
+          "vs": {
+            "Flex": [1297,290,1207],
+            "Solar": [1585,162,1038],
+            "Crimson": [1228,314,1571],
+            "Violet": [1309,270,1270],
+            "Emerald": [1276,279,1304],
+            "Cobalt": [1362,150,582]
+          }
+        },
+        "Cobalt": {
+          "runs": 2000,
+          "reached": 169,
+          "clears": 87,
+          "income": 1211,
+          "buys": 38500,
+          "schoolPicks": 18563,
+          "rerolls": 11809,
+          "attempts": 211,
+          "earlyWDL": [1384,337,2279],
+          "lateWDL": [2360,627,5576],
+          "vs": {
+            "Flex": [617,172,1301],
+            "Solar": [537,137,1490],
+            "Crimson": [553,203,1466],
+            "Violet": [648,171,1316],
+            "Emerald": [566,129,1462],
+            "Cobalt": [823,152,820]
+          }
+        },
+        "Spacing": {
+          "runs": 2000,
+          "reached": 116,
+          "clears": 60,
+          "income": 999,
+          "buys": 36305,
+          "schoolPicks": 18936,
+          "rerolls": 13883,
+          "attempts": 149,
+          "earlyWDL": [1381,347,2272],
+          "lateWDL": [2067,568,5641],
+          "vs": {
+            "Flex": [578,161,1306],
+            "Solar": [491,123,1492],
+            "Crimson": [496,158,1531],
+            "Violet": [555,172,1339],
+            "Emerald": [511,148,1417],
+            "Cobalt": [817,153,828]
+          }
+        }
+      },
+      "examples": {
+        "longest": {
+          "seed": 600,
+          "build": "Spacing",
+          "round": 9,
+          "visit": 9
+        },
+        "ivTriple": {
+          "seed": 1,
+          "build": "Flex",
+          "round": 8,
+          "visit": 8
+        },
+        "moon": {
+          "seed": 4,
+          "round": 9
+        },
+        "guard": {
+          "seed": 7,
+          "build": "Cobalt",
+          "round": 9,
+          "visit": 9
+        },
+        "sanctuary": {
+          "seed": 99,
+          "round": 7
+        }
+      },
+      "counters": {
+        "sanctuary": {
+          "target": [4860,-6.872,596],
+          "other": [3140,-11.099,521]
+        },
+        "moon": {
+          "target": [6539,30.196,2496],
+          "other": [1461,1.027,27]
+        }
+      },
+      "reachPct": 32.243,
+      "clearPct": 20.264,
+      "drawPct": 10.171
+    },
+    "pact8": {
+      "runs": 14000,
+      "entering": [14000,14000,14000,14000,12844,11024,8999,7197,5710,4499],
+      "surviving": [14000,14000,14000,12844,11024,8999,7197,5710,4499,2828],
+      "fights": 107772,
+      "draws": 10510,
+      "attempts": 5998,
+      "attemptsPerRun": [9501,3246,1007,246],
+      "clears": 2828,
+      "long": 49,
+      "maxSteps": 25,
+      "maxFlips": 34,
+      "capped": 0,
+      "guarded": 7,
+      "rolls": 196583,
+      "rerolls": 88811,
+      "frozen": 10709,
+      "distinctPerRoll": [0,6,1890,19176,44652,79825,51034],
+      "income": 26456,
+      "runsWithIVTriple": 3160,
+      "triplesByTier": [17827,8202,3977,3933],
+      "firstGolden": [1258,0,2499,3054,2968,2837,744,349,191,67,33],
+      "distinctIVPerRun": [5001,546,1376,1792,2557,2728],
+      "byCard": {
+        "Divine Judgment": {
+          "offers": 17382,
+          "picks": 5355,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [4222,890,5413],
+          "pickedPct": 30.808
+        },
+        "Bellkeeper": {
+          "offers": 39728,
+          "picks": 8444,
+          "earlyWDL": [3184,669,1606],
+          "lateWDL": [9264,1199,8311],
+          "pickedPct": 21.255
+        },
+        "Tax Shrine": {
+          "offers": 39502,
+          "picks": 8272,
+          "earlyWDL": [1739,616,3127],
+          "lateWDL": [6717,1016,7821],
+          "pickedPct": 20.941
+        },
+        "Purifier": {
+          "offers": 18034,
+          "picks": 8017,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [7465,1664,7501],
+          "pickedPct": 44.455
+        },
+        "The Citadel": {
+          "offers": 13145,
+          "picks": 3054,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [1815,520,2104],
+          "pickedPct": 23.233
+        },
+        "Royal Patron": {
+          "offers": 13324,
+          "picks": 612,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [357,89,552],
+          "pickedPct": 4.593
+        },
+        "Blood Pact": {
+          "offers": 36948,
+          "picks": 27554,
+          "earlyWDL": [7908,805,6481],
+          "lateWDL": [25044,6246,24783],
+          "pickedPct": 74.575
+        },
+        "Duelist": {
+          "offers": 39596,
+          "picks": 10625,
+          "earlyWDL": [3335,328,2524],
+          "lateWDL": [10596,2603,8670],
+          "pickedPct": 26.834
+        },
+        "Executioner": {
+          "offers": 17748,
+          "picks": 8255,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [8156,2273,7230],
+          "pickedPct": 46.512
+        },
+        "Berserker": {
+          "offers": 17612,
+          "picks": 2445,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2834,762,1689],
+          "pickedPct": 13.883
+        },
+        "Blood Moon": {
+          "offers": 13060,
+          "picks": 3743,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [3271,1123,1905],
+          "pickedPct": 28.66
+        },
+        "Martyr": {
+          "offers": 39733,
+          "picks": 4379,
+          "earlyWDL": [819,172,1390],
+          "lateWDL": [4497,941,3111],
+          "pickedPct": 11.021
+        },
+        "Blood Altar": {
+          "offers": 17530,
+          "picks": 8815,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [9075,1884,7160],
+          "pickedPct": 50.285
+        },
+        "Necromancer": {
+          "offers": 17984,
+          "picks": 2761,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2761,656,2418],
+          "pickedPct": 15.353
+        },
+        "Bonecaller": {
+          "offers": 40012,
+          "picks": 6363,
+          "earlyWDL": [1549,187,1724],
+          "lateWDL": [5506,1247,4773],
+          "pickedPct": 15.903
+        },
+        "Soul Furnace": {
+          "offers": 17526,
+          "picks": 2954,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2798,683,2508],
+          "pickedPct": 16.855
+        },
+        "Lich": {
+          "offers": 13021,
+          "picks": 2282,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2002,601,1280],
+          "pickedPct": 17.526
+        },
+        "Venom Vial": {
+          "offers": 38710,
+          "picks": 10787,
+          "earlyWDL": [3476,258,2476],
+          "lateWDL": [9959,1948,9232],
+          "pickedPct": 27.866
+        },
+        "Mandrake": {
+          "offers": 38782,
+          "picks": 11392,
+          "earlyWDL": [3327,529,2563],
+          "lateWDL": [10586,1639,10184],
+          "pickedPct": 29.374
+        },
+        "Alchemist": {
+          "offers": 18093,
+          "picks": 6674,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [4738,1239,6633],
+          "pickedPct": 36.887
+        },
+        "Druid": {
+          "offers": 17924,
+          "picks": 2648,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2657,394,2316],
+          "pickedPct": 14.773
+        },
+        "Ancient Oak": {
+          "offers": 17094,
+          "picks": 8541,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [8855,1993,7491],
+          "pickedPct": 49.965
+        },
+        "World Tree": {
+          "offers": 12597,
+          "picks": 4886,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [3489,971,3311],
+          "pickedPct": 38.787
+        },
+        "Stargazer": {
+          "offers": 39045,
+          "picks": 9747,
+          "earlyWDL": [1471,369,3059],
+          "lateWDL": [3840,909,10029],
+          "pickedPct": 24.964
+        },
+        "Illusionist": {
+          "offers": 18211,
+          "picks": 2589,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [749,206,2819],
+          "pickedPct": 14.217
+        },
+        "Trickster": {
+          "offers": 13110,
+          "picks": 1734,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [414,134,1572],
+          "pickedPct": 13.227
+        },
+        "Archmage": {
+          "offers": 13332,
+          "picks": 1735,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [388,112,1593],
+          "pickedPct": 13.014
+        },
+        "Arcane Bolts": {
+          "offers": 39562,
+          "picks": 10480,
+          "earlyWDL": [2468,410,2874],
+          "lateWDL": [5154,1104,10110],
+          "pickedPct": 26.49
+        },
+        "Archivist": {
+          "offers": 18141,
+          "picks": 4701,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2120,558,5688],
+          "pickedPct": 25.914
+        },
+        "Witch": {
+          "offers": 18133,
+          "picks": 3651,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [1075,322,4483],
+          "pickedPct": 20.135
+        },
+        "Reckoning": {
+          "offers": 13212,
+          "picks": 825,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [438,194,396],
+          "pickedPct": 6.244
+        },
+        "Banshee": {
+          "offers": 13261,
+          "picks": 815,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [482,157,357],
+          "pickedPct": 6.146
+        },
+        "Blight": {
+          "offers": 12856,
+          "picks": 4701,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [3038,985,2944],
+          "pickedPct": 36.567
+        },
+        "Guardian Angel": {
+          "offers": 12116,
+          "picks": 11543,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [8313,2394,6722],
+          "pickedPct": 95.271
+        },
+        "Ragnarok": {
+          "offers": 12771,
+          "picks": 6297,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [3821,1841,3870],
+          "pickedPct": 49.307
+        },
+        "Time Spiral": {
+          "offers": 13227,
+          "picks": 1941,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [603,133,1417],
+          "pickedPct": 14.675
+        },
+        "Eternal Spring": {
+          "offers": 11848,
+          "picks": 11446,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [7619,2403,7057],
+          "pickedPct": 96.607
+        },
+        "Gatekeeper": {
+          "offers": 17457,
+          "picks": 1597,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [1801,259,2343],
+          "pickedPct": 9.148
+        },
+        "Battering Ram": {
+          "offers": 16925,
+          "picks": 11662,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [12554,3413,11105],
+          "pickedPct": 68.904
+        },
+        "Death Choir": {
+          "offers": 13087,
+          "picks": 2223,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [1697,440,848],
+          "pickedPct": 16.986
+        },
+        "Grave Pact": {
+          "offers": 17533,
+          "picks": 8889,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [6529,1430,9260],
+          "pickedPct": 50.699
+        },
+        "Jester": {
+          "offers": 17786,
+          "picks": 2444,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [631,182,2704],
+          "pickedPct": 13.741
+        },
+        "Riposte": {
+          "offers": 16936,
+          "picks": 13753,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [16760,4727,13432],
+          "pickedPct": 81.206
+        },
+        "Rustcap": {
+          "offers": 17676,
+          "picks": 8473,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [6872,1546,8093],
+          "pickedPct": 47.935
+        },
+        "Sanctuary": {
+          "offers": 18224,
+          "picks": 1731,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2176,319,2502],
+          "pickedPct": 9.498
+        },
+        "Hellfire": {
+          "offers": 12542,
+          "picks": 6572,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [4693,1813,4084],
+          "pickedPct": 52.4
+        },
+        "Briar Queen": {
+          "offers": 12239,
+          "picks": 9441,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [6676,2145,7148],
+          "pickedPct": 77.139
+        },
+        "Mimic": {
+          "offers": 13261,
+          "picks": 1750,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [536,157,1616],
+          "pickedPct": 13.197
+        },
+        "Sun Mirror": {
+          "offers": 13285,
+          "picks": 958,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [925,224,1022],
+          "pickedPct": 7.211
+        },
+        "Pale Rider": {
+          "offers": 13198,
+          "picks": 4907,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [3281,875,3246],
+          "pickedPct": 37.18
+        }
+      },
+      "byColor": {
+        "Solar": {
+          "offers": 202197,
+          "picks": 49583,
+          "earlyWDL": [4376,1122,4302],
+          "lateWDL": [23579,5061,22648],
+          "pickedPct": 24.522
+        },
+        "Crimson": {
+          "offers": 197350,
+          "picks": 91731,
+          "earlyWDL": [9434,1035,7885],
+          "lateWDL": [32411,7675,33920],
+          "pickedPct": 46.481
+        },
+        "Violet": {
+          "offers": 202885,
+          "picks": 44388,
+          "earlyWDL": [2026,327,2441],
+          "lateWDL": [16172,3395,17151],
+          "pickedPct": 21.878
+        },
+        "Emerald": {
+          "offers": 197819,
+          "picks": 78989,
+          "earlyWDL": [5766,742,4516],
+          "lateWDL": [27098,6346,27568],
+          "pickedPct": 39.93
+        },
+        "Cobalt": {
+          "offers": 203808,
+          "picks": 40772,
+          "earlyWDL": [2634,675,4913],
+          "lateWDL": [5988,1283,12666],
+          "pickedPct": 20.005
+        }
+      },
+      "removal": {
+        "Divine Judgment": {
+          "early": [0,null,0],
+          "late": [1332,-0.3,147]
+        },
+        "Bellkeeper": {
+          "early": [2213,39.471,1030],
+          "late": [2851,19.379,825]
+        },
+        "Tax Shrine": {
+          "early": [2362,9.187,314],
+          "late": [2369,5.699,345]
+        },
+        "Purifier": {
+          "early": [0,null,0],
+          "late": [2098,10.582,335]
+        },
+        "The Citadel": {
+          "early": [0,null,0],
+          "late": [509,2.554,132]
+        },
+        "Royal Patron": {
+          "early": [0,null,0],
+          "late": [96,-4.688,23]
+        },
+        "Blood Pact": {
+          "early": [7209,33.743,3546],
+          "late": [9126,15.133,2816]
+        },
+        "Duelist": {
+          "early": [2839,32.6,1120],
+          "late": [3537,12.369,921]
+        },
+        "Executioner": {
+          "early": [0,null,0],
+          "late": [2413,8.247,276]
+        },
+        "Berserker": {
+          "early": [0,null,0],
+          "late": [700,12,100]
+        },
+        "Blood Moon": {
+          "early": [0,null,0],
+          "late": [752,13.763,253]
+        },
+        "Martyr": {
+          "early": [1038,15.125,191],
+          "late": [1357,21.85,423]
+        },
+        "Blood Altar": {
+          "early": [0,null,0],
+          "late": [2401,13.89,739]
+        },
+        "Necromancer": {
+          "early": [0,null,0],
+          "late": [713,1.964,125]
+        },
+        "Bonecaller": {
+          "early": [1544,26.166,495],
+          "late": [1803,13.616,483]
+        },
+        "Soul Furnace": {
+          "early": [0,null,0],
+          "late": [798,3.509,176]
+        },
+        "Lich": {
+          "early": [0,null,0],
+          "late": [474,9.705,120]
+        },
+        "Venom Vial": {
+          "early": [2848,32.883,1202],
+          "late": [3266,15.769,988]
+        },
+        "Mandrake": {
+          "early": [2898,30.21,985],
+          "late": [3621,11.295,584]
+        },
+        "Alchemist": {
+          "early": [0,null,0],
+          "late": [1627,-6.761,382]
+        },
+        "Druid": {
+          "early": [0,null,0],
+          "late": [685,5.912,89]
+        },
+        "Ancient Oak": {
+          "early": [0,null,0],
+          "late": [2269,12.12,353]
+        },
+        "World Tree": {
+          "early": [0,null,0],
+          "late": [884,5.317,251]
+        },
+        "Stargazer": {
+          "early": [2409,9.091,444],
+          "late": [2685,5.233,532]
+        },
+        "Illusionist": {
+          "early": [0,null,0],
+          "late": [523,0,51]
+        },
+        "Trickster": {
+          "early": [0,null,0],
+          "late": [244,-6.148,36]
+        },
+        "Archmage": {
+          "early": [0,null,0],
+          "late": [267,-5.431,57]
+        },
+        "Arcane Bolts": {
+          "early": [2640,26.553,818],
+          "late": [3073,14.937,626]
+        },
+        "Archivist": {
+          "early": [0,null,0],
+          "late": [1206,1.534,238]
+        },
+        "Witch": {
+          "early": [0,null,0],
+          "late": [828,-4.831,185]
+        },
+        "Reckoning": {
+          "early": [0,null,0],
+          "late": [128,-8.203,24]
+        },
+        "Banshee": {
+          "early": [0,null,0],
+          "late": [113,-2.212,22]
+        },
+        "Blight": {
+          "early": [0,null,0],
+          "late": [798,0.251,266]
+        },
+        "Guardian Angel": {
+          "early": [0,null,0],
+          "late": [2001,11.194,619]
+        },
+        "Ragnarok": {
+          "early": [0,null,0],
+          "late": [1046,-1.912,319]
+        },
+        "Time Spiral": {
+          "early": [0,null,0],
+          "late": [266,-0.376,26]
+        },
+        "Eternal Spring": {
+          "early": [0,null,0],
+          "late": [1928,6.25,512]
+        },
+        "Gatekeeper": {
+          "early": [0,null,0],
+          "late": [508,6.004,117]
+        },
+        "Battering Ram": {
+          "early": [0,null,0],
+          "late": [3524,9.066,548]
+        },
+        "Death Choir": {
+          "early": [0,null,0],
+          "late": [306,27.124,153]
+        },
+        "Grave Pact": {
+          "early": [0,null,0],
+          "late": [2340,-3.077,824]
+        },
+        "Jester": {
+          "early": [0,null,0],
+          "late": [489,-4.192,41]
+        },
+        "Riposte": {
+          "early": [0,null,0],
+          "late": [4695,17.306,1385]
+        },
+        "Rustcap": {
+          "early": [0,null,0],
+          "late": [2134,2.858,287]
+        },
+        "Sanctuary": {
+          "early": [0,null,0],
+          "late": [636,4.717,151]
+        },
+        "Hellfire": {
+          "early": [0,null,0],
+          "late": [1187,1.685,186]
+        },
+        "Briar Queen": {
+          "early": [0,null,0],
+          "late": [1745,4.212,496]
+        },
+        "Mimic": {
+          "early": [0,null,0],
+          "late": [297,0.168,43]
+        },
+        "Sun Mirror": {
+          "early": [0,null,0],
+          "late": [256,16.406,78]
+        },
+        "Pale Rider": {
+          "early": [0,null,0],
+          "late": [868,-3.859,173]
+        }
+      },
+      "byBuild": {
+        "Flex": {
+          "runs": 2000,
+          "reached": 790,
+          "clears": 526,
+          "income": 5024,
+          "buys": 45158,
+          "schoolPicks": 0,
+          "rerolls": 13577,
+          "attempts": 1077,
+          "earlyWDL": [1746,369,1885],
+          "lateWDL": [5663,1528,5024],
+          "vs": {
+            "Flex": [1222,410,1129],
+            "Solar": [1332,199,1228],
+            "Crimson": [1206,447,1358],
+            "Violet": [1176,342,1277],
+            "Emerald": [1190,314,1325],
+            "Cobalt": [1283,185,592]
+          }
+        },
+        "Solar": {
+          "runs": 2000,
+          "reached": 656,
+          "clears": 296,
+          "income": 11853,
+          "buys": 39518,
+          "schoolPicks": 14847,
+          "rerolls": 0,
+          "attempts": 893,
+          "earlyWDL": [2112,467,1421],
+          "lateWDL": [5486,734,5964],
+          "vs": {
+            "Flex": [1216,216,1346],
+            "Solar": [1253,195,1276],
+            "Crimson": [1260,318,1442],
+            "Violet": [1327,201,1242],
+            "Emerald": [1048,152,1594],
+            "Cobalt": [1494,119,485]
+          }
+        },
+        "Crimson": {
+          "runs": 2000,
+          "reached": 1051,
+          "clears": 742,
+          "income": 3839,
+          "buys": 47296,
+          "schoolPicks": 25386,
+          "rerolls": 13505,
+          "attempts": 1413,
+          "earlyWDL": [1931,356,1713],
+          "lateWDL": [6650,2124,4592],
+          "vs": {
+            "Flex": [1424,425,1104],
+            "Solar": [1494,289,1122],
+            "Crimson": [1314,833,1193],
+            "Violet": [1364,432,1203],
+            "Emerald": [1577,313,1136],
+            "Cobalt": [1408,188,547]
+          }
+        },
+        "Violet": {
+          "runs": 2000,
+          "reached": 880,
+          "clears": 556,
+          "income": 1461,
+          "buys": 50054,
+          "schoolPicks": 25284,
+          "rerolls": 17698,
+          "attempts": 1151,
+          "earlyWDL": [1686,294,2020],
+          "lateWDL": [6159,1447,4899],
+          "vs": {
+            "Flex": [1329,368,1128],
+            "Solar": [1255,205,1348],
+            "Crimson": [1325,427,1313],
+            "Violet": [1283,362,1188],
+            "Emerald": [1330,234,1336],
+            "Cobalt": [1323,145,606]
+          }
+        },
+        "Emerald": {
+          "runs": 2000,
+          "reached": 828,
+          "clears": 554,
+          "income": 2065,
+          "buys": 48624,
+          "schoolPicks": 29094,
+          "rerolls": 18301,
+          "attempts": 1084,
+          "earlyWDL": [2207,311,1482],
+          "lateWDL": [6071,1117,5466],
+          "vs": {
+            "Flex": [1373,279,1197],
+            "Solar": [1598,149,1049],
+            "Crimson": [1287,313,1533],
+            "Violet": [1331,285,1259],
+            "Emerald": [1272,263,1345],
+            "Cobalt": [1417,139,565]
+          }
+        },
+        "Cobalt": {
+          "runs": 2000,
+          "reached": 172,
+          "clears": 95,
+          "income": 1221,
+          "buys": 38426,
+          "schoolPicks": 18507,
+          "rerolls": 11773,
+          "attempts": 218,
+          "earlyWDL": [1374,329,2297],
+          "lateWDL": [2432,567,5545],
+          "vs": {
+            "Flex": [646,167,1282],
+            "Solar": [526,129,1504],
+            "Crimson": [593,189,1428],
+            "Violet": [642,154,1345],
+            "Emerald": [567,124,1457],
+            "Cobalt": [832,133,826]
+          }
+        },
+        "Spacing": {
+          "runs": 2000,
+          "reached": 122,
+          "clears": 59,
+          "income": 993,
+          "buys": 36387,
+          "schoolPicks": 18961,
+          "rerolls": 13957,
+          "attempts": 162,
+          "earlyWDL": [1381,340,2279],
+          "lateWDL": [2141,527,5636],
+          "vs": {
+            "Flex": [597,160,1307],
+            "Solar": [499,123,1488],
+            "Crimson": [512,160,1491],
+            "Violet": [555,154,1372],
+            "Emerald": [525,129,1429],
+            "Cobalt": [834,141,828]
+          }
+        }
+      },
+      "examples": {
+        "longest": {
+          "seed": 413,
+          "build": "Solar",
+          "round": 10,
+          "visit": 10
+        },
+        "ivTriple": {
+          "seed": 1,
+          "build": "Flex",
+          "round": 8,
+          "visit": 8
+        },
+        "moon": {
+          "seed": 2,
+          "round": 7
+        },
+        "sanctuary": {
+          "seed": 99,
+          "round": 7
+        },
+        "guard": {
+          "seed": 413,
+          "build": "Solar",
+          "round": 10,
+          "visit": 10
+        }
+      },
+      "counters": {
+        "sanctuary": {
+          "target": [4860,-6.646,577],
+          "other": [3140,-11.067,500]
+        },
+        "moon": {
+          "target": [6539,30.823,2513],
+          "other": [1461,1.198,31]
+        }
+      },
+      "reachPct": 32.136,
+      "clearPct": 20.2,
+      "drawPct": 9.752
+    },
+    "iv3": {
+      "runs": 14000,
+      "entering": [14000,14000,14000,14000,12834,11014,9003,7214,5731,4511],
+      "surviving": [14000,14000,14000,12834,11014,9003,7214,5731,4511,2688],
+      "fights": 107893,
+      "draws": 11093,
+      "attempts": 6097,
+      "attemptsPerRun": [9489,3178,1080,253],
+      "clears": 2688,
+      "long": 45,
+      "maxSteps": 27,
+      "maxFlips": 37,
+      "capped": 0,
+      "guarded": 5,
+      "rolls": 197093,
+      "rerolls": 89200,
+      "frozen": 10548,
+      "distinctPerRoll": [0,6,1892,19182,44705,79791,51517],
+      "income": 26458,
+      "runsWithIVTriple": 2159,
+      "triplesByTier": [17812,8245,4030,2538],
+      "firstGolden": [1244,0,2506,3050,2944,2865,750,356,190,63,32],
+      "distinctIVPerRun": [4997,495,1298,1684,2352,3174],
+      "byCard": {
+        "Divine Judgment": {
+          "offers": 17464,
+          "picks": 5374,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [4200,941,5390],
+          "pickedPct": 30.772
+        },
+        "Bellkeeper": {
+          "offers": 39781,
+          "picks": 8419,
+          "earlyWDL": [3094,665,1697],
+          "lateWDL": [9087,1265,8279],
+          "pickedPct": 21.163
+        },
+        "Tax Shrine": {
+          "offers": 39609,
+          "picks": 8268,
+          "earlyWDL": [1785,611,3080],
+          "lateWDL": [6672,1098,7797],
+          "pickedPct": 20.874
+        },
+        "Purifier": {
+          "offers": 18035,
+          "picks": 7993,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [7403,1734,7520],
+          "pickedPct": 44.319
+        },
+        "The Citadel": {
+          "offers": 13243,
+          "picks": 3044,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [1780,550,2085],
+          "pickedPct": 22.986
+        },
+        "Royal Patron": {
+          "offers": 13274,
+          "picks": 615,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [358,96,543],
+          "pickedPct": 4.633
+        },
+        "Blood Pact": {
+          "offers": 36974,
+          "picks": 27592,
+          "earlyWDL": [8559,830,5812],
+          "lateWDL": [25045,6761,24761],
+          "pickedPct": 74.625
+        },
+        "Duelist": {
+          "offers": 39685,
+          "picks": 10642,
+          "earlyWDL": [3260,335,2590],
+          "lateWDL": [10559,2816,8600],
+          "pickedPct": 26.816
+        },
+        "Executioner": {
+          "offers": 17793,
+          "picks": 8323,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [8128,2399,7253],
+          "pickedPct": 46.777
+        },
+        "Berserker": {
+          "offers": 17703,
+          "picks": 2456,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2855,801,1686],
+          "pickedPct": 13.873
+        },
+        "Blood Moon": {
+          "offers": 13231,
+          "picks": 3803,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [3309,1196,1906],
+          "pickedPct": 28.743
+        },
+        "Martyr": {
+          "offers": 39826,
+          "picks": 4383,
+          "earlyWDL": [827,178,1377],
+          "lateWDL": [4498,981,3102],
+          "pickedPct": 11.005
+        },
+        "Blood Altar": {
+          "offers": 17568,
+          "picks": 8840,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [8859,2049,7266],
+          "pickedPct": 50.319
+        },
+        "Necromancer": {
+          "offers": 18049,
+          "picks": 2762,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2703,696,2451],
+          "pickedPct": 15.303
+        },
+        "Bonecaller": {
+          "offers": 39953,
+          "picks": 6307,
+          "earlyWDL": [1518,199,1736],
+          "lateWDL": [5358,1291,4792],
+          "pickedPct": 15.786
+        },
+        "Soul Furnace": {
+          "offers": 17459,
+          "picks": 2930,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2696,707,2523],
+          "pickedPct": 16.782
+        },
+        "Lich": {
+          "offers": 13208,
+          "picks": 2272,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [1874,638,1374],
+          "pickedPct": 17.202
+        },
+        "Venom Vial": {
+          "offers": 38761,
+          "picks": 10744,
+          "earlyWDL": [3392,259,2554],
+          "lateWDL": [9739,2058,9257],
+          "pickedPct": 27.719
+        },
+        "Mandrake": {
+          "offers": 38889,
+          "picks": 11295,
+          "earlyWDL": [3064,524,2814],
+          "lateWDL": [10326,1728,10119],
+          "pickedPct": 29.044
+        },
+        "Alchemist": {
+          "offers": 18175,
+          "picks": 6720,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [4591,1343,6677],
+          "pickedPct": 36.974
+        },
+        "Druid": {
+          "offers": 18010,
+          "picks": 2638,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2575,398,2335],
+          "pickedPct": 14.647
+        },
+        "Ancient Oak": {
+          "offers": 17130,
+          "picks": 8474,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [8666,2105,7530],
+          "pickedPct": 49.469
+        },
+        "World Tree": {
+          "offers": 12690,
+          "picks": 4891,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [3308,1027,3420],
+          "pickedPct": 38.542
+        },
+        "Stargazer": {
+          "offers": 39091,
+          "picks": 9733,
+          "earlyWDL": [1400,387,3111],
+          "lateWDL": [3720,1009,10038],
+          "pickedPct": 24.898
+        },
+        "Illusionist": {
+          "offers": 18292,
+          "picks": 2603,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [725,230,2834],
+          "pickedPct": 14.23
+        },
+        "Trickster": {
+          "offers": 13094,
+          "picks": 1734,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [399,141,1626],
+          "pickedPct": 13.243
+        },
+        "Archmage": {
+          "offers": 13409,
+          "picks": 1722,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [373,121,1613],
+          "pickedPct": 12.842
+        },
+        "Arcane Bolts": {
+          "offers": 39572,
+          "picks": 10501,
+          "earlyWDL": [2386,426,2926],
+          "lateWDL": [4954,1248,10123],
+          "pickedPct": 26.536
+        },
+        "Archivist": {
+          "offers": 18229,
+          "picks": 4724,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2019,590,5767],
+          "pickedPct": 25.915
+        },
+        "Witch": {
+          "offers": 18093,
+          "picks": 3644,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [1065,336,4502],
+          "pickedPct": 20.14
+        },
+        "Reckoning": {
+          "offers": 13337,
+          "picks": 825,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [421,202,394],
+          "pickedPct": 6.186
+        },
+        "Banshee": {
+          "offers": 13249,
+          "picks": 827,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [462,164,378],
+          "pickedPct": 6.242
+        },
+        "Blight": {
+          "offers": 13027,
+          "picks": 4696,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2906,1046,3016],
+          "pickedPct": 36.048
+        },
+        "Guardian Angel": {
+          "offers": 11133,
+          "picks": 10695,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [8224,2630,7018],
+          "pickedPct": 96.066
+        },
+        "Ragnarok": {
+          "offers": 13237,
+          "picks": 6039,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [3873,1949,3987],
+          "pickedPct": 45.622
+        },
+        "Time Spiral": {
+          "offers": 14395,
+          "picks": 1832,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [591,163,1483],
+          "pickedPct": 12.727
+        },
+        "Eternal Spring": {
+          "offers": 10988,
+          "picks": 10678,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [7493,2592,7415],
+          "pickedPct": 97.179
+        },
+        "Gatekeeper": {
+          "offers": 17457,
+          "picks": 1588,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [1793,265,2320],
+          "pickedPct": 9.097
+        },
+        "Battering Ram": {
+          "offers": 16992,
+          "picks": 11677,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [12404,3602,11126],
+          "pickedPct": 68.721
+        },
+        "Death Choir": {
+          "offers": 13871,
+          "picks": 2087,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [1597,489,906],
+          "pickedPct": 15.046
+        },
+        "Grave Pact": {
+          "offers": 17567,
+          "picks": 8902,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [6435,1471,9425],
+          "pickedPct": 50.675
+        },
+        "Jester": {
+          "offers": 17840,
+          "picks": 2474,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [633,209,2709],
+          "pickedPct": 13.868
+        },
+        "Riposte": {
+          "offers": 17045,
+          "picks": 13780,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [16491,4998,13514],
+          "pickedPct": 80.845
+        },
+        "Rustcap": {
+          "offers": 17636,
+          "picks": 8419,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [6720,1680,8040],
+          "pickedPct": 47.738
+        },
+        "Sanctuary": {
+          "offers": 18282,
+          "picks": 1702,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2129,317,2470],
+          "pickedPct": 9.31
+        },
+        "Hellfire": {
+          "offers": 12522,
+          "picks": 6603,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [4687,1949,4148],
+          "pickedPct": 52.731
+        },
+        "Briar Queen": {
+          "offers": 12350,
+          "picks": 9524,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [6499,2256,7278],
+          "pickedPct": 77.117
+        },
+        "Mimic": {
+          "offers": 13400,
+          "picks": 1794,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [521,165,1651],
+          "pickedPct": 13.388
+        },
+        "Sun Mirror": {
+          "offers": 13292,
+          "picks": 938,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [897,220,1000],
+          "pickedPct": 7.057
+        },
+        "Pale Rider": {
+          "offers": 13274,
+          "picks": 4956,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [3183,937,3324],
+          "pickedPct": 37.336
+        }
+      },
+      "byColor": {
+        "Solar": {
+          "offers": 201570,
+          "picks": 48636,
+          "earlyWDL": [4366,1115,4309],
+          "lateWDL": [23273,5473,22853],
+          "pickedPct": 24.129
+        },
+        "Crimson": {
+          "offers": 198519,
+          "picks": 91740,
+          "earlyWDL": [9918,1060,7381],
+          "lateWDL": [31978,8229,33974],
+          "pickedPct": 46.212
+        },
+        "Violet": {
+          "offers": 204024,
+          "picks": 44266,
+          "earlyWDL": [2003,339,2445],
+          "lateWDL": [15905,3620,17271],
+          "pickedPct": 21.696
+        },
+        "Emerald": {
+          "offers": 197656,
+          "picks": 78079,
+          "earlyWDL": [5528,741,4741],
+          "lateWDL": [26629,6804,27678],
+          "pickedPct": 39.502
+        },
+        "Cobalt": {
+          "offers": 205415,
+          "picks": 40761,
+          "earlyWDL": [2580,693,4936],
+          "lateWDL": [5778,1427,12715],
+          "pickedPct": 19.843
+        }
+      },
+      "removal": {
+        "Divine Judgment": {
+          "early": [0,null,0],
+          "late": [1356,0.037,154]
+        },
+        "Bellkeeper": {
+          "early": [2215,36.524,978],
+          "late": [2842,18.438,810]
+        },
+        "Tax Shrine": {
+          "early": [2356,7.874,275],
+          "late": [2382,5.353,356]
+        },
+        "Purifier": {
+          "early": [0,null,0],
+          "late": [2104,9.387,328]
+        },
+        "The Citadel": {
+          "early": [0,null,0],
+          "late": [505,1.881,133]
+        },
+        "Royal Patron": {
+          "early": [0,null,0],
+          "late": [95,-4.737,21]
+        },
+        "Blood Pact": {
+          "early": [7215,39.598,3823],
+          "late": [9253,16.773,2946]
+        },
+        "Duelist": {
+          "early": [2844,30.591,1071],
+          "late": [3497,11.739,900]
+        },
+        "Executioner": {
+          "early": [0,null,0],
+          "late": [2444,7.979,263]
+        },
+        "Berserker": {
+          "early": [0,null,0],
+          "late": [720,13.472,116]
+        },
+        "Blood Moon": {
+          "early": [0,null,0],
+          "late": [785,15.032,286]
+        },
+        "Martyr": {
+          "early": [1039,14.196,184],
+          "late": [1362,21.256,422]
+        },
+        "Blood Altar": {
+          "early": [0,null,0],
+          "late": [2403,13.358,759]
+        },
+        "Necromancer": {
+          "early": [0,null,0],
+          "late": [704,1.989,136]
+        },
+        "Bonecaller": {
+          "early": [1545,23.689,461],
+          "late": [1759,11.939,456]
+        },
+        "Soul Furnace": {
+          "early": [0,null,0],
+          "late": [810,3.519,188]
+        },
+        "Lich": {
+          "early": [0,null,0],
+          "late": [474,10.021,129]
+        },
+        "Venom Vial": {
+          "early": [2850,30.246,1118],
+          "late": [3243,15.14,968]
+        },
+        "Mandrake": {
+          "early": [2893,24.525,819],
+          "late": [3551,11.814,588]
+        },
+        "Alchemist": {
+          "early": [0,null,0],
+          "late": [1607,-6.596,395]
+        },
+        "Druid": {
+          "early": [0,null,0],
+          "late": [690,7.319,93]
+        },
+        "Ancient Oak": {
+          "early": [0,null,0],
+          "late": [2274,10.598,314]
+        },
+        "World Tree": {
+          "early": [0,null,0],
+          "late": [871,3.272,252]
+        },
+        "Stargazer": {
+          "early": [2405,7.983,398],
+          "late": [2689,5.039,525]
+        },
+        "Illusionist": {
+          "early": [0,null,0],
+          "late": [536,-0.373,51]
+        },
+        "Trickster": {
+          "early": [0,null,0],
+          "late": [272,-7.537,38]
+        },
+        "Archmage": {
+          "early": [0,null,0],
+          "late": [263,-6.654,63]
+        },
+        "Arcane Bolts": {
+          "early": [2638,24.564,754],
+          "late": [3037,14.159,617]
+        },
+        "Archivist": {
+          "early": [0,null,0],
+          "late": [1193,1.174,240]
+        },
+        "Witch": {
+          "early": [0,null,0],
+          "late": [809,-5.686,167]
+        },
+        "Reckoning": {
+          "early": [0,null,0],
+          "late": [133,-7.895,24]
+        },
+        "Banshee": {
+          "early": [0,null,0],
+          "late": [117,0.427,25]
+        },
+        "Blight": {
+          "early": [0,null,0],
+          "late": [811,-0.308,266]
+        },
+        "Guardian Angel": {
+          "early": [0,null,0],
+          "late": [1957,10.807,603]
+        },
+        "Ragnarok": {
+          "early": [0,null,0],
+          "late": [1069,-0.468,313]
+        },
+        "Time Spiral": {
+          "early": [0,null,0],
+          "late": [260,0.769,20]
+        },
+        "Eternal Spring": {
+          "early": [0,null,0],
+          "late": [1997,3.706,529]
+        },
+        "Gatekeeper": {
+          "early": [0,null,0],
+          "late": [505,6.931,125]
+        },
+        "Battering Ram": {
+          "early": [0,null,0],
+          "late": [3559,8.556,529]
+        },
+        "Death Choir": {
+          "early": [0,null,0],
+          "late": [295,27.627,148]
+        },
+        "Grave Pact": {
+          "early": [0,null,0],
+          "late": [2331,-3.539,836]
+        },
+        "Jester": {
+          "early": [0,null,0],
+          "late": [482,-3.527,44]
+        },
+        "Riposte": {
+          "early": [0,null,0],
+          "late": [4724,17.221,1426]
+        },
+        "Rustcap": {
+          "early": [0,null,0],
+          "late": [2148,3.049,303]
+        },
+        "Sanctuary": {
+          "early": [0,null,0],
+          "late": [623,4.173,149]
+        },
+        "Hellfire": {
+          "early": [0,null,0],
+          "late": [1179,1.781,180]
+        },
+        "Briar Queen": {
+          "early": [0,null,0],
+          "late": [1776,4.448,508]
+        },
+        "Mimic": {
+          "early": [0,null,0],
+          "late": [282,-0.532,49]
+        },
+        "Sun Mirror": {
+          "early": [0,null,0],
+          "late": [245,14.694,71]
+        },
+        "Pale Rider": {
+          "early": [0,null,0],
+          "late": [870,-4.943,181]
+        }
+      },
+      "byBuild": {
+        "Flex": {
+          "runs": 2000,
+          "reached": 822,
+          "clears": 508,
+          "income": 5162,
+          "buys": 45288,
+          "schoolPicks": 0,
+          "rerolls": 13741,
+          "attempts": 1108,
+          "earlyWDL": [1821,366,1813],
+          "lateWDL": [5680,1621,5084],
+          "vs": {
+            "Flex": [1211,424,1172],
+            "Solar": [1352,232,1197],
+            "Crimson": [1198,489,1389],
+            "Violet": [1187,361,1268],
+            "Emerald": [1261,295,1283],
+            "Cobalt": [1292,186,588]
+          }
+        },
+        "Solar": {
+          "runs": 2000,
+          "reached": 643,
+          "clears": 301,
+          "income": 11774,
+          "buys": 39270,
+          "schoolPicks": 14723,
+          "rerolls": 0,
+          "attempts": 887,
+          "earlyWDL": [2056,464,1480],
+          "lateWDL": [5418,772,5923],
+          "vs": {
+            "Flex": [1178,223,1348],
+            "Solar": [1252,204,1270],
+            "Crimson": [1202,317,1468],
+            "Violet": [1318,206,1269],
+            "Emerald": [1069,164,1540],
+            "Cobalt": [1455,122,508]
+          }
+        },
+        "Crimson": {
+          "runs": 2000,
+          "reached": 1084,
+          "clears": 742,
+          "income": 3794,
+          "buys": 47232,
+          "schoolPicks": 25424,
+          "rerolls": 13645,
+          "attempts": 1478,
+          "earlyWDL": [1981,358,1661],
+          "lateWDL": [6679,2268,4570],
+          "vs": {
+            "Flex": [1408,454,1123],
+            "Solar": [1523,298,1097],
+            "Crimson": [1282,913,1194],
+            "Violet": [1396,445,1198],
+            "Emerald": [1633,333,1080],
+            "Cobalt": [1418,183,539]
+          }
+        },
+        "Violet": {
+          "runs": 2000,
+          "reached": 863,
+          "clears": 516,
+          "income": 1492,
+          "buys": 49557,
+          "schoolPicks": 25168,
+          "rerolls": 17797,
+          "attempts": 1158,
+          "earlyWDL": [1717,306,1977],
+          "lateWDL": [6001,1535,4975],
+          "vs": {
+            "Flex": [1298,355,1172],
+            "Solar": [1247,207,1348],
+            "Crimson": [1275,465,1319],
+            "Violet": [1264,387,1199],
+            "Emerald": [1308,275,1317],
+            "Cobalt": [1326,152,597]
+          }
+        },
+        "Emerald": {
+          "runs": 2000,
+          "reached": 815,
+          "clears": 483,
+          "income": 2024,
+          "buys": 47620,
+          "schoolPicks": 28543,
+          "rerolls": 18156,
+          "attempts": 1100,
+          "earlyWDL": [2115,312,1573],
+          "lateWDL": [5853,1194,5477],
+          "vs": {
+            "Flex": [1273,305,1232],
+            "Solar": [1576,164,1047],
+            "Crimson": [1209,320,1586],
+            "Violet": [1293,285,1273],
+            "Emerald": [1253,283,1331],
+            "Cobalt": [1364,149,581]
+          }
+        },
+        "Cobalt": {
+          "runs": 2000,
+          "reached": 168,
+          "clears": 90,
+          "income": 1211,
+          "buys": 38334,
+          "schoolPicks": 18539,
+          "rerolls": 11917,
+          "attempts": 214,
+          "earlyWDL": [1384,337,2279],
+          "lateWDL": [2352,642,5570],
+          "vs": {
+            "Flex": [615,170,1306],
+            "Solar": [534,139,1494],
+            "Crimson": [553,208,1465],
+            "Violet": [643,177,1316],
+            "Emerald": [569,134,1449],
+            "Cobalt": [822,151,819]
+          }
+        },
+        "Spacing": {
+          "runs": 2000,
+          "reached": 116,
+          "clears": 48,
+          "income": 1001,
+          "buys": 36181,
+          "schoolPicks": 18907,
+          "rerolls": 13944,
+          "attempts": 152,
+          "earlyWDL": [1381,347,2272],
+          "lateWDL": [2055,571,5653],
+          "vs": {
+            "Flex": [573,160,1316],
+            "Solar": [487,124,1493],
+            "Crimson": [501,166,1521],
+            "Violet": [553,169,1343],
+            "Emerald": [506,148,1422],
+            "Cobalt": [816,151,830]
+          }
+        }
+      },
+      "examples": {
+        "longest": {
+          "seed": 600,
+          "build": "Cobalt",
+          "round": 9,
+          "visit": 9
+        },
+        "ivTriple": {
+          "seed": 2,
+          "build": "Cobalt",
+          "round": 10,
+          "visit": 11
+        },
+        "moon": {
+          "seed": 4,
+          "round": 9
+        },
+        "sanctuary": {
+          "seed": 99,
+          "round": 7
+        },
+        "guard": {
+          "seed": 600,
+          "build": "Cobalt",
+          "round": 9,
+          "visit": 9
+        }
+      },
+      "counters": {
+        "sanctuary": {
+          "target": [4860,-6.872,596],
+          "other": [3140,-11.099,521]
+        },
+        "moon": {
+          "target": [6539,30.196,2496],
+          "other": [1461,1.027,27]
+        }
+      },
+      "reachPct": 32.221,
+      "clearPct": 19.2,
+      "drawPct": 10.281
+    },
+    "noTax": {
+      "runs": 14000,
+      "entering": [14000,14000,14000,14000,12741,10809,8792,7008,5600,4357],
+      "surviving": [14000,14000,14000,12741,10809,8792,7008,5600,4357,2743],
+      "fights": 106740,
+      "draws": 10781,
+      "attempts": 5790,
+      "attemptsPerRun": [9643,3159,963,235],
+      "clears": 2743,
+      "long": 46,
+      "maxSteps": 22,
+      "maxFlips": 34,
+      "capped": 0,
+      "guarded": 5,
+      "rolls": 192503,
+      "rerolls": 85763,
+      "frozen": 10682,
+      "distinctPerRoll": [0,6,1890,19137,44072,77739,49659],
+      "income": 0,
+      "runsWithIVTriple": 3032,
+      "triplesByTier": [17292,7811,3853,3762],
+      "firstGolden": [1380,0,2485,2965,2810,2937,768,354,209,62,30],
+      "distinctIVPerRun": [5208,529,1358,1739,2508,2658],
+      "byCard": {
+        "Divine Judgment": {
+          "offers": 17063,
+          "picks": 5188,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [3924,874,5305],
+          "pickedPct": 30.405
+        },
+        "Bellkeeper": {
+          "offers": 39082,
+          "picks": 8323,
+          "earlyWDL": [3021,676,1713],
+          "lateWDL": [8856,1256,8253],
+          "pickedPct": 21.296
+        },
+        "Tax Shrine": {
+          "offers": 39046,
+          "picks": 8105,
+          "earlyWDL": [1645,629,3202],
+          "lateWDL": [6197,1061,8176],
+          "pickedPct": 20.758
+        },
+        "Purifier": {
+          "offers": 17553,
+          "picks": 7842,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [7158,1684,7419],
+          "pickedPct": 44.676
+        },
+        "The Citadel": {
+          "offers": 12761,
+          "picks": 2999,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [1763,523,2056],
+          "pickedPct": 23.501
+        },
+        "Royal Patron": {
+          "offers": 12811,
+          "picks": 598,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [335,100,515],
+          "pickedPct": 4.668
+        },
+        "Blood Pact": {
+          "offers": 36366,
+          "picks": 27163,
+          "earlyWDL": [8459,837,5858],
+          "lateWDL": [24440,6511,24696],
+          "pickedPct": 74.693
+        },
+        "Duelist": {
+          "offers": 39004,
+          "picks": 10442,
+          "earlyWDL": [3203,331,2591],
+          "lateWDL": [10165,2710,8631],
+          "pickedPct": 26.772
+        },
+        "Executioner": {
+          "offers": 17295,
+          "picks": 8112,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [7793,2296,7197],
+          "pickedPct": 46.904
+        },
+        "Berserker": {
+          "offers": 17182,
+          "picks": 2400,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2722,779,1692],
+          "pickedPct": 13.968
+        },
+        "Blood Moon": {
+          "offers": 12780,
+          "picks": 3761,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [3205,1155,1944],
+          "pickedPct": 29.429
+        },
+        "Martyr": {
+          "offers": 39099,
+          "picks": 4264,
+          "earlyWDL": [792,180,1358],
+          "lateWDL": [4360,946,3063],
+          "pickedPct": 10.906
+        },
+        "Blood Altar": {
+          "offers": 17161,
+          "picks": 8669,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [8624,1979,7183],
+          "pickedPct": 50.516
+        },
+        "Necromancer": {
+          "offers": 17484,
+          "picks": 2693,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2619,676,2400],
+          "pickedPct": 15.403
+        },
+        "Bonecaller": {
+          "offers": 39218,
+          "picks": 6135,
+          "earlyWDL": [1457,200,1720],
+          "lateWDL": [5211,1257,4746],
+          "pickedPct": 15.643
+        },
+        "Soul Furnace": {
+          "offers": 17016,
+          "picks": 2867,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2623,649,2474],
+          "pickedPct": 16.849
+        },
+        "Lich": {
+          "offers": 12736,
+          "picks": 2229,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [1878,603,1295],
+          "pickedPct": 17.502
+        },
+        "Venom Vial": {
+          "offers": 38015,
+          "picks": 10492,
+          "earlyWDL": [3317,266,2548],
+          "lateWDL": [9446,1999,9257],
+          "pickedPct": 27.6
+        },
+        "Mandrake": {
+          "offers": 38238,
+          "picks": 11063,
+          "earlyWDL": [2993,529,2829],
+          "lateWDL": [10061,1649,10041],
+          "pickedPct": 28.932
+        },
+        "Alchemist": {
+          "offers": 17694,
+          "picks": 6506,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [4495,1252,6494],
+          "pickedPct": 36.77
+        },
+        "Druid": {
+          "offers": 17425,
+          "picks": 2537,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2452,390,2281],
+          "pickedPct": 14.56
+        },
+        "Ancient Oak": {
+          "offers": 16665,
+          "picks": 8224,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [8325,1973,7295],
+          "pickedPct": 49.349
+        },
+        "World Tree": {
+          "offers": 12293,
+          "picks": 4742,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [3331,899,3237],
+          "pickedPct": 38.575
+        },
+        "Stargazer": {
+          "offers": 38509,
+          "picks": 9567,
+          "earlyWDL": [1379,384,3105],
+          "lateWDL": [3615,992,9968],
+          "pickedPct": 24.844
+        },
+        "Illusionist": {
+          "offers": 17674,
+          "picks": 2526,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [710,229,2769],
+          "pickedPct": 14.292
+        },
+        "Trickster": {
+          "offers": 12708,
+          "picks": 1687,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [384,126,1574],
+          "pickedPct": 13.275
+        },
+        "Archmage": {
+          "offers": 12948,
+          "picks": 1697,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [359,117,1599],
+          "pickedPct": 13.106
+        },
+        "Arcane Bolts": {
+          "offers": 38865,
+          "picks": 10261,
+          "earlyWDL": [2324,424,2911],
+          "lateWDL": [4790,1226,10085],
+          "pickedPct": 26.402
+        },
+        "Archivist": {
+          "offers": 17740,
+          "picks": 4644,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [1961,562,5718],
+          "pickedPct": 26.178
+        },
+        "Witch": {
+          "offers": 17540,
+          "picks": 3570,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [1021,327,4450],
+          "pickedPct": 20.353
+        },
+        "Reckoning": {
+          "offers": 12910,
+          "picks": 817,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [417,216,386],
+          "pickedPct": 6.328
+        },
+        "Banshee": {
+          "offers": 12873,
+          "picks": 819,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [465,157,383],
+          "pickedPct": 6.362
+        },
+        "Blight": {
+          "offers": 12665,
+          "picks": 4623,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2917,988,2916],
+          "pickedPct": 36.502
+        },
+        "Guardian Angel": {
+          "offers": 11776,
+          "picks": 11250,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [8024,2379,6584],
+          "pickedPct": 95.533
+        },
+        "Ragnarok": {
+          "offers": 12422,
+          "picks": 6239,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [3824,1826,3821],
+          "pickedPct": 50.225
+        },
+        "Time Spiral": {
+          "offers": 12892,
+          "picks": 1873,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [564,120,1405],
+          "pickedPct": 14.528
+        },
+        "Eternal Spring": {
+          "offers": 11557,
+          "picks": 11181,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [7331,2337,6954],
+          "pickedPct": 96.747
+        },
+        "Gatekeeper": {
+          "offers": 17020,
+          "picks": 1567,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [1735,269,2270],
+          "pickedPct": 9.207
+        },
+        "Battering Ram": {
+          "offers": 16566,
+          "picks": 11391,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [11971,3398,10984],
+          "pickedPct": 68.761
+        },
+        "Death Choir": {
+          "offers": 12699,
+          "picks": 2218,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [1610,477,875],
+          "pickedPct": 17.466
+        },
+        "Grave Pact": {
+          "offers": 17236,
+          "picks": 8752,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [6270,1451,9250],
+          "pickedPct": 50.777
+        },
+        "Jester": {
+          "offers": 17245,
+          "picks": 2373,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [602,197,2631],
+          "pickedPct": 13.761
+        },
+        "Riposte": {
+          "offers": 16514,
+          "picks": 13402,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [16045,4753,13192],
+          "pickedPct": 81.155
+        },
+        "Rustcap": {
+          "offers": 17183,
+          "picks": 8248,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [6528,1587,7897],
+          "pickedPct": 48.001
+        },
+        "Sanctuary": {
+          "offers": 17750,
+          "picks": 1660,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [2023,308,2401],
+          "pickedPct": 9.352
+        },
+        "Hellfire": {
+          "offers": 12123,
+          "picks": 6447,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [4579,1796,4087],
+          "pickedPct": 53.18
+        },
+        "Briar Queen": {
+          "offers": 11986,
+          "picks": 9316,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [6424,2177,7075],
+          "pickedPct": 77.724
+        },
+        "Mimic": {
+          "offers": 13023,
+          "picks": 1772,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [503,148,1645],
+          "pickedPct": 13.607
+        },
+        "Sun Mirror": {
+          "offers": 12815,
+          "picks": 905,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [871,225,963],
+          "pickedPct": 7.062
+        },
+        "Pale Rider": {
+          "offers": 12800,
+          "picks": 4865,
+          "earlyWDL": [0,0,0],
+          "lateWDL": [3165,908,3239],
+          "pickedPct": 38.008
+        }
+      },
+      "byColor": {
+        "Solar": {
+          "offers": 197677,
+          "picks": 48437,
+          "earlyWDL": [4226,1133,4431],
+          "lateWDL": [22563,5167,22810],
+          "pickedPct": 24.503
+        },
+        "Crimson": {
+          "offers": 193162,
+          "picks": 90174,
+          "earlyWDL": [9796,1066,7428],
+          "lateWDL": [31217,7917,33857],
+          "pickedPct": 46.683
+        },
+        "Violet": {
+          "offers": 198322,
+          "picks": 43511,
+          "earlyWDL": [1923,341,2412],
+          "lateWDL": [15452,3575,17159],
+          "pickedPct": 21.94
+        },
+        "Emerald": {
+          "offers": 193721,
+          "picks": 76932,
+          "earlyWDL": [5402,752,4756],
+          "lateWDL": [25926,6466,27315],
+          "pickedPct": 39.713
+        },
+        "Cobalt": {
+          "offers": 199144,
+          "picks": 39970,
+          "earlyWDL": [2513,690,4915],
+          "lateWDL": [5570,1386,12646],
+          "pickedPct": 20.071
+        }
+      },
+      "removal": {
+        "Divine Judgment": {
+          "early": [0,null,0],
+          "late": [1294,0.077,152]
+        },
+        "Bellkeeper": {
+          "early": [2223,36.46,982],
+          "late": [2842,18.772,819]
+        },
+        "Tax Shrine": {
+          "early": [2417,7.964,282],
+          "late": [2523,5.034,363]
+        },
+        "Purifier": {
+          "early": [0,null,0],
+          "late": [2093,10.153,340]
+        },
+        "The Citadel": {
+          "early": [0,null,0],
+          "late": [503,2.286,124]
+        },
+        "Royal Patron": {
+          "early": [0,null,0],
+          "late": [96,-5.729,27]
+        },
+        "Blood Pact": {
+          "early": [7198,39.56,3812],
+          "late": [9167,16.679,2897]
+        },
+        "Duelist": {
+          "early": [2833,30.427,1063],
+          "late": [3442,12.013,898]
+        },
+        "Executioner": {
+          "early": [0,null,0],
+          "late": [2372,7.905,243]
+        },
+        "Berserker": {
+          "early": [0,null,0],
+          "late": [698,13.181,111]
+        },
+        "Blood Moon": {
+          "early": [0,null,0],
+          "late": [774,15.116,282]
+        },
+        "Martyr": {
+          "early": [1029,14.14,183],
+          "late": [1359,21.634,419]
+        },
+        "Blood Altar": {
+          "early": [0,null,0],
+          "late": [2373,14.117,760]
+        },
+        "Necromancer": {
+          "early": [0,null,0],
+          "late": [701,3.281,138]
+        },
+        "Bonecaller": {
+          "early": [1530,23.595,459],
+          "late": [1722,11.324,436]
+        },
+        "Soul Furnace": {
+          "early": [0,null,0],
+          "late": [773,3.558,174]
+        },
+        "Lich": {
+          "early": [0,null,0],
+          "late": [453,9.051,120]
+        },
+        "Venom Vial": {
+          "early": [2840,30.246,1116],
+          "late": [3233,15.311,974]
+        },
+        "Mandrake": {
+          "early": [2890,24.567,819],
+          "late": [3479,12.317,590]
+        },
+        "Alchemist": {
+          "early": [0,null,0],
+          "late": [1580,-6.361,397]
+        },
+        "Druid": {
+          "early": [0,null,0],
+          "late": [664,6.852,82]
+        },
+        "Ancient Oak": {
+          "early": [0,null,0],
+          "late": [2218,10.775,320]
+        },
+        "World Tree": {
+          "early": [0,null,0],
+          "late": [852,3.932,240]
+        },
+        "Stargazer": {
+          "early": [2405,8.025,396],
+          "late": [2683,5.05,515]
+        },
+        "Illusionist": {
+          "early": [0,null,0],
+          "late": [534,-0.375,51]
+        },
+        "Trickster": {
+          "early": [0,null,0],
+          "late": [260,-5.192,37]
+        },
+        "Archmage": {
+          "early": [0,null,0],
+          "late": [260,-5.962,58]
+        },
+        "Arcane Bolts": {
+          "early": [2635,24.288,746],
+          "late": [2990,14.214,605]
+        },
+        "Archivist": {
+          "early": [0,null,0],
+          "late": [1177,0.127,226]
+        },
+        "Witch": {
+          "early": [0,null,0],
+          "late": [793,-5.549,168]
+        },
+        "Reckoning": {
+          "early": [0,null,0],
+          "late": [147,-9.184,30]
+        },
+        "Banshee": {
+          "early": [0,null,0],
+          "late": [122,1.639,25]
+        },
+        "Blight": {
+          "early": [0,null,0],
+          "late": [805,-0.559,255]
+        },
+        "Guardian Angel": {
+          "early": [0,null,0],
+          "late": [1923,11.778,581]
+        },
+        "Ragnarok": {
+          "early": [0,null,0],
+          "late": [1042,-2.111,313]
+        },
+        "Time Spiral": {
+          "early": [0,null,0],
+          "late": [240,-1.25,19]
+        },
+        "Eternal Spring": {
+          "early": [0,null,0],
+          "late": [1897,5.219,491]
+        },
+        "Gatekeeper": {
+          "early": [0,null,0],
+          "late": [520,6.538,126]
+        },
+        "Battering Ram": {
+          "early": [0,null,0],
+          "late": [3504,8.704,536]
+        },
+        "Death Choir": {
+          "early": [0,null,0],
+          "late": [295,25.254,148]
+        },
+        "Grave Pact": {
+          "early": [0,null,0],
+          "late": [2305,-3.579,800]
+        },
+        "Jester": {
+          "early": [0,null,0],
+          "late": [472,-3.708,41]
+        },
+        "Riposte": {
+          "early": [0,null,0],
+          "late": [4597,17.272,1360]
+        },
+        "Rustcap": {
+          "early": [0,null,0],
+          "late": [2106,3.324,297]
+        },
+        "Sanctuary": {
+          "early": [0,null,0],
+          "late": [598,3.93,140]
+        },
+        "Hellfire": {
+          "early": [0,null,0],
+          "late": [1179,1.527,187]
+        },
+        "Briar Queen": {
+          "early": [0,null,0],
+          "late": [1694,4.841,465]
+        },
+        "Mimic": {
+          "early": [0,null,0],
+          "late": [285,-0.351,44]
+        },
+        "Sun Mirror": {
+          "early": [0,null,0],
+          "late": [235,15.532,66]
+        },
+        "Pale Rider": {
+          "early": [0,null,0],
+          "late": [866,-4.215,177]
+        }
+      },
+      "byBuild": {
+        "Flex": {
+          "runs": 2000,
+          "reached": 784,
+          "clears": 524,
+          "income": 0,
+          "buys": 44373,
+          "schoolPicks": 0,
+          "rerolls": 13130,
+          "attempts": 1056,
+          "earlyWDL": [1821,364,1815],
+          "lateWDL": [5527,1555,5084],
+          "vs": {
+            "Flex": [1178,404,1184],
+            "Solar": [1308,230,1192],
+            "Crimson": [1195,457,1373],
+            "Violet": [1158,357,1278],
+            "Emerald": [1239,293,1272],
+            "Cobalt": [1270,178,600]
+          }
+        },
+        "Solar": {
+          "runs": 2000,
+          "reached": 609,
+          "clears": 279,
+          "income": 0,
+          "buys": 37721,
+          "schoolPicks": 14457,
+          "rerolls": 0,
+          "attempts": 845,
+          "earlyWDL": [1976,478,1546],
+          "lateWDL": [5167,770,5879],
+          "vs": {
+            "Flex": [1116,219,1355],
+            "Solar": [1198,208,1276],
+            "Crimson": [1148,315,1454],
+            "Violet": [1263,224,1256],
+            "Emerald": [1016,150,1558],
+            "Cobalt": [1402,132,526]
+          }
+        },
+        "Crimson": {
+          "runs": 2000,
+          "reached": 1037,
+          "clears": 731,
+          "income": 0,
+          "buys": 46530,
+          "schoolPicks": 24888,
+          "rerolls": 13060,
+          "attempts": 1382,
+          "earlyWDL": [1974,357,1669],
+          "lateWDL": [6491,2135,4645],
+          "vs": {
+            "Flex": [1392,428,1128],
+            "Solar": [1482,289,1116],
+            "Crimson": [1248,855,1209],
+            "Violet": [1341,430,1235],
+            "Emerald": [1600,311,1083],
+            "Cobalt": [1402,179,543]
+          }
+        },
+        "Violet": {
+          "runs": 2000,
+          "reached": 849,
+          "clears": 540,
+          "income": 0,
+          "buys": 49341,
+          "schoolPicks": 24917,
+          "rerolls": 17193,
+          "attempts": 1119,
+          "earlyWDL": [1703,309,1988],
+          "lateWDL": [5955,1486,4938],
+          "vs": {
+            "Flex": [1286,362,1154],
+            "Solar": [1247,196,1339],
+            "Crimson": [1262,441,1330],
+            "Violet": [1270,374,1185],
+            "Emerald": [1287,266,1314],
+            "Cobalt": [1306,156,604]
+          }
+        },
+        "Emerald": {
+          "runs": 2000,
+          "reached": 801,
+          "clears": 523,
+          "income": 0,
+          "buys": 47267,
+          "schoolPicks": 28164,
+          "rerolls": 17434,
+          "attempts": 1040,
+          "earlyWDL": [2095,314,1591],
+          "lateWDL": [5800,1148,5428],
+          "vs": {
+            "Flex": [1278,292,1193],
+            "Solar": [1565,161,1045],
+            "Crimson": [1196,308,1591],
+            "Violet": [1275,269,1283],
+            "Emerald": [1236,278,1325],
+            "Cobalt": [1345,154,582]
+          }
+        },
+        "Cobalt": {
+          "runs": 2000,
+          "reached": 162,
+          "clears": 85,
+          "income": 0,
+          "buys": 37906,
+          "schoolPicks": 18261,
+          "rerolls": 11390,
+          "attempts": 204,
+          "earlyWDL": [1375,338,2287],
+          "lateWDL": [2305,617,5571],
+          "vs": {
+            "Flex": [608,172,1308],
+            "Solar": [521,135,1493],
+            "Crimson": [548,199,1460],
+            "Violet": [632,168,1327],
+            "Emerald": [559,125,1454],
+            "Cobalt": [812,156,816]
+          }
+        },
+        "Spacing": {
+          "runs": 2000,
+          "reached": 115,
+          "clears": 61,
+          "income": 0,
+          "buys": 35886,
+          "schoolPicks": 18723,
+          "rerolls": 13556,
+          "attempts": 144,
+          "earlyWDL": [1371,348,2281],
+          "lateWDL": [2045,562,5632],
+          "vs": {
+            "Flex": [571,161,1309],
+            "Solar": [482,122,1497],
+            "Crimson": [493,155,1532],
+            "Violet": [553,169,1342],
+            "Emerald": [510,146,1410],
+            "Cobalt": [807,157,823]
+          }
+        }
+      },
+      "examples": {
+        "longest": {
+          "seed": 600,
+          "build": "Spacing",
+          "round": 9,
+          "visit": 9
+        },
+        "ivTriple": {
+          "seed": 1,
+          "build": "Flex",
+          "round": 8,
+          "visit": 8
+        },
+        "moon": {
+          "seed": 4,
+          "round": 9
+        },
+        "guard": {
+          "seed": 7,
+          "build": "Cobalt",
+          "round": 9,
+          "visit": 9
+        },
+        "sanctuary": {
+          "seed": 99,
+          "round": 7
+        }
+      },
+      "counters": {
+        "sanctuary": {
+          "target": [4860,-6.872,596],
+          "other": [3140,-11.099,521]
+        },
+        "moon": {
+          "target": [6539,30.196,2496],
+          "other": [1461,1.027,27]
+        }
+      },
+      "reachPct": 31.121,
+      "clearPct": 19.593,
+      "drawPct": 10.1
+    }
+  }
+}
