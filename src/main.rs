@@ -33,7 +33,7 @@ use bevy::{
 };
 
 use card_ui::CardArtEngine;
-use forge_ui::{handle_forge_input, setup_forge_ui, update_forge_ui};
+use forge_ui::{setup_forge_ui, update_forge_ui};
 use grid_tabletop::{
     BlackletterWalkConfig, DEFAULT_TABLETOP_SEED, GridTabletopPlugin, GridWalkConfig,
     OpeningWalkConfig, TabletopSeed,
@@ -53,6 +53,7 @@ fn parse_cli() -> CliConfig {
     let mut grid_walk_dir: Option<PathBuf> = None;
     let mut playback_focus = false;
     let mut opening_walk_dir: Option<PathBuf> = None;
+    let mut showcase = false;
     let mut blackletter_walk_dir: Option<PathBuf> = None;
     let mut explicit_seed: Option<u64> = None;
     let mut window_size: Option<(u32, u32)> = None;
@@ -70,7 +71,8 @@ fn parse_cli() -> CliConfig {
             "--opening-walk" => {
                 opening_walk_dir = args.next().map(PathBuf::from);
             }
-            "--blackletter-walk" => {
+            "--blackletter-walk" | "--blackletter-showcase" => {
+                showcase = arg == "--blackletter-showcase";
                 blackletter_walk_dir = args.next().map(PathBuf::from);
             }
             "--seed" => {
@@ -105,6 +107,7 @@ fn parse_cli() -> CliConfig {
             seed: opening_seed,
         }),
         blackletter_walk: blackletter_walk_dir.map(|output_dir| BlackletterWalkConfig {
+            showcase,
             output_dir,
             seed: opening_seed,
         }),
@@ -148,8 +151,17 @@ fn main() {
     ))
     .insert_resource(ClearColor(Color::srgb(0.004, 0.004, 0.020)))
     .insert_resource(CardArtEngine::load_default())
-    .add_systems(Startup, setup_forge_ui.after(grid_tabletop::setup_grid_tabletop))
-    .add_systems(Update, (handle_forge_input, update_forge_ui, manual_screenshot));
+    .add_systems(
+        Startup,
+        setup_forge_ui.after(grid_tabletop::setup_grid_tabletop),
+    )
+    .add_systems(
+        Update,
+        (
+            update_forge_ui.after(forge_ui::handle_forge_input),
+            manual_screenshot,
+        ),
+    );
 
     if let Some(s) = seed {
         app.insert_resource(TabletopSeed(s));

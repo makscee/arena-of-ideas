@@ -298,6 +298,10 @@ pub fn exchange_event(catalog: &GridCatalog, ev: &ResolvedEvent, champion: bool)
         ShieldSpent { amount } => format!("Spent {amount} Shield"),
         PoisonApplied { effective, .. } => format!("+{effective} Poison to {target}"),
         PoisonTicked { hp_lost, .. } => format!("Poison cost {target} {hp_lost} HP"),
+        ActionFailed {
+            action: ActionFailKind::BreakWard,
+            reason: FailReason::NoWardPresent,
+        } => "No Ward to break".into(),
         ActionBlocked { action, reason } => {
             let why = match reason {
                 BlockReason::MirrorTrap => "Trap",

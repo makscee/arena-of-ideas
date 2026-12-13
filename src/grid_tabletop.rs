@@ -8,7 +8,9 @@
 //!   - [`crate::blackletter_shop`] (`42.1% | 15.8% | 42.1%` Shop & Champion preview, whole-shop Freeze)
 //!   - [`crate::blackletter_battle`] (`39% | 22% | 39%` Battle, data-driven Vitals, Astrolabe spine, Modals)
 //!   - [`crate::blackletter_log`] (`.book` Battle Log overlay bounded by `reached_frame_idx`)
-//! - Deterministic CLI walk drivers: `--blackletter-walk`, `--grid-walk`, `--playback-walk`, `--opening-walk`.
+//! - Deterministic CLI walk drivers: `--blackletter-walk`, `--blackletter-showcase`, `--grid-walk`, `--playback-walk`, `--opening-walk`.
+
+mod showcase;
 
 use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
@@ -43,7 +45,7 @@ use crate::{
         battle_spotlight_center, battle_vitals_center, spawn_battle_shell, sync_battle_hud,
     },
     blackletter_log::{
-        BattleLogBodyRoot, BattleLogModalRoot, LOG_ROWS_PER_PAGE, LogArt, LogIcons,
+        BattleIcons, BattleLogBodyRoot, BattleLogModalRoot, LOG_ROWS_PER_PAGE, LogArt,
         build_battle_log_rows, focus_log, spawn_battle_log_modal, sync_battle_log_modal,
     },
     blackletter_shop::{
@@ -132,6 +134,7 @@ pub struct OpeningWalkConfig {
 
 #[derive(Resource, Debug, Clone)]
 pub struct BlackletterWalkConfig {
+    pub showcase: bool,
     pub output_dir: PathBuf,
     pub seed: u64,
 }
@@ -146,16 +149,23 @@ impl Plugin for GridTabletopPlugin {
                 fit_grid_stage,
                 drive_grid_walk.run_if(resource_exists::<GridWalkRunner>),
                 drive_opening_walk.run_if(resource_exists::<OpeningWalkRunner>),
+                showcase::drive.run_if(resource_exists::<showcase::Runner>),
                 drive_blackletter_walk.run_if(resource_exists::<BlackletterWalkRunner>),
-                handle_grid_buttons,
-                handle_grid_keyboard,
-                handle_pointer_interaction,
-                tick_autoplay_and_flips,
+                (
+                    handle_grid_buttons,
+                    handle_grid_keyboard,
+                    handle_pointer_interaction,
+                    tick_autoplay_and_flips,
+                )
+                    .chain()
+                    .run_if(|forge: Res<crate::forge_ui::ForgeStudio>| !forge.open),
+                crate::forge_ui::handle_forge_input,
                 focus_log,
                 crate::blackletter_shop::animate_gild,
                 sync_grid_hud,
                 reconcile_grid_scene,
                 crate::blackletter_battle::animate_battle_hud,
+                crate::blackletter_battle::update_effect_tips,
             )
                 .chain(),
         );
@@ -197,6 +207,7 @@ struct ActiveFlipAnim {
     elapsed: f32,
     duration: f32,
     to_tex: Handle<Image>,
+    golden: bool,
     swapped: bool,
 }
 
@@ -553,6 +564,10 @@ impl GridTableState {
         })
     }
 
+    pub(crate) fn showing_backs(&self) -> bool {
+        self.flips.iter().any(|flip| !flip.swapped)
+    }
+
     fn toggle_log(&mut self) {
         self.full_log_open = !self.full_log_open;
         if self.full_log_open {
@@ -761,6 +776,7 @@ impl GridTextureCache {
 }
 
 #[derive(Component)]
+#[require(GridStage)]
 struct GridCardVisual {
     side: Option<Side>,
     slot: Option<usize>,
@@ -768,12 +784,14 @@ struct GridCardVisual {
 }
 
 #[derive(Component)]
+#[require(GridStage)]
 struct GridSocketVisual;
 
 #[derive(Component)]
-struct GridBeamVisual;
+pub(crate) struct GridBeamVisual;
 
 #[derive(Component)]
+#[require(GridStage)]
 struct DragGhostVisual;
 
 #[derive(Component)]
@@ -828,6 +846,9 @@ struct OpeningWalkRunner {
     run1_outcome: Option<BattleOutcome>,
     run1_has_tax: bool,
 }
+
+#[derive(Resource)]
+struct ShowcaseVitals(VitalsView);
 
 #[derive(Resource)]
 struct BlackletterWalkRunner {
@@ -1048,15 +1069,20 @@ fn beam_color(style: BeamStyle) -> Color {
     }
 }
 
+// Slot centers lie on the name strip. Keep the beam and impact marker on the art.
+fn portrait_center(center: Vec2) -> Vec2 {
+    center - Vec2::Y * BATTLE_CARD_H * 0.24
+}
+
 fn beam_origin_pos(frame: &BattleFrame, side: Side, slot: Option<usize>) -> Vec2 {
     if let Some(sl) = slot {
         let is_spotlight = frame.actors[side.idx()]
             .as_ref()
             .is_some_and(|a| a.slot == sl);
         if is_spotlight {
-            battle_spotlight_center(side, sl)
+            portrait_center(battle_spotlight_center(side, sl))
         } else {
-            battle_grid_slot_center(side, sl)
+            portrait_center(battle_grid_slot_center(side, sl))
         }
     } else {
         battle_vitals_center(side)
@@ -1066,7 +1092,9 @@ fn beam_origin_pos(frame: &BattleFrame, side: Side, slot: Option<usize>) -> Vec2
 fn beam_target_pos(target: &EventTarget) -> Vec2 {
     match target {
         EventTarget::Player(side) => battle_vitals_center(*side),
-        EventTarget::Slot { side, slot, .. } => battle_grid_slot_center(*side, *slot),
+        EventTarget::Slot { side, slot, .. } => {
+            portrait_center(battle_grid_slot_center(*side, *slot))
+        }
     }
 }
 
@@ -1212,16 +1240,24 @@ pub(crate) fn setup_grid_tabletop(
 
     if let Some(cfg) = blackletter_cfg {
         let _ = std::fs::create_dir_all(&cfg.output_dir);
-        commands.insert_resource(BlackletterWalkRunner {
-            output_dir: cfg.output_dir.clone(),
-            step: 0,
-            wait_frames: 16,
-            done_exit_frames: 0,
-            final_capture: None,
-            inspected_card: None,
-            inspected_effect: None,
-            rewound_target: 0,
-        });
+        if cfg.showcase {
+            commands.init_resource::<showcase::Runner>();
+            // Sample the turning backs at the same instant regardless of GPU load.
+            commands.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_secs_f64(1. / 60.),
+            ));
+        } else {
+            commands.insert_resource(BlackletterWalkRunner {
+                output_dir: cfg.output_dir.clone(),
+                step: 0,
+                wait_frames: 16,
+                done_exit_frames: 0,
+                final_capture: None,
+                inspected_card: None,
+                inspected_effect: None,
+                rewound_target: 0,
+            });
+        }
     } else if let Some(cfg) = walk_cfg {
         let _ = std::fs::create_dir_all(&cfg.output_dir);
         commands.insert_resource(GridWalkRunner {
@@ -1496,9 +1532,13 @@ fn handle_grid_keyboard(
     }
 
     if state.phase == TablePhase::Prep {
+        if keys.just_pressed(KeyCode::KeyF)
+            && keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
+        {
+            state.shop_action(GridButton::ToggleFreezeShop);
+        }
         for (key, action) in [
             (KeyCode::KeyR, GridButton::Reroll),
-            (KeyCode::KeyF, GridButton::ToggleFreezeShop),
             (KeyCode::KeyI, GridButton::InspectSelected),
             (KeyCode::KeyC, GridButton::ToggleChampion),
             (KeyCode::Enter, GridButton::Fight),
@@ -1703,6 +1743,11 @@ fn handle_pointer_interaction(
                 let picked = state.battle.as_ref().and_then(|trace| {
                     for side in [Side::You, Side::Enemy] {
                         for slot in 0..GRID_SLOTS {
+                            if state.flips.iter().any(|flip| {
+                                flip.side == side && flip.slot == slot && !flip.swapped
+                            }) {
+                                continue;
+                            }
                             if hit_rect(
                                 cursor,
                                 battle_grid_slot_center(side, slot),
@@ -1885,6 +1930,7 @@ fn tick_autoplay_and_flips(
                     && let Some(mat) = surface_mats.get_mut(&vis.mat_handle)
                 {
                     mat.face_texture = anim.to_tex.clone();
+                    mat.fx.y = if anim.golden { 1. } else { 0. };
                     anim.swapped = true;
                 }
             }
@@ -3113,7 +3159,8 @@ fn reconcile_grid_scene(
                                         && card.face == CardFaceState::Revealed
                                 });
 
-                            let initial_tex = if flipped_now && is_active && !state.verdict_open {
+                            let flipping = flipped_now && is_active && !state.verdict_open;
+                            let initial_tex = if flipping {
                                 if let Some(ft) = face_tex.clone() {
                                     new_flips.push(ActiveFlipAnim {
                                         side,
@@ -3121,6 +3168,7 @@ fn reconcile_grid_scene(
                                         elapsed: 0.0,
                                         duration: 0.24,
                                         to_tex: ft,
+                                        golden: card.golden,
                                         swapped: false,
                                     });
                                 }
@@ -3156,7 +3204,8 @@ fn reconcile_grid_scene(
                                 (BATTLE_CARD_W * scale, REST_Z, 0.0, 0.0, 0.0)
                             };
                             let golden_fx =
-                                if card.face == CardFaceState::Revealed && card.golden {
+                                if !flipping && card.face == CardFaceState::Revealed && card.golden
+                                {
                                     1.0
                                 } else {
                                     0.0
@@ -3539,7 +3588,8 @@ fn sync_grid_hud(
     mut bodies: HudBodyRoots,
     mut art: ResMut<CardArtEngine>,
     mut images: ResMut<Assets<Image>>,
-    mut icons: Local<LogIcons>,
+    icons: Local<BattleIcons>,
+    showcase: Option<Res<ShowcaseVitals>>,
     mut cache: ResMut<GridTextureCache>,
 ) {
     // Rebuild only on user actions or a new frame, never on an autoplay timer tick.
@@ -3614,6 +3664,8 @@ fn sync_grid_hud(
             &mut commands,
             &state,
             &fonts,
+            &icons,
+            showcase.as_deref().map(|fixture| &fixture.0),
             &mut battle_shell,
             &mut detail_modal,
             &mut recall_overlay,
@@ -3667,7 +3719,7 @@ fn sync_grid_hud(
             LogArt {
                 engine: &mut art,
                 images: &mut images,
-                icons: &mut icons,
+                icons: &icons,
             },
         );
     }

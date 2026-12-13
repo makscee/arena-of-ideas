@@ -99,6 +99,7 @@ fn rules(rgba: &mut [u8], fonts: &FontPack, text: &str) -> RichTextLayout {
         }
     }
     let mut size = 66.0_f32;
+    let mut limit = 3;
     let mut breaks = Vec::new();
     loop {
         breaks.clear();
@@ -112,11 +113,16 @@ fn rules(rgba: &mut [u8], fonts: &FontPack, text: &str) -> RichTextLayout {
             fits &= width * size <= MAX_WIDTH;
             line += width + space;
         }
-        let limit = if size > 48. { 3 } else { 4 };
         if fits && breaks.len() < limit {
             break;
         }
         size *= 0.97;
+        // Don't carry the reduced three-line size into a four-line box.
+        // Four lines at full size still fit below the name (66 × 3.85 < 260).
+        if limit == 3 && size < 55. {
+            limit = 4;
+            size = 66.;
+        }
     }
     breaks.push(words.len());
     let mut lines = Vec::new();

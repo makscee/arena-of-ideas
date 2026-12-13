@@ -1072,7 +1072,7 @@ pub fn setup_forge_ui(
                                                 ..default()
                                             })
                                             .with_children(|bot| {
-                                                // Real 640x896 game card preview (clickable to zoom up close!)
+                                                // Blackletter game card preview (clickable to zoom up close!)
                                                 bot.spawn((
                                                     Button,
                                                     ForgeBtn::ToggleCardZoom,
@@ -1095,7 +1095,7 @@ pub fn setup_forge_ui(
                                                         ImageNode::new(card_img.clone()),
                                                         Node {
                                                             width: Val::Px(224.0),
-                                                            height: Val::Px(314.0),
+                                                            aspect_ratio: Some(CARD_W as f32 / CARD_H as f32),
                                                             ..default()
                                                         },
                                                     ));
@@ -1612,7 +1612,9 @@ pub fn handle_forge_input(
     lamp_q: Query<(&Interaction, &UiGlobalTransform, &ComputedNode), With<ForgeLampPad>>,
     sliders_q: Query<(&Interaction, &ForgeSlider, &UiGlobalTransform, &ComputedNode)>,
 ) {
-    if keys.just_pressed(KeyCode::KeyF) {
+    if keys.just_pressed(KeyCode::KeyF)
+        && !keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
+    {
         if forge.open {
             let id = card_recipe_key(forge.active_card()).to_string();
             if art.forge_catalog.cards.contains_key(&id) {
@@ -2130,7 +2132,7 @@ pub fn update_forge_ui(
             *vis = want;
         }
     }
-    if let Ok(mut svis) = stage_vis.single_mut() {
+    for mut svis in &mut stage_vis {
         let want = if show_3d {
             Visibility::Hidden
         } else {
