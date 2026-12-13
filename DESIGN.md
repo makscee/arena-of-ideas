@@ -342,7 +342,7 @@ Run `cargo run -- --blackletter-walk DIR --window 1920x1080` for the shop throug
 
 ## 4×3 directional chains and Infuse (2026-12-14, [games#67](https://github.com/makscee/games/issues/67))
 
-This is the agreed direction for the next prototype. The playable build still uses the 3×3 sweep described above.
+This is the agreed direction for the next prototype. The playable build still uses the 3×3 sweep described above. See the [starter set handoff](STARTER_SET.md) for the planning brief, open questions and draft cards.
 
 ### Building the board
 
