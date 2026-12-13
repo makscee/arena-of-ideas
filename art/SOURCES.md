@@ -1,10 +1,10 @@
 # Portrait Source Registry (Deduplication Ledger)
 
-**MANDATORY:** Every thread sourcing prints for a card MUST read this file **before** downloading or selecting any historical print. **Never reuse a print already claimed by a shipped card** — every card in the 38-card roster must come from a distinct historical artwork. Whenever a new portrait (or banked plate) merges in Stage 3, update this table in the same PR.
+**MANDATORY:** Every thread sourcing prints for a card MUST read this file **before** downloading or selecting any historical print. **Never reuse a print already claimed by a shipped card** — every card across rosters must come from a distinct historical artwork. Whenever a new portrait (or banked plate) merges in Stage 3, update this table in the same PR.
 
 ---
 
-## Shipped Portraits (28 / 38)
+## Claimed portraits
 
 | Card | Color / Kind | Method | Historical Source (DO NOT REUSE) | PR |
 |---|---|---|---|---|
@@ -31,6 +31,7 @@
 | `thorns` | Emerald · Lane Aura | Single-Seed | **Karl Blossfeldt** — *Acanthus mollis* (photogravure, *Urformen der Kunst*, 1928) | #898 |
 | `cultist` | Violet · Base | Single-Seed | **Rembrandt van Rijn** — *Saint Jerome in a Dark Chamber* (etching, 1642, MET DP814595) | #902 |
 | `reaper` | Violet · Base | 0%-AI | **Alfred Rethel** — *Der Tod als Erwürger* (*Death as Strangler*, wood-engraving, 1851, Cleveland 1939.620) | #899 |
+| `pale_rider` | Violet · 50 | Print crop, shadows lifted | **Gustave Doré** — [*Death on the Pale Horse*](https://commons.wikimedia.org/wiki/File:Gustave_Dore_-_Death_on_the_Pale_Horse_resized.png) (public domain, 1865 per Commons, 1866 in the bank). From `dore_pale_horse.png`, no generative edits. | [games#64](https://github.com/makscee/games/issues/64) |
 | `necromancer` | Violet · Base | Legacy Forge | Early Forge plate | #885 |
 | `vampire` | Violet · Base | Legacy Forge *(locked — Maks loves it)* | Early Forge plate (keep untouched) | #891 |
 | `skeleton` | Violet · Token | Legacy Forge | Early Forge plate | #885 |
@@ -41,14 +42,13 @@
 
 ## Banked Unused Plates (`art/refs/bank/` — Available to Claim)
 
-Once a banked plate is shipped onto a card, move its entry up to **Shipped Portraits** and remove it from `art/refs/bank/` (or mark it claimed).
+Once a banked plate is shipped onto a card, move its entry up to **Claimed portraits** and remove it from `art/refs/bank/` (or mark it claimed).
 
 | Bank File | Historical Source | Suggested Fit |
 |---|---|---|
 | `beardsley_disc_caster.png` | **Aubrey Beardsley** — *The Peacock Skirt* / monochrome ink plate | Cobalt / Violet / Fusion |
 | `clarke_ligeia_halo.png` | **Harry Clarke** — *Ligeia* (Poe *Tales of Mystery and Imagination*, 1919) | Violet / Soulwarden / Fusion |
 | `clarke_masked_conjurer.png` | **Harry Clarke** — masked figure ink plate (*Faust* / Poe) | Cobalt / Runeguard / Battle Mage |
-| `dore_pale_horse.png` | **Gustave Doré** — *Death on the Pale Horse* (1866) | Doombringer / Vanguard / Paladin |
 | `kittelsen_moss_colossus.png` | **Theodor Kittelsen** — *Skogtroll* (1906) | Grovekeeper / Emerald Fusion |
 | `kittelsen_pesta_stairs.png` | **Theodor Kittelsen** — *Pesta on the Stairs* (1894–1896) | Plague Drake / Cultist / Violet |
 | `rethel_death_bell.png` | **Alfred Rethel** — *Der Tod als Freund* (1851, Cleveland CC0) | Lich / Doombringer / Soulwarden |
