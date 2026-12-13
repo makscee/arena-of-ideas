@@ -13,13 +13,235 @@
 use crate::grid_cards::GridCatalog;
 use crate::grid_combat::{
     ActionFailKind, BattleFrame, BattleOutcome, BattleTrace, BeatOrigin, BlockReason,
-    CardFaceState, CardUid, EventTarget, FailReason, FrameKind, GRID_SLOTS, HostileActionKind,
+    CardFaceState, CardUid, CombatCard, MAX_HP, PlayerVitals, EventTarget, FailReason, FrameKind, GRID_SLOTS, HostileActionKind,
     QueueCancelReason, ReflectKind, ResolvedEvent, ResolvedEventKind, Side, slot_name,
 };
 use crate::grid_run::{
     GridRunState, MAX_GOLD_CARRYOVER, MAX_ROUNDS, R8_MAX_ATTEMPTS, R8_MAX_DRAW_REPLAYS,
     R8_RETRY_STIPEND, base_allowance,
 };
+
+/// A single ordered registry drives the compact rows, expanded list, and history.
+/// Unimplemented counters stay at zero until combat owns a corresponding field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusEffectKind {
+    Shield,
+    Regeneration,
+    Mana,
+    Reflect,
+    Poison,
+    Weakness,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusEffectGroup {
+    Buff,
+    Debuff,
+}
+
+impl StatusEffectGroup {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Buff => "Buffs",
+            Self::Debuff => "Debuffs",
+        }
+    }
+}
+
+impl StatusEffectKind {
+    pub const ALL: [Self; 6] = [
+        Self::Shield, Self::Regeneration, Self::Mana, Self::Reflect, Self::Poison, Self::Weakness,
+    ];
+
+    pub fn group(self) -> StatusEffectGroup {
+        match self {
+            Self::Shield | Self::Regeneration | Self::Mana | Self::Reflect => StatusEffectGroup::Buff,
+            Self::Poison | Self::Weakness => StatusEffectGroup::Debuff,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Shield => "Shield",
+            Self::Regeneration => "Regeneration",
+            Self::Mana => "Mana",
+            Self::Reflect => "Reflect",
+            Self::Poison => "Poison",
+            Self::Weakness => "Weakness",
+        }
+    }
+
+    pub fn description(self) -> String {
+        match self {
+            Self::Shield => "Absorbs direct damage before it reaches HP. Poison bypasses Shield.".into(),
+            Self::Regeneration => "Restores HP over time, up to maximum HP.".into(),
+            Self::Mana => "Stored power for effects that spend Mana.".into(),
+            Self::Reflect => format!("Returns half (rounded up) or all of the next hit of {} or more damage. You still take the hit.", crate::grid_combat::REFLECT_THRESHOLD),
+            Self::Poison => "Deals its count directly to HP on a normal reveal or re-flip and once at battle end. Normally halves after each tick, rounding down.".into(),
+            Self::Weakness => "Reduces damage dealt.".into(),
+        }
+    }
+
+    pub fn read(self, v: &PlayerVitals) -> StatusEffectEntry {
+        let value = match self {
+            Self::Shield => v.shield,
+            Self::Poison => v.poison,
+            Self::Reflect => match v.reflect {
+                None => 0,
+                Some(ReflectKind::Half) => 1,
+                Some(ReflectKind::Full) => 2,
+            },
+            Self::Regeneration | Self::Mana | Self::Weakness => 0,
+        };
+        StatusEffectEntry { kind: self, value }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatusEffectEntry {
+    pub kind: StatusEffectKind,
+    pub value: i32,
+}
+
+impl StatusEffectEntry {
+    pub fn display_value(self) -> String {
+        match (self.kind, self.value) {
+            (StatusEffectKind::Reflect, 1) => "½".into(),
+            (StatusEffectKind::Reflect, 2) => "Full".into(),
+            _ => self.value.to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VitalsView {
+    pub hp: i32,
+    pub max_hp: i32,
+    pub hp_delta: i32,
+    pub effects: Vec<StatusEffectEntry>,
+}
+
+impl VitalsView {
+    pub fn from_frame(frame: &BattleFrame, previous: Option<&BattleFrame>, side: Side) -> Self {
+        let v = &frame.vitals[side.idx()];
+        let hp_delta = match frame.kind {
+            FrameKind::Commit | FrameKind::FinalPoison => previous.map_or(0, |p| v.hp - p.vitals[side.idx()].hp),
+            _ => 0,
+        };
+        let effects = StatusEffectKind::ALL.into_iter().map(|k| k.read(v)).filter(|e| e.value > 0).collect();
+        Self { hp: v.hp, max_hp: MAX_HP, hp_delta, effects }
+    }
+
+    pub fn fraction(&self) -> f32 {
+        (self.hp as f32 / self.max_hp.max(1) as f32).clamp(0.0, 1.0)
+    }
+
+    pub fn group(&self, group: StatusEffectGroup) -> impl Iterator<Item = StatusEffectEntry> + '_ {
+        self.effects.iter().copied().filter(move |e| e.kind.group() == group && e.value > 0)
+    }
+
+    pub fn compact(&self, group: StatusEffectGroup) -> (Vec<StatusEffectEntry>, usize) {
+        let mut entries: Vec<_> = self.group(group).collect();
+        let hidden = if entries.len() > 3 { entries.len() - 2 } else { 0 };
+        entries.truncate(entries.len() - hidden);
+        (entries, hidden)
+    }
+
+    /// Dedicated gallery fixture. Never called by the live frame adapter.
+    pub fn crowded_for_capture(mut self) -> Self {
+        self.effects = StatusEffectKind::ALL.into_iter().map(|kind| StatusEffectEntry { kind, value: 1 }).collect();
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffectHistoryPoint {
+    pub frame_index: usize,
+    pub label: String,
+    pub effect: StatusEffectEntry,
+}
+
+pub fn effect_history(trace: &BattleTrace, cursor: usize, side: Side, kind: StatusEffectKind) -> Vec<EffectHistoryPoint> {
+    trace.frames.iter().take(cursor.saturating_add(1)).filter_map(|frame| {
+        let label = match frame.kind {
+            FrameKind::Preview => return None,
+            FrameKind::Start => "Start".into(),
+            FrameKind::Commit => format!("#{}", frame.pair_number),
+            FrameKind::FinalPoison => "End".into(),
+        };
+        Some(EffectHistoryPoint { frame_index: frame.index, label, effect: kind.read(&frame.vitals[side.idx()]) })
+    }).collect()
+}
+
+/// Match the pre-fight slot by UID, even for two identical cards that changed places.
+/// A summoned card must never inherit the stack formerly occupying its slot.
+pub fn revealed_copies(start: &BattleFrame, lineup: &[Option<OriginalLineupCard>; GRID_SLOTS], card: &CombatCard) -> Option<u8> {
+    if card.face != CardFaceState::Revealed { return None; }
+    if card.golden { return Some(3); }
+    let original = start.grids[Side::You.idx()].iter().position(|c| c.as_ref().is_some_and(|c| c.uid == card.uid))
+        .and_then(|slot| lineup[slot].as_ref());
+    Some(original.map_or(1, |c| c.copies.clamp(1, 2)))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExchangeSide {
+    pub title: String,
+    pub repeat: &'static str,
+    pub detail: String,
+    pub waiting: bool,
+}
+
+/// A vacancy has no actor on either side. A one-sided reveal leaves the other side waiting.
+/// The engine skips vacant sweep positions, so never infer a slot from the pair number.
+pub fn exchange_side(catalog: &GridCatalog, frame: &BattleFrame, side: Side, champion: bool) -> ExchangeSide {
+    let i = side.idx();
+    let actor = frame.actors[i].as_ref();
+    let mut result = ExchangeSide { title: String::new(), repeat: "", detail: String::new(), waiting: false };
+    match frame.kind {
+        FrameKind::Start => {
+            result.title = format!("{} HP", frame.vitals[i].hp);
+            result.detail = "All cards face down".into();
+        }
+        FrameKind::FinalPoison => {
+            result.title = "Final Poison".into();
+            result.detail = frame.events.iter().find_map(|e| match e.kind {
+                ResolvedEventKind::PoisonTicked { hp_lost, .. } if e.target == EventTarget::Player(side) => Some(format!("Poison dealt {hp_lost} damage")),
+                _ => None,
+            }).unwrap_or_else(|| "No Poison damage".into());
+        }
+        FrameKind::Preview | FrameKind::Commit => {
+            if let Some(a) = actor {
+                result.title = card_display_name(catalog, &a.card_id, a.golden);
+                result.repeat = match frame.origin {
+                    BeatOrigin::Echo => " · Echo",
+                    BeatOrigin::Rewind => " · Re-flip",
+                    _ => "",
+                };
+            } else {
+                result.waiting = true;
+                result.title = if frame.actors.iter().all(Option::is_none) { "✧" } else { "—" }.into();
+            }
+            if frame.kind == FrameKind::Preview {
+                result.detail = frame.pending_intents[i].join(" · ");
+            } else {
+                let mut events = frame.events.iter().filter(|e| e.source.side == side);
+                let mut lines: Vec<_> = events.by_ref().take(2).map(|ev| {
+                    let full = format_event(catalog, ev, champion);
+                    if actor.is_some_and(|a| Some(a.uid) == ev.source.uid) {
+                        full.strip_prefix(&format!("{} ", format_source_label(catalog, ev, champion))).unwrap_or(&full).to_owned()
+                    } else { full }
+                }).collect();
+                let more = events.count();
+                if more > 0 { lines.push(format!("+{more} in Battle log")); }
+                result.detail = lines.join(" ");
+            }
+            if result.detail.is_empty() {
+                result.detail = if result.waiting { "No reveal" } else if frame.kind == FrameKind::Preview { "Pending" } else { "No effect" }.into();
+            }
+        }
+    }
+    result
+}
 
 // ---------------------------------------------------------------------------
 // Human Language Formatters
@@ -1028,47 +1250,14 @@ pub fn inspect_card_in_battle(
     is_champion: bool,
 ) -> Option<CardBattleRecord> {
     let frame = trace.frames.get(cursor)?;
-    let (uid, card_id, golden, mut status_tags) =
-        if let Some(card) = &frame.grids[side.idx()][slot] {
-            if card.face == CardFaceState::Revealed {
-                let mut tags = Vec::new();
-                if card.warded {
-                    tags.push("Warded".to_string());
-                }
-                if card.sealed {
-                    tags.push("Sealed".to_string());
-                }
-                (card.uid, card.card_id.clone(), card.golden, tags)
-            } else if let Some(act) = &frame.actors[side.idx()]
-                && act.slot == slot
-                && act.uid == card.uid
-            {
-                // E.g. Golden Mirror Trap that just re-hid on this Commit beat: its reveal just happened!
-                let mut tags = vec!["Re-hid face-down".to_string()];
-                if card.warded {
-                    tags.push("Warded".to_string());
-                }
-                if card.sealed {
-                    tags.push("Sealed".to_string());
-                }
-                (act.uid, act.card_id.clone(), act.golden, tags)
-            } else {
-                return None;
-            }
-        } else if let Some(act) = &frame.actors[side.idx()]
-            && act.slot == slot
-        {
-            // Active card destroyed or swapped out on this Commit frame.
-            (
-                act.uid,
-                act.card_id.clone(),
-                act.golden,
-                vec!["Left slot this beat".to_string()],
-            )
-        } else {
-            return None;
-        };
-
+    let card = frame.grids[side.idx()].get(slot)?.as_ref()?;
+    if card.face != CardFaceState::Revealed {
+        return None;
+    }
+    let (uid, card_id, golden) = (card.uid, card.card_id.clone(), card.golden);
+    let mut status_tags = Vec::new();
+    if card.warded { status_tags.push("Warded".to_string()); }
+    if card.sealed { status_tags.push("Sealed".to_string()); }
     if status_tags.is_empty() {
         status_tags.push("Revealed".to_string());
     }
@@ -1206,6 +1395,15 @@ pub struct BattleVerdict {
     pub next_action_label: String,
     pub next_action_detail: String,
     pub decisive_exchange: Option<DecisiveExchange>,
+}
+
+/// Only Continue may consume the trace. Skip and all replay navigation remain read-only.
+pub fn settle_once(run: &mut GridRunState, battle: &mut Option<BattleTrace>, settled: &mut bool) -> bool {
+    if *settled { return false; }
+    let Some(trace) = battle.take() else { return false; };
+    *settled = true;
+    run.finish_battle_to_next_shop(trace.outcome);
+    true
 }
 
 pub fn compute_verdict(
@@ -2026,5 +2224,126 @@ mod tests {
         let rendered = format_event(&cat, &ev, false);
         assert!(!rendered.contains("secret_boss_card"));
         assert!(rendered.contains("face-down card (#6)"));
+    }
+    #[test]
+    fn header_scales_and_compacts_only_positive_counters() {
+        use StatusEffectGroup::*;
+        use StatusEffectKind::*;
+        let cat = GridCatalog::starter();
+        let mut frame = simulate(&cat, &Default::default(), &Default::default()).frames.remove(0);
+        let mut view = VitalsView::from_frame(&frame, None, Side::You);
+        assert_eq!(view.max_hp, MAX_HP);
+        assert!(view.effects.is_empty());
+        for max in [25, 30] {
+            view.max_hp = max;
+            view.hp = max * 3 / 5;
+            assert!((view.fraction() - 0.6).abs() < 0.001);
+            view.hp = -1;
+            assert_eq!(view.fraction(), 0.0);
+            view.hp = max + 1;
+            assert_eq!(view.fraction(), 1.0);
+        }
+        let v = &mut frame.vitals[0];
+        v.shield = 4;
+        v.poison = 2;
+        v.reflect = Some(ReflectKind::Half);
+        for kind in [Regeneration, Mana, Weakness] { assert_eq!(kind.read(v).value, 0); }
+        assert_eq!(Reflect.read(v).display_value(), "½");
+        v.reflect = Some(ReflectKind::Full);
+        let live = VitalsView::from_frame(&frame, None, Side::You);
+        assert_eq!(live.compact(Buff).0[1].display_value(), "Full");
+        assert_eq!(live.compact(Debuff).0[0].kind, Poison);
+        assert_eq!(live.effects.len(), 3);
+        let mut gallery = live.crowded_for_capture();
+        assert_eq!(gallery.group(Buff).count(), 4);
+        let (shown, overflow) = gallery.compact(Buff);
+        assert_eq!((shown.len(), overflow), (2, 2));
+        gallery.effects[0].value = 0;
+        assert_eq!(gallery.compact(Buff).0.len(), 3);
+        assert_eq!(gallery.compact(Buff).1, 0);
+    }
+
+    #[test]
+    fn history_rewinds_to_commits_and_preview_never_applies_pending_changes() {
+        let cat = GridCatalog::starter();
+        let trace = simulate(&cat, &reproducer_player_board(), &champion_board_e694e2968());
+        for (cursor, frame) in trace.frames.iter().enumerate().rev() {
+            let history = effect_history(&trace, cursor, Side::Enemy, StatusEffectKind::Shield);
+            assert_eq!(history[0].label, "Start");
+            assert_eq!(history.len(), trace.frames[..=cursor].iter().filter(|f| f.kind != FrameKind::Preview).count());
+            for point in history {
+                assert!(point.frame_index <= cursor);
+                assert_eq!(point.effect.value, trace.frames[point.frame_index].vitals[1].shield);
+            }
+            if frame.kind == FrameKind::Preview {
+                let prev = &trace.frames[cursor - 1];
+                let view = VitalsView::from_frame(frame, Some(prev), Side::You);
+                assert_eq!((view.hp, view.hp_delta), (prev.vitals[0].hp, 0));
+                assert!(compute_resolved_beams(frame).is_empty());
+                assert_eq!(effect_history(&trace, cursor, Side::You, StatusEffectKind::Poison), effect_history(&trace, cursor - 1, Side::You, StatusEffectKind::Poison));
+            }
+        }
+    }
+
+    #[test]
+    fn sparse_one_sided_and_repeated_exchanges_use_actors_not_pair_numbers() {
+        let cat = GridCatalog::starter();
+        let mut board: GridBoardInput = Default::default();
+        board[8] = Some(GridSlotInput::base("pyromancer"));
+        let mut trace = simulate(&cat, &board, &Default::default());
+        let f = &mut trace.frames[1];
+        f.pair_number = 45;
+        let idle = exchange_side(&cat, f, Side::Enemy, false);
+        assert!(idle.waiting);
+        assert_eq!(idle.title, "—");
+        for (origin, tag) in [(BeatOrigin::Rewind, " · Re-flip"), (BeatOrigin::Echo, " · Echo")] {
+            f.origin = origin;
+            let act = exchange_side(&cat, f, Side::You, false);
+            assert_eq!(act.repeat, tag);
+            assert!(act.detail.contains("damage"));
+            assert_eq!(exchange_side(&cat, f, Side::Enemy, false).repeat, "");
+        }
+        f.actors = [None, None];
+        f.events.clear();
+        assert_eq!(exchange_side(&cat, f, Side::You, false).title, "✧");
+    }
+
+    #[test]
+    fn inspect_rejects_rehidden_actor_and_stacks_follow_identity() {
+        let cat = GridCatalog::starter();
+        let mut board: GridBoardInput = Default::default();
+        board[0] = Some(GridSlotInput::base("pyromancer"));
+        board[1] = board[0].clone();
+        let mut trace = simulate(&cat, &board, &Default::default());
+        let mut lineup: [Option<OriginalLineupCard>; GRID_SLOTS] = Default::default();
+        lineup[0] = Some(OriginalLineupCard { slot: 0, card_id: "pyromancer".into(), copies: 2, warded: false });
+        assert!(inspect_card_in_battle(&cat, &trace, 0, Side::You, 0, false).is_none());
+        assert!(inspect_card_in_battle(&cat, &trace, 1, Side::You, 0, false).is_some());
+        trace.frames[1].grids[0][0].as_mut().unwrap().face = CardFaceState::FaceDown;
+        assert!(inspect_card_in_battle(&cat, &trace, 1, Side::You, 0, false).is_none());
+        let start = &trace.frames[0];
+        let mut card = start.grids[0][0].clone().unwrap();
+        assert_eq!(revealed_copies(start, &lineup, &card), None);
+        card.face = CardFaceState::Revealed;
+        assert_eq!(revealed_copies(start, &lineup, &card), Some(2));
+        card.uid = start.grids[0][1].as_ref().unwrap().uid;
+        assert_eq!(revealed_copies(start, &lineup, &card), Some(1));
+        card.golden = true;
+        assert_eq!(revealed_copies(start, &lineup, &card), Some(3));
+    }
+
+    #[test]
+    fn verdict_is_read_only_and_continue_consumes_the_trace_once() {
+        let mut run = GridRunState::new(GridCatalog::starter(), 42);
+        let mut battle = Some(simulate(&run.catalog, &Default::default(), &champion_board_e694e2968()));
+        let mut settled = false;
+        let snapshot = (run.round, run.lives, run.gold, run.rng_state);
+        let verdict = compute_verdict(&run.catalog, battle.as_ref().unwrap(), &run, false);
+        assert_eq!(snapshot, (run.round, run.lives, run.gold, run.rng_state));
+        assert!(settle_once(&mut run, &mut battle, &mut settled));
+        assert!(verdict.next_action_detail.contains(&format!("{}g", run.gold)));
+        let after = (run.round, run.lives, run.gold, run.rng_state);
+        assert!(!settle_once(&mut run, &mut battle, &mut settled));
+        assert_eq!(after, (run.round, run.lives, run.gold, run.rng_state));
     }
 }
