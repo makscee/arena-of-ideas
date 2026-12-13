@@ -43,8 +43,8 @@ use crate::{
         battle_spotlight_center, battle_vitals_center, spawn_battle_shell, sync_battle_hud,
     },
     blackletter_log::{
-        BattleLogBodyRoot, BattleLogModalRoot, LOG_ROWS_PER_PAGE, build_battle_log_rows,
-        spawn_battle_log_modal, sync_battle_log_modal,
+        BattleLogBodyRoot, BattleLogModalRoot, LOG_ROWS_PER_PAGE, LogArt, LogIcons,
+        build_battle_log_rows, focus_log, spawn_battle_log_modal, sync_battle_log_modal,
     },
     blackletter_shop::{
         SHOP_CARD_H, SHOP_CARD_W, SHOP_SELL_LEFT, SHOP_SELL_TOP, SHOP_SELL_W, ShopCommandsBody,
@@ -60,8 +60,8 @@ use crate::{
         slot_name,
     },
     grid_run::{
-        GridRunState, MAX_ROUNDS, OwnedCard, OwnedSlot, R8_MAX_ATTEMPTS, R8_RETRY_STIPEND,
-        RunStatus, ShopOffer,
+        BUY_COST, GridRunState, MAX_ROUNDS, OwnedCard, OwnedSlot, R8_MAX_ATTEMPTS,
+        R8_RETRY_STIPEND, RunStatus, ShopOffer,
     },
     layout::{CAM_Z, DESIGN_H, DESIGN_W, PX_PER_UNIT, fit_fov, fit_scale, to_world_at},
     materials::{CardSurfaceMaterial, DeskMaterial, ShadowMaterial, SocketMaterial},
@@ -151,6 +151,8 @@ impl Plugin for GridTabletopPlugin {
                 handle_grid_keyboard,
                 handle_pointer_interaction,
                 tick_autoplay_and_flips,
+                focus_log,
+                crate::blackletter_shop::animate_gild,
                 sync_grid_hud,
                 reconcile_grid_scene,
                 crate::blackletter_battle::animate_battle_hud,
@@ -280,7 +282,9 @@ pub(crate) struct GridTableState {
     pub selected_shop_slot: Option<DragSource>,
     pub sell_banner_forced: bool,
     pub status_banner: String,
-    pub inspected: Option<InspectedCard>,
+    pub shop_notice: usize,
+    pub gild_flash: Option<(usize, f32)>,
+    deal_time: Option<f32>,
     pub hovered_grid: Option<(Side, usize)>,
     pub drag: Option<DragState>,
     flips: Vec<ActiveFlipAnim>,
@@ -325,6 +329,9 @@ impl GridTableState {
         self.enemy_board = opponent.board.clone();
         self.enemy_opponent = opponent;
         self.phase = TablePhase::Prep;
+        self.shop_notice = 0;
+        self.gild_flash = None;
+        self.deal_time = None;
         self.champion_inspect = false;
         self.battle = None;
         self.battle_settled = false;
@@ -344,7 +351,6 @@ impl GridTableState {
         self.detail_modal = None;
         self.selected_shop_slot = None;
         self.drag = None;
-        self.inspected = None;
         self.flips.clear();
         self.dirty = true;
     }
@@ -369,7 +375,204 @@ impl GridTableState {
             self.frame_idx = clamped;
             self.reached_frame_idx = self.reached_frame_idx.max(clamped);
             self.detail_modal = None;
-            self.inspected = None;
+            self.dirty = true;
+        }
+    }
+
+    fn shop_card(&self, source: DragSource) -> Option<InspectedCard> {
+        Some(match source {
+            DragSource::Shop(index) => InspectedCard {
+                card_id: self.run.shop.get(index)?.as_ref()?.card_id.clone(),
+                copies: 1,
+                warded: false,
+                sealed: false,
+                source_label: format!("The Merchant #{} ({BUY_COST}g)", index + 1),
+            },
+            DragSource::Owned(OwnedSlot::Grid(index)) => {
+                let card = self.run.grid.get(index)?.as_ref()?;
+                InspectedCard {
+                    card_id: card.card_id.clone(),
+                    copies: card.copies,
+                    warded: card.next_battle_ward,
+                    sealed: false,
+                    source_label: format!("Your Board · {} (#{})", slot_name(index), index + 1),
+                }
+            }
+            DragSource::Owned(OwnedSlot::Bench(_)) => return None,
+        })
+    }
+
+    fn shop_action(&mut self, action: GridButton) {
+        if self.phase != TablePhase::Prep
+            || self.run.status != RunStatus::InProgress
+            || self.drag.is_some()
+            || self.detail_modal.is_some()
+        {
+            return;
+        }
+        match action {
+            GridButton::ToggleChampion => {
+                self.champion_inspect = !self.champion_inspect;
+                self.selected_shop_slot = None;
+                self.sell_banner_forced = false;
+                self.status_banner = "Returned to The Merchant.".into();
+            }
+            GridButton::Fight => self.start_battle(),
+            _ if self.champion_inspect => return,
+            GridButton::NextNotice if !self.run.shop_log.is_empty() => {
+                self.shop_notice = (self.shop_notice + 1) % self.run.shop_log.len();
+            }
+            GridButton::Reroll => {
+                self.selected_shop_slot = None;
+                self.status_banner = match self.run.reroll_shop() {
+                    Ok(()) => {
+                        self.deal_time = Some(0.);
+                        format!(
+                            "Fresh cards from The Merchant (−{}g).",
+                            crate::grid_run::REROLL_COST
+                        )
+                    }
+                    Err(e) => format!("{e}."),
+                };
+            }
+            GridButton::ToggleFreezeShop => {
+                let Ok(frozen) = self.run.toggle_freeze_shop() else {
+                    return;
+                };
+                self.selected_shop_slot = None;
+                self.status_banner = if frozen {
+                    "Shop frozen."
+                } else {
+                    "Shop thawed."
+                }
+                .into();
+            }
+            GridButton::InspectSelected => {
+                if let Some(ic) = self.selected_shop_slot.and_then(|s| self.shop_card(s)) {
+                    self.detail_modal = Some(DetailModalContent::ShopCard(ic));
+                }
+            }
+            GridButton::SellSelected => {
+                if let Some(DragSource::Owned(slot)) = self.selected_shop_slot
+                    && let Ok(refund) = self.run.sell(slot)
+                {
+                    self.selected_shop_slot = None;
+                    self.gild_flash = None;
+                    self.status_banner = format!("Sold card for +{refund}g.");
+                }
+            }
+            GridButton::CancelSelection => self.selected_shop_slot = None,
+            _ => return,
+        }
+        self.dirty = true;
+    }
+
+    fn press_shop_card(&mut self, source: DragSource, cursor: Vec2, inspect: bool) {
+        let Some(card) = self.shop_card(source) else {
+            if !inspect
+                && !self.champion_inspect
+                && let (Some(selected), DragSource::Owned(target)) =
+                    (self.selected_shop_slot, source)
+            {
+                apply_shop_move_or_buy(self, selected, target);
+            }
+            return;
+        };
+        if inspect || self.champion_inspect {
+            self.detail_modal = Some(DetailModalContent::ShopCard(card));
+        } else {
+            self.drag = Some(DragState {
+                source,
+                card_id: card.card_id,
+                copies: card.copies,
+                warded: card.warded,
+                start_pos: cursor,
+                design_pos: cursor,
+                moved: false,
+                over_sell: false,
+            });
+        }
+        self.dirty = true;
+    }
+
+    fn release_shop_card(&mut self, cursor: Vec2) {
+        let Some(drag) = self.drag.take() else { return };
+        if drag.moved {
+            if matches!(drag.source, DragSource::Owned(_)) && in_shop_sell_banner(cursor) {
+                self.selected_shop_slot = Some(drag.source);
+                self.shop_action(GridButton::SellSelected);
+            } else if let Some(slot) = (0..GRID_SLOTS).find(|&slot| {
+                hit_rect(
+                    cursor,
+                    shop_board_slot_center(Side::You, slot),
+                    SHOP_CARD_W,
+                    SHOP_CARD_H,
+                )
+            }) {
+                apply_shop_move_or_buy(self, drag.source, OwnedSlot::Grid(slot));
+            }
+        } else {
+            match (self.selected_shop_slot, drag.source) {
+                (Some(prev), clicked) if prev == clicked => {
+                    self.shop_action(GridButton::InspectSelected)
+                }
+                (Some(prev), DragSource::Owned(target)) => {
+                    apply_shop_move_or_buy(self, prev, target)
+                }
+                (_, clicked) => self.selected_shop_slot = Some(clicked),
+            }
+        }
+        self.dirty = true;
+    }
+
+    fn jump_to_beat(&mut self, index: usize) {
+        if self.phase != TablePhase::Battle || index > self.reached_frame_idx {
+            return;
+        }
+        self.autoplay = false;
+        self.autoplay_timer = 0.0;
+        self.verdict_open = false;
+        self.full_log_open = false;
+        self.detail_modal = None;
+        self.set_frame(index);
+        // Restore the snapshot directly, without replaying a flip from the old cursor.
+        self.prev_frame_idx = None;
+        self.flips.clear();
+        self.dirty = true;
+    }
+
+    fn log_rows(&self) -> Vec<crate::blackletter_log::BattleLogRowData> {
+        self.battle.as_ref().map_or_else(Vec::new, |trace| {
+            build_battle_log_rows(
+                &self.run.catalog,
+                trace,
+                self.frame_idx,
+                self.reached_frame_idx,
+                self.is_champion_battle,
+            )
+        })
+    }
+
+    fn toggle_log(&mut self) {
+        self.full_log_open = !self.full_log_open;
+        if self.full_log_open {
+            self.autoplay = false;
+            self.detail_modal = None;
+            let rows = self.log_rows();
+            self.log_scroll_offset = rows
+                .iter()
+                .position(|r| r.is_current)
+                .unwrap_or_default()
+                .min(rows.len().saturating_sub(LOG_ROWS_PER_PAGE));
+        }
+        self.dirty = true;
+    }
+
+    fn scroll_log(&mut self, rows: isize) {
+        let max = self.log_rows().len().saturating_sub(LOG_ROWS_PER_PAGE);
+        let offset = self.log_scroll_offset.saturating_add_signed(rows).min(max);
+        if offset != self.log_scroll_offset {
+            self.log_scroll_offset = offset;
             self.dirty = true;
         }
     }
@@ -389,6 +592,8 @@ impl GridTableState {
         self.reached_frame_idx = 0;
         self.prev_frame_idx = None;
         self.phase = TablePhase::Battle;
+        self.gild_flash = None;
+        self.deal_time = None;
         self.champion_inspect = false;
         self.sell_banner_forced = false;
         self.selected_shop_slot = None;
@@ -396,7 +601,6 @@ impl GridTableState {
         self.autoplay = true;
         self.autoplay_timer = 0.0;
         self.drag = None;
-        self.inspected = None;
         self.flips.clear();
         self.full_log_open = false;
         self.log_scroll_offset = 0;
@@ -453,7 +657,6 @@ impl GridTableState {
             self.prev_frame_idx = Some(self.frame_idx);
             self.frame_idx = last;
             self.reached_frame_idx = self.reached_frame_idx.max(last);
-            self.inspected = None;
         }
         self.verdict_open = true;
         self.dirty = true;
@@ -473,6 +676,9 @@ impl GridTableState {
         self.recall_btn_held = false;
         self.recall_forced = false;
         self.phase = TablePhase::Prep;
+        self.shop_notice = 0;
+        self.gild_flash = None;
+        self.deal_time = None;
         self.frame_idx = 0;
         self.reached_frame_idx = 0;
         self.prev_frame_idx = None;
@@ -482,7 +688,6 @@ impl GridTableState {
         self.full_log_open = false;
         self.log_scroll_offset = 0;
         self.selected_shop_slot = None;
-        self.inspected = None;
         if self.run.status == RunStatus::InProgress {
             self.assign_round_opponent();
             if self.run.round == MAX_ROUNDS {
@@ -583,6 +788,7 @@ pub(crate) enum GridButton {
     InspectSelected,
     SellSelected,
     CancelSelection,
+    NextNotice,
     CloseDetailModal,
     StepBack,
     StepForward,
@@ -995,7 +1201,9 @@ pub(crate) fn setup_grid_tabletop(
         selected_shop_slot: None,
         sell_banner_forced: false,
         status_banner: "Buy for 3 gold or arrange Your Board.".to_string(),
-        inspected: None,
+        shop_notice: 0,
+        gild_flash: None,
+        deal_time: None,
         hovered_grid: None,
         drag: None,
         flips: Vec::new(),
@@ -1125,76 +1333,37 @@ fn handle_grid_buttons(
         if *inter != Interaction::Pressed {
             continue;
         }
+        if state.full_log_open
+            && !matches!(
+                btn,
+                GridButton::ToggleFullLog
+                    | GridButton::JumpToBeat(_)
+                    | GridButton::LogPageNewer
+                    | GridButton::LogPageOlder
+            )
+        {
+            continue;
+        }
+        if state.detail_modal.is_some()
+            && !matches!(
+                btn,
+                GridButton::CloseDetailModal
+                    | GridButton::JumpToBeat(_)
+                    | GridButton::EffectPage(..)
+                    | GridButton::InspectEffect(..)
+            )
+        {
+            continue;
+        }
         match *btn {
-            GridButton::ToggleChampion => {
-                if state.phase == TablePhase::Prep {
-                    state.champion_inspect = !state.champion_inspect;
-                    state.sell_banner_forced = false;
-                    state.selected_shop_slot = None;
-                    state.detail_modal = None;
-                    state.drag = None;
-                    state.status_banner = if state.champion_inspect {
-                        "Studying Today's Champion (mirrored 3×3) — click any Champion card to inspect."
-                            .to_string()
-                    } else {
-                        "Returned to The Merchant.".to_string()
-                    };
-                    state.dirty = true;
-                }
-            }
-            GridButton::Reroll => {
-                if state.phase == TablePhase::Prep
-                    && !state.champion_inspect
-                    && state.run.reroll_shop().is_ok()
-                {
-                    state.selected_shop_slot = None;
-                    state.status_banner = "Fresh cards from The Merchant (−1g).".to_string();
-                    state.dirty = true;
-                }
-            }
-            GridButton::ToggleFreezeShop => {
-                if state.phase == TablePhase::Prep
-                    && !state.champion_inspect
-                    && let Ok(frozen) = state.run.toggle_freeze_shop()
-                {
-                    state.selected_shop_slot = None;
-                    state.status_banner = if frozen {
-                        "Shop frozen — unsold cards stay for the next round.".to_string()
-                    } else {
-                        "Shop thawed.".to_string()
-                    };
-                    state.dirty = true;
-                }
-            }
-            GridButton::Fight => {
-                if state.phase == TablePhase::Prep {
-                    state.start_battle();
-                }
-            }
-            GridButton::InspectSelected => {
-                if state.phase == TablePhase::Prep
-                    && let Some(ic) = state.inspected.clone()
-                {
-                    state.detail_modal = Some(DetailModalContent::ShopCard(ic));
-                    state.dirty = true;
-                }
-            }
-            GridButton::SellSelected => {
-                if state.phase == TablePhase::Prep
-                    && let Some(DragSource::Owned(slot)) = state.selected_shop_slot.take()
-                    && let Ok(refund) = state.run.sell(slot)
-                {
-                    state.inspected = None;
-                    state.detail_modal = None;
-                    state.status_banner = format!("Sold card for +{refund}g.");
-                    state.dirty = true;
-                }
-            }
-            GridButton::CancelSelection => {
-                state.selected_shop_slot = None;
-                state.detail_modal = None;
-                state.dirty = true;
-            }
+            GridButton::ToggleChampion
+            | GridButton::Reroll
+            | GridButton::ToggleFreezeShop
+            | GridButton::Fight
+            | GridButton::InspectSelected
+            | GridButton::SellSelected
+            | GridButton::CancelSelection
+            | GridButton::NextNotice => state.shop_action(*btn),
             GridButton::CloseDetailModal => {
                 state.detail_modal = None;
                 state.dirty = true;
@@ -1250,16 +1419,7 @@ fn handle_grid_buttons(
                     state.settle_current_battle();
                 }
             }
-            GridButton::JumpToBeat(idx) => {
-                if state.phase == TablePhase::Battle {
-                    state.autoplay = false;
-                    state.verdict_open = false;
-                    state.full_log_open = false;
-                    state.detail_modal = None;
-                    state.set_frame(idx);
-                    state.dirty = true;
-                }
-            }
+            GridButton::JumpToBeat(idx) => state.jump_to_beat(idx),
             GridButton::InspectEffect(side, effect) => {
                 if !state.verdict_open && !state.full_log_open {
                     state.inspect_effect(side, effect);
@@ -1286,34 +1446,9 @@ fn handle_grid_buttons(
                 }
             }
             GridButton::HoldRecall => state.recall_btn_held = true,
-            GridButton::ToggleFullLog => {
-                state.full_log_open = !state.full_log_open;
-                if state.full_log_open {
-                    state.autoplay = false;
-                    state.detail_modal = None;
-                    state.log_scroll_offset = 0;
-                }
-                state.dirty = true;
-            }
-            GridButton::LogPageNewer => {
-                state.log_scroll_offset = state.log_scroll_offset.saturating_sub(LOG_ROWS_PER_PAGE);
-                state.dirty = true;
-            }
-            GridButton::LogPageOlder => {
-                if let Some(trace) = &state.battle {
-                    let total = build_battle_log_rows(
-                        &state.run.catalog,
-                        trace,
-                        state.frame_idx,
-                        state.reached_frame_idx,
-                        state.is_champion_battle,
-                    )
-                    .len();
-                    let max_off = total.saturating_sub(LOG_ROWS_PER_PAGE);
-                    state.log_scroll_offset = (state.log_scroll_offset + LOG_ROWS_PER_PAGE).min(max_off);
-                    state.dirty = true;
-                }
-            }
+            GridButton::ToggleFullLog => state.toggle_log(),
+            GridButton::LogPageNewer => state.scroll_log(-(LOG_ROWS_PER_PAGE as isize)),
+            GridButton::LogPageOlder => state.scroll_log(LOG_ROWS_PER_PAGE as isize),
             GridButton::NewRun => {
                 let next_seed = state.run.rng_state.wrapping_add(1);
                 state.reset_run_for_seed(next_seed);
@@ -1323,7 +1458,12 @@ fn handle_grid_buttons(
     }
 }
 
-fn handle_grid_keyboard(mut state: ResMut<GridTableState>, keys: Res<ButtonInput<KeyCode>>) {
+fn handle_grid_keyboard(
+    mut state: ResMut<GridTableState>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut wheel: MessageReader<bevy::input::mouse::MouseWheel>,
+) {
+    let scroll = wheel.read().map(|event| event.y).sum::<f32>();
     if keys.just_pressed(KeyCode::Escape) {
         if state.detail_modal.is_some() {
             state.detail_modal = None;
@@ -1340,10 +1480,33 @@ fn handle_grid_keyboard(mut state: ResMut<GridTableState>, keys: Res<ButtonInput
             state.dirty = true;
             return;
         }
+        if state.drag.take().is_some() {
+            state.dirty = true;
+            return;
+        }
+        if state.champion_inspect {
+            state.shop_action(GridButton::ToggleChampion);
+            return;
+        }
         if state.selected_shop_slot.is_some() {
             state.selected_shop_slot = None;
             state.dirty = true;
             return;
+        }
+    }
+
+    if state.phase == TablePhase::Prep {
+        for (key, action) in [
+            (KeyCode::KeyR, GridButton::Reroll),
+            (KeyCode::KeyF, GridButton::ToggleFreezeShop),
+            (KeyCode::KeyI, GridButton::InspectSelected),
+            (KeyCode::KeyC, GridButton::ToggleChampion),
+            (KeyCode::Enter, GridButton::Fight),
+        ] {
+            if keys.just_pressed(key) {
+                state.shop_action(action);
+                break;
+            }
         }
     }
 
@@ -1366,17 +1529,20 @@ fn handle_grid_keyboard(mut state: ResMut<GridTableState>, keys: Res<ButtonInput
         }
 
         if keys.just_pressed(KeyCode::KeyL) {
-            state.full_log_open = !state.full_log_open;
-            if state.full_log_open {
-                state.autoplay = false;
-                state.detail_modal = None;
-                state.log_scroll_offset = 0;
-            }
-            state.dirty = true;
+            state.toggle_log();
             return;
         }
-
-        if state.full_log_open || state.detail_modal.is_some() {
+        if state.full_log_open {
+            if keys.just_pressed(KeyCode::ArrowUp) {
+                state.scroll_log(-(LOG_ROWS_PER_PAGE as isize));
+            } else if keys.just_pressed(KeyCode::ArrowDown) {
+                state.scroll_log(LOG_ROWS_PER_PAGE as isize);
+            } else if scroll != 0.0 {
+                state.scroll_log(-scroll.signum() as isize);
+            }
+            return;
+        }
+        if state.detail_modal.is_some() {
             return;
         }
 
@@ -1419,6 +1585,9 @@ fn handle_pointer_interaction(
     let Ok(win) = windows.single() else { return };
     let Ok((cam, cam_gt)) = cams.single() else { return };
     let Some(world) = cursor_on_plane_z(cam, cam_gt, win, REST_Z) else {
+        if mouse.just_released(MouseButton::Left) && state.drag.take().is_some() {
+            state.dirty = true;
+        }
         return;
     };
     let cursor = world_to_design(world);
@@ -1486,103 +1655,48 @@ fn handle_pointer_interaction(
         state.dirty = true;
     }
 
-    // Mouse press: start drag or click-select/act
-    if mouse.just_pressed(MouseButton::Left) {
+    let inspect = mouse.just_pressed(MouseButton::Right);
+    if mouse.just_pressed(MouseButton::Left) || (inspect && state.drag.is_none()) {
         match state.phase {
-            TablePhase::Prep => {
-                // 1. Your 3×3 Board (click empty slot when something is selected, or drag/select card)
-                for slot in 0..GRID_SLOTS {
-                    if hit_rect(cursor, shop_board_slot_center(Side::You, slot), SHOP_CARD_W, SHOP_CARD_H) {
-                        if let Some(owned) = state.run.grid[slot].clone() {
-                            if !state.champion_inspect {
-                                state.drag = Some(DragState {
-                                    source: DragSource::Owned(OwnedSlot::Grid(slot)),
-                                    card_id: owned.card_id.clone(),
-                                    copies: owned.copies,
-                                    warded: owned.next_battle_ward,
-                                    start_pos: cursor,
-                                    design_pos: cursor,
-                                    moved: false,
-                                    over_sell: false,
-                                });
-                            }
-                            state.inspected = Some(InspectedCard {
-                                card_id: owned.card_id,
-                                copies: owned.copies,
-                                warded: owned.next_battle_ward,
-                                sealed: false,
-                                source_label: format!("Your Board · {} (#{})", slot_name(slot), slot + 1),
-                            });
-                            state.dirty = true;
-                            return;
-                        } else if !state.champion_inspect
-                            && let Some(sel) = state.selected_shop_slot
-                        {
-                            apply_shop_move_or_buy(&mut state, sel, OwnedSlot::Grid(slot));
-                            return;
-                        }
+            TablePhase::Prep => match new_hover {
+                Some((Side::You, slot)) => {
+                    state.press_shop_card(
+                        DragSource::Owned(OwnedSlot::Grid(slot)),
+                        cursor,
+                        inspect,
+                    );
+                }
+                Some((Side::Enemy, slot)) => {
+                    if let Some(champ) = state.champion_board[slot].clone() {
+                        state.detail_modal = Some(DetailModalContent::ShopCard(InspectedCard {
+                            card_id: champ.card_id,
+                            copies: if champ.golden { 3 } else { 1 },
+                            warded: champ.warded,
+                            sealed: false,
+                            source_label: format!(
+                                "Today's Champion · {} (#{})",
+                                slot_name(slot),
+                                slot + 1
+                            ),
+                        }));
+                        state.dirty = true;
                     }
                 }
-
-                if state.champion_inspect {
-                    for slot in 0..GRID_SLOTS {
-                        if hit_rect(
+                None if !state.champion_inspect => {
+                    let count = state.run.shop.len();
+                    if let Some(idx) = (0..count).find(|&i| {
+                        hit_rect(
                             cursor,
-                            shop_board_slot_center(Side::Enemy, slot),
+                            shop_offer_slot_center(i, count),
                             SHOP_CARD_W,
                             SHOP_CARD_H,
-                        ) && let Some(champ) = state.champion_board[slot].clone()
-                        {
-                            let ic = InspectedCard {
-                                card_id: champ.card_id,
-                                copies: if champ.golden { 3 } else { 1 },
-                                warded: champ.warded,
-                                sealed: false,
-                                source_label: format!(
-                                    "Today's Champion · {} (#{})",
-                                    slot_name(slot),
-                                    slot + 1
-                                ),
-                            };
-                            state.inspected = Some(ic.clone());
-                            state.detail_modal = Some(DetailModalContent::ShopCard(ic));
-                            state.dirty = true;
-                            return;
-                        }
-                    }
-                } else {
-                    let offer_count = state.run.shop.len().min(5);
-                    for idx in 0..offer_count {
-                        if hit_rect(
-                            cursor,
-                            shop_offer_slot_center(idx, offer_count),
-                            SHOP_CARD_W,
-                            SHOP_CARD_H,
-                        ) && let Some(off) = state.run.shop[idx].clone()
-                        {
-                            state.inspected = Some(InspectedCard {
-                                card_id: off.card_id.clone(),
-                                copies: 1,
-                                warded: false,
-                                sealed: false,
-                                source_label: format!("The Merchant #{} (3g)", idx + 1),
-                            });
-                            state.drag = Some(DragState {
-                                source: DragSource::Shop(idx),
-                                card_id: off.card_id,
-                                copies: 1,
-                                warded: false,
-                                start_pos: cursor,
-                                design_pos: cursor,
-                                moved: false,
-                                over_sell: false,
-                            });
-                            state.dirty = true;
-                            return;
-                        }
+                        )
+                    }) {
+                        state.press_shop_card(DragSource::Shop(idx), cursor, inspect);
                     }
                 }
-            }
+                _ => {}
+            },
             TablePhase::Battle => {
                 // Click any REVEALED card on either grid to open Revealed-Card Inspect modal
                 // (never reveals face-down cards!)
@@ -1619,96 +1733,51 @@ fn handle_pointer_interaction(
         }
     }
 
-    // Mouse release: resolve Drag-and-Drop OR Click-to-Select/Move/Merge
-    if mouse.just_released(MouseButton::Left)
-        && let Some(drag) = state.drag.take()
-    {
-        if drag.moved {
-            if matches!(drag.source, DragSource::Owned(_)) && in_shop_sell_banner(cursor) {
-                if let DragSource::Owned(slot) = drag.source
-                    && let Ok(refund) = state.run.sell(slot)
-                {
-                    state.selected_shop_slot = None;
-                    state.status_banner = format!("Sold card for +{refund}g.");
-                }
-            } else {
-                for slot in 0..GRID_SLOTS {
-                    if hit_rect(
-                        cursor,
-                        shop_board_slot_center(Side::You, slot),
-                        SHOP_CARD_W,
-                        SHOP_CARD_H,
-                    ) {
-                        apply_shop_move_or_buy(&mut state, drag.source, OwnedSlot::Grid(slot));
-                        break;
-                    }
-                }
-            }
-        } else {
-            // Crisp click without drag: act if another card was selected, else toggle selection
-            match (state.selected_shop_slot, drag.source) {
-                (Some(prev), clicked) if prev == clicked => {
-                    state.selected_shop_slot = None;
-                }
-                (Some(prev), DragSource::Owned(target)) => {
-                    apply_shop_move_or_buy(&mut state, prev, target);
-                }
-                (_, clicked) => {
-                    state.selected_shop_slot = Some(clicked);
-                }
-            }
-        }
-        state.dirty = true;
+    if mouse.just_released(MouseButton::Left) {
+        state.release_shop_card(cursor);
     }
 }
 
 fn apply_shop_move_or_buy(state: &mut GridTableState, src: DragSource, target: OwnedSlot) {
-    match src {
-        DragSource::Shop(shop_idx) => match state.run.buy_to_slot(shop_idx, target) {
-            Ok(dest) => {
-                let name = state
-                    .run
-                    .get_owned(dest)
-                    .and_then(|c| state.run.catalog.card(&c.card_id))
-                    .map_or("card", |d| d.name.as_str());
-                let golden = state.run.get_owned(dest).is_some_and(OwnedCard::is_golden);
-                state.status_banner = if golden {
-                    format!("★ Golden {name} forged!")
-                } else {
-                    format!("Bought {name} (−3g).")
-                };
-                state.selected_shop_slot = None;
+    let was_golden = matches!(src, DragSource::Owned(from) if state.run.get_owned(from).is_some_and(OwnedCard::is_golden));
+    let result = match src {
+        DragSource::Shop(index) => state.run.buy_to_slot(index, target),
+        DragSource::Owned(from) => state.run.move_or_stack(from, target),
+    };
+    state.selected_shop_slot = None;
+    state.gild_flash = None;
+    state.status_banner = match result {
+        Ok(dest) => {
+            let card = state.run.get_owned(dest).expect("successful placement");
+            let name = state
+                .run
+                .catalog
+                .card(&card.card_id)
+                .map_or("card", |d| d.name.as_str());
+            if !was_golden && card.is_golden() {
+                if let OwnedSlot::Grid(slot) = dest {
+                    state.gild_flash = Some((slot, 0.));
+                }
+                format!("Golden {name} forged!")
+            } else if matches!(src, DragSource::Shop(_)) {
+                format!("Bought {name} (−{BUY_COST}g).")
+            } else {
+                format!("Moved {name}.")
             }
-            Err(e) => {
-                state.status_banner = format!("{e}.");
-            }
-        },
-        DragSource::Owned(from) => match state.run.move_or_stack(from, target) {
-            Ok(dest) => {
-                let name = state
-                    .run
-                    .get_owned(dest)
-                    .and_then(|c| state.run.catalog.card(&c.card_id))
-                    .map_or("card", |d| d.name.as_str());
-                let golden = state.run.get_owned(dest).is_some_and(OwnedCard::is_golden);
-                state.status_banner = if golden {
-                    format!("★ Golden {name} merged!")
-                } else {
-                    format!("Moved {name}.")
-                };
-                state.selected_shop_slot = None;
-            }
-            Err(e) => {
-                state.status_banner = format!("{e}.");
-            }
-        },
-    }
+        }
+        Err(e) => format!("{e}."),
+    };
     state.dirty = true;
 }
 
 // ---------------------------------------------------------------------------
 // Autoplay, Sky Twinkle & Smooth Single-Sided 3D Flip Animation
 // ---------------------------------------------------------------------------
+
+fn deal_rotation(index: usize, elapsed: f32) -> Quat {
+    let t = ((elapsed - 0.045 * index as f32) / 0.28).clamp(0., 1.);
+    Quat::from_rotation_y(-FRAC_PI_2 * (1. - t).powi(2))
+}
 
 fn tick_autoplay_and_flips(
     time: Res<Time>,
@@ -1775,6 +1844,27 @@ fn tick_autoplay_and_flips(
                 state.verdict_open = true;
                 state.dirty = true;
             }
+        }
+    }
+
+    // A reroll deals each new offer edge-on, staggered across the merchant.
+    if let Some(elapsed) = &mut state.deal_time {
+        *elapsed += dt;
+        for (vis, mut tf) in &mut cards {
+            if vis.side.is_none()
+                && let Some(index) = vis.slot
+            {
+                tf.rotation = deal_rotation(index, *elapsed);
+            }
+        }
+        if *elapsed >= 0.5 {
+            state.deal_time = None;
+        }
+    }
+    if let Some((_, elapsed)) = &mut state.gild_flash {
+        *elapsed += dt;
+        if *elapsed >= 0.48 {
+            state.gild_flash = None;
         }
     }
 
@@ -1848,10 +1938,10 @@ fn drive_blackletter_walk(
                 Some(ShopOffer { card_id: "sun_idol".into(), frozen: false }),
             ];
             // Buy 2 copies -> stack Lv.2, then 3rd copy -> Golden collapse!
-            state.run.buy_to_slot(0, OwnedSlot::Grid(0)).expect("buy pyromancer 1");
-            state.run.buy_to_slot(1, OwnedSlot::Grid(0)).expect("stack pyromancer 2");
+            apply_shop_move_or_buy(&mut state, DragSource::Shop(0), OwnedSlot::Grid(0));
+            apply_shop_move_or_buy(&mut state, DragSource::Shop(1), OwnedSlot::Grid(0));
             assert_eq!(state.run.grid[0].as_ref().unwrap().copies, 2);
-            state.run.buy_to_slot(2, OwnedSlot::Grid(0)).expect("collapse Golden pyromancer");
+            apply_shop_move_or_buy(&mut state, DragSource::Shop(2), OwnedSlot::Grid(0));
             assert!(state.run.grid[0].as_ref().unwrap().is_golden());
 
             // Buy & stack 2-copy Sun Idol in Center (slot 4)
@@ -1865,22 +1955,24 @@ fn drive_blackletter_walk(
             assert!(state.run.toggle_freeze_shop().unwrap());
             assert!(state.run.is_shop_frozen());
             // Reroll must automatically clear the whole-shop freeze
-            assert!(state.run.reroll_shop().is_ok());
+            state.shop_action(GridButton::Reroll);
             assert!(!state.run.is_shop_frozen());
             // Freeze whole shop again so the capture visibly demonstrates frozen shop + 2-copy + Golden!
-            assert!(state.run.toggle_freeze_shop().unwrap());
+            state.shop_action(GridButton::ToggleFreezeShop);
             assert!(state.run.is_shop_frozen());
 
             // Also place a Venom Vial on slot 1 so battle exercises both Shield & Poison effects cleanly
             state.run.grid[1] = Some(OwnedCard::new("venom_vial"));
             state.assign_round_opponent();
-            state.status_banner =
-                "Golden Pyromancer forged · 2-copy Sun Idol · Whole shop frozen.".into();
+            state.status_banner = "Golden Pyromancer forged · Two copies of Sun Idol.".into();
             state.dirty = true;
             runner.step = 2;
             runner.wait_frames = 14;
         }
         2 => {
+            if state.deal_time.is_some() || state.gild_flash.is_some() {
+                return;
+            }
             let p = runner.output_dir.join("02_shop_merge_freeze.png");
             commands
                 .spawn(Screenshot::primary_window())
@@ -1890,7 +1982,7 @@ fn drive_blackletter_walk(
         }
         // 3/9: Fight -> verify Frame 0 face-down backs -> mirrored pair Commit resolve
         3 => {
-            state.start_battle();
+            state.shop_action(GridButton::Fight);
             assert_eq!(state.phase, TablePhase::Battle);
             assert_eq!(state.frame_idx, 0);
             state.autoplay = false;
@@ -2036,9 +2128,7 @@ fn drive_blackletter_walk(
                 assert!(!rows.is_empty());
                 assert!(rows.iter().all(|r| r.frame_index <= state.reached_frame_idx));
             }
-            state.full_log_open = true;
-            state.log_scroll_offset = 0;
-            state.dirty = true;
+            state.toggle_log();
             runner.step = 10;
             runner.wait_frames = 12;
         }
@@ -2055,8 +2145,19 @@ fn drive_blackletter_walk(
             let gold_before = state.run.gold;
             let rng_before = state.run.rng_state;
             let shop_before = state.run.shop.clone();
-            state.full_log_open = false;
-            state.set_frame(runner.rewound_target);
+            let reached = state.reached_frame_idx;
+            state.scroll_log(isize::MAX);
+            let target = state
+                .log_rows()
+                .into_iter()
+                .skip(state.log_scroll_offset)
+                .take(LOG_ROWS_PER_PAGE)
+                .find(|row| row.frame_index == runner.rewound_target)
+                .expect("older page contains the first commit")
+                .frame_index;
+            state.jump_to_beat(target);
+            assert_eq!(state.reached_frame_idx, reached);
+            assert!(!state.autoplay && !state.full_log_open && !state.battle_settled);
             assert_eq!(state.frame_idx, runner.rewound_target);
             assert_eq!(state.run.gold, gold_before);
             assert_eq!(state.run.rng_state, rng_before);
@@ -2284,7 +2385,6 @@ fn drive_grid_walk(
             state.prev_frame_idx = None;
             state.phase = TablePhase::Battle;
             state.autoplay = false;
-            state.inspected = None;
             state.dirty = true;
             runner.step = 9;
             runner.wait_frames = 14;
@@ -2925,20 +3025,14 @@ fn reconcile_grid_scene(
                         let tex = cache.face(&art, &mut assets.images, def, 1, false, false);
                         cards_to_spawn.push(CardSpawn {
                             side: None,
-                            slot: None,
+                            slot: Some(idx),
                             center: c,
                             w_px: SHOP_CARD_W,
                             z: if is_selected { 0.25 } else { REST_Z },
                             tex,
                             flash: 0.0,
                             golden_fx: 0.0,
-                            spotlight_glow: if is_selected {
-                                0.9
-                            } else if off.frozen {
-                                0.55
-                            } else {
-                                0.0
-                            },
+                            spotlight_glow: if is_selected { 0.9 } else { 0.0 },
                             hover: if is_selected { 0.8 } else { 0.0 },
                         });
                     }
@@ -3209,7 +3303,17 @@ fn reconcile_grid_scene(
         commands.spawn((
             Mesh3d(card_meshes.card.clone()),
             MeshMaterial3d(mat_handle.clone()),
-            Transform::from_xyz(pos.x, pos.y, c.z).with_scale(Vec3::splat(card_scale)),
+            Transform::from_xyz(pos.x, pos.y, c.z)
+                .with_scale(Vec3::splat(card_scale))
+                .with_rotation(
+                    if c.side.is_none()
+                        && let (Some(index), Some(time)) = (c.slot, state.deal_time)
+                    {
+                        deal_rotation(index, time)
+                    } else {
+                        Quat::IDENTITY
+                    },
+                ),
             GridCardVisual {
                 side: c.side,
                 slot: c.slot,
@@ -3426,12 +3530,17 @@ struct HudBodyRoots<'w, 's> {
     dyn_overlay: Query<'w, 's, (Entity, Option<&'static Children>), With<DynamicOverlayRoot>>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sync_grid_hud(
     mut commands: Commands,
     state: Res<GridTableState>,
     fonts: Res<CardFonts>,
     mut shells: ShellNodes,
     mut bodies: HudBodyRoots,
+    mut art: ResMut<CardArtEngine>,
+    mut images: ResMut<Assets<Image>>,
+    mut icons: Local<LogIcons>,
+    mut cache: ResMut<GridTextureCache>,
 ) {
     // Rebuild only on user actions or a new frame, never on an autoplay timer tick.
     if !state.dirty {
@@ -3518,6 +3627,30 @@ fn sync_grid_hud(
             verdict_body,
             run_end_body,
         );
+        // Keep the shared Base/Golden comparison and show the actual selected face.
+        if let Some(DetailModalContent::ShopCard(card)) = &state.detail_modal
+            && let Some(def) = state.run.catalog.card(&card.card_id)
+        {
+            let face = cache.face(
+                &art,
+                &mut images,
+                def,
+                card.copies,
+                card.warded,
+                card.sealed,
+            );
+            commands.entity(detail_body.0).with_children(|panel| {
+                panel.spawn((
+                    Node {
+                        width: px(360),
+                        height: px(447),
+                        align_self: AlignSelf::Center,
+                        ..default()
+                    },
+                    ImageNode::new(face),
+                ));
+            });
+        }
     }
 
     // 3. Modular Blackletter Battle Log Overlay
@@ -3525,7 +3658,18 @@ fn sync_grid_hud(
         shells.battle_log_modal.single_mut(),
         bodies.battle_log_body.single(),
     ) {
-        sync_battle_log_modal(&mut commands, &state, &fonts, &mut log_modal, log_body);
+        sync_battle_log_modal(
+            &mut commands,
+            &state,
+            &fonts,
+            &mut log_modal,
+            log_body,
+            LogArt {
+                engine: &mut art,
+                images: &mut images,
+                icons: &mut icons,
+            },
+        );
     }
 
     // 4. Lightweight Dynamic Overlays (frozen snowflake badges, hover arrows, battle NEXT/PENDING chips)
@@ -3534,6 +3678,7 @@ fn sync_grid_hud(
         commands.entity(ov_e).with_children(|ov| {
             match state.phase {
                 TablePhase::Prep => {
+                    crate::blackletter_shop::shop_highlights(ov, &state);
                     // Frozen ❄ badge on frozen Merchant offers
                     if !state.champion_inspect {
                         let shop_slots = state.run.shop.len().min(5);
@@ -3758,7 +3903,9 @@ mod tests {
             selected_shop_slot: None,
             sell_banner_forced: false,
             status_banner: String::new(),
-            inspected: None,
+            shop_notice: 0,
+            gild_flash: None,
+            deal_time: None,
             hovered_grid: None,
             drag: None,
             flips: Vec::new(),
@@ -3769,7 +3916,11 @@ mod tests {
         ts.set_frame(last);
         assert_eq!(ts.frame_idx, last);
         assert_eq!(ts.reached_frame_idx, last);
-        ts.set_frame(1);
+        ts.toggle_log();
+        ts.jump_to_beat(last + 1);
+        assert!(ts.full_log_open);
+        ts.jump_to_beat(1);
+        assert!(!ts.full_log_open && !ts.autoplay && !ts.battle_settled);
         assert_eq!(ts.frame_idx, 1);
         assert_eq!(ts.reached_frame_idx, last);
         assert_eq!(ts.battle.as_ref().unwrap().frames[ts.frame_idx], trace.frames[1]);
@@ -3797,11 +3948,10 @@ mod tests {
         assert_eq!(ts.phase, TablePhase::Prep);
     }
 
-    #[test]
-    fn first_shop_and_new_run_use_blind_r1_ghosts_and_update_life_and_catchup_gold() {
+    fn shop_fixture() -> GridTableState {
         let (run, champion_record, enemy_opponent) =
             GridTableState::new_run_parts(DEFAULT_TABLETOP_SEED);
-        let mut ts = GridTableState {
+        GridTableState {
             run,
             phase: TablePhase::Prep,
             champion_inspect: false,
@@ -3829,12 +3979,129 @@ mod tests {
             selected_shop_slot: None,
             sell_banner_forced: false,
             status_banner: String::new(),
-            inspected: None,
+            shop_notice: 0,
+            gild_flash: None,
+            deal_time: None,
             hovered_grid: None,
             drag: None,
             flips: Vec::new(),
             dirty: false,
+        }
+    }
+
+    #[test]
+    fn click_and_drag_share_stacks_gild_inspect_and_refunds() {
+        let mut ts = shop_fixture();
+        ts.run.gold = 21;
+        ts.run.shop = (0..3)
+            .map(|_| {
+                Some(ShopOffer {
+                    card_id: "pyromancer".into(),
+                    frozen: false,
+                })
+            })
+            .collect();
+        let slot = |i| DragSource::Owned(OwnedSlot::Grid(i));
+        let at = |i| shop_board_slot_center(Side::You, i);
+        let click = |ts: &mut GridTableState, source| {
+            ts.press_shop_card(source, Vec2::ZERO, false);
+            ts.release_shop_card(Vec2::ZERO);
         };
+        let drag = |ts: &mut GridTableState, source, dest| {
+            ts.press_shop_card(source, Vec2::ZERO, false);
+            ts.drag.as_mut().unwrap().moved = true;
+            ts.release_shop_card(dest);
+        };
+        ts.shop_action(GridButton::ToggleFreezeShop);
+        ts.press_shop_card(DragSource::Shop(0), Vec2::ZERO, true);
+        assert!(matches!(
+            ts.detail_modal,
+            Some(DetailModalContent::ShopCard(_))
+        ));
+        assert!(ts.drag.is_none());
+        ts.detail_modal = None;
+        click(&mut ts, DragSource::Shop(0));
+        click(&mut ts, slot(0));
+        assert!(ts.run.is_shop_frozen());
+        drag(&mut ts, DragSource::Shop(1), at(0));
+        assert_eq!(ts.run.grid[0].as_ref().unwrap().copies, 2);
+        click(&mut ts, DragSource::Shop(2));
+        click(&mut ts, slot(0));
+        assert_eq!(ts.gild_flash, Some((0, 0.)));
+        assert_eq!(ts.run.gold, 12);
+        assert!(!ts.run.is_shop_frozen());
+        ts.shop_action(GridButton::ToggleFreezeShop);
+        assert!(!ts.run.is_shop_frozen());
+        ts.run.grid[1] = Some(OwnedCard::new("sun_idol"));
+        drag(&mut ts, slot(0), at(1));
+        assert_eq!(ts.run.grid[0].as_ref().unwrap().card_id, "sun_idol");
+        assert!(ts.gild_flash.is_none());
+        click(&mut ts, slot(1));
+        click(&mut ts, slot(2));
+        assert!(ts.run.grid[2].as_ref().unwrap().is_golden());
+        drag(
+            &mut ts,
+            slot(2),
+            Vec2::new(SHOP_SELL_LEFT + 10., SHOP_SELL_TOP + 10.),
+        );
+        assert_eq!(ts.run.gold, 18);
+        click(&mut ts, slot(0));
+        ts.shop_action(GridButton::SellSelected);
+        assert_eq!(ts.run.gold, 20);
+        ts.run.grid[0] = Some(OwnedCard::synthetic("sun_idol", 2));
+        click(&mut ts, slot(0));
+        ts.shop_action(GridButton::SellSelected);
+        assert_eq!(ts.run.gold, 24);
+        assert!(ts.run.grid.iter().all(Option::is_none));
+        assert!(ts.run.bench.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn shop_reroll_thaws_and_clears_selection_but_inspect_blocks_rerolls() {
+        let mut ts = shop_fixture();
+        ts.shop_action(GridButton::ToggleFreezeShop);
+        assert!(ts.run.is_shop_frozen());
+        ts.selected_shop_slot = Some(DragSource::Shop(0));
+        ts.shop_action(GridButton::InspectSelected);
+        ts.shop_action(GridButton::Reroll);
+        assert!(ts.run.is_shop_frozen());
+        ts.detail_modal = None;
+        ts.shop_action(GridButton::Reroll);
+        assert_eq!(ts.run.gold, 6 - crate::grid_run::REROLL_COST);
+        assert!(!ts.run.is_shop_frozen());
+        assert!(ts.selected_shop_slot.is_none() && ts.deal_time.is_some());
+        assert!(ts.run.shop.iter().flatten().all(|o| !o.frozen));
+    }
+
+    #[test]
+    fn log_pages_clamp_and_reopen_around_the_paused_cursor() {
+        let mut ts = shop_fixture();
+        ts.run.grid = std::array::from_fn(|_| Some(OwnedCard::new("sun_idol")));
+        ts.start_battle();
+        let last = ts.battle.as_ref().unwrap().frames.len() - 1;
+        ts.set_frame(last);
+        ts.toggle_log();
+        assert!(!ts.autoplay);
+        assert_eq!(ts.log_scroll_offset, 0);
+        ts.scroll_log(100);
+        let max = ts.log_rows().len() - LOG_ROWS_PER_PAGE;
+        assert!(max > 0);
+        assert_eq!(ts.log_scroll_offset, max);
+        ts.scroll_log(-1);
+        assert_eq!(ts.log_scroll_offset, max - 1);
+        ts.scroll_log(-100);
+        assert_eq!(ts.log_scroll_offset, 0);
+        ts.jump_to_beat(0);
+        ts.toggle_log();
+        assert_eq!(ts.log_scroll_offset, max);
+        ts.jump_to_beat(last);
+        assert_eq!(ts.frame_idx, last);
+        assert!(!ts.verdict_open && !ts.battle_settled);
+    }
+
+    #[test]
+    fn first_shop_and_new_run_use_blind_r1_ghosts_and_update_life_and_catchup_gold() {
+        let mut ts = shop_fixture();
 
         assert_eq!(ts.run.round, 1);
         assert_eq!(ts.run.gold, 6);

@@ -1,6 +1,6 @@
 //! Modular 16:9 Blackletter Shop UI (`42.1% | 15.8% | 42.1%`, `makscee/games#58`).
 //!
-//! Disjoint ownership for Wave 3 (`Slice 4` Shop polish):
+//! Preparation and shop layout:
 //! - Left (`42.1%`): `Your Board` 3×3 grid (`244×303px` cards at `1920×1080`, `240:298` aspect)
 //! - Center (`15.8%`): Vertical brass `aside` spine (brass rules + center diamonds, Round dial,
 //!   Lives hearts, Gold coin + amount, `Fight` CTA, `Champion` preview toggle)
@@ -13,12 +13,15 @@ use bevy::{prelude::*, text::LineBreak};
 use crate::{
     card_ui::CardFonts,
     grid_combat::Side,
-    grid_run::{BUY_COST, MAX_GOLD_CARRYOVER, MAX_ROUNDS, OwnedSlot, R8_MAX_ATTEMPTS, R8_RETRY_STIPEND, REROLL_COST, RunStatus},
+    grid_run::{
+        BUY_COST, MAX_GOLD_CARRYOVER, MAX_ROUNDS, OwnedSlot, R8_MAX_ATTEMPTS, R8_RETRY_STIPEND,
+        REROLL_COST, RunStatus,
+    },
     grid_tabletop::{
-        BRASS, BRASS_HI, CRIMSON, CRIMSON_LIFE, DARK_INDIGO_BTN, DARK_INDIGO_PANEL,
+        BRASS, BRASS_DIM, BRASS_HI, CRIMSON, CRIMSON_LIFE, DARK_INDIGO_BTN, DARK_INDIGO_PANEL,
         DARK_INDIGO_SUB, DragSource, GridButton, GridTableState, ICE_ACTIVE_BG, ICE_ACTIVE_BORDER,
         ICE_TEXT, INK_HAIR, INK_LINE, INK_MUTED, IVORY, IVORY_SOFT, PALE_TEXT, SELL_BG, SOLAR,
-        TablePhase, clear_children, roman_round, spawn_sym_text, unlocked_tier_label,
+        TablePhase, clear_children, spawn_sym_text, unlocked_tier_label,
     },
     layout::DESIGN_W,
     table::{CARD_ASPECT_H, CARD_ASPECT_W},
@@ -173,14 +176,14 @@ fn spawn_section_heading(
                     height: Val::Px(1.5),
                     ..default()
                 },
-                BackgroundColor(INK_LINE),
+                BackgroundColor(BRASS_DIM),
                 Pickable::IGNORE,
             ));
-            spawn_sym_text(h, "◆", fonts, 11.0, INK_MUTED, true, false);
+            spawn_sym_text(h, "◆", fonts, 13.0, BRASS, true, false);
 
             let mut title_cmd = h.spawn((
                 Text::new(title.to_string()),
-                fonts.font(&fonts.serif_bold, 34.0),
+                fonts.font(&fonts.blackletter, 46.0),
                 TextColor(IVORY_SOFT),
                 TextLayout::new_with_linebreak(LineBreak::NoWrap),
             ));
@@ -188,20 +191,25 @@ fn spawn_section_heading(
                 title_cmd.insert(m);
             }
 
-            spawn_sym_text(h, "◆", fonts, 11.0, INK_MUTED, true, false);
+            spawn_sym_text(h, "◆", fonts, 13.0, BRASS, true, false);
             h.spawn((
                 Node {
                     flex_grow: 1.0,
                     height: Val::Px(1.5),
                     ..default()
                 },
-                BackgroundColor(INK_LINE),
+                BackgroundColor(BRASS_DIM),
                 Pickable::IGNORE,
             ));
         });
 }
 
-fn spawn_vertical_brass_rule(parent: &mut ChildSpawnerCommands, fonts: &CardFonts, flex_grow: f32, min_h: f32) {
+fn spawn_vertical_brass_rule(
+    parent: &mut ChildSpawnerCommands,
+    fonts: &CardFonts,
+    flex_grow: f32,
+    min_h: f32,
+) {
     parent
         .spawn((
             Node {
@@ -222,20 +230,176 @@ fn spawn_vertical_brass_rule(parent: &mut ChildSpawnerCommands, fonts: &CardFont
                     flex_grow: 1.0,
                     ..default()
                 },
-                BackgroundColor(INK_LINE),
+                BackgroundColor(BRASS_DIM),
                 Pickable::IGNORE,
             ));
-            spawn_sym_text(r, "◇", fonts, 13.0, INK_MUTED, true, false);
+            spawn_sym_text(r, "◇", fonts, 15.0, BRASS, true, false);
             r.spawn((
                 Node {
                     width: Val::Px(1.5),
                     flex_grow: 1.0,
                     ..default()
                 },
-                BackgroundColor(INK_LINE),
+                BackgroundColor(BRASS_DIM),
                 Pickable::IGNORE,
             ));
         });
+}
+
+fn astrolabe(dial: &mut ChildSpawnerCommands) {
+    dial.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            width: px(122),
+            height: px(122),
+            border_radius: BorderRadius::MAX,
+            border: UiRect::all(px(1.5)),
+            ..default()
+        },
+        BorderColor::all(BRASS_DIM),
+    ));
+    for i in 0..48 {
+        let angle = i as f32 * std::f32::consts::TAU / 48.;
+        let (sin, cos) = angle.sin_cos();
+        let major = i % 4 == 0;
+        let h = if major { 12. } else { 6. };
+        dial.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(74.5 + sin * 68.),
+                top: px(75.5 - cos * 68. - h * 0.5),
+                width: px(2),
+                height: px(h),
+                ..default()
+            },
+            UiTransform::from_rotation(Rot2::radians(angle)),
+            BackgroundColor(if major { BRASS_HI } else { BRASS_DIM }),
+        ));
+        if i % 12 == 0 {
+            dial.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(70.5 + sin * 77.),
+                    top: px(70.5 - cos * 77.),
+                    width: px(10),
+                    height: px(10),
+                    ..default()
+                },
+                UiTransform::from_rotation(Rot2::degrees(45.)),
+                BackgroundColor(BRASS_HI),
+            ));
+        }
+    }
+}
+
+fn shop_message(state: &GridTableState, message: &str) -> String {
+    // Engine messages use zero-based slots and catalog ids. Keep the actual outcome.
+    let mut text = message.to_owned();
+    for i in 0..state.run.grid.len() {
+        text = text.replace(&format!("slot {i}"), &format!("slot #{}", i + 1));
+    }
+    text.split_inclusive(|c: char| !c.is_alphanumeric() && c != '_')
+        .map(|part| {
+            let id = part.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_');
+            state.run.catalog.card(id).map_or_else(
+                || part.to_string(),
+                |d| format!("{}{}", d.name, &part[id.len()..]),
+            )
+        })
+        .collect()
+}
+
+fn outline(center: Vec2, thickness: f32) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        left: px(center.x - SHOP_CARD_W * 0.5 - 5.),
+        top: px(center.y - SHOP_CARD_H * 0.5 - 5.),
+        width: px(SHOP_CARD_W + 10.),
+        height: px(SHOP_CARD_H + 10.),
+        border: UiRect::all(px(thickness)),
+        border_radius: BorderRadius::all(px(12)),
+        ..default()
+    }
+}
+
+#[derive(Component)]
+pub(crate) struct GildBurst;
+
+pub(crate) fn animate_gild(
+    state: Res<GridTableState>,
+    mut bursts: Query<(&mut BackgroundColor, &mut BorderColor, &mut UiTransform), With<GildBurst>>,
+) {
+    for (mut bg, mut edge, mut transform) in &mut bursts {
+        let time = state.gild_flash.map_or(1., |(_, t)| (t / 0.48).min(1.));
+        let pulse = (1. - time).powi(2);
+        transform.scale = Vec2::splat(1. + 0.08 * time);
+        bg.0 = BRASS_HI.with_alpha(0.65 * pulse);
+        *edge = BorderColor::all(IVORY.with_alpha(pulse));
+    }
+}
+
+pub(crate) fn shop_highlights(ov: &mut ChildSpawnerCommands, state: &GridTableState) {
+    if state.champion_inspect {
+        return;
+    }
+    let source = state
+        .drag
+        .as_ref()
+        .filter(|d| d.moved)
+        .map(|d| d.source)
+        .or(state.selected_shop_slot);
+    let matching = match source {
+        Some(DragSource::Shop(index)) if state.run.gold >= BUY_COST => state
+            .run
+            .shop
+            .get(index)
+            .and_then(Option::as_ref)
+            .map(|o| o.card_id.as_str()),
+        Some(DragSource::Owned(slot)) => state
+            .run
+            .get_owned(slot)
+            .filter(|c| !c.is_golden())
+            .map(|c| c.card_id.as_str()),
+        _ => None,
+    };
+    for (slot, card) in state.run.grid.iter().enumerate() {
+        let center = shop_board_slot_center(Side::You, slot);
+        let selected = source == Some(DragSource::Owned(OwnedSlot::Grid(slot)));
+        if !selected
+            && card
+                .as_ref()
+                .is_some_and(|c| !c.is_golden() && matching == Some(c.card_id.as_str()))
+        {
+            ov.spawn((
+                outline(center, 4.),
+                BorderColor::all(BRASS_HI),
+                GlobalZIndex(11),
+                Pickable::IGNORE,
+            ));
+        }
+        if state.gild_flash.is_some_and(|(i, _)| i == slot) {
+            ov.spawn((
+                outline(center, 6.),
+                BorderColor::all(IVORY),
+                BackgroundColor(BRASS_HI.with_alpha(0.5)),
+                GildBurst,
+                GlobalZIndex(13),
+                Pickable::IGNORE,
+            ));
+        }
+    }
+    for (index, offer) in state.run.shop.iter().enumerate() {
+        if offer.as_ref().is_some_and(|o| o.frozen) {
+            let center = shop_offer_slot_center(index, state.run.shop.len());
+            ov.spawn((
+                outline(center, 3.),
+                BorderColor::all(ICE_ACTIVE_BORDER),
+                BackgroundColor(ICE_TEXT.with_alpha(0.055)),
+                GlobalZIndex(10),
+                Pickable::IGNORE,
+            ));
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -323,7 +487,12 @@ pub(crate) fn spawn_shop_shell(root: &mut ChildSpawnerCommands, fonts: &CardFont
                 Node {
                     width: Val::Percent(100.0),
                     height: Val::Px(SHOP_NOTICE_H),
-                    padding: UiRect::new(Val::Px(16.0), Val::Px(16.0), Val::Px(16.0), Val::Px(10.0)),
+                    padding: UiRect::new(
+                        Val::Px(16.0),
+                        Val::Px(16.0),
+                        Val::Px(16.0),
+                        Val::Px(10.0),
+                    ),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
                     justify_content: JustifyContent::FlexStart,
@@ -388,7 +557,11 @@ pub(crate) fn sync_shop_hud(
     sell_text: (Entity, Option<&Children>),
 ) {
     let is_shop = state.phase == TablePhase::Prep;
-    shell_node.display = if is_shop { Display::Flex } else { Display::None };
+    shell_node.display = if is_shop {
+        Display::Flex
+    } else {
+        Display::None
+    };
     if !is_shop {
         sell_banner_node.display = Display::None;
         return;
@@ -427,8 +600,8 @@ pub(crate) fn sync_shop_hud(
         aside
             .spawn((
                 Node {
-                    width: Val::Px(124.0),
-                    height: Val::Px(124.0),
+                    width: px(156),
+                    height: px(156),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
                     justify_content: JustifyContent::Center,
@@ -441,18 +614,19 @@ pub(crate) fn sync_shop_hud(
                 Pickable::IGNORE,
             ))
             .with_children(|dial| {
+                astrolabe(dial);
                 spawn_sym_text(
                     dial,
                     &format!("{}", state.run.round),
                     fonts,
-                    50.0,
+                    58.0,
                     IVORY,
                     true,
                     false,
                 );
                 spawn_sym_text(
                     dial,
-                    &format!("{} · {}", roman_round(state.run.round), unlocked_tier_label(state.run.round)),
+                    unlocked_tier_label(state.run.round),
                     fonts,
                     12.5,
                     BRASS,
@@ -467,7 +641,7 @@ pub(crate) fn sync_shop_hud(
         } else {
             "0".to_string()
         };
-        spawn_sym_text(aside, &hearts, fonts, 28.0, CRIMSON_LIFE, true, false);
+        spawn_sym_text(aside, &hearts, fonts, 32.0, CRIMSON_LIFE, true, false);
         if state.run.round == MAX_ROUNDS && state.run.r8_attempts > 0 {
             spawn_sym_text(
                 aside,
@@ -548,18 +722,25 @@ pub(crate) fn sync_shop_hud(
                 Button,
                 Node {
                     width: Val::Px(216.0),
-                    height: Val::Px(54.0),
+                    height: px(78),
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
                     border: UiRect::all(Val::Px(2.0)),
                     ..default()
                 },
-                BackgroundColor(Color::srgb(0.14, 0.11, 0.08)),
+                BackgroundGradient::from(LinearGradient::to_bottom(vec![
+                    ColorStop::auto(Color::srgb_u8(251, 218, 148)),
+                    ColorStop::auto(Color::srgb_u8(196, 145, 73)),
+                ])),
                 BorderColor::all(BRASS_HI),
                 GridButton::Fight,
             ))
             .with_children(|btn| {
-                spawn_sym_text(btn, "FIGHT  ›", fonts, 22.0, BRASS_HI, true, false);
+                btn.spawn((
+                    Text::new("Fight"),
+                    fonts.font(&fonts.blackletter, 42.),
+                    TextColor(Color::srgb_u8(33, 24, 24)),
+                ));
             });
 
         // Champion Preview Toggle
@@ -579,21 +760,29 @@ pub(crate) fn sync_shop_hud(
                 } else {
                     DARK_INDIGO_BTN
                 }),
-                BorderColor::all(if state.champion_inspect { BRASS_HI } else { INK_LINE }),
+                BorderColor::all(if state.champion_inspect {
+                    BRASS_HI
+                } else {
+                    INK_LINE
+                }),
                 GridButton::ToggleChampion,
             ))
             .with_children(|btn| {
                 let lbl = if state.champion_inspect {
                     "◀  Back to Shop"
                 } else {
-                    "★  Champion"
+                    "★  Today’s Champion"
                 };
                 spawn_sym_text(
                     btn,
                     lbl,
                     fonts,
                     16.5,
-                    if state.champion_inspect { BRASS_HI } else { PALE_TEXT },
+                    if state.champion_inspect {
+                        BRASS_HI
+                    } else {
+                        PALE_TEXT
+                    },
                     true,
                     false,
                 );
@@ -643,9 +832,8 @@ pub(crate) fn sync_shop_hud(
             );
         });
 
-        // Whole-shop Freeze toggle
-        row.spawn((
-            Button,
+        // An empty shop has no freeze input, including after buying the last offer.
+        let mut freeze = row.spawn((
             Node {
                 width: Val::Px(320.0),
                 height: Val::Px(SHOP_COMMANDS_H),
@@ -656,7 +844,7 @@ pub(crate) fn sync_shop_hud(
                 ..default()
             },
             BackgroundColor(if shop_frozen {
-                ICE_ACTIVE_BG
+                ICE_ACTIVE_BG.with_alpha(0.56)
             } else if has_offers {
                 DARK_INDIGO_SUB
             } else {
@@ -669,9 +857,11 @@ pub(crate) fn sync_shop_hud(
             } else {
                 INK_HAIR
             }),
-            GridButton::ToggleFreezeShop,
-        ))
-        .with_children(|btn| {
+        ));
+        if has_offers {
+            freeze.insert((Button, GridButton::ToggleFreezeShop));
+        }
+        freeze.with_children(|btn| {
             let lbl = if shop_frozen {
                 "❄  Unfreeze"
             } else {
@@ -708,7 +898,15 @@ pub(crate) fn sync_shop_hud(
             ))
             .with_children(|acts| {
                 if state.selected_shop_slot.is_some() {
-                    spawn_action_btn(acts, fonts, "Inspect", GridButton::InspectSelected, BRASS, DARK_INDIGO_BTN, IVORY);
+                    spawn_action_btn(
+                        acts,
+                        fonts,
+                        "Inspect",
+                        GridButton::InspectSelected,
+                        BRASS,
+                        DARK_INDIGO_BTN,
+                        IVORY,
+                    );
                     if let Some(sell_val) = selected_owned_sell {
                         spawn_action_btn(
                             acts,
@@ -720,9 +918,43 @@ pub(crate) fn sync_shop_hud(
                             IVORY,
                         );
                     }
-                    spawn_action_btn(acts, fonts, "Cancel", GridButton::CancelSelection, INK_LINE, DARK_INDIGO_BTN, PALE_TEXT);
-                } else if state.inspected.is_some() {
-                    spawn_action_btn(acts, fonts, "Inspect Card", GridButton::InspectSelected, INK_LINE, DARK_INDIGO_BTN, PALE_TEXT);
+                    spawn_action_btn(
+                        acts,
+                        fonts,
+                        "Cancel",
+                        GridButton::CancelSelection,
+                        INK_LINE,
+                        DARK_INDIGO_BTN,
+                        PALE_TEXT,
+                    );
+                } else if let Some(message) = state.run.shop_log.get(state.shop_notice) {
+                    let count = state.run.shop_log.len();
+                    if count > 1 {
+                        spawn_action_btn(
+                            acts,
+                            fonts,
+                            &format!("{} / {count}  →", state.shop_notice + 1),
+                            GridButton::NextNotice,
+                            BRASS_DIM,
+                            DARK_INDIGO_BTN,
+                            BRASS_HI,
+                        );
+                    }
+                    acts.spawn(Node {
+                        width: px(565),
+                        ..default()
+                    })
+                    .with_children(|text| {
+                        spawn_sym_text(
+                            text,
+                            &shop_message(state, message),
+                            fonts,
+                            18.,
+                            BRASS_HI,
+                            false,
+                            true,
+                        );
+                    });
                 }
             });
     });
@@ -735,7 +967,10 @@ pub(crate) fn sync_shop_hud(
     };
     clear_children(commands, sell_text.1);
     let sell_msg = if let Some(drag) = &state.drag {
-        let refund = (drag.copies.clamp(1, 3) as i32) * 2;
+        let refund = match drag.source {
+            DragSource::Owned(slot) => state.run.get_owned(slot).map_or(0, |c| c.sell_value()),
+            _ => 0,
+        };
         let name = state
             .run
             .catalog
@@ -786,13 +1021,26 @@ fn describe_shop_context(state: &GridTableState) -> (String, String, Option<i32>
                     && let Some(def) = state.run.catalog.card(&off.card_id)
                 {
                     let head = format!("{} · 1 copy · Tier {}", def.name, def.tier.roman());
-                    let can_merge = state.run.grid.iter().flatten().any(|c| {
-                        c.card_id == off.card_id && !c.is_golden()
-                    });
+                    let copies: u8 = state
+                        .run
+                        .grid
+                        .iter()
+                        .flatten()
+                        .filter(|c| c.card_id == off.card_id && !c.is_golden())
+                        .map(|c| c.copies)
+                        .sum();
                     let note = if state.run.gold < BUY_COST {
                         format!("You need {BUY_COST} gold to buy this card.")
-                    } else if can_merge {
-                        format!("Click an empty slot to buy ({BUY_COST}g) or click your matching {} to merge.", def.name)
+                    } else if copies >= 2 {
+                        format!(
+                            "Buy for {BUY_COST}g to forge Golden {}. Choose the destination slot.",
+                            def.name
+                        )
+                    } else if copies == 1 {
+                        format!(
+                            "Buy for {BUY_COST}g. Choose an empty slot or stack on the highlighted {}.",
+                            def.name
+                        )
                     } else {
                         format!("Choose a slot on Your Board to buy for {BUY_COST} gold.")
                     };
@@ -809,7 +1057,7 @@ fn describe_shop_context(state: &GridTableState) -> (String, String, Option<i32>
                         _ => "Golden",
                     };
                     let head = format!("{} · {} · Tier {}", def.name, lvl, def.tier.roman());
-                    let note = "Choose another board slot to move, swap, or stack — or Sell / Inspect.".to_string();
+                    let note = "Choose a board slot to move, swap or stack. Drag to the sell banner for a refund.".to_string();
                     return (head, note, Some(owned.sell_value()));
                 }
             }
@@ -823,9 +1071,13 @@ fn describe_shop_context(state: &GridTableState) -> (String, String, Option<i32>
         format!("Buy for {BUY_COST} gold or drag/click a card to arrange Your Board.")
     };
     let sub = if state.run.is_shop_frozen() {
-        "Shop frozen — unsold cards stay for the next round. Reroll clears the freeze.".to_string()
+        "Unsold cards stay for the next round. Reroll clears the freeze.".to_string()
+    } else if state.run.gold < BUY_COST {
+        format!("Buying costs {BUY_COST}g. Select a board card to sell, or fight.")
+    } else if state.run.shop.iter().all(Option::is_none) {
+        format!("No offers left. Reroll for {REROLL_COST}g or fight.")
     } else {
-        "Three copies merge into Golden. Click a card for actions or press Fight.".to_string()
+        "Three copies make a Golden card. Right-click any card to inspect.".to_string()
     };
     (head, sub, None)
 }
