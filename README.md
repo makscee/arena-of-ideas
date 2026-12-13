@@ -41,7 +41,7 @@ python3 scripts/campaign_report.py run-7.csv run-8.csv > CAMPAIGN.md
 
 The last argument sets the unlock round for the experiment. Each file covers seeds 1–600 across six strategies and three lengths. Bots can reposition, sell and reroll. They play without a bench or freezing and can scout the Champion. The Champion scales with length, so these compare complete routes. Consecutive rows record visits, including retries. Reach and clear use all starts, counting each campaign once. Other Champion metrics use the first visit only. Golden IV means at least one Golden Tier IV on that board. Each named card counts once per entrant, so field rates overlap. A roster change means IDs or Golden status changed, excluding movement and progress to a second copy. Skipping the shop keeps the incoming formation against the identical opponent. A changed win/draw/loss can be good or bad. Intervals use a normal approximation with a cluster-robust standard error across seeds.
 
-Ten rounds gives four Tier IV shops and keeps more final shops active than twelve. Twelve gives more time for Golden upgrades. Opening losses cost a heart in roughly a third of trials. PoisonControl leads ShieldAegis by 14 points in default clears. These bot associations may reflect purchase policy and survivor selection. They do not measure enjoyment or isolate a card's strength.
+Ten rounds gives four Tier IV shops and keeps more final shops active than twelve. Twelve gives more time for Golden upgrades. Opening losses cost a heart in roughly one in six trials. PoisonControl leads ShieldAegis by 14 points in default clears. These bot associations may reflect purchase policy and survivor selection. They do not measure enjoyment or isolate a card's strength.
 
 ## Card Codex
 

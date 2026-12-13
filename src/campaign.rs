@@ -105,6 +105,22 @@ pub fn opponent(run: &GridRunState, c: &ChampionRecord) -> TabletopOpponent {
     let id = family(run.seed, r);
     let g = seeded_archetype_ghosts(&run.catalog, DEFAULT_POOL_VERSION, r.min(7)).swap_remove(id);
     let mut b = g.board.slots;
+    // Two isolated Hermits and trap plus poison were responsible for
+    // two thirds of opening losses. Teach one threat at a time.
+    if r == 1 {
+        let pair = match id {
+            1 => Some([(0, "vampire"), (5, "pyromancer")]),
+            3 => Some([(0, "hermit"), (1, "tax_shrine")]),
+            4 => Some([(2, "mirror_trap"), (7, "pyromancer")]),
+            _ => None,
+        };
+        if let Some(pair) = pair {
+            b = Default::default();
+            for (slot, card) in pair {
+                b[slot] = Some(GridSlotInput::base(card));
+            }
+        }
+    }
     let goals = [2, 3, 6, 7, 7, 8, 8, 9, 9, 9, 9];
     let target = goals[(r - 1) as usize];
     // From round three, each family telegraphs a real, positioned threat.
