@@ -1,6 +1,6 @@
-//! Modular 16:9 Blackletter Battle HUD, Vitals & Modal Shells (`39% | 22% | 39%`, `makscee/games#58`).
+//! Blackletter Battle HUD, vitals, playback and verdict (`makscee/games#60`).
 //!
-//! Disjoint ownership for Wave 2 (`Slice 3` Battle HUD, VitalsView, Choreography & Verdict):
+//! Mirrored tabletop layout
 //! - Left (`39%`): `You` Vitals header (HP bar bound to `grid_combat::MAX_HP`, active-only Buffs/Debuffs)
 //!   above `You` 3×3 grid (`228×283px` at `1920×1080`, `240:298` aspect)
 //! - Center (`22%`): Astrolabe Round dial, current-pair exchange area (pending vs resolved),
@@ -660,7 +660,7 @@ fn build_blackletter_vitals(
                 .with_children(|title| {
                     title.spawn((
                         Text::new(label),
-                        fonts.font(&fonts.serif_bold, 34.),
+                        fonts.font(&fonts.blackletter, 40.),
                         TextColor(IVORY),
                         TextLayout::new_with_linebreak(LineBreak::NoWrap),
                     ));
@@ -1230,7 +1230,7 @@ fn build_exchange_side(
             } else {
                 block.spawn((
                     Text::new(&exchange.title),
-                    fonts.font(&fonts.serif_bold, 31.),
+                    fonts.font(&fonts.blackletter, 36.),
                     TextColor(IVORY),
                     TextLayout::new_with_justify(Justify::Center),
                 ));
@@ -1391,7 +1391,11 @@ fn build_detail_modal(
         Pickable::IGNORE,
     ))
     .with_children(|top| {
-        spawn_sym_text(top, &heading, fonts, 30.0, BRASS_HI, true, false);
+        top.spawn((
+            Text::new(&heading),
+            fonts.font(&fonts.blackletter, 36.),
+            TextColor(IVORY),
+        ));
         top.spawn((
             Button,
             Node {
@@ -2153,6 +2157,52 @@ fn build_run_end_modal(
 mod tests {
     use super::*;
     use crate::grid_combat::GRID_SLOTS;
+
+    #[test]
+    fn only_a_crowded_capture_creates_overflow_buttons() {
+        use crate::grid_cards::GridCatalog;
+        use crate::grid_combat::simulate;
+
+        let mut frame = simulate(
+            &GridCatalog::starter(),
+            &Default::default(),
+            &Default::default(),
+        )
+        .frames
+        .remove(0);
+        frame.vitals[0].shield = 6;
+        let live = VitalsView::from_frame(&frame, None, Side::You);
+        let fixture = live.clone().crowded_for_capture();
+        for (view, chips, buff_buttons) in [(&live, 1, 1), (&fixture, 4, 2)] {
+            let mut world = World::new();
+            let fonts = CardFonts {
+                blackletter: default(),
+                serif_regular: default(),
+                serif_bold: default(),
+                symbols: default(),
+            };
+            world.commands().spawn_empty().with_children(|row| {
+                build_blackletter_vitals(row, &fonts, Side::You, "You", view);
+            });
+            world.flush();
+            let buttons: Vec<_> = world.query::<&GridButton>().iter(&world).copied().collect();
+            assert_eq!(
+                buttons
+                    .iter()
+                    .filter(|b| matches!(b, GridButton::InspectEffect(..)))
+                    .count(),
+                chips
+            );
+            assert_eq!(
+                buttons
+                    .iter()
+                    .filter(|b| **b == GridButton::InspectGroup(Side::You, StatusEffectGroup::Buff))
+                    .count(),
+                buff_buttons
+            );
+            assert_eq!(world.query::<&EffectTip>().iter(&world).count(), chips);
+        }
+    }
 
     #[test]
     fn battle_16_9_proportions_and_mirrored_grids_fit_cleanly() {
