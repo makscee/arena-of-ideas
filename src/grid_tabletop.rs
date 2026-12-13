@@ -44,7 +44,7 @@ use crate::{
     },
     blackletter_log::{
         BattleLogBodyRoot, BattleLogModalRoot, LOG_ROWS_PER_PAGE, build_battle_log_rows,
-        spawn_battle_log_modal, sync_battle_log_modal,
+        spawn_battle_log_modal, sync_battle_log_modal, LogIcons, LogArt, focus_log,
     },
     blackletter_shop::{
         SHOP_CARD_H, SHOP_CARD_W, SHOP_SELL_LEFT, SHOP_SELL_TOP, SHOP_SELL_W, ShopCommandsBody,
@@ -151,6 +151,7 @@ impl Plugin for GridTabletopPlugin {
                 handle_grid_keyboard,
                 handle_pointer_interaction,
                 tick_autoplay_and_flips,
+                focus_log,
                 sync_grid_hud,
                 reconcile_grid_scene,
                 crate::blackletter_battle::animate_battle_hud,
@@ -370,6 +371,49 @@ impl GridTableState {
             self.reached_frame_idx = self.reached_frame_idx.max(clamped);
             self.detail_modal = None;
             self.inspected = None;
+            self.dirty = true;
+        }
+    }
+
+    fn jump_to_beat(&mut self, index: usize) {
+        if self.phase != TablePhase::Battle || index > self.reached_frame_idx {
+            return;
+        }
+        self.autoplay = false;
+        self.autoplay_timer = 0.0;
+        self.verdict_open = false;
+        self.full_log_open = false;
+        self.detail_modal = None;
+        self.set_frame(index);
+        // Restore the snapshot directly, without replaying a flip from the old cursor.
+        self.prev_frame_idx = None;
+        self.flips.clear();
+        self.dirty = true;
+    }
+
+    fn log_rows(&self) -> Vec<crate::blackletter_log::BattleLogRowData> {
+        self.battle.as_ref().map_or_else(Vec::new, |trace| build_battle_log_rows(
+            &self.run.catalog, trace, self.frame_idx, self.reached_frame_idx, self.is_champion_battle,
+        ))
+    }
+
+    fn toggle_log(&mut self) {
+        self.full_log_open = !self.full_log_open;
+        if self.full_log_open {
+            self.autoplay = false;
+            self.detail_modal = None;
+            let rows = self.log_rows();
+            self.log_scroll_offset = rows.iter().position(|r| r.is_current).unwrap_or_default()
+                .min(rows.len().saturating_sub(LOG_ROWS_PER_PAGE));
+        }
+        self.dirty = true;
+    }
+
+    fn scroll_log(&mut self, rows: isize) {
+        let max = self.log_rows().len().saturating_sub(LOG_ROWS_PER_PAGE);
+        let offset = self.log_scroll_offset.saturating_add_signed(rows).min(max);
+        if offset != self.log_scroll_offset {
+            self.log_scroll_offset = offset;
             self.dirty = true;
         }
     }
@@ -1125,6 +1169,14 @@ fn handle_grid_buttons(
         if *inter != Interaction::Pressed {
             continue;
         }
+        if state.full_log_open && !matches!(btn, GridButton::ToggleFullLog
+            | GridButton::JumpToBeat(_) | GridButton::LogPageNewer | GridButton::LogPageOlder) {
+            continue;
+        }
+        if state.detail_modal.is_some() && !matches!(btn, GridButton::CloseDetailModal
+            | GridButton::JumpToBeat(_) | GridButton::EffectPage(..) | GridButton::InspectEffect(..)) {
+            continue;
+        }
         match *btn {
             GridButton::ToggleChampion => {
                 if state.phase == TablePhase::Prep {
@@ -1250,16 +1302,7 @@ fn handle_grid_buttons(
                     state.settle_current_battle();
                 }
             }
-            GridButton::JumpToBeat(idx) => {
-                if state.phase == TablePhase::Battle {
-                    state.autoplay = false;
-                    state.verdict_open = false;
-                    state.full_log_open = false;
-                    state.detail_modal = None;
-                    state.set_frame(idx);
-                    state.dirty = true;
-                }
-            }
+            GridButton::JumpToBeat(idx) => state.jump_to_beat(idx),
             GridButton::InspectEffect(side, effect) => {
                 if !state.verdict_open && !state.full_log_open {
                     state.inspect_effect(side, effect);
@@ -1286,34 +1329,9 @@ fn handle_grid_buttons(
                 }
             }
             GridButton::HoldRecall => state.recall_btn_held = true,
-            GridButton::ToggleFullLog => {
-                state.full_log_open = !state.full_log_open;
-                if state.full_log_open {
-                    state.autoplay = false;
-                    state.detail_modal = None;
-                    state.log_scroll_offset = 0;
-                }
-                state.dirty = true;
-            }
-            GridButton::LogPageNewer => {
-                state.log_scroll_offset = state.log_scroll_offset.saturating_sub(LOG_ROWS_PER_PAGE);
-                state.dirty = true;
-            }
-            GridButton::LogPageOlder => {
-                if let Some(trace) = &state.battle {
-                    let total = build_battle_log_rows(
-                        &state.run.catalog,
-                        trace,
-                        state.frame_idx,
-                        state.reached_frame_idx,
-                        state.is_champion_battle,
-                    )
-                    .len();
-                    let max_off = total.saturating_sub(LOG_ROWS_PER_PAGE);
-                    state.log_scroll_offset = (state.log_scroll_offset + LOG_ROWS_PER_PAGE).min(max_off);
-                    state.dirty = true;
-                }
-            }
+            GridButton::ToggleFullLog => state.toggle_log(),
+            GridButton::LogPageNewer => state.scroll_log(-(LOG_ROWS_PER_PAGE as isize)),
+            GridButton::LogPageOlder => state.scroll_log(LOG_ROWS_PER_PAGE as isize),
             GridButton::NewRun => {
                 let next_seed = state.run.rng_state.wrapping_add(1);
                 state.reset_run_for_seed(next_seed);
@@ -1323,7 +1341,12 @@ fn handle_grid_buttons(
     }
 }
 
-fn handle_grid_keyboard(mut state: ResMut<GridTableState>, keys: Res<ButtonInput<KeyCode>>) {
+fn handle_grid_keyboard(
+    mut state: ResMut<GridTableState>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut wheel: MessageReader<bevy::input::mouse::MouseWheel>,
+) {
+    let scroll = wheel.read().map(|event| event.y).sum::<f32>();
     if keys.just_pressed(KeyCode::Escape) {
         if state.detail_modal.is_some() {
             state.detail_modal = None;
@@ -1366,17 +1389,20 @@ fn handle_grid_keyboard(mut state: ResMut<GridTableState>, keys: Res<ButtonInput
         }
 
         if keys.just_pressed(KeyCode::KeyL) {
-            state.full_log_open = !state.full_log_open;
-            if state.full_log_open {
-                state.autoplay = false;
-                state.detail_modal = None;
-                state.log_scroll_offset = 0;
-            }
-            state.dirty = true;
+            state.toggle_log();
             return;
         }
-
-        if state.full_log_open || state.detail_modal.is_some() {
+        if state.full_log_open {
+            if keys.just_pressed(KeyCode::ArrowUp) {
+                state.scroll_log(-(LOG_ROWS_PER_PAGE as isize));
+            } else if keys.just_pressed(KeyCode::ArrowDown) {
+                state.scroll_log(LOG_ROWS_PER_PAGE as isize);
+            } else if scroll != 0.0 {
+                state.scroll_log(-scroll.signum() as isize);
+            }
+            return;
+        }
+        if state.detail_modal.is_some() {
             return;
         }
 
@@ -2036,9 +2062,7 @@ fn drive_blackletter_walk(
                 assert!(!rows.is_empty());
                 assert!(rows.iter().all(|r| r.frame_index <= state.reached_frame_idx));
             }
-            state.full_log_open = true;
-            state.log_scroll_offset = 0;
-            state.dirty = true;
+            state.toggle_log();
             runner.step = 10;
             runner.wait_frames = 12;
         }
@@ -2055,8 +2079,10 @@ fn drive_blackletter_walk(
             let gold_before = state.run.gold;
             let rng_before = state.run.rng_state;
             let shop_before = state.run.shop.clone();
-            state.full_log_open = false;
-            state.set_frame(runner.rewound_target);
+            let reached = state.reached_frame_idx;
+            state.jump_to_beat(runner.rewound_target);
+            assert_eq!(state.reached_frame_idx, reached);
+            assert!(!state.autoplay && !state.full_log_open && !state.battle_settled);
             assert_eq!(state.frame_idx, runner.rewound_target);
             assert_eq!(state.run.gold, gold_before);
             assert_eq!(state.run.rng_state, rng_before);
@@ -3432,6 +3458,9 @@ fn sync_grid_hud(
     fonts: Res<CardFonts>,
     mut shells: ShellNodes,
     mut bodies: HudBodyRoots,
+    mut art: ResMut<CardArtEngine>,
+    mut images: ResMut<Assets<Image>>,
+    mut icons: Local<LogIcons>,
 ) {
     // Rebuild only on user actions or a new frame, never on an autoplay timer tick.
     if !state.dirty {
@@ -3525,7 +3554,8 @@ fn sync_grid_hud(
         shells.battle_log_modal.single_mut(),
         bodies.battle_log_body.single(),
     ) {
-        sync_battle_log_modal(&mut commands, &state, &fonts, &mut log_modal, log_body);
+        sync_battle_log_modal(&mut commands, &state, &fonts, &mut log_modal, log_body,
+            LogArt { engine: &mut art, images: &mut images, icons: &mut icons });
     }
 
     // 4. Lightweight Dynamic Overlays (frozen snowflake badges, hover arrows, battle NEXT/PENDING chips)
@@ -3769,7 +3799,11 @@ mod tests {
         ts.set_frame(last);
         assert_eq!(ts.frame_idx, last);
         assert_eq!(ts.reached_frame_idx, last);
-        ts.set_frame(1);
+        ts.toggle_log();
+        ts.jump_to_beat(last + 1);
+        assert!(ts.full_log_open);
+        ts.jump_to_beat(1);
+        assert!(!ts.full_log_open && !ts.autoplay && !ts.battle_settled);
         assert_eq!(ts.frame_idx, 1);
         assert_eq!(ts.reached_frame_idx, last);
         assert_eq!(ts.battle.as_ref().unwrap().frames[ts.frame_idx], trace.frames[1]);

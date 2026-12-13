@@ -244,7 +244,8 @@ pub struct ExchangeSide {
     pub waiting: bool,
 }
 
-fn exchange_event(catalog: &GridCatalog, ev: &ResolvedEvent, champion: bool) -> String {
+/// Compact result for one recorded action in the exchange or the battle journal.
+pub fn exchange_event(catalog: &GridCatalog, ev: &ResolvedEvent, champion: bool) -> String {
     use ResolvedEventKind::*;
     let target = match ev.target {
         EventTarget::Player(side) => side_name(side, champion).to_owned(),
@@ -277,6 +278,19 @@ fn exchange_event(catalog: &GridCatalog, ev: &ResolvedEvent, champion: bool) -> 
         TrapRehid => "Re-hid".into(),
         ShieldGained { amount } => format!("+{amount} Shield"),
         WardBroken => format!("Broke Ward on {target}"),
+        CardsSwapped { .. } => format!("Swapped with {target}"),
+        CardSealed { .. } => format!("Sealed {target}"),
+        CardDestroyed { .. } => format!("Destroyed card in {target}"),
+        WardGranted { already_warded } => if already_warded {
+            format!("Ward already on {target}")
+        } else {
+            format!("Granted Ward to {target}")
+        },
+        Healed { effective, .. } => format!("Restored {effective} HP"),
+        PoisonCleansed { effective, .. } => format!("Cleansed {effective} Poison"),
+        EchoArmed => "Armed Echo".into(),
+        EchoQueued { .. } => "Queued Echo".into(),
+        RewindQueued { unsealed_instead: false } => format!("Queued re-flip of {target}"),
         ShieldStripped { effective, .. } => format!("Stripped {effective} Shield"),
         ShieldStolen { effective, .. } => format!("Stole {effective} Shield"),
         ShieldSpent { amount } => format!("Spent {amount} Shield"),
