@@ -170,6 +170,7 @@ impl Motion {
             ..default()
         };
         let cell = |i| square(false, i);
+        let mut min_span = 0.0f32;
         match (choice, action) {
             (_, Continue | Battle(crate::chains::battle_ui::Control::Restart(_))) => self.deal(),
             (_, Fight | Peek) => {
@@ -196,7 +197,7 @@ impl Motion {
                 if let Some(t) = &game.run.battle
                     && let Some(tick) = t.ticks[..game.playback.cursor].last()
                 {
-                    self.resolve(tick);
+                    min_span = self.resolve(tick);
                 }
             }
             _ => {}
@@ -205,7 +206,7 @@ impl Motion {
             .faces
             .iter()
             .map(|(_, b)| b.duration())
-            .fold(0.0, f32::max);
+            .fold(min_span, f32::max);
         self.until = now
             + length.max(if !self.notes.is_empty() {
                 0.76
@@ -228,82 +229,20 @@ impl Motion {
             .push((to, Beat::Slide(from.center() - to.center())));
     }
 
-    fn resolve(&mut self, tick: &Tick) {
+    /// Battle choreography (`battle_ui/choreography.rs`) owns all staged battle beams,
+    /// resource deltas, and settlement clash visuals. Keep only the 3D `Beat::Fire` lift
+    /// impulse on active actors and a clean motion window for settlement frames — zero
+    /// legacy portrait sticky notes or duplicate trails.
+    fn resolve(&mut self, tick: &Tick) -> f32 {
+        if tick.settlement() {
+            return 0.72;
+        }
         for side in 0..2 {
-            let at = |i| square(side == 1, i);
-            if tick.settlement() {
-                let score = tick.after[side].score - tick.before[side].score;
-                let blocked = tick.after[1 - side].blocked - tick.before[1 - side].blocked;
-                let origin = Vec2::new(at(0).0 + 415., 420.);
-                let score_dst = Vec2::new(960., 175.);
-                if blocked > 0 {
-                    let opp_shield = Vec2::new(square(side == 0, 0).0 + 700., 28.);
-                    self.trails.push((
-                        origin,
-                        opp_shield,
-                        BeamKind::SettlementShield,
-                        BeamKind::SettlementShield.default_color(),
-                    ));
-                }
-                if score > 0 {
-                    self.trails
-                        .push((origin, score_dst, BeamKind::SettlementScore, GOLD));
-                }
-                self.notes.push((
-                    Vec2::new(at(0).0 + 415., 143.),
-                    format!("+{score} score"),
-                    GOLD,
-                ));
-            } else if let Some(i) = tick.actors[side] {
-                self.faces.push((at(i), Beat::Fire));
-                let before = tick.before[side];
-                let after = tick.after[side];
-                let mut gains = vec![];
-                for (a, b, label) in [
-                    (after.damage, before.damage, "hit"),
-                    (after.shield, before.shield, "shield"),
-                    (after.mana, before.mana, "mana"),
-                    (after.charge, before.charge, "charge"),
-                ] {
-                    if a > b {
-                        gains.push(format!("+{} {label}", a - b));
-                    }
-                }
-                if !gains.is_empty() {
-                    self.notes.push((
-                        at(i).center() - Vec2::Y * 9.,
-                        gains.join("  "),
-                        [BLUE, ROSE][side],
-                    ));
-                }
-                if let Some(j) = tick.next[side] {
-                    self.trails
-                        .push((at(i).center(), at(j).center(), BeamKind::Handoff, GOLD));
-                }
+            if let Some(i) = tick.actors[side] {
+                self.faces.push((square(side == 1, i), Beat::Fire));
             }
         }
-        for event in &tick.events {
-            if let (Some(src), Some(to)) = (event.source, event.target)
-                && src.at != to
-            {
-                let kind = match event.effect {
-                    Effect::Curse(_) => BeamKind::Curse,
-                    Effect::BreakShield(_) => BeamKind::BreakShield,
-                    Effect::StealMana(_) => BeamKind::Steal,
-                    Effect::Damage(_) => BeamKind::Damage,
-                    _ => BeamKind::Buff,
-                };
-                let line = (
-                    square(src.at.side == 1, src.at.cell).center(),
-                    square(to.side == 1, to.cell).center(),
-                    kind,
-                    ink(src.id),
-                );
-                if !self.trails.contains(&line) {
-                    self.trails.push(line);
-                }
-            }
-        }
+        0.48
     }
 
     pub(crate) fn beat_for(&self, area: Area) -> Option<Beat> {
@@ -411,5 +350,57 @@ mod tests {
             assert_ne!(beat.pose3d(beat.duration() * 0.6), CardPose3d::default());
             assert_eq!(beat.pose3d(beat.duration()), CardPose3d::default());
         }
+    }
+
+    #[test]
+    fn battle_resolve_spawns_no_legacy_notes_or_duplicate_trails() {
+        let mut g = Game::new(28);
+        for a in [
+            Action::Offer(4),
+            Action::Cell(4),
+            Action::Offer(0),
+            Action::Cell(5),
+            Action::Infuse,
+            Action::Cell(4),
+            Action::Cell(5),
+            Action::Confirm,
+            Action::Fight,
+            Action::Step,
+        ] {
+            assert!(g.accept(a));
+        }
+        let mut m = Motion::default();
+        m.begin(1.0, &g, Choice::Idle, Action::Step);
+        assert!(
+            m.notes.is_empty(),
+            "battle tick must not spawn legacy portrait notes"
+        );
+        assert!(
+            m.trails.is_empty(),
+            "battle tick must not spawn duplicate legacy trails"
+        );
+        assert!(
+            !m.faces.is_empty(),
+            "active firing card keeps 3D Beat::Fire lift"
+        );
+        assert!(m.until > 1.4);
+
+        let total = g.run.battle.as_ref().unwrap().ticks.len();
+        while g.playback.cursor < total {
+            assert!(g.accept(Action::Step));
+        }
+        m.begin(2.0, &g, Choice::Idle, Action::Step);
+        assert!(
+            m.notes.is_empty(),
+            "settlement must not spawn duplicate +score notes"
+        );
+        assert!(
+            m.trails.is_empty(),
+            "settlement must not spawn duplicate legacy beams"
+        );
+        assert!(
+            m.until >= 2.7,
+            "settlement preserves motion burst capture window"
+        );
     }
 }

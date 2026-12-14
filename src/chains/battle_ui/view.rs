@@ -647,9 +647,11 @@ fn inspect_overlay(
 
 fn verdict_overlay(s: &mut Scene, g: &Game, t: &Timeline) {
     s.targets.clear();
-    s.fill_alpha(Area(0., 0., DESIGN.x, DESIGN.y), INK, 0.74);
+    s.fill_alpha(Area(0., 0., DESIGN.x, DESIGN.y), INK, 0.85);
 
-    let card = Area(490., 148., 940., 744.);
+    // Top border aligns cleanly below the center spine's status header (`y = 92`),
+    // framing the Verdict cleanly without slicing FINAL SCORE behind the top rim.
+    let card = Area(490., 92., 940., 756.);
     s.fill(card, 0x090d1b);
     s.border(card, 2.5, GOLD);
     s.border(card.inset(6.), 1., 0x6b5330);
@@ -659,39 +661,39 @@ fn verdict_overlay(s: &mut Scene, g: &Game, t: &Timeline) {
     let opp = log::owner(1, g.run.round);
 
     s.center(
-        Area(520., 168., 880., 28.),
+        Area(520., 114., 880., 28.),
         format!("ROUND {} / 8  ·  BATTLE VERDICT", g.run.round),
         16.,
         GOLD,
     );
-    s.title(Area(520., 198., 880., 74.), title, 56., title_col);
-    s.divider(570., 278., 780.);
+    s.title(Area(520., 144., 880., 74.), title, 56., title_col);
+    s.divider(570., 224., 780.);
 
     // Final Total Score hero banner
-    let score_banner = Area(540., 296., 840., 92.);
+    let score_banner = Area(540., 242., 840., 92.);
     s.fill_alpha(score_banner, 0x101629, 0.94);
     s.border(score_banner, 1.5, 0x5c4a31);
-    s.serif(Area(560., 306., 240., 40.), "You", 24., BLUE);
+    s.serif(Area(560., 252., 240., 40.), "You", 24., BLUE);
     s.serif(
-        Area(800., 302., 320., 52.),
+        Area(800., 248., 320., 52.),
         pair(end_state.map(|side| side.score)),
         42.,
         TEXT,
     );
-    s.serif(Area(1120., 306., 240., 40.), opp, 24., ROSE);
+    s.serif(Area(1120., 252., 240., 40.), opp, 24., ROSE);
     let [w, d, l] = g.run.record;
     s.center(
-        Area(540., 356., 840., 28.),
+        Area(540., 302., 840., 28.),
         format!("FINAL TOTAL SCORE    ·    RUN RECORD  {w}W  {d}D  {l}L"),
         14.5,
         MUTED,
     );
 
     // Per-chain breakdown
-    s.text(Area(540., 404., 840., 28.), "CHAIN BREAKDOWN", 15., GOLD);
+    s.text(Area(540., 350., 840., 28.), "CHAIN BREAKDOWN", 15., GOLD);
     let chains = log::chain_breakdown(t, g.run.round);
     for (idx, c) in chains.iter().enumerate() {
-        let y = 436. + idx as f32 * 56.;
+        let y = 382. + idx as f32 * 56.;
         let row = Area(540., y, 840., 48.);
         s.fill_alpha(row, PANEL, 0.94);
         s.border(row, 1., 0x3b415c);
@@ -714,7 +716,7 @@ fn verdict_overlay(s: &mut Scene, g: &Game, t: &Timeline) {
     }
 
     // Decisive Key Play highlight + direct jump button
-    let kp_y = 618.;
+    let kp_y = 564.;
     if let Some(play) = log::key_play(t) {
         let kp_box = Area(540., kp_y, 840., 76.);
         s.fill_alpha(kp_box, 0x18130c, 0.94);
@@ -760,7 +762,7 @@ fn verdict_overlay(s: &mut Scene, g: &Game, t: &Timeline) {
     }
 
     // Action row: Inspect Boards | Details | Primary CTA (Continue / Replay Seed + New Run)
-    let act_y = 724.;
+    let act_y = 674.;
     s.button(
         Area(540., act_y, 186., 54.),
         "Inspect Boards",
@@ -801,7 +803,7 @@ fn verdict_overlay(s: &mut Scene, g: &Game, t: &Timeline) {
     }
 
     s.center(
-        Area(540., 804., 840., 36.),
+        Area(540., 762., 840., 36.),
         "Press Esc or Inspect Boards to examine cards & settlement beams",
         15.,
         MUTED,
@@ -866,8 +868,8 @@ pub fn view(g: &Game, s: &mut Scene) {
     }
 
     if original {
-        s.center(Area(886., 395., 148., 110.), "Starting\nboards", 22., GOLD);
-        s.button(Area(892., 536., 136., 52.), "Close", Close, true, true);
+        s.center(Area(886., 348., 148., 96.), "Starting\nboards", 22., GOLD);
+        s.button(Area(898., 590., 124., 52.), "Close", Close, true, true);
         return;
     }
 

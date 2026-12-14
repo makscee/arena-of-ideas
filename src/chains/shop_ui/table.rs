@@ -742,17 +742,18 @@ fn draw_drag_ghost(g: &Game, s: &mut Scene, shop: &Shop) {
         return;
     };
     let (label, valid) = match (g.choice, g.shop_ui.hover) {
-        (Offer(_), Some(Action::Cell(_))) => ("Place".into(), true),
+        (Offer(_), Some(Action::Cell(_))) => (Some("Place".into()), true),
         (Owned(_), Some(Action::Cell(j))) => (
-            if shop.board[j].is_some() {
+            Some(if shop.board[j].is_some() {
                 "Swap".into()
             } else {
                 "Move".into()
-            },
+            }),
             true,
         ),
-        (Owned(_), Some(Action::Sell)) => ("Drop to Sell  +1g".into(), true),
-        _ => ("Invalid drop".into(), false),
+        // Giant glowing Drag-to-Sell banner already announces "Drop to Sell +1g" right underneath.
+        (Owned(_), Some(Action::Sell)) => (None, true),
+        _ => (Some("Invalid drop".into()), false),
     };
     let (card, src_area) = match g.choice {
         Offer(i) => (
@@ -785,7 +786,7 @@ fn draw_drag_ghost(g: &Game, s: &mut Scene, shop: &Shop) {
         s.set_drag_ghost(DragGhost {
             card,
             pos,
-            label: Some(label),
+            label,
             valid,
         });
     }
