@@ -238,6 +238,16 @@ fn fresh_development_reference() {
 fn fresh_experiments_require_an_unambiguous_comparison() {
     for args in [
         &["--fresh", "--experiment", "combined"][..],
+        &["--fresh", "--round-three"],
+        &["--round-three", "--fresh"],
+        &["--round-three", "--trial"],
+        &[
+            "--round-three",
+            "--experiment",
+            "combined",
+            "--against",
+            "unused",
+        ],
         &["--trial", "--experiment", "opening", "--opening", "210044"],
         &["--fresh", "--opening", "210044"],
         &["--experiment", "unknown", "--trace", "210349", "Rampart"],
@@ -266,4 +276,26 @@ fn opening_preference_changes_the_purchase_but_not_the_draw() {
     let draw = sim(&["--opening", "210057", "--experiment", "combined"]);
     assert_eq!(draw["wdl"], json!([0, 33409, 0]));
     assert_eq!(draw["forced"], false);
+}
+
+#[test]
+#[ignore = "round-three frozen reference, development only"]
+fn third_round_reference() {
+    let report = sim(&["--round-three"]);
+    assert_eq!(report["first"], 410001);
+    assert_eq!(report["shops"]["first"], 420001);
+    assert_eq!(report["robin"]["duels"], 27000);
+    assert_eq!(report["robin"]["ahead_in_every_matchup"], json!([3]));
+    assert_eq!(report["robin"]["matrix_pct"][3][7], 50.75);
+    assert_eq!(report["regenerated"]["rounds"][0]["zero_zero"], 567);
+    assert_eq!(report["openings"]["mixed"], 59);
+    let forced: Vec<_> = report["openings"]["forced"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["seed"].as_u64().unwrap())
+        .collect();
+    assert_eq!(forced, [410041, 410050, 410065, 410069]);
+    assert_eq!(report["openings"]["forced_ok"], true);
+    assert_eq!(report["robin"]["ok"], false);
 }

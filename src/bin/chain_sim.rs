@@ -703,8 +703,44 @@ fn openings(samples: &[Sample]) -> Value {
     json!({"forced":forced,"forced_ok":forced.len()<=5,"danger":danger,"mixed":mixed,"seed_wdl":summary})
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Block {
+    Original,
+    Second,
+    Third,
+}
+
+impl Block {
+    fn starts(self, holdout: bool) -> (u64, u64) {
+        match (self, holdout) {
+            (Self::Original, false) => (81001, 50001),
+            (Self::Original, true) => (91001, 100001),
+            (Self::Second, false) => (210001, 220001),
+            (Self::Second, true) => (310001, 320001),
+            (Self::Third, false) => (410001, 420001),
+            (Self::Third, true) => (510001, 520001),
+        }
+    }
+}
+
+#[test]
+fn third_round_ranges_are_disjoint() {
+    // Check bounds only. Do not generate any validation offers here.
+    assert_eq!(Block::Third.starts(false), (410001, 420001));
+    assert_eq!(Block::Third.starts(true), (510001, 520001));
+    let mut ranges = Vec::new();
+    for block in [Block::Original, Block::Second, Block::Third] {
+        for holdout in [false, true] {
+            let (games, shops) = block.starts(holdout);
+            ranges.extend([games..games + 600, shops..shops + 20000]);
+        }
+    }
+    ranges.sort_by_key(|r| r.start);
+    assert!(ranges.windows(2).all(|w| w[0].end <= w[1].start));
+}
+
 const HELP: &str =
-    "chain_sim [--save FILE | --against FILE] [--trial] [--mana] [--fresh] [--holdout]
+    "chain_sim [--save FILE | --against FILE] [--trial] [--mana] [--fresh | --round-three] [--holdout]
 chain_sim --fresh --experiment rampart|shield|opening|combined --against FILE
 chain_sim --opening SEED [--trial] [--mana] [--experiment NAME]
 chain_sim --trace SEED POLICY [--trial] [--mana] [--experiment NAME]
@@ -715,8 +751,10 @@ Default: development 81001..81600, opening shops 50001..70000.
 Fixed boards are diagnostic only. Regenerated draws determine acceptance.
 Use --fresh --save FILE as the reference for --fresh --experiment NAME --against FILE.
 --fresh selects round two: 210001..210600, opening shops 220001..240000.
+--round-three selects 410001..410600, opening shops 420001..440000.
 --holdout switches BOTH samples to validation. Only after candidate freeze.
 With --fresh that means 310001..310600 and 320001..340000.
+With --round-three that means 510001..510600 and 520001..540000.
 All reports are JSON. Arrays use policies in the printed order, W/D/L,
 and rounds 1..8. Intervals cluster by seed. Round 8 uses standard pilot
 moves, Champion arms each add 18 attempts before shop-end effects.";
@@ -725,7 +763,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let (mut trial, mut mana, mut holdout) = (false, false, false);
     let mut experiment = None;
-    let mut fresh = false;
+    let mut block = Block::Original;
     let (mut save, mut against, mut one) = (None, None, None);
     let mut trace = None;
     while let Some(arg) = args.next() {
@@ -753,7 +791,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     _ => return Err(HELP.into()),
                 });
             }
-            "--fresh" => fresh = true,
+            "--fresh" if block == Block::Original => block = Block::Second,
+            "--round-three" if block == Block::Original => block = Block::Third,
             "--holdout" => holdout = true,
             "--help" => {
                 println!("{HELP}");
@@ -762,6 +801,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err(HELP.into()),
         }
     }
+    if block == Block::Third && (trial || mana) {
+        return Err(HELP.into());
+    }
     if save.is_some() && (against.is_some() || mana) {
         return Err(HELP.into());
     }
@@ -769,7 +811,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         && (mana
             || trial
             || save.is_some()
-            || (one.is_none() && trace.is_none() && (!fresh || against.is_none())))
+            || (one.is_none() && trace.is_none() && (block != Block::Second || against.is_none())))
     {
         return Err(HELP.into());
     }
@@ -780,7 +822,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pass: None,
     };
     if let Some((seed, policy)) = trace {
-        if fresh || holdout || save.is_some() || against.is_some() || one.is_some() {
+        if block != Block::Original
+            || holdout
+            || save.is_some()
+            || against.is_some()
+            || one.is_some()
+        {
             return Err(HELP.into());
         }
         let turns = play(seed, policy, plan, &mut Actions::default());
@@ -800,7 +847,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     if let Some(seed) = one {
-        if fresh || holdout || save.is_some() || against.is_some() {
+        if block != Block::Original || holdout || save.is_some() || against.is_some() {
             return Err(HELP.into());
         }
         let b = if mana || trial || experiment.is_some() {
@@ -811,12 +858,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("{}", opening(seed, b));
         return Ok(());
     }
-    let (first, shops) = match (fresh, holdout) {
-        (false, false) => (81001, 50001),
-        (false, true) => (91001, 100001),
-        (true, false) => (210001, 220001),
-        (true, true) => (310001, 320001),
-    };
+    let (first, shops) = block.starts(holdout);
     let baseline: Option<Vec<Sample>> = against
         .map(|path| -> Result<_, Box<dyn std::error::Error>> {
             Ok(serde_json::from_reader(BufReader::new(File::open(path)?))?)
