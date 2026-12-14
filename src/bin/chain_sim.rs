@@ -199,11 +199,13 @@ fn guarantees(first: u64) -> Value {
 // advice to the pilot only: the Run below sees the full, original shop.
 #[derive(Clone, Copy, Default)]
 struct Plan {
+    trial: bool,
     mana: bool,
     pass: Option<Id>,
 }
 
 fn turn(run: &Run, policy: Policy, plan: Plan) -> Vec<Command> {
+    let policy = if plan.trial { policy.trial() } else { policy };
     let mut shop = run.shop.clone();
     let mut commands = vec![];
     if plan.mana && policy == Policy::Spell {
@@ -289,18 +291,13 @@ fn play(seed: u64, policy: Policy, plan: Plan, stats: &mut Actions) -> [PilotRou
 // A trial history never learns the rival: no win income or combat carry.
 // Thus the identical legal command stream can be scored against fixed
 // and regenerated opponents without leaking either into the next shop.
-fn rivals(mana: bool) -> Vec<[Board; 8]> {
+fn rivals(plan: Plan) -> Vec<[Board; 8]> {
     (0..GHOST_COUNT)
         .map(|i| {
             let h = ghost(i);
-            if mana && h.policy == Policy::Spell {
-                play(
-                    h.seed,
-                    h.policy,
-                    Plan { mana, pass: None },
-                    &mut Actions::default(),
-                )
-                .map(|r| r.board)
+            if (plan.mana && h.policy == Policy::Spell) || (plan.trial && h.policy == Policy::Pivot)
+            {
+                play(h.seed, h.policy, plan, &mut Actions::default()).map(|r| r.board)
             } else {
                 h.rounds.each_ref().map(|r| r.board)
             }
@@ -583,7 +580,7 @@ struct Probes {
     scout_pass: Probe,
 }
 impl Probes {
-    fn add(&mut self, sample: &Sample, players: &[[PilotRound; 8]; N], mana: bool) {
+    fn add(&mut self, sample: &Sample, players: &[[PilotRound; 8]; N], plan: Plan) {
         let seed = sample.seed;
         let champ = sample.rivals[7];
         let mut visited = HashSet::new();
@@ -619,8 +616,8 @@ impl Probes {
                     seed,
                     policy,
                     Plan {
-                        mana,
                         pass: Some(id),
+                        ..plan
                     },
                     &mut Actions::default(),
                 );
@@ -659,12 +656,12 @@ fn openings(samples: &[Sample]) -> Value {
     json!({"forced":forced,"forced_ok":forced.len()<=5,"danger":danger,"mixed":mixed,"seed_wdl":summary})
 }
 
-const HELP: &str = "chain_sim [--save FILE | --against FILE] [--mana] [--holdout]
-chain_sim --opening SEED [--mana]
-chain_sim --trace SEED POLICY [--mana]
+const HELP: &str = "chain_sim [--save FILE | --against FILE] [--trial] [--mana] [--holdout]
+chain_sim --opening SEED [--trial] [--mana]
+chain_sim --trace SEED POLICY [--trial] [--mana]
 Default: development 81001..81600, opening shops 50001..70000.
-1. On the baseline run --save FILE. Keep that JSON outside the repo.
-2. Run --against FILE on a candidate checkout, or add --mana to try
+1. Run --trial --save FILE for the frozen rescue baseline. Keep that JSON outside the repo.
+2. Run --against FILE for production, or add --trial --mana to try
    Spell securing Well and declining unsupported spenders in this binary.
 Fixed boards are diagnostic only. Regenerated draws determine acceptance.
 --holdout switches BOTH samples to validation. Only after candidate freeze.
@@ -674,7 +671,7 @@ moves, Champion arms each add 18 attempts before shop-end effects.";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let (mut mana, mut holdout) = (false, false);
+    let (mut trial, mut mana, mut holdout) = (false, false, false);
     let (mut save, mut against, mut one) = (None, None, None);
     let mut trace = None;
     while let Some(arg) = args.next() {
@@ -691,6 +688,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .ok_or(HELP)?;
                 trace = Some((seed, policy));
             }
+            "--trial" => trial = true,
             "--mana" => mana = true,
             "--holdout" => holdout = true,
             "--help" => {
@@ -703,17 +701,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if save.is_some() && (against.is_some() || mana) {
         return Err(HELP.into());
     }
+    let plan = Plan {
+        trial,
+        mana,
+        pass: None,
+    };
     if let Some((seed, policy)) = trace {
         if holdout || save.is_some() || against.is_some() || one.is_some() {
             return Err(HELP.into());
         }
-        let turns = play(
-            seed,
-            policy,
-            Plan { mana, pass: None },
-            &mut Actions::default(),
-        );
-        let pool = rivals(mana);
+        let turns = play(seed, policy, plan, &mut Actions::default());
+        let pool = rivals(plan);
         let rounds: Vec<_> = turns
             .iter()
             .enumerate()
@@ -732,8 +730,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if holdout || save.is_some() || against.is_some() {
             return Err(HELP.into());
         }
-        let b = if mana {
-            rivals(true)[ghost_index(seed, 1)][0]
+        let b = if mana || trial {
+            rivals(plan)[ghost_index(seed, 1)][0]
         } else {
             opponent(seed, 1)
         };
@@ -755,7 +753,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         return Err("baseline must be from the same seed block".into());
     }
-    let pool = rivals(mana);
+    let pool = rivals(plan);
     let mut live = Campaign::default();
     let mut fixed = Campaign::default();
     let mut robin = Robin::default();
@@ -763,7 +761,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut probes = Probes::default();
     let mut changed_draws = [0usize; 8];
     for seed in first..first + 600 {
-        let players = POLICIES.map(|p| play(seed, p, Plan { mana, pass: None }, &mut actions));
+        let players = POLICIES.map(|p| play(seed, p, plan, &mut actions));
         let draws = std::array::from_fn(|r| ghost_index(seed, r as u8 + 1));
         let sample = Sample {
             seed,
@@ -794,14 +792,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         live.add(sample, &players);
-        probes.add(live.samples.last().unwrap(), &players, mana);
+        probes.add(live.samples.last().unwrap(), &players, plan);
     }
     let missing: Vec<_> = roster()
         .iter()
         .filter(|c| !actions.bought.contains_key(c.name))
         .map(|c| c.name)
         .collect();
-    let mut report = json!({"first":first,"seeds":600,"mana":mana,"policies":POLICIES.map(|p|format!("{p:?}")),
+    let mut report = json!({"first":first,"seeds":600,"trial":trial,"mana":mana,"policies":POLICIES.map(|p|format!("{p:?}")),
         "shops":guarantees(shops),"openings":openings(&live.samples),"regenerated":live.report(),
         "robin":robin.report(&live.samples),"actions":actions,"unbought":missing,"shopping":probes.report()});
     if let Some(base) = baseline {

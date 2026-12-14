@@ -16,6 +16,8 @@ pub enum Policy {
     Engine,
     Pressure,
     Pivot,
+    /// Retained for frozen JS parity and the simulator's --trial comparison.
+    TrialPivot,
 }
 use Policy::*;
 pub const POLICIES: [Policy; 10] = [
@@ -48,6 +50,10 @@ fn count(b: &Board) -> usize {
 }
 
 impl Policy {
+    pub fn trial(self) -> Self {
+        if self == Pivot { TrialPivot } else { self }
+    }
+
     fn wants(self, r: u8) -> [Id; 8] {
         match self {
             Furnace => [
@@ -74,8 +80,13 @@ impl Policy {
                 Well, Discharge, Barrier, Weaver, Reckless, Pact, Shunt, Monument,
             ],
             Pressure => [Spark, Breaker, Curse, Thief, Ember, Finale, Scout, Flint],
-            Pivot => [
+            TrialPivot => [
                 Ember, Spark, Seed, Blacksmith, Banner, Wildfire, Breaker, Squire,
+            ],
+            // Prioritize breaking Shield and improving a flexible scorer over
+            // buying both repeating damage lines regardless of the route.
+            Pivot => [
+                Breaker, Ember, Spark, Seed, Blacksmith, Banner, Sculptor, Squire,
             ],
         }
     }

@@ -98,8 +98,8 @@ fn traces_replay_and_match_production() {
 fn matched_development() {
     let path = std::env::temp_dir().join(format!("chain-baseline-{}.json", std::process::id()));
     let file = path.to_str().unwrap();
-    let base = sim(&["--save", file]);
-    let alt = sim(&["--against", file, "--mana"]);
+    let base = sim(&["--trial", "--save", file]);
+    let alt = sim(&["--trial", "--against", file, "--mana"]);
     std::fs::remove_file(path).unwrap();
     let frozen: Value = serde_json::from_str(
         include_str!("../balance/pool/results.jsonl")
@@ -186,4 +186,25 @@ fn same_draw_mana_counter_line() {
     }
     assert_eq!(a[7]["score"], json!([11, 30]));
     assert_eq!(b[7]["score"], json!([27, 26]));
+}
+
+#[test]
+fn pivot_prioritizes_breaker_without_changing_the_shop() {
+    let seed = (81001..=81600)
+        .find(|&seed| {
+            let o = offers(seed, 3);
+            o.contains(&Id::Ember) && o.contains(&Id::Breaker)
+        })
+        .unwrap();
+    let mut shop = Shop::first(seed);
+    shop.offers = offers(seed, 3).map(Some);
+    let first = |policy| {
+        let Buy { slot, .. } = pilot_turn(&shop, seed, policy, 3).commands[0] else {
+            panic!("no purchase")
+        };
+        shop.offers[slot].unwrap()
+    };
+    assert_eq!(first(Policy::Pivot.trial()), Id::Ember);
+    assert_eq!(first(Policy::Pivot), Id::Breaker);
+    assert_eq!(POLICIES.len(), 10);
 }

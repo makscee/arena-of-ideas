@@ -1,4 +1,31 @@
-# Arena of Ideas v6 — Settled Design (Council R4)
+# Arena of Ideas · Local Chains
+
+The [4×3 mission](https://github.com/makscee/games/issues/70) uses [Phosphor Open](art/PHOSPHOR.md), [48 cards](balance/pool/cards.md) and [eight rounds](balance/pool/rules.md). Start with a purchase, predict the route and read the actual result. The opponent is hidden until Fight except for the pinned Champion. The round-eight verdict decides the crown independently of the record. A draw stays a draw.
+
+## One run and one timeline
+
+- `src/chains/model` owns the seeded offers, shop transitions and combat. Six gold arrives each round and unused gold carries over. One free Infuse per shop keeps the receiver’s square, name and arrow. Both effects use the rounded-down mean Value in receiver-first order. Undo restores one shop command including triggers.
+- Three entries open in rounds 1, 3 and 5. Each side can visit a cell once per chain. A paired tick resolves both actors. Shield blocks damage at chain end. Mana, Charge and remaining Shield carry between chains. Battle changes expire before the next shop.
+- `shop_ui` previews on a copy against an empty board. `battle_ui` reads the sealed fight at one cursor. Review, history and Skip never reroll. The journal stores accepted actions, seed, build and checksums locally. The legacy game, saved formats and online pool remain separate.
+
+## Comparing pilots
+
+The same ten policies build 1,000 legal histories from seeds 71001–71100. Independent seeded draws select a matching round without looking at purchases. Pivot now ranks Breaker first and favors Sculptor over Wildfire. Wildfire remains available. This tests a flexible growth plan against Shield while preserving every card and price. Only the simulator and parity tests request the original Pivot priorities.
+
+```sh
+node --test balance/pool/pool.test.mjs
+cargo test --lib chains -- --include-ignored
+cargo test --test chain_balance -- --include-ignored
+d=$(mktemp -d)
+cargo run --bin chain_sim -- --trial --save "$d/base.json" > "$d/trial.json"
+cargo run --bin chain_sim -- --against "$d/base.json" > "$d/production.json"
+```
+
+Each report separates 27,000 final-board duels from 48,000 campaign fights. Fixed opponents isolate player decisions. Regenerated histories measure both sides together. The original snapshots in `balance/pool` describe the design trial. For the frozen validation comparison add `--holdout` to both simulator commands and use a new directory.
+
+Pivot fell from 64.25% to 54.79% on development. The candidate spans 42.99–55.66% on development and 42.98–57.49% on validation. Two limits were missed. Rampart leads every matchup in both blocks, and 6 of 100 validation openings lose under every legal play against a limit of 5. These are pilot results. They do not measure human play or enjoyment.
+
+# Legacy 3×3 tabletop and card renderer
 
 Locked by the 4-round Council R4 for mission [games#16](https://github.com/makscee/games/issues/16).
 Visual target: the full 16:9 board and a 1:1 detail slice (links on the mission card).
