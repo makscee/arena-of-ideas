@@ -44,10 +44,15 @@ fn markers(s: &mut Scene, t: &Timeline, cursor: usize, side: usize) {
                 } else {
                     ("Aura", BLUE)
                 };
+                let label = if src.id == Id::Abundance {
+                    format!("Both +{} · {}", src.value, src.id.def().name)
+                } else {
+                    format!("{kind} · {}", src.id.def().name)
+                };
                 badge(
                     s,
-                    Area(x + 6., y + 90. + 31. * j as f32, 186., 30.),
-                    format!("{kind} · {}", src.id.def().name),
+                    Area(x + 4., y + 105. + 25. * j as f32, 190., 24.),
+                    label,
                     color,
                 );
             }
@@ -145,6 +150,14 @@ fn route_label(t: &Timeline, cursor: usize, side: usize) -> String {
     format!("{}  →  {next}", log::actor(tick, side))
 }
 
+fn pair([a, b]: [u32; 2]) -> String {
+    if a >= 1000 || b >= 1000 {
+        format!("{a}–{b}")
+    } else {
+        format!("{a} – {b}")
+    }
+}
+
 fn rail(s: &mut Scene, g: &Game, t: &Timeline) {
     let p = &g.playback;
     let seen = &t.ticks[..p.cursor];
@@ -191,22 +204,22 @@ fn rail(s: &mut Scene, g: &Game, t: &Timeline) {
         17.,
         MUTED,
     );
-    let pair = |[a, b]: [u32; 2]| format!("{a} – {b}");
     let totals = pair(state.map(|s| s.score));
     s.center(
         area(145., 62.),
         &totals,
-        if totals.len() > 7 { 21. } else { 32. },
+        match totals.chars().count() {
+            0..=6 => 32.,
+            7..=8 => 22.,
+            _ => 17.,
+        },
         TEXT,
     );
     s.fill(area(218., 2.), LINE);
     s.center(area(232., 30.), "RAW HIT", 17., GOLD);
-    s.center(
-        area(259., 41.),
-        pair(tick.map_or([0, 0], log::raw)),
-        22.,
-        TEXT,
-    );
+    let raw = pair(tick.map_or([0, 0], log::raw));
+    let size = if raw.chars().count() > 8 { 17. } else { 22. };
+    s.center(area(259., 41.), raw, size, TEXT);
     for (index, (entry, _)) in ENTRIES.iter().take(entry_count(g.run.round)).enumerate() {
         let y = 324. + index as f32 * 87.;
         let chain = index + 1;
