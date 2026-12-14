@@ -246,7 +246,7 @@ fn guarantees(first: u64) -> Value {
     json!({"first":first,"shops":20000,"missing_scoring_pair":missing,"broken":broken})
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Experiment {
     Rampart,
@@ -255,35 +255,87 @@ enum Experiment {
     Combined,
     Reserve,
     Balance,
+    // Round four, in trial order.
     Growth,
     Bank,
     Guard,
     Follow,
+    Breach,
+    Kindle,
+    Pierce,
+    Sapling,
+    Siege,
+    Tinder,
+    Sprout,
+    Shatter,
+    Forge,
+    Temper,
+    Rooted,
+    Direct,
 }
 
 impl Experiment {
     fn block(self) -> Block {
         match self {
-            Self::Growth | Self::Bank | Self::Guard | Self::Follow => Block::Fourth,
+            Self::Rampart | Self::Shield | Self::Opening | Self::Combined => Block::Second,
             Self::Reserve | Self::Balance => Block::Third,
-            _ => Block::Second,
+            _ => Block::Fourth,
         }
     }
 
-    fn shield_credit(self, policy: Policy, round: u8) -> Option<fn(u32, u32) -> f64> {
+    fn guard(self) -> bool {
+        self.block() == Block::Fourth && !matches!(self, Self::Growth | Self::Bank)
+    }
+
+    fn placement_credit(self, policy: Policy, round: u8) -> Option<fn(&Timeline) -> f64> {
         // Once a second chain opens, unspent Shield can absorb later hits.
         match self {
-            Self::Reserve if policy == Policy::Engine && round >= 3 => Some(|s, _| f64::from(s)),
+            Self::Reserve if policy == Policy::Engine && round >= 3 => {
+                Some(|t| f64::from(t.end()[0].shield))
+            }
             Self::Balance if policy == Policy::Engine && round >= 3 => {
-                Some(|s, _| 0.5 * f64::from(s))
+                Some(|t| 0.5 * f64::from(t.end()[0].shield))
+            }
+            // Practice has no opposing Shield. Count each Breaker hit once
+            // more for the amount it could strip in a defensive matchup.
+            Self::Breach
+            | Self::Siege
+            | Self::Tinder
+            | Self::Sprout
+            | Self::Temper
+            | Self::Rooted
+            | Self::Shatter
+            | Self::Forge
+                if policy == Policy::Pressure && round >= 3 =>
+            {
+                Some(|t| {
+                    let removal: u32 = t
+                        .ticks
+                        .iter()
+                        .flat_map(|tick| &tick.events)
+                        .filter_map(|e| match e.effect {
+                            Effect::Damage(n)
+                                if e.side == 0 && e.source.is_some_and(|s| s.id == Breaker) =>
+                            {
+                                Some(n)
+                            }
+                            _ => None,
+                        })
+                        .sum();
+                    0.32 * f64::from(t.end()[0].shield) + f64::from(removal)
+                })
             }
             // Estimate how much damage the reserve can block from our
             // own pace. Extra Shield above that still has its usual value.
-            Self::Guard | Self::Follow
-                if round >= 3
-                    && matches!(policy, Policy::Rampart | Policy::Engine | Policy::Space) =>
+            _ if self.guard()
+                && round >= 3
+                && matches!(policy, Policy::Rampart | Policy::Engine | Policy::Space) =>
             {
-                Some(|s, score| f64::from(s.min(score)) + 0.32 * f64::from(s.saturating_sub(score)))
+                Some(|t| {
+                    let s = t.end()[0];
+                    f64::from(s.shield.min(s.score))
+                        + 0.32 * f64::from(s.shield.saturating_sub(s.score))
+                })
             }
             _ => None,
         }
@@ -294,35 +346,94 @@ impl Experiment {
         match self {
             // After securing a scalable first hit, invest in another turn
             // of damage. Preserve the Shield pilots' defensive openings.
-            Self::Growth | Self::Bank | Self::Guard | Self::Follow
-                if round == 1
-                    && !matches!(policy, Policy::Rampart | Policy::Space)
-                    && [Spark, Ember, Scout].into_iter().any(has)
-                    && matches!(id, Seed | Blacksmith | Orchard) =>
+            _ if self.block() == Block::Fourth
+                && round == 1
+                && !matches!(policy, Policy::Rampart | Policy::Space)
+                && [Spark, Ember, Scout].into_iter().any(has)
+                && matches!(id, Seed | Blacksmith | Orchard) =>
             {
                 15.
             }
             // With a hit secured, bank 3g for three choices next shop
             // instead of filling the growth slot with a second basic hit.
-            Self::Bank | Self::Guard | Self::Follow
-                if round == 1
-                    && [Spark, Ember, Scout].into_iter().any(has)
-                    && (matches!(policy, Policy::Garden | Policy::Pivot | Policy::Pressure)
-                        || policy == Policy::Spell
-                            && !has(Scout)
-                            && matches!(id, Ember | Spark | Flint)) =>
+            _ if (self.guard() || matches!(self, Self::Bank))
+                && round == 1
+                && [Spark, Ember, Scout].into_iter().any(has)
+                && (matches!(policy, Policy::Garden | Policy::Pivot | Policy::Pressure)
+                    || policy == Policy::Spell
+                        && !has(Scout)
+                        && matches!(id, Ember | Spark | Flint)) =>
             {
                 -100.
+            }
+            // A stronger Breaker deals more damage AND strips more Shield.
+            // Compare a permanent buff from above with growth by Infuse.
+            Self::Temper
+                if policy == Policy::Pressure
+                    && has(Breaker)
+                    && id == Blacksmith
+                    && !has(Blacksmith) =>
+            {
+                10.
+            }
+            Self::Rooted
+                if policy == Policy::Pressure
+                    && id == Seed
+                    && board
+                        .iter()
+                        .flatten()
+                        .any(|c| c.id == Breaker && c.donor.is_none()) =>
+            {
+                10.
+            }
+            // Prefer a Shield-breaking hit even over a fresh Spark.
+            Self::Shatter | Self::Temper | Self::Rooted | Self::Direct
+                if policy == Policy::Pressure && id == Breaker =>
+            {
+                if has(Breaker) {
+                    6.
+                } else {
+                    1.
+                }
+            }
+            // Pressure can strip more than one layer on the same route.
+            Self::Pierce | Self::Siege | Self::Tinder | Self::Sprout | Self::Forge
+                if policy == Policy::Pressure && id == Breaker && has(Breaker) =>
+            {
+                5.
+            }
+            // Give the first Wildfire a chance to grow with Seed or join
+            // an existing repeat route before the board fills.
+            _ if policy == Policy::Pivot
+                && round > 1
+                && id == Wildfire
+                && !has(Wildfire)
+                && match self {
+                    Self::Kindle => has(Seed) || has(Ember),
+                    Self::Sapling => has(Seed),
+                    Self::Tinder | Self::Shatter | Self::Temper | Self::Rooted | Self::Direct => {
+                        has(Ember)
+                    }
+                    Self::Forge => has(Ember) || (has(Blacksmith) && has(Seed)),
+                    Self::Sprout => board
+                        .iter()
+                        .flatten()
+                        .any(|c| c.id == Seed && c.donor.is_none()),
+                    _ => false,
+                } =>
+            {
+                11.
             }
             // After securing Shield removal, Pivot can afford a finisher
             // that rewards long chains. Prefer the first Wildfire to a
             // redundant direct hit, but keep the first Ember and Spark.
-            Self::Follow
-                if policy == Policy::Pivot
-                    && id == Wildfire
-                    && has(Breaker)
-                    && !has(Wildfire)
-                    && board.iter().flatten().count() >= 4 =>
+            _ if self.guard()
+                && !matches!(self, Self::Guard)
+                && policy == Policy::Pivot
+                && id == Wildfire
+                && has(Breaker)
+                && !has(Wildfire)
+                && board.iter().flatten().count() >= 4 =>
             {
                 9.
             }
@@ -396,7 +507,7 @@ fn turn(run: &Run, policy: Policy, plan: Plan) -> Vec<Command> {
     }
     let credit = plan
         .experiment
-        .and_then(|e| e.shield_credit(policy, run.round));
+        .and_then(|e| e.placement_credit(policy, run.round));
     let turn =
         pilot_turn_with_preferences(&shop, run.seed, policy, run.round, credit, |id, board| {
             plan.experiment
@@ -730,7 +841,18 @@ impl Robin {
             .collect::<Vec<_>>();
         let spread =
             rates.iter().copied().fold(0., f64::max) - rates.iter().copied().fold(100., f64::min);
-        json!({"duels":self.scores.len()/2,"matrix_pct":matrix,"points_pct":rates,
+        // Each row is a whole seed. Resample these rows together to retain
+        // correlations between matchups sharing the same offers and pilots.
+        let seed_points: Vec<_> = samples
+            .iter()
+            .map(|s| {
+                let m = s.outcomes.matchups.as_ref().unwrap();
+                (0..N)
+                    .flat_map(|i| (i + 1..N).map(move |j| (2. * m[i][j]) as u8))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        json!({"seed_half_points_upper_triangle":seed_points,"duels":self.scores.len()/2,"matrix_pct":matrix,"points_pct":rates,
             "plans":(0..N).map(|i|interval(samples.iter().map(|s|s.outcomes.robin[i]))).collect::<Vec<_>>(),
             "spread_pp":spread,"ahead_in_every_matchup":dominates,
             "ok":dominates.is_empty() && spread<=20. && rates.iter().all(|r|(40.0..=60.0).contains(r)),
@@ -905,7 +1027,7 @@ const HELP: &str =
     "chain_sim [--save FILE | --against FILE] [--trial] [--mana] [--fresh | --round-three | --round-four] [--holdout]
 chain_sim --fresh --experiment rampart|shield|opening|combined --against FILE
 chain_sim --round-three --experiment reserve|balance --against FILE
-chain_sim --round-four --experiment growth|bank|guard|follow --against FILE
+chain_sim --round-four --experiment growth|bank|guard|follow|breach|kindle|pierce|sapling|siege|tinder|sprout|shatter|forge|temper|rooted|direct --against FILE
 chain_sim --opening SEED [--trial] [--mana] [--experiment NAME]
 chain_sim --trace SEED POLICY [--trial] [--mana] [--experiment NAME]
 Default: development 81001..81600, opening shops 50001..70000.
@@ -949,19 +1071,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--trial" => trial = true,
             "--mana" => mana = true,
             "--experiment" if experiment.is_none() => {
-                experiment = Some(match args.next().as_deref() {
-                    Some("rampart") => Experiment::Rampart,
-                    Some("shield") => Experiment::Shield,
-                    Some("opening") => Experiment::Opening,
-                    Some("combined") => Experiment::Combined,
-                    Some("reserve") => Experiment::Reserve,
-                    Some("follow") => Experiment::Follow,
-                    Some("guard") => Experiment::Guard,
-                    Some("bank") => Experiment::Bank,
-                    Some("growth") => Experiment::Growth,
-                    Some("balance") => Experiment::Balance,
-                    _ => return Err(HELP.into()),
-                });
+                let name = args.next().ok_or(HELP)?;
+                experiment = Some(
+                    Experiment::deserialize(serde::de::value::StrDeserializer::<
+                        serde::de::value::Error,
+                    >::new(&name))
+                    .map_err(|_| HELP)?,
+                );
             }
             "--fresh" if block == Block::Original => block = Block::Second,
             "--round-four" if block == Block::Original => block = Block::Fourth,

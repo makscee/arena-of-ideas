@@ -196,16 +196,15 @@ fn best_pair(b: &Board, force: bool) -> Option<Command> {
 const ANCHOR: [usize; 12] = [4, 5, 3, 7, 11, 6, 10, 2, 1, 0, 9, 8];
 const ARROWS: [usize; 12] = [2, 3, 3, 2, 1, 1, 0, 3, 0, 3, 0, 3];
 
-fn shield_credit(shield: u32, _score: u32) -> f64 {
-    0.32 * f64::from(shield)
+fn shield_credit(t: &Timeline) -> f64 {
+    0.32 * f64::from(t.end()[0].shield)
 }
 
-fn merit(board: Board, enemy: Board, round: u8, credit: fn(u32, u32) -> f64) -> f64 {
+fn merit(board: Board, enemy: Board, round: u8, credit: fn(&Timeline) -> f64) -> f64 {
     let t = duel([board, enemy], round);
     let [s, o] = t.end();
     let visits = t.ticks.iter().filter(|t| t.actors[0].is_some()).count();
-    let mut x =
-        f64::from(s.score) - f64::from(o.score) + credit(s.shield, s.score) + 0.08 * visits as f64;
+    let mut x = f64::from(s.score) - f64::from(o.score) + credit(&t) + 0.08 * visits as f64;
     for (i, c) in board.iter().enumerate() {
         let Some(c) = c else { continue };
         if c.has(Blacksmith) && i < 8 && board[i + 4].is_some_and(sink) {
@@ -240,7 +239,7 @@ fn arrange_with_credit(
     round: u8,
     mut seed: u32,
     steps: usize,
-    credit: fn(u32, u32) -> f64,
+    credit: fn(&Timeline) -> f64,
 ) -> Vec<Command> {
     let mut draw = |length: usize| {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -378,7 +377,7 @@ pub fn pilot_turn_with_preferences(
     seed: u64,
     policy: Policy,
     round: u8,
-    credit: Option<fn(u32, u32) -> f64>,
+    credit: Option<fn(&Timeline) -> f64>,
     priority: impl Fn(Id, &Board) -> f64,
 ) -> PilotRound {
     let mut turn = Turn {

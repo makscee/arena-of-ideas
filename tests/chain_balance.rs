@@ -460,3 +460,47 @@ fn monument_at_the_junction_stops_trail_but_costs_damage() {
     assert_eq!(scores("Trail"), [[37, 26], [58, 80]]);
     assert_eq!(scores("Pressure"), [[34, 46], [53, 90]]);
 }
+
+#[test]
+#[ignore = "round four frozen development candidate, never selects holdout"]
+fn shatter_keeps_openings_and_forms_a_counter_cycle() {
+    let path = std::env::temp_dir().join(format!("shatter-reference-{}.json", std::process::id()));
+    let file = path.to_str().unwrap();
+    let reference = sim(&["--round-four", "--save", file]);
+    let candidate = sim(&["--round-four", "--experiment", "shatter", "--against", file]);
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(candidate["shops"], reference["shops"]);
+    assert_eq!(candidate["openings"]["forced"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        candidate["openings"]["seed_wdl"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| v[1][0] != 0)
+            .count(),
+        77
+    );
+    assert_eq!(candidate["regenerated"]["rounds"][0]["zero_zero"], 624);
+    assert_eq!(candidate["robin"]["ok"], true);
+    let matrix = &candidate["robin"]["matrix_pct"];
+    let rows = candidate["robin"]["seed_half_points_upper_triangle"]
+        .as_array()
+        .unwrap();
+    assert_eq!(rows.len(), 600);
+    let mut col = 0;
+    for i in 0..10 {
+        for j in i + 1..10 {
+            let total: u64 = rows.iter().map(|r| r[col].as_u64().unwrap()).sum();
+            assert!((total as f64 / 12. - matrix[i][j].as_f64().unwrap()).abs() < 1e-10);
+            col += 1;
+        }
+    }
+    for (i, j) in [(8, 2), (2, 3), (3, 9), (9, 8)] {
+        assert!(matrix[i][j].as_f64().unwrap() >= 50.5);
+    }
+    assert_eq!(candidate["unbought"], json!([]));
+    let live = &candidate["regenerated"];
+    assert_eq!(live["stalls_ok"], true);
+    assert_eq!(live["champion"]["blind_win_ok"], true);
+    assert_eq!(live["champion"]["lift_ok"], true);
+}
