@@ -1,6 +1,9 @@
 use super::render::Scene;
 use super::{battle_ui, journal::Journal, model::*, render::*, shop_ui, walk::Walk};
-use bevy::{prelude::*, window::WindowResolution};
+use bevy::{
+    prelude::*,
+    window::{WindowEvent, WindowResolution},
+};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -27,6 +30,7 @@ pub enum Action {
     Jump(usize),
     Continue,
     Advance,
+    Battle(battle_ui::Control),
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub enum Choice {
@@ -44,6 +48,10 @@ pub struct Playback {
     pub cursor: usize,
     pub reached: usize,
     pub paused: bool,
+    #[serde(skip_serializing_if = "battle_ui::Speed::normal")]
+    pub speed: battle_ui::Speed,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub panel: Option<battle_ui::Panel>,
 }
 #[derive(Resource, Serialize)]
 pub struct Game {
@@ -58,6 +66,9 @@ pub struct Game {
     pub return_focus: Option<Action>,
     #[serde(skip)]
     pub elapsed: f32,
+    // The chosen seed travels in the restart action, including on journal replay.
+    #[serde(skip)]
+    pub next_seed: u64,
 }
 impl Game {
     pub fn new(seed: u64) -> Self {
@@ -70,6 +81,7 @@ impl Game {
             focus: None,
             return_focus: None,
             elapsed: 0.,
+            next_seed: crate::campaign::fresh_seed(),
         }
     }
     pub fn view(&self) -> Scene {
@@ -106,7 +118,11 @@ impl Game {
             shop_ui::accept(self, a)
         };
         if ok {
-            self.focus = None;
+            self.focus = if self.run.battle.is_some() {
+                battle_ui::focus_after(self, a)
+            } else {
+                None
+            };
             self.elapsed = 0.;
         }
         ok
@@ -183,6 +199,7 @@ pub fn launch(seed: u64, window: Option<(u32, u32)>, capture: Option<PathBuf>) {
 
 #[derive(Resource, Default)]
 struct DisplayState {
+    battle_cursor: Option<WindowEvent>,
     hover: Option<Action>,
     scene: Scene,
     root: Option<Entity>,
@@ -195,10 +212,7 @@ fn input(
     mut display: ResMut<DisplayState>,
     window: Single<&Window>,
     keys: Res<ButtonInput<KeyCode>>,
-    pointer: (
-        Res<ButtonInput<MouseButton>>,
-        MessageReader<bevy::window::WindowEvent>,
-    ),
+    pointer: (Res<ButtonInput<MouseButton>>, MessageReader<WindowEvent>),
     time: Res<Time>,
 ) {
     let (mouse, mut events) = pointer;
@@ -208,23 +222,33 @@ fn input(
         display.hover = None;
         return;
     }
-    let scene = &display.scene;
     let hover = window
         .cursor_position()
-        .and_then(|pos| scene.hit(design_point(window.size(), pos)));
+        .and_then(|pos| display.scene.hit(design_point(window.size(), pos)));
     if game.run.battle.is_none() {
+        let cursor = display.battle_cursor.take();
         shop_ui::input(
             &mut game,
             &mut log,
-            scene,
+            &display.scene,
             window.size(),
             keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
-            events.read(),
+            cursor.iter().chain(events.read()),
         );
         display.hover = hover;
         return;
     }
-    events.clear();
+    // Carry only the latest cursor location back to the shop. Without it a
+    // second click on Continue can reuse Fight's position from the last shop.
+    for event in events.read() {
+        if matches!(
+            event,
+            WindowEvent::CursorMoved(_) | WindowEvent::CursorLeft(_)
+        ) {
+            display.battle_cursor = Some(event.clone());
+        }
+    }
+    let scene = &display.scene;
     let mut a = None;
     if mouse.just_pressed(MouseButton::Left) {
         a = hover;
@@ -244,11 +268,7 @@ fn input(
         && let Some(t) = &game.run.battle
         && game.playback.cursor < t.ticks.len()
     {
-        let seconds = if t.ticks[game.playback.cursor].events.len() > 2 {
-            1.6
-        } else {
-            1.1
-        };
+        let seconds = battle_ui::duration(t, &game.playback);
         game.elapsed += time.delta_secs();
         if game.elapsed >= seconds {
             a = Some(Action::Advance)
@@ -367,5 +387,74 @@ mod tests {
         assert!(game.accept(Continue));
         assert!(!game.accept(Continue));
         assert_eq!(game.run.record, [0, 0, 1]);
+    }
+
+    #[test]
+    fn second_continue_click_without_mouse_motion_cannot_fight_again() {
+        use bevy::{
+            input::{ButtonState, mouse::MouseButtonInput},
+            window::CursorMoved,
+        };
+        let mut app = App::new();
+        app.insert_resource(Game::new(28))
+            .insert_resource(Journal::new(28))
+            .init_resource::<DisplayState>()
+            .init_resource::<Time>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .add_message::<WindowEvent>()
+            .add_systems(Update, input);
+        let window = app
+            .world_mut()
+            .spawn(Window {
+                resolution: WindowResolution::new(1920, 1080),
+                focused: true,
+                ..default()
+            })
+            .id();
+        for action in [
+            Some(Action::Fight),
+            Some(Action::Skip),
+            Some(Action::Continue),
+            None,
+        ] {
+            let scene = app.world().resource::<Game>().view();
+            let pos = action.map(|a| scene.targets.iter().find(|t| t.1 == a).unwrap().0.center());
+            let w = app.world_mut();
+            w.resource_mut::<DisplayState>().scene = scene;
+            if let Some(pos) = pos {
+                w.entity_mut(window)
+                    .get_mut::<Window>()
+                    .unwrap()
+                    .set_cursor_position(Some(pos));
+                w.write_message(WindowEvent::CursorMoved(CursorMoved {
+                    position: pos,
+                    window,
+                    delta: None,
+                }));
+                app.update();
+            }
+            for state in [ButtonState::Pressed, ButtonState::Released] {
+                let w = app.world_mut();
+                let button = MouseButton::Left;
+                let mut buttons = w.resource_mut::<ButtonInput<MouseButton>>();
+                buttons.clear();
+                if state.is_pressed() {
+                    buttons.press(button);
+                } else {
+                    buttons.release(button);
+                }
+                w.write_message(WindowEvent::MouseButtonInput(MouseButtonInput {
+                    state,
+                    button,
+                    window,
+                }));
+                app.update();
+            }
+        }
+        let run = &app.world().resource::<Game>().run;
+        assert_eq!(run.round, 2);
+        assert!(run.battle.is_none());
+        std::fs::remove_file(&app.world().resource::<Journal>().path).unwrap();
     }
 }
