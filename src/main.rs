@@ -129,6 +129,19 @@ fn parse_cli() -> CliConfig {
 }
 
 fn main() {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args
+        .iter()
+        .any(|a| matches!(a.as_str(), "--chains" | "--chain-walk" | "--replay-log"))
+    {
+        if let Err(e) = run_chains(&args) {
+            eprintln!(
+                "{e}\nUse --chains [--seed N] [--window WxH] [--chain-walk DIR] or --replay-log FILE. Legacy walks and --rounds run separately."
+            );
+            std::process::exit(2);
+        }
+        return;
+    }
     let CliConfig {
         rounds,
         seed,
@@ -200,4 +213,44 @@ fn manual_screenshot(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>) {
             .spawn(Screenshot::primary_window())
             .observe(save_to_disk("tabletop_capture.png"));
     }
+}
+
+fn run_chains(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    use arena_of_ideas::chains;
+    let mut it = args.iter().map(String::as_str);
+    let (mut seed, mut size, mut walk) = (None, None, None);
+    while let Some(flag) = it.next() {
+        match flag {
+            "--chains" => {}
+            "--seed" => seed = Some(it.next().ok_or("missing seed")?.parse::<u64>()?),
+            "--window" => {
+                let (w, h) = it
+                    .next()
+                    .and_then(|s| s.split_once('x'))
+                    .ok_or("expected WxH")?;
+                size = Some((w.parse::<u32>()?.max(640), h.parse::<u32>()?.max(360)));
+            }
+            "--chain-walk" => {
+                walk = Some(PathBuf::from(it.next().ok_or("missing capture directory")?))
+            }
+            "--replay-log" if args.len() == 2 => {
+                return chains::replay(std::path::Path::new(
+                    it.next().ok_or("missing replay file")?,
+                ));
+            }
+            _ => return Err(format!("incompatible option {flag}").into()),
+        }
+    }
+    let seed = seed.unwrap_or_else(|| {
+        if walk.is_some() {
+            28
+        } else {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos() as u64
+        }
+    });
+    chains::launch(seed, size, walk);
+    Ok(())
 }

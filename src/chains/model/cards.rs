@@ -254,3 +254,7 @@ pub fn entry_count(round: u8) -> usize {
 pub fn coord(i: usize) -> String {
     format!("{}{}", (b'A' + (i % 4) as u8) as char, i / 4 + 1)
 }
+
+pub fn roster() -> &'static [CardDef] {
+    &CARDS
+}
