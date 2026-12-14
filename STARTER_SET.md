@@ -1,5 +1,8 @@
 # Arena of Ideas · Starter set handoff
 
+> **Current design trial** — Start with [the 48-card pool](balance/pool/README.md), [card faces](balance/pool/cards.md) and [trial results](balance/pool/trials.md). The earlier brainstorm below is retained for comparison.
+
+
 Saved 14 December 2026 · [games#68](https://github.com/makscee/games/issues/68)
 
 ## Start a fresh thread
