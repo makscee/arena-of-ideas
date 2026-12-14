@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Action {
+    Shop(shop_ui::Control),
     Offer(usize),
     Cell(usize),
     Aim(Direction),
@@ -47,6 +48,7 @@ pub struct Playback {
 #[derive(Resource, Serialize)]
 pub struct Game {
     pub run: Run,
+    pub shop_ui: shop_ui::State,
     pub choice: Choice,
     pub peek: bool,
     pub playback: Playback,
@@ -61,6 +63,7 @@ impl Game {
     pub fn new(seed: u64) -> Self {
         Self {
             run: Run::new(seed),
+            shop_ui: default(),
             choice: Choice::Idle,
             peek: false,
             playback: Playback::default(),
@@ -87,7 +90,11 @@ impl Game {
             self.focus = self.return_focus.take();
             return true;
         }
+        if self.run.battle.is_none() && shop_ui::handles(self, a) {
+            return shop_ui::control(self, a);
+        }
         if a == Action::Peek && self.run.battle.is_none() {
+            self.shop_ui.clear_pointer();
             self.peek = true;
             self.return_focus = self.focus;
             self.focus = Some(Action::Close);
@@ -130,6 +137,11 @@ impl Game {
         }
         if self.peek {
             return None;
+        }
+        if self.run.battle.is_none()
+            && let Some(a) = shop_ui::key(self, k, scene)
+        {
+            return Some(a);
         }
         let action = match k {
             ArrowUp => Aim(Direction::Up),
@@ -187,6 +199,7 @@ fn input(
     time: Res<Time>,
 ) {
     if !window.focused {
+        game.shop_ui.clear_pointer();
         display.hover = None;
         return;
     }
@@ -195,11 +208,25 @@ fn input(
         .cursor_position()
         .and_then(|pos| scene.hit(design_point(window.size(), pos)));
     let mut a = None;
-    if mouse.just_pressed(MouseButton::Left) {
+    let pressed = mouse.just_pressed(MouseButton::Left);
+    if game.run.battle.is_none() {
+        a = shop_ui::pointer(
+            &mut game,
+            scene,
+            window
+                .cursor_position()
+                .map(|pos| design_point(window.size(), pos)),
+            pressed,
+            mouse.just_released(MouseButton::Left),
+        );
+    } else if pressed {
         a = hover;
-    } else if let Some(key) = keys
-        .get_just_pressed()
-        .find(|k| !matches!(k, KeyCode::ShiftLeft | KeyCode::ShiftRight))
+    }
+    if !pressed
+        && a.is_none()
+        && let Some(key) = keys
+            .get_just_pressed()
+            .find(|k| !matches!(k, KeyCode::ShiftLeft | KeyCode::ShiftRight))
     {
         a = game.key(
             *key,
