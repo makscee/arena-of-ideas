@@ -365,3 +365,13 @@ Keep ordinary opponents hidden before combat and the Champion visible. Players c
 - Which arrows survive Infuse? Keeping both could make branching too easy. Keeping one leaves the question of how players create forks.
 - How should rules that need no number interact with Infuse and effects that read or modify Value?
 - How should the game handle a half point when two Values have an odd sum?
+
+### Phosphor Open · visual baseline (14 December 2026, [games#69](https://github.com/makscee/games/issues/69))
+
+Use **Phosphor** for the portrait treatment and **Open** for the frame. This is the visual target for the 4×3 game. It supersedes earlier layout and portrait constraints for this design. The existing Bevy game and its historical art workflow remain unchanged.
+
+Reading both builds takes priority. Each card shows Value, its blackletter name and a bright outgoing arrow on one line, a full-width dithered portrait, and the complete effect in plain type. Faction color ties those parts together. A tier, if used, sits on the seam. At 16:9, put both 4×3 boards side by side and keep the active chain, scores and current effects visible. See the [visual specification](art/PHOSPHOR.md) for measurements, colors, rendering and the preserved studies.
+
+**Reopen chain entry in the next discussion.** Three left-edge starts above are the earlier proposal. A single redirect at each can funnel all three into one route too easily. Explore different entry positions and starting with one chain, adding more over the run. Neither the schedule nor the example replay settles this.
+
+Aim for roughly 80% building your own engine and 20% reading and responding to other builds. This is a design intention, not a balance formula. General protection should help against unknown opponents. The visible Champion should give players a reason to adapt one purchase or placement at a time. Continue with the [mechanics and starter set handoff](STARTER_SET.md).

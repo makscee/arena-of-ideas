@@ -4,9 +4,11 @@ Saved 14 December 2026 · [games#68](https://github.com/makscee/games/issues/68)
 
 ## Start a fresh thread
 
-> Read STARTER_SET.md and the final 4×3 section of DESIGN.md. Start planning the initial card pool. Have agents independently propose and challenge small sets of opening choices. Show me a short list of interesting decisions I can pick from, with actual shops, arrows, follow-up buys and opponent responses. You handle coverage, balance risks and alternatives. Leave tiers open. Keep this round to design.
+> Read the final 4×3 section of DESIGN.md and this handoff. Keep the [Phosphor Open visual baseline](art/PHOSPHOR.md). Brainstorm mechanics and the smallest interesting opening pool with me. Start by comparing entry positions and chain progression. Show how two different first purchases change the second shop, the route and a response to one visible Champion. Keep this a design discussion. Leave tiers open.
 
-Maks will start the thread himself. The next session begins with content planning. No roster, costs or balance numbers have been approved.
+Aim for about 80% building and 20% responding to opponents. Test whether a generally useful defensive choice can become a specific answer to the Champion over several shops. Avoid making scouting a separate chore.
+
+No roster, costs, entry schedule or balance numbers have been approved. The visual replay is illustrative.
 
 ## What we are trying to fix
 
@@ -18,8 +20,8 @@ Players should eventually be able to pitch simple cards that interact with many 
 
 The final section of [DESIGN.md](DESIGN.md) is authoritative. Earlier sections describe previous versions. The playable Rust 3×3 game and the separate 50 designs in [the older JS trial](balance/README.md) use different rules. Neither supplies balance results for this prototype.
 
-- **Four columns, three rows.** Each chain starts on the left, top row first, then middle and bottom. Cards fire and follow mutable arrows. An empty square, board edge or already activated card ends that branch. Branches share the visited set. Each card gets at most one activation per chain and can fire again in the next chain.
-- **Scoring.** In each chain, each side scores its damage that gets through the opposing Shield. Unused Shield expires. Highest total over three chains wins. No HP cutoff. Defense can also protect, disrupt or redirect routes. Regular opponents stay hidden before combat. The Champion is visible. Skip population statistics.
+- **Four columns, three rows.** The earlier three left-edge starts make it easy to funnel every chain into one route. Test entries from different positions and a single opening chain that expands over rounds. Cards fire and follow mutable arrows. An empty square, board edge or already activated card ends that branch. Branches share the visited set. Each card gets at most one activation per chain and can fire again in the next chain.
+- **Scoring.** In each chain, each side scores its damage that gets through the opposing Shield. Unused Shield expires. Highest total across the chains wins. No HP cutoff. Defense can also protect, disrupt or redirect routes. Regular opponents stay hidden before combat. The Champion is visible. Skip population statistics.
 - **Growth and shopping.** Permanent investment can change a card or its place in a route. Buy, sell and shop boundaries can trigger effects. Value is the shared scalable number. Gold payouts never scale with Value. Generating a card to keep or sell is an option. Avoid recreating a Value-to-gold exchange through the number of sellable cards.
 - **Infuse.** Two cards become one, freeing a cell. Keep both effects. Two numbered cards share the mean Value, `(A + B) / 2`. Spark 8 and Guard 2 become 5 damage and 5 Shield. The old Graft idea that discards one effect was explicitly corrected.
 
