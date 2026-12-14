@@ -570,11 +570,15 @@ impl Scene {
             // Transient motion notes (e.g., "+1 gold", "Infused", "+3 score")
             motion.spawn_notes(root, art);
 
-            // Lifted 3D drag ghost caption chip anchored cleanly below the dragged 3D card
+            // Lifted 3D drag ghost caption chip anchored cleanly below (or above near bottom edge)
             if let Some(ghost) = &self.drag_ghost
                 && let Some(label) = &ghost.label
             {
-                let chip_y = (ghost.pos.y + 158.0).min(1046.0);
+                let chip_y = if ghost.pos.y + 158.0 > 1024.0 {
+                    (ghost.pos.y - 164.0).max(28.0)
+                } else {
+                    ghost.pos.y + 158.0
+                };
                 let chip_x = ghost.pos.x.clamp(120.0, 1800.0);
                 spawn_chip(
                     root,
@@ -585,29 +589,37 @@ impl Scene {
                 );
             }
 
-            // Interactive 3D zoom card dark scrim & caption/note (the 3D card itself renders
-            // above this scrim on Layer 1 via OverlayTableCamera).
+            // Interactive 3D zoom card dark scrim & crisp caption/note pills (the 3D card itself
+            // renders above this scrim on Layer 1 via OverlayTableCamera).
             if let Some(zoom) = &self.zoom_card {
                 root.spawn((
                     Area(0., 0., DESIGN.x, DESIGN.y).node(),
-                    BackgroundColor(Color::srgba(0.015, 0.020, 0.055, 0.84)),
+                    BackgroundColor(Color::srgba(0.010, 0.014, 0.038, 0.91)),
                 ));
                 let center = zoom.center.unwrap_or(Vec2::new(DESIGN.x * 0.5, 520.0));
                 let scale = zoom.scale.unwrap_or(1.85);
                 let half_h = card_tex::CARD_DESIGN_H * scale * 0.5;
                 if let Some(caption) = &zoom.caption {
+                    let cap_y = (center.y - half_h - 60.0).max(16.0);
+                    let pill_w = (caption.chars().count() as f32 * 13.5 + 56.0).clamp(320.0, 920.0);
+                    let pill = Area((DESIGN.x - pill_w) * 0.5, cap_y, pill_w, 46.0);
+                    paint(root, pill, &Item::Plaque(0x060914, 0x6b5431, 0.96), art);
                     paint(
                         root,
-                        Area(0., (center.y - half_h - 58.0).max(16.0), DESIGN.x, 44.0),
-                        &Item::Text(caption.clone(), 24., GOLD, true, Type::Serif),
+                        pill,
+                        &Item::Text(caption.clone(), 23., GOLD, true, Type::Serif),
                         art,
                     );
                 }
                 if let Some(note) = &zoom.note {
+                    let note_y = (center.y + half_h + 22.0).min(1018.0);
+                    let pill_w = (note.chars().count() as f32 * 10.2 + 44.0).clamp(320.0, 820.0);
+                    let pill = Area((DESIGN.x - pill_w) * 0.5, note_y, pill_w, 38.0);
+                    paint(root, pill, &Item::Plaque(0x060914, 0x353b52, 0.94), art);
                     paint(
                         root,
-                        Area(0., (center.y + half_h + 22.0).min(1018.0), DESIGN.x, 42.0),
-                        &Item::Text(note.clone(), 19., MUTED, true, Type::Serif),
+                        pill,
+                        &Item::Text(note.clone(), 18.5, MUTED, true, Type::Serif),
                         art,
                     );
                 }

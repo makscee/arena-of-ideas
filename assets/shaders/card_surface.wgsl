@@ -108,6 +108,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Directional metallic frame sheen (works for both 4x3 Chains cards and Portrait Forge cards).
     var is_frame_metal = false;
+    var metal_mask = 1.0;
     if (in_chains_card) {
         let p = in.uv * vec2<f32>(198.0, 278.0);
         let q = abs(p - vec2<f32>(99.0, 139.0)) - vec2<f32>(91.0, 131.0);
@@ -115,8 +116,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let outer_rim = edge > 0.5 && edge < 4.5;
         let top_bar = p.y > 41.0 && p.y < 44.5 && p.x > 4.0 && p.x < 194.0;
         let mid_bar = p.y > 154.0 && p.y < 159.5 && p.x > 4.0 && p.x < 194.0;
-        let corner_orn = (p.x < 24.0 || p.x > 174.0) && (p.y < 24.0 || p.y > 254.0);
-        is_frame_metal = outer_rim || top_bar || mid_bar || corner_orn;
+        // Restrict corner ornament sheen strictly to painted metallic trim pixels
+        // (never dark obsidian rule-box background) so tilted/zoomed cards have zero corner box artifact.
+        let corner_trim = edge > 0.5 && edge < 9.0 && (p.x < 16.0 || p.x > 182.0) && (p.y < 16.0 || p.y > 262.0);
+        let tex_luma = dot(sample.rgb, vec3<f32>(0.299, 0.587, 0.114));
+        metal_mask = smoothstep(0.03, 0.14, tex_luma);
+        is_frame_metal = outer_rim || top_bar || mid_bar || corner_trim;
     } else {
         let p = in.uv * vec2<f32>(640.0, 796.0);
         let q = abs(p - vec2<f32>(320.0, 398.0)) - vec2<f32>(290.0, 368.0);
@@ -127,9 +132,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     let tilt_len = min(length(tilt), 1.0);
-    if (is_frame_metal) {
+    if (is_frame_metal && metal_mask > 0.01) {
         let offset = in.uv.x + in.uv.y * 0.65 - 0.825 + dot(tilt, vec2<f32>(0.55, -0.36));
-        let shine = exp(-offset * offset * 42.0) * (tilt_len * 0.42 + hover * 0.14);
+        let shine = exp(-offset * offset * 42.0) * (tilt_len * 0.42 + hover * 0.14) * metal_mask;
         col += (vec3<f32>(1.0) - col) * vec3<f32>(1.0, 0.92, 0.70) * shine;
     }
 
