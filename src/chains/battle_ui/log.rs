@@ -10,17 +10,23 @@ pub(super) fn raw(tick: &Tick) -> [u32; 2] {
     .map(|s| s.damage)
 }
 
-fn owner(side: usize) -> &'static str {
-    ["Left", "Right"][side]
+pub(super) fn owner(side: usize, round: u8) -> &'static str {
+    if side == 0 {
+        "You"
+    } else if round == 8 {
+        "Champion"
+    } else {
+        "Rival"
+    }
 }
 
-pub(super) fn event(e: &Event) -> String {
+pub(super) fn event(e: &Event, round: u8) -> String {
     use Effect::*;
     let source = e
         .source
         .map(|src| {
             let side = if src.at.side != e.side {
-                owner(src.at.side).to_string() + " "
+                owner(src.at.side, round).to_string() + " "
             } else {
                 String::new()
             };
@@ -30,7 +36,11 @@ pub(super) fn event(e: &Event) -> String {
     let target = e
         .target
         .map(|t| {
-            let side = if t.side == e.side { "" } else { "opposing " };
+            let side = if t.side == e.side {
+                String::new()
+            } else {
+                format!("{} ", owner(t.side, round))
+            };
             match e.effect {
                 CopyValue(_) => format!(" from {}", coord(t.cell)),
                 Mana(_) | Charge(_) => format!(" via {}", coord(t.cell)),
@@ -49,8 +59,8 @@ pub(super) fn event(e: &Event) -> String {
         MissingCharge(n) => format!("skipped · needs {n} Charge"),
         SpendCharge(n) => format!("−{n} Charge"),
         SpendShield(n) => format!("−{n} Shield"),
-        StealMana(n) => format!("stole {n} opposing Mana"),
-        BreakShield(n) => format!("broke {n} opposing Shield"),
+        StealMana(n) => format!("stole {n} {} Mana", owner(1 - e.side, round)),
+        BreakShield(n) => format!("broke {n} {} Shield", owner(1 - e.side, round)),
         Grow(n) => format!("+{n} V"),
         Temporary(n) => format!("+{n} V this chain"),
         Expire(n) => format!("−{n} temporary V"),
@@ -60,12 +70,11 @@ pub(super) fn event(e: &Event) -> String {
         NotLast => "skipped · not last".into(),
         NotFirst => "skipped · not first".into(),
         NoTarget => match e.source.map(|s| s.id) {
-            Some(Id::Curse) => "miss · no opposing actor",
-            Some(Id::Squire) => "miss · no card above",
-            Some(Id::Banner) => "miss · no neighbors",
-            _ => "miss · no next card",
-        }
-        .into(),
+            Some(Id::Curse) => format!("miss · no {} actor", owner(1 - e.side, round)),
+            Some(Id::Squire) => "miss · no card above".into(),
+            Some(Id::Banner) => "miss · no neighbors".into(),
+            _ => "miss · no next card".into(),
+        },
         Block(n) => format!("blocked {n}"),
         Score(n) => format!("scored {n}"),
     };
@@ -84,13 +93,22 @@ pub(super) fn actor(tick: &Tick, i: usize) -> String {
     match tick.actors[i] {
         Some(cell) => {
             let card = tick.before[i].board[cell].unwrap();
-            format!("{} {}", coord(cell), card.id.def().name)
+            if let Some(donor) = card.donor {
+                format!(
+                    "{} {} + {}",
+                    coord(cell),
+                    card.id.def().name,
+                    donor.def().name
+                )
+            } else {
+                format!("{} {}", coord(cell), card.id.def().name)
+            }
         }
         None => "Idle".into(),
     }
 }
 
-pub(super) fn summary(tick: &Tick, i: usize) -> String {
+pub(super) fn summary(tick: &Tick, i: usize, round: u8) -> String {
     if tick.settlement() {
         let entry = ENTRIES[tick.chain - 1].0;
         if tick.before[i].board[entry].is_none() {
@@ -102,7 +120,7 @@ pub(super) fn summary(tick: &Tick, i: usize) -> String {
         .events
         .iter()
         .filter(|e| e.side == i)
-        .map(event)
+        .map(|e| event(e, round))
         .collect();
     if effects.is_empty() {
         return if tick.actors[i].is_none() {
@@ -111,7 +129,7 @@ pub(super) fn summary(tick: &Tick, i: usize) -> String {
             format!("{} · no active effect", actor(tick, i))
         };
     }
-    // Two short lines fit above the board without covering the D1 entry.
+    // Single or two crisp lines fitting cleanly under the header bar.
     let mut line = effects[0].clone();
     let mut first = None;
     for (index, effect) in effects.iter().enumerate().skip(1) {
@@ -132,6 +150,55 @@ pub(super) fn summary(tick: &Tick, i: usize) -> String {
         }
     }
     first.map_or_else(|| line.clone(), |first| format!("{first}\n{line}"))
+}
+
+pub(super) struct ChainSummary {
+    pub chain: usize,
+    pub entry_cell: usize,
+    pub raw_dmg: [u32; 2],
+    pub blocked_by_opp: [u32; 2],
+    pub scored: [u32; 2],
+}
+
+pub(super) fn chain_breakdown(t: &Timeline, round: u8) -> Vec<ChainSummary> {
+    ENTRIES
+        .iter()
+        .take(entry_count(round))
+        .enumerate()
+        .map(|(idx, &(entry_cell, _))| {
+            let chain = idx + 1;
+            if let Some(step) = t
+                .ticks
+                .iter()
+                .find(|tick| tick.chain == chain && tick.settlement())
+            {
+                let raw_dmg = raw(step);
+                let blocked_by_opp = [
+                    step.after[1].blocked - step.before[1].blocked,
+                    step.after[0].blocked - step.before[0].blocked,
+                ];
+                let scored = [
+                    step.after[0].score - step.before[0].score,
+                    step.after[1].score - step.before[1].score,
+                ];
+                ChainSummary {
+                    chain,
+                    entry_cell,
+                    raw_dmg,
+                    blocked_by_opp,
+                    scored,
+                }
+            } else {
+                ChainSummary {
+                    chain,
+                    entry_cell,
+                    raw_dmg: [0, 0],
+                    blocked_by_opp: [0, 0],
+                    scored: [0, 0],
+                }
+            }
+        })
+        .collect()
 }
 
 pub(super) struct Play {
@@ -176,7 +243,7 @@ pub(super) fn key_play(t: &Timeline) -> Option<Play> {
                 .events
                 .iter()
                 .rev()
-                .find(|e| e.side == side && matches!(e.effect, Effect::Shield(n) if n>0))
+                .find(|e| e.side == side && matches!(e.effect, Effect::Shield(n) if n > 0))
             {
                 return Some(Play {
                     cursor: j + 1,
@@ -212,23 +279,34 @@ pub(super) fn history(p: &Playback) -> Action {
     Action::Battle(Control::Open(Panel::History(p.cursor / PAGE)))
 }
 
-pub(super) fn details(t: &Timeline, cursor: usize) -> Vec<String> {
+pub(super) fn details(t: &Timeline, cursor: usize, round: u8) -> Vec<String> {
     let mut rows = vec![];
     if let Some(tick) = t.ticks[..cursor].last() {
         for (i, b) in tick.before.iter().enumerate() {
             let a = tick.after[i];
-            rows.push(format!("{}    {}    ·    Mana {} → {}    Charge {} → {}    Shield {} → {}    Score {} → {}",
-                owner(i),actor(tick,i),b.mana,a.mana,b.charge,a.charge,b.shield,a.shield,b.score,a.score));
+            rows.push(format!(
+                "{}    {}    ·    Mana {} → {}    Charge {} → {}    Shield {} → {}    Score {} → {}",
+                owner(i, round),
+                actor(tick, i),
+                b.mana,
+                a.mana,
+                b.charge,
+                a.charge,
+                b.shield,
+                a.shield,
+                b.score,
+                a.score
+            ));
         }
         for e in &tick.events {
-            rows.push(format!("{}    {}", owner(e.side), event(e)));
+            rows.push(format!("{}    {}", owner(e.side, round), event(e, round)));
         }
     } else {
         for src in &t.auras {
             let kind = if src.id.global() {
                 "Both"
             } else {
-                owner(src.at.side)
+                owner(src.at.side, round)
             };
             // Abundance fires before its own bonus. Weaver and Eclipse
             // take their first snapshot after every opening effect.
@@ -238,7 +316,7 @@ pub(super) fn details(t: &Timeline, cursor: usize) -> Vec<String> {
             };
             rows.push(format!(
                 "{kind}    ·    {} {} {}    {}",
-                owner(src.at.side),
+                owner(src.at.side, round),
                 coord(src.at.cell),
                 src.id.def().name,
                 src.id.def().rule.replace('V', &value.to_string())
@@ -248,7 +326,7 @@ pub(super) fn details(t: &Timeline, cursor: usize) -> Vec<String> {
             if e.source.is_some_and(|s| s.id == Id::Abundance) {
                 continue;
             }
-            rows.push(format!("{}    {}", owner(e.side), event(e)));
+            rows.push(format!("{}    {}", owner(e.side, round), event(e, round)));
         }
         if rows.is_empty() {
             rows.push("No auras, globals or opening effects".into());
@@ -257,40 +335,76 @@ pub(super) fn details(t: &Timeline, cursor: usize) -> Vec<String> {
     rows
 }
 
-pub(super) fn can_open(t: &Timeline, p: &Playback, a: Action) -> bool {
+pub(super) fn can_open(t: &Timeline, p: &Playback, a: Action, round: u8) -> bool {
     let Action::Battle(Control::Open(panel)) = a else {
         return false;
     };
     match (p.panel, panel) {
-        (None, Panel::Original) => true,
-        (None | Some(Panel::History(_)), Panel::History(page)) => page <= p.reached / PAGE,
-        (None | Some(Panel::Details(_)), Panel::Details(page)) => {
-            page < details(t, p.cursor).len().div_ceil(PAGE)
+        (None | Some(Panel::Boards | Panel::Details(_) | Panel::History(_)), Panel::Original) => {
+            true
         }
+        (
+            None | Some(Panel::Boards | Panel::Details(_) | Panel::History(_) | Panel::Original),
+            Panel::History(page),
+        ) => page <= p.reached / PAGE,
+        (
+            None | Some(Panel::Boards | Panel::Details(_) | Panel::History(_) | Panel::Original),
+            Panel::Details(page),
+        ) => page < details(t, p.cursor, round).len().div_ceil(PAGE),
         _ => false,
     }
 }
 
-pub(super) fn panel(s: &mut Scene, t: &Timeline, p: &Playback, panel: Panel) {
+pub(super) fn panel(s: &mut Scene, t: &Timeline, p: &Playback, panel: Panel, round: u8) {
     use Action::*;
     s.targets.clear();
-    s.fill(Area(0., 1010., 1920., 70.), INK);
+    s.fill_alpha(Area(0., 0., DESIGN.x, DESIGN.y), INK, 0.72);
+    s.fill(Area(0., 1012., 1920., 68.), INK);
     s.center(
-        Area(0., 1010., 1920., 70.),
+        Area(0., 1012., 1920., 68.),
         "Playback paused    ·    Esc to return",
         18.,
         MUTED,
     );
-    let area = Area(294., 102., 1332., 876.);
+    let area = Area(264., 96., 1392., 886.);
     s.fill(area, INK);
     s.border(area, 2., GOLD);
-    let (page, count, name, switch): (_, _, _, fn(usize) -> Panel) = match panel {
+
+    // Unified header tabs: Details | History | Starting Boards + Close
+    let is_details = matches!(panel, Panel::Details(_));
+    let is_history = matches!(panel, Panel::History(_));
+    s.button(
+        Area(302., 122., 164., 48.),
+        if p.cursor == 0 { "Sources" } else { "Details" },
+        Battle(Control::Open(Panel::Details(0))),
+        true,
+        is_details,
+    );
+    s.button(
+        Area(478., 122., 164., 48.),
+        "History",
+        history(p),
+        true,
+        is_history,
+    );
+    s.button(
+        Area(654., 122., 212., 48.),
+        "Starting Boards",
+        Battle(Control::Open(Panel::Original)),
+        true,
+        false,
+    );
+    s.button(Area(1468., 122., 150., 48.), "Close", Close, true, false);
+    s.fill(Area(302., 182., 1316., 1.5), 0x5a4932);
+
+    let opp = owner(1, round);
+    let (page, count, subtitle, switch): (_, _, String, fn(usize) -> Panel) = match panel {
         Panel::History(page) => {
             let first = page * PAGE;
             for j in first..=(first + PAGE - 1).min(p.reached) {
-                let y = 225. + (j - first) as f32 * 64.;
+                let y = 236. + (j - first) as f32 * 62.;
                 s.button(
-                    Area(332., y, 140., 52.),
+                    Area(302., y, 138., 50.),
                     &if j == 0 {
                         "Start".into()
                     } else {
@@ -307,7 +421,7 @@ pub(super) fn panel(s: &mut Scene, t: &Timeline, p: &Playback, panel: Panel) {
                 } else {
                     let tick = &t.ticks[j - 1];
                     format!(
-                        "Chain {}    ·    {}    /    {}    ·    {} – {}",
+                        "Chain {}    ·    You: {}    /    {opp}: {}    ·    Score {} – {}",
                         tick.chain,
                         actor(tick, 0),
                         actor(tick, 1),
@@ -315,54 +429,54 @@ pub(super) fn panel(s: &mut Scene, t: &Timeline, p: &Playback, panel: Panel) {
                         tick.after[1].score
                     )
                 };
-                s.text(Area(496., y, 1090., 52.), label, 19., TEXT);
+                s.text(Area(462., y, 1156., 50.), label, 18., TEXT);
             }
             (
                 page,
                 p.reached + 1,
-                "History    /    Left     ·     Right     ·     Total",
+                format!("History    /    You  ·  {opp}  ·  Total Score"),
                 Panel::History,
             )
         }
         Panel::Details(page) => {
-            let rows = details(t, p.cursor);
+            let rows = details(t, p.cursor, round);
             for (j, row) in rows.iter().skip(page * PAGE).take(PAGE).enumerate() {
-                let y = 225. + j as f32 * 64.;
-                s.fill(Area(332., y, 1256., 56.), PANEL);
-                s.text(Area(350., y, 1220., 56.), row, 20., TEXT);
+                let y = 236. + j as f32 * 62.;
+                s.fill(Area(302., y, 1316., 54.), PANEL);
+                s.text(Area(320., y, 1280., 54.), row, 19., TEXT);
             }
             (
                 page,
                 rows.len(),
                 if p.cursor == 0 {
-                    "Opening    /    Sources and effects"
+                    "Opening    /    Sources and effects".into()
                 } else {
-                    "Details    /    Resolution order"
+                    format!("Step {}    /    Resolution order (You & {opp})", p.cursor)
                 },
                 Panel::Details,
             )
         }
-        Panel::Original => unreachable!(),
+        Panel::Original | Panel::Boards | Panel::Inspect { .. } => unreachable!(),
     };
-    s.text(Area(332., 128., 940., 64.), name, 28., GOLD);
-    s.button(Area(1418., 132., 170., 54.), "Close", Close, true, false);
+    s.text(Area(302., 190., 1280., 38.), subtitle, 20., GOLD);
+
     let pages = count.div_ceil(PAGE);
     s.center(
-        Area(850., 886., 220., 56.),
+        Area(850., 894., 220., 52.),
         format!("{} / {pages}", page + 1),
-        20.,
+        19.,
         MUTED,
     );
     for (x, label, next) in [
-        (625., "Previous", page.checked_sub(1)),
-        (1095., "Next", Some(page + 1).filter(|n| *n < pages)),
+        (630., "Previous", page.checked_sub(1)),
+        (1090., "Next", Some(page + 1).filter(|n| *n < pages)),
     ] {
         s.button(
-            Area(x, 886., 200., 56.),
+            Area(x, 894., 196., 52.),
             label,
             Battle(Control::Open(switch(next.unwrap_or(page)))),
             next.is_some(),
             false,
-        )
+        );
     }
 }
