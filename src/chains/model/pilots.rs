@@ -366,8 +366,74 @@ pub struct PilotRound {
     /// Permanent board after Blacksmith, before battle effects and Seed growth.
     pub board: Board,
 }
+// Frozen round-four pilot. Score only the practice fight against an empty
+// board, including potential Shield removal even when there is none to strip.
+fn placement_credit(policy: Policy, round: u8) -> Option<fn(&Timeline) -> f64> {
+    if round < 3 {
+        return None;
+    }
+    match policy {
+        Rampart | Engine | Space => Some(|t| {
+            let s = t.end()[0];
+            f64::from(s.shield.min(s.score)) + 0.32 * f64::from(s.shield.saturating_sub(s.score))
+        }),
+        Pressure => Some(|t| {
+            let removal: u32 = t
+                .ticks
+                .iter()
+                .flat_map(|tick| &tick.events)
+                .filter_map(|e| match e.effect {
+                    Effect::Damage(n)
+                        if e.side == 0 && e.source.is_some_and(|s| s.id == Breaker) =>
+                    {
+                        Some(n)
+                    }
+                    _ => None,
+                })
+                .sum();
+            shield_credit(t) + f64::from(removal)
+        }),
+        _ => None,
+    }
+}
+
+fn purchase_priority(policy: Policy, round: u8, id: Id, board: &Board) -> f64 {
+    let has = |id| board.iter().flatten().any(|c| c.has(id));
+    // Invest after securing a hit. Some plans save the second 3g for
+    // shop two if no investment is available. Spell keeps its Mana pair.
+    if round == 1 && [Spark, Ember, Scout].into_iter().any(has) {
+        if !matches!(policy, Rampart | Space) && matches!(id, Seed | Blacksmith | Orchard) {
+            return 15.;
+        }
+        if matches!(policy, Garden | Pivot | Pressure)
+            || policy == Spell && !has(Scout) && matches!(id, Ember | Spark | Flint)
+        {
+            return -100.;
+        }
+    }
+    if policy == Pressure && id == Breaker {
+        return if has(Breaker) { 6. } else { 1. };
+    }
+    if policy == Pivot && id == Wildfire && !has(Wildfire) {
+        if round > 1 && has(Ember) {
+            return 11.;
+        }
+        if has(Breaker) && count(board) >= 4 {
+            return 9.;
+        }
+    }
+    0.
+}
+
 pub fn pilot_turn(shop: &Shop, seed: u64, policy: Policy, round: u8) -> PilotRound {
-    pilot_turn_with_preferences(shop, seed, policy, round, None, |_, _| 0.)
+    pilot_turn_with_preferences(
+        shop,
+        seed,
+        policy,
+        round,
+        placement_credit(policy, round),
+        |id, b| purchase_priority(policy, round, id, b),
+    )
 }
 
 /// Simulator preferences affect only our own purchases and blind placements.
@@ -416,10 +482,18 @@ pub struct History {
     pub rounds: [PilotRound; 8],
 }
 pub fn pilot_history(seed: u64, policy: Policy) -> History {
+    history_with(seed, policy, pilot_turn)
+}
+
+fn history_with(
+    seed: u64,
+    policy: Policy,
+    turn_for: impl Fn(&Shop, u64, Policy, u8) -> PilotRound,
+) -> History {
     let mut shop = Shop::first(seed);
     let rounds = std::array::from_fn(|i| {
         let round = i as u8 + 1;
-        let turn = pilot_turn(&shop, seed, policy, round);
+        let turn = turn_for(&shop, seed, policy, round);
         if round < 8 {
             shop = turn.pre_end.clone();
             shop.board = after_battle(turn.board).unwrap();
@@ -432,4 +506,11 @@ pub fn pilot_history(seed: u64, policy: Policy) -> History {
         policy,
         rounds,
     }
+}
+
+#[cfg(test)]
+pub(super) fn trial_history(seed: u64, policy: Policy) -> History {
+    history_with(seed, policy.trial(), |shop, seed, p, r| {
+        pilot_turn_with_preferences(shop, seed, p, r, None, |_, _| 0.)
+    })
 }

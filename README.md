@@ -8,7 +8,7 @@ Previous milestones are preserved in git history:
 
 ## The tabletop
 
-Build a route across a 4×3 board. Pick two cards from six with your first 6 gold. Each card points to the next square. Your first chain enters at A2 from the left. D1 opens in round 3 and D3 in round 5. Try to win the eighth fight against the Champion. The other seven fights count toward your record, and you always play all eight.
+Build a route across a 4×3 board. Buy up to two cards from six with your first 6 gold. Save any unspent gold for the next shop. Each card points to the next square. Your first chain enters at A2 from the left. D1 opens in round 3 and D3 in round 5. Try to win the eighth fight against the Champion. The other seven fights count toward your record, and you always play all eight.
 
 ## Run
 
@@ -31,7 +31,7 @@ cargo run --bin arena-of-ideas -- --seed 28
 3. Cancel, then Infuse Bolt into Well. Confirm to free B2. **U** undoes a shop action until you fight. Click an owned card and another square to move or swap.
 4. Fight. **Space** pauses. Step through Oak blocking all 3 damage and Scout scoring 1. Review the same battle or continue with 6 gold and your V2 fusion.
 
-Use **G** for the guide, **C** for the searchable Codex and Practice to try changes on a copy. [Read the rules](balance/pool/rules.md) or [compare builds](balance/pool/README.md). Replay Seed repeats the offers and rivals. New Run rolls another seed.
+Use **G** for the guide, **C** for the searchable Codex and Practice to try changes on a copy. [Read the rules](balance/pool/rules.md) or [compare builds](balance/pool/README.md). Replay Seed repeats the offers and rivals. New Run rolls another seed. [Compare the live pilots and their playtest results](DESIGN.md#round-four-passed-narrowly).
 
 ### Reproduce a session
 

@@ -130,7 +130,7 @@ fn rescue_parity() {
     }
     for i in 0..GHOST_COUNT {
         let live = ghost(i);
-        let h = pilot_history(live.seed, live.policy.trial());
+        let h = pilots::trial_history(live.seed, live.policy);
         for (r, turn) in h.rounds.iter().enumerate() {
             check(
                 json!([
@@ -150,7 +150,7 @@ fn rescue_parity() {
     for seed in 81001..=81600 {
         let mut finals = vec![];
         for policy in POLICIES {
-            let h = pilot_history(seed, policy.trial());
+            let h = pilots::trial_history(seed, policy);
             check(
                 json!(h.rounds.each_ref().map(|r| board(r.board))),
                 format!("history {seed}/{policy:?}"),

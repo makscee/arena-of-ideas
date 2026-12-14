@@ -469,6 +469,7 @@ impl Experiment {
 // advice to the pilot only: the Run below sees the full, original shop.
 #[derive(Clone, Copy, Default)]
 struct Plan {
+    production: bool,
     experiment: Option<Experiment>,
     trial: bool,
     mana: bool,
@@ -486,7 +487,15 @@ fn turn(run: &Run, policy: Policy, plan: Plan) -> Vec<Command> {
                 // Ask the original pilot for its square and arrow too.
                 let mut only_well = shop.clone();
                 only_well.offers = shop.offers.map(|o| o.filter(|id| *id == Well));
-                let cmd = pilot_turn(&only_well, run.seed, policy, run.round).commands[0];
+                let cmd = pilot_turn_with_preferences(
+                    &only_well,
+                    run.seed,
+                    policy,
+                    run.round,
+                    None,
+                    |_, _| 0.,
+                )
+                .commands[0];
                 assert!(matches!(cmd, Buy { .. }));
                 shop = shop.changed(cmd).unwrap();
                 commands.push(cmd);
@@ -504,6 +513,9 @@ fn turn(run: &Run, policy: Policy, plan: Plan) -> Vec<Command> {
         {
             *offer = None;
         }
+    }
+    if plan.production {
+        return pilot_turn(&shop, run.seed, policy, run.round).commands;
     }
     let credit = plan
         .experiment
@@ -574,14 +586,19 @@ fn rivals(plan: Plan) -> Vec<[Board; 8]> {
     (0..GHOST_COUNT)
         .map(|i| {
             let h = ghost(i);
-            if plan.experiment.is_some()
-                || (plan.mana && h.policy == Policy::Spell)
-                || (plan.trial && h.policy == Policy::Pivot)
-            {
-                play(h.seed, h.policy, plan, &mut Actions::default()).map(|r| r.board)
-            } else {
-                h.rounds.each_ref().map(|r| r.board)
+            if plan.production {
+                return h.rounds.each_ref().map(|r| r.board);
             }
+            let turns = play(h.seed, h.policy, plan, &mut Actions::default());
+            // Compare the independently frozen simulator to the playable
+            // command stream, including non-scoring actions and placement.
+            if matches!(plan.experiment, Some(Experiment::Shatter)) {
+                for (a, b) in turns.iter().zip(&h.rounds) {
+                    assert_eq!(a.commands, b.commands);
+                    assert_eq!(a.board, b.board);
+                }
+            }
+            turns.map(|r| r.board)
         })
         .collect()
 }
@@ -1030,6 +1047,8 @@ chain_sim --round-three --experiment reserve|balance --against FILE
 chain_sim --round-four --experiment growth|bank|guard|follow|breach|kindle|pierce|sapling|siege|tinder|sprout|shatter|forge|temper|rooted|direct --against FILE
 chain_sim --opening SEED [--trial] [--mana] [--experiment NAME]
 chain_sim --trace SEED POLICY [--trial] [--mana] [--experiment NAME]
+Default uses the live pilots. --reference selects the pre-Shatter pilots.
+--fresh, --round-three and --round-four start with their frozen reference.
 Default: development 81001..81600, opening shops 50001..70000.
 1. Run --trial --save FILE for the frozen rescue baseline. Keep that JSON outside the repo.
 2. Run --against FILE for production, or add --trial --mana to try
@@ -1050,6 +1069,7 @@ moves, Champion arms each add 18 attempts before shop-end effects.";
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let (mut trial, mut mana, mut holdout) = (false, false, false);
+    let mut reference = false;
     let mut experiment = None;
     let mut block = Block::Original;
     let (mut save, mut against, mut one) = (None, None, None);
@@ -1068,6 +1088,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .ok_or(HELP)?;
                 trace = Some((seed, policy));
             }
+            "--reference" => reference = true,
             "--trial" => trial = true,
             "--mana" => mana = true,
             "--experiment" if experiment.is_none() => {
@@ -1104,7 +1125,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         return Err(HELP.into());
     }
+    if reference && (experiment.is_some() || trial || mana || block != Block::Original) {
+        return Err(HELP.into());
+    }
     let plan = Plan {
+        production: !reference
+            && block == Block::Original
+            && !trial
+            && !mana
+            && experiment.is_none(),
         experiment,
         trial,
         mana,
@@ -1139,7 +1168,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if block != Block::Original || holdout || save.is_some() || against.is_some() {
             return Err(HELP.into());
         }
-        let b = if mana || trial || experiment.is_some() {
+        let b = if !plan.production {
             rivals(plan)[ghost_index(seed, 1)][0]
         } else {
             opponent(seed, 1)

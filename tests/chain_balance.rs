@@ -28,14 +28,17 @@ fn all_opening_placements_and_triggers() {
     assert_eq!(walk["draw"], json!([71080, "Space"]));
     assert_eq!(walk["best"]["blocked"], json!([0, 4]));
     // Sculptor can turn and boost Spark. Even V3 falls short.
-    let sculptor = sim(&["--opening", "81030"]);
+    let sculptor = sim(&["--opening", "81030", "--reference"]);
     assert_eq!(sculptor["boards"], 44497);
     assert_eq!(sculptor["best"]["score"], json!([3, 4]));
     assert_eq!(sculptor["forced"], true);
-    let teacher = sim(&["--opening", "81056"]);
+    let teacher = sim(&["--opening", "81056", "--reference"]);
     assert_eq!(teacher["wdl"], json!([0, 4, 33645]));
     assert_eq!(teacher["forced"], false);
-    assert_eq!(sim(&["--opening", "81031"])["wdl"], json!([0, 0, simple]));
+    assert_eq!(
+        sim(&["--opening", "81031", "--reference"])["wdl"],
+        json!([0, 0, simple])
+    );
 }
 
 fn buy(slot: usize, at: usize) -> Command {
@@ -164,7 +167,7 @@ fn matched_development() {
 fn same_draw_mana_counter_line() {
     // All eight pairs of purchases contain the same names. Only R2
     // order differs. The regenerated draw still has the same Champion.
-    let a = sim(&["--trace", "81061", "Spell"]);
+    let a = sim(&["--trace", "81061", "Spell", "--reference"]);
     let b = sim(&["--trace", "81061", "Spell", "--mana"]);
     for r in 0..8 {
         assert_eq!(a[r]["offers"], b[r]["offers"]);
@@ -283,7 +286,7 @@ fn fresh_experiments_require_an_unambiguous_comparison() {
 
 #[test]
 fn opening_preference_changes_the_purchase_but_not_the_draw() {
-    let base = sim(&["--opening", "210044"]);
+    let base = sim(&["--opening", "210044", "--reference"]);
     let alt = sim(&["--opening", "210044", "--experiment", "combined"]);
     assert_eq!(base["offers"], alt["offers"]);
     assert_eq!(base["draw"], alt["draw"]);
@@ -383,7 +386,7 @@ fn straight_openings_collapse_equivalent_paths() {
 
 #[test]
 fn fourth_round_invests_after_a_hit_and_spends_saved_gold() {
-    let base = sim(&["--opening", "610023"]);
+    let base = sim(&["--opening", "610023", "--reference"]);
     let growth = sim(&["--opening", "610023", "--experiment", "growth"]);
     assert_eq!(base["offers"], growth["offers"]);
     assert_eq!(base["draw"], growth["draw"]);
