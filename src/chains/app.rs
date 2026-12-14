@@ -261,3 +261,79 @@ fn draw(
     display.scene = scene;
     display.size = size;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Action::*;
+    #[test]
+    fn peek_is_modal_and_restores_pending_arrow_and_focus() {
+        let mut game = Game::new(28);
+        for a in [Offer(4), Cell(4), Aim(Direction::Down)] {
+            assert!(game.accept(a));
+        }
+        game.focus = Some(Confirm);
+        assert!(game.accept(Peek));
+        assert_eq!(game.view().targets.len(), 1);
+        for a in [Confirm, Undo, Cell(4), Fight, Aim(Direction::Up)] {
+            assert!(!game.accept(a));
+        }
+        assert!(game.accept(Cancel));
+        assert_eq!(game.focus, Some(Confirm));
+        assert!(game.accept(Confirm));
+        assert_eq!(game.run.shop.board[4].unwrap().dir, Direction::Down);
+        assert_eq!(game.run.shop.gold, 3);
+    }
+    #[test]
+    fn scaled_targets_stay_inside_the_stage() {
+        let mut game = Game::new(28);
+        for action in [Offer(4), Cell(4), Confirm, Fight, Skip, Continue] {
+            let scene = game.view();
+            for size in [
+                Vec2::new(960., 540.),
+                Vec2::new(640., 360.),
+                Vec2::new(1440., 900.),
+                Vec2::new(1500., 720.),
+            ] {
+                let center = size * 0.5;
+                let k = scale(size);
+                for (area, a) in &scene.targets {
+                    let p = (area.center() - DESIGN * 0.5) * k + center;
+                    assert!(p.cmpge(Vec2::ZERO).all() && p.cmplt(size).all());
+                    assert_eq!(scene.hit(design_point(size, p)), Some(*a));
+                }
+                assert_eq!(scene.hit(design_point(size, Vec2::ZERO)), None);
+            }
+            assert!(scene.has(action));
+            assert!(game.accept(action));
+        }
+    }
+    #[test]
+    fn history_never_jumps_ahead_or_changes_the_result() {
+        let mut game = Game::new(28);
+        for a in [Offer(5), Cell(4), Confirm, Fight] {
+            assert!(game.accept(a));
+        }
+        let t = game.run.battle.clone().unwrap();
+        for a in [Jump(1), Continue, Review, Back] {
+            assert!(!game.accept(a));
+        }
+        for a in [
+            Advance,
+            Pause,
+            Back,
+            Jump(1),
+            Skip,
+            Review,
+            Pause,
+            Advance,
+            Advance,
+        ] {
+            assert!(game.accept(a));
+        }
+        assert_eq!(game.run.battle.as_ref(), Some(&t));
+        assert!(game.accept(Continue));
+        assert!(!game.accept(Continue));
+        assert_eq!(game.run.record, [1, 0, 0]);
+    }
+}

@@ -1,8 +1,6 @@
-use super::model::Command;
 use super::{
-    app::{Action, Choice, Game},
+    app::{Action, Game},
     journal::{Journal, replay},
-    model::*,
     render::Scene,
 };
 use bevy::{
@@ -34,45 +32,15 @@ impl Walk {
     }
 }
 
-enum Input {
+pub(super) enum Input {
     Click(Action),
     Key(KeyCode),
     Check,
 }
 fn steps() -> Vec<(Input, &'static str)> {
-    use Action::*;
-    use Input::*;
-    vec![
-        (Check, "shop"),
-        (Key(KeyCode::Tab), "focus"),
-        (Click(Peek), "champion"),
-        (Key(KeyCode::Escape), "closed"),
-        (Click(Offer(4)), "well"),
-        (Click(Cell(4)), "aim"),
-        (Key(KeyCode::ArrowRight), "right"),
-        (Key(KeyCode::Enter), "bought"),
-        (Click(Offer(0)), "bolt"),
-        (Click(Cell(5)), "second"),
-        (Click(Confirm), "pair"),
-        (Click(Infuse), "infuse"),
-        (Click(Cell(4)), "receiver"),
-        (Click(Cell(5)), "preview"),
-        (Click(Reverse), "reverse"),
-        (Key(KeyCode::Escape), "cancel"),
-        (Click(Infuse), ""),
-        (Click(Cell(4)), ""),
-        (Click(Cell(5)), ""),
-        (Click(Confirm), "fused"),
-        (Click(Fight), "fight"),
-        (Key(KeyCode::Space), "paused"),
-        (Click(Step), "tick"),
-        (Click(Back), "back"),
-        (Click(Jump(1)), "history"),
-        (Click(Skip), "verdict"),
-        (Click(Review), "review"),
-        (Click(Skip), "result"),
-        (Click(Continue), "shop2"),
-    ]
+    let mut route = super::shop_ui::walk::steps();
+    route.extend(super::battle_ui::walk::steps());
+    route
 }
 fn click(scene: &Scene, a: Action) -> Action {
     let target = scene
@@ -95,76 +63,13 @@ fn perform(g: &mut Game, log: &mut Journal, input: Input, name: &str) {
     if let Some(a) = action {
         assert!(log.apply(g, a), "rejected {a:?}")
     }
-    let shop = &g.run.shop;
-    match name {
-        "shop" => {
-            assert_eq!(shop.gold, 6);
-            assert_eq!(
-                shop.offers,
-                [
-                    Id::Bolt,
-                    Id::Barrier,
-                    Id::Dynamo,
-                    Id::Teacher,
-                    Id::Well,
-                    Id::Scout
-                ]
-                .map(Some)
-            );
-        }
-        "focus" => assert!(g.focus.is_some()),
-        "champion" => {
-            assert!(g.peek);
-            assert_eq!(g.view().targets.len(), 1);
-        }
-        "closed" => assert!(!g.peek && g.focus.is_some()),
-        "preview" | "reverse" => {
-            let Choice::Pair(receiver, donor) = g.choice else {
-                panic!("no pending fusion")
-            };
-            let (p, t) = g.run.preview(Command::Infuse { receiver, donor }).unwrap();
-            assert_eq!(p.board[receiver].unwrap().value, 2);
-            assert!(p.board[donor].is_none());
-            assert_eq!(t.end()[0].score, if name == "preview" { 3 } else { 0 });
-            assert!(shop.infuse);
-        }
-        "cancel" => assert!(g.choice == Choice::Idle && shop.infuse && shop.board[5].is_some()),
-        "fused" => {
-            assert_eq!(shop.gold, 0);
-            assert_eq!(
-                shop.board[4],
-                Some(Card {
-                    id: Id::Well,
-                    dir: Direction::Right,
-                    value: 2,
-                    donor: Some(Id::Bolt)
-                })
-            );
-            assert!(shop.board[5].is_none());
-        }
-        "fight" => assert!(g.run.battle.is_some()),
-        "paused" => assert!(g.playback.paused),
-        "tick" | "history" => {
-            assert_eq!(g.playback.cursor, 1);
-            let s = g.run.battle.as_ref().unwrap().at(1)[0];
-            assert_eq!((s.mana, s.damage), (1, 3));
-        }
-        "back" | "review" => assert_eq!(g.playback.cursor, 0),
-        "verdict" | "result" => {
-            let t = g.run.battle.as_ref().unwrap();
-            assert_eq!(g.playback.cursor, t.ticks.len());
-            assert_eq!((t.end()[0].score, t.end()[0].mana), (3, 1));
-        }
-        "shop2" => {
-            assert!(!log.apply(g, Continue));
-            assert!(g.run.battle.is_none());
-            assert_eq!(g.run.round, 2);
-            assert_eq!(g.run.shop.gold, 6);
-            assert_eq!(g.run.shop.board.iter().flatten().count(), 1);
-            assert_eq!(g.run.shop.board[4].unwrap().donor, Some(Id::Bolt));
-            assert_eq!(g.run.record, [1, 0, 0]);
-        }
-        _ => {}
+    if name == "shop2" {
+        assert!(!log.apply(g, Continue));
+    }
+    if g.run.battle.is_some() {
+        super::battle_ui::walk::check(g, name)
+    } else {
+        super::shop_ui::walk::check(g, name)
     }
 }
 

@@ -164,6 +164,7 @@ impl Scene {
                             })
                             .with_child((
                                 Text::new(s.clone()),
+                                Label,
                                 TextFont {
                                     font: if *title {
                                         art.title.clone()

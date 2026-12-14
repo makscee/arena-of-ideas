@@ -1,3 +1,4 @@
+pub(super) mod walk;
 use super::{
     app::{Action, Game, Playback},
     model::*,
