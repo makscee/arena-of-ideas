@@ -25,6 +25,19 @@ Each report separates 27,000 final-board duels from 48,000 campaign fights. Fixe
 
 Pivot fell from 64.25% to 54.79% on development. The candidate spans 42.99–55.66% on development and 42.98–57.49% on validation. Two limits were missed. Rampart leads every matchup in both blocks, and 6 of 100 validation openings lose under every legal play against a limit of 5. These are pilot results. They do not measure human play or enjoyment.
 
+### Proposed second round (on hold)
+
+Keep this candidate as the reference. The first budget is spent. Leave both original blocks closed to tuning. Before any new trial, reserve these separate inputs and keep the original [acceptance limits](https://github.com/makscee/games/issues/70) on each block.
+
+| Purpose | Campaigns and final boards | Exhaustive first fights | Opening shops |
+|---|---|---|---|
+| Development | 210001–210600 | 210001–210100 | 220001–240000 |
+| Sealed validation | 310001–310600 | 310001–310100 | 320001–340000 |
+
+1. Add explicit block selection and verify default reports still reproduce. Pair each change with this reference on identical offers and ghost draws. Run all ten policies, fixed and regenerated opponents, and the original scouting comparison.
+2. Propose at most four trials on development. First test one change to Rampart’s midgame priorities, then one to a challenger’s Shield response. Separately test a round-one purchase priority only if the exhaustive losses identify a common cause. Reserve the last trial for combining successful changes. Never select opponents by player or seed.
+3. Freeze the smallest passing change and its criteria before opening validation once. Stop on a miss or exhausted budget. Repeat affected native runs and two new ones, then return both results for acceptance.
+
 # Legacy 3×3 tabletop and card renderer
 
 Locked by the 4-round Council R4 for mission [games#16](https://github.com/makscee/games/issues/16).

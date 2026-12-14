@@ -8,6 +8,16 @@ fn rail(y: f32) -> Area {
     Area(893., y, 134., 49.)
 }
 
+pub(super) fn key_hint(g: &Game) -> &'static str {
+    if g.shop_ui.practice.is_some() {
+        "PRACTICE    ·    Exit copy discards every change. Your run stays untouched."
+    } else if matches!(g.choice, Owned(_)) {
+        "Tab   Focus      ·      Enter   Select      ·      Arrows stay attached when you move.      ·      Esc   Cancel      ·      G   Guide & keys"
+    } else {
+        "Tab   Focus      ·      Enter   Select      ·      ↑ → ↓ ←   Aim      ·      Esc   Cancel      ·      G   Guide & keys"
+    }
+}
+
 pub fn view(g: &Game, s: &mut Scene) {
     if g.shop_ui.panel.is_some() {
         panels::view(g, s);
@@ -215,14 +225,9 @@ pub fn view(g: &Game, s: &mut Scene) {
         );
     }
     s.fill(Area(34., 1009., 1852., 1.), LINE);
-    let keys = if practice {
-        "PRACTICE    ·    Exit copy discards every change. Your run stays untouched."
-    } else {
-        "Tab   Focus      ·      Enter   Select      ·      ↑ → ↓ ←   Aim      ·      Esc   Cancel      ·      G   Guide & keys"
-    };
     s.center(
         Area(0., 1016., 1920., 52.),
-        keys,
+        key_hint(g),
         17.,
         if practice { GREEN } else { MUTED },
     );
