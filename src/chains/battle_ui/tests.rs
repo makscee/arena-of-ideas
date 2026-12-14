@@ -228,7 +228,7 @@ fn both_restart_paths_replay_from_the_journal_without_resealing() {
         assert!(journal.apply(&mut g, action));
         assert!(!journal.apply(&mut g, action));
         assert_eq!(g.run.record, [0; 3]);
-        assert_eq!(g.run.shop, Shop::first(seed));
+        assert_eq!(g.run.shop, crate::chains::model::Shop::first(seed));
         assert_eq!(g.run.champion, opponent(seed, 8));
         replay(&journal.path).unwrap();
         std::fs::remove_file(journal.path).unwrap();
