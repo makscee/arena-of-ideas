@@ -6,7 +6,7 @@ The [4×3 mission](https://github.com/makscee/games/issues/70) uses [Phosphor Op
 
 - `src/chains/model` owns the seeded offers, shop transitions and combat. Six gold arrives each round and unused gold carries over. One free Infuse per shop keeps the receiver’s square, name and arrow. Both effects use the rounded-down mean Value in receiver-first order. Undo restores one shop command including triggers.
 - Three entries open in rounds 1, 3 and 5. Each side can visit a cell once per chain. A paired tick resolves both actors. Shield blocks damage at chain end. Mana, Charge and remaining Shield carry between chains. Battle changes expire before the next shop.
-- `shop_ui` previews on a copy against an empty board. `battle_ui` reads the sealed fight at one cursor. Review, history and Skip never reroll. The journal stores accepted actions, seed, build and checksums locally. The legacy game, saved formats and online pool remain separate.
+- `shop_ui` previews on a copy against an empty board. `battle_ui` reads the sealed fight at one cursor. Review, history and Skip never reroll. The journal stores accepted actions, seed, build and checksums locally. The 4×3 board is the only local game. The online pool and its saved formats are unchanged.
 
 ## Comparing pilots
 
@@ -121,7 +121,45 @@ cargo run --bin chain_sim -- --opening 610059
 cargo run --bin chain_sim -- --trace 610393 Pressure
 ```
 
-# Legacy 3×3 tabletop and card renderer
+## 4×3 directional chains and Infuse (2026-12-14, [games#67](https://github.com/makscee/games/issues/67))
+
+This was the planning brief for the current game. The implementation and measured balance are documented above. See the [starter set handoff](STARTER_SET.md) for the planning brief, open questions and draft cards.
+
+### Building the board
+
+Use four columns and three rows. Each card starts with a simple effect and an arrow. Shop effects can change where arrows point. A card with a scalable effect has one **Value** that other cards can change. Growth persists across shops. Buying, selling, opening a shop and ending a shop can all trigger effects. Players can invest in a card for its future use, including its economic effects.
+
+**Shop economy**. Gold payouts never scale with Value. Infusing a card with a high-Value partner must not multiply its income. Cards can still support the economy. For example, a card could generate another card that the player can keep or sell for a fixed price.
+
+**Infuse** combines two cards in one square, freeing the other square. The fused card keeps both effects. For two numbered cards, both effects use the same new Value, `(A + B) / 2`. For example, combine a Value 8 Spark that deals damage with a Value 2 Guard that grants Shield. The result deals 5 damage and gains 5 Shield when it fires. The freed square can break an existing route or make room for a new one.
+
+### Resolving a battle
+
+1. Both players start a chain at the left edge of the top row, then the middle row, then the bottom row. A card fires and passes activation along its arrows.
+2. An empty square, the edge, or a card already activated in this chain ends that branch. Branches share the same record of activations. Two paths reaching one card fire it once. It can fire again in the next chain.
+3. For each chain, score each side’s unblocked damage against the opposing Shield for that chain. Excess Shield expires. Add the three scores. Higher total wins, with no HP cutoff. For example, an attack of 10, 18, 3 against Shield of 0, 12, 0 scores 19.
+
+Keep ordinary opponents hidden before combat and the Champion visible. Players can defend by disrupting enemy routes and protecting their own, as well as by timing Shield. Omit population statistics.
+
+### Open design questions
+
+- Which arrows survive Infuse? Keeping both could make branching too easy. Keeping one leaves the question of how players create forks.
+- How should rules that need no number interact with Infuse and effects that read or modify Value?
+- How should the game handle a half point when two Values have an odd sum?
+
+### Phosphor Open · visual baseline (14 December 2026, [games#69](https://github.com/makscee/games/issues/69))
+
+Use **Phosphor** for the portrait treatment and **Open** for the frame. This is the visual target for the 4×3 game. It supersedes earlier layout and portrait constraints for this design. The existing Bevy game and its historical art workflow remain unchanged.
+
+Reading both builds takes priority. Each card shows Value, its blackletter name and a bright outgoing arrow on one line, a full-width dithered portrait, and the complete effect in plain type. Faction color ties those parts together. A tier, if used, sits on the seam. At 16:9, put both 4×3 boards side by side and keep the active chain, scores and current effects visible. See the [visual specification](art/PHOSPHOR.md) for measurements, colors, rendering and the preserved studies.
+
+**Reopen chain entry in the next discussion.** Three left-edge starts above are the earlier proposal. A single redirect at each can funnel all three into one route too easily. Explore different entry positions and starting with one chain, adding more over the run. Neither the schedule nor the example replay settles this.
+
+Aim for roughly 80% building your own engine and 20% reading and responding to other builds. This is a design intention, not a balance formula. General protection should help against unknown opponents. The visible Champion should give players a reason to adapt one purchase or placement at a time. Continue with the [mechanics and starter set handoff](STARTER_SET.md).
+
+# Historical designs and card renderer
+
+These sections record earlier prototypes. The tabletop and its walkthroughs have been retired. Portrait Forge runs separately with `cargo run --bin portrait_forge`.
 
 Locked by the 4-round Council R4 for mission [games#16](https://github.com/makscee/games/issues/16).
 Visual target: the full 16:9 board and a 1:1 detail slice (links on the mission card).
@@ -440,61 +478,3 @@ Settled with Maks after playtesting the HTML prototype (`proto-chain-grid`, `835
 - **Closed AST (`src/grid_cards.rs`):** 2 tags (`no_copy`, `no_resurrect`), 2 flags (`pierces_ward`, `cancels_hostile_action`), 3 triggers, 10 conditions + `Not`, 2 player targets, 14 slot targets, 7 scalars, 1 expansion (`CopyRevealedOpposite`), 24 combat primitives pinned to Phases 1–6, and 5 Shop primitives. Zero card-name exceptions.
 - **`lint_card` (`src/grid_lint.rs`):** Enforces lossless AST round-trip, static tier budget, real PT Serif `13.5px` glyph-wrap (`≤ 3` lines on `184×258` Shop & `198×278` Grid), allowed glossary (`dmg`, `adj`, `1st`; conditional replacements say `instead`), Portrait Forge recipe or sigil fallback, and per-card executable Golden comparison fixtures.
 - **Pool Versioning & Async PvP (`src/async_pvp/`):** Runs pin `(pool_version, champion_id)` at Round 1; rollover applies only to new runs; retired card definitions live permanently in immutable `card_archive`. Rounds `1–7` match strictly within `pool_version`; fresh rotations (`< 20` player ghosts) auto-seed compatible ghosts deterministically from the 6 archetype bots.
-- **1920×1080 Tabletop (`src/grid_tabletop.rs`):** Top Header (`1860×52`), Main Stage (`700 + 15 + 430 + 15 + 700 = 1860×950`) with Left Your 3×3 Grid (`198×278`), Center Vitals + Active Beat + Pending Queue + Controls + Log + Card Inspector (`430×410`), Right Mirrored Enemy 3×3 or `3+2` Shop (`184×258`) + `2` Bench (`166×232`) + drag-only Sell Drop Banner, and Bottom Full-Width Rewind Scrubber (`1860×52`).
-
-### 6. Settled Battle Playback & Blind Encounter Rules (`makscee/games#56`)
-
-- **Blind Encounters (Rounds 1–7) & True Face-Down Mystery:** Rounds `1–7` remain completely blind until `Fight` (no pre-fight enemy backs, no pre-fight tells, no fixed rivals, no discovery recognition, no replaying with edited cards or sandbox retries). In battle, every unrevealed card shows only its colored back, `Ward` halo, and `Seal` chains; clicking or inspecting an unrevealed card never leaks its identity. Playback inspects only the immutable `BattleTrace` of the current fight.
-- **Auto-Start, Controls, Skip & Single Settlement:** Clicking `Fight` enters an opening look (`Frame 0`) and starts playback automatically. Players keep Play/Pause (`Space`/`P`), `1×`/`2×` Speed (`S`), Back (`←`), Step (`→`), Timeline Scrub, and `Skip` (`K`/`End`). `Skip` always lands on the **Verdict** without settling yet; `Continue` settles the fight into run state **exactly once** (`battle_settled` guard).
-- **Distinct Anticipation, Simultaneous Resolution & Consequences:** Two-sided pairs reveal **both** active cards simultaneously (`FrameKind::Preview`, uncommitted vitals, amber pending intent badges — zero false first mover) before committing (`FrameKind::Commit`, both active cards visible together alongside resolved beams, impact labels, and vital deltas). Upcoming active slots show a subtle `NEXT` (`NEXT · ECHO` / `NEXT · REWIND`) position tag without revealing card identity. Adaptive pacing keeps simple beats quick (`~0.82s`) and gives traps, interruptions, reflects, echoes, rewinds, and large swings room (`1.40s–1.65s`).
-- **Hold-to-Recall Own Original Lineup:** Holding `R` / `Tab` (or the `Hold: Lineup (R)` button) opens a separate read-only pre-fight snapshot of your own starting `3×3` lineup (`snapshot_player_lineup`) without altering the live grid — never leaking a transferred opponent card (e.g., `Plague Rat` swap), hidden enemy identity, or future battle state.
-- **Truthful Engine Events & Playback-First Inspection (`src/grid_combat.rs`, `src/battle_playback.rs`):** Beams and captions read strictly from structured `ResolvedEvent`s emitted during Phases 1–6 and Final Poison (never reconstructed from every printed clause): source, actual targets (respecting `revealed`), why blocked or changed (`WardConsumed`, `MirrorTrap`, `SourceDestroyedOrSealed`), simultaneous destroy/seal vs already-committed actions, exact Shield absorption / HP overflow, healing KO-lock / max-HP cap, Poison ticks/caps, summons/resurrections, failed targets, and echo/rewind causes. Recent Beats and the Full Battle Chronicle accumulate deterministically in plain human language through the cursor, rewind cleanly, and hide future beats (future timeline ticks stay neutral). During playback, the Inspector prioritizes actual resolved effects over shop values, shows both active cards on the current exchange, and clicking either Vitals panel shows its exact Shield sources ledger.
-- **Explicit Verdict & Decisive Exchange:** Every finished or skipped fight displays an explicit Win/Loss/Draw verdict, exact reason (KO, final-poison KO, remaining HP, HP-damage tiebreak, or exact tie), life & gold consequence, next action, and one factual Decisive Exchange with a direct `Jump to Beat` button (never invented counterfactuals).
-
-### §7 Blackletter Tabletop & UI Contract (Settled 2026-12-13, makscee/games#57)
-
-The [approved Blackletter study](https://s.makscee.ru/3nRiO6oTGJHl/arena-battle-log.html) sets the visual direction. This section supersedes earlier layout and navigation details. Keep §6’s blind encounters, immutable battle trace and single settlement.
-
-- **Table and print.** Fit the entire 16:9 table against a lightly noisy ink-blue starfield. Use warm ivory type and fine brass lines. Cards have a 240:298 aspect and 640×796 textures. Give the portrait roughly half the face, followed by an UnifrakturCook name strip and up to four lines of color-accented PT Serif Bold on black. Both OFL licenses ship in `assets/fonts/`. Mirror the family ornaments around the name. Solar has sunbursts, Crimson thorns, Emerald ferns, Cobalt sprays and Violet wings.
-- **Card state.** Put the Roman tier at upper left and three copy dots at upper right. Two copies show stacked edges. Three merge into Golden with three filled dots, upgraded rules, a gilt frame and name, subtle sheen and unchanged portrait colors. Omit diamonds and crowns. A printed back shows only family color, Ward halo and Seal chains. Hide identity, portrait, tier, copies and Golden status from inspection until revealed.
-- **Shop (42.1% | 15.8% | 42.1%).** Your 3×3 board, round/lives/gold and Fight, then the Merchant with up to 3+2 offers. Buy, move, swap, stack, inspect and sell on the board. No reserve placement. Freeze the whole shop with the button or Shift+F. Reroll clears freeze. F opens Portrait Forge.
-- **Battle (39% | 22% | 39%).** Mirror the grids around the centered Astrolabe. Show pending intent before resolved effects, ✧ for vacancies, — for a waiting side and a label for each re-flip or echo. Keep the space above Play free of counters and progress dots. Pause, speed, step, back, skip and hold-to-recall work on this fight. The Battle Log (`.book`) overlays the board with newest reached reveals first. Selecting a row restores that moment and pauses. Skip opens Verdict. Only Continue settles, once.
-- **Data and ownership.** Scale both HP bars against combat’s `MAX_HP`. The current 25 HP will follow the rules owner’s change to 30. `VitalsView` reads positive entries only. Buffs support Shield, Regeneration, Mana and existing Reflect. Debuffs support Poison and Weakness. Each icon has a count, tooltip and inspectable history through the cursor. Expand `+N` for the whole group. Unimplemented counters stay hidden. The separate card and rules rework owns balance, mechanics, catalog, plates and Forge recipes. The UI consumes these through the existing adapters with the sigil fallback.
-
-Run `cargo run -- --blackletter-walk DIR --window 1920x1080` for the shop through Continue. Repeat with `--blackletter-showcase` for edge cases and at `1280x720` for both. The showcase spells out Mirror Trap’s base rule to exercise four lines. Only the last two views use synthetic status counts.
-
-## 4×3 directional chains and Infuse (2026-12-14, [games#67](https://github.com/makscee/games/issues/67))
-
-This is the agreed direction for the next prototype. The playable build still uses the 3×3 sweep described above. See the [starter set handoff](STARTER_SET.md) for the planning brief, open questions and draft cards.
-
-### Building the board
-
-Use four columns and three rows. Each card starts with a simple effect and an arrow. Shop effects can change where arrows point. A card with a scalable effect has one **Value** that other cards can change. Growth persists across shops. Buying, selling, opening a shop and ending a shop can all trigger effects. Players can invest in a card for its future use, including its economic effects.
-
-**Shop economy**. Gold payouts never scale with Value. Infusing a card with a high-Value partner must not multiply its income. Cards can still support the economy. For example, a card could generate another card that the player can keep or sell for a fixed price.
-
-**Infuse** combines two cards in one square, freeing the other square. The fused card keeps both effects. For two numbered cards, both effects use the same new Value, `(A + B) / 2`. For example, combine a Value 8 Spark that deals damage with a Value 2 Guard that grants Shield. The result deals 5 damage and gains 5 Shield when it fires. The freed square can break an existing route or make room for a new one.
-
-### Resolving a battle
-
-1. Both players start a chain at the left edge of the top row, then the middle row, then the bottom row. A card fires and passes activation along its arrows.
-2. An empty square, the edge, or a card already activated in this chain ends that branch. Branches share the same record of activations. Two paths reaching one card fire it once. It can fire again in the next chain.
-3. For each chain, score each side’s unblocked damage against the opposing Shield for that chain. Excess Shield expires. Add the three scores. Higher total wins, with no HP cutoff. For example, an attack of 10, 18, 3 against Shield of 0, 12, 0 scores 19.
-
-Keep ordinary opponents hidden before combat and the Champion visible. Players can defend by disrupting enemy routes and protecting their own, as well as by timing Shield. Omit population statistics.
-
-### Open design questions
-
-- Which arrows survive Infuse? Keeping both could make branching too easy. Keeping one leaves the question of how players create forks.
-- How should rules that need no number interact with Infuse and effects that read or modify Value?
-- How should the game handle a half point when two Values have an odd sum?
-
-### Phosphor Open · visual baseline (14 December 2026, [games#69](https://github.com/makscee/games/issues/69))
-
-Use **Phosphor** for the portrait treatment and **Open** for the frame. This is the visual target for the 4×3 game. It supersedes earlier layout and portrait constraints for this design. The existing Bevy game and its historical art workflow remain unchanged.
-
-Reading both builds takes priority. Each card shows Value, its blackletter name and a bright outgoing arrow on one line, a full-width dithered portrait, and the complete effect in plain type. Faction color ties those parts together. A tier, if used, sits on the seam. At 16:9, put both 4×3 boards side by side and keep the active chain, scores and current effects visible. See the [visual specification](art/PHOSPHOR.md) for measurements, colors, rendering and the preserved studies.
-
-**Reopen chain entry in the next discussion.** Three left-edge starts above are the earlier proposal. A single redirect at each can funnel all three into one route too easily. Explore different entry positions and starting with one chain, adding more over the run. Neither the schedule nor the example replay settles this.
-
-Aim for roughly 80% building your own engine and 20% reading and responding to other builds. This is a design intention, not a balance formula. General protection should help against unknown opponents. The visible Champion should give players a reason to adapt one purchase or placement at a time. Continue with the [mechanics and starter set handoff](STARTER_SET.md).

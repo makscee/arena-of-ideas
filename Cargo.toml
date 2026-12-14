@@ -6,7 +6,11 @@ name = "arena-of-ideas"
 version = "0.7.0"
 edition = "2024"
 default-run = "arena-of-ideas"
-description = "Arena of Ideas — procedural 2x2 dot-dither collectible unit cards & tabletop battle"
+description = "Arena of Ideas — 4×3 directional card chains and Infuse"
+
+[[bin]]
+name = "portrait_forge"
+path = "src/portrait_forge.rs"
 
 [dependencies]
 arena_card_render = { path = "crates/arena_card_render" }

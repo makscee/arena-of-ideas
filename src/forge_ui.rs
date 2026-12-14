@@ -1,6 +1,4 @@
-//! In-Game Bevy Portrait Forge v2 DAW Overlay (`F` key or `Forge` dock button).
-//! Styled directly from `assets/ui_tokens.json` (`arena_card_render::theme::UiTokens`),
-//! driving the exact same `ForgeSession` engine that renders cards on the tabletop.
+//! Portrait Forge editor and 3D preview.
 
 use std::time::Instant;
 
@@ -26,7 +24,7 @@ use crate::{
     layout::{CAM_Z, DESIGN_H, DESIGN_W},
     materials::{CardSurfaceMaterial, ShadowMaterial},
     table::{
-        CARD_H as CARD_WORLD_H, CARD_W as CARD_WORLD_W, CardMeshes, GridStage as Stage,
+        CARD_H as CARD_WORLD_H, CARD_W as CARD_WORLD_W, CardMeshes,
         INSPECT_SCALE, INSPECT_Z, REST_Z, SHADOW_Z, TableCamera, cursor_on_plane_z,
     },
 };
@@ -401,7 +399,6 @@ enum DragMode {
 
 #[derive(Resource)]
 pub struct ForgeStudio {
-    pub open: bool,
     pub cards: Vec<GridCardDef>,
     pub filter: ForgeFilter,
     pub card_idx: usize,
@@ -500,8 +497,7 @@ pub fn setup_forge_ui(
     let session = art.make_forge_session(&initial_chain);
     let chrome = Some(art.bake_preview_chrome(&cards[card_idx]));
 
-    // Real 3D Bevy card mesh + shadow for Forge 3D Inspect (Zoom Card / Z),
-    // identical to clicking a card on the tabletop!
+    // The card and shadow are visible only during 3D inspection.
     let surface_mat = surface_mats.add(CardSurfaceMaterial {
         state: Vec4::new(0.0, 0.0, 1.0, 0.0),
         fx: Vec4::ZERO,
@@ -526,7 +522,6 @@ pub fn setup_forge_ui(
     ));
 
     commands.insert_resource(ForgeStudio {
-        open: false,
         cards: cards.clone(),
         filter: ForgeFilter::Solar,
         card_idx,
@@ -539,7 +534,7 @@ pub fn setup_forge_ui(
         hover_tilt: Vec2::ZERO,
         dirty: true,
         card_chrome_dirty: true,
-        status_msg: "Click card or press Z for real 3D Inspect · F toggles Forge".into(),
+        status_msg: "Click the card or press Z to inspect it in 3D. Esc returns to the editor.".into(),
         last_render_ms: 0.0,
         last_tris: 0,
         last_zoom_render_t: 0.0,
@@ -767,7 +762,7 @@ pub fn setup_forge_ui(
                 ..default()
             },
             BackgroundColor(Color::srgba(0.02, 0.016, 0.032, 0.90)),
-            Visibility::Hidden,
+            Visibility::Visible,
         ))
         .with_children(|overlay| {
             // Floating Top Toolbar shown ONLY during real 3D Card Inspect (Zoom Card / Z)
@@ -854,8 +849,9 @@ pub fn setup_forge_ui(
                         ))
                         .with_children(|top| {
                             top.spawn(Node {
-                                align_items: AlignItems::Center,
-                                column_gap: Val::Px(12.0),
+                                flex_direction: FlexDirection::Column,
+                                row_gap: Val::Px(4.0),
+                                width: Val::Px(330.0),
                                 ..default()
                             })
                             .with_children(|left| {
@@ -885,7 +881,7 @@ pub fn setup_forge_ui(
                                     .spawn(Node {
                                         align_items: AlignItems::Center,
                                         column_gap: Val::Px(4.0),
-                                        flex_wrap: FlexWrap::Wrap,
+                                        flex_wrap: FlexWrap::NoWrap,
                                         ..default()
                                     })
                                     .with_children(|tabs| {
@@ -897,7 +893,7 @@ pub fn setup_forge_ui(
                                     .spawn(Node {
                                         align_items: AlignItems::Center,
                                         column_gap: Val::Px(4.0),
-                                        flex_wrap: FlexWrap::Wrap,
+                                        flex_wrap: FlexWrap::NoWrap,
                                         ..default()
                                     })
                                     .with_children(|row| {
@@ -918,7 +914,7 @@ pub fn setup_forge_ui(
                                 spawn_pill(actions, ForgeBtn::Inspect, "Normals");
                                 spawn_pill(actions, ForgeBtn::ResetPose, "Reset");
                                 spawn_pill(actions, ForgeBtn::Save, "Save JSON");
-                                spawn_pill(actions, ForgeBtn::Close, "Close (F9)");
+                                spawn_pill(actions, ForgeBtn::Close, "Close (Esc)");
                             });
                         });
 
@@ -1599,6 +1595,7 @@ fn node_uv(
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn handle_forge_input(
+    mut exit: MessageWriter<AppExit>,
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -1612,44 +1609,14 @@ pub fn handle_forge_input(
     lamp_q: Query<(&Interaction, &UiGlobalTransform, &ComputedNode), With<ForgeLampPad>>,
     sliders_q: Query<(&Interaction, &ForgeSlider, &UiGlobalTransform, &ComputedNode)>,
 ) {
-    if keys.just_pressed(KeyCode::F9)
-        && !keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
+    if keys.just_pressed(KeyCode::KeyZ)
+        || (forge.card_zoom && keys.just_pressed(KeyCode::Escape))
     {
-        if forge.open {
-            let id = card_recipe_key(forge.active_card()).to_string();
-            if art.forge_catalog.cards.contains_key(&id) {
-                let c = forge.chain.clone();
-                art.set_forge_chain_live(&id, c);
-            }
-            forge.card_zoom = false;
-            forge.hover_tilt = Vec2::ZERO;
-            forge.open = false;
-        } else {
-            forge.open = true;
-            forge.dirty = true;
-        }
-    }
-    if forge.open && keys.just_pressed(KeyCode::KeyZ) {
         forge.card_zoom = !forge.card_zoom;
         forge.hover_tilt = Vec2::ZERO;
         forge.dirty = true;
-    }
-    if forge.open && keys.just_pressed(KeyCode::Escape) {
-        if forge.card_zoom {
-            forge.card_zoom = false;
-            forge.hover_tilt = Vec2::ZERO;
-            forge.dirty = true;
-        } else {
-            let id = card_recipe_key(forge.active_card()).to_string();
-            if art.forge_catalog.cards.contains_key(&id) {
-                let c = forge.chain.clone();
-                art.set_forge_chain_live(&id, c);
-            }
-            forge.open = false;
-        }
-    }
-    if !forge.open {
-        forge.drag = DragMode::None;
+    } else if keys.just_pressed(KeyCode::Escape) {
+        exit.write(AppExit::Success);
         return;
     }
 
@@ -1660,12 +1627,8 @@ pub fn handle_forge_input(
         }
         match btn {
             ForgeBtn::Close => {
-                let id = card_recipe_key(forge.active_card()).to_string();
-                if art.forge_catalog.cards.contains_key(&id) {
-                    let c = forge.chain.clone();
-                    art.set_forge_chain_live(&id, c);
-                }
-                forge.open = false;
+                exit.write(AppExit::Success);
+                return;
             }
             ForgeBtn::Inspect => {
                 forge.inspect_normals = !forge.inspect_normals;
@@ -2006,8 +1969,7 @@ pub fn handle_forge_input(
         }
     }
 
-    // Real 3D Card Inspect hover-tilt: exact same plane-raycast & tilt curve as clicking
-    // a card on the tabletop (`board.rs`), tilting BOTH the 3D Bevy card mesh and its inner portrait!
+    // Tilt the card mesh and its portrait together.
     if forge.card_zoom {
         let dt = time.delta_secs().clamp(0.0005, 0.05);
         let elapsed = time.elapsed_secs();
@@ -2078,31 +2040,12 @@ pub fn update_forge_ui(
     mut images: ResMut<Assets<Image>>,
     mut surface_mats: ResMut<Assets<CardSurfaceMaterial>>,
     mut shadow_mats: ResMut<Assets<ShadowMaterial>>,
-    mut root_vis: Query<
-        &mut Visibility,
-        (
-            With<ForgeOverlayRoot>,
-            Without<Stage>,
-            Without<Forge3dCard>,
-            Without<Forge3dShadow>,
-        ),
-    >,
-    mut stage_vis: Query<
-        &mut Visibility,
-        (
-            With<Stage>,
-            Without<ForgeOverlayRoot>,
-            Without<Forge3dCard>,
-            Without<Forge3dShadow>,
-        ),
-    >,
     mut card3d_q: Query<
         (&mut Transform, &mut Visibility),
         (
             With<Forge3dCard>,
             Without<Forge3dShadow>,
             Without<ForgeOverlayRoot>,
-            Without<Stage>,
         ),
     >,
     mut shadow3d_q: Query<
@@ -2111,7 +2054,6 @@ pub fn update_forge_ui(
             With<Forge3dShadow>,
             Without<Forge3dCard>,
             Without<ForgeOverlayRoot>,
-            Without<Stage>,
         ),
     >,
     mut texts: Query<&mut Text>,
@@ -2120,28 +2062,7 @@ pub fn update_forge_ui(
     mut borders: Query<&mut BorderColor>,
     ui: ForgeUiNodes,
 ) {
-    let show_3d = forge.open && forge.card_zoom;
-
-    if let Ok(mut vis) = root_vis.single_mut() {
-        let want = if forge.open {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
-        if *vis != want {
-            *vis = want;
-        }
-    }
-    for mut svis in &mut stage_vis {
-        let want = if show_3d {
-            Visibility::Hidden
-        } else {
-            Visibility::Visible
-        };
-        if *svis != want {
-            *svis = want;
-        }
-    }
+    let show_3d = forge.card_zoom;
     if let Ok((mut tf, mut vis)) = card3d_q.single_mut() {
         let want = if show_3d {
             Visibility::Visible
@@ -2192,10 +2113,6 @@ pub fn update_forge_ui(
         }
     }
 
-    if !forge.open {
-        return;
-    }
-
     if forge.card_chrome_dirty {
         let def = forge.active_card().clone();
         let chrome = art.bake_preview_chrome(&def);
@@ -2237,7 +2154,7 @@ pub fn update_forge_ui(
         }
     }
 
-    // Re-render portrait + preview card aperture (zero tabletop rebake until Save/Close!).
+    // Re-render portrait + preview card aperture.
     if forge.dirty {
         let t0 = Instant::now();
         let mut chain = forge.chain.clone();
@@ -2322,12 +2239,10 @@ pub fn update_forge_ui(
         && let Ok(mut t) = texts.get_mut(e)
     {
         let next = format!(
-            "{} · {} [{}] · {}/{} forged · {:.1}ms ({})",
+            "{} · {} [{}] · {:.1}ms ({})",
             item_name,
             color_id,
             saved_tag,
-            art.forge_saved_count(),
-            forge.cards.len(),
             forge.last_render_ms,
             src_info
         );

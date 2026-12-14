@@ -1,21 +1,17 @@
-//! Shared 3D tabletop infrastructure extracted from the legacy board module:
-//! card dimensions, depth layers, shared meshes, camera marker, and ray-plane picking.
+//! Portrait Forge preview geometry and cursor picking.
 
 use bevy::prelude::*;
 
-use crate::layout::{LANE_W, PX_PER_UNIT};
+use crate::layout::{CARD_WIDTH_PX, PX_PER_UNIT};
 
 /// Blackletter card aspect ratio (`240:298` = `1:1.2417`, matching `640×796` Wave 2 faces).
 pub const CARD_ASPECT_W: f32 = 240.0;
 pub const CARD_ASPECT_H: f32 = 298.0;
 
 /// Card size in world units: Blackletter 240:298 aspect ratio.
-pub const CARD_W: f32 = LANE_W / PX_PER_UNIT;
+pub const CARD_W: f32 = CARD_WIDTH_PX / PX_PER_UNIT;
 pub const CARD_H: f32 = CARD_W * CARD_ASPECT_H / CARD_ASPECT_W;
 
-/// Depths: the desk sits well behind the rest plane so tilted cards never clip into it.
-pub(crate) const DESK_Z: f32 = -0.80;
-pub(crate) const SOCKET_Z: f32 = -0.792;
 pub(crate) const SHADOW_Z: f32 = -0.784;
 pub(crate) const REST_Z: f32 = 0.0;
 pub(crate) const INSPECT_Z: f32 = 5.0;
@@ -23,10 +19,6 @@ pub(crate) const INSPECT_SCALE: f32 = 1.9;
 
 #[derive(Component)]
 pub struct TableCamera;
-
-/// Hide the HUD, sockets, cards and shadows together during Forge inspection.
-#[derive(Component, Default)]
-pub struct GridStage;
 
 /// Shared meshes needed to put a 3D card and its dynamic drop shadow on the table.
 #[derive(Resource, Clone)]
