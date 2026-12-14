@@ -1,19 +1,121 @@
+//! All playback paths read the same sealed fight. Only Continue leaves it.
+mod log;
+#[cfg(test)]
+mod tests;
+mod view;
 pub(super) mod walk;
+
 use super::{
     app::{Action, Game, Playback},
     model::*,
     render::*,
 };
+use serde::{Deserialize, Serialize};
+pub use view::view;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum Speed {
+    Slow,
+    #[default]
+    Normal,
+    Fast,
+}
+impl Speed {
+    pub fn normal(&self) -> bool {
+        *self == Self::Normal
+    }
+    fn factor(self) -> f32 {
+        match self {
+            Self::Slow => 0.5,
+            Self::Normal => 1.,
+            Self::Fast => 2.,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Panel {
+    History(usize),
+    Details(usize),
+    Original,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Control {
+    Speed,
+    Open(Panel),
+    KeyPlay,
+    Restart(u64),
+}
+
+// Hold the frame being read, independent of the complexity of the *next* tick.
+pub fn duration(t: &Timeline, p: &Playback) -> f32 {
+    let seconds = match t.ticks[..p.cursor].last() {
+        None => 2.5 + 0.5 * t.auras.len().min(8) as f32,
+        Some(tick) => 1.65 + 0.45 * tick.events.len().saturating_sub(2).min(8) as f32,
+    };
+    seconds / p.speed.factor()
+}
+
+pub fn focus_after(g: &mut Game, action: Action) -> Option<Action> {
+    match action {
+        Action::Close | Action::Cancel => g.return_focus.take(),
+        Action::Battle(Control::Open(_)) => Some(Action::Close),
+        Action::Advance => g.focus.filter(|a| g.view().has(*a)),
+        _ => None,
+    }
+}
+
 pub fn accept(g: &mut Game, a: Action) -> bool {
     use Action::*;
-    let n = g.run.battle.as_ref().unwrap().ticks.len();
+    let t = g.run.battle.as_ref().unwrap();
+    let n = t.ticks.len();
     let p = &mut g.playback;
+    if let Some(panel) = p.panel {
+        match a {
+            Close | Cancel => {
+                p.panel = None;
+                return true;
+            }
+            Jump(j) if matches!(panel, Panel::History(_)) && j <= p.reached => {
+                p.panel = None;
+                g.return_focus = None;
+            }
+            Battle(Control::Open(_)) if log::can_open(t, p, a) => {}
+            _ => return false,
+        }
+    }
     match a {
         Continue if p.cursor == n => {
             if !g.run.accept(Command::Continue) {
                 return false;
             }
             *p = Playback::default();
+        }
+        Battle(Control::Restart(seed)) if p.cursor == n && g.run.round == 8 => {
+            *g = Game::new(seed);
+            return true;
+        }
+        Battle(Control::Open(panel)) if log::can_open(t, p, a) => {
+            if p.panel.is_none() {
+                g.return_focus = g.focus;
+            }
+            p.panel = Some(panel);
+            p.paused = true;
+        }
+        Battle(Control::Speed) => {
+            p.speed = match p.speed {
+                Speed::Normal => Speed::Fast,
+                Speed::Fast => Speed::Slow,
+                Speed::Slow => Speed::Normal,
+            };
+        }
+        Battle(Control::KeyPlay) if p.cursor == n => {
+            let Some(play) = log::key_play(t) else {
+                return false;
+            };
+            p.cursor = play.cursor;
+            p.paused = true;
         }
         Pause if p.cursor < n => p.paused = !p.paused,
         Step | Advance if p.cursor < n && (a == Step || !p.paused) => {
@@ -22,188 +124,22 @@ pub fn accept(g: &mut Game, a: Action) -> bool {
         }
         Back if p.cursor > 0 => {
             p.cursor -= 1;
-            p.paused = true
+            p.paused = true;
         }
         Jump(j) if j <= p.reached => {
             p.cursor = j;
-            p.paused = true
+            p.paused = true;
         }
-        Skip => {
+        Skip if p.cursor < n => {
             p.cursor = n;
-            p.paused = true
+            p.paused = true;
         }
         Review if p.reached == n => {
             p.cursor = 0;
-            p.paused = true
+            p.paused = true;
         }
         _ => return false,
     }
     p.reached = p.reached.max(p.cursor);
     true
-}
-fn event(e: &Event) -> String {
-    use Effect::*;
-    let source = e
-        .source
-        .map(|src| format!("{} ", src.id.def().name))
-        .unwrap_or_default();
-    let text = match e.effect {
-        Mana(n) => format!("+{n} Mana"),
-        Charge(n) => format!("+{n} Charge"),
-        Shield(n) => format!("+{n} Shield"),
-        Damage(n) => format!("{n} damage"),
-        SpendMana(n) => format!("−{n} Mana"),
-        Curse(n) => format!("−{n} V"),
-        MissingMana(n) => format!("skipped · needs {n} Mana"),
-        MissingCharge(n) => format!("skipped · needs {n} Charge"),
-        SpendCharge(n) => format!("−{n} Charge"),
-        SpendShield(n) => format!("−{n} Shield"),
-        StealMana(n) => format!("stole {n} Mana"),
-        BreakShield(n) => format!("broke {n} Shield"),
-        Grow(n) => format!("+{n} V"),
-        Temporary(n) => format!("+{n} V this chain"),
-        Expire(n) => format!("−{n} temporary V"),
-        CopyValue(n) => format!("copied V{n}"),
-        SetValue(n) => format!("set V to {n}"),
-        Double => "double next V".into(),
-        NotLast => "skipped · not last".into(),
-        NotFirst => "skipped · not first".into(),
-        NoTarget => "no target".into(),
-        Block(n) => format!("Blocked {n}"),
-        Score(n) => format!("Scored {n}"),
-    };
-    format!("{source}{text}")
-}
-pub fn view(g: &Game, s: &mut Scene) {
-    use Action::*;
-    let t = g.run.battle.as_ref().unwrap();
-    let p = &g.playback;
-    s.fill(Area(884., 0., 152., 987.), PANEL);
-    let state = t.at(p.cursor);
-    let tick = p.cursor.checked_sub(1).map(|i| &t.ticks[i]);
-    let n = t.ticks.len();
-    let end = p.cursor == n;
-    for (i, side) in state.iter().enumerate() {
-        let x = square(i == 1, 0).0;
-        s.text(
-            Area(x, 4., 340., 56.),
-            if i == 0 {
-                "YOUR BOARD"
-            } else if g.run.round == 8 {
-                "CHAMPION"
-            } else {
-                "RIVAL"
-            },
-            25.,
-            TEXT,
-        );
-        s.text(
-            Area(x + 335., 4., 500., 56.),
-            format!(
-                "{} Mana   ·   {} Charge   ·   {} Shield",
-                side.mana, side.charge, side.shield
-            ),
-            19.,
-            BLUE,
-        );
-        let actor = tick.and_then(|t| t.actors[i]);
-        board(s, i == 1, &side.board, actor, g.run.round);
-        let log = if let Some(tick) = tick {
-            let events = tick
-                .events
-                .iter()
-                .filter(|e| e.side == i)
-                .map(event)
-                .collect::<Vec<_>>();
-            if events.is_empty() {
-                if actor.is_some() {
-                    "No battle effect"
-                } else {
-                    "Idle"
-                }
-                .into()
-            } else {
-                events.join("   ·   ")
-            }
-        } else {
-            "Ready   ·   A2 enters first".into()
-        };
-        s.text(
-            Area(x, 55., 628., 42.),
-            log,
-            16.,
-            if actor.is_some() { GOLD } else { MUTED },
-        );
-    }
-
-    let area = |y| Area(888., y, 144., 52.);
-    s.center(area(30.), format!("ROUND {}", g.run.round), 18., MUTED);
-    s.center(area(116.), "SCORE", 16., GOLD);
-    s.center(
-        area(169.),
-        format!("{} – {}", state[0].score, state[1].score),
-        32.,
-        TEXT,
-    );
-    let result = if end {
-        match state[0].score.cmp(&state[1].score) {
-            std::cmp::Ordering::Greater => "Victory",
-            std::cmp::Ordering::Less => "Defeat",
-            _ => "Draw",
-        }
-    } else if p.paused {
-        "Paused"
-    } else {
-        "Playing"
-    };
-    s.title(area(242.), result, 32., GREEN);
-    s.center(area(323.), "CHAIN HIT", 16., MUTED);
-    s.center(
-        area(368.),
-        format!("{} – {}", state[0].damage, state[1].damage),
-        24.,
-        TEXT,
-    );
-    s.center(area(465.), "HISTORY", 16., GOLD);
-    for j in (p.reached.saturating_sub(6))..=p.reached {
-        let label = if j == 0 {
-            "Start".into()
-        } else if t.ticks[j - 1].settlement() {
-            format!("{j}  Score")
-        } else {
-            format!("{j}  Tick")
-        };
-        s.button(
-            Area(
-                896.,
-                530. + (j - p.reached.saturating_sub(6)) as f32 * 54.,
-                128.,
-                46.,
-            ),
-            &label,
-            Jump(j),
-            true,
-            p.cursor == j,
-        );
-    }
-    s.center(area(914.), format!("{} / {n}", p.cursor), 18., MUTED);
-    for (i, (name, a, on)) in [
-        (if p.paused { "Play" } else { "Pause" }, Pause, !end),
-        ("Step", Step, !end),
-        ("Back", Back, p.cursor > 0),
-        ("Skip", Skip, !end),
-        ("Review", Review, p.reached == n),
-        ("Continue", Continue, end && g.run.round < 8),
-    ]
-    .iter()
-    .enumerate()
-    {
-        s.button(
-            Area(465. + i as f32 * 167., 1011., 155., 54.),
-            name,
-            *a,
-            *on,
-            *a == Continue,
-        );
-    }
 }

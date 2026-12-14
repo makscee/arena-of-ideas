@@ -26,6 +26,7 @@ pub enum Action {
     Jump(usize),
     Continue,
     Advance,
+    Battle(battle_ui::Control),
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub enum Choice {
@@ -43,6 +44,10 @@ pub struct Playback {
     pub cursor: usize,
     pub reached: usize,
     pub paused: bool,
+    #[serde(skip_serializing_if = "battle_ui::Speed::normal")]
+    pub speed: battle_ui::Speed,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub panel: Option<battle_ui::Panel>,
 }
 #[derive(Resource, Serialize)]
 pub struct Game {
@@ -56,6 +61,9 @@ pub struct Game {
     pub return_focus: Option<Action>,
     #[serde(skip)]
     pub elapsed: f32,
+    // The chosen seed travels in the restart action, including on journal replay.
+    #[serde(skip)]
+    pub next_seed: u64,
 }
 impl Game {
     pub fn new(seed: u64) -> Self {
@@ -67,6 +75,7 @@ impl Game {
             focus: None,
             return_focus: None,
             elapsed: 0.,
+            next_seed: crate::campaign::fresh_seed(),
         }
     }
     pub fn view(&self) -> Scene {
@@ -99,7 +108,11 @@ impl Game {
             shop_ui::accept(self, a)
         };
         if ok {
-            self.focus = None;
+            self.focus = if self.run.battle.is_some() {
+                battle_ui::focus_after(self, a)
+            } else {
+                None
+            };
             self.elapsed = 0.;
         }
         ok
@@ -213,11 +226,7 @@ fn input(
         && let Some(t) = &game.run.battle
         && game.playback.cursor < t.ticks.len()
     {
-        let seconds = if t.ticks[game.playback.cursor].events.len() > 2 {
-            1.6
-        } else {
-            1.1
-        };
+        let seconds = battle_ui::duration(t, &game.playback);
         game.elapsed += time.delta_secs();
         if game.elapsed >= seconds {
             a = Some(Action::Advance)
