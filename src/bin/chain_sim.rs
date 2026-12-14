@@ -656,7 +656,7 @@ fn openings(samples: &[Sample]) -> Value {
     json!({"forced":forced,"forced_ok":forced.len()<=5,"danger":danger,"mixed":mixed,"seed_wdl":summary})
 }
 
-const HELP: &str = "chain_sim [--save FILE | --against FILE] [--trial] [--mana] [--holdout]
+const HELP: &str = "chain_sim [--save FILE | --against FILE] [--trial] [--mana] [--fresh] [--holdout]
 chain_sim --opening SEED [--trial] [--mana]
 chain_sim --trace SEED POLICY [--trial] [--mana]
 Default: development 81001..81600, opening shops 50001..70000.
@@ -664,7 +664,9 @@ Default: development 81001..81600, opening shops 50001..70000.
 2. Run --against FILE for production, or add --trial --mana to try
    Spell securing Well and declining unsupported spenders in this binary.
 Fixed boards are diagnostic only. Regenerated draws determine acceptance.
+--fresh selects round two: 210001..210600, opening shops 220001..240000.
 --holdout switches BOTH samples to validation. Only after candidate freeze.
+With --fresh that means 310001..310600 and 320001..340000.
 All reports are JSON. Arrays use policies in the printed order, W/D/L,
 and rounds 1..8. Intervals cluster by seed. Round 8 uses standard pilot
 moves, Champion arms each add 18 attempts before shop-end effects.";
@@ -672,6 +674,7 @@ moves, Champion arms each add 18 attempts before shop-end effects.";
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let (mut trial, mut mana, mut holdout) = (false, false, false);
+    let mut fresh = false;
     let (mut save, mut against, mut one) = (None, None, None);
     let mut trace = None;
     while let Some(arg) = args.next() {
@@ -690,6 +693,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--trial" => trial = true,
             "--mana" => mana = true,
+            "--fresh" => fresh = true,
             "--holdout" => holdout = true,
             "--help" => {
                 println!("{HELP}");
@@ -707,7 +711,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pass: None,
     };
     if let Some((seed, policy)) = trace {
-        if holdout || save.is_some() || against.is_some() || one.is_some() {
+        if fresh || holdout || save.is_some() || against.is_some() || one.is_some() {
             return Err(HELP.into());
         }
         let turns = play(seed, policy, plan, &mut Actions::default());
@@ -727,7 +731,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     if let Some(seed) = one {
-        if holdout || save.is_some() || against.is_some() {
+        if fresh || holdout || save.is_some() || against.is_some() {
             return Err(HELP.into());
         }
         let b = if mana || trial {
@@ -738,10 +742,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("{}", opening(seed, b));
         return Ok(());
     }
-    let (first, shops) = if holdout {
-        (91001, 100001)
-    } else {
-        (81001, 50001)
+    let (first, shops) = match (fresh, holdout) {
+        (false, false) => (81001, 50001),
+        (false, true) => (91001, 100001),
+        (true, false) => (210001, 220001),
+        (true, true) => (310001, 320001),
     };
     let baseline: Option<Vec<Sample>> = against
         .map(|path| -> Result<_, Box<dyn std::error::Error>> {

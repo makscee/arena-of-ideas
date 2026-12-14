@@ -208,3 +208,28 @@ fn pivot_prioritizes_breaker_without_changing_the_shop() {
     assert_eq!(first(Policy::Pivot), Id::Breaker);
     assert_eq!(POLICIES.len(), 10);
 }
+
+#[test]
+#[ignore = "round-two development reference, no validation seeds"]
+fn fresh_development_reference() {
+    let report = sim(&["--fresh"]);
+    assert_eq!(report["first"], 210001);
+    assert_eq!(report["shops"]["first"], 220001);
+    assert_eq!(report["robin"]["duels"], 27000);
+    assert_eq!(report["robin"]["ahead_in_every_matchup"], json!([3]));
+    assert_eq!(report["openings"]["mixed"], 53);
+    let forced: Vec<_> = report["openings"]["forced"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["seed"].as_u64().unwrap())
+        .collect();
+    assert_eq!(
+        forced,
+        [
+            210030, 210040, 210043, 210044, 210056, 210057, 210061, 210067, 210075, 210094
+        ]
+    );
+    assert_eq!(report["openings"]["forced_ok"], false);
+    assert_eq!(report["robin"]["ok"], false);
+}
