@@ -196,15 +196,16 @@ fn best_pair(b: &Board, force: bool) -> Option<Command> {
 const ANCHOR: [usize; 12] = [4, 5, 3, 7, 11, 6, 10, 2, 1, 0, 9, 8];
 const ARROWS: [usize; 12] = [2, 3, 3, 2, 1, 1, 0, 3, 0, 3, 0, 3];
 
-const SHIELD_WEIGHT: f64 = 0.32;
+fn shield_credit(shield: u32, _score: u32) -> f64 {
+    0.32 * f64::from(shield)
+}
 
-fn merit(board: Board, enemy: Board, round: u8, shield_weight: f64) -> f64 {
+fn merit(board: Board, enemy: Board, round: u8, credit: fn(u32, u32) -> f64) -> f64 {
     let t = duel([board, enemy], round);
     let [s, o] = t.end();
     let visits = t.ticks.iter().filter(|t| t.actors[0].is_some()).count();
-    let mut x = f64::from(s.score) - f64::from(o.score)
-        + shield_weight * f64::from(s.shield)
-        + 0.08 * visits as f64;
+    let mut x =
+        f64::from(s.score) - f64::from(o.score) + credit(s.shield, s.score) + 0.08 * visits as f64;
     for (i, c) in board.iter().enumerate() {
         let Some(c) = c else { continue };
         if c.has(Blacksmith) && i < 8 && board[i + 4].is_some_and(sink) {
@@ -230,22 +231,22 @@ fn merit(board: Board, enemy: Board, round: u8, shield_weight: f64) -> f64 {
 /// Trial rearrangement, also used for paired blind and scouted searches on
 /// the same pre-end shop. Only accepted moves enter the command stream.
 pub fn arrange(b: Board, enemy: Board, round: u8, seed: u32, steps: usize) -> Vec<Command> {
-    arrange_with_weight(b, enemy, round, seed, steps, SHIELD_WEIGHT)
+    arrange_with_credit(b, enemy, round, seed, steps, shield_credit)
 }
 
-fn arrange_with_weight(
+fn arrange_with_credit(
     mut b: Board,
     enemy: Board,
     round: u8,
     mut seed: u32,
     steps: usize,
-    shield_weight: f64,
+    credit: fn(u32, u32) -> f64,
 ) -> Vec<Command> {
     let mut draw = |length: usize| {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         ((u64::from(seed) * length as u64) >> 32) as usize
     };
-    let mut best = merit(b, enemy, round, shield_weight);
+    let mut best = merit(b, enemy, round, credit);
     let mut moves = vec![];
     let mut entries = ENTRIES.iter().take(entry_count(round));
     for _ in 0..steps {
@@ -261,7 +262,7 @@ fn arrange_with_weight(
             continue;
         }
         b.swap(i, t);
-        let x = merit(b, enemy, round, shield_weight);
+        let x = merit(b, enemy, round, credit);
         if x >= best {
             best = x;
             moves.push(Move(i, t));
@@ -377,7 +378,7 @@ pub fn pilot_turn_with_preferences(
     seed: u64,
     policy: Policy,
     round: u8,
-    shield_weight: Option<f64>,
+    credit: Option<fn(u32, u32) -> f64>,
     priority: impl Fn(Id, &Board) -> f64,
 ) -> PilotRound {
     let mut turn = Turn {
@@ -392,13 +393,13 @@ pub fn pilot_turn_with_preferences(
         turn.fuse(false);
     }
     let rng = (seed as u32).wrapping_mul(1099).wrapping_add(round.into());
-    for cmd in arrange_with_weight(
+    for cmd in arrange_with_credit(
         turn.shop.board,
         [None; 12],
         round,
         rng,
         10,
-        shield_weight.unwrap_or(SHIELD_WEIGHT),
+        credit.unwrap_or(shield_credit),
     ) {
         turn.play(cmd);
     }

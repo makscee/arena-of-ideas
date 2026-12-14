@@ -86,6 +86,39 @@ cargo run --bin chain_sim -- --opening 410002
 cargo run --bin chain_sim -- --trace 410354 Rally
 ```
 
+### Round four stopped on development
+
+None of the four trials passed the [mission limits](https://github.com/makscee/games/issues/70). The game keeps the pilots from `de96a5fb8`. Development used 610001–610600 and shops 620001–640000. Validation 710001–710600 and shops 720001–740000 remain sealed. No trial changed offers, draws, scoring or the ten blind placement attempts.
+
+| Cumulative trial | Can win / draw at best / forced loss per 100 | 0–0 starts per 6,000 | Leads all nine | Spread in points |
+|---|---:|---:|---|---:|
+| Reference | 70 / 22 / 8 | 588 | None | 8.82 |
+| Growth | 73 / 21 / 6 | 617 | Trail | 9.93 |
+| Bank | 77 / 20 / 3 | 624 | Pressure | 10.86 |
+| Guard | 77 / 20 / 3 | 624 | Rampart | 9.83 |
+| Follow | 77 / 20 / 3 | 624 | Rampart | 9.83 |
+
+1. After buying Spark, Ember or Scout in shop one, favor Seed, Orchard or Blacksmith. Space and Rampart keep their defensive choices.
+2. Without that investment, Garden, Pivot and Pressure save 3g for shop two after the hit. Spell avoids a second basic hit without Scout. On 71078 Pressure saved after Spark, then bought three cards.
+3. Starting in shop three, Rampart, Engine and Space value Shield up to their own practice damage at one point per unit. They keep the usual 0.32 credit above it.
+4. With Breaker and at least four occupied squares, Pivot favors its first Wildfire to finish long chains.
+
+On 610005 the last trial's Engine put Monument at B2 and Orchard at B3. Reversing those cards on the same board lets Ember fire sooner. Against Trail, that extra damage cost 44 blocks and turned a 37–26 win into a 58–80 loss. Against Pressure the more aggressive route scored 53 instead of 34 but still lost. Across 600 seeds Engine earned 50.58% against Trail, a paired change of +0.33 points (95% interval −2.67 to +3.34). Rampart led Pressure by the narrowest margin in its row, 301/600 points. Even that counts.
+
+All 3,655,348 distinct legal openings across the first 100 actual draws count toward the forced-loss check. A simpler check buys A2 → B2 → and optionally infuses B2 into A2. It groups scoring practice routes by damage, Shield, Mana and Charge. In 96 shops there were at least two such payoffs. This ignores future growth and cannot measure whether players spot the routes. The final trial offered a straight win on 77 draws. At least one of the ten pilots won on 61. On 610030 the rival moved Scout under Blacksmith, leaving A2 empty. On 610059 only 220 of 44,545 boards won. That opening became winnable, but no pilot won it.
+
+Every trial passed all 20,000 shop checks and bought all 48 cards. The final trial had 721 post-opening scoreless fights of 42,000 and 3,813 blind Champion wins of 6,000. Scouting gained 2.58 points per 100 (95% interval 2.06–3.11). Reproduce development only. The paired matchup intervals require a snapshot with individual duel scores.
+
+```sh
+d=$(mktemp -d)
+cargo run --bin chain_sim -- --round-four --save "$d/base.json" > "$d/reference.json"
+for arm in growth bank guard follow; do
+  cargo run --bin chain_sim -- --round-four --experiment "$arm" --against "$d/base.json" > "$d/$arm.json"
+done
+cargo run --bin chain_sim -- --opening 610059 --experiment follow
+cargo run --bin chain_sim -- --trace 610005 Engine --experiment follow
+```
+
 # Legacy 3×3 tabletop and card renderer
 
 Locked by the 4-round Council R4 for mission [games#16](https://github.com/makscee/games/issues/16).

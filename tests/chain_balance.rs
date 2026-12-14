@@ -244,6 +244,14 @@ fn fresh_experiments_require_an_unambiguous_comparison() {
         &["--round-three", "--fresh"],
         &["--round-three", "--round-four"],
         &["--round-four", "--mana"],
+        &["--round-four", "--experiment", "follow"],
+        &[
+            "--round-three",
+            "--experiment",
+            "bank",
+            "--against",
+            "unused",
+        ],
         &[
             "--round-four",
             "--experiment",
@@ -371,4 +379,84 @@ fn straight_openings_collapse_equivalent_paths() {
         .collect();
     assert_eq!(hits.len(), 1);
     assert!(paths.iter().all(|v| v[0][0].as_u64().unwrap() > 0));
+}
+
+#[test]
+fn fourth_round_invests_after_a_hit_and_spends_saved_gold() {
+    let base = sim(&["--opening", "610023"]);
+    let growth = sim(&["--opening", "610023", "--experiment", "growth"]);
+    assert_eq!(base["offers"], growth["offers"]);
+    assert_eq!(base["draw"], growth["draw"]);
+    assert_eq!(base["forced"], true);
+    assert_eq!(growth["straight"]["best_result"], 0);
+    let bank = sim(&["--trace", "71078", "Pressure", "--experiment", "bank"]);
+    let buys = |r: usize| {
+        bank[r]["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c.get("Buy").is_some())
+            .count()
+    };
+    assert_eq!((buys(0), buys(1)), (1, 3));
+    assert_eq!(bank[0]["player"], "A2 Spark→ V2");
+    let space = sim(&["--opening", "28", "--experiment", "follow"]);
+    assert_eq!(space["rival"], sim(&["--opening", "28"])["rival"]);
+}
+
+#[test]
+#[ignore = "fourth round paired development result, validation stays sealed"]
+fn improved_openings_still_miss_the_sweep_limit() {
+    let path = std::env::temp_dir().join(format!("fourth-reference-{}.json", std::process::id()));
+    let file = path.to_str().unwrap();
+    let reference = sim(&["--round-four", "--save", file]);
+    let candidate = sim(&["--round-four", "--experiment", "follow", "--against", file]);
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(candidate["shops"], reference["shops"]);
+    assert_eq!(candidate["openings"]["forced"].as_array().unwrap().len(), 3);
+    assert_eq!(candidate["regenerated"]["rounds"][0]["zero_zero"], 624);
+    assert_eq!(candidate["robin"]["ahead_in_every_matchup"], json!([2]));
+    assert_eq!(candidate["robin"]["ok"], false);
+    let matrix = &candidate["robin"]["matrix_pct"];
+    assert_eq!(matrix[2][8], 30100. / 600.);
+    let delta = &candidate["paired"]["combined"]["matchups"];
+    let diff =
+        matrix[2][8].as_f64().unwrap() - reference["robin"]["matrix_pct"][2][8].as_f64().unwrap();
+    assert!((delta[2][8]["pct"].as_f64().unwrap() - diff).abs() < 1e-10);
+    assert_eq!(
+        candidate["paired"]["opponent_change"]["matchups"][2][8]["ci95"],
+        json!([0., 0.])
+    );
+}
+
+#[test]
+fn monument_at_the_junction_stops_trail_but_costs_damage() {
+    let last_shop = |pilot: &str| {
+        let trace = sim(&["--trace", "610005", pilot, "--experiment", "follow"]);
+        let mut run = Run::new(610005);
+        for row in trace.as_array().unwrap() {
+            for cmd in serde_json::from_value::<Vec<Command>>(row["commands"].clone()).unwrap() {
+                assert!(run.accept(cmd));
+            }
+            if run.round < 8 {
+                assert!(run.accept(Fight));
+                assert!(run.accept(Continue));
+            }
+        }
+        run.shop
+    };
+    let engine = last_shop("Engine");
+    assert_eq!(engine.board[5].unwrap().id, Id::Monument);
+    assert_eq!(engine.board[9].unwrap().id, Id::Orchard);
+    let attack = engine.changed(Move(5, 9)).unwrap();
+    let scores = |rival| {
+        let other = last_shop(rival).fight_board().unwrap();
+        [&engine, &attack].map(|s| {
+            duel([s.fight_board().unwrap(), other], 8)
+                .end()
+                .map(|x| x.score)
+        })
+    };
+    assert_eq!(scores("Trail"), [[37, 26], [58, 80]]);
+    assert_eq!(scores("Pressure"), [[34, 46], [53, 90]]);
 }

@@ -257,22 +257,34 @@ enum Experiment {
     Balance,
     Growth,
     Bank,
+    Guard,
+    Follow,
 }
 
 impl Experiment {
     fn block(self) -> Block {
         match self {
-            Self::Growth | Self::Bank => Block::Fourth,
+            Self::Growth | Self::Bank | Self::Guard | Self::Follow => Block::Fourth,
             Self::Reserve | Self::Balance => Block::Third,
             _ => Block::Second,
         }
     }
 
-    fn shield_weight(self, policy: Policy, round: u8) -> Option<f64> {
+    fn shield_credit(self, policy: Policy, round: u8) -> Option<fn(u32, u32) -> f64> {
         // Once a second chain opens, unspent Shield can absorb later hits.
         match self {
-            Self::Reserve if policy == Policy::Engine && round >= 3 => Some(1.0),
-            Self::Balance if policy == Policy::Engine && round >= 3 => Some(0.5),
+            Self::Reserve if policy == Policy::Engine && round >= 3 => Some(|s, _| f64::from(s)),
+            Self::Balance if policy == Policy::Engine && round >= 3 => {
+                Some(|s, _| 0.5 * f64::from(s))
+            }
+            // Estimate how much damage the reserve can block from our
+            // own pace. Extra Shield above that still has its usual value.
+            Self::Guard | Self::Follow
+                if round >= 3
+                    && matches!(policy, Policy::Rampart | Policy::Engine | Policy::Space) =>
+            {
+                Some(|s, score| f64::from(s.min(score)) + 0.32 * f64::from(s.saturating_sub(score)))
+            }
             _ => None,
         }
     }
@@ -282,7 +294,7 @@ impl Experiment {
         match self {
             // After securing a scalable first hit, invest in another turn
             // of damage. Preserve the Shield pilots' defensive openings.
-            Self::Growth | Self::Bank
+            Self::Growth | Self::Bank | Self::Guard | Self::Follow
                 if round == 1
                     && !matches!(policy, Policy::Rampart | Policy::Space)
                     && [Spark, Ember, Scout].into_iter().any(has)
@@ -292,7 +304,7 @@ impl Experiment {
             }
             // With a hit secured, bank 3g for three choices next shop
             // instead of filling the growth slot with a second basic hit.
-            Self::Bank
+            Self::Bank | Self::Guard | Self::Follow
                 if round == 1
                     && [Spark, Ember, Scout].into_iter().any(has)
                     && (matches!(policy, Policy::Garden | Policy::Pivot | Policy::Pressure)
@@ -301,6 +313,18 @@ impl Experiment {
                             && matches!(id, Ember | Spark | Flint)) =>
             {
                 -100.
+            }
+            // After securing Shield removal, Pivot can afford a finisher
+            // that rewards long chains. Prefer the first Wildfire to a
+            // redundant direct hit, but keep the first Ember and Spark.
+            Self::Follow
+                if policy == Policy::Pivot
+                    && id == Wildfire
+                    && has(Breaker)
+                    && !has(Wildfire)
+                    && board.iter().flatten().count() >= 4 =>
+            {
+                9.
             }
             // Let the Shield build collect Charge from blocks before buying
             // another offensive card. Never seek a duplicate aura.
@@ -370,11 +394,11 @@ fn turn(run: &Run, policy: Policy, plan: Plan) -> Vec<Command> {
             *offer = None;
         }
     }
-    let weight = plan
+    let credit = plan
         .experiment
-        .and_then(|e| e.shield_weight(policy, run.round));
+        .and_then(|e| e.shield_credit(policy, run.round));
     let turn =
-        pilot_turn_with_preferences(&shop, run.seed, policy, run.round, weight, |id, board| {
+        pilot_turn_with_preferences(&shop, run.seed, policy, run.round, credit, |id, board| {
             plan.experiment
                 .map_or(0., |e| e.priority(policy, run.round, id, board))
         });
@@ -881,7 +905,7 @@ const HELP: &str =
     "chain_sim [--save FILE | --against FILE] [--trial] [--mana] [--fresh | --round-three | --round-four] [--holdout]
 chain_sim --fresh --experiment rampart|shield|opening|combined --against FILE
 chain_sim --round-three --experiment reserve|balance --against FILE
-chain_sim --round-four --experiment growth|bank --against FILE
+chain_sim --round-four --experiment growth|bank|guard|follow --against FILE
 chain_sim --opening SEED [--trial] [--mana] [--experiment NAME]
 chain_sim --trace SEED POLICY [--trial] [--mana] [--experiment NAME]
 Default: development 81001..81600, opening shops 50001..70000.
@@ -931,6 +955,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Some("opening") => Experiment::Opening,
                     Some("combined") => Experiment::Combined,
                     Some("reserve") => Experiment::Reserve,
+                    Some("follow") => Experiment::Follow,
+                    Some("guard") => Experiment::Guard,
                     Some("bank") => Experiment::Bank,
                     Some("growth") => Experiment::Growth,
                     Some("balance") => Experiment::Balance,
