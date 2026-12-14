@@ -45,6 +45,17 @@ pub enum Effect {
     SpendMana(u32),
     Curse(u32),
     MissingMana(u32),
+    MissingCharge(u32),
+    SpendCharge(u32),
+    SpendShield(u32),
+    StealMana(u32),
+    BreakShield(u32),
+    Grow(u32),
+    Temporary(u32),
+    Expire(u32),
+    SetValue(u32),
+    Double,
+    NotLast,
     NoTarget,
     NotFirst,
     Block(u32),
@@ -73,6 +84,9 @@ impl Tick {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Timeline {
+    /// Original pre-fight boards, before Squire and Abundance.
+    pub initial: Snapshot,
+    pub opening: Vec<Event>,
     pub start: Snapshot,
     pub auras: Vec<Source>,
     pub ticks: Vec<Tick>,
@@ -90,204 +104,526 @@ impl Timeline {
     }
 }
 
+use Effect as E;
+use Id::*;
+
+impl Source {
+    fn event(self, effect: Effect, target: Option<Target>) -> Event {
+        Event {
+            source: Some(self),
+            side: self.at.side,
+            target,
+            effect,
+        }
+    }
+}
+
+impl Id {
+    pub fn global(self) -> bool {
+        matches!(self, Axis | Overheat | Abundance | Eclipse)
+    }
+    pub fn aura(self) -> bool {
+        matches!(self, Weaver | Echo | Pact | Tribute | SunMirror)
+    }
+}
+
+fn open(boards: [Board; 2]) -> Option<Timeline> {
+    let initial = boards.map(Side::new);
+    let mut start = initial;
+    let mut opening = vec![];
+    let mut auras = vec![];
+    for (side, b) in boards.iter().enumerate() {
+        for (cell, &card) in b.iter().enumerate() {
+            let Some(card) = card else { continue };
+            let at = Target { side, cell };
+            let mut value = card.value;
+            if card.has(Squire) {
+                let src = Source {
+                    at,
+                    id: Squire,
+                    value,
+                };
+                if let Some(above) = cell.checked_sub(4).and_then(|i| b[i]) {
+                    value = above.value;
+                    start[side].board[cell].as_mut()?.value = value;
+                    opening.push(src.event(
+                        E::SetValue(value),
+                        Some(Target {
+                            side,
+                            cell: cell - 4,
+                        }),
+                    ));
+                } else {
+                    opening.push(src.event(E::NoTarget, None));
+                }
+            }
+            for id in card.lines().filter(|id| id.aura() || id.global()) {
+                auras.push(Source { at, id, value });
+            }
+        }
+    }
+    // Read every Abundance before modifying any of its sources.
+    for &src in auras.iter().filter(|s| s.id == Abundance) {
+        for (side, s) in start.iter_mut().enumerate() {
+            for (cell, c) in s.board.iter_mut().enumerate() {
+                if let Some(c) = c {
+                    c.value = c.value.checked_add(src.value)?;
+                    opening.push(src.event(E::Grow(src.value), Some(Target { side, cell })));
+                }
+            }
+        }
+    }
+    Some(Timeline {
+        initial,
+        opening,
+        start,
+        auras,
+        ticks: vec![],
+    })
+}
+
+#[derive(Default)]
 struct Route {
     queue: VecDeque<(usize, Direction)>,
     queued: [bool; 12],
     visits: usize,
+    temp: [u32; 12],
+    doubles: [u8; 12],
 }
 impl Route {
-    fn new(board: &Board, entry: (usize, Direction)) -> Self {
-        let mut r = Self {
-            queue: VecDeque::new(),
-            queued: [false; 12],
-            visits: 0,
-        };
-        r.add(board, entry);
-        r
-    }
-    fn add(&mut self, board: &Board, (i, d): (usize, Direction)) {
-        if board[i].is_some() && !self.queued[i] {
+    fn add(&mut self, b: &Board, i: usize, d: Direction) {
+        if b[i].is_some() && !self.queued[i] {
             self.queued[i] = true;
             self.queue.push_back((i, d));
         }
     }
-    fn pop(&mut self, board: &Board) -> Option<usize> {
-        let (i, incoming) = self.queue.pop_front()?;
-        let c = board[i].unwrap();
-        // Reserve at enqueue time. Converging branches retain the first direction.
-        for d in
-            std::iter::once(c.dir).chain(c.lines().any(|id| id == Id::Fork).then_some(incoming))
-        {
-            if let Some(j) = d.step(i) {
-                self.add(board, (j, d))
+    fn value(&self, b: &Board, i: usize) -> Option<u32> {
+        b[i]?
+            .value
+            .checked_mul(1u32.checked_shl(self.doubles[i].into())?)
+    }
+    /// Reserve on enqueue so that converging branches keep the first incoming direction.
+    fn pop(&mut self, b: &Board, axis: bool) -> Option<Option<usize>> {
+        let Some((i, incoming)) = self.queue.pop_front() else {
+            return Some(None);
+        };
+        let c = b[i]?;
+        let straight = c.has(Fork) || (axis && self.visits == 0);
+        for d in std::iter::once(c.dir).chain(straight.then_some(incoming)) {
+            let mut pos = i;
+            while let Some(j) = d.step(pos) {
+                if b[j].is_some() || !c.has(Bridge) {
+                    self.add(b, j, d);
+                    break;
+                }
+                pos = j;
+            }
+        }
+        if c.has(Roots) {
+            let v = self.value(b, i)?;
+            for d in Direction::ALL {
+                if let Some(j) = d.step(i)
+                    && b[j].is_some_and(|t| t.value < v)
+                {
+                    self.add(b, j, d);
+                }
             }
         }
         self.visits += 1;
-        Some(i)
+        if self.visits > b.len() {
+            return None;
+        }
+        Some(Some(i))
+    }
+}
+fn neighbors(i: usize) -> impl Iterator<Item = usize> {
+    Direction::ALL.into_iter().filter_map(move |d| d.step(i))
+}
+
+fn add(pool: &mut u32, amount: u32) -> Option<()> {
+    *pool = pool.checked_add(amount)?;
+    Some(())
+}
+fn fixed(auras: &[Source], side: usize, id: Id) -> Option<Source> {
+    auras
+        .iter()
+        .copied()
+        .find(|a| a.id == id && (id.global() || a.at.side == side))
+}
+fn gain(
+    s: &mut Side,
+    auras: &[Source],
+    events: &mut Vec<Event>,
+    src: Source,
+    amount: u32,
+    target: Option<Target>,
+) -> Option<()> {
+    add(&mut s.charge, amount)?;
+    events.push(src.event(E::Charge(amount), target));
+    if let Some(heat) = fixed(auras, src.at.side, Overheat) {
+        add(&mut s.charge, amount)?;
+        events.push(heat.event(E::Charge(amount), Some(src.at)));
+    }
+    Some(())
+}
+
+struct Activation<'a> {
+    s: &'a mut Side,
+    route: &'a mut Route,
+    auras: &'a [Source],
+    events: &'a mut Vec<Event>,
+    at: Target,
+    next: Option<usize>,
+}
+impl Activation<'_> {
+    fn target(&self, cell: usize) -> Target {
+        Target { cell, ..self.at }
+    }
+    fn hit(&mut self, src: Source, n: u32) -> Option<()> {
+        add(&mut self.s.damage, n)?;
+        self.events.push(src.event(E::Damage(n), None));
+        Some(())
+    }
+    fn shield(&mut self, src: Source, n: u32) -> Option<()> {
+        add(&mut self.s.shield, n)?;
+        self.events.push(src.event(E::Shield(n), None));
+        if let Some(pact) = fixed(self.auras, self.at.side, Pact) {
+            add(&mut self.s.mana, n)?;
+            self.events.push(pact.event(E::Mana(n), Some(self.at)));
+        }
+        Some(())
+    }
+    fn mana(&mut self, src: Source, n: u32) -> Option<bool> {
+        if self.s.mana < n {
+            self.events.push(src.event(E::MissingMana(n), None));
+            return Some(false);
+        }
+        self.s.mana -= n;
+        self.events.push(src.event(E::SpendMana(n), None));
+        for &weaver in self
+            .auras
+            .iter()
+            .filter(|a| a.id == Weaver && a.at.side == self.at.side)
+        {
+            gain(
+                self.s,
+                self.auras,
+                self.events,
+                weaver,
+                n.checked_mul(weaver.value)?,
+                Some(self.at),
+            )?;
+        }
+        Some(true)
+    }
+    fn burn(&mut self, src: Source, n: u32) -> Option<bool> {
+        if self.s.charge < n {
+            self.events.push(src.event(E::MissingCharge(n), None));
+            return Some(false);
+        }
+        self.s.charge -= n;
+        self.events.push(src.event(E::SpendCharge(n), None));
+        if let Some(echo) = fixed(self.auras, self.at.side, Echo) {
+            // A refund is not a gain, so Overheat never doubles it.
+            add(&mut self.s.charge, n / 2)?;
+            self.events
+                .push(echo.event(E::Charge(n / 2), Some(self.at)));
+        }
+        Some(true)
+    }
+    fn buff(&mut self, src: Source, j: usize) -> Option<()> {
+        add(&mut self.s.board[j].as_mut()?.value, src.value)?;
+        add(&mut self.route.temp[j], src.value)?;
+        self.events
+            .push(src.event(E::Temporary(src.value), Some(self.target(j))));
+        Some(())
+    }
+    fn fire(&mut self, hostile: &mut Vec<Source>) -> Option<()> {
+        let at = self.at;
+        let i = at.cell;
+        let c = self.s.board[i]?;
+        let v = self.route.value(&self.s.board, i)?;
+        let prior = (self.route.visits - 1) as u32;
+        for id in c.lines() {
+            let src = Source { at, id, value: v };
+            match id {
+                Spark => self.hit(src, v)?,
+                Dynamo => gain(self.s, self.auras, self.events, src, v, None)?,
+                Discharge => {
+                    let x = self.s.charge;
+                    self.burn(src, x)?;
+                    self.hit(src, x)?;
+                }
+                Guardian => self.shield(src, v)?,
+                Wildfire => self.hit(src, v.checked_mul(prior.div_ceil(2))?)?,
+                Well => {
+                    add(&mut self.s.mana, v)?;
+                    self.events.push(src.event(E::Mana(v), None));
+                }
+                Bolt => {
+                    let x = self.s.mana.div_ceil(2).max(1);
+                    if self.mana(src, x)? {
+                        self.hit(src, x.checked_add(v)?)?;
+                    }
+                }
+                Monument | Oak | Hollow => {
+                    let n = neighbors(i)
+                        .filter(|&j| self.s.board[j].is_some() == (id == Monument))
+                        .count() as u32;
+                    if id == Hollow {
+                        self.hit(src, v.checked_mul(1 + n)?)?;
+                    } else {
+                        self.shield(src, v.checked_mul(n)?)?;
+                    }
+                }
+                Ember => {
+                    self.hit(src, v)?;
+                    add(&mut self.s.board[i].as_mut()?.value, 1)?;
+                    self.events.push(src.event(E::Grow(1), Some(at)));
+                }
+                Vine | Overdrive => {
+                    let Some(j) = self.next else {
+                        self.events.push(src.event(E::NoTarget, None));
+                        continue;
+                    };
+                    if id == Vine {
+                        self.buff(src, j)?;
+                    } else if self.mana(src, 2)? {
+                        self.route.doubles[j] += 1;
+                        self.events.push(src.event(E::Double, Some(self.target(j))));
+                    }
+                }
+                Banner => {
+                    let mut found = false;
+                    for j in neighbors(i) {
+                        if self.s.board[j].is_some() {
+                            self.buff(src, j)?;
+                            found = true;
+                        }
+                    }
+                    if !found {
+                        self.events.push(src.event(E::NoTarget, None));
+                    }
+                }
+                Barrier => {
+                    if self.mana(src, 3)? {
+                        self.shield(src, v.checked_mul(2)?)?;
+                    }
+                }
+                Nova => {
+                    if self.burn(src, v)? {
+                        self.hit(src, v.checked_mul(2)?)?;
+                    }
+                }
+                Scout if prior == 0 => {
+                    self.hit(src, v)?;
+                    add(&mut self.s.mana, 1)?;
+                    self.events.push(src.event(E::Mana(1), None));
+                }
+                Scout => self.events.push(src.event(E::NotFirst, None)),
+                Flint => {
+                    self.hit(src, 1)?;
+                    gain(self.s, self.auras, self.events, src, v, None)?;
+                }
+                Reckless => {
+                    let x = std::mem::take(&mut self.s.shield);
+                    self.events.push(src.event(E::SpendShield(x), None));
+                    self.hit(src, x.checked_add(v)?)?;
+                }
+                Thief | Breaker => {
+                    self.hit(src, v)?;
+                    hostile.push(src);
+                }
+                Equalizer => {
+                    for j in (i % 4..12).step_by(4) {
+                        if let Some(t) = &mut self.s.board[j] {
+                            t.value = v;
+                            self.route.temp[j] = 0;
+                            self.events
+                                .push(src.event(E::SetValue(v), Some(self.target(j))));
+                        }
+                    }
+                }
+                Capacitor => gain(
+                    self.s,
+                    self.auras,
+                    self.events,
+                    src,
+                    v.min(self.s.charge),
+                    None,
+                )?,
+                Finale if self.next.is_none() => self.hit(src, v.checked_mul(2)?)?,
+                Finale => self.events.push(src.event(E::NotLast, None)),
+                Shunt => {
+                    let x = v.min(self.s.charge);
+                    self.burn(src, x)?;
+                    self.shield(src, x.checked_mul(2)?)?;
+                }
+                Storm => {
+                    let x = self.s.mana;
+                    self.mana(src, x)?;
+                    self.hit(src, x.checked_mul(2)?)?;
+                }
+                // Shop, routing, simultaneous curses and passive sources have dedicated phases.
+                Blacksmith | Seed | Orchard | Sculptor | Curse | Teacher | SunMirror | Fork
+                | Bridge | Squire | Investor | Parasite | Weaver | Alchemist | Overheat | Pact
+                | Echo | Roots | Tribute | Abundance | Eclipse | Axis => {}
+            }
+        }
+        for &a in self.auras.iter().filter(|a| a.id == Eclipse) {
+            add(&mut self.s.board[i].as_mut()?.value, a.value)?;
+            self.events.push(a.event(E::Grow(a.value), Some(at)));
+        }
+        if let Some(a) = fixed(self.auras, at.side, Tribute) {
+            gain(self.s, self.auras, self.events, a, 1, Some(at))?;
+        }
+        Some(())
     }
 }
 
-fn fire(s: &mut Side, at: Target, first: bool, auras: &[Source], events: &mut Vec<Event>) {
-    let c = s.board[at.cell].unwrap();
-    let v = c.value;
-    let side = at.side;
-    for id in c.lines() {
-        let source = Some(Source { at, id, value: v });
-        let mut emit = |effect| {
+// Both steals draw from the post-local pools. Credit only after *all*
+// withdrawals, including two copies on the same actor, have resolved.
+fn hostile_effects(
+    state: &mut Snapshot,
+    hostile: Vec<Source>,
+    events: &mut Vec<Event>,
+) -> Option<()> {
+    let mut stolen = [0; 2];
+    for src in hostile {
+        let p = src.at.side;
+        let victim = &mut state[1 - p];
+        let effect = if src.id == Thief {
+            let n = src.value.min(victim.mana);
+            victim.mana -= n;
+            add(&mut stolen[p], n)?;
+            E::StealMana(n)
+        } else {
+            let n = src.value.min(victim.shield);
+            victim.shield -= n;
+            E::BreakShield(n)
+        };
+        // These target the opposing pool even when there is no opposing actor.
+        events.push(src.event(effect, None));
+    }
+    for (s, n) in state.iter_mut().zip(stolen) {
+        add(&mut s.mana, n)?;
+    }
+    Some(())
+}
+
+fn settle(
+    state: &mut Snapshot,
+    routes: &[Route; 2],
+    auras: &[Source],
+    events: &mut Vec<Event>,
+) -> Option<()> {
+    for p in 0..2 {
+        for (i, n) in routes[p].temp.into_iter().enumerate() {
+            if n == 0 {
+                continue;
+            }
+            let card = state[p].board[i].as_mut()?;
+            let loss = card.value.min(n);
+            card.value -= loss;
             events.push(Event {
-                source,
+                source: None,
+                side: p,
+                target: Some(Target { side: p, cell: i }),
+                effect: E::Expire(loss),
+            });
+        }
+        let other = 1 - p;
+        let damage = std::mem::take(&mut state[p].damage);
+        let block = damage.min(state[other].shield);
+        state[other].shield -= block;
+        add(&mut state[other].blocked, block)?;
+        add(&mut state[p].score, damage - block)?;
+        for (side, effect) in [(other, E::Block(block)), (p, E::Score(damage - block))] {
+            events.push(Event {
+                source: None,
                 side,
                 target: None,
                 effect,
-            })
-        };
-        match id {
-            Id::Well => {
-                s.mana += v;
-                emit(Effect::Mana(v));
-            }
-            Id::Dynamo => {
-                s.charge += v;
-                emit(Effect::Charge(v));
-            }
-            Id::Scout if first => {
-                s.damage += v;
-                emit(Effect::Damage(v));
-                s.mana += 1;
-                emit(Effect::Mana(1));
-            }
-            Id::Scout => emit(Effect::NotFirst),
-            Id::Barrier | Id::Bolt => {
-                let cost = if id == Id::Barrier {
-                    3
-                } else {
-                    s.mana.div_ceil(2).max(1)
-                };
-                if cost > s.mana {
-                    emit(Effect::MissingMana(cost));
-                    continue;
-                }
-                s.mana -= cost;
-                emit(Effect::SpendMana(cost));
-                for &aura in auras
-                    .iter()
-                    .filter(|a| a.at.side == side && a.id == Id::Weaver)
-                {
-                    let gain = cost * aura.value;
-                    s.charge += gain;
-                    events.push(Event {
-                        source: Some(aura),
-                        side,
-                        target: Some(at),
-                        effect: Effect::Charge(gain),
-                    });
-                }
-                let effect = if id == Id::Bolt {
-                    s.damage += cost + v;
-                    Effect::Damage(cost + v)
-                } else {
-                    s.shield += 2 * v;
-                    Effect::Shield(2 * v)
-                };
-                events.push(Event {
-                    source,
-                    side,
-                    target: None,
-                    effect,
-                });
-            }
-            _ => {} // Sell, route, aura and simultaneous effects run in their own phases.
+            });
+        }
+        if block > 0
+            && let Some(src) = fixed(auras, other, SunMirror)
+        {
+            gain(&mut state[other], auras, events, src, block, None)?;
         }
     }
+    Some(())
 }
 
 pub fn duel(boards: [Board; 2], round: u8) -> Timeline {
-    let mut state = boards.map(Side::new);
-    let mut result = Timeline {
-        start: state,
-        auras: vec![],
-        ticks: vec![],
-    };
-    for (side, b) in boards.iter().enumerate() {
-        for (cell, c) in b.iter().enumerate() {
-            if let Some(c) = c {
-                for id in c.lines().filter(|id| *id == Id::Weaver) {
-                    result.auras.push(Source {
-                        at: Target { side, cell },
-                        id,
-                        value: c.value,
-                    });
-                }
-            }
-        }
+    try_duel(boards, round).expect("invalid round or combat counter overflow")
+}
+
+pub fn try_duel(boards: [Board; 2], round: u8) -> Option<Timeline> {
+    if !(1..=8).contains(&round) {
+        return None;
     }
-    for (k, &entry) in ENTRIES.iter().take(entry_count(round)).enumerate() {
-        let mut routes = boards.each_ref().map(|b| Route::new(b, entry));
+    let mut result = open(boards)?;
+    let mut state = result.start;
+    let axis = fixed(&result.auras, 0, Axis).is_some();
+    for (k, &(entry, dir)) in ENTRIES.iter().take(entry_count(round)).enumerate() {
+        let mut routes = [Route::default(), Route::default()];
+        for p in 0..2 {
+            routes[p].add(&state[p].board, entry, dir);
+        }
         let mut auras = result.auras.clone();
         for a in &mut auras {
-            a.value = state[a.at.side].board[a.at.cell].unwrap().value;
+            a.value = state[a.at.side].board[a.at.cell]?.value;
         }
         loop {
-            let actors = std::array::from_fn(|p| routes[p].pop(&state[p].board));
-            let next = routes.each_ref().map(|r| r.queue.front().map(|x| x.0));
             let before = state;
             let mut events = vec![];
+            let actors = [
+                routes[0].pop(&state[0].board, axis)?,
+                routes[1].pop(&state[1].board, axis)?,
+            ];
+            let next = routes.each_ref().map(|r| r.queue.front().map(|x| x.0));
             if actors == [None; 2] {
-                for p in 0..2 {
-                    let block = state[p].damage.min(state[1 - p].shield);
-                    state[1 - p].shield -= block;
-                    state[1 - p].blocked += block;
-                    let score = state[p].damage - block;
-                    state[p].score += score;
-                    state[p].damage = 0;
-                    for (side, effect) in [(1 - p, Effect::Block(block)), (p, Effect::Score(score))]
-                    {
-                        events.push(Event {
-                            source: None,
-                            side,
-                            target: None,
-                            effect,
-                        });
-                    }
-                }
+                settle(&mut state, &routes, &auras, &mut events)?;
             } else {
-                // Both outgoing amounts and actual targets come from the same pre-tick pair.
+                // Both routes and outgoing curses read the same pre-tick boards.
                 for (p, &cell) in actors.iter().enumerate() {
                     let Some(cell) = cell else { continue };
-                    let c = before[p].board[cell].unwrap();
-                    for id in c.lines().filter(|id| *id == Id::Curse) {
+                    let card = before[p].board[cell]?;
+                    for id in card.lines().filter(|id| *id == Curse) {
+                        let value = routes[p].value(&before[p].board, cell)?;
+                        let src = Source {
+                            at: Target { side: p, cell },
+                            id,
+                            value,
+                        };
                         let target = actors[1 - p].map(|cell| Target { side: 1 - p, cell });
                         let effect = if let Some(t) = target {
-                            let victim = state[t.side].board[t.cell].as_mut().unwrap();
-                            let loss = victim.value.min(c.value);
+                            let victim = state[t.side].board[t.cell].as_mut()?;
+                            let loss = victim.value.min(value);
                             victim.value -= loss;
-                            Effect::Curse(loss)
+                            E::Curse(loss)
                         } else {
-                            Effect::NoTarget
+                            E::NoTarget
                         };
-                        events.push(Event {
-                            source: Some(Source {
-                                at: Target { side: p, cell },
-                                id,
-                                value: c.value,
-                            }),
-                            side: p,
-                            target,
-                            effect,
-                        });
+                        events.push(src.event(effect, target));
                     }
                 }
+                let mut hostile = vec![];
                 for (side, &actor) in actors.iter().enumerate() {
                     if let Some(cell) = actor {
-                        fire(
-                            &mut state[side],
-                            Target { side, cell },
-                            routes[side].visits == 1,
-                            &auras,
-                            &mut events,
-                        );
+                        Activation {
+                            s: &mut state[side],
+                            route: &mut routes[side],
+                            auras: &auras,
+                            events: &mut events,
+                            at: Target { side, cell },
+                            next: next[side],
+                        }
+                        .fire(&mut hostile)?;
                     }
                 }
+                hostile_effects(&mut state, hostile, &mut events)?;
             }
             result.ticks.push(Tick {
                 chain: k + 1,
@@ -302,5 +638,5 @@ pub fn duel(boards: [Board; 2], round: u8) -> Timeline {
             }
         }
     }
-    result
+    Some(result)
 }

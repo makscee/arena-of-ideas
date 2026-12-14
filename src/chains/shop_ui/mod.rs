@@ -80,7 +80,7 @@ pub fn view(g: &Game, s: &mut Scene) {
     s.text(Area(34., 14., 342., 60.), "YOUR BOARD", 26., TEXT);
     s.text(
         Area(368., 14., 500., 60.),
-        format!("Seed {}   ·   Practice", run.seed),
+        format!("Seed {}", run.seed),
         17.,
         MUTED,
     );
@@ -102,7 +102,7 @@ pub fn view(g: &Game, s: &mut Scene) {
     if g.peek {
         s.text(
             Area(1052., 14., 750., 60.),
-            "CHAMPION   /   Practice preview",
+            "CHAMPION   /   Round 8",
             25.,
             GOLD,
         );
@@ -110,7 +110,7 @@ pub fn view(g: &Game, s: &mut Scene) {
         s.button(rail(210.), "Close", Action::Close, true, true);
         s.center(
             Area(0., 1004., 1920., 66.),
-            "Scout enters first. Well supplies Mana for Bolt.     Esc   ·   Return to shop",
+            "This board stays fixed until the final fight.     Esc   ·   Return to shop",
             19.,
             TEXT,
         );
@@ -197,7 +197,7 @@ pub fn view(g: &Game, s: &mut Scene) {
         ),
         Idle if shop.gold < 3 => (
             "Ready to fight",
-            "Fight locks your board. Your practice rival has no cards.",
+            "Fight locks your board and reveals your rival.",
         ),
         Idle => (
             "Choose a card",

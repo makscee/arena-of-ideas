@@ -82,7 +82,7 @@ pub(crate) fn check(g: &Game, name: &str) {
             assert_eq!(g.run.shop.gold, 6);
             assert_eq!(g.run.shop.board.iter().flatten().count(), 1);
             assert_eq!(g.run.shop.board[4].unwrap().donor, Some(Id::Bolt));
-            assert_eq!(g.run.record, [1, 0, 0]);
+            assert_eq!(g.run.record, [0, 0, 1]);
         }
         _ => {}
     }

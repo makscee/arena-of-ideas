@@ -33,11 +33,16 @@ fn round_trip() {
     assert!(r.accept(cmd));
     assert!(r.accept(Fight));
     assert!(!r.accept(Undo));
-    assert_eq!(r.battle.as_ref(), Some(&t));
+    let actual = r.battle.as_ref().unwrap();
+    assert_eq!(
+        actual.end().map(|s| (s.score, s.mana, s.blocked)),
+        [(0, 1, 0), (1, 1, 3)]
+    );
+    assert_eq!(t, duel([new.board, [None; 12]], 1));
     assert_eq!((t.end()[0].score, t.end()[0].mana), (3, 1));
     assert!(r.accept(Continue));
     assert!(!r.accept(Continue));
-    assert_eq!((r.round, r.shop.gold, r.record), (2, 6, [1, 0, 0]));
+    assert_eq!((r.round, r.shop.gold, r.record), (2, 6, [0, 0, 1]));
     assert_eq!(r.shop.board, new.board);
     assert!(r.shop.infuse);
 }
