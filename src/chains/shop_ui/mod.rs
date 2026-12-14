@@ -1,3 +1,5 @@
+mod input;
+pub(super) use input::input;
 mod panels;
 mod preview;
 mod table;
@@ -50,6 +52,8 @@ pub struct State {
     invalid: bool,
     #[serde(skip)]
     pub(super) hover: Option<Action>,
+    #[serde(skip)]
+    cursor: Option<Vec2>,
     #[serde(skip)]
     press: Option<Vec2>,
     #[serde(skip)]

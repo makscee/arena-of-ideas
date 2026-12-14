@@ -195,10 +195,15 @@ fn input(
     mut display: ResMut<DisplayState>,
     window: Single<&Window>,
     keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    pointer: (
+        Res<ButtonInput<MouseButton>>,
+        MessageReader<bevy::window::WindowEvent>,
+    ),
     time: Res<Time>,
 ) {
+    let (mouse, mut events) = pointer;
     if !window.focused {
+        events.clear();
         game.shop_ui.clear_pointer();
         display.hover = None;
         return;
@@ -207,26 +212,25 @@ fn input(
     let hover = window
         .cursor_position()
         .and_then(|pos| scene.hit(design_point(window.size(), pos)));
-    let mut a = None;
-    let pressed = mouse.just_pressed(MouseButton::Left);
     if game.run.battle.is_none() {
-        a = shop_ui::pointer(
+        shop_ui::input(
             &mut game,
+            &mut log,
             scene,
-            window
-                .cursor_position()
-                .map(|pos| design_point(window.size(), pos)),
-            pressed,
-            mouse.just_released(MouseButton::Left),
+            window.size(),
+            keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
+            events.read(),
         );
-    } else if pressed {
-        a = hover;
+        display.hover = hover;
+        return;
     }
-    if !pressed
-        && a.is_none()
-        && let Some(key) = keys
-            .get_just_pressed()
-            .find(|k| !matches!(k, KeyCode::ShiftLeft | KeyCode::ShiftRight))
+    events.clear();
+    let mut a = None;
+    if mouse.just_pressed(MouseButton::Left) {
+        a = hover;
+    } else if let Some(key) = keys
+        .get_just_pressed()
+        .find(|k| !matches!(k, KeyCode::ShiftLeft | KeyCode::ShiftRight))
     {
         a = game.key(
             *key,

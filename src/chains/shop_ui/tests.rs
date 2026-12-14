@@ -204,3 +204,50 @@ fn drag_outside_never_sells_or_spends() {
     assert_eq!(g.run.shop.gold, 3);
     assert_eq!(g.run.shop.board[4].unwrap().id, Well);
 }
+
+#[test]
+fn single_frame_drag_uses_press_and_release_positions_in_order() {
+    use bevy::{
+        input::{ButtonState, mouse::MouseButtonInput},
+        prelude::{Entity, MouseButton},
+        window::{CursorMoved, WindowEvent},
+    };
+    let mut g = Game::new(28);
+    let mut journal = crate::chains::journal::Journal::new(28);
+    let window = Entity::PLACEHOLDER;
+    let moved = |position| {
+        WindowEvent::CursorMoved(CursorMoved {
+            position,
+            window,
+            delta: None,
+        })
+    };
+    let button = |state| {
+        WindowEvent::MouseButtonInput(MouseButtonInput {
+            state,
+            button: MouseButton::Left,
+            window,
+        })
+    };
+    for size in [
+        Vec2::new(960., 540.),
+        Vec2::new(640., 360.),
+        Vec2::new(1440., 900.),
+    ] {
+        let scale = (size / DESIGN).min_element();
+        let pos = |a: Area| (a.center() - DESIGN / 2.) * scale + size / 2.;
+        let batch = [
+            moved(pos(offer_area(4))),
+            button(ButtonState::Pressed),
+            moved(pos(square(false, 4))),
+            button(ButtonState::Released),
+        ];
+        let scene = g.view();
+        input(&mut g, &mut journal, &scene, size, false, batch.iter());
+        assert_eq!(g.choice, Choice::Buy(4, 4, Right));
+        assert_eq!(g.run.shop.gold, 6);
+        assert!(journal.apply(&mut g, Cancel));
+    }
+    crate::chains::journal::replay(&journal.path).unwrap();
+    std::fs::remove_file(journal.path).unwrap();
+}
