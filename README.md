@@ -27,11 +27,11 @@ cargo run --bin arena-of-ideas -- --seed 28
 ```
 
 1. Press **P** to see the Champion, then **Esc**. Your next ordinary rival stays hidden.
-2. Select Well and click A2, or drag it there. Choose **→** and press **Enter** to buy. Put Bolt at B2. Press **I**, pick Well then Bolt and compare with **R**. Well first gives 2 Mana and Bolt spends 1 for 3 damage. In reverse, Bolt skips and Well leaves 2 Mana.
+2. Select Well and click A2, or drag it there. Choose **→** and press **Enter** to buy. Put Bolt at B2. Press **I**, pick Well then Bolt and compare with **R**. Well first gives 2 Mana and Bolt spends 1 for 3 damage. Reversing leaves A2 empty, so neither effect fires. Move that reversed fusion to A2 and Bolt skips before Well leaves 2 Mana.
 3. Cancel, then Infuse Bolt into Well. Confirm to free B2. **U** undoes a shop action until you fight. Click an owned card and another square to move or swap.
 4. Fight. **Space** pauses. Step through Oak blocking all 3 damage and Scout scoring 1. Review the same battle or continue with 6 gold and your V2 fusion.
 
-Use **G** for the guide and practice, **C** for the searchable Codex. [Read the rules](balance/pool/rules.md) or [compare builds](balance/pool/README.md). Replay Seed repeats the offers and rivals. New Run rolls another seed.
+Use **G** for the guide, **C** for the searchable Codex and Practice to try changes on a copy. [Read the rules](balance/pool/rules.md) or [compare builds](balance/pool/README.md). Replay Seed repeats the offers and rivals. New Run rolls another seed.
 
 ### Reproduce a session
 
