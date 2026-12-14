@@ -3,7 +3,10 @@
 use super::{app::Action, model::*};
 use bevy::{prelude::*, text::LineHeight};
 use std::collections::HashMap;
-mod sigil;
+mod face;
+pub use face::ChainCardFace;
+#[cfg(test)]
+mod tests;
 
 pub const DESIGN: Vec2 = Vec2::new(1920., 1080.);
 pub const INK: u32 = 0x100f19;
@@ -20,10 +23,10 @@ pub fn color(rgb: u32) -> Color {
 }
 pub fn ink(id: Id) -> u32 {
     match id.def().family {
-        "Cobalt" => BLUE,
-        "Crimson" => ROSE,
+        "Cobalt" => 0x78bcff,
+        "Crimson" => 0xff7769,
         "Solar" => GOLD,
-        "Emerald" => GREEN,
+        "Emerald" => 0x73edb0,
         _ => 0xe5a1ff,
     }
 }
@@ -32,16 +35,20 @@ pub fn ink(id: Id) -> u32 {
 pub struct Art {
     title: Handle<Font>,
     body: Handle<Font>,
+    value: Handle<Font>,
+    rule: Handle<Font>,
     images: HashMap<Id, Handle<Image>>,
 }
-pub fn setup(mut commands: Commands, assets: Res<AssetServer>, mut images: ResMut<Assets<Image>>) {
+pub fn setup(mut commands: Commands, assets: Res<AssetServer>) {
     commands.spawn(Camera2d);
     commands.insert_resource(Art {
         title: assets.load("fonts/UnifrakturCook-Bold.ttf"),
         body: assets.load("fonts/DejaVuSans-Bold.ttf"),
+        value: assets.load("chains/Jersey10-Regular.ttf"),
+        rule: assets.load("chains/BarlowSemiCondensed-Medium.ttf"),
         images: roster()
             .iter()
-            .map(|def| (def.id, images.add(sigil::image(def.id))))
+            .map(|def| (def.id, assets.load(format!("chains/{:?}.png", def.id))))
             .collect(),
     });
 }
@@ -65,10 +72,45 @@ impl Area {
         Self(self.0 + n, self.1 + n, self.2 - n * 2., self.3 - n * 2.)
     }
 }
+#[derive(Clone, Copy, PartialEq)]
+enum Type {
+    Ui,
+    Title,
+    Value,
+    Rule,
+}
+
+impl Type {
+    fn leading(self) -> LineHeight {
+        match self {
+            Self::Value => LineHeight::RelativeToFont(1.0),
+            Self::Rule => LineHeight::Px(20.),
+            _ => LineHeight::RelativeToFont(1.16),
+        }
+    }
+}
+
+impl Art {
+    fn font(&self, role: Type, font_size: f32) -> TextFont {
+        let (font, weight) = match role {
+            Type::Ui => (&self.body, FontWeight::BOLD),
+            Type::Title => (&self.title, FontWeight::BOLD),
+            Type::Value => (&self.value, FontWeight::NORMAL),
+            Type::Rule => (&self.rule, FontWeight::MEDIUM),
+        };
+        TextFont {
+            font: font.clone(),
+            font_size,
+            weight,
+            ..default()
+        }
+    }
+}
 #[derive(PartialEq)]
 enum Item {
     Fill(u32),
-    Text(String, f32, u32, bool, bool),
+    Text(String, f32, u32, bool, Type),
+    Rule(Id, u32),
     Portrait(Id),
 }
 #[derive(Default, PartialEq)]
@@ -92,15 +134,15 @@ impl Scene {
     }
     pub fn text(&mut self, a: Area, s: impl Into<String>, size: f32, c: u32) {
         self.items
-            .push((a, Item::Text(s.into(), size, c, false, false)))
+            .push((a, Item::Text(s.into(), size, c, false, Type::Ui)))
     }
     pub fn center(&mut self, a: Area, s: impl Into<String>, size: f32, c: u32) {
         self.items
-            .push((a, Item::Text(s.into(), size, c, true, false)))
+            .push((a, Item::Text(s.into(), size, c, true, Type::Ui)))
     }
     pub fn title(&mut self, a: Area, s: impl Into<String>, size: f32, c: u32) {
         self.items
-            .push((a, Item::Text(s.into(), size, c, true, true)))
+            .push((a, Item::Text(s.into(), size, c, true, Type::Title)))
     }
     pub fn button(&mut self, a: Area, name: &str, action: Action, enabled: bool, primary: bool) {
         let (bg, fg) = match (enabled, primary) {
@@ -145,9 +187,43 @@ impl Scene {
                             root.spawn((a.node(), BackgroundColor(color(*c))));
                         }
                         Item::Portrait(id) => {
-                            root.spawn((a.node(), ImageNode::new(art.images[id].clone())));
+                            let mut image = ImageNode::new(art.images[id].clone());
+                            if a.3 < 124. {
+                                let crop = (124. - a.3) * 0.5;
+                                image.rect = Some(Rect::new(0., crop, 194., 124. - crop));
+                            }
+                            root.spawn((a.node(), image));
                         }
-                        Item::Text(s, size, c, center, title) => {
+                        Item::Rule(id, value) => {
+                            let font = art.font(Type::Rule, face::RULE_SIZE);
+                            root.spawn(Node {
+                                align_items: AlignItems::Center,
+                                ..a.node()
+                            })
+                            .with_children(|row| {
+                                row.spawn((
+                                    Text::default(),
+                                    Label,
+                                    font.clone(),
+                                    Type::Rule.leading(),
+                                    Node {
+                                        width: percent(100),
+                                        ..default()
+                                    },
+                                ))
+                                .with_children(|text| {
+                                    for (part, ink) in face::rule(*id, *value) {
+                                        text.spawn((
+                                            TextSpan::new(part),
+                                            font.clone(),
+                                            TextColor(color(ink)),
+                                            Type::Rule.leading(),
+                                        ));
+                                    }
+                                });
+                            });
+                        }
+                        Item::Text(s, size, c, center, role) => {
                             let align = if *center {
                                 Justify::Center
                             } else {
@@ -165,19 +241,10 @@ impl Scene {
                             .with_child((
                                 Text::new(s.clone()),
                                 Label,
-                                TextFont {
-                                    font: if *title {
-                                        art.title.clone()
-                                    } else {
-                                        art.body.clone()
-                                    },
-                                    font_size: *size,
-                                    weight: FontWeight::BOLD,
-                                    ..default()
-                                },
+                                art.font(*role, *size),
                                 TextColor(color(*c)),
                                 TextLayout::new_with_justify(align),
-                                LineHeight::RelativeToFont(1.16),
+                                role.leading(),
                             ));
                         }
                     }
@@ -187,104 +254,6 @@ impl Scene {
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct ChainCardFace {
-    pub card: Card,
-    pub active: bool,
-    pub offer: bool,
-}
-impl ChainCardFace {
-    pub fn draw(self, scene: &mut Scene, area: Area) {
-        let Area(x, y, w, _) = area;
-        let c = self.card;
-        let accent = ink(c.id);
-        let head = if self.active { INK } else { accent };
-        scene.fill(area, INK);
-        scene.border(area, 2., accent);
-        if self.active {
-            scene.border(area.inset(-4.), 4., GOLD);
-            scene.fill(Area(x + 2., y + 2., 194., 42.), GOLD);
-        }
-        for px in [x - 1., x + 193.] {
-            for py in [y - 1., y + 273.] {
-                scene.fill(Area(px, py, 6., 6.), TEXT)
-            }
-        }
-        scene.center(
-            Area(x + 2., y + 2., 36., 42.),
-            c.value.to_string(),
-            28.,
-            head,
-        );
-        scene.title(
-            Area(x + 36., y + 2., 126., 42.),
-            c.id.def().name,
-            if c.id.def().name.len() > 9 { 21. } else { 26. },
-            if self.active { INK } else { TEXT },
-        );
-        if !self.offer {
-            scene.center(
-                Area(x + 160., y + 2., 36., 42.),
-                c.dir.arrow(),
-                31.,
-                if self.active { INK } else { TEXT },
-            );
-        }
-        scene
-            .items
-            .push((Area(x + 2., y + 44., 194., 124.), Item::Portrait(c.id)));
-        scene.fill(Area(x + 2., y + 167., 194., 1.), accent);
-        let tier = ["", "I", "II", "III", "IV"][c.id.def().tier as usize];
-        let tab = Area(x + 78., y + 157., 42., 21.);
-        scene.fill(tab, INK);
-        scene.border(tab, 1., accent);
-        scene.center(tab, tier, 14., TEXT);
-        if let Some(donor) = c.donor {
-            let mark = Area(x + 8., y + 50., 76., 24.);
-            scene.fill(mark, GOLD);
-            scene.center(mark, "FUSED", 15., INK);
-            scene.text(
-                Area(x + 10., y + 179., w - 20., 46.),
-                rule(c.id, c.value),
-                16.,
-                accent,
-            );
-            scene.fill(Area(x + 10., y + 226., w - 20., 1.), LINE);
-            scene.text(
-                Area(x + 10., y + 227., w - 20., 47.),
-                rule(donor, c.value),
-                16.,
-                TEXT,
-            );
-        } else {
-            scene.text(
-                Area(x + 10., y + 179., w - 20., 89.),
-                if c.id == Id::Bolt {
-                    format!("Spend ½ Mana, round up. Deal {} + spent.", c.value)
-                } else {
-                    rule(c.id, c.value)
-                },
-                17.,
-                TEXT,
-            );
-        }
-    }
-}
-fn rule(id: Id, v: u32) -> String {
-    match id {
-        Id::Bolt => format!("½ Mana (round up)\nDeal {v} + spent."),
-        Id::Barrier => format!("Spend 3 Mana.\nGain {} Shield.", v * 2),
-        Id::Scout => format!("First: Deal {v}.\nGain 1 Mana."),
-        Id::Teacher => "Sell: +1 above.".into(),
-        Id::Weaver => format!("Aura: +{v} Charge\nper Mana spent."),
-        Id::Fork => "Also go straight.".into(),
-        _ => id
-            .def()
-            .rule
-            .replace("Value", "value")
-            .replace('V', &v.to_string()),
-    }
-}
 pub fn square(right: bool, i: usize) -> Area {
     Area(
         if right { 1052. } else { 34. } + (i % 4) as f32 * 212.,
