@@ -212,7 +212,7 @@ pub(super) fn history(p: &Playback) -> Action {
     Action::Battle(Control::Open(Panel::History(p.cursor / PAGE)))
 }
 
-fn details(t: &Timeline, cursor: usize) -> Vec<String> {
+pub(super) fn details(t: &Timeline, cursor: usize) -> Vec<String> {
     let mut rows = vec![];
     if let Some(tick) = t.ticks[..cursor].last() {
         for (i, b) in tick.before.iter().enumerate() {
@@ -230,12 +230,18 @@ fn details(t: &Timeline, cursor: usize) -> Vec<String> {
             } else {
                 owner(src.at.side)
             };
+            // Abundance fires before its own bonus. Weaver and Eclipse
+            // take their first snapshot after every opening effect.
+            let value = match src.id {
+                Id::Weaver | Id::Eclipse => t.start[src.at.side].board[src.at.cell].unwrap().value,
+                _ => src.value,
+            };
             rows.push(format!(
                 "{kind}    ·    {} {} {}    {}",
                 owner(src.at.side),
                 coord(src.at.cell),
                 src.id.def().name,
-                src.id.def().rule.replace('V', &src.value.to_string())
+                src.id.def().rule.replace('V', &value.to_string())
             ));
         }
         for e in &t.opening {

@@ -266,3 +266,16 @@ fn compact_effects_keep_the_whole_fused_payoff() {
     assert!(line.contains("Bolt −1 Mana"));
     assert!(line.contains("Bolt 3 damage"));
 }
+
+#[test]
+fn sources_use_the_value_at_the_time_of_the_bonus() {
+    let mut board = [None; 12];
+    board[4] = Card::new(Id::Well, Direction::Right).fuse(Card::new(Id::Bolt, Direction::Right));
+    board[2] = Some(Card::new(Id::Weaver, Direction::Up));
+    board[3] = Some(Card::new(Id::Abundance, Direction::Up));
+    let t = duel([board, [None; 12]], 8);
+    let rows = log::details(&t, 0);
+    assert!(rows[0].contains("C1 Weaver") && rows[0].contains("+3 Charge"));
+    assert!(rows[1].contains("D1 Abundance") && rows[1].contains("+1."));
+    assert_eq!(t.at(1)[0].charge, 6);
+}
