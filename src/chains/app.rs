@@ -328,12 +328,13 @@ mod tests {
             Pause,
             Advance,
             Advance,
+            Advance,
         ] {
             assert!(game.accept(a));
         }
         assert_eq!(game.run.battle.as_ref(), Some(&t));
         assert!(game.accept(Continue));
         assert!(!game.accept(Continue));
-        assert_eq!(game.run.record, [1, 0, 0]);
+        assert_eq!(game.run.record, [0, 0, 1]);
     }
 }

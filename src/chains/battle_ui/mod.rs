@@ -55,6 +55,18 @@ fn event(e: &Event) -> String {
         SpendMana(n) => format!("−{n} Mana"),
         Curse(n) => format!("−{n} V"),
         MissingMana(n) => format!("skipped · needs {n} Mana"),
+        MissingCharge(n) => format!("skipped · needs {n} Charge"),
+        SpendCharge(n) => format!("−{n} Charge"),
+        SpendShield(n) => format!("−{n} Shield"),
+        StealMana(n) => format!("stole {n} Mana"),
+        BreakShield(n) => format!("broke {n} Shield"),
+        Grow(n) => format!("+{n} V"),
+        Temporary(n) => format!("+{n} V this chain"),
+        Expire(n) => format!("−{n} temporary V"),
+        CopyValue(n) => format!("copied V{n}"),
+        SetValue(n) => format!("set V to {n}"),
+        Double => "double next V".into(),
+        NotLast => "skipped · not last".into(),
         NotFirst => "skipped · not first".into(),
         NoTarget => "no target".into(),
         Block(n) => format!("Blocked {n}"),
@@ -77,8 +89,10 @@ pub fn view(g: &Game, s: &mut Scene) {
             Area(x, 4., 340., 56.),
             if i == 0 {
                 "YOUR BOARD"
+            } else if g.run.round == 8 {
+                "CHAMPION"
             } else {
-                "PRACTICE RIVAL"
+                "RIVAL"
             },
             25.,
             TEXT,
@@ -111,10 +125,8 @@ pub fn view(g: &Game, s: &mut Scene) {
             } else {
                 events.join("   ·   ")
             }
-        } else if i == 0 {
-            "Ready   ·   A2 enters first".into()
         } else {
-            "Empty board".into()
+            "Ready   ·   A2 enters first".into()
         };
         s.text(
             Area(x, 55., 628., 42.),
