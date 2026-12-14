@@ -256,6 +256,19 @@ fn single_frame_drag_uses_press_and_release_positions_in_order() {
 }
 
 #[test]
+fn moving_an_owned_card_does_not_offer_aim() {
+    let mut g = Game::new(28);
+    apply(&mut g, &[Offer(4), Cell(4), Aim(Down)]);
+    assert!(table::key_hint(&g).contains("Aim"));
+    apply(&mut g, &[Confirm, Cell(4)]);
+    assert!(!g.view().has(Aim(Up)));
+    assert!(!table::key_hint(&g).contains("Aim"));
+    assert!(table::key_hint(&g).contains("Arrows stay attached"));
+    apply(&mut g, &[Cell(11)]);
+    assert_eq!(g.run.shop.board[11].unwrap().dir, Down);
+}
+
+#[test]
 fn comparing_first_offers_never_buys_or_reads_the_champion() {
     let mut g = Game::new(28);
     let before = g.run.shop.clone();

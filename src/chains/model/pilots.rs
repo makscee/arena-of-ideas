@@ -16,6 +16,8 @@ pub enum Policy {
     Engine,
     Pressure,
     Pivot,
+    /// Retained for frozen JS parity and the simulator's --trial comparison.
+    TrialPivot,
 }
 use Policy::*;
 pub const POLICIES: [Policy; 10] = [
@@ -48,6 +50,10 @@ fn count(b: &Board) -> usize {
 }
 
 impl Policy {
+    pub fn trial(self) -> Self {
+        if self == Pivot { TrialPivot } else { self }
+    }
+
     fn wants(self, r: u8) -> [Id; 8] {
         match self {
             Furnace => [
@@ -74,8 +80,13 @@ impl Policy {
                 Well, Discharge, Barrier, Weaver, Reckless, Pact, Shunt, Monument,
             ],
             Pressure => [Spark, Breaker, Curse, Thief, Ember, Finale, Scout, Flint],
-            Pivot => [
+            TrialPivot => [
                 Ember, Spark, Seed, Blacksmith, Banner, Wildfire, Breaker, Squire,
+            ],
+            // Prioritize breaking Shield and improving a flexible scorer over
+            // buying both repeating damage lines regardless of the route.
+            Pivot => [
+                Breaker, Ember, Spark, Seed, Blacksmith, Banner, Sculptor, Squire,
             ],
         }
     }
@@ -185,12 +196,15 @@ fn best_pair(b: &Board, force: bool) -> Option<Command> {
 const ANCHOR: [usize; 12] = [4, 5, 3, 7, 11, 6, 10, 2, 1, 0, 9, 8];
 const ARROWS: [usize; 12] = [2, 3, 3, 2, 1, 1, 0, 3, 0, 3, 0, 3];
 
-fn merit(board: Board, enemy: Board, round: u8) -> f64 {
+fn shield_credit(t: &Timeline) -> f64 {
+    0.32 * f64::from(t.end()[0].shield)
+}
+
+fn merit(board: Board, enemy: Board, round: u8, credit: fn(&Timeline) -> f64) -> f64 {
     let t = duel([board, enemy], round);
     let [s, o] = t.end();
     let visits = t.ticks.iter().filter(|t| t.actors[0].is_some()).count();
-    let mut x =
-        f64::from(s.score) - f64::from(o.score) + 0.32 * f64::from(s.shield) + 0.08 * visits as f64;
+    let mut x = f64::from(s.score) - f64::from(o.score) + credit(&t) + 0.08 * visits as f64;
     for (i, c) in board.iter().enumerate() {
         let Some(c) = c else { continue };
         if c.has(Blacksmith) && i < 8 && board[i + 4].is_some_and(sink) {
@@ -215,12 +229,23 @@ fn merit(board: Board, enemy: Board, round: u8) -> f64 {
 
 /// Trial rearrangement, also used for paired blind and scouted searches on
 /// the same pre-end shop. Only accepted moves enter the command stream.
-pub fn arrange(mut b: Board, enemy: Board, round: u8, mut seed: u32, steps: usize) -> Vec<Command> {
+pub fn arrange(b: Board, enemy: Board, round: u8, seed: u32, steps: usize) -> Vec<Command> {
+    arrange_with_credit(b, enemy, round, seed, steps, shield_credit)
+}
+
+fn arrange_with_credit(
+    mut b: Board,
+    enemy: Board,
+    round: u8,
+    mut seed: u32,
+    steps: usize,
+    credit: fn(&Timeline) -> f64,
+) -> Vec<Command> {
     let mut draw = |length: usize| {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         ((u64::from(seed) * length as u64) >> 32) as usize
     };
-    let mut best = merit(b, enemy, round);
+    let mut best = merit(b, enemy, round, credit);
     let mut moves = vec![];
     let mut entries = ENTRIES.iter().take(entry_count(round));
     for _ in 0..steps {
@@ -236,7 +261,7 @@ pub fn arrange(mut b: Board, enemy: Board, round: u8, mut seed: u32, steps: usiz
             continue;
         }
         b.swap(i, t);
-        let x = merit(b, enemy, round);
+        let x = merit(b, enemy, round, credit);
         if x >= best {
             best = x;
             moves.push(Move(i, t));
@@ -263,7 +288,7 @@ impl Turn {
             self.play(cmd);
         }
     }
-    fn buy(&mut self, policy: Policy, round: u8) {
+    fn buy(&mut self, policy: Policy, round: u8, priority: impl Fn(Id, &Board) -> f64) {
         loop {
             let value = |n, b: &Board| policy.value(n, b, round);
             let mut choice = None;
@@ -272,7 +297,7 @@ impl Turn {
                 let Some(id) = id.filter(|id| id.price() <= self.shop.gold) else {
                     continue;
                 };
-                let x = value(id, &self.shop.board);
+                let x = value(id, &self.shop.board) + priority(id, &self.shop.board);
                 if x > best || (choice.is_none() && x == best) {
                     best = x;
                     choice = Some((slot, id));
@@ -341,12 +366,91 @@ pub struct PilotRound {
     /// Permanent board after Blacksmith, before battle effects and Seed growth.
     pub board: Board,
 }
+// Frozen round-four pilot. Score only the practice fight against an empty
+// board, including potential Shield removal even when there is none to strip.
+fn placement_credit(policy: Policy, round: u8) -> Option<fn(&Timeline) -> f64> {
+    if round < 3 {
+        return None;
+    }
+    match policy {
+        Rampart | Engine | Space => Some(|t| {
+            let s = t.end()[0];
+            f64::from(s.shield.min(s.score)) + 0.32 * f64::from(s.shield.saturating_sub(s.score))
+        }),
+        Pressure => Some(|t| {
+            let removal: u32 = t
+                .ticks
+                .iter()
+                .flat_map(|tick| &tick.events)
+                .filter_map(|e| match e.effect {
+                    Effect::Damage(n)
+                        if e.side == 0 && e.source.is_some_and(|s| s.id == Breaker) =>
+                    {
+                        Some(n)
+                    }
+                    _ => None,
+                })
+                .sum();
+            shield_credit(t) + f64::from(removal)
+        }),
+        _ => None,
+    }
+}
+
+fn purchase_priority(policy: Policy, round: u8, id: Id, board: &Board) -> f64 {
+    let has = |id| board.iter().flatten().any(|c| c.has(id));
+    // Invest after securing a hit. Some plans save the second 3g for
+    // shop two if no investment is available. Spell keeps its Mana pair.
+    if round == 1 && [Spark, Ember, Scout].into_iter().any(has) {
+        if !matches!(policy, Rampart | Space) && matches!(id, Seed | Blacksmith | Orchard) {
+            return 15.;
+        }
+        if matches!(policy, Garden | Pivot | Pressure)
+            || policy == Spell && !has(Scout) && matches!(id, Ember | Spark | Flint)
+        {
+            return -100.;
+        }
+    }
+    if policy == Pressure && id == Breaker {
+        return if has(Breaker) { 6. } else { 1. };
+    }
+    if policy == Pivot && id == Wildfire && !has(Wildfire) {
+        if round > 1 && has(Ember) {
+            return 11.;
+        }
+        if has(Breaker) && count(board) >= 4 {
+            return 9.;
+        }
+    }
+    0.
+}
+
 pub fn pilot_turn(shop: &Shop, seed: u64, policy: Policy, round: u8) -> PilotRound {
+    pilot_turn_with_preferences(
+        shop,
+        seed,
+        policy,
+        round,
+        placement_credit(policy, round),
+        |id, b| purchase_priority(policy, round, id, b),
+    )
+}
+
+/// Simulator preferences affect only our own purchases and blind placements.
+/// Keep the same ten attempts, draw stream, legal actions and battle scoring.
+pub fn pilot_turn_with_preferences(
+    shop: &Shop,
+    seed: u64,
+    policy: Policy,
+    round: u8,
+    credit: Option<fn(&Timeline) -> f64>,
+    priority: impl Fn(Id, &Board) -> f64,
+) -> PilotRound {
     let mut turn = Turn {
         shop: shop.clone(),
         commands: vec![],
     };
-    turn.buy(policy, round);
+    turn.buy(policy, round, priority);
     if policy == Garden {
         turn.garden();
     }
@@ -354,7 +458,14 @@ pub fn pilot_turn(shop: &Shop, seed: u64, policy: Policy, round: u8) -> PilotRou
         turn.fuse(false);
     }
     let rng = (seed as u32).wrapping_mul(1099).wrapping_add(round.into());
-    for cmd in arrange(turn.shop.board, [None; 12], round, rng, 10) {
+    for cmd in arrange_with_credit(
+        turn.shop.board,
+        [None; 12],
+        round,
+        rng,
+        10,
+        credit.unwrap_or(shield_credit),
+    ) {
         turn.play(cmd);
     }
     PilotRound {
@@ -371,10 +482,18 @@ pub struct History {
     pub rounds: [PilotRound; 8],
 }
 pub fn pilot_history(seed: u64, policy: Policy) -> History {
+    history_with(seed, policy, pilot_turn)
+}
+
+fn history_with(
+    seed: u64,
+    policy: Policy,
+    turn_for: impl Fn(&Shop, u64, Policy, u8) -> PilotRound,
+) -> History {
     let mut shop = Shop::first(seed);
     let rounds = std::array::from_fn(|i| {
         let round = i as u8 + 1;
-        let turn = pilot_turn(&shop, seed, policy, round);
+        let turn = turn_for(&shop, seed, policy, round);
         if round < 8 {
             shop = turn.pre_end.clone();
             shop.board = after_battle(turn.board).unwrap();
@@ -387,4 +506,11 @@ pub fn pilot_history(seed: u64, policy: Policy) -> History {
         policy,
         rounds,
     }
+}
+
+#[cfg(test)]
+pub(super) fn trial_history(seed: u64, policy: Policy) -> History {
+    history_with(seed, policy.trial(), |shop, seed, p, r| {
+        pilot_turn_with_preferences(shop, seed, p, r, None, |_, _| 0.)
+    })
 }

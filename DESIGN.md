@@ -1,4 +1,127 @@
-# Arena of Ideas v6 — Settled Design (Council R4)
+# Arena of Ideas · Local Chains
+
+The [4×3 mission](https://github.com/makscee/games/issues/70) uses [Phosphor Open](art/PHOSPHOR.md), [48 cards](balance/pool/cards.md) and [eight rounds](balance/pool/rules.md). Start with a purchase, predict the route and read the actual result. The opponent is hidden until Fight except for the pinned Champion. The round-eight verdict decides the crown independently of the record. A draw stays a draw.
+
+## One run and one timeline
+
+- `src/chains/model` owns the seeded offers, shop transitions and combat. Six gold arrives each round and unused gold carries over. One free Infuse per shop keeps the receiver’s square, name and arrow. Both effects use the rounded-down mean Value in receiver-first order. Undo restores one shop command including triggers.
+- Three entries open in rounds 1, 3 and 5. Each side can visit a cell once per chain. A paired tick resolves both actors. Shield blocks damage at chain end. Mana, Charge and remaining Shield carry between chains. Battle changes expire before the next shop.
+- `shop_ui` previews on a copy against an empty board. `battle_ui` reads the sealed fight at one cursor. Review, history and Skip never reroll. The journal stores accepted actions, seed, build and checksums locally. The legacy game, saved formats and online pool remain separate.
+
+## Comparing pilots
+
+The same ten policies build 1,000 legal histories from seeds 71001–71100. Independent seeded draws select a matching round without looking at purchases. The [current pilots](#round-four-passed-narrowly) preserve the original rescue comparison below. In the first round Pivot ranked Breaker first and favored Sculptor over Wildfire. Wildfire remains available. This tests a flexible growth plan against Shield while preserving every card and price. Only the simulator and parity tests request the original Pivot priorities.
+
+```sh
+node --test balance/pool/pool.test.mjs
+cargo test --lib chains -- --include-ignored
+cargo test --test chain_balance -- --include-ignored
+d=$(mktemp -d)
+cargo run --bin chain_sim -- --trial --save "$d/base.json" > "$d/trial.json"
+cargo run --bin chain_sim -- --reference --against "$d/base.json" > "$d/first-round.json"
+```
+
+Each report separates 27,000 final-board duels from 48,000 campaign fights. Fixed opponents isolate player decisions. Regenerated histories measure both sides together. The original snapshots in `balance/pool` describe the design trial. For the frozen validation comparison add `--holdout` to both simulator commands and use a new directory.
+
+Pivot fell from 64.25% to 54.79% on development. The candidate spans 42.99–55.66% on development and 42.98–57.49% on validation. Two limits were missed. Rampart leads every matchup in both blocks, and 6 of 100 validation openings lose under every legal play against a limit of 5. These are pilot results. They do not measure human play or enjoyment.
+
+### Round two stopped on development
+
+The four approved purchase trials against `016418260` all missed the rule against leading every matchup. The playable pilots stay frozen. No second-round validation was run. The two original blocks are closed to tuning.
+
+| Purpose | Campaigns and final boards | Exhaustive first fights | Opening shops |
+|---|---|---|---|
+| Development | 210001–210600 | 210001–210100 | 220001–240000 |
+| Sealed validation | 310001–310600 | 310001–310100 | 320001–340000 |
+
+| First-shop and midgame changes | Forced losses per 100 | Final spread (points) | Ahead in all nine |
+|---|---:|---:|---|
+| Reference | 10 | 10.76 | Trail |
+| Rampart prioritizes its first Sun Mirror in shops 3–6 | 10 | 9.56 | Trail |
+| Engine prioritizes its first Breaker | 10 | 10.88 | Trail |
+| All pilots prefer Seed, Orchard, Well or Dynamo for the first buy | 2 | 14.42 | Rampart |
+| Opening plus Sun Mirror | 2 | 13.16 | Rampart |
+
+Sun Mirror narrowed the spread. Engine’s result against Rampart fell from 46.75% to 45.92%, so the combination excludes that change. The opening preference gave up immediate damage for growth or resources. It also raised opening 0–0 fights from 560 to 1,061 of 6,000. On 210057 all 33,409 legal boards drew. On 210056 and 210075 even the best play still lost 2–3.
+
+In the combination, Rampart scored 57.06% overall and led Trail at 52.25%. Post-opening stalls were 950/42,000. Blind Champion wins were 3,722/6,000. Scouting gained 2.75 points per 100 fights (seed-clustered 95% interval 2.20–3.30). All cards sold and all 20,000 shop checks passed. These are development results only.
+
+Reproduce the paired reports with the same frozen reference. The simulator adjusts only offer rankings and replays purchases against the original shop. Fixed opponents isolate player changes. The [mission limits](https://github.com/makscee/games/issues/70) apply to regenerated histories.
+
+```sh
+d=$(mktemp -d)
+cargo run --bin chain_sim -- --fresh --save "$d/base.json" > "$d/reference.json"
+for arm in rampart shield opening combined; do
+  cargo run --bin chain_sim -- --fresh --experiment "$arm" --against "$d/base.json" > "$d/$arm.json"
+done
+cargo run --bin chain_sim -- --opening 210044 --experiment combined
+cargo run --bin chain_sim -- --trace 210349 Rampart --experiment combined
+```
+
+### Round three stopped after validation
+
+Both trials changed only how Engine ranks its ten blind placement attempts from shop three, when a second chain can use leftover Shield. The reference values each unused Shield at 0.32 points in this ranking. Battle scoring, purchases, opening placement, scouting effort, offers and rival selection stay fixed. The experiments run only in the simulator.
+
+| Block | Shield weight | Engine vs Trail | Engine vs Pivot | Ahead in all nine | Forced losses per 100 | Scoreless starts per 6,000 |
+|---|---:|---:|---:|---|---:|---:|
+| Development, reference | 0.32 | 49.25% | 48.75% | Trail | 4 | 567 |
+| Development, reserve | 1.00 | 52.42% | 52.17% | Engine | 4 | 567 |
+| Development, balance | 0.50 | 51.17% | 49.42% | None | 4 | 567 |
+| Validation, reference | 0.32 | 44.67% | 45.08% | Trail | 8 | 587 |
+| Validation, balance | 0.50 | 46.67% | 46.50% | Trail | 8 | 587 |
+
+Full weight moved the sweep to Engine. Half weight accounts for Shield that never blocks a hit. It passed development. [Trial two and all limits were frozen](https://github.com/makscee/games/issues/77#issuecomment-7711040093) before one paired validation. Trail still led all nine on validation, closest against Pivot at 51.50%. Engine gained 0.98 points overall on validation, with a seed-clustered 95% interval from −0.44 to +2.41. The change did not establish a reliable improvement.
+
+The validation opening limit was five forced losses per 100. Neither trial changes the first fight. On validation, 77 shops allowed a win, 15 allowed at best a draw and 8 forced a loss. On development those counts were 71, 25 and 4. All 20,000 shop checks in each block passed. Scouting gained 2.40 points per 100 validation fights (95% interval 1.91–2.89). No retry, acceptance or change to the playable pilots.
+
+Development used 410001–410600 and shops 420001–440000. Validation used 510001–510600 and shops 520001–540000. Each opening search used the first 100 actual opponents. All blocks are closed to tuning. Reproduce the development reports from the same reference below. The single validation pair used `--holdout` on the reference and balance commands with a separate snapshot.
+
+```sh
+d=$(mktemp -d)
+cargo run --bin chain_sim -- --round-three --save "$d/base.json" > "$d/reference.json"
+for arm in reserve balance; do
+  cargo run --bin chain_sim -- --round-three --experiment "$arm" --against "$d/base.json" > "$d/$arm.json"
+done
+cargo run --bin chain_sim -- --opening 410002
+cargo run --bin chain_sim -- --trace 410354 Rally
+```
+
+### Round four passed narrowly
+
+After [four trials](https://github.com/makscee/games/issues/70#issuecomment-7712006336), [twelve more were approved](https://github.com/makscee/games/issues/77#issuecomment-7712088447) on the same development sample. [Trial 12, Shatter, was frozen](https://github.com/makscee/games/issues/77#issuecomment-7712234101) before one paired validation. Both blocks passed the [mission limits](https://github.com/makscee/games/issues/70). The playable pilots use that version. No change to cards, mechanics, offers, draw, placement budget or scoring.
+
+| Sample | Can win / draw at best / forced loss per 100 | Scoreless starts per 6,000 | Leads all nine | Spread in points |
+|---|---:|---:|---|---:|
+| Development, prior pilots | 70 / 22 / 8 | 588 | None | 8.82 |
+| Development, Shatter | 77 / 20 / 3 | 624 | None | 10.02 |
+| Validation, prior pilots | 82 / 16 / 2 | 678 | Rampart | 12.06 |
+| Validation, Shatter | 85 / 13 / 2 | 702 | None | 12.53 |
+
+Validation passed on a tie. Rampart and Pivot split their 600 points equally. Pressure's result against Rampart improved from 43.83% to 48.50%, a paired gain of 4.67 points (seed-clustered 95% interval 0.59–8.75). It did not repeat the 50.50% development lead. The change did not establish a reliable counter cycle. On development, only 829 of 2,000 bootstrap resamples of 600 whole seeds avoided a sweep. That exploratory measure helped compare trials. It cannot predict a pass on new seeds.
+
+- After buying Spark, Ember or Scout in shop one, favor Seed, Orchard or Blacksmith. Space and Rampart keep their defensive choices. Without that investment, Garden, Pivot and Pressure save 3g for shop two after the hit. Spell avoids a second basic hit without Scout. On 71078 Pressure saved after Spark, then bought three cards.
+- Starting in shop three, Rampart, Engine and Space value Shield up to their own practice damage at one point per unit. They keep the usual 0.32 credit above it. Pressure favors Breaker even over Spark, including duplicates. From shop three its blind placement also counts potential Shield removal.
+- Pivot favors its first Wildfire with Ember after shop one, or with Breaker and at least four occupied squares. The offer itself stays unchanged.
+
+On 610393, Pressure swapped Scout + Ember at A2 with Breaker + Discharge at B1. Rampart blocked just five damage instead of eleven. The second chain drew level at 8–8 and the third turned a 10–10 draw into a 13–10 win. The same change against Trail cut damage from 23 to 20. On 610005, Engine put Monument at B2 and Orchard at B3. Reversing them let Ember fire sooner against Trail but cost 44 blocks and turned a 37–26 win into a 58–80 loss.
+
+The first 100 actual draws per block covered 3,655,348 and 3,558,004 distinct legal openings. A simpler check buys A2 → B2 → and optionally infuses B2 into A2. It groups scoring practice routes by damage, Shield, Mana and Charge. In 96 shops per block there were at least two such payoffs. This ignores future growth and cannot measure whether players spot the routes. Shatter offered straight wins on 77 and 84 draws. At least one pilot won on 61 and 73. On 610030 the rival moved Scout under Blacksmith, leaving A2 empty. On 610059 only 220 of 44,545 boards won. No pilot found that win.
+
+Both blocks passed all 20,000 shop checks and bought all 48 cards. Shatter had 715 and 720 post-opening scoreless fights of 42,000, with 3,783 and 3,614 blind Champion wins of 6,000. Scouting gained 2.63 points per 100 on development (95% interval 2.12–3.15) and 2.30 on validation (1.78–2.82).
+
+Development used 610001–610600 and shops 620001–640000. Validation used 710001–710600 and shops 720001–740000. Both are closed to tuning. Reproduce development below. The unqualified trace uses live pilots. Shatter checks all 1,000 live histories against the frozen experiment. Each row of `seed_half_points_upper_triangle` holds 45 outcomes in row order above the diagonal, in half-point units.
+
+```sh
+d=$(mktemp -d)
+cargo run --bin chain_sim -- --round-four --save "$d/base.json" > "$d/reference.json"
+for arm in growth bank guard follow breach kindle pierce sapling siege tinder sprout shatter forge temper rooted direct; do
+  cargo run --bin chain_sim -- --round-four --experiment "$arm" --against "$d/base.json" > "$d/$arm.json"
+done
+cargo run --bin chain_sim -- --opening 610059
+cargo run --bin chain_sim -- --trace 610393 Pressure
+```
+
+# Legacy 3×3 tabletop and card renderer
 
 Locked by the 4-round Council R4 for mission [games#16](https://github.com/makscee/games/issues/16).
 Visual target: the full 16:9 board and a 1:1 detail slice (links on the mission card).

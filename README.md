@@ -8,7 +8,7 @@ Previous milestones are preserved in git history:
 
 ## The tabletop
 
-Build a 3×3 formation, stack three copies for a Golden card and face the opposing board in mirrored reveal order. Press **H** for the guide, glossary, settings and a practice battle that leaves the run untouched.
+Build a route across a 4×3 board. Buy up to two cards from six with your first 6 gold. Save any unspent gold for the next shop. Each card points to the next square. Your first chain enters at A2 from the left. D1 opens in round 3 and D3 in round 5. Try to win the eighth fight against the Champion. The other seven fights count toward your record, and you always play all eight.
 
 ## Run
 
@@ -20,9 +20,36 @@ CARGO_TARGET_DIR=~/Work/cache/arena-target cargo run
 
 For faster incremental rebuilds while iterating on Rust code, add `--features fast-dev`.
 
-## Local campaigns
+## Try a chain
 
-Choose **8, 10 or 12** in the opening shop before buying. The default is 10. New runs draw fresh seeds. Use Replay seed to try another approach to the same start. To reproduce a particular game, run `cargo run --bin arena-of-ideas -- --seed 197 --rounds 10`. The online pool stays at eight rounds.
+```sh
+cargo run --bin arena-of-ideas -- --seed 28
+```
+
+1. Press **P** to see the Champion, then **Esc**. Your next ordinary rival stays hidden.
+2. Select Well and click A2, or drag it there. Choose **→** and press **Enter** to buy. Put Bolt at B2. Press **I**, pick Well then Bolt and compare with **R**. Well first gives 2 Mana and Bolt spends 1 for 3 damage. Reversing leaves A2 empty, so neither effect fires. Move that reversed fusion to A2 and Bolt skips before Well leaves 2 Mana.
+3. Cancel, then Infuse Bolt into Well. Confirm to free B2. **U** undoes a shop action until you fight. Click an owned card and another square to move or swap.
+4. Fight. **Space** pauses. Step through Oak blocking all 3 damage and Scout scoring 1. Review the same battle or continue with 6 gold and your V2 fusion.
+
+Use **G** for the guide, **C** for the searchable Codex and Practice to try changes on a copy. [Read the rules](balance/pool/rules.md) or [compare builds](balance/pool/README.md). Replay Seed repeats the offers and rivals. New Run rolls another seed. [Compare the live pilots and their playtest results](DESIGN.md#round-four-passed-narrowly).
+
+### Reproduce a session
+
+```sh
+d=$(mktemp -d)
+cargo run --bin arena-of-ideas -- --chain-walk "$d/shots" | tee "$d/walk.log"
+cargo run --bin arena-of-ideas -- --replay-log "$(awk '/^Playtest log:/{print $3}' "$d/walk.log")"
+```
+
+Use the printed temporary log with the same build. Replay checks accepted commands and timeline checksums. The walk uses seed 28. The optional `--chains` flag still works.
+
+## Legacy 3×3 tabletop
+
+Run `cargo run --bin arena-of-ideas -- --legacy` for the previous formation game, Golden cards and F9 Forge. The remaining controls and campaign experiments apply to this mode. Its six capture commands still select it automatically.
+
+### Local campaigns
+
+Choose **8, 10 or 12** in the opening shop before buying. The default is 10. New runs draw fresh seeds. Use Replay seed to try another approach to the same start. To reproduce a particular game, run `cargo run --bin arena-of-ideas -- --legacy --seed 197 --rounds 10`. The online pool stays at eight rounds.
 
 Scout the Champion before committing to a build. Point at a destination with a purchase selected to preview replacement and net cost. Drop on an occupied space to sell and replace in one move, or onto a matching card to stack. Undo reverses the replacement. Battle highlight pauses on a decisive event.
 
@@ -43,20 +70,20 @@ The last argument sets the unlock round for the experiment. Each file covers see
 
 Ten rounds gives four Tier IV shops and keeps more final shops active than twelve. Twelve gives more time for Golden upgrades. Opening losses cost a heart in roughly one in six trials. PoisonControl leads ShieldAegis by 14 points in default clears. These bot associations may reflect purchase policy and survivor selection. They do not measure enjoyment or isolate a card's strength.
 
-## Card Codex
+### Card Codex
 
 Press **B** or choose **Codex** in the shop. The Codex opens on playable cards. Press **/** to search by name or rule. The design gallery also includes cards outside the playable pool.
 
 Click a print to zoom, then move across it to tilt the portrait. Click the exposed rear card or press **G** to swap Base and Golden. Use **←** and **→** to browse and **Esc** to return. You can also right-click an offer or owned card, or click a revealed battle card.
 
-## Controls
+### Controls
 
 - Select an offer to preview placements or drag it to the board. Right-click for details. **R** rerolls, **Shift+F** freezes the shop and **C** previews the Champion.
 - **Enter** starts a battle. **Space** pauses or resumes. **→** advances one effect and **←** returns to the preceding snapshot. **S** changes speed and **K** skips to the result.
 - Hold **R** or **Tab** during battle to recall both starting formations. **L** opens the history. Select a number to jump or a row for details.
 - **F9** opens the portrait forge. **F12** saves a screenshot.
 
-## Playback checks
+### Playback checks
 
 On m4, run the workspace tests and capture a staged exchange in a temporary directory.
 
