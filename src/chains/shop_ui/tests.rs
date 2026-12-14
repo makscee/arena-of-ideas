@@ -199,6 +199,8 @@ fn drag_outside_never_sells_or_spends() {
     assert!(g.accept(a));
     let scene = g.view();
     let sell = scene.targets.iter().find(|t| t.1 == Sell).unwrap().0;
+    pointer(&mut g, &scene, Some(sell.center()), false, false);
+    assert_eq!(Preview::new(&g, g.shop_ui.hover).command, None);
     let a = pointer(&mut g, &scene, Some(sell.center()), false, true).unwrap();
     assert!(g.accept(a));
     assert_eq!(g.run.shop.gold, 3);
@@ -246,6 +248,7 @@ fn single_frame_drag_uses_press_and_release_positions_in_order() {
         input(&mut g, &mut journal, &scene, size, false, batch.iter());
         assert_eq!(g.choice, Choice::Buy(4, 4, Right));
         assert_eq!(g.run.shop.gold, 6);
+        assert!(journal.cue.is_none(), "drop must not repeat the flight");
         assert!(journal.apply(&mut g, Cancel));
     }
     crate::chains::journal::replay(&journal.path).unwrap();
@@ -263,4 +266,19 @@ fn moving_an_owned_card_does_not_offer_aim() {
     assert!(table::key_hint(&g).contains("Arrows stay attached"));
     apply(&mut g, &[Cell(11)]);
     assert_eq!(g.run.shop.board[11].unwrap().dir, Down);
+}
+
+#[test]
+fn comparing_first_offers_never_buys_or_reads_the_champion() {
+    let mut g = Game::new(28);
+    let before = g.run.shop.clone();
+    let idle = g.view();
+    g.shop_ui.hover = Some(Offer(0));
+    let bolt = g.view();
+    assert!(bolt != idle);
+    g.run.champion = [None; 12];
+    assert!(bolt == g.view());
+    g.shop_ui.hover = Some(Offer(4));
+    assert!(bolt != g.view());
+    assert_eq!(before, g.run.shop);
 }

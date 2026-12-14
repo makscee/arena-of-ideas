@@ -1,6 +1,6 @@
 //! Only accepted, in-game actions are recorded. One line per transition,
 //! including automatic advances, so playback needs no wall clock.
-use super::app::{Action, Game};
+use super::app::{Action, Choice, Game};
 use bevy::prelude::Resource;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -31,6 +31,7 @@ fn checksum(game: &Game) -> u64 {
 }
 #[derive(Resource)]
 pub struct Journal {
+    pub cue: Option<(Choice, Action)>,
     file: Option<File>,
     pub path: std::path::PathBuf,
 }
@@ -52,12 +53,18 @@ impl Journal {
         if file.is_some() {
             println!("Playtest log: {}", path.display());
         }
-        Self { file, path }
+        Self {
+            file,
+            path,
+            cue: None,
+        }
     }
     pub fn apply(&mut self, game: &mut Game, action: Action) -> bool {
+        let choice = game.choice;
         if !game.accept(action) {
             return false;
         }
+        self.cue = Some((choice, action));
         if let Some(f) = &mut self.file {
             let entry = Entry {
                 action,

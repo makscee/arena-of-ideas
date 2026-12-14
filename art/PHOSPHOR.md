@@ -2,6 +2,15 @@
 
 Accepted as the 4×3 visual baseline on 14 December 2026. Use this for future mechanics sketches. The [game design](../DESIGN.md) governs play. The replay is a visual study with sample values, incomplete effect handling and illustrative tiers.
 
+## Playable revision · games#70
+
+Maks rejected the bright playback and the loss of the earlier card treatment and animation. For the playable 4×3 game, retain the information order here and use the Blackletter tabletop finish. This section supersedes the original study’s glow, dither, square corners, header flash and dashed grid.
+
+- Keep dark paper, thin colored engraved frames, the original family ornaments and the same 48 licensed prints. The [bake script](../src/chains/render/prints.mjs) renders each at 388×248 from its source crop with continuous ink tones and edge shading. Keep the sky and shadows away from the rules.
+- Use brass for focus, a darker warm header for activation and four quiet corners per slot. Show current hit, Mana, Charge and Shield in stable positions. Keep the first-card comparison independent of the rival.
+- Animate the deal, pickup, landing, move, infusion, chain handoff, paired activation and score. Run these on the presentation clock. Seeking, review and skip must land on the same board, ignoring unfinished decoration.
+- Compare the actual window recording with engine captures. Retain the original study below for provenance.
+
 ## What a player can read
 
 A player should be able to trace a route, read the payoff and spot what to protect on either board without opening cards. The portrait helps people recognize a card they have seen before. The written rule teaches it on first sight.

@@ -1,7 +1,18 @@
 //! The same 198 × 278 Open face for offers, previews, owned cards and playback.
 use super::*;
 
-pub(super) const RULE_SIZE: f32 = 17.;
+pub(super) fn rule_size(a: Area, id: Id) -> f32 {
+    if a.3 <= 50. {
+        17.
+    } else if id.def().rule.len() > 29 {
+        18.
+    } else {
+        19.5
+    }
+}
+pub(super) fn leading(a: Area) -> LineHeight {
+    LineHeight::Px(if a.3 > 50. { 22. } else { 20. })
+}
 
 #[derive(Clone, Copy)]
 pub struct ChainCardFace {
@@ -12,31 +23,25 @@ pub struct ChainCardFace {
 
 impl ChainCardFace {
     pub fn draw(self, scene: &mut Scene, area: Area) {
+        let start = scene.items.len();
         let Area(x, y, w, _) = area;
         let c = self.card;
         let accent = ink(c.id);
-        let ivory = if self.active { INK } else { 0xfff7e6 };
-        scene.fill(area, 0x0c0b13);
-        scene.border(area, 2., accent);
+        let ivory = if self.active { 0xffe3a9 } else { TEXT };
+        scene.fill(area.inset(3.), 0x070810);
         let tall = c.value >= 1_000;
         let header = if tall { 70. } else { 42. };
         scene.fill(
-            Area(x + 2., y + 2., 194., header),
-            if self.active { GOLD } else { INK },
+            Area(x + 4., y + 4., 190., header - 4.),
+            if self.active { 0x482e18 } else { 0x090b13 },
         );
         if self.active {
-            scene.border(area.inset(-4.), 4., GOLD);
+            scene.border(area.inset(-3.), 2.5, GOLD);
         }
-        for px in [x - 1., x + 193.] {
-            for py in [y - 1., y + 273.] {
-                scene.fill(Area(px, py, 6., 6.), TEXT)
-            }
-        }
-
         // A very large chain bonus gets its own header row, never a clipped digit.
         let (field, size) = match c.value {
-            0..=99 => (Area(x + 2., y + 2., 35., 42.), 37.),
-            100..=999 => (Area(x + 2., y + 2., 35., 42.), 25.),
+            0..=99 => (Area(x + 4., y + 2., 33., 42.), 37.),
+            100..=999 => (Area(x + 4., y + 2., 33., 42.), 25.),
             _ => (Area(x + 2., y + 39., 194., 31.), 27.),
         };
         scene.items.push((
@@ -48,7 +53,7 @@ impl ChainCardFace {
                     c.value.to_string()
                 },
                 size,
-                if self.active { INK } else { accent },
+                if self.active { GOLD } else { accent },
                 true,
                 Type::Value,
             ),
@@ -64,14 +69,14 @@ impl ChainCardFace {
         }
 
         scene.items.push((
-            Area(x + 2., y + 2. + header, 194., 166. - header),
+            Area(x + 4., y + header, 190., 114. + 42. - header),
             Item::Portrait(c.id),
         ));
-        scene.fill(Area(x + 2., y + 166.5, 194., 1.5), accent);
+        scene.items.push((area, Item::Frame(c.id)));
         let tab = Area(x + 78., y + 157., 42., 21.);
-        scene.fill(tab, 0x0c0b13);
+        scene.fill(tab, INK);
         scene.border(tab, 1.5, accent);
-        scene.center(
+        scene.serif(
             tab,
             ["", "I", "II", "III", "IV"][c.id.def().tier as usize],
             14.,
@@ -81,8 +86,9 @@ impl ChainCardFace {
         let line = |top, height| Area(x + 10., y + top, w - 20., height);
         if let Some(donor) = c.donor {
             let mark = Area(x + 8., y + header + 8., 64., 22.);
-            scene.fill(mark, GOLD);
-            scene.center(mark, "FUSED", 14., INK);
+            scene.fill(mark, INK);
+            scene.border(mark, 1., GOLD);
+            scene.center(mark, "FUSED", 14., GOLD);
             scene
                 .items
                 .push((line(179., 46.), Item::Rule(c.id, c.value)));
@@ -95,6 +101,9 @@ impl ChainCardFace {
                 .items
                 .push((line(179., 92.), Item::Rule(c.id, c.value)));
         }
+        scene
+            .faces
+            .push((start..scene.items.len(), area, self.active));
     }
 }
 

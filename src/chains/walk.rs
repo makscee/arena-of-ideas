@@ -81,6 +81,8 @@ pub fn drive(
     mut g: ResMut<Game>,
     mut log: ResMut<Journal>,
     mut window: Single<&mut Window>,
+    time: Res<Time>,
+    motion: Res<super::render::Motion>,
 ) {
     assert!(
         walk.started.elapsed().as_secs() < 60,
@@ -117,7 +119,9 @@ pub fn drive(
         perform(&mut g, &mut log, input, name);
         return;
     }
-    if walk.frames < if walk.step == 0 { 36 } else { 10 } {
+    if time.elapsed_secs() < motion.until + 0.04
+        || walk.frames < if walk.step == 0 { 36 } else { 10 }
+    {
         return;
     }
     if !name.is_empty() {

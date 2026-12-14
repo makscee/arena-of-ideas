@@ -11,7 +11,9 @@ impl Preview {
         let r = run(g);
         let cmd = match (g.choice, hover) {
             (Choice::Owned(a), Some(Action::Cell(b))) if a != b => Some(Command::Move(a, b)),
-            (Choice::Owned(a), Some(Action::Sell)) => Some(Command::Sell(a)),
+            (Choice::Owned(a), Some(Action::Sell)) if g.shop_ui.drag.is_none() => {
+                Some(Command::Sell(a))
+            }
             (Choice::Offer(slot), Some(Action::Cell(at))) => Some(Command::Buy {
                 slot,
                 at,
@@ -175,9 +177,65 @@ pub(super) fn draw(g: &Game, s: &mut Scene, p: &Preview) {
     let r = run(g);
     let end = p.timeline.end()[0];
     let row = |y| Area(1070., y, 592., 32.);
-    s.fill(Area(1052., 700., 622., 278.), PANEL);
+    s.panel(Area(1052., 700., 622., 278.));
+    if g.choice == Choice::Idle
+        && r.shop.board.iter().all(Option::is_none)
+        && let Some(Action::Offer(slot)) = g.focus.or(g.shop_ui.hover)
+        && let Some(id) = r.shop.offers[slot]
+        && let Some((shop, timeline)) = r.preview(Command::Buy {
+            slot,
+            at: 4,
+            dir: Direction::Right,
+        })
+    {
+        // A sample, never a purchase. Keep the actual board and monetary balance untouched.
+        let sample = Preview {
+            shop,
+            timeline,
+            command: None,
+        };
+        let result = sample.timeline.end()[0];
+        s.title(
+            Area(1064., 717., 596., 55.),
+            format!("{} at A2", id.def().name),
+            32.,
+            ink(id),
+        );
+        s.serif(
+            Area(1064., 775., 596., 36.),
+            "First card alone   ·   Empty rival",
+            18.,
+            MUTED,
+        );
+        s.serif(
+            Area(1064., 819., 596., 48.),
+            format!(
+                "{} damage     {} Mana     {} Charge     {} Shield",
+                result.score, result.mana, result.charge, result.shield
+            ),
+            21.,
+            TEXT,
+        );
+        s.divider(1080., 885., 566.);
+        let missed = sample.skipped();
+        s.serif(
+            Area(1068., 900., 590., 54.),
+            missed.first().map_or(
+                "Try another offer to compare. No gold spent.",
+                String::as_str,
+            ),
+            18.,
+            if missed.is_empty() { MUTED } else { ROSE },
+        );
+        return;
+    }
     s.text(row(712.), p.effect(g), 20., GOLD);
-    s.text(row(750.), "AFTER SHOP END   /   EMPTY RIVAL", 16., MUTED);
+    s.text(
+        row(750.),
+        "After shop effects   ·   Against an empty board",
+        18.,
+        MUTED,
+    );
     s.text(
         row(782.),
         format!(
@@ -195,6 +253,7 @@ pub(super) fn draw(g: &Game, s: &mut Scene, p: &Preview) {
             TEXT,
         );
     }
+    s.divider(1070., 920., 586.);
     let focus = match p.command {
         Some(Command::Buy { at, .. }) => Some(at),
         Some(Command::Infuse { receiver, .. }) => Some(receiver),

@@ -115,15 +115,25 @@ fn header(s: &mut Scene, x: f32, name: &str, side: Side, i: usize, label: String
     let color = [BLUE, ROSE][i];
     s.title(Area(x, 2., 180., 50.), name, 38., color);
     s.fill(Area(x + 195., 12., 2., 28.), LINE);
-    s.text(
-        Area(x + 216., 0., 618., 52.),
-        format!(
-            "{} hit     {} Mana     {} Charge     {} Shield",
-            side.damage, side.mana, side.charge, side.shield
-        ),
-        20.,
-        TEXT,
-    );
+    for (j, (value, name, tint)) in [
+        (side.damage, "Hit", ROSE),
+        (side.mana, "Mana", BLUE),
+        (side.charge, "Charge", GOLD),
+        (side.shield, "Shield", GREEN),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let left = x + 202. + j as f32 * 158.;
+        s.diamond(left + 12., 26., 4., if value > 0 { tint } else { LINE });
+        s.serif(
+            Area(left + 24., 2., 128., 46.),
+            format!("{value}  {name}"),
+            if value > 999 { 16. } else { 20. },
+            if value > 0 { tint } else { MUTED },
+        );
+    }
+    s.fill(Area(x, 49., 834., 1.), 0x53432f);
     s.text(Area(x, 48., 628., 50.), label, 17., color);
 }
 
@@ -165,7 +175,7 @@ fn rail(s: &mut Scene, g: &Game, t: &Timeline) {
     let end = p.cursor == t.ticks.len();
     let state = t.at(p.cursor);
     let area = |y, h| Area(890., y, 140., h);
-    s.fill(Area(884., 0., 152., 983.), PANEL);
+    s.rail();
     s.center(
         area(12., 32.),
         format!("ROUND {} / 8", g.run.round),
@@ -205,7 +215,7 @@ fn rail(s: &mut Scene, g: &Game, t: &Timeline) {
         MUTED,
     );
     let totals = pair(state.map(|s| s.score));
-    s.center(
+    s.serif(
         area(145., 62.),
         &totals,
         match totals.chars().count() {
@@ -215,7 +225,7 @@ fn rail(s: &mut Scene, g: &Game, t: &Timeline) {
         },
         TEXT,
     );
-    s.fill(area(218., 2.), LINE);
+    s.divider(894., 218., 132.);
     s.center(area(232., 30.), "RAW HIT", 17., GOLD);
     let raw = pair(tick.map_or([0, 0], log::raw));
     let size = if raw.chars().count() > 8 { 17. } else { 22. };
