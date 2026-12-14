@@ -1,0 +1,253 @@
+use super::{preview::Preview, *};
+use Action::{Shop as Ui, *};
+use Control::*;
+use Direction::*;
+use Id::*;
+
+fn apply(g: &mut Game, actions: &[Action]) {
+    for &a in actions {
+        let scene = g.view();
+        for (area, target) in &scene.targets {
+            assert_eq!(scene.hit(area.center()), Some(*target));
+            assert!(
+                area.0 >= 0.
+                    && area.1 >= 0.
+                    && area.0 + area.2 <= 1920.
+                    && area.1 + area.3 <= 1080.
+            );
+        }
+        assert!(scene.has(a), "{a:?}");
+        assert!(g.accept(a));
+    }
+}
+#[test]
+fn reverse_off_route_then_move_to_entry() {
+    let mut g = Game::new(28);
+    apply(
+        &mut g,
+        &[
+            Offer(4),
+            Cell(4),
+            Confirm,
+            Offer(0),
+            Cell(5),
+            Confirm,
+            Infuse,
+            Cell(4),
+            Cell(5),
+        ],
+    );
+    let check = |g: &Game, damage, mana, route| {
+        let p = Preview::new(g, None);
+        assert_eq!(p.route(1), route);
+        let side = p.timeline.end()[0];
+        assert_eq!((side.score, side.mana), (damage, mana));
+    };
+    check(&g, 3, 1, "A2  ·  gap B2");
+    apply(&mut g, &[Reverse]);
+    check(&g, 0, 0, "A2 empty");
+    apply(&mut g, &[Confirm, Cell(5), Cell(4)]);
+    check(&g, 0, 2, "A2  ·  gap B2");
+    assert_eq!(
+        Preview::new(&g, None).skipped(),
+        ["#1   A2 Bolt skipped · needs 1 Mana"]
+    );
+    apply(&mut g, &[Undo, Undo]);
+    assert!(g.run.shop.infuse && plain(&g.run.shop, 4) && plain(&g.run.shop, 5));
+}
+
+#[test]
+fn shop_end_is_separate_from_buy_and_sale_growth() {
+    let mut g = Game::new(28);
+    g.run.shop.board[0] = Some(Card::new(Blacksmith, Down));
+    g.run.shop.board[4] = Some(Card::new(Spark, Right));
+    g.run.shop.offers[0] = Some(Sculptor);
+    let initial = g.run.shop.clone();
+    for (slot, id) in [(0, Sculptor), (3, Teacher)] {
+        apply(&mut g, &[Offer(slot), Cell(8)]);
+        let p = Preview::new(&g, None);
+        assert_eq!(p.shop.board[8].unwrap().id, id);
+        assert_eq!(g.run.shop, initial);
+        apply(&mut g, &[Confirm]);
+        assert_eq!(g.run.shop, p.shop);
+        if id == Teacher {
+            apply(&mut g, &[Cell(8)]);
+            let sale = Preview::new(&g, Some(Sell));
+            assert!(sale.effect(&g).contains("A2 now V3"));
+            apply(&mut g, &[Sell]);
+            assert_eq!(g.run.shop, sale.shop);
+        } else {
+            assert_eq!(p.shop.board[4].unwrap().dir, Down);
+        }
+        let p = Preview::new(&g, None);
+        assert_eq!(g.run.shop.board[4].unwrap().value, 3);
+        assert_eq!(p.growth(), ["A2 V3 → 4"]);
+        assert_eq!(p.timeline.end()[0].score, 4);
+        if id == Teacher {
+            apply(&mut g, &[Undo]);
+        }
+        apply(&mut g, &[Undo]);
+        assert_eq!(initial, g.run.shop);
+    }
+}
+#[test]
+fn panel_isolation_focus_return_and_copied_history() {
+    let mut g = Game::new(28);
+    apply(
+        &mut g,
+        &[Offer(0), Cell(4), Confirm, Offer(4), Cell(5), Aim(Left)],
+    );
+    let pending = g.choice;
+    for panel in [
+        Panel::Guide,
+        Panel::Codex,
+        Panel::Inspect,
+        Panel::Settings,
+        Panel::Routes,
+    ] {
+        g.focus = Some(Confirm);
+        apply(&mut g, &[Ui(Open(panel))]);
+        for a in [Undo, Peek, Fight, Confirm, Cell(2), Ui(Practice)] {
+            assert!(!g.accept(a));
+        }
+        assert!(g.accept(Cancel));
+        assert_eq!(g.focus, Some(Confirm));
+        assert_eq!(g.choice, pending);
+    }
+    apply(&mut g, &[Cancel, Ui(Practice), Undo]);
+    assert!(!g.accept(Fight));
+    assert_eq!(run(&g).shop.gold, 6);
+    apply(&mut g, &[Offer(5), Cell(1), Confirm, Ui(Leave)]);
+    assert_eq!(g.run.shop.gold, 3);
+    apply(&mut g, &[Undo]);
+    assert_eq!(g.run.shop, super::Shop::first(28));
+}
+
+#[test]
+fn full_board_and_branch_order_are_model_driven() {
+    let mut g = Game::new(28);
+    g.run.round = 5;
+    g.run.shop.board = [Some(Card::new(Spark, Right)); 12];
+    g.run.shop.board[4] = Some(Card::new(Fork, Up));
+    g.run.shop.board[5] = Some(Card::new(Spark, Left));
+    assert!(!g.view().has(Offer(4)) && !g.accept(Offer(4)));
+    let p = Preview::new(&g, None);
+    assert_eq!(p.visits(1), [4, 0, 5, 1, 2, 3]);
+    assert_eq!(p.route(2), "D1  ·  edge");
+    assert_eq!(p.route(3), "D3  ·  edge");
+    apply(
+        &mut g,
+        &[
+            Infuse,
+            Cell(4),
+            Cell(5),
+            Confirm,
+            Offer(4),
+            Cell(5),
+            Confirm,
+        ],
+    );
+    assert!(!g.view().has(Offer(0)));
+    apply(
+        &mut g,
+        &[Cell(4), Sell, Offer(0), Cell(4), Aim(Left), Confirm],
+    );
+    assert_eq!(g.run.shop.board[4].unwrap().dir, Left);
+}
+#[test]
+fn cancel_or_undo_at_every_stage() {
+    let mut g = Game::new(28);
+    g.run.shop.gold = 12;
+    apply(
+        &mut g,
+        &[Offer(4), Cell(4), Confirm, Offer(0), Cell(5), Confirm],
+    );
+    let initial = g.run.shop.clone();
+    for choice in [
+        Choice::Offer(2),
+        Choice::Buy(2, 7, Left),
+        Choice::Owned(4),
+        Choice::Infuse,
+        Choice::Receiver(4),
+        Choice::Pair(4, 5),
+    ] {
+        g.choice = choice;
+        apply(&mut g, &[Cancel]);
+        assert_eq!(g.run.shop, initial);
+        g.choice = choice;
+        apply(&mut g, &[Undo]);
+        assert_eq!(g.choice, Choice::Idle);
+        assert_eq!(g.run.shop.gold, 9);
+        apply(&mut g, &[Offer(0), Cell(5), Confirm]);
+        assert_eq!(g.run.shop, initial);
+    }
+}
+#[test]
+fn drag_outside_never_sells_or_spends() {
+    let mut g = Game::new(28);
+    let scene = g.view();
+    let a = pointer(&mut g, &scene, Some(offer_area(4).center()), true, false).unwrap();
+    assert!(g.accept(a));
+    let scene = g.view();
+    let a = pointer(&mut g, &scene, Some(Vec2::ZERO), false, true).unwrap();
+    assert!(g.accept(a));
+    assert!(g.shop_ui.invalid);
+    assert_eq!(g.run.shop, super::Shop::first(28));
+    apply(&mut g, &[Cell(4), Confirm]);
+    let scene = g.view();
+    let a = pointer(&mut g, &scene, Some(square(false, 4).center()), true, false).unwrap();
+    assert!(g.accept(a));
+    let scene = g.view();
+    let sell = scene.targets.iter().find(|t| t.1 == Sell).unwrap().0;
+    let a = pointer(&mut g, &scene, Some(sell.center()), false, true).unwrap();
+    assert!(g.accept(a));
+    assert_eq!(g.run.shop.gold, 3);
+    assert_eq!(g.run.shop.board[4].unwrap().id, Well);
+}
+
+#[test]
+fn single_frame_drag_uses_press_and_release_positions_in_order() {
+    use bevy::{
+        input::{ButtonState, mouse::MouseButtonInput},
+        prelude::{Entity, MouseButton},
+        window::{CursorMoved, WindowEvent},
+    };
+    let mut g = Game::new(28);
+    let mut journal = crate::chains::journal::Journal::new(28);
+    let window = Entity::PLACEHOLDER;
+    let moved = |position| {
+        WindowEvent::CursorMoved(CursorMoved {
+            position,
+            window,
+            delta: None,
+        })
+    };
+    let button = |state| {
+        WindowEvent::MouseButtonInput(MouseButtonInput {
+            state,
+            button: MouseButton::Left,
+            window,
+        })
+    };
+    for size in [
+        Vec2::new(960., 540.),
+        Vec2::new(640., 360.),
+        Vec2::new(1440., 900.),
+    ] {
+        let scale = (size / DESIGN).min_element();
+        let pos = |a: Area| (a.center() - DESIGN / 2.) * scale + size / 2.;
+        let batch = [
+            moved(pos(offer_area(4))),
+            button(ButtonState::Pressed),
+            moved(pos(square(false, 4))),
+            button(ButtonState::Released),
+        ];
+        let scene = g.view();
+        input(&mut g, &mut journal, &scene, size, false, batch.iter());
+        assert_eq!(g.choice, Choice::Buy(4, 4, Right));
+        assert_eq!(g.run.shop.gold, 6);
+        assert!(journal.apply(&mut g, Cancel));
+    }
+    crate::chains::journal::replay(&journal.path).unwrap();
+    std::fs::remove_file(journal.path).unwrap();
+}
