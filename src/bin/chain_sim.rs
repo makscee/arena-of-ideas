@@ -201,9 +201,27 @@ enum Experiment {
     Shield,
     Opening,
     Combined,
+    Reserve,
+    Balance,
 }
 
 impl Experiment {
+    fn block(self) -> Block {
+        match self {
+            Self::Reserve | Self::Balance => Block::Third,
+            _ => Block::Second,
+        }
+    }
+
+    fn shield_weight(self, policy: Policy, round: u8) -> Option<f64> {
+        // Once a second chain opens, unspent Shield can absorb later hits.
+        match self {
+            Self::Reserve if policy == Policy::Engine && round >= 3 => Some(1.0),
+            Self::Balance if policy == Policy::Engine && round >= 3 => Some(0.5),
+            _ => None,
+        }
+    }
+
     fn priority(self, policy: Policy, round: u8, id: Id, board: &Board) -> f64 {
         let has = |id| board.iter().flatten().any(|c| c.has(id));
         match self {
@@ -275,10 +293,14 @@ fn turn(run: &Run, policy: Policy, plan: Plan) -> Vec<Command> {
             *offer = None;
         }
     }
-    let turn = pilot_turn_with_priority(&shop, run.seed, policy, run.round, |id, board| {
-        plan.experiment
-            .map_or(0., |e| e.priority(policy, run.round, id, board))
-    });
+    let weight = plan
+        .experiment
+        .and_then(|e| e.shield_weight(policy, run.round));
+    let turn =
+        pilot_turn_with_preferences(&shop, run.seed, policy, run.round, weight, |id, board| {
+            plan.experiment
+                .map_or(0., |e| e.priority(policy, run.round, id, board))
+        });
     commands.extend(turn.commands);
     commands
 }
@@ -742,6 +764,7 @@ fn third_round_ranges_are_disjoint() {
 const HELP: &str =
     "chain_sim [--save FILE | --against FILE] [--trial] [--mana] [--fresh | --round-three] [--holdout]
 chain_sim --fresh --experiment rampart|shield|opening|combined --against FILE
+chain_sim --round-three --experiment reserve|balance --against FILE
 chain_sim --opening SEED [--trial] [--mana] [--experiment NAME]
 chain_sim --trace SEED POLICY [--trial] [--mana] [--experiment NAME]
 Default: development 81001..81600, opening shops 50001..70000.
@@ -788,6 +811,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Some("shield") => Experiment::Shield,
                     Some("opening") => Experiment::Opening,
                     Some("combined") => Experiment::Combined,
+                    Some("reserve") => Experiment::Reserve,
+                    Some("balance") => Experiment::Balance,
                     _ => return Err(HELP.into()),
                 });
             }
@@ -807,11 +832,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if save.is_some() && (against.is_some() || mana) {
         return Err(HELP.into());
     }
-    if experiment.is_some()
+    if let Some(e) = experiment
         && (mana
             || trial
             || save.is_some()
-            || (one.is_none() && trace.is_none() && (block != Block::Second || against.is_none())))
+            || (one.is_none() && trace.is_none() && (block != e.block() || against.is_none())))
     {
         return Err(HELP.into());
     }

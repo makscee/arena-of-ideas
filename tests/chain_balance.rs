@@ -239,6 +239,8 @@ fn fresh_experiments_require_an_unambiguous_comparison() {
     for args in [
         &["--fresh", "--experiment", "combined"][..],
         &["--fresh", "--round-three"],
+        &["--fresh", "--experiment", "balance", "--against", "unused"],
+        &["--round-three", "--experiment", "reserve"],
         &["--round-three", "--fresh"],
         &["--round-three", "--trial"],
         &[
@@ -298,4 +300,34 @@ fn third_round_reference() {
     assert_eq!(forced, [410041, 410050, 410065, 410069]);
     assert_eq!(report["openings"]["forced_ok"], true);
     assert_eq!(report["robin"]["ok"], false);
+}
+
+#[test]
+#[ignore = "round-three paired development comparison, no validation seeds"]
+fn engine_reserve_preserves_openings_and_breaks_the_sweep() {
+    let path = std::env::temp_dir().join(format!("engine-reference-{}.json", std::process::id()));
+    let file = path.to_str().unwrap();
+    let reference = sim(&["--round-three", "--save", file]);
+    let candidate = sim(&[
+        "--round-three",
+        "--experiment",
+        "balance",
+        "--against",
+        file,
+    ]);
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(candidate["openings"], reference["openings"]);
+    assert_eq!(candidate["shops"], reference["shops"]);
+    let live = &candidate["regenerated"];
+    assert_eq!(live["rounds"][0], reference["regenerated"]["rounds"][0]);
+    assert_eq!(candidate["paired"]["changed_draws"][0], 0);
+    assert_eq!(candidate["paired"]["changed_draws"][1], 0);
+    assert_eq!(candidate["robin"]["ok"], true);
+    let matrix = &candidate["robin"]["matrix_pct"];
+    for (a, b) in [(7, 3), (3, 9), (9, 7)] {
+        assert!(matrix[a][b].as_f64().unwrap() > 50.);
+    }
+    assert_eq!(live["stalls_ok"], true);
+    assert_eq!(live["champion"]["blind_win_ok"], true);
+    assert_eq!(live["champion"]["lift_ok"], true);
 }
