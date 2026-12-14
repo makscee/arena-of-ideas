@@ -186,8 +186,9 @@ pub fn launch(seed: u64, window: Option<(u32, u32)>, capture: Option<PathBuf>) {
     .insert_resource(Game::new(seed))
     .insert_resource(Journal::new(seed))
     .init_resource::<DisplayState>()
+    .init_resource::<Motion>()
     .add_systems(Startup, setup)
-    .add_systems(Update, draw);
+    .add_systems(Update, (draw, animate).chain());
     if let Some(dir) = capture {
         app.insert_resource(Walk::new(dir, Vec2::new(w as f32, h as f32)))
             .add_systems(Update, super::walk::drive.before(draw));
@@ -293,14 +294,22 @@ fn draw(
     window: Single<&Window>,
     mut ui_scale: ResMut<UiScale>,
     art: Res<Art>,
+    animation: (Res<Time>, ResMut<Motion>, ResMut<Journal>),
 ) {
+    let (time, mut motion, mut journal) = animation;
     let size = window.size();
     if size.min_element() <= 0. {
         return;
     }
     let mut scene = game.view();
     scene.highlight(game.shop_ui.hover.or(display.hover), game.focus);
-    if display.scene == scene && display.size == size {
+    let cue = journal.cue.take();
+    if let Some((choice, action)) = cue {
+        motion.begin(time.elapsed_secs(), &game, choice, action);
+    } else if display.root.is_none() {
+        motion.begin(time.elapsed_secs(), &game, Choice::Idle, Action::Continue);
+    }
+    if cue.is_none() && display.scene == scene && display.size == size {
         return;
     }
     if let Some(root) = display.root {
@@ -308,7 +317,7 @@ fn draw(
     }
     ui_scale.0 = scale(size);
     let offset = (size / ui_scale.0 - DESIGN) * 0.5;
-    display.root = Some(scene.spawn(&mut commands, &art, offset));
+    display.root = Some(scene.spawn(&mut commands, &art, offset, &motion));
     display.scene = scene;
     display.size = size;
 }
@@ -399,6 +408,7 @@ mod tests {
         app.insert_resource(Game::new(28))
             .insert_resource(Journal::new(28))
             .init_resource::<DisplayState>()
+            .init_resource::<Motion>()
             .init_resource::<Time>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()

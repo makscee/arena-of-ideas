@@ -50,6 +50,14 @@ pub(crate) fn input<'a>(
         if let Some(a) = action
             && journal.apply(g, a)
         {
+            // The drag ghost already travelled with the pointer. A release
+            // should land here, not start a second flight from the shop.
+            if let WindowEvent::MouseButtonInput(b) = event
+                && !b.state.is_pressed()
+                && matches!(a, Action::Cell(_))
+            {
+                journal.cue = None;
+            }
             updated = Some(g.view());
         }
     }

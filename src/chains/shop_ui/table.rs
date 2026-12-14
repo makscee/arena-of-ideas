@@ -22,20 +22,16 @@ pub fn view(g: &Game, s: &mut Scene) {
         g.focus.or(g.shop_ui.hover)
     };
     let p = Preview::new(g, if g.peek { None } else { hover });
-    s.text(
-        Area(34., 14., 342., 60.),
-        if practice {
-            "PRACTICE COPY"
-        } else {
-            "YOUR BOARD"
-        },
-        26.,
+    s.heading(
+        34.,
+        834.,
+        if practice { "Practice" } else { "Your Board" },
         if practice { GREEN } else { TEXT },
     );
-    s.text(
-        Area(366., 14., 500., 60.),
+    s.serif(
+        Area(34., 66., 620., 30.),
         format!(
-            "Seed {}    ·    {}W  {}D  {}L",
+            "Seed {}     ·     {}W   {}D   {}L",
             r.seed, r.record[0], r.record[1], r.record[2]
         ),
         17.,
@@ -48,25 +44,24 @@ pub fn view(g: &Game, s: &mut Scene) {
         None,
         r.round,
     );
-    s.fill(Area(884., 0., 152., 1000.), PANEL);
-    s.center(
-        Area(884., 28., 152., 42.),
-        format!("SHOP {} / 8", r.round),
-        19.,
-        MUTED,
+    s.rail();
+    s.divider(903., 157., 114.);
+    s.divider(903., 468., 114.);
+    s.serif(
+        Area(884., 19., 152., 42.),
+        format!("Round {} / 8", r.round),
+        21.,
+        TEXT,
     );
-    s.center(
-        Area(884., 86., 152., 64.),
-        format!("{}g", shop.gold),
-        42.,
-        GOLD,
-    );
+    s.serif(Area(884., 59., 152., 32.), "GOLD", 16., MUTED);
+    s.serif(Area(884., 85., 152., 60.), shop.gold.to_string(), 39., GOLD);
     if g.peek {
-        s.text(
-            Area(1052., 14., 750., 60.),
-            "CHAMPION   /   Round 8",
-            25.,
-            GOLD,
+        s.heading(1052., 834., "Champion", GOLD);
+        s.serif(
+            Area(1052., 66., 620., 30.),
+            "Final fight   ·   Round 8",
+            17.,
+            MUTED,
         );
         board(s, true, &r.champion, None, 8);
         s.button(rail(210.), "Close", Action::Close, true, true);
@@ -137,11 +132,11 @@ pub fn view(g: &Game, s: &mut Scene) {
         g.choice == Idle && !practice,
         true,
     );
-    s.text(Area(1052., 14., 420., 60.), "MARKET", 26., TEXT);
-    s.text(
-        Area(1478., 14., 410., 60.),
+    s.heading(1052., 834., "Merchant", TEXT);
+    s.serif(
+        Area(1052., 65., 834., 30.),
         format!(
-            "Tiers through {}    ·    {}g per card",
+            "Tier {} unlocked    ·    {} gold per card",
             ["I", "II", "III", "IV"][usize::from((r.round - 1) / 2)],
             if r.round < 5 { "3" } else { "3–4" }
         ),
@@ -178,24 +173,19 @@ pub fn view(g: &Game, s: &mut Scene) {
                 offer: true,
             }
             .draw(s, a);
+            s.price(a, id.price(), shop.gold >= id.price());
             if g.choice == Idle && available(shop, i) {
                 s.targets.push((a, Action::Offer(i)));
             }
             if matches!(g.choice,Offer(j)|Buy(j,_,_) if i==j) {
                 s.border(a.inset(-4.), 3., GOLD);
             }
-            let tag = Area(a.0 + 123., a.1 + 48., 68., 30.);
-            s.fill(tag, INK);
-            s.center(
-                tag,
-                format!("{}g", id.price()),
-                18.,
-                if shop.gold >= id.price() { GOLD } else { MUTED },
-            );
         } else {
             slot(s, a, "Bought", false);
         }
     }
+    s.divider(1690., 100., 196.);
+    s.divider(1690., 681., 196.);
     guidance(g, s);
     preview::draw(g, s, &p);
     s.button(
@@ -245,11 +235,22 @@ pub fn view(g: &Game, s: &mut Scene) {
                 },
                 coord(j)
             ),
+            (Owned(_), Some(Action::Sell)) => "Release, then click Sell".into(),
             _ => "Invalid drop".into(),
         };
-        s.fill(a, INK);
-        s.border(a, 2., GOLD);
-        s.center(a, label, 18., TEXT);
+        let card = match g.choice {
+            Offer(i) => shop.offers[i].map(|id| Card::new(id, Direction::Right)),
+            Owned(i) => shop.board[i],
+            _ => None,
+        };
+        if let Some(card) = card {
+            let ghost = Area(a.0, a.1, 218., 84.);
+            let y = ghost.1.min(990.);
+            s.panel(Area(a.0, y, 218., 84.));
+            s.border(Area(a.0, y, 218., 84.), 2., ink(card.id));
+            s.title(Area(a.0, y + 3., 218., 42.), card.id.def().name, 26., TEXT);
+            s.serif(Area(a.0, y + 41., 218., 35.), label, 17., GOLD);
+        }
     }
 }
 
@@ -312,7 +313,7 @@ fn guidance(g: &Game, s: &mut Scene) {
         }
         Owned(_) if g.shop_ui.invalid => (
             "Invalid drop",
-            "Choose another square to move or swap. Nothing changed.",
+            "Drop onto a square to move. Click Sell for gold. Nothing changed.",
         ),
         Idle if !shop.board.contains(&None) => (
             "Board full",
@@ -328,7 +329,7 @@ fn guidance(g: &Game, s: &mut Scene) {
         ),
         Idle if shop.board.iter().all(Option::is_none) => (
             "Start at A2",
-            "Pick or drag an offer to A2. Aim at the next square, then confirm. Look for damage or a way to power it.",
+            "Click or drag a card to A2. Aim at the next square and confirm.",
         ),
         Idle if can_fuse(shop) => (
             "Try Infuse",
@@ -375,14 +376,14 @@ fn guidance(g: &Game, s: &mut Scene) {
         ),
         Pair(..) => unreachable!(),
     };
-    s.text(
+    s.serif(
         area(106., 60.),
         title,
         21.,
         if g.shop_ui.invalid { ROSE } else { GOLD },
     );
     if !g.shop_ui.hide_hints || g.choice != Idle {
-        s.text(area(177., 194.), hint, 18., TEXT);
+        s.text(area(163., 198.), hint, 19., TEXT);
     }
     if let Buy(_, _, d) = g.choice {
         for (dir, dx, dy) in [
@@ -407,21 +408,29 @@ fn guidance(g: &Game, s: &mut Scene) {
             7 => "Tier IV open\nOne in the opening offers",
             _ => "Final fight\nBeat the Champion to win the crown.",
         };
-        s.text(area(400., 120.), unlock, 17., BLUE);
+        s.divider(1690., 382., 196.);
+        s.text(area(400., 120.), unlock, 18., BLUE);
         if !g.shop_ui.hide_markers {
             s.text(
-                area(560., 90.),
+                area(542., 112.),
                 "Route marks\n1.2 = chain 1\nstep 2",
                 17.,
                 MUTED,
             );
         }
     }
-    if !matches!(g.choice, Buy(..)) && g.shop_ui.practice.is_none() {
+    if matches!(g.choice, Buy(..)) {
+        s.text(
+            area(767., 115.),
+            "Check the forecast before you spend gold.",
+            18.,
+            MUTED,
+        );
+    } else if g.shop_ui.practice.is_none() && !g.shop_ui.hide_hints {
         s.text(
             area(790., 130.),
-            "Practice lets you try this shop on a copy. Exit to discard.",
-            17.,
+            "Try a move in Practice. Exit to discard it.",
+            18.,
             MUTED,
         );
     }

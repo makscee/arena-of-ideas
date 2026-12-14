@@ -1,5 +1,9 @@
 # Portrait art workflow
 
+## Directional chains · games#70
+
+The 48 directional cards use the source claims in [SOURCES.md](SOURCES.md) and the [playable revision](PHOSPHOR.md) of the tabletop study. Rebuild with `node src/chains/render/prints.mjs` from the repository root using Node and FFmpeg. Inspect a full shop and a crowded battle at native scale and in the recorded window. Keep engraved midtones, the original trim and animation through UI migrations. Bright paper, a blanket glow or motion lost in a rewrite are regressions. Do not edit the older 3×3 recipe set for these cards.
+
 ## Approved 50-card pool · one print per card
 
 For [games#64](https://github.com/makscee/games/issues/64), this section supersedes the six-option stages below. Maks kept Berserker and Pale Rider, rejected the first Time Spiral concept and chose the Strasbourg clock with winding stairs. Both parts of the name have to read in the art. The longer process below remains available for an individual redesign.

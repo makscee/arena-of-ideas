@@ -25,7 +25,7 @@ fn one_print_per_card() {
         let mut reader = decoder.read_info().unwrap();
         let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
         let frame = reader.next_frame(&mut pixels).unwrap();
-        assert_eq!((frame.width, frame.height), (194, 124));
+        assert_eq!((frame.width, frame.height), (388, 248));
         assert!(images.insert(pixels), "{id:?}");
     }
 }
@@ -60,6 +60,9 @@ fn all_ordered_faces_fit() {
     let mut fonts = Assets::<Font>::default();
     let mut load = |path| fonts.add(Font::try_from_bytes(std::fs::read(path).unwrap()).unwrap());
     let art = Art {
+        sky: default(),
+        frames: default(),
+        serif: load("assets/fonts/PTSerif-Bold.ttf"),
         title: load("assets/fonts/UnifrakturCook-Bold.ttf"),
         value: load("assets/chains/Jersey10-Regular.ttf"),
         rule: load("assets/chains/BarlowSemiCondensed-Medium.ttf"),
@@ -133,6 +136,13 @@ fn all_ordered_faces_fit() {
                         value,
                         dir: Direction::Left,
                     };
+                    if donor.id == receiver.id {
+                        let a = Area(0., 0., 178., 92.);
+                        let font = art.font(Type::Rule, face::rule_size(a, card.id));
+                        assert!(
+                            measure(a, &face::rule(card.id, value), font, face::leading(a)) <= 4
+                        );
+                    }
                     let mut scene = Scene::default();
                     ChainCardFace {
                         card,
@@ -153,14 +163,14 @@ fn all_ordered_faces_fit() {
                             Item::Rule(id, v) => {
                                 effects.push(id);
                                 assert_eq!(v, value);
-                                let font = art.font(Type::Rule, face::RULE_SIZE);
+                                let font = art.font(Type::Rule, face::rule_size(a, card.id));
                                 assert!(font.font_size * scale >= 11.);
                                 assert!(
-                                    measure(a, &face::rule(id, v), font, Type::Rule.leading()) <= 2
+                                    measure(a, &face::rule(id, v), font, face::leading(a)) <= 2
                                 );
                             }
                             Item::Portrait(id) => portraits.push(id),
-                            Item::Fill(_) => {}
+                            Item::Fill(_) | Item::Frame(_) | Item::Plaque(..) | Item::Inlay(_) => {}
                         }
                     }
                     assert!(fused);
