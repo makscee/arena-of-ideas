@@ -242,6 +242,15 @@ fn fresh_experiments_require_an_unambiguous_comparison() {
         &["--fresh", "--experiment", "balance", "--against", "unused"],
         &["--round-three", "--experiment", "reserve"],
         &["--round-three", "--fresh"],
+        &["--round-three", "--round-four"],
+        &["--round-four", "--mana"],
+        &[
+            "--round-four",
+            "--experiment",
+            "balance",
+            "--against",
+            "unused",
+        ],
         &["--round-three", "--trial"],
         &[
             "--round-three",
@@ -330,4 +339,36 @@ fn engine_reserve_preserves_openings_and_breaks_the_sweep() {
     assert_eq!(live["stalls_ok"], true);
     assert_eq!(live["champion"]["blind_win_ok"], true);
     assert_eq!(live["champion"]["lift_ok"], true);
+}
+
+#[test]
+#[ignore = "fourth round, development only"]
+fn fourth_round_reference() {
+    let report = sim(&["--round-four"]);
+    assert_eq!(report["regenerated"]["rounds"][0]["zero_zero"], 588);
+    assert_eq!(report["robin"]["ahead_in_every_matchup"], json!([]));
+    assert_eq!(report["openings"]["forced"].as_array().unwrap().len(), 8);
+    assert_eq!(report["openings"]["mixed"], 51);
+    assert_eq!(report["first"], 610001);
+    assert_eq!(report["shops"]["first"], 620001);
+    assert_eq!(report["robin"]["duels"], 27000);
+    assert_eq!(
+        report["openings"]["seed_wdl"].as_array().unwrap().len(),
+        100
+    );
+}
+
+#[test]
+fn straight_openings_collapse_equivalent_paths() {
+    let walk = sim(&["--opening", "28"]);
+    let straight = &walk["straight"];
+    assert_eq!(straight["best_result"], 2);
+    let paths = straight["scoring_routes"].as_array().unwrap();
+    // Both Well then Bolt and the same two lines fused give 3 with 1 Mana.
+    let hits: Vec<_> = paths
+        .iter()
+        .filter(|v| v[0] == json!([3, 0, 1, 0]))
+        .collect();
+    assert_eq!(hits.len(), 1);
+    assert!(paths.iter().all(|v| v[0][0].as_u64().unwrap() > 0));
 }

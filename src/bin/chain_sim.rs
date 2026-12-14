@@ -123,6 +123,58 @@ fn enumerate(shop: &Shop, mut visit: impl FnMut(&Shop)) {
         }
     }
 }
+// A reproducible accessibility proxy, not a model of what a person will spot.
+// Take the straight entry and optionally Infuse B2 into A2. Deduplicate by
+// immediate practice payoff, ignoring names, future growth and empty moves.
+fn straight_routes(shop: &Shop, rival: Board) -> Value {
+    let mut effects = BTreeMap::new();
+    let mut best = 2;
+    let mut example = Value::Null;
+    for a in 0..6 {
+        let buy = |slot, at| Buy {
+            slot,
+            at,
+            dir: Direction::Right,
+        };
+        let one = shop.changed(buy(a, 4)).unwrap();
+        for b in 0..6 {
+            if a == b {
+                continue;
+            }
+            let pair = one.changed(buy(b, 5)).unwrap();
+            let fused = pair
+                .changed(Infuse {
+                    receiver: 4,
+                    donor: 5,
+                })
+                .unwrap();
+            for s in [&pair, &fused] {
+                let board = s.fight_board().unwrap();
+                let practice = duel([board, EMPTY], 1).end()[0];
+                let key = [
+                    practice.score,
+                    practice.shield,
+                    practice.mana,
+                    practice.charge,
+                ];
+                if practice.score > 0 {
+                    effects.entry(key).or_insert_with(|| layout(board));
+                }
+                let actual = duel([board, rival], 1).end();
+                if example.is_null() || result(actual) < best {
+                    best = result(actual);
+                    example = json!({"board":layout(board),"score":actual.map(|x|x.score)});
+                }
+            }
+        }
+    }
+    let routes: Vec<_> = effects
+        .into_iter()
+        .map(|(effect, board)| json!([effect, board]))
+        .collect();
+    json!({"scoring_routes":routes,"best_result":best,"example":example})
+}
+
 fn opening(seed: u64, rival: Board) -> Value {
     let shop = Shop::first(seed);
     let mut wdl = [0usize; 3];
@@ -149,7 +201,7 @@ fn opening(seed: u64, rival: Board) -> Value {
     });
     let h = ghost(ghost_index(seed, 1));
     json!({"seed":seed,"offers":offers(seed,1),"draw":[h.seed,format!("{:?}",h.policy)],
-        "rival":layout(rival),"wdl":wdl,"boards":wdl.iter().sum::<usize>(),
+        "straight":straight_routes(&shop,rival),"rival":layout(rival),"wdl":wdl,"boards":wdl.iter().sum::<usize>(),
         "forced":best.0<0,"best":line,"loss":loss})
 }
 
@@ -203,11 +255,14 @@ enum Experiment {
     Combined,
     Reserve,
     Balance,
+    Growth,
+    Bank,
 }
 
 impl Experiment {
     fn block(self) -> Block {
         match self {
+            Self::Growth | Self::Bank => Block::Fourth,
             Self::Reserve | Self::Balance => Block::Third,
             _ => Block::Second,
         }
@@ -225,6 +280,28 @@ impl Experiment {
     fn priority(self, policy: Policy, round: u8, id: Id, board: &Board) -> f64 {
         let has = |id| board.iter().flatten().any(|c| c.has(id));
         match self {
+            // After securing a scalable first hit, invest in another turn
+            // of damage. Preserve the Shield pilots' defensive openings.
+            Self::Growth | Self::Bank
+                if round == 1
+                    && !matches!(policy, Policy::Rampart | Policy::Space)
+                    && [Spark, Ember, Scout].into_iter().any(has)
+                    && matches!(id, Seed | Blacksmith | Orchard) =>
+            {
+                15.
+            }
+            // With a hit secured, bank 3g for three choices next shop
+            // instead of filling the growth slot with a second basic hit.
+            Self::Bank
+                if round == 1
+                    && [Spark, Ember, Scout].into_iter().any(has)
+                    && (matches!(policy, Policy::Garden | Policy::Pivot | Policy::Pressure)
+                        || policy == Policy::Spell
+                            && !has(Scout)
+                            && matches!(id, Ember | Spark | Flint)) =>
+            {
+                -100.
+            }
             // Let the Shield build collect Charge from blocks before buying
             // another offensive card. Never seek a duplicate aura.
             Self::Rampart | Self::Combined
@@ -460,6 +537,8 @@ struct Outcomes {
     blind: [f64; N],
     scout: [f64; N],
     robin: [f64; N],
+    #[serde(default)]
+    matchups: Option<[[f64; N]; N]>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -551,7 +630,25 @@ fn compare(now: &[Sample], before: &[Sample]) -> Value {
             })
         })
         .collect::<Vec<_>>();
-    json!({"blind_by_plan":by_plan,"blind":deltas(|o|o.blind),"scouted":deltas(|o|o.scout),
+    // Older saved samples have only plan totals. Do not invent their pair scores.
+    let matchups = before
+        .iter()
+        .all(|s| s.outcomes.matchups.is_some())
+        .then(|| {
+            (0..N)
+                .map(|i| {
+                    (0..N)
+                        .map(|j| {
+                            interval(now.iter().zip(before).map(|(a, b)| {
+                                a.outcomes.matchups.as_ref().unwrap()[i][j]
+                                    - b.outcomes.matchups.as_ref().unwrap()[i][j]
+                            }))
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        });
+    json!({"matchups":matchups,"blind_by_plan":by_plan,"blind":deltas(|o|o.blind),"scouted":deltas(|o|o.scout),
         "rounds":(0..8).map(|r|interval(now.iter().zip(before).map(|(a,b)|
             avg(a.outcomes.games.map(|g|g[r]))-avg(b.outcomes.games.map(|g|g[r]))))).collect::<Vec<_>>(),
         "robin":(0..N).map(|i|interval(now.iter().zip(before).map(|(a,b)|a.outcomes.robin[i]-b.outcomes.robin[i]))).collect::<Vec<_>>()})
@@ -566,8 +663,8 @@ struct Robin {
     seen: usize,
 }
 impl Robin {
-    fn add(&mut self, seed: u64, players: &[[PilotRound; 8]; N]) -> [f64; N] {
-        let mut points_by_plan = [0.; N];
+    fn add(&mut self, seed: u64, players: &[[PilotRound; 8]; N]) -> Outcomes {
+        let mut matrix = [[0.; N]; N];
         if (5..=8).any(|r| offers(seed, r).iter().any(|id| id.def().tier == 4)) {
             self.seen += 1;
         }
@@ -584,8 +681,8 @@ impl Robin {
                 let x = points(end);
                 self.matrix[i][j] += x;
                 self.matrix[j][i] += 1. - x;
-                points_by_plan[i] += x;
-                points_by_plan[j] += 1. - x;
+                matrix[i][j] = x;
+                matrix[j][i] = 1. - x;
                 for s in end {
                     self.scores.push(s.score);
                     if self.peak.is_none_or(|peak| s.score > peak.0) {
@@ -594,7 +691,11 @@ impl Robin {
                 }
             }
         }
-        points_by_plan.map(|p| p / (N - 1) as f64)
+        Outcomes {
+            robin: matrix.map(|row| row.iter().sum::<f64>() / (N - 1) as f64),
+            matchups: Some(matrix),
+            ..Default::default()
+        }
     }
     fn report(&mut self, samples: &[Sample]) -> Value {
         let n = samples.len() as f64;
@@ -722,7 +823,17 @@ fn openings(samples: &[Sample]) -> Value {
         .filter(|v| v["wdl"][0] != 0 && v["wdl"][2] != 0)
         .count();
     let summary: Vec<_> = rows.iter().map(|v| json!([v["seed"], v["wdl"]])).collect();
-    json!({"forced":forced,"forced_ok":forced.len()<=5,"danger":danger,"mixed":mixed,"seed_wdl":summary})
+    let routes: Vec<_> = rows
+        .iter()
+        .zip(samples)
+        .map(|(v, s)| {
+            json!({
+                "seed":s.seed,"offers":s.offers[0],"rival":v["rival"],"straight":v["straight"],
+                "pilot_points":s.outcomes.games.map(|g|g[0])
+            })
+        })
+        .collect();
+    json!({"routes":routes,"forced":forced,"forced_ok":forced.len()<=5,"danger":danger,"mixed":mixed,"seed_wdl":summary})
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -730,6 +841,7 @@ enum Block {
     Original,
     Second,
     Third,
+    Fourth,
 }
 
 impl Block {
@@ -739,6 +851,8 @@ impl Block {
             (Self::Original, true) => (91001, 100001),
             (Self::Second, false) => (210001, 220001),
             (Self::Second, true) => (310001, 320001),
+            (Self::Fourth, false) => (610001, 620001),
+            (Self::Fourth, true) => (710001, 720001),
             (Self::Third, false) => (410001, 420001),
             (Self::Third, true) => (510001, 520001),
         }
@@ -746,12 +860,14 @@ impl Block {
 }
 
 #[test]
-fn third_round_ranges_are_disjoint() {
+fn all_round_ranges_are_disjoint() {
     // Check bounds only. Do not generate any validation offers here.
     assert_eq!(Block::Third.starts(false), (410001, 420001));
     assert_eq!(Block::Third.starts(true), (510001, 520001));
+    assert_eq!(Block::Fourth.starts(false), (610001, 620001));
+    assert_eq!(Block::Fourth.starts(true), (710001, 720001));
     let mut ranges = Vec::new();
-    for block in [Block::Original, Block::Second, Block::Third] {
+    for block in [Block::Original, Block::Second, Block::Third, Block::Fourth] {
         for holdout in [false, true] {
             let (games, shops) = block.starts(holdout);
             ranges.extend([games..games + 600, shops..shops + 20000]);
@@ -762,9 +878,10 @@ fn third_round_ranges_are_disjoint() {
 }
 
 const HELP: &str =
-    "chain_sim [--save FILE | --against FILE] [--trial] [--mana] [--fresh | --round-three] [--holdout]
+    "chain_sim [--save FILE | --against FILE] [--trial] [--mana] [--fresh | --round-three | --round-four] [--holdout]
 chain_sim --fresh --experiment rampart|shield|opening|combined --against FILE
 chain_sim --round-three --experiment reserve|balance --against FILE
+chain_sim --round-four --experiment growth|bank --against FILE
 chain_sim --opening SEED [--trial] [--mana] [--experiment NAME]
 chain_sim --trace SEED POLICY [--trial] [--mana] [--experiment NAME]
 Default: development 81001..81600, opening shops 50001..70000.
@@ -775,9 +892,11 @@ Fixed boards are diagnostic only. Regenerated draws determine acceptance.
 Use --fresh --save FILE as the reference for --fresh --experiment NAME --against FILE.
 --fresh selects round two: 210001..210600, opening shops 220001..240000.
 --round-three selects 410001..410600, opening shops 420001..440000.
+--round-four selects 610001..610600, opening shops 620001..640000.
 --holdout switches BOTH samples to validation. Only after candidate freeze.
 With --fresh that means 310001..310600 and 320001..340000.
 With --round-three that means 510001..510600 and 520001..540000.
+With --round-four that means 710001..710600 and 720001..740000.
 All reports are JSON. Arrays use policies in the printed order, W/D/L,
 and rounds 1..8. Intervals cluster by seed. Round 8 uses standard pilot
 moves, Champion arms each add 18 attempts before shop-end effects.";
@@ -812,11 +931,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Some("opening") => Experiment::Opening,
                     Some("combined") => Experiment::Combined,
                     Some("reserve") => Experiment::Reserve,
+                    Some("bank") => Experiment::Bank,
+                    Some("growth") => Experiment::Growth,
                     Some("balance") => Experiment::Balance,
                     _ => return Err(HELP.into()),
                 });
             }
             "--fresh" if block == Block::Original => block = Block::Second,
+            "--round-four" if block == Block::Original => block = Block::Fourth,
             "--round-three" if block == Block::Original => block = Block::Third,
             "--holdout" => holdout = true,
             "--help" => {
@@ -826,7 +948,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => return Err(HELP.into()),
         }
     }
-    if block == Block::Third && (trial || mana) {
+    if matches!(block, Block::Third | Block::Fourth) && (trial || mana) {
         return Err(HELP.into());
     }
     if save.is_some() && (against.is_some() || mana) {
@@ -909,10 +1031,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             draws,
             offers: std::array::from_fn(|r| offers(seed, r as u8 + 1)),
             rivals: std::array::from_fn(|r| pool[draws[r]][r]),
-            outcomes: Outcomes {
-                robin: robin.add(seed, &players),
-                ..Default::default()
-            },
+            outcomes: robin.add(seed, &players),
         };
         if let Some(base) = &baseline {
             let old = &base[(seed - first) as usize];
