@@ -274,7 +274,7 @@ impl Turn {
             self.play(cmd);
         }
     }
-    fn buy(&mut self, policy: Policy, round: u8) {
+    fn buy(&mut self, policy: Policy, round: u8, priority: impl Fn(Id, &Board) -> f64) {
         loop {
             let value = |n, b: &Board| policy.value(n, b, round);
             let mut choice = None;
@@ -283,7 +283,7 @@ impl Turn {
                 let Some(id) = id.filter(|id| id.price() <= self.shop.gold) else {
                     continue;
                 };
-                let x = value(id, &self.shop.board);
+                let x = value(id, &self.shop.board) + priority(id, &self.shop.board);
                 if x > best || (choice.is_none() && x == best) {
                     best = x;
                     choice = Some((slot, id));
@@ -353,11 +353,23 @@ pub struct PilotRound {
     pub board: Board,
 }
 pub fn pilot_turn(shop: &Shop, seed: u64, policy: Policy, round: u8) -> PilotRound {
+    pilot_turn_with_priority(shop, seed, policy, round, |_, _| 0.)
+}
+
+/// Test a purchase preference without changing the sale, fusion or placement
+/// heuristics. The adjustment sees only the offered card and our own board.
+pub fn pilot_turn_with_priority(
+    shop: &Shop,
+    seed: u64,
+    policy: Policy,
+    round: u8,
+    priority: impl Fn(Id, &Board) -> f64,
+) -> PilotRound {
     let mut turn = Turn {
         shop: shop.clone(),
         commands: vec![],
     };
-    turn.buy(policy, round);
+    turn.buy(policy, round, priority);
     if policy == Garden {
         turn.garden();
     }

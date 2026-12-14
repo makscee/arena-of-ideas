@@ -194,11 +194,52 @@ fn guarantees(first: u64) -> Value {
     json!({"first":first,"shops":20000,"missing_scoring_pair":missing,"broken":broken})
 }
 
-// A candidate lives only here. Let Spell secure its first Well before
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Experiment {
+    Rampart,
+    Shield,
+    Opening,
+    Combined,
+}
+
+impl Experiment {
+    fn priority(self, policy: Policy, round: u8, id: Id, board: &Board) -> f64 {
+        let has = |id| board.iter().flatten().any(|c| c.has(id));
+        match self {
+            // Let the Shield build collect Charge from blocks before buying
+            // another offensive card. Never seek a duplicate aura.
+            Self::Rampart | Self::Combined
+                if policy == Policy::Rampart
+                    && (3..=6).contains(&round)
+                    && id == SunMirror
+                    && !has(SunMirror) =>
+            {
+                6.
+            }
+            // Give Engine a direct answer to Shield, without displacing
+            // the first Well or its supported Charge spender.
+            Self::Shield if policy == Policy::Engine && id == Breaker && !has(Breaker) => 6.,
+            // Spend one opening purchase on growth or a generator when
+            // offered. Keep the second decision with the individual pilot.
+            Self::Opening | Self::Combined
+                if round == 1
+                    && board.iter().all(Option::is_none)
+                    && matches!(id, Seed | Orchard | Well | Dynamo) =>
+            {
+                25.
+            }
+            _ => 0.,
+        }
+    }
+}
+
+// The separate Mana diagnostic lets Spell secure its first Well before
 // ranking other purchases, and decline unsupported spenders. Filtering is
 // advice to the pilot only: the Run below sees the full, original shop.
 #[derive(Clone, Copy, Default)]
 struct Plan {
+    experiment: Option<Experiment>,
     trial: bool,
     mana: bool,
     pass: Option<Id>,
@@ -234,7 +275,11 @@ fn turn(run: &Run, policy: Policy, plan: Plan) -> Vec<Command> {
             *offer = None;
         }
     }
-    commands.extend(pilot_turn(&shop, run.seed, policy, run.round).commands);
+    let turn = pilot_turn_with_priority(&shop, run.seed, policy, run.round, |id, board| {
+        plan.experiment
+            .map_or(0., |e| e.priority(policy, run.round, id, board))
+    });
+    commands.extend(turn.commands);
     commands
 }
 
@@ -295,7 +340,9 @@ fn rivals(plan: Plan) -> Vec<[Board; 8]> {
     (0..GHOST_COUNT)
         .map(|i| {
             let h = ghost(i);
-            if (plan.mana && h.policy == Policy::Spell) || (plan.trial && h.policy == Policy::Pivot)
+            if plan.experiment.is_some()
+                || (plan.mana && h.policy == Policy::Spell)
+                || (plan.trial && h.policy == Policy::Pivot)
             {
                 play(h.seed, h.policy, plan, &mut Actions::default()).map(|r| r.board)
             } else {
@@ -656,14 +703,17 @@ fn openings(samples: &[Sample]) -> Value {
     json!({"forced":forced,"forced_ok":forced.len()<=5,"danger":danger,"mixed":mixed,"seed_wdl":summary})
 }
 
-const HELP: &str = "chain_sim [--save FILE | --against FILE] [--trial] [--mana] [--fresh] [--holdout]
-chain_sim --opening SEED [--trial] [--mana]
-chain_sim --trace SEED POLICY [--trial] [--mana]
+const HELP: &str =
+    "chain_sim [--save FILE | --against FILE] [--trial] [--mana] [--fresh] [--holdout]
+chain_sim --fresh --experiment rampart|shield|opening|combined --against FILE
+chain_sim --opening SEED [--trial] [--mana] [--experiment NAME]
+chain_sim --trace SEED POLICY [--trial] [--mana] [--experiment NAME]
 Default: development 81001..81600, opening shops 50001..70000.
 1. Run --trial --save FILE for the frozen rescue baseline. Keep that JSON outside the repo.
 2. Run --against FILE for production, or add --trial --mana to try
    Spell securing Well and declining unsupported spenders in this binary.
 Fixed boards are diagnostic only. Regenerated draws determine acceptance.
+Use --fresh --save FILE as the reference for --fresh --experiment NAME --against FILE.
 --fresh selects round two: 210001..210600, opening shops 220001..240000.
 --holdout switches BOTH samples to validation. Only after candidate freeze.
 With --fresh that means 310001..310600 and 320001..340000.
@@ -674,6 +724,7 @@ moves, Champion arms each add 18 attempts before shop-end effects.";
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let (mut trial, mut mana, mut holdout) = (false, false, false);
+    let mut experiment = None;
     let mut fresh = false;
     let (mut save, mut against, mut one) = (None, None, None);
     let mut trace = None;
@@ -693,6 +744,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--trial" => trial = true,
             "--mana" => mana = true,
+            "--experiment" if experiment.is_none() => {
+                experiment = Some(match args.next().as_deref() {
+                    Some("rampart") => Experiment::Rampart,
+                    Some("shield") => Experiment::Shield,
+                    Some("opening") => Experiment::Opening,
+                    Some("combined") => Experiment::Combined,
+                    _ => return Err(HELP.into()),
+                });
+            }
             "--fresh" => fresh = true,
             "--holdout" => holdout = true,
             "--help" => {
@@ -705,7 +765,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if save.is_some() && (against.is_some() || mana) {
         return Err(HELP.into());
     }
+    if experiment.is_some()
+        && (mana
+            || trial
+            || save.is_some()
+            || (one.is_none() && trace.is_none() && (!fresh || against.is_none())))
+    {
+        return Err(HELP.into());
+    }
     let plan = Plan {
+        experiment,
         trial,
         mana,
         pass: None,
@@ -734,7 +803,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if fresh || holdout || save.is_some() || against.is_some() {
             return Err(HELP.into());
         }
-        let b = if mana || trial {
+        let b = if mana || trial || experiment.is_some() {
             rivals(plan)[ghost_index(seed, 1)][0]
         } else {
             opponent(seed, 1)
@@ -807,6 +876,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut report = json!({"first":first,"seeds":600,"trial":trial,"mana":mana,"policies":POLICIES.map(|p|format!("{p:?}")),
         "shops":guarantees(shops),"openings":openings(&live.samples),"regenerated":live.report(),
         "robin":robin.report(&live.samples),"actions":actions,"unbought":missing,"shopping":probes.report()});
+    if let Some(e) = experiment {
+        report["experiment"] = json!(e);
+    }
     if let Some(base) = baseline {
         report["fixed"] = fixed.report();
         report["paired"] = json!({"changed_draws":changed_draws,"player_only":compare(&fixed.samples,&base),

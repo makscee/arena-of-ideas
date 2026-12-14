@@ -25,18 +25,38 @@ Each report separates 27,000 final-board duels from 48,000 campaign fights. Fixe
 
 Pivot fell from 64.25% to 54.79% on development. The candidate spans 42.99–55.66% on development and 42.98–57.49% on validation. Two limits were missed. Rampart leads every matchup in both blocks, and 6 of 100 validation openings lose under every legal play against a limit of 5. These are pilot results. They do not measure human play or enjoyment.
 
-### Proposed second round (on hold)
+### Round two stopped on development
 
-Keep this candidate as the reference. The first budget is spent. Leave both original blocks closed to tuning. Before any new trial, reserve these separate inputs and keep the original [acceptance limits](https://github.com/makscee/games/issues/70) on each block.
+The four approved purchase trials against `016418260` all missed the rule against leading every matchup. The playable pilots stay frozen. No second-round validation was run. The two original blocks are closed to tuning.
 
 | Purpose | Campaigns and final boards | Exhaustive first fights | Opening shops |
 |---|---|---|---|
 | Development | 210001–210600 | 210001–210100 | 220001–240000 |
 | Sealed validation | 310001–310600 | 310001–310100 | 320001–340000 |
 
-1. Add explicit block selection and verify default reports still reproduce. Pair each change with this reference on identical offers and ghost draws. Run all ten policies, fixed and regenerated opponents, and the original scouting comparison.
-2. Propose at most four trials on development. First test one change to Rampart’s midgame priorities, then one to a challenger’s Shield response. Separately test a round-one purchase priority only if the exhaustive losses identify a common cause. Reserve the last trial for combining successful changes. Never select opponents by player or seed.
-3. Freeze the smallest passing change and its criteria before opening validation once. Stop on a miss or exhausted budget. Repeat affected native runs and two new ones, then return both results for acceptance.
+| First-shop and midgame changes | Forced losses per 100 | Final spread (points) | Ahead in all nine |
+|---|---:|---:|---|
+| Reference | 10 | 10.76 | Trail |
+| Rampart prioritizes its first Sun Mirror in shops 3–6 | 10 | 9.56 | Trail |
+| Engine prioritizes its first Breaker | 10 | 10.88 | Trail |
+| All pilots prefer Seed, Orchard, Well or Dynamo for the first buy | 2 | 14.42 | Rampart |
+| Opening plus Sun Mirror | 2 | 13.16 | Rampart |
+
+Sun Mirror narrowed the spread. Engine’s result against Rampart fell from 46.75% to 45.92%, so the combination excludes that change. The opening preference gave up immediate damage for growth or resources. It also raised opening 0–0 fights from 560 to 1,061 of 6,000. On 210057 all 33,409 legal boards drew. On 210056 and 210075 even the best play still lost 2–3.
+
+In the combination, Rampart scored 57.06% overall and led Trail at 52.25%. Post-opening stalls were 950/42,000. Blind Champion wins were 3,722/6,000. Scouting gained 2.75 points per 100 fights (seed-clustered 95% interval 2.20–3.30). All cards sold and all 20,000 shop checks passed. These are development results only.
+
+Reproduce the paired reports with the same frozen reference. The simulator adjusts only offer rankings and replays purchases against the original shop. Fixed opponents isolate player changes. The [mission limits](https://github.com/makscee/games/issues/70) apply to regenerated histories.
+
+```sh
+d=$(mktemp -d)
+cargo run --bin chain_sim -- --fresh --save "$d/base.json" > "$d/reference.json"
+for arm in rampart shield opening combined; do
+  cargo run --bin chain_sim -- --fresh --experiment "$arm" --against "$d/base.json" > "$d/$arm.json"
+done
+cargo run --bin chain_sim -- --opening 210044 --experiment combined
+cargo run --bin chain_sim -- --trace 210349 Rampart --experiment combined
+```
 
 # Legacy 3×3 tabletop and card renderer
 

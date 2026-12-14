@@ -233,3 +233,37 @@ fn fresh_development_reference() {
     assert_eq!(report["openings"]["forced_ok"], false);
     assert_eq!(report["robin"]["ok"], false);
 }
+
+#[test]
+fn fresh_experiments_require_an_unambiguous_comparison() {
+    for args in [
+        &["--fresh", "--experiment", "combined"][..],
+        &["--trial", "--experiment", "opening", "--opening", "210044"],
+        &["--fresh", "--opening", "210044"],
+        &["--experiment", "unknown", "--trace", "210349", "Rampart"],
+        &["--experiment", "shield", "--against", "unused"],
+    ] {
+        let out = Process::new(env!("CARGO_BIN_EXE_chain_sim"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("--experiment"));
+    }
+}
+
+#[test]
+fn opening_preference_changes_the_purchase_but_not_the_draw() {
+    let base = sim(&["--opening", "210044"]);
+    let alt = sim(&["--opening", "210044", "--experiment", "combined"]);
+    assert_eq!(base["offers"], alt["offers"]);
+    assert_eq!(base["draw"], alt["draw"]);
+    assert_eq!(base["draw"], json!([71028, "Spell"]));
+    assert_eq!(base["best"]["score"], json!([2, 4]));
+    assert_eq!(alt["best"]["score"], json!([2, 1]));
+    assert_eq!(alt["wdl"], json!([36, 1852, 31521]));
+    // An opening with only draws also passes the forced-loss limit.
+    let draw = sim(&["--opening", "210057", "--experiment", "combined"]);
+    assert_eq!(draw["wdl"], json!([0, 33409, 0]));
+    assert_eq!(draw["forced"], false);
+}
