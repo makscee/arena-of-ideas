@@ -143,11 +143,7 @@ impl Id {
         if self.def().tier > 2 { 4 } else { 3 }
     }
     pub fn playable(self) -> bool {
-        use Id::*;
-        matches!(
-            self,
-            Well | Bolt | Teacher | Dynamo | Barrier | Scout | Fork | Weaver | Curse
-        )
+        true
     }
 }
 
@@ -196,6 +192,10 @@ pub enum Direction {
     Left,
 }
 impl Direction {
+    pub const ALL: [Self; 4] = [Self::Up, Self::Right, Self::Down, Self::Left];
+    pub fn clockwise(self) -> Self {
+        Self::ALL[(self as usize + 1) % 4]
+    }
     pub fn step(self, cell: usize) -> Option<usize> {
         match self {
             Self::Up => cell.checked_sub(4),
@@ -233,6 +233,9 @@ impl Card {
     }
     pub fn lines(self) -> impl Iterator<Item = Id> {
         std::iter::once(self.id).chain(self.donor)
+    }
+    pub fn has(self, id: Id) -> bool {
+        self.id == id || self.donor == Some(id)
     }
     pub fn fuse(self, donor: Self) -> Option<Self> {
         (self.donor.is_none() && donor.donor.is_none()).then_some(Self {

@@ -19,7 +19,12 @@ pub(crate) fn steps() -> Vec<(Input, &'static str)> {
 }
 pub(crate) fn check(g: &Game, name: &str) {
     match name {
-        "fight" => assert!(g.run.battle.is_some()),
+        "fight" => {
+            let mut rival = [None; 12];
+            rival[4] = Some(Card::new(Id::Scout, Direction::Right));
+            rival[5] = Some(Card::new(Id::Oak, Direction::Right));
+            assert_eq!(g.run.battle.as_ref().unwrap().initial[1].board, rival);
+        }
         "paused" => assert!(g.playback.paused),
         "tick" | "history" => {
             assert_eq!(g.playback.cursor, 1);
@@ -30,7 +35,12 @@ pub(crate) fn check(g: &Game, name: &str) {
         "verdict" | "result" => {
             let t = g.run.battle.as_ref().unwrap();
             assert_eq!(g.playback.cursor, t.ticks.len());
-            assert_eq!((t.end()[0].score, t.end()[0].mana), (3, 1));
+            let [you, rival] = t.end();
+            assert_eq!((you.score, you.mana, you.blocked), (0, 1, 0));
+            assert_eq!(
+                (rival.score, rival.mana, rival.blocked, rival.shield),
+                (1, 1, 3, 3)
+            );
         }
         _ => {}
     }
