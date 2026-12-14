@@ -183,6 +183,38 @@ pub fn offers(seed: u64, round: u8) -> [Id; 6] {
     result
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Offer {
+    pub id: Id,
+    pub dir: Direction,
+}
+
+fn splitmix64(mut x: u64) -> u64 {
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
+    x ^ (x >> 31)
+}
+
+/// Deterministic, bias-free pre-rolled cardinal directions for the six shop offers.
+/// Each `(seed, round, slot)` uses its own SplitMix64 counter lane; taking the top
+/// two bits splits `2^64` evenly into 4 directions with zero modulo bias.
+pub fn offer_dirs(seed: u64, round: u8) -> [Direction; 6] {
+    std::array::from_fn(|slot| {
+        let lane = (u64::from(round) << 4) | (slot as u64 + 1);
+        let mixed = splitmix64(seed.wrapping_add(lane.wrapping_mul(0x9e3779b97f4a7c15)));
+        Direction::ALL[(mixed >> 62) as usize]
+    })
+}
+
+pub fn shop_offers(seed: u64, round: u8) -> [Offer; 6] {
+    let ids = offers(seed, round);
+    let dirs = offer_dirs(seed, round);
+    std::array::from_fn(|i| Offer {
+        id: ids[i],
+        dir: dirs[i],
+    })
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Direction {
     Up,

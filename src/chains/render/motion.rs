@@ -79,7 +79,7 @@ pub(crate) struct Moving {
 
 #[derive(Resource, Default)]
 pub(crate) struct Motion {
-    start: f32,
+    pub(crate) start: f32,
     faces: Vec<(Area, Beat)>,
     notes: Vec<(Vec2, String, u32)>,
     trails: Vec<(Vec2, Vec2, u32)>,
@@ -108,7 +108,6 @@ impl Motion {
                 self.slide(cell(i), cell(j));
                 self.slide(cell(j), cell(i));
             }
-            (Choice::Buy(_, i, _), Confirm) => self.faces.push((cell(i), Beat::Stamp)),
             (Choice::Pair(i, j), Confirm) => {
                 self.faces.push((cell(i), Beat::Stamp));
                 self.trails.push((cell(j).center(), cell(i).center(), GOLD));

@@ -64,9 +64,7 @@ impl ChainCardFace {
             if c.id == Id::SunMirror { 24. } else { 26. },
             ivory,
         );
-        if !self.offer {
-            arrow(scene, x + 178.5, y + 23., c.dir, ivory);
-        }
+        arrow(scene, x + 178.5, y + 23., c.dir, ivory);
 
         scene.items.push((
             Area(x + 4., y + header, 190., 114. + 42. - header),

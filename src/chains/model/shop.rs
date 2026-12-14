@@ -5,7 +5,7 @@ use Id::*;
 pub struct Shop {
     pub board: Board,
     pub gold: u32,
-    pub offers: [Option<Id>; 6],
+    pub offers: [Option<Offer>; 6],
     pub infuse: bool,
 }
 
@@ -14,7 +14,7 @@ impl Shop {
         Self {
             board: [None; 12],
             gold: 6,
-            offers: offers(seed, 1).map(Some),
+            offers: shop_offers(seed, 1).map(Some),
             infuse: true,
         }
     }
@@ -23,7 +23,7 @@ impl Shop {
         let mut next = Self {
             board: self.board,
             gold: self.gold.checked_add(6)?,
-            offers: offers(seed, round).map(Some),
+            offers: shop_offers(seed, round).map(Some),
             infuse: true,
         };
         next.start()?;
@@ -66,14 +66,14 @@ impl Shop {
         let mut s = self.clone();
         let b = &mut s.board;
         match cmd {
-            Command::Buy { slot, at, dir } => {
-                let id = s.offers.get_mut(slot)?.take()?;
+            Command::Buy { slot, at } => {
+                let offer = s.offers.get_mut(slot)?.take()?;
                 if b.get(at)?.is_some() {
                     return None;
                 }
-                s.gold = s.gold.checked_sub(id.price())?;
-                b[at] = Some(Card::new(id, dir));
-                if id == Sculptor
+                s.gold = s.gold.checked_sub(offer.id.price())?;
+                b[at] = Some(Card::new(offer.id, offer.dir));
+                if offer.id == Sculptor
                     && let Some(above) = at.checked_sub(4).and_then(|i| b[i].as_mut())
                 {
                     above.dir = above.dir.clockwise();

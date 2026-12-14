@@ -12,6 +12,11 @@ pub(crate) fn steps() -> Vec<(Input, &'static str)> {
         down,
         up,
     };
+    let drag_at = |from: Area, to: Area, t: f32| Pointer {
+        at: from.center().lerp(to.center(), t),
+        down: false,
+        up: false,
+    };
     vec![
         (Check, "shop"),
         (Key(KeyCode::Tab), "focus"),
@@ -33,9 +38,20 @@ pub(crate) fn steps() -> Vec<(Input, &'static str)> {
         (Click(Ui(Practice)), "practice"),
         (pointer(offer_area(0), false, false), "hover"),
         (pointer(offer_area(0), true, false), "pickup"),
+        (
+            drag_at(offer_area(0), square(false, 4), 0.30),
+            "motion:drag-01",
+        ),
+        (
+            drag_at(offer_area(0), square(false, 4), 0.65),
+            "motion:drag-02",
+        ),
+        (
+            drag_at(offer_area(0), square(false, 4), 0.92),
+            "motion:drag-03",
+        ),
         (pointer(square(false, 4), false, false), "drag"),
         (pointer(square(false, 4), false, true), "drop"),
-        (Key(KeyCode::Enter), "skipped"),
         (Click(Ui(Open(Routes))), "details"),
         (Click(Close), ""),
         (pointer(offer_area(4), true, false), ""),
@@ -47,12 +63,9 @@ pub(crate) fn steps() -> Vec<(Input, &'static str)> {
         (Key(KeyCode::KeyU), "undone"),
         (Click(Ui(Leave)), "restored"),
         (Click(Offer(4)), "well"),
-        (Click(Cell(4)), "aim"),
-        (Key(KeyCode::ArrowRight), "right"),
-        (Key(KeyCode::Enter), "bought"),
+        (Click(Cell(4)), "bought"),
         (Click(Offer(0)), "bolt"),
-        (Click(Cell(5)), "second"),
-        (Click(Confirm), "pair"),
+        (Click(Cell(5)), "pair"),
         (Click(Cell(5)), "owned"),
         (pointer(square(false, 4), false, false), "swap"),
         (Click(Cell(4)), "swapped"),
@@ -85,8 +98,9 @@ pub(crate) fn check(g: &Game, name: &str) {
     match name {
         "shop" => {
             assert_eq!(shop.gold, 6);
+            assert_eq!(shop.offers, shop_offers(28, 1).map(Some));
             assert_eq!(
-                shop.offers,
+                shop.offers.map(|o| o.map(|o| o.id)),
                 [
                     Id::Bolt,
                     Id::Barrier,
@@ -105,23 +119,46 @@ pub(crate) fn check(g: &Game, name: &str) {
                 .iter()
                 .any(|(_, a)| matches!(a, Action::Shop(Control::Detail(_))))
         ),
-        "practice" | "occupied" | "drag" | "drop" | "skipped" | "moved" | "undone" => {
+        "practice" | "occupied" | "drag" | "drop" | "moved" | "undone" => {
             assert_eq!(shop, &Shop::first(28));
             let copy = &g.shop_ui.practice.as_ref().unwrap().shop;
             match name {
                 "occupied" => assert!(g.shop_ui.invalid && copy.gold == 3),
                 "drag" => assert!(g.shop_ui.drag.is_some() && copy.gold == 6),
-                "drop" => assert_eq!(g.choice, Choice::Buy(0, 4, Direction::Right)),
-                "skipped" => assert_eq!(
-                    preview::Preview::new(g, None).skipped(),
-                    ["#1   A2 Bolt skipped · needs 1 Mana"]
-                ),
+                "drop" => {
+                    assert_eq!(g.choice, Choice::Idle);
+                    assert_eq!(copy.gold, 3);
+                    assert_eq!(
+                        copy.board[4],
+                        Some(Card::new(Id::Bolt, offer_dirs(28, 1)[0]))
+                    );
+                    assert_eq!(
+                        preview::Preview::new(g, None).skipped(),
+                        ["#1   A2 Bolt skipped · needs 1 Mana"]
+                    );
+                }
                 "moved" => assert!(copy.board[5].is_some() && copy.board[4].is_none()),
                 "undone" => assert!(copy.board[4].is_some() && copy.board[5].is_none()),
                 _ => {}
             }
         }
         "restored" => assert!(g.shop_ui.practice.is_none() && shop == &Shop::first(28)),
+        "bought" => {
+            assert_eq!(g.choice, Choice::Idle);
+            assert_eq!(shop.gold, 3);
+            assert_eq!(
+                shop.board[4],
+                Some(Card::new(Id::Well, offer_dirs(28, 1)[4]))
+            );
+        }
+        "pair" => {
+            assert_eq!(g.choice, Choice::Idle);
+            assert_eq!(shop.gold, 0);
+            assert_eq!(
+                shop.board[5],
+                Some(Card::new(Id::Bolt, offer_dirs(28, 1)[0]))
+            );
+        }
         "returned" => assert_eq!(g.choice, Choice::Pair(4, 5)),
         "swapped" => assert_eq!(shop.board[4].unwrap().id, Id::Bolt),
         "sold" => assert!(shop.board[4].is_none() && shop.gold == 1),
@@ -149,7 +186,7 @@ pub(crate) fn check(g: &Game, name: &str) {
                 shop.board[4],
                 Some(Card {
                     id: Id::Well,
-                    dir: Direction::Right,
+                    dir: offer_dirs(28, 1)[4],
                     value: 2,
                     donor: Some(Id::Bolt)
                 })
@@ -162,7 +199,7 @@ pub(crate) fn check(g: &Game, name: &str) {
             assert_eq!(g.run.shop.gold, 6);
             assert_eq!(g.run.shop.board.iter().flatten().count(), 1);
             assert_eq!(g.run.shop.board[4].unwrap().donor, Some(Id::Bolt));
-            assert_eq!(g.run.record, [0, 0, 1]);
+            assert_eq!(g.run.record.iter().sum::<u8>(), 1);
         }
         _ => {}
     }

@@ -12,10 +12,8 @@ fn opening() -> Game {
     for a in [
         Offer(4),
         Cell(4),
-        Confirm,
         Offer(0),
         Cell(5),
-        Confirm,
         Infuse,
         Cell(4),
         Cell(5),

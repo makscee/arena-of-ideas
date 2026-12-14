@@ -28,26 +28,36 @@ fn reverse_off_route_then_move_to_entry() {
         &[
             Offer(4),
             Cell(4),
-            Confirm,
             Offer(0),
             Cell(5),
-            Confirm,
             Infuse,
             Cell(4),
             Cell(5),
         ],
     );
-    let check = |g: &Game, damage, mana, route| {
+    let well_dir = offer_dirs(28, 1)[4];
+    let expected_stop = match well_dir.step(4) {
+        None => "edge".to_string(),
+        Some(c) => format!("gap {}", coord(c)),
+    };
+    let expected_route = format!("A2  ·  {expected_stop}");
+    let check = |g: &Game, damage, mana, route: &str| {
         let p = Preview::new(g, None);
         assert_eq!(p.route(1), route);
         let side = p.timeline.end()[0];
         assert_eq!((side.score, side.mana), (damage, mana));
     };
-    check(&g, 3, 1, "A2  ·  gap B2");
+    check(&g, 3, 1, &expected_route);
     apply(&mut g, &[Reverse]);
     check(&g, 0, 0, "A2 empty");
+    let bolt_dir = offer_dirs(28, 1)[0];
+    let bolt_stop = match bolt_dir.step(4) {
+        None => "edge".to_string(),
+        Some(c) => format!("gap {}", coord(c)),
+    };
+    let bolt_route = format!("A2  ·  {bolt_stop}");
     apply(&mut g, &[Confirm, Cell(5), Cell(4)]);
-    check(&g, 0, 2, "A2  ·  gap B2");
+    check(&g, 0, 2, &bolt_route);
     assert_eq!(
         Preview::new(&g, None).skipped(),
         ["#1   A2 Bolt skipped · needs 1 Mana"]
@@ -61,14 +71,17 @@ fn shop_end_is_separate_from_buy_and_sale_growth() {
     let mut g = Game::new(28);
     g.run.shop.board[0] = Some(Card::new(Blacksmith, Down));
     g.run.shop.board[4] = Some(Card::new(Spark, Right));
-    g.run.shop.offers[0] = Some(Sculptor);
+    g.run.shop.offers[0] = Some(super::Offer {
+        id: Sculptor,
+        dir: Right,
+    });
     let initial = g.run.shop.clone();
     for (slot, id) in [(0, Sculptor), (3, Teacher)] {
-        apply(&mut g, &[Offer(slot), Cell(8)]);
-        let p = Preview::new(&g, None);
+        apply(&mut g, &[Offer(slot)]);
+        let p = Preview::new(&g, Some(Cell(8)));
         assert_eq!(p.shop.board[8].unwrap().id, id);
         assert_eq!(g.run.shop, initial);
-        apply(&mut g, &[Confirm]);
+        apply(&mut g, &[Cell(8)]);
         assert_eq!(g.run.shop, p.shop);
         if id == Teacher {
             apply(&mut g, &[Cell(8)]);
@@ -95,7 +108,15 @@ fn panel_isolation_focus_return_and_copied_history() {
     let mut g = Game::new(28);
     apply(
         &mut g,
-        &[Offer(0), Cell(4), Confirm, Offer(4), Cell(5), Aim(Left)],
+        &[
+            Offer(0),
+            Cell(4),
+            Offer(4),
+            Cell(5),
+            Infuse,
+            Cell(4),
+            Cell(5),
+        ],
     );
     let pending = g.choice;
     for panel in [
@@ -114,12 +135,12 @@ fn panel_isolation_focus_return_and_copied_history() {
         assert_eq!(g.focus, Some(Confirm));
         assert_eq!(g.choice, pending);
     }
-    apply(&mut g, &[Cancel, Ui(Practice), Undo]);
+    apply(&mut g, &[Cancel, Ui(Practice), Undo, Undo]);
     assert!(!g.accept(Fight));
     assert_eq!(run(&g).shop.gold, 6);
-    apply(&mut g, &[Offer(5), Cell(1), Confirm, Ui(Leave)]);
-    assert_eq!(g.run.shop.gold, 3);
-    apply(&mut g, &[Undo]);
+    apply(&mut g, &[Offer(5), Cell(1), Ui(Leave)]);
+    assert_eq!(g.run.shop.gold, 0);
+    apply(&mut g, &[Undo, Undo]);
     assert_eq!(g.run.shop, super::Shop::first(28));
 }
 
@@ -137,35 +158,21 @@ fn full_board_and_branch_order_are_model_driven() {
     assert_eq!(p.route(3), "D3  ·  edge");
     apply(
         &mut g,
-        &[
-            Infuse,
-            Cell(4),
-            Cell(5),
-            Confirm,
-            Offer(4),
-            Cell(5),
-            Confirm,
-        ],
+        &[Infuse, Cell(4), Cell(5), Confirm, Offer(4), Cell(5)],
     );
     assert!(!g.view().has(Offer(0)));
-    apply(
-        &mut g,
-        &[Cell(4), Sell, Offer(0), Cell(4), Aim(Left), Confirm],
-    );
-    assert_eq!(g.run.shop.board[4].unwrap().dir, Left);
+    let bolt_dir = g.run.shop.offers[0].unwrap().dir;
+    apply(&mut g, &[Cell(4), Sell, Offer(0), Cell(4)]);
+    assert_eq!(g.run.shop.board[4].unwrap().dir, bolt_dir);
 }
 #[test]
 fn cancel_or_undo_at_every_stage() {
     let mut g = Game::new(28);
     g.run.shop.gold = 12;
-    apply(
-        &mut g,
-        &[Offer(4), Cell(4), Confirm, Offer(0), Cell(5), Confirm],
-    );
+    apply(&mut g, &[Offer(4), Cell(4), Offer(0), Cell(5)]);
     let initial = g.run.shop.clone();
     for choice in [
         Choice::Offer(2),
-        Choice::Buy(2, 7, Left),
         Choice::Owned(4),
         Choice::Infuse,
         Choice::Receiver(4),
@@ -178,7 +185,7 @@ fn cancel_or_undo_at_every_stage() {
         apply(&mut g, &[Undo]);
         assert_eq!(g.choice, Choice::Idle);
         assert_eq!(g.run.shop.gold, 9);
-        apply(&mut g, &[Offer(0), Cell(5), Confirm]);
+        apply(&mut g, &[Offer(0), Cell(5)]);
         assert_eq!(g.run.shop, initial);
     }
 }
@@ -193,7 +200,7 @@ fn drag_outside_never_sells_or_spends() {
     assert!(g.accept(a));
     assert!(g.shop_ui.invalid);
     assert_eq!(g.run.shop, super::Shop::first(28));
-    apply(&mut g, &[Cell(4), Confirm]);
+    apply(&mut g, &[Cell(4)]);
     let scene = g.view();
     let a = pointer(&mut g, &scene, Some(square(false, 4).center()), true, false).unwrap();
     assert!(g.accept(a));
@@ -231,7 +238,9 @@ fn single_frame_drag_uses_press_and_release_positions_in_order() {
             window,
         })
     };
+    let expected = g.run.shop.offers[4].unwrap();
     for size in [
+        Vec2::new(1600., 900.),
         Vec2::new(960., 540.),
         Vec2::new(640., 360.),
         Vec2::new(1440., 900.),
@@ -246,26 +255,28 @@ fn single_frame_drag_uses_press_and_release_positions_in_order() {
         ];
         let scene = g.view();
         input(&mut g, &mut journal, &scene, size, false, batch.iter());
-        assert_eq!(g.choice, Choice::Buy(4, 4, Right));
-        assert_eq!(g.run.shop.gold, 6);
+        assert_eq!(g.choice, Choice::Idle);
+        assert_eq!(g.run.shop.gold, 3);
+        assert_eq!(
+            g.run.shop.board[4],
+            Some(Card::new(expected.id, expected.dir))
+        );
         assert!(journal.cue.is_none(), "drop must not repeat the flight");
-        assert!(journal.apply(&mut g, Cancel));
+        assert!(journal.apply(&mut g, Undo));
     }
     crate::chains::journal::replay(&journal.path).unwrap();
     std::fs::remove_file(journal.path).unwrap();
 }
 
 #[test]
-fn moving_an_owned_card_does_not_offer_aim() {
+fn moving_an_owned_card_keeps_its_pre_rolled_arrow() {
     let mut g = Game::new(28);
-    apply(&mut g, &[Offer(4), Cell(4), Aim(Down)]);
-    assert!(table::key_hint(&g).contains("Aim"));
-    apply(&mut g, &[Confirm, Cell(4)]);
-    assert!(!g.view().has(Aim(Up)));
+    let expected_dir = g.run.shop.offers[4].unwrap().dir;
+    apply(&mut g, &[Offer(4), Cell(4)]);
     assert!(!table::key_hint(&g).contains("Aim"));
     assert!(table::key_hint(&g).contains("Arrows stay attached"));
-    apply(&mut g, &[Cell(11)]);
-    assert_eq!(g.run.shop.board[11].unwrap().dir, Down);
+    apply(&mut g, &[Cell(4), Cell(11)]);
+    assert_eq!(g.run.shop.board[11].unwrap().dir, expected_dir);
 }
 
 #[test]
