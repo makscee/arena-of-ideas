@@ -1,0 +1,189 @@
+//! Exercise the real binary and independently replay its commands through
+//! fresh games. No GUI, network, or validation seeds needed.
+use arena_of_ideas::chains::model::{Command::*, *};
+use serde_json::{Value, json};
+use std::process::Command as Process;
+
+fn sim(args: &[&str]) -> Value {
+    let output = Process::new(env!("CARGO_BIN_EXE_chain_sim"))
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn all_opening_placements_and_triggers() {
+    // 15 pairs × 12 × 11 × 16, 30 ordered fusions × 48, six singles
+    // × 48 and pass. Teacher adds five boosted singles × 48.
+    let simple = 15 * 12 * 11 * 16 + 30 * 48 + 6 * 48 + 1;
+    let walk = sim(&["--opening", "28"]);
+    assert_eq!(walk["boards"], simple + 5 * 48);
+    assert_eq!(walk["wdl"], json!([0, 0, 33649]));
+    assert_eq!(walk["draw"], json!([71080, "Space"]));
+    assert_eq!(walk["best"]["blocked"], json!([0, 4]));
+    // Sculptor can turn and boost Spark. Even V3 falls short.
+    let sculptor = sim(&["--opening", "81030"]);
+    assert_eq!(sculptor["boards"], 44497);
+    assert_eq!(sculptor["best"]["score"], json!([3, 4]));
+    assert_eq!(sculptor["forced"], true);
+    let teacher = sim(&["--opening", "81056"]);
+    assert_eq!(teacher["wdl"], json!([0, 4, 33645]));
+    assert_eq!(teacher["forced"], false);
+    assert_eq!(sim(&["--opening", "81031"])["wdl"], json!([0, 0, simple]));
+}
+
+fn buy(slot: usize, at: usize) -> Command {
+    Buy {
+        slot,
+        at,
+        dir: Direction::Right,
+    }
+}
+
+#[test]
+fn same_draw_win_loss_and_restart() {
+    let seed = 81009;
+    let mut run = Run::new(seed);
+    let original = run.clone();
+    for (first, second, expected) in [(4, 0, [4, 1]), (0, 4, [0, 1])] {
+        assert_eq!(original.shop, run.shop);
+        assert_eq!(original.champion, run.champion);
+        for cmd in [buy(first, 4), buy(second, 5), Fight] {
+            assert!(run.accept(cmd));
+        }
+        let battle = run.battle.as_ref().unwrap();
+        assert_eq!(battle.initial[1].board, opponent(seed, 1));
+        assert_eq!(battle.end().map(|s| s.score), expected);
+        run = Run::new(seed);
+    }
+    let fresh = Run::new(seed + 1);
+    assert_ne!(fresh.shop.offers, original.shop.offers);
+    assert_ne!(fresh.champion, original.champion);
+    assert_eq!(
+        sim(&["--opening", "81009"])["wdl"],
+        json!([256, 916, 43421])
+    );
+}
+
+#[test]
+fn traces_replay_and_match_production() {
+    let seed = 81001;
+    let trace = sim(&["--trace", "81001", "Pivot"]);
+    let mut run = Run::new(seed);
+    let history = pilot_history(seed, Policy::Pivot);
+    for (r, turn) in history.rounds.iter().enumerate() {
+        let row = &trace[r];
+        assert_eq!(row["round"], r + 1);
+        assert_eq!(row["offers"], json!(offers(seed, run.round)));
+        assert_eq!(row["commands"], json!(turn.commands));
+        for cmd in serde_json::from_value::<Vec<Command>>(row["commands"].clone()).unwrap() {
+            assert!(run.accept(cmd));
+        }
+        assert!(run.accept(Fight));
+        let t = run.battle.as_ref().unwrap();
+        assert_eq!(t.initial[0].board, turn.board);
+        assert_eq!(row["score"], json!(t.end().map(|s| s.score)));
+        assert_eq!(run.accept(Continue), r < 7);
+    }
+}
+
+#[test]
+#[ignore = "full frozen development trial and paired candidate, run before tuning"]
+fn matched_development() {
+    let path = std::env::temp_dir().join(format!("chain-baseline-{}.json", std::process::id()));
+    let file = path.to_str().unwrap();
+    let base = sim(&["--save", file]);
+    let alt = sim(&["--against", file, "--mana"]);
+    std::fs::remove_file(path).unwrap();
+    let frozen: Value = serde_json::from_str(
+        include_str!("../balance/pool/results.jsonl")
+            .lines()
+            .find(|line| line.contains("\"arm\":\"rescue\""))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(base["actions"]["bought"], frozen["buys"]);
+    assert_eq!(base["robin"]["score_p50_p95_max"], frozen["q"]);
+    assert_eq!(base["robin"]["duels"], 27000);
+    for (i, p) in POLICIES.iter().enumerate() {
+        let points = base["robin"]["points_pct"][i].as_f64().unwrap();
+        assert!((points - frozen["win"][format!("{p:?}")].as_f64().unwrap()).abs() < 0.051);
+    }
+    let forced: Vec<_> = base["openings"]["forced"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["seed"].as_u64().unwrap())
+        .collect();
+    assert_eq!(forced, [81030, 81031, 81040, 81062, 81078]);
+    assert_eq!(base["openings"]["danger"].as_array().unwrap().len(), 8);
+    assert_eq!(base["openings"]["mixed"], 56);
+    assert_eq!(
+        base["regenerated"]["champion"]["blind_wdl"],
+        json!([3608, 86, 2306])
+    );
+    assert_eq!(
+        base["regenerated"]["champion"]["scouted_wdl"],
+        json!([3752, 77, 2171])
+    );
+    for report in [&base, &alt] {
+        assert_eq!(report["shops"]["broken"], json!([]));
+        assert_eq!(report["shops"]["missing_scoring_pair"], json!([]));
+        assert_eq!(report["unbought"], json!([]));
+        for round in report["regenerated"]["rounds"].as_array().unwrap() {
+            assert_eq!(
+                round["wdl"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.as_u64().unwrap())
+                    .sum::<u64>(),
+                6000
+            );
+        }
+    }
+    for i in 0..10 {
+        if i != 1 {
+            assert_eq!(
+                alt["paired"]["player_only"]["blind_by_plan"][i]["lift"]["pct"],
+                0.
+            );
+        }
+    }
+    assert!(alt["paired"]["changed_draws"][7].as_u64().unwrap() > 0);
+    assert_ne!(alt["fixed"]["champion"], alt["regenerated"]["champion"]);
+}
+
+#[test]
+fn same_draw_mana_counter_line() {
+    // All eight pairs of purchases contain the same names. Only R2
+    // order differs. The regenerated draw still has the same Champion.
+    let a = sim(&["--trace", "81061", "Spell"]);
+    let b = sim(&["--trace", "81061", "Spell", "--mana"]);
+    for r in 0..8 {
+        assert_eq!(a[r]["offers"], b[r]["offers"]);
+        assert_eq!(a[r]["rival"], b[r]["rival"]);
+        let buys = |row: &Value| {
+            row["commands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|cmd| cmd["Buy"]["slot"].as_u64())
+                .collect::<Vec<_>>()
+        };
+        let mut baseline = buys(&a[r]);
+        if r == 1 {
+            assert_eq!(baseline, [2, 5]);
+            baseline.reverse();
+        }
+        assert_eq!(baseline, buys(&b[r]));
+    }
+    assert_eq!(a[7]["score"], json!([11, 30]));
+    assert_eq!(b[7]["score"], json!([27, 26]));
+}

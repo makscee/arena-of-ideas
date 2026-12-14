@@ -1,10 +1,238 @@
+mod input;
+pub(super) use input::input;
+mod panels;
+mod preview;
+mod table;
+#[cfg(test)]
+mod tests;
 pub(super) mod walk;
+
 use super::{
     app::{Action, Choice, Game},
     model::*,
     render::*,
 };
+use bevy::prelude::{KeyCode, Vec2};
+use serde::{Deserialize, Serialize};
+pub use table::view;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Panel {
+    Guide,
+    Codex,
+    Settings,
+    Inspect,
+    Routes,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Control {
+    Open(Panel),
+    Page(usize),
+    Search(char),
+    Erase,
+    Clear,
+    Detail(Id),
+    Markers,
+    Hints,
+    Practice,
+    Leave,
+    Invalid,
+}
+
+#[derive(Default, Serialize)]
+pub struct State {
+    panel: Option<Panel>,
+    page: usize,
+    query: String,
+    detail: Option<Id>,
+    hide_markers: bool,
+    hide_hints: bool,
+    practice: Option<Run>,
+    invalid: bool,
+    #[serde(skip)]
+    pub(super) hover: Option<Action>,
+    #[serde(skip)]
+    cursor: Option<Vec2>,
+    #[serde(skip)]
+    press: Option<Vec2>,
+    #[serde(skip)]
+    drag: Option<Vec2>,
+}
+impl State {
+    pub fn clear_pointer(&mut self) {
+        self.hover = None;
+        self.press = None;
+        self.drag = None;
+    }
+}
+fn run(g: &Game) -> &Run {
+    g.shop_ui.practice.as_ref().unwrap_or(&g.run)
+}
+pub fn handles(g: &Game, a: Action) -> bool {
+    g.shop_ui.panel.is_some() || matches!(a, Action::Shop(_))
+}
+pub fn control(g: &mut Game, a: Action) -> bool {
+    use Action::{Cancel, Close, Shop as Ui};
+    use Control::*;
+    use Panel::*;
+    let pages = panels::pages(g);
+    let u = &mut g.shop_ui;
+    match (u.panel, a) {
+        (None, Ui(Open(p))) => {
+            g.return_focus = g.focus.or(Some(a));
+            u.panel = Some(p);
+            u.page = 0;
+            u.query.clear();
+            u.detail = None;
+        }
+        (Some(_), Close | Cancel) => {
+            u.panel = None;
+            u.clear_pointer();
+            g.focus = g.return_focus.take();
+            return true;
+        }
+        (Some(_), Ui(Page(i))) if i < pages => {
+            u.page = i;
+            u.detail = None;
+        }
+        (Some(Codex), Ui(Search(c)))
+            if u.query.len() < 24 && (c.is_ascii_alphabetic() || c == ' ') =>
+        {
+            u.query.push(c);
+            u.page = 0;
+            u.detail = None;
+        }
+        (Some(Codex), Ui(Erase)) => {
+            u.query.pop();
+            u.page = 0;
+            u.detail = None;
+        }
+        (Some(Codex), Ui(Clear)) => {
+            u.query.clear();
+            u.page = 0;
+            u.detail = None;
+        }
+        (Some(Codex), Ui(Detail(id))) if id.playable() => u.detail = Some(id),
+        (Some(Settings), Ui(Markers)) => u.hide_markers = !u.hide_markers,
+        (Some(Settings), Ui(Hints)) => u.hide_hints = !u.hide_hints,
+        (None, Ui(Practice)) if u.practice.is_none() && g.choice == Choice::Idle => {
+            u.practice = Some(g.run.clone());
+        }
+        (None, Ui(Leave)) if u.practice.is_some() => {
+            u.practice = None;
+            u.invalid = false;
+            g.choice = Choice::Idle;
+        }
+        (None, Ui(Invalid)) if matches!(g.choice, Choice::Offer(_) | Choice::Owned(_)) => {
+            u.invalid = true;
+        }
+        _ => return false,
+    }
+    u.clear_pointer();
+    g.focus = None;
+    true
+}
+
+pub fn key(g: &Game, k: KeyCode, s: &Scene) -> Option<Action> {
+    use Action::Shop as Ui;
+    use Control::*;
+    use KeyCode::*;
+    if g.shop_ui.panel == Some(Panel::Codex) {
+        let c = match k {
+            Backspace => return Some(Ui(Erase)),
+            Space => ' ',
+            KeyA => 'a',
+            KeyB => 'b',
+            KeyC => 'c',
+            KeyD => 'd',
+            KeyE => 'e',
+            KeyF => 'f',
+            KeyG => 'g',
+            KeyH => 'h',
+            KeyI => 'i',
+            KeyJ => 'j',
+            KeyK => 'k',
+            KeyL => 'l',
+            KeyM => 'm',
+            KeyN => 'n',
+            KeyO => 'o',
+            KeyP => 'p',
+            KeyQ => 'q',
+            KeyR => 'r',
+            KeyS => 's',
+            KeyT => 't',
+            KeyU => 'u',
+            KeyV => 'v',
+            KeyW => 'w',
+            KeyX => 'x',
+            KeyY => 'y',
+            KeyZ => 'z',
+            _ => return None,
+        };
+        return (g.shop_ui.query.len() < 24).then_some(Ui(Search(c)));
+    }
+    let a = match k {
+        KeyU => Action::Undo,
+        KeyI => Action::Infuse,
+        KeyS => Action::Sell,
+        KeyR => Action::Reverse,
+        KeyC => Ui(Control::Open(Panel::Codex)),
+        KeyG => Ui(Control::Open(Panel::Guide)),
+        KeyP => Action::Peek,
+        _ => return None,
+    };
+    s.has(a).then_some(a)
+}
+
+// Press selects immediately. Only a drag that began on a selectable card
+// can offer a second action on release, and only onto a board square.
+pub fn pointer(g: &mut Game, s: &Scene, pos: Option<Vec2>, down: bool, up: bool) -> Option<Action> {
+    let hit = pos.and_then(|p| s.hit(p));
+    let u = &mut g.shop_ui;
+    u.hover = hit;
+    if down
+        && hit.is_none()
+        && matches!(g.choice, Choice::Offer(_) | Choice::Owned(_))
+        && !g.peek
+        && u.panel.is_none()
+        && pos.is_some_and(|p| {
+            (0..12).any(|i| {
+                let Area(x, y, w, h) = square(false, i);
+                p.x >= x && p.x < x + w && p.y >= y && p.y < y + h
+            })
+        })
+    {
+        return Some(Action::Shop(Control::Invalid));
+    }
+    if down {
+        u.press = if g.choice == Choice::Idle
+            && matches!(hit, Some(Action::Cell(_) | Action::Offer(_)))
+        {
+            pos
+        } else {
+            None
+        };
+        u.drag = None;
+        return hit;
+    }
+    if let Some(start) = u.press {
+        if let Some(p) = pos
+            && (u.drag.is_some() || p.distance(start) > 9.)
+        {
+            u.drag = Some(p);
+        }
+        if up {
+            u.press = None;
+            u.drag.take()?;
+            return Some(match hit {
+                Some(a @ Action::Cell(_)) => a,
+                _ => Action::Shop(Control::Invalid),
+            });
+        }
+    }
+    None
+}
 fn pending(choice: Choice) -> Option<Command> {
     match choice {
         Choice::Buy(slot, at, dir) => Some(Command::Buy { slot, at, dir }),
@@ -14,7 +242,9 @@ fn pending(choice: Choice) -> Option<Command> {
 }
 pub fn accept(g: &mut Game, a: Action) -> bool {
     use Choice::*;
-    let s = &g.run.shop;
+    let practice = g.shop_ui.practice.is_some();
+    let run = g.shop_ui.practice.as_mut().unwrap_or(&mut g.run);
+    let s = &run.shop;
     let mut cmd = None;
     let choice = match (g.choice, a) {
         (_, Action::Cancel) if g.choice != Idle => Idle,
@@ -22,7 +252,7 @@ pub fn accept(g: &mut Game, a: Action) -> bool {
             cmd = Some(Command::Undo);
             Idle
         }
-        (Idle, Action::Fight) => {
+        (Idle, Action::Fight) if !practice => {
             cmd = Some(Command::Fight);
             Idle
         }
@@ -49,9 +279,13 @@ pub fn accept(g: &mut Game, a: Action) -> bool {
         _ => return false,
     };
     if let Some(cmd) = cmd
-        && !g.run.accept(cmd)
+        && !run.accept(cmd)
     {
         return false;
+    }
+    g.shop_ui.invalid = false;
+    if !matches!(choice, Offer(_) | Owned(_)) {
+        g.shop_ui.clear_pointer();
     }
     g.choice = choice;
     true
@@ -72,267 +306,4 @@ fn available(s: &Shop, i: usize) -> bool {
 }
 pub fn offer_area(i: usize) -> Area {
     square(true, i % 3 + 4 * (i / 3))
-}
-pub fn view(g: &Game, s: &mut Scene) {
-    use Choice::*;
-    let run = &g.run;
-    let shop = &run.shop;
-    s.text(Area(34., 14., 342., 60.), "YOUR BOARD", 26., TEXT);
-    s.text(
-        Area(368., 14., 500., 60.),
-        format!("Seed {}", run.seed),
-        17.,
-        MUTED,
-    );
-    board(s, false, &shop.board, None, run.round);
-    s.fill(Area(884., 0., 152., 1000.), PANEL);
-    s.center(
-        Area(884., 32., 152., 42.),
-        format!("SHOP  {}", run.round),
-        21.,
-        MUTED,
-    );
-    s.center(
-        Area(884., 96., 152., 64.),
-        format!("{}g", shop.gold),
-        42.,
-        GOLD,
-    );
-    let rail = |y| Area(893., y, 134., 52.);
-    if g.peek {
-        s.text(
-            Area(1052., 14., 750., 60.),
-            "CHAMPION   /   Round 8",
-            25.,
-            GOLD,
-        );
-        board(s, true, &run.champion, None, 8);
-        s.button(rail(210.), "Close", Action::Close, true, true);
-        s.center(
-            Area(0., 1004., 1920., 66.),
-            "This board stays fixed until the final fight.     Esc   ·   Return to shop",
-            19.,
-            TEXT,
-        );
-        return;
-    }
-    s.button(rail(210.), "Champion", Action::Peek, true, false);
-    s.button(
-        rail(294.),
-        "Infuse",
-        Action::Infuse,
-        g.choice == Idle && can_fuse(shop),
-        false,
-    );
-    s.button(rail(358.), "Undo", Action::Undo, run.can_undo(), false);
-    if let Owned(_) = g.choice {
-        s.button(rail(428.), "Sell   +1g", Action::Sell, true, false);
-    }
-    if g.choice != Idle {
-        s.button(rail(760.), "Cancel", Action::Cancel, true, false);
-    }
-    s.button(rail(886.), "Fight", Action::Fight, g.choice == Idle, true);
-    s.text(Area(1052., 14., 650., 60.), "MARKET", 26., TEXT);
-    s.text(
-        Area(1690., 14., 210., 60.),
-        format!(
-            "Tier {}   ·   {}g",
-            ["I", "II", "III", "IV"][usize::from((run.round - 1) / 2)],
-            if run.round < 5 { "3" } else { "3–4" }
-        ),
-        19.,
-        GOLD,
-    );
-    for (i, card) in shop.board.iter().enumerate() {
-        let a = square(false, i);
-        let valid = match g.choice {
-            Idle => card.is_some(),
-            Owned(j) => j != i,
-            Offer(_) => card.is_none(),
-            Infuse => plain(shop, i),
-            Receiver(j) => plain(shop, i) && j != i,
-            _ => false,
-        };
-        if valid {
-            s.targets.push((a, Action::Cell(i)))
-        }
-        if matches!(g.choice,Owned(j)|Receiver(j)|Pair(j,_) if i==j) {
-            s.border(a.inset(-4.), 3., GOLD);
-        }
-        if matches!(g.choice,Pair(_,j) if i==j) {
-            s.border(a.inset(-4.), 3., ROSE);
-        }
-    }
-    for (i, id) in shop.offers.iter().enumerate() {
-        let a = offer_area(i);
-        if let Some(id) = id {
-            ChainCardFace {
-                card: Card::new(*id, Direction::Right),
-                active: false,
-                offer: true,
-            }
-            .draw(s, a);
-            if g.choice == Idle && available(shop, i) {
-                s.targets.push((a, Action::Offer(i)))
-            }
-            if matches!(g.choice,Offer(j)|Buy(j,_,_) if i==j) {
-                s.border(a.inset(-4.), 3., GOLD)
-            }
-            let price = if id.playable() {
-                format!("{}g", id.price())
-            } else {
-                "Preview".into()
-            };
-            let tag = Area(a.0 + 123., a.1 + 48., 68., 26.);
-            s.fill(tag, INK);
-            s.center(tag, price, 15., if id.playable() { GOLD } else { MUTED });
-        } else {
-            slot(s, a, "Bought", false);
-        }
-    }
-    let (title, hint) = match g.choice {
-        Idle if can_fuse(shop) => (
-            "Infuse or fight",
-            "Infuse combines two cards for free. Choose which effect goes first.",
-        ),
-        Idle if shop.gold < 3 => (
-            "Ready to fight",
-            "Fight locks your board and reveals your rival.",
-        ),
-        Idle => (
-            "Choose a card",
-            "Start at A2. Follow the arrows until a gap, edge or repeat.",
-        ),
-        Offer(_) => (
-            "Place your card",
-            "Pick an empty square on your board. You pay only after confirming.",
-        ),
-        Buy(_, _, _) => (
-            "Choose an arrow",
-            "Choose where the chain goes next. Use the arrow keys or the controls below.",
-        ),
-        Owned(_) => (
-            "Move or sell",
-            "Choose another square to move or swap. Selling gives you 1g.",
-        ),
-        Infuse => (
-            "Choose a receiver",
-            "Pick the card that keeps its name, square and arrow.",
-        ),
-        Receiver(_) => (
-            "Choose a donor",
-            "Its effect goes second. Its square will become empty.",
-        ),
-        Pair(_, _) => (
-            "Check the order",
-            "Reverse swaps the receiver and donor. Confirm to spend your free Infuse.",
-        ),
-    };
-    s.text(Area(1690., 112., 196., 80.), title, 23., GOLD);
-    s.text(Area(1690., 198., 195., 172.), hint, 18., TEXT);
-    s.text(Area(1690., 424., 194., 36.), "INFUSE", 16., MUTED);
-    s.text(
-        Area(1690., 466., 194., 38.),
-        if shop.infuse { "1 free use" } else { "Used" },
-        20.,
-        if shop.infuse { GREEN } else { MUTED },
-    );
-    if let Some(cmd) = pending(g.choice) {
-        let (preview, t) = run.preview(cmd).unwrap();
-        let end = t.end()[0];
-        let (at, label) = match g.choice {
-            Buy(_, j, d) => {
-                for (dir, dx, dy) in [
-                    (Direction::Up, 1., 0.),
-                    (Direction::Left, 0., 1.),
-                    (Direction::Right, 2., 1.),
-                    (Direction::Down, 1., 2.),
-                ] {
-                    s.button(
-                        Area(1692. + dx * 62., 533. + dy * 54., 56., 46.),
-                        dir.arrow(),
-                        Action::Aim(dir),
-                        true,
-                        d == dir,
-                    );
-                }
-                (
-                    j,
-                    format!("Buy at {}   ·   −{}g", coord(j), shop.gold - preview.gold),
-                )
-            }
-            Pair(i, j) => {
-                s.button(
-                    Area(1690., 575., 196., 54.),
-                    "Reverse",
-                    Action::Reverse,
-                    true,
-                    false,
-                );
-                (i, format!("Keep {}   ·   Free {}", coord(i), coord(j)))
-            }
-            _ => unreachable!(),
-        };
-        let card = preview.board[at].unwrap();
-        s.border(square(false, at).inset(-4.), 3., GOLD);
-        ChainCardFace {
-            card,
-            active: false,
-            offer: false,
-        }
-        .draw(s, square(true, 8));
-        s.text(Area(1280., 727., 390., 60.), label, 25., TEXT);
-        s.text(
-            Area(1280., 782., 390., 54.),
-            format!("V{}   {}    ·    Empty rival", card.value, card.dir.arrow()),
-            19.,
-            MUTED,
-        );
-        s.text(
-            Area(1280., 831., 390., 48.),
-            format!("{} damage    ·    {} Mana", end.score, end.mana),
-            22.,
-            GREEN,
-        );
-        if !t.ticks.iter().any(|tick| tick.actors[0] == Some(at)) {
-            let mut isolated = [None; 12];
-            isolated[4] = Some(card);
-            let first = duel([isolated, [None; 12]], 1).end()[0];
-            s.text(
-                Area(1280., 884., 404., 40.),
-                format!("{} is off route.", coord(at)),
-                18.,
-                ROSE,
-            );
-            s.text(
-                Area(1280., 927., 408., 38.),
-                format!("If first: {} damage, {} Mana", first.score, first.mana),
-                18.,
-                TEXT,
-            );
-        }
-        s.button(
-            Area(1690., 872., 196., 60.),
-            "Confirm",
-            Action::Confirm,
-            true,
-            true,
-        );
-    } else {
-        s.fill(Area(1052., 724., 834., 218.), PANEL);
-        s.text(
-            Area(1080., 744., 750., 50.),
-            "A2   →   CHAIN ENTRY",
-            20.,
-            GOLD,
-        );
-        s.text(Area(1080.,798.,754.,102.),"Your first card fires here. Each arrow leads to the next card.\nMana, Charge and Shield last for one battle.",20.,TEXT);
-    }
-    s.fill(Area(34., 1009., 1852., 1.), LINE);
-    s.center(
-        Area(0., 1016., 1920., 52.),
-        "Tab   Focus      ·      Enter   Select      ·      ↑ → ↓ ←   Aim      ·      Esc   Cancel",
-        17.,
-        MUTED,
-    );
 }

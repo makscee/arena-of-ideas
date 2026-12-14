@@ -34,6 +34,7 @@ impl Walk {
 
 pub(super) enum Input {
     Click(Action),
+    Pointer { at: Vec2, down: bool, up: bool },
     Key(KeyCode),
     Check,
 }
@@ -58,6 +59,7 @@ fn perform(g: &mut Game, log: &mut Journal, input: Input, name: &str) {
     let action = match input {
         Input::Click(a) => Some(click(&scene, a)),
         Input::Key(k) => g.key(k, false, &scene),
+        Input::Pointer { at, down, up } => super::shop_ui::pointer(g, &scene, Some(at), down, up),
         Input::Check => None,
     };
     if let Some(a) = action {

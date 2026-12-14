@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Action {
+    Shop(shop_ui::Control),
     Offer(usize),
     Cell(usize),
     Aim(Direction),
@@ -52,6 +53,7 @@ pub struct Playback {
 #[derive(Resource, Serialize)]
 pub struct Game {
     pub run: Run,
+    pub shop_ui: shop_ui::State,
     pub choice: Choice,
     pub peek: bool,
     pub playback: Playback,
@@ -69,6 +71,7 @@ impl Game {
     pub fn new(seed: u64) -> Self {
         Self {
             run: Run::new(seed),
+            shop_ui: default(),
             choice: Choice::Idle,
             peek: false,
             playback: Playback::default(),
@@ -96,7 +99,11 @@ impl Game {
             self.focus = self.return_focus.take();
             return true;
         }
+        if self.run.battle.is_none() && shop_ui::handles(self, a) {
+            return shop_ui::control(self, a);
+        }
         if a == Action::Peek && self.run.battle.is_none() {
+            self.shop_ui.clear_pointer();
             self.peek = true;
             self.return_focus = self.focus;
             self.focus = Some(Action::Close);
@@ -143,6 +150,11 @@ impl Game {
         }
         if self.peek {
             return None;
+        }
+        if self.run.battle.is_none()
+            && let Some(a) = shop_ui::key(self, k, scene)
+        {
+            return Some(a);
         }
         let action = match k {
             ArrowUp => Aim(Direction::Up),
@@ -196,10 +208,16 @@ fn input(
     mut display: ResMut<DisplayState>,
     window: Single<&Window>,
     keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    pointer: (
+        Res<ButtonInput<MouseButton>>,
+        MessageReader<bevy::window::WindowEvent>,
+    ),
     time: Res<Time>,
 ) {
+    let (mouse, mut events) = pointer;
     if !window.focused {
+        events.clear();
+        game.shop_ui.clear_pointer();
         display.hover = None;
         return;
     }
@@ -207,6 +225,19 @@ fn input(
     let hover = window
         .cursor_position()
         .and_then(|pos| scene.hit(design_point(window.size(), pos)));
+    if game.run.battle.is_none() {
+        shop_ui::input(
+            &mut game,
+            &mut log,
+            scene,
+            window.size(),
+            keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
+            events.read(),
+        );
+        display.hover = hover;
+        return;
+    }
+    events.clear();
     let mut a = None;
     if mouse.just_pressed(MouseButton::Left) {
         a = hover;
@@ -257,7 +288,7 @@ fn draw(
         return;
     }
     let mut scene = game.view();
-    scene.highlight(display.hover, game.focus);
+    scene.highlight(game.shop_ui.hover.or(display.hover), game.focus);
     if display.scene == scene && display.size == size {
         return;
     }
