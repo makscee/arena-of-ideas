@@ -4,7 +4,7 @@ use crate::chains::{
     journal::{Journal, replay},
 };
 use Action::*;
-use Control::{KeyPlay, Open, Restart};
+use Control::{Inspect, KeyPlay, Open, Restart, ShowVerdict};
 use bevy::prelude::Vec2;
 
 fn opening() -> Game {
@@ -33,7 +33,7 @@ fn verdict_preserves_raw_hit() {
     let end = g.view();
     let tick = t.ticks.last().unwrap();
     assert_eq!(log::raw(tick), [3, 1]);
-    assert_eq!(log::summary(tick, 1), "Blocked 3 of 3   ·   +1 score");
+    assert_eq!(log::summary(tick, 1, 1), "Blocked 3 of 3   ·   +1 score");
     let key = log::key_play(&t).unwrap();
     assert_eq!(
         (key.source.id, key.source.at, key.effect),
@@ -42,7 +42,10 @@ fn verdict_preserves_raw_hit() {
     assert!(g.accept(Battle(KeyPlay)));
     assert_eq!(g.playback.cursor, 2);
     assert_eq!(t.at(2)[1].shield, 6);
+    // Stepping onto settlement opens Boards view first, then ShowVerdict restores exact Verdict.
     assert!(g.accept(Step));
+    assert_eq!(g.playback.panel, Some(Panel::Boards));
+    assert!(g.accept(Battle(ShowVerdict)));
     assert!(g.view() == end);
     assert_eq!(g.run.battle.as_ref(), Some(&t));
     assert!(g.accept(Continue));
@@ -85,7 +88,10 @@ fn no_future_event_score_or_length_in_opening_or_rewind() {
 fn targets(g: &Game) {
     let scene = g.view();
     for (area, a) in &scene.targets {
-        assert!(area.2 >= 36. && area.3 >= 36.);
+        assert!(
+            area.2 >= 36. && area.3 >= 36.,
+            "small target {a:?}: {area:?}"
+        );
         for size in [
             Vec2::new(640., 360.),
             Vec2::new(960., 540.),
@@ -149,6 +155,9 @@ fn dense_sources_history_focus_and_modal_isolation() {
     }
     assert!(g.accept(Skip));
     targets(&g);
+    // Dismiss Verdict to Boards so dense scrubber segments are also target-checked!
+    assert!(g.accept(Battle(Open(Panel::Boards))));
+    targets(&g);
     assert!(g.accept(log::history(&g.playback)));
     assert!(g.accept(Battle(Open(Panel::History(0)))));
     targets(&g);
@@ -196,10 +205,11 @@ fn zero_visits_and_targeted_misses() {
     let mut board = [None; 12];
     board[4] = Card::new(Id::Curse, Direction::Right).fuse(Card::new(Id::Bolt, Direction::Right));
     let miss = duel([board, [None; 12]], 1);
-    assert!(log::event(&miss.ticks[0].events[0]).contains("no opposing actor"));
-    assert!(log::event(&miss.ticks[0].events[1]).contains("needs 1 Mana"));
+    assert!(log::event(&miss.ticks[0].events[0], 1).contains("no Rival actor"));
+    assert!(log::event(&miss.ticks[0].events[1], 1).contains("needs 1 Mana"));
     let hit = duel([board, board], 1);
-    assert!(log::event(&hit.ticks[0].events[0]).contains("opposing A2"));
+    assert!(log::event(&hit.ticks[0].events[0], 1).contains("Rival A2"));
+    assert!(log::event(&hit.ticks[0].events[0], 8).contains("Champion A2"));
 }
 
 #[test]
@@ -250,16 +260,16 @@ fn decisive_block_can_spend_shield_from_a_previous_chain() {
         .find(|step| step.chain == 2 && step.settlement())
         .unwrap();
     assert_eq!(log::raw(second), [1, 2]);
-    assert_eq!(log::summary(second, 0), "Blocked 2 of 2   ·   +1 score");
+    assert_eq!(log::summary(second, 0, 5), "Blocked 2 of 2   ·   +1 score");
     let empty = t.ticks.last().unwrap();
     assert_eq!(log::raw(empty), [0, 0]);
-    assert!(log::summary(empty, 0).starts_with("D3 empty"));
+    assert!(log::summary(empty, 0, 5).starts_with("D3 empty"));
 }
 
 #[test]
 fn compact_effects_keep_the_whole_fused_payoff() {
     let t = opening().run.battle.unwrap();
-    let line = log::summary(&t.ticks[0], 0);
+    let line = log::summary(&t.ticks[0], 0, 1);
     assert!(line.contains("Well +2 Mana"));
     assert!(line.contains("Bolt −1 Mana"));
     assert!(line.contains("Bolt 3 damage"));
@@ -272,8 +282,124 @@ fn sources_use_the_value_at_the_time_of_the_bonus() {
     board[2] = Some(Card::new(Id::Weaver, Direction::Up));
     board[3] = Some(Card::new(Id::Abundance, Direction::Up));
     let t = duel([board, [None; 12]], 8);
-    let rows = log::details(&t, 0);
-    assert!(rows[0].contains("C1 Weaver") && rows[0].contains("+3 Charge"));
-    assert!(rows[1].contains("D1 Abundance") && rows[1].contains("+1."));
+    let rows = log::details(&t, 0, 8);
+    assert!(rows[0].contains("You C1 Weaver") && rows[0].contains("+3 Charge"));
+    assert!(rows[1].contains("You D1 Abundance") && rows[1].contains("+1."));
+    assert!(
+        rows.iter()
+            .all(|r| !r.contains("Left") && !r.contains("Right"))
+    );
     assert_eq!(t.at(1)[0].charge, 6);
+}
+
+#[test]
+fn active_tick_choreography_stages_lift_beams_impact_and_deltas_on_clock() {
+    let mut g = opening();
+    let mut b0 = [None; 12];
+    let mut b1 = [None; 12];
+    b0[4] = Card::new(Id::Curse, Direction::Right).fuse(Card::new(Id::Breaker, Direction::Right));
+    b1[4] = Some(Card::new(Id::Guardian, Direction::Right));
+    b1[5] = Some(Card::new(Id::Thief, Direction::Right));
+    g.run.battle = Some(duel([b0, b1], 1));
+    assert!(g.accept(Advance));
+    let dur = duration(g.run.battle.as_ref().unwrap(), &g.playback);
+
+    // Sub-beat 1: Actor lifts & lunges before beams launch; no deltas yet.
+    g.elapsed = dur * 0.10;
+    let s1 = g.view();
+    assert!(s1.card_fx_for(square(false, 4)).z_lift > 0.1);
+    assert!(s1.beams.is_empty());
+    assert!(s1.deltas.is_empty());
+
+    // Sub-beat 2: Typed beams launch (Curse, Damage, Buff/Handoff).
+    g.elapsed = dur * 0.36;
+    let s2 = g.view();
+    assert!(s2.beams.iter().any(|b| b.kind == BeamKind::Curse));
+    assert!(s2.beams.iter().any(|b| b.kind == BeamKind::Damage));
+    assert!(s2.beams.iter().any(|b| b.kind == BeamKind::Handoff));
+    assert!(s2.deltas.is_empty());
+
+    // Sub-beat 3 & 4: Impact hit flash + micro-shake + floating deltas appear.
+    g.elapsed = dur * 0.68;
+    let s3 = g.view();
+    let victim_fx = s3.card_fx_for(square(true, 4));
+    assert!(victim_fx.hit_flash > 0.1);
+    assert!(victim_fx.shake > 0.5);
+    assert!(
+        s3.deltas
+            .iter()
+            .any(|d| d.text.contains("−") && d.text.contains('V'))
+    );
+    assert!(s3.deltas.iter().any(|d| d.text.contains("Dmg")));
+}
+
+#[test]
+fn settlement_clash_stages_shield_block_before_unblocked_score() {
+    let mut g = opening();
+    // Create a Round 3 battle so Chain 1 settlement is not the final tick and plays live!
+    let mut b0 = [None; 12];
+    let mut b1 = [None; 12];
+    b0[4] = Some(Card::new(Id::Spark, Direction::Right)); // 2 dmg
+    b1[4] = Some(Card::new(Id::Guardian, Direction::Right)); // 1 shield
+    b1[5] = Some(Card::new(Id::Spark, Direction::Right)); // 2 dmg
+    g.run.round = 3;
+    g.run.battle = Some(duel([b0, b1], 3));
+    let t = g.run.battle.clone().unwrap();
+    let settle_idx = t.ticks.iter().position(|tk| tk.settlement()).unwrap();
+    for _ in 0..=settle_idx {
+        assert!(g.accept(Advance));
+    }
+    assert!(!g.playback.paused);
+    let dur = duration(&t, &g.playback);
+
+    // Phase 1 (Shield Block / Shatter): SettlementShield flies; SettlementScore hasn't launched.
+    g.elapsed = dur * 0.22;
+    let p1 = g.view();
+    assert!(
+        p1.beams
+            .iter()
+            .any(|b| b.kind == BeamKind::SettlementShield)
+    );
+    assert!(!p1.beams.iter().any(|b| b.kind == BeamKind::SettlementScore));
+
+    // Phase 2 (Unblocked -> Total Score): Shield already blocked, SettlementScore launches into Score!
+    g.elapsed = dur * 0.68;
+    let p2 = g.view();
+    assert!(p2.beams.iter().any(|b| b.kind == BeamKind::SettlementScore));
+    assert!(p2.deltas.iter().any(|d| d.text.contains("Blocked")));
+
+    // Phase 2 impact: +Score delta lands!
+    g.elapsed = dur * 0.88;
+    let p3 = g.view();
+    assert!(p3.deltas.iter().any(|d| d.text.contains("Score")));
+}
+
+#[test]
+fn click_card_3d_inspect_and_verdict_boards_toggle() {
+    let mut g = opening();
+    assert!(g.accept(Step));
+    // Click own fused Well + Bolt card at A2 (cell 4) to open Layer 1 3D zoom card.
+    assert!(g.accept(Battle(Inspect(0, 4))));
+    let zoomed = g.view();
+    let z = zoomed.zoom_card.as_ref().expect("zoom card present");
+    assert_eq!(z.card.id, Id::Well);
+    assert_eq!(z.card.donor, Some(Id::Bolt));
+    assert!(z.caption.as_deref().unwrap().contains("Well + Bolt"));
+    assert!(z.caption.as_deref().unwrap().contains("You"));
+    targets(&g);
+    assert!(g.accept(Cancel));
+    assert!(g.view().zoom_card.is_none());
+
+    // Skip to Verdict overlay -> dismiss to Boards -> inspect Rival card -> Esc returns to Boards!
+    assert!(g.accept(Skip));
+    assert_eq!(g.playback.panel, None);
+    assert!(g.view().has(Continue));
+    assert!(g.accept(Battle(Open(Panel::Boards))));
+    assert_eq!(g.playback.panel, Some(Panel::Boards));
+    assert!(g.accept(Battle(Inspect(1, 5))));
+    assert_eq!(g.view().zoom_card.as_ref().unwrap().card.id, Id::Oak);
+    assert!(g.accept(Cancel));
+    assert_eq!(g.playback.panel, Some(Panel::Boards));
+    assert!(g.accept(Battle(ShowVerdict)));
+    assert_eq!(g.playback.panel, None);
 }
