@@ -218,11 +218,12 @@ fn merit(board: Board, enemy: Board, round: u8) -> f64 {
 pub fn arrange(mut b: Board, enemy: Board, round: u8, mut seed: u32, steps: usize) -> Vec<Command> {
     let mut draw = |length: usize| {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-        (u64::from(seed) * length as u64 >> 32) as usize
+        ((u64::from(seed) * length as u64) >> 32) as usize
     };
     let mut best = merit(b, enemy, round);
     let mut moves = vec![];
-    for j in 0..steps {
+    let mut entries = ENTRIES.iter().take(entry_count(round));
+    for _ in 0..steps {
         let Some(i) = ANCHOR
             .into_iter()
             .filter(|&i| b[i].is_some())
@@ -230,11 +231,7 @@ pub fn arrange(mut b: Board, enemy: Board, round: u8, mut seed: u32, steps: usiz
         else {
             break;
         };
-        let t = if j < entry_count(round) {
-            ENTRIES[j].0
-        } else {
-            draw(12)
-        };
+        let t = entries.next().map_or_else(|| draw(12), |entry| entry.0);
         if t == i {
             continue;
         }

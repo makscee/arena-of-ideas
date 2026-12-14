@@ -63,6 +63,7 @@ fn event(e: &Event) -> String {
         Grow(n) => format!("+{n} V"),
         Temporary(n) => format!("+{n} V this chain"),
         Expire(n) => format!("−{n} temporary V"),
+        CopyValue(n) => format!("copied V{n}"),
         SetValue(n) => format!("set V to {n}"),
         Double => "double next V".into(),
         NotLast => "skipped · not last".into(),

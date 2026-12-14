@@ -54,6 +54,7 @@ pub enum Effect {
     Temporary(u32),
     Expire(u32),
     SetValue(u32),
+    CopyValue(u32),
     Double,
     NotLast,
     NoTarget,
@@ -64,7 +65,10 @@ pub enum Effect {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Event {
     pub source: Option<Source>,
+    /// Log owner. Global effects belong to the side receiving the bonus.
     pub side: usize,
+    /// Card affected or copied, or the actor that triggered an aura.
+    /// Pool interactions are independent of whether the other side fired.
     pub target: Option<Target>,
     pub effect: Effect,
 }
@@ -111,9 +115,32 @@ impl Source {
     fn event(self, effect: Effect, target: Option<Target>) -> Event {
         Event {
             source: Some(self),
-            side: self.at.side,
+            side: if self.id.global() {
+                target.map_or(self.at.side, |t| t.side)
+            } else {
+                self.at.side
+            },
             target,
             effect,
+        }
+    }
+}
+
+impl Event {
+    /// Actual pool affected, even when the other side has run out of actors.
+    pub fn pool_target(&self) -> Option<usize> {
+        match self.effect {
+            E::StealMana(_) | E::BreakShield(_) => Some(1 - self.side),
+            E::Mana(_)
+            | E::Charge(_)
+            | E::Shield(_)
+            | E::SpendMana(_)
+            | E::SpendCharge(_)
+            | E::SpendShield(_)
+            | E::Damage(_)
+            | E::Score(_)
+            | E::Block(_) => Some(self.side),
+            _ => None,
         }
     }
 }
@@ -147,7 +174,7 @@ fn open(boards: [Board; 2]) -> Option<Timeline> {
                     value = above.value;
                     start[side].board[cell].as_mut()?.value = value;
                     opening.push(src.event(
-                        E::SetValue(value),
+                        E::CopyValue(value),
                         Some(Target {
                             side,
                             cell: cell - 4,
