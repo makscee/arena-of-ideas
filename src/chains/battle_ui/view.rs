@@ -45,7 +45,7 @@ fn markers(s: &mut Scene, t: &Timeline, cursor: usize, side: usize) {
                     ("Aura", BLUE)
                 };
                 let label = if src.id == Id::Abundance {
-                    format!("Both +{} · {}", src.value, src.id.def().name)
+                    format!("Abundance +{}", src.value)
                 } else {
                     format!("{kind} · {}", src.id.def().name)
                 };
