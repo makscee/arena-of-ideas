@@ -1,8 +1,4 @@
-//! Arena of Ideas — 3×3 Flip-Reveal Chain Grid Bevy 0.18 Application (`makscee/games#50`).
-//!
-//! Slice 1 (`makscee/games#51`) boots directly into the 3×3 Chain Grid tabletop (`grid_tabletop`)
-//! with Portrait Forge (`forge_ui`) preserved, and exposes `--grid-walk <dir>` for deterministic
-//! vertical walk verification.
+//! Local 4×3 Chains by default. Keep the 3×3 tabletop and Forge in legacy mode.
 
 mod blackletter_battle;
 mod blackletter_log;
@@ -49,99 +45,155 @@ struct CliConfig {
     window_size: Option<(u32, u32)>,
 }
 
-fn parse_cli() -> CliConfig {
-    let mut args = std::env::args().skip(1);
-    let mut grid_walk_dir: Option<PathBuf> = None;
-    let mut playback_focus = false;
-    let mut action_walk = false;
-    let mut opening_walk_dir: Option<PathBuf> = None;
-    let mut showcase = false;
-    let mut blackletter_walk_dir: Option<PathBuf> = None;
-    let mut rounds = arena_of_ideas::campaign::DEFAULT_ROUNDS;
-    let mut explicit_seed: Option<u64> = None;
-    let mut window_size: Option<(u32, u32)> = None;
+enum Launch {
+    Chains {
+        seed: u64,
+        size: Option<(u32, u32)>,
+        walk: Option<PathBuf>,
+    },
+    Replay(PathBuf),
+    Legacy(CliConfig),
+}
 
+fn parse_cli(args: &[String]) -> Result<Launch, String> {
+    use arena_of_ideas::campaign;
+    if let [flag, path] = args
+        && flag == "--replay-log"
+        && !path.starts_with("--")
+    {
+        return Ok(Launch::Replay(path.into()));
+    }
+    let mut args = args.iter().map(String::as_str);
+    let mut legacy = false;
+    let mut chains = false;
+    let mut walk = None;
+    let mut rounds = None;
+    let mut explicit_seed = None;
+    let mut window_size = None;
     while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--grid-walk" => {
-                grid_walk_dir = args.next().map(PathBuf::from);
-                playback_focus = false;
-            }
-            "--playback-walk" | "--action-walk" => {
-                action_walk = arg == "--action-walk";
-                grid_walk_dir = args.next().map(PathBuf::from);
-                playback_focus = true;
-            }
-            "--opening-walk" => {
-                opening_walk_dir = args.next().map(PathBuf::from);
-            }
-            "--blackletter-walk" | "--blackletter-showcase" => {
-                showcase = arg == "--blackletter-showcase";
-                blackletter_walk_dir = args.next().map(PathBuf::from);
+        let mut value = || {
+            args.next()
+                .filter(|s| !s.starts_with("--"))
+                .ok_or_else(|| format!("missing value for {arg}"))
+        };
+        match arg {
+            "--legacy" => legacy = true,
+            "--chains" => chains = true,
+            "--seed" => explicit_seed = Some(value()?.parse().map_err(|_| "invalid seed")?),
+            "--window" => {
+                let (w, h) = value()?.split_once('x').ok_or("expected WxH")?;
+                window_size = Some((
+                    w.parse::<u32>().map_err(|_| "invalid width")?.max(640),
+                    h.parse::<u32>().map_err(|_| "invalid height")?.max(360),
+                ));
             }
             "--rounds" => {
-                rounds = args
-                    .next()
-                    .and_then(|v| v.parse().ok())
-                    .filter(|r| arena_of_ideas::campaign::LENGTHS.contains(r))
-                    .expect("--rounds expects 8, 10 or 12");
+                rounds = Some(
+                    value()?
+                        .parse()
+                        .ok()
+                        .filter(|r| campaign::LENGTHS.contains(r))
+                        .ok_or("--rounds expects 8, 10 or 12")?,
+                )
             }
-            "--seed" => {
-                if let Some(s) = args.next().and_then(|v| v.parse::<u64>().ok()) {
-                    explicit_seed = Some(s);
+            "--chain-walk"
+            | "--grid-walk"
+            | "--opening-walk"
+            | "--action-walk"
+            | "--playback-walk"
+            | "--blackletter-walk"
+            | "--blackletter-showcase"
+                if walk.is_none() =>
+            {
+                walk = Some((arg, PathBuf::from(value()?)));
+                if arg == "--chain-walk" {
+                    chains = true;
+                } else {
+                    legacy = true;
                 }
             }
-            "--window" => {
-                if let Some(raw) = args.next()
-                    && let Some((w, h)) = raw.split_once('x')
-                    && let (Ok(w), Ok(h)) = (w.parse::<u32>(), h.parse::<u32>())
-                {
-                    window_size = Some((w.max(640), h.max(360)));
-                }
-            }
-            _ => {}
+            _ => return Err(format!("unknown or incompatible option {arg}")),
         }
     }
-
-    let walk_seed = explicit_seed.unwrap_or(0xA2E4_0051);
-    let opening_seed = explicit_seed.unwrap_or(DEFAULT_TABLETOP_SEED);
-
-    CliConfig {
-        rounds,
-        seed: explicit_seed,
-        grid_walk: grid_walk_dir.map(|output_dir| GridWalkConfig {
-            output_dir,
-            seed: walk_seed,
-            playback_focus,
-            action_walk,
-        }),
-        opening_walk: opening_walk_dir.map(|output_dir| OpeningWalkConfig {
-            output_dir,
-            seed: opening_seed,
-        }),
-        blackletter_walk: blackletter_walk_dir.map(|output_dir| BlackletterWalkConfig {
-            showcase,
-            output_dir,
-            seed: opening_seed,
-        }),
-        window_size,
+    if legacy && chains {
+        return Err("cannot combine Chains and legacy modes".into());
     }
+    if !legacy {
+        if rounds.is_some() {
+            return Err("--rounds requires --legacy".into());
+        }
+        let seed = explicit_seed.unwrap_or_else(|| {
+            if walk.is_some() {
+                28
+            } else {
+                campaign::fresh_seed()
+            }
+        });
+        return Ok(Launch::Chains {
+            seed,
+            size: window_size,
+            walk: walk.map(|(_, path)| path),
+        });
+    }
+    let mut config = CliConfig {
+        rounds: rounds.unwrap_or(campaign::DEFAULT_ROUNDS),
+        seed: explicit_seed,
+        grid_walk: None,
+        opening_walk: None,
+        blackletter_walk: None,
+        window_size,
+    };
+    if let Some((kind, output_dir)) = walk {
+        let seed = explicit_seed.unwrap_or(0xA2E4_0051);
+        match kind {
+            "--opening-walk" => {
+                config.opening_walk = Some(OpeningWalkConfig {
+                    output_dir,
+                    seed: explicit_seed.unwrap_or(DEFAULT_TABLETOP_SEED),
+                })
+            }
+            "--blackletter-walk" | "--blackletter-showcase" => {
+                config.blackletter_walk = Some(BlackletterWalkConfig {
+                    output_dir,
+                    seed,
+                    showcase: kind == "--blackletter-showcase",
+                })
+            }
+            _ => {
+                config.grid_walk = Some(GridWalkConfig {
+                    output_dir,
+                    seed,
+                    playback_focus: kind != "--grid-walk",
+                    action_walk: kind == "--action-walk",
+                })
+            }
+        }
+    }
+    Ok(Launch::Legacy(config))
 }
 
 fn main() {
+    use arena_of_ideas::chains;
     let args: Vec<_> = std::env::args().skip(1).collect();
-    if args
-        .iter()
-        .any(|a| matches!(a.as_str(), "--chains" | "--chain-walk" | "--replay-log"))
-    {
-        if let Err(e) = run_chains(&args) {
+    match parse_cli(&args) {
+        Ok(Launch::Chains { seed, size, walk }) => chains::launch(seed, size, walk),
+        Ok(Launch::Legacy(config)) => legacy(config),
+        Ok(Launch::Replay(path)) => {
+            if let Err(e) = chains::replay(&path) {
+                eprintln!("{e}");
+                std::process::exit(2);
+            }
+        }
+        Err(e) => {
             eprintln!(
-                "{e}\nUse --chains [--seed N] [--window WxH] [--chain-walk DIR] or --replay-log FILE. Legacy walks and --rounds run separately."
+                "{e}\nUse [--seed N] [--window WxH] [--chain-walk DIR], --replay-log FILE, or --legacy [--rounds 8|10|12]."
             );
             std::process::exit(2);
         }
-        return;
     }
+}
+
+fn legacy(config: CliConfig) {
     let CliConfig {
         rounds,
         seed,
@@ -149,7 +201,7 @@ fn main() {
         opening_walk,
         blackletter_walk,
         window_size,
-    } = parse_cli();
+    } = config;
     let mut app = App::new();
 
     let (w, h) = window_size.unwrap_or_else(|| {
@@ -215,42 +267,56 @@ fn manual_screenshot(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>) {
     }
 }
 
-fn run_chains(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
-    use arena_of_ideas::chains;
-    let mut it = args.iter().map(String::as_str);
-    let (mut seed, mut size, mut walk) = (None, None, None);
-    while let Some(flag) = it.next() {
-        match flag {
-            "--chains" => {}
-            "--seed" => seed = Some(it.next().ok_or("missing seed")?.parse::<u64>()?),
-            "--window" => {
-                let (w, h) = it
-                    .next()
-                    .and_then(|s| s.split_once('x'))
-                    .ok_or("expected WxH")?;
-                size = Some((w.parse::<u32>()?.max(640), h.parse::<u32>()?.max(360)));
-            }
-            "--chain-walk" => {
-                walk = Some(PathBuf::from(it.next().ok_or("missing capture directory")?))
-            }
-            "--replay-log" if args.len() == 2 => {
-                return chains::replay(std::path::Path::new(
-                    it.next().ok_or("missing replay file")?,
-                ));
-            }
-            _ => return Err(format!("incompatible option {flag}").into()),
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn parse(flags: &str) -> Result<Launch, String> {
+        parse_cli(
+            &flags
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>(),
+        )
+    }
+    #[test]
+    fn local_mode_and_preserved_walks() {
+        assert!(matches!(parse(""), Ok(Launch::Chains { .. })));
+        assert!(matches!(
+            parse("--seed 28"),
+            Ok(Launch::Chains { seed: 28, .. })
+        ));
+        assert!(matches!(
+            parse("--chains --chain-walk shots"),
+            Ok(Launch::Chains {
+                seed: 28,
+                walk: Some(_),
+                ..
+            })
+        ));
+        assert!(matches!(
+            parse("--legacy --rounds 12"),
+            Ok(Launch::Legacy(CliConfig { rounds: 12, .. }))
+        ));
+        assert!(matches!(
+            parse("--action-walk shots"),
+            Ok(Launch::Legacy(CliConfig {
+                grid_walk: Some(_),
+                ..
+            }))
+        ));
+        assert!(matches!(parse("--replay-log log"), Ok(Launch::Replay(_))));
+        for args in [
+            "--rounds 10",
+            "--legacy --rounds 9",
+            "--chains --legacy",
+            "--chain-walk x --grid-walk y",
+            "--legacy --chain-walk shots",
+            "--chains --opening-walk x",
+            "--seed 3 --replay-log log",
+            "--seed",
+            "--window big",
+        ] {
+            assert!(parse(args).is_err(), "{args}");
         }
     }
-    let seed = seed.unwrap_or_else(|| {
-        if walk.is_some() {
-            28
-        } else {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos() as u64
-        }
-    });
-    chains::launch(seed, size, walk);
-    Ok(())
 }
