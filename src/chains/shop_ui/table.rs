@@ -219,40 +219,58 @@ pub fn view(g: &Game, s: &mut Scene) {
         17.,
         if practice { GREEN } else { MUTED },
     );
-    // Last in the scene paints above every card without stealing its target.
+    // Lifted 3D drag ghost glides above the tabletop and center rail on Layer 1.
     if let Some(pos) = g.shop_ui.drag {
-        let a = Area(
-            (pos.x + 16.).clamp(0., 1700.),
-            (pos.y - 60.).clamp(0., 1034.),
-            218.,
-            44.,
-        );
-        let label = match (g.choice, g.shop_ui.hover) {
-            (Offer(_), Some(Action::Cell(j))) => format!("Place at {}", coord(j)),
-            (Owned(_), Some(Action::Cell(j))) => format!(
-                "{} to {}",
-                if shop.board[j].is_some() {
-                    "Swap"
-                } else {
-                    "Move"
-                },
-                coord(j)
+        let (label, valid) = match (g.choice, g.shop_ui.hover) {
+            (Offer(_), Some(Action::Cell(j))) => (format!("Place at {}", coord(j)), true),
+            (Owned(_), Some(Action::Cell(j))) => (
+                format!(
+                    "{} to {}",
+                    if shop.board[j].is_some() {
+                        "Swap"
+                    } else {
+                        "Move"
+                    },
+                    coord(j)
+                ),
+                true,
             ),
-            (Owned(_), Some(Action::Sell)) => "Release, then click Sell".into(),
-            _ => "Invalid drop".into(),
+            (Owned(_), Some(Action::Sell)) => ("Release, then click Sell".into(), false),
+            _ => ("Invalid drop".into(), false),
         };
-        let card = match g.choice {
-            Offer(i) => shop.offers[i].map(|o| Card::new(o.id, o.dir)),
-            Owned(i) => shop.board[i],
-            _ => None,
+        let (card, src_area) = match g.choice {
+            Offer(i) => (
+                shop.offers[i].map(|o| Card::new(o.id, o.dir)),
+                Some(offer_area(i)),
+            ),
+            Owned(i) => (shop.board[i], Some(square(false, i))),
+            _ => (None, None),
         };
         if let Some(card) = card {
-            let ghost = Area(a.0, a.1, 218., 84.);
-            let y = ghost.1.min(990.);
-            s.panel(Area(a.0, y, 218., 84.));
-            s.border(Area(a.0, y, 218., 84.), 2., ink(card.id));
-            s.title(Area(a.0, y + 3., 218., 42.), card.id.def().name, 26., TEXT);
-            s.serif(Area(a.0, y + 41., 218., 35.), label, 17., GOLD);
+            if let Some(area) = src_area {
+                s.set_card_fx(
+                    area,
+                    CardFx {
+                        dim: 0.55,
+                        ..CardFx::default()
+                    },
+                );
+            }
+            if let Some(Action::Cell(j)) = g.shop_ui.hover {
+                s.set_card_fx(
+                    square(false, j),
+                    CardFx {
+                        dim: 0.52,
+                        ..CardFx::default()
+                    },
+                );
+            }
+            s.set_drag_ghost(DragGhost {
+                card,
+                pos,
+                label: Some(label),
+                valid,
+            });
         }
     }
 }

@@ -180,6 +180,7 @@ dependencies = [
 name = "arena-of-ideas"
 version = "0.7.0"
 dependencies = [
+ "ab_glyph",
  "arena_card_render",
  "bevy",
  "png",

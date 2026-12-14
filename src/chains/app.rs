@@ -1,5 +1,6 @@
 use super::render::Scene;
 use super::{battle_ui, journal::Journal, model::*, render::*, shop_ui, walk::Walk};
+use crate::materials::{CardSurfaceMaterial, ShadowMaterial};
 use bevy::{
     prelude::*,
     window::{WindowEvent, WindowResolution},
@@ -176,13 +177,17 @@ pub fn launch(seed: u64, window: Option<(u32, u32)>, capture: Option<PathBuf>) {
         }),
         ..default()
     }))
+    .add_plugins((
+        MaterialPlugin::<CardSurfaceMaterial>::default(),
+        MaterialPlugin::<ShadowMaterial>::default(),
+    ))
     .insert_resource(ClearColor(color(0x05050a)))
     .insert_resource(Game::new(seed))
     .insert_resource(Journal::new(seed))
     .init_resource::<DisplayState>()
     .init_resource::<Motion>()
-    .add_systems(Startup, setup)
-    .add_systems(Update, (draw, animate).chain());
+    .add_systems(Startup, setup_table3d)
+    .add_systems(Update, (fit_table_stage, draw, animate_table3d).chain());
     if let Some(dir) = capture {
         app.insert_resource(Walk::new(dir, Vec2::new(w as f32, h as f32)))
             .add_systems(Update, super::walk::drive.before(draw));
@@ -197,8 +202,8 @@ struct DisplayState {
     battle_cursor: Option<WindowEvent>,
     hover: Option<Action>,
     scene: Scene,
-    root: Option<Entity>,
-    size: Vec2,
+    hud: HudSnapshot,
+    initialized: bool,
 }
 
 fn input(
@@ -277,17 +282,24 @@ fn input(
 pub fn design_point(size: Vec2, pos: Vec2) -> Vec2 {
     (pos - size * 0.5) / scale(size) + DESIGN * 0.5
 }
+
 fn scale(size: Vec2) -> f32 {
-    (size / DESIGN).min_element().max(0.001)
+    crate::layout::fit_scale(size)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw(
     mut commands: Commands,
     game: Res<Game>,
     mut display: ResMut<DisplayState>,
     window: Single<&Window>,
-    mut ui_scale: ResMut<UiScale>,
     art: Res<Art>,
+    assets: Res<table3d::Table3dAssets>,
+    mut tex_cache: ResMut<card_tex::CardTexCache>,
+    mut images: ResMut<Assets<Image>>,
+    mut surface_mats: ResMut<Assets<CardSurfaceMaterial>>,
+    mut shadow_mats: ResMut<Assets<ShadowMaterial>>,
+    mut table3d: ResMut<Table3dState>,
     animation: (Res<Time>, ResMut<Motion>, ResMut<Journal>),
 ) {
     let (time, mut motion, mut journal) = animation;
@@ -300,20 +312,33 @@ fn draw(
     let cue = journal.cue.take();
     if let Some((choice, action)) = cue {
         motion.begin(time.elapsed_secs(), &game, choice, action);
-    } else if display.root.is_none() {
+    } else if !display.initialized {
         motion.begin(time.elapsed_secs(), &game, Choice::Idle, Action::Continue);
     }
-    if cue.is_none() && display.scene == scene && display.size == size {
-        return;
+
+    // Reconcile persistent 3D card/shadow/connector/beam/overlay entities without despawning on hover.
+    if cue.is_some() || !display.initialized || display.scene != scene {
+        reconcile_table3d(
+            &mut commands,
+            &scene,
+            &assets,
+            &mut tex_cache,
+            &mut images,
+            &mut surface_mats,
+            &mut shadow_mats,
+            &mut table3d,
+        );
     }
-    if let Some(root) = display.root {
-        commands.entity(root).despawn();
+
+    // Rebuild 2D HUD children inside CoreHudRoot only when HUD items/deltas/captions/notes changed.
+    let hud_snap = scene.hud_snapshot();
+    if cue.is_some() || !display.initialized || display.hud != hud_snap {
+        scene.populate_hud(&mut commands, table3d.hud_root, &art, &motion);
+        display.hud = hud_snap;
     }
-    ui_scale.0 = scale(size);
-    let offset = (size / ui_scale.0 - DESIGN) * 0.5;
-    display.root = Some(scene.spawn(&mut commands, &art, offset, &motion));
+
     display.scene = scene;
-    display.size = size;
+    display.initialized = true;
 }
 
 #[cfg(test)]
