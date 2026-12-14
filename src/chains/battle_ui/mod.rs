@@ -103,7 +103,7 @@ pub fn accept(g: &mut Game, a: Action) -> bool {
             p.panel = Some(panel);
             p.paused = true;
         }
-        Battle(Control::Speed) => {
+        Battle(Control::Speed) if p.cursor < n => {
             p.speed = match p.speed {
                 Speed::Normal => Speed::Fast,
                 Speed::Fast => Speed::Slow,

@@ -234,3 +234,35 @@ fn both_restart_paths_replay_from_the_journal_without_resealing() {
         std::fs::remove_file(journal.path).unwrap();
     }
 }
+
+#[test]
+fn decisive_block_can_spend_shield_from_a_previous_chain() {
+    let mut left = [None; 12];
+    let mut right = [None; 12];
+    left[4] = Some(Card::new(Id::Guardian, Direction::Left));
+    left[3] = Some(Card::new(Id::Scout, Direction::Up));
+    right[3] = Some(Card::new(Id::Spark, Direction::Up));
+    let t = duel([left, right], 5);
+    assert_eq!(t.end().map(|side| side.score), [1, 0]);
+    let play = log::key_play(&t).unwrap();
+    assert_eq!((play.cursor, play.source.id), (1, Id::Guardian));
+    let second = t
+        .ticks
+        .iter()
+        .find(|step| step.chain == 2 && step.settlement())
+        .unwrap();
+    assert_eq!(log::raw(second), [1, 2]);
+    assert_eq!(log::summary(second, 0), "Blocked 2 of 2   ·   +1 score");
+    let empty = t.ticks.last().unwrap();
+    assert_eq!(log::raw(empty), [0, 0]);
+    assert!(log::summary(empty, 0).starts_with("D3 empty"));
+}
+
+#[test]
+fn compact_effects_keep_the_whole_fused_payoff() {
+    let t = opening().run.battle.unwrap();
+    let line = log::summary(&t.ticks[0], 0);
+    assert!(line.contains("Well +2 Mana"));
+    assert!(line.contains("Bolt −1 Mana"));
+    assert!(line.contains("Bolt 3 damage"));
+}

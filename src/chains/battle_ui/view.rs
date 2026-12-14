@@ -10,13 +10,8 @@ fn badge(s: &mut Scene, a: Area, label: impl Into<String>, color: u32) {
 fn names(t: &Timeline, side: Option<usize>) -> String {
     let mut list = Vec::new();
     for src in &t.auras {
-        if (if src.id.global() {
-            None
-        } else {
-            Some(src.at.side)
-        }) == side
-            && !list.contains(&src.id.def().name)
-        {
+        let owner = (!src.id.global()).then_some(src.at.side);
+        if owner == side && !list.contains(&src.id.def().name) {
             list.push(src.id.def().name);
         }
     }
@@ -30,6 +25,15 @@ fn names(t: &Timeline, side: Option<usize>) -> String {
 fn markers(s: &mut Scene, t: &Timeline, cursor: usize, side: usize) {
     let seen = &t.ticks[..cursor];
     let square_at = |cell| square(side == 1, cell);
+    // Four-digit values add a second header row to the shared face.
+    let board = t.at(cursor)[side].board;
+    let marker_y = |cell: usize| {
+        if board[cell].is_some_and(|c| c.value >= 1_000) {
+            76.
+        } else {
+            49.
+        }
+    };
     let Some(tick) = seen.last() else {
         for cell in 0..12 {
             let Area(x, y, ..) = square_at(cell);
@@ -51,8 +55,8 @@ fn markers(s: &mut Scene, t: &Timeline, cursor: usize, side: usize) {
         let Area(x, y, ..) = square_at(ENTRIES[0].0);
         badge(
             s,
-            Area(x + 96., y + 47., 96., 32.),
-            if t.start[side].board[4].is_some() {
+            Area(x + 96., y + marker_y(ENTRIES[0].0), 96., 30.),
+            if t.start[side].board[ENTRIES[0].0].is_some() {
                 "Next"
             } else {
                 "Empty"
@@ -71,7 +75,7 @@ fn markers(s: &mut Scene, t: &Timeline, cursor: usize, side: usize) {
             let current = tick.actors[side] == Some(cell);
             badge(
                 s,
-                Area(x + 146., y + 49., 44., 34.),
+                Area(x + 146., y + marker_y(cell), 44., 34.),
                 format!("{}", j + 1),
                 if current { GOLD } else { MUTED },
             );
@@ -79,11 +83,18 @@ fn markers(s: &mut Scene, t: &Timeline, cursor: usize, side: usize) {
     }
     if let Some(cell) = tick.next[side] {
         let Area(x, y, ..) = square_at(cell);
-        badge(s, Area(x + 110., y + 49., 80., 34.), "Next", BLUE);
+        badge(
+            s,
+            Area(x + 110., y + marker_y(cell), 80., 34.),
+            "Next",
+            BLUE,
+        );
     }
     for cell in 0..12 {
         let at = Target { side, cell };
-        if tick.events.iter().any(|e| e.target == Some(at)) {
+        if tick.events.iter().any(|e| {
+            e.target == Some(at) && !matches!(e.effect, Effect::Mana(_) | Effect::Charge(_))
+        }) {
             let Area(x, y, ..) = square_at(cell);
             badge(
                 s,
@@ -220,15 +231,20 @@ fn rail(s: &mut Scene, g: &Game, t: &Timeline) {
                 step.after[i].score - step.before[i].score
             }))
         } else if current && tick.is_some() {
-            "Resolving".into()
+            "In progress".into()
         } else {
             "Pending".into()
         };
         s.center(area(y + 34., 33.), line, 18., TEXT);
     }
     if p.cursor == 0 {
-        s.center(area(605., 32.), "BOTH SIDES", 17., GOLD);
-        s.center(area(638., 112.), names(t, None), 17., TEXT);
+        s.center(area(605., 32.), "GLOBALS", 17., GOLD);
+        s.center(
+            area(638., 112.),
+            names(t, None).replace(" · ", "\n"),
+            17.,
+            TEXT,
+        );
     } else if end {
         let [w, d, l] = g.run.record;
         s.center(area(596., 30.), "RECORD", 17., MUTED);
@@ -333,10 +349,15 @@ fn controls(s: &mut Scene, g: &Game, t: &Timeline) {
                 Effect::Damage(n) => format!("{n} damage"),
                 _ => unreachable!(),
             };
+            let chain = t.ticks[play.cursor - 1].chain;
             s.center(
                 area(x, 394.),
-                format!("{} {} · {effect}", coord(src.at.cell), src.id.def().name),
-                18.,
+                format!(
+                    "Chain {chain}  ·  {} {}\n{effect}",
+                    coord(src.at.cell),
+                    src.id.def().name
+                ),
+                17.,
                 GOLD,
             );
         } else {

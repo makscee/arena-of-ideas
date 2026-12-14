@@ -31,7 +31,11 @@ pub(super) fn event(e: &Event) -> String {
         .target
         .map(|t| {
             let side = if t.side == e.side { "" } else { "opposing " };
-            format!(" → {side}{}", coord(t.cell))
+            match e.effect {
+                CopyValue(_) => format!(" from {}", coord(t.cell)),
+                Mana(_) | Charge(_) => format!(" via {}", coord(t.cell)),
+                _ => format!(" → {side}{}", coord(t.cell)),
+            }
         })
         .unwrap_or_default();
     let text = match e.effect {
@@ -50,7 +54,7 @@ pub(super) fn event(e: &Event) -> String {
         Grow(n) => format!("+{n} V"),
         Temporary(n) => format!("+{n} V this chain"),
         Expire(n) => format!("−{n} temporary V"),
-        CopyValue(n) => format!("copied V{n} from above"),
+        CopyValue(n) => format!("copied V{n}"),
         SetValue(n) => format!("set V to {n}"),
         Double => "double firing V".into(),
         NotLast => "skipped · not last".into(),
@@ -88,6 +92,10 @@ pub(super) fn actor(tick: &Tick, i: usize) -> String {
 
 pub(super) fn summary(tick: &Tick, i: usize) -> String {
     if tick.settlement() {
+        let entry = ENTRIES[tick.chain - 1].0;
+        if tick.before[i].board[entry].is_none() {
+            return format!("{} empty · {}", coord(entry), actor(tick, i));
+        }
         return actor(tick, i);
     }
     let effects: Vec<_> = tick
@@ -103,15 +111,27 @@ pub(super) fn summary(tick: &Tick, i: usize) -> String {
             format!("{} · no active effect", actor(tick, i))
         };
     }
+    // Two short lines fit above the board without covering the D1 entry.
     let mut line = effects[0].clone();
+    let mut first = None;
     for (index, effect) in effects.iter().enumerate().skip(1) {
-        let next = format!("{line}   ·   {effect}");
-        if next.chars().count() > 57 {
-            return format!("{line}   +{} in Details", effects.len() - index);
+        let next = format!("{line} · {effect}");
+        if next.chars().count()
+            <= if first.is_some() && index + 1 < effects.len() {
+                38
+            } else {
+                54
+            }
+        {
+            line = next;
+        } else if let Some(first) = first {
+            return format!("{first}\n{line}  +{} in Details", effects.len() - index);
+        } else {
+            first = Some(line);
+            line = effect.clone();
         }
-        line = next;
     }
-    line
+    first.map_or_else(|| line.clone(), |first| format!("{first}\n{line}"))
 }
 
 pub(super) struct Play {
@@ -248,6 +268,13 @@ pub(super) fn can_open(t: &Timeline, p: &Playback, a: Action) -> bool {
 pub(super) fn panel(s: &mut Scene, t: &Timeline, p: &Playback, panel: Panel) {
     use Action::*;
     s.targets.clear();
+    s.fill(Area(0., 1010., 1920., 70.), INK);
+    s.center(
+        Area(0., 1010., 1920., 70.),
+        "Playback paused    ·    Esc to return",
+        18.,
+        MUTED,
+    );
     let area = Area(294., 102., 1332., 876.);
     s.fill(area, INK);
     s.border(area, 2., GOLD);
