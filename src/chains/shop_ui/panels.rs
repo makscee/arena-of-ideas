@@ -19,11 +19,11 @@ fn matches(g: &Game) -> Vec<Id> {
 fn inspect(g: &Game) -> Vec<(String, Card, bool)> {
     let r = run(g);
     let mut list = Vec::new();
-    for (i, id) in r.shop.offers.iter().enumerate() {
-        if let Some(id) = id {
+    for (i, offer) in r.shop.offers.iter().enumerate() {
+        if let Some(offer) = offer {
             list.push((
-                format!("Offer {}   ·   {}g", i + 1, id.price()),
-                Card::new(*id, Direction::Right),
+                format!("Offer {}   ·   {}g", i + 1, offer.id.price()),
+                Card::new(offer.id, offer.dir),
                 true,
             ));
         }
@@ -270,7 +270,7 @@ fn guide(s: &mut Scene) {
     let sections = [
         (
             "01   Build a chain",
-            "Start at A2. Drag an offer or click it and an empty square. Aim and confirm. Arrows stay attached when you move. Follow them until an edge, gap or repeat. A new chain can visit again.",
+            "Start at A2. Each shop card arrives with its arrow. Drag an offer or click it and an empty square to buy immediately. Arrows stay attached when you move. Follow them until an edge, gap or repeat. A new chain can visit again.",
         ),
         (
             "02   Pay for effects",
@@ -290,7 +290,7 @@ fn guide(s: &mut Scene) {
         ),
         (
             "06   Keys and practice",
-            "Tab / Shift Tab  ·  focus     Enter  ·  choose\nArrows  ·  aim     Esc  ·  cancel or close\nI  Infuse     R  reverse     S  sell     U  undo\nP  Champion     C  Codex     G  guide\nPractice copies the shop. Exit discards it.",
+            "Tab / Shift Tab  ·  focus     Enter  ·  choose\nEsc  ·  cancel or close\nI  Infuse     R  reverse     S  sell     U  undo\nP  Champion     C  Codex     G  guide\nPractice copies the shop. Exit discards it.",
         ),
     ];
     for (i, (name, body)) in sections.into_iter().enumerate() {

@@ -14,11 +14,7 @@ impl Preview {
             (Choice::Owned(a), Some(Action::Sell)) if g.shop_ui.drag.is_none() => {
                 Some(Command::Sell(a))
             }
-            (Choice::Offer(slot), Some(Action::Cell(at))) => Some(Command::Buy {
-                slot,
-                at,
-                dir: Direction::Right,
-            }),
+            (Choice::Offer(slot), Some(Action::Cell(at))) => Some(Command::Buy { slot, at }),
             _ => pending(g.choice),
         };
         if let Some(command) = cmd
@@ -141,14 +137,17 @@ impl Preview {
                 coord(b)
             ),
             Some(Command::Sell(a)) => format!("Sell {}   ·   +1g{}", coord(a), above(a)),
-            Some(Command::Buy { at, dir, .. }) => format!(
-                "{} {}   ·   {}g → {}g{}",
-                coord(at),
-                dir.arrow(),
-                r.shop.gold,
-                self.shop.gold,
-                above(at)
-            ),
+            Some(Command::Buy { at, .. }) => {
+                let dir = self.shop.board[at].unwrap().dir;
+                format!(
+                    "{} {}   ·   {}g → {}g{}",
+                    coord(at),
+                    dir.arrow(),
+                    r.shop.gold,
+                    self.shop.gold,
+                    above(at)
+                )
+            }
             Some(Command::Infuse { receiver, donor }) => {
                 let c = self.shop.board[receiver].unwrap();
                 format!(
@@ -181,12 +180,8 @@ pub(super) fn draw(g: &Game, s: &mut Scene, p: &Preview) {
     if g.choice == Choice::Idle
         && r.shop.board.iter().all(Option::is_none)
         && let Some(Action::Offer(slot)) = g.focus.or(g.shop_ui.hover)
-        && let Some(id) = r.shop.offers[slot]
-        && let Some((shop, timeline)) = r.preview(Command::Buy {
-            slot,
-            at: 4,
-            dir: Direction::Right,
-        })
+        && let Some(offer) = r.shop.offers[slot]
+        && let Some((shop, timeline)) = r.preview(Command::Buy { slot, at: 4 })
     {
         // A sample, never a purchase. Keep the actual board and monetary balance untouched.
         let sample = Preview {
@@ -197,9 +192,9 @@ pub(super) fn draw(g: &Game, s: &mut Scene, p: &Preview) {
         let result = sample.timeline.end()[0];
         s.title(
             Area(1064., 717., 596., 55.),
-            format!("{} at A2", id.def().name),
+            format!("{} at A2", offer.id.def().name),
             32.,
-            ink(id),
+            ink(offer.id),
         );
         s.serif(
             Area(1064., 775., 596., 36.),

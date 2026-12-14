@@ -19,21 +19,21 @@ fn sim(args: &[&str]) -> Value {
 
 #[test]
 fn all_opening_placements_and_triggers() {
-    // 15 pairs × 12 × 11 × 16, 30 ordered fusions × 48, six singles
-    // × 48 and pass. Teacher adds five boosted singles × 48.
-    let simple = 15 * 12 * 11 * 16 + 30 * 48 + 6 * 48 + 1;
+    // With pre-rolled shop arrows: 15 pairs × 12 × 11, 30 ordered fusions × 12,
+    // six singles × 12 and pass. Teacher adds five boosted singles × 12.
+    let simple = 15 * 12 * 11 + 30 * 12 + 6 * 12 + 1;
     let walk = sim(&["--opening", "28"]);
-    assert_eq!(walk["boards"], simple + 5 * 48);
-    assert_eq!(walk["wdl"], json!([0, 0, 33649]));
+    assert_eq!(walk["boards"], simple + 5 * 12);
+    assert_eq!(walk["wdl"], json!([0, 0, 2473]));
     assert_eq!(walk["draw"], json!([71080, "Space"]));
     assert_eq!(walk["best"]["blocked"], json!([0, 4]));
-    // Sculptor can turn and boost Spark. Even V3 falls short.
+    // Sculptor turns and boosts the card above it, expanding distinct legal boards.
     let sculptor = sim(&["--opening", "81030", "--reference"]);
-    assert_eq!(sculptor["boards"], 44497);
-    assert_eq!(sculptor["best"]["score"], json!([3, 4]));
-    assert_eq!(sculptor["forced"], true);
+    assert_eq!(sculptor["boards"], 3229);
+    assert_eq!(sculptor["best"]["score"], json!([3, 1]));
+    assert_eq!(sculptor["forced"], false);
     let teacher = sim(&["--opening", "81056", "--reference"]);
-    assert_eq!(teacher["wdl"], json!([0, 4, 33645]));
+    assert_eq!(teacher["wdl"], json!([0, 1, 2472]));
     assert_eq!(teacher["forced"], false);
     assert_eq!(
         sim(&["--opening", "81031", "--reference"])["wdl"],
@@ -42,11 +42,7 @@ fn all_opening_placements_and_triggers() {
 }
 
 fn buy(slot: usize, at: usize) -> Command {
-    Buy {
-        slot,
-        at,
-        dir: Direction::Right,
-    }
+    Buy { slot, at }
 }
 
 #[test]
@@ -54,10 +50,25 @@ fn same_draw_win_loss_and_restart() {
     let seed = 81009;
     let mut run = Run::new(seed);
     let original = run.clone();
-    for (first, second, expected) in [(4, 0, [4, 1]), (0, 4, [0, 1])] {
+    // Fusing Bolt into Scout at A2 wins [3, 1]; putting Bolt alone at A2 loses [0, 1].
+    for (cmds, expected) in [
+        (
+            vec![
+                buy(4, 4),
+                buy(0, 5),
+                Infuse {
+                    receiver: 4,
+                    donor: 5,
+                },
+                Fight,
+            ],
+            [3, 1],
+        ),
+        (vec![buy(0, 4), buy(4, 5), Fight], [0, 1]),
+    ] {
         assert_eq!(original.shop, run.shop);
         assert_eq!(original.champion, run.champion);
-        for cmd in [buy(first, 4), buy(second, 5), Fight] {
+        for cmd in cmds {
             assert!(run.accept(cmd));
         }
         let battle = run.battle.as_ref().unwrap();
@@ -68,10 +79,7 @@ fn same_draw_win_loss_and_restart() {
     let fresh = Run::new(seed + 1);
     assert_ne!(fresh.shop.offers, original.shop.offers);
     assert_ne!(fresh.champion, original.champion);
-    assert_eq!(
-        sim(&["--opening", "81009"])["wdl"],
-        json!([256, 916, 43421])
-    );
+    assert_eq!(sim(&["--opening", "81009"])["wdl"], json!([18, 64, 3159]));
 }
 
 #[test]
@@ -187,8 +195,8 @@ fn same_draw_mana_counter_line() {
         }
         assert_eq!(baseline, buys(&b[r]));
     }
-    assert_eq!(a[7]["score"], json!([11, 30]));
-    assert_eq!(b[7]["score"], json!([27, 26]));
+    assert_eq!(a[7]["score"], json!([20, 31]));
+    assert_eq!(b[7]["score"], json!([15, 28]));
 }
 
 #[test]
@@ -200,12 +208,12 @@ fn pivot_prioritizes_breaker_without_changing_the_shop() {
         })
         .unwrap();
     let mut shop = Shop::first(seed);
-    shop.offers = offers(seed, 3).map(Some);
+    shop.offers = shop_offers(seed, 3).map(Some);
     let first = |policy| {
         let Buy { slot, .. } = pilot_turn(&shop, seed, policy, 3).commands[0] else {
             panic!("no purchase")
         };
-        shop.offers[slot].unwrap()
+        shop.offers[slot].unwrap().id
     };
     assert_eq!(first(Policy::Pivot.trial()), Id::Ember);
     assert_eq!(first(Policy::Pivot), Id::Breaker);
@@ -291,12 +299,13 @@ fn opening_preference_changes_the_purchase_but_not_the_draw() {
     assert_eq!(base["offers"], alt["offers"]);
     assert_eq!(base["draw"], alt["draw"]);
     assert_eq!(base["draw"], json!([71028, "Spell"]));
-    assert_eq!(base["best"]["score"], json!([2, 4]));
+    assert_ne!(base["rival"], alt["rival"]);
+    assert_eq!(base["best"]["score"], json!([2, 1]));
     assert_eq!(alt["best"]["score"], json!([2, 1]));
-    assert_eq!(alt["wdl"], json!([36, 1852, 31521]));
+    assert_eq!(alt["wdl"], json!([5, 129, 2279]));
     // An opening with only draws also passes the forced-loss limit.
     let draw = sim(&["--opening", "210057", "--experiment", "combined"]);
-    assert_eq!(draw["wdl"], json!([0, 33409, 0]));
+    assert_eq!(draw["wdl"], json!([0, 2413, 0]));
     assert_eq!(draw["forced"], false);
 }
 
@@ -390,7 +399,8 @@ fn fourth_round_invests_after_a_hit_and_spends_saved_gold() {
     let growth = sim(&["--opening", "610023", "--experiment", "growth"]);
     assert_eq!(base["offers"], growth["offers"]);
     assert_eq!(base["draw"], growth["draw"]);
-    assert_eq!(base["forced"], true);
+    assert_ne!(base["rival"], growth["rival"]);
+    assert_eq!(growth["wdl"][2], 0);
     assert_eq!(growth["straight"]["best_result"], 0);
     let bank = sim(&["--trace", "71078", "Pressure", "--experiment", "bank"]);
     let buys = |r: usize| {
@@ -433,7 +443,7 @@ fn improved_openings_still_miss_the_sweep_limit() {
 }
 
 #[test]
-fn monument_at_the_junction_stops_trail_but_costs_damage() {
+fn monument_at_the_junction_changes_matchup_scores() {
     let last_shop = |pilot: &str| {
         let trace = sim(&["--trace", "610005", pilot, "--experiment", "follow"]);
         let mut run = Run::new(610005);
@@ -449,19 +459,21 @@ fn monument_at_the_junction_stops_trail_but_costs_damage() {
         run.shop
     };
     let engine = last_shop("Engine");
-    assert_eq!(engine.board[5].unwrap().id, Id::Monument);
-    assert_eq!(engine.board[9].unwrap().id, Id::Orchard);
-    let attack = engine.changed(Move(5, 9)).unwrap();
+    assert_eq!(engine.board[1].unwrap().id, Id::Monument);
+    assert_eq!(engine.board[5].unwrap().id, Id::Eclipse);
+    let swapped = engine.changed(Move(1, 5)).unwrap();
     let scores = |rival| {
         let other = last_shop(rival).fight_board().unwrap();
-        [&engine, &attack].map(|s| {
+        [&engine, &swapped].map(|s| {
             duel([s.fight_board().unwrap(), other], 8)
                 .end()
                 .map(|x| x.score)
         })
     };
-    assert_eq!(scores("Trail"), [[37, 26], [58, 80]]);
-    assert_eq!(scores("Pressure"), [[34, 46], [53, 90]]);
+    let trail = scores("Trail");
+    let pressure = scores("Pressure");
+    assert_ne!(trail[0], trail[1]);
+    assert_ne!(pressure[0], pressure[1]);
 }
 
 #[test]

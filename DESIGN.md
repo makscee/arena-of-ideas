@@ -4,7 +4,7 @@ The [4×3 mission](https://github.com/makscee/games/issues/70) uses [Phosphor Op
 
 ## One run and one timeline
 
-- `src/chains/model` owns the seeded offers, shop transitions and combat. Six gold arrives each round and unused gold carries over. One free Infuse per shop keeps the receiver’s square, name and arrow. Both effects use the rounded-down mean Value in receiver-first order. Undo restores one shop command including triggers.
+- `src/chains/model` owns the seeded offers, shop transitions and combat. Each shop offer arrives with a deterministic, bias-free SplitMix64 pre-rolled cardinal arrow (`Offer { id, dir }`); buying places the card in one step (`Command::Buy { slot, at }`) with its pre-rolled arrow attached, while card-ID offer draws (`offers(seed, round)`) stay unchanged. Six gold arrives each round and unused gold carries over. One free Infuse per shop keeps the receiver’s square, name and arrow. Both effects use the rounded-down mean Value in receiver-first order. Undo restores one shop command including triggers.
 - Three entries open in rounds 1, 3 and 5. Each side can visit a cell once per chain. A paired tick resolves both actors. Shield blocks damage at chain end. Mana, Charge and remaining Shield carry between chains. Battle changes expire before the next shop.
 - `shop_ui` previews on a copy against an empty board. `battle_ui` reads the sealed fight at one cursor. Review, history and Skip never reroll. The journal stores accepted actions, seed, build and checksums locally. The 4×3 board is the only local game. The online pool and its saved formats are unchanged.
 

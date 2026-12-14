@@ -235,7 +235,6 @@ pub fn pointer(g: &mut Game, s: &Scene, pos: Option<Vec2>, down: bool, up: bool)
 }
 fn pending(choice: Choice) -> Option<Command> {
     match choice {
-        Choice::Buy(slot, at, dir) => Some(Command::Buy { slot, at, dir }),
         Choice::Pair(receiver, donor) => Some(Command::Infuse { receiver, donor }),
         _ => None,
     }
@@ -258,8 +257,10 @@ pub fn accept(g: &mut Game, a: Action) -> bool {
         }
         (Idle, Action::Infuse) if can_fuse(s) => Infuse,
         (Idle, Action::Offer(i)) if available(s, i) => Offer(i),
-        (Offer(i), Action::Cell(j)) if s.board.get(j) == Some(&None) => Buy(i, j, Direction::Right),
-        (Buy(i, j, _), Action::Aim(d)) => Buy(i, j, d),
+        (Offer(i), Action::Cell(j)) if s.board.get(j) == Some(&None) => {
+            cmd = Some(Command::Buy { slot: i, at: j });
+            Idle
+        }
         (Idle, Action::Cell(i)) if s.board.get(i).is_some_and(Option::is_some) => Owned(i),
         (Owned(i), Action::Cell(j)) => {
             cmd = Some(Command::Move(i, j));
@@ -301,7 +302,7 @@ fn can_fuse(s: &Shop) -> bool {
 fn available(s: &Shop, i: usize) -> bool {
     s.offers
         .get(i)
-        .is_some_and(|id| id.is_some_and(|id| id.playable() && id.price() <= s.gold))
+        .is_some_and(|o| o.is_some_and(|o| o.id.playable() && o.id.price() <= s.gold))
         && s.board.contains(&None)
 }
 pub fn offer_area(i: usize) -> Area {

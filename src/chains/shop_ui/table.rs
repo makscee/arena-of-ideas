@@ -11,10 +11,8 @@ fn rail(y: f32) -> Area {
 pub(super) fn key_hint(g: &Game) -> &'static str {
     if g.shop_ui.practice.is_some() {
         "PRACTICE    ·    Exit copy discards every change. Your run stays untouched."
-    } else if matches!(g.choice, Owned(_)) {
-        "Tab   Focus      ·      Enter   Select      ·      Arrows stay attached when you move.      ·      Esc   Cancel      ·      G   Guide & keys"
     } else {
-        "Tab   Focus      ·      Enter   Select      ·      ↑ → ↓ ←   Aim      ·      Esc   Cancel      ·      G   Guide & keys"
+        "Tab   Focus      ·      Enter   Select      ·      Arrows stay attached when you move.      ·      Esc   Cancel      ·      G   Guide & keys"
     }
 }
 
@@ -166,7 +164,7 @@ pub fn view(g: &Game, s: &mut Scene) {
         if valid {
             s.targets.push((a, Action::Cell(i)));
         }
-        if matches!(g.choice,Owned(j)|Receiver(j)|Pair(j,_)|Buy(_,j,_) if i==j) {
+        if matches!(g.choice, Owned(j) | Receiver(j) | Pair(j, _) if i == j) {
             s.border(a.inset(-4.), 3., GOLD);
         }
         if matches!(g.choice,Pair(_,j) if i==j) {
@@ -174,20 +172,20 @@ pub fn view(g: &Game, s: &mut Scene) {
             s.center(Area(a.0, a.1 + 174., 198., 36.), "FREED", 18., ROSE);
         }
     }
-    for (i, id) in shop.offers.iter().enumerate() {
+    for (i, offer) in shop.offers.iter().enumerate() {
         let a = offer_area(i);
-        if let Some(id) = id {
+        if let Some(offer) = offer {
             ChainCardFace {
-                card: Card::new(*id, Direction::Right),
+                card: Card::new(offer.id, offer.dir),
                 active: false,
                 offer: true,
             }
             .draw(s, a);
-            s.price(a, id.price(), shop.gold >= id.price());
+            s.price(a, offer.id.price(), shop.gold >= offer.id.price());
             if g.choice == Idle && available(shop, i) {
                 s.targets.push((a, Action::Offer(i)));
             }
-            if matches!(g.choice,Offer(j)|Buy(j,_,_) if i==j) {
+            if matches!(g.choice, Offer(j) if i == j) {
                 s.border(a.inset(-4.), 3., GOLD);
             }
         } else {
@@ -244,7 +242,7 @@ pub fn view(g: &Game, s: &mut Scene) {
             _ => "Invalid drop".into(),
         };
         let card = match g.choice {
-            Offer(i) => shop.offers[i].map(|id| Card::new(id, Direction::Right)),
+            Offer(i) => shop.offers[i].map(|o| Card::new(o.id, o.dir)),
             Owned(i) => shop.board[i],
             _ => None,
         };
@@ -334,7 +332,7 @@ fn guidance(g: &Game, s: &mut Scene) {
         ),
         Idle if shop.board.iter().all(Option::is_none) => (
             "Start at A2",
-            "Click or drag a card to A2. Aim at the next square and confirm.",
+            "Click or drag a card to A2 to buy it. Undo restores gold and the offer.",
         ),
         Idle if can_fuse(shop) => (
             "Try Infuse",
@@ -344,7 +342,7 @@ fn guidance(g: &Game, s: &mut Scene) {
             .offers
             .iter()
             .flatten()
-            .any(|id| id.price() <= shop.gold) =>
+            .any(|o| o.id.price() <= shop.gold) =>
         {
             (
                 "Build ready",
@@ -357,15 +355,11 @@ fn guidance(g: &Game, s: &mut Scene) {
         }
         Idle => (
             "Extend a path",
-            "Aim at your next card. A gap, edge or repeat stops that branch.",
+            "Follow each card's arrow. A gap, edge or repeat stops that branch.",
         ),
         Offer(_) => (
             "Place a card",
-            "Select a vacancy. A preview costs nothing. Confirm after aiming.",
-        ),
-        Buy(..) => (
-            "Aim the arrow",
-            "The arrow stays with the card. Choose the next step, then confirm.",
+            "Select an empty square to buy immediately. Arrows stay attached.",
         ),
         Owned(_) => (
             "Move or sell",
@@ -390,48 +384,24 @@ fn guidance(g: &Game, s: &mut Scene) {
     if !g.shop_ui.hide_hints || g.choice != Idle {
         s.text(area(163., 198.), hint, 19., TEXT);
     }
-    if let Buy(_, _, d) = g.choice {
-        for (dir, dx, dy) in [
-            (Direction::Up, 1., 0.),
-            (Direction::Left, 0., 1.),
-            (Direction::Right, 2., 1.),
-            (Direction::Down, 1., 2.),
-        ] {
-            s.button(
-                Area(1694. + dx * 66., 440. + dy * 62., 56., 54.),
-                dir.arrow(),
-                Action::Aim(dir),
-                true,
-                d == dir,
-            );
-        }
-    } else {
-        let unlock = match r.round {
-            1 | 2 => "Round 3\nD1 opens ↓\nTier II · 3g",
-            3 | 4 => "D1 open ↓\nRound 5 adds D3 ↑ and Tier III · 4g",
-            5 | 6 => "D3 open ↑\nRound 7 adds Tier IV · 4g",
-            7 => "Tier IV open\nOne in the opening offers",
-            _ => "Final fight\nBeat the Champion to win the crown.",
-        };
-        s.divider(1690., 382., 196.);
-        s.text(area(400., 120.), unlock, 18., BLUE);
-        if !g.shop_ui.hide_markers {
-            s.text(
-                area(542., 112.),
-                "Route marks\n1.2 = chain 1\nstep 2",
-                17.,
-                MUTED,
-            );
-        }
-    }
-    if matches!(g.choice, Buy(..)) {
+    let unlock = match r.round {
+        1 | 2 => "Round 3\nD1 opens ↓\nTier II · 3g",
+        3 | 4 => "D1 open ↓\nRound 5 adds D3 ↑ and Tier III · 4g",
+        5 | 6 => "D3 open ↑\nRound 7 adds Tier IV · 4g",
+        7 => "Tier IV open\nOne in the opening offers",
+        _ => "Final fight\nBeat the Champion to win the crown.",
+    };
+    s.divider(1690., 382., 196.);
+    s.text(area(400., 120.), unlock, 18., BLUE);
+    if !g.shop_ui.hide_markers {
         s.text(
-            area(767., 115.),
-            "Check the forecast before you spend gold.",
-            18.,
+            area(542., 112.),
+            "Route marks\n1.2 = chain 1\nstep 2",
+            17.,
             MUTED,
         );
-    } else if g.shop_ui.practice.is_none() && !g.shop_ui.hide_hints {
+    }
+    if g.shop_ui.practice.is_none() && !g.shop_ui.hide_hints {
         s.text(
             area(790., 130.),
             "Try a move in Practice. Exit to discard it.",

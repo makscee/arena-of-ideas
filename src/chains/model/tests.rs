@@ -1,15 +1,11 @@
 use super::{Command::*, Direction::*, Id::*, *};
 fn buy(slot: usize, at: usize) -> Command {
-    Buy {
-        slot,
-        at,
-        dir: Right,
-    }
+    Buy { slot, at }
 }
 fn opening() -> Run {
     let mut r = Run::new(28);
     assert_eq!(
-        r.shop.offers,
+        r.shop.offers.map(|o| o.map(|o| o.id)),
         [Bolt, Barrier, Dynamo, Teacher, Well, Scout].map(Some)
     );
     assert!(r.accept(buy(4, 4)));
@@ -258,7 +254,9 @@ fn pinned_draws_and_preview_secrecy() {
         [1, 2, 3, 4, 5, 6, 7, 8].map(|r| ghost_index(28, r)),
         [796, 86, 877, 89, 387, 362, 764, 981]
     );
-    assert_eq!(opponent(28, 1), row(&[Scout, Oak]));
+    let mut expected_rival = row(&[Scout, Oak]);
+    expected_rival[5].as_mut().unwrap().dir = Down;
+    assert_eq!(opponent(28, 1), expected_rival);
     assert_eq!(
         Run::new(28).champion,
         pilot_history(71099, Policy::Spell).rounds[7].board
@@ -293,7 +291,8 @@ fn post_start_undo_restores_triggers_arrows_and_charge() {
     assert_eq!(r.shop.gold, 17);
     assert_eq!(r.shop.board[8].unwrap().value, 2);
     assert!(r.shop.board[4].is_none());
-    r.shop.offers = [Sculptor, Teacher, Teacher, Seed, Spark, Barrier].map(Some);
+    r.shop.offers =
+        [Sculptor, Teacher, Teacher, Seed, Spark, Barrier].map(|id| Some(Offer { id, dir: Right }));
     let snapshots = [
         buy(0, 4),
         buy(1, 5),
@@ -561,4 +560,42 @@ fn every_development_shop_meets_its_guarantees() {
             }
         }
     }
+}
+
+#[test]
+fn pre_rolled_offer_dirs_are_deterministic_and_unbiased() {
+    let mut counts = [0usize; 4];
+    for seed in 1..=10_000u64 {
+        let d1 = offer_dirs(seed, 1);
+        assert_eq!(d1, offer_dirs(seed, 1));
+        let offers_1 = shop_offers(seed, 1);
+        let ids_1 = offers(seed, 1);
+        for i in 0..6 {
+            assert_eq!(
+                offers_1[i],
+                Offer {
+                    id: ids_1[i],
+                    dir: d1[i]
+                }
+            );
+            counts[d1[i] as usize] += 1;
+        }
+    }
+    let total: usize = counts.iter().sum();
+    assert_eq!(total, 60_000);
+    for &c in &counts {
+        assert!(
+            (14_000..=16_000).contains(&c),
+            "unbalanced offer_dirs counts: {counts:?}"
+        );
+    }
+    let mut r = Run::new(28);
+    let expected = r.shop.offers[4].unwrap();
+    assert!(r.accept(Buy { slot: 4, at: 4 }));
+    let bought = r.shop.board[4].unwrap();
+    assert_eq!((bought.id, bought.dir), (expected.id, expected.dir));
+    assert!(r.shop.offers[4].is_none());
+    assert!(r.accept(Undo));
+    assert_eq!(r.shop.offers[4], Some(expected));
+    assert!(r.shop.board[4].is_none());
 }

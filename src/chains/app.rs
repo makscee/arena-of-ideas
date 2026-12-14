@@ -12,7 +12,6 @@ pub enum Action {
     Shop(shop_ui::Control),
     Offer(usize),
     Cell(usize),
-    Aim(Direction),
     Confirm,
     Cancel,
     Peek,
@@ -37,7 +36,6 @@ pub enum Choice {
     #[default]
     Idle,
     Offer(usize),
-    Buy(usize, usize, Direction),
     Owned(usize),
     Infuse,
     Receiver(usize),
@@ -160,10 +158,6 @@ impl Game {
             return Some(a);
         }
         let action = match k {
-            ArrowUp => Aim(Direction::Up),
-            ArrowRight => Aim(Direction::Right),
-            ArrowDown => Aim(Direction::Down),
-            ArrowLeft => Aim(Direction::Left),
             Space => Action::Pause,
             _ => return None,
         };
@@ -172,7 +166,7 @@ impl Game {
 }
 
 pub fn launch(seed: u64, window: Option<(u32, u32)>, capture: Option<PathBuf>) {
-    let (w, h) = window.unwrap_or((960, 540));
+    let (w, h) = window.unwrap_or((1600, 900));
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
@@ -327,29 +321,40 @@ mod tests {
     use super::*;
     use Action::*;
     #[test]
-    fn peek_is_modal_and_restores_pending_arrow_and_focus() {
+    fn peek_is_modal_and_restores_pending_infuse_and_focus() {
         let mut game = Game::new(28);
-        for a in [Offer(4), Cell(4), Aim(Direction::Down)] {
+        let well_dir = game.run.shop.offers[4].unwrap().dir;
+        for a in [
+            Offer(4),
+            Cell(4),
+            Offer(0),
+            Cell(5),
+            Infuse,
+            Cell(4),
+            Cell(5),
+        ] {
             assert!(game.accept(a));
         }
         game.focus = Some(Confirm);
         assert!(game.accept(Peek));
         assert_eq!(game.view().targets.len(), 1);
-        for a in [Confirm, Undo, Cell(4), Fight, Aim(Direction::Up)] {
+        for a in [Confirm, Undo, Cell(4), Fight, Reverse] {
             assert!(!game.accept(a));
         }
         assert!(game.accept(Cancel));
         assert_eq!(game.focus, Some(Confirm));
         assert!(game.accept(Confirm));
-        assert_eq!(game.run.shop.board[4].unwrap().dir, Direction::Down);
-        assert_eq!(game.run.shop.gold, 3);
+        assert_eq!(game.run.shop.board[4].unwrap().dir, well_dir);
+        assert_eq!(game.run.shop.board[4].unwrap().donor, Some(Id::Bolt));
+        assert_eq!(game.run.shop.gold, 0);
     }
     #[test]
     fn scaled_targets_stay_inside_the_stage() {
         let mut game = Game::new(28);
-        for action in [Offer(4), Cell(4), Confirm, Fight, Skip, Continue] {
+        for action in [Offer(4), Cell(4), Fight, Skip, Continue] {
             let scene = game.view();
             for size in [
+                Vec2::new(1600., 900.),
                 Vec2::new(960., 540.),
                 Vec2::new(640., 360.),
                 Vec2::new(1440., 900.),
@@ -371,7 +376,7 @@ mod tests {
     #[test]
     fn history_never_jumps_ahead_or_changes_the_result() {
         let mut game = Game::new(28);
-        for a in [Offer(5), Cell(4), Confirm, Fight] {
+        for a in [Offer(5), Cell(4), Fight] {
             assert!(game.accept(a));
         }
         let t = game.run.battle.clone().unwrap();

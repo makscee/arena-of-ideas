@@ -32,7 +32,7 @@ pub(crate) fn check(g: &Game, name: &str) {
         "fight" => {
             let mut rival = [None; 12];
             rival[4] = Some(Card::new(Id::Scout, Direction::Right));
-            rival[5] = Some(Card::new(Id::Oak, Direction::Right));
+            rival[5] = Some(Card::new(Id::Oak, Direction::Down));
             assert_eq!(g.run.battle.as_ref().unwrap().initial[1].board, rival);
         }
         "fast" => assert_eq!(g.playback.speed, Speed::Fast),
