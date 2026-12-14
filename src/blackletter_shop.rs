@@ -1331,7 +1331,9 @@ fn placement(run: &crate::grid_run::GridRunState, slot: usize) -> String {
         }
         "apprentice" if slot >= 3 && run.grid[slot - 3].is_some() => "Copies above".into(),
         "clockmaker" if g => format!("Re-flip {} neighbors", neighbors(slot).len() as i32 - n),
-        "clockmaker" if slot % 3 > 0 && run.grid[slot - 1].is_some() => "Re-flip left".into(),
+        "clockmaker" if !slot.is_multiple_of(3) && run.grid[slot - 1].is_some() => {
+            "Re-flip left".into()
+        }
         "time_spiral" => format!(
             "{} earlier neighbors",
             neighbors(slot)
