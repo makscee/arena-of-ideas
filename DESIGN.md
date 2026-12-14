@@ -58,6 +58,34 @@ cargo run --bin chain_sim -- --opening 210044 --experiment combined
 cargo run --bin chain_sim -- --trace 210349 Rampart --experiment combined
 ```
 
+### Round three stopped after validation
+
+Both trials changed only how Engine ranks its ten blind placement attempts from shop three, when a second chain can use leftover Shield. The reference values each unused Shield at 0.32 points in this ranking. Battle scoring, purchases, opening placement, scouting effort, offers and rival selection stay fixed. The experiments run only in the simulator.
+
+| Block | Shield weight | Engine vs Trail | Engine vs Pivot | Ahead in all nine | Forced losses per 100 | Scoreless starts per 6,000 |
+|---|---:|---:|---:|---|---:|---:|
+| Development, reference | 0.32 | 49.25% | 48.75% | Trail | 4 | 567 |
+| Development, reserve | 1.00 | 52.42% | 52.17% | Engine | 4 | 567 |
+| Development, balance | 0.50 | 51.17% | 49.42% | None | 4 | 567 |
+| Validation, reference | 0.32 | 44.67% | 45.08% | Trail | 8 | 587 |
+| Validation, balance | 0.50 | 46.67% | 46.50% | Trail | 8 | 587 |
+
+Full weight moved the sweep to Engine. Half weight accounts for Shield that never blocks a hit. It passed development. [Trial two and all limits were frozen](https://github.com/makscee/games/issues/77#issuecomment-7711040093) before one paired validation. Trail still led all nine on validation, closest against Pivot at 51.50%. Engine gained 0.98 points overall on validation, with a seed-clustered 95% interval from −0.44 to +2.41. The change did not establish a reliable improvement.
+
+The validation opening limit was five forced losses per 100. Neither trial changes the first fight. On validation, 77 shops allowed a win, 15 allowed at best a draw and 8 forced a loss. On development those counts were 71, 25 and 4. All 20,000 shop checks in each block passed. Scouting gained 2.40 points per 100 validation fights (95% interval 1.91–2.89). No retry, acceptance or change to the playable pilots.
+
+Development used 410001–410600 and shops 420001–440000. Validation used 510001–510600 and shops 520001–540000. Each opening search used the first 100 actual opponents. All blocks are closed to tuning. Reproduce the development reports from the same reference below. The single validation pair used `--holdout` on the reference and balance commands with a separate snapshot.
+
+```sh
+d=$(mktemp -d)
+cargo run --bin chain_sim -- --round-three --save "$d/base.json" > "$d/reference.json"
+for arm in reserve balance; do
+  cargo run --bin chain_sim -- --round-three --experiment "$arm" --against "$d/base.json" > "$d/$arm.json"
+done
+cargo run --bin chain_sim -- --opening 410002
+cargo run --bin chain_sim -- --trace 410354 Rally
+```
+
 # Legacy 3×3 tabletop and card renderer
 
 Locked by the 4-round Council R4 for mission [games#16](https://github.com/makscee/games/issues/16).
