@@ -21,8 +21,13 @@ pub enum Panel {
     Guide,
     Codex,
     Settings,
-    Inspect,
-    Routes,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ZoomSource {
+    Offer(usize),
+    Board(usize),
+    Champion(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,10 +38,9 @@ pub enum Control {
     Erase,
     Clear,
     Detail(Id),
-    Markers,
-    Hints,
-    Practice,
-    Leave,
+    Connectors,
+    DimOffRoute,
+    Zoom(ZoomSource),
     Invalid,
 }
 
@@ -46,9 +50,9 @@ pub struct State {
     page: usize,
     query: String,
     detail: Option<Id>,
-    hide_markers: bool,
-    hide_hints: bool,
-    practice: Option<Run>,
+    hide_connectors: bool,
+    keep_off_route_bright: bool,
+    zoom: Option<ZoomSource>,
     invalid: bool,
     #[serde(skip)]
     pub(super) hover: Option<Action>,
@@ -58,7 +62,10 @@ pub struct State {
     press: Option<Vec2>,
     #[serde(skip)]
     drag: Option<Vec2>,
+    #[serde(skip)]
+    peek_zoom: Option<Card>,
 }
+
 impl State {
     pub fn clear_pointer(&mut self) {
         self.hover = None;
@@ -66,18 +73,158 @@ impl State {
         self.drag = None;
     }
 }
-fn run(g: &Game) -> &Run {
-    g.shop_ui.practice.as_ref().unwrap_or(&g.run)
+
+pub(super) fn run(g: &Game) -> &Run {
+    &g.run
 }
+
 pub fn handles(g: &Game, a: Action) -> bool {
-    g.shop_ui.panel.is_some() || matches!(a, Action::Shop(_))
+    g.shop_ui.panel.is_some() || g.shop_ui.zoom.is_some() || matches!(a, Action::Shop(_))
 }
+
+pub(super) fn zoom_card_info(g: &Game, src: ZoomSource) -> Option<(Card, String, String)> {
+    let r = run(g);
+    let (card, origin) = match src {
+        ZoomSource::Offer(i) => {
+            let o = (*r.shop.offers.get(i)?)?;
+            (
+                Card::new(o.id, o.dir),
+                format!("Shop Offer  ·  {}g", o.id.price()),
+            )
+        }
+        ZoomSource::Board(i) => {
+            if let Choice::Pair(receiver, donor) = g.choice
+                && i == receiver
+                && let Some((after, _)) = r.preview(Command::Infuse { receiver, donor })
+                && let Some(fused) = after.board[receiver]
+            {
+                (fused, "Infuse Preview".into())
+            } else {
+                let c = (*r.shop.board.get(i)?)?;
+                let tag = if c.donor.is_some() {
+                    "Your Board  ·  Fused"
+                } else {
+                    "Your Board"
+                };
+                (c, tag.into())
+            }
+        }
+        ZoomSource::Champion(i) => {
+            let c = (*r.champion.get(i)?)?;
+            (c, "Champion Board  ·  Round 8".into())
+        }
+    };
+    let d = card.id.def();
+    let tier = ["I", "II", "III", "IV"][usize::from(d.tier.saturating_sub(1).min(3))];
+    let caption = if let Some(donor) = card.donor {
+        format!(
+            "{} + {}  ·  V{}  ·  {origin}",
+            d.name,
+            donor.def().name,
+            card.value
+        )
+    } else {
+        format!(
+            "{}  ·  {}  ·  Tier {tier}  ·  {origin}",
+            d.name, d.family
+        )
+    };
+    let note = "Move cursor to tilt  ·  Click, Z, or Esc to close".into();
+    Some((card, caption, note))
+}
+
+fn zoom_for_context(g: &Game) -> Option<ZoomSource> {
+    let r = run(g);
+    let check = |src| zoom_card_info(g, src).map(|_| src);
+    let from_action = |a: Action| match a {
+        Action::Offer(i) => check(ZoomSource::Offer(i)),
+        Action::Cell(i) => check(ZoomSource::Board(i)),
+        _ => None,
+    };
+    if let Some(src) = g.shop_ui.hover.and_then(from_action) {
+        return Some(src);
+    }
+    if let Some(src) = g.focus.and_then(from_action) {
+        return Some(src);
+    }
+    match g.choice {
+        Choice::Offer(i) => check(ZoomSource::Offer(i)),
+        Choice::Owned(i) | Choice::Receiver(i) | Choice::Pair(i, _) => check(ZoomSource::Board(i)),
+        _ => (0..12)
+            .find_map(|i| r.shop.board[i].map(|_| ZoomSource::Board(i)))
+            .or_else(|| (0..6).find_map(|i| r.shop.offers[i].map(|_| ZoomSource::Offer(i)))),
+    }
+}
+
+pub(super) fn zoom_at(g: &Game, pos: Vec2) -> Option<ZoomSource> {
+    let contains = |a: Area| {
+        pos.x >= a.0 && pos.x < a.0 + a.2 && pos.y >= a.1 && pos.y < a.1 + a.3
+    };
+    if g.peek {
+        for i in 0..12 {
+            if g.run.champion[i].is_some() && contains(square(true, i)) {
+                return Some(ZoomSource::Champion(i));
+            }
+            if g.run.shop.board[i].is_some() && contains(square(false, i)) {
+                return Some(ZoomSource::Board(i));
+            }
+        }
+        return None;
+    }
+    if let Choice::Pair(receiver, _) = g.choice
+        && contains(table::INFUSE_RESULT_AREA)
+    {
+        return Some(ZoomSource::Board(receiver));
+    }
+    for i in 0..12 {
+        if g.run.shop.board[i].is_some() && contains(square(false, i)) {
+            return Some(ZoomSource::Board(i));
+        }
+    }
+    if !matches!(g.choice, Choice::Infuse | Choice::Receiver(_) | Choice::Pair(_, _)) {
+        for i in 0..6 {
+            if g.run.shop.offers[i].is_some() && contains(offer_area(i)) {
+                return Some(ZoomSource::Offer(i));
+            }
+        }
+    }
+    None
+}
+
 pub fn control(g: &mut Game, a: Action) -> bool {
     use Action::{Cancel, Close, Shop as Ui};
     use Control::*;
     use Panel::*;
     let pages = panels::pages(g);
+    let valid_zoom = match a {
+        Ui(Zoom(src)) => zoom_card_info(g, src).is_some(),
+        _ => false,
+    };
     let u = &mut g.shop_ui;
+    u.peek_zoom = None;
+    if let Some(current_zoom) = u.zoom {
+        match a {
+            Close | Cancel => {
+                u.zoom = None;
+                u.clear_pointer();
+                g.focus = g.return_focus.take();
+                return true;
+            }
+            Ui(Zoom(src)) if src == current_zoom => {
+                u.zoom = None;
+                u.clear_pointer();
+                g.focus = g.return_focus.take();
+                return true;
+            }
+            Ui(Zoom(src)) if valid_zoom => {
+                u.zoom = Some(src);
+                u.clear_pointer();
+                g.focus = None;
+                return true;
+            }
+            _ => return false,
+        }
+    }
     match (u.panel, a) {
         (None, Ui(Open(p))) => {
             g.return_focus = g.focus.or(Some(a));
@@ -85,6 +232,10 @@ pub fn control(g: &mut Game, a: Action) -> bool {
             u.page = 0;
             u.query.clear();
             u.detail = None;
+        }
+        (None, Ui(Zoom(src))) if valid_zoom => {
+            g.return_focus = g.focus.or(Some(a));
+            u.zoom = Some(src);
         }
         (Some(_), Close | Cancel) => {
             u.panel = None;
@@ -114,16 +265,8 @@ pub fn control(g: &mut Game, a: Action) -> bool {
             u.detail = None;
         }
         (Some(Codex), Ui(Detail(id))) if id.playable() => u.detail = Some(id),
-        (Some(Settings), Ui(Markers)) => u.hide_markers = !u.hide_markers,
-        (Some(Settings), Ui(Hints)) => u.hide_hints = !u.hide_hints,
-        (None, Ui(Practice)) if u.practice.is_none() && g.choice == Choice::Idle => {
-            u.practice = Some(g.run.clone());
-        }
-        (None, Ui(Leave)) if u.practice.is_some() => {
-            u.practice = None;
-            u.invalid = false;
-            g.choice = Choice::Idle;
-        }
+        (Some(Settings), Ui(Connectors)) => u.hide_connectors = !u.hide_connectors,
+        (Some(Settings), Ui(DimOffRoute)) => u.keep_off_route_bright = !u.keep_off_route_bright,
         (None, Ui(Invalid)) if matches!(g.choice, Choice::Offer(_) | Choice::Owned(_)) => {
             u.invalid = true;
         }
@@ -138,6 +281,9 @@ pub fn key(g: &Game, k: KeyCode, s: &Scene) -> Option<Action> {
     use Action::Shop as Ui;
     use Control::*;
     use KeyCode::*;
+    if g.shop_ui.zoom.is_some() {
+        return matches!(k, KeyZ | Escape).then_some(Action::Close);
+    }
     if g.shop_ui.panel == Some(Panel::Codex) {
         let c = match k {
             Backspace => return Some(Ui(Erase)),
@@ -172,6 +318,9 @@ pub fn key(g: &Game, k: KeyCode, s: &Scene) -> Option<Action> {
         };
         return (g.shop_ui.query.len() < 24).then_some(Ui(Search(c)));
     }
+    if g.shop_ui.panel.is_none() && k == KeyZ {
+        return zoom_for_context(g).map(|src| Ui(Zoom(src)));
+    }
     let a = match k {
         KeyU => Action::Undo,
         KeyI => Action::Infuse,
@@ -185,12 +334,15 @@ pub fn key(g: &Game, k: KeyCode, s: &Scene) -> Option<Action> {
     s.has(a).then_some(a)
 }
 
-// Press selects immediately. Only a drag that began on a selectable card
-// can offer a second action on release, and only onto a board square.
+// Press selects immediately. A drag that began on a selectable card can land
+// on a board square, or—for an owned card—directly on the Sell drop banner.
 pub fn pointer(g: &mut Game, s: &Scene, pos: Option<Vec2>, down: bool, up: bool) -> Option<Action> {
     let hit = pos.and_then(|p| s.hit(p));
     let u = &mut g.shop_ui;
     u.hover = hit;
+    if u.zoom.is_some() {
+        return down.then_some(Action::Close);
+    }
     if down
         && hit.is_none()
         && matches!(g.choice, Choice::Offer(_) | Choice::Owned(_))
@@ -225,25 +377,27 @@ pub fn pointer(g: &mut Game, s: &Scene, pos: Option<Vec2>, down: bool, up: bool)
         if up {
             u.press = None;
             u.drag.take()?;
-            return Some(match hit {
-                Some(a @ Action::Cell(_)) => a,
+            return Some(match (g.choice, hit) {
+                (_, Some(a @ Action::Cell(_))) => a,
+                (Choice::Owned(_), Some(Action::Sell)) => Action::Sell,
                 _ => Action::Shop(Control::Invalid),
             });
         }
     }
     None
 }
+
 fn pending(choice: Choice) -> Option<Command> {
     match choice {
-        Choice::Buy(slot, at, dir) => Some(Command::Buy { slot, at, dir }),
         Choice::Pair(receiver, donor) => Some(Command::Infuse { receiver, donor }),
         _ => None,
     }
 }
+
 pub fn accept(g: &mut Game, a: Action) -> bool {
     use Choice::*;
-    let practice = g.shop_ui.practice.is_some();
-    let run = g.shop_ui.practice.as_mut().unwrap_or(&mut g.run);
+    g.shop_ui.peek_zoom = None;
+    let run = &mut g.run;
     let s = &run.shop;
     let mut cmd = None;
     let choice = match (g.choice, a) {
@@ -252,14 +406,16 @@ pub fn accept(g: &mut Game, a: Action) -> bool {
             cmd = Some(Command::Undo);
             Idle
         }
-        (Idle, Action::Fight) if !practice => {
+        (Idle, Action::Fight) => {
             cmd = Some(Command::Fight);
             Idle
         }
         (Idle, Action::Infuse) if can_fuse(s) => Infuse,
         (Idle, Action::Offer(i)) if available(s, i) => Offer(i),
-        (Offer(i), Action::Cell(j)) if s.board.get(j) == Some(&None) => Buy(i, j, Direction::Right),
-        (Buy(i, j, _), Action::Aim(d)) => Buy(i, j, d),
+        (Offer(i), Action::Cell(j)) if s.board.get(j) == Some(&None) => {
+            cmd = Some(Command::Buy { slot: i, at: j });
+            Idle
+        }
         (Idle, Action::Cell(i)) if s.board.get(i).is_some_and(Option::is_some) => Owned(i),
         (Owned(i), Action::Cell(j)) => {
             cmd = Some(Command::Move(i, j));
@@ -290,20 +446,24 @@ pub fn accept(g: &mut Game, a: Action) -> bool {
     g.choice = choice;
     true
 }
-fn plain(s: &Shop, i: usize) -> bool {
+
+pub(super) fn plain(s: &Shop, i: usize) -> bool {
     s.board
         .get(i)
         .is_some_and(|c| c.is_some_and(|c| c.donor.is_none()))
 }
-fn can_fuse(s: &Shop) -> bool {
+
+pub(super) fn can_fuse(s: &Shop) -> bool {
     s.infuse && (0..12).filter(|i| plain(s, *i)).count() >= 2
 }
-fn available(s: &Shop, i: usize) -> bool {
+
+pub(super) fn available(s: &Shop, i: usize) -> bool {
     s.offers
         .get(i)
-        .is_some_and(|id| id.is_some_and(|id| id.playable() && id.price() <= s.gold))
+        .is_some_and(|o| o.is_some_and(|o| o.id.playable() && o.id.price() <= s.gold))
         && s.board.contains(&None)
 }
+
 pub fn offer_area(i: usize) -> Area {
     square(true, i % 3 + 4 * (i / 3))
 }

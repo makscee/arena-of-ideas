@@ -501,7 +501,9 @@ pub fn setup_forge_ui(
     let surface_mat = surface_mats.add(CardSurfaceMaterial {
         state: Vec4::new(0.0, 0.0, 1.0, 0.0),
         fx: Vec4::ZERO,
+        portrait_rect: Vec4::ZERO,
         face_texture: card_img.clone(),
+        depth_texture: card_img.clone(),
     });
     let shadow_mat = shadow_mats.add(ShadowMaterial {
         params: Vec4::new(0.18, 0.30, 0.0, 0.0),

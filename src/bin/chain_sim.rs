@@ -72,40 +72,31 @@ fn enumerate(shop: &Shop, mut visit: impl FnMut(&Shop)) {
     };
     let mut pairs = Vec::new();
     for a in 0..6 {
-        for dir in Direction::ALL {
-            let one = shop
-                .changed(Buy {
-                    slot: a,
-                    at: 0,
-                    dir,
-                })
-                .unwrap();
-            single(&one, 0);
-            for b in 0..6 {
-                if a == b {
+        let one = shop.changed(Buy { slot: a, at: 0 }).unwrap();
+        single(&one, 0);
+        for b in 0..6 {
+            if a == b {
+                continue;
+            }
+            for at in [1, 4] {
+                if (at == 1 && a > b) || (at == 4 && shop.offers[b].map(|o| o.id) != Some(Sculptor))
+                {
                     continue;
                 }
-                for at in [1, 4] {
-                    if (at == 1 && a > b) || (at == 4 && shop.offers[b] != Some(Sculptor)) {
-                        continue;
-                    }
-                    for dir in Direction::ALL {
-                        let pair = one.changed(Buy { slot: b, at, dir }).unwrap();
-                        let pair = place(&pair, at, 1);
-                        for (receiver, donor) in [(0, 1), (1, 0)] {
-                            single(&pair.changed(Infuse { receiver, donor }).unwrap(), receiver);
-                            single(&pair.changed(Sell(donor)).unwrap(), receiver);
-                            if pair.board[donor].unwrap().id == Teacher {
-                                let below = receiver + 4;
-                                single(
-                                    &place(&pair, donor, below).changed(Sell(below)).unwrap(),
-                                    receiver,
-                                );
-                            }
-                        }
-                        pairs.push(pair);
+                let pair = one.changed(Buy { slot: b, at }).unwrap();
+                let pair = place(&pair, at, 1);
+                for (receiver, donor) in [(0, 1), (1, 0)] {
+                    single(&pair.changed(Infuse { receiver, donor }).unwrap(), receiver);
+                    single(&pair.changed(Sell(donor)).unwrap(), receiver);
+                    if pair.board[donor].unwrap().id == Teacher {
+                        let below = receiver + 4;
+                        single(
+                            &place(&pair, donor, below).changed(Sell(below)).unwrap(),
+                            receiver,
+                        );
                     }
                 }
+                pairs.push(pair);
             }
         }
     }
@@ -131,11 +122,7 @@ fn straight_routes(shop: &Shop, rival: Board) -> Value {
     let mut best = 2;
     let mut example = Value::Null;
     for a in 0..6 {
-        let buy = |slot, at| Buy {
-            slot,
-            at,
-            dir: Direction::Right,
-        };
+        let buy = |slot, at| Buy { slot, at };
         let one = shop.changed(buy(a, 4)).unwrap();
         for b in 0..6 {
             if a == b {
@@ -483,10 +470,10 @@ fn turn(run: &Run, policy: Policy, plan: Plan) -> Vec<Command> {
     if plan.mana && policy == Policy::Spell {
         let owns = |card: Id| run.shop.board.iter().flatten().any(|c| c.has(card));
         if !owns(Well) {
-            if shop.offers.contains(&Some(Well)) && shop.board.contains(&None) {
-                // Ask the original pilot for its square and arrow too.
+            if shop.offers.iter().flatten().any(|o| o.id == Well) && shop.board.contains(&None) {
+                // Ask the original pilot for its square too.
                 let mut only_well = shop.clone();
-                only_well.offers = shop.offers.map(|o| o.filter(|id| *id == Well));
+                only_well.offers = shop.offers.map(|o| o.filter(|o| o.id == Well));
                 let cmd = pilot_turn_with_preferences(
                     &only_well,
                     run.seed,
@@ -499,9 +486,12 @@ fn turn(run: &Run, policy: Policy, plan: Plan) -> Vec<Command> {
                 assert!(matches!(cmd, Buy { .. }));
                 shop = shop.changed(cmd).unwrap();
                 commands.push(cmd);
-            } else if !owns(Scout) && !owns(Pact) && !shop.offers.contains(&Some(Scout)) {
+            } else if !owns(Scout)
+                && !owns(Pact)
+                && !shop.offers.iter().flatten().any(|o| o.id == Scout)
+            {
                 for offer in &mut shop.offers {
-                    if matches!(offer, Some(Bolt | Storm | Overdrive | Barrier)) {
+                    if offer.is_some_and(|o| matches!(o.id, Bolt | Storm | Overdrive | Barrier)) {
                         *offer = None;
                     }
                 }
@@ -509,7 +499,8 @@ fn turn(run: &Run, policy: Policy, plan: Plan) -> Vec<Command> {
         }
     }
     for offer in &mut shop.offers {
-        if offer.is_some() && *offer == plan.pass && (plan.pass != Some(Eclipse) || run.round == 7)
+        if offer.is_some_and(|o| Some(o.id) == plan.pass)
+            && (plan.pass != Some(Eclipse) || run.round == 7)
         {
             *offer = None;
         }
@@ -548,7 +539,7 @@ fn play(seed: u64, policy: Policy, plan: Plan, stats: &mut Actions) -> [PilotRou
         for &cmd in &commands {
             match cmd {
                 Buy { slot, .. } => {
-                    let name = run.shop.offers[slot].unwrap().def().name;
+                    let name = run.shop.offers[slot].unwrap().id.def().name;
                     *stats.bought.entry(name).or_default() += 1;
                     if policy == Policy::Garden {
                         *stats.garden_buys[r].entry(name).or_default() += 1;

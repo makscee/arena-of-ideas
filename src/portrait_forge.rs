@@ -2,13 +2,11 @@
 
 mod card_ui;
 mod forge_ui;
-mod layout;
-mod materials;
 #[cfg(test)]
 mod portraits;
 mod table;
 
-use arena_of_ideas::grid_cards;
+use arena_of_ideas::{grid_cards, layout, materials};
 use bevy::{prelude::*, window::WindowResolution};
 use card_ui::{CardArtEngine, CardFonts};
 use layout::{CAM_Z, DESIGN_H, DESIGN_W, fit_fov, fit_scale};

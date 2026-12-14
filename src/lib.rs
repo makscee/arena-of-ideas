@@ -11,4 +11,6 @@ pub mod grid_run;
 #[allow(dead_code)]
 pub mod rich_text;
 pub mod codex;
+pub mod layout;
+pub mod materials;
 pub mod chains;

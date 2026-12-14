@@ -12,15 +12,8 @@ pub use shop::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Command {
-    Buy {
-        slot: usize,
-        at: usize,
-        dir: Direction,
-    },
-    Infuse {
-        receiver: usize,
-        donor: usize,
-    },
+    Buy { slot: usize, at: usize },
+    Infuse { receiver: usize, donor: usize },
     Sell(usize),
     Move(usize, usize),
     Undo,

@@ -14,21 +14,35 @@ pub struct Walk {
     dir: PathBuf,
     step: usize,
     frames: u32,
-    pending: Option<PathBuf>,
+    pending: Vec<PathBuf>,
+    burst_next: usize,
+    burst_last_frame: u32,
+    motion_captured: usize,
     started: Instant,
     size: Vec2,
 }
 impl Walk {
     pub fn new(dir: PathBuf, size: Vec2) -> Self {
-        std::fs::create_dir_all(&dir).expect("create walk output");
+        std::fs::create_dir_all(dir.join("motion")).expect("create walk output");
         Self {
             dir,
             size,
             step: 0,
             frames: 0,
-            pending: None,
+            pending: Vec::new(),
+            burst_next: 0,
+            burst_last_frame: 0,
+            motion_captured: 0,
             started: Instant::now(),
         }
+    }
+}
+
+fn burst_samples(name: &str) -> &'static [f32] {
+    match name {
+        "bought" | "moved" | "fused" | "fight" => &[0.20, 0.50, 0.80],
+        "tick" | "settled" => &[0.15, 0.38, 0.62, 0.86],
+        _ => &[],
     }
 }
 
@@ -89,11 +103,9 @@ pub fn drive(
         "chain walk timed out at {}",
         walk.step
     );
-    if let Some(path) = &walk.pending {
-        if !path.is_file() {
-            return;
-        }
-        walk.pending = None;
+    walk.pending.retain(|path| !path.is_file());
+    if !walk.pending.is_empty() && walk.frames == 0 {
+        return;
     }
     walk.frames += 1;
     // macOS may reduce the initial content size to accommodate a title bar.
@@ -101,30 +113,78 @@ pub fn drive(
     if walk.step == 0 && walk.frames == 8 {
         window.resolution.set(walk.size.x, walk.size.y);
     }
-    if walk.frames < if walk.step == 0 { 30 } else { 5 } {
+    let trigger = if walk.step == 0 { 30 } else { 5 };
+    if walk.frames < trigger {
         return;
     }
     let Some((input, name)) = steps().into_iter().nth(walk.step) else {
+        if !walk.pending.is_empty() {
+            return;
+        }
         replay(&log.path).expect("playtest replay");
         println!(
-            "chain_walk_ok {}x{} scale={} {}",
+            "chain_walk_ok {}x{} logical={}x{} scale={} motion={} {}",
             window.physical_width(),
             window.physical_height(),
+            window.width() as u32,
+            window.height() as u32,
             window.scale_factor(),
+            walk.motion_captured,
             log.path.display()
         );
         std::process::exit(0);
     };
-    if walk.frames == if walk.step == 0 { 30 } else { 5 } {
+    if walk.frames == trigger {
         perform(&mut g, &mut log, input, name);
+        walk.burst_next = 0;
+        walk.burst_last_frame = trigger;
         return;
     }
+    let samples = burst_samples(name);
+    if walk.burst_next < samples.len() {
+        let duration = (motion.until - motion.start).max(0.);
+        if duration > 0.01 {
+            let target = motion.start + duration * samples[walk.burst_next];
+            if time.elapsed_secs() >= target && walk.frames > walk.burst_last_frame {
+                let path = walk
+                    .dir
+                    .join("motion")
+                    .join(format!("{name}-{:02}.png", walk.burst_next + 1));
+                if path.exists() {
+                    std::fs::remove_file(&path).unwrap();
+                }
+                commands
+                    .spawn(Screenshot::primary_window())
+                    .observe(save_to_disk(path.clone()));
+                walk.pending.push(path);
+                walk.burst_next += 1;
+                walk.burst_last_frame = walk.frames;
+                walk.motion_captured += 1;
+                return;
+            }
+        } else {
+            walk.burst_next = samples.len();
+        }
+    }
+    let settle = if walk.step == 0 { 36 } else { 10 };
     if time.elapsed_secs() < motion.until + 0.04
-        || walk.frames < if walk.step == 0 { 36 } else { 10 }
+        || walk.frames < settle
+        || walk.burst_next < samples.len()
+        || !walk.pending.is_empty()
     {
         return;
     }
-    if !name.is_empty() {
+    if let Some(label) = name.strip_prefix("motion:") {
+        let path = walk.dir.join("motion").join(format!("{label}.png"));
+        if path.exists() {
+            std::fs::remove_file(&path).unwrap();
+        }
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(path.clone()));
+        walk.pending.push(path);
+        walk.motion_captured += 1;
+    } else if !name.is_empty() {
         let path = walk.dir.join(format!("{:02}-{name}.png", walk.step));
         if path.exists() {
             std::fs::remove_file(&path).unwrap();
@@ -132,7 +192,7 @@ pub fn drive(
         commands
             .spawn(Screenshot::primary_window())
             .observe(save_to_disk(path.clone()));
-        walk.pending = Some(path);
+        walk.pending.push(path);
     }
     walk.step += 1;
     walk.frames = 0;

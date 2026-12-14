@@ -194,7 +194,6 @@ fn best_pair(b: &Board, force: bool) -> Option<Command> {
     pair
 }
 const ANCHOR: [usize; 12] = [4, 5, 3, 7, 11, 6, 10, 2, 1, 0, 9, 8];
-const ARROWS: [usize; 12] = [2, 3, 3, 2, 1, 1, 0, 3, 0, 3, 0, 3];
 
 fn shield_credit(t: &Timeline) -> f64 {
     0.32 * f64::from(t.end()[0].shield)
@@ -293,14 +292,14 @@ impl Turn {
             let value = |n, b: &Board| policy.value(n, b, round);
             let mut choice = None;
             let mut best = 0.;
-            for (slot, id) in self.shop.offers.iter().enumerate() {
-                let Some(id) = id.filter(|id| id.price() <= self.shop.gold) else {
+            for (slot, offer) in self.shop.offers.iter().enumerate() {
+                let Some(offer) = offer.filter(|o| o.id.price() <= self.shop.gold) else {
                     continue;
                 };
-                let x = value(id, &self.shop.board) + priority(id, &self.shop.board);
+                let x = value(offer.id, &self.shop.board) + priority(offer.id, &self.shop.board);
                 if x > best || (choice.is_none() && x == best) {
                     best = x;
-                    choice = Some((slot, id));
+                    choice = Some((slot, offer.id));
                 }
             }
             let Some((slot, n)) = choice else { break };
@@ -337,11 +336,7 @@ impl Turn {
                 .into_iter()
                 .find(|&i| self.shop.board[i].is_none())
                 .unwrap();
-            self.play(Buy {
-                slot,
-                at,
-                dir: Direction::ALL[ARROWS[at]],
-            });
+            self.play(Buy { slot, at });
         }
     }
     fn garden(&mut self) {
@@ -506,11 +501,4 @@ fn history_with(
         policy,
         rounds,
     }
-}
-
-#[cfg(test)]
-pub(super) fn trial_history(seed: u64, policy: Policy) -> History {
-    history_with(seed, policy.trial(), |shop, seed, p, r| {
-        pilot_turn_with_preferences(shop, seed, p, r, None, |_, _| 0.)
-    })
 }

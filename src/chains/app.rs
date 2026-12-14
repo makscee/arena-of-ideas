@@ -1,5 +1,6 @@
 use super::render::Scene;
 use super::{battle_ui, journal::Journal, model::*, render::*, shop_ui, walk::Walk};
+use crate::materials::{CardSurfaceMaterial, ShadowMaterial};
 use bevy::{
     prelude::*,
     window::{WindowEvent, WindowResolution},
@@ -12,7 +13,6 @@ pub enum Action {
     Shop(shop_ui::Control),
     Offer(usize),
     Cell(usize),
-    Aim(Direction),
     Confirm,
     Cancel,
     Peek,
@@ -37,7 +37,6 @@ pub enum Choice {
     #[default]
     Idle,
     Offer(usize),
-    Buy(usize, usize, Direction),
     Owned(usize),
     Infuse,
     Receiver(usize),
@@ -160,10 +159,6 @@ impl Game {
             return Some(a);
         }
         let action = match k {
-            ArrowUp => Aim(Direction::Up),
-            ArrowRight => Aim(Direction::Right),
-            ArrowDown => Aim(Direction::Down),
-            ArrowLeft => Aim(Direction::Left),
             Space => Action::Pause,
             _ => return None,
         };
@@ -172,7 +167,7 @@ impl Game {
 }
 
 pub fn launch(seed: u64, window: Option<(u32, u32)>, capture: Option<PathBuf>) {
-    let (w, h) = window.unwrap_or((960, 540));
+    let (w, h) = window.unwrap_or((1600, 900));
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
@@ -182,13 +177,17 @@ pub fn launch(seed: u64, window: Option<(u32, u32)>, capture: Option<PathBuf>) {
         }),
         ..default()
     }))
+    .add_plugins((
+        MaterialPlugin::<CardSurfaceMaterial>::default(),
+        MaterialPlugin::<ShadowMaterial>::default(),
+    ))
     .insert_resource(ClearColor(color(0x05050a)))
     .insert_resource(Game::new(seed))
     .insert_resource(Journal::new(seed))
     .init_resource::<DisplayState>()
     .init_resource::<Motion>()
-    .add_systems(Startup, setup)
-    .add_systems(Update, (draw, animate).chain());
+    .add_systems(Startup, setup_table3d)
+    .add_systems(Update, (fit_table_stage, draw, animate_table3d).chain());
     if let Some(dir) = capture {
         app.insert_resource(Walk::new(dir, Vec2::new(w as f32, h as f32)))
             .add_systems(Update, super::walk::drive.before(draw));
@@ -203,8 +202,8 @@ struct DisplayState {
     battle_cursor: Option<WindowEvent>,
     hover: Option<Action>,
     scene: Scene,
-    root: Option<Entity>,
-    size: Vec2,
+    hud: HudSnapshot,
+    initialized: bool,
 }
 
 fn input(
@@ -283,17 +282,24 @@ fn input(
 pub fn design_point(size: Vec2, pos: Vec2) -> Vec2 {
     (pos - size * 0.5) / scale(size) + DESIGN * 0.5
 }
+
 fn scale(size: Vec2) -> f32 {
-    (size / DESIGN).min_element().max(0.001)
+    crate::layout::fit_scale(size)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw(
     mut commands: Commands,
     game: Res<Game>,
     mut display: ResMut<DisplayState>,
     window: Single<&Window>,
-    mut ui_scale: ResMut<UiScale>,
     art: Res<Art>,
+    assets: Res<table3d::Table3dAssets>,
+    mut tex_cache: ResMut<card_tex::CardTexCache>,
+    mut images: ResMut<Assets<Image>>,
+    mut surface_mats: ResMut<Assets<CardSurfaceMaterial>>,
+    mut shadow_mats: ResMut<Assets<ShadowMaterial>>,
+    mut table3d: ResMut<Table3dState>,
     animation: (Res<Time>, ResMut<Motion>, ResMut<Journal>),
 ) {
     let (time, mut motion, mut journal) = animation;
@@ -306,20 +312,33 @@ fn draw(
     let cue = journal.cue.take();
     if let Some((choice, action)) = cue {
         motion.begin(time.elapsed_secs(), &game, choice, action);
-    } else if display.root.is_none() {
+    } else if !display.initialized {
         motion.begin(time.elapsed_secs(), &game, Choice::Idle, Action::Continue);
     }
-    if cue.is_none() && display.scene == scene && display.size == size {
-        return;
+
+    // Reconcile persistent 3D card/shadow/connector/beam/overlay entities without despawning on hover.
+    if cue.is_some() || !display.initialized || display.scene != scene {
+        reconcile_table3d(
+            &mut commands,
+            &scene,
+            &assets,
+            &mut tex_cache,
+            &mut images,
+            &mut surface_mats,
+            &mut shadow_mats,
+            &mut table3d,
+        );
     }
-    if let Some(root) = display.root {
-        commands.entity(root).despawn();
+
+    // Rebuild 2D HUD children inside CoreHudRoot only when HUD items/deltas/captions/notes changed.
+    let hud_snap = scene.hud_snapshot();
+    if cue.is_some() || !display.initialized || display.hud != hud_snap {
+        scene.populate_hud(&mut commands, table3d.hud_root, &art, &motion);
+        display.hud = hud_snap;
     }
-    ui_scale.0 = scale(size);
-    let offset = (size / ui_scale.0 - DESIGN) * 0.5;
-    display.root = Some(scene.spawn(&mut commands, &art, offset, &motion));
+
     display.scene = scene;
-    display.size = size;
+    display.initialized = true;
 }
 
 #[cfg(test)]
@@ -327,29 +346,40 @@ mod tests {
     use super::*;
     use Action::*;
     #[test]
-    fn peek_is_modal_and_restores_pending_arrow_and_focus() {
+    fn peek_is_modal_and_restores_pending_infuse_and_focus() {
         let mut game = Game::new(28);
-        for a in [Offer(4), Cell(4), Aim(Direction::Down)] {
+        let well_dir = game.run.shop.offers[4].unwrap().dir;
+        for a in [
+            Offer(4),
+            Cell(4),
+            Offer(0),
+            Cell(5),
+            Infuse,
+            Cell(4),
+            Cell(5),
+        ] {
             assert!(game.accept(a));
         }
         game.focus = Some(Confirm);
         assert!(game.accept(Peek));
         assert_eq!(game.view().targets.len(), 1);
-        for a in [Confirm, Undo, Cell(4), Fight, Aim(Direction::Up)] {
+        for a in [Confirm, Undo, Cell(4), Fight, Reverse] {
             assert!(!game.accept(a));
         }
         assert!(game.accept(Cancel));
         assert_eq!(game.focus, Some(Confirm));
         assert!(game.accept(Confirm));
-        assert_eq!(game.run.shop.board[4].unwrap().dir, Direction::Down);
-        assert_eq!(game.run.shop.gold, 3);
+        assert_eq!(game.run.shop.board[4].unwrap().dir, well_dir);
+        assert_eq!(game.run.shop.board[4].unwrap().donor, Some(Id::Bolt));
+        assert_eq!(game.run.shop.gold, 0);
     }
     #[test]
     fn scaled_targets_stay_inside_the_stage() {
         let mut game = Game::new(28);
-        for action in [Offer(4), Cell(4), Confirm, Fight, Skip, Continue] {
+        for action in [Offer(4), Cell(4), Fight, Skip, Continue] {
             let scene = game.view();
             for size in [
+                Vec2::new(1600., 900.),
                 Vec2::new(960., 540.),
                 Vec2::new(640., 360.),
                 Vec2::new(1440., 900.),
@@ -371,7 +401,7 @@ mod tests {
     #[test]
     fn history_never_jumps_ahead_or_changes_the_result() {
         let mut game = Game::new(28);
-        for a in [Offer(5), Cell(4), Confirm, Fight] {
+        for a in [Offer(5), Cell(4), Fight] {
             assert!(game.accept(a));
         }
         let t = game.run.battle.clone().unwrap();
