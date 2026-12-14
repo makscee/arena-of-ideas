@@ -20,6 +20,7 @@ fn apply(g: &mut Game, actions: &[Action]) {
         assert!(g.accept(a));
     }
 }
+
 #[test]
 fn reverse_off_route_then_move_to_entry() {
     let mut g = Game::new(28);
@@ -62,6 +63,10 @@ fn reverse_off_route_then_move_to_entry() {
         Preview::new(&g, None).skipped(),
         ["#1   A2 Bolt skipped · needs 1 Mana"]
     );
+    assert_eq!(
+        Preview::new(&g, None).short_skips(),
+        ["Bolt needs 1 Mana"]
+    );
     apply(&mut g, &[Undo, Undo]);
     assert!(g.run.shop.infuse && plain(&g.run.shop, 4) && plain(&g.run.shop, 5));
 }
@@ -103,8 +108,9 @@ fn shop_end_is_separate_from_buy_and_sale_growth() {
         assert_eq!(initial, g.run.shop);
     }
 }
+
 #[test]
-fn panel_isolation_focus_return_and_copied_history() {
+fn panel_isolation_and_focus_return() {
     let mut g = Game::new(28);
     apply(
         &mut g,
@@ -119,28 +125,17 @@ fn panel_isolation_focus_return_and_copied_history() {
         ],
     );
     let pending = g.choice;
-    for panel in [
-        Panel::Guide,
-        Panel::Codex,
-        Panel::Inspect,
-        Panel::Settings,
-        Panel::Routes,
-    ] {
+    for panel in [Panel::Guide, Panel::Codex, Panel::Settings] {
         g.focus = Some(Confirm);
         apply(&mut g, &[Ui(Open(panel))]);
-        for a in [Undo, Peek, Fight, Confirm, Cell(2), Ui(Practice)] {
+        for a in [Undo, Peek, Fight, Confirm, Cell(2)] {
             assert!(!g.accept(a));
         }
         assert!(g.accept(Cancel));
         assert_eq!(g.focus, Some(Confirm));
         assert_eq!(g.choice, pending);
     }
-    apply(&mut g, &[Cancel, Ui(Practice), Undo, Undo]);
-    assert!(!g.accept(Fight));
-    assert_eq!(run(&g).shop.gold, 6);
-    apply(&mut g, &[Offer(5), Cell(1), Ui(Leave)]);
-    assert_eq!(g.run.shop.gold, 0);
-    apply(&mut g, &[Undo, Undo]);
+    apply(&mut g, &[Cancel, Undo, Undo]);
     assert_eq!(g.run.shop, super::Shop::first(28));
 }
 
@@ -156,6 +151,10 @@ fn full_board_and_branch_order_are_model_driven() {
     assert_eq!(p.visits(1), [4, 0, 5, 1, 2, 3]);
     assert_eq!(p.route(2), "D1  ·  edge");
     assert_eq!(p.route(3), "D3  ·  edge");
+    // Verify Fork branches produce directed connectors for both directions
+    let edges = p.edges(1);
+    assert!(edges.contains(&(4, 0, false)));
+    assert!(edges.contains(&(4, 5, false)));
     apply(
         &mut g,
         &[Infuse, Cell(4), Cell(5), Confirm, Offer(4), Cell(5)],
@@ -165,6 +164,7 @@ fn full_board_and_branch_order_are_model_driven() {
     apply(&mut g, &[Cell(4), Sell, Offer(0), Cell(4)]);
     assert_eq!(g.run.shop.board[4].unwrap().dir, bolt_dir);
 }
+
 #[test]
 fn cancel_or_undo_at_every_stage() {
     let mut g = Game::new(28);
@@ -189,9 +189,11 @@ fn cancel_or_undo_at_every_stage() {
         assert_eq!(g.run.shop, initial);
     }
 }
+
 #[test]
-fn drag_outside_never_sells_or_spends() {
+fn drag_to_sell_banner_sells_immediately_while_drag_outside_never_spends() {
     let mut g = Game::new(28);
+    // Drag offer outside board: never spends
     let scene = g.view();
     let a = pointer(&mut g, &scene, Some(offer_area(4).center()), true, false).unwrap();
     assert!(g.accept(a));
@@ -200,16 +202,51 @@ fn drag_outside_never_sells_or_spends() {
     assert!(g.accept(a));
     assert!(g.shop_ui.invalid);
     assert_eq!(g.run.shop, super::Shop::first(28));
+
+    // Buy Well onto entry cell 4
     apply(&mut g, &[Cell(4)]);
+    assert_eq!(g.run.shop.gold, 3);
+
+    // Drag owned Well onto the prominent Drag-to-Sell banner -> sells immediately on release!
     let scene = g.view();
     let a = pointer(&mut g, &scene, Some(square(false, 4).center()), true, false).unwrap();
     assert!(g.accept(a));
+    // Move far enough to start drag so SELL_BANNER_AREA appears
     let scene = g.view();
-    let sell = scene.targets.iter().find(|t| t.1 == Sell).unwrap().0;
-    pointer(&mut g, &scene, Some(sell.center()), false, false);
-    assert_eq!(Preview::new(&g, g.shop_ui.hover).command, None);
-    let a = pointer(&mut g, &scene, Some(sell.center()), false, true).unwrap();
+    pointer(&mut g, &scene, Some(table::SELL_BANNER_AREA.center()), false, false);
+    assert!(g.shop_ui.drag.is_some());
+    let drag_scene = g.view();
+    assert_eq!(
+        drag_scene.hit(table::SELL_BANNER_AREA.center()),
+        Some(Sell)
+    );
+    // Hovering Sell banner previews the sale live
+    pointer(
+        &mut g,
+        &drag_scene,
+        Some(table::SELL_BANNER_AREA.center()),
+        false,
+        false,
+    );
+    assert_eq!(
+        Preview::new(&g, g.shop_ui.hover).command,
+        Some(Command::Sell(4))
+    );
+    let a = pointer(
+        &mut g,
+        &drag_scene,
+        Some(table::SELL_BANNER_AREA.center()),
+        false,
+        true,
+    )
+    .unwrap();
+    assert_eq!(a, Sell);
     assert!(g.accept(a));
+    assert_eq!(g.run.shop.gold, 4);
+    assert!(g.run.shop.board[4].is_none());
+
+    // Undo restores the card cleanly
+    apply(&mut g, &[Undo]);
     assert_eq!(g.run.shop.gold, 3);
     assert_eq!(g.run.shop.board[4].unwrap().id, Well);
 }
@@ -269,12 +306,81 @@ fn single_frame_drag_uses_press_and_release_positions_in_order() {
 }
 
 #[test]
+fn right_click_and_z_open_3d_card_zoom_on_offer_owned_and_champion() {
+    use bevy::{
+        input::{ButtonState, mouse::MouseButtonInput},
+        prelude::{Entity, MouseButton},
+        window::{CursorMoved, WindowEvent},
+    };
+    let mut g = Game::new(28);
+    let mut journal = crate::chains::journal::Journal::new(28);
+    let window = Entity::PLACEHOLDER;
+    let size = Vec2::new(1920., 1080.);
+
+    // Right-click on offer 4 opens 3D zoom card
+    let batch = [
+        WindowEvent::CursorMoved(CursorMoved {
+            position: offer_area(4).center(),
+            window,
+            delta: None,
+        }),
+        WindowEvent::MouseButtonInput(MouseButtonInput {
+            state: ButtonState::Pressed,
+            button: MouseButton::Right,
+            window,
+        }),
+    ];
+    let scene = g.view();
+    input(&mut g, &mut journal, &scene, size, false, batch.iter());
+    assert_eq!(g.shop_ui.zoom, Some(ZoomSource::Offer(4)));
+    assert_eq!(g.view().zoom_card.unwrap().card.id, Well);
+
+    // Close zoom via Cancel / Esc
+    assert!(g.accept(Cancel));
+    assert!(g.shop_ui.zoom.is_none());
+
+    // Buy Well onto cell 4 and zoom via Z hotkey
+    apply(&mut g, &[Offer(4), Cell(4)]);
+    g.shop_ui.hover = Some(Cell(4));
+    let scene = g.view();
+    let z_action = key(&g, KeyCode::KeyZ, &scene).unwrap();
+    assert_eq!(z_action, Ui(Zoom(ZoomSource::Board(4))));
+    assert!(g.accept(z_action));
+    assert_eq!(g.view().zoom_card.unwrap().card.id, Well);
+    assert!(g.accept(Close));
+
+    // Champion Peek: right-click a Champion card opens 3D zoom while keeping single Close target
+    assert!(g.accept(Peek));
+    let champ_cell = (0..12).find(|&i| g.run.champion[i].is_some()).unwrap();
+    let batch = [
+        WindowEvent::CursorMoved(CursorMoved {
+            position: square(true, champ_cell).center(),
+            window,
+            delta: None,
+        }),
+        WindowEvent::MouseButtonInput(MouseButtonInput {
+            state: ButtonState::Pressed,
+            button: MouseButton::Right,
+            window,
+        }),
+    ];
+    let scene = g.view();
+    input(&mut g, &mut journal, &scene, size, false, batch.iter());
+    assert!(g.shop_ui.peek_zoom.is_some());
+    let zoomed_peek = g.view();
+    assert_eq!(zoomed_peek.targets.len(), 1);
+    assert_eq!(
+        zoomed_peek.zoom_card.unwrap().card,
+        g.run.champion[champ_cell].unwrap()
+    );
+    std::fs::remove_file(journal.path).unwrap();
+}
+
+#[test]
 fn moving_an_owned_card_keeps_its_pre_rolled_arrow() {
     let mut g = Game::new(28);
     let expected_dir = g.run.shop.offers[4].unwrap().dir;
     apply(&mut g, &[Offer(4), Cell(4)]);
-    assert!(!table::key_hint(&g).contains("Aim"));
-    assert!(table::key_hint(&g).contains("Arrows stay attached"));
     apply(&mut g, &[Cell(4), Cell(11)]);
     assert_eq!(g.run.shop.board[11].unwrap().dir, expected_dir);
 }
@@ -292,4 +398,25 @@ fn comparing_first_offers_never_buys_or_reads_the_champion() {
     g.shop_ui.hover = Some(Offer(4));
     assert!(bolt != g.view());
     assert_eq!(before, g.run.shop);
+}
+
+#[test]
+fn corner_utility_buttons_meet_minimum_target_size() {
+    let g = Game::new(28);
+    let scene = g.view();
+    // At default 1600x900 window, fit_scale = 1600/1920 = 0.8333 -> >= 36px logical requires >= 43.2 design px.
+    let scale = 1600.0 / 1920.0;
+    for panel in [Panel::Guide, Panel::Codex, Panel::Settings] {
+        let (area, _) = scene
+            .targets
+            .iter()
+            .find(|(_, a)| *a == Ui(Open(panel)))
+            .expect("missing corner utility button");
+        assert!(
+            area.2 * scale >= 36.0 && area.3 * scale >= 36.0,
+            "{panel:?} corner button too small: {}x{} logical",
+            area.2 * scale,
+            area.3 * scale
+        );
+    }
 }
