@@ -13,6 +13,7 @@ name = "portrait_forge"
 path = "src/portrait_forge.rs"
 
 [dependencies]
+ab_glyph = "0.2"
 arena_card_render = { path = "crates/arena_card_render" }
 bevy = { version = "0.18", features = ["file_watcher"] }
 png = "0.18"

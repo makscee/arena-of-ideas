@@ -40,7 +40,7 @@ impl Walk {
 
 fn burst_samples(name: &str) -> &'static [f32] {
     match name {
-        "bought" | "moved" | "fused" => &[0.20, 0.50, 0.80],
+        "bought" | "moved" | "fused" | "fight" => &[0.20, 0.50, 0.80],
         "tick" | "settled" => &[0.15, 0.38, 0.62, 0.86],
         _ => &[],
     }
