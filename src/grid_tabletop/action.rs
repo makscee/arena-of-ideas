@@ -614,7 +614,7 @@ mod tests {
             let board = |k: usize| {
                 std::array::from_fn(|i| {
                     let card = &roster[(seed + k + i * (k + 1)) % roster.len()].id;
-                    Some(if (seed + i + k) % 3 == 0 {
+                    Some(if (seed + i + k).is_multiple_of(3) {
                         GridSlotInput::golden(card)
                     } else {
                         GridSlotInput::base(card)
