@@ -275,7 +275,7 @@ fn draw(
         return;
     }
     let mut scene = game.view();
-    scene.highlight(display.hover, game.focus);
+    scene.highlight(game.shop_ui.hover.or(display.hover), game.focus);
     if display.scene == scene && display.size == size {
         return;
     }

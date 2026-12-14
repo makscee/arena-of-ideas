@@ -16,7 +16,11 @@ pub fn view(g: &Game, s: &mut Scene) {
     let r = run(g);
     let shop = &r.shop;
     let practice = g.shop_ui.practice.is_some();
-    let hover = g.focus.or(g.shop_ui.hover);
+    let hover = if g.shop_ui.drag.is_some() {
+        g.shop_ui.hover
+    } else {
+        g.focus.or(g.shop_ui.hover)
+    };
     let p = Preview::new(g, if g.peek { None } else { hover });
     s.text(
         Area(34., 14., 342., 60.),
@@ -211,11 +215,17 @@ pub fn view(g: &Game, s: &mut Scene) {
         );
     }
     s.fill(Area(34., 1009., 1852., 1.), LINE);
-    s.center(Area(0.,1016.,1920.,52.),if practice{
+    let keys = if practice {
         "PRACTICE    ·    Exit copy discards every change. Your run stays untouched."
-    }else{
+    } else {
         "Tab   Focus      ·      Enter   Select      ·      ↑ → ↓ ←   Aim      ·      Esc   Cancel      ·      G   Guide & keys"
-    },17.,if practice{GREEN}else{MUTED});
+    };
+    s.center(
+        Area(0., 1016., 1920., 52.),
+        keys,
+        17.,
+        if practice { GREEN } else { MUTED },
+    );
     // Last in the scene paints above every card without stealing its target.
     if let Some(pos) = g.shop_ui.drag {
         let a = Area(
@@ -290,7 +300,7 @@ fn guidance(g: &Game, s: &mut Scene) {
         s.button(area(594., 56.), "Reverse", Action::Reverse, true, false);
         s.center(
             area(767., 115.),
-            "Confirm uses your free Infuse. Buy and Sell effects stay silent.",
+            "Confirm the top order. Infuse uses no gold and triggers no Buy or Sell.",
             17.,
             TEXT,
         );
@@ -312,6 +322,10 @@ fn guidance(g: &Game, s: &mut Scene) {
                 "Select a card to sell it. You can still swap cards."
             },
         ),
+        Idle if shop.board.iter().all(Option::is_none) && !(0..6).any(|i| available(shop, i)) => (
+            "No purchases",
+            "Undo to recover a card. An empty board scores zero.",
+        ),
         Idle if shop.board.iter().all(Option::is_none) => (
             "Start at A2",
             "Pick or drag an offer to A2. Aim at the next square, then confirm. Look for damage or a way to power it.",
@@ -328,7 +342,11 @@ fn guidance(g: &Game, s: &mut Scene) {
         {
             (
                 "Build ready",
-                "Move cards freely or sell for 1g. Unspent gold carries over.",
+                if r.round < 8 {
+                    "Move cards freely or sell for 1g. Unspent gold carries over."
+                } else {
+                    "Last shop. Move or sell before the Crown fight."
+                },
             )
         }
         Idle => (
@@ -386,14 +404,14 @@ fn guidance(g: &Game, s: &mut Scene) {
             1 | 2 => "Round 3\nD1 opens ↓\nTier II · 3g",
             3 | 4 => "D1 open ↓\nRound 5 adds D3 ↑ and Tier III · 4g",
             5 | 6 => "D3 open ↑\nRound 7 adds Tier IV · 4g",
-            7 => "Tier IV open\nOne guaranteed this shop",
+            7 => "Tier IV open\nOne in the opening offers",
             _ => "Final fight\nBeat the Champion to win the crown.",
         };
         s.text(area(400., 120.), unlock, 17., BLUE);
         if !g.shop_ui.hide_markers {
             s.text(
                 area(560., 90.),
-                "Route marks\n1.2 = chain 1, step 2",
+                "Route marks\n1.2 = chain 1\nstep 2",
                 17.,
                 MUTED,
             );

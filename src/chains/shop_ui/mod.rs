@@ -49,7 +49,7 @@ pub struct State {
     practice: Option<Run>,
     invalid: bool,
     #[serde(skip)]
-    hover: Option<Action>,
+    pub(super) hover: Option<Action>,
     #[serde(skip)]
     press: Option<Vec2>,
     #[serde(skip)]

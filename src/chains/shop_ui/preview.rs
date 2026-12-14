@@ -229,7 +229,13 @@ pub(super) fn draw(g: &Game, s: &mut Scene, p: &Preview) {
     } else {
         s.text(
             row(928.),
-            "Fight reveals the rival and locks your changes.",
+            if g.shop_ui.practice.is_some() {
+                "Exit copy to return to your original shop."
+            } else if r.round == 8 {
+                "Fight locks your board against the Champion."
+            } else {
+                "Fight reveals the rival and locks your changes."
+            },
             17.,
             MUTED,
         );
