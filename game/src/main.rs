@@ -132,25 +132,27 @@ fn setup(
 ) {
     commands.spawn((Camera2d, Msaa::Off));
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
-    for side in 0..2 {
+    let tints = [
+        [
+            [0.025, 0.77, 0.96],
+            [0.44, 0.25, 1.],
+            [0.04, 0.84, 0.52],
+            [0.12, 0.46, 1.],
+            [0.54, 0.84, 1.],
+        ],
+        [
+            [1., 0.21, 0.06],
+            [1., 0.55, 0.07],
+            [1., 0.14, 0.47],
+            [1., 0.32, 0.05],
+            [0.84, 0.17, 0.48],
+        ],
+    ];
+    for (side, team) in tints.into_iter().enumerate() {
         let facing = if side == 0 { 1. } else { -1. };
-        let tints = [
-            [
-                [0.025, 0.77, 0.96],
-                [0.44, 0.25, 1.],
-                [0.04, 0.84, 0.52],
-                [0.12, 0.46, 1.],
-                [0.54, 0.84, 1.],
-            ],
-            [
-                [1., 0.21, 0.06],
-                [1., 0.55, 0.07],
-                [1., 0.14, 0.47],
-                [1., 0.32, 0.05],
-                [0.84, 0.17, 0.48],
-            ],
-        ];
-        for (rank, [r, g, b]) in tints[side].into_iter().enumerate() {
+        for (rank, [r, g, b]) in team.into_iter().enumerate() {
+            // Zero selects the lab draft. Mirror the order of the four reserve
+            // recipes so opposite slots have different silhouettes.
             let form = if side == 0 || rank == 0 {
                 rank
             } else {
