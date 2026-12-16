@@ -13,7 +13,8 @@ use bevy_egui::{
     egui::{self, Align2, Color32, FontId, RichText, Stroke, pos2},
 };
 
-pub const CAPACITY: usize = 5;
+pub use crate::duel::CAPACITY;
+use crate::sandbox::Sandbox;
 pub const TUNE_PANEL: f32 = 286.;
 pub const TUNE_WIDE: f32 = 760.;
 pub const TUNE_BOTTOM: f32 = 0.44;
@@ -47,11 +48,7 @@ impl Body {
         if self.rank == 0 {
             duel.visible(tuning)[self.side]
         } else {
-            let (power, health) = [
-                [(2, 5), (4, 2), (1, 6), (5, 3)],
-                [(4, 3), (2, 4), (5, 2), (3, 5)],
-            ][self.side][self.rank - 1];
-            Creature { power, health }
+            duel.teams[self.side][duel.front(self.side) + self.rank].stats
         }
     }
 }
@@ -245,37 +242,6 @@ impl Field {
     }
 }
 
-fn choose(ui: &mut egui::Ui, counts: &mut [usize; 2]) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.;
-        for pair in [[1, 1], [2, 4], [5, 5]] {
-            let text = format!("{}v{}", pair[0], pair[1]);
-            let button = egui::Button::new(RichText::new(text).size(15.)).selected(pair == *counts);
-            if ui.add_sized([44., 35.], button).clicked() {
-                *counts = pair;
-            }
-        }
-        ui.menu_button(RichText::new("…").size(21.), |ui| {
-            for (side, count) in ["Left", "Right"].into_iter().zip(counts) {
-                ui.horizontal(|ui| {
-                    ui.add_sized([34., 30.], egui::Label::new(side));
-                    for n in 1..=CAPACITY {
-                        if ui
-                            .add_sized(
-                                [30., 30.],
-                                egui::Button::new(n.to_string()).selected(*count == n),
-                            )
-                            .clicked()
-                        {
-                            *count = n;
-                        }
-                    }
-                });
-            }
-        });
-    });
-}
-
 fn ease_row(ui: &mut egui::Ui, label: &str, current: &mut Ease, options: &[Ease]) {
     ui.label(RichText::new(label).size(12.5).color(QUIET));
     ui.horizontal_wrapped(|ui| {
@@ -351,7 +317,7 @@ fn tuning_contents(
                     }
                 }
                 if ui.button(RichText::new("Reset").size(13.)).clicked() {
-                    tuning.apply_preset(StrikePreset::Crisp);
+                    tuning.apply_strike(StrikeTuning::default());
                 }
             });
 
@@ -369,18 +335,7 @@ fn tuning_contents(
                         audio.play(cue, tuning.weight, tuning.muted, tuning.volume);
                     }
                 }
-                if ui
-                    .checkbox(&mut tuning.loop_replay, RichText::new("Loop").size(13.))
-                    .changed()
-                    && tuning.loop_replay
-                    && !duel.running(tuning)
-                {
-                    audio.unlock();
-                    audio.stop_for_replay();
-                    if let Some(cue) = duel.replay_now(counts) {
-                        audio.play(cue, tuning.weight, tuning.muted, tuning.volume);
-                    }
-                }
+                ui.checkbox(&mut tuning.loop_replay, RichText::new("Loop").size(13.));
             });
 
             ui.separator();
@@ -439,7 +394,8 @@ fn mix_color(a: Color32, b: Color32, t: f32) -> Color32 {
 
 pub fn overlay(
     mut contexts: EguiContexts,
-    lab: Res<crate::Lab>,
+    mut lab: ResMut<crate::Lab>,
+    mut sandbox: ResMut<Sandbox>,
     mut lineup: ResMut<Lineup>,
     mut duel: ResMut<Duel>,
     mut tuning: ResMut<StrikeTuning>,
@@ -456,91 +412,44 @@ pub fn overlay(
         audio.unlock();
     }
 
-    let mut counts = lineup.0;
-    egui::Area::new("teams".into())
-        .anchor(Align2::LEFT_TOP, [12., 12.])
-        .show(ctx, |ui| {
-            ui.add_enabled_ui(!duel.running(&tuning), |ui| choose(ui, &mut counts))
-        });
-    if counts != lineup.0 {
-        lineup.0 = counts;
-        duel.reset_preview();
+    sandbox.controls(
+        ctx,
+        &mut duel,
+        &mut tuning,
+        &mut lineup.0,
+        &mut audio,
+        &mut lab,
+    );
+    if lab.open {
+        return Ok(());
     }
-
-    // Place Tune and Sound cleanly left of Visual lab on desktop, or on a second
-    // top-right row on narrow phone viewports so they never collide with team buttons.
-    let (top_right_offset, bar_y, bar_h) = if window_size.x < 460. {
-        (-12., 52., 30.)
-    } else if tuning.open && window_size.x >= TUNE_WIDE {
-        (-(110. + TUNE_PANEL), 12., 35.)
-    } else {
-        (-110., 12., 35.)
-    };
-    egui::Area::new("strike_bar".into())
-        .anchor(Align2::RIGHT_TOP, [top_right_offset, bar_y])
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.;
-                let mute_text = if tuning.muted { "Muted" } else { "Sound" };
-                let mute_color = if tuning.muted { QUIET } else { Color32::WHITE };
-                let tip = if tuning.muted {
-                    "Unmute strike sound (M)"
-                } else if audio.unlocked() {
-                    "Mute strike sound (M)"
-                } else {
-                    "Audio unlocks on your first click or key press (M)"
-                };
-                if ui
-                    .add_sized(
-                        [62., bar_h],
-                        egui::Button::new(RichText::new(mute_text).size(14.).color(mute_color)),
-                    )
-                    .on_hover_text(tip)
-                    .clicked()
-                {
-                    audio.unlock();
-                    tuning.muted = !tuning.muted;
-                    if tuning.muted {
-                        audio.stop_all();
-                    }
-                }
-                let tune_color = if tuning.open { GOLD } else { Color32::WHITE };
-                if ui
-                    .add_sized(
-                        [62., bar_h],
-                        egui::Button::new(RichText::new("Tune").size(14.).color(tune_color))
-                            .selected(tuning.open),
-                    )
-                    .clicked()
-                {
-                    audio.unlock();
-                    tuning.open = !tuning.open;
-                }
-            });
-        });
-
-    if tuning.open {
+    let counts = lineup.0;
+    let panel_open = tuning.open || sandbox.edit;
+    if panel_open {
+        let contents = |ui: &mut egui::Ui| {
+            if sandbox.edit {
+                sandbox.editor(ui, &mut duel, &mut tuning, &mut lineup.0, &mut audio);
+            } else {
+                tuning_contents(ui, &mut tuning, &mut duel, counts, &mut audio);
+            }
+        };
         let frame = egui::Frame::new().fill(INK).inner_margin(10);
         if window_size.x >= TUNE_WIDE {
             egui::SidePanel::right("tune_panel")
                 .exact_width(TUNE_PANEL)
                 .resizable(false)
                 .frame(frame)
-                .show(ctx, |ui| {
-                    tuning_contents(ui, &mut tuning, &mut duel, counts, &mut audio);
-                });
+                .show(ctx, contents);
         } else {
             egui::TopBottomPanel::bottom("tune_panel_small")
                 .exact_height(window_size.y * TUNE_BOTTOM)
                 .resizable(false)
                 .frame(frame)
-                .show(ctx, |ui| {
-                    tuning_contents(ui, &mut tuning, &mut duel, counts, &mut audio);
-                });
+                .show(ctx, contents);
         }
     }
 
-    let stage = Field::stage_size(window_size, tuning.open);
+    let stage = Field::stage_size(window_size, tuning.open || sandbox.edit);
     let field = Field::new(stage, &lineup);
     let painter = ctx.layer_painter(egui::LayerId::background());
     let pointer = ctx.input(|i| i.pointer.hover_pos().map(|p| Vec2::new(p.x, p.y)));
@@ -649,8 +558,8 @@ pub fn overlay(
         }
     }
 
-    for (side, count) in counts.into_iter().enumerate() {
-        for rank in 0..count {
+    for (side, count) in lineup.0.into_iter().enumerate() {
+        for rank in 0..count - duel.front(side) {
             let body = Body { side, rank };
             let stats = body.stats(&duel, &tuning);
             let alpha = field.stat_alpha(body, &duel, &tuning);
@@ -843,7 +752,7 @@ mod tests {
             assert!(field.hit(fronts[0], &duel, &tuning, a));
             assert!(!field.hit(fronts[0], &duel, &tuning, field.home(fronts[0])));
         }
-        duel.advance(3.0, &tuning, [5, 5]);
+        duel.advance(0.65, &tuning, [5, 5]);
         let field = Field::new(Vec2::new(360., 760.), &Lineup([5, 5]));
         for front in fronts {
             assert_eq!(front.stats(&duel, &tuning).health, 0);

@@ -5,6 +5,7 @@ mod field;
 mod keyboard;
 mod lab;
 mod playback;
+mod sandbox;
 
 use audio::AudioEngine;
 use bevy::{
@@ -16,7 +17,8 @@ use bevy::{
 use bevy_egui::{EguiPlugin, EguiPrimaryContextPass};
 use field::{Body, CAPACITY, Field, Lineup};
 use lab::Lab;
-use playback::{Action, Duel, StrikeTuning};
+use playback::{Duel, StrikeTuning};
+use sandbox::Sandbox;
 
 const SHADER: Handle<Shader> = bevy::asset::uuid_handle!("bf8b197e-55e2-4893-9eb3-cc80b7253db6");
 
@@ -24,6 +26,7 @@ fn main() {
     let mut app = App::new();
     app.insert_resource(ClearColor(Color::BLACK))
         .init_resource::<Duel>()
+        .init_resource::<Sandbox>()
         .init_resource::<StrikeTuning>()
         .init_resource::<AudioEngine>()
         .init_resource::<Lab>()
@@ -52,7 +55,7 @@ fn main() {
             EguiPrimaryContextPass,
             (lab::editor, field::overlay).chain(),
         )
-        .add_systems(Update, (input, draw, controls, sync_shader).chain())
+        .add_systems(Update, (input, draw, sync_shader).chain())
         .run();
 }
 
@@ -78,14 +81,27 @@ impl Material2d for Spirit {
     }
 }
 
-#[derive(Component)]
-struct DuelUi;
+impl Body {
+    // Mesh identity, including its tint and recipe, stays fixed. Only the
+    // slot relative to the current front changes during edits and playback.
+    fn slot(self, duel: &Duel, lineup: &Lineup, lab: bool) -> Option<Self> {
+        if lab {
+            return Some(self);
+        }
+        let start = duel.front(self.side);
+        let rank = duel.teams[self.side][start..lineup.0[self.side]]
+            .iter()
+            .position(|u| u.art == self.rank)?;
+        Some(Self { rank, ..self })
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 fn sync_shader(
     lab: Res<Lab>,
     duel: Res<Duel>,
     tuning: Res<StrikeTuning>,
+    lineup: Res<Lineup>,
     mut reserves: Local<String>,
     mut last: Local<Option<expression::Program>>,
     mut shaders: ResMut<Assets<Shader>>,
@@ -98,7 +114,11 @@ fn sync_shader(
             material.focus.x = lab.focus;
             material.focus.y = lab.clock;
             material.focus.z = lab.copy;
-            material.strike = if lab.open || body.rank > 0 {
+            material.strike = if lab.open
+                || !body
+                    .slot(&duel, &lineup, false)
+                    .is_some_and(|b| b.rank == 0)
+            {
                 Vec4::new(0., 0., 0., 1.)
             } else {
                 let fp = duel.front_pose(body.side, &tuning);
@@ -127,18 +147,6 @@ fn sync_shader(
     if last.as_ref() != Some(program) {
         *last = Some(program.clone());
     }
-}
-
-fn label(text: &str, size: f32, color: Color) -> impl Bundle {
-    (
-        Text::new(text),
-        TextFont {
-            font_size: size,
-            ..default()
-        },
-        TextColor(color),
-        TextLayout::new_with_no_wrap(),
-    )
 }
 
 fn setup(
@@ -186,67 +194,18 @@ fn setup(
             ));
         }
     }
-    commands
-        .spawn((
-            DuelUi,
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0),
-                right: px(0),
-                justify_content: JustifyContent::Center,
-                bottom: percent(6),
-                column_gap: px(6),
-                ..default()
-            },
-        ))
-        .with_children(|row| {
-            for (action, text) in [
-                (Action::Equal, "Equal"),
-                (Action::Boost, "+1 HP"),
-                (Action::Swap, "Swap"),
-                (Action::Play, "Start"),
-            ] {
-                row.spawn((
-                    action,
-                    Button,
-                    Node {
-                        width: percent(23),
-                        max_width: px(104),
-                        height: px(44),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        border_radius: BorderRadius::all(px(10)),
-                        ..default()
-                    },
-                    children![label(text, 16.0, Color::WHITE)],
-                ));
-            }
-        });
 }
 
-#[allow(clippy::too_many_arguments)]
 fn input(
     mut duel: ResMut<Duel>,
-    mut tuning: ResMut<StrikeTuning>,
+    tuning: Res<StrikeTuning>,
     mut audio: ResMut<AudioEngine>,
     lineup: Res<Lineup>,
     time: Res<Time>,
     lab: Res<Lab>,
-    buttons: Query<(&Action, &Interaction), Changed<Interaction>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
 ) {
-    if mouse.get_just_pressed().next().is_some() || keys.get_just_pressed().next().is_some() {
-        audio.unlock();
-    }
     if lab.open {
         return;
-    }
-    if keys.just_pressed(KeyCode::KeyM) {
-        tuning.muted = !tuning.muted;
-        if tuning.muted {
-            audio.stop_all();
-        }
     }
     let cues = duel.advance(time.delta_secs(), &tuning, lineup.0);
     for cue in cues {
@@ -254,27 +213,6 @@ fn input(
             audio.stop_for_replay();
         }
         audio.play(cue, tuning.weight, tuning.muted, tuning.volume);
-    }
-    for (action, interaction) in &buttons {
-        if *interaction == Interaction::Pressed {
-            audio.unlock();
-            let cue = if *action == Action::Play {
-                audio.stop_for_replay();
-                duel.replay_now(lineup.0)
-            } else {
-                duel.apply(*action, lineup.0, &tuning)
-            };
-            if let Some(cue) = cue {
-                audio.play(cue, tuning.weight, tuning.muted, tuning.volume);
-            }
-        }
-    }
-    if keys.just_pressed(KeyCode::Space) {
-        audio.unlock();
-        audio.stop_for_replay();
-        if let Some(cue) = duel.replay_now(lineup.0) {
-            audio.play(cue, tuning.weight, tuning.muted, tuning.volume);
-        }
     }
 }
 
@@ -284,12 +222,16 @@ fn draw(
     window: Single<&Window>,
     lab: Res<Lab>,
     lineup: Res<Lineup>,
+    sandbox: Res<Sandbox>,
     mut camera: Single<&mut Transform, (With<Camera2d>, Without<Body>)>,
     mut bodies: Query<(&Body, &mut Transform, &mut Visibility)>,
 ) {
     let size = window.size();
     let field = if !lab.open {
-        Field::new(Field::stage_size(size, tuning.open), &lineup)
+        Field::new(
+            Field::stage_size(size, tuning.open || sandbox.edit),
+            &lineup,
+        )
     } else if size.x >= lab::WIDE {
         Field::lab(Vec2::new(size.x - lab::PANEL, size.y))
     } else {
@@ -303,6 +245,10 @@ fn draw(
     camera.translation.y = shake_y;
     let w = tuning.weight.clamp(0.3, 2.2);
     for (&body, mut pose, mut visibility) in &mut bodies {
+        let Some(body) = body.slot(&duel, &lineup, lab.open) else {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        };
         let Some((center, radius)) = field.pose(body, &duel, &tuning) else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
@@ -329,71 +275,34 @@ fn draw(
     }
 }
 
-fn controls(
-    lab: Res<Lab>,
-    tuning: Res<StrikeTuning>,
-    window: Single<&Window>,
-    mut hud: Query<(&mut Visibility, &mut Node), With<DuelUi>>,
-    duel: Res<Duel>,
-    mut buttons: Query<(&Action, &Interaction, &Children, &mut BackgroundColor)>,
-    mut labels: Query<(&mut Text, &mut TextColor)>,
-) {
-    let size = window.size();
-    for (mut v, mut node) in &mut hud {
-        v.set_if_neq(if lab.open {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        });
-        if !lab.open {
-            if tuning.open && size.x >= field::TUNE_WIDE {
-                node.right = px(field::TUNE_PANEL);
-                node.bottom = percent(6);
-            } else if tuning.open {
-                node.right = px(0);
-                node.bottom = px(size.y * field::TUNE_BOTTOM + 10.);
-            } else {
-                node.right = px(0);
-                node.bottom = percent(6);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn promotion_never_reveals_unused_art() {
+        let t = StrikeTuning::default();
+        for left in 1..=CAPACITY {
+            for right in 1..=CAPACITY {
+                let lineup = Lineup([left, right]);
+                let mut d = Duel::default();
+                d.teams[0].swap(0, 4);
+                d.replay_now(lineup.0);
+                for step in 0..=100 {
+                    d.seek(step as f32 / 100., &t, lineup.0);
+                    for side in 0..2 {
+                        for rank in 0..CAPACITY {
+                            let art = d.teams[side][rank].art;
+                            let mesh = Body { side, rank: art };
+                            let slot = mesh.slot(&d, &lineup, false);
+                            assert_eq!(
+                                slot.map(|b| b.rank),
+                                (d.front(side)..lineup.0[side]).position(|i| i == rank)
+                            );
+                        }
+                    }
+                }
             }
         }
-    }
-    if lab.open {
-        return;
-    }
-    let running = duel.running(&tuning);
-    for (&action, interaction, children, mut background) in &mut buttons {
-        let (mut text, mut color) = labels.get_mut(children[0]).unwrap();
-        let play = action == Action::Play;
-        // Play / Replay stays enabled even while running so Maks can immediately replay
-        // the exact same moment while tuning timings, easing, or weight.
-        let disabled = (!play && running) || (action == Action::Swap && !duel.boosted());
-        let selected = action
-            == if duel.boosted() {
-                Action::Boost
-            } else {
-                Action::Equal
-            };
-        if play && duel.played && text.0 != "Replay" {
-            **text = "Replay".into();
-        }
-        color.set_if_neq(TextColor(if disabled {
-            Color::srgb(0.44, 0.45, 0.49)
-        } else if play {
-            Color::BLACK
-        } else {
-            Color::WHITE
-        }));
-        background.set_if_neq(BackgroundColor(if disabled {
-            Color::srgb(0.08, 0.08, 0.1)
-        } else if play {
-            Color::srgb(0.9, 0.96, 1.0)
-        } else if selected {
-            Color::srgb(0.15, 0.33, 0.42)
-        } else if *interaction == Interaction::Hovered {
-            Color::srgb(0.22, 0.23, 0.27)
-        } else {
-            Color::srgb(0.12, 0.12, 0.15)
-        }));
     }
 }
