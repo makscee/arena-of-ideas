@@ -114,16 +114,13 @@ fn sync_shader(
             material.focus.x = lab.focus;
             material.focus.y = lab.clock;
             material.focus.z = lab.copy;
-            material.strike = if lab.open
-                || !body
-                    .slot(&duel, &lineup, false)
-                    .is_some_and(|b| b.rank == 0)
-            {
-                Vec4::new(0., 0., 0., 1.)
-            } else {
-                let fp = duel.front_pose(body.side, &tuning);
-                Vec4::new(fp.flash, fp.dissolve, fp.survive_pulse, fp.alpha)
-            };
+            material.strike =
+                if lab.open || body.slot(&duel, &lineup, false).is_none_or(|b| b.rank != 0) {
+                    Vec4::new(0., 0., 0., 1.)
+                } else {
+                    let fp = duel.front_pose(body.side, &tuning);
+                    Vec4::new(fp.flash, fp.dissolve, fp.survive_pulse, fp.alpha)
+                };
         }
     }
     if last.as_ref().is_none_or(|old| old.code != program.code) {
@@ -221,8 +218,7 @@ fn draw(
     tuning: Res<StrikeTuning>,
     window: Single<&Window>,
     lab: Res<Lab>,
-    lineup: Res<Lineup>,
-    sandbox: Res<Sandbox>,
+    (lineup, sandbox): (Res<Lineup>, Res<Sandbox>),
     mut camera: Single<&mut Transform, (With<Camera2d>, Without<Body>)>,
     mut bodies: Query<(&Body, &mut Transform, &mut Visibility)>,
 ) {

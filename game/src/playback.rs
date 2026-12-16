@@ -617,10 +617,18 @@ impl Duel {
             return cues;
         }
         let mut remaining = dt * self.speed;
+        // Repeated subtraction can leave playback just shy of the verdict
+        // when advancing to the exact end of the displayed timeline.
+        let (position, total) = self.position(t);
+        let reaches_end = remaining >= total - position;
         while remaining > 0. {
             let prev = self.exchange.as_ref().unwrap();
-            let elapsed = prev.elapsed(t) + remaining;
             let duration = t.duration(&prev.outcome);
+            let elapsed = if reaches_end && self.index + 1 == self.rounds.len() {
+                duration
+            } else {
+                prev.elapsed(t) + remaining
+            };
             let next = Exchange::sample(prev.outcome, elapsed, t);
             next.cues_since(prev, &mut cues);
             self.exchange = Some(next);
@@ -644,8 +652,10 @@ impl Duel {
         let mut time = 0.;
         let mut total = 0.;
         for (i, round) in self.rounds.iter().enumerate() {
-            if i == self.index {
-                time = total + self.exchange.as_ref().unwrap().elapsed(t);
+            if i == self.index
+                && let Some(exchange) = &self.exchange
+            {
+                time = total + exchange.elapsed(t);
                 if i + 1 < self.rounds.len() {
                     time += self.wait;
                 }
@@ -663,26 +673,24 @@ impl Duel {
             self.prepare(counts);
         }
         self.paused = true;
-        let total: f32 = self
-            .rounds
-            .iter()
-            .map(|r| t.duration(&r.outcome))
-            .sum::<f32>()
-            + INTERVAL * (self.rounds.len() - 1) as f32;
+        // A single ulp at contact changes HP. Use the displayed length and
+        // subtract each duration then its interval in advance() order.
+        let (_, total) = self.position(t);
         let mut time = fraction.clamp(0., 1.) * total;
         for (i, round) in self.rounds.iter().enumerate() {
             let duration = t.duration(&round.outcome);
             let last = i + 1 == self.rounds.len();
-            if last || time < duration + INTERVAL {
+            let after = time - duration;
+            if last || after < INTERVAL {
                 self.index = i;
-                self.wait = if last { 0. } else { (time - duration).max(0.) };
+                self.wait = if last { 0. } else { after.max(0.) };
                 if last && fraction >= 1. {
                     time = duration;
                 }
                 self.exchange = Some(Exchange::sample(round.outcome, time, t));
                 break;
             }
-            time -= duration + INTERVAL;
+            time = after - INTERVAL;
         }
     }
 
@@ -971,6 +979,68 @@ mod tests {
         t.apply_preset(StrikePreset::Heavy);
         t.apply_strike(StrikeTuning::default());
         assert_eq!(t, expected);
+    }
+
+    #[test]
+    fn seek_matches_direct_playback_at_first_contact_in_one_vs_three() {
+        let t = StrikeTuning::default();
+        let counts = [1, 3];
+        let mut d = Duel::default();
+        d.teams[0][0].stats.power = 9;
+        d.teams[0][0].stats.health = 9;
+        d.replay_now(counts);
+        let length = d.position(&t).1;
+        d.advance(0.1 * length, &t, counts);
+        let phase = d.phase(&t);
+        let before = d.visible(&t);
+        assert_eq!(before.map(|c| c.health), [9, 3]);
+
+        d.reset_preview();
+        d.seek(0.1, &t, counts);
+        assert_eq!(d.phase(&t), phase);
+        assert_eq!(d.visible(&t), before);
+        assert!(d.advance(1., &t, counts).is_empty());
+        d.paused = false;
+        let cues = d.advance(0.01, &t, counts);
+        assert_eq!(d.visible(&t).map(|c| c.health), [6, 0]);
+        assert_eq!(
+            cues.iter()
+                .filter(|c| matches!(c, Cue::Impact { .. }))
+                .count(),
+            1
+        );
+        assert!(d.advance(0.01, &t, counts).is_empty());
+    }
+
+    #[test]
+    fn seek_matches_each_lineup_through_the_final_verdict() {
+        let t = StrikeTuning::default();
+        for left in 1..=CAPACITY {
+            for right in 1..=CAPACITY {
+                let counts = [left, right];
+                let mut d = Duel::default();
+                d.teams[0][0].stats = Creature {
+                    power: 1,
+                    health: 6,
+                };
+                d.teams[1][0].stats = Creature {
+                    power: 1,
+                    health: 6,
+                };
+                for step in 0..=50 {
+                    let fraction = step as f32 / 50.;
+                    d.replay_now(counts);
+                    d.advance(fraction * d.position(&t).1, &t, counts);
+                    let direct = (d.index, d.phase(&t), d.visible(&t));
+                    d.seek(fraction, &t, counts);
+                    assert_eq!(
+                        direct,
+                        (d.index, d.phase(&t), d.visible(&t)),
+                        "{counts:?} at {fraction}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
