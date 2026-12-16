@@ -41,10 +41,13 @@ the original mark. A visible circle is a drawing choice.
 
 1. **Foundation.** Start and replay the walk with two presets. Provide a
    playable preview and native launch instructions.
-2. **Unit visuals.** Use the [clickable expression](VISUAL_LAB.md) for all
-   edits. Click any name or number to see what fits there. Drag a value
+2. **Unit visuals.** Use one [editable expression](VISUAL_LAB.md). Type or paste
+   code directly. Click a name for its description, result and actions. Drag a value
    without selecting text or recompiling a shader. Wrap a part, draw another
    beside it, or save just that branch as a reusable function.
+
+   Replace keeps compatible arguments and updates the code and picture on
+   each choice. Back keeps the latest choice. Cancel restores the original.
 
    Source inspects a definition. Expand replaces this call with editable
    parts for a local variation. Editing a shared definition is an explicit

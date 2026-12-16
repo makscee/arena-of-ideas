@@ -1,59 +1,173 @@
-# Visual lab · the expression is the editor
+# Visual lab · edit the code you see
 
-Keep both units in the live preview. Show one indented expression for the selected
-side. A name owns everything indented beneath it. Click it and the matching branch
-lights up, including repeated copies. Unrelated parts dim. The only tools shown
-are the ones that fit here. No separate layer list, style controls, sliders or
-text editor. In a duel, Left and Right live in the header. Tapping the preview
-only dismisses the menu.
+Keep both units in the live drawing. Left and Right choose the source. Use one
+always-editable expression with one contextual strip underneath. Type, paste,
+select and copy plain text. Click to build without knowing the syntax. Both
+paths edit the same document. No mode switch.
 
-## Try it without typing
+## Try it in the game
 
-Use the abstract example with Orbit, Sparks and Halo. Keep Jelly, Ember, Bloom and
-Marks available through the same picker.
+Start with an abstract mark on the left and Jelly on the right. Include these
+calls in the catalogue and keep Ember, Bloom and Marks available.
 
-Click Orbit → Source. Follow Repeat and go back. Expand this call replaces Orbit
-in the expression with Repeat → Move → Turn → Tile. The image stays identical.
-Drag 9 to 7, or tap 9 and press − twice. Choose Repeat → Save as…, tap count,
-accept Orbit2. Only that branch becomes Orbit2(7). Undo brings the parts back and
-keeps Orbit2 in the library. Redo. Choose Orbit2 → Wrap → Spin → Use. Choose Join
-→ Add → Ring → Use. Replace Orbit2 with Orbit to recover the original nine bars.
-No shared definition was touched.
+```text
+Join(
+  Orbit(9, 84),
+  Sparks(9),
+  Halo(38 + 8 * sin(3.0 * t))
+)
+```
 
-## One menu
+- Click sin to see its value and what it does to the radius. Drag 3.0 across
+  neighbouring labels and down by 100 px. Type 7. The 7 replaces the changed
+  number. Undo twice to recover the original. Paste
+  `Turn(30 * sin(3.0 * t), Tile(90, 12))`. The rectangle turns. Remove the last
+  parenthesis and repair it. The drawing survives the unfinished edit.
+- Reset. Click Orbit → Replace → Rosette → Halo → Rosette → Back.
+  Rosette(9, 84) stays in the code and its menu opens. Undo once for Orbit.
+  Repeat with Cancel. Orbit returns immediately and Redo still restores Rosette.
+- Click Orbit → Source. Follow Repeat and go back. Expand opens only this call
+  into Repeat → Move → Turn → Tile. The image stays identical. Tap 9, then −
+  twice. Save Repeat as Orbit2 exposing count. Only this branch becomes
+  Orbit2(7). Undo returns the parts and keeps the asset. Redo. Wrap Orbit2
+  in Spin and Add a Ring to Join. Only the seven bars turn. The original Orbit
+  still defaults to nine. Replacing Orbit2 with Orbit carries over seven.
+- Click Sparks → Wrap. Preview each of the five named colours and custom
+  RGB. All nine diamonds stay visible. Use Coral. Check the rendered colour,
+  Undo, then use the handle to move Sparks before Orbit.
 
-- **Wrap** feeds this part into a function. Spin around a group moves it together.
-  Spin before Repeat turns each copy. An outer colour overrides inner colours
-  until removed. **Swap wrapper** trades the outer operation while keeping the
-  inside. **Unwrap** keeps its input, including the original number of a formula.
-  On other expressions **Replace** changes the whole selected branch.
-- **Add** draws both. Insert just after the selected sibling, append to a selected
-  Join, or create a pair inside the enclosing operation. On numbers it adds
-  values. Removing from a pair leaves the other part. After Use, Expand or Save
-  the menu closes. A quiet line marks the changed branch until you tap the preview
-  or choose a new target. For Add it marks the new part. For several compatible
-  input slots the preview shows which slot receives the selection and lets you
-  change it. Other inputs have defaults. Hide invalid choices. A full group can
-  nest. Explain actual renderer limits in place.
-- **Pick** by tapping any thumbnail. See the candidate in the full composition,
-  switch as often as you like and press **Use** once. Back, Close, Escape or
-  touching empty preview space discards the preview. No hover-only controls. If
-  the result would be invisible, e.g. identical overlapping discs, show the
-  proposed addition offset with an explicit editable Move. If Spin leaves a circle
-  unchanged, show its axis in the preview and say so. No invisible auto-styling.
-- **Numbers** own the whole gesture. Release under 4 px opens options. Vertical
-  touch motion scrolls. Horizontal movement captures the scrub, hides the menu and
-  shows the value above the pointer. A drag never selects text or opens a menu, even
-  when it returns to the starting point. Shift for fine steps. Pull away vertically by 64
-  px and release to cancel, or Escape. Interrupted gestures revert. One drag makes
-  one Undo. Use the same typed range and step for tap, keypad and drag. Repeated +
-  and − taps keep the sheet open. Counts are integers 1–24. The keypad shows the
-  range and explains invalid input without changing the last good value. The game
-  sends values to existing shader uniforms without rebuilding.
-- **Depth** stays optional. A chevron beside a nested branch folds its display
-  only. When the expression gets too deep to read, show the selected branch with
-  its parent trail above. Tap an ancestor to zoom out. This is view state. Saving
-  makes a function.
+## One source document
+
+Preserve the exact text of each draft alongside its last valid tree, source
+spans, stable function IDs and uniform bindings. Print legacy trees once.
+Parse the catalogue's public argument order and units. For example, Tile takes
+full sizes in drawing points. Resolve calls before lowering them to the
+renderer. Support sin, cos, t, i, ordinary + - * /, unary signs, parentheses
+and existing aliases including Time() and Sine. Time is in seconds. The
+zero-based i belongs to the nearest repeat or fan. Preserve formula syntax,
+spacing, signs and line breaks in untouched text.
+
+Use the same commands and history on desktop and WebGL2. Check selection,
+IME, clipboard, keyboard shortcuts, scrolling and scrubbing in the actual game
+early. On desktop use the laid-out text for token hits. In a browser keep the
+text input and syntax display aligned through wrapping and scroll. Isolate
+editor input from duel shortcuts. Keep drafts on side switches.
+
+Format explicitly. Indent nested calls and align closing parentheses. Keep
+short calls on one line. Wrap at commas or operators with a continuation indent.
+Mark the active span and both matching delimiters, including during keyboard
+navigation. Tab indents or accepts a highlighted completion. Enter inherits
+indentation. Keep the caret by the same token through Format. Preserve folding
+and navigation for deep expressions as view state. Structural edits highlight
+the changed branch without selecting text for overwrite.
+
+On incomplete input keep the exact draft, caret and last good drawing. Disable
+structural actions on stale spans. Keep a tolerant argument hint and offer
+compatible completions. After a short pause mark the first fault or unmatched
+opener and show the error inside the strip without shifting the drawing.
+Restoring valid code is undoable. Ignore obsolete shader builds. Change
+numeric literals through uniforms without recompiling. Group typing runs,
+numeric gestures and structural edits into separate Undo steps.
+
+## Inspect and edit
+
+Click a function to place the caret and see its signature, description,
+result and actions together. Typing immediately edits the source and dismisses
+actions. F6 or Cmd/Ctrl+. reaches the actions. Escape returns focus to text.
+Mint names are primitives. Underlined violet names are compositions, including
+the ones shipped with the game. Keep these distinctions in the code, source
+view and picker.
+
+Dim unrelated branches and highlight the selected copies during inspection.
+Keep that focus until another selection, ×, Escape or a tap in the drawing.
+Return to full contrast for editing, scrubbing, preview or commit. Keep the
+stage pinned. Show an isolated swatch for a shape. For a formula show the
+live value, enclosing argument and unit, including during tuning. Show a
+two-second sampled trace and approximate range using enough decimals to
+distinguish the endpoints. Suppress misleading traces for fast motion.
+Pause freezes drawing and values together. Drag the clock to seek, tap to
+restart. For i-dependent results let the user step through copies and mark
+the selected index. A transient domain error marks and skips the affected
+part while time and the other parts continue. Resume when valid.
+
+Keep action positions fixed. Reserve space for the description. Leave
+unavailable slots empty. Keep the number buttons still when a trace appears.
+
+| Row | First | Second | Third |
+| --- | --- | --- | --- |
+| Edit | Wrap | Replace | Add |
+| Reuse | Source | Expand | Save as… |
+| Part | Unwrap | Remove | Type on touch |
+
+For literals put −, +, Fine on touch and Type value above edit actions.
+A number can use + Sine or a formula picker when its constraints allow it.
+On phones keep the side selectors, Undo, Redo and Duel accessible. Put Format,
+Reset and help in overflow. A first tap inspects without raising a hidden
+keyboard. A second tap, ordinary text or Type summons it. With the keyboard
+open, compact the drawing and show the active line above a signature and result.
+
+## Replace in place
+
+A tap immediately changes the code and drawing. **Back keeps the latest
+replacement and opens its function menu.** Put **Cancel** next to Back.
+Cancel or Escape restores the original text, caret, scroll and prior undo/redo
+history. Clicking elsewhere or editing keeps the replacement. No Use button.
+Compare candidates against the original call so trying a shorter signature
+never loses inputs for a later choice. A visit with no change adds no history.
+All choices in a visit make one undoable edit. Subsequent typing is a new edit.
+
+Filter to the output type required here. Rank exact input matches first, then
+calls accepting all arguments with different names, then partial matches, then
+other valid results. Within groups prefer more matching names and fewer changes.
+Treat saved and built-in calls alike. Keep the list in place while comparing.
+Match compatible names first, preserve as many legal arguments as possible,
+then prefer the same position. Use an input only once. Check whole counts,
+ranges and types. Preserve nested shapes, formulas and their grouping. Only
+replace the function name for identical signatures. Fill missing slots from
+defaults. Show what is kept, remapped, added or dropped. Validate before
+changing the source. Never silently clamp inputs to force a match.
+
+- sin → cos keeps `3.0 * t`. Halo → Ring keeps the radius formula and
+  supplies width 4. Rosette is a composition with Orbit's count and radius
+  inputs, for example `Repeat(count, Move(radius, 0, Diamond(48, 23)))`.
+- Spin → Turn keeps the speed value as angle when legal and keeps the
+  nested shape. A negative angle cannot become a negative Repeat count.
+  `Tile(50, 9)` can become `Orbit(9, 50)` by assigning the legal count first.
+
+## Other operations
+
+Wrap feeds this branch into a compatible function. Unwrap keeps the input.
+Preview Wrap and Add in context before Use. Back or Escape discards these
+uncommitted previews. Offer compatible slots when several fit. Keep Gold, Mint,
+Coral, Rose, White and custom Color together with swatches. An outer colour
+overrides inner colours until removed. Offset inserts Move(x, y, part).
+
+Add draws both. Insert after a sibling, append to Join or make a pair within
+the enclosing operation. Removing from a pair leaves the other part. Offset
+overlapping additions with an explicit editable Move. Show a rotation axis
+when a symmetric shape looks unchanged. Mark the new part after insertion.
+
+Only the active call's gutter handle starts reordering within Join. Drag it to
+labelled valid insertion lines. Distinguish duplicate names by ordinal.
+Allow a margin past the gutter and scroll near the edge. Release off a target
+to leave the code unchanged. Tap the handle or press Enter on it for the same
+positions, including when lines coincide. No duplicate Move action.
+
+## Numbers
+
+A tap selects the literal for overtyping and opens the stepper. Give small
+touch targets about 14 px of tolerance, choosing the nearest token. A vertical
+swipe scrolls before capture. Latch a horizontal drag after 4 px. Ignore
+vertical drift from then on. Show the value above the pointer, clamp to bounds
+and keep the last valid edit. Never select adjacent text. Returning to the start
+opens nothing. Escape or interruption restores the starting value.
+
+Shift-drag selects text. Alt/Option refines future increments without jumping.
+The touch Fine toggle gives tenths of a step for taps and scrubs. Hide it for
+integer counts (1–24). Keep the stepper open for repeated taps. Share bounds
+and steps with keypad entry and explain invalid values. After stepping or
+scrubbing focus the new literal and select it for typing without raising the
+touch keyboard.
 
 ## Reuse without surprises
 
