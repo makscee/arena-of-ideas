@@ -1,66 +1,76 @@
 # Arena of Ideas
 
-[The First Battle](DESIGN.md) starts with two creatures and a single exchange.
-The last playable 4×3 tabletop is tagged `pre-rebuild-84`.
+[The First Battle](DESIGN.md) is a sandbox for one question. Does one more
+point of health make you root for a creature? The previous 4×3 tabletop
+is tagged `pre-rebuild-84`.
 
 ## Play on desktop
 
-Use stable Rust on m1 or m4. Run in a desktop session so the game can open a
-window. From a clean checkout at the repository root, keep build output local
-to this checkout.
+Use stable Rust in a desktop session. From a clean checkout run
 
 ```sh
 export CARGO_TARGET_DIR="$PWD/target"
 cargo run --locked -p arena
 ```
 
-Choose **Equal** and press **Start** (or Space). Both creatures have 3 power
-and 3 health. A coral ring pulses among still marks opposite Jelly. At contact, both health
-values should drop to zero together and both creatures should disappear.
-Choose **+1 HP**, then **Replay**. The left creature should survive on 1.
-Choose **Swap**, then **Replay** to see the same result on the right.
-Close the window to quit.
+The game waits for **Start**. Close the window to quit.
+The [browser version](#play-in-a-browser) has the same controls.
 
-## Compare teams
+## Try one extra HP
 
-Switch between **1v1**, **2v4** and **5v5** at the top left. Use **…** beside
-them to set either team to any size from one to five. Try resizing the
-window with full teams. When ten units would crowd each other, the left
-team moves to the upper row and the right team to the lower row.
+1. Start the opening **1v1**. Both have 3 power and 3 health. They hit
+   together and both die. Choose **+1 HP** and **Replay**. Left survives
+   on 1. **Swap** exchanges the front pair’s stats. Replay to see Right
+   survive instead.
+2. Choose **1v2**, **Equal**, **Replay**. Both fronts die. Right wins
+   with a fresh 4/3 reserve. Now choose **+1 HP** and **Replay**. Left
+   lives long enough to fight that reserve. They take each other down
+   and the loss becomes a draw.
+3. **Pause** between strikes or drag the timeline to just past the first
+   hit. Check the red 1. Scrub back through contact and forward to the
+   next pair. Seeking pauses silently. **Resume** continues, **Replay**
+   or Space restarts from the setup. Tap **1×** to cycle through 2×, ¼×,
+   ½× and normal speed. **Hide** leaves **Show** in the top right.
+   H toggles the controls too.
 
-Power sits in yellow at the lower left of each unit and health in red at the
-lower right. Hover over the empty centre of the marks,
-then Jelly and a reserve. Check that you can tell which numbers belong to
-each unit. The nearest two opponents on a single line are the front pair.
-In two rows, look for the rightmost unit above and the leftmost below.
-Only those two exchange hits in this preview. They meet at screen centre
-even in 1v5. Their numbers travel with them, and when a front unit falls its
-next reserve steps up into the front slot. **Visual lab** edits the front pair
-and **Duel** returns to the selected lineup.
+## Arrange and save teams
+
+Choose a team size at the top or open **Edit** and set each side to 1–5.
+Each list starts with its front. Use **Up** and **Down** to move a creature
+with its stats, and **−** or **+** to set yellow power and red health from
+1 to 9. **Lab** is that side’s editable Visual lab creature. **Duel** in
+the lab returns to the lineup. **Reset teams** restores the starting roster.
+Team size shortcuts keep edits. **Equal** and **+1 HP** set only the front
+pair to 3/3 vs 3/3 or 3/4 vs 3/3. Edits return the fight to its starting
+position. Press **Replay** when ready.
+
+**Edit** has three save slots below the teams. Choose a slot, **Save**,
+change the lineup and **Load**. Each slot stores team sizes, order, stats,
+speed, tuning, sound and loop settings for this session. Visual lab formulas
+have their own session history and stay separate. To keep a battle after
+closing the app, save it and copy the entire code below the slots (click the
+field, select all, copy). Paste it into that field and press **Import** on
+either platform. No browser storage or account is required.
+
+Hover a creature’s centre to see its current place and stats. With full
+teams on narrow screens, the front pair is the rightmost unit above and
+the leftmost below. They still meet in the centre. Both deal damage before
+either is removed. Survivors carry their remaining HP into the next strike.
 
 ## Tune the strike
 
-Open **Tune** at the top right (beside **Visual lab**) or toggle audio with
-**Sound** (**M**). Audio unlocks on your first click or key press on both
-desktop and web, firing Maks's original stereo Arena strike (`insert_main.ogg`)
-once at contact for the pair with subordinate death and motion cues.
+**Tune** opens with weight 1.45×, anticipation 0.30 s, Expo in lunge 0.12 s,
+hitstop 0.20 s, Expo out recoil 0.10 s, death 0.50 s and Smooth step up
+0.10 s. Sound starts on at 0.75. **Loop** starts checked and repeats the
+whole fight after holding the result for 1.6 seconds. Uncheck it to stay
+on the result.
 
-### Short comparison recipe
-
-1. Compare **1v1**, **2v4** and **5v5** at default **Crisp** settings: choose
-   **Equal** and press **Start** (or **Space**), then try **Sound** (**M**)
-   muted to check that windup coil, acceleration, hitstop compression, centred
-   impact accent, recoil and **#2** step-up read clearly on their own.
-2. Choose **+1 HP** and press **Replay**. Notice the difference: Left holds on
-   at **1 HP** with a settle pulse while Right falls and Right's **#2** steps up
-   to face the 1 HP survivor. Choose **Swap** and **Replay** to mirror it.
-3. Open **Tune**, enable **Loop**, and compare **Crisp**, **Heavy** and
-   **Snappy** while the strike replays. Drag **Weight**, **Hitstop**,
-   **Anticipation** or **Lunge**, and flip **Lunge ease** (`Quad in` → `Expo in`
-   → `Back in`) or **Recoil ease** (`Expo out` → `Back out`) mid-replay. Press
-   **Replay now** or **Space** rapidly to verify clean voice choking with no
-   clipping or stacking. Combat outcomes stay identical across every timing,
-   easing and weight change.
+Try **Crisp**, **Heavy** and **Snappy**, then adjust timings and easing
+during a fight. **Reset** restores the opening strike and keeps volume,
+mute and loop choices. **Replay now** restarts immediately. **Sound** or
+M toggles audio. After the first input, Maks’s original stereo Arena
+recording (`insert_main.ogg`) plays once per contact. Try the same strike
+muted and watch the recoil, fading stats and next creature moving up.
 
 ## Try the visual lab
 
@@ -180,7 +190,7 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory "$CARGO_TARGET_DIR/aren
 ```
 
 Open `http://127.0.0.1:8080/` in a fresh browser session. Repeat the desktop
-walk with clicks or taps. Stop the local server with Ctrl+C. The generated `arena-web/index.html`
+duel and 1v2 walk with clicks or taps. Save a setup, reload and import its copied code. Stop the local server with Ctrl+C. The generated `arena-web/index.html`
 embeds the loader and compressed WebAssembly for a private, single-file preview.
 Use a browser with WebGL2 and `DecompressionStream` support. Keep production dark.
 
@@ -210,7 +220,8 @@ replays and inspect frame intervals around contact. Look for an obvious
 simultaneous hit, audio after user input, a clear difference when only one
 health point changes, and the next opponent stepping up cleanly.
 
-The game in `game/` resolves both hits in `duel.rs` before playback starts.
+The game in `game/` resolves every pair of hits in `duel.rs` before playback starts.
+The timeline in `playback.rs` samples that fixed sequence for animation and audio.
 The root package contains the independent Portrait Forge, portrait sheet and
 Codex export tools. Its catalogue describes the old prints. The new battle
 doesn't use that catalogue. See [the art workflow](art/PORTRAIT_WORKFLOW.md)
