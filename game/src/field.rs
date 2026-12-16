@@ -682,6 +682,119 @@ mod tests {
     use super::*;
     use crate::playback::Action;
 
+    // Measure the actual egui areas including the transparent seek target.
+    // The first pass measures them, the next lays them out at their anchors.
+    fn check_controls(size: Vec2, panel: bool, counts: [usize; 2]) {
+        let stage = Field::stage_size(size, panel);
+        let field = Field::new(stage, &Lineup(counts));
+        let ctx = egui::Context::default();
+        let mut sandbox = Sandbox::default();
+        let mut tuning = StrikeTuning {
+            open: panel,
+            ..default()
+        };
+        let mut lab = crate::Lab::default();
+        let mut audio = AudioEngine::default();
+        let mut teams = counts;
+        let mut duel = Duel::default();
+        duel.replay_now(counts);
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(size.x, size.y),
+                )),
+                ..default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                sandbox.controls(
+                    ctx,
+                    &mut duel,
+                    &mut tuning,
+                    &mut teams,
+                    &mut audio,
+                    &mut lab,
+                );
+            });
+        }
+        let area = |name: &str| ctx.memory(|m| m.area_rect(egui::Id::new(name)).unwrap());
+        let header = area("teams").bottom().max(area("tools").bottom());
+        let seek_top = area("transport").top();
+        let t = StrikeTuning::default();
+        let mut d = Duel::default();
+        d.apply(Action::Boost, counts, &t);
+        for sample in (0..=120).chain((0..120).rev()) {
+            d.seek(sample as f32 / 120., &t, counts);
+            let safe = header + 3. ..=seek_top - 3.;
+            let mut contact = Vec2::ZERO;
+            for (side, count) in counts.into_iter().enumerate() {
+                for rank in 0..count - d.front(side) {
+                    let unit = Body { side, rank };
+                    if let Some((point, r)) = field.pose(unit, &d, &t) {
+                        if rank == 0 {
+                            contact += point * 0.5;
+                        }
+                        let art = r * MARGIN;
+                        assert!(
+                            safe.contains(&(point.y - art)) && safe.contains(&(point.y + art)),
+                            "art at {point:?} r={r} outside {safe:?} {size:?} panel={panel} {counts:?} sample={sample}"
+                        );
+                    }
+                    if field.stat_alpha(unit, &d, &t) > 0.01 {
+                        for digit in field.stat_positions(unit, &d, &t) {
+                            let half = field.font_size() * 0.5;
+                            assert!(
+                                safe.contains(&(digit.y - half))
+                                    && safe.contains(&(digit.y + half)),
+                                "stats at {digit:?} outside {safe:?} {size:?} panel={panel} {counts:?} sample={sample}"
+                            );
+                        }
+                    }
+                }
+            }
+            if d.impact_fx(&t).in_hitstop {
+                assert!(contact.distance(stage * 0.5) < 0.001);
+            }
+        }
+    }
+
+    #[test]
+    fn lower_row_clears_seek_in_phone_panels() {
+        check_controls(Vec2::new(360., 740.), true, [5, 5]);
+    }
+
+    #[test]
+    fn duel_stats_clear_presets_in_tune() {
+        check_controls(Vec2::new(320., 568.), true, [1, 1]);
+    }
+
+    #[test]
+    fn short_duel_stats_clear_controls() {
+        check_controls(Vec2::new(390., 360.), false, [1, 1]);
+    }
+
+    #[test]
+    fn short_panel_keeps_seek_off_the_art() {
+        check_controls(Vec2::new(390., 360.), true, [5, 5]);
+    }
+
+    #[test]
+    fn seek_across_lineups_with_and_without_panels() {
+        for size in [
+            Vec2::new(320., 568.),
+            Vec2::new(360., 740.),
+            Vec2::new(390., 360.),
+            Vec2::new(844., 320.),
+            Vec2::new(960., 600.),
+        ] {
+            for panel in [false, true] {
+                for counts in [[1, 1], [1, 2], [2, 4], [5, 5], [1, 5], [5, 1]] {
+                    check_controls(size, panel, counts);
+                }
+            }
+        }
+    }
+
     #[test]
     fn every_pair_of_counts_keeps_art_and_stats_in_view_and_separate() {
         let tuning = StrikeTuning::default();
