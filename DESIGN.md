@@ -3,7 +3,7 @@
 Would you root for a creature because it has one extra point of health?
 Make the exchange worth watching again before introducing abilities or strategy.
 
-## The walk
+## The walk · 2026-12-16
 
 Open the browser preview or start the native app. Fight two creatures with
 3 power and 3 health each. Both strike and both die. Change just one creature's
