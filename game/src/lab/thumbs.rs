@@ -19,15 +19,28 @@ fn dependencies(lib: &Library, key: &str, out: &mut BTreeMap<String, u64>) {
 }
 
 fn scalar(lib: &Library, n: &Node, t: f32) -> f32 {
+    let v = evaluate(lib, n, t, 0.);
+    if v.is_finite() { v } else { 0. }
+}
+pub fn evaluate(lib: &Library, n: &Node, t: f32, index: f32) -> f32 {
     if n.literal() {
         return n.value;
     }
     if let Some(body) = &lib[&n.op].body {
-        return scalar(lib, &body.bind(&n.args), t);
+        return evaluate(lib, &body.bind(&n.args), t, index);
     }
-    let a = |i: usize| scalar(lib, &n.args[i], t);
+    let a = |i: usize| evaluate(lib, &n.args[i], t, index);
     match n.op.as_str() {
         "Plus" => a(0) + a(1),
+        "Negate" => -a(0),
+        "Index" => index,
+        "Divide" => {
+            if a(1).abs() <= 0.000001 {
+                f32::NAN
+            } else {
+                a(0) / a(1)
+            }
+        }
         "Minus" => a(0) - a(1),
         "Times" => a(0) * a(1),
         "Wave" => a(0) + a(1) * (t * a(2)).sin(),
@@ -86,7 +99,9 @@ impl Pen {
             "Spin" | "Turn" => next.r += a(0).to_radians(),
             "Gold" => next.c = GOLD,
             "Mint" => next.c = MINT,
-            "Rose" | "Coral" => next.c = Color32::from_rgb(255, 117, 127),
+            "Rose" => next.c = Color32::from_rgb(255, 70, 134),
+            "Coral" => next.c = Color32::from_rgb(255, 128, 98),
+            "Color" => next.c = Color32::from_rgb(90, 230, 217),
             "White" => next.c = Color32::WHITE,
             "Glow" | "Pearl" | "Fire" | "Finish" => {
                 out.push(Paint::circle_filled(self.p, 8., MINT.gamma_multiply(0.25)));
@@ -126,6 +141,22 @@ impl Pen {
             next.trace(lib, &n.args[*i], out, budget);
         }
     }
+}
+
+/// Draw the selected branch with its actual inputs, independently of
+/// the catalogue cache (which only describes each function's defaults).
+pub fn isolated(ui: &Ui, rect: egui::Rect, node: &Node, lib: &Library) {
+    let mut shapes = vec![];
+    Pen {
+        p: rect.center(),
+        r: 0.,
+        s: 0.11,
+        c: Color32::from_rgb(148, 205, 252),
+    }
+    .trace(lib, node, &mut shapes, &mut 100);
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 4., INK);
+    painter.extend(shapes);
 }
 
 impl Cache {

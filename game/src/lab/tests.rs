@@ -345,3 +345,88 @@ fn duplicate_at_name_limit_still_suggests_a_free_name() {
     assert!(d.available(&name));
     assert!(d.available(&d.fresh(&name)));
 }
+
+#[test]
+fn match_original_source_and_constraints() {
+    for (input, key, want) in [
+        ("Tile(50, 9)", "Orbit", "Orbit(9, 50)"),
+        (
+            "Turn(-32 + sin(t), Disc(9))",
+            "Repeat",
+            "Repeat(5, Disc(9))",
+        ),
+        ("Tile(9.5, 6 + 2)", "Orbit", "Orbit(6 + 2, 9.5)"),
+        (
+            "Turn(-32,\n  Tile(  90 + 5 * sin(t), 12 )\n)",
+            "Spin",
+            "Spin(-32,\n  Tile(  90 + 5 * sin(t), 12 )\n)",
+        ),
+        ("Turn(-32, Tile(44, 9))", "Repeat", "Repeat(5, Tile(44, 9))"),
+        (
+            "Spin(22, Move(30, 0, Tile(45, 37)))",
+            "Turn",
+            "Turn(22, Move(30, 0, Tile(45, 37)))",
+        ),
+        (
+            "Halo(38 + 8 * sin(3.0 * t))",
+            "Ring",
+            "Ring(38 + 8 * sin(3.0 * t), 4)",
+        ),
+        (
+            "Gold(Tile(60, 12))",
+            "Color",
+            "Color(0.1, 0.8, 0.7, Tile(60, 12))",
+        ),
+    ] {
+        let mut l = Lab::default();
+        l.input_text(input.into(), 0., true);
+        assert!(l.text().error.is_none());
+        l.begin_replace();
+        l.trial(key);
+        assert_eq!(l.text().raw, want);
+        l.finish_replace(true);
+        assert_eq!(l.text().raw, input);
+    }
+}
+#[test]
+fn domain_errors_are_local_and_small_traces_stay_readable() {
+    let mut l = Lab::default();
+    l.input_text(
+        "Join(Disc(38 + 0.02 * sin(3.0 * t)), Tile(20 / sin(t), 8))".into(),
+        0.,
+        true,
+    );
+    assert!(l.program.code.contains("visible_if("));
+    l.path = vec![0, 0, 1, 1];
+    let trace = l.trace();
+    assert!(trace.label.contains("37.98…38.02"), "{}", trace.label);
+    l.input_text("Turn(30 * sin(125.66 * t), Tile(90, 12))".into(), 0., true);
+    l.path = vec![0, 1];
+    assert!(l.trace().label.contains("Fast motion"));
+}
+#[test]
+fn reorder_uses_actual_sibling_text_and_can_cancel() {
+    let mut l = Lab::default();
+    l.select(vec![1]);
+    l.reorder(0);
+    assert_eq!(
+        l.text().raw,
+        "Join(\n  Sparks(9),\n  Orbit(9, 84),\n  Halo(38 + 8 * sin(3.0 * t))\n)"
+    );
+    l.travel(false);
+    assert_eq!(l.text().raw, syntax::START);
+}
+#[test]
+fn exact_invalid_text_keeps_picture_and_typed_argument_hints() {
+    let mut l = Lab::default();
+    let before = l.program.clone();
+    l.input_text("Move(31,\n  0, Til".into(), 0., true);
+    assert_eq!(l.program, before);
+    assert!(l.text().error.is_some());
+    let hint = l.hint(l.text().raw.len());
+    assert!(hint.label.contains("part"));
+    assert!(hint.items.contains(&"Tile".to_owned()));
+    l.input_text("Move(31,\n  0, Tile(10,11))".into(), 1., false);
+    l.travel(false);
+    assert_eq!(l.text().raw, "Move(31,\n  0, Til");
+}

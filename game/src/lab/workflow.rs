@@ -39,6 +39,17 @@ impl View {
     fn pos(&mut self, name: &str) -> Pos2 {
         self.frame(vec![]);
         let labels = self.frame(vec![]);
+        if (matches!(self.lab.menus.last(), Some(Menu::Pick(_))) || name == "+")
+            && let Some((_, pos)) = labels.iter().find(|(n, _)| n == name)
+        {
+            return *pos;
+        }
+        for (r, p) in &self.lab.code.hits {
+            let span = &self.lab.text().spans[p];
+            if &self.lab.text().raw[span.token.clone()] == name {
+                return r.center();
+            }
+        }
         labels
             .iter()
             .find(|(n, _)| n == name)
@@ -112,6 +123,7 @@ fn scrub_owns_the_pointer_until_release() {
     assert!(!v.frame(vec![]).iter().any(|(n, _)| n == "Set value"));
     v.press(start, true);
     v.frame(vec![Event::PointerMoved(start - vec2(20., 0.))]);
+    v.frame(vec![Event::WindowFocused(false)]);
     v.press(start - vec2(20., 70.), false);
     assert_eq!(v.lab.program, program);
 }
@@ -249,6 +261,136 @@ fn narrow_save_history_and_picker_with_many_items() {
     assert!(v.lab.doc.lib.values().any(|s| s.name == "Orbit2"));
     v.clicks(&["Orbit", "Replace", "Mine"]);
     v.lab.search = "wheel112".into();
-    v.clicks(&["Wheel112", "Use"]);
+    v.clicks(&["Wheel112", "Back"]);
     assert_eq!(v.lab.root().args[0].op, "wheel112");
+}
+
+#[test]
+fn replace_visit_keeps_on_back_and_cancel_preserves_redo() {
+    let mut v = View::default();
+    let original = v.lab.doc.clone();
+    v.clicks(&["Orbit", "Replace", "Rosette", "Halo", "Rosette", "Back"]);
+    assert_eq!(v.lab.root().args[0], recipe("Rosette(9,84)"));
+    v.pos("Wrap");
+    v.click("Undo");
+    assert_eq!(v.lab.doc, original);
+    v.clicks(&["Orbit", "Replace", "Halo", "Cancel", "Redo"]);
+    assert_eq!(v.lab.root().args[0], recipe("Rosette(9,84)"));
+}
+
+#[test]
+fn paste_edit_invalid_and_repair() {
+    let mut v = View::default();
+    v.click("Orbit");
+    let cmd = egui::Modifiers::COMMAND;
+    v.frame(vec![Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: cmd,
+    }]);
+    v.frame(vec![Event::Paste(
+        "Turn(30 * sin(3.0 * t), Tile(90, 12))".into(),
+    )]);
+    assert_eq!(v.lab.root().op, "Turn");
+    let picture = v.lab.program.clone();
+    v.frame(vec![Event::Key {
+        key: egui::Key::Backspace,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: default(),
+    }]);
+    assert_eq!(v.lab.program, picture);
+    v.frame(vec![Event::Text(")".into())]);
+    v.clicks(&["sin", "Replace", "cos", "Back"]);
+    assert!(v.lab.program.code.contains("cos("));
+}
+
+#[test]
+fn vertical_drift_after_capture_and_overtyping() {
+    let mut v = View::default();
+    let pos = v.pos("84");
+    v.press(pos, true);
+    v.frame(vec![Event::PointerMoved(pos + vec2(20., 0.))]);
+    v.press(pos + vec2(28., 100.), false);
+    assert_eq!(v.lab.root().at(&[0, 1]).value, 88.);
+    v.frame(vec![Event::Text("7".into())]);
+    assert_eq!(v.lab.root().at(&[0, 1]).value, 7.);
+    v.clicks(&["Undo", "Undo"]);
+    assert_eq!(v.lab.root().at(&[0, 1]).value, 84.);
+}
+
+#[test]
+fn steps_keep_decimal_places_and_select_for_typing() {
+    let mut v = View::default();
+    v.clicks(&["3.0", "+", "+"]);
+    assert!(
+        v.lab.text().raw.contains("sin(3.2 * t)"),
+        "{}",
+        v.lab.text().raw
+    );
+    v.frame(vec![Event::Text("7".into())]);
+    assert!(v.lab.text().raw.contains("sin(7 * t)"));
+}
+#[test]
+fn replace_an_edited_call_then_type_without_losing_undo() {
+    let mut v = View::default();
+    v.clicks(&["Halo", "Replace", "Ring", "Back"]);
+    assert!(v.lab.text().raw.contains("Ring(38 + 8 * sin(3.0 * t), 4)"));
+    v.click("38");
+    v.frame(vec![Event::Text("50".into())]);
+    assert!(v.lab.text().raw.contains("Ring(50 + 8"));
+    v.clicks(&["Undo", "Undo"]);
+    assert_eq!(v.lab.text().raw, syntax::START);
+}
+#[test]
+fn format_keeps_signed_formula_and_bracket_grouping() {
+    let mut v = View::default();
+    v.lab.input_text(
+        "Join(Disc(32),Turn(-30 * sin((3.0 + 2) * t), Tile(90, 12)))".into(),
+        0.,
+        true,
+    );
+    let before = v.lab.program.clone();
+    v.click("Format");
+    assert!(v.lab.text().raw.contains("3.0 + 2"));
+    assert!(v.lab.text().raw.contains('\n'));
+    let parsed = syntax::Text::parse(&v.lab.text().raw, &v.lab.doc.lib, &[])
+        .unwrap()
+        .1;
+    assert_eq!(parsed, *v.lab.root());
+    assert_eq!(v.lab.program, before)
+}
+
+#[test]
+fn undo_during_first_replace_is_one_visit() {
+    let mut v = View::default();
+    v.clicks(&["Orbit", "Replace", "Rosette", "Undo"]);
+    assert_eq!(v.lab.text().raw, syntax::START);
+    v.click("Redo");
+    assert_eq!(v.lab.text().raw, syntax::START.replace("Orbit", "Rosette"))
+}
+
+#[test]
+fn folds_are_view_only_and_leave_siblings_editable() {
+    let mut v = View::default();
+    v.clicks(&["Orbit", "Expand"]);
+    let doc = v.lab.doc.clone();
+    v.lab.folded.insert(vec![0]);
+    v.pos("Sparks");
+    assert!(
+        !v.lab
+            .code
+            .hits
+            .iter()
+            .any(|(_, p)| p.starts_with(&[0]) && p.len() > 1)
+    );
+    v.click("Sparks");
+    assert_eq!(v.lab.doc, doc);
+    v.click("Close");
+    v.lab.folded.clear();
+    v.pos("Tile");
+    assert_eq!(v.lab.doc, doc);
 }
