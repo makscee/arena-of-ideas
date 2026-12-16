@@ -644,8 +644,10 @@ impl Duel {
         let mut time = 0.;
         let mut total = 0.;
         for (i, round) in self.rounds.iter().enumerate() {
-            if i == self.index {
-                time = total + self.exchange.as_ref().unwrap().elapsed(t);
+            if i == self.index
+                && let Some(exchange) = &self.exchange
+            {
+                time = total + exchange.elapsed(t);
                 if i + 1 < self.rounds.len() {
                     time += self.wait;
                 }
@@ -663,26 +665,24 @@ impl Duel {
             self.prepare(counts);
         }
         self.paused = true;
-        let total: f32 = self
-            .rounds
-            .iter()
-            .map(|r| t.duration(&r.outcome))
-            .sum::<f32>()
-            + INTERVAL * (self.rounds.len() - 1) as f32;
+        // A single ulp at contact changes HP. Use the displayed length and
+        // subtract each duration then its interval in advance() order.
+        let (_, total) = self.position(t);
         let mut time = fraction.clamp(0., 1.) * total;
         for (i, round) in self.rounds.iter().enumerate() {
             let duration = t.duration(&round.outcome);
             let last = i + 1 == self.rounds.len();
-            if last || time < duration + INTERVAL {
+            let after = time - duration;
+            if last || after < INTERVAL {
                 self.index = i;
-                self.wait = if last { 0. } else { (time - duration).max(0.) };
+                self.wait = if last { 0. } else { after.max(0.) };
                 if last && fraction >= 1. {
                     time = duration;
                 }
                 self.exchange = Some(Exchange::sample(round.outcome, time, t));
                 break;
             }
-            time -= duration + INTERVAL;
+            time = after - INTERVAL;
         }
     }
 
