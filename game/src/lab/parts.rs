@@ -143,7 +143,163 @@ impl Document {
     }
 }
 
+#[derive(Default)]
+pub(super) struct StylePanel {
+    open: bool,
+    target: usize,
+    append: bool,
+}
+
+// Peel only the outer styling operators. Changing a color must leave the
+// layer's motion, shape and any nested sub-compositions intact.
+fn restyle(source: &str, kind: &str, value: &str) -> String {
+    let calls = calls_in(0, source, 0);
+    let mut span = 0..source.len();
+    let mut replacement = None;
+    for call in &calls {
+        if call.span != span {
+            continue;
+        }
+        let child = match call.name.as_str() {
+            "rgb" => 3,
+            "finish" | "spin" => 1,
+            _ => break,
+        };
+        let Some(inner) = call.args.get(child) else {
+            break;
+        };
+        if call.name == kind {
+            replacement = Some((span, inner.clone()));
+            break;
+        }
+        span = inner.clone();
+    }
+    let (outer, inner) = replacement.unwrap_or((0..source.len(), 0..source.len()));
+    let mut result = source.to_owned();
+    let body = &source[inner];
+    let wrapper = if value.is_empty() {
+        body.into()
+    } else {
+        format!("{kind}({value}, {body})")
+    };
+    result.replace_range(outer, &wrapper);
+    result
+}
+
 impl Lab {
+    fn style_ui(&mut self, ui: &mut Ui, parts: &[Call]) {
+        let side = self.side;
+        let mut piece = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut self.style.append, "Add")
+                .on_hover_text("Keep the current shape and add another piece");
+            for (name, label) in [
+                ("circle", "Disc"),
+                ("ring", "Ring"),
+                ("tile", "Tile"),
+                ("diamond", "Diamond"),
+            ] {
+                if ui.button(label).clicked() {
+                    piece = Some(format!("{name}({})", builtin(name).unwrap().defaults));
+                }
+            }
+        });
+        if let Some(piece) = piece {
+            let form = &mut self.doc.forms[side];
+            *form = if self.style.append {
+                format!("join({form}, move(0.96, 0, scale(0.55, {piece})))")
+            } else {
+                piece
+            };
+            self.style.target = if self.style.append { 2 } else { 0 };
+            self.style.append = false;
+            self.expanded.clear();
+            self.field = side;
+            self.selection = 0..0;
+            return;
+        }
+        let mut targets = vec![("Whole".to_owned(), side, 0..self.doc.forms[side].len())];
+        if let Some(join) = parts
+            .iter()
+            .find(|c| matches!(c.name.as_str(), "join" | "union"))
+        {
+            for (i, arg) in join.args.iter().enumerate() {
+                let name = parts
+                    .iter()
+                    .find(|c| {
+                        c.field == join.field
+                            && arg.contains(&c.span.start)
+                            && !matches!(
+                                c.name.as_str(),
+                                "finish" | "rgb" | "spin" | "move" | "scale"
+                            )
+                    })
+                    .map_or("part", |c| c.name.as_str());
+                targets.push((format!("{} {name}", i + 1), join.field, arg.clone()));
+            }
+        }
+        if self.style.target >= targets.len() {
+            self.style.target = 0;
+        }
+        ui.horizontal_wrapped(|ui| {
+            for (i, (label, _, _)) in targets.iter().enumerate() {
+                ui.selectable_value(&mut self.style.target, i, label);
+            }
+        });
+        let (_, field, span) = &targets[self.style.target];
+        if *field == 2 {
+            ui.colored_label(MINT, "Shared part · edits affect every call");
+        }
+        let mut edit = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Color");
+            for (label, rgb) in [
+                ("Side", ""),
+                ("Gold", "1, 0.65, 0.04"),
+                ("Mint", "0.05, 0.94, 0.63"),
+                ("Rose", "1, 0.06, 0.24"),
+                ("White", "1, 1, 1"),
+            ] {
+                if ui.button(label).clicked() {
+                    edit = Some(("rgb", rgb));
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Finish");
+            for (label, light) in [
+                ("Flat", "-1"),
+                ("Glow", "0"),
+                ("Fire", "1"),
+                ("Pearl", "2"),
+                ("Reset", ""),
+            ] {
+                if ui.button(label).clicked() {
+                    edit = Some(("finish", light));
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Motion");
+            for (label, rate) in [
+                ("Spin", "0.65*t"),
+                ("Reverse", "-0.65*t"),
+                ("Remove spin", ""),
+            ] {
+                if ui.button(label).clicked() {
+                    edit = Some(("spin", rate));
+                }
+            }
+        });
+        if let Some((kind, value)) = edit {
+            let source = self.doc.field(*field);
+            let changed = restyle(&source[span.clone()], kind, value);
+            source.replace_range(span.clone(), &changed);
+            self.field = *field;
+            self.selection = span.start..span.start;
+        }
+    }
+
     pub(super) fn parts_ui(&mut self, ui: &mut Ui) {
         let parts = self.doc.parts(self.side);
         let find = |name| parts.iter().find(|c| c.name == name);
@@ -169,6 +325,7 @@ impl Lab {
                     remove = Some(*eye);
                 }
             }
+            ui.toggle_value(&mut self.style.open, "Shapes & style");
         });
         if add {
             self.doc.add_eye(self.side, &parts);
@@ -179,6 +336,10 @@ impl Lab {
         if let Some(eye) = remove {
             self.doc.remove_eye(&parts, eye);
             self.selection = 0..0;
+            return;
+        }
+        if self.style.open {
+            self.style_ui(ui, &parts);
             return;
         }
         let Some(fan) = find("fan").filter(|_| self.show_parts) else {
@@ -261,6 +422,22 @@ impl Lab {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remove_effects_independently_on_the_same_piece() {
+        let flat = "diamond(0.4, 0.6)";
+        let colored = restyle(flat, "rgb", "1, 0, 0");
+        let lit = restyle(&colored, "finish", "0");
+        let spinning = restyle(&lit, "spin", "0.65*t");
+        let still = restyle(&spinning, "spin", "");
+        assert_eq!(still, lit);
+        assert_eq!(restyle(&still, "finish", ""), colored);
+        assert_eq!(restyle(&colored, "rgb", ""), flat);
+        assert_eq!(
+            restyle(&spinning, "finish", "2").matches("finish(").count(),
+            1
+        );
+    }
 
     #[test]
     fn remove_either_eye_then_undo_on_a_filled_circle() {

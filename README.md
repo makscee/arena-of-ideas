@@ -15,7 +15,7 @@ cargo run --locked -p arena
 ```
 
 Choose **Equal** and press **Start** (or Space). Both creatures have 3 power
-and 3 health. Watch the jelly drift and the flame flicker. At contact, both health
+and 3 health. Watch the jelly pulse and the marks turn. At contact, both health
 values should drop to zero together and both creatures should disappear.
 Choose **+1 HP**, then **Replay**. The left creature should survive on 1.
 Choose **Swap**, then **Replay** to see the same result on the right.
@@ -23,8 +23,25 @@ Close the window to quit.
 
 ## Try the visual lab
 
-Open **Visual lab** in the top right. Try two shapes from one Jelly without
-typing. Slide **Count** to 3 and **Speed** near 1 for three slow streamers.
+Open **Visual lab** in the top right. Choose **Right → Shapes & style**.
+Select **1 blades**, then **Mint** and **Glow**. Only the bars should glow.
+Choose **Flat** to keep their color and drop the glow. Try **Reverse**.
+The dots and diamonds keep their own rhythms.
+
+Choose **Tile** for a still rectangle. Try **Glow**, then **Flat**. Check
+**Add** and choose **Diamond**. The second piece is selected. Try **Mint**,
+**Glow** and **Spin**. The rectangle stays flat. Choose **Remove spin**
+and **Flat**. Drag the numbers in the expression to change position, size or
+color. **Reset** removes the selected finish. **Side** removes a color
+override. These controls edit the whole shape or a part of its first join.
+
+Plain geometry is flat and still. Use `rgb(red, green, blue, shape)` with
+linear values from 0 to 1. In `finish(light, shape, phase)`, light runs from
+glass (0) through fire (1) to pearl (2). Negative values flatten the surface.
+Phase defaults to zero. Pass `t` to animate the finish. Use `spin(angle, shape)`
+for rotation and `move(x, y, shape)` for placement.
+
+Choose **Left**. Try two shapes from one Jelly without typing. Slide **Count** to 3 and **Speed** near 1 for three slow streamers.
 Now slide **Count** to 9, **Arc** to 1, **Light** to 2 and **Speed** to 8.
 Choose **Fins** to turn the same swimmer into a rippling wheel. **Spread**
 moves the roots of the arms and **Sway** adjusts their bend. Compare Ember

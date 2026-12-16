@@ -170,6 +170,9 @@ pub fn builtin(name: &str) -> Option<Builtin> {
         "petals" => ("copies, span", "8, 0.46"),
         "empty" => ("", ""),
         "circle" => ("radius", "0.9"),
+        "tile" => ("width, height", "0.68, 0.41"),
+        "diamond" => ("width, height", "0.63, 0.96"),
+        "rgb" => ("red, green, blue, shape", "0.96, 0.42, 0.12, circle()"),
         "oval" => ("width, height", "0.9, 0.65"),
         "tentacle" => ("length, width, bend", "0.82, 0.058, 0.16"),
         "petal" => ("length, width", "0.76, 0.12"),
@@ -178,7 +181,7 @@ pub fn builtin(name: &str) -> Option<Builtin> {
         "orb" => ("radius", "0.25"),
         "fan" => ("copies, spread, arc, shape", "5, 0.3, 0, tentacle()"),
         "sway" => ("bend, speed, shape", "0.12, 3.0, oval()"),
-        "finish" => ("light, shape", "0, circle()"),
+        "finish" => ("light, shape, phase", "0, circle(), 0"),
         "radial" => ("copies, shape", "8, tentacle()"),
         "move" => ("x, y, shape", "0.35, 0, orb()"),
         "spin" => ("angle, shape", "0.3 * t, tentacle()"),
@@ -323,7 +326,7 @@ impl Emitter {
             ("tentacle", 3) => (
                 Shape,
                 format!(
-                    "solid(arm({p},t,{index},{},{},{}))",
+                    "solid(arm({p},{index},{},{},{}))",
                     number(0)?,
                     number(1)?,
                     number(2)?
@@ -331,7 +334,7 @@ impl Emitter {
             ),
             ("petal", 2) => (
                 Shape,
-                format!("solid(leaf({p},t,{index},{},{}))", number(0)?, number(1)?),
+                format!("solid(leaf({p},{index},{},{}))", number(0)?, number(1)?),
             ),
             ("join", 2..=8) | ("union", 2) => {
                 let mut d = argument(0, Shape)?;
@@ -360,7 +363,7 @@ impl Emitter {
                 let q = self.local(if let Some((spread, arc)) = layout {
                     format!("fan_point({p}, f32(idx{id}), f32(n{id}), {spread}, {arc})")
                 } else {
-                    format!("turn({p},6.283185*f32(idx{id})/f32(n{id}) + 0.09*sin(0.68*t))")
+                    format!("turn({p},6.283185*f32(idx{id})/f32(n{id}))")
                 });
                 let (kind, child) = self.emit(args.last().unwrap(), &q, depth + 1)?;
                 self.repeats.pop();
@@ -372,13 +375,32 @@ impl Emitter {
                 ));
                 return Ok((Shape, format!("result{id}")));
             }
+            ("tile" | "diamond", 2) => (
+                Shape,
+                format!("solid({name}({p},{},{}))", number(0)?, number(1)?),
+            ),
+            ("rgb", 4) => (
+                Shape,
+                format!(
+                    "paint(vec3({}, {}, {}), {})",
+                    number(0)?,
+                    number(1)?,
+                    number(2)?,
+                    argument(3, Shape)?
+                ),
+            ),
             ("oval", 2) => (
                 Shape,
                 format!("solid(oval({p},{},{}))", number(0)?, number(1)?),
             ),
-            ("finish", 2) => (
+            ("finish", 3) => (
                 Shape,
-                format!("surface({}, {})", number(0)?, argument(1, Shape)?),
+                format!(
+                    "surface({}, {}, {})",
+                    number(0)?,
+                    number(2)?,
+                    argument(1, Shape)?
+                ),
             ),
             ("cut", 2) => (
                 Shape,
@@ -430,7 +452,7 @@ impl Emitter {
                     return Err(format!("{name} wraps a shape"));
                 }
                 if let Some(k) = factor {
-                    (Shape, format!("vec4({inner}.x * {k}, {inner}.yzw)"))
+                    (Shape, format!("rescale({inner}, {k})"))
                 } else {
                     return Ok((Shape, inner));
                 }
@@ -526,9 +548,9 @@ pub fn compile(forms: &[String; 2], library: &str) -> Result<Program> {
     }
     for (name, source) in ["left_form", "right_form"].into_iter().zip(forms) {
         let tree = parse(source, &mut values)?;
-        emitter.code.push_str(&format!(
-            "fn {name}(p: vec2<f32>, t: f32) -> vec4<f32> {{\n"
-        ));
+        emitter
+            .code
+            .push_str(&format!("fn {name}(p: vec2<f32>, t: f32) -> Form {{\n"));
         let (kind, result) = emitter.emit(&tree, "p", 0)?;
         if kind != Shape {
             return Err("The result must be a shape".into());

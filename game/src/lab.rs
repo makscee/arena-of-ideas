@@ -15,21 +15,26 @@ use std::{collections::BTreeMap, ops::Range};
 
 const MINT: Color32 = Color32::from_rgb(99, 232, 205);
 const GOLD: Color32 = Color32::from_rgb(255, 195, 100);
-const STARTERS: [(&str, &str); 3] = [
+const STARTERS: [(&str, &str); 4] = [
     ("Jelly", "breathe(jelly(0.91, 0.67))"),
     ("Ember", "breathe(ember(0.84, 0.59))"),
     ("Bloom", "breathe(petals(8, 0.46))"),
+    ("Marks", "breathe(marks(7, 0.82))"),
 ];
 
 // Starter parts live in the same editable source as a saved function.
 const LIBRARY: &str = "\
 breathe(body) = scale(1.0 + 0.04 * sin(2.5 * t), body)
-jelly(width, reach) = finish(0.0, join(blend(bell(width), arms(reach), 0.09), move(0.21, 0.13, eye(0.29))))
+jelly(width, reach) = join(finish(0.0, blend(bell(width), arms(reach), 0.09), t), move(0.21, 0.13, eye(0.29)))
+marks(copies, gap) = join(spin(0.19*t, blades(copies, gap)), spin(0.19*t, sparks(copies, gap)), spin(-0.26*t, pins(copies, gap)))
+blades(copies, gap) = radial(copies, move(gap, 0, spin(0.61, tile(0.32, 0.095))))
+sparks(copies, gap) = rgb(1.0, 0.81, 0.28, spin(pi/max(copies,1), radial(copies, move(gap+0.29, 0, diamond(0.13, 0.08)))))
+pins(copies, gap) = rgb(1, 0.94, 0.85, radial(copies, move(gap-0.42, 0, circle(0.048))))
 bell(width) = cut(move(0, 0.12, oval(width + 0.06*sin(2.8*t), 0.76 - 0.07*sin(2.8*t))), wave(move(0, -1.25, oval(2.8, 1.0)), 0.04, 12, 2.8))
 arms(reach) = fan(5, 0.31, 0.0, sway(0.16, 3.0, move(0, -0.12, spin(-1.57, tentacle(reach + 0.51 + 0.1*sin(2.8*t+i), 0.14)))))
-ember(radius, flame) = finish(1.0, spin(0.08*sin(4*t), blend(move(0.25, 0, oval(radius*0.68, radius*0.81)), plume(flame), 0.14)))
+ember(radius, flame) = finish(1.0, spin(0.08*sin(4*t), blend(move(0.25, 0, oval(radius*0.68, radius*0.81)), plume(flame), 0.14)), t)
 plume(flame) = spin(-1.57, fan(5, 0.22, 0.12, sway(0.13, 6.2, spin(-1.57, petal(flame + 0.53 + 0.24*sin(5.5*t+2*i), 0.15)))))
-petals(copies, span) = finish(2.0, join(ring(0.34, 0.06), spin(0.34*t, fan(copies, 0.28, 1.0, bud(span)))))
+petals(copies, span) = finish(2.0, join(ring(0.34, 0.06), spin(0.34*t, fan(copies, 0.28, 1.0, bud(span)))), t)
 bud(span) = sway(0.12, 1.2, spin(-1.57, petal(span + 0.42 + 0.17*cos(1.4*t+i), 0.17)))";
 
 #[derive(Clone, PartialEq)]
@@ -42,7 +47,7 @@ struct Document {
 impl Default for Document {
     fn default() -> Self {
         Self {
-            forms: [STARTERS[0].1.into(), STARTERS[1].1.into()],
+            forms: [STARTERS[0].1.into(), STARTERS[3].1.into()],
             samples: BTreeMap::new(),
             library: LIBRARY.into(),
         }
@@ -271,6 +276,7 @@ pub struct Lab {
     last_typing: Option<(usize, f64)>,
     expanded: Vec<String>,
     show_parts: bool,
+    style: parts::StylePanel,
     all_source: bool,
     slider_changed: bool,
     sliding: bool,
@@ -295,6 +301,7 @@ impl Default for Lab {
             last_typing: None,
             expanded: vec!["breathe".into()],
             show_parts: true,
+            style: default(),
             all_source: false,
             slider_changed: false,
             sliding: false,
@@ -666,6 +673,7 @@ impl Lab {
             .clicked();
         if start {
             self.show_parts = false;
+            self.style = default();
             self.all_source = false;
             self.save = Some(Save::new(&self.doc.forms[self.side], &self.doc.library));
         }
@@ -780,6 +788,7 @@ impl Lab {
             for (i, name) in ["Left", "Right"].into_iter().enumerate() {
                 if ui.selectable_label(self.side == i, name).clicked() {
                     self.side = i;
+                    self.style = default();
                     self.expanded.clear();
                     self.field = i;
                     self.save = None;
@@ -790,6 +799,7 @@ impl Lab {
             for &(name, form) in &STARTERS {
                 if ui.button(name).clicked() {
                     self.show_parts = true;
+                    self.style = default();
                     self.doc.forms[self.side] = form.into();
                     self.all_source = false;
                     self.expanded.clear();
@@ -911,8 +921,16 @@ mod tests {
         let fragment = shader.split("@fragment").nth(1).unwrap();
         assert!(!fragment.contains("let fade"));
         assert!(!fragment.contains("local - vec2"));
-        for source in ["circle(0.9)", "ring()", "tile()", "diamond()", "radial(4, tile())"] {
-            let code = expression::compile(&[source.into(), source.into()], "").unwrap().code;
+        for source in [
+            "circle(0.9)",
+            "ring()",
+            "tile()",
+            "diamond()",
+            "radial(4, tile())",
+        ] {
+            let code = expression::compile(&[source.into(), source.into()], "")
+                .unwrap()
+                .code;
             assert!(!code.contains("surface("));
             assert!(!code.contains("sin("));
         }
@@ -926,13 +944,14 @@ mod tests {
         let marks = code.split_once("fn right_form").unwrap().1;
         assert!(marks.contains("paint("));
         assert!(!marks.contains("surface("));
-        doc.forms[1] = "join(move(-0.6,0,tile()),move(0.6,0,finish(0,rgb(1,0,0,circle(0.3)))))".into();
+        doc.forms[1] =
+            "join(move(-0.6,0,tile()),move(0.6,0,finish(0,rgb(1,0,0,circle(0.3)))))".into();
         let mixed = doc.compile().unwrap().code;
         let right = mixed.split_once("fn right_form").unwrap().1;
-        assert_eq!(right.matches("surface(").count(),1);
+        assert_eq!(right.matches("surface(").count(), 1);
         assert!(right.contains("combine("));
-        doc.forms[1] = doc.forms[1].replace("0.3","0.45");
-        assert_eq!(mixed,doc.compile().unwrap().code);
+        doc.forms[1] = doc.forms[1].replace("0.3", "0.45");
+        assert_eq!(mixed, doc.compile().unwrap().code);
     }
 
     #[test]
