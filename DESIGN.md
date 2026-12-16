@@ -41,18 +41,17 @@ the original mark. A visible circle is a drawing choice.
 
 1. **Foundation.** Start and replay the walk with two presets. Provide a
    playable preview and native launch instructions.
-2. **Unit visuals.** Try abstract and organic forms side by side. Scrub a
-   number in an expression and see the unit change without recompiling on drag.
-   Replace a number with an expression, wrap a shape, name the composition,
-   expose inputs and reuse it. Editing a definition changes all its calls.
-   Expand a call to edit its shared definition, including the starter designs.
-   For example, open Jelly and change how its bell pulses or how its arms move.
-   Try moving an eye, adding a second one and removing both.
+2. **Unit visuals.** Use the [clickable expression](VISUAL_LAB.md) for all
+   edits. Click any name or number to see what fits there. Drag a value
+   without selecting text or recompiling a shader. Wrap a part, draw another
+   beside it, or save just that branch as a reusable function.
 
-   Ask Maks whether he can build visibly different units from the same
-   pieces and control their appearance and motion independently.
-   The duel here only demonstrates the two outcomes.
-   Judge the impact of the strike in stage 4.
+   Source inspects a definition. Expand replaces this call with editable
+   parts for a local variation. Editing a shared definition is an explicit
+   action inside Source. Try both on abstract marks and on Jelly.
+
+   Let Maks play the editor in the actual game before starting the battlefield.
+   The duel here only demonstrates the two outcomes. Judge the strike in stage 4.
 3. **Battlefield.** Two opposing horizontal teams of one to five float in
    black space. Adapt spacing and framing. Put yellow power and red health
    around each creature. Reveal detail on hover. Leave out persistent names,
