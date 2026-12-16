@@ -65,9 +65,14 @@ fn solid(d: f32) -> Form {
     return Form(d, vec2(1000.0), tint, false, Finish(d, tint, -1.0, 0.0), 0.0);
 }
 
-fn highlight(shape: Form, id: f32) -> Form {
+fn visible_if(valid: bool, shape: Form) -> Form {
+    if !valid { return solid(10000.0); }
+    return shape;
+}
+
+fn highlight(shape: Form, id: f32, copy: f32) -> Form {
     var part = shape;
-    if focus.x == id { part.selected = 1.0; }
+    if focus.x == id && (focus.z < 0.0 || focus.z == copy) { part.selected = 1.0; }
     return part;
 }
 

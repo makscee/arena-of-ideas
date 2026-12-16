@@ -132,10 +132,10 @@ impl Build {
                 }
                 "Mint" | "Gold" | "Coral" | "Rose" | "White" => {
                     let [r, g, b] = match n.op.as_str() {
-                        "Mint" => [0.10, 0.78, 0.64],
-                        "Gold" => [1., 0.69, 0.16],
-                        "Coral" => [1., 0.2, 0.12],
-                        "Rose" => [1., 0.06, 0.24],
+                        "Mint" => [0.0999, 0.7835, 0.6172],
+                        "Gold" => [1., 0.6514, 0.1441],
+                        "Coral" => [1., 0.2159, 0.1221],
+                        "Rose" => [1., 0.06125, 0.2384],
                         _ => [1.; 3],
                     };
                     call("rgb", vec![C(r), C(g), C(b), arg(0)])
@@ -144,8 +144,8 @@ impl Build {
                 "Index" => Name("i".into()),
                 "Plus" => call("+", vec![arg(0), arg(1)]),
                 "Times" => product(arg(0), arg(1)),
-                "Divide"=>call("/",vec![arg(0),arg(1)]),
-                "Negate"=>call("neg",vec![arg(0)]),
+                "Divide" => call("/", vec![arg(0), arg(1)]),
+                "Negate" => call("neg", vec![arg(0)]),
                 "Minus" => call("-", vec![arg(0), arg(1)]),
                 "Wave" => call(
                     "+",

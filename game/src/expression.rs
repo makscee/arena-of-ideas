@@ -227,6 +227,7 @@ struct Emitter {
     serial: usize,
     visits: usize,
     repeats: Vec<usize>,
+    guards: Vec<String>,
 }
 
 impl Emitter {
@@ -243,7 +244,18 @@ impl Emitter {
             .map_or_else(|| "0.0".into(), |id| format!("f32(idx{id})"))
     }
 
+    // A bad divisor hides the innermost consuming shape. Keep valid
+    // siblings and copies running while this input is out of domain.
     fn emit(&mut self, tree: &Expr, p: &str, depth: usize) -> Result<(Kind, String)> {
+        let at = self.guards.len();
+        let (kind, value) = self.emit_inner(tree, p, depth)?;
+        if kind == Shape && self.guards.len() > at {
+            let valid = self.guards.split_off(at).join(" && ");
+            return Ok((kind, self.local(format!("visible_if({valid}, {value})"))));
+        }
+        Ok((kind, value))
+    }
+    fn emit_inner(&mut self, tree: &Expr, p: &str, depth: usize) -> Result<(Kind, String)> {
         self.visits += 1;
         if depth > 40 || self.visits > 1024 {
             return Err("Recursive or oversized expression".into());
@@ -251,7 +263,10 @@ impl Emitter {
         let (name, args) = match tree {
             Expr::Focus(id, body) => {
                 let (kind, local) = self.emit(body, p, depth)?;
-                return Ok((kind, self.local(format!("highlight({local}, {id}.0)"))));
+                return Ok((
+                    kind,
+                    self.local(format!("highlight({local}, {id}.0, {})", self.copy_index())),
+                ));
             }
             Expr::Constant(v) => return Ok((Number, format!("{v:?}"))),
             Expr::Number(i) => return Ok((Number, format!("knobs[{}][{}]", i / 4, i % 4))),
@@ -306,7 +321,16 @@ impl Emitter {
         };
         let mut number = |i| argument(i, Number);
         let (kind, rhs) = match (name, args.len()) {
-            ("+" | "-" | "*" | "/", 2) => (Number, format!("{} {name} {}", number(0)?, number(1)?)),
+            ("/", 2) => {
+                let a = number(0)?;
+                let b = number(1)?;
+                self.guards.push(format!("abs({b}) > 0.000001"));
+                (
+                    Number,
+                    format!("{a} / select(1.0, {b}, abs({b}) > 0.000001)"),
+                )
+            }
+            ("+" | "-" | "*", 2) => (Number, format!("{} {name} {}", number(0)?, number(1)?)),
             ("neg", 1) => (Number, format!("-{}", number(0)?)),
             ("sin" | "cos" | "abs" | "sqrt" | "floor" | "fract", 1) => {
                 (Number, format!("{name}({})", number(0)?))

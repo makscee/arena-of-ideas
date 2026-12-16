@@ -5,34 +5,9 @@ fn primary(ui: &mut Ui, name: &str) -> bool {
     ui.add(egui::Button::new(RichText::new(name).color(INK).strong()).fill(MINT))
         .clicked()
 }
-fn action(ui: &mut Ui, name: &str, help: &str) -> bool {
-    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 34.), egui::Sense::click());
-    if r.hovered() {
-        ui.painter()
-            .rect_filled(rect, 6., Color32::from_rgb(50, 65, 75));
-    }
-    let painter = ui.painter();
-    painter.text(
-        rect.left_center() + vec2(8., 0.),
-        egui::Align2::LEFT_CENTER,
-        name,
-        egui::FontId::proportional(15.),
-        Color32::WHITE,
-    );
-    if rect.width() > 265. {
-        painter.text(
-            rect.right_center() - vec2(7., 0.),
-            egui::Align2::RIGHT_CENTER,
-            help,
-            egui::FontId::proportional(12.),
-            QUIET,
-        );
-    }
-    r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
-}
-
 impl Lab {
     pub fn edit_header(&mut self, ui: &mut Ui) {
+        let valid = self.text().error.is_none();
         let e = self.edit.as_ref().unwrap();
         let (count, names) = e.before.uses(&e.key);
         let noun = if count == 1 { "use" } else { "uses" };
@@ -45,15 +20,23 @@ impl Lab {
         ui.horizontal_wrapped(|ui| {
             if ui.button("Cancel").clicked() {
                 self.cancel_edit();
-            } else if primary(ui, &format!("Apply to {count} {noun}")) {
+            } else if ui
+                .add_enabled_ui(valid, |ui| primary(ui, &format!("Apply to {count} {noun}")))
+                .inner
+            {
                 self.publish(false)
-            } else if ui.button("Save as new here").clicked() {
+            } else if ui
+                .add_enabled(valid, egui::Button::new("Save as new here"))
+                .clicked()
+            {
                 self.publish(true)
             }
         });
     }
     fn back(&mut self) {
-        if matches!(self.menus.last(),Some(Menu::Pick(Action::Replace))){self.finish_replace(false);}
+        if matches!(self.menus.last(), Some(Menu::Pick(Action::Replace))) {
+            self.finish_replace(false);
+        }
         if self.candidate.take().is_some() {
             self.show(self.preview(&self.doc).unwrap())
         }
@@ -72,25 +55,30 @@ impl Lab {
             Menu::Pick(a) => format!("{} {}", a.title(), self.label(self.original())),
             Menu::Save => "Save as function".into(),
             Menu::Keypad => "Set value".into(),
+            Menu::Reorder => "Reorder call".into(),
             Menu::Rename(_) => "Rename".into(),
         };
         let mut stop = false;
-        ui.horizontal(|ui| {
-            if self.menus.len() > 1 && ui.button("Back").clicked() {
-                self.back();
-                stop = true;
-            }
-            if matches!(menu,Menu::Pick(Action::Replace))&&ui.button("Cancel").clicked(){
-                self.finish_replace(true);self.back();stop=true;
-            }
-            ui.add(egui::Label::new(RichText::new(title).strong()).truncate());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Close").clicked() {
-                    self.clear_menu();
+        if !matches!(menu, Menu::Options) {
+            ui.horizontal(|ui| {
+                if self.menus.len() > 1 && ui.button("Back").clicked() {
+                    self.back();
                     stop = true;
                 }
+                if matches!(menu, Menu::Pick(Action::Replace)) && ui.button("Cancel").clicked() {
+                    self.finish_replace(true);
+                    self.back();
+                    stop = true;
+                }
+                ui.add(egui::Label::new(RichText::new(title).strong()).truncate());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Close").clicked() {
+                        self.clear_menu();
+                        stop = true;
+                    }
+                });
             });
-        });
+        }
         if stop {
             return;
         }
@@ -124,6 +112,14 @@ impl Lab {
                     .auto_shrink([false, true])
                     .show(ui, |ui| match menu {
                         Menu::Options => self.options(ui),
+                        Menu::Reorder => {
+                            for (i, name) in self.destinations() {
+                                if ui.button(name).clicked() {
+                                    self.reorder(i);
+                                    break;
+                                }
+                            }
+                        }
                         Menu::Keypad => self.keypad(ui),
                         Menu::Source(src) => self.source(ui, src),
                         _ => unreachable!(),
@@ -133,107 +129,241 @@ impl Lab {
     }
     fn options(&mut self, ui: &mut Ui) {
         let n = self.selected().clone();
-        let src = Source {
-            key: n.op.clone(),
-            root: self.root().clone(),
-            path: self.path.clone(),
-            from_picker: false,
+        let kind = self.kind(&n);
+        let spec = self.doc.lib.get(&n.op).cloned();
+        let wrapper = self.wrapper(&n);
+        let link = spec.as_ref().is_some_and(|s| s.body.is_some());
+        let trace = self.trace();
+        let lit = n.literal();
+        let slot = self.slot(&self.path);
+        let caption = if lit {
+            format!("Number  [{}]", slot.name)
+        } else if let Some(s) = &spec {
+            s.signature()
+        } else {
+            self.label(&n)
         };
-        if n.literal() {
-            let slot = self.slot(&self.path);
-            ui.horizontal_wrapped(|ui| {
-                for (symbol, step) in [("−", -1.), ("+", 1.)] {
+        ui.horizontal(|ui| {
+            let color = if lit {
+                GOLD
+            } else if link {
+                LINK
+            } else {
+                MINT
+            };
+            let mut title = RichText::new(caption).color(color).monospace().strong();
+            if link {
+                title = title.underline()
+            }
+            let result = if trace.result.is_empty() {
+                String::new()
+            } else {
+                format!("= {}", trace.result)
+            };
+            let width = (ui.available_width() - if kind == Number { 119. } else { 82. }).max(60.);
+            let r = ui.add_sized([width, 30.], egui::Label::new(title).truncate());
+            if let Some(s) = &spec {
+                r.on_hover_text(s.signature());
+            }
+            if kind == Number {
+                ui.colored_label(GOLD, result);
+            } else if spec.is_some() {
+                let (r, _) = ui.allocate_exact_size(vec2(34., 30.), egui::Sense::hover());
+                self.thumbnails.draw(ui, r, &n.op, &self.doc.lib);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Close").clicked() {
+                    self.dismiss()
+                }
+            });
+        });
+        if self.menus.is_empty() {
+            return;
+        }
+        let help = spec.as_ref().map_or(
+            if lit {
+                "Drag sideways · Type to replace"
+            } else {
+                "Parameter of this recipe"
+            },
+            |s| s.help,
+        );
+        let typ = if link {
+            "Composed · "
+        } else if spec.is_some() {
+            "Primitive · "
+        } else {
+            ""
+        };
+        ui.add_sized(
+            [ui.available_width(), 31.],
+            egui::Label::new(RichText::new(format!("{typ}{help}")).size(12.).color(QUIET)).wrap(),
+        );
+        if lit {
+            let range = self.number_range(&self.path);
+            ui.horizontal(|ui| {
+                ui.add_sized(
+                    [33., 28.],
+                    egui::Label::new(RichText::new("Value").size(11.).color(QUIET)),
+                );
+                for (symbol, steps) in [("−", -1.), ("+", 1.)] {
                     if ui
-                        .add_sized([43., 36.], egui::Button::new(symbol))
+                        .add_sized([39., 30.], egui::Button::new(symbol))
                         .clicked()
                     {
-                        self.step(slot.range.step(n.value, step));
+                        let mut r = range;
+                        if self.code.fine && r.max != 24. {
+                            r.step *= 0.1
+                        }
+                        self.step(r.step(n.value, steps))
                     }
+                }
+                if range.max != 24. && ui.selectable_label(self.code.fine, "Fine").clicked() {
+                    self.code.fine = !self.code.fine;
+                    self.select_literal(&self.path.clone())
                 }
                 if ui.button("Set value").clicked() {
                     self.buffer.clear();
-                    self.menus.push(Menu::Keypad);
+                    self.menus.push(Menu::Keypad)
                 }
-                ui.label(RichText::new(slot.range.unit).small().color(QUIET));
             });
-            ui.separator();
-        } else if n.param().is_none() {
-            if self.doc.lib[&n.op].body.is_some() && action(ui, "Expand", "Edit this copy") {
-                self.expand(&src);
-                return;
-            }
-            if action(ui, "Source", "Read definition") {
-                self.menus.push(Menu::Source(src));
-                return;
-            }
-            ui.separator();
         }
-        let wrapper = self.wrapper(&n);
-        for (a, help) in [
-            (Action::Wrap, "Feed into a function"),
-            (Action::Swap, "Keep the inside"),
-            (
-                Action::Add,
-                if self.kind(&n) == Shape {
-                    "Draw both"
-                } else {
-                    "Add a value"
-                },
-            ),
-            (Action::Replace, "Browse library"),
-        ] {
-            if a == Action::Swap && wrapper.is_none() {
-                continue;
-            }
-            if action(ui, a.title(), help) {
+        let remove = self.remove();
+        let mut clicked = "";
+        let mut row = |ui: &mut Ui, group: &str, items: [(&'static str, bool); 3]| {
+            let width = ((ui.available_width() - 49.) / 3.).floor();
+            ui.horizontal(|ui| {
+                ui.add_sized(
+                    [33., 30.],
+                    egui::Label::new(RichText::new(group).size(11.).color(QUIET)),
+                );
+                for (label, show) in items {
+                    let size = vec2(width, 30.);
+                    if show {
+                        let color = match group {
+                            "Reuse" => LINK,
+                            "Part" => MINT,
+                            _ => Color32::WHITE,
+                        };
+                        if ui
+                            .add_sized(
+                                size,
+                                egui::Button::new(RichText::new(label).size(12.).color(color)),
+                            )
+                            .clicked()
+                        {
+                            clicked = label
+                        }
+                    } else {
+                        ui.allocate_space(size);
+                    }
+                }
+            });
+        };
+        row(
+            ui,
+            "Edit",
+            [("Wrap", true), ("Replace", true), ("Add", true)],
+        );
+        row(
+            ui,
+            "Reuse",
+            [
+                ("Source", spec.is_some()),
+                ("Expand", link),
+                ("Save as…", true),
+            ],
+        );
+        row(
+            ui,
+            "Part",
+            [
+                ("Unwrap", wrapper.is_some()),
+                ("Remove", remove.is_some()),
+                ("Type", true),
+            ],
+        );
+        if wrapper.is_some() || self.edit.is_some() || lit {
+            row(
+                ui,
+                "More",
+                [
+                    ("Swap wrapper", wrapper.is_some()),
+                    ("Expose input", self.edit.is_some() && n.param().is_none()),
+                    ("+ Sine", lit && slot.range.max != 24.),
+                ],
+            );
+        }
+        self.show_trace(ui, trace);
+        let src = Source {
+            root: self.root().clone(),
+            path: self.path.clone(),
+            key: n.op.clone(),
+            from_picker: false,
+        };
+        match clicked {
+            "Source" => self.menus.push(Menu::Source(src)),
+            "Expand" => self.expand(&src),
+            "Wrap" | "Replace" | "Add" | "Swap wrapper" => {
+                let a = match clicked {
+                    "Wrap" => Action::Wrap,
+                    "Replace" => Action::Replace,
+                    "Add" => Action::Add,
+                    _ => Action::Swap,
+                };
                 self.search.clear();
                 self.category.clear();
                 self.slot_index = 0;
-                if a==Action::Replace{self.begin_replace()}
+                if a == Action::Replace {
+                    self.begin_replace()
+                }
                 self.menus.push(Menu::Pick(a));
-                return;
             }
-        }
-        if let Some(i) = wrapper
-            && action(ui, "Unwrap", "Keep the input")
-        {
-            self.replace(n.args[i].clone(), "Wrapper removed");
-            return;
-        }
-        if let Some(edit) = &self.edit
-            && n.param().is_none()
-            && action(ui, "Expose input", "Existing calls keep defaults")
-        {
-            let mut doc = self.doc.clone();
-            let mut slot = self.slot(&self.path);
-            slot.name = unique(&doc.lib[&edit.key].inputs, &slot.name);
-            slot.sample = n.bind(&self.doc.roots[self.side].at(&edit.path).args);
-            doc.expose(&edit.key, &self.path, slot);
-            self.commit(doc, self.path.clone(), "Optional input added");
-            return;
-        }
-        if action(ui, "Save as…", "Name this part") {
-            let label = self.label(&n);
-            self.buffer = self
-                .doc
-                .fresh(
-                    n.origin
-                        .as_deref()
-                        .unwrap_or(if n.literal() { "Value" } else { &label }),
-                );
-            self.exposed.clear();
-            self.menus.push(Menu::Save);
-            return;
-        }
-        if let Some((doc, path)) = self.remove()
-            && action(ui, "Remove", "Leave the other parts")
-        {
-            self.commit(doc, path, "Removed");
+            "Remove" => {
+                if let Some((doc, path)) = remove {
+                    self.commit(doc, path, "Removed");
+                }
+            }
+            "Unwrap" => self.replace(n.args[wrapper.unwrap()].clone(), "Wrapper removed"),
+            "+ Sine" => self.replace(
+                Node::call("Plus", vec![n, recipe("Sine(Times(3,Time()))")]),
+                "Added sine",
+            ),
+            "Type" => {
+                self.code.request_focus = true;
+                if lit {
+                    self.select_literal(&self.path.clone())
+                } else {
+                    let c = self.code.caret;
+                    self.code.select = Some(c..c)
+                }
+                self.dismiss()
+            }
+            "Expose input" => {
+                let edit = self.edit.as_ref().unwrap();
+                let mut doc = self.doc.clone();
+                let mut slot = slot;
+                slot.name = unique(&doc.lib[&edit.key].inputs, &slot.name);
+                slot.sample = n.bind(&self.doc.roots[self.side].at(&edit.path).args);
+                doc.expose(&edit.key, &self.path, slot);
+                self.commit(doc, self.path.clone(), "Optional input added");
+            }
+            "Save as…" => {
+                let label = self.label(&n);
+                self.buffer = self.doc.fresh(n.origin.as_deref().unwrap_or(if lit {
+                    "Value"
+                } else {
+                    &label
+                }));
+                self.exposed.clear();
+                self.menus.push(Menu::Save);
+            }
+            _ => {}
         }
     }
+
     fn keypad(&mut self, ui: &mut Ui) {
-        let slot = self.slot(&self.path);
-        let r = slot.range;
+        let r = self.number_range(&self.path);
         ui.label(format!(
             "{} to {} {}  ·  Step {}",
             r.min, r.max, r.unit, r.step
@@ -464,11 +594,15 @@ impl Lab {
 
 impl Lab {
     fn pick(&mut self, action: Action, key: &str, index: usize) {
-        if action==Action::Replace{self.trial(key);return}
+        if action == Action::Replace {
+            self.trial(key);
+            return;
+        }
         self.picked = key.into();
         self.slot_index = index;
         self.error.clear();
-        let (doc, path) = self.offer(action, key, index);
+        let (mut doc, path) = self.offer(action, key, index);
+        self.sync_text(&mut doc);
         match self.preview(&doc) {
             Ok(rendered) => {
                 self.show(rendered);
@@ -514,7 +648,8 @@ impl Lab {
             .keys()
             .filter(|k| {
                 let s = &self.doc.lib[*k];
-                !(a==Action::Replace && k.as_str()==self.original().op) && !self.choices(a, k).is_empty()
+                !(self.choices(a, k).is_empty()
+                    || a == Action::Replace && k.as_str() == self.original().op)
                     && (self.category.is_empty()
                         || self.category == s.group
                         || (self.category == "Shapes" && s.group == "Recipes")
@@ -531,7 +666,7 @@ impl Lab {
         }
         let favorites = match a {
             Action::Wrap | Action::Swap => {
-                "Spin Move Repeat Turn Glow Mint Gold Flat Scale Wave Times Plus"
+                "Spin Move Repeat Turn Mint Gold Coral White Color Rose Glow Flat Scale Wave Times Plus"
             }
             Action::Replace => {
                 "Orbit Jelly Ember Bloom Marks Disc Tile Diamond Ring Eye Fin Thread"
@@ -551,8 +686,8 @@ impl Lab {
             };
             (priority, spec.name.to_lowercase())
         });
-        if a==Action::Replace{
-            keys.sort_by_cached_key(|k|self.matching(&self.doc.lib[k]).rank);
+        if a == Action::Replace {
+            keys.sort_by_cached_key(|k| self.matching(&self.doc.lib[k]).rank);
         }
         let mut picked = None;
         let slots = if self.picked.is_empty() {
@@ -578,15 +713,54 @@ impl Lab {
                             .color(QUIET),
                     );
                 }
+                if a == Action::Replace {
+                    ui.spacing_mut().button_padding = vec2(6., 4.);
+                    let mut groups: [Vec<_>; 4] = default();
+                    for k in keys {
+                        groups[self.matching(&self.doc.lib[&k]).rank.0].push(k)
+                    }
+                    for (group, items) in ["Same inputs", "All fit", "Some kept", "Other"]
+                        .into_iter()
+                        .zip(groups)
+                    {
+                        if items.is_empty() {
+                            continue;
+                        }
+                        ui.horizontal_top(|ui| {
+                            ui.add_sized(
+                                [58., 27.],
+                                egui::Label::new(RichText::new(group).size(10.).color(QUIET)),
+                            );
+                            ui.horizontal_wrapped(|ui| {
+                                for key in items {
+                                    let spec = &self.doc.lib[&key];
+                                    let name = RichText::new(syntax::symbol(&spec.name))
+                                        .monospace()
+                                        .size(12.);
+                                    let title = if spec.body.is_some() {
+                                        name.underline().color(LINK)
+                                    } else {
+                                        name.color(MINT)
+                                    };
+                                    if ui
+                                        .selectable_label(key == self.picked, title)
+                                        .on_hover_text(spec.signature())
+                                        .clicked()
+                                    {
+                                        picked = Some(key)
+                                    }
+                                }
+                            });
+                        });
+                    }
+                    return;
+                }
                 ui.horizontal_wrapped(|ui| {
                     for key in keys {
                         let spec = &self.doc.lib[&key];
-                        let color = if spec.body.is_some() {
-                            LINK
-                        } else {
-                            Color32::WHITE
-                        };
-                        let label=syntax::symbol(&spec.name);let font = egui::FontId::proportional(14.);
+                        let color = if spec.body.is_some() { LINK } else { MINT };
+                        let label = syntax::symbol(&spec.name);
+                        let font = egui::FontId::proportional(14.);
                         let width = ui
                             .painter()
                             .layout_no_wrap(label.into(), font.clone(), color)
@@ -613,6 +787,13 @@ impl Lab {
                                 vec2(30., 30.),
                             );
                             self.thumbnails.draw(ui, swatch, &key, &self.doc.lib);
+                            if spec.body.is_some() {
+                                ui.painter_at(rect).hline(
+                                    rect.left() + 39.0..=rect.left() + 39. + width,
+                                    rect.center().y + 9.,
+                                    egui::Stroke::new(1., LINK),
+                                );
+                            }
                             ui.painter_at(rect).text(
                                 rect.left_center() + vec2(39., 0.),
                                 egui::Align2::LEFT_CENTER,
@@ -632,7 +813,11 @@ impl Lab {
             return;
         }
         if self.picked.is_empty() {
-            ui.small(if a==Action::Replace{"Back keeps the change. Cancel restores the original."}else{"Choose a preview. Use commits it."});
+            ui.small(if a == Action::Replace {
+                "Back keeps the change. Cancel restores the original."
+            } else {
+                "Choose a preview. Use commits it."
+            });
             return;
         }
         let key = self.picked.clone();
@@ -669,8 +854,15 @@ impl Lab {
                 }));
             } else {
                 ui.add(
-                    egui::Label::new(RichText::new(self.visit.as_ref().map_or_else(||spec.signature(),|v|format!("{} · {}",spec.signature(),v.summary))).color(QUIET).small())
-                        .truncate(),
+                    egui::Label::new(
+                        RichText::new(self.visit.as_ref().map_or_else(
+                            || spec.signature(),
+                            |v| format!("{} · {}", spec.signature(), v.summary),
+                        ))
+                        .color(QUIET)
+                        .small(),
+                    )
+                    .truncate(),
                 );
             }
         });

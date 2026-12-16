@@ -11,6 +11,18 @@
 <canvas id="arena" tabindex="0" aria-label="Arena of Ideas"></canvas>
 <p id="loading" role="status">Loading the duel…</p>
 <script type="module">
+  // The sandbox can deny asynchronous clipboard writes. Use the user's
+  // copy event to return the selection from the same galley that draws it.
+  let selection = '';
+  globalThis.arenaSelection = value => { selection = value; };
+  for (const type of ['copy', 'cut']) {
+    document.addEventListener(type, event => {
+      if (!selection || !event.clipboardData) return;
+      event.clipboardData.setData('text/plain', selection);
+      event.preventDefault();
+      if (type === 'copy') event.stopImmediatePropagation();
+    }, true);
+  }
   const loading = document.querySelector('#loading');
   try {
     if (!document.createElement('canvas').getContext('webgl2')) {

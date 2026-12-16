@@ -1,10 +1,12 @@
-mod replace;
-mod syntax;
 mod catalog;
 mod gestures;
+mod inspect;
 mod menu;
 mod model;
+mod navigation;
 mod render;
+mod replace;
+mod syntax;
 #[cfg(test)]
 mod tests;
 mod thumbs;
@@ -51,6 +53,7 @@ impl Source {
 #[derive(Clone)]
 enum Menu {
     Options,
+    Reorder,
     Keypad,
     Pick(Action),
     Source(Source),
@@ -85,8 +88,11 @@ struct Edit {
 #[derive(Resource)]
 pub struct Lab {
     pub open: bool,
-    pub clock:f32, paused:bool,
-    code:tree::Code,visit:Option<replace::Visit>,
+    pub clock: f32,
+    pub copy: f32,
+    paused: bool,
+    code: tree::Code,
+    visit: Option<replace::Visit>,
     pub program: Program,
     pub focus: f32,
     bindings: Bindings,
@@ -97,7 +103,6 @@ pub struct Lab {
     menus: Vec<Menu>,
     kept: Option<Path>,
     folded: BTreeSet<Path>,
-    zoom: Path,
     gesture: Option<gestures::Gesture>,
     candidate: Option<(Doc, Path)>,
     edit: Option<Edit>,
@@ -121,7 +126,12 @@ impl Default for Lab {
             doc,
             program,
             bindings,
-            open:false,clock:0.,paused:false,code:default(),visit:None,
+            open: false,
+            clock: 0.,
+            copy: -1.,
+            paused: false,
+            code: default(),
+            visit: None,
             focus: 0.,
             history: default(),
             side: 0,
@@ -129,7 +139,6 @@ impl Default for Lab {
             menus: vec![],
             kept: None,
             folded: default(),
-            zoom: vec![],
             gesture: None,
             candidate: None,
             edit: None,
@@ -181,6 +190,7 @@ impl Lab {
         self.menus.clear();
         self.error.clear();
         self.focus = 0.;
+        self.copy = -1.;
         self.picked.clear();
     }
     fn dismiss(&mut self) {
@@ -190,7 +200,7 @@ impl Lab {
     }
     fn travel(&mut self, redo: bool) {
         self.dismiss();
-        self.code.typing=None;
+        self.code.typing = None;
         self.thumbnails = default();
         let h = &mut self.history;
         let (from, to) = if redo {
@@ -207,13 +217,19 @@ impl Lab {
     }
     fn reset_view(&mut self) {
         self.path.clear();
-        self.zoom.clear();
+        self.code.precision = None;
+        self.code.select = None;
+        self.code.hits.clear();
+        self.code.fine = false;
+
         self.folded.clear();
         self.scroll_target = None;
     }
     fn commit(&mut self, mut doc: Doc, path: Path, status: &str) -> bool {
         self.sync_text(&mut doc);
-        self.code.typing=None;
+        self.code.typing = None;
+        self.code.precision = None;
+        self.code.fine = false;
         match self.preview(&doc) {
             Err(err) => {
                 self.error = err;
@@ -229,9 +245,6 @@ impl Lab {
                 self.status = status.into();
                 self.kept = Some(path.clone());
                 self.scroll_target = Some(path.clone());
-                if !path.starts_with(&self.zoom) {
-                    self.zoom.clear()
-                }
                 self.folded
                     .retain(|p| !p.starts_with(&path) && !path.starts_with(p));
                 self.path = path;
@@ -295,7 +308,11 @@ impl Lab {
             path,
             from_picker: src.from_picker,
         });
-        preview.text[self.side]=syntax::Text::display(self.root_in(&preview),&preview.lib,self.parameters(&preview));
+        preview.text[self.side] = syntax::Text::display(
+            self.root_in(&preview),
+            &preview.lib,
+            self.parameters(&preview),
+        );
         self.doc = preview;
         match self.preview(&self.doc) {
             Ok(rendered) => self.show(rendered),
@@ -315,6 +332,9 @@ impl Lab {
         }
     }
     fn publish(&mut self, new: bool) {
+        if self.text().error.is_some() {
+            return;
+        }
         let edit = self.edit.as_ref().unwrap();
         let mut out = edit.before.clone();
         let mut spec = self.doc.lib[&edit.key].clone();
@@ -368,6 +388,7 @@ impl Lab {
     fn select(&mut self, path: Path) {
         self.dismiss();
         self.path = path;
+        self.code.typing = None;
         self.menus.push(Menu::Options);
         self.scroll_target = Some(self.path.clone());
         self.emphasize();
@@ -392,12 +413,15 @@ impl Lab {
         ui.spacing_mut().item_spacing = vec2(5., 4.);
         ui.spacing_mut().button_padding = vec2(7., 6.);
         ui.spacing_mut().interact_size.y = 30.;
-        self.code.block=self.gesture.is_some();self.gestures(ui.ctx());
+        self.code.block = self.gesture.is_some();
+        self.gestures(ui.ctx());
         let narrow = ui.available_width() < 390.;
-        ui.horizontal(|ui| {
-            if !narrow {
-                ui.strong("Visual lab");
-            }
+        let mut reset = false;
+        let mut format = false;
+        if narrow {
+            ui.spacing_mut().button_padding.x = 5.;
+        }
+        ui.horizontal(|ui|{
             for (i, label) in ["Left", "Right"].into_iter().enumerate() {
                 if ui
                     .add_enabled(
@@ -412,7 +436,7 @@ impl Lab {
                 }
             }
             if ui
-                .add_enabled(!self.history.past.is_empty(), egui::Button::new("Undo"))
+                .add_enabled(!self.history.past.is_empty() || self.visit.as_ref().is_some_and(|v|v.before!=self.doc), egui::Button::new("Undo"))
                 .clicked()
             {
                 self.travel(false);
@@ -423,38 +447,74 @@ impl Lab {
             {
                 self.travel(true);
             }
-            if !narrow && self.edit.is_none() && ui.button("Reset").clicked() {
-                self.dismiss();
-                self.reset_view();
-                let mut doc = self.doc.clone();
-                doc.roots[self.side] = Doc::default().roots[self.side].clone();
-                // Use current defaults, including optional recipe parameters.
-                doc.text[self.side]=Doc::default().text[self.side].clone();
-                let defaults = library();
-                for (key, s) in &doc.lib {
-                    if let Some(initial) = defaults.get(key) {
-                        for extra in s.inputs.iter().skip(initial.inputs.len()) {
-                            model::supply(&mut doc.roots[self.side], key, extra);
-                        }
+            if !narrow{
+                format=ui.button("Format").clicked();
+                if self.edit.is_none(){reset=ui.button("Reset").clicked();}
+            }
+            if ui.button("Duel").clicked(){
+                self.cancel_edit();
+                self.open=false;
+                #[cfg(target_arch="wasm32")]
+                tree::web_selection("");
+                self.paused=false;
+            }
+            ui.menu_button("…",|ui|{
+                if narrow{
+                    if ui.button("Format").clicked(){format=true;ui.close()}
+                    if self.edit.is_none()&&ui.button("Reset").clicked(){reset=true;ui.close()}
+                }
+                if !self.folded.is_empty()&&ui.button("Unfold all").clicked(){
+                    self.folded.clear();ui.close();
+                }
+                ui.set_max_width(240.);
+                ui.strong("Visual lab");
+                ui.label("Tap a name to inspect it. Type directly or paste code. F6 opens actions at the caret.");
+                ui.label("Drag a number sideways. Alt or Fine gives smaller steps. Shift-drag selects text. Escape cancels a drag.");
+                ui.label("Replace changes the drawing immediately. Back keeps it. Cancel restores the original.");
+                ui.label("Drag the grip beside an active Join child to reorder. Tap it for destinations.");
+                ui.label("Drag the clock to seek. Tap it to restart.");
+            });
+        });
+        if format {
+            self.format_source(if narrow { 31 } else { 40 })
+        }
+        if reset {
+            self.dismiss();
+            self.reset_view();
+            let mut doc = self.doc.clone();
+            let start = Doc::default();
+            doc.roots[self.side] = start.roots[self.side].clone();
+            for (key, s) in &doc.lib {
+                if let Some(initial) = start.lib.get(key) {
+                    for extra in s.inputs.iter().skip(initial.inputs.len()) {
+                        model::supply(&mut doc.roots[self.side], key, extra);
                     }
                 }
-                self.commit(doc, vec![], "Reset this side");
             }
-            if ui.button("Duel").clicked() {
-                self.cancel_edit();
-                self.open = false;
-            }
-        });
+            doc.text[self.side] = start.text[self.side].update(
+                &start.roots[self.side],
+                &doc.roots[self.side],
+                &doc.lib,
+                &[],
+            );
+            self.commit(doc, vec![], "Reset this side");
+        }
         if self.edit.is_some() {
             self.edit_header(ui);
         }
         ui.separator();
         let height = ui.available_height();
-        let menu = !self.menus.is_empty();
+        let menu = !self.menus.is_empty() || self.gesture.is_some();
         let top = if menu {
-            (height * 0.28).clamp(52., 130.)
+            (height - 332.).clamp(68., 260.)
         } else {
-            (height - 33.).max(60.)
+            (height
+                - if self.text().error.is_some() {
+                    90.
+                } else {
+                    63.
+                })
+            .max(60.)
         };
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), top),
@@ -471,19 +531,10 @@ impl Lab {
                 .show(ui, |ui| {
                     self.sheet(ui);
                 });
+        } else if self.gesture.as_ref().is_some_and(|g| g.captured) {
+            self.show_trace(ui, self.trace())
         } else if !menu {
-            let line = if let Some((_,why))=&self.text().error{why}else if !self.error.is_empty() {
-                &self.error
-            } else if !self.status.is_empty() {
-                &self.status
-            } else {
-                "Tap a name to edit  ·  Drag a number or tap for options"
-            };
-            ui.label(
-                RichText::new(line)
-                    .size(12.)
-                    .color(if self.error.is_empty() { QUIET } else { GOLD }),
-            );
+            self.guide(ui)
         }
     }
 }
@@ -494,7 +545,9 @@ pub fn editor(
     mut duel: ResMut<Duel>,
 ) -> bevy::prelude::Result {
     let ctx = contexts.ctx_mut()?;
-    if !lab.paused || !lab.open {lab.clock+=ctx.input(|i|i.stable_dt);}
+    if !lab.paused || !lab.open {
+        lab.clock += ctx.input(|i| i.stable_dt);
+    }
     if !lab.open {
         egui::Area::new("launch".into())
             .anchor(egui::Align2::RIGHT_TOP, [-12., 12.])
@@ -530,13 +583,14 @@ pub fn editor(
                 .response
                 .rect
         };
+        let mut stage = ctx.content_rect();
+        if stage.width() >= WIDE {
+            stage.set_right(rect.left())
+        } else {
+            stage.set_bottom(rect.top())
+        }
+        let clock_rect = lab.time_controls(ctx, stage);
         if lab.spin_axis() {
-            let mut stage = ctx.content_rect();
-            if stage.width() >= WIDE {
-                stage.set_right(rect.left())
-            } else {
-                stage.set_bottom(rect.top())
-            }
             let radius = (stage.width() / 7.4).min(stage.height() * 0.165);
             let dir = if lab.side == 0 { 1. } else { -1. };
             let mut center =
@@ -568,7 +622,9 @@ pub fn editor(
         if lab.gesture.is_none()
             && ctx.input(|i| {
                 i.pointer.primary_pressed()
-                    && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p))
+                    && i.pointer
+                        .interact_pos()
+                        .is_some_and(|p| !rect.contains(p) && !clock_rect.contains(p))
             })
         {
             lab.dismiss();
