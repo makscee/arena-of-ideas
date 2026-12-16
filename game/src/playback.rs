@@ -974,6 +974,37 @@ mod tests {
     }
 
     #[test]
+    fn seek_matches_direct_playback_at_first_contact_in_one_vs_three() {
+        let t = StrikeTuning::default();
+        let counts = [1, 3];
+        let mut d = Duel::default();
+        d.teams[0][0].stats.power = 9;
+        d.teams[0][0].stats.health = 9;
+        d.replay_now(counts);
+        let length = d.position(&t).1;
+        d.advance(0.1 * length, &t, counts);
+        let phase = d.phase(&t);
+        let before = d.visible(&t);
+        assert_eq!(before.map(|c| c.health), [9, 3]);
+
+        d.reset_preview();
+        d.seek(0.1, &t, counts);
+        assert_eq!(d.phase(&t), phase);
+        assert_eq!(d.visible(&t), before);
+        assert!(d.advance(1., &t, counts).is_empty());
+        d.paused = false;
+        let cues = d.advance(0.01, &t, counts);
+        assert_eq!(d.visible(&t).map(|c| c.health), [6, 0]);
+        assert_eq!(
+            cues.iter()
+                .filter(|c| matches!(c, Cue::Impact { .. }))
+                .count(),
+            1
+        );
+        assert!(d.advance(0.01, &t, counts).is_empty());
+    }
+
+    #[test]
     fn silent_seeking_restores_fronts_stats_and_cue_boundaries() {
         let t = StrikeTuning::default();
         let mut d = Duel::default();
