@@ -1,6 +1,6 @@
 """Check 960x600 Visual lab screenshots (Right), PNG or PPM, with Pillow.
 
-Right → Jelly → Replace → Tile → Use. Capture flat. Choose Tile → Add →
+On Right, select all and paste Tile(136,82). Capture flat. Choose Tile → Add →
 Diamond → Use. Choose Diamond → Wrap → Glow → Use. Capture mixed. Choose
 Tile → Remove. Capture alone. Undo, wrap the diamond in Turn (30°), and
 repeat the last two captures. Run for each angle with Pillow installed:
