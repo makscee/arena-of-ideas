@@ -244,15 +244,22 @@ fn input(
     }
     if keys.just_pressed(KeyCode::KeyM) {
         tuning.muted = !tuning.muted;
+        if tuning.muted {
+            audio.stop_all();
+        }
     }
     let cues = duel.advance(time.delta_secs(), &tuning, lineup.0);
     for cue in cues {
+        if cue == audio::Cue::Windup {
+            audio.stop_for_replay();
+        }
         audio.play(cue, tuning.weight, tuning.muted, tuning.volume);
     }
     for (action, interaction) in &buttons {
         if *interaction == Interaction::Pressed {
             audio.unlock();
             let cue = if *action == Action::Play {
+                audio.stop_for_replay();
                 duel.replay_now(lineup.0)
             } else {
                 duel.apply(*action, lineup.0, &tuning)
@@ -264,6 +271,7 @@ fn input(
     }
     if keys.just_pressed(KeyCode::Space) {
         audio.unlock();
+        audio.stop_for_replay();
         if let Some(cue) = duel.replay_now(lineup.0) {
             audio.play(cue, tuning.weight, tuning.muted, tuning.volume);
         }
@@ -276,6 +284,7 @@ fn draw(
     window: Single<&Window>,
     lab: Res<Lab>,
     lineup: Res<Lineup>,
+    mut camera: Single<&mut Transform, (With<Camera2d>, Without<Body>)>,
     mut bodies: Query<(&Body, &mut Transform, &mut Visibility)>,
 ) {
     let size = window.size();
@@ -286,6 +295,12 @@ fn draw(
     } else {
         Field::lab(Vec2::new(size.x, size.y * (1. - lab::BOTTOM)))
     };
+    let shake_y = if lab.open {
+        0.0
+    } else {
+        duel.impact_fx(&tuning).shake_y
+    };
+    camera.translation.y = shake_y;
     let w = tuning.weight.clamp(0.3, 2.2);
     for (&body, mut pose, mut visibility) in &mut bodies {
         let Some((center, radius)) = field.pose(body, &duel, &tuning) else {
@@ -295,10 +310,12 @@ fn draw(
         visibility.set_if_neq(Visibility::Visible);
         let mut visual_center = center;
         let mut stretch = Vec2::ONE;
+        let mut rotation = 0.0;
         if !lab.open {
             if body.rank == 0 {
                 let fp = duel.front_pose(body.side, &tuning);
                 stretch = fp.stretch;
+                rotation = fp.rotation;
                 visual_center.y += fp.jitter_y * field.radius();
             } else {
                 let rp = duel.reserve_pose(body.side, &tuning);
@@ -306,6 +323,7 @@ fn draw(
             }
         }
         pose.translation = ((visual_center - size * 0.5) * Vec2::new(1., -1.)).extend(0.);
+        pose.rotation = Quat::from_rotation_z(rotation);
         // The shader quad leaves room for art outside the contact circle.
         pose.scale = Vec3::new(4. * radius * stretch.x, 4. * radius * stretch.y, 1.0);
     }
