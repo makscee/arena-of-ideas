@@ -6,6 +6,7 @@
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var<uniform> knobs: array<vec4<f32>, 64>;
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var<uniform> focus: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(3) var<uniform> strike: vec4<f32>;
 
 fn turn(p: vec2<f32>, a: f32) -> vec2<f32> {
     let v = vec2(cos(a), sin(a));
@@ -267,5 +268,25 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     ink = mix(ink, vec3(0.004,0.006,0.022), disc(pupil,0.45,aa));
     ink = mix(ink, vec3(1.0), disc(pupil-vec2(0.16,0.24),0.15,aa));
     let emphasis = select(1.0, 0.23 + 0.77*shape.selected, focus.x > 0.0);
-    return vec4(mix(color.rgb, ink, disc(eye,1.0,aa)*body), color.a * emphasis);
+    var out_rgb = mix(color.rgb, ink, disc(eye,1.0,aa)*body);
+    var out_a = color.a * emphasis;
+    let flash = strike.x;
+    let dissolve = strike.y;
+    let survive = strike.z;
+    let alpha = strike.w;
+    if flash > 0.001 {
+        let hot = mix(vec3(1.0, 0.95, 0.86), vec3(1.0), flash);
+        out_rgb = mix(out_rgb, hot, clamp(flash * 0.85, 0.0, 0.92));
+    }
+    if survive > 0.001 {
+        out_rgb = mix(out_rgb, vec3(1.0, 0.92, 0.76), clamp(survive * 0.30, 0.0, 0.35));
+    }
+    if dissolve > 0.001 {
+        let n = 0.5 + 0.5 * noise_field(p * 3.2);
+        let erode = smoothstep(dissolve - 0.18, dissolve + 0.08, n);
+        let ember = smoothstep(dissolve - 0.24, dissolve - 0.04, n) * (1.0 - erode);
+        out_rgb = mix(out_rgb * (1.0 - 0.45 * dissolve), vec3(1.0, 0.56, 0.30), clamp(ember * 1.4, 0.0, 1.0));
+        out_a *= mix(1.0, erode, clamp(dissolve * 1.15, 0.0, 1.0));
+    }
+    return vec4(out_rgb, out_a * alpha);
 }

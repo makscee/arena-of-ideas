@@ -24,6 +24,49 @@
   // copy event to return the selection from the same galley that draws it.
   let selection = '';
   globalThis.arenaSelection = value => { selection = value; };
+
+  // Procedural Web Audio playback unlocked strictly after user input.
+  let audioCtx = null;
+  const audioLog = { unlocked: false, state: 'uninitialized', cues: [] };
+  globalThis.arenaAudioLog = audioLog;
+  function unlockAudio() {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      if (!audioCtx) audioCtx = new Ctx();
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().then(() => { audioLog.state = audioCtx.state; }).catch(() => {});
+      }
+      audioLog.unlocked = true;
+      audioLog.state = audioCtx.state;
+    } catch (_) {}
+  }
+  globalThis.arenaUnlockAudio = unlockAudio;
+  for (const ev of ['pointerdown', 'keydown']) {
+    window.addEventListener(ev, unlockAudio, { capture: true, passive: true });
+  }
+  globalThis.arenaPlayPcm = (samples, sampleRate, volume, cue) => {
+    try {
+      if (!audioLog.unlocked) return;
+      if (!audioCtx) unlockAudio();
+      if (!audioCtx) return;
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      const buffer = audioCtx.createBuffer(1, samples.length, sampleRate);
+      buffer.getChannelData(0).set(samples);
+      const source = audioCtx.createBufferSource();
+      source.buffer = buffer;
+      const gain = audioCtx.createGain();
+      gain.gain.value = Math.max(0, Math.min(1, volume));
+      source.connect(gain);
+      gain.connect(audioCtx.destination);
+      source.start();
+      audioLog.state = audioCtx.state;
+      audioLog.cues.push(cue);
+      if (audioLog.cues.length > 64) audioLog.cues.shift();
+    } catch (_) {}
+  };
   for (const type of ['copy', 'cut']) {
     document.addEventListener(type, event => {
       if (!selection || !event.clipboardData) return;
