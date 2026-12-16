@@ -13,7 +13,7 @@ use arena_card_render::text::FontPack;
 use arena_card_render::theme::UiTokens;
 use serde::{Deserialize, Serialize};
 
-use arena_of_ideas::{
+use arena_print_tools::{
     codex::{PrintPair, collection},
     grid_cards::GridCatalog,
 };

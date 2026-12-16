@@ -15,7 +15,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::grid_cards::GridCardDef;
-pub use arena_of_ideas::codex::build_grid_card_spec;
+pub use arena_print_tools::codex::build_grid_card_spec;
 
 #[derive(Resource, Clone)]
 pub struct CardFonts {

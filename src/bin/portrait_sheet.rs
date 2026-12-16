@@ -24,7 +24,7 @@ use arena_card_render::text::FontPack;
 use arena_card_render::theme::UiTokens;
 use serde::Deserialize;
 
-use arena_of_ideas::grid_cards::{GridCardDef, GridCatalog, GridColor};
+use arena_print_tools::grid_cards::{GridCardDef, GridCatalog, GridColor};
 
 #[derive(Debug, Default, Deserialize)]
 struct ForgeCatalog {

@@ -6,7 +6,7 @@ mod forge_ui;
 mod portraits;
 mod table;
 
-use arena_of_ideas::{grid_cards, layout, materials};
+use arena_print_tools::{grid_cards, layout, materials};
 use bevy::{prelude::*, window::WindowResolution};
 use card_ui::{CardArtEngine, CardFonts};
 use layout::{CAM_Z, DESIGN_H, DESIGN_W, fit_fov, fit_scale};
