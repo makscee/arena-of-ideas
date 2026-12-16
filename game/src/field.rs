@@ -444,6 +444,46 @@ mod tests {
     }
 
     #[test]
+    fn travelling_digits_clear_the_formations_on_the_way_in_and_out() {
+        for size in WINDOWS {
+            for counts in [[1, 1], [1, 5], [2, 4], [4, 2], [5, 1], [5, 5]] {
+                let field = Field::new(size, &Lineup(counts));
+                let mut duel = Duel::default();
+                duel.apply(Action::Boost);
+                duel.apply(Action::Play);
+                let units: Vec<_> = counts
+                    .into_iter()
+                    .enumerate()
+                    .flat_map(|(side, n)| (0..n).map(move |rank| Body { side, rank }))
+                    .collect();
+                for frame in 0..=125 {
+                    let mut digits = vec![];
+                    for &body in &units {
+                        for digit in field.stat_positions(body, &duel) {
+                            for &other in &digits {
+                                assert!(
+                                    digit.distance(other) > field.font_size(),
+                                    "{counts:?} {size:?} frame {frame}: {digit:?} near {other:?}"
+                                );
+                            }
+                            for &unit in &units {
+                                if let Some((point, r)) = field.pose(unit, &duel) {
+                                    assert!(
+                                        digit.distance(point) > r + field.font_size() * 0.5,
+                                        "{counts:?} {size:?} frame {frame}: {digit:?} near {point:?}"
+                                    );
+                                }
+                            }
+                            digits.push(digit);
+                        }
+                    }
+                    duel.advance(0.01);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn reserve_recipes_leave_all_lab_uniforms_available() {
         let forms = crate::lab::reserve_forms();
         assert_eq!(forms.matches("-> Form").count(), CAPACITY - 1);
