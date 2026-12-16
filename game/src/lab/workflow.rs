@@ -195,7 +195,7 @@ fn source_is_read_only_until_explicit_apply() {
         "38",
         "+",
         "Close",
-        "Apply to 1 uses",
+        "Apply to 1 use",
     ]);
     assert_ne!(v.lab.doc, before);
     v.click("Undo");

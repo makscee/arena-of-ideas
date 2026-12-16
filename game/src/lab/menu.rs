@@ -35,6 +35,7 @@ impl Lab {
     pub fn edit_header(&mut self, ui: &mut Ui) {
         let e = self.edit.as_ref().unwrap();
         let (count, names) = e.before.uses(&e.key);
+        let noun = if count == 1 { "use" } else { "uses" };
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(LINK, format!("Draft · {}", self.doc.lib[&e.key].name));
             let uses = names.join(", ");
@@ -44,7 +45,7 @@ impl Lab {
         ui.horizontal_wrapped(|ui| {
             if ui.button("Cancel").clicked() {
                 self.cancel_edit();
-            } else if primary(ui, &format!("Apply to {count} uses")) {
+            } else if primary(ui, &format!("Apply to {count} {noun}")) {
                 self.publish(false)
             } else if ui.button("Save as new here").clicked() {
                 self.publish(true)
@@ -428,7 +429,7 @@ impl Lab {
             return;
         }
         let (count, uses) = self.doc.uses(&src.key);
-        ui.label(format!("{count} live uses  ·  {}", uses.join(", ")));
+        ui.label(format!("Live uses · {count}  {}", uses.join(", ")));
         ui.horizontal_wrapped(|ui| {
             if ui.button("Rename").clicked() {
                 self.buffer = spec.name.clone();

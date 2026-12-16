@@ -305,3 +305,43 @@ fn nested_draft_highlights_and_updates_only_the_preview_call() {
     l.publish(false);
     assert_eq!(l.doc.uses("Orbit").0, 2);
 }
+
+#[test]
+fn saved_recipe_survives_undoing_its_dependencies() {
+    let mut l = Lab::default();
+    l.start_edit(source(&l, &[0]));
+    let mut draft = l.doc.clone();
+    draft.expose(
+        "Orbit",
+        &[1, 1],
+        Input::new("height", Number, Node::number(0.)),
+    );
+    assert!(l.commit(draft, vec![1, 1], "added"));
+    l.publish(false);
+    let mut d = l.doc.clone();
+    let key = d.new_key();
+    let mut copy = d.lib["Orbit"].clone();
+    copy.name = "Other".into();
+    d.lib.insert(key.clone(), copy);
+    l.commit(d, vec![], "duplicate");
+    use_at(&mut l, &[1], Action::Replace, &key);
+    l.path.clear();
+    l.buffer = "Pair".into();
+    l.save();
+    let saved = l.root().op.clone();
+    while !l.history.past.is_empty() {
+        l.travel(false);
+        l.doc.validate_recipes().unwrap();
+        assert_ne!(saved, l.doc.new_key());
+    }
+    use_at(&mut l, &[], Action::Replace, &saved);
+    assert_eq!(l.root().op, saved);
+}
+
+#[test]
+fn duplicate_at_name_limit_still_suggests_a_free_name() {
+    let d = Doc::default();
+    let name = "a".repeat(30);
+    assert!(d.available(&name));
+    assert!(d.available(&d.fresh(&name)));
+}

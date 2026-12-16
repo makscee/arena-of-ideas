@@ -39,6 +39,8 @@ impl Action {
         }
     }
 }
+const MAX_NAME: usize = 30;
+
 impl Doc {
     pub fn name(&self, n: &Node) -> String {
         if n.literal() {
@@ -52,12 +54,16 @@ impl Doc {
     pub fn fresh(&self, base: &str) -> String {
         let stem = base.trim_end_matches(|c: char| c.is_ascii_digit());
         (2..)
-            .map(|i| format!("{stem}{i}"))
+            .map(|i| {
+                let suffix = i.to_string();
+                let prefix = &stem[..stem.len().min(MAX_NAME - suffix.len())];
+                format!("{prefix}{suffix}")
+            })
             .find(|k| self.available(k))
             .unwrap()
     }
     pub fn available(&self, name: &str) -> bool {
-        name.len() <= 30
+        name.len() <= MAX_NAME
             && expression::identifier(name)
             && !self.lib.values().any(|s| s.name.eq_ignore_ascii_case(name))
     }
@@ -125,7 +131,42 @@ impl Doc {
         Ok(())
     }
     pub fn new_key(&self) -> String {
-        format!("user{}", self.lib.len())
+        (self.lib.len()..)
+            .map(|i| format!("user{i}"))
+            .find(|key| !self.lib.contains_key(key))
+            .unwrap()
+    }
+    // A saved recipe outlives Undo, even when it uses a newly duplicated
+    // dependency or an optional argument that did not yet exist.
+    pub fn retain_recipe(&mut self, current: &Library, key: &str) {
+        if self.lib.contains_key(key) {
+            return;
+        }
+        let mut spec = current[key].clone();
+        if !self.available(&spec.name) {
+            spec.name = self.fresh(&spec.name);
+        }
+        fn reconcile(old: &mut Doc, current: &Library, n: &mut Node) {
+            if n.literal() || n.param().is_some() {
+                return;
+            }
+            old.retain_recipe(current, &n.op);
+            let caller = &old.lib[&n.op];
+            if caller.body.is_some() {
+                n.args.truncate(caller.inputs.len());
+            }
+            for arg in &mut n.args {
+                reconcile(old, current, arg);
+            }
+        }
+        for node in spec
+            .body
+            .iter_mut()
+            .chain(spec.inputs.iter_mut().map(|s| &mut s.sample))
+        {
+            reconcile(self, current, node);
+        }
+        self.lib.insert(key.into(), spec);
     }
     pub fn expose(&mut self, key: &str, path: &[usize], slot: Input) {
         let s = self.lib.get_mut(key).unwrap();

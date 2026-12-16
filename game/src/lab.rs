@@ -252,7 +252,7 @@ impl Lab {
         let (spec, call) = self.extract(&name, &self.exposed);
         let mut doc = self.doc.clone();
         let key = call.op.clone();
-        doc.lib.insert(key.clone(), spec.clone());
+        doc.lib.insert(key.clone(), spec);
         *self.root_mut(&mut doc).at_mut(&self.path) = call;
         if let Err(e) = doc.validate_recipes() {
             self.error = e;
@@ -262,7 +262,7 @@ impl Lab {
             // Undo changes the call back, but keeps this new library item.
             // Installing the recipe is independent of travelling through edits.
             for old in self.history.past.iter_mut().rev() {
-                old.lib.insert(key.clone(), spec.clone());
+                old.retain_recipe(&self.doc.lib, &key);
             }
             self.recent.insert(0, key);
         }
