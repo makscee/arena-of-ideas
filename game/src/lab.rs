@@ -780,6 +780,82 @@ mod tests {
     use super::*;
 
     #[test]
+    fn one_starter_can_change_structure_motion_and_surface_in_place() {
+        let doc = Document::default();
+        for part in ["fan(5", "sway(", "finish("] {
+            assert!(doc.library.contains(part), "no editable {part}");
+        }
+        let mut varied = doc.clone();
+        varied.library = varied.library.replace("fan(5", "fan(9");
+        let a = doc.compile().unwrap();
+        let b = varied.compile().unwrap();
+        assert_ne!(a.values, b.values);
+        assert_eq!(a.code, b.code);
+    }
+
+    #[test]
+    fn plain_circle_has_no_automatic_eye_and_two_eyes_survive_a_union() {
+        let shader = include_str!("spirit.wgsl");
+        let fragment = shader.split("@fragment").nth(1).unwrap();
+        assert!(!fragment.contains("let blink"), "blink belongs to eye() only");
+        let mut doc = Document::default();
+        doc.forms = ["circle(0.9)".into(), "join(circle(0.9), move(-0.4, 0.1, eye(0.14)), move(0.3, 0, eye(0.15)))".into()];
+        let program = doc.compile().unwrap();
+        let (plain, pair) = program.code.split_once("fn right_form").unwrap();
+        assert!(!plain.contains("iris("));
+        assert_eq!(pair.matches("iris(").count(), 2);
+        assert!(pair.contains("combine("), "preserve iris detail inside the body");
+        doc.forms[1] = doc.forms[1].replace("-0.4", "-0.1").replace("0.15", "0.3");
+        assert_eq!(doc.compile().unwrap().code, program.code);
+    }
+
+    #[test]
+    fn starter_calls_open_as_editable_compositions() {
+        let doc = Document::default();
+        for name in ["jelly", "bell", "arms", "ember", "petals"] {
+            assert!(doc.calls().iter().any(|(sig, _)| sig.starts_with(&format!("{name}("))), "missing shared {name}");
+            assert!(!include_str!("spirit.wgsl").contains(&format!("fn {name}(")));
+        }
+        let code = doc.compile().unwrap().code;
+        let (jelly, ember) = code.split_once("fn right_form").unwrap();
+        assert!(jelly.contains("iris("));
+        assert!(!ember.contains("iris("));
+        let bloom = Document { forms: [STARTERS[2].1.into(), STARTERS[2].1.into()], ..doc };
+        assert!(!bloom.compile().unwrap().code.contains("iris("));
+    }
+
+    #[test]
+    fn saved_nested_calls_share_arm_edits_and_recover_from_invalid_source() {
+        let mut lab = Lab::default();
+        let mut save = Save::new(&lab.doc.forms[0], &lab.doc.library);
+        save.name = "mist".into();
+        save.inputs[1].exposed = false;
+        let (def, call) = save.finish();
+        lab.doc.library.push_str(&format!("\n{def}"));
+        lab.doc.forms = [call, "mist(0.6)".into()];
+        let before = lab.doc.clone();
+        let initial = before.compile().unwrap();
+        assert!(before.library.contains("arms("));
+        lab.doc.library = before.library.replace("arms(", "arms((");
+        assert!(lab.doc.compile().is_err());
+        lab.doc = before.clone();
+        let count = before.library.find("fan(5").unwrap() + 4;
+        let slot = before.slot(2, count);
+        lab.doc.library.replace_range(count..count+1, "7");
+        let changed = lab.doc.compile().unwrap();
+        assert_eq!(initial.code, changed.code);
+        assert_eq!(changed.values[slot], 7.);
+        let knob = format!("knobs[{}][{}]",slot/4,slot%4);
+        for side in changed.code.split("fn right_form") {
+            assert!(side.contains(&knob));
+        }
+        assert!(changed.values.ends_with(&[0.91, 0.6]));
+        lab.remember(before);
+        lab.history(false);
+        assert_eq!(lab.doc.compile().unwrap(), initial);
+    }
+
+    #[test]
     fn drag_slots_match_source_even_when_calls_repeat() {
         let doc = Document {
             library: "drift(a) = move(-0.5, 0, circle(a))".into(),
