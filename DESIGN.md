@@ -65,8 +65,14 @@ the original mark. A visible circle is a drawing choice.
    with Maks before tuning the strike.
 4. **The strike.** Tune anticipation, acceleration, simultaneous contact,
    hitstop, recoil, damage feedback, sound, death and the next arrival.
-   Change timing, easing and weight during replay. Repeat with Maks until
-   the hit reads clearly and the survivor feels worth cheering for.
+   Change timing, easing and weight during replay. Give the default strike
+   more force. Let the front pair draw back, accelerate sharply into the
+   centre, compress and hold for a beat, then recoil. The hit should still
+   read with sound off, even when the front pair starts close together.
+   Play Maks's original 2024 Arena strike (`insert_main.ogg`) once at
+   contact for the pair. Keep the attack of the recording clear of the
+   other cues. Repeat with Maks until the hit reads clearly and the
+   survivor feels worth cheering for.
 5. **Battle sandbox.** Arrange units, change stats, start, pause, replay,
    scrub, adjust speed, save and load setups, and hide controls. Try 1v1
    through 5v5 and send the 1 HP survivor into a second opponent. Maks
