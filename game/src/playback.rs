@@ -617,10 +617,18 @@ impl Duel {
             return cues;
         }
         let mut remaining = dt * self.speed;
+        // Repeated subtraction can leave playback just shy of the verdict
+        // when advancing to the exact end of the displayed timeline.
+        let (position, total) = self.position(t);
+        let reaches_end = remaining >= total - position;
         while remaining > 0. {
             let prev = self.exchange.as_ref().unwrap();
-            let elapsed = prev.elapsed(t) + remaining;
             let duration = t.duration(&prev.outcome);
+            let elapsed = if reaches_end && self.index + 1 == self.rounds.len() {
+                duration
+            } else {
+                prev.elapsed(t) + remaining
+            };
             let next = Exchange::sample(prev.outcome, elapsed, t);
             next.cues_since(prev, &mut cues);
             self.exchange = Some(next);
