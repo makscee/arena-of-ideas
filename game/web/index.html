@@ -11,6 +11,15 @@
 <canvas id="arena" tabindex="0" aria-label="Arena of Ideas"></canvas>
 <p id="loading" role="status">Loading the duel…</p>
 <script type="module">
+  // Winit normally prevents the default keydown action on the canvas.
+  // Leave clipboard chords to the browser so it delivers copy/cut/paste
+  // with clipboardData, even in an opaque-origin preview.
+  document.getElementById('arena').addEventListener('keydown', event => {
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && /^[cxv]$/i.test(event.key)) {
+      event.stopImmediatePropagation();
+    }
+  }, true);
+
   // The sandbox can deny asynchronous clipboard writes. Use the user's
   // copy event to return the selection from the same galley that draws it.
   let selection = '';
