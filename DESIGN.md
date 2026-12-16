@@ -71,12 +71,31 @@ the original mark. A visible circle is a drawing choice.
    read with sound off, even when the front pair starts close together.
    Play Maks's original 2024 Arena strike (`insert_main.ogg`) once at
    contact for the pair. Keep the attack of the recording clear of the
-   other cues. Repeat with Maks until the hit reads clearly and the
-   survivor feels worth cheering for.
+   other cues. Maks accepted the strike with the settings below.
 5. **Battle sandbox.** Arrange units, change stats, start, pause, replay,
    scrub, adjust speed, save and load setups, and hide controls. Try 1v1
    through 5v5 and send the 1 HP survivor into a second opponent. Maks
    accepts the complete build before it merges.
+
+## Strike settings for the sandbox
+
+Use the settings from Maks's final playtest for the opening battle.
+Reset in Tune restores this strike while preserving the player's sound
+and loop choices.
+
+| Setting | Value | Easing |
+| --- | ---: | --- |
+| Weight | 1.45× | |
+| Anticipation | 0.30 s | |
+| Lunge | 0.12 s | Expo in |
+| Hitstop | 0.20 s | |
+| Recoil | 0.10 s | Expo out |
+| Death | 0.50 s | |
+| Step up | 0.10 s | Smooth |
+
+Start with sound on at 0.75 and Loop checked. Wait for Start before
+playing. Loop repeats the whole battle after the result, so the survivor
+gets to face the next opponent before the teams reset.
 
 ## Boundaries
 
