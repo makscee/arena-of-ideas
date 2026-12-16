@@ -20,24 +20,38 @@ pause and seeking cannot change it.
 
 Bevy runs the same battle on native desktop and WebAssembly with WebGL2.
 Start with a single real procedural shader on both. Check cold loading,
-rendering and frame pacing before expanding the art. Keep a creature's
-circular contact boundary independent of its visible shape.
+rendering and frame pacing before expanding the art. Each unit has an
+invisible circular contact area. The art can extend past it, leave its
+centre empty or consist of disconnected pieces. Use that same area to
+locate the unit for stats and hover, whatever the art looks like.
+
+## What a unit can look like
+
+Build the visual from abstract pieces. A few straight marks orbiting an
+empty centre make a complete unit. So does a jelly with a blinking eye.
+Both use the same editor.
+
+Start with flat, still geometry. A circle has a clean edge and a solid fill.
+Its definition implies no face, rim, gloss, glow or movement. Add colour,
+surface effects and motion where the composition calls for them. A single
+mark can glow while its neighbours stay flat. Removing the effect restores
+the original mark. A visible circle is a drawing choice.
 
 ## Build in order
 
 1. **Foundation.** Start and replay the walk with two presets. Provide a
    playable preview and native launch instructions.
-2. **Living creatures.** Try several animated forms. Scrub a number directly
-   in an expression and see the creature change without recompiling on drag.
+2. **Unit visuals.** Try abstract and organic forms side by side. Scrub a
+   number in an expression and see the unit change without recompiling on drag.
    Replace a number with an expression, wrap a shape, name the composition,
    expose inputs and reuse it. Editing a definition changes all its calls.
-   Expand a call to edit its shared definition, including the starter creatures.
+   Expand a call to edit its shared definition, including the starter designs.
    For example, open Jelly and change how its bell pulses or how its arms move.
-   Eyes are optional parts of a composition. A plain circle has no face.
    Try moving an eye, adding a second one and removing both.
 
-   Ask Maks whether the creatures feel distinct at rest and whether he can
-   reshape them directly. The duel here only demonstrates the two outcomes.
+   Ask Maks whether he can build visibly different units from the same
+   pieces and control their appearance and motion independently.
+   The duel here only demonstrates the two outcomes.
    Judge the impact of the strike in stage 4.
 3. **Battlefield.** Two opposing horizontal teams of one to five float in
    black space. Adapt spacing and framing. Put yellow power and red health
