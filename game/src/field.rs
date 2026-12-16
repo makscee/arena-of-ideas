@@ -14,7 +14,7 @@ use bevy_egui::{
 };
 
 pub use crate::duel::CAPACITY;
-use crate::sandbox::Sandbox;
+use crate::sandbox::{Controls, Sandbox};
 pub const TUNE_PANEL: f32 = 286.;
 pub const TUNE_WIDE: f32 = 760.;
 pub const TUNE_BOTTOM: f32 = 0.44;
@@ -56,6 +56,12 @@ impl Body {
 const PITCH: f32 = 3.55;
 const CORNER: f32 = 0.84;
 const MARGIN: f32 = 1.7;
+const FONT_BASE: f32 = 8.;
+const FONT_SCALE: f32 = 0.48;
+
+fn stat_font(radius: f32) -> f32 {
+    (FONT_BASE + radius * FONT_SCALE).clamp(14., 32.)
+}
 
 pub struct Field {
     center: Vec2,
@@ -72,21 +78,36 @@ impl Field {
         } else if window.x >= TUNE_WIDE {
             Vec2::new((window.x - TUNE_PANEL).max(200.), window.y)
         } else {
-            Vec2::new(window.x, (window.y * (1. - TUNE_BOTTOM)).max(160.))
+            // Keep a usable stage even above a scrollable short drawer.
+            Vec2::new(
+                window.x,
+                (window.y * (1. - TUNE_BOTTOM))
+                    .max(252.)
+                    .min((window.y - 96.).max(160.)),
+            )
         }
     }
 
     pub fn new(size: Vec2, lineup: &Lineup) -> Self {
         let [left, right] = lineup.0;
         let width = size.x * 0.96;
-        let height = (size.y - 180.).max(40.);
+        let controls = Controls::new(size);
+        // Keep contact fixed at the stage midpoint. Fit inside the tighter
+        // half, reserving room for both the artwork and the lower corners.
+        let space = controls.clearance(size.y * 0.5);
+        // The red digit is centred 0.55 em below the art and grows to
+        // 1.36 em at impact. Fit that envelope using the same font clamp
+        // as the painter. In two rows also allow for the outward coil.
+        let unclamped = (space - 4. - 1.23 * FONT_BASE) / (MARGIN + 1.23 * FONT_SCALE);
+        let row_limit = ((space - 4. - 1.23 * stat_font(unclamped)) / MARGIN).max(1.);
+        let stacked_limit = ((space - 20.) / 9.2).max(1.);
         // At phone widths a single row would make neighbouring pairs of digits
         // look like one string. Put the teams on separate horizontal lines.
         let longest = left.max(right) as f32;
-        let rows_radius = (width / (2. * MARGIN + PITCH * (longest - 1.))).min(height / 18.);
+        let rows_radius = (width / (2. * MARGIN + PITCH * (longest - 1.))).min(stacked_limit);
         // Each half must accommodate the longer team without moving the impact.
         let span = 2. * (HOME + MARGIN + PITCH * (longest - 1.));
-        let radius = (width / span).min(height / 3.95).min(size.y * 0.165);
+        let radius = (width / span).min(row_limit).min(size.y * 0.165);
         if radius < 18. && rows_radius > radius * 1.2 {
             let fronts = [left, right].map(|count| (count - 1) as f32 * PITCH * 0.5 * rows_radius);
             let center = size * 0.5;
@@ -238,7 +259,7 @@ impl Field {
     }
 
     fn font_size(&self) -> f32 {
-        (self.radius * 0.48 + 8.).clamp(14., 32.)
+        stat_font(self.radius)
     }
 }
 
@@ -442,7 +463,7 @@ pub fn overlay(
                 .show(ctx, contents);
         } else {
             egui::TopBottomPanel::bottom("tune_panel_small")
-                .exact_height(window_size.y * TUNE_BOTTOM)
+                .exact_height(window_size.y - Field::stage_size(window_size, true).y)
                 .resizable(false)
                 .frame(frame)
                 .show(ctx, contents);
@@ -454,6 +475,8 @@ pub fn overlay(
     let painter = ctx.layer_painter(egui::LayerId::background());
     let pointer = ctx.input(|i| i.pointer.hover_pos().map(|p| Vec2::new(p.x, p.y)));
     let font = field.font_size();
+    let controls = Controls::new(stage);
+    let header = controls.header_bottom();
     let mut detail = None;
 
     // Minimal velocity streaks behind the front pair during brisk lunge acceleration.
@@ -488,7 +511,14 @@ pub fn overlay(
     let fx = duel.impact_fx(&tuning);
     if fx.active {
         let c = pos2(field.center.x, field.center.y);
-        let accent_r = field.radius.max(42.0).min(stage.y * 0.24);
+        // Even at maximum weight, keep the clash and sparks off the
+        // controls. Clip only the outer fade at the edges of the arena.
+        let space = controls.clearance(field.center.y).max(1.);
+        let painter = painter.with_clip_rect(egui::Rect::from_center_size(
+            c,
+            egui::vec2(stage.x, 2. * space),
+        ));
+        let accent_r = field.radius.max(42.0).min(space / 2.1);
         if fx.flash_progress < 1.0 {
             let u = fx.flash_progress;
             let eased = Ease::ExpoOut.sample(u);
@@ -637,7 +667,7 @@ pub fn overlay(
         for side in 0..2 {
             let dir = if side == 0 { -1.0 } else { 1.0 };
             let x = field.center.x + dir * field.radius.max(34.0) * (1.0 + 0.36 * u);
-            let y = field.center.y - field.radius * 0.68 - rise;
+            let y = (field.center.y - field.radius * 0.68 - rise).max(header + 14.);
             let text = format!("-{}", fx.damage[side]);
             let dmg_color = if fx.fell[side] {
                 Color32::from_rgb(255, 118, 112)
@@ -662,11 +692,11 @@ pub fn overlay(
         pos2(
             stage.x * 0.5,
             if field.stacked && duel.running(&tuning) {
-                65.
+                header + 13.
             } else if field.stacked {
                 stage.y * 0.5
             } else {
-                field.fronts[0].y - 1.54 * field.radius - 19.
+                (field.fronts[0].y - 1.54 * field.radius - 19.).max(header + 13.)
             },
         ),
         Align2::CENTER_CENTER,
@@ -697,7 +727,9 @@ mod tests {
         let mut audio = AudioEngine::default();
         let mut teams = counts;
         let mut duel = Duel::default();
-        duel.replay_now(counts);
+        duel.apply(Action::Boost, counts, &tuning);
+        duel.speed = 0.25;
+        duel.seek(0.5, &tuning, counts);
         for _ in 0..3 {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -719,18 +751,23 @@ mod tests {
         }
         let area = |name: &str| ctx.memory(|m| m.area_rect(egui::Id::new(name)).unwrap());
         let header = area("teams").bottom().max(area("tools").bottom());
-        let seek_top = area("transport").top();
-        let t = StrikeTuning::default();
-        let mut d = Duel::default();
-        d.apply(Action::Boost, counts, &t);
+        let transport = area("transport");
+        let seek_top = transport.top();
+        assert!(
+            transport.left() >= 0. && transport.right() <= stage.x && transport.bottom() <= stage.y
+        );
+        assert!(!area("teams").intersects(area("tools")));
+        let controls = Controls::new(stage);
+        assert!((header - controls.header_bottom()).abs() <= 1.);
+        assert!((seek_top - controls.seek_top).abs() <= 1.);
         for sample in (0..=120).chain((0..120).rev()) {
-            d.seek(sample as f32 / 120., &t, counts);
+            duel.seek(sample as f32 / 120., &tuning, counts);
             let safe = header + 3. ..=seek_top - 3.;
             let mut contact = Vec2::ZERO;
             for (side, count) in counts.into_iter().enumerate() {
-                for rank in 0..count - d.front(side) {
+                for rank in 0..count - duel.front(side) {
                     let unit = Body { side, rank };
-                    if let Some((point, r)) = field.pose(unit, &d, &t) {
+                    if let Some((point, r)) = field.pose(unit, &duel, &tuning) {
                         if rank == 0 {
                             contact += point * 0.5;
                         }
@@ -740,9 +777,15 @@ mod tests {
                             "art at {point:?} r={r} outside {safe:?} {size:?} panel={panel} {counts:?} sample={sample}"
                         );
                     }
-                    if field.stat_alpha(unit, &d, &t) > 0.01 {
-                        for digit in field.stat_positions(unit, &d, &t) {
-                            let half = field.font_size() * 0.5;
+                    if field.stat_alpha(unit, &duel, &tuning) > 0.01 {
+                        for digit in field.stat_positions(unit, &duel, &tuning) {
+                            let pose = duel.front_pose(side, &tuning);
+                            let scale = if rank == 0 {
+                                1. + 0.36 * pose.hp_punch + 0.16 * pose.survive_pulse
+                            } else {
+                                1.
+                            };
+                            let half = field.font_size() * scale * 0.5;
                             assert!(
                                 safe.contains(&(digit.y - half))
                                     && safe.contains(&(digit.y + half)),
@@ -752,7 +795,7 @@ mod tests {
                     }
                 }
             }
-            if d.impact_fx(&t).in_hitstop {
+            if duel.impact_fx(&tuning).in_hitstop {
                 assert!(contact.distance(stage * 0.5) < 0.001);
             }
         }

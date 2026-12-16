@@ -15,6 +15,50 @@ const POWER: Color32 = Color32::from_rgb(255, 216, 65);
 const HEALTH: Color32 = Color32::from_rgb(255, 81, 93);
 const SPEEDS: [f32; 4] = [1., 2., 0.25, 0.5];
 
+// Keep the full seek hit area clear, including the space above the line.
+// Short windows use a single row of smaller buttons under the timeline.
+pub struct Controls {
+    pub tools_y: f32,
+    pub wrap_presets: bool,
+    pub seek_top: f32,
+}
+
+impl Controls {
+    const MARGIN: f32 = 10.;
+    const BUTTON: f32 = 32.;
+    const PLAY: f32 = 36.;
+    const GAP: f32 = 4.;
+    const SEEK: f32 = 24.;
+
+    pub fn new(stage: Vec2) -> Self {
+        let tools_y = if stage.x < 545. {
+            Self::MARGIN + Self::BUTTON + 5.
+        } else {
+            Self::MARGIN
+        };
+        let wrap_presets = stage.x < 434. && stage.y >= 450.;
+        let extra = if wrap_presets {
+            Self::BUTTON + Self::GAP
+        } else {
+            0.
+        };
+        let seek_top = stage.y - Self::MARGIN - Self::PLAY - Self::GAP - Self::SEEK - extra;
+        Self {
+            tools_y,
+            wrap_presets,
+            seek_top,
+        }
+    }
+
+    pub fn clearance(&self, center: f32) -> f32 {
+        (center - self.header_bottom()).min(self.seek_top - center)
+    }
+
+    pub fn header_bottom(&self) -> f32 {
+        self.tools_y + Self::BUTTON
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Setup {
     teams: Teams,
@@ -84,7 +128,7 @@ pub struct Sandbox {
 
 fn button(ui: &mut Ui, label: &str, width: f32, selected: bool) -> bool {
     ui.add_sized(
-        [width, 32.],
+        [width, Controls::BUTTON],
         Button::new(RichText::new(label).size(14.)).selected(selected),
     )
     .clicked()
@@ -146,9 +190,9 @@ impl Sandbox {
                 });
         } else {
             let stage = Field::stage_size(size, t.open || self.edit);
-            let narrow = stage.x < 545.;
+            let controls = Controls::new(stage);
             egui::Area::new("teams".into())
-                .anchor(Align2::LEFT_TOP, [10., 10.])
+                .anchor(Align2::LEFT_TOP, [Controls::MARGIN; 2])
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.;
@@ -173,7 +217,7 @@ impl Sandbox {
             egui::Area::new("tools".into())
                 .anchor(
                     Align2::RIGHT_TOP,
-                    [stage.x - size.x - 10., if narrow { 47. } else { 10. }],
+                    [stage.x - size.x - 10., controls.tools_y],
                 )
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
@@ -190,7 +234,7 @@ impl Sandbox {
                         };
                         if ui
                             .add_sized(
-                                [62., 32.],
+                                [62., Controls::BUTTON],
                                 Button::new(if t.muted { "Muted" } else { "Sound" }),
                             )
                             .on_hover_text(tip)
@@ -207,7 +251,7 @@ impl Sandbox {
                         }
                         if ui
                             .add_sized(
-                                [92., 32.],
+                                [92., Controls::BUTTON],
                                 Button::new(RichText::new("Visual lab").color(MINT)),
                             )
                             .clicked()
@@ -220,21 +264,35 @@ impl Sandbox {
                         }
                     });
                 });
-            let compact = stage.x < 434.;
+            let wrap = controls.wrap_presets;
+            let small = !wrap && stage.x < 434.;
             let width = (stage.x - 24.).min(488.);
+            let preset_width = if wrap {
+                (width - 2. * Controls::GAP) / 3.
+            } else if small {
+                43.
+            } else {
+                60.
+            };
             egui::Area::new("transport".into())
                 .anchor(
                     Align2::CENTER_BOTTOM,
-                    [(stage.x - size.x) * 0.5, stage.y - size.y - 10.],
+                    [
+                        (stage.x - size.x) * 0.5,
+                        stage.y - size.y - Controls::MARGIN,
+                    ],
                 )
                 .show(ctx, |ui| {
                     ui.set_width(width);
-                    ui.spacing_mut().item_spacing = vec2(4., 4.);
+                    ui.spacing_mut().item_spacing = vec2(Controls::GAP, Controls::GAP);
+                    if small {
+                        ui.spacing_mut().button_padding.x = 2.;
+                    }
                     ui.horizontal(|ui| {
                         let (time, total) = d.position(t);
                         let fraction = if total > 0. { time / total } else { 0. };
                         let (rect, response) = ui.allocate_exact_size(
-                            vec2(width - 80., 24.),
+                            vec2(width - 80., Controls::SEEK),
                             egui::Sense::click_and_drag(),
                         );
                         let y = rect.center().y;
@@ -273,28 +331,31 @@ impl Sandbox {
                             ("+1 HP", Action::Boost),
                             ("Swap", Action::Swap),
                         ] {
-                            if button(
-                                ui,
-                                label,
-                                if compact { (width - 8.) / 3. } else { 60. },
-                                false,
-                            ) {
+                            if button(ui, label, preset_width, false) {
                                 choice = Some(action);
                             }
                         }
                     };
-                    if compact {
+                    if wrap {
                         ui.horizontal(&mut presets);
                     }
                     ui.horizontal(|ui| {
-                        if !compact {
+                        if !wrap {
                             presets(ui);
                         }
-                        let remaining = if compact { width } else { width - 192. };
+                        let remaining = if wrap {
+                            width
+                        } else {
+                            width - 3. * (preset_width + Controls::GAP)
+                        };
+                        let available = remaining - 2. * Controls::GAP;
+                        let speed_width = (available * 0.26).max(43.);
+                        let play_width = (available - speed_width) * 0.52;
+                        let pause_width = available - play_width - speed_width;
                         let label = if d.played { "Replay" } else { "Start" };
                         replay |= ui
                             .add_sized(
-                                [(remaining - 8.) * 0.39, 36.],
+                                [play_width, Controls::PLAY],
                                 Button::new(RichText::new(label).strong().color(Color32::BLACK))
                                     .fill(MINT),
                             )
@@ -303,7 +364,7 @@ impl Sandbox {
                         if ui
                             .add_enabled(
                                 d.active(t),
-                                Button::new(pause).min_size(vec2((remaining - 8.) * 0.35, 36.)),
+                                Button::new(pause).min_size(vec2(pause_width, Controls::PLAY)),
                             )
                             .clicked()
                         {
@@ -312,7 +373,7 @@ impl Sandbox {
                                 audio.stop_all();
                             }
                         }
-                        if button(ui, &format!("{}×", d.speed), (remaining - 8.) * 0.26, false) {
+                        if button(ui, &format!("{}×", d.speed), speed_width, false) {
                             let index = SPEEDS.iter().position(|v| *v == d.speed).unwrap();
                             d.speed = SPEEDS[(index + 1) % SPEEDS.len()];
                         }
