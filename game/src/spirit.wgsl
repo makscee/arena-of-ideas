@@ -66,6 +66,56 @@ fn petals(p: vec2<f32>, t: f32, count: f32, span: f32) -> f32 {
     return join_soft(length(p)-0.68, petal, 0.1);
 }
 
+fn arm(p: vec2<f32>, t: f32, index: f32, reach: f32, width: f32, bend: f32) -> f32 {
+    let len = clamp(reach, 0.01, 2.4);
+    let u = clamp(p.x / len, 0.0, 1.0);
+    let phase = 1.42*t + 0.73*index;
+    let spine = bend*u*(0.6*sin(5.65*u-phase) + 0.4*sin(2.42*u+0.64*phase));
+    let thickness = clamp(abs(width), 0.001, 0.4)*(1.12-0.97*u);
+    return length(p - vec2(u*len, spine)) - thickness*(0.93+0.07*sin(33.0*u-2.0*t));
+}
+
+fn leaf(p: vec2<f32>, t: f32, index: f32, reach: f32, width: f32) -> f32 {
+    let len = max(0.01,reach);
+    let u = clamp(p.x / len,0.0,1.0);
+    let phase = t+index*0.5;
+    let y = p.y-width*0.4*sin(u*4.0+phase)*u;
+    let w = abs(width)*pow(max(0.0,sin(u*3.141593)),0.73)*(0.91+0.12*sin(1.6*phase));
+    return max(abs(y)-w, max(-p.x,p.x-len));
+}
+
+fn iris(p: vec2<f32>, t: f32, radius: f32) -> f32 {
+    let r = max(0.01,radius)*(0.97+0.045*sin(t*2.0));
+    return min(length(p)-r,abs(length(p)-1.23*r)-0.005);
+}
+
+fn grain(p: vec2<f32>) -> f32 {
+    let h = fract(vec3(p.x,p.y,p.x) * vec3(0.1031,0.103,0.0973));
+    let v = h + dot(h, h.yzx + vec3(33.33));
+    return fract((v.x+v.y)*v.z);
+}
+
+fn noise_field(point: vec2<f32>) -> f32 {
+    var p = point;
+    var sum = 0.0;
+    var weight = 0.55;
+    for (var octave=0; octave<4; octave++){
+        let cell = floor(p);
+        let f = smoothstep(vec2(0.0),vec2(1.0),fract(p));
+        let lo = mix(grain(cell),grain(cell+vec2(1.0,0.0)),f.x);
+        let hi = mix(grain(cell+vec2(0.0,1.0)),grain(cell+vec2(1.0)),f.x);
+        sum += weight*(2.0*mix(lo,hi,f.y)-1.0);
+        weight *= 0.5;
+        p = turn(p,-0.73)*2.08 + vec2(17.1);
+    }
+    return sum;
+}
+
+fn warp(p: vec2<f32>, t: f32, strength: f32, frequency: f32) -> vec2<f32> {
+    let q = p*frequency + t*vec2(0.13,-0.24);
+    return p + strength*vec2(noise_field(q),noise_field(q+vec2(7.61)));
+}
+
 // LAB_FUNCTIONS
 
 fn disc(p: vec2<f32>, radius: f32, edge: f32) -> f32 {

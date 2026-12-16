@@ -56,6 +56,7 @@ pub fn tokens(s: &str) -> Vec<Token> {
 #[derive(Clone, Debug)]
 enum Expr {
     Number(usize),
+    Constant(f32),
     Name(String),
     Call(String, Vec<Expr>),
 }
@@ -85,6 +86,9 @@ impl Parser<'_> {
         } else {
             let word = self.words.next().ok_or("Expected a value")?;
             if let Some(value) = word.number() {
+                if value.abs() > 10000. {
+                    return Err("Use numbers up to 10000".into());
+                }
                 let slot = self.values.len();
                 if slot >= SLOTS {
                     return Err(format!("Limit of {SLOTS} numbers"));
@@ -148,25 +152,60 @@ struct Definition {
 }
 
 pub fn identifier(name: &str) -> bool {
-    name.starts_with(|c: char| c.is_ascii_alphabetic())
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-pub const SHAPES: &[(&str, &str)] = &[
-    ("jelly", "0.91, 0.67"),
-    ("ember", "0.84, 0.59"),
-    ("petals", "8, 0.46"),
-    ("circle", "0.9"),
-    ("oval", "0.9, 0.65"),
-];
-pub const WRAPS: &[(&str, &str)] = &[
-    ("rotate", "0.4 * t"),
-    ("scale", "0.85"),
-    ("move", "0.2, 0.0"),
-    ("wave", "0.06, 7, 2.0"),
-];
-pub fn defaults(k: &str) -> Option<&'static str> {
-    SHAPES.iter().find(|(name, _)| *name == k).map(|p| p.1)
+// The editor and compiler use the same argument order and defaults.
+// None of the implicit defaults consume a source literal's uniform slot.
+pub struct Builtin {
+    pub params: &'static str,
+    pub defaults: &'static str,
+}
+
+pub fn builtin(name: &str) -> Option<Builtin> {
+    let (params, defaults) = match name {
+        "jelly" => ("width, reach", "0.91, 0.67"),
+        "ember" => ("radius, flame", "0.84, 0.59"),
+        "petals" => ("copies, span", "8, 0.46"),
+        "circle" => ("radius", "0.9"),
+        "oval" => ("width, height", "0.9, 0.65"),
+        "tentacle" => ("length, width, bend", "0.82, 0.058, 0.16"),
+        "petal" => ("length, width", "0.76, 0.12"),
+        "ring" => ("radius, width", "0.55, 0.026"),
+        "eye" => ("radius", "0.19"),
+        "orb" => ("radius", "0.25"),
+        "radial" => ("copies, shape", "8, tentacle()"),
+        "move" => ("x, y, shape", "0.35, 0, orb()"),
+        "spin" => ("angle, shape", "0.3 * t, tentacle()"),
+        "scale" => ("size, shape", "0.8, orb()"),
+        "fbm" => ("shape, strength, frequency", "ring(), 0.09, 3.8"),
+        "join" => ("a, b", "eye(), ring()"),
+        "sin" | "cos" => ("angle", "2.0 * t"),
+        "abs" => ("value", "sin(t)"),
+        "rotate" => ("shape, angle", "orb(), 0.4 * t"),
+        "wave" => ("shape, height, frequency, speed", "ring(), 0.06, 7, 2.0"),
+        _ => return None,
+    };
+    Some(Builtin { params, defaults })
+}
+
+fn implicit(s: &str) -> Result<Expr> {
+    fn freeze(tree: &mut Expr, values: &[f32]) {
+        match tree {
+            Expr::Number(i) => *tree = Expr::Constant(values[*i]),
+            Expr::Call(_, args) => {
+                for arg in args {
+                    freeze(arg, values)
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut values = vec![];
+    let mut tree = parse(s, &mut values)?;
+    freeze(&mut tree, &values);
+    Ok(tree)
 }
 
 #[derive(PartialEq, Debug, Clone, Copy)]
@@ -182,6 +221,7 @@ struct Emitter {
     code: String,
     serial: usize,
     visits: usize,
+    repeats: Vec<usize>,
 }
 
 impl Emitter {
@@ -192,18 +232,26 @@ impl Emitter {
         name
     }
 
+    fn copy_index(&self) -> String {
+        self.repeats
+            .last()
+            .map_or_else(|| "0.0".into(), |id| format!("f32(idx{id})"))
+    }
+
     fn emit(&mut self, tree: &Expr, p: &str, depth: usize) -> Result<(Kind, String)> {
         self.visits += 1;
         if depth > 40 || self.visits > 1024 {
             return Err("Recursive or oversized expression".into());
         }
         let (name, args) = match tree {
+            Expr::Constant(v) => return Ok((Number, format!("{v:?}"))),
             Expr::Number(i) => return Ok((Number, format!("knobs[{}][{}]", i / 4, i % 4))),
             Expr::Name(k) => {
                 return Ok((
                     Number,
                     match k.as_str() {
                         "t" => "t".into(),
+                        "i" => self.copy_index(),
                         "x" | "y" => format!("{p}.{k}"),
                         "r" => format!("length({p})"),
                         "a" => format!("polar({p})"),
@@ -221,11 +269,17 @@ impl Emitter {
             let body = substitute(&def.body, &def.params, args, &mut 1024)?;
             return self.emit(&body, p, depth + 1);
         }
-        if args.is_empty()
-            && let Some(s) = defaults(name)
-        {
-            return Ok((Shape, self.local(primitive(name, p, s)?)));
+        if let Some(spec) = builtin(name) {
+            let mut missing = spec.defaults.split(", ").skip(args.len()).peekable();
+            if missing.peek().is_some() {
+                let mut filled = args.clone();
+                for s in missing {
+                    filled.push(implicit(s)?);
+                }
+                return self.emit(&Expr::Call(name.into(), filled), p, depth + 1);
+            }
         }
+        let index = self.copy_index();
         let mut argument = |i: usize, kind: Kind| -> Result<String> {
             let node = args
                 .get(i)
@@ -246,7 +300,57 @@ impl Emitter {
             ("min" | "max" | "pow", 2) => {
                 (Number, format!("{name}({}, {})", number(0)?, number(1)?))
             }
-            ("circle", 1) => (Shape, primitive(name, p, &number(0)?)?),
+            ("circle" | "orb", 1) => (Shape, format!("length({p}) - {}", number(0)?)),
+            ("eye", 1) => (Shape, format!("iris({p},t,{})", number(0)?)),
+            ("ring", 2) => (
+                Shape,
+                format!("abs(length({p})-{}) - abs({})", number(0)?, number(1)?),
+            ),
+            ("tentacle", 3) => (
+                Shape,
+                format!(
+                    "arm({p},t,{index},{},{},{})",
+                    number(0)?,
+                    number(1)?,
+                    number(2)?
+                ),
+            ),
+            ("petal", 2) => (
+                Shape,
+                format!("leaf({p},t,{index},{},{})", number(0)?, number(1)?),
+            ),
+            ("join", 2..=8) => {
+                let mut d = argument(0, Shape)?;
+                for j in 1..args.len() {
+                    d = format!("min({d},{})", argument(j, Shape)?);
+                }
+                (Shape, d)
+            }
+            ("radial", 2) => {
+                let copies = number(0)?;
+                self.serial += 1;
+                let id = self.serial;
+                // Bound nested loops even as a count changes mid-drag.
+                let budget = self
+                    .repeats
+                    .last()
+                    .map_or("96".to_string(), |outer| format!("budget{outer}"));
+                self.code.push_str(&format!(
+                    "    let n{id} = min({budget}, i32(clamp(floor({copies}+0.5),1.0,24.0)));\n    let budget{id} = {budget}/n{id};\n    var result{id} = 10000.0;\n    for (var idx{id} = 0; idx{id} < n{id}; idx{id}++) {{\n"));
+                self.repeats.push(id);
+                let q = self.local(format!(
+                    "turn({p},6.283185*f32(idx{id})/f32(n{id}) + 0.09*sin(0.68*t))"
+                ));
+                let (kind, child) = self.emit(&args[1], &q, depth + 1)?;
+                self.repeats.pop();
+                if kind != Shape {
+                    return Err("radial repeats a shape".into());
+                }
+                self.code.push_str(&format!(
+                    "        result{id} = min(result{id}, {child});\n    }}\n"
+                ));
+                return Ok((Shape, format!("result{id}")));
+            }
             ("oval" | "jelly" | "ember" | "petals", 2) => (
                 Shape,
                 primitive(name, p, &format!("{}, {}", number(0)?, number(1)?))?,
@@ -268,25 +372,36 @@ impl Emitter {
                     argument(2, Number)?
                 ),
             ),
-            ("rotate", 2) | ("scale", 2) | ("move", 3) | ("wave", 4) => {
-                let a = number(1)?;
-                let q = match name {
-                    "rotate" => format!("turn({p},{a})"),
-                    "scale" => format!("{p} / max(abs({a}),0.001)"),
-                    "move" => format!("{p} - vec2({a}, {})", number(2)?),
-                    _ => format!(
-                        "{p} + vec2(0.0,{a}*sin({p}.x*{} + t*{}))",
-                        number(2)?,
-                        number(3)?
+            ("rotate" | "spin" | "scale", 2) | ("move" | "fbm", 3) | ("wave", 4) => {
+                let mut factor = None;
+                let (child, q) = match name {
+                    "spin" => (1, format!("turn({p},{})", number(0)?)),
+                    "rotate" => (0, format!("turn({p},{})", number(1)?)),
+                    "move" => (2, format!("{p} - vec2({}, {})", number(0)?, number(1)?)),
+                    "scale" => {
+                        let k = format!("max(abs({}),0.001)", number(0)?);
+                        let q = format!("{p} / {k}");
+                        factor = Some(k);
+                        (1, q)
+                    }
+                    "fbm" => (0, format!("warp({p},t,{},{})", number(1)?, number(2)?)),
+                    _ => (
+                        0,
+                        format!(
+                            "{p} + vec2(0.0,{}*sin({p}.x*{} + t*{}))",
+                            number(1)?,
+                            number(2)?,
+                            number(3)?
+                        ),
                     ),
                 };
                 let q = self.local(q);
-                let (kind, inner) = self.emit(&args[0], &q, depth + 1)?;
+                let (kind, inner) = self.emit(&args[child], &q, depth + 1)?;
                 if kind != Shape {
                     return Err(format!("{name} wraps a shape"));
                 }
-                if name == "scale" {
-                    (Shape, format!("{inner} * max(abs({a}),0.001)"))
+                if let Some(k) = factor {
+                    (Shape, format!("{inner} * {k}"))
                 } else {
                     return Ok((Shape, inner));
                 }
@@ -299,7 +414,6 @@ impl Emitter {
 
 fn primitive(name: &str, p: &str, inputs: &str) -> Result<String> {
     Ok(match name {
-        "circle" => format!("length({p}) - {inputs}"),
         "oval" => format!("oval({p},{inputs})"),
         "jelly" | "ember" | "petals" => format!("{name}({p},t,{inputs})"),
         _ => return Err("Unknown shape".into()),
@@ -349,16 +463,19 @@ pub fn compile(forms: &[String; 2], library: &str) -> Result<Program> {
         if !inputs.trim().is_empty() {
             for part in inputs.split(',') {
                 let param = part.trim().to_owned();
-                if !identifier(&param) || params.contains(&param) {
+                if !identifier(&param)
+                    || matches!(param.as_str(), "t" | "i")
+                    || params.contains(&param)
+                {
                     return Err("Choose distinct input names".into());
                 }
                 params.push(param);
             }
         }
         if !identifier(name)
-            || defaults(name).is_some()
+            || builtin(name).is_some()
+            || matches!(name, "i" | "t")
             || emitter.definitions.contains_key(name)
-            || WRAPS.iter().any(|(k, _)| *k == name)
             || matches!(
                 name,
                 "sin"
@@ -418,7 +535,7 @@ mod tests {
         let build = |n: &str| {
             compile(
                 &forms,
-                &format!("outer(x) = inner(x)\ninner(size) = move(circle(size), {n}, 0)"),
+                &format!("outer(x) = inner(x)\ninner(size) = move({n}, 0, circle(size))"),
             )
             .unwrap()
         };
@@ -433,7 +550,7 @@ mod tests {
     fn transforms_change_coordinates_inside_inputs() {
         let program = compile(
             &pair("f(0.8 + x * sin(2.0 * t))"),
-            "f(size) = move(circle(size), 0.1, 0)",
+            "f(size) = move(0.1, 0, circle(size))",
         )
         .unwrap();
         assert!(program.code.contains("v1.x"));
@@ -454,5 +571,24 @@ mod tests {
             assert!(compile(&pair(s), "").is_err(), "{s}");
         }
         assert!(compile(&pair("f()"), "f() = g()\ng() = f()").is_err());
+    }
+
+    #[test]
+    fn implicit_inputs_do_not_displace_uniforms_or_change_on_count_drag() {
+        let form = |n| {
+            compile(&pair(&format!("join(radial({n}, tentacle(0.8, 0.05 + sin(t + i))), fbm(ring(0.3)), spin(), eye())")),"").unwrap()
+        };
+        let a = form(6);
+        let b = form(9);
+        assert_eq!(a.code, b.code);
+        assert_eq!(b.values, [9., 0.8, 0.05, 0.3, 9., 0.8, 0.05, 0.3]);
+        assert!(a.code.contains("f32(idx"));
+        for k in [
+            "tentacle", "petal", "orb", "ring", "eye", "radial", "spin", "move", "scale", "fbm",
+            "join",
+        ] {
+            let form = compile(&pair(&format!("{k}()")), "").unwrap();
+            assert!(form.values.is_empty());
+        }
     }
 }

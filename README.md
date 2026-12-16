@@ -29,15 +29,17 @@ left by about 30 pixels. Both creatures shrink. Undo returns both to their
 original size in one step. Hold Shift to drag in finer increments.
 
 - Select **Left** or **Right**, then try Jelly, Ember and Bloom.
-- Click the jelly's `0.91` and choose **Use expression**. Drag the new
-  frequency to change how quickly the bell pulses. You can also type
-  `0.91 + 0.1 * sin(2.0 * t)` directly in place of the number.
-- Use **Wrap** to transform the whole shape. Select just `jelly(0.91, 0.67)`
-  inside `breathe(...)` first to transform only that part.
-- Choose **circle** in the Insert row for `circle()`. Click its name and
-  choose **Show inputs** to reveal the default radius.
-- Choose **Jelly**, then **Save as function**. Name it `mist`, enter
-  `width` beside `0.91`, leave `0.67` blank, and choose **Save and use**.
+- Click the jelly's `0.91` to select the entire number. Type `0.6` in one
+  go and undo once. Click `0.91` again, choose **+ Sine**, then drag the
+  new `2.0` to change how quickly the bell pulses.
+- Try **+ Spin** or **+ FBM** to transform the whole shape. Select just
+  the inner `jelly(...)` call first to transform only that part.
+- Choose **tentacle()**, click a number, then choose **+ Radial**. Drag
+  the initial count of six 27 pixels to the right for nine arms.
+- Type `ring()` in the shape field. Click inside the call and choose
+  **Show inputs** to reveal its default radius and thickness.
+- Choose **Jelly**, then **Save as function**. Name it `mist`, leave
+  **width** checked, uncheck **reach**, and choose **Save**.
   Switch sides and choose **mist(width)** under Shared functions. Drag
   `0.67` in the definition to change both sets of arms. Drag the argument
   of either `mist` call to change just that bell.
