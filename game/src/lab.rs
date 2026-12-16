@@ -26,6 +26,7 @@ use bevy_egui::{
 use catalog::*;
 use model::*;
 use render::Bindings;
+pub(crate) use render::reserve_forms;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const PANEL: f32 = 424.;

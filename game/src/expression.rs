@@ -586,21 +586,31 @@ pub(crate) fn render(trees: [Expr; 2], values: Vec<f32>) -> Result<Program> {
 
 fn finish(mut emitter: Emitter, trees: [Expr; 2], values: Vec<f32>) -> Result<Program> {
     for (name, tree) in ["left_form", "right_form"].into_iter().zip(trees) {
-        emitter
-            .code
-            .push_str(&format!("fn {name}(p: vec2<f32>, t: f32) -> Form {{\n"));
-        let (kind, result) = emitter.emit(&tree, "p", 0)?;
-        if kind != Shape {
-            return Err("The result must be a shape".into());
-        }
-        emitter
-            .code
-            .push_str(&format!("    return {result};\n}}\n"));
+        emitter.form(name, tree)?;
     }
     Ok(Program {
         code: emitter.code,
         values,
     })
+}
+
+pub(crate) fn fixed_form(name: &str, tree: Expr) -> Result<String> {
+    let mut emitter = Emitter::default();
+    emitter.form(name, tree)?;
+    Ok(emitter.code)
+}
+
+impl Emitter {
+    fn form(&mut self, name: &str, tree: Expr) -> Result<()> {
+        self.code
+            .push_str(&format!("fn {name}(p: vec2<f32>, t: f32) -> Form {{\n"));
+        let (kind, result) = self.emit(&tree, "p", 0)?;
+        if kind != Shape {
+            return Err("The result must be a shape".into());
+        }
+        self.code.push_str(&format!("    return {result};\n}}\n"));
+        Ok(())
+    }
 }
 
 #[cfg(test)]

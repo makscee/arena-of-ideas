@@ -1,5 +1,6 @@
 mod duel;
 mod expression;
+mod field;
 mod keyboard;
 mod lab;
 mod playback;
@@ -11,8 +12,9 @@ use bevy::{
     sprite_render::{AlphaMode2d, Material2d, Material2dPlugin},
 };
 use bevy_egui::{EguiPlugin, EguiPrimaryContextPass};
+use field::{Body, CAPACITY, Field, Lineup};
 use lab::Lab;
-use playback::{Action, Duel, HOME};
+use playback::{Action, Duel};
 
 const SHADER: Handle<Shader> = bevy::asset::uuid_handle!("bf8b197e-55e2-4893-9eb3-cc80b7253db6");
 
@@ -21,6 +23,7 @@ fn main() {
     app.insert_resource(ClearColor(Color::BLACK))
         .init_resource::<Duel>()
         .init_resource::<Lab>()
+        .init_resource::<Lineup>()
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
@@ -41,7 +44,10 @@ fn main() {
 
     keyboard::install(&mut app);
     app.add_systems(Startup, setup)
-        .add_systems(EguiPrimaryContextPass, lab::editor)
+        .add_systems(
+            EguiPrimaryContextPass,
+            (lab::editor, field::overlay).chain(),
+        )
         .add_systems(Update, (input, draw, controls, sync_shader).chain())
         .run();
 }
@@ -67,23 +73,11 @@ impl Material2d for Spirit {
 }
 
 #[derive(Component)]
-struct Body(usize);
-
-#[derive(Component)]
-struct Stats(usize);
-
-#[derive(Component)]
-struct Health(usize);
-
-#[derive(Component)]
-struct Title;
-
-#[derive(Component)]
 struct DuelUi;
 
 fn sync_shader(
     lab: Res<Lab>,
-
+    mut reserves: Local<String>,
     mut last: Local<Option<expression::Program>>,
     mut shaders: ResMut<Assets<Shader>>,
     mut materials: ResMut<Assets<Spirit>>,
@@ -97,7 +91,12 @@ fn sync_shader(
         }
     }
     if last.as_ref().is_none_or(|old| old.code != program.code) {
-        let source = include_str!("spirit.wgsl").replace("// LAB_FUNCTIONS", &program.code);
+        if reserves.is_empty() {
+            *reserves = lab::reserve_forms();
+        }
+        let source = include_str!("spirit.wgsl")
+            .replace("// LAB_FUNCTIONS", &program.code)
+            .replace("// RESERVE_FUNCTIONS", &reserves);
         shaders
             .insert(SHADER.id(), Shader::from_wgsl(source, "spirit.wgsl"))
             .unwrap();
@@ -128,67 +127,56 @@ fn label(text: &str, size: f32, color: Color) -> impl Bundle {
 
 fn setup(
     mut commands: Commands,
-    duel: Res<Duel>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<Spirit>>,
 ) {
     commands.spawn((Camera2d, Msaa::Off));
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
-    let spirits = [
-        Vec4::new(0.025, 0.77, 0.96, 1.0),
-        Vec4::new(1.0, 0.21, 0.06, -1.0),
-    ];
-    for (side, tint_and_facing) in spirits.into_iter().enumerate() {
-        commands.spawn((
-            Body(side),
-            Mesh2d(quad.clone()),
-            MeshMaterial2d(materials.add(Spirit {
-                tint_and_facing,
-                focus: Vec4::ZERO,
-                knobs: [Vec4::ZERO; expression::SLOTS / 4],
-            })),
-        ));
-        commands.spawn((
-            Stats(side),
-            DuelUi,
-            Node {
-                position_type: PositionType::Absolute,
-                width: px(140),
-                justify_content: JustifyContent::Center,
-                column_gap: px(12),
-                ..default()
-            },
-            children![
-                label(
-                    &format!("{} PWR", duel.visible()[side].power),
-                    16.0,
-                    Color::srgb(1.0, 0.83, 0.29)
-                ),
-                (Health(side), label("", 16.0, Color::srgb(1.0, 0.35, 0.42))),
+    for side in 0..2 {
+        let facing = if side == 0 { 1. } else { -1. };
+        let tints = [
+            [
+                [0.025, 0.77, 0.96],
+                [0.44, 0.25, 1.],
+                [0.04, 0.84, 0.52],
+                [0.12, 0.46, 1.],
+                [0.54, 0.84, 1.],
             ],
-        ));
+            [
+                [1., 0.21, 0.06],
+                [1., 0.55, 0.07],
+                [1., 0.14, 0.47],
+                [1., 0.32, 0.05],
+                [0.84, 0.17, 0.48],
+            ],
+        ];
+        for (rank, [r, g, b]) in tints[side].into_iter().enumerate() {
+            let form = if side == 0 || rank == 0 {
+                rank
+            } else {
+                CAPACITY - rank
+            };
+            commands.spawn((
+                Body { side, rank },
+                Mesh2d(quad.clone()),
+                MeshMaterial2d(materials.add(Spirit {
+                    tint_and_facing: Vec4::new(r, g, b, facing),
+                    focus: Vec4::new(0., 0., 0., form as f32),
+                    knobs: [Vec4::ZERO; expression::SLOTS / 4],
+                })),
+            ));
+        }
     }
-    let centered = Node {
-        position_type: PositionType::Absolute,
-        width: percent(100),
-        justify_content: JustifyContent::Center,
-        ..default()
-    };
-    commands.spawn((
-        DuelUi,
-        Node {
-            top: percent(8),
-            ..centered.clone()
-        },
-        children![(Title, label("", 24.0, Color::WHITE))],
-    ));
     commands
         .spawn((
             DuelUi,
             Node {
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                justify_content: JustifyContent::Center,
                 bottom: percent(6),
                 column_gap: px(6),
-                ..centered
+                ..default()
             },
         ))
         .with_children(|row| {
@@ -242,48 +230,28 @@ fn input(
 
 fn draw(
     duel: Res<Duel>,
-    window: Single<Ref<Window>>,
+    window: Single<&Window>,
     lab: Res<Lab>,
+    lineup: Res<Lineup>,
     mut bodies: Query<(&Body, &mut Transform, &mut Visibility)>,
-    mut stats: Query<(&Stats, &mut Node)>,
-    mut health: Query<(&Health, &mut Text), Without<Title>>,
-    mut title: Single<&mut Text, With<Title>>,
 ) {
-    if !duel.is_changed() && !window.is_changed() && !lab.is_changed() {
-        return;
-    }
-    let (w, h) = match (lab.open, window.width() >= lab::WIDE) {
-        (false, _) => (window.width(), window.height()),
-        (true, true) => (window.width() - lab::PANEL, window.height()),
-        (true, false) => (window.width(), window.height() * (1.0 - lab::BOTTOM)),
+    let size = window.size();
+    let field = if !lab.open {
+        Field::new(size, &lineup)
+    } else if size.x >= lab::WIDE {
+        Field::lab(Vec2::new(size.x - lab::PANEL, size.y))
+    } else {
+        Field::lab(Vec2::new(size.x, size.y * (1. - lab::BOTTOM)))
     };
-    let radius = (w / 7.4).min(h * 0.165);
-    let offset =
-        |side: usize, distance: f32| radius * distance * if side == 0 { -1.0 } else { 1.0 };
-    for (body, mut pose, mut visibility) in &mut bodies {
-        let (distance, scale) = duel.pose(body.0);
-        *visibility = if scale <= 0.0 {
-            Visibility::Hidden
-        } else {
-            Visibility::Visible
+    for (&body, mut pose, mut visibility) in &mut bodies {
+        let Some((center, radius)) = field.pose(body, &duel) else {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
         };
-        pose.translation = Vec3::new(
-            offset(body.0, distance) + (w - window.width()) * 0.5,
-            (window.height() - h) * 0.5 + h * 0.055,
-            0.0,
-        );
-        // Match the shader's UV span, leaving room for light outside the pieces.
-        pose.scale = Vec3::splat(4.0 * radius * scale);
-    }
-    for (side, mut node) in &mut stats {
-        node.left = px(w * 0.5 + offset(side.0, HOME) - 70.0);
-        node.top = px(h * 0.445 + radius * 1.57);
-    }
-    if duel.is_changed() {
-        for (side, mut text) in &mut health {
-            text.set_if_neq(Text::new(format!("{} HP", duel.visible()[side.0].health)));
-        }
-        title.set_if_neq(Text::new(duel.title()));
+        visibility.set_if_neq(Visibility::Visible);
+        pose.translation = ((center - size * 0.5) * Vec2::new(1., -1.)).extend(0.);
+        // The shader quad leaves room for art outside the contact circle.
+        pose.scale = Vec3::splat(4. * radius);
     }
 }
 

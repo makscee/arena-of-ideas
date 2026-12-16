@@ -88,7 +88,7 @@ impl Duel {
 
     pub fn title(&self) -> String {
         match &self.exchange {
-            None => "The First Battle".into(),
+            None => String::new(),
             Some(_) if self.running() => String::new(),
             Some(e) => match e.result.map(|c| c.health) {
                 [0, 0] => "Both fall".into(),

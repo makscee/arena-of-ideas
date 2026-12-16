@@ -191,6 +191,7 @@ fn warp(p: vec2<f32>, t: f32, strength: f32, frequency: f32) -> vec2<f32> {
 }
 
 // LAB_FUNCTIONS
+// RESERVE_FUNCTIONS
 
 fn disc(p: vec2<f32>, radius: f32, edge: f32) -> f32 {
     return 1.0 - smoothstep(radius - edge, radius + edge, length(p));
@@ -232,7 +233,15 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     // The quad spans 4 contact radii. Art never changes the contact point.
     let p = (mesh.uv - vec2(0.5)) * vec2(facing, -1.0) * 4.0;
     var shape: Form;
-    if facing > 0.0 { shape = left_form(p,t); } else { shape = right_form(p,t); }
+    switch i32(focus.w) {
+        case 1: { shape = bloom_form(p,t); }
+        case 2: { shape = shards_form(p,t); }
+        case 3: { shape = ember_form(p,t); }
+        case 4: { shape = rays_form(p,t); }
+        default: {
+            if facing > 0.0 { shape = left_form(p,t); } else { shape = right_form(p,t); }
+        }
+    }
     let d = shape.d;
     let edge = max(fwidth(d)*0.65, 0.001);
     let body = 1.0 - smoothstep(-edge, edge, d);

@@ -10,6 +10,7 @@ pub(super) struct Bindings {
 }
 #[derive(Default)]
 struct Build {
+    fixed: bool,
     values: Vec<f32>,
     bindings: Bindings,
     visits: usize,
@@ -54,6 +55,9 @@ impl Build {
         if n.literal() {
             if !n.value.is_finite() {
                 return Err("Use a finite number".into());
+            }
+            if self.fixed {
+                return Ok((Number, C(n.value)));
             }
             let i = self.values.len();
             if i >= expression::SLOTS {
@@ -179,4 +183,26 @@ impl Doc {
         let program = expression::render(trees, build.values)?;
         Ok((program, build.bindings))
     }
+}
+
+// Reserve examples use the same recipes without consuming either editor's uniform slots.
+pub(crate) fn reserve_forms() -> String {
+    let lib = library();
+    let mut code = String::new();
+    for (name, source) in [
+        ("bloom_form", "Bloom(8,46)"),
+        ("shards_form", "Spin(14,Join(Rosette(6,76),White(Star(3))))"),
+        ("ember_form", "Ember(84,59)"),
+        ("rays_form", "Join(Spin(-18,Orbit(5,79)),Spin(25,Star(5)))"),
+    ] {
+        let mut build = Build {
+            fixed: true,
+            ..default()
+        };
+        let (_, tree) = build
+            .lower(&lib, &recipe(source), &[], 2, &mut vec![], 0)
+            .unwrap();
+        code.push_str(&expression::fixed_form(name, tree).unwrap());
+    }
+    code
 }
