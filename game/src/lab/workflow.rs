@@ -252,3 +252,46 @@ fn narrow_save_history_and_picker_with_many_items() {
     v.clicks(&["Wheel112", "Use"]);
     assert_eq!(v.lab.root().args[0].op, "wheel112");
 }
+
+#[test]
+fn replace_visit_keeps_on_back_and_cancel_preserves_redo() {
+    let mut v = View::default();
+    let original = v.lab.doc.clone();
+    v.clicks(&["Orbit","Replace","Rosette","Halo","Rosette","Back"]);
+    assert_eq!(v.lab.root().args[0], recipe("Rosette(9,84)"));
+    v.pos("Wrap");
+    v.click("Undo");
+    assert_eq!(v.lab.doc,original);
+    v.clicks(&["Orbit","Replace","Halo","Cancel","Redo"]);
+    assert_eq!(v.lab.root().args[0],recipe("Rosette(9,84)"));
+}
+
+#[test]
+fn paste_edit_invalid_and_repair() {
+    let mut v = View::default();
+    v.click("Orbit");
+    let cmd = egui::Modifiers::COMMAND;
+    v.frame(vec![Event::Key{key:egui::Key::A,physical_key:None,pressed:true,repeat:false,modifiers:cmd}]);
+    v.frame(vec![Event::Paste("Turn(30 * sin(3.0 * t), Tile(90, 12))".into())]);
+    assert_eq!(v.lab.root().op,"Turn");
+    let picture=v.lab.program.clone();
+    v.frame(vec![Event::Key{key:egui::Key::Backspace,physical_key:None,pressed:true,repeat:false,modifiers:default()}]);
+    assert_eq!(v.lab.program,picture);
+    v.frame(vec![Event::Text(")".into())]);
+    v.clicks(&["sin","Replace","cos","Back"]);
+    assert!(v.lab.program.code.contains("cos("));
+}
+
+#[test]
+fn vertical_drift_after_capture_and_overtyping() {
+    let mut v = View::default();
+    let pos = v.pos("84");
+    v.press(pos,true);
+    v.frame(vec![Event::PointerMoved(pos + vec2(20.,0.))]);
+    v.press(pos + vec2(40.,100.),false);
+    assert_eq!(v.lab.root().at(&[0,1]).value,88.);
+    v.frame(vec![Event::Text("7".into())]);
+    assert_eq!(v.lab.root().at(&[0,1]).value,7.);
+    v.clicks(&["Undo","Undo"]);
+    assert_eq!(v.lab.root().at(&[0,1]).value,84.);
+}
