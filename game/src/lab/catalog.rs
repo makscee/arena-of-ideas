@@ -52,7 +52,7 @@ impl Node {
     }
 }
 
-// Parse only the built-in recipes. The editor never parses typed source.
+// Internal defaults use positional p0, p1, … placeholders. User input goes through syntax::Text.
 pub fn recipe(s: &str) -> Node {
     fn convert(e: Expr, values: &[f32]) -> Node {
         match e {

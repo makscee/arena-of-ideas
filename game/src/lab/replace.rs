@@ -67,10 +67,16 @@ impl Lab {
                     || matches!(v.op.as_str(), "Time" | "Index" | "Wave")
                     || self.doc.lib.get(&v.op).is_some_and(|s| s.body.is_some());
             });
-            variable
-                || slot
-                    .range
-                    .valid(thumbs::evaluate(&self.doc.lib, arg, 0., 0.))
+            if variable {
+                // A changing angle, width, etc. has no whole-count guarantee.
+                // Keep dynamic counts only when the old slot is itself a count.
+                return slot.range.max != 24.
+                    || old
+                        .and_then(|s| s.inputs.get(i))
+                        .is_some_and(|s| s.range.max == 24.);
+            }
+            slot.range
+                .valid(thumbs::evaluate(&self.doc.lib, arg, 0., 0.))
         };
         let mut named = 0;
         for (j, slot) in spec.inputs.iter().enumerate() {

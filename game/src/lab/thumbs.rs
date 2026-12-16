@@ -143,6 +143,22 @@ impl Pen {
     }
 }
 
+/// Draw the selected branch with its actual inputs, independently of
+/// the catalogue cache (which only describes each function's defaults).
+pub fn isolated(ui: &Ui, rect: egui::Rect, node: &Node, lib: &Library) {
+    let mut shapes = vec![];
+    Pen {
+        p: rect.center(),
+        r: 0.,
+        s: 0.11,
+        c: Color32::from_rgb(148, 205, 252),
+    }
+    .trace(lib, node, &mut shapes, &mut 100);
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 4., INK);
+    painter.extend(shapes);
+}
+
 impl Cache {
     pub fn draw(&mut self, ui: &Ui, rect: egui::Rect, key: &str, lib: &Library) {
         let mut versions = BTreeMap::new();

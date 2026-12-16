@@ -158,7 +158,17 @@ impl Lab {
                 } else {
                     MINT
                 };
-                tokens.push((s.token.clone(), color, link));
+                // Keep a live fault visible even when the affected copy vanishes
+                // and the user is inspecting a different part of the drawing.
+                let undefined = n.op == "Divide"
+                    && !thumbs::evaluate(
+                        &self.doc.lib,
+                        &self.bound(n),
+                        self.clock,
+                        self.copy.max(0.),
+                    )
+                    .is_finite();
+                tokens.push((s.token.clone(), color, link, undefined));
             }
             let mut opens = vec![];
             for (i, c) in raw.char_indices() {
@@ -222,7 +232,7 @@ impl Lab {
             if link {
                 fmt.underline = egui::Stroke::new(1., LINK)
             }
-            if text.error.as_ref().is_some_and(|(at, _)| *at == i) {
+            if token.is_some_and(|t| t.3) || text.error.as_ref().is_some_and(|(at, _)| *at == i) {
                 fmt.underline = egui::Stroke::new(2., Color32::LIGHT_RED)
             }
             if let Some(last) = job.sections.last_mut()

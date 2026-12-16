@@ -34,7 +34,7 @@ fn fast(lib: &Library, n: &Node, t: f32, index: f32) -> bool {
     n.args.iter().any(|a| fast(lib, a, t, index))
 }
 impl Lab {
-    fn bound(&self, n: &Node) -> Node {
+    pub(super) fn bound(&self, n: &Node) -> Node {
         if let Some(e) = &self.edit {
             n.bind(&self.doc.roots[self.side].at(&e.path).args)
         } else {
@@ -70,9 +70,15 @@ impl Lab {
             decimal(v, 4),
             slot.range.unit
         );
-        let mut indexed = false;
-        n.walk(&mut vec![], &mut |_, a| indexed |= a.op == "Index");
-        if indexed {
+        fn indexed(lib: &Library, n: &Node) -> bool {
+            n.op == "Index"
+                || n.args.iter().any(|a| indexed(lib, a))
+                || lib
+                    .get(&n.op)
+                    .and_then(|s| s.body.as_ref())
+                    .is_some_and(|b| indexed(lib, b))
+        }
+        if indexed(lib, &n) {
             for i in (0..path.len()).rev() {
                 let parent = self.root().at(&path[..i]);
                 if matches!(parent.op.as_str(), "Repeat" | "Fan") && path[i] > 0 {

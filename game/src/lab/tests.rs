@@ -351,6 +351,12 @@ fn match_original_source_and_constraints() {
     for (input, key, want) in [
         ("Tile(50, 9)", "Orbit", "Orbit(9, 50)"),
         (
+            "Turn(-32 + sin(t), Disc(9))",
+            "Repeat",
+            "Repeat(5, Disc(9))",
+        ),
+        ("Tile(9.5, 6 + 2)", "Orbit", "Orbit(6 + 2, 9.5)"),
+        (
             "Turn(-32,\n  Tile(  90 + 5 * sin(t), 12 )\n)",
             "Spin",
             "Spin(-32,\n  Tile(  90 + 5 * sin(t), 12 )\n)",

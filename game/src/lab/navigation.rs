@@ -348,6 +348,35 @@ impl Lab {
         } else {
             &hint.label
         });
+        if self.code.touch && self.text().error.is_none() {
+            // Keep the result beside the signature while a soft keyboard
+            // leaves little room for the full inspector.
+            if let Some((path, _)) = self
+                .text()
+                .spans
+                .iter()
+                .filter(|(_, s)| s.all.contains(&self.code.caret))
+                .max_by_key(|(p, _)| p.len())
+            {
+                let n = self.root().at(path);
+                if self.kind(n) == Number {
+                    let value = thumbs::evaluate(
+                        &self.doc.lib,
+                        &self.bound(n),
+                        self.clock,
+                        self.copy.max(0.),
+                    );
+                    let value = if value.is_finite() {
+                        format!("{value:.4}")
+                    } else {
+                        "undefined".into()
+                    };
+                    ui.colored_label(GOLD, format!("= {value} {}", self.slot(path).range.unit));
+                } else if let Some(s) = self.doc.lib.get(&n.op) {
+                    ui.add(egui::Label::new(s.signature()).truncate());
+                }
+            }
+        }
         if self.text().error.is_some() {
             ui.horizontal(|ui| {
                 for word in &hint.items {

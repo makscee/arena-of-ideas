@@ -169,7 +169,7 @@ impl Lab {
                 ui.colored_label(GOLD, result);
             } else if spec.is_some() {
                 let (r, _) = ui.allocate_exact_size(vec2(34., 30.), egui::Sense::hover());
-                self.thumbnails.draw(ui, r, &n.op, &self.doc.lib);
+                thumbs::isolated(ui, r, &self.bound(&n), &self.doc.lib);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("Close").clicked() {
