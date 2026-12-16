@@ -207,9 +207,16 @@ With Pillow installed, use the screenshot instructions in
 [glow.py](game/tests/glow.py) and [paint.py](game/tests/paint.py) to check
 the rendered glow, all nine painted diamonds and the coral ring on either target.
 
-After building the browser game, run
-`node game/tests/input.cjs "$CARGO_TARGET_DIR/arena-web/index.html"` with
-Playwright and its Chromium installed. This checks quick shortcuts and
+After building the browser game, with Playwright and its Chromium installed, run
+
+```sh
+node game/tests/battle.cjs "$CARGO_TARGET_DIR/arena-web/index.html"
+node game/tests/input.cjs "$CARGO_TARGET_DIR/arena-web/index.html"
+```
+
+The battle test checks the 1v2 setup across a reload, silent scrubbing,
+recovering hidden controls and both impact sounds in an opaque sandbox.
+The lab test checks quick shortcuts and
 number drags in the packaged canvas. It runs both modifier mappings and
 checks the clipboard shortcuts of the host platform in headless Chromium.
 
