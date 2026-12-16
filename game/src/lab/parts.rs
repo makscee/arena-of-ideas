@@ -423,6 +423,61 @@ impl Lab {
 mod tests {
     use super::*;
 
+    // Drive the real buttons by label, including the document history boundary.
+    fn click(lab: &mut Lab, label: &str) {
+        let ctx = egui::Context::default();
+        let mut frame = |events| {
+            let input = egui::RawInput { events, ..default() };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| lab.panel(ui));
+            })
+        };
+        let pos = frame(vec![]).shapes.into_iter().find_map(|s| match s.shape {
+            egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect().center()),
+            _ => None,
+        }).unwrap_or_else(|| panic!("missing button {label}"));
+        let button = |pressed| egui::Event::PointerButton {
+            pos, button: egui::PointerButton::Primary, pressed, modifiers: default(),
+        };
+        frame(vec![egui::Event::PointerMoved(pos), button(true)]);
+        frame(vec![button(false)]);
+        lab.doc.compile().unwrap();
+    }
+
+    #[test]
+    fn adding_pieces_keeps_their_targets_and_positions_separate() {
+        let mut lab = Lab::default();
+        for name in ["Right", "Shapes & style", "Tile", "Add", "Diamond", "Mint", "Add", "Ring", "1 tile", "Rose", "Add", "Disc"] {
+            click(&mut lab, name);
+        }
+        let form = lab.doc.forms[1].clone();
+        let calls = calls_in(1, &form, 0);
+        let args = &calls[0].args;
+        assert_eq!(args.len(), 4);
+        assert!(form[args[0].clone()].starts_with("rgb(1, 0.06, 0.24, tile("));
+        assert!(form[args[1].clone()].starts_with("rgb(0.05, 0.94, 0.63, "));
+        let positions: std::collections::BTreeSet<_> = calls.iter().filter(|c| c.name == "move")
+            .map(|c| &form[c.args[0].start..c.args[1].end]).collect();
+        assert_eq!(positions.len(), 3);
+        for name in ["4 circle", "3 ring", "2 diamond", "Glow", "Spin"] {
+            click(&mut lab, name);
+        }
+        let after = &lab.doc.forms[1];
+        for (i, range) in calls_in(1, after, 0)[0].args.iter().enumerate() {
+            if i == 1 {
+                assert!(after[range.clone()].contains("finish("));
+                assert!(after[range.clone()].contains("spin("));
+            } else {
+                assert_eq!(after[range.clone()], form[args[i].clone()]);
+            }
+        }
+        click(&mut lab, "Undo");
+        click(&mut lab, "Undo");
+        assert_eq!(lab.doc.forms[1], form);
+        click(&mut lab, "Undo");
+        assert_eq!(calls_in(1, &lab.doc.forms[1], 0)[0].args.len(), 3);
+    }
+
     #[test]
     fn remove_effects_independently_on_the_same_piece() {
         let flat = "diamond(0.4, 0.6)";
