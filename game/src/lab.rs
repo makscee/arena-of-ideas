@@ -543,37 +543,18 @@ impl Lab {
 pub fn editor(
     mut contexts: EguiContexts,
     mut lab: ResMut<Lab>,
-    mut duel: ResMut<Duel>,
-    mut tuning: ResMut<crate::playback::StrikeTuning>,
+    duel: bevy::prelude::Res<Duel>,
+    tuning: bevy::prelude::Res<crate::playback::StrikeTuning>,
 ) -> bevy::prelude::Result {
     let ctx = contexts.ctx_mut()?;
-    if !lab.paused || !lab.open {
+    if lab.open && !lab.paused {
         lab.clock += ctx.input(|i| i.stable_dt);
+    } else if !lab.open && (duel.running(&tuning) || duel.paused) {
+        lab.clock = duel.position(&tuning).0;
+    } else if !lab.open {
+        lab.clock += ctx.input(|i| i.stable_dt) * duel.speed;
     }
-    if !lab.open {
-        let screen_w = ctx.content_rect().width();
-        let offset_x = if tuning.open && screen_w >= crate::field::TUNE_WIDE {
-            -(12. + crate::field::TUNE_PANEL)
-        } else {
-            -12.
-        };
-        egui::Area::new("launch".into())
-            .anchor(egui::Align2::RIGHT_TOP, [offset_x, 12.])
-            .show(ctx, |ui| {
-                if ui
-                    .add_sized(
-                        [92., 35.],
-                        egui::Button::new(RichText::new("Visual lab").color(MINT)),
-                    )
-                    .clicked()
-                    && !duel.running(&tuning)
-                {
-                    duel.reset_preview();
-                    tuning.open = false;
-                    lab.open = true;
-                }
-            });
-    } else {
+    if lab.open {
         let frame = egui::Frame::new().fill(INK).inner_margin(8);
         let rect = if ctx.content_rect().width() >= WIDE {
             egui::SidePanel::right("lab")
@@ -640,4 +621,9 @@ pub fn editor(
         }
     }
     Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn web_selection(value: &str) {
+    tree::web_selection(value);
 }

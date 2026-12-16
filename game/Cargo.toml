@@ -11,6 +11,8 @@ bevy = { version = "0.18", default-features = false, features = [
 ] }
 bevy_egui = { version = "0.39.1", default-features = false, features = ["default_fonts", "render", "manage_clipboard"] }
 lewton = "0.10"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rodio = { version = "0.20", default-features = false }

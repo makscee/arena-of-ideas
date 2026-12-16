@@ -141,7 +141,7 @@ impl Cue {
         }
     }
 
-    /// Natural 1.0x pitch & speed at default weight (1.0); subtle response when tuned.
+    /// Natural 1.0x pitch & speed at neutral weight (1.0); subtle response when tuned.
     pub fn playback_rate(self, weight: f32) -> f32 {
         let w = weight.clamp(0.3, 2.2);
         match self {
@@ -527,7 +527,7 @@ mod tests {
             .expect("missing strike onset");
         assert!(onset < 88, "strike onset delayed: {onset} frames");
 
-        // Natural pitch & speed at default weight (1.0).
+        // Natural pitch & speed at neutral weight (1.0).
         assert_eq!(Cue::Impact { survived: false }.playback_rate(1.0), 1.0);
         assert_eq!(Cue::Impact { survived: true }.playback_rate(1.0), 1.0);
 

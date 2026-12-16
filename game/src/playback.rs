@@ -1,12 +1,13 @@
 use crate::{
     audio::Cue,
-    duel::{Creature, Outcome, Pair, resolve},
+    duel::{Creature, Outcome, Pair, Round, Teams, battle, opening},
 };
 use bevy::prelude::*;
 use std::f32::consts::PI;
 
 pub const HOME: f32 = 2.15;
-const LOOP_PAUSE: f32 = 0.55;
+const LOOP_PAUSE: f32 = 1.6;
+const INTERVAL: f32 = 0.42;
 
 #[derive(Clone, Copy, PartialEq, Eq, Component)]
 pub enum Action {
@@ -16,7 +17,7 @@ pub enum Action {
     Play,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Ease {
     Linear,
     QuadIn,
@@ -120,7 +121,7 @@ impl StrikePreset {
     }
 }
 
-#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+#[derive(Resource, Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StrikeTuning {
     pub weight: f32,
     pub anticipation: f32,
@@ -135,12 +136,28 @@ pub struct StrikeTuning {
     pub loop_replay: bool,
     pub muted: bool,
     pub volume: f32,
+    #[serde(skip)]
     pub open: bool,
 }
 
 impl Default for StrikeTuning {
     fn default() -> Self {
-        Self::from_preset(StrikePreset::Crisp)
+        Self {
+            weight: 1.45,
+            anticipation: 0.30,
+            lunge: 0.12,
+            hitstop: 0.20,
+            recoil: 0.10,
+            death: 0.50,
+            advance: 0.10,
+            lunge_ease: Ease::ExpoIn,
+            recoil_ease: Ease::ExpoOut,
+            advance_ease: Ease::CubicInOut,
+            muted: false,
+            volume: 0.75,
+            loop_replay: true,
+            open: false,
+        }
     }
 }
 
@@ -199,17 +216,17 @@ impl StrikeTuning {
     }
 
     pub fn apply_preset(&mut self, preset: StrikePreset) {
-        let target = Self::from_preset(preset);
-        self.weight = target.weight;
-        self.anticipation = target.anticipation;
-        self.lunge = target.lunge;
-        self.hitstop = target.hitstop;
-        self.recoil = target.recoil;
-        self.death = target.death;
-        self.advance = target.advance;
-        self.lunge_ease = target.lunge_ease;
-        self.recoil_ease = target.recoil_ease;
-        self.advance_ease = target.advance_ease;
+        self.apply_strike(Self::from_preset(preset));
+    }
+
+    pub fn apply_strike(&mut self, target: Self) {
+        *self = Self {
+            muted: self.muted,
+            volume: self.volume,
+            loop_replay: self.loop_replay,
+            open: self.open,
+            ..target
+        };
     }
 
     pub fn active_preset(&self) -> Option<StrikePreset> {
@@ -228,12 +245,10 @@ impl StrikeTuning {
         })
     }
 
-    #[cfg(test)]
     pub fn contact_time(&self) -> f32 {
         self.anticipation.max(0.01) + self.lunge.max(0.01)
     }
 
-    #[cfg(test)]
     pub fn hitstop_end(&self) -> f32 {
         self.contact_time() + self.hitstop.max(0.0)
     }
@@ -338,10 +353,14 @@ pub struct ImpactFx {
 
 #[derive(Resource)]
 pub struct Duel {
-    initial: Pair,
+    pub teams: Teams,
+    rounds: Vec<Round>,
+    index: usize,
     exchange: Option<Exchange>,
     pub played: bool,
-    loop_wait: f32,
+    pub paused: bool,
+    pub speed: f32,
+    wait: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -364,47 +383,124 @@ struct Exchange {
     ring_u: f32,
     dmg_u: f32,
     hp_punch_u: f32,
-    impact_fired: bool,
-    death_fired: bool,
-    survive_fired: bool,
-    advance_fired: bool,
+}
+
+// Store phase and fraction so live timing edits never put the clock back
+// before contact. Seeking and normal play sample the very same pose.
+impl StrikeTuning {
+    fn duration(&self, outcome: &Outcome) -> f32 {
+        self.hitstop_end() + self.post_length(outcome)
+    }
+
+    fn post_length(&self, outcome: &Outcome) -> f32 {
+        let duration = self.post_duration(outcome);
+        if outcome.stepped_up.contains(&true) {
+            duration.max(self.death * 0.75 + self.advance)
+        } else {
+            duration
+        }
+    }
 }
 
 impl Exchange {
-    fn new(outcome: Outcome) -> Self {
+    fn elapsed(&self, t: &StrikeTuning) -> f32 {
+        match self.stage {
+            Stage::Anticipation => self.stage_u * t.anticipation,
+            Stage::Lunge => t.anticipation + self.stage_u * t.lunge,
+            Stage::Hitstop => t.contact_time() + self.stage_u * t.hitstop,
+            Stage::Post => {
+                // A preset can change the relative lengths of overlapping
+                // recoil, dissolve and promotion. Never retreat a channel
+                // that has already played (or fire its support cue twice).
+                let mut post = self.stage_u * t.post_length(&self.outcome);
+                if self.outcome.fell.contains(&false) {
+                    post = post.max(self.recoil_u * t.recoil);
+                }
+                if self.outcome.fell.contains(&true) {
+                    post = post.max(self.death_u * t.death);
+                }
+                if self.outcome.stepped_up.contains(&true) && self.death_u >= 0.75 {
+                    post = post.max(0.75 * t.death + self.advance_u * t.advance);
+                }
+                t.hitstop_end() + post
+            }
+            Stage::Settled => t.duration(&self.outcome),
+        }
+    }
+
+    fn sample(outcome: Outcome, time: f32, t: &StrikeTuning) -> Self {
+        let since_hit = time - t.contact_time();
+        let post = time - t.hitstop_end();
+        let post_dur = t.post_duration(&outcome);
+        let total_post = t.hitstop + post_dur;
+        let progress = |elapsed: f32, length: f32| (elapsed / length).clamp(0., 1.);
+        let (stage, stage_u) = if time < t.anticipation {
+            (Stage::Anticipation, time / t.anticipation)
+        } else if since_hit < 0. {
+            (Stage::Lunge, (time - t.anticipation) / t.lunge)
+        } else if post < 0. {
+            (Stage::Hitstop, since_hit / t.hitstop)
+        } else if time < t.duration(&outcome) {
+            (Stage::Post, post / t.post_length(&outcome))
+        } else {
+            (Stage::Settled, 1.)
+        };
         Self {
             outcome,
-            stage: Stage::Anticipation,
-            stage_u: 0.0,
-            recoil_u: 0.0,
-            death_u: 0.0,
-            advance_u: 0.0,
-            flash_u: 0.0,
-            ring_u: 0.0,
-            dmg_u: 0.0,
-            hp_punch_u: 0.0,
-            impact_fired: false,
-            death_fired: false,
-            survive_fired: false,
-            advance_fired: false,
+            stage,
+            stage_u,
+            recoil_u: progress(post, t.recoil),
+            death_u: progress(post, t.death),
+            advance_u: progress(post - 0.75 * t.death, t.advance),
+            flash_u: progress(post, 0.14_f32.min(post_dur * 0.50).max(0.02)),
+            ring_u: progress(
+                since_hit,
+                (t.hitstop + 0.22).min(total_post * 0.90).max(0.04),
+            ),
+            dmg_u: progress(since_hit, 0.44_f32.min(total_post * 0.88).max(0.04)),
+            hp_punch_u: progress(since_hit, 0.26_f32.min(total_post * 0.72).max(0.04)),
         }
     }
 
     fn contacted(&self) -> bool {
         matches!(self.stage, Stage::Hitstop | Stage::Post | Stage::Settled)
     }
+
+    fn cues_since(&self, prev: &Self, cues: &mut Vec<Cue>) {
+        let fell = self.outcome.fell;
+        if self.contacted() && !prev.contacted() {
+            cues.push(Cue::Impact {
+                survived: fell.contains(&false),
+            });
+        }
+        if matches!(self.stage, Stage::Post | Stage::Settled)
+            && !matches!(prev.stage, Stage::Post | Stage::Settled)
+            && fell.contains(&true)
+        {
+            cues.push(Cue::Death {
+                double: fell == [true, true],
+            });
+        }
+        if fell[0] != fell[1] && prev.recoil_u < 0.62 && self.recoil_u >= 0.62 {
+            cues.push(Cue::Survive);
+        }
+        if self.outcome.stepped_up.contains(&true) && prev.death_u < 0.75 && self.death_u >= 0.75 {
+            cues.push(Cue::StepUp);
+        }
+    }
 }
 
 impl Default for Duel {
     fn default() -> Self {
         Self {
-            initial: [Creature {
-                power: 3,
-                health: 3,
-            }; 2],
+            teams: opening(),
+            rounds: Vec::new(),
+            index: 0,
             exchange: None,
             played: false,
-            loop_wait: 0.0,
+            paused: false,
+            speed: 1.,
+            wait: 0.,
         }
     }
 }
@@ -412,17 +508,26 @@ impl Default for Duel {
 impl Duel {
     pub fn reset_preview(&mut self) {
         self.exchange = None;
-        self.loop_wait = 0.0;
+        self.rounds.clear();
+        self.index = 0;
+        self.wait = 0.;
+        self.paused = false;
     }
 
-    pub fn boosted(&self) -> bool {
-        self.initial[0].health != self.initial[1].health
+    pub fn front(&self, side: usize) -> usize {
+        self.rounds
+            .get(self.index)
+            .map_or(0, |round| round.front[side])
     }
 
     pub fn running(&self, _tuning: &StrikeTuning) -> bool {
         self.exchange
             .as_ref()
-            .is_some_and(|e| e.stage != Stage::Settled)
+            .is_some_and(|e| self.index + 1 < self.rounds.len() || e.stage != Stage::Settled)
+    }
+
+    pub fn active(&self, tuning: &StrikeTuning) -> bool {
+        self.exchange.is_some() && (self.running(tuning) || tuning.loop_replay)
     }
 
     pub fn phase(&self, _tuning: &StrikeTuning) -> Phase {
@@ -450,226 +555,157 @@ impl Duel {
         counts: [usize; 2],
         tuning: &StrikeTuning,
     ) -> Option<Cue> {
-        if self.running(tuning) {
+        if self.running(tuning) && action != Action::Play {
             return None;
         }
         match action {
             Action::Play => return self.replay_now(counts),
-            Action::Equal => self.initial = Self::default().initial,
-            Action::Boost if !self.boosted() => self.initial[0].health += 1,
-            Action::Swap if self.boosted() => self.initial.reverse(),
-            _ => return None,
+            Action::Equal | Action::Boost => {
+                for side in 0..2 {
+                    self.teams[side][0].stats = Creature {
+                        power: 3,
+                        health: if action == Action::Boost && side == 0 {
+                            4
+                        } else {
+                            3
+                        },
+                    };
+                }
+            }
+            Action::Swap => {
+                let [left, right] = &mut self.teams;
+                std::mem::swap(&mut left[0].stats, &mut right[0].stats);
+            }
         }
         self.reset_preview();
         None
     }
 
-    pub fn replay_now(&mut self, counts: [usize; 2]) -> Option<Cue> {
+    fn prepare(&mut self, counts: [usize; 2]) {
         self.played = true;
-        self.loop_wait = 0.0;
-        self.exchange = Some(Exchange::new(resolve(self.initial, counts)));
+        self.rounds = battle(&self.teams, counts);
+        self.index = 0;
+        self.wait = 0.;
+    }
+
+    pub fn replay_now(&mut self, counts: [usize; 2]) -> Option<Cue> {
+        self.prepare(counts);
+        self.paused = false;
+        self.exchange = Some(Exchange::sample(
+            self.rounds[0].outcome,
+            0.,
+            &StrikeTuning::default(),
+        ));
         Some(Cue::Windup)
     }
 
-    pub fn advance(&mut self, dt: f32, tuning: &StrikeTuning, counts: [usize; 2]) -> Vec<Cue> {
-        let mut rem = dt.max(0.0);
+    pub fn advance(&mut self, dt: f32, t: &StrikeTuning, counts: [usize; 2]) -> Vec<Cue> {
         let mut cues = Vec::new();
-        let Some(e) = &mut self.exchange else {
+        if self.paused || self.exchange.is_none() {
             return cues;
-        };
-
-        if e.stage == Stage::Settled {
-            if tuning.loop_replay {
-                self.loop_wait += rem;
-                if self.loop_wait >= LOOP_PAUSE
-                    && let Some(cue) = self.replay_now(counts)
-                {
-                    cues.push(cue);
+        }
+        if !self.running(t) {
+            // Hold the verdict in wall time, even at double speed.
+            if t.loop_replay {
+                self.wait += dt;
+                if self.wait >= LOOP_PAUSE {
+                    cues.extend(self.replay_now(counts));
                 }
             } else {
-                self.loop_wait = 0.0;
+                self.wait = 0.;
             }
             return cues;
         }
-
-        let post_dur = tuning.post_duration(&e.outcome);
-        let hitstop = tuning.hitstop.max(0.0);
-        let total_post = hitstop + post_dur;
-        let ring_dur = (hitstop + 0.22).min(total_post * 0.90).max(0.04);
-        let dmg_dur = 0.44_f32.min(total_post * 0.88).max(0.04);
-        let punch_dur = 0.26_f32.min(total_post * 0.72).max(0.04);
-        let flash_dur = 0.14_f32.min(post_dur * 0.50).max(0.02);
-
-        for _ in 0..6 {
-            match e.stage {
-                Stage::Anticipation => {
-                    let dur = tuning.anticipation.max(0.01);
-                    let need = (1.0 - e.stage_u) * dur;
-                    if rem + 1e-6 < need {
-                        e.stage_u = (e.stage_u + rem / dur).min(1.0);
-                        break;
-                    }
-                    rem = (rem - need).max(0.0);
-                    e.stage = Stage::Lunge;
-                    e.stage_u = 0.0;
-                }
-                Stage::Lunge => {
-                    let dur = tuning.lunge.max(0.01);
-                    let need = (1.0 - e.stage_u) * dur;
-                    if rem + 1e-6 < need {
-                        e.stage_u = (e.stage_u + rem / dur).min(1.0);
-                        break;
-                    }
-                    rem = (rem - need).max(0.0);
-                    e.stage = Stage::Hitstop;
-                    e.stage_u = 0.0;
-                    if !e.impact_fired {
-                        e.impact_fired = true;
-                        let any_survived = !e.outcome.fell[0] || !e.outcome.fell[1];
-                        cues.push(Cue::Impact {
-                            survived: any_survived,
-                        });
-                    }
-                    // If dt landed exactly on contact, keep Hitstop visible on this frame.
-                    if rem <= 1e-6 {
-                        break;
-                    }
-                }
-                Stage::Hitstop => {
-                    if hitstop <= 0.0001 {
-                        e.stage = Stage::Post;
-                        e.stage_u = 0.0;
-                        if !e.death_fired && (e.outcome.fell[0] || e.outcome.fell[1]) {
-                            e.death_fired = true;
-                            cues.push(Cue::Death {
-                                double: e.outcome.fell[0] && e.outcome.fell[1],
-                            });
-                        }
-                        if rem <= 1e-6 {
-                            break;
-                        }
-                        continue;
-                    }
-                    let need = (1.0 - e.stage_u) * hitstop;
-                    let step = rem.min(need);
-                    e.stage_u = (e.stage_u + step / hitstop).min(1.0);
-                    e.ring_u = (e.ring_u + step / ring_dur).min(1.0);
-                    e.dmg_u = (e.dmg_u + step / dmg_dur).min(1.0);
-                    e.hp_punch_u = (e.hp_punch_u + step / punch_dur).min(1.0);
-                    rem = (rem - step).max(0.0);
-                    if e.stage_u >= 1.0 - 1e-6 {
-                        e.stage = Stage::Post;
-                        e.stage_u = 0.0;
-                        if !e.death_fired && (e.outcome.fell[0] || e.outcome.fell[1]) {
-                            e.death_fired = true;
-                            cues.push(Cue::Death {
-                                double: e.outcome.fell[0] && e.outcome.fell[1],
-                            });
-                        }
-                        if rem <= 1e-6 {
-                            break;
-                        }
-                    } else {
-                        break;
-                    }
-                }
-                Stage::Post => {
-                    let any_fell = e.outcome.fell[0] || e.outcome.fell[1];
-                    let any_survived = !e.outcome.fell[0] || !e.outcome.fell[1];
-                    let has_advance = e.outcome.stepped_up[0] || e.outcome.stepped_up[1];
-
-                    e.flash_u = (e.flash_u + rem / flash_dur).min(1.0);
-                    e.ring_u = (e.ring_u + rem / ring_dur).min(1.0);
-                    e.dmg_u = (e.dmg_u + rem / dmg_dur).min(1.0);
-                    e.hp_punch_u = (e.hp_punch_u + rem / punch_dur).min(1.0);
-
-                    if any_survived {
-                        let recoil_dur = tuning.recoil.max(0.05);
-                        e.recoil_u = (e.recoil_u + rem / recoil_dur).min(1.0);
-                        let one_survivor = e.outcome.fell[0] != e.outcome.fell[1];
-                        if !e.survive_fired && one_survivor && e.recoil_u >= 0.62 {
-                            e.survive_fired = true;
-                            cues.push(Cue::Survive);
-                        }
-                    } else {
-                        e.recoil_u = 1.0;
-                    }
-
-                    if any_fell {
-                        let death_dur = tuning.death.max(0.05);
-                        let prev_death = e.death_u;
-                        e.death_u = (e.death_u + rem / death_dur).min(1.0);
-                        if has_advance {
-                            if e.death_u >= 0.75 {
-                                let adv_dt = if prev_death >= 0.75 {
-                                    rem
-                                } else {
-                                    (rem - (0.75 - prev_death) * death_dur).max(0.0)
-                                };
-                                if !e.advance_fired {
-                                    e.advance_fired = true;
-                                    cues.push(Cue::StepUp);
-                                }
-                                let adv_dur = tuning.advance.max(0.05);
-                                e.advance_u = (e.advance_u + adv_dt / adv_dur).min(1.0);
-                            }
-                        } else {
-                            e.advance_u = 1.0;
-                        }
-                    } else {
-                        e.death_u = 1.0;
-                        e.advance_u = 1.0;
-                    }
-
-                    if e.recoil_u >= 1.0
-                        && e.death_u >= 1.0
-                        && e.advance_u >= 1.0
-                        && e.flash_u >= 1.0
-                        && e.ring_u >= 1.0
-                        && e.dmg_u >= 1.0
-                        && e.hp_punch_u >= 1.0
-                    {
-                        e.stage = Stage::Settled;
-                        self.loop_wait = 0.0;
-                    }
-                    break;
-                }
-                Stage::Settled => break,
+        let mut remaining = dt * self.speed;
+        while remaining > 0. {
+            let prev = self.exchange.as_ref().unwrap();
+            let elapsed = prev.elapsed(t) + remaining;
+            let duration = t.duration(&prev.outcome);
+            let next = Exchange::sample(prev.outcome, elapsed, t);
+            next.cues_since(prev, &mut cues);
+            self.exchange = Some(next);
+            if elapsed < duration || self.index + 1 == self.rounds.len() {
+                break;
             }
+            self.wait += elapsed - duration;
+            if self.wait < INTERVAL {
+                break;
+            }
+            remaining = self.wait - INTERVAL;
+            self.wait = 0.;
+            self.index += 1;
+            self.exchange = Some(Exchange::sample(self.rounds[self.index].outcome, 0., t));
+            cues.push(Cue::Windup);
         }
         cues
+    }
+
+    pub fn position(&self, t: &StrikeTuning) -> (f32, f32) {
+        let mut time = 0.;
+        let mut total = 0.;
+        for (i, round) in self.rounds.iter().enumerate() {
+            if i == self.index {
+                time = total + self.exchange.as_ref().unwrap().elapsed(t);
+                if i + 1 < self.rounds.len() {
+                    time += self.wait;
+                }
+            }
+            total += t.duration(&round.outcome);
+            if i + 1 < self.rounds.len() {
+                total += INTERVAL;
+            }
+        }
+        (time, total)
+    }
+
+    pub fn seek(&mut self, fraction: f32, t: &StrikeTuning, counts: [usize; 2]) {
+        if self.rounds.is_empty() {
+            self.prepare(counts);
+        }
+        self.paused = true;
+        let total: f32 = self
+            .rounds
+            .iter()
+            .map(|r| t.duration(&r.outcome))
+            .sum::<f32>()
+            + INTERVAL * (self.rounds.len() - 1) as f32;
+        let mut time = fraction.clamp(0., 1.) * total;
+        for (i, round) in self.rounds.iter().enumerate() {
+            let duration = t.duration(&round.outcome);
+            let last = i + 1 == self.rounds.len();
+            if last || time < duration + INTERVAL {
+                self.index = i;
+                self.wait = if last { 0. } else { (time - duration).max(0.) };
+                if last && fraction >= 1. {
+                    time = duration;
+                }
+                self.exchange = Some(Exchange::sample(round.outcome, time, t));
+                break;
+            }
+            time -= duration + INTERVAL;
+        }
     }
 
     pub fn visible(&self, _tuning: &StrikeTuning) -> Pair {
         match &self.exchange {
             Some(e) if e.contacted() => e.outcome.after,
-            _ => self.initial,
+            Some(e) => e.outcome.before,
+            None => self.teams.map(|team| team[0].stats),
         }
     }
 
-    pub fn title(&self, tuning: &StrikeTuning) -> String {
-        match &self.exchange {
-            None => String::new(),
-            Some(_) if self.running(tuning) => String::new(),
-            Some(e) => {
-                let stepped = e.outcome.stepped_up;
-                match e.outcome.after.map(|c| c.health) {
-                    [0, 0] if stepped[0] && stepped[1] => "Both fall · next pair steps up".into(),
-                    [0, 0] if stepped[0] || stepped[1] => {
-                        "Both fall · next reserve steps up".into()
-                    }
-                    [0, 0] => "Both fall".into(),
-                    [hp, 0] if stepped[1] => {
-                        format!("Left survives on {hp} HP · next opponent steps up")
-                    }
-                    [hp, 0] => format!("Left survives on {hp} HP"),
-                    [0, hp] if stepped[0] => {
-                        format!("Right survives on {hp} HP · next opponent steps up")
-                    }
-                    [0, hp] => format!("Right survives on {hp} HP"),
-                    _ => "Both survive".into(),
-                }
-            }
+    pub fn title(&self, _tuning: &StrikeTuning) -> String {
+        let Some(e) = self.exchange.as_ref().filter(|e| e.stage == Stage::Settled) else {
+            return String::new();
+        };
+        match e.outcome.after.map(|c| c.health) {
+            [0, 0] if self.index + 1 < self.rounds.len() => "Both fall".into(),
+            [0, 0] if e.outcome.stepped_up[0] => "Left wins".into(),
+            [0, 0] if e.outcome.stepped_up[1] => "Right wins".into(),
+            [0, 0] => "Both fall · Draw".into(),
+            [hp, 0] => format!("Left survives on {hp} HP"),
+            [0, hp] => format!("Right survives on {hp} HP"),
+            _ => String::new(),
         }
     }
 
@@ -903,15 +939,118 @@ mod tests {
     use super::*;
 
     #[test]
+    fn opening_and_reset_match_the_accepted_strike() {
+        let mut t = StrikeTuning::default();
+        assert_eq!(
+            [
+                t.weight,
+                t.anticipation,
+                t.lunge,
+                t.hitstop,
+                t.recoil,
+                t.death,
+                t.advance,
+                t.volume
+            ],
+            [1.45, 0.30, 0.12, 0.20, 0.10, 0.50, 0.10, 0.75]
+        );
+        assert_eq!(
+            [t.lunge_ease, t.recoil_ease, t.advance_ease],
+            [Ease::ExpoIn, Ease::ExpoOut, Ease::CubicInOut]
+        );
+        assert!(t.loop_replay && !t.muted);
+        let mut duel = Duel::default();
+        assert!(duel.advance(12., &t, [1, 1]).is_empty());
+        assert_eq!(duel.phase(&t), Phase::Ready);
+        t.muted = true;
+        t.volume = 0.25;
+        t.loop_replay = false;
+        t.open = true;
+        let expected = t;
+        t.apply_preset(StrikePreset::Heavy);
+        t.apply_strike(StrikeTuning::default());
+        assert_eq!(t, expected);
+    }
+
+    #[test]
+    fn silent_seeking_restores_fronts_stats_and_cue_boundaries() {
+        let t = StrikeTuning::default();
+        let mut d = Duel::default();
+        let counts = [1, 2];
+        d.apply(Action::Boost, counts, &t);
+        d.replay_now(counts);
+        let total = d.position(&t).1;
+        let second = t.duration(&d.rounds[0].outcome) + INTERVAL;
+        for (start, hp, after, rank) in [
+            (0., [4, 3], [1, 0], 0),
+            (second, [1, 3], [0, 0], 1),
+            (0., [4, 3], [1, 0], 0),
+        ] {
+            for delta in [0.01, -0.01] {
+                d.seek((start + t.contact_time() + delta) / total, &t, counts);
+                assert_eq!(d.front(1), rank);
+                assert_eq!(
+                    d.visible(&t).map(|c| c.health),
+                    if delta < 0. { hp } else { after }
+                );
+                let position = d.position(&t);
+                assert!(d.advance(5., &t, counts).is_empty());
+                assert_eq!(d.position(&t), position);
+                d.paused = false;
+                assert_eq!(
+                    d.advance(0.02, &t, counts)
+                        .iter()
+                        .filter(|c| matches!(c, Cue::Impact { .. }))
+                        .count(),
+                    usize::from(delta < 0.)
+                );
+            }
+        }
+        d.seek(1., &t, counts);
+        assert_eq!(d.title(&t), "Both fall · Draw");
+        d.reset_preview();
+        d.teams[0][0].stats.health = 3;
+        d.replay_now(counts);
+        d.advance(3., &t, counts);
+        assert_eq!(d.title(&t), "Right wins");
+    }
+
+    #[test]
+    fn loop_repeats_only_after_last_hit_and_verdict_at_every_speed() {
+        let t = StrikeTuning::default();
+        for speed in [0.25, 0.5, 1., 2.] {
+            let mut d = Duel { speed, ..default() };
+            d.teams[0][0].stats.health = 4;
+            d.replay_now([1, 2]);
+            let mut hits = 0;
+            for _ in 0..1500 {
+                let cues = d.advance(0.01, &t, [1, 2]);
+                hits += cues
+                    .iter()
+                    .filter(|c| matches!(c, Cue::Impact { .. }))
+                    .count();
+                if !d.running(&t) {
+                    break;
+                }
+            }
+            assert_eq!(hits, 2);
+            assert_eq!(d.title(&t), "Both fall · Draw");
+            assert!(d.advance(1.5, &t, [1, 2]).is_empty());
+            assert_eq!(d.advance(0.2, &t, [1, 2]), [Cue::Windup]);
+            assert_eq!(d.visible(&t).map(|c| c.health), [4, 3]);
+        }
+    }
+
+    #[test]
     fn both_stats_update_at_contact_and_replay_starts_fresh() {
         let tuning = StrikeTuning::default();
         let mut duel = Duel::default();
         assert_eq!(duel.apply(Action::Play, [1, 1], &tuning), Some(Cue::Windup));
         let half = tuning.contact_time() * 0.5;
         duel.advance(half, &tuning, [1, 1]);
-        assert_eq!(duel.visible(&tuning), duel.initial);
+        assert_eq!(duel.visible(&tuning), opening().map(|team| team[0].stats));
         duel.apply(Action::Boost, [1, 1], &tuning);
-        assert!(!duel.boosted());
+        assert_eq!(duel.visible(&tuning).map(|c| c.health), [3, 3]);
         let cues = duel.advance(tuning.contact_time() - half + 0.001, &tuning, [1, 1]);
         assert!(cues.contains(&Cue::Impact { survived: false }));
         assert_eq!(duel.visible(&tuning).map(|c| c.health), [0, 0]);
@@ -940,7 +1079,7 @@ mod tests {
             duel.apply(Action::Swap, [1, 1], &tuning);
         }
         duel.apply(Action::Equal, [1, 1], &tuning);
-        assert_eq!(duel.visible(&tuning), Duel::default().initial);
+        assert_eq!(duel.visible(&tuning), opening().map(|team| team[0].stats));
     }
 
     #[test]
@@ -952,9 +1091,9 @@ mod tests {
                     let mut tuning = StrikeTuning::from_preset(preset);
                     let mut duel = Duel::default();
                     if boost {
-                        duel.apply(Action::Boost, [2, 4], &tuning);
+                        duel.apply(Action::Boost, [1, 1], &tuning);
                     }
-                    duel.apply(Action::Play, [2, 4], &tuning);
+                    duel.apply(Action::Play, [1, 1], &tuning);
                     let mut t = 0.0;
                     while duel.running(&tuning) && t < 15.0 {
                         // Mutate timing, weight, and easing live mid-strike.
@@ -963,10 +1102,52 @@ mod tests {
                             tuning.hitstop = 0.22;
                             tuning.recoil_ease = Ease::BackOut;
                         }
-                        duel.advance(dt, &tuning, [2, 4]);
+                        duel.advance(dt, &tuning, [1, 1]);
                         t += dt;
                     }
                     assert_eq!(duel.visible(&tuning).map(|c| c.health), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn all_lineups_play_identically_across_live_edits_and_frame_rates() {
+        for left in 1..=CAPACITY {
+            for right in 1..=CAPACITY {
+                let counts = [left, right];
+                let rounds = battle(&opening(), counts);
+                for dt in [1. / 120., 1. / 12., 10.] {
+                    let mut d = Duel::default();
+                    let mut t = StrikeTuning::from_preset(StrikePreset::Heavy);
+                    d.replay_now(counts);
+                    let mut hits = 0;
+                    let mut steps = 0;
+                    for frame in 0..5000 {
+                        if !d.running(&t) {
+                            break;
+                        }
+                        if frame % 17 == 0 {
+                            t.apply_preset(StrikePreset::ALL[(frame / 17) % 3]);
+                        }
+                        for cue in d.advance(dt, &t, counts) {
+                            match cue {
+                                Cue::Impact { .. } => hits += 1,
+                                Cue::StepUp => steps += 1,
+                                _ => {}
+                            }
+                        }
+                    }
+                    assert!(!d.running(&t));
+                    assert_eq!(hits, rounds.len());
+                    assert_eq!(
+                        steps,
+                        rounds
+                            .iter()
+                            .filter(|r| r.outcome.stepped_up.contains(&true))
+                            .count()
+                    );
+                    assert_eq!(d.visible(&t), rounds.last().unwrap().outcome.after);
                 }
             }
         }
@@ -982,7 +1163,7 @@ mod tests {
         if let Some(c) = duel.apply(Action::Play, [2, 4], &tuning) {
             cues.push(c);
         }
-        for _ in 0..200 {
+        for _ in 0..120 {
             cues.extend(duel.advance(0.01, &tuning, [2, 4]));
         }
         assert!(cues.contains(&Cue::Windup));
@@ -1001,7 +1182,7 @@ mod tests {
         if let Some(c) = eq.apply(Action::Play, [2, 4], &tuning) {
             eq_cues.push(c);
         }
-        for _ in 0..200 {
+        for _ in 0..120 {
             eq_cues.extend(eq.advance(0.01, &tuning, [2, 4]));
         }
         assert!(eq_cues.contains(&Cue::Death { double: true }));
@@ -1079,7 +1260,7 @@ mod tests {
         let mut d2 = Duel::default();
         d2.apply(Action::Boost, [2, 4], &t2);
         d2.replay_now([2, 4]);
-        for _ in 0..200 {
+        for _ in 0..75 {
             d2.advance(0.01, &t2, [2, 4]);
         }
         assert_eq!(d2.phase(&t2), Phase::Settled);
@@ -1135,14 +1316,14 @@ mod tests {
         let mut tuning = StrikeTuning::from_preset(StrikePreset::Crisp);
         tuning.loop_replay = true;
         let mut duel = Duel::default();
-        duel.apply(Action::Boost, [2, 4], &tuning);
+        duel.apply(Action::Boost, [1, 1], &tuning);
         let mut cues = vec![];
-        if let Some(c) = duel.replay_now([2, 4]) {
+        if let Some(c) = duel.replay_now([1, 1]) {
             cues.push(c);
         }
         let mut seen_contact = false;
         let mut loops_started = 1;
-        for step in 0..350 {
+        for step in 0..600 {
             if step == 15 {
                 tuning.anticipation = 0.45;
             }
@@ -1154,7 +1335,7 @@ mod tests {
                 tuning.death = 0.50;
                 tuning.advance = 0.20;
             }
-            let emitted = duel.advance(0.01, &tuning, [2, 4]);
+            let emitted = duel.advance(0.01, &tuning, [1, 1]);
             if emitted.contains(&Cue::Windup) {
                 loops_started += 1;
                 seen_contact = false;
@@ -1185,6 +1366,7 @@ mod tests {
             recoil: 0.10,
             death: 0.12,
             advance: 0.10,
+            loop_replay: false,
             ..StrikeTuning::default()
         };
         let configs = [
@@ -1204,7 +1386,7 @@ mod tests {
                         duel.apply(Action::Swap, counts, &tuning);
                     }
                     duel.replay_now(counts);
-                    for _ in 0..400 {
+                    for _ in 0..1500 {
                         duel.advance(0.01, &tuning, counts);
                     }
                     assert_eq!(

@@ -1,0 +1,536 @@
+//! Battle controls and portable setups. An opaque-origin preview has no storage.
+use crate::{
+    audio::AudioEngine,
+    duel::{CAPACITY, Teams, opening},
+    field::Field,
+    lab::Lab,
+    playback::{ADVANCE_EASES, Action, Duel, LUNGE_EASES, RECOIL_EASES, StrikeTuning},
+};
+use bevy::prelude::{Resource, Vec2};
+use bevy_egui::egui::{self, Align2, Button, Color32, RichText, Ui, pos2, vec2};
+
+const MINT: Color32 = Color32::from_rgb(112, 226, 207);
+const DIM: Color32 = Color32::from_rgb(158, 174, 192);
+const POWER: Color32 = Color32::from_rgb(255, 216, 65);
+const HEALTH: Color32 = Color32::from_rgb(255, 81, 93);
+const SPEEDS: [f32; 4] = [1., 2., 0.25, 0.5];
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Setup {
+    teams: Teams,
+    counts: [usize; 2],
+    tuning: StrikeTuning,
+    speed: f32,
+}
+
+impl Setup {
+    fn capture(d: &Duel, t: &StrikeTuning, counts: [usize; 2]) -> Self {
+        Self {
+            teams: d.teams,
+            counts,
+            tuning: StrikeTuning { open: false, ..*t },
+            speed: d.speed,
+        }
+    }
+
+    fn decode(text: &str) -> Option<Self> {
+        let setup: Self = serde_json::from_str(text).ok()?;
+        let t = setup.tuning;
+        for team in setup.teams {
+            let mut ids = team.map(|unit| unit.art);
+            ids.sort_unstable();
+            if ids != [0, 1, 2, 3, 4]
+                || team.iter().any(|u| {
+                    !(1..=9).contains(&u.stats.power) || !(1..=9).contains(&u.stats.health)
+                })
+            {
+                return None;
+            }
+        }
+        (setup.counts.iter().all(|n| (1..=CAPACITY).contains(n))
+            && SPEEDS.contains(&setup.speed)
+            && (0.30..=2.20).contains(&t.weight)
+            && (0.04..=0.60).contains(&t.anticipation)
+            && (0.05..=0.50).contains(&t.lunge)
+            && (0.0..=0.30).contains(&t.hitstop)
+            && (0.10..=0.80).contains(&t.recoil)
+            && (0.12..=0.90).contains(&t.death)
+            && (0.10..=0.80).contains(&t.advance)
+            && (0.0..=1.0).contains(&t.volume)
+            && LUNGE_EASES.contains(&t.lunge_ease)
+            && RECOIL_EASES.contains(&t.recoil_ease)
+            && ADVANCE_EASES.contains(&t.advance_ease))
+        .then_some(setup)
+    }
+
+    fn restore(&self, d: &mut Duel, t: &mut StrikeTuning, counts: &mut [usize; 2]) {
+        d.reset_preview();
+        d.teams = self.teams;
+        d.speed = self.speed;
+        *t = self.tuning;
+        *counts = self.counts;
+    }
+}
+
+#[derive(Resource, Default)]
+pub struct Sandbox {
+    pub edit: bool,
+    hidden: bool,
+    slots: [Option<Setup>; 3],
+    slot: usize,
+    code: String,
+    message: String,
+}
+
+fn button(ui: &mut Ui, label: &str, width: f32, selected: bool) -> bool {
+    ui.add_sized(
+        [width, 32.],
+        Button::new(RichText::new(label).size(14.)).selected(selected),
+    )
+    .clicked()
+}
+
+fn stepper(ui: &mut Ui, value: &mut u16, color: Color32) {
+    if ui
+        .add_enabled(*value > 1, Button::new("−").min_size(vec2(22., 25.)))
+        .clicked()
+    {
+        *value -= 1;
+    }
+    ui.label(
+        RichText::new(value.to_string())
+            .size(15.)
+            .strong()
+            .color(color),
+    );
+    if ui
+        .add_enabled(*value < 9, Button::new("+").min_size(vec2(22., 25.)))
+        .clicked()
+    {
+        *value += 1;
+    }
+}
+
+impl Sandbox {
+    pub fn controls(
+        &mut self,
+        ctx: &egui::Context,
+        d: &mut Duel,
+        t: &mut StrikeTuning,
+        counts: &mut [usize; 2],
+        audio: &mut AudioEngine,
+        lab: &mut Lab,
+    ) {
+        let screen = ctx.content_rect();
+        let size = Vec2::new(screen.width(), screen.height());
+        let keys = |key| !ctx.wants_keyboard_input() && ctx.input(|i| i.key_pressed(key));
+        if keys(egui::Key::H) {
+            self.hidden = !self.hidden;
+        }
+        if keys(egui::Key::M) {
+            t.muted = !t.muted;
+            if t.muted {
+                audio.stop_all();
+            }
+        }
+        let mut replay = keys(egui::Key::Space);
+        if self.hidden {
+            self.edit = false;
+            t.open = false;
+            egui::Area::new("recover".into())
+                .anchor(Align2::RIGHT_TOP, [-10., 10.])
+                .show(ctx, |ui| {
+                    if button(ui, "Show", 60., false) {
+                        self.hidden = false;
+                    }
+                });
+        } else {
+            let stage = Field::stage_size(size, t.open || self.edit);
+            let narrow = stage.x < 545.;
+            egui::Area::new("teams".into())
+                .anchor(Align2::LEFT_TOP, [10., 10.])
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.;
+                        for pair in [[1, 1], [1, 2], [2, 4], [5, 5]] {
+                            let label = format!("{}v{}", pair[0], pair[1]);
+                            if button(ui, &label, 42., *counts == pair) {
+                                *counts = pair;
+                                d.reset_preview();
+                                audio.stop_all();
+                            }
+                        }
+                        if button(ui, "Edit", 54., self.edit) {
+                            self.edit = !self.edit;
+                            t.open = false;
+                            if self.edit {
+                                d.reset_preview();
+                                audio.stop_all();
+                            }
+                        }
+                    });
+                });
+            egui::Area::new("tools".into())
+                .anchor(
+                    Align2::RIGHT_TOP,
+                    [stage.x - size.x - 10., if narrow { 47. } else { 10. }],
+                )
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.;
+                        if button(ui, "Hide", 48., false) {
+                            self.hidden = true;
+                            self.edit = false;
+                            t.open = false;
+                        }
+                        let tip = if audio.unlocked() {
+                            "Toggle sound (M)"
+                        } else {
+                            "Sound unlocks on first input"
+                        };
+                        if ui
+                            .add_sized(
+                                [62., 32.],
+                                Button::new(if t.muted { "Muted" } else { "Sound" }),
+                            )
+                            .on_hover_text(tip)
+                            .clicked()
+                        {
+                            t.muted = !t.muted;
+                            if t.muted {
+                                audio.stop_all();
+                            }
+                        }
+                        if button(ui, "Tune", 54., t.open) {
+                            t.open = !t.open;
+                            self.edit = false;
+                        }
+                        if ui
+                            .add_sized(
+                                [92., 32.],
+                                Button::new(RichText::new("Visual lab").color(MINT)),
+                            )
+                            .clicked()
+                        {
+                            audio.stop_all();
+                            d.reset_preview();
+                            self.edit = false;
+                            t.open = false;
+                            lab.open = true;
+                        }
+                    });
+                });
+            let compact = stage.x < 434.;
+            let width = (stage.x - 24.).min(488.);
+            egui::Area::new("transport".into())
+                .anchor(
+                    Align2::CENTER_BOTTOM,
+                    [(stage.x - size.x) * 0.5, stage.y - size.y - 10.],
+                )
+                .show(ctx, |ui| {
+                    ui.set_width(width);
+                    ui.spacing_mut().item_spacing = vec2(4., 4.);
+                    ui.horizontal(|ui| {
+                        let (time, total) = d.position(t);
+                        let fraction = if total > 0. { time / total } else { 0. };
+                        let (rect, response) = ui.allocate_exact_size(
+                            vec2(width - 80., 24.),
+                            egui::Sense::click_and_drag(),
+                        );
+                        let y = rect.center().y;
+                        let dot = pos2(rect.left() + rect.width() * fraction, y);
+                        ui.painter().line_segment(
+                            [rect.left_center(), rect.right_center()],
+                            (3., Color32::from_gray(64)),
+                        );
+                        ui.painter()
+                            .line_segment([rect.left_center(), dot], (3., MINT));
+                        ui.painter().circle_filled(
+                            dot,
+                            if response.hovered() { 7. } else { 5. },
+                            MINT,
+                        );
+                        if (response.clicked() || response.dragged())
+                            && let Some(p) = response.interact_pointer_pos()
+                        {
+                            audio.stop_all();
+                            d.seek((p.x - rect.left()) / rect.width(), t, *counts);
+                        }
+                        ui.label(
+                            RichText::new(if total == 0. {
+                                "Seek".into()
+                            } else {
+                                format!("{time:.1} / {total:.1}s")
+                            })
+                            .size(11.)
+                            .color(DIM),
+                        );
+                    });
+                    let mut choice = None;
+                    let mut presets = |ui: &mut Ui| {
+                        for (label, action) in [
+                            ("Equal", Action::Equal),
+                            ("+1 HP", Action::Boost),
+                            ("Swap", Action::Swap),
+                        ] {
+                            if button(
+                                ui,
+                                label,
+                                if compact { (width - 8.) / 3. } else { 60. },
+                                false,
+                            ) {
+                                choice = Some(action);
+                            }
+                        }
+                    };
+                    if compact {
+                        ui.horizontal(&mut presets);
+                    }
+                    ui.horizontal(|ui| {
+                        if !compact {
+                            presets(ui);
+                        }
+                        let remaining = if compact { width } else { width - 192. };
+                        let label = if d.played { "Replay" } else { "Start" };
+                        replay |= ui
+                            .add_sized(
+                                [(remaining - 8.) * 0.39, 36.],
+                                Button::new(RichText::new(label).strong().color(Color32::BLACK))
+                                    .fill(MINT),
+                            )
+                            .clicked();
+                        let pause = if d.paused { "Resume" } else { "Pause" };
+                        if ui
+                            .add_enabled(
+                                d.active(t),
+                                Button::new(pause).min_size(vec2((remaining - 8.) * 0.35, 36.)),
+                            )
+                            .clicked()
+                        {
+                            d.paused = !d.paused;
+                            if d.paused {
+                                audio.stop_all();
+                            }
+                        }
+                        if button(ui, &format!("{}×", d.speed), (remaining - 8.) * 0.26, false) {
+                            let index = SPEEDS.iter().position(|v| *v == d.speed).unwrap();
+                            d.speed = SPEEDS[(index + 1) % SPEEDS.len()];
+                        }
+                    });
+                    if let Some(action) = choice {
+                        d.reset_preview();
+                        d.apply(action, *counts, t);
+                        audio.stop_all();
+                    }
+                });
+        }
+        if replay {
+            audio.unlock();
+            audio.stop_for_replay();
+            if let Some(cue) = d.apply(Action::Play, *counts, t) {
+                audio.play(cue, t.weight, t.muted, t.volume);
+            }
+        }
+    }
+
+    pub fn editor(
+        &mut self,
+        ui: &mut Ui,
+        d: &mut Duel,
+        t: &mut StrikeTuning,
+        counts: &mut [usize; 2],
+        audio: &mut AudioEngine,
+    ) {
+        ui.spacing_mut().item_spacing = vec2(4., 5.);
+        ui.horizontal(|ui| {
+            ui.strong(RichText::new("Battle setup").color(MINT).size(16.));
+            if ui.button("Reset teams").clicked() {
+                d.teams = opening();
+                *counts = [1, 1];
+                d.reset_preview();
+                audio.stop_all();
+            }
+            if ui.button("Done").clicked() {
+                self.edit = false;
+            }
+        });
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let previous = (d.teams, *counts);
+                ui.horizontal(|ui| {
+                    ui.label("Front first");
+                    ui.colored_label(POWER, "Power");
+                    ui.colored_label(HEALTH, "Health");
+                    ui.label("Move");
+                });
+                for (side, count) in counts.iter_mut().enumerate() {
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.add_sized([48., 28.], egui::Label::new(["Left", "Right"][side]));
+                        for n in 1..=CAPACITY {
+                            if button(ui, &n.to_string(), 32., *count == n) {
+                                *count = n;
+                            }
+                        }
+                    });
+                    let team = &mut d.teams[side];
+                    for rank in 0..*count {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 3.;
+                            let unit = &mut team[rank];
+                            let form = if side == 1 && unit.art > 0 {
+                                CAPACITY - unit.art
+                            } else {
+                                unit.art
+                            };
+                            ui.add_sized(
+                                [48., 26.],
+                                egui::Label::new(["Lab", "Bloom", "Shards", "Ember", "Rays"][form]),
+                            );
+                            stepper(ui, &mut unit.stats.power, POWER);
+                            ui.add_space(4.);
+                            stepper(ui, &mut unit.stats.health, HEALTH);
+                            if ui
+                                .add_enabled(rank > 0, Button::new("Up").min_size(vec2(26., 26.)))
+                                .clicked()
+                            {
+                                team.swap(rank, rank - 1);
+                            }
+                            if ui
+                                .add_enabled(
+                                    rank + 1 < *count,
+                                    Button::new("Down").min_size(vec2(36., 26.)),
+                                )
+                                .clicked()
+                            {
+                                team.swap(rank, rank + 1);
+                            }
+                        });
+                    }
+                }
+                if previous != (d.teams, *counts) {
+                    d.reset_preview();
+                    audio.stop_all();
+                    self.message.clear();
+                }
+                ui.separator();
+                ui.colored_label(MINT, "Saved battles · this session");
+                ui.horizontal(|ui| {
+                    for i in 0..self.slots.len() {
+                        let label = if self.slots[i].is_some() {
+                            format!("{} •", i + 1)
+                        } else {
+                            (i + 1).to_string()
+                        };
+                        if button(ui, &label, 36., self.slot == i) {
+                            self.slot = i;
+                            self.message.clear();
+                        }
+                    }
+                    if button(ui, "Save", 54., false) {
+                        let setup = Setup::capture(d, t, *counts);
+                        self.code = serde_json::to_string(&setup).unwrap();
+                        self.slots[self.slot] = Some(setup);
+                        self.message = format!("Saved in slot {}", self.slot + 1);
+                    }
+                    if ui
+                        .add_enabled(
+                            self.slots[self.slot].is_some(),
+                            Button::new("Load").min_size(vec2(54., 32.)),
+                        )
+                        .clicked()
+                    {
+                        let setup = self.slots[self.slot].as_ref().unwrap();
+                        setup.restore(d, t, counts);
+                        self.code = serde_json::to_string(setup).unwrap();
+                        audio.stop_all();
+                        self.message = format!("Loaded slot {}", self.slot + 1);
+                    }
+                });
+                ui.label("Save, then copy this code to keep it.");
+                ui.horizontal(|ui| {
+                    let output = egui::TextEdit::singleline(&mut self.code)
+                        .desired_width(174.)
+                        .hint_text("Paste setup code")
+                        .show(ui);
+                    #[cfg(target_arch = "wasm32")]
+                    if output.response.has_focus() {
+                        let selection = output
+                            .cursor_range
+                            .map(|c| c.as_sorted_char_range())
+                            .unwrap_or_default();
+                        crate::lab::web_selection(
+                            &self
+                                .code
+                                .chars()
+                                .skip(selection.start)
+                                .take(selection.len())
+                                .collect::<String>(),
+                        );
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    if output.response.lost_focus() {
+                        crate::lab::web_selection("");
+                    }
+                    if output.response.changed() {
+                        self.message.clear();
+                    }
+                    if ui.button("Import").clicked() {
+                        if let Some(setup) = Setup::decode(&self.code) {
+                            setup.restore(d, t, counts);
+                            audio.stop_all();
+                            self.message = "Imported battle".into();
+                        } else {
+                            self.message = "Invalid setup code".into();
+                        }
+                    }
+                });
+                ui.colored_label(DIM, &self.message);
+            });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn setup_round_trip_restores_team_order_tuning_and_options_at_rest() {
+        let mut d = Duel::default();
+        d.teams[0].swap(0, 3);
+        d.teams[1][1].stats.power = 9;
+        d.speed = 0.25;
+        let mut t = StrikeTuning {
+            weight: 2.1,
+            muted: true,
+            loop_replay: false,
+            volume: 0.4,
+            ..StrikeTuning::default()
+        };
+        let mut counts = [5, 2];
+        d.replay_now(counts);
+        d.advance(3., &t, counts);
+        let setup = Setup::capture(&d, &t, counts);
+        let code = serde_json::to_string(&setup).unwrap();
+        let restored = Setup::decode(&code).unwrap();
+        t = StrikeTuning::default();
+        counts = [1, 1];
+        d.teams = opening();
+        restored.restore(&mut d, &mut t, &mut counts);
+        assert_eq!(Setup::capture(&d, &t, counts), setup);
+        assert!(!d.active(&t));
+        assert_eq!(d.front(0), 0);
+        assert_eq!(d.visible(&t)[0], opening()[0][3].stats);
+        let invalid =
+            |bad: &Setup| assert!(Setup::decode(&serde_json::to_string(bad).unwrap()).is_none());
+        let mut bad = setup.clone();
+        bad.teams[0][0].stats.power = 0;
+        invalid(&bad);
+        invalid(&Setup {
+            counts: [0, 1],
+            ..setup.clone()
+        });
+        invalid(&Setup { speed: 0., ..setup });
+        assert!(Setup::decode("bad").is_none());
+    }
+}
