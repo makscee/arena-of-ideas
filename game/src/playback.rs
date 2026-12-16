@@ -937,6 +937,7 @@ impl Duel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::duel::CAPACITY;
 
     #[test]
     fn opening_and_reset_match_the_accepted_strike() {
