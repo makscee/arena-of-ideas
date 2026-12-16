@@ -34,8 +34,31 @@ then Jelly and a reserve. Check that you can tell which numbers belong to
 each unit. The nearest two opponents on a single line are the front pair.
 In two rows, look for the rightmost unit above and the leftmost below.
 Only those two exchange hits in this preview. They meet at screen centre
-even in 1v5. Their numbers travel with them. **Visual lab** edits the front pair
+even in 1v5. Their numbers travel with them, and when a front unit falls its
+next reserve steps up into the front slot. **Visual lab** edits the front pair
 and **Duel** returns to the selected lineup.
+
+## Tune the strike
+
+Open **Tune** at the top right (beside **Visual lab**) or toggle audio with
+**Sound** (**M**). Audio unlocks on your first click or key press on both
+desktop and web.
+
+### Short comparison recipe
+
+1. Switch to **2v4** at the top left, choose **Equal**, and press **Start** (or
+   **Space**). Watch both fronts coil, accelerate into exact centre contact,
+   hold on hitstop with simultaneous `-3` damage and audio, dissolve together,
+   and let both **#2** reserves step up.
+2. Choose **+1 HP** and press **Replay**. Notice the difference: Left holds on
+   at **1 HP** with a settle pulse while Right falls and Right's **#2** steps up
+   to face the 1 HP survivor. Choose **Swap** and **Replay** to mirror it.
+3. Open **Tune**, enable **Loop**, and compare **Crisp**, **Heavy** and
+   **Snappy** while the strike replays. Drag **Weight**, **Hitstop**,
+   **Anticipation** or **Lunge**, and flip **Lunge ease** (`Quad in` → `Expo in`
+   → `Back in`) or **Recoil ease** (`Expo out` → `Back out`) mid-replay. Press
+   **Replay now** or **Space** at any instant to restart the same moment.
+   Combat outcomes stay identical across every timing, easing and weight change.
 
 ## Try the visual lab
 
@@ -182,8 +205,8 @@ For a cold load, disable the browser cache and record a reload with screenshots
 in the Performance panel. Measure navigation to the first frame with both
 creatures and the controls. Check the console for shader errors. Record several
 replays and inspect frame intervals around contact. Look for an obvious
-simultaneous hit and a clear difference when only one health point changes.
-The motion is a first pass. Strike tuning and sound come later.
+simultaneous hit, audio after user input, a clear difference when only one
+health point changes, and the next opponent stepping up cleanly.
 
 The game in `game/` resolves both hits in `duel.rs` before playback starts.
 The root package contains the independent Portrait Forge, portrait sheet and

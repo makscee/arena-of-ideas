@@ -544,14 +544,21 @@ pub fn editor(
     mut contexts: EguiContexts,
     mut lab: ResMut<Lab>,
     mut duel: ResMut<Duel>,
+    mut tuning: ResMut<crate::playback::StrikeTuning>,
 ) -> bevy::prelude::Result {
     let ctx = contexts.ctx_mut()?;
     if !lab.paused || !lab.open {
         lab.clock += ctx.input(|i| i.stable_dt);
     }
     if !lab.open {
+        let screen_w = ctx.content_rect().width();
+        let offset_x = if tuning.open && screen_w >= crate::field::TUNE_WIDE {
+            -(12. + crate::field::TUNE_PANEL)
+        } else {
+            -12.
+        };
         egui::Area::new("launch".into())
-            .anchor(egui::Align2::RIGHT_TOP, [-12., 12.])
+            .anchor(egui::Align2::RIGHT_TOP, [offset_x, 12.])
             .show(ctx, |ui| {
                 if ui
                     .add_sized(
@@ -559,9 +566,10 @@ pub fn editor(
                         egui::Button::new(RichText::new("Visual lab").color(MINT)),
                     )
                     .clicked()
-                    && !duel.running()
+                    && !duel.running(&tuning)
                 {
                     duel.reset_preview();
+                    tuning.open = false;
                     lab.open = true;
                 }
             });

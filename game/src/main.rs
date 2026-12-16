@@ -1,3 +1,4 @@
+mod audio;
 mod duel;
 mod expression;
 mod field;
@@ -5,6 +6,7 @@ mod keyboard;
 mod lab;
 mod playback;
 
+use audio::AudioEngine;
 use bevy::{
     prelude::*,
     render::render_resource::AsBindGroup,
@@ -14,7 +16,7 @@ use bevy::{
 use bevy_egui::{EguiPlugin, EguiPrimaryContextPass};
 use field::{Body, CAPACITY, Field, Lineup};
 use lab::Lab;
-use playback::{Action, Duel};
+use playback::{Action, Duel, StrikeTuning};
 
 const SHADER: Handle<Shader> = bevy::asset::uuid_handle!("bf8b197e-55e2-4893-9eb3-cc80b7253db6");
 
@@ -22,6 +24,8 @@ fn main() {
     let mut app = App::new();
     app.insert_resource(ClearColor(Color::BLACK))
         .init_resource::<Duel>()
+        .init_resource::<StrikeTuning>()
+        .init_resource::<AudioEngine>()
         .init_resource::<Lab>()
         .init_resource::<Lineup>()
         .add_plugins((
@@ -58,6 +62,8 @@ struct Spirit {
     tint_and_facing: Vec4,
     #[uniform(2)]
     focus: Vec4,
+    #[uniform(3)]
+    strike: Vec4,
     #[uniform(1)]
     knobs: [Vec4; expression::SLOTS / 4],
 }
@@ -75,19 +81,29 @@ impl Material2d for Spirit {
 #[derive(Component)]
 struct DuelUi;
 
+#[allow(clippy::too_many_arguments)]
 fn sync_shader(
     lab: Res<Lab>,
+    duel: Res<Duel>,
+    tuning: Res<StrikeTuning>,
     mut reserves: Local<String>,
     mut last: Local<Option<expression::Program>>,
     mut shaders: ResMut<Assets<Shader>>,
     mut materials: ResMut<Assets<Spirit>>,
+    bodies: Query<(&Body, &MeshMaterial2d<Spirit>)>,
 ) {
     let program = &lab.program;
-    {
-        for (_, material) in materials.iter_mut() {
+    for (body, handle) in &bodies {
+        if let Some(material) = materials.get_mut(&handle.0) {
             material.focus.x = lab.focus;
             material.focus.y = lab.clock;
             material.focus.z = lab.copy;
+            material.strike = if lab.open || body.rank > 0 {
+                Vec4::new(0., 0., 0., 1.)
+            } else {
+                let fp = duel.front_pose(body.side, &tuning);
+                Vec4::new(fp.flash, fp.dissolve, fp.survive_pulse, fp.alpha)
+            };
         }
     }
     if last.as_ref().is_none_or(|old| old.code != program.code) {
@@ -164,6 +180,7 @@ fn setup(
                 MeshMaterial2d(materials.add(Spirit {
                     tint_and_facing: Vec4::new(r, g, b, facing),
                     focus: Vec4::new(0., 0., 0., form as f32),
+                    strike: Vec4::new(0., 0., 0., 1.),
                     knobs: [Vec4::ZERO; expression::SLOTS / 4],
                 })),
             ));
@@ -174,7 +191,8 @@ fn setup(
             DuelUi,
             Node {
                 position_type: PositionType::Absolute,
-                width: percent(100),
+                left: px(0),
+                right: px(0),
                 justify_content: JustifyContent::Center,
                 bottom: percent(6),
                 column_gap: px(6),
@@ -206,32 +224,55 @@ fn setup(
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn input(
     mut duel: ResMut<Duel>,
+    mut tuning: ResMut<StrikeTuning>,
+    mut audio: ResMut<AudioEngine>,
+    lineup: Res<Lineup>,
     time: Res<Time>,
     lab: Res<Lab>,
     buttons: Query<(&Action, &Interaction), Changed<Interaction>>,
     keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
 ) {
+    if mouse.get_just_pressed().next().is_some() || keys.get_just_pressed().next().is_some() {
+        audio.unlock();
+    }
     if lab.open {
         return;
     }
-    if duel.running() {
-        duel.advance(time.delta_secs());
-        return;
+    if keys.just_pressed(KeyCode::KeyM) {
+        tuning.muted = !tuning.muted;
+    }
+    let cues = duel.advance(time.delta_secs(), &tuning, lineup.0);
+    for cue in cues {
+        audio.play(cue, tuning.weight, tuning.muted, tuning.volume);
     }
     for (action, interaction) in &buttons {
         if *interaction == Interaction::Pressed {
-            duel.apply(*action);
+            audio.unlock();
+            let cue = if *action == Action::Play {
+                duel.replay_now(lineup.0)
+            } else {
+                duel.apply(*action, lineup.0, &tuning)
+            };
+            if let Some(cue) = cue {
+                audio.play(cue, tuning.weight, tuning.muted, tuning.volume);
+            }
         }
     }
     if keys.just_pressed(KeyCode::Space) {
-        duel.apply(Action::Play);
+        audio.unlock();
+        if let Some(cue) = duel.replay_now(lineup.0) {
+            audio.play(cue, tuning.weight, tuning.muted, tuning.volume);
+        }
     }
 }
 
 fn draw(
     duel: Res<Duel>,
+    tuning: Res<StrikeTuning>,
     window: Single<&Window>,
     lab: Res<Lab>,
     lineup: Res<Lineup>,
@@ -239,51 +280,82 @@ fn draw(
 ) {
     let size = window.size();
     let field = if !lab.open {
-        Field::new(size, &lineup)
+        Field::new(Field::stage_size(size, tuning.open), &lineup)
     } else if size.x >= lab::WIDE {
         Field::lab(Vec2::new(size.x - lab::PANEL, size.y))
     } else {
         Field::lab(Vec2::new(size.x, size.y * (1. - lab::BOTTOM)))
     };
+    let w = tuning.weight.clamp(0.3, 2.2);
     for (&body, mut pose, mut visibility) in &mut bodies {
-        let Some((center, radius)) = field.pose(body, &duel) else {
+        let Some((center, radius)) = field.pose(body, &duel, &tuning) else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
         visibility.set_if_neq(Visibility::Visible);
-        pose.translation = ((center - size * 0.5) * Vec2::new(1., -1.)).extend(0.);
+        let mut visual_center = center;
+        let mut stretch = Vec2::ONE;
+        if !lab.open {
+            if body.rank == 0 {
+                let fp = duel.front_pose(body.side, &tuning);
+                stretch = fp.stretch;
+                visual_center.y += fp.jitter_y * field.radius();
+            } else {
+                let rp = duel.reserve_pose(body.side, &tuning);
+                visual_center.y -= rp.hop * field.radius() * (0.10 + 0.04 * w.min(1.8));
+            }
+        }
+        pose.translation = ((visual_center - size * 0.5) * Vec2::new(1., -1.)).extend(0.);
         // The shader quad leaves room for art outside the contact circle.
-        pose.scale = Vec3::splat(4. * radius);
+        pose.scale = Vec3::new(4. * radius * stretch.x, 4. * radius * stretch.y, 1.0);
     }
 }
 
 fn controls(
     lab: Res<Lab>,
-    mut hud: Query<&mut Visibility, With<DuelUi>>,
+    tuning: Res<StrikeTuning>,
+    window: Single<&Window>,
+    mut hud: Query<(&mut Visibility, &mut Node), With<DuelUi>>,
     duel: Res<Duel>,
     mut buttons: Query<(&Action, &Interaction, &Children, &mut BackgroundColor)>,
     mut labels: Query<(&mut Text, &mut TextColor)>,
 ) {
-    for mut v in &mut hud {
+    let size = window.size();
+    for (mut v, mut node) in &mut hud {
         v.set_if_neq(if lab.open {
             Visibility::Hidden
         } else {
             Visibility::Inherited
         });
+        if !lab.open {
+            if tuning.open && size.x >= field::TUNE_WIDE {
+                node.right = px(field::TUNE_PANEL);
+                node.bottom = percent(6);
+            } else if tuning.open {
+                node.right = px(0);
+                node.bottom = px(size.y * field::TUNE_BOTTOM + 10.);
+            } else {
+                node.right = px(0);
+                node.bottom = percent(6);
+            }
+        }
     }
     if lab.open {
         return;
     }
+    let running = duel.running(&tuning);
     for (&action, interaction, children, mut background) in &mut buttons {
         let (mut text, mut color) = labels.get_mut(children[0]).unwrap();
-        let disabled = duel.running() || (action == Action::Swap && !duel.boosted());
+        let play = action == Action::Play;
+        // Play / Replay stays enabled even while running so Maks can immediately replay
+        // the exact same moment while tuning timings, easing, or weight.
+        let disabled = (!play && running) || (action == Action::Swap && !duel.boosted());
         let selected = action
             == if duel.boosted() {
                 Action::Boost
             } else {
                 Action::Equal
             };
-        let play = action == Action::Play;
         if play && duel.played && text.0 != "Replay" {
             **text = "Replay".into();
         }
