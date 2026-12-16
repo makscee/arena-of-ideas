@@ -177,6 +177,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "arena"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+]
+
+[[package]]
 name = "arena-print-tools"
 version = "0.7.0"
 dependencies = [
