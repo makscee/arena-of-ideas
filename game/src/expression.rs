@@ -175,6 +175,9 @@ pub fn builtin(name: &str) -> Option<Builtin> {
         "ring" => ("radius, width", "0.55, 0.026"),
         "eye" => ("radius", "0.19"),
         "orb" => ("radius", "0.25"),
+        "fan" => ("copies, spread, arc, shape", "5, 0.3, 0, tentacle()"),
+        "sway" => ("bend, speed, shape", "0.12, 3.0, oval()"),
+        "finish" => ("light, shape", "0, circle()"),
         "radial" => ("copies, shape", "8, tentacle()"),
         "move" => ("x, y, shape", "0.35, 0, orb()"),
         "spin" => ("angle, shape", "0.3 * t, tentacle()"),
@@ -262,13 +265,6 @@ impl Emitter {
             }
             Expr::Call(k, a) => (k.as_str(), a),
         };
-        if let Some(def) = self.definitions.get(name) {
-            if args.len() != def.params.len() {
-                return Err(format!("{name} needs {} inputs", def.params.len()));
-            }
-            let body = substitute(&def.body, &def.params, args, &mut 1024)?;
-            return self.emit(&body, p, depth + 1);
-        }
         if let Some(spec) = builtin(name) {
             let mut missing = spec.defaults.split(", ").skip(args.len()).peekable();
             if missing.peek().is_some() {
@@ -278,6 +274,13 @@ impl Emitter {
                 }
                 return self.emit(&Expr::Call(name.into(), filled), p, depth + 1);
             }
+        }
+        if let Some(def) = self.definitions.get(name) {
+            if args.len() != def.params.len() {
+                return Err(format!("{name} needs {} inputs", def.params.len()));
+            }
+            let body = substitute(&def.body, &def.params, args, &mut 1024)?;
+            return self.emit(&body, p, depth + 1);
         }
         let index = self.copy_index();
         let mut argument = |i: usize, kind: Kind| -> Result<String> {
@@ -300,16 +303,16 @@ impl Emitter {
             ("min" | "max" | "pow", 2) => {
                 (Number, format!("{name}({}, {})", number(0)?, number(1)?))
             }
-            ("circle" | "orb", 1) => (Shape, format!("length({p}) - {}", number(0)?)),
+            ("circle" | "orb", 1) => (Shape, format!("solid(length({p}) - {})", number(0)?)),
             ("eye", 1) => (Shape, format!("iris({p},t,{})", number(0)?)),
             ("ring", 2) => (
                 Shape,
-                format!("abs(length({p})-{}) - abs({})", number(0)?, number(1)?),
+                format!("solid(abs(length({p})-{}) - abs({}))", number(0)?, number(1)?),
             ),
             ("tentacle", 3) => (
                 Shape,
                 format!(
-                    "arm({p},t,{index},{},{},{})",
+                    "solid(arm({p},t,{index},{},{},{}))",
                     number(0)?,
                     number(1)?,
                     number(2)?
@@ -317,17 +320,20 @@ impl Emitter {
             ),
             ("petal", 2) => (
                 Shape,
-                format!("leaf({p},t,{index},{},{})", number(0)?, number(1)?),
+                format!("solid(leaf({p},t,{index},{},{}))", number(0)?, number(1)?),
             ),
-            ("join", 2..=8) => {
+            ("join", 2..=8) | ("union", 2) => {
                 let mut d = argument(0, Shape)?;
                 for j in 1..args.len() {
-                    d = format!("min({d},{})", argument(j, Shape)?);
+                    d = format!("combine({d},{})", argument(j, Shape)?);
                 }
                 (Shape, d)
             }
-            ("radial", 2) => {
+            ("radial", 2) | ("fan", 4) => {
                 let copies = number(0)?;
+                let layout = if name == "fan" {
+                    Some((number(1)?, number(2)?))
+                } else { None };
                 self.serial += 1;
                 let id = self.serial;
                 // Bound nested loops even as a count changes mid-drag.
@@ -336,32 +342,28 @@ impl Emitter {
                     .last()
                     .map_or("96".to_string(), |outer| format!("budget{outer}"));
                 self.code.push_str(&format!(
-                    "    let n{id} = min({budget}, i32(clamp(floor({copies}+0.5),1.0,24.0)));\n    let budget{id} = {budget}/n{id};\n    var result{id} = 10000.0;\n    for (var idx{id} = 0; idx{id} < n{id}; idx{id}++) {{\n"));
+                    "    let n{id} = min({budget}, i32(clamp(floor({copies}+0.5),1.0,24.0)));\n    let budget{id} = {budget}/n{id};\n    var result{id} = solid(10000.0);\n    for (var idx{id} = 0; idx{id} < n{id}; idx{id}++) {{\n"));
                 self.repeats.push(id);
-                let q = self.local(format!(
-                    "turn({p},6.283185*f32(idx{id})/f32(n{id}) + 0.09*sin(0.68*t))"
-                ));
-                let (kind, child) = self.emit(&args[1], &q, depth + 1)?;
+                let q = self.local(if let Some((spread, arc)) = layout {
+                    format!("fan_point({p}, f32(idx{id}), f32(n{id}), {spread}, {arc})")
+                } else {
+                    format!("turn({p},6.283185*f32(idx{id})/f32(n{id}) + 0.09*sin(0.68*t))")
+                });
+                let (kind, child) = self.emit(args.last().unwrap(), &q, depth + 1)?;
                 self.repeats.pop();
                 if kind != Shape {
                     return Err("radial repeats a shape".into());
                 }
                 self.code.push_str(&format!(
-                    "        result{id} = min(result{id}, {child});\n    }}\n"
+                    "        result{id} = combine(result{id}, {child});\n    }}\n"
                 ));
                 return Ok((Shape, format!("result{id}")));
             }
-            ("oval" | "jelly" | "ember" | "petals", 2) => (
-                Shape,
-                primitive(name, p, &format!("{}, {}", number(0)?, number(1)?))?,
-            ),
-            ("union", 2) => (
-                Shape,
-                format!("min({}, {})", argument(0, Shape)?, argument(1, Shape)?),
-            ),
+            ("oval", 2) => (Shape, format!("solid(oval({p},{},{}))", number(0)?, number(1)?)),
+            ("finish", 2) => (Shape, format!("surface({}, {})", number(0)?, argument(1, Shape)?)),
             ("cut", 2) => (
                 Shape,
-                format!("max({}, -{})", argument(0, Shape)?, argument(1, Shape)?),
+                format!("subtract_shape({}, {})", argument(0, Shape)?, argument(1, Shape)?),
             ),
             ("blend", 3) => (
                 Shape,
@@ -372,7 +374,7 @@ impl Emitter {
                     argument(2, Number)?
                 ),
             ),
-            ("rotate" | "spin" | "scale", 2) | ("move" | "fbm", 3) | ("wave", 4) => {
+            ("rotate" | "spin" | "scale", 2) | ("move" | "fbm" | "sway", 3) | ("wave", 4) => {
                 let mut factor = None;
                 let (child, q) = match name {
                     "spin" => (1, format!("turn({p},{})", number(0)?)),
@@ -384,6 +386,7 @@ impl Emitter {
                         factor = Some(k);
                         (1, q)
                     }
+                    "sway" => (2, format!("sway_point({p},t,{index},{},{})", number(0)?, number(1)?)),
                     "fbm" => (0, format!("warp({p},t,{},{})", number(1)?, number(2)?)),
                     _ => (
                         0,
@@ -401,7 +404,7 @@ impl Emitter {
                     return Err(format!("{name} wraps a shape"));
                 }
                 if let Some(k) = factor {
-                    (Shape, format!("{inner} * {k}"))
+                    (Shape, format!("vec4({inner}.x * {k}, {inner}.yzw)"))
                 } else {
                     return Ok((Shape, inner));
                 }
@@ -410,14 +413,6 @@ impl Emitter {
         };
         Ok((kind, self.local(rhs)))
     }
-}
-
-fn primitive(name: &str, p: &str, inputs: &str) -> Result<String> {
-    Ok(match name {
-        "oval" => format!("oval({p},{inputs})"),
-        "jelly" | "ember" | "petals" => format!("{name}({p},t,{inputs})"),
-        _ => return Err("Unknown shape".into()),
-    })
 }
 
 // Substitute syntax, not precomputed values: x/y in an input refer to the
@@ -473,7 +468,7 @@ pub fn compile(forms: &[String; 2], library: &str) -> Result<Program> {
             }
         }
         if !identifier(name)
-            || builtin(name).is_some()
+            || (builtin(name).is_some() && !matches!(name, "jelly" | "ember" | "petals"))
             || matches!(name, "i" | "t")
             || emitter.definitions.contains_key(name)
             || matches!(
@@ -507,7 +502,7 @@ pub fn compile(forms: &[String; 2], library: &str) -> Result<Program> {
         let tree = parse(source, &mut values)?;
         emitter
             .code
-            .push_str(&format!("fn {name}(p: vec2<f32>, t: f32) -> f32 {{\n"));
+            .push_str(&format!("fn {name}(p: vec2<f32>, t: f32) -> vec4<f32> {{\n"));
         let (kind, result) = emitter.emit(&tree, "p", 0)?;
         if kind != Shape {
             return Err("The result must be a shape".into());

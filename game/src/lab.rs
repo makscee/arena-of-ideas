@@ -20,6 +20,17 @@ const STARTERS: [(&str, &str); 3] = [
     ("Bloom", "breathe(petals(8, 0.46))"),
 ];
 
+// Starter parts live in the same editable source as a saved function.
+const LIBRARY: &str = "\
+breathe(body) = scale(1.0 + 0.04 * sin(2.5 * t), body)
+jelly(width, reach) = finish(0.0, join(blend(bell(width), arms(reach), 0.09), move(0.21, 0.13, eye(0.29))))
+bell(width) = cut(move(0, 0.12, oval(width + 0.06*sin(2.8*t), 0.76 - 0.07*sin(2.8*t))), wave(move(0, -1.25, oval(2.8, 1.0)), 0.04, 12, 2.8))
+arms(reach) = fan(5, 0.31, 0.0, sway(0.16, 3.0, move(0, -0.12, spin(-1.57, tentacle(reach + 0.51 + 0.1*sin(2.8*t+i), 0.14)))))
+ember(radius, flame) = finish(1.0, spin(0.08*sin(4*t), blend(move(0.25, 0, oval(radius*0.68, radius*0.81)), plume(flame), 0.14)))
+plume(flame) = spin(-1.57, fan(5, 0.22, 0.12, sway(0.13, 6.2, spin(-1.57, petal(flame + 0.53 + 0.24*sin(5.5*t+2*i), 0.15)))))
+petals(copies, span) = finish(2.0, join(ring(0.34, 0.06), spin(0.34*t, fan(copies, 0.28, 1.0, bud(span)))))
+bud(span) = sway(0.12, 1.2, spin(-1.57, petal(span + 0.42 + 0.17*cos(1.4*t+i), 0.17)))";
+
 #[derive(Clone, PartialEq)]
 struct Document {
     forms: [String; 2],
@@ -32,7 +43,7 @@ impl Default for Document {
         Self {
             forms: [STARTERS[0].1.into(), STARTERS[1].1.into()],
             samples: BTreeMap::new(),
-            library: "breathe(body) = scale(1.0 + 0.04 * sin(2.5 * t), body)".into(),
+            library: LIBRARY.into(),
         }
     }
 }
@@ -66,6 +77,9 @@ impl Document {
                 let signature = signature.trim();
                 let (name, inputs) = signature.strip_suffix(')')?.split_once('(')?;
                 let call = self.samples.get(signature).cloned().unwrap_or_else(|| {
+                    if let Some(spec) = builtin(name) {
+                        return format!("{name}({})", spec.defaults);
+                    }
                     let args = inputs
                         .split(',')
                         .map(str::trim)

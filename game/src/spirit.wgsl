@@ -25,45 +25,40 @@ fn oval(p: vec2<f32>, x: f32, y: f32) -> f32 {
     return select(distance, max(distance, nearest_box), k > 1.0);
 }
 
-fn join_soft(a: f32, b: f32, k: f32) -> f32 {
-    let h = max(0.0, k - abs(a-b));
-    return min(a, b) - 0.25 * h * h / max(k, 0.0001);
+// x is signed distance, yz are local iris coordinates, w is surface light.
+// Unions keep the nearest iris independently of the outer silhouette.
+fn solid(d: f32) -> vec4<f32> {
+    return vec4(d, 1000.0, 1000.0, 0.0);
 }
 
-// The bell contracts before the tips of the trailing arms follow it.
-fn jelly(p: vec2<f32>, t: f32, size: f32, reach: f32) -> f32 {
-    let beat = sin(2.8 * t);
-    let bell = oval(p - vec2(0.0, 0.13), size + 0.06*beat, 0.76 - 0.07*beat);
-    var d = max(bell, -p.y - 0.26 + 0.035*cos(12.0*p.x+t));
-    for (var i = -2; i <= 2; i++) {
-        let n = f32(i);
-        let x = p.x - n*0.31 + 0.12*sin(5.0*p.y + 3.0*t + n)*p.y;
-        let y = p.y + 0.44 + 0.08*sin(t*2.8 + n + p.y);
-        d = join_soft(d, oval(vec2(x,y), 0.11+0.035*cos(y*9.0), reach - 0.07*abs(n)), 0.115);
-    }
-    return d;
+fn surface(light: f32, shape: vec4<f32>) -> vec4<f32> {
+    return vec4(shape.xyz, light);
 }
 
-// Each tongue of flame streams away from the face.
-fn ember(p: vec2<f32>, t: f32, size: f32, flame: f32) -> f32 {
-    var d = length(p) - size;
-    for (var i = -3; i <= 3; i++) {
-        let n = f32(i);
-        let q = turn(p, -n * 0.43 + 0.08*sin(t*4.0+n));
-        let x = q.x+0.085*sin(n*3.0+t*5.0+q.y*6.0)*q.y;
-        let l = flame + 0.14*sin(n*1.6+t*4.1);
-        d = join_soft(d, oval(vec2(x+0.56,q.y), l, 0.145), 0.16);
-    }
-    return d;
+fn combine(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {
+    let eye = select(a.yz, b.yz, dot(a.yz,a.yz) > dot(b.yz,b.yz));
+    return vec4(min(a.x,b.x), eye, select(a.w, b.w, a.x > b.x));
 }
 
-fn petals(p: vec2<f32>, t: f32, count: f32, span: f32) -> f32 {
-    let angle = polar(p) + 0.23*sin(t*1.4) + t*0.27;
-    let sector = 6.283185 / max(1.0, round(abs(count)));
-    let a = angle - sector*round(angle/sector);
-    let q = length(p) * vec2(cos(a),sin(a));
-    let petal = oval(q-vec2(0.76,0.0), span + 0.06*cos(t*3.3), 0.235);
-    return join_soft(length(p)-0.68, petal, 0.1);
+fn subtract_shape(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {
+    return vec4(max(a.x,-b.x), a.yzw);
+}
+
+fn join_soft(a: vec4<f32>, b: vec4<f32>, k: f32) -> vec4<f32> {
+    let h = max(0.0, k - abs(a.x-b.x));
+    let merged = combine(a,b);
+    return vec4(merged.x - 0.25 * h * h / max(k, 0.0001), merged.yzw);
+}
+
+// Arc runs from a straight row to a full wheel, in turns.
+fn fan_point(p: vec2<f32>, index: f32, count: f32, spread: f32, arc: f32) -> vec2<f32> {
+    let offset = index - (count - 1.0)*0.5;
+    let q = turn(p, 6.283185 * arc * offset/count);
+    return q - vec2(spread * offset * (1.0-arc), -spread * arc);
+}
+
+fn sway_point(p: vec2<f32>, t: f32, index: f32, bend: f32, speed: f32) -> vec2<f32> {
+    return p + vec2(bend*p.y*sin(4.5*p.y + speed*t + index), 0.0);
 }
 
 fn arm(p: vec2<f32>, t: f32, index: f32, reach: f32, width: f32, bend: f32) -> f32 {
@@ -84,9 +79,11 @@ fn leaf(p: vec2<f32>, t: f32, index: f32, reach: f32, width: f32) -> f32 {
     return max(abs(y)-w, max(-p.x,p.x-len));
 }
 
-fn iris(p: vec2<f32>, t: f32, radius: f32) -> f32 {
-    let r = max(0.01,radius)*(0.97+0.045*sin(t*2.0));
-    return min(length(p)-r,abs(length(p)-1.23*r)-0.005);
+fn iris(p: vec2<f32>, t: f32, radius: f32) -> vec4<f32> {
+    let r = max(0.001, abs(radius));
+    let blink = smoothstep(0.974, 1.0, cos(1.65*t));
+    let local = (p / r - vec2(0.0, 0.09*sin(2.0*t))) * vec2(1.0, 0.91 / (1.0 - 0.94*blink));
+    return vec4((length(local)-1.0)*r, local, 0.0);
 }
 
 fn grain(p: vec2<f32>) -> f32 {
@@ -130,8 +127,9 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     // The quad spans 3.4 contact radii. Art never changes the contact point.
     let local = (mesh.uv - vec2(0.5)) * vec2(facing, -1.0) * 3.4;
     let p = local - vec2(0.0,0.038*sin(t*2.35));
-    var d: f32;
-    if facing > 0.0 { d = left_form(p,t); } else { d = right_form(p,t); }
+    var shape: vec4<f32>;
+    if facing > 0.0 { shape = left_form(p,t); } else { shape = right_form(p,t); }
+    let d = shape.x;
     let r = length(p);
     let edge = max(fwidth(d)*0.75, 0.003);
     let body = 1.0 - smoothstep(-edge, edge, d);
@@ -148,17 +146,24 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     rgb += (tint+vec3(0.42))*disc(lights,0.027,0.018)*smoothstep(0.4,0.7,r);
     rgb += vec3(0.14)*disc(turn(p-vec2(-0.31,0.45),0.52)*vec2(0.7,1.5),0.12,0.07);
 
-    let blink = smoothstep(0.974, 1.0, cos(1.65*t));
-    let eye = (p - vec2(0.21, 0.075 + 0.034*sin(2.0*t)))
-        * vec2(1.0, 0.91 / (1.0 - 0.94*blink));
+    // Crossfade between glass, hot filaments and a ribbed, pearly shell.
+    let streak = sin(22.0*p.y + 3.0*sin(4.0*p.x - 6.0*t) + 2.0*t);
+    let heat = clamp(-2.2*d + 0.24*streak + 0.22, 0.0, 1.0);
+    let fire = tint*(0.24 + 1.3*heat + rim) + vec3(1.0,0.74,0.28)*pow(heat,3.0);
+    let ribs = 0.5 + 0.5*cos(65.0*d + 2.0*r - 1.6*t);
+    let pearl = mix(tint, vec3(0.96,0.76,1.0), clamp(r*0.68,0.0,1.0));
+    rgb = mix(rgb, fire, clamp(shape.w,0.0,1.0));
+    rgb = mix(rgb, pearl*(0.18 + ribs*0.42 + rim), clamp(shape.w-1.0,0.0,1.0));
+
+    let eye = shape.yz;
     let glance = smoothstep(0.83,0.98,sin(t*1.73));
-    let pupil = eye - vec2(0.085 - 0.11*glance, 0.025*sin(t*1.8)+0.05*glance);
-    let aa = max(fwidth(r), 0.003);
-    rgb = mix(rgb, vec3(0.014), disc(eye,0.34,aa));
-    rgb = mix(rgb, vec3(0.97,0.98,1.0), disc(eye,0.29,aa));
-    rgb = mix(rgb, 0.42*tint, disc(pupil,0.203,aa));
-    rgb = mix(rgb, vec3(0.004,0.006,0.022), disc(pupil,0.154,aa));
-    rgb = mix(rgb, vec3(1.0), disc(pupil-vec2(0.055,0.083),0.05,aa));
+    let pupil = eye - vec2(0.25 - 0.32*glance, 0.074*sin(t*1.8)+0.15*glance);
+    let aa = clamp(fwidth(length(eye))*0.6, 0.01, 0.09);
+    var ink = mix(vec3(0.014), vec3(0.97,0.98,1.0), disc(eye,0.85,aa));
+    ink = mix(ink, 0.42*tint, disc(pupil,0.60,aa));
+    ink = mix(ink, vec3(0.004,0.006,0.022), disc(pupil,0.45,aa));
+    ink = mix(ink, vec3(1.0), disc(pupil-vec2(0.16,0.24),0.15,aa));
+    rgb = mix(rgb, ink, disc(eye,1.0,aa)*body);
     let fade = 1.0 - smoothstep(1.28, 1.64, length(local));
     return vec4(rgb, clamp(max(body, glow+rim),0.0,1.0)*fade);
 }
