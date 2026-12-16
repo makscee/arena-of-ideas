@@ -906,6 +906,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn neutral_geometry_has_no_global_motion_or_effects() {
+        let shader = include_str!("spirit.wgsl");
+        let fragment = shader.split("@fragment").nth(1).unwrap();
+        assert!(!fragment.contains("let fade"));
+        assert!(!fragment.contains("local - vec2"));
+        for source in ["circle(0.9)", "ring()", "tile()", "diamond()", "radial(4, tile())"] {
+            let code = expression::compile(&[source.into(), source.into()], "").unwrap().code;
+            assert!(!code.contains("surface("));
+            assert!(!code.contains("sin("));
+        }
+    }
+
+    #[test]
+    fn opening_marks_keep_a_flat_layer_next_to_a_colored_effect() {
+        let mut doc = Document::default();
+        assert!(doc.forms[1].contains("marks("));
+        let code = doc.compile().unwrap().code;
+        let marks = code.split_once("fn right_form").unwrap().1;
+        assert!(marks.contains("paint("));
+        assert!(!marks.contains("surface("));
+        doc.forms[1] = "join(move(-0.6,0,tile()),move(0.6,0,finish(0,rgb(1,0,0,circle(0.3)))))".into();
+        let mixed = doc.compile().unwrap().code;
+        let right = mixed.split_once("fn right_form").unwrap().1;
+        assert_eq!(right.matches("surface(").count(),1);
+        assert!(right.contains("combine("));
+        doc.forms[1] = doc.forms[1].replace("0.3","0.45");
+        assert_eq!(mixed,doc.compile().unwrap().code);
+    }
+
+    #[test]
     fn one_starter_can_change_structure_motion_and_surface_in_place() {
         let doc = Document::default();
         for part in ["fan(5", "sway(", "finish("] {
