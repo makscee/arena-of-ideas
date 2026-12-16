@@ -144,6 +144,8 @@ impl Build {
                 "Index" => Name("i".into()),
                 "Plus" => call("+", vec![arg(0), arg(1)]),
                 "Times" => product(arg(0), arg(1)),
+                "Divide"=>call("/",vec![arg(0),arg(1)]),
+                "Negate"=>call("neg",vec![arg(0)]),
                 "Minus" => call("-", vec![arg(0), arg(1)]),
                 "Wave" => call(
                     "+",

@@ -81,16 +81,16 @@ struct DuelUi;
 
 fn sync_shader(
     lab: Res<Lab>,
-    mut last_focus: Local<f32>,
+    
     mut last: Local<Option<expression::Program>>,
     mut shaders: ResMut<Assets<Shader>>,
     mut materials: ResMut<Assets<Spirit>>,
 ) {
     let program = &lab.program;
-    if *last_focus != lab.focus {
-        *last_focus = lab.focus;
+    {
         for (_, material) in materials.iter_mut() {
             material.focus.x = lab.focus;
+            material.focus.y=lab.clock;
         }
     }
     if last.as_ref().is_none_or(|old| old.code != program.code) {

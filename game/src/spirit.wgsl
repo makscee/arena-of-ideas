@@ -1,6 +1,5 @@
 #import bevy_sprite::{
     mesh2d_vertex_output::VertexOutput,
-    mesh2d_view_bindings::globals,
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> tint_and_facing: vec4<f32>;
@@ -224,7 +223,7 @@ fn shade(p: vec2<f32>, d: f32, tint: vec3<f32>, light: f32, t: f32) -> vec4<f32>
 @fragment
 fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     let facing = tint_and_facing.w;
-    let t = globals.time + 1.7 * facing;
+    let t = focus.y;
     // The quad spans 4 contact radii. Art never changes the contact point.
     let p = (mesh.uv - vec2(0.5)) * vec2(facing, -1.0) * 4.0;
     var shape: Form;

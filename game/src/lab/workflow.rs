@@ -39,6 +39,11 @@ impl View {
     fn pos(&mut self, name: &str) -> Pos2 {
         self.frame(vec![]);
         let labels = self.frame(vec![]);
+        if matches!(self.lab.menus.last(),Some(Menu::Pick(_)))&&let Some((_,pos))=labels.iter().find(|(n,_)|n==name){return *pos}
+        for (r,p) in &self.lab.code.hits {
+            let span=&self.lab.text().spans[p];
+            if &self.lab.text().raw[span.token.clone()]==name {return r.center()}
+        }
         labels
             .iter()
             .find(|(n, _)| n == name)
@@ -112,7 +117,7 @@ fn scrub_owns_the_pointer_until_release() {
     assert!(!v.frame(vec![]).iter().any(|(n, _)| n == "Set value"));
     v.press(start, true);
     v.frame(vec![Event::PointerMoved(start - vec2(20., 0.))]);
-    v.press(start - vec2(20., 70.), false);
+    v.frame(vec![Event::WindowFocused(false)]);v.press(start - vec2(20., 70.), false);
     assert_eq!(v.lab.program, program);
 }
 
@@ -249,7 +254,7 @@ fn narrow_save_history_and_picker_with_many_items() {
     assert!(v.lab.doc.lib.values().any(|s| s.name == "Orbit2"));
     v.clicks(&["Orbit", "Replace", "Mine"]);
     v.lab.search = "wheel112".into();
-    v.clicks(&["Wheel112", "Use"]);
+    v.clicks(&["Wheel112", "Back"]);
     assert_eq!(v.lab.root().args[0].op, "wheel112");
 }
 

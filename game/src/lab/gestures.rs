@@ -6,6 +6,7 @@ pub struct Gesture {
     path: Path,
     range: Range,
     start: f32,
+    dx:f32,steps:f32,
     before: Doc,
     pub(super) captured: bool,
     slot: Option<usize>,
@@ -22,8 +23,9 @@ impl Lab {
     }
     pub fn down(&mut self, path: Path, at: Pos2) {
         self.clear_menu();
+        self.path=path.clone();self.kept=None;
         self.gesture = Some(Gesture {
-            at,
+            at,dx:0.,steps:0.,
             start: self.root().at(&path).value,
             range: self.slot(&path).range,
             slot: self.number_slot(&path),
@@ -33,6 +35,7 @@ impl Lab {
         });
     }
     pub fn set_number(&mut self, path: &[usize], n: f32, slot: Option<usize>) {
+        let original=self.root().clone();
         if let Some(i) = slot {
             if let Some(e) = &self.edit {
                 self.doc
@@ -48,11 +51,12 @@ impl Lab {
                 self.doc.roots[self.side].at_mut(path).value = n;
             }
             self.program.values[i] = n;
+            self.doc.text[self.side]=self.text().update(&original,self.root(),&self.doc.lib,self.parameters(&self.doc));
         } else {
             let mut doc = self.doc.clone();
             self.root_mut(&mut doc).at_mut(path).value = n;
             if let Ok(rendered) = self.preview(&doc) {
-                self.doc = doc;
+                self.sync_text(&mut doc);self.doc = doc;
                 self.show(rendered);
             }
         }
@@ -62,7 +66,7 @@ impl Lab {
             let before = self.doc.clone();
             let slot = self.number_slot(&self.path);
             self.set_number(&self.path.clone(), n, slot);
-            self.history.push(before);
+            self.history.push(before);self.select_literal(&self.path.clone());
             self.kept = Some(self.path.clone());
             self.status = "Value changed".into();
         }
@@ -71,24 +75,24 @@ impl Lab {
         let esc = ctx.input(|i| i.key_pressed(Key::Escape));
         let Some(mut g) = self.gesture.take() else {
             if esc {
+                self.finish_replace(true);
                 if !self.menus.is_empty() {
                     self.clear_menu()
                 } else {
                     self.cancel_edit()
                 }
-            } else if !ctx.wants_keyboard_input()
-                && ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Z))
+            } else if ctx.input_mut(|i|i.consume_key(egui::Modifiers::COMMAND|egui::Modifiers::SHIFT,Key::Z)){self.travel(true)}else if ctx.input_mut(|i|i.consume_key(egui::Modifiers::COMMAND,Key::Z))
             {
                 self.travel(ctx.input(|i| i.modifiers.shift));
             }
             return;
         };
-        let (pos, down, released, shift, cancel) = ctx.input(|i| {
+        let (pos, down, released, alt, cancel) = ctx.input(|i| {
             (
                 i.pointer.interact_pos(),
                 i.pointer.primary_down(),
                 i.pointer.primary_released(),
-                i.modifiers.shift,
+                i.modifiers.alt,
                 i.events.iter().any(|e| {
                     matches!(
                         e,
@@ -102,7 +106,7 @@ impl Lab {
             )
         });
         if esc || cancel || pos.is_none() || (!down && !released) {
-            self.set_number(&g.path, g.start, g.slot);
+            self.doc=g.before;self.show(self.preview(&self.doc).unwrap());
             self.clear_menu();
             return;
         }
@@ -127,33 +131,31 @@ impl Lab {
                 }
                 g.captured = true;
                 self.path = g.path.clone();
-                self.emphasize();
+                self.focus=0.;
             }
         }
         if g.captured {
-            let revert = delta.y.abs() >= 64.;
-            let n = if revert {
-                g.start
-            } else {
-                g.range
-                    .step(g.start, delta.x / if shift { 60. } else { 10. })
-            };
-            self.set_number(&g.path, n, g.slot);
-            if released {
-                if n != g.start {
+            let fine=(alt||self.code.fine)&&g.range.max!=24.;
+            g.steps+=(delta.x-g.dx)/if fine{100.}else{10.};
+            g.dx=delta.x;
+            let mut r=g.range;
+            if fine{r.step*=0.1}
+            let n=r.step(g.start,g.steps*if fine{10.}else{1.});
+            if n==g.start{
+                self.doc=g.before.clone();self.show(self.preview(&self.doc).unwrap());
+            }else if self.root().at(&g.path).value!=n{self.set_number(&g.path,n,g.slot)}
+            if released{
+                if n!=g.start{
                     self.history.push(g.before);
-                    self.kept = Some(g.path)
+                    self.select_literal(&g.path);
+                    self.kept=Some(g.path)
                 }
-                self.focus = 0.;
-                return;
+                self.focus=0.;
+                return
             }
             let painter =
                 ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, "scrub".into()));
-            let label = if revert {
-                "Cancel".to_string()
-            } else {
-                format!("{n} {}", g.range.unit)
-            };
+            let label = format!("{n} {}",g.range.unit);
             let center = egui::pos2(
                 pos.x.clamp(48., ctx.content_rect().width().max(96.) - 48.),
                 (pos.y - 37.).max(20.),
@@ -171,7 +173,7 @@ impl Lab {
                 GOLD,
             );
         } else if released {
-            self.select(g.path);
+            self.select_literal(&g.path);self.select(g.path);
             return;
         }
         self.gesture = Some(g);

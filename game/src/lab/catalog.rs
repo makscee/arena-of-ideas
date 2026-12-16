@@ -196,7 +196,7 @@ pub fn library() -> Library {
         ("Disc", "radius:90", "A solid circle."),
         (
             "Ring",
-            "radius:53 weight:5",
+            "radius:53 weight:4",
             "An open circle with an adjustable stroke.",
         ),
         (
@@ -324,6 +324,8 @@ pub fn library() -> Library {
             "value:50 range:8 rate:2",
             "Oscillate around the base value.",
         ),
+        ("Divide","value:1 divisor:2","Divide by a nonzero number."),
+        ("Negate","value:1","Reverse the sign."),
         ("Sine", "phase:0", "Sine of an angle in radians."),
         ("Cosine", "phase:0", "Cosine of an angle in radians."),
         ("Time", "", "Elapsed animation time in seconds."),
@@ -347,7 +349,8 @@ pub fn library() -> Library {
             "count:9",
             "Gold(Turn(20,Repeat(p0,Move(112,0,Diamond(18,10)))))",
         ),
-        ("Halo", "radius:38", "Coral(Ring(p0,5))"),
+        ("Halo", "radius:38", "Coral(Ring(p0,4))"),
+        ("Rosette","count:9 radius:84","Repeat(p0,Move(p1,0,Diamond(48,23)))"),
         ("Star", "count:6", "Repeat(p0,Move(38,0,Diamond(66,16)))"),
         ("Marks", "", "Join(Orbit(9,84),Sparks(9),Halo(38))"),
         (
@@ -385,7 +388,14 @@ pub fn library() -> Library {
             "Recipes",
             name,
             args,
-            "Open Source to inspect the recipe or expand one local copy.",
+            match name{
+        "Orbit"=>"Space tilted bars around a circle.",
+        "Rosette"=>"Repeat slim diamonds around a circle.",
+        "Halo"=>"Draw a coral ring at this radius.",
+        "Sparks"=>"Scatter gold diamonds around the centre.",
+        "Jelly"=>"Pulse a bell with swaying arms and a blinking eye.",
+        _=>"Open Source to inspect this recipe or expand one local copy."
+        },
             body,
         )
     }

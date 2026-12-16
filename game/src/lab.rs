@@ -1,3 +1,5 @@
+mod replace;
+mod syntax;
 mod catalog;
 mod gestures;
 mod menu;
@@ -83,6 +85,8 @@ struct Edit {
 #[derive(Resource)]
 pub struct Lab {
     pub open: bool,
+    pub clock:f32, paused:bool,
+    code:tree::Code,visit:Option<replace::Visit>,
     pub program: Program,
     pub focus: f32,
     bindings: Bindings,
@@ -117,7 +121,7 @@ impl Default for Lab {
             doc,
             program,
             bindings,
-            open: false,
+            open:false,clock:0.,paused:false,code:default(),visit:None,
             focus: 0.,
             history: default(),
             side: 0,
@@ -170,6 +174,7 @@ impl Lab {
             && matches!(self.selected().op.as_str(), "Disc" | "Ring")
     }
     fn clear_menu(&mut self) {
+        self.finish_replace(false);
         if self.candidate.take().is_some() {
             self.show(self.preview(&self.doc).unwrap());
         }
@@ -185,6 +190,7 @@ impl Lab {
     }
     fn travel(&mut self, redo: bool) {
         self.dismiss();
+        self.code.typing=None;
         self.thumbnails = default();
         let h = &mut self.history;
         let (from, to) = if redo {
@@ -205,7 +211,9 @@ impl Lab {
         self.folded.clear();
         self.scroll_target = None;
     }
-    fn commit(&mut self, doc: Doc, path: Path, status: &str) -> bool {
+    fn commit(&mut self, mut doc: Doc, path: Path, status: &str) -> bool {
+        self.sync_text(&mut doc);
+        self.code.typing=None;
         match self.preview(&doc) {
             Err(err) => {
                 self.error = err;
@@ -287,6 +295,7 @@ impl Lab {
             path,
             from_picker: src.from_picker,
         });
+        preview.text[self.side]=syntax::Text::display(self.root_in(&preview),&preview.lib,self.parameters(&preview));
         self.doc = preview;
         match self.preview(&self.doc) {
             Ok(rendered) => self.show(rendered),
@@ -383,7 +392,7 @@ impl Lab {
         ui.spacing_mut().item_spacing = vec2(5., 4.);
         ui.spacing_mut().button_padding = vec2(7., 6.);
         ui.spacing_mut().interact_size.y = 30.;
-        self.gestures(ui.ctx());
+        self.code.block=self.gesture.is_some();self.gestures(ui.ctx());
         let narrow = ui.available_width() < 390.;
         ui.horizontal(|ui| {
             if !narrow {
@@ -420,6 +429,7 @@ impl Lab {
                 let mut doc = self.doc.clone();
                 doc.roots[self.side] = Doc::default().roots[self.side].clone();
                 // Use current defaults, including optional recipe parameters.
+                doc.text[self.side]=Doc::default().text[self.side].clone();
                 let defaults = library();
                 for (key, s) in &doc.lib {
                     if let Some(initial) = defaults.get(key) {
@@ -462,7 +472,7 @@ impl Lab {
                     self.sheet(ui);
                 });
         } else if !menu {
-            let line = if !self.error.is_empty() {
+            let line = if let Some((_,why))=&self.text().error{why}else if !self.error.is_empty() {
                 &self.error
             } else if !self.status.is_empty() {
                 &self.status
@@ -484,6 +494,7 @@ pub fn editor(
     mut duel: ResMut<Duel>,
 ) -> bevy::prelude::Result {
     let ctx = contexts.ctx_mut()?;
+    if !lab.paused || !lab.open {lab.clock+=ctx.input(|i|i.stable_dt);}
     if !lab.open {
         egui::Area::new("launch".into())
             .anchor(egui::Align2::RIGHT_TOP, [-12., 12.])

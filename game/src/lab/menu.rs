@@ -53,6 +53,7 @@ impl Lab {
         });
     }
     fn back(&mut self) {
+        if matches!(self.menus.last(),Some(Menu::Pick(Action::Replace))){self.finish_replace(false);}
         if self.candidate.take().is_some() {
             self.show(self.preview(&self.doc).unwrap())
         }
@@ -68,7 +69,7 @@ impl Lab {
             Menu::Options if n.literal() => format!("{} · {}", self.slot(&self.path).name, n.value),
             Menu::Options => self.label(n),
             Menu::Source(s) => format!("Source · {}", self.doc.lib[&s.key].name),
-            Menu::Pick(a) => format!("{} {}", a.title(), self.label(n)),
+            Menu::Pick(a) => format!("{} {}", a.title(), self.label(self.original())),
             Menu::Save => "Save as function".into(),
             Menu::Keypad => "Set value".into(),
             Menu::Rename(_) => "Rename".into(),
@@ -78,6 +79,9 @@ impl Lab {
             if self.menus.len() > 1 && ui.button("Back").clicked() {
                 self.back();
                 stop = true;
+            }
+            if matches!(menu,Menu::Pick(Action::Replace))&&ui.button("Cancel").clicked(){
+                self.finish_replace(true);self.back();stop=true;
             }
             ui.add(egui::Label::new(RichText::new(title).strong()).truncate());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -185,6 +189,7 @@ impl Lab {
                 self.search.clear();
                 self.category.clear();
                 self.slot_index = 0;
+                if a==Action::Replace{self.begin_replace()}
                 self.menus.push(Menu::Pick(a));
                 return;
             }
@@ -459,6 +464,7 @@ impl Lab {
 
 impl Lab {
     fn pick(&mut self, action: Action, key: &str, index: usize) {
+        if action==Action::Replace{self.trial(key);return}
         self.picked = key.into();
         self.slot_index = index;
         self.error.clear();
@@ -508,7 +514,7 @@ impl Lab {
             .keys()
             .filter(|k| {
                 let s = &self.doc.lib[*k];
-                !self.choices(a, k).is_empty()
+                !(a==Action::Replace && k.as_str()==self.original().op) && !self.choices(a, k).is_empty()
                     && (self.category.is_empty()
                         || self.category == s.group
                         || (self.category == "Shapes" && s.group == "Recipes")
@@ -545,6 +551,9 @@ impl Lab {
             };
             (priority, spec.name.to_lowercase())
         });
+        if a==Action::Replace{
+            keys.sort_by_cached_key(|k|self.matching(&self.doc.lib[k]).rank);
+        }
         let mut picked = None;
         let slots = if self.picked.is_empty() {
             vec![]
@@ -577,10 +586,10 @@ impl Lab {
                         } else {
                             Color32::WHITE
                         };
-                        let font = egui::FontId::proportional(14.);
+                        let label=syntax::symbol(&spec.name);let font = egui::FontId::proportional(14.);
                         let width = ui
                             .painter()
-                            .layout_no_wrap(spec.name.clone(), font.clone(), color)
+                            .layout_no_wrap(label.into(), font.clone(), color)
                             .size()
                             .x;
                         let (rect, r) = ui.allocate_exact_size(
@@ -607,7 +616,7 @@ impl Lab {
                             ui.painter_at(rect).text(
                                 rect.left_center() + vec2(39., 0.),
                                 egui::Align2::LEFT_CENTER,
-                                &spec.name,
+                                label,
                                 font,
                                 color,
                             );
@@ -623,7 +632,7 @@ impl Lab {
             return;
         }
         if self.picked.is_empty() {
-            ui.label(RichText::new("Choose a preview. Use commits it.").color(QUIET));
+            ui.small(if a==Action::Replace{"Back keeps the change. Cancel restores the original."}else{"Choose a preview. Use commits it."});
             return;
         }
         let key = self.picked.clone();
@@ -660,7 +669,7 @@ impl Lab {
                 }));
             } else {
                 ui.add(
-                    egui::Label::new(RichText::new(spec.signature()).color(QUIET).small())
+                    egui::Label::new(RichText::new(self.visit.as_ref().map_or_else(||spec.signature(),|v|format!("{} · {}",spec.signature(),v.summary))).color(QUIET).small())
                         .truncate(),
                 );
             }

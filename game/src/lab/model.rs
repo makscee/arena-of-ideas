@@ -9,17 +9,15 @@ pub fn child(path: &[usize], i: usize) -> Path {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Doc {
     pub roots: [Node; 2],
+    pub text:[syntax::Text;2],
     pub lib: Library,
 }
 impl Default for Doc {
     fn default() -> Self {
-        Self {
-            roots: [
-                recipe("Join(Orbit(9,84),Sparks(9),Halo(38))"),
-                recipe("Jelly(91,67)"),
-            ],
-            lib: library(),
-        }
+        let lib=library();
+        let (left,a)=syntax::Text::parse(syntax::START,&lib,&[]).unwrap();
+        let (right,b)=syntax::Text::parse("Jelly(91, 67)",&lib,&[]).unwrap();
+        Self {roots:[a,b],text:[left,right],lib}
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,7 +62,7 @@ impl Doc {
     }
     pub fn available(&self, name: &str) -> bool {
         name.len() <= MAX_NAME
-            && expression::identifier(name)
+            && expression::identifier(name) && syntax::alias(name)==name
             && !self.lib.values().any(|s| s.name.eq_ignore_ascii_case(name))
     }
     pub fn expand(&self, n: &Node) -> Node {
