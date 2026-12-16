@@ -15,7 +15,7 @@ cargo run --locked -p arena
 ```
 
 Choose **Equal** and press **Start** (or Space). Both creatures have 3 power
-and 3 health. Watch the jelly pulse and the marks turn. At contact, both health
+and 3 health. The marks stay still as the jelly pulses. At contact, both health
 values should drop to zero together and both creatures should disappear.
 Choose **+1 HP**, then **Replay**. The left creature should survive on 1.
 Choose **Swap**, then **Replay** to see the same result on the right.
@@ -23,69 +23,78 @@ Close the window to quit.
 
 ## Try the visual lab
 
-Open **Visual lab** in the top right. Choose **Right → Shapes & style**.
-Select **1 blades**, then **Mint** and **Glow**. Only the bars should glow.
-Choose **Flat** to keep their color and drop the glow. Try **Reverse**.
-The dots and diamonds keep their own rhythms.
+Open **Visual lab** in the top right. Both units stay on screen. **Left** and
+**Right** choose which expression to edit. Tap a name to highlight that part
+and its copies. Violet names are reusable recipes. Mint names are primitives.
+Fold branches with the chevrons. For deep branches, use the trail to go back.
 
-Choose **Tile** for a still rectangle. Try **Glow**, then **Flat**. Check
-**Add** and choose **Diamond**. The second piece is selected. Try **Mint**,
-**Glow** and **Spin**. The diamond turns in place. Its light fades smoothly
-across the gap and the rectangle stays flat. Choose **Remove spin** and
-**Flat**. Check **Add** again and choose **Ring**. Select **1 tile → Rose**.
-The diamond stays mint and the ring keeps its original color. Add a **Disc**,
-then select **2 diamond → Glow → Spin**. Undo each step.
+### Make seven bars turn while the sparks stay still
 
-**Add** places up to eight pieces in a single join. A nested group or a
-saved call stays together. Drag the numbers in the expression to change
-position, size or color. **Reset** removes the selected finish. **Side**
-removes a color override. The controls target the whole shape or a part of
-its first join.
+1. On **Left**, choose **Orbit → Source → Repeat** to inspect the primitive.
+   Go **Back → Expand**. Only this call opens into Repeat, Move, Turn and
+   Tile. The image should stay identical.
+2. Tap Repeat's **9 → − → − → Close**. Seven bars remain. Sparks still has
+   nine copies. Drag Move's **84** to shift the bars, then **Undo** once.
+3. Choose **Repeat → Save as… → count 7 → Save & collapse**. Accept the
+   suggested name **Orbit2**. Undo brings back the parts. Orbit2 stays in
+   **Mine** for this session. Redo brings back the call.
+4. Choose **Orbit2 → Wrap → Spin → Use**. Tap the speed to reverse it with
+   **Set value**. Choose **Join → Add → Ring → Use**. Then choose
+   **Orbit2 → Replace → Orbit → Use**. The original nine bars now turn.
+   Choose **Spin → Unwrap** to stop them.
 
-Plain geometry is flat and still. Use `rgb(red, green, blue, shape)` with
-linear values from 0 to 1. In `finish(light, shape, phase)`, light runs from
-glass (0) through fire (1) to pearl (2). Negative values flatten the surface.
-Phase defaults to zero. Pass `t` to animate the finish. Use `spin(angle, shape)`
-for rotation and `move(x, y, shape)` for placement.
+A thumbnail previews the change in the game. Try another, or tap the preview
+area to discard it. **Use** commits the choice. **Swap wrapper** keeps the
+inside. For example, swap Spin for Turn to set a fixed angle. **Add** can
+introduce an explicit Move and Scale so you can see and place the new part.
 
-Choose **Left**. Try two shapes from one Jelly without typing. Slide **Count** to 3 and **Speed** near 1 for three slow streamers.
-Now slide **Count** to 9, **Arc** to 1, **Light** to 2 and **Speed** to 8.
-Choose **Fins** to turn the same swimmer into a rippling wheel. **Spread**
-moves the roots of the arms and **Sway** adjusts their bend. Compare Ember
-and Bloom on the same side. These controls edit shared parts directly.
-Changing starters keeps your edits. Undo or relaunch to restore them.
+Drag a gold number sideways, even across nearby labels. Hold Shift for finer
+control. Release at least 64 pixels above or below the starting point to cancel,
+or press Escape. Vertical swipes scroll. Tap **Set value** for a keypad with
+the input's range. Counts run from 1 to 24. Distances use 100 points per contact
+radius. Try wrapping a width in **Wave** to animate just that dimension.
 
-- Choose **Parts** to fold the controls. Click **Expand jelly**, then
-  **Expand arms**. Drag the first gold number in `fan`. Every Jelly changes.
-  Collapse the definition and undo. Open **All source** for editable signatures.
-- Choose **circle()** for a blank disc. Press **+ Eye**. Drag the first
-  number in `move` to position it and the number in `eye` to resize it.
-  Add a second eye, remove either, then undo. To edit Jelly's original eye,
-  expand `jelly`. Ember and Bloom start without eyes.
-- Both initial creatures use `breathe(body)`. Expand it and drag its gold
-  `1.0` left by about 30 pixels. Both shrink. Undo returns them to their
-  original size in one step. Hold Shift to drag in finer increments.
-- Click the jelly's `0.91` to select the entire number. Type `0.6` in one
-  go and undo once. Click `0.91` again, choose **+ Sine**, then drag the
-  new `2.0` to change how quickly the bell pulses.
-- Try **+ Spin** or **+ FBM** to transform the whole shape. Select just
-  the inner `jelly(...)` call first to transform only that part.
-- Choose **tentacle()**, click a number, then choose **+ Radial**. Drag
-  the initial count of six 27 pixels to the right for nine arms.
-- Type `ring()` in the shape field. Click inside the call and choose
-  **Show inputs** to reveal its default radius and thickness.
-- Choose **Jelly**, then **Save as function**. Name it `mist`, leave
-  **width** checked, uncheck **reach**, and choose **Save**.
-  Switch sides and choose **mist(width)** under Shared functions. Expand
-  **mist** from either call, then **jelly** to reach its parts. Drag
-  `0.67` in the definition to change both sets of arms. Drag the argument
-  of either `mist` call to change just that bell.
+### Make two different units from Jelly
 
-In All source, use one definition per line. The last valid shapes stay visible while you
-type. The editor keeps definitions and undo history for this session.
-Choose **Duel** to fight with the edited shapes. Visual size and motion
-never change the contact radii, damage or health. Keyboard and pointer
-are recommended for editing.
+On **Right**, choose **Jelly → Expand**, then **Arms → Expand**. Tap numbers
+and use **Set value → digits → Apply** for the following edits.
+
+- For three slow streamers, set Fan count to **3**, leave arc at **0** and
+  set Sway rate to **1**.
+- From the same branch, set Fan count to **9**, arc to **1**, Sway rate to
+  **8** and Finish light to **2**. Open the chevron beside Move under Sway,
+  then **Thread → Replace → Fin → Use**. Compare the fast wheel of fins
+  with the streamers. The trail returns to Scale.
+
+### Mix flat, lit and moving parts
+
+From a fresh **Right** side, choose **Jelly → Replace → Tile → Use**.
+Try **Tile → Wrap → Glow → Use**, then **Glow → Unwrap**. The same rectangle
+is flat and still again. Choose **Tile → Add → Diamond → Use**. Wrap only
+Diamond with **Mint**, **Glow** and **Spin**, pressing **Use** each time.
+Choose **Join → Add** for **Ring** and then **Disc**. Wrap Tile in **Rose**.
+Check that only the diamond turns and shines. **Materials** includes custom
+Color, Flat and Finish. Plain geometry has no automatic outline or motion.
+
+To try eyes, replace the whole shape with **Disc**. Choose **Disc → Add →
+Eye → Use**, then **Join → Add → Eye → Use**. Change either Move or eye
+radius, remove an eye and undo. For other starters, replace the root with
+**Ember**, **Bloom** or **Marks**.
+
+### Share changes deliberately
+
+**Save as…** works on any subtree. Tap a child to make it a shape input or
+tap individual numbers. Reuse it through **Mine**. To change a shared recipe,
+put Orbit on both sides, choose **Orbit → Source → Edit definition** and drag
+Tile width. Only this use previews the draft. Check the listed uses, then
+**Cancel**, **Save as new here**, or **Apply** to update both sides at once.
+One Undo reverses Apply. In a draft, **Expose input** gives existing calls
+a default. From the picker, select a recipe and open **Source** to rename,
+duplicate or delete an unused recipe. Saved recipes and history last until
+you close or reload the game.
+
+Choose **Duel** to fight with the edited shapes. Visual size, finish and
+motion never change contact, damage or health.
 
 ## Play in a browser
 
