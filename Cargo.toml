@@ -34,3 +34,10 @@ opt-level = 3
 opt-level = 3
 overflow-checks = false
 debug-assertions = false
+
+# Optimize the single-file preview for transfer size without changing desktop builds.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1

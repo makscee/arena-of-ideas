@@ -3,9 +3,9 @@ set -eu
 cd "$(dirname "$0")/.."
 target="${CARGO_TARGET_DIR:-target}"
 out="$target/arena-web"
-cargo build --locked -p arena --release --target wasm32-unknown-unknown --target-dir "$target"
+cargo build --locked -p arena --profile web --target wasm32-unknown-unknown --target-dir "$target"
 wasm-bindgen --target web --no-typescript --out-dir "$out" \
-    "$target/wasm32-unknown-unknown/release/arena.wasm"
+    "$target/wasm32-unknown-unknown/web/arena.wasm"
 # Private previews run in a sandbox with an opaque origin. No sibling fetches.
 python3 - "$out" <<'PY'
 import base64, gzip, pathlib, sys

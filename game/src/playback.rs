@@ -3,6 +3,8 @@ use bevy::prelude::*;
 
 pub const HOME: f32 = 2.15;
 const CONTACT: f32 = 0.65;
+// Keep contact visible when software WebGL skips over the exact instant.
+const SEPARATE: f32 = CONTACT + 0.1;
 const END: f32 = 1.25;
 
 #[derive(Clone, Copy, PartialEq, Eq, Component)]
@@ -103,7 +105,7 @@ impl Duel {
             let t = e.elapsed / CONTACT;
             return (HOME - (HOME - 1.0) * t * t, 1.0);
         }
-        let t = (e.elapsed - CONTACT) / (END - CONTACT);
+        let t = (e.elapsed - SEPARATE).max(0.0) / (END - SEPARATE);
         let size = if e.result[side].health == 0 {
             1.0 - t
         } else {
@@ -127,6 +129,7 @@ mod tests {
         assert!(!duel.boosted());
         duel.advance(CONTACT * 0.5);
         assert_eq!(duel.visible().map(|c| c.health), [0, 0]);
+        duel.advance(0.08);
         for side in 0..2 {
             assert_eq!(duel.pose(side), (1.0, 1.0));
         }

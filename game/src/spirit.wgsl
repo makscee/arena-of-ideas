@@ -43,5 +43,6 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     rgb = mix(rgb, 0.42 * tint, disc(pupil, 0.203, edge));
     rgb = mix(rgb, vec3(0.004, 0.006, 0.022), disc(pupil, 0.154, edge));
     rgb = mix(rgb, vec3(1.0), disc(pupil - vec2(0.055, 0.083), 0.05, edge));
-    return vec4(rgb, max(body, glow + rim));
+    let fade = 1.0 - smoothstep(1.05, 1.45, r);
+    return vec4(rgb, clamp(max(body, glow + rim), 0.0, 1.0) * fade);
 }
