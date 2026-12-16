@@ -31,7 +31,14 @@ circular contact boundary independent of its visible shape.
    in an expression and see the creature change without recompiling on drag.
    Replace a number with an expression, wrap a shape, name the composition,
    expose inputs and reuse it. Editing a definition changes all its calls.
-   Let Maks try the interaction and judge the creatures before laying out teams.
+   Expand a call to edit its shared definition, including the starter creatures.
+   For example, open Jelly and change how its bell pulses or how its arms move.
+   Eyes are optional parts of a composition. A plain circle has no face.
+   Try moving an eye, adding a second one and removing both.
+
+   Ask Maks whether the creatures feel distinct at rest and whether he can
+   reshape them directly. The duel here only demonstrates the two outcomes.
+   Judge the impact of the strike in stage 4.
 3. **Battlefield.** Two opposing horizontal teams of one to five float in
    black space. Adapt spacing and framing. Put yellow power and red health
    around each creature. Reveal detail on hover. Leave out persistent names,
