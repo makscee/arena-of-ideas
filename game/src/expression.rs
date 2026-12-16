@@ -18,18 +18,27 @@ impl Token {
 }
 
 pub fn tokens(s: &str) -> Vec<Token> {
-    let mut result = vec![];
+    let mut result: Vec<Token> = vec![];
     let mut it = s.char_indices().peekable();
     while let Some((start, c)) = it.next() {
         if c.is_whitespace() {
             continue;
         }
+        // Take an adjacent unary sign with the literal. Dragging -0.3 to
+        // the right must increase it, without swallowing the minus in x-0.3.
+        let signed = c == '-'
+            && it
+                .peek()
+                .is_some_and(|(_, next)| next.is_ascii_digit() || *next == '.')
+            && result
+                .last()
+                .is_none_or(|t| matches!(t.text.as_str(), "(" | "," | "=" | "+" | "-" | "*" | "/"));
         if c.is_ascii_alphabetic() || c == '_' {
             while it
                 .next_if(|(_, c)| c.is_ascii_alphanumeric() || *c == '_')
                 .is_some()
             {}
-        } else if c.is_ascii_digit() || c == '.' {
+        } else if c.is_ascii_digit() || c == '.' || signed {
             while it
                 .next_if(|(_, c)| c.is_ascii_digit() || *c == '.')
                 .is_some()
@@ -72,13 +81,7 @@ impl Parser<'_> {
             }
             inner
         } else if self.take("-") {
-            let child = self.expr(3, depth + 1)?;
-            if let Expr::Number(i) = child {
-                self.values[i] = -self.values[i];
-                child
-            } else {
-                Expr::Call("neg".into(), vec![child])
-            }
+            Expr::Call("neg".into(), vec![self.expr(3, depth + 1)?])
         } else {
             let word = self.words.next().ok_or("Expected a value")?;
             if let Some(value) = word.number() {
@@ -352,7 +355,27 @@ pub fn compile(forms: &[String; 2], library: &str) -> Result<Program> {
                 params.push(param);
             }
         }
-        if !identifier(name) || defaults(name).is_some() || emitter.definitions.contains_key(name) {
+        if !identifier(name)
+            || defaults(name).is_some()
+            || emitter.definitions.contains_key(name)
+            || WRAPS.iter().any(|(k, _)| *k == name)
+            || matches!(
+                name,
+                "sin"
+                    | "cos"
+                    | "abs"
+                    | "sqrt"
+                    | "floor"
+                    | "fract"
+                    | "min"
+                    | "max"
+                    | "pow"
+                    | "neg"
+                    | "union"
+                    | "cut"
+                    | "blend"
+            )
+        {
             return Err(format!("Choose a different name for {name}"));
         }
         emitter.definitions.insert(

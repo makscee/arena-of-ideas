@@ -20,7 +20,9 @@ fn oval(p: vec2<f32>, x: f32, y: f32) -> f32 {
     let q = p / radii;
     let k = length(q);
     let scale = k / max(length(q / radii), 0.0001);
-    return (k - 1.0) * max(scale, min(radii.x, radii.y));
+    let nearest_box = length(max(abs(p)-radii,vec2(0.0)));
+    let distance = (k - 1.0)*max(scale,min(radii.x,radii.y));
+    return select(distance, max(distance, nearest_box), k > 1.0);
 }
 
 fn join_soft(a: f32, b: f32, k: f32) -> f32 {
@@ -76,7 +78,8 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     let facing = tint_and_facing.w;
     let t = globals.time + 1.7 * facing;
     // The quad spans 3.4 contact radii. Art never changes the contact point.
-    let p = (mesh.uv - vec2(0.5)) * vec2(facing, -1.0) * 3.4;
+    let local = (mesh.uv - vec2(0.5)) * vec2(facing, -1.0) * 3.4;
+    let p = local - vec2(0.0,0.038*sin(t*2.35));
     var d: f32;
     if facing > 0.0 { d = left_form(p,t); } else { d = right_form(p,t); }
     let r = length(p);
@@ -88,18 +91,24 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     let glow = exp(-10.5*abs(d))*0.4;
     var rgb = tint*(0.1 + 0.24*r*r + 0.36*ribbons + glow);
     rgb += (tint + vec3(0.38))*rim;
-    rgb += vec3(0.16)*disc((p-vec2(-0.31,0.45))*vec2(0.7,1.5),0.12,0.07);
+    // Tiny lights drift along the contour beneath the membrane.
+    let a = polar(p) + 0.14*t + 0.07*sin(3.0*t+4.0*r);
+    let arc = fract(3.5*a/3.14159265 + 0.5)-0.5;
+    let lights = vec2(arc, d+0.14+0.025*sin(t*3.0+2.0*a));
+    rgb += (tint+vec3(0.42))*disc(lights,0.027,0.018)*smoothstep(0.4,0.7,r);
+    rgb += vec3(0.14)*disc(turn(p-vec2(-0.31,0.45),0.52)*vec2(0.7,1.5),0.12,0.07);
 
     let blink = smoothstep(0.974, 1.0, cos(1.65*t));
     let eye = (p - vec2(0.21, 0.075 + 0.034*sin(2.0*t)))
         * vec2(1.0, 0.91 / (1.0 - 0.94*blink));
-    let pupil = eye - vec2(0.081 + 0.025*sin(t*2.7), 0.035*sin(t*1.8));
+    let glance = smoothstep(0.83,0.98,sin(t*1.73));
+    let pupil = eye - vec2(0.085 - 0.11*glance, 0.025*sin(t*1.8)+0.05*glance);
     let aa = max(fwidth(r), 0.003);
     rgb = mix(rgb, vec3(0.014), disc(eye,0.34,aa));
     rgb = mix(rgb, vec3(0.97,0.98,1.0), disc(eye,0.29,aa));
     rgb = mix(rgb, 0.42*tint, disc(pupil,0.203,aa));
     rgb = mix(rgb, vec3(0.004,0.006,0.022), disc(pupil,0.154,aa));
     rgb = mix(rgb, vec3(1.0), disc(pupil-vec2(0.055,0.083),0.05,aa));
-    let fade = 1.0 - smoothstep(1.28, 1.64, r);
+    let fade = 1.0 - smoothstep(1.28, 1.64, length(local));
     return vec4(rgb, clamp(max(body, glow+rim),0.0,1.0)*fade);
 }

@@ -10,7 +10,7 @@ use bevy_egui::{
         text::{CCursor, CCursorRange, LayoutJob},
     },
 };
-use std::ops::Range;
+use std::{collections::BTreeMap, ops::Range};
 
 const MINT: Color32 = Color32::from_rgb(99, 232, 205);
 const GOLD: Color32 = Color32::from_rgb(255, 195, 100);
@@ -24,12 +24,14 @@ const STARTERS: [(&str, &str); 3] = [
 struct Document {
     forms: [String; 2],
     library: String,
+    samples: BTreeMap<String, String>,
 }
 
 impl Default for Document {
     fn default() -> Self {
         Self {
             forms: [STARTERS[0].1.into(), STARTERS[1].1.into()],
+            samples: BTreeMap::new(),
             library: "breathe(body) = scale(body, 1.0 + 0.04 * sin(2.5 * t))".into(),
         }
     }
@@ -44,6 +46,42 @@ impl Document {
         }
     }
 
+    // Match the parser's source order. The same definition can have many
+    // calls, but its source literal still owns just one uniform.
+    fn slot(&self, field: usize, pos: usize) -> usize {
+        let count = |s: &str| tokens(s).iter().filter(|t| t.number().is_some()).count();
+        if field == 2 {
+            return count(&self.library[..pos]);
+        }
+        count(&self.library)
+            + self.forms[..field].iter().map(|s| count(s)).sum::<usize>()
+            + count(&self.forms[field][..pos])
+    }
+
+    fn calls(&self) -> Vec<(String, String)> {
+        self.library
+            .lines()
+            .filter_map(|line| {
+                let (signature, _) = line.split_once('=')?;
+                let signature = signature.trim();
+                let (name, inputs) = signature.strip_suffix(')')?.split_once('(')?;
+                let call = self.samples.get(signature).cloned().unwrap_or_else(|| {
+                    let args = inputs
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|s| match s {
+                            "body" | "shape" => "circle()",
+                            _ => "0.5",
+                        })
+                        .collect::<Vec<_>>();
+                    format!("{name}({})", args.join(", "))
+                });
+                Some((signature.to_string(), call))
+            })
+            .collect()
+    }
+
     fn compile(&self) -> std::result::Result<Program, String> {
         expression::compile(&self.forms, &self.library)
     }
@@ -55,6 +93,7 @@ struct Drag {
     span: Range<usize>,
     value: f32,
     before: Document,
+    slot: Option<usize>,
 }
 
 #[derive(Default)]
@@ -167,6 +206,21 @@ fn highlight(ui: &Ui, text: &dyn egui::TextBuffer, width: f32) -> std::sync::Arc
     ui.fonts_mut(|f| f.layout_job(job))
 }
 
+fn signature(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "wave" => "wave(shape, height, frequency, speed)",
+        "rotate" => "rotate(shape, angle)",
+        "scale" => "scale(shape, size)",
+        "move" => "move(shape, x, y)",
+        "union" => "union(first, second)",
+        "cut" => "cut(shape, hole)",
+        "blend" => "blend(first, second, softness)",
+        "sin" => "sin(angle)",
+        "cos" => "cos(angle)",
+        _ => return None,
+    })
+}
+
 fn at(s: &str, caret: usize) -> Option<expression::Token> {
     tokens(s).into_iter().find(|t| {
         (t.span.start..=t.span.end).contains(&caret)
@@ -184,6 +238,7 @@ impl Lab {
         if let Some(doc) = from.pop() {
             to.push(std::mem::replace(&mut self.doc, doc));
             self.selection = 0..0;
+            self.drag = None;
             self.save = None;
         }
     }
@@ -226,6 +281,10 @@ impl Lab {
                     self.drag = Some(Drag {
                         field: index,
                         origin: pos.x,
+                        slot: self
+                            .error
+                            .is_empty()
+                            .then(|| self.doc.slot(index, tok.span.start)),
                         span: tok.span,
                         value,
                         before: self.doc.clone(),
@@ -246,6 +305,9 @@ impl Lab {
                     };
                     let value = (drag.value + dx * step).clamp(-999., 999.);
                     let word = format!("{value:.3}");
+                    if let Some(slot) = drag.slot {
+                        self.program.values[slot] = word.parse().unwrap();
+                    }
                     let start = drag.span.start;
                     self.doc = drag.before.clone();
                     let s = self.doc.field(index);
@@ -256,7 +318,7 @@ impl Lab {
                         .cursor
                         .set_char_range(Some(CCursorRange::one(CCursor::new(char_index))));
                     state.store(ui.ctx(), id);
-                    self.selection = start..start + word.len();
+                    self.selection = start..start;
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                 }
             }
@@ -270,18 +332,23 @@ impl Lab {
     }
 
     fn wrap(&mut self, name: &str, args: &str) {
-        let s = &mut self.doc.forms[self.side];
-        let range = if self.field == self.side
-            && !self.selection.is_empty()
-            && s.get(self.selection.clone()).is_some()
-        {
+        let selected = !self.selection.is_empty()
+            && self
+                .doc
+                .field(self.field)
+                .get(self.selection.clone())
+                .is_some();
+        if !selected {
+            self.field = self.side;
+        }
+        let s = self.doc.field(self.field);
+        let range = if selected {
             self.selection.clone()
         } else {
             0..s.len()
         };
         let wrapped = format!("{name}({}, {args})", &s[range.clone()]);
-        self.selection = range.start..range.start + wrapped.len();
-        self.field = self.side;
+        self.selection = 0..0;
         s.replace_range(range, &wrapped);
     }
 
@@ -289,13 +356,14 @@ impl Lab {
         let s = self.doc.field(self.field);
         let token = at(s, self.selection.start);
         ui.horizontal_wrapped(|ui| {
+            ui.set_min_height(27.);
             if let Some(tok) = &token
                 && tok.number().is_some()
             {
                 if ui.button("Use expression").clicked() {
                     let new = format!("({} + 0.1 * sin(2.0 * t))", tok.text);
                     s.replace_range(tok.span.clone(), &new);
-                    self.selection = tok.span.start..tok.span.start + new.len();
+                    self.selection = tok.span.start..tok.span.start;
                 }
             } else if let Some(tok) = &token
                 && let Some(defaults) = expression::defaults(&tok.text)
@@ -304,8 +372,12 @@ impl Lab {
                 if s[tok.span.end..].starts_with("()") && ui.button("Show inputs").clicked() {
                     s.insert_str(tok.span.end + 1, defaults);
                 }
+            } else if let Some(tok) = &token
+                && let Some(hint) = signature(&tok.text)
+            {
+                ui.monospace(hint);
             } else {
-                ui.weak("Click a number to use an expression");
+                ui.label("Click a number to use an expression");
             }
         });
         ui.horizontal_wrapped(|ui| {
@@ -354,6 +426,9 @@ impl Lab {
         let mut proposed = self.doc.clone();
         proposed.library.push('\n');
         proposed.library.push_str(&def);
+        proposed
+            .samples
+            .insert(def.split_once('=').unwrap().0.trim().into(), call.clone());
         proposed.forms[self.side] = call;
         let result = proposed.compile();
         if save.source != self.doc.forms[self.side] {
@@ -363,6 +438,9 @@ impl Lab {
             .clicked()
         {
             self.doc = proposed;
+            self.field = self.side;
+            self.selection = 0..0;
+            self.drag = None;
             self.save = None;
         } else if let Err(msg) = result
             && !save.name.is_empty()
@@ -378,6 +456,9 @@ impl Lab {
         let prev = self.doc.clone();
         let mut traveling = false;
         let dragging = self.drag.is_some();
+        let uniform_only = self.drag.as_ref().is_some_and(|drag| drag.slot.is_some());
+        ui.visuals_mut().override_text_color = Some(Color32::from_gray(223));
+        ui.visuals_mut().weak_text_color = Some(Color32::from_gray(176));
         ui.spacing_mut().button_padding = egui::vec2(9., 6.);
         ui.spacing_mut().item_spacing = egui::vec2(6., 7.);
         ui.horizontal(|ui| {
@@ -393,7 +474,9 @@ impl Lab {
                 ("Undo", !self.undo.is_empty(), undo, false),
                 ("Redo", !self.redo.is_empty(), redo, true),
             ] {
-                if ui.add_enabled(enabled, egui::Button::new(name)).clicked() || shortcut {
+                if ui.add_enabled(enabled, egui::Button::new(name)).clicked()
+                    || (enabled && shortcut)
+                {
                     self.history(is_redo);
                     traveling = true;
                 }
@@ -405,38 +488,56 @@ impl Lab {
             });
         });
         ui.separator();
-        egui::ScrollArea::vertical().show(ui,|ui|{
-            ui.horizontal_wrapped(|ui|{
-                for (i,name) in ["Left","Right"].into_iter().enumerate(){
-                    if ui.selectable_label(self.side==i,name).clicked(){
-                        self.side=i;
-                        self.field=i;
-                        self.save=None;
-                        self.selection=0..0;
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (i, name) in ["Left", "Right"].into_iter().enumerate() {
+                    if ui.selectable_label(self.side == i, name).clicked() {
+                        self.side = i;
+                        self.field = i;
+                        self.save = None;
+                        self.selection = 0..0;
                     }
                 }
                 ui.separator();
-                for &(name,form) in &STARTERS{
-                    if ui.button(name).clicked(){
-                        self.doc.forms[self.side]=form.into();
-                        self.field=self.side;
-                        self.selection=0..0;
+                for &(name, form) in &STARTERS {
+                    if ui.button(name).clicked() {
+                        self.doc.forms[self.side] = form.into();
+                        self.field = self.side;
+                        self.selection = 0..0;
                     }
                 }
             });
             ui.label(RichText::new("Drag gold numbers  ·  Shift for fine changes").color(GOLD));
-            self.field_ui(ui,self.side);
+            self.field_ui(ui, self.side);
             self.tools(ui);
             self.save_ui(ui);
             ui.separator();
             ui.strong("Shared functions");
-            self.field_ui(ui,2);
-            if !self.error.is_empty(){ui.colored_label(GOLD,&self.error);}
-            ui.weak("Type a shape with () for defaults. Select a smaller shape before wrapping to keep the rest intact.");
+            self.field_ui(ui, 2);
+            if !self.error.is_empty() {
+                ui.colored_label(GOLD, &self.error);
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Use");
+                for (signature, call) in self.doc.calls() {
+                    if ui.button(signature).on_hover_text(&call).clicked() {
+                        self.doc.forms[self.side] = call;
+                        self.field = self.side;
+                        self.selection = 0..0;
+                    }
+                }
+            });
+            ui.label("Use () for defaults. Select part of a shape to wrap it.");
+            ui.label("One definition per line. Edit it to change every call.");
         });
         if self.doc != prev {
             if !traveling && !dragging && self.drag.is_none() {
                 self.remember(prev);
+            }
+            // The input gesture already wrote the slot. Neither the parser
+            // nor the GPU compiler needs to run for intermediate values.
+            if uniform_only && self.drag.is_some() && !traveling {
+                return;
             }
             match self.doc.compile() {
                 Ok(program) => {
@@ -478,4 +579,68 @@ pub fn editor(mut contexts: EguiContexts, mut lab: ResMut<Lab>, mut duel: ResMut
             .show(ctx, |ui| lab.panel(ui));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drag_slots_match_source_even_when_calls_repeat() {
+        let doc = Document {
+            library: "drift(a) = move(circle(a), -0.5, 0)".into(),
+            forms: ["drift(1-0.15)".into(), "drift(0.7)".into()],
+            ..Default::default()
+        };
+        let values = doc.compile().unwrap().values;
+        assert_eq!(values, [-0.5, 0., 1., 0.15, 0.7]);
+        for (index, field) in [&doc.forms[0], &doc.forms[1], &doc.library]
+            .iter()
+            .enumerate()
+        {
+            for tok in tokens(field) {
+                if let Some(value) = tok.number() {
+                    assert_eq!(values[doc.slot(index, tok.span.start)], value);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn save_one_input_then_reuse_the_original_number() {
+        let mut save = Save::new("move(oval(0.5, 0.7), -0.2, 0)");
+        save.name = "seed".into();
+        save.inputs[2].1 = "slide".into();
+        let (def, call) = save.finish();
+        assert_eq!(def, "seed(slide) = move(oval(0.5, 0.7), slide, 0)");
+        assert_eq!(call, "seed(-0.2)");
+        let doc = Document {
+            forms: [call.clone(), "seed(0.3)".into()],
+            samples: BTreeMap::from([("seed(slide)".into(), call.clone())]),
+            library: def,
+        };
+        assert_eq!(doc.calls()[0].1, call);
+        assert_eq!(doc.compile().unwrap().values, [0.5, 0.7, 0., -0.2, 0.3]);
+    }
+
+    #[test]
+    fn wrap_selection_then_whole_form_and_travel_history() {
+        let mut lab = Lab::default();
+        let initial = lab.doc.clone();
+        lab.selection = 8..25;
+        lab.wrap("rotate", "t");
+        assert_eq!(lab.doc.forms[0], "breathe(rotate(jelly(0.91, 0.67), t))");
+        lab.wrap("scale", "0.5");
+        assert_eq!(
+            lab.doc.forms[0],
+            "scale(breathe(rotate(jelly(0.91, 0.67), t)), 0.5)"
+        );
+        let edited = lab.doc.clone();
+        lab.remember(initial.clone());
+        lab.history(false);
+        assert!(lab.doc == initial);
+        lab.history(true);
+        assert!(lab.doc == edited);
+        lab.doc.compile().unwrap();
+    }
 }

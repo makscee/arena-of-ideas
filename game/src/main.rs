@@ -1,11 +1,11 @@
 mod duel;
 mod expression;
 mod lab;
+mod playback;
 
 use bevy_egui::{EguiPlugin, EguiPrimaryContextPass};
 use lab::Lab;
 const SHADER: Handle<Shader> = bevy::asset::uuid_handle!("bf8b197e-55e2-4893-9eb3-cc80b7253db6");
-mod playback;
 
 use bevy::{
     prelude::*,
@@ -32,7 +32,10 @@ fn main() {
                 ..default()
             }),
             Material2dPlugin::<Spirit>::default(),
-            EguiPlugin::default(),
+            EguiPlugin {
+                bindless_mode_array_size: None,
+                ..default()
+            },
         ));
 
     app.add_systems(Startup, setup)
@@ -46,7 +49,7 @@ struct Spirit {
     #[uniform(0)]
     tint_and_facing: Vec4,
     #[uniform(1)]
-    knobs: [Vec4; 64],
+    knobs: [Vec4; expression::SLOTS / 4],
 }
 
 impl Material2d for Spirit {
@@ -129,7 +132,7 @@ fn setup(
             Mesh2d(quad.clone()),
             MeshMaterial2d(materials.add(Spirit {
                 tint_and_facing,
-                knobs: [Vec4::ZERO; 64],
+                knobs: [Vec4::ZERO; expression::SLOTS / 4],
             })),
         ));
         commands.spawn((
