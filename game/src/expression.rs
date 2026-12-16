@@ -168,6 +168,7 @@ pub fn builtin(name: &str) -> Option<Builtin> {
         "jelly" => ("width, reach", "0.91, 0.67"),
         "ember" => ("radius, flame", "0.84, 0.59"),
         "petals" => ("copies, span", "8, 0.46"),
+        "empty" => ("", ""),
         "circle" => ("radius", "0.9"),
         "oval" => ("width, height", "0.9, 0.65"),
         "tentacle" => ("length, width, bend", "0.82, 0.058, 0.16"),
@@ -266,7 +267,12 @@ impl Emitter {
             Expr::Call(k, a) => (k.as_str(), a),
         };
         if let Some(spec) = builtin(name) {
-            let mut missing = spec.defaults.split(", ").skip(args.len()).peekable();
+            let mut missing = spec
+                .defaults
+                .split(", ")
+                .filter(|s| !s.is_empty())
+                .skip(args.len())
+                .peekable();
             if missing.peek().is_some() {
                 let mut filled = args.clone();
                 for s in missing {
@@ -303,11 +309,16 @@ impl Emitter {
             ("min" | "max" | "pow", 2) => {
                 (Number, format!("{name}({}, {})", number(0)?, number(1)?))
             }
+            ("empty", 0) => (Shape, "solid(10000.0)".into()),
             ("circle" | "orb", 1) => (Shape, format!("solid(length({p}) - {})", number(0)?)),
             ("eye", 1) => (Shape, format!("iris({p},t,{})", number(0)?)),
             ("ring", 2) => (
                 Shape,
-                format!("solid(abs(length({p})-{}) - abs({}))", number(0)?, number(1)?),
+                format!(
+                    "solid(abs(length({p})-{}) - abs({}))",
+                    number(0)?,
+                    number(1)?
+                ),
             ),
             ("tentacle", 3) => (
                 Shape,
@@ -333,7 +344,9 @@ impl Emitter {
                 let copies = number(0)?;
                 let layout = if name == "fan" {
                     Some((number(1)?, number(2)?))
-                } else { None };
+                } else {
+                    None
+                };
                 self.serial += 1;
                 let id = self.serial;
                 // Bound nested loops even as a count changes mid-drag.
@@ -359,11 +372,21 @@ impl Emitter {
                 ));
                 return Ok((Shape, format!("result{id}")));
             }
-            ("oval", 2) => (Shape, format!("solid(oval({p},{},{}))", number(0)?, number(1)?)),
-            ("finish", 2) => (Shape, format!("surface({}, {})", number(0)?, argument(1, Shape)?)),
+            ("oval", 2) => (
+                Shape,
+                format!("solid(oval({p},{},{}))", number(0)?, number(1)?),
+            ),
+            ("finish", 2) => (
+                Shape,
+                format!("surface({}, {})", number(0)?, argument(1, Shape)?),
+            ),
             ("cut", 2) => (
                 Shape,
-                format!("subtract_shape({}, {})", argument(0, Shape)?, argument(1, Shape)?),
+                format!(
+                    "subtract_shape({}, {})",
+                    argument(0, Shape)?,
+                    argument(1, Shape)?
+                ),
             ),
             ("blend", 3) => (
                 Shape,
@@ -386,7 +409,10 @@ impl Emitter {
                         factor = Some(k);
                         (1, q)
                     }
-                    "sway" => (2, format!("sway_point({p},t,{index},{},{})", number(0)?, number(1)?)),
+                    "sway" => (
+                        2,
+                        format!("sway_point({p},t,{index},{},{})", number(0)?, number(1)?),
+                    ),
                     "fbm" => (0, format!("warp({p},t,{},{})", number(1)?, number(2)?)),
                     _ => (
                         0,
@@ -500,9 +526,9 @@ pub fn compile(forms: &[String; 2], library: &str) -> Result<Program> {
     }
     for (name, source) in ["left_form", "right_form"].into_iter().zip(forms) {
         let tree = parse(source, &mut values)?;
-        emitter
-            .code
-            .push_str(&format!("fn {name}(p: vec2<f32>, t: f32) -> vec4<f32> {{\n"));
+        emitter.code.push_str(&format!(
+            "fn {name}(p: vec2<f32>, t: f32) -> vec4<f32> {{\n"
+        ));
         let (kind, result) = emitter.emit(&tree, "p", 0)?;
         if kind != Shape {
             return Err("The result must be a shape".into());

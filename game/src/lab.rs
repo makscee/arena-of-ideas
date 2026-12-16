@@ -1,3 +1,4 @@
+mod parts;
 use crate::{
     expression::{self, Program, builtin, tokens},
     playback::Duel,
@@ -268,6 +269,11 @@ pub struct Lab {
     error: String,
     typed: Option<usize>,
     last_typing: Option<(usize, f64)>,
+    expanded: Vec<String>,
+    show_parts: bool,
+    all_source: bool,
+    slider_changed: bool,
+    sliding: bool,
 }
 
 impl Default for Lab {
@@ -287,6 +293,11 @@ impl Default for Lab {
             error: String::new(),
             typed: None,
             last_typing: None,
+            expanded: vec!["breathe".into()],
+            show_parts: true,
+            all_source: false,
+            slider_changed: false,
+            sliding: false,
         }
     }
 }
@@ -370,23 +381,31 @@ impl Lab {
         self.last_typing = Some((field, now));
     }
 
-    fn field_ui(&mut self, ui: &mut Ui, index: usize) {
-        let s = self.doc.field(index);
-        let id = ui.make_persistent_id(("code", index));
-        let out = egui::TextEdit::multiline(s)
+    fn field_ui(&mut self, ui: &mut Ui, index: usize, range: Range<usize>, key: &str) {
+        let start_byte = range.start;
+        let mut text = self.doc.field(index)[range.clone()].to_owned();
+        let id = ui.make_persistent_id(("code", index, key));
+        let out = egui::TextEdit::multiline(&mut text)
             .id(id)
             .desired_width(f32::INFINITY)
-            .desired_rows(if index == 2 { 4 } else { 2 })
+            .desired_rows(if index == 2 { 2 } else { 1 })
             .margin(egui::Margin::same(9))
             .layouter(&mut highlight)
             .show(ui);
+        if out.response.changed() {
+            if index == 2 && key != "source" {
+                text = text.replace(['\r', '\n'], " ");
+            }
+            self.doc.field(index).replace_range(range, &text);
+        }
+        let s = &text;
         let byte = |i: usize| s.char_indices().nth(i).map_or(s.len(), |x| x.0);
         if out.response.has_focus()
             && let Some(range) = out.cursor_range
         {
             let r = range.as_sorted_char_range();
             self.field = index;
-            self.selection = byte(r.start)..byte(r.end);
+            self.selection = start_byte + byte(r.start)..start_byte + byte(r.end);
         }
         if out.response.changed() {
             self.typed = Some(index);
@@ -395,11 +414,12 @@ impl Lab {
             && let Some(pos) = ui.input(|i| i.pointer.hover_pos())
         {
             let cursor = out.galley.cursor_from_pos(pos - out.galley_pos);
-            if let Some(token) = at(s, byte(cursor.index))
+            if let Some(mut token) = at(s, byte(cursor.index))
                 && token.number().is_some()
             {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                 if ui.input(|i| i.pointer.primary_pressed()) {
+                    token.span = start_byte + token.span.start..start_byte + token.span.end;
                     let source = if index == 2 {
                         &self.doc.library
                     } else {
@@ -449,14 +469,14 @@ impl Lab {
                 state
                     .cursor
                     .set_char_range(Some(CCursorRange::one(CCursor::new(
-                        s[..end].chars().count(),
+                        s[start_byte..end].chars().count(),
                     ))));
                 self.selection = start..end;
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
             } else if !down {
                 self.selection = drag.token.span.clone();
                 let s = self.doc.field(index);
-                let cursor = |pos| CCursor::new(s[..pos].chars().count());
+                let cursor = |pos| CCursor::new(s[start_byte..pos].chars().count());
                 state.cursor.set_char_range(Some(CCursorRange::two(
                     cursor(start),
                     cursor(self.selection.end),
@@ -469,6 +489,60 @@ impl Lab {
                 if self.doc != drag.before {
                     self.remember(drag.before);
                 }
+            }
+        }
+    }
+
+    fn expand_ui(&mut self, ui: &mut Ui) {
+        let mut source = self.doc.forms[self.side].clone();
+        for level in 0..=self.expanded.len() {
+            let names = self.doc.expandable(&source);
+            let current = self.expanded.get(level).cloned();
+            if names.is_empty() {
+                self.expanded.truncate(level);
+                break;
+            }
+            ui.push_id(level, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for name in &names {
+                        let open = current.as_ref() == Some(name);
+                        let action = if open { "Collapse" } else { "Expand" };
+                        if ui
+                            .selectable_label(open, format!("{action} {name}"))
+                            .clicked()
+                        {
+                            self.expanded.truncate(level);
+                            if !open {
+                                self.expanded.push(name.clone());
+                            }
+                            self.selection = 0..0;
+                            self.field = self.side;
+                            self.last_typing = None;
+                        }
+                    }
+                });
+            });
+            let Some(name) = self.expanded.get(level).cloned() else {
+                break;
+            };
+            if !names.contains(&name) {
+                self.expanded.truncate(level);
+                break;
+            }
+            let range = self.doc.definition(&name).unwrap();
+            let (signature, body) = self.doc.library[range.clone()].split_once('=').unwrap();
+            ui.colored_label(MINT, format!("Shared  ·  {}", signature.trim()));
+            self.field_ui(ui, 2, range.end - body.trim_start().len()..range.end, &name);
+            let Some(range) = self.doc.definition(&name) else {
+                break;
+            };
+            source = self.doc.library[range]
+                .split_once('=')
+                .unwrap()
+                .1
+                .to_owned();
+            if self.expanded[..level].contains(&name) {
+                break;
             }
         }
     }
@@ -513,7 +587,16 @@ impl Lab {
             .filter(|t| expression::identifier(&t.text) && s[t.span.end..].starts_with('('))
             .map_or(pos, |t| t.span.end + 1);
         let (signature, param) = hint(s, hint_pos, &library);
-        let empty = empty_call(s, pos);
+        let empty = if self.field == 2 {
+            let start = s[..pos].rfind('\n').map_or(0, |i| i + 1);
+            let line = s[start..].split('\n').next().unwrap();
+            let body = line.split_once('=').map_or(0, |(head, _)| head.len() + 1);
+            let base = start + body;
+            empty_call(&line[body..], pos.saturating_sub(base))
+                .map(|(r, c)| (base + r.start..base + r.end, c))
+        } else {
+            empty_call(s, pos)
+        };
         let mut wrap = None;
         ui.horizontal_wrapped(|ui| {
             if !self.error.is_empty() {
@@ -563,7 +646,7 @@ impl Lab {
             self.wrap(name);
         }
         ui.horizontal_wrapped(|ui| {
-            for name in ["tentacle", "petal", "ring", "eye", "orb"] {
+            for name in ["circle", "tentacle", "petal", "ring", "eye", "orb"] {
                 let spec = builtin(name).unwrap();
                 if ui
                     .button(format!("{name}()"))
@@ -584,6 +667,7 @@ impl Lab {
             .add_enabled(self.error.is_empty(), egui::Button::new("Save as function"))
             .clicked();
         if start {
+            self.show_parts = false;
             self.save = Some(Save::new(&self.doc.forms[self.side], &self.doc.library));
         }
         let Some(save) = &mut self.save else {
@@ -641,6 +725,7 @@ impl Lab {
             ui.colored_label(GOLD, msg);
         } else if commit {
             self.doc = proposed;
+            self.expanded = vec![save.name.trim().to_owned()];
             self.field = self.side;
             let pos = save.name.trim().len() + 1;
             self.selection = pos..pos;
@@ -650,6 +735,10 @@ impl Lab {
 
     fn panel(&mut self, ui: &mut Ui) {
         self.typed = None;
+        self.slider_changed = false;
+        if !ui.input(|i| i.pointer.primary_down()) {
+            self.sliding = false;
+        }
         let prev = self.doc.clone();
         let mut traveling = false;
         let dragging = self.drag.is_some();
@@ -693,6 +782,7 @@ impl Lab {
                 for (i, name) in ["Left", "Right"].into_iter().enumerate() {
                     if ui.selectable_label(self.side == i, name).clicked() {
                         self.side = i;
+                        self.expanded.clear();
                         self.field = i;
                         self.save = None;
                         self.selection = 0..0;
@@ -701,25 +791,32 @@ impl Lab {
                 ui.separator();
                 for &(name, form) in &STARTERS {
                     if ui.button(name).clicked() {
+                        self.show_parts = true;
                         self.doc.forms[self.side] = form.into();
+                        self.expanded.clear();
                         self.field = self.side;
                         self.selection = 0..0;
                     }
                 }
             });
             ui.label(RichText::new("Drag gold numbers  ·  Shift for fine changes").color(GOLD));
-            self.field_ui(ui, self.side);
+            ui.add_enabled_ui(self.error.is_empty(), |ui| self.parts_ui(ui));
+            ui.separator();
+            self.field_ui(ui, self.side, 0..self.doc.forms[self.side].len(), "form");
+            if !self.all_source {
+                self.expand_ui(ui);
+            }
             self.tools(ui);
             self.save_ui(ui);
             ui.separator();
             ui.strong("Shared functions");
-            self.field_ui(ui, 2);
 
             ui.horizontal_wrapped(|ui| {
                 ui.label("Use");
-                for (signature, call) in self.doc.calls() {
+                for (signature, call) in self.doc.calls().into_iter().rev() {
                     if ui.button(signature).on_hover_text(&call).clicked() {
                         self.doc.forms[self.side] = call;
+                        self.expanded.clear();
                         self.field = self.side;
                         let pos = tokens(&self.doc.forms[self.side])
                             .into_iter()
@@ -729,6 +826,13 @@ impl Lab {
                     }
                 }
             });
+            if ui.selectable_label(self.all_source, "All source").clicked() {
+                self.all_source = !self.all_source;
+                self.selection = 0..0;
+            }
+            if self.all_source {
+                self.field_ui(ui, 2, 0..self.doc.library.len(), "source");
+            }
             ui.label("Type ring() and choose Show inputs to reveal defaults.");
             ui.label("Select a call to wrap it, or wrap the whole creature.");
             ui.label("One definition per line. Edit it to change every call.");
@@ -736,7 +840,12 @@ impl Lab {
         if self.doc != prev {
             if !traveling && !dragging && self.drag.is_none() {
                 let now = ui.input(|i| i.time);
-                if let Some(field) = self.typed {
+                if self.slider_changed {
+                    if !self.sliding {
+                        self.remember(prev);
+                    }
+                    self.sliding = true;
+                } else if let Some(field) = self.typed {
                     self.remember_typing(prev, field, now);
                 } else {
                     self.remember(prev);
@@ -811,14 +920,23 @@ mod tests {
     fn plain_circle_has_no_automatic_eye_and_two_eyes_survive_a_union() {
         let shader = include_str!("spirit.wgsl");
         let fragment = shader.split("@fragment").nth(1).unwrap();
-        assert!(!fragment.contains("let blink"), "blink belongs to eye() only");
+        assert!(
+            !fragment.contains("let blink"),
+            "blink belongs to eye() only"
+        );
         let mut doc = Document::default();
-        doc.forms = ["circle(0.9)".into(), "join(circle(0.9), move(-0.4, 0.1, eye(0.14)), move(0.3, 0, eye(0.15)))".into()];
+        doc.forms = [
+            "circle(0.9)".into(),
+            "join(circle(0.9), move(-0.4, 0.1, eye(0.14)), move(0.3, 0, eye(0.15)))".into(),
+        ];
         let program = doc.compile().unwrap();
         let (plain, pair) = program.code.split_once("fn right_form").unwrap();
         assert!(!plain.contains("iris("));
         assert_eq!(pair.matches("iris(").count(), 2);
-        assert!(pair.contains("combine("), "preserve iris detail inside the body");
+        assert!(
+            pair.contains("combine("),
+            "preserve iris detail inside the body"
+        );
         doc.forms[1] = doc.forms[1].replace("-0.4", "-0.1").replace("0.15", "0.3");
         assert_eq!(doc.compile().unwrap().code, program.code);
     }
@@ -827,14 +945,22 @@ mod tests {
     fn starter_calls_open_as_editable_compositions() {
         let doc = Document::default();
         for name in ["jelly", "bell", "arms", "ember", "petals"] {
-            assert!(doc.calls().iter().any(|(sig, _)| sig.starts_with(&format!("{name}("))), "missing shared {name}");
+            assert!(
+                doc.calls()
+                    .iter()
+                    .any(|(sig, _)| sig.starts_with(&format!("{name}("))),
+                "missing shared {name}"
+            );
             assert!(!include_str!("spirit.wgsl").contains(&format!("fn {name}(")));
         }
         let code = doc.compile().unwrap().code;
         let (jelly, ember) = code.split_once("fn right_form").unwrap();
         assert!(jelly.contains("iris("));
         assert!(!ember.contains("iris("));
-        let bloom = Document { forms: [STARTERS[2].1.into(), STARTERS[2].1.into()], ..doc };
+        let bloom = Document {
+            forms: [STARTERS[2].1.into(), STARTERS[2].1.into()],
+            ..doc
+        };
         assert!(!bloom.compile().unwrap().code.contains("iris("));
     }
 
@@ -855,11 +981,11 @@ mod tests {
         lab.doc = before.clone();
         let count = before.library.find("fan(5").unwrap() + 4;
         let slot = before.slot(2, count);
-        lab.doc.library.replace_range(count..count+1, "7");
+        lab.doc.library.replace_range(count..count + 1, "7");
         let changed = lab.doc.compile().unwrap();
         assert_eq!(initial.code, changed.code);
         assert_eq!(changed.values[slot], 7.);
-        let knob = format!("knobs[{}][{}]",slot/4,slot%4);
+        let knob = format!("knobs[{}][{}]", slot / 4, slot % 4);
         for side in changed.code.split("fn right_form") {
             assert!(side.contains(&knob));
         }
