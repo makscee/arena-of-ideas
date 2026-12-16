@@ -15,7 +15,7 @@ cargo run --locked -p arena
 ```
 
 Choose **Equal** and press **Start** (or Space). Both creatures have 3 power
-and 3 health. Their eyes should move before the fight. At contact, both health
+and 3 health. Watch the jelly pulse and the marks turn. At contact, both health
 values should drop to zero together and both creatures should disappear.
 Choose **+1 HP**, then **Replay**. The left creature should survive on 1.
 Choose **Swap**, then **Replay** to see the same result on the right.
@@ -23,12 +23,41 @@ Close the window to quit.
 
 ## Try the visual lab
 
-Open **Visual lab** in the top right. Both creatures use the same
-`breathe(body)` function. In **Shared functions**, drag its gold `1.0`
-left by about 30 pixels. Both creatures shrink. Undo returns both to their
-original size in one step. Hold Shift to drag in finer increments.
+Open **Visual lab** in the top right. Choose **Right → Shapes & style**.
+Select **1 blades**, then **Mint** and **Glow**. Only the bars should glow.
+Choose **Flat** to keep their color and drop the glow. Try **Reverse**.
+The dots and diamonds keep their own rhythms.
 
-- Select **Left** or **Right**, then try Jelly, Ember and Bloom.
+Choose **Tile** for a still rectangle. Try **Glow**, then **Flat**. Check
+**Add** and choose **Diamond**. The second piece is selected. Try **Mint**,
+**Glow** and **Spin**. The rectangle stays flat. Choose **Remove spin**
+and **Flat**. Drag the numbers in the expression to change position, size or
+color. **Reset** removes the selected finish. **Side** removes a color
+override. These controls edit the whole shape or a part of its first join.
+
+Plain geometry is flat and still. Use `rgb(red, green, blue, shape)` with
+linear values from 0 to 1. In `finish(light, shape, phase)`, light runs from
+glass (0) through fire (1) to pearl (2). Negative values flatten the surface.
+Phase defaults to zero. Pass `t` to animate the finish. Use `spin(angle, shape)`
+for rotation and `move(x, y, shape)` for placement.
+
+Choose **Left**. Try two shapes from one Jelly without typing. Slide **Count** to 3 and **Speed** near 1 for three slow streamers.
+Now slide **Count** to 9, **Arc** to 1, **Light** to 2 and **Speed** to 8.
+Choose **Fins** to turn the same swimmer into a rippling wheel. **Spread**
+moves the roots of the arms and **Sway** adjusts their bend. Compare Ember
+and Bloom on the same side. These controls edit shared parts directly.
+Changing starters keeps your edits. Undo or relaunch to restore them.
+
+- Choose **Parts** to fold the controls. Click **Expand jelly**, then
+  **Expand arms**. Drag the first gold number in `fan`. Every Jelly changes.
+  Collapse the definition and undo. Open **All source** for editable signatures.
+- Choose **circle()** for a blank disc. Press **+ Eye**. Drag the first
+  number in `move` to position it and the number in `eye` to resize it.
+  Add a second eye, remove either, then undo. To edit Jelly's original eye,
+  expand `jelly`. Ember and Bloom start without eyes.
+- Both initial creatures use `breathe(body)`. Expand it and drag its gold
+  `1.0` left by about 30 pixels. Both shrink. Undo returns them to their
+  original size in one step. Hold Shift to drag in finer increments.
 - Click the jelly's `0.91` to select the entire number. Type `0.6` in one
   go and undo once. Click `0.91` again, choose **+ Sine**, then drag the
   new `2.0` to change how quickly the bell pulses.
@@ -40,11 +69,12 @@ original size in one step. Hold Shift to drag in finer increments.
   **Show inputs** to reveal its default radius and thickness.
 - Choose **Jelly**, then **Save as function**. Name it `mist`, leave
   **width** checked, uncheck **reach**, and choose **Save**.
-  Switch sides and choose **mist(width)** under Shared functions. Drag
+  Switch sides and choose **mist(width)** under Shared functions. Expand
+  **mist** from either call, then **jelly** to reach its parts. Drag
   `0.67` in the definition to change both sets of arms. Drag the argument
   of either `mist` call to change just that bell.
 
-Use one definition per line. The last valid shapes stay visible while you
+In All source, use one definition per line. The last valid shapes stay visible while you
 type. The editor keeps definitions and undo history for this session.
 Choose **Duel** to fight with the edited shapes. Visual size and motion
 never change the contact radii, damage or health. Keyboard and pointer
