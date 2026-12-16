@@ -1005,6 +1005,37 @@ mod tests {
     }
 
     #[test]
+    fn seek_matches_each_lineup_through_the_final_verdict() {
+        let t = StrikeTuning::default();
+        for left in 1..=CAPACITY {
+            for right in 1..=CAPACITY {
+                let counts = [left, right];
+                let mut d = Duel::default();
+                d.teams[0][0].stats = Creature {
+                    power: 1,
+                    health: 6,
+                };
+                d.teams[1][0].stats = Creature {
+                    power: 1,
+                    health: 6,
+                };
+                for step in 0..=50 {
+                    let fraction = step as f32 / 50.;
+                    d.replay_now(counts);
+                    d.advance(fraction * d.position(&t).1, &t, counts);
+                    let direct = (d.index, d.phase(&t), d.visible(&t));
+                    d.seek(fraction, &t, counts);
+                    assert_eq!(
+                        direct,
+                        (d.index, d.phase(&t), d.visible(&t)),
+                        "{counts:?} at {fraction}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn silent_seeking_restores_fronts_stats_and_cue_boundaries() {
         let t = StrikeTuning::default();
         let mut d = Duel::default();
