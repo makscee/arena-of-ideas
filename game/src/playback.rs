@@ -149,13 +149,13 @@ impl StrikeTuning {
         match preset {
             StrikePreset::Crisp => Self {
                 weight: 1.0,
-                anticipation: 0.24,
-                lunge: 0.17,
-                hitstop: 0.11,
-                recoil: 0.34,
-                death: 0.42,
-                advance: 0.34,
-                lunge_ease: Ease::CubicIn,
+                anticipation: 0.22,
+                lunge: 0.12,
+                hitstop: 0.12,
+                recoil: 0.32,
+                death: 0.40,
+                advance: 0.30,
+                lunge_ease: Ease::ExpoIn,
                 recoil_ease: Ease::ExpoOut,
                 advance_ease: Ease::CubicInOut,
                 loop_replay: false,
@@ -164,14 +164,14 @@ impl StrikeTuning {
                 open: false,
             },
             StrikePreset::Heavy => Self {
-                weight: 1.8,
-                anticipation: 0.36,
-                lunge: 0.22,
-                hitstop: 0.17,
+                weight: 1.85,
+                anticipation: 0.38,
+                lunge: 0.18,
+                hitstop: 0.19,
                 recoil: 0.48,
                 death: 0.56,
                 advance: 0.44,
-                lunge_ease: Ease::ExpoIn,
+                lunge_ease: Ease::BackIn,
                 recoil_ease: Ease::CubicOut,
                 advance_ease: Ease::CubicInOut,
                 loop_replay: false,
@@ -180,13 +180,13 @@ impl StrikeTuning {
                 open: false,
             },
             StrikePreset::Snappy => Self {
-                weight: 0.55,
-                anticipation: 0.12,
-                lunge: 0.10,
-                hitstop: 0.05,
-                recoil: 0.22,
-                death: 0.28,
-                advance: 0.24,
+                weight: 0.60,
+                anticipation: 0.10,
+                lunge: 0.08,
+                hitstop: 0.06,
+                recoil: 0.20,
+                death: 0.26,
+                advance: 0.22,
                 lunge_ease: Ease::QuadIn,
                 recoil_ease: Ease::BackOut,
                 advance_ease: Ease::BackOut,
@@ -239,7 +239,7 @@ impl StrikeTuning {
     }
 
     pub fn pullback(&self) -> f32 {
-        0.20 + 0.14 * self.weight.clamp(0.3, 2.2)
+        (0.42 + 0.16 * self.weight.clamp(0.3, 2.2)).min(0.72)
     }
 
     fn post_duration(&self, outcome: &Outcome) -> f32 {
@@ -285,6 +285,8 @@ pub struct FrontPose {
     pub distance: f32,
     pub scale: f32,
     pub stretch: Vec2,
+    pub rotation: f32,
+    pub lunge_trail: f32,
     pub flash: f32,
     pub dissolve: f32,
     pub survive_pulse: f32,
@@ -301,6 +303,8 @@ impl Default for FrontPose {
             distance: HOME,
             scale: 1.0,
             stretch: Vec2::ONE,
+            rotation: 0.0,
+            lunge_trail: 0.0,
             flash: 0.0,
             dissolve: 0.0,
             survive_pulse: 0.0,
@@ -329,6 +333,7 @@ pub struct ImpactFx {
     pub damage_progress: f32,
     pub fell: [bool; 2],
     pub weight: f32,
+    pub shake_y: f32,
 }
 
 #[derive(Resource)]
@@ -674,18 +679,22 @@ impl Duel {
         };
         let w = tuning.weight.clamp(0.3, 2.2);
         let pullback = tuning.pullback();
+        let facing = if side == 0 { 1.0 } else { -1.0 };
 
         match e.stage {
             Stage::Anticipation => {
                 let u = e.stage_u.clamp(0.0, 1.0);
                 let coil = Ease::CubicOut.sample(u);
                 let distance = HOME + pullback * coil;
-                let squash = (0.09 + 0.08 * w).min(0.24) * coil;
+                let squash = (0.14 + 0.09 * w).min(0.28) * coil;
                 let sx = 1.0 - squash;
                 let sy = 1.0 / sx;
+                let rotation = -facing * (0.13 + 0.06 * w).min(0.24) * coil;
                 FrontPose {
                     distance,
+                    scale: 1.0 + 0.05 * coil,
                     stretch: Vec2::new(sx, sy),
+                    rotation,
                     ..FrontPose::default()
                 }
             }
@@ -694,30 +703,36 @@ impl Duel {
                 let eased = tuning.lunge_ease.sample(u);
                 let start = HOME + pullback;
                 // Clamp pullback excursion from BackIn so reserves & edges always stay clear.
-                let distance = (start + (1.0 - start) * eased).clamp(1.0001, HOME + 0.65);
+                let distance = (start + (1.0 - start) * eased).clamp(1.0001, HOME + 0.78);
                 let stretch_env = (u * PI).sin();
-                let stretch_amt = (0.08 + 0.08 * w).min(0.24) * stretch_env;
-                let coil_rem = (1.0 - u * 2.5).max(0.0) * (0.09 + 0.08 * w).min(0.24);
-                let sx = (1.0 + stretch_amt - coil_rem).clamp(0.76, 1.28);
+                let stretch_amt = (0.15 + 0.09 * w).min(0.30) * stretch_env;
+                let coil_rem = (1.0 - u * 2.8).max(0.0) * (0.14 + 0.09 * w).min(0.28);
+                let sx = (1.0 + stretch_amt - coil_rem).clamp(0.72, 1.34);
                 let sy = 1.0 / sx;
+                let rotation = facing * (0.11 * stretch_env - 0.14 * (1.0 - u * 2.5).max(0.0));
+                let lunge_trail = ((u - 0.28) / 0.72).clamp(0.0, 1.0);
                 FrontPose {
                     distance,
                     stretch: Vec2::new(sx, sy),
+                    rotation,
+                    lunge_trail,
                     ..FrontPose::default()
                 }
             }
             Stage::Hitstop => {
                 let h_u = e.stage_u.clamp(0.0, 1.0);
-                let impact_squash = (0.11 + 0.08 * w).min(0.25) * (1.0 - 0.35 * h_u);
+                let impact_squash = (0.19 + 0.09 * w).min(0.33) * (1.0 - 0.25 * h_u);
                 let sx = 1.0 - impact_squash;
                 let sy = 1.0 / sx;
-                let flash = (1.0 - 0.55 * h_u).clamp(0.0, 1.0);
-                let sign = if side == 0 { 1.0 } else { -1.0 };
-                let jitter_y = (h_u * PI * 7.0).sin() * (1.0 - h_u) * 0.045 * w.min(1.8) * sign;
+                let flash = (1.0 - 0.45 * h_u).clamp(0.0, 1.0);
+                let jitter_y =
+                    (h_u * PI * 9.0).sin() * (1.0 - 0.6 * h_u) * 0.065 * w.min(1.9) * facing;
                 FrontPose {
                     distance: 1.0,
                     scale: 1.0,
                     stretch: Vec2::new(sx, sy),
+                    rotation: 0.0,
+                    lunge_trail: 0.0,
                     flash,
                     dissolve: 0.0,
                     survive_pulse: 0.0,
@@ -730,14 +745,14 @@ impl Duel {
             }
             Stage::Post => {
                 let fell = e.outcome.fell[side];
-                let flash = (0.45 * (1.0 - e.flash_u)).clamp(0.0, 1.0);
+                let flash = (0.52 * (1.0 - e.flash_u)).clamp(0.0, 1.0);
                 let hp_punch = (1.0 - e.hp_punch_u).clamp(0.0, 1.0);
                 if fell {
                     let u = e.death_u.clamp(0.0, 1.0);
-                    let recoil_k = tuning.recoil_ease.sample(u).clamp(0.0, 1.12);
-                    let knock = 1.0 + (HOME - 1.0) * (0.68 + 0.18 * w.min(1.8));
+                    let recoil_k = tuning.recoil_ease.sample(u).clamp(0.0, 1.15);
+                    let knock = 1.0 + (HOME - 1.0) * (0.76 + 0.18 * w.min(1.85));
                     let distance = 1.0 + (knock - 1.0) * recoil_k;
-                    let scale = (1.0 - 0.42 * u * u).max(0.0);
+                    let scale = (1.0 - 0.46 * u * u).max(0.0);
                     let dissolve = Ease::QuadIn.sample(u);
                     let alpha = (1.0 - Ease::CubicIn.sample(u)).clamp(0.0, 1.0);
                     let stat_alpha = if u < 0.30 {
@@ -746,12 +761,14 @@ impl Duel {
                         (1.0 - (u - 0.30) / 0.42).clamp(0.0, 1.0)
                     };
                     let visible = u < 0.995 && alpha > 0.005;
-                    let sx = (1.0 - 0.12 * u).clamp(0.82, 1.15);
-                    let sy = 1.0 + 0.10 * (1.0 - u);
+                    let sx = (1.0 - 0.16 * u).clamp(0.78, 1.15);
+                    let sy = 1.0 + 0.14 * (1.0 - u);
                     FrontPose {
                         distance,
                         scale,
                         stretch: Vec2::new(sx, sy),
+                        rotation: -facing * 0.28 * u,
+                        lunge_trail: 0.0,
                         flash,
                         dissolve,
                         survive_pulse: 0.0,
@@ -764,14 +781,18 @@ impl Duel {
                 } else {
                     let u = e.recoil_u.clamp(0.0, 1.0);
                     let k = tuning.recoil_ease.sample(u);
-                    let distance = (1.0 + (HOME - 1.0) * k).clamp(1.0, HOME + 0.35);
-                    let settle = ((u - 0.55) / 0.45).clamp(0.0, 1.0);
-                    let settle_wave = (settle * PI).sin() * (0.06 + 0.04 * w.min(1.8));
-                    let sx = 1.0 + settle_wave;
+                    // Distinct snap-back recoil kick past HOME before planting firmly at rest.
+                    let kick = (0.14 + 0.10 * w).min(0.32) * (u * PI).sin() * (1.0 - u);
+                    let distance = (1.0 + (HOME - 1.0) * k + kick).clamp(1.0, HOME + 0.40);
+                    let launch_stretch = (1.0 - u * 3.0).max(0.0) * (0.14 + 0.06 * w).min(0.24);
+                    let settle = ((u - 0.50) / 0.50).clamp(0.0, 1.0);
+                    let settle_wave = (settle * PI).sin() * (0.09 + 0.05 * w.min(1.85));
+                    let sx = (1.0 + settle_wave - launch_stretch).clamp(0.76, 1.24);
                     let sy = 1.0 / sx;
+                    let rotation = -facing * 0.12 * (u * PI).sin() * (1.0 - u);
                     // Smooth 1 HP resilience pulse that always finishes to 0.0 at recoil_u == 1.0.
                     let survive_pulse = if e.outcome.after[side].health == 1 && u < 1.0 {
-                        let p = ((u - 0.40) / 0.60).clamp(0.0, 1.0);
+                        let p = ((u - 0.38) / 0.62).clamp(0.0, 1.0);
                         (p * PI).sin()
                     } else {
                         0.0
@@ -780,6 +801,8 @@ impl Duel {
                         distance,
                         scale: 1.0,
                         stretch: Vec2::new(sx, sy),
+                        rotation,
+                        lunge_trail: 0.0,
                         flash,
                         dissolve: 0.0,
                         survive_pulse,
@@ -797,6 +820,8 @@ impl Duel {
                         distance: HOME,
                         scale: 0.0,
                         stretch: Vec2::ONE,
+                        rotation: 0.0,
+                        lunge_trail: 0.0,
                         flash: 0.0,
                         dissolve: 1.0,
                         survive_pulse: 0.0,
@@ -842,6 +867,11 @@ impl Duel {
         let Some(e) = &self.exchange else {
             return ImpactFx::default();
         };
+        let w = tuning.weight.clamp(0.3, 2.2);
+        let shake_y = |u: f32| {
+            let decay = (1.0 - (u * 1.45).min(1.0)).powi(2);
+            (u * PI * 11.0).sin() * decay * (2.6 + 2.4 * w)
+        };
         match e.stage {
             Stage::Hitstop => ImpactFx {
                 active: true,
@@ -850,7 +880,8 @@ impl Duel {
                 damage: e.outcome.damage,
                 damage_progress: e.dmg_u,
                 fell: e.outcome.fell,
-                weight: tuning.weight.clamp(0.3, 2.2),
+                weight: w,
+                shake_y: shake_y(e.ring_u),
             },
             Stage::Post if e.ring_u < 1.0 || e.dmg_u < 1.0 => ImpactFx {
                 active: true,
@@ -859,7 +890,8 @@ impl Duel {
                 damage: e.outcome.damage,
                 damage_progress: e.dmg_u,
                 fell: e.outcome.fell,
-                weight: tuning.weight.clamp(0.3, 2.2),
+                weight: w,
+                shake_y: shake_y(e.ring_u),
             },
             _ => ImpactFx::default(),
         }
@@ -1057,7 +1089,7 @@ mod tests {
         assert!(!d2.front_pose(1, &t2).visible);
         assert!((d2.reserve_pose(1, &t2).step_progress - 1.0).abs() < 0.001);
 
-        // Case 1c: Switch to Heavy at 0.25s into Snappy (just after Snappy contact at 0.22s).
+        // Case 1c: Switch to Heavy at 0.21s into Snappy (just after Snappy contact at 0.18s).
         let mut t3 = StrikeTuning::from_preset(StrikePreset::Snappy);
         let mut d3 = Duel::default();
         d3.apply(Action::Boost, [1, 1], &t3);
@@ -1066,7 +1098,7 @@ mod tests {
         if let Some(c) = d3.replay_now([1, 1]) {
             c3.push(c);
         }
-        for _ in 0..25 {
+        for _ in 0..21 {
             c3.extend(d3.advance(0.01, &t3, [1, 1]));
         }
         assert_eq!(d3.visible(&t3).map(|c| c.health), [0, 1]);
@@ -1213,7 +1245,19 @@ mod tests {
                             fp.jitter_y, 0.0,
                             "{name} {counts:?} mode={mode} side={side}: jitter not cleared"
                         );
+                        assert_eq!(
+                            fp.rotation, 0.0,
+                            "{name} {counts:?} mode={mode} side={side}: rotation not cleared"
+                        );
+                        assert_eq!(
+                            fp.lunge_trail, 0.0,
+                            "{name} {counts:?} mode={mode} side={side}: lunge_trail not cleared"
+                        );
                     }
+                    assert_eq!(
+                        fx.shake_y, 0.0,
+                        "{name} {counts:?} mode={mode}: shake_y not cleared"
+                    );
                 }
             }
         }

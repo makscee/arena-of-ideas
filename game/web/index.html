@@ -25,9 +25,11 @@
   let selection = '';
   globalThis.arenaSelection = value => { selection = value; };
 
-  // Procedural Web Audio playback unlocked strictly after user input.
+  // Stereo Web Audio playback unlocked strictly after user input, with per-slot
+  // voice choking so rapid Replay or Loop never stacks or clips long strike tails.
   let audioCtx = null;
-  const audioLog = { unlocked: false, state: 'uninitialized', cues: [] };
+  const activeSlots = new Map();
+  const audioLog = { unlocked: false, state: 'uninitialized', cues: [], events: [], maxActive: 0 };
   globalThis.arenaAudioLog = audioLog;
   function unlockAudio() {
     try {
@@ -41,11 +43,32 @@
       audioLog.state = audioCtx.state;
     } catch (_) {}
   }
+  function stopSlot(slot) {
+    const entry = activeSlots.get(slot);
+    if (!entry) return;
+    activeSlots.delete(slot);
+    try {
+      const now = audioCtx ? audioCtx.currentTime : 0;
+      entry.gain.gain.cancelScheduledValues(now);
+      entry.gain.gain.setValueAtTime(entry.gain.gain.value, now);
+      entry.gain.gain.linearRampToValueAtTime(0.0001, now + 0.012);
+      entry.source.stop(now + 0.015);
+    } catch (_) {
+      try { entry.source.stop(); } catch (_) {}
+    }
+  }
   globalThis.arenaUnlockAudio = unlockAudio;
+  globalThis.arenaStopAudio = slot => {
+    if (slot < 0) {
+      for (const k of [...activeSlots.keys()]) stopSlot(k);
+    } else {
+      stopSlot(slot);
+    }
+  };
   for (const ev of ['pointerdown', 'keydown']) {
     window.addEventListener(ev, unlockAudio, { capture: true, passive: true });
   }
-  globalThis.arenaPlayPcm = (samples, sampleRate, volume, cue) => {
+  globalThis.arenaPlayStereo = (left, right, sampleRate, volume, rate, slot, cue) => {
     try {
       if (!audioLog.unlocked) return;
       if (!audioCtx) unlockAudio();
@@ -53,18 +76,39 @@
       if (audioCtx.state === 'suspended') {
         audioCtx.resume().catch(() => {});
       }
-      const buffer = audioCtx.createBuffer(1, samples.length, sampleRate);
-      buffer.getChannelData(0).set(samples);
+      stopSlot(slot);
+      const len = Math.min(left.length, right.length);
+      const buffer = audioCtx.createBuffer(2, len, sampleRate);
+      buffer.getChannelData(0).set(left.subarray(0, len));
+      buffer.getChannelData(1).set(right.subarray(0, len));
       const source = audioCtx.createBufferSource();
       source.buffer = buffer;
+      source.playbackRate.value = Math.max(0.5, Math.min(2.0, rate));
       const gain = audioCtx.createGain();
-      gain.gain.value = Math.max(0, Math.min(1, volume));
+      const clampedVol = Math.max(0, Math.min(1, volume));
+      gain.gain.value = clampedVol;
       source.connect(gain);
       gain.connect(audioCtx.destination);
+      const entry = { source, gain };
+      activeSlots.set(slot, entry);
+      if (activeSlots.size > audioLog.maxActive) audioLog.maxActive = activeSlots.size;
+      source.onended = () => {
+        if (activeSlots.get(slot) === entry) activeSlots.delete(slot);
+      };
       source.start();
+      let peak = 0;
+      for (let i = 0; i < len; i += 8) {
+        const v = Math.max(Math.abs(left[i]), Math.abs(right[i]));
+        if (v > peak) peak = v;
+      }
       audioLog.state = audioCtx.state;
       audioLog.cues.push(cue);
+      audioLog.events.push({
+        cue, slot, channels: 2, sampleRate, frames: len,
+        rate: source.playbackRate.value, volume: clampedVol, peak: +(peak * clampedVol).toFixed(4),
+      });
       if (audioLog.cues.length > 64) audioLog.cues.shift();
+      if (audioLog.events.length > 64) audioLog.events.shift();
     } catch (_) {}
   };
   for (const type of ['copy', 'cut']) {

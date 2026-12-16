@@ -42,14 +42,15 @@ and **Duel** returns to the selected lineup.
 
 Open **Tune** at the top right (beside **Visual lab**) or toggle audio with
 **Sound** (**M**). Audio unlocks on your first click or key press on both
-desktop and web.
+desktop and web, firing Maks's original stereo Arena strike (`insert_main.ogg`)
+once at contact for the pair with subordinate death and motion cues.
 
 ### Short comparison recipe
 
-1. Switch to **2v4** at the top left, choose **Equal**, and press **Start** (or
-   **Space**). Watch both fronts coil, accelerate into exact centre contact,
-   hold on hitstop with simultaneous `-3` damage and audio, dissolve together,
-   and let both **#2** reserves step up.
+1. Compare **1v1**, **2v4** and **5v5** at default **Crisp** settings: choose
+   **Equal** and press **Start** (or **Space**), then try **Sound** (**M**)
+   muted to check that windup coil, acceleration, hitstop compression, centred
+   impact accent, recoil and **#2** step-up read clearly on their own.
 2. Choose **+1 HP** and press **Replay**. Notice the difference: Left holds on
    at **1 HP** with a settle pulse while Right falls and Right's **#2** steps up
    to face the 1 HP survivor. Choose **Swap** and **Replay** to mirror it.
@@ -57,8 +58,9 @@ desktop and web.
    **Snappy** while the strike replays. Drag **Weight**, **Hitstop**,
    **Anticipation** or **Lunge**, and flip **Lunge ease** (`Quad in` → `Expo in`
    → `Back in`) or **Recoil ease** (`Expo out` → `Back out`) mid-replay. Press
-   **Replay now** or **Space** at any instant to restart the same moment.
-   Combat outcomes stay identical across every timing, easing and weight change.
+   **Replay now** or **Space** rapidly to verify clean voice choking with no
+   clipping or stacking. Combat outcomes stay identical across every timing,
+   easing and weight change.
 
 ## Try the visual lab
 

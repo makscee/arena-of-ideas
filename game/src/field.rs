@@ -205,7 +205,17 @@ impl Field {
         let home = self.home(body);
         let fp = duel.front_pose(body.side, tuning);
         let contact = self.center + Vec2::X * (self.contact_side(body) * self.radius);
-        let progress = (HOME - fp.distance) / (HOME - 1.);
+        let distance = if !self.stacked && fp.distance > HOME {
+            let max_pull = if self.counts[body.side] > 1 {
+                ((PITCH - 2. * CORNER) - (self.font_size() + 1.5) / self.radius).clamp(0.15, 0.78)
+            } else {
+                0.78
+            };
+            fp.distance.min(HOME + max_pull)
+        } else {
+            fp.distance
+        };
+        let progress = (HOME - distance) / (HOME - 1.);
         if self.stacked {
             if progress >= 0.0 {
                 // Leave the stacked row vertically before sweeping past its reserves.
@@ -354,6 +364,7 @@ fn tuning_contents(
                     .clicked()
                 {
                     audio.unlock();
+                    audio.stop_for_replay();
                     if let Some(cue) = duel.replay_now(counts) {
                         audio.play(cue, tuning.weight, tuning.muted, tuning.volume);
                     }
@@ -365,6 +376,7 @@ fn tuning_contents(
                     && !duel.running(tuning)
                 {
                     audio.unlock();
+                    audio.stop_for_replay();
                     if let Some(cue) = duel.replay_now(counts) {
                         audio.play(cue, tuning.weight, tuning.muted, tuning.volume);
                     }
@@ -400,6 +412,9 @@ fn tuning_contents(
                 {
                     audio.unlock();
                     tuning.muted = !tuning.muted;
+                    if tuning.muted {
+                        audio.stop_all();
+                    }
                 }
                 ui.add_enabled(
                     !tuning.muted,
@@ -485,6 +500,9 @@ pub fn overlay(
                 {
                     audio.unlock();
                     tuning.muted = !tuning.muted;
+                    if tuning.muted {
+                        audio.stop_all();
+                    }
                 }
                 let tune_color = if tuning.open { GOLD } else { Color32::WHITE };
                 if ui
@@ -529,39 +547,104 @@ pub fn overlay(
     let font = field.font_size();
     let mut detail = None;
 
-    // Impact shock ring & contact flash at exact screen centre.
+    // Minimal velocity streaks behind the front pair during brisk lunge acceleration.
+    for side in 0..2 {
+        let body = Body { side, rank: 0 };
+        let (point, _, fp) = field.front_pose(body, &duel, &tuning);
+        if fp.lunge_trail > 0.01 {
+            let trail_dir = field.contact_side(body);
+            let streak_len = (field.radius * 1.15).max(30.0) * fp.lunge_trail;
+            let tint = if side == 0 {
+                Color32::from_rgb(112, 226, 255)
+            } else {
+                Color32::from_rgb(255, 134, 96)
+            };
+            for (dy_r, len_k, a_k) in [(-0.42, 0.72, 0.34), (0.0, 1.0, 0.52), (0.42, 0.72, 0.34)] {
+                let y = point.y + dy_r * field.radius;
+                let x0 = point.x + trail_dir * field.radius * 0.45;
+                let x1 = x0 + trail_dir * streak_len * len_k;
+                painter.line_segment(
+                    [pos2(x0, y), pos2(x1, y)],
+                    Stroke::new(
+                        (1.6 + 0.6 * tuning.weight.clamp(0.3, 2.2)) * len_k,
+                        with_alpha(tint, fp.lunge_trail * a_k),
+                    ),
+                );
+            }
+        }
+    }
+
+    // Centred impact accent: twin shock rings, radial spark ticks, and hitstop clash blade.
+    // Floor accent radius so 2v4/5v5 hits still read forcefully even muted.
     let fx = duel.impact_fx(&tuning);
     if fx.active {
         let c = pos2(field.center.x, field.center.y);
-        let r = field.radius;
+        let accent_r = field.radius.max(42.0).min(stage.y * 0.24);
         if fx.flash_progress < 1.0 {
             let u = fx.flash_progress;
-            let ring_r = r * (0.18 + (1.05 + 0.42 * fx.weight) * Ease::ExpoOut.sample(u));
-            let ring_alpha = (1.0 - u).powf(1.5) * 0.68;
-            let stroke_w = (2.2 + 1.1 * fx.weight) * (1.0 - 0.65 * u);
+            let eased = Ease::ExpoOut.sample(u);
+            let inner_r = accent_r * (0.20 + (1.15 + 0.42 * fx.weight) * eased);
+            let inner_alpha = (1.0 - u).powf(1.35) * 0.86;
+            let inner_w = (2.6 + 1.3 * fx.weight) * (1.0 - 0.65 * u);
             painter.circle_stroke(
                 c,
-                ring_r,
+                inner_r,
                 Stroke::new(
-                    stroke_w,
-                    with_alpha(Color32::from_rgb(255, 240, 210), ring_alpha),
+                    inner_w,
+                    with_alpha(Color32::from_rgb(255, 245, 220), inner_alpha),
                 ),
             );
+            let outer_r = accent_r * (0.34 + (1.60 + 0.52 * fx.weight) * Ease::CubicOut.sample(u));
+            let outer_alpha = (1.0 - u).powf(1.8) * 0.44;
+            painter.circle_stroke(
+                c,
+                outer_r,
+                Stroke::new(
+                    (1.4 + 0.7 * fx.weight) * (1.0 - 0.6 * u),
+                    with_alpha(Color32::from_rgb(255, 212, 160), outer_alpha),
+                ),
+            );
+            // 8 symmetric minimal radial impact sparks.
+            let spark_alpha = (1.0 - (u * 1.15).min(1.0)).powf(1.3) * 0.90;
+            if spark_alpha > 0.01 {
+                for i in 0..8 {
+                    let angle = (i as f32) * std::f32::consts::FRAC_PI_4 + 0.22;
+                    let dir = Vec2::new(angle.cos(), angle.sin());
+                    let r0 = accent_r * (0.28 + (0.82 + 0.34 * fx.weight) * eased);
+                    let len = accent_r * (0.26 + 0.14 * fx.weight) * (1.0 - 0.72 * u);
+                    let p0 = pos2(c.x + dir.x * r0, c.y + dir.y * r0);
+                    let p1 = pos2(c.x + dir.x * (r0 + len), c.y + dir.y * (r0 + len));
+                    painter.line_segment(
+                        [p0, p1],
+                        Stroke::new(
+                            1.8 + 0.6 * fx.weight,
+                            with_alpha(Color32::from_rgb(255, 236, 198), spark_alpha),
+                        ),
+                    );
+                }
+            }
         }
         if fx.in_hitstop {
-            let half = r * (0.68 + 0.24 * fx.weight);
-            let seam = [pos2(c.x, c.y - half), pos2(c.x, c.y + half)];
+            let half_v = accent_r * (0.88 + 0.32 * fx.weight);
+            let half_h = accent_r * (0.32 + 0.12 * fx.weight);
             painter.line_segment(
-                seam,
+                [pos2(c.x, c.y - half_v), pos2(c.x, c.y + half_v)],
+                Stroke::new(
+                    2.8 + 1.1 * fx.weight,
+                    Color32::from_rgba_unmultiplied(255, 252, 238, 245),
+                ),
+            );
+            painter.line_segment(
+                [pos2(c.x - half_h, c.y), pos2(c.x + half_h, c.y)],
                 Stroke::new(
                     2.0 + 0.7 * fx.weight,
-                    Color32::from_rgba_unmultiplied(255, 248, 232, 220),
+                    Color32::from_rgba_unmultiplied(255, 242, 210, 215),
                 ),
             );
             painter.circle_filled(
                 c,
-                (4.0 + 2.8 * fx.weight).min(r * 0.22),
-                Color32::from_rgba_unmultiplied(255, 252, 240, 230),
+                (5.5 + 3.5 * fx.weight).min(accent_r * 0.26),
+                Color32::from_rgba_unmultiplied(255, 254, 246, 245),
             );
         }
     }
@@ -632,30 +715,31 @@ pub fn overlay(
         }
     }
 
-    // Simultaneous floating damage popups (-3) rising from contact.
+    // Simultaneous floating damage popups (-3) bursting from contact.
     if fx.active && fx.damage_progress < 1.0 {
         let u = fx.damage_progress;
-        let pop_alpha = if u < 0.18 {
-            u / 0.18
+        let pop_alpha = if u < 0.14 {
+            u / 0.14
         } else {
-            (1.0 - (u - 0.18) / 0.82).powf(1.2)
+            (1.0 - (u - 0.14) / 0.86).powf(1.25)
         };
-        let rise = (field.radius * 0.9 + 24.) * Ease::ExpoOut.sample(u);
+        let pop_scale = 1.0 + 0.30 * (1.0 - (u / 0.26).min(1.0));
+        let rise = (field.radius.max(36.0) * 0.95 + 24.) * Ease::ExpoOut.sample(u);
         for side in 0..2 {
             let dir = if side == 0 { -1.0 } else { 1.0 };
-            let x = field.center.x + dir * field.radius * (1.0 + 0.32 * u);
-            let y = field.center.y - field.radius * 0.65 - rise;
+            let x = field.center.x + dir * field.radius.max(34.0) * (1.0 + 0.36 * u);
+            let y = field.center.y - field.radius * 0.68 - rise;
             let text = format!("-{}", fx.damage[side]);
             let dmg_color = if fx.fell[side] {
                 Color32::from_rgb(255, 118, 112)
             } else {
-                Color32::from_rgb(255, 196, 138)
+                Color32::from_rgb(255, 206, 138)
             };
             painter.text(
                 pos2(x, y),
                 Align2::CENTER_CENTER,
                 text,
-                FontId::proportional((font * 1.08).clamp(16., 34.)),
+                FontId::proportional((font * 1.12 * pop_scale).clamp(17., 42.)),
                 with_alpha(dmg_color, pop_alpha),
             );
         }
@@ -891,46 +975,48 @@ mod tests {
 
     #[test]
     fn travelling_digits_clear_the_formations_through_strike_and_step_up() {
-        let tuning = StrikeTuning::default();
-        for size in WINDOWS {
-            for counts in [[1, 1], [1, 5], [2, 4], [4, 2], [5, 1], [5, 5]] {
-                let field = Field::new(size, &Lineup(counts));
-                for boost in [false, true] {
-                    let mut duel = Duel::default();
-                    if boost {
-                        duel.apply(Action::Boost, counts, &tuning);
-                    }
-                    duel.apply(Action::Play, counts, &tuning);
-                    let units: Vec<_> = counts
-                        .into_iter()
-                        .enumerate()
-                        .flat_map(|(side, n)| (0..n).map(move |rank| Body { side, rank }))
-                        .collect();
-                    for frame in 0..=160 {
-                        let mut digits = vec![];
-                        for &body in &units {
-                            if field.stat_alpha(body, &duel, &tuning) <= 0.01 {
-                                continue;
-                            }
-                            for digit in field.stat_positions(body, &duel, &tuning) {
-                                for &other in &digits {
-                                    assert!(
-                                        digit.distance(other) > field.font_size(),
-                                        "boost={boost} {counts:?} {size:?} frame {frame}: {digit:?} near {other:?}"
-                                    );
+        for preset in StrikePreset::ALL {
+            let tuning = StrikeTuning::from_preset(preset);
+            for size in WINDOWS {
+                for counts in [[1, 1], [1, 5], [2, 4], [4, 2], [5, 1], [5, 5]] {
+                    let field = Field::new(size, &Lineup(counts));
+                    for boost in [false, true] {
+                        let mut duel = Duel::default();
+                        if boost {
+                            duel.apply(Action::Boost, counts, &tuning);
+                        }
+                        duel.apply(Action::Play, counts, &tuning);
+                        let units: Vec<_> = counts
+                            .into_iter()
+                            .enumerate()
+                            .flat_map(|(side, n)| (0..n).map(move |rank| Body { side, rank }))
+                            .collect();
+                        for frame in 0..=180 {
+                            let mut digits = vec![];
+                            for &body in &units {
+                                if field.stat_alpha(body, &duel, &tuning) <= 0.01 {
+                                    continue;
                                 }
-                                for &unit in &units {
-                                    if let Some((point, r)) = field.pose(unit, &duel, &tuning) {
+                                for digit in field.stat_positions(body, &duel, &tuning) {
+                                    for &other in &digits {
                                         assert!(
-                                            digit.distance(point) > r + field.font_size() * 0.5,
-                                            "boost={boost} {counts:?} {size:?} frame {frame}: {digit:?} near {point:?}"
+                                            digit.distance(other) > field.font_size(),
+                                            "{preset:?} boost={boost} {counts:?} {size:?} frame {frame}: {digit:?} near {other:?}"
                                         );
                                     }
+                                    for &unit in &units {
+                                        if let Some((point, r)) = field.pose(unit, &duel, &tuning) {
+                                            assert!(
+                                                digit.distance(point) > r + field.font_size() * 0.5,
+                                                "{preset:?} boost={boost} {counts:?} {size:?} frame {frame}: {digit:?} near {point:?}"
+                                            );
+                                        }
+                                    }
+                                    digits.push(digit);
                                 }
-                                digits.push(digit);
                             }
+                            duel.advance(0.01, &tuning, counts);
                         }
-                        duel.advance(0.01, &tuning, counts);
                     }
                 }
             }
