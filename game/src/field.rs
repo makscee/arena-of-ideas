@@ -6,7 +6,7 @@ use crate::{
 use bevy::prelude::*;
 use bevy_egui::{
     EguiContexts,
-    egui::{self, Align2, Color32, FontId, RichText, pos2, vec2},
+    egui::{self, Align2, Color32, FontId, RichText, pos2},
 };
 
 pub const CAPACITY: usize = 5;
@@ -44,10 +44,12 @@ impl Body {
     }
 }
 
-const PITCH: f32 = 3.2;
+const PITCH: f32 = 3.55;
+const CORNER: f32 = 0.84;
 const MARGIN: f32 = 1.7;
 
 pub struct Field {
+    center: Vec2,
     fronts: [Vec2; 2],
     radius: f32,
     counts: [usize; 2],
@@ -63,13 +65,15 @@ impl Field {
         // look like one string. Put the teams on separate horizontal lines.
         let longest = left.max(right) as f32;
         let rows_radius = (width / (2. * MARGIN + PITCH * (longest - 1.))).min(height / 18.);
-        let span = 2. * (HOME + MARGIN) + PITCH * (left + right - 2) as f32;
+        // Each half must accommodate the longer team without moving the impact.
+        let span = 2. * (HOME + MARGIN + PITCH * (longest - 1.));
         let radius = (width / span).min(height / 3.95).min(size.y * 0.165);
         if radius < 18. && rows_radius > radius * 1.2 {
             let fronts = [left, right].map(|count| (count - 1) as f32 * PITCH * 0.5 * rows_radius);
             let center = size * 0.5;
             let rise = 6. * rows_radius;
             return Self {
+                center,
                 fronts: [
                     center + Vec2::new(fronts[0], -rise),
                     center + Vec2::new(-fronts[1], rise),
@@ -79,12 +83,7 @@ impl Field {
                 stacked: true,
             };
         }
-        // Centre the whole formation, including the empty space between fronts.
-        let center = Vec2::new(
-            size.x * 0.5 + (left as f32 - right as f32) * PITCH * radius * 0.5,
-            size.y * 0.5 - radius * 0.33 - 12.,
-        );
-        Self::row(center, radius, lineup.0)
+        Self::row(size * 0.5, radius, lineup.0)
     }
 
     pub fn lab(size: Vec2) -> Self {
@@ -98,6 +97,7 @@ impl Field {
     fn row(center: Vec2, radius: f32, counts: [usize; 2]) -> Self {
         let offset = Vec2::X * (HOME * radius);
         Self {
+            center,
             fronts: [center - offset, center + offset],
             radius,
             counts,
@@ -111,8 +111,28 @@ impl Field {
     }
 
     fn stats_center(&self, body: Body) -> Vec2 {
-        let sign = if self.stacked { body.direction() } else { 1. };
-        self.home(body) + Vec2::Y * sign * (MARGIN * self.radius + self.font_size() * 0.55)
+        self.home(body) + Vec2::Y * (MARGIN * self.radius + self.font_size() * 0.55)
+    }
+
+    fn stat_positions(&self, body: Body, duel: &Duel) -> [Vec2; 2] {
+        let mut center = self.stats_center(body);
+        if body.rank == 0 {
+            let (point, across, _) = self.front_pose(body, duel);
+            center += point - self.home(body);
+            // At contact leave at least one glyph between the inner numbers.
+            let extra = (self.font_size() * 0.6 - (1. - CORNER) * self.radius).max(0.);
+            center.x += self.contact_side(body) * extra * across;
+        }
+        let offset = Vec2::X * (CORNER * self.radius);
+        [center - offset, center + offset]
+    }
+
+    fn contact_side(&self, body: Body) -> f32 {
+        if self.stacked {
+            -body.direction()
+        } else {
+            body.direction()
+        }
     }
 
     pub fn pose(&self, body: Body, duel: &Duel) -> Option<(Vec2, f32)> {
@@ -123,13 +143,23 @@ impl Field {
         if body.rank > 0 {
             return Some((home, self.radius));
         }
+        let (point, _, scale) = self.front_pose(body, duel);
+        (scale > 0.).then_some((point, self.radius * scale))
+    }
+
+    fn front_pose(&self, body: Body, duel: &Duel) -> (Vec2, f32, f32) {
+        let home = self.home(body);
         let (distance, scale) = duel.pose(body.side);
-        // Map the duel's progress to the line between the two fronts. Contact
-        // is exactly two radii apart, even on a diagonal or after a resize.
-        let toward = self.fronts[1 - body.side] - home;
-        let contact = home + toward * 0.5 - toward.normalize_or_zero() * self.radius;
+        let contact = self.center + Vec2::X * (self.contact_side(body) * self.radius);
         let progress = (HOME - distance) / (HOME - 1.);
-        (scale > 0.).then(|| (home.lerp(contact, progress), self.radius * scale))
+        // Leave the stacked row vertically before sweeping past its reserves.
+        let across = if self.stacked {
+            progress.powi(3)
+        } else {
+            progress
+        };
+        let point = home + (contact - home) * Vec2::new(across, progress);
+        (point, across, scale)
     }
 
     fn hit(&self, body: Body, duel: &Duel, point: Vec2) -> bool {
@@ -203,15 +233,13 @@ pub fn overlay(
         for rank in 0..count {
             let body = Body { side, rank };
             let stats = body.stats(&duel);
-            // Keep numbers at home during contact so the two pairs never collide.
-            let center = field.stats_center(body);
-            let anchor = pos2(center.x, center.y);
-            for (value, offset, color) in [
-                (stats.power, -0.41, Color32::from_rgb(255, 216, 65)),
-                (stats.health, 0.41, Color32::from_rgb(255, 81, 93)),
+            let [power, health] = field.stat_positions(body, &duel);
+            for (value, point, color) in [
+                (stats.power, power, Color32::from_rgb(255, 216, 65)),
+                (stats.health, health, Color32::from_rgb(255, 81, 93)),
             ] {
                 painter.text(
-                    anchor + vec2(offset * font, 0.),
+                    pos2(point.x, point.y),
                     Align2::CENTER_CENTER,
                     value.to_string(),
                     FontId::proportional(font),
@@ -327,6 +355,131 @@ mod tests {
             let reserve = Body { rank: 1, ..front };
             assert!(field.hit(reserve, &duel, field.home(reserve)));
             assert_eq!(reserve.stats(&duel), reserve.stats(&Duel::default()));
+        }
+    }
+
+    const WINDOWS: [Vec2; 5] = [
+        Vec2::new(960., 600.),
+        Vec2::new(360., 740.),
+        Vec2::new(320., 568.),
+        Vec2::new(900., 320.),
+        Vec2::new(390., 360.),
+    ];
+
+    #[test]
+    fn strike_is_centered_through_resizing_and_never_touches_early() {
+        for left in 1..=CAPACITY {
+            for right in 1..=CAPACITY {
+                let mut duel = Duel::default();
+                duel.apply(Action::Play);
+                for frame in 0..=70 {
+                    for size in WINDOWS {
+                        let field = Field::new(size, &Lineup([left, right]));
+                        let [a, b] = [0, 1].map(|side| {
+                            let body = Body { side, rank: 0 };
+                            let point = field.pose(body, &duel).unwrap().0;
+                            assert!(field.hit(body, &duel, point));
+                            for (team, count) in [left, right].into_iter().enumerate() {
+                                for rank in 1..count {
+                                    let reserve = Body { side: team, rank };
+                                    assert!(
+                                        field.home(reserve).distance(point) > 2. * field.radius
+                                    );
+                                }
+                            }
+                            point
+                        });
+                        if frame < 65 {
+                            assert!(a.distance(b) > 2. * field.radius);
+                        } else {
+                            let impact = (a + b) * 0.5;
+                            assert!(
+                                impact.distance(size * 0.5) < 0.001,
+                                "{left}v{right} at {size:?} touched at {impact:?}"
+                            );
+                            assert!((a.distance(b) - 2. * field.radius).abs() < 0.001);
+                        }
+                    }
+                    duel.advance(0.01);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stats_span_lower_corners_with_space_between_neighbours() {
+        let duel = Duel::default();
+        for size in WINDOWS {
+            for left in 1..=CAPACITY {
+                for right in 1..=CAPACITY {
+                    let field = Field::new(size, &Lineup([left, right]));
+                    let mut digits = vec![];
+                    for (side, count) in [left, right].into_iter().enumerate() {
+                        for rank in 0..count {
+                            let body = Body { side, rank };
+                            let home = field.home(body);
+                            let [power, health] = field.stat_positions(body, &duel);
+                            let r = field.radius;
+                            assert!(
+                                power.x <= home.x - 0.75 * r && health.x >= home.x + 0.75 * r,
+                                "{left}v{right} at {size:?} radius {r}, power {power:?} health {health:?}"
+                            );
+                            assert!(power.y > home.y + r && health.y > home.y + r);
+                            for digit in [power, health] {
+                                let half = field.font_size() * 0.5;
+                                assert!((half..=size.x - half).contains(&digit.x));
+                                assert!(
+                                    (48. + half..=size.y * 0.94 - 44. - half).contains(&digit.y)
+                                );
+                                for &other in &digits {
+                                    assert!(digit.distance(other) > field.font_size());
+                                }
+                                digits.push(digit);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn travelling_digits_clear_the_formations_on_the_way_in_and_out() {
+        for size in WINDOWS {
+            for counts in [[1, 1], [1, 5], [2, 4], [4, 2], [5, 1], [5, 5]] {
+                let field = Field::new(size, &Lineup(counts));
+                let mut duel = Duel::default();
+                duel.apply(Action::Boost);
+                duel.apply(Action::Play);
+                let units: Vec<_> = counts
+                    .into_iter()
+                    .enumerate()
+                    .flat_map(|(side, n)| (0..n).map(move |rank| Body { side, rank }))
+                    .collect();
+                for frame in 0..=125 {
+                    let mut digits = vec![];
+                    for &body in &units {
+                        for digit in field.stat_positions(body, &duel) {
+                            for &other in &digits {
+                                assert!(
+                                    digit.distance(other) > field.font_size(),
+                                    "{counts:?} {size:?} frame {frame}: {digit:?} near {other:?}"
+                                );
+                            }
+                            for &unit in &units {
+                                if let Some((point, r)) = field.pose(unit, &duel) {
+                                    assert!(
+                                        digit.distance(point) > r + field.font_size() * 0.5,
+                                        "{counts:?} {size:?} frame {frame}: {digit:?} near {point:?}"
+                                    );
+                                }
+                            }
+                            digits.push(digit);
+                        }
+                    }
+                    duel.advance(0.01);
+                }
+            }
         }
     }
 
