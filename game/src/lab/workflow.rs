@@ -1,0 +1,254 @@
+use super::*;
+use egui::{Context, Event, PointerButton, Pos2, RawInput, Rect, vec2};
+
+struct View {
+    lab: Lab,
+    ctx: Context,
+    width: f32,
+}
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            lab: Lab::default(),
+            ctx: Context::default(),
+            width: 410.,
+        }
+    }
+}
+impl View {
+    fn frame(&mut self, events: Vec<Event>) -> Vec<(String, Pos2)> {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(self.width, 700.))),
+            events,
+            ..default()
+        };
+        self.ctx
+            .run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| self.lab.panel(ui));
+            })
+            .shapes
+            .into_iter()
+            .filter_map(|s| match s.shape {
+                egui::Shape::Text(t) => {
+                    Some((t.galley.text().into(), t.visual_bounding_rect().center()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+    fn pos(&mut self, name: &str) -> Pos2 {
+        self.frame(vec![]);
+        let labels = self.frame(vec![]);
+        labels
+            .iter()
+            .find(|(n, _)| n == name)
+            .unwrap_or_else(|| panic!("missing {name}: {labels:?}"))
+            .1
+    }
+    fn press(&mut self, pos: Pos2, pressed: bool) {
+        self.frame(vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: default(),
+            },
+        ]);
+    }
+    fn click(&mut self, name: &str) {
+        let pos = self.pos(name);
+        self.press(pos, true);
+        self.press(pos, false);
+    }
+    fn clicks(&mut self, names: &[&str]) {
+        for name in names {
+            self.click(name)
+        }
+    }
+}
+#[test]
+fn orbit_walk() {
+    let mut v = View::default();
+    v.clicks(&[
+        "Orbit",
+        "Source",
+        "Repeat",
+        "Back",
+        "Expand",
+        "9",
+        "−",
+        "−",
+        "Close",
+        "Repeat",
+        "Save as…",
+        "count 7",
+        "Save & collapse",
+        "Undo",
+    ]);
+    v.pos("Repeat");
+    v.pos("7");
+    v.clicks(&[
+        "Redo", "Orbit2", "Wrap", "Spin", "Use", "Join", "Add", "Ring", "Use",
+    ]);
+    for label in ["Spin", "Orbit2", "Sparks", "Halo", "Ring"] {
+        v.pos(label);
+    }
+}
+
+#[test]
+fn scrub_owns_the_pointer_until_release() {
+    let mut v = View::default();
+    let start = v.pos("9");
+    let program = v.lab.program.clone();
+    v.press(start, true);
+    v.frame(vec![Event::PointerMoved(start - vec2(40., 0.))]);
+    assert_eq!(v.lab.program.code, program.code);
+    assert_ne!(v.lab.program.values, program.values);
+    assert!(v.ctx.memory(|m| m.focused().is_none()));
+    v.frame(vec![Event::PointerMoved(start)]);
+    v.press(start, false);
+    assert_eq!(v.lab.program, program);
+    assert!(!v.frame(vec![]).iter().any(|(n, _)| n == "Set value"));
+    v.press(start, true);
+    v.frame(vec![Event::PointerMoved(start - vec2(20., 0.))]);
+    v.press(start - vec2(20., 70.), false);
+    assert_eq!(v.lab.program, program);
+}
+
+#[test]
+fn edit_or_cancel_with_a_narrow_touch_layout() {
+    let mut v = View {
+        width: 344.,
+        ..default()
+    };
+    let pos = v.pos("9");
+    let before = v.lab.program.clone();
+    v.press(pos, true);
+    v.frame(vec![Event::PointerMoved(pos - vec2(2., 65.))]);
+    v.press(pos - vec2(2., 65.), false);
+    assert_eq!(v.lab.program, before);
+    assert!(v.lab.menus.is_empty());
+    v.press(pos, true);
+    v.frame(vec![Event::PointerMoved(pos - vec2(35., 0.))]);
+    v.frame(vec![Event::WindowFocused(false)]);
+    assert_eq!(v.lab.program, before);
+    assert!(v.lab.menus.is_empty());
+    v.press(pos, false);
+    v.press(pos, true);
+    for dx in 1..=20 {
+        v.frame(vec![Event::PointerMoved(pos - vec2(dx as f32, 0.))]);
+    }
+    v.press(pos - vec2(20., 0.), false);
+    assert_eq!(v.lab.root().at(&[0, 0]).value, 7.);
+    assert_eq!(v.lab.history.past.len(), 1);
+    v.click("Undo");
+    assert_eq!(v.lab.program, before);
+    v.clicks(&["9", "Set value", "4", "0", "Apply"]);
+    assert!(!v.lab.error.is_empty());
+    assert_eq!(v.lab.program, before);
+    v.clicks(&["Clear", "7", "Apply"]);
+    assert_eq!(v.lab.root().at(&[0, 0]).value, 7.);
+    v.clicks(&[
+        "Orbit",
+        "Expand",
+        "Repeat",
+        "Save as…",
+        "count 7",
+        "Save & collapse",
+    ]);
+    v.pos("Orbit2");
+}
+#[test]
+fn preview_cancel_and_scalar_unwrap_are_exact() {
+    let mut v = View::default();
+    let before = v.lab.program.clone();
+    v.clicks(&["9", "Wrap", "Times"]);
+    assert_ne!(v.lab.program, before);
+    v.click("Back");
+    assert_eq!(v.lab.program, before);
+    v.clicks(&["Wrap", "Times", "Use", "Times", "Unwrap"]);
+    assert_eq!(v.lab.program, before);
+    v.clicks(&["Orbit", "Wrap", "Spin", "Close"]);
+    assert_eq!(v.lab.program, before);
+}
+#[test]
+fn source_is_read_only_until_explicit_apply() {
+    let mut v = View::default();
+    let before = v.lab.doc.clone();
+    v.clicks(&["Orbit", "Source", "Repeat", "Back", "Close"]);
+    assert_eq!(v.lab.doc, before);
+    v.clicks(&[
+        "Orbit",
+        "Source",
+        "Edit definition",
+        "38",
+        "+",
+        "Close",
+        "Cancel",
+    ]);
+    assert_eq!(v.lab.doc, before);
+    v.clicks(&[
+        "Orbit",
+        "Source",
+        "Edit definition",
+        "38",
+        "+",
+        "Close",
+        "Apply to 1 use",
+    ]);
+    assert_ne!(v.lab.doc, before);
+    v.click("Undo");
+    assert_eq!(v.lab.doc, before);
+}
+
+#[test]
+fn single_frame_tap_and_round_trip_drag() {
+    let mut v = View::default();
+    let p = v.pos("9");
+    let press = |pressed| Event::PointerButton {
+        pos: p,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: default(),
+    };
+    v.frame(vec![Event::PointerMoved(p), press(true), press(false)]);
+    v.pos("Set value");
+    v.click("Close");
+    v.press(p, true);
+    v.frame(vec![
+        Event::PointerMoved(p + vec2(65., 0.)),
+        Event::PointerMoved(p),
+        press(false),
+    ]);
+    assert!(v.lab.menus.is_empty());
+    assert_eq!(v.lab.root().at(&[0, 0]).value, 9.);
+}
+#[test]
+fn narrow_save_history_and_picker_with_many_items() {
+    let mut v = View {
+        width: 330.,
+        ..default()
+    };
+    for i in 0..120 {
+        let mut copy = v.lab.doc.lib["Orbit"].clone();
+        copy.name = format!("Wheel{i}");
+        copy.group = "Mine";
+        v.lab.doc.lib.insert(format!("wheel{i}"), copy);
+    }
+    v.clicks(&[
+        "Orbit",
+        "Expand",
+        "Repeat",
+        "Save as…",
+        "count 9",
+        "Save & collapse",
+        "Undo",
+        "Undo",
+    ]);
+    assert!(v.lab.doc.lib.values().any(|s| s.name == "Orbit2"));
+    v.clicks(&["Orbit", "Replace", "Mine"]);
+    v.lab.search = "wheel112".into();
+    v.clicks(&["Wheel112", "Use"]);
+    assert_eq!(v.lab.root().args[0].op, "wheel112");
+}

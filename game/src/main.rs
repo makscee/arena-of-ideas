@@ -48,6 +48,8 @@ fn main() {
 struct Spirit {
     #[uniform(0)]
     tint_and_facing: Vec4,
+    #[uniform(2)]
+    focus: Vec4,
     #[uniform(1)]
     knobs: [Vec4; expression::SLOTS / 4],
 }
@@ -79,11 +81,18 @@ struct DuelUi;
 
 fn sync_shader(
     lab: Res<Lab>,
+    mut last_focus: Local<f32>,
     mut last: Local<Option<expression::Program>>,
     mut shaders: ResMut<Assets<Shader>>,
     mut materials: ResMut<Assets<Spirit>>,
 ) {
     let program = &lab.program;
+    if *last_focus != lab.focus {
+        *last_focus = lab.focus;
+        for (_, material) in materials.iter_mut() {
+            material.focus.x = lab.focus;
+        }
+    }
     if last.as_ref().is_none_or(|old| old.code != program.code) {
         let source = include_str!("spirit.wgsl").replace("// LAB_FUNCTIONS", &program.code);
         shaders
@@ -132,6 +141,7 @@ fn setup(
             Mesh2d(quad.clone()),
             MeshMaterial2d(materials.add(Spirit {
                 tint_and_facing,
+                focus: Vec4::ZERO,
                 knobs: [Vec4::ZERO; expression::SLOTS / 4],
             })),
         ));
@@ -239,10 +249,10 @@ fn draw(
     if !duel.is_changed() && !window.is_changed() && !lab.is_changed() {
         return;
     }
-    let (w, h) = match (lab.open, window.width() >= 800.) {
+    let (w, h) = match (lab.open, window.width() >= lab::WIDE) {
         (false, _) => (window.width(), window.height()),
-        (true, true) => (window.width() - 404., window.height()),
-        (true, false) => (window.width(), window.height() * 0.45),
+        (true, true) => (window.width() - lab::PANEL, window.height()),
+        (true, false) => (window.width(), window.height() * (1.0 - lab::BOTTOM)),
     };
     let radius = (w / 7.4).min(h * 0.165);
     let offset =

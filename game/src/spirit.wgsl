@@ -6,6 +6,8 @@
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> tint_and_facing: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var<uniform> knobs: array<vec4<f32>, 64>;
 
+@group(#{MATERIAL_BIND_GROUP}) @binding(2) var<uniform> focus: vec4<f32>;
+
 fn turn(p: vec2<f32>, a: f32) -> vec2<f32> {
     let v = vec2(cos(a), sin(a));
     return vec2(dot(p, v), dot(p, vec2(-v.y, v.x)));
@@ -56,15 +58,22 @@ struct Form {
     tint: vec3<f32>,
     lit: bool,
     effect: Finish,
+    selected: f32,
 }
 
 fn solid(d: f32) -> Form {
     let tint = tint_and_facing.rgb;
-    return Form(d, vec2(1000.0), tint, false, Finish(d, tint, -1.0, 0.0));
+    return Form(d, vec2(1000.0), tint, false, Finish(d, tint, -1.0, 0.0), 0.0);
+}
+
+fn highlight(shape: Form, id: f32) -> Form {
+    var part = shape;
+    if focus.x == id { part.selected = 1.0; }
+    return part;
 }
 
 fn surface(light: f32, phase: f32, shape: Form) -> Form {
-    return Form(shape.d, shape.eye, shape.tint, light >= 0.0, Finish(shape.d, shape.tint, light, phase));
+    return Form(shape.d, shape.eye, shape.tint, light >= 0.0, Finish(shape.d, shape.tint, light, phase), shape.selected);
 }
 
 fn paint(color: vec3<f32>, shape: Form) -> Form {
@@ -90,6 +99,8 @@ fn combine(a: Form, b: Form) -> Form {
             part.effect = b.effect;
         }
     }
+    if length(b.eye) < 1.0 { part.selected = b.selected; }
+    if length(a.eye) < 1.0 { part.selected = a.selected; }
     part.eye = select(a.eye, b.eye, dot(a.eye,a.eye) > dot(b.eye,b.eye));
     return part;
 }
@@ -242,5 +253,6 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     ink = mix(ink, 0.42*tint, disc(pupil,0.60,aa));
     ink = mix(ink, vec3(0.004,0.006,0.022), disc(pupil,0.45,aa));
     ink = mix(ink, vec3(1.0), disc(pupil-vec2(0.16,0.24),0.15,aa));
-    return vec4(mix(color.rgb, ink, disc(eye,1.0,aa)*body), color.a);
+    let emphasis = select(1.0, 0.23 + 0.77*shape.selected, focus.x > 0.0);
+    return vec4(mix(color.rgb, ink, disc(eye,1.0,aa)*body), color.a * emphasis);
 }
