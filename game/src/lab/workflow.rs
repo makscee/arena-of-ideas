@@ -394,3 +394,121 @@ fn folds_are_view_only_and_leave_siblings_editable() {
     v.pos("Tile");
     assert_eq!(v.lab.doc, doc);
 }
+
+#[test]
+fn mouse_scrub_from_another_caret_owns_even_a_steep_drag() {
+    for rise in [0., 100., 170.] {
+        let mut v = View::default();
+        v.click("Orbit");
+        let p = v.pos("84");
+        v.press(p, true);
+        for i in 1..=10 {
+            v.frame(vec![Event::PointerMoved(
+                p + vec2(7., rise / 10.) * i as f32,
+            )]);
+        }
+        v.press(p + vec2(70., 100.), false);
+        assert_eq!(v.lab.text().raw, syntax::START.replace("84", "94"));
+        v.frame(vec![Event::Text("7".into())]);
+        assert_eq!(v.lab.text().raw, syntax::START.replace("84", "7"));
+        v.clicks(&["Undo", "Undo"]);
+        assert_eq!(v.lab.text().raw, syntax::START);
+    }
+}
+
+#[test]
+fn same_frame_shortcuts_use_the_modifiers_at_keydown() {
+    use bevy::{
+        input::{
+            ButtonState,
+            keyboard::{Key, KeyCode, KeyboardFocusLost, KeyboardInput},
+        },
+        prelude::{App, IntoScheduleConfigs, Messages, PreUpdate},
+    };
+    use bevy_egui::{EguiClipboard, EguiContext, input::*};
+
+    let mut app = App::new();
+    app.add_message::<KeyboardInput>()
+        .add_message::<KeyboardFocusLost>()
+        .add_message::<EguiInputEvent>()
+        .init_resource::<EguiClipboard>()
+        .init_resource::<ModifierKeysState>()
+        .init_resource::<WindowToEguiContextMap>()
+        .add_systems(
+            PreUpdate,
+            (
+                write_modifiers_keys_state_system,
+                write_keyboard_input_messages_system,
+            )
+                .chain(),
+        );
+    let window = app.world_mut().spawn_empty().id();
+    let context = app.world_mut().spawn(EguiContext::default()).id();
+    app.world_mut()
+        .resource_mut::<WindowToEguiContextMap>()
+        .window_to_contexts
+        .entry(window)
+        .or_default()
+        .insert(context);
+    let mut v = View::default();
+    v.click("Orbit");
+    let (cmd, code) = if cfg!(target_os = "macos") {
+        (Key::Super, KeyCode::SuperLeft)
+    } else {
+        (Key::Control, KeyCode::ControlLeft)
+    };
+    let mut keys = |letter: &str, physical, shift, adjacent| {
+        let mut press = |logical_key, key_code, down| {
+            app.world_mut().write_message(KeyboardInput {
+                window,
+                logical_key,
+                key_code,
+                text: None,
+                repeat: false,
+                state: if down {
+                    ButtonState::Pressed
+                } else {
+                    ButtonState::Released
+                },
+            });
+        };
+        press(cmd.clone(), code, true);
+        if shift {
+            press(Key::Shift, KeyCode::ShiftLeft, true);
+        }
+        for down in [true, false] {
+            press(Key::Character(letter.into()), physical, down);
+        }
+        if shift {
+            press(Key::Shift, KeyCode::ShiftLeft, false);
+        }
+        press(cmd.clone(), code, false);
+        if adjacent {
+            press(Key::Character("7".into()), KeyCode::Digit7, true);
+        }
+        app.update();
+        app.world_mut()
+            .resource_mut::<Messages<EguiInputEvent>>()
+            .drain()
+            .map(|m| m.event)
+            .collect::<Vec<_>>()
+    };
+    v.frame(keys("a", KeyCode::KeyA, false, false));
+    assert_eq!(v.lab.text().raw, syntax::START);
+    v.frame(vec![Event::Text("Disc(30)".into())]);
+    assert_eq!(v.lab.text().raw, "Disc(30)");
+    v.frame(keys("z", KeyCode::KeyZ, false, false));
+    assert_eq!(v.lab.text().raw, syntax::START);
+    v.frame(keys("Z", KeyCode::KeyZ, true, false));
+    assert_eq!(v.lab.text().raw, "Disc(30)");
+    v.frame(keys("a", KeyCode::KeyA, false, true));
+    assert_eq!(v.lab.text().raw, "7");
+    for (letter, code, want) in [
+        ("c", KeyCode::KeyC, Event::Copy),
+        ("x", KeyCode::KeyX, Event::Cut),
+    ] {
+        let events = keys(letter, code, false, false);
+        assert!(events.contains(&want));
+        assert!(!events.iter().any(|e| matches!(e, Event::Text(_))));
+    }
+}
