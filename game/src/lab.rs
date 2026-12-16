@@ -103,7 +103,7 @@ impl Document {
 }
 
 struct Drag {
-    field: usize,
+    editor: egui::Id,
     origin: f32,
     token: expression::Token,
     copies: bool,
@@ -427,7 +427,7 @@ impl Lab {
                     };
                     let copies = hint(source, token.span.start, &self.doc.library).1 == "copies";
                     self.drag = Some(Drag {
-                        field: index,
+                        editor: id,
                         origin: pos.x,
                         slot: self
                             .error
@@ -442,7 +442,7 @@ impl Lab {
             }
         }
         if let Some(drag) = &mut self.drag
-            && drag.field == index
+            && drag.editor == id
         {
             let down = ui.input(|i| i.pointer.primary_down());
             let dx = ui
@@ -496,7 +496,8 @@ impl Lab {
     fn expand_ui(&mut self, ui: &mut Ui) {
         let mut source = self.doc.forms[self.side].clone();
         for level in 0..=self.expanded.len() {
-            let names = self.doc.expandable(&source);
+            let mut names = self.doc.expandable(&source);
+            names.retain(|name| !self.expanded[..level].contains(name));
             let current = self.expanded.get(level).cloned();
             if names.is_empty() {
                 self.expanded.truncate(level);
@@ -541,9 +542,6 @@ impl Lab {
                 .unwrap()
                 .1
                 .to_owned();
-            if self.expanded[..level].contains(&name) {
-                break;
-            }
         }
     }
 
@@ -581,7 +579,7 @@ impl Lab {
     fn tools(&mut self, ui: &mut Ui) {
         let library = self.doc.library.clone();
         let s = self.doc.field(self.field);
-        let pos = self.selection.start.min(s.len());
+        let pos = s.floor_char_boundary(self.selection.start.min(s.len()));
         let num = at(s, pos).filter(|t| t.number().is_some());
         let hint_pos = at(s, pos)
             .filter(|t| expression::identifier(&t.text) && s[t.span.end..].starts_with('('))
@@ -668,6 +666,7 @@ impl Lab {
             .clicked();
         if start {
             self.show_parts = false;
+            self.all_source = false;
             self.save = Some(Save::new(&self.doc.forms[self.side], &self.doc.library));
         }
         let Some(save) = &mut self.save else {
@@ -777,66 +776,70 @@ impl Lab {
             });
         });
         ui.separator();
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (i, name) in ["Left", "Right"].into_iter().enumerate() {
-                    if ui.selectable_label(self.side == i, name).clicked() {
-                        self.side = i;
-                        self.expanded.clear();
-                        self.field = i;
-                        self.save = None;
-                        self.selection = 0..0;
-                    }
+        ui.horizontal_wrapped(|ui| {
+            for (i, name) in ["Left", "Right"].into_iter().enumerate() {
+                if ui.selectable_label(self.side == i, name).clicked() {
+                    self.side = i;
+                    self.expanded.clear();
+                    self.field = i;
+                    self.save = None;
+                    self.selection = 0..0;
                 }
-                ui.separator();
-                for &(name, form) in &STARTERS {
-                    if ui.button(name).clicked() {
-                        self.show_parts = true;
-                        self.doc.forms[self.side] = form.into();
-                        self.expanded.clear();
-                        self.field = self.side;
-                        self.selection = 0..0;
-                    }
-                }
-            });
-            ui.label(RichText::new("Drag gold numbers  ·  Shift for fine changes").color(GOLD));
-            ui.add_enabled_ui(self.error.is_empty(), |ui| self.parts_ui(ui));
+            }
             ui.separator();
-            self.field_ui(ui, self.side, 0..self.doc.forms[self.side].len(), "form");
-            if !self.all_source {
-                self.expand_ui(ui);
-            }
-            self.tools(ui);
-            self.save_ui(ui);
-            ui.separator();
-            ui.strong("Shared functions");
-
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Use");
-                for (signature, call) in self.doc.calls().into_iter().rev() {
-                    if ui.button(signature).on_hover_text(&call).clicked() {
-                        self.doc.forms[self.side] = call;
-                        self.expanded.clear();
-                        self.field = self.side;
-                        let pos = tokens(&self.doc.forms[self.side])
-                            .into_iter()
-                            .find(|t| t.number().is_some())
-                            .map_or(0, |t| t.span.start);
-                        self.selection = pos..pos;
-                    }
+            for &(name, form) in &STARTERS {
+                if ui.button(name).clicked() {
+                    self.show_parts = true;
+                    self.doc.forms[self.side] = form.into();
+                    self.all_source = false;
+                    self.expanded.clear();
+                    self.field = self.side;
+                    self.selection = 0..0;
                 }
-            });
-            if ui.selectable_label(self.all_source, "All source").clicked() {
-                self.all_source = !self.all_source;
-                self.selection = 0..0;
             }
-            if self.all_source {
-                self.field_ui(ui, 2, 0..self.doc.library.len(), "source");
-            }
-            ui.label("Type ring() and choose Show inputs to reveal defaults.");
-            ui.label("Select a call to wrap it, or wrap the whole creature.");
-            ui.label("One definition per line. Edit it to change every call.");
         });
+        egui::ScrollArea::vertical()
+            .id_salt(self.side)
+            .show(ui, |ui| {
+                ui.label(RichText::new("Drag gold numbers  ·  Shift for fine changes").color(GOLD));
+                ui.add_enabled_ui(self.error.is_empty(), |ui| self.parts_ui(ui));
+                ui.separator();
+                self.field_ui(ui, self.side, 0..self.doc.forms[self.side].len(), "form");
+                if !self.all_source {
+                    self.expand_ui(ui);
+                }
+                self.tools(ui);
+                self.save_ui(ui);
+                ui.separator();
+                ui.strong("Shared functions");
+
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Use");
+                    for (signature, call) in self.doc.calls().into_iter().rev() {
+                        if ui.button(signature).on_hover_text(&call).clicked() {
+                            self.doc.forms[self.side] = call;
+                            self.all_source = false;
+                            self.expanded.clear();
+                            self.field = self.side;
+                            let pos = tokens(&self.doc.forms[self.side])
+                                .into_iter()
+                                .find(|t| t.number().is_some())
+                                .map_or(0, |t| t.span.start);
+                            self.selection = pos..pos;
+                        }
+                    }
+                });
+                if ui.selectable_label(self.all_source, "All source").clicked() {
+                    self.all_source = !self.all_source;
+                    self.selection = 0..0;
+                }
+                if self.all_source {
+                    self.field_ui(ui, 2, 0..self.doc.library.len(), "source");
+                }
+                ui.label("Type ring() and choose Show inputs to reveal defaults.");
+                ui.label("Select a call to wrap it, or wrap the whole creature.");
+                ui.label("One definition per line. Edit it to change every call.");
+            });
         if self.doc != prev {
             if !traveling && !dragging && self.drag.is_none() {
                 let now = ui.input(|i| i.time);
@@ -924,11 +927,13 @@ mod tests {
             !fragment.contains("let blink"),
             "blink belongs to eye() only"
         );
-        let mut doc = Document::default();
-        doc.forms = [
-            "circle(0.9)".into(),
-            "join(circle(0.9), move(-0.4, 0.1, eye(0.14)), move(0.3, 0, eye(0.15)))".into(),
-        ];
+        let mut doc = Document {
+            forms: [
+                "circle(0.9)".into(),
+                "join(circle(0.9), move(-0.4, 0.1, eye(0.14)), move(0.3, 0, eye(0.15)))".into(),
+            ],
+            ..Default::default()
+        };
         let program = doc.compile().unwrap();
         let (plain, pair) = program.code.split_once("fn right_form").unwrap();
         assert!(!plain.contains("iris("));

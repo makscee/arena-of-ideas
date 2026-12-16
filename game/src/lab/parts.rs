@@ -91,11 +91,20 @@ impl Document {
         names
     }
 
-    fn add_eye(&mut self, side: usize, count: usize) {
-        let x = if count.is_multiple_of(2) {
-            "0.28"
-        } else {
+    fn add_eye(&mut self, side: usize, parts: &[Call]) {
+        // Put a second eye on the free side, even after moving the first.
+        let occupied = parts.iter().find(|c| c.name == "eye").and_then(|eye| {
+            let parent = parts.iter().find(|c| {
+                c.field == eye.field && c.name == "move" && c.args.get(2) == Some(&eye.span)
+            })?;
+            self.field(eye.field)[parent.args[0].clone()]
+                .parse::<f32>()
+                .ok()
+        });
+        let x = if occupied.is_some_and(|x| x >= 0.0) {
             "-0.28"
+        } else {
+            "0.28"
         };
         self.forms[side] = format!("join({}, move({x}, 0.1, eye(0.19)))", self.forms[side]);
     }
@@ -162,7 +171,7 @@ impl Lab {
             }
         });
         if add {
-            self.doc.add_eye(self.side, eyes.len());
+            self.doc.add_eye(self.side, &parts);
             self.field = self.side;
             self.selection = 0..0;
             return;
@@ -258,8 +267,8 @@ mod tests {
         for first in [0, 1] {
             let mut lab = Lab::default();
             lab.doc.forms[0] = "circle(0.9)".into();
-            for count in 0..2 {
-                lab.doc.add_eye(0, count);
+            for _ in 0..2 {
+                lab.doc.add_eye(0, &lab.doc.parts(0));
             }
             let both = lab.doc.compile().unwrap();
             for index in [first, 0] {
