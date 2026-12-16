@@ -53,7 +53,7 @@ pub fn tokens(s: &str) -> Vec<Token> {
 
 #[derive(Clone, Debug)]
 pub(crate) enum Expr {
-    Focus(usize,Box<Expr>),
+    Focus(usize, Box<Expr>),
     Number(usize),
     Constant(f32),
     Name(String),
@@ -250,8 +250,8 @@ impl Emitter {
         }
         let (name, args) = match tree {
             Expr::Focus(id, body) => {
-                let (kind, local) = self.emit(body,p,depth)?;
-                return Ok((kind,self.local(format!("highlight({local}, {id}.0)"))));
+                let (kind, local) = self.emit(body, p, depth)?;
+                return Ok((kind, self.local(format!("highlight({local}, {id}.0)"))));
             }
             Expr::Constant(v) => return Ok((Number, format!("{v:?}"))),
             Expr::Number(i) => return Ok((Number, format!("knobs[{}][{}]", i / 4, i % 4))),
@@ -549,15 +549,18 @@ pub fn compile(forms: &[String; 2], library: &str) -> Result<Program> {
             },
         );
     }
-    let trees = [parse(&forms[0],&mut values)?,parse(&forms[1],&mut values)?];
+    let trees = [
+        parse(&forms[0], &mut values)?,
+        parse(&forms[1], &mut values)?,
+    ];
     finish(emitter, trees, values)
 }
 
-pub(crate) fn render(trees:[Expr;2],values:Vec<f32>) -> Result<Program>{
-    finish(Emitter::default(),trees,values)
+pub(crate) fn render(trees: [Expr; 2], values: Vec<f32>) -> Result<Program> {
+    finish(Emitter::default(), trees, values)
 }
 
-fn finish(mut emitter:Emitter, trees:[Expr;2],values:Vec<f32>)->Result<Program>{
+fn finish(mut emitter: Emitter, trees: [Expr; 2], values: Vec<f32>) -> Result<Program> {
     for (name, tree) in ["left_form", "right_form"].into_iter().zip(trees) {
         emitter
             .code

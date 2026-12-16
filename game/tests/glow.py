@@ -1,12 +1,10 @@
 """Check 960x600 Visual lab screenshots (Right), PNG or PPM, with Pillow.
 
-Capture the following expressions in order. Run python3 game/tests/glow.py
-alone.png mixed.png flat.png. Repeat with the same spin angle in both shots,
-e.g. replace diamond() with spin(0.35, diamond()).
-
-finish(0, move(1.14, 0, scale(0.55, diamond())))
-join(tile(), finish(0, move(1.14, 0, scale(0.55, diamond()))))
-tile()
+Right → Jelly → Replace → Tile → Use. Capture flat. Choose Tile → Add →
+Diamond → Use. Choose Diamond → Wrap → Glow → Use. Capture mixed. Choose
+Tile → Remove. Capture alone. Undo, wrap the diamond in Turn (30°), and
+repeat the last two captures. Run for each angle with Pillow installed:
+python3 game/tests/glow.py alone.png mixed.png flat.png
 """
 import sys
 
@@ -17,8 +15,8 @@ def check(alone, mixed, flat):
     assert alone.size == mixed.size == flat.size
     scale = alone.width / 960
     assert alone.height == 600 * scale
-    radius = 556 / 7.4
-    cx = 278 + 2.15 * radius
+    radius = 536 / 7.4
+    cx = 268 + 2.15 * radius
     cy = 600 * 0.445
 
     def pixel(x, y):
@@ -26,7 +24,7 @@ def check(alone, mixed, flat):
 
     # From the first clear pixel off the tile to the diamond's bright edge.
     start, y = pixel(0.71, 0)
-    end, _ = pixel(0.81, 0)
+    end, _ = pixel(0.96, 0)
     line = [(x, y) for x in range(start, end - 1, -1)]
     reference = [max(alone.getpixel(p)) for p in line]
     actual = [max(mixed.getpixel(p)) for p in line]
