@@ -3,17 +3,17 @@ mod expression;
 mod lab;
 mod playback;
 
-use bevy_egui::{EguiPlugin, EguiPrimaryContextPass};
-use lab::Lab;
-const SHADER: Handle<Shader> = bevy::asset::uuid_handle!("bf8b197e-55e2-4893-9eb3-cc80b7253db6");
-
 use bevy::{
     prelude::*,
     render::render_resource::AsBindGroup,
     shader::ShaderRef,
     sprite_render::{AlphaMode2d, Material2d, Material2dPlugin},
 };
+use bevy_egui::{EguiPlugin, EguiPrimaryContextPass};
+use lab::Lab;
 use playback::{Action, Duel, HOME};
+
+const SHADER: Handle<Shader> = bevy::asset::uuid_handle!("bf8b197e-55e2-4893-9eb3-cc80b7253db6");
 
 fn main() {
     let mut app = App::new();
@@ -231,7 +231,6 @@ fn draw(
     duel: Res<Duel>,
     window: Single<Ref<Window>>,
     lab: Res<Lab>,
-    mut hud: Query<&mut Visibility, (With<DuelUi>, Without<Body>)>,
     mut bodies: Query<(&Body, &mut Transform, &mut Visibility)>,
     mut stats: Query<(&Stats, &mut Node)>,
     mut health: Query<(&Health, &mut Text), Without<Title>>,
@@ -239,13 +238,6 @@ fn draw(
 ) {
     if !duel.is_changed() && !window.is_changed() && !lab.is_changed() {
         return;
-    }
-    for mut v in &mut hud {
-        v.set_if_neq(if lab.open {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        });
     }
     let (w, h) = match (lab.open, window.width() >= 800.) {
         (false, _) => (window.width(), window.height()),
@@ -282,10 +274,22 @@ fn draw(
 }
 
 fn controls(
+    lab: Res<Lab>,
+    mut hud: Query<&mut Visibility, With<DuelUi>>,
     duel: Res<Duel>,
     mut buttons: Query<(&Action, &Interaction, &Children, &mut BackgroundColor)>,
     mut labels: Query<(&mut Text, &mut TextColor)>,
 ) {
+    for mut v in &mut hud {
+        v.set_if_neq(if lab.open {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
+    }
+    if lab.open {
+        return;
+    }
     for (&action, interaction, children, mut background) in &mut buttons {
         let (mut text, mut color) = labels.get_mut(children[0]).unwrap();
         let disabled = duel.running() || (action == Action::Swap && !duel.boosted());
