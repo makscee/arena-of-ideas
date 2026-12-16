@@ -8,7 +8,7 @@ use bevy::{
     shader::ShaderRef,
     sprite_render::{AlphaMode2d, Material2d, Material2dPlugin},
 };
-use playback::{Action, Duel};
+use playback::{Action, Duel, HOME};
 
 fn main() {
     let mut app = App::new();
@@ -75,6 +75,7 @@ fn label(text: &str, size: f32, color: Color) -> impl Bundle {
 
 fn setup(
     mut commands: Commands,
+    duel: Res<Duel>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<Spirit>>,
 ) {
@@ -100,7 +101,11 @@ fn setup(
                 ..default()
             },
             children![
-                label("3 PWR", 16.0, Color::srgb(1.0, 0.83, 0.29)),
+                label(
+                    &format!("{} PWR", duel.visible()[side].power),
+                    16.0,
+                    Color::srgb(1.0, 0.83, 0.29)
+                ),
                 (Health(side), label("", 16.0, Color::srgb(1.0, 0.35, 0.42))),
             ],
         ));
@@ -171,12 +176,15 @@ fn input(
 
 fn draw(
     duel: Res<Duel>,
-    window: Single<&Window>,
+    window: Single<Ref<Window>>,
     mut bodies: Query<(&Body, &mut Transform, &mut Visibility)>,
     mut stats: Query<(&Stats, &mut Node)>,
     mut health: Query<(&Health, &mut Text), Without<Title>>,
     mut title: Single<&mut Text, With<Title>>,
 ) {
+    if !duel.is_changed() && !window.is_changed() {
+        return;
+    }
     let (w, h) = (window.width(), window.height());
     let radius = (w / 7.4).min(h * 0.165);
     let offset =
@@ -192,14 +200,14 @@ fn draw(
         pose.scale = Vec3::splat(3.0 * radius * scale);
     }
     for (side, mut node) in &mut stats {
-        node.left = px(w * 0.5 + offset(side.0, 2.15) - 70.0);
+        node.left = px(w * 0.5 + offset(side.0, HOME) - 70.0);
         node.top = px(h * 0.445 + radius * 1.3);
     }
     if duel.is_changed() {
         for (side, mut text) in &mut health {
-            **text = format!("{} HP", duel.visible()[side.0].health);
+            text.set_if_neq(Text::new(format!("{} HP", duel.visible()[side.0].health)));
         }
-        ***title = duel.title().into();
+        title.set_if_neq(Text::new(duel.title()));
     }
 }
 
@@ -221,14 +229,14 @@ fn controls(
         if play && duel.played && text.0 != "Replay" {
             **text = "Replay".into();
         }
-        color.0 = if disabled {
+        color.set_if_neq(TextColor(if disabled {
             Color::srgb(0.44, 0.45, 0.49)
         } else if play {
             Color::BLACK
         } else {
             Color::WHITE
-        };
-        background.0 = if disabled {
+        }));
+        background.set_if_neq(BackgroundColor(if disabled {
             Color::srgb(0.08, 0.08, 0.1)
         } else if play {
             Color::srgb(0.9, 0.96, 1.0)
@@ -238,6 +246,6 @@ fn controls(
             Color::srgb(0.22, 0.23, 0.27)
         } else {
             Color::srgb(0.12, 0.12, 0.15)
-        };
+        }));
     }
 }

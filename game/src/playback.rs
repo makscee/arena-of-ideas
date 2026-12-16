@@ -1,6 +1,7 @@
 use crate::duel::{Creature, Pair, strike};
 use bevy::prelude::*;
 
+pub const HOME: f32 = 2.15;
 const CONTACT: f32 = 0.65;
 const END: f32 = 1.25;
 
@@ -14,7 +15,7 @@ pub enum Action {
 
 #[derive(Resource)]
 pub struct Duel {
-    pub initial: Pair,
+    initial: Pair,
     exchange: Option<Exchange>,
     pub played: bool,
 }
@@ -80,22 +81,21 @@ impl Duel {
         }
     }
 
-    pub fn title(&self) -> &'static str {
+    pub fn title(&self) -> String {
         match &self.exchange {
-            None => "The First Battle",
-            Some(_) if self.running() => " ",
+            None => "The First Battle".into(),
+            Some(_) if self.running() => String::new(),
             Some(e) => match e.result.map(|c| c.health) {
-                [0, 0] => "Both fall",
-                [1, 0] => "Left survives on 1 HP",
-                [0, 1] => "Right survives on 1 HP",
-                _ => "Both survive",
+                [0, 0] => "Both fall".into(),
+                [hp, 0] => format!("Left survives on {hp} HP"),
+                [0, hp] => format!("Right survives on {hp} HP"),
+                _ => "Both survive".into(),
             },
         }
     }
 
     /// Distance from the centre in contact radii. Art may extend beyond one radius.
     pub fn pose(&self, side: usize) -> (f32, f32) {
-        const HOME: f32 = 2.15;
         let Some(e) = &self.exchange else {
             return (HOME, 1.0);
         };
