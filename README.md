@@ -156,6 +156,12 @@ With Pillow installed, use the screenshot instructions in
 [glow.py](game/tests/glow.py) and [paint.py](game/tests/paint.py) to check
 the rendered glow, all nine painted diamonds and the coral ring on either target.
 
+After building the browser game, run
+`node game/tests/input.cjs "$CARGO_TARGET_DIR/arena-web/index.html"` with
+Playwright and its Chromium installed. This checks quick shortcuts and
+number drags in the packaged canvas. It runs both modifier mappings and
+checks the clipboard shortcuts of the host platform in headless Chromium.
+
 For a cold load, disable the browser cache and record a reload with screenshots
 in the Performance panel. Measure navigation to the first frame with both
 creatures and the controls. Check the console for shader errors. Record several

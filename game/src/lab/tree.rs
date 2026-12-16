@@ -249,25 +249,40 @@ impl Lab {
     pub fn tree(&mut self, ui: &mut Ui, height: f32) {
         let id = ui.make_persistent_id(("code", self.side, self.edit.is_some()));
         let ctx = ui.ctx().clone();
-        let (press, shift, touch, now) = ui.input(|i| {
+        let (press, touch, now) = ui.input(|i| {
             (
                 i.events.iter().find_map(|e| {
                     if let egui::Event::PointerButton {
-                        pressed: true, pos, ..
+                        pressed: true,
+                        button: egui::PointerButton::Primary,
+                        pos,
+                        modifiers,
                     } = e
                     {
-                        Some(*pos)
+                        Some((*pos, modifiers.shift))
                     } else {
                         None
                     }
                 }),
-                i.modifiers.shift,
-                i.has_touch_screen(),
+                i.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        egui::Event::Touch {
+                            phase: egui::TouchPhase::Start,
+                            ..
+                        }
+                    )
+                }),
                 i.time,
             )
         });
-        self.code.touch = touch;
-        if let Some(at) = press
+        // has_touch_screen stays true after a single touch, including
+        // subsequent mouse presses on hybrid devices.
+        if press.is_some() {
+            self.code.touch = touch;
+        }
+        let touch = self.code.touch;
+        if let Some((at, _)) = press
             && touch
             && self.code.viewport.is_some_and(|r| r.contains(at))
         {
@@ -286,9 +301,8 @@ impl Lab {
                 self.code.scroll_to = Some((y + at.y - pos.y).max(0.))
             }
         }
-        if let Some(at) = press
+        if let Some((at, false)) = press
             && let Some(p) = self.hit(at, touch)
-            && !shift
             && self.text().error.is_none()
             && self.text().spans.contains_key(&p)
         {
@@ -499,7 +513,7 @@ impl Lab {
             self.code.typing = None;
             self.dismiss();
         }
-        if out.response.clicked() && !shift {
+        if out.response.clicked() && !ui.input(|i| i.modifiers.shift) {
             if let Some(p) = out
                 .response
                 .interact_pointer_pos()

@@ -1,5 +1,6 @@
 mod duel;
 mod expression;
+mod keyboard;
 mod lab;
 mod playback;
 
@@ -38,6 +39,7 @@ fn main() {
             },
         ));
 
+    keyboard::install(&mut app);
     app.add_systems(Startup, setup)
         .add_systems(EguiPrimaryContextPass, lab::editor)
         .add_systems(Update, (input, draw, controls, sync_shader).chain())
