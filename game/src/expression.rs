@@ -1,13 +1,12 @@
 //! A small typed expression language. Only the emitter writes WGSL. Number
 //! tokens get stable uniform slots in source order, even inside definitions.
-use std::{collections::BTreeMap, ops::Range};
+use std::collections::BTreeMap;
 
 pub const SLOTS: usize = 256;
 type Result<T> = std::result::Result<T, String>;
 
 #[derive(Debug, Clone)]
 pub struct Token {
-    pub span: Range<usize>,
     pub text: String,
 }
 
@@ -46,7 +45,6 @@ pub fn tokens(s: &str) -> Vec<Token> {
         }
         let end = it.peek().map_or(s.len(), |p| p.0);
         result.push(Token {
-            span: start..end,
             text: s[start..end].into(),
         });
     }
@@ -54,7 +52,8 @@ pub fn tokens(s: &str) -> Vec<Token> {
 }
 
 #[derive(Clone, Debug)]
-enum Expr {
+pub(crate) enum Expr {
+    Focus(usize,Box<Expr>),
     Number(usize),
     Constant(f32),
     Name(String),
@@ -129,7 +128,7 @@ impl Parser<'_> {
     }
 }
 
-fn parse(s: &str, values: &mut Vec<f32>) -> Result<Expr> {
+pub(crate) fn parse(s: &str, values: &mut Vec<f32>) -> Result<Expr> {
     let words = tokens(s);
     if words.len() > 350 {
         return Err("Expression too long".into());
@@ -159,12 +158,11 @@ pub fn identifier(name: &str) -> bool {
 // The editor and compiler use the same argument order and defaults.
 // None of the implicit defaults consume a source literal's uniform slot.
 pub struct Builtin {
-    pub params: &'static str,
     pub defaults: &'static str,
 }
 
 pub fn builtin(name: &str) -> Option<Builtin> {
-    let (params, defaults) = match name {
+    let (_, defaults) = match name {
         "jelly" => ("width, reach", "0.91, 0.67"),
         "ember" => ("radius, flame", "0.84, 0.59"),
         "petals" => ("copies, span", "8, 0.46"),
@@ -194,7 +192,7 @@ pub fn builtin(name: &str) -> Option<Builtin> {
         "wave" => ("shape, height, frequency, speed", "ring(), 0.06, 7, 2.0"),
         _ => return None,
     };
-    Some(Builtin { params, defaults })
+    Some(Builtin { defaults })
 }
 
 fn implicit(s: &str) -> Result<Expr> {
@@ -251,6 +249,10 @@ impl Emitter {
             return Err("Recursive or oversized expression".into());
         }
         let (name, args) = match tree {
+            Expr::Focus(id, body) => {
+                let (kind, local) = self.emit(body,p,depth)?;
+                return Ok((kind,self.local(format!("highlight({local}, {id}.0)"))));
+            }
             Expr::Constant(v) => return Ok((Number, format!("{v:?}"))),
             Expr::Number(i) => return Ok((Number, format!("knobs[{}][{}]", i / 4, i % 4))),
             Expr::Name(k) => {
@@ -492,6 +494,7 @@ pub struct Program {
     pub values: Vec<f32>,
 }
 
+#[cfg(test)]
 pub fn compile(forms: &[String; 2], library: &str) -> Result<Program> {
     let mut emitter = Emitter::default();
     let mut values = vec![];
@@ -546,8 +549,16 @@ pub fn compile(forms: &[String; 2], library: &str) -> Result<Program> {
             },
         );
     }
-    for (name, source) in ["left_form", "right_form"].into_iter().zip(forms) {
-        let tree = parse(source, &mut values)?;
+    let trees = [parse(&forms[0],&mut values)?,parse(&forms[1],&mut values)?];
+    finish(emitter, trees, values)
+}
+
+pub(crate) fn render(trees:[Expr;2],values:Vec<f32>) -> Result<Program>{
+    finish(Emitter::default(),trees,values)
+}
+
+fn finish(mut emitter:Emitter, trees:[Expr;2],values:Vec<f32>)->Result<Program>{
+    for (name, tree) in ["left_form", "right_form"].into_iter().zip(trees) {
         emitter
             .code
             .push_str(&format!("fn {name}(p: vec2<f32>, t: f32) -> Form {{\n"));
