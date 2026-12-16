@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arena of Ideas · The First Battle</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: black; color: white; }
+  canvas { display: block; outline: none; touch-action: none; }
+  p { position: absolute; top: 44%; width: 100%; text-align: center; font: 16px system-ui; }
+</style>
+<canvas id="arena" tabindex="0" aria-label="Arena of Ideas"></canvas>
+<p id="loading" role="status">Loading the duel…</p>
+<script type="module">
+  const loading = document.querySelector('#loading');
+  try {
+    if (!document.createElement('canvas').getContext('webgl2')) {
+      loading.textContent = 'This duel needs WebGL2. Check hardware acceleration in your browser.';
+    } else {
+      const { default: init } = await import('./arena.js');
+      await init();
+      loading.remove();
+    }
+  } catch (error) {
+    loading.textContent = 'The duel could not load. Reload to try again.';
+    console.error(error);
+  }
+</script>
+</html>
