@@ -1,0 +1,900 @@
+use crate::{
+    expression::{self, Program, builtin, tokens},
+    playback::Duel,
+};
+use bevy::prelude::*;
+use bevy_egui::{
+    EguiContexts,
+    egui::{
+        self, Color32, RichText, Ui,
+        text::{CCursor, CCursorRange, LayoutJob},
+    },
+};
+use std::{collections::BTreeMap, ops::Range};
+
+const MINT: Color32 = Color32::from_rgb(99, 232, 205);
+const GOLD: Color32 = Color32::from_rgb(255, 195, 100);
+const STARTERS: [(&str, &str); 3] = [
+    ("Jelly", "breathe(jelly(0.91, 0.67))"),
+    ("Ember", "breathe(ember(0.84, 0.59))"),
+    ("Bloom", "breathe(petals(8, 0.46))"),
+];
+
+#[derive(Clone, PartialEq)]
+struct Document {
+    forms: [String; 2],
+    library: String,
+    samples: BTreeMap<String, String>,
+}
+
+impl Default for Document {
+    fn default() -> Self {
+        Self {
+            forms: [STARTERS[0].1.into(), STARTERS[1].1.into()],
+            samples: BTreeMap::new(),
+            library: "breathe(body) = scale(1.0 + 0.04 * sin(2.5 * t), body)".into(),
+        }
+    }
+}
+
+impl Document {
+    fn field(&mut self, field: usize) -> &mut String {
+        if field == 2 {
+            &mut self.library
+        } else {
+            &mut self.forms[field]
+        }
+    }
+
+    // Match the parser's source order. The same definition can have many
+    // calls, but its source literal still owns just one uniform.
+    fn slot(&self, field: usize, pos: usize) -> usize {
+        let count = |s: &str| tokens(s).iter().filter(|t| t.number().is_some()).count();
+        if field == 2 {
+            return count(&self.library[..pos]);
+        }
+        count(&self.library)
+            + self.forms[..field].iter().map(|s| count(s)).sum::<usize>()
+            + count(&self.forms[field][..pos])
+    }
+
+    fn calls(&self) -> Vec<(String, String)> {
+        self.library
+            .lines()
+            .filter_map(|line| {
+                let (signature, _) = line.split_once('=')?;
+                let signature = signature.trim();
+                let (name, inputs) = signature.strip_suffix(')')?.split_once('(')?;
+                let call = self.samples.get(signature).cloned().unwrap_or_else(|| {
+                    let args = inputs
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|s| match s {
+                            "body" | "shape" => "circle()",
+                            _ => "0.5",
+                        })
+                        .collect::<Vec<_>>();
+                    format!("{name}({})", args.join(", "))
+                });
+                Some((signature.to_string(), call))
+            })
+            .collect()
+    }
+
+    fn compile(&self) -> std::result::Result<Program, String> {
+        expression::compile(&self.forms, &self.library)
+    }
+}
+
+struct Drag {
+    field: usize,
+    origin: f32,
+    token: expression::Token,
+    copies: bool,
+    before: Document,
+    slot: Option<usize>,
+    moved: bool,
+}
+
+fn scrub(original: &str, copies: bool, dx: f32, fine: bool) -> String {
+    let v = original.parse::<f64>().unwrap();
+    let decimals = original.split_once('.').map_or(0, |(_, tail)| tail.len());
+    let coarse = copies && decimals == 0;
+    let step = if coarse {
+        1.0 / 9.0
+    } else {
+        (v.abs() * 0.009).max(0.002)
+    };
+    let next = v + f64::from(dx) * step * if fine { 0.15 } else { 1.0 };
+    if coarse {
+        return next.round().clamp(1., 24.).to_string();
+    }
+    let precision = (decimals.max(if v.abs() < 0.15 { 3 } else { 2 }) + usize::from(fine)).min(5);
+    format!("{:.*}", precision, next.clamp(-10000., 10000.))
+}
+
+// Use the innermost named call, ignoring any grouping parentheses.
+fn hint(s: &str, pos: usize, library: &str) -> (String, String) {
+    let mut stack = vec![];
+    let mut last = String::new();
+    for word in tokens(s).into_iter().take_while(|t| t.span.start < pos) {
+        match word.text.as_str() {
+            "(" => stack.push((last, 0usize)),
+            ")" => {
+                stack.pop();
+            }
+            "," => {
+                if let Some((_, index)) = stack.last_mut() {
+                    *index += 1;
+                }
+            }
+            _ => {}
+        }
+        last = word.text;
+    }
+    let Some((name, index)) = stack
+        .into_iter()
+        .rev()
+        .find(|(k, _)| expression::identifier(k))
+    else {
+        return (String::new(), "value".into());
+    };
+    let params = builtin(&name)
+        .map(|spec| spec.params)
+        .or_else(|| {
+            library.lines().find_map(|line| {
+                let (k, args) = line
+                    .split_once('=')?
+                    .0
+                    .trim()
+                    .strip_suffix(')')?
+                    .split_once('(')?;
+                (k.trim() == name).then_some(args)
+            })
+        })
+        .unwrap_or("");
+    let param = params
+        .split(',')
+        .nth(index)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("value");
+    (format!("{name}({params})"), param.into())
+}
+
+fn empty_call(s: &str, caret: usize) -> Option<(Range<usize>, String)> {
+    tokens(s)
+        .windows(3)
+        .filter_map(|w| {
+            if w[1].text != "(" || w[2].text != ")" {
+                return None;
+            }
+            let spec = builtin(&w[0].text)?;
+            Some((
+                w[0].span.start..w[2].span.end,
+                format!("{}({})", w[0].text, spec.defaults),
+            ))
+        })
+        .min_by_key(|(span, _)| !(span.start..=span.end).contains(&caret))
+}
+
+struct Input {
+    span: Range<usize>,
+    name: String,
+    exposed: bool,
+}
+
+struct Save {
+    source: String,
+    name: String,
+    inputs: Vec<Input>,
+}
+
+impl Save {
+    fn new(source: &str, library: &str) -> Self {
+        let mut used = std::collections::BTreeSet::from(["t".to_owned(), "i".to_owned()]);
+        let inputs = tokens(source)
+            .into_iter()
+            .filter(|t| t.number().is_some())
+            .map(|tok| {
+                let (_, base) = hint(source, tok.span.start, library);
+                let mut name = base.clone();
+                let mut i = 2;
+                while !used.insert(name.clone()) {
+                    name = format!("{base}{i}");
+                    i += 1;
+                }
+                Input {
+                    span: tok.span,
+                    name,
+                    exposed: true,
+                }
+            })
+            .collect();
+        Self {
+            source: source.into(),
+            name: String::new(),
+            inputs,
+        }
+    }
+
+    fn finish(&self) -> (String, String) {
+        let mut body = self.source.clone();
+        let mut params = vec![];
+        let mut values = vec![];
+        for input in self.inputs.iter().filter(|i| i.exposed) {
+            params.push(input.name.as_str());
+            values.push(&self.source[input.span.clone()]);
+        }
+        for input in self.inputs.iter().rev().filter(|i| i.exposed) {
+            body.replace_range(input.span.clone(), &input.name);
+        }
+        let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
+        let name = self.name.trim();
+        (
+            format!("{name}({}) = {body}", params.join(", ")),
+            format!("{name}({})", values.join(", ")),
+        )
+    }
+}
+
+#[derive(Resource)]
+pub struct Lab {
+    pub open: bool,
+    pub program: Program,
+    doc: Document,
+    side: usize,
+    field: usize,
+    selection: Range<usize>,
+    drag: Option<Drag>,
+    undo: Vec<Document>,
+    redo: Vec<Document>,
+    save: Option<Save>,
+    error: String,
+    typed: Option<usize>,
+    last_typing: Option<(usize, f64)>,
+}
+
+impl Default for Lab {
+    fn default() -> Self {
+        let doc = Document::default();
+        Self {
+            open: false,
+            program: doc.compile().unwrap(),
+            doc,
+            side: 0,
+            field: 0,
+            selection: 0..0,
+            drag: None,
+            undo: vec![],
+            redo: vec![],
+            save: None,
+            error: String::new(),
+            typed: None,
+            last_typing: None,
+        }
+    }
+}
+
+fn highlight(ui: &Ui, text: &dyn egui::TextBuffer, width: f32) -> std::sync::Arc<egui::Galley> {
+    let s = text.as_str();
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = width;
+    let mut start = 0;
+    for token in tokens(s) {
+        let color = if token.number().is_some() {
+            GOLD
+        } else if expression::identifier(&token.text) {
+            MINT
+        } else {
+            Color32::WHITE
+        };
+        job.append(
+            &s[start..token.span.start],
+            0.,
+            egui::TextFormat::simple(egui::FontId::monospace(15.), Color32::WHITE),
+        );
+        job.append(
+            &token.text,
+            0.,
+            egui::TextFormat::simple(egui::FontId::monospace(15.), color),
+        );
+        start = token.span.end;
+    }
+    job.append(
+        &s[start..],
+        0.,
+        egui::TextFormat::simple(egui::FontId::monospace(15.), Color32::WHITE),
+    );
+    ui.fonts_mut(|f| f.layout_job(job))
+}
+
+fn at(s: &str, caret: usize) -> Option<expression::Token> {
+    tokens(s).into_iter().find(|t| {
+        (t.span.start..=t.span.end).contains(&caret)
+            && (t.number().is_some() || expression::identifier(&t.text))
+    })
+}
+
+impl Lab {
+    fn history(&mut self, redo: bool) {
+        let (from, to) = if redo {
+            (&mut self.redo, &mut self.undo)
+        } else {
+            (&mut self.undo, &mut self.redo)
+        };
+        if let Some(doc) = from.pop() {
+            self.last_typing = None;
+            to.push(std::mem::replace(&mut self.doc, doc));
+            self.selection = 0..0;
+            self.drag = None;
+            self.save = None;
+        }
+    }
+
+    fn remember(&mut self, prev: Document) {
+        self.last_typing = None;
+        if self.undo.last() == Some(&prev) {
+            self.redo.clear();
+            return;
+        }
+        if self.undo.len() >= 90 {
+            self.undo.remove(0);
+        }
+        self.undo.push(prev);
+        self.redo.clear();
+    }
+
+    fn remember_typing(&mut self, prev: Document, field: usize, now: f64) {
+        if !self
+            .last_typing
+            .is_some_and(|(last, time)| field == last && now - time <= 0.55)
+        {
+            self.remember(prev);
+        }
+        self.last_typing = Some((field, now));
+    }
+
+    fn field_ui(&mut self, ui: &mut Ui, index: usize) {
+        let s = self.doc.field(index);
+        let id = ui.make_persistent_id(("code", index));
+        let out = egui::TextEdit::multiline(s)
+            .id(id)
+            .desired_width(f32::INFINITY)
+            .desired_rows(if index == 2 { 4 } else { 2 })
+            .margin(egui::Margin::same(9))
+            .layouter(&mut highlight)
+            .show(ui);
+        let byte = |i: usize| s.char_indices().nth(i).map_or(s.len(), |x| x.0);
+        if out.response.has_focus()
+            && let Some(range) = out.cursor_range
+        {
+            let r = range.as_sorted_char_range();
+            self.field = index;
+            self.selection = byte(r.start)..byte(r.end);
+        }
+        if out.response.changed() {
+            self.typed = Some(index);
+        }
+        if out.response.hovered()
+            && let Some(pos) = ui.input(|i| i.pointer.hover_pos())
+        {
+            let cursor = out.galley.cursor_from_pos(pos - out.galley_pos);
+            if let Some(token) = at(s, byte(cursor.index))
+                && token.number().is_some()
+            {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                if ui.input(|i| i.pointer.primary_pressed()) {
+                    let source = if index == 2 {
+                        &self.doc.library
+                    } else {
+                        &self.doc.forms[index]
+                    };
+                    let copies = hint(source, token.span.start, &self.doc.library).1 == "copies";
+                    self.drag = Some(Drag {
+                        field: index,
+                        origin: pos.x,
+                        slot: self
+                            .error
+                            .is_empty()
+                            .then(|| self.doc.slot(index, token.span.start)),
+                        token,
+                        copies,
+                        moved: false,
+                        before: self.doc.clone(),
+                    });
+                }
+            }
+        }
+        if let Some(drag) = &mut self.drag
+            && drag.field == index
+        {
+            let down = ui.input(|i| i.pointer.primary_down());
+            let dx = ui
+                .input(|i| i.pointer.interact_pos())
+                .map_or(0., |pos| pos.x - drag.origin);
+            drag.moved |= dx.abs() >= 3.;
+            let start = drag.token.span.start;
+            self.field = index;
+            let mut state = out.state;
+            if drag.moved {
+                let word = scrub(
+                    &drag.token.text,
+                    drag.copies,
+                    dx,
+                    ui.input(|i| i.modifiers.shift),
+                );
+                if let Some(slot) = drag.slot {
+                    self.program.values[slot] = word.parse().unwrap();
+                }
+                self.doc = drag.before.clone();
+                let s = self.doc.field(index);
+                s.replace_range(drag.token.span.clone(), &word);
+                let end = start + word.len();
+                state
+                    .cursor
+                    .set_char_range(Some(CCursorRange::one(CCursor::new(
+                        s[..end].chars().count(),
+                    ))));
+                self.selection = start..end;
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            } else if !down {
+                self.selection = drag.token.span.clone();
+                let s = self.doc.field(index);
+                let cursor = |pos| CCursor::new(s[..pos].chars().count());
+                state.cursor.set_char_range(Some(CCursorRange::two(
+                    cursor(start),
+                    cursor(self.selection.end),
+                )));
+                out.response.request_focus();
+            }
+            state.store(ui.ctx(), id);
+            if !down {
+                let drag = self.drag.take().unwrap();
+                if self.doc != drag.before {
+                    self.remember(drag.before);
+                }
+            }
+        }
+    }
+
+    fn wrap(&mut self, name: &str) {
+        let s = &mut self.doc.forms[self.side];
+        let selected = self.field == self.side
+            && s.get(self.selection.clone()).is_some_and(|text| {
+                tokens(text)
+                    .windows(2)
+                    .any(|w| expression::identifier(&w[0].text) && w[1].text == "(")
+            });
+        let range = if selected {
+            self.selection.clone()
+        } else {
+            0..s.len()
+        };
+        let part = &s[range.clone()];
+        let wrapped = match name {
+            "spin" => format!("spin(0.36 * t, {part})"),
+            "radial" => format!("radial(6, {part})"),
+            "fbm" => format!("fbm({part}, 0.09, 3.8)"),
+            _ => unreachable!(),
+        };
+        let pos = range.start
+            + if name == "fbm" {
+                wrapped.rfind("0.09").unwrap()
+            } else {
+                name.len() + 1
+            };
+        self.field = self.side;
+        self.selection = pos..pos;
+        s.replace_range(range, &wrapped);
+    }
+
+    fn tools(&mut self, ui: &mut Ui) {
+        let library = self.doc.library.clone();
+        let s = self.doc.field(self.field);
+        let pos = self.selection.start.min(s.len());
+        let num = at(s, pos).filter(|t| t.number().is_some());
+        let hint_pos = at(s, pos)
+            .filter(|t| expression::identifier(&t.text) && s[t.span.end..].starts_with('('))
+            .map_or(pos, |t| t.span.end + 1);
+        let (signature, param) = hint(s, hint_pos, &library);
+        let empty = empty_call(s, pos);
+        let mut wrap = None;
+        ui.horizontal_wrapped(|ui| {
+            if !self.error.is_empty() {
+                ui.colored_label(GOLD, format!("Preview held · {}", self.error));
+            } else if let Some(n) = &num {
+                ui.monospace(signature);
+                ui.colored_label(GOLD, format!("{param} = {}", n.text));
+            } else if !signature.is_empty() {
+                ui.monospace(signature);
+            } else {
+                ui.weak("Click a number to type or animate it.");
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(num.is_some(), egui::Button::new("+ Sine"))
+                .clicked()
+                && let Some(tok) = num
+            {
+                let amount = (tok.number().unwrap().abs() * 0.42).max(0.008);
+                let prefix = format!(
+                    "({} + {:.*} * sin(",
+                    tok.text,
+                    if amount < 0.1 { 3 } else { 2 },
+                    amount
+                );
+                let pos = tok.span.start + prefix.len();
+                s.replace_range(tok.span, &format!("{prefix}2.0 * t))"));
+                self.selection = pos..pos;
+            }
+            if ui
+                .add_enabled(empty.is_some(), egui::Button::new("Show inputs"))
+                .clicked()
+                && let Some((span, call)) = empty
+            {
+                let pos = span.start + call.find('(').unwrap() + 1;
+                self.selection = pos..pos;
+                s.replace_range(span, &call);
+            }
+            for (name, k) in [("+ Spin", "spin"), ("+ Radial", "radial"), ("+ FBM", "fbm")] {
+                if ui.button(name).clicked() {
+                    wrap = Some(k);
+                }
+            }
+        });
+        if let Some(name) = wrap {
+            self.wrap(name);
+        }
+        ui.horizontal_wrapped(|ui| {
+            for name in ["tentacle", "petal", "ring", "eye", "orb"] {
+                let spec = builtin(name).unwrap();
+                if ui
+                    .button(format!("{name}()"))
+                    .on_hover_text(format!("{name}({})", spec.params))
+                    .clicked()
+                {
+                    self.doc.forms[self.side] = format!("{name}({})", spec.defaults);
+                    self.field = self.side;
+                    let first = name.len() + 1;
+                    self.selection = first..first;
+                }
+            }
+        });
+    }
+
+    fn save_ui(&mut self, ui: &mut Ui) {
+        let start = ui
+            .add_enabled(self.error.is_empty(), egui::Button::new("Save as function"))
+            .clicked();
+        if start {
+            self.save = Some(Save::new(&self.doc.forms[self.side], &self.doc.library));
+        }
+        let Some(save) = &mut self.save else {
+            return;
+        };
+        let mut commit = false;
+        let mut cancel = false;
+        ui.horizontal_wrapped(|ui| {
+            let name = ui.add(
+                egui::TextEdit::singleline(&mut save.name)
+                    .id(egui::Id::new("function-name"))
+                    .desired_width(140.)
+                    .hint_text("Function name"),
+            );
+            if start {
+                name.request_focus();
+            }
+            commit = ui.button("Save").clicked()
+                || (name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+            cancel =
+                ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+        });
+        ui.weak("Expose checked inputs. Others stay in the definition.");
+        ui.horizontal_wrapped(|ui| {
+            for input in &mut save.inputs {
+                ui.checkbox(
+                    &mut input.exposed,
+                    format!("{}  {}", input.name, &save.source[input.span.clone()]),
+                );
+            }
+        });
+        if cancel {
+            self.save = None;
+            return;
+        }
+        if save.source != self.doc.forms[self.side] {
+            ui.label("Shape changed. Press Save as function again.");
+            return;
+        }
+        if !expression::identifier(save.name.trim()) {
+            if !save.name.is_empty() || commit {
+                ui.colored_label(GOLD, "Enter an unused function name.");
+            }
+            return;
+        }
+        let (def, call) = save.finish();
+        let mut proposed = self.doc.clone();
+        proposed.library.push('\n');
+        proposed.library.push_str(&def);
+        proposed
+            .samples
+            .insert(def.split_once('=').unwrap().0.trim().into(), call.clone());
+        proposed.forms[self.side] = call;
+        if let Err(msg) = proposed.compile() {
+            ui.colored_label(GOLD, msg);
+        } else if commit {
+            self.doc = proposed;
+            self.field = self.side;
+            let pos = save.name.trim().len() + 1;
+            self.selection = pos..pos;
+            self.save = None;
+        }
+    }
+
+    fn panel(&mut self, ui: &mut Ui) {
+        self.typed = None;
+        let prev = self.doc.clone();
+        let mut traveling = false;
+        let dragging = self.drag.is_some();
+        let uniform_only = self.drag.as_ref().is_some_and(|drag| drag.slot.is_some());
+        ui.visuals_mut().override_text_color = Some(Color32::from_gray(223));
+        ui.visuals_mut().weak_text_color = Some(Color32::from_gray(176));
+        ui.spacing_mut().button_padding = egui::vec2(9., 6.);
+        ui.spacing_mut().item_spacing = egui::vec2(6., 7.);
+        ui.horizontal(|ui| {
+            ui.heading("Visual lab");
+            let editing_name = ui.memory(|m| m.has_focus(egui::Id::new("function-name")));
+            let redo = !editing_name
+                && ui.input_mut(|i| {
+                    i.consume_key(
+                        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                        egui::Key::Z,
+                    )
+                });
+            let undo = !editing_name
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z));
+            for (name, enabled, shortcut, is_redo) in [
+                ("Undo", !self.undo.is_empty(), undo, false),
+                ("Redo", !self.redo.is_empty(), redo, true),
+            ] {
+                if ui.add_enabled(enabled, egui::Button::new(name)).clicked()
+                    || (enabled && shortcut)
+                {
+                    self.history(is_redo);
+                    traveling = true;
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Duel").clicked() {
+                    self.open = false;
+                }
+            });
+        });
+        ui.separator();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (i, name) in ["Left", "Right"].into_iter().enumerate() {
+                    if ui.selectable_label(self.side == i, name).clicked() {
+                        self.side = i;
+                        self.field = i;
+                        self.save = None;
+                        self.selection = 0..0;
+                    }
+                }
+                ui.separator();
+                for &(name, form) in &STARTERS {
+                    if ui.button(name).clicked() {
+                        self.doc.forms[self.side] = form.into();
+                        self.field = self.side;
+                        self.selection = 0..0;
+                    }
+                }
+            });
+            ui.label(RichText::new("Drag gold numbers  ·  Shift for fine changes").color(GOLD));
+            self.field_ui(ui, self.side);
+            self.tools(ui);
+            self.save_ui(ui);
+            ui.separator();
+            ui.strong("Shared functions");
+            self.field_ui(ui, 2);
+
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Use");
+                for (signature, call) in self.doc.calls() {
+                    if ui.button(signature).on_hover_text(&call).clicked() {
+                        self.doc.forms[self.side] = call;
+                        self.field = self.side;
+                        let pos = tokens(&self.doc.forms[self.side])
+                            .into_iter()
+                            .find(|t| t.number().is_some())
+                            .map_or(0, |t| t.span.start);
+                        self.selection = pos..pos;
+                    }
+                }
+            });
+            ui.label("Type ring() and choose Show inputs to reveal defaults.");
+            ui.label("Select a call to wrap it, or wrap the whole creature.");
+            ui.label("One definition per line. Edit it to change every call.");
+        });
+        if self.doc != prev {
+            if !traveling && !dragging && self.drag.is_none() {
+                let now = ui.input(|i| i.time);
+                if let Some(field) = self.typed {
+                    self.remember_typing(prev, field, now);
+                } else {
+                    self.remember(prev);
+                }
+            }
+            // The input gesture already wrote the slot. Neither the parser
+            // nor the GPU compiler needs to run for intermediate values.
+            if uniform_only && self.drag.is_some() && !traveling {
+                return;
+            }
+            match self.doc.compile() {
+                Ok(program) => {
+                    self.program = program;
+                    self.error.clear();
+                }
+                Err(e) => self.error = e,
+            }
+        }
+    }
+}
+
+pub fn editor(mut contexts: EguiContexts, mut lab: ResMut<Lab>, mut duel: ResMut<Duel>) -> Result {
+    let ctx = contexts.ctx_mut()?;
+    if !lab.open {
+        egui::Area::new("launch".into())
+            .anchor(egui::Align2::RIGHT_TOP, [-12., 12.])
+            .show(ctx, |ui| {
+                if ui
+                    .add_sized(
+                        [92., 35.],
+                        egui::Button::new(RichText::new("Visual lab").color(MINT)),
+                    )
+                    .clicked()
+                    && !duel.running()
+                {
+                    duel.reset_preview();
+                    lab.open = true;
+                }
+            });
+    } else if ctx.content_rect().width() >= 800. {
+        egui::SidePanel::right("lab")
+            .exact_width(404.)
+            .resizable(false)
+            .show(ctx, |ui| lab.panel(ui));
+    } else {
+        egui::TopBottomPanel::bottom("lab_small")
+            .exact_height(ctx.content_rect().height() * 0.55)
+            .show(ctx, |ui| lab.panel(ui));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drag_slots_match_source_even_when_calls_repeat() {
+        let doc = Document {
+            library: "drift(a) = move(-0.5, 0, circle(a))".into(),
+            forms: ["drift(1-0.15)".into(), "drift(0.7)".into()],
+            ..Default::default()
+        };
+        let values = doc.compile().unwrap().values;
+        assert_eq!(values, [-0.5, 0., 1., 0.15, 0.7]);
+        for (index, field) in [&doc.forms[0], &doc.forms[1], &doc.library]
+            .iter()
+            .enumerate()
+        {
+            for tok in tokens(field) {
+                if let Some(value) = tok.number() {
+                    assert_eq!(values[doc.slot(index, tok.span.start)], value);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn save_one_input_then_reuse_the_original_number() {
+        let mut save = Save::new("move(-0.2, 0, oval(0.5, 0.7))", "");
+        save.name = "seed".into();
+        for input in &mut save.inputs[1..] {
+            input.exposed = false;
+        }
+        let (def, call) = save.finish();
+        assert_eq!(def, "seed(x) = move(x, 0, oval(0.5, 0.7))");
+        assert_eq!(call, "seed(-0.2)");
+        let doc = Document {
+            forms: [call.clone(), "seed(0.3)".into()],
+            samples: BTreeMap::from([("seed(x)".into(), call.clone())]),
+            library: def,
+        };
+        assert_eq!(doc.calls()[0].1, call);
+        assert_eq!(doc.compile().unwrap().values, [0., 0.5, 0.7, -0.2, 0.3]);
+    }
+
+    #[test]
+    fn wrap_selection_then_whole_form_and_travel_history() {
+        let mut lab = Lab::default();
+        let initial = lab.doc.clone();
+        lab.selection = 8..25;
+        lab.wrap("spin");
+        assert_eq!(
+            lab.doc.forms[0],
+            "breathe(spin(0.36 * t, jelly(0.91, 0.67)))"
+        );
+        lab.wrap("radial");
+        assert_eq!(
+            lab.doc.forms[0],
+            "radial(6, breathe(spin(0.36 * t, jelly(0.91, 0.67))))"
+        );
+        let edited = lab.doc.clone();
+        lab.remember(initial.clone());
+        lab.history(false);
+        assert!(lab.doc == initial);
+        lab.history(true);
+        assert!(lab.doc == edited);
+        lab.doc.compile().unwrap();
+    }
+
+    #[test]
+    fn drag_sensitivity_and_precision_follow_the_initial_literal() {
+        assert_eq!(scrub("6", true, 27., false), "9");
+        assert_eq!(scrub("8", true, 500., false), "24");
+        assert_eq!(scrub("8", true, -500., false), "1");
+        assert_eq!(scrub("8", true, 60., true), "9");
+        assert_eq!(scrub("0.058", false, 10., false), "0.078");
+        assert_eq!(scrub("0.058", false, 10., true), "0.0610");
+        assert_eq!(scrub("2.0", false, 50., false), "2.90");
+        assert_eq!(scrub("-0.4", false, 50., false), "-0.22");
+    }
+
+    #[test]
+    fn name_inputs_from_nested_calls_and_keep_exposure_independent() {
+        let mut save = Save::new(
+            "join(move(0, -0.5, ring(0.3)), mist(0.7), ring(0.1))",
+            "mist(radius) = orb(radius)",
+        );
+        assert_eq!(
+            save.inputs
+                .iter()
+                .map(|i| i.name.as_str())
+                .collect::<Vec<_>>(),
+            ["x", "y", "radius", "radius2", "radius3"]
+        );
+        assert!(save.inputs.iter().all(|i| i.exposed));
+        save.inputs[1].exposed = false;
+        save.name = "cloud".into();
+        let (def, call) = save.finish();
+        assert_eq!(call, "cloud(0, 0.3, 0.7, 0.1)");
+        assert!(def.contains("move(x, -0.5, ring(radius))"));
+        let source = "join(ring(), orb( ))";
+        assert_eq!(empty_call(source, 15).unwrap().1, "orb(0.25)");
+        assert_eq!(empty_call(source, 0).unwrap().1, "ring(0.55, 0.026)");
+    }
+
+    #[test]
+    fn numeric_selection_wraps_the_whole_form_and_typing_groups_by_field() {
+        let mut lab = Lab {
+            selection: 14..18,
+            ..Default::default()
+        };
+        lab.wrap("spin");
+        assert_eq!(
+            lab.doc.forms[0],
+            "spin(0.36 * t, breathe(jelly(0.91, 0.67)))"
+        );
+        for (now, field, len) in [(0., 0, 1), (0.5, 0, 1), (1.06, 0, 2), (1.1, 2, 3)] {
+            let prev = lab.doc.clone();
+            lab.doc.field(field).push(' ');
+            lab.remember_typing(prev, field, now);
+            assert_eq!(lab.undo.len(), len);
+        }
+    }
+}

@@ -1,19 +1,25 @@
 mod duel;
+mod expression;
+mod lab;
 mod playback;
 
 use bevy::{
-    asset::embedded_asset,
     prelude::*,
     render::render_resource::AsBindGroup,
     shader::ShaderRef,
     sprite_render::{AlphaMode2d, Material2d, Material2dPlugin},
 };
+use bevy_egui::{EguiPlugin, EguiPrimaryContextPass};
+use lab::Lab;
 use playback::{Action, Duel, HOME};
+
+const SHADER: Handle<Shader> = bevy::asset::uuid_handle!("bf8b197e-55e2-4893-9eb3-cc80b7253db6");
 
 fn main() {
     let mut app = App::new();
     app.insert_resource(ClearColor(Color::BLACK))
         .init_resource::<Duel>()
+        .init_resource::<Lab>()
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
@@ -26,10 +32,15 @@ fn main() {
                 ..default()
             }),
             Material2dPlugin::<Spirit>::default(),
+            EguiPlugin {
+                bindless_mode_array_size: None,
+                ..default()
+            },
         ));
-    embedded_asset!(app, "spirit.wgsl");
+
     app.add_systems(Startup, setup)
-        .add_systems(Update, (input, draw, controls).chain())
+        .add_systems(EguiPrimaryContextPass, lab::editor)
+        .add_systems(Update, (input, draw, controls, sync_shader).chain())
         .run();
 }
 
@@ -37,11 +48,13 @@ fn main() {
 struct Spirit {
     #[uniform(0)]
     tint_and_facing: Vec4,
+    #[uniform(1)]
+    knobs: [Vec4; expression::SLOTS / 4],
 }
 
 impl Material2d for Spirit {
     fn fragment_shader() -> ShaderRef {
-        "embedded://arena/spirit.wgsl".into()
+        SHADER.into()
     }
 
     fn alpha_mode(&self) -> AlphaMode2d {
@@ -60,6 +73,34 @@ struct Health(usize);
 
 #[derive(Component)]
 struct Title;
+
+#[derive(Component)]
+struct DuelUi;
+
+fn sync_shader(
+    lab: Res<Lab>,
+    mut last: Local<Option<expression::Program>>,
+    mut shaders: ResMut<Assets<Shader>>,
+    mut materials: ResMut<Assets<Spirit>>,
+) {
+    let program = &lab.program;
+    if last.as_ref().is_none_or(|old| old.code != program.code) {
+        let source = include_str!("spirit.wgsl").replace("// LAB_FUNCTIONS", &program.code);
+        shaders
+            .insert(SHADER.id(), Shader::from_wgsl(source, "spirit.wgsl"))
+            .unwrap();
+    }
+    if last.as_ref().is_none_or(|old| old.values != program.values) {
+        for (_, material) in materials.iter_mut() {
+            for (i, &v) in program.values.iter().enumerate() {
+                material.knobs[i / 4][i % 4] = v;
+            }
+        }
+    }
+    if last.as_ref() != Some(program) {
+        *last = Some(program.clone());
+    }
+}
 
 fn label(text: &str, size: f32, color: Color) -> impl Bundle {
     (
@@ -89,10 +130,14 @@ fn setup(
         commands.spawn((
             Body(side),
             Mesh2d(quad.clone()),
-            MeshMaterial2d(materials.add(Spirit { tint_and_facing })),
+            MeshMaterial2d(materials.add(Spirit {
+                tint_and_facing,
+                knobs: [Vec4::ZERO; expression::SLOTS / 4],
+            })),
         ));
         commands.spawn((
             Stats(side),
+            DuelUi,
             Node {
                 position_type: PositionType::Absolute,
                 width: px(140),
@@ -117,6 +162,7 @@ fn setup(
         ..default()
     };
     commands.spawn((
+        DuelUi,
         Node {
             top: percent(8),
             ..centered.clone()
@@ -124,11 +170,14 @@ fn setup(
         children![(Title, label("", 24.0, Color::WHITE))],
     ));
     commands
-        .spawn(Node {
-            bottom: percent(6),
-            column_gap: px(6),
-            ..centered
-        })
+        .spawn((
+            DuelUi,
+            Node {
+                bottom: percent(6),
+                column_gap: px(6),
+                ..centered
+            },
+        ))
         .with_children(|row| {
             for (action, text) in [
                 (Action::Equal, "Equal"),
@@ -157,9 +206,13 @@ fn setup(
 fn input(
     mut duel: ResMut<Duel>,
     time: Res<Time>,
+    lab: Res<Lab>,
     buttons: Query<(&Action, &Interaction), Changed<Interaction>>,
     keys: Res<ButtonInput<KeyCode>>,
 ) {
+    if lab.open {
+        return;
+    }
     if duel.running() {
         duel.advance(time.delta_secs());
         return;
@@ -177,15 +230,20 @@ fn input(
 fn draw(
     duel: Res<Duel>,
     window: Single<Ref<Window>>,
+    lab: Res<Lab>,
     mut bodies: Query<(&Body, &mut Transform, &mut Visibility)>,
     mut stats: Query<(&Stats, &mut Node)>,
     mut health: Query<(&Health, &mut Text), Without<Title>>,
     mut title: Single<&mut Text, With<Title>>,
 ) {
-    if !duel.is_changed() && !window.is_changed() {
+    if !duel.is_changed() && !window.is_changed() && !lab.is_changed() {
         return;
     }
-    let (w, h) = (window.width(), window.height());
+    let (w, h) = match (lab.open, window.width() >= 800.) {
+        (false, _) => (window.width(), window.height()),
+        (true, true) => (window.width() - 404., window.height()),
+        (true, false) => (window.width(), window.height() * 0.45),
+    };
     let radius = (w / 7.4).min(h * 0.165);
     let offset =
         |side: usize, distance: f32| radius * distance * if side == 0 { -1.0 } else { 1.0 };
@@ -196,12 +254,16 @@ fn draw(
         } else {
             Visibility::Visible
         };
-        pose.translation = Vec3::new(offset(body.0, distance), h * 0.055, 0.0);
-        pose.scale = Vec3::splat(3.0 * radius * scale);
+        pose.translation = Vec3::new(
+            offset(body.0, distance) + (w - window.width()) * 0.5,
+            (window.height() - h) * 0.5 + h * 0.055,
+            0.0,
+        );
+        pose.scale = Vec3::splat(3.4 * radius * scale);
     }
     for (side, mut node) in &mut stats {
         node.left = px(w * 0.5 + offset(side.0, HOME) - 70.0);
-        node.top = px(h * 0.445 + radius * 1.3);
+        node.top = px(h * 0.445 + radius * 1.57);
     }
     if duel.is_changed() {
         for (side, mut text) in &mut health {
@@ -212,10 +274,22 @@ fn draw(
 }
 
 fn controls(
+    lab: Res<Lab>,
+    mut hud: Query<&mut Visibility, With<DuelUi>>,
     duel: Res<Duel>,
     mut buttons: Query<(&Action, &Interaction, &Children, &mut BackgroundColor)>,
     mut labels: Query<(&mut Text, &mut TextColor)>,
 ) {
+    for mut v in &mut hud {
+        v.set_if_neq(if lab.open {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
+    }
+    if lab.open {
+        return;
+    }
     for (&action, interaction, children, mut background) in &mut buttons {
         let (mut text, mut color) = labels.get_mut(children[0]).unwrap();
         let disabled = duel.running() || (action == Action::Swap && !duel.boosted());

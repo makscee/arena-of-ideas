@@ -21,6 +21,35 @@ Choose **+1 HP**, then **Replay**. The left creature should survive on 1.
 Choose **Swap**, then **Replay** to see the same result on the right.
 Close the window to quit.
 
+## Try the visual lab
+
+Open **Visual lab** in the top right. Both creatures use the same
+`breathe(body)` function. In **Shared functions**, drag its gold `1.0`
+left by about 30 pixels. Both creatures shrink. Undo returns both to their
+original size in one step. Hold Shift to drag in finer increments.
+
+- Select **Left** or **Right**, then try Jelly, Ember and Bloom.
+- Click the jelly's `0.91` to select the entire number. Type `0.6` in one
+  go and undo once. Click `0.91` again, choose **+ Sine**, then drag the
+  new `2.0` to change how quickly the bell pulses.
+- Try **+ Spin** or **+ FBM** to transform the whole shape. Select just
+  the inner `jelly(...)` call first to transform only that part.
+- Choose **tentacle()**, click a number, then choose **+ Radial**. Drag
+  the initial count of six 27 pixels to the right for nine arms.
+- Type `ring()` in the shape field. Click inside the call and choose
+  **Show inputs** to reveal its default radius and thickness.
+- Choose **Jelly**, then **Save as function**. Name it `mist`, leave
+  **width** checked, uncheck **reach**, and choose **Save**.
+  Switch sides and choose **mist(width)** under Shared functions. Drag
+  `0.67` in the definition to change both sets of arms. Drag the argument
+  of either `mist` call to change just that bell.
+
+Use one definition per line. The last valid shapes stay visible while you
+type. The editor keeps definitions and undo history for this session.
+Choose **Duel** to fight with the edited shapes. Visual size and motion
+never change the contact radii, damage or health. Keyboard and pointer
+are recommended for editing.
+
 ## Play in a browser
 
 The game uses WebGL2 and embeds the same animated WGSL shader as desktop.
