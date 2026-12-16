@@ -155,6 +155,7 @@ pub(super) struct StylePanel {
 fn restyle(source: &str, kind: &str, value: &str) -> String {
     let calls = calls_in(0, source, 0);
     let mut span = 0..source.len();
+    let mut insert = span.clone();
     let mut replacement = None;
     for call in &calls {
         if call.span != span {
@@ -163,18 +164,24 @@ fn restyle(source: &str, kind: &str, value: &str) -> String {
         let child = match call.name.as_str() {
             "rgb" => 3,
             "finish" | "spin" => 1,
+            // Spin a placed piece around its own center, keeping the gap
+            // to its siblings. A spin already outside move still edits there.
+            "move" if kind == "spin" => 2,
             _ => break,
         };
         let Some(inner) = call.args.get(child) else {
             break;
         };
+        if call.name == "move" {
+            insert = inner.clone();
+        }
         if call.name == kind {
             replacement = Some((span, inner.clone()));
             break;
         }
         span = inner.clone();
     }
-    let (outer, inner) = replacement.unwrap_or((0..source.len(), 0..source.len()));
+    let (outer, inner) = replacement.unwrap_or((insert.clone(), insert));
     let mut result = source.to_owned();
     let body = &source[inner];
     let wrapper = if value.is_empty() {
@@ -186,13 +193,42 @@ fn restyle(source: &str, kind: &str, value: &str) -> String {
     result
 }
 
+// Keep Add's siblings in a single variadic join. A nested group or a
+// function call is one piece. Never splice into its private/shared source.
+const PLACEMENTS: [&str; 7] = [
+    "1.14, 0",
+    "-1.14, 0",
+    "0, 1.14",
+    "0, -1.14",
+    "1.04, 1.04",
+    "-1.04, 1.04",
+    "1.04, -1.04",
+];
+
+fn outer_join<'a>(parts: &'a [Call], side: usize, form: &str) -> Option<&'a Call> {
+    parts.first().filter(|c| {
+        c.field == side
+            && c.name == "join"
+            && c.span.len() == form.trim().len()
+            && c.args.len() >= 2
+    })
+}
+
 impl Lab {
     fn style_ui(&mut self, ui: &mut Ui, parts: &[Call]) {
         let side = self.side;
+        let form = &mut self.doc.forms[side];
+        let join = outer_join(parts, side, form);
+        let count = join.map_or(1, |c| c.args.len());
+        let placement = PLACEMENTS.get(count - 1);
         let mut piece = None;
         ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut self.style.append, "Add")
-                .on_hover_text("Keep the current shape and add another piece");
+            ui.add_enabled(
+                placement.is_some(),
+                egui::Checkbox::new(&mut self.style.append, "Add"),
+            )
+            .on_disabled_hover_text("A join holds up to eight pieces")
+            .on_hover_text("Keep the current shape and add another piece");
             for (name, label) in [
                 ("circle", "Disc"),
                 ("ring", "Ring"),
@@ -205,13 +241,19 @@ impl Lab {
             }
         });
         if let Some(piece) = piece {
-            let form = &mut self.doc.forms[side];
-            *form = if self.style.append {
-                format!("join({form}, move(0.96, 0, scale(0.55, {piece})))")
+            if self.style.append {
+                let Some(position) = placement else { return };
+                let added = format!("move({position}, scale(0.4, {piece}))");
+                if let Some(join) = join {
+                    form.insert_str(join.span.end - 1, &format!(", {added}"));
+                } else {
+                    *form = format!("join({form}, {added})");
+                }
+                self.style.target = count + 1;
             } else {
-                piece
-            };
-            self.style.target = if self.style.append { 2 } else { 0 };
+                *form = piece;
+                self.style.target = 0;
+            }
             self.style.append = false;
             self.expanded.clear();
             self.field = side;
@@ -427,17 +469,29 @@ mod tests {
     fn click(lab: &mut Lab, label: &str) {
         let ctx = egui::Context::default();
         let mut frame = |events| {
-            let input = egui::RawInput { events, ..default() };
+            let input = egui::RawInput {
+                events,
+                ..default()
+            };
             ctx.run(input, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| lab.panel(ui));
             })
         };
-        let pos = frame(vec![]).shapes.into_iter().find_map(|s| match s.shape {
-            egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect().center()),
-            _ => None,
-        }).unwrap_or_else(|| panic!("missing button {label}"));
+        let pos = frame(vec![])
+            .shapes
+            .into_iter()
+            .find_map(|s| match s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing button {label}"));
         let button = |pressed| egui::Event::PointerButton {
-            pos, button: egui::PointerButton::Primary, pressed, modifiers: default(),
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: default(),
         };
         frame(vec![egui::Event::PointerMoved(pos), button(true)]);
         frame(vec![button(false)]);
@@ -447,7 +501,20 @@ mod tests {
     #[test]
     fn adding_pieces_keeps_their_targets_and_positions_separate() {
         let mut lab = Lab::default();
-        for name in ["Right", "Shapes & style", "Tile", "Add", "Diamond", "Mint", "Add", "Ring", "1 tile", "Rose", "Add", "Disc"] {
+        for name in [
+            "Right",
+            "Shapes & style",
+            "Tile",
+            "Add",
+            "Diamond",
+            "Mint",
+            "Add",
+            "Ring",
+            "1 tile",
+            "Rose",
+            "Add",
+            "Disc",
+        ] {
             click(&mut lab, name);
         }
         let form = lab.doc.forms[1].clone();
@@ -456,8 +523,11 @@ mod tests {
         assert_eq!(args.len(), 4);
         assert!(form[args[0].clone()].starts_with("rgb(1, 0.06, 0.24, tile("));
         assert!(form[args[1].clone()].starts_with("rgb(0.05, 0.94, 0.63, "));
-        let positions: std::collections::BTreeSet<_> = calls.iter().filter(|c| c.name == "move")
-            .map(|c| &form[c.args[0].start..c.args[1].end]).collect();
+        let positions: std::collections::BTreeSet<_> = calls
+            .iter()
+            .filter(|c| c.name == "move")
+            .map(|c| &form[c.args[0].start..c.args[1].end])
+            .collect();
         assert_eq!(positions.len(), 3);
         for name in ["4 circle", "3 ring", "2 diamond", "Glow", "Spin"] {
             click(&mut lab, name);
@@ -466,7 +536,7 @@ mod tests {
         for (i, range) in calls_in(1, after, 0)[0].args.iter().enumerate() {
             if i == 1 {
                 assert!(after[range.clone()].contains("finish("));
-                assert!(after[range.clone()].contains("spin("));
+                assert!(after[range.clone()].contains("move(1.14, 0, spin("));
             } else {
                 assert_eq!(after[range.clone()], form[args[i].clone()]);
             }
@@ -476,6 +546,33 @@ mod tests {
         assert_eq!(lab.doc.forms[1], form);
         click(&mut lab, "Undo");
         assert_eq!(calls_in(1, &lab.doc.forms[1], 0)[0].args.len(), 3);
+    }
+
+    #[test]
+    fn add_keeps_explicit_groups_and_shared_definitions_intact() {
+        let mut lab = Lab::default();
+        for label in ["Right", "Shapes & style", "1 blades", "Mint"] {
+            click(&mut lab, label);
+        }
+        assert!(
+            lab.doc
+                .library
+                .contains("join(rgb(0.05, 0.94, 0.63, spin(0.19*t, blades(")
+        );
+        let shared = lab.doc.library.clone();
+        click(&mut lab, "Add");
+        click(&mut lab, "Ring");
+        assert_eq!(lab.doc.library, shared);
+        assert!(lab.doc.forms[1].starts_with("join(breathe(marks("));
+
+        lab.doc.forms[1] = "join(join(tile(), diamond()), ring())".into();
+        for label in ["Add", "Disc", "1 join", "Rose"] {
+            click(&mut lab, label);
+        }
+        assert!(
+            lab.doc.forms[1]
+                .starts_with("join(rgb(1, 0.06, 0.24, join(tile(), diamond())), ring(), move(")
+        );
     }
 
     #[test]

@@ -30,10 +30,17 @@ The dots and diamonds keep their own rhythms.
 
 Choose **Tile** for a still rectangle. Try **Glow**, then **Flat**. Check
 **Add** and choose **Diamond**. The second piece is selected. Try **Mint**,
-**Glow** and **Spin**. The rectangle stays flat. Choose **Remove spin**
-and **Flat**. Drag the numbers in the expression to change position, size or
-color. **Reset** removes the selected finish. **Side** removes a color
-override. These controls edit the whole shape or a part of its first join.
+**Glow** and **Spin**. The diamond turns in place. Its light fades smoothly
+across the gap and the rectangle stays flat. Choose **Remove spin** and
+**Flat**. Check **Add** again and choose **Ring**. Select **1 tile → Rose**.
+The diamond stays mint and the ring keeps its original color. Add a **Disc**,
+then select **2 diamond → Glow → Spin**. Undo each step.
+
+**Add** places up to eight pieces in a single join. A nested group or a
+saved call stays together. Drag the numbers in the expression to change
+position, size or color. **Reset** removes the selected finish. **Side**
+removes a color override. The controls target the whole shape or a part of
+its first join.
 
 Plain geometry is flat and still. Use `rgb(red, green, blue, shape)` with
 linear values from 0 to 1. In `finish(light, shape, phase)`, light runs from
@@ -106,6 +113,9 @@ cargo check --locked --workspace --all-targets
 cargo test --locked --workspace
 cargo check --locked -p arena --target wasm32-unknown-unknown
 ```
+
+For a rendered glow check on either target, follow the three screenshot
+instructions in [game/tests/glow.py](game/tests/glow.py) with Pillow installed.
 
 For a cold load, disable the browser cache and record a reload with screenshots
 in the Performance panel. Measure navigation to the first frame with both

@@ -32,7 +32,8 @@ def check(alone, mixed, flat):
     actual = [max(mixed.getpixel(p)) for p in line]
     print("Gap, alone and mixed:", reference, actual)
     assert min(reference) > 5 and max(reference) > 100, "missing reference glow"
-    assert max(abs(a - b) for a, b in zip(reference, actual)) <= 2, "clipped glow"
+    difference = ImageChops.difference(alone, mixed)
+    assert all(max(difference.getpixel(p)) <= 2 for p in line), "clipped glow"
     interior = (*pixel(0.65, 0.38), *pixel(-0.65, -0.38))
     assert max(flat.getpixel(pixel(0, 0))) > 100, "missing flat tile"
     assert not ImageChops.difference(flat, mixed).crop(interior).getbbox(), "tinted tile"

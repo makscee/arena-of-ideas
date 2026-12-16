@@ -259,7 +259,8 @@ fn draw(
             (window.height() - h) * 0.5 + h * 0.055,
             0.0,
         );
-        pose.scale = Vec3::splat(3.4 * radius * scale);
+        // Match the shader's UV span, leaving room for light outside the pieces.
+        pose.scale = Vec3::splat(4.0 * radius * scale);
     }
     for (side, mut node) in &mut stats {
         node.left = px(w * 0.5 + offset(side.0, HOME) - 70.0);

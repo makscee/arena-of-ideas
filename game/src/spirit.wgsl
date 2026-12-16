@@ -32,38 +32,64 @@ fn tile(p: vec2<f32>, width: f32, height: f32) -> f32 {
 
 fn diamond(p: vec2<f32>, width: f32, height: f32) -> f32 {
     let size = max(abs(vec2(width, height)), vec2(0.001));
-    return (dot(abs(p), size.yx) - size.x*size.y) / length(size);
+    // Measure to the segment, including its tips. An infinite edge gives
+    // the glow a long spike beyond each corner.
+    let edge = vec2(-size.x, size.y);
+    let q = abs(p) - vec2(size.x, 0.0);
+    let nearest = edge * clamp(dot(q, edge) / dot(edge, edge), 0.0, 1.0);
+    let outside = dot(q, size.yx) >= 0.0;
+    return select(-1.0, 1.0, outside) * length(q - nearest);
 }
 
-// Composition carries the local finish and pigment of the nearest part.
-// Eye coordinates are independent so the iris survives inside a filled body.
-struct Form {
+// A flat surface occludes light only where it actually covers the pixel.
+// Carry the nearest lit contour independently, even across a gap in a join.
+struct Finish {
     d: f32,
-    eye: vec2<f32>,
     tint: vec3<f32>,
     light: f32,
     phase: f32,
 }
 
+struct Form {
+    d: f32,
+    eye: vec2<f32>,
+    tint: vec3<f32>,
+    lit: bool,
+    effect: Finish,
+}
+
 fn solid(d: f32) -> Form {
-    return Form(d, vec2(1000.0), tint_and_facing.rgb, -1.0, 0.0);
+    let tint = tint_and_facing.rgb;
+    return Form(d, vec2(1000.0), tint, false, Finish(d, tint, -1.0, 0.0));
 }
 
 fn surface(light: f32, phase: f32, shape: Form) -> Form {
-    return Form(shape.d, shape.eye, shape.tint, light, phase);
+    return Form(shape.d, shape.eye, shape.tint, light >= 0.0, Finish(shape.d, shape.tint, light, phase));
 }
 
 fn paint(color: vec3<f32>, shape: Form) -> Form {
-    return Form(shape.d, shape.eye, clamp(color, vec3(0.0), vec3(1.0)), shape.light, shape.phase);
+    var part = shape;
+    part.tint = clamp(color, vec3(0.0), vec3(1.0));
+    part.effect.tint = part.tint;
+    return part;
 }
 
 fn rescale(shape: Form, k: f32) -> Form {
-    return Form(shape.d * k, shape.eye, shape.tint, shape.light, shape.phase);
+    var part = shape;
+    part.d *= k;
+    part.effect.d *= k;
+    return part;
 }
 
 fn combine(a: Form, b: Form) -> Form {
     var part = a;
     if b.d < a.d { part = b; }
+    if !part.lit {
+        part.effect = a.effect;
+        if a.effect.light < 0.0 || (b.effect.light >= 0.0 && b.effect.d < a.effect.d) {
+            part.effect = b.effect;
+        }
+    }
     part.eye = select(a.eye, b.eye, dot(a.eye,a.eye) > dot(b.eye,b.eye));
     return part;
 }
@@ -71,13 +97,16 @@ fn combine(a: Form, b: Form) -> Form {
 fn subtract_shape(a: Form, b: Form) -> Form {
     var part = a;
     part.d = max(a.d, -b.d);
+    part.effect.d = max(a.effect.d, -b.d);
     return part;
 }
 
 fn join_soft(a: Form, b: Form, k: f32) -> Form {
     let h = max(0.0, k - abs(a.d-b.d));
+    let offset = 0.25 * h * h / max(k, 0.0001);
     var part = combine(a,b);
-    part.d -= 0.25 * h * h / max(k, 0.0001);
+    if part.lit { part.effect.d -= offset; }
+    part.d -= offset;
     return part;
 }
 
@@ -177,15 +206,16 @@ fn shade(p: vec2<f32>, d: f32, tint: vec3<f32>, light: f32, t: f32) -> vec4<f32>
     rgb = mix(rgb, fire, clamp(light,0.0,1.0));
     rgb = mix(rgb, pearl*(0.18 + ribs*0.42 + rim), clamp(light-1.0,0.0,1.0));
 
-    return vec4(rgb, clamp(glow+rim, 0.0, 1.0));
+    let falloff = 1.0 - smoothstep(0.24, 0.42, d);
+    return vec4(rgb, clamp(glow+rim, 0.0, 1.0) * falloff);
 }
 
 @fragment
 fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     let facing = tint_and_facing.w;
     let t = globals.time + 1.7 * facing;
-    // The quad spans 3.4 contact radii. Art never changes the contact point.
-    let p = (mesh.uv - vec2(0.5)) * vec2(facing, -1.0) * 3.4;
+    // The quad spans 4 contact radii. Art never changes the contact point.
+    let p = (mesh.uv - vec2(0.5)) * vec2(facing, -1.0) * 4.0;
     var shape: Form;
     if facing > 0.0 { shape = left_form(p,t); } else { shape = right_form(p,t); }
     let d = shape.d;
@@ -193,9 +223,16 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     let body = 1.0 - smoothstep(-edge, edge, d);
     let tint = shape.tint;
     var color = vec4(tint, body);
-    if shape.light >= 0.0 {
-        let effect = shade(p, d, tint, shape.light, shape.phase);
-        color = vec4(effect.rgb, max(body, effect.a));
+    let fx = shape.effect;
+    if fx.light >= 0.0 {
+        let lit = shade(p, fx.d, fx.tint, fx.light, fx.phase);
+        if shape.lit {
+            color = vec4(lit.rgb, max(body, lit.a));
+        } else {
+            // Flat coverage over the halo, converted back to straight alpha.
+            let alpha = body + (1.0 - body) * lit.a;
+            color = vec4(mix(lit.rgb, tint, body / max(alpha, 0.00001)), alpha);
+        }
     }
     let eye = shape.eye;
     let glance = smoothstep(0.83,0.98,sin(t*1.73));
