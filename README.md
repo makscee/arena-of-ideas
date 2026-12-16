@@ -21,6 +21,21 @@ Choose **+1 HP**, then **Replay**. The left creature should survive on 1.
 Choose **Swap**, then **Replay** to see the same result on the right.
 Close the window to quit.
 
+## Compare teams
+
+Switch between **1v1**, **2v4** and **5v5** at the top left. Use **…** beside
+them to set either team to any size from one to five. Try resizing the
+window with full teams. When ten units would crowd each other, the left
+team moves to the upper row and the right team to the lower row.
+
+Yellow is power and red is health. Hover over the empty centre of the marks,
+then Jelly and a reserve. Check that you can tell which numbers belong to
+each unit. The nearest two opponents on a single line are the front pair.
+In two rows, look for the rightmost unit above and the leftmost below.
+Only those two exchange hits in this preview. The numbers stay at their
+starting positions while the two move. **Visual lab** edits the front pair
+and **Duel** returns to the selected lineup.
+
 ## Try the visual lab
 
 Open **Visual lab** at the top right. **Left** and **Right** each keep their
