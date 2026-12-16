@@ -11,6 +11,7 @@ pub struct Gesture {
     fine: bool,
     before: Doc,
     pub(super) captured: bool,
+    scrolling: bool,
     slot: Option<usize>,
 }
 impl Lab {
@@ -63,6 +64,7 @@ impl Lab {
             before: self.doc.clone(),
             path,
             captured: false,
+            scrolling: false,
         });
     }
     pub fn set_number(&mut self, path: &[usize], n: f32, slot: Option<usize>) {
@@ -127,7 +129,7 @@ impl Lab {
             }) {
                 self.travel(true)
             } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Z)) {
-                self.travel(ctx.input(|i| i.modifiers.shift));
+                self.travel(false);
             }
             return;
         };
@@ -157,27 +159,40 @@ impl Lab {
         }
         let pos = pos.unwrap();
         let delta = pos - g.at;
-        if !g.captured {
-            // Events can be coalesced into one game frame, including an
-            // entire out-and-back drag. Latch direction at the first crossing.
-            let crossing = ctx.input(|i| {
-                i.events
+        // A mouse press on a literal owns the drag even if the first
+        // motion is mostly vertical. Touch can instead latch scrolling.
+        // Look at each sample, including an out-and-back in one frame.
+        if !g.captured && !g.scrolling {
+            let touch = self.code.touch;
+            ctx.input(|i| {
+                for d in i
+                    .events
                     .iter()
                     .filter_map(|e| match e {
                         Event::PointerMoved(p) => Some(*p - g.at),
                         _ => None,
                     })
                     .chain([delta])
-                    .find(|d| d.length() >= 4.)
-            });
-            if let Some(d) = crossing {
-                if d.y.abs() > d.x.abs() {
-                    return;
+                {
+                    if touch && d.y.abs() >= 4. && d.y.abs() > d.x.abs() {
+                        g.scrolling = true;
+                        break;
+                    }
+                    if d.x.abs() >= 4. {
+                        g.captured = true;
+                        break;
+                    }
                 }
-                g.captured = true;
-                self.path = g.path.clone();
-                self.focus = 0.;
+            });
+        }
+        if g.scrolling {
+            if let Some((_, start)) = self.code.scroll_drag {
+                self.code.scroll_to = Some((start - delta.y).max(0.));
             }
+            if !released {
+                self.gesture = Some(g);
+            }
+            return;
         }
         if g.captured {
             let fine = (alt || self.code.fine) && g.range.max != 24.;
@@ -230,6 +245,9 @@ impl Lab {
                 GOLD,
             );
         } else if released {
+            if delta.length() >= 4. {
+                return;
+            }
             self.select_literal(&g.path);
             self.select(g.path);
             return;

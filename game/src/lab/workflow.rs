@@ -438,7 +438,7 @@ fn same_frame_shortcuts_use_the_modifiers_at_keydown() {
             PreUpdate,
             (
                 write_modifiers_keys_state_system,
-                write_keyboard_input_messages_system,
+                crate::keyboard::ordered_keys,
             )
                 .chain(),
         );
@@ -511,4 +511,67 @@ fn same_frame_shortcuts_use_the_modifiers_at_keydown() {
         assert!(events.contains(&want));
         assert!(!events.iter().any(|e| matches!(e, Event::Text(_))));
     }
+}
+
+#[test]
+fn vertical_touch_scroll_stays_a_scroll_and_does_not_change_the_next_mouse_drag() {
+    let mut v = View::default();
+    let raw = syntax::START.replace("Sparks", &format!("{}Sparks", "\n".repeat(34)));
+    v.lab.input_text(raw.clone(), 0., true);
+    v.click("Orbit");
+    let start = v.pos("84");
+    let mut touch = |phase, pos| {
+        let mut events = vec![
+            Event::Touch {
+                device_id: egui::TouchDeviceId(1),
+                id: egui::TouchId(1),
+                phase,
+                pos,
+                force: None,
+            },
+            Event::PointerMoved(pos),
+        ];
+        if phase != egui::TouchPhase::Move {
+            events.push(Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: phase == egui::TouchPhase::Start,
+                modifiers: default(),
+            });
+        }
+        v.frame(events);
+    };
+    touch(egui::TouchPhase::Start, start);
+    touch(egui::TouchPhase::Move, start - vec2(2., 12.));
+    touch(egui::TouchPhase::Move, start + vec2(75., -50.));
+    touch(egui::TouchPhase::End, start + vec2(75., -50.));
+    assert!(v.lab.code.scroll > 0.);
+    assert_eq!(v.lab.text().raw, raw);
+    assert!(v.lab.menus.is_empty());
+    v.lab.code.scroll_to = Some(0.);
+    let p = v.pos("84");
+    v.press(p, true);
+    v.frame(vec![Event::PointerMoved(p + vec2(7., 10.))]);
+    v.press(p + vec2(70., 100.), false);
+    assert_eq!(v.lab.text().raw, raw.replace("84", "94"));
+}
+
+#[test]
+fn shift_press_on_a_number_leaves_native_selection_enabled() {
+    let mut v = View::default();
+    v.click("Orbit");
+    let p = v.pos("84");
+    v.frame(vec![
+        Event::PointerMoved(p),
+        Event::PointerButton {
+            pos: p,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::SHIFT,
+        },
+    ]);
+    assert!(v.lab.gesture.is_none());
+    v.frame(vec![Event::PointerMoved(p + vec2(70., 100.))]);
+    v.press(p + vec2(70., 100.), false);
+    assert_eq!(v.lab.text().raw, syntax::START);
 }
