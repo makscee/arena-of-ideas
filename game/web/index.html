@@ -16,8 +16,12 @@
     if (!document.createElement('canvas').getContext('webgl2')) {
       loading.textContent = 'This duel needs WebGL2. Check hardware acceleration in your browser.';
     } else {
-      const { default: init } = await import('./arena.js');
-      await init();
+      const { default: init } = await import('data:text/javascript;base64,BINDGEN_JS');
+      const data = atob('GZIP_WASM');
+      const bytes = new Uint8Array(data.length);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = data.charCodeAt(i);
+      const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+      await init({ module_or_path: await new Response(stream).arrayBuffer() });
       loading.remove();
     }
   } catch (error) {

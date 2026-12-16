@@ -5,7 +5,7 @@ The last playable 4×3 tabletop is tagged `pre-rebuild-84`.
 
 ## Play on desktop
 
-Use stable Rust on **m4**. Run in a desktop session so the game can open a
+Use stable Rust on m1 or m4. Run in a desktop session so the game can open a
 window. From a clean checkout at the repository root, keep build output local
 to this checkout.
 
@@ -24,7 +24,7 @@ Close the window to quit.
 ## Play in a browser
 
 The game uses WebGL2 and embeds the same animated WGSL shader as desktop.
-Build on m4. The CLI version must match `wasm-bindgen` in the workspace lockfile.
+Use Python 3 for packaging. The CLI version must match `wasm-bindgen` in the workspace lockfile.
 
 ```sh
 export CARGO_TARGET_DIR="$PWD/target"
@@ -35,8 +35,9 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory "$CARGO_TARGET_DIR/aren
 ```
 
 Open `http://127.0.0.1:8080/` in a fresh browser session. Repeat the desktop
-walk with clicks or taps. Stop the local server with Ctrl+C. Only the files in
-`arena-web/` are needed for a private preview. Keep production dark.
+walk with clicks or taps. Stop the local server with Ctrl+C. The generated `arena-web/index.html`
+embeds the loader and compressed WebAssembly for a private, single-file preview.
+Use a browser with WebGL2 and `DecompressionStream` support. Keep production dark.
 
 ## Check the workspace
 

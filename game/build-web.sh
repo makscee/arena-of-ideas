@@ -6,5 +6,16 @@ out="$target/arena-web"
 cargo build --locked -p arena --release --target wasm32-unknown-unknown --target-dir "$target"
 wasm-bindgen --target web --no-typescript --out-dir "$out" \
     "$target/wasm32-unknown-unknown/release/arena.wasm"
-cp game/web/index.html "$out/"
-echo "Serve $out over HTTP"
+# Private previews run in a sandbox with an opaque origin. No sibling fetches.
+python3 - "$out" <<'PY'
+import base64, gzip, pathlib, sys
+
+out = pathlib.Path(sys.argv[1])
+page = pathlib.Path("game/web/index.html").read_text()
+js = (out / "arena.js").read_bytes()
+wasm = (out / "arena_bg.wasm").read_bytes()
+page = page.replace("BINDGEN_JS", base64.b64encode(js).decode("ascii"))
+page = page.replace("GZIP_WASM", base64.b64encode(gzip.compress(wasm, mtime=0)).decode("ascii"))
+(out / "index.html").write_text(page)
+PY
+echo "Open or share $out/index.html"
