@@ -41,6 +41,9 @@ impl Default for Duel {
 }
 
 impl Duel {
+    pub fn reset_preview(&mut self) {
+        self.exchange = None;
+    }
     pub fn boosted(&self) -> bool {
         self.initial[0].health != self.initial[1].health
     }
