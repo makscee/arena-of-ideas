@@ -1,5 +1,5 @@
 use arena_card_render::forge::{ForgeChain, ForgeReliefPlate};
-use arena_of_ideas::grid_cards::{GridCatalog, SKELETON_TOKEN_ID};
+use arena_print_tools::grid_cards::{GridCatalog, SKELETON_TOKEN_ID};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::Path;
@@ -56,7 +56,7 @@ fn both_codices_have_legible_pairs_and_live_depth() {
     use arena_card_render::{
         forge::ForgeSession, grid::bake_grid_chrome_cached, schema::PaletteFile, text::FontPack,
     };
-    use arena_of_ideas::codex::{PrintPair, collection};
+    use arena_print_tools::codex::{PrintPair, collection};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
     let recipes: Value =
         serde_json::from_str(include_str!("../assets/cards/forge_recipes.json")).unwrap();

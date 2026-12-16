@@ -1,27 +1,22 @@
 [workspace]
-members = [".", "crates/arena_card_render"]
+members = [".", "crates/arena_card_render", "game"]
 
 [package]
-name = "arena-of-ideas"
+name = "arena-print-tools"
 version = "0.7.0"
 edition = "2024"
-default-run = "arena-of-ideas"
-description = "Arena of Ideas — 4×3 directional card chains and Infuse"
+description = "Portrait Forge and Codex print tools"
 
 [[bin]]
 name = "portrait_forge"
 path = "src/portrait_forge.rs"
 
 [dependencies]
-ab_glyph = "0.2"
 arena_card_render = { path = "crates/arena_card_render" }
 bevy = { version = "0.18", features = ["file_watcher"] }
 png = "0.18"
-rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-tiny_http = "0.12"
-ureq = { version = "3.5", features = ["json"] }
 
 [features]
 default = []
@@ -39,3 +34,10 @@ opt-level = 3
 opt-level = 3
 overflow-checks = false
 debug-assertions = false
+
+# Optimize the single-file preview for transfer size without changing desktop builds.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1

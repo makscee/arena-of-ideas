@@ -6,13 +6,6 @@
 
 use serde::{Deserialize, Serialize};
 
-pub use crate::grid_lint::{
-    CardLintConfig, CardLintReport, GRID_CARD_WIDTH_PX, GRID_IDEA_MAX_WIDTH_PX, LINT_FONT_SIZE_PX,
-    LINT_MAX_LINES, SHOP_CARD_WIDTH_PX, SHOP_IDEA_MAX_WIDTH_PX, lint_card, lint_catalog,
-    run_golden_comparison_fixture, static_clause_budget, static_tier_budget_caps,
-    wrap_line_count_pt_serif,
-};
-
 /// The five philosophical colors of Arena of Ideas (self-contained so Slice 3 can delete `cards.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GridColor {
