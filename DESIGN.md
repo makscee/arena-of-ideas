@@ -56,8 +56,11 @@ the original mark. A visible circle is a drawing choice.
    Let Maks play the editor in the actual game before starting the battlefield.
    The duel here only demonstrates the two outcomes. Judge the strike in stage 4.
 3. **Battlefield.** Two opposing horizontal teams of one to five float in
-   black space. Adapt spacing and framing. Put yellow power and red health
-   around each creature. Reveal detail on hover. Leave out persistent names,
+   black space. Adapt spacing and framing so the front pair always touches
+   at the centre of the screen, even for uneven teams, stacked rows or a
+   resize during the strike. Give each unit its own two corners. Place yellow
+   power at the lower left and red health at the lower right, with a clear
+   gap to the next unit's numbers. Reveal detail on hover. Leave out persistent names,
    scenery, frames, decorative panels and cards. Try duels and full teams
    with Maks before tuning the strike.
 4. **The strike.** Tune anticipation, acceleration, simultaneous contact,
