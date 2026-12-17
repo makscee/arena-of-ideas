@@ -1,8 +1,50 @@
 # arena-of-ideas
 
-Rust/Bevy tabletop auto-battler (`DESIGN.md` for architecture, `assets/` for cards and plates).
+Rust/Bevy auto-battler. See [DESIGN.md](DESIGN.md) for the current game.
+
+## Maks places the dots. AI draws the lines.
+
+Maks wants to recognize his own hand in Arena, including the awkward bits.
+Before proposing a design, generating options or implementing creative work,
+identify what came from him and which decisions are still open.
+
+- **Porting the 2024 game.** Use Maks’s original card layouts, effects,
+  portraits and names as they were. The original itself is enough. Find the
+  actual asset, build, recording or source first. If missing, ask for it.
+  Don’t substitute a later remake or quietly polish away a quirk.
+- **Creating or changing something.** Words alone are insufficient. Wait for
+  something concrete Maks made or marked up that shows the new part. A rough
+  sketch, a Figma frame, arrows on a screenshot, a timing demo or a worked
+  example of a turn can be enough. Reuse what he already supplied. Ask only
+  for the missing part, before showing your own solution. Until then, help
+  him reason through the problem or learn a technique. Leave the first draft
+  to him.
+- **Making content.** The idea comes directly from a human. Automate the work
+  of turning it into game data, code and tests. Use judgment where the
+  author left room for it. If two readings change how a unit plays, show
+  the difference in one concrete battle and get the author’s choice before
+  encoding it. Never silently invent a missing ability, name or visual.
+- **Engineering.** Implement established decisions, fix defects and handle
+  routine technical work directly. A sketch is unnecessary for a bug fix
+  that restores known behavior. Keep any creative choices it exposes separate.
+
+## Reviewing the visual editor
+
+Keep the working editor available. Treat its current design as provisional.
+Never infer approval from fatigue or silence.
+
+When revisiting it, start with one thing Maks wants to make. A recording of
+where he gets stuck or a marked-up frame can isolate the part to rethink.
+Apply the rule above to that part. Avoid a speculative redesign of the rest.
+
+Own the checks. Run the relevant [Visual Lab walkthrough](VISUAL_LAB.md),
+compare against the reference, fix reproducible defects in scope and retest
+before handing it back. Say which checks you could not run. Bundle the result into one short task, such as
+“make the orbit look twice as dense.” Ask where the editor got in the way.
+One observation is enough for the agent to investigate related cases. Don’t
+send Maks through repeated rounds of hunting for small issues.
 
 ## Pointers
 
-- **Card portraits / art for a set of cards:** follow [art/PORTRAIT_WORKFLOW.md](art/PORTRAIT_WORKFLOW.md) step by step, check [art/SOURCES.md](art/SOURCES.md) **before sourcing** so no historical print is ever reused across two cards, and consult [art/ART_DIRECTION.md](art/ART_DIRECTION.md) for color grammars and Portrait Forge recipes. Trigger whenever Maks asks to work on card art, start a new set/color of portraits, or iterate on the portrait pipeline.
+- **Card portraits / art for a set of cards:** For new portrait work, apply the authorship rule above first. Then follow [art/PORTRAIT_WORKFLOW.md](art/PORTRAIT_WORKFLOW.md) step by step, check [art/SOURCES.md](art/SOURCES.md) **before sourcing** so no historical print is ever reused across two cards, and consult [art/ART_DIRECTION.md](art/ART_DIRECTION.md) for color grammars and Portrait Forge recipes. A faithful 2024 port keeps the original portrait and skips sourcing.
 - **Adjusting the portrait method:** edit [art/PORTRAIT_WORKFLOW.md](art/PORTRAIT_WORKFLOW.md) directly (single source of truth) whenever Maks changes how a stage should work.

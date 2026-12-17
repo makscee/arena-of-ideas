@@ -3,6 +3,12 @@
 Would you root for a creature because it has one extra point of health?
 Make the exchange worth watching again before introducing abilities or strategy.
 
+## Authorship · 2026-12-18
+
+[Maks places the dots. AI draws the lines.](AGENTS.md) Keep his 2024 work
+intact when porting it. For new designs and changes, start from his own
+concrete example. Agents handle implementation and verification.
+
 ## The walk · 2026-12-16
 
 Open the browser preview or start the native app. Fight two creatures with
