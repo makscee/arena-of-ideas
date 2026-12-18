@@ -465,10 +465,25 @@ cast. Drop the multiplier because Enemy Death can repeat while Prepper
 waits behind the front. Two enemies falling while Prepper lives give it
 +2 HP in total, regardless of how many allies remain.
 
-**Starting scale** ([games#122](https://github.com/makscee/games/issues/122)).
-Use the sandbox’s 3 power / 3 HP duel as the reference for an ordinary
-starting hero. Vary power and health above and below it. Individual starting
+**Starting scale** ([games#122](https://github.com/makscee/games/issues/122),
+[games#125](https://github.com/makscee/games/issues/125)).
+Use 3 power / 3 HP as the reference. For the first balance pass, give an
+ordinary Tier 1 hero **5–7 total points of power plus HP**. Vary the total
+and the split to suit the hero’s role and ability. Individual starting
 stats remain open.
+
+Equal totals leave both fresh fronts with the same HP after an unmodified
+opening strike, so they survive or fall together. Varying totals gives
+Cursed and Caster chances to retaliate against a living killer. For
+example, 2/4 and 4/2 trade. Against 4/3 instead, the 2/4 falls and the
+killer survives at 4/1.
+
+**Opening test for Caster.** The surviving killer has at most the difference
+between the starting totals left in HP. With 5–7 points, that is at most
+2 HP. A lone Magic Missile therefore finishes any such killer. Check the
+limit with 2/3 against 3/4. The 3/4 has 2 HP left when the missile hits.
+This assumes a fresh pair, an unmodified strike and no other reactions
+affecting survival. Later exchanges can play out differently.
 
 Check survival and targeting separately. Against 3/3, a 3/3 trades, a
 3/4 survives at 1 HP with its opponent dead, and a 2/4 leaves both units
