@@ -288,6 +288,17 @@ position via Trigger Target. Pleader gets the shield. The summon takes
 Fighter’s place and is Front Ally for the next wave. Reversing the
 animation order must give the same result.
 
+**Random targeting** ([games#114](https://github.com/makscee/games/issues/114)).
+Keep randomness in combat for the surprise and the chance to reach a unit
+sheltered between the front and back. When reviewing the pool, check how
+a player can threaten a support unit in the middle of a line of five.
+Front Enemy and Last Enemy alone cannot reach it while both ends hold.
+
+In 1.8.2, Rot’s Random Enemy could pick any one enemy. Vixen picked up to
+two distinct enemies. Only the single-target version fits the Tier 1
+limit. Which floor introduces each selector and what other ways players
+have to reach the middle remain open.
+
 ### Fusion and tiers
 
 **Agreed December 18, 2026** ([games#102](https://github.com/makscee/games/issues/102)).
