@@ -99,8 +99,8 @@ gets to face the next opponent before the teams reset.
 
 ## Boundaries
 
-Keep the preview separate from production. The first sandbox leaves abilities,
-fusion, shops, progression, the tower, accounts, multiplayer, backend, Steam
+Keep the preview separate from production. The sandbox leaves fusion,
+shops, progression, the tower, accounts, multiplayer, backend, Steam
 and a full player creation editor for another time. The old tabletop remains available
 at `pre-rebuild-84`. The print tools and balance experiments stand alone.
 
@@ -450,6 +450,28 @@ Caster trades health for power and remains vulnerable to Decay.
 | Caster | 4/1 | Ally Death | Caster | Magic Missile (2 damage) |
 | Apostate | 3/3 | Ally Death | Front Ally | Shield 1 (absorb 1 damage) |
 | Cursed | 2/3 | Death | Caster | Weakness 2 (−2 power) |
+
+**Playable sandbox** ([games#128](https://github.com/makscee/games/issues/128)).
+Choose **Edit → Tier 1 → Done → Start** to test all nine in a 5v5.
+Select a unit’s name in Edit to change its hero. The first row is the
+front. Hover a unit to inspect its ability and active charges. Reroll
+changes the seed. Save, import, replay and seeking keep it. The original
+plain duel is still the default and Reset teams restores it.
+
+Cursed falls to Hypnotist, leaving Hypnotist at 2 HP. In the first wave,
+Cursed weakens Hypnotist, Caster’s missile kills it and the opposing
+Prepper gains Vitality. That second death grants the left Prepper
+Vitality in the next wave. Both sides advance after it settles. Labels
+such as L2 refer to the original lineup slot throughout the exchange.
+
+**Playtest assumptions only.** Damage uses the starting Shield and
+Expose. Amnesia strips existing charges, including both buffs and debuffs.
+New charges survive that wave. Decay changes HP directly. Power can reach
+zero. An unchanged board or a safety cutoff of 256 strikes stops playback
+without awarding a win. When multiple owners share a kill the sandbox
+flags it and leaves Caster unassigned. Other death reactions still run.
+Power limits, stall handling and shared attribution remain open. Keep
+these guards separate from approved rules when adding heroes.
 
 **Weakness.** Syren can react to several allied deaths. Cursed acts on
 its own death, so test one extra point in place of its original five

@@ -1,7 +1,10 @@
+#[cfg(test)]
+use crate::duel::battle;
 use crate::{
     audio::Cue,
-    duel::{Creature, Outcome, Pair, Round, Teams, battle, opening},
+    duel::{Creature, Outcome, Pair, Round, Teams, opening},
 };
+use arena::tier_one::{self, Board, Slot, Wave};
 use bevy::prelude::*;
 use std::f32::consts::PI;
 
@@ -276,6 +279,7 @@ pub enum Phase {
     Anticipation,
     Lunge,
     Hitstop,
+    Reactions,
     RecoilDeath,
     StepUp,
     Settled,
@@ -288,6 +292,7 @@ impl Phase {
             Self::Anticipation => "Anticipation",
             Self::Lunge => "Lunge",
             Self::Hitstop => "Hitstop",
+            Self::Reactions => "Reactions",
             Self::RecoilDeath => "Recoil & Death",
             Self::StepUp => "Next unit up",
             Self::Settled => "Settled",
@@ -354,6 +359,7 @@ pub struct ImpactFx {
 #[derive(Resource)]
 pub struct Duel {
     pub teams: Teams,
+    pub seed: u32,
     rounds: Vec<Round>,
     index: usize,
     exchange: Option<Exchange>,
@@ -368,11 +374,29 @@ enum Stage {
     Anticipation,
     Lunge,
     Hitstop,
+    Reactions,
     Post,
     Settled,
 }
 
+// One page shows up to three contributions from the same snapshot.
+const PAGE_SIZE: usize = 3;
+const REACTION_DISTANCE: f32 = 1.46;
+fn page_time(wave: &Wave) -> f32 {
+    0.8 + 0.25 * wave.reactions.len().min(PAGE_SIZE) as f32
+}
+
+fn wave_time(wave: &Wave) -> f32 {
+    page_time(wave) * wave.reactions.len().div_ceil(PAGE_SIZE) as f32
+}
+
+fn reaction_time(round: &Round) -> f32 {
+    round.waves.iter().map(wave_time).sum()
+}
+
 struct Exchange {
+    struck_down: [bool; 2],
+    reaction_time: f32,
     outcome: Outcome,
     stage: Stage,
     stage_u: f32,
@@ -408,6 +432,7 @@ impl Exchange {
             Stage::Anticipation => self.stage_u * t.anticipation,
             Stage::Lunge => t.anticipation + self.stage_u * t.lunge,
             Stage::Hitstop => t.contact_time() + self.stage_u * t.hitstop,
+            Stage::Reactions => t.hitstop_end() + self.stage_u * self.reaction_time,
             Stage::Post => {
                 // A preset can change the relative lengths of overlapping
                 // recoil, dissolve and promotion. Never retreat a channel
@@ -422,15 +447,18 @@ impl Exchange {
                 if self.outcome.stepped_up.contains(&true) && self.death_u >= 0.75 {
                     post = post.max(0.75 * t.death + self.advance_u * t.advance);
                 }
-                t.hitstop_end() + post
+                t.hitstop_end() + self.reaction_time + post
             }
-            Stage::Settled => t.duration(&self.outcome),
+            Stage::Settled => t.duration(&self.outcome) + self.reaction_time,
         }
     }
 
-    fn sample(outcome: Outcome, time: f32, t: &StrikeTuning) -> Self {
+    fn sample(round: &Round, time: f32, t: &StrikeTuning) -> Self {
+        let outcome = round.outcome;
+        let reaction_time = reaction_time(round);
         let since_hit = time - t.contact_time();
-        let post = time - t.hitstop_end();
+        let since_stop = time - t.hitstop_end();
+        let post = since_stop - reaction_time;
         let post_dur = t.post_duration(&outcome);
         let total_post = t.hitstop + post_dur;
         let progress = |elapsed: f32, length: f32| (elapsed / length).clamp(0., 1.);
@@ -438,14 +466,18 @@ impl Exchange {
             (Stage::Anticipation, time / t.anticipation)
         } else if since_hit < 0. {
             (Stage::Lunge, (time - t.anticipation) / t.lunge)
-        } else if post < 0. {
+        } else if since_stop < 0. {
             (Stage::Hitstop, since_hit / t.hitstop)
-        } else if time < t.duration(&outcome) {
+        } else if post < 0. {
+            (Stage::Reactions, since_stop / reaction_time)
+        } else if time < t.duration(&outcome) + reaction_time {
             (Stage::Post, post / t.post_length(&outcome))
         } else {
             (Stage::Settled, 1.)
         };
         Self {
+            struck_down: [0, 1].map(|s| round.struck[s][round.front[s]].stats().health == 0),
+            reaction_time,
             outcome,
             stage,
             stage_u,
@@ -463,14 +495,17 @@ impl Exchange {
     }
 
     fn contacted(&self) -> bool {
-        matches!(self.stage, Stage::Hitstop | Stage::Post | Stage::Settled)
+        matches!(
+            self.stage,
+            Stage::Hitstop | Stage::Reactions | Stage::Post | Stage::Settled
+        )
     }
 
     fn cues_since(&self, prev: &Self, cues: &mut Vec<Cue>) {
         let fell = self.outcome.fell;
         if self.contacted() && !prev.contacted() {
             cues.push(Cue::Impact {
-                survived: fell.contains(&false),
+                survived: self.struck_down.contains(&false),
             });
         }
         if matches!(self.stage, Stage::Post | Stage::Settled)
@@ -494,6 +529,7 @@ impl Default for Duel {
     fn default() -> Self {
         Self {
             teams: opening(),
+            seed: 0,
             rounds: Vec::new(),
             index: 0,
             exchange: None,
@@ -538,6 +574,7 @@ impl Duel {
             Stage::Anticipation => Phase::Anticipation,
             Stage::Lunge => Phase::Lunge,
             Stage::Hitstop => Phase::Hitstop,
+            Stage::Reactions => Phase::Reactions,
             Stage::Post => {
                 if (e.outcome.stepped_up[0] || e.outcome.stepped_up[1]) && e.death_u >= 0.75 {
                     Phase::StepUp
@@ -583,7 +620,7 @@ impl Duel {
 
     fn prepare(&mut self, counts: [usize; 2]) {
         self.played = true;
-        self.rounds = battle(&self.teams, counts);
+        self.rounds = tier_one::simulate(&self.teams, counts, self.seed);
         self.index = 0;
         self.wait = 0.;
     }
@@ -592,7 +629,7 @@ impl Duel {
         self.prepare(counts);
         self.paused = false;
         self.exchange = Some(Exchange::sample(
-            self.rounds[0].outcome,
+            &self.rounds[0],
             0.,
             &StrikeTuning::default(),
         ));
@@ -623,13 +660,13 @@ impl Duel {
         let reaches_end = remaining >= total - position;
         while remaining > 0. {
             let prev = self.exchange.as_ref().unwrap();
-            let duration = t.duration(&prev.outcome);
+            let duration = t.duration(&prev.outcome) + prev.reaction_time;
             let elapsed = if reaches_end && self.index + 1 == self.rounds.len() {
                 duration
             } else {
                 prev.elapsed(t) + remaining
             };
-            let next = Exchange::sample(prev.outcome, elapsed, t);
+            let next = Exchange::sample(&self.rounds[self.index], elapsed, t);
             next.cues_since(prev, &mut cues);
             self.exchange = Some(next);
             if elapsed < duration || self.index + 1 == self.rounds.len() {
@@ -642,7 +679,7 @@ impl Duel {
             remaining = self.wait - INTERVAL;
             self.wait = 0.;
             self.index += 1;
-            self.exchange = Some(Exchange::sample(self.rounds[self.index].outcome, 0., t));
+            self.exchange = Some(Exchange::sample(&self.rounds[self.index], 0., t));
             cues.push(Cue::Windup);
         }
         cues
@@ -660,7 +697,7 @@ impl Duel {
                     time += self.wait;
                 }
             }
-            total += t.duration(&round.outcome);
+            total += t.duration(&round.outcome) + reaction_time(round);
             if i + 1 < self.rounds.len() {
                 total += INTERVAL;
             }
@@ -678,7 +715,7 @@ impl Duel {
         let (_, total) = self.position(t);
         let mut time = fraction.clamp(0., 1.) * total;
         for (i, round) in self.rounds.iter().enumerate() {
-            let duration = t.duration(&round.outcome);
+            let duration = t.duration(&round.outcome) + reaction_time(round);
             let last = i + 1 == self.rounds.len();
             let after = time - duration;
             if last || after < INTERVAL {
@@ -687,25 +724,103 @@ impl Duel {
                 if last && fraction >= 1. {
                     time = duration;
                 }
-                self.exchange = Some(Exchange::sample(round.outcome, time, t));
+                self.exchange = Some(Exchange::sample(round, time, t));
                 break;
             }
             time = after - INTERVAL;
         }
     }
 
-    pub fn visible(&self, _tuning: &StrikeTuning) -> Pair {
-        match &self.exchange {
-            Some(e) if e.contacted() => e.outcome.after,
-            Some(e) => e.outcome.before,
-            None => self.teams.map(|team| team[0].stats),
+    fn wave_page(&self) -> Option<(usize, usize)> {
+        let e = self
+            .exchange
+            .as_ref()
+            .filter(|e| e.stage == Stage::Reactions)?;
+        let mut elapsed = e.stage_u * e.reaction_time;
+        let waves = &self.rounds[self.index].waves;
+        for (i, wave) in waves.iter().enumerate() {
+            if elapsed < wave_time(wave) || i + 1 == waves.len() {
+                let page = (elapsed / page_time(wave)) as usize;
+                return Some((i, page.min((wave.reactions.len() - 1) / PAGE_SIZE)));
+            }
+            elapsed -= wave_time(wave);
         }
+        None
+    }
+
+    fn snapshot(&self) -> Option<&Board> {
+        let e = self.exchange.as_ref()?;
+        let r = &self.rounds[self.index];
+        Some(match e.stage {
+            Stage::Anticipation | Stage::Lunge => &r.before,
+            Stage::Hitstop => &r.struck,
+            Stage::Reactions => &r.waves[self.wave_page()?.0].after,
+            Stage::Post | Stage::Settled => r.after(),
+        })
+    }
+
+    // Keep the defeated front for its dissolve. A reserve that dies in a
+    // wave retains its space until every reaction in the exchange settles.
+    pub fn slots(&self, side: usize, count: usize) -> impl Iterator<Item = usize> + '_ {
+        let front = self.front(side);
+        (front..count).filter(move |&i| {
+            let Some(e) = &self.exchange else { return true };
+            let r = &self.rounds[self.index];
+            let board = if matches!(e.stage, Stage::Post | Stage::Settled) {
+                r.after()
+            } else {
+                &r.before
+            };
+            i == front || board[side][i].stats().health > 0
+        })
+    }
+
+    pub fn state(&self, side: usize, index: usize) -> Option<tier_one::State> {
+        self.snapshot().map(|b| b[side][index])
+    }
+
+    pub fn visible(&self, _tuning: &StrikeTuning) -> Pair {
+        [0, 1].map(|s| {
+            self.state(s, self.front(s))
+                .map_or(self.teams[s][0].stats, |u| u.stats())
+        })
+    }
+
+    fn label(&self, Slot(s, i): Slot) -> String {
+        let name = self.teams[s][i].hero.map_or("Plain", |h| h.name);
+        format!("{}{} {name}", ["L", "R"][s], i + 1)
+    }
+
+    pub fn caption(&self) -> Option<String> {
+        let (i, page) = self.wave_page()?;
+        let wave = &self.rounds[self.index].waves[i];
+        let mut lines = vec![];
+        for r in wave.reactions.iter().skip(page * PAGE_SIZE).take(PAGE_SIZE) {
+            let target = if r.owner == r.target {
+                "Self".to_string()
+            } else {
+                self.label(r.target)
+            };
+            lines.push(format!(
+                "{}  ·  {} on {}",
+                self.label(r.owner),
+                r.effect,
+                target
+            ));
+        }
+        if wave.shared_kill {
+            lines.push("Shared kill · no single Caster".into());
+        }
+        Some(format!("Wave {}\n{}", i + 1, lines.join("\n")))
     }
 
     pub fn title(&self, _tuning: &StrikeTuning) -> String {
         let Some(e) = self.exchange.as_ref().filter(|e| e.stage == Stage::Settled) else {
             return String::new();
         };
+        if self.rounds[self.index].stalled {
+            return "Battle stopped · no winner".into();
+        }
         match e.outcome.after.map(|c| c.health) {
             [0, 0] if self.index + 1 < self.rounds.len() => "Both fall".into(),
             [0, 0] if e.outcome.stepped_up[0] => "Left wins".into(),
@@ -763,6 +878,13 @@ impl Duel {
                     ..FrontPose::default()
                 }
             }
+            Stage::Reactions => FrontPose {
+                // Separate the two inside stat badges while reactions are visible.
+                distance: 1.
+                    + (REACTION_DISTANCE - 1.)
+                        * Ease::CubicOut.sample((e.stage_u * e.reaction_time / 0.12).min(1.)),
+                ..FrontPose::default()
+            },
             Stage::Hitstop => {
                 let h_u = e.stage_u.clamp(0.0, 1.0);
                 let impact_squash = (0.19 + 0.09 * w).min(0.33) * (1.0 - 0.25 * h_u);
@@ -788,14 +910,23 @@ impl Duel {
                 }
             }
             Stage::Post => {
+                let start = if e.reaction_time > 0. {
+                    REACTION_DISTANCE
+                } else {
+                    1.
+                };
                 let fell = e.outcome.fell[side];
-                let flash = (0.52 * (1.0 - e.flash_u)).clamp(0.0, 1.0);
+                let flash = if e.reaction_time > 0. {
+                    0.
+                } else {
+                    (0.52 * (1.0 - e.flash_u)).clamp(0.0, 1.0)
+                };
                 let hp_punch = (1.0 - e.hp_punch_u).clamp(0.0, 1.0);
                 if fell {
                     let u = e.death_u.clamp(0.0, 1.0);
                     let recoil_k = tuning.recoil_ease.sample(u).clamp(0.0, 1.15);
                     let knock = 1.0 + (HOME - 1.0) * (0.76 + 0.18 * w.min(1.85));
-                    let distance = 1.0 + (knock - 1.0) * recoil_k;
+                    let distance = start + (knock - start) * recoil_k;
                     let scale = (1.0 - 0.46 * u * u).max(0.0);
                     let dissolve = Ease::QuadIn.sample(u);
                     let alpha = (1.0 - Ease::CubicIn.sample(u)).clamp(0.0, 1.0);
@@ -827,7 +958,7 @@ impl Duel {
                     let k = tuning.recoil_ease.sample(u);
                     // Distinct snap-back recoil kick past HOME before planting firmly at rest.
                     let kick = (0.14 + 0.10 * w).min(0.32) * (u * PI).sin() * (1.0 - u);
-                    let distance = (1.0 + (HOME - 1.0) * k + kick).clamp(1.0, HOME + 0.40);
+                    let distance = (start + (HOME - start) * k + kick).clamp(1.0, HOME + 0.40);
                     let launch_stretch = (1.0 - u * 3.0).max(0.0) * (0.14 + 0.06 * w).min(0.24);
                     let settle = ((u - 0.50) / 0.50).clamp(0.0, 1.0);
                     let settle_wave = (settle * PI).sin() * (0.09 + 0.05 * w.min(1.85));
@@ -923,7 +1054,7 @@ impl Duel {
                 in_hitstop: true,
                 damage: e.outcome.damage,
                 damage_progress: e.dmg_u,
-                fell: e.outcome.fell,
+                fell: e.struck_down,
                 weight: w,
                 shake_y: shake_y(e.ring_u),
             },
@@ -933,7 +1064,7 @@ impl Duel {
                 in_hitstop: false,
                 damage: e.outcome.damage,
                 damage_progress: e.dmg_u,
-                fell: e.outcome.fell,
+                fell: e.struck_down,
                 weight: w,
                 shake_y: shake_y(e.ring_u),
             },

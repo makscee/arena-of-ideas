@@ -6,6 +6,7 @@ use crate::{
     lab::Lab,
     playback::{ADVANCE_EASES, Action, Duel, LUNGE_EASES, RECOIL_EASES, StrikeTuning},
 };
+use arena::tier_one::{self, Hero, Target, Trigger};
 use bevy::prelude::{Resource, Vec2};
 use bevy_egui::egui::{self, Align2, Button, Color32, RichText, Ui, pos2, vec2};
 
@@ -61,6 +62,8 @@ impl Controls {
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Setup {
+    #[serde(default)]
+    seed: u32,
     teams: Teams,
     counts: [usize; 2],
     tuning: StrikeTuning,
@@ -71,6 +74,7 @@ impl Setup {
     fn capture(d: &Duel, t: &StrikeTuning, counts: [usize; 2]) -> Self {
         Self {
             teams: d.teams,
+            seed: d.seed,
             counts,
             tuning: StrikeTuning { open: false, ..*t },
             speed: d.speed,
@@ -110,6 +114,7 @@ impl Setup {
     fn restore(&self, d: &mut Duel, t: &mut StrikeTuning, counts: &mut [usize; 2]) {
         d.reset_preview();
         d.teams = self.teams;
+        d.seed = self.seed;
         d.speed = self.speed;
         *t = self.tuning;
         *counts = self.counts;
@@ -153,6 +158,80 @@ fn stepper(ui: &mut Ui, value: &mut u16, color: Color32) {
     {
         *value += 1;
     }
+}
+
+pub fn ability(hero: Hero) -> String {
+    let trigger = match hero.trigger {
+        Trigger::AfterStrike => "After Strike",
+        Trigger::Death => "Death",
+        Trigger::AllyDeath => "Ally Death",
+        Trigger::EnemyDeath => "Enemy Death",
+    };
+    let target = match hero.target {
+        Target::Owner => "Self",
+        Target::TriggerTarget => "Trigger Target",
+        Target::Caster => "Caster",
+        Target::FrontAlly => "Front Ally",
+        Target::FrontEnemy => "Front Enemy",
+        Target::RandomEnemy => "Random Enemy",
+    };
+    format!("{trigger} · {target} · {}", hero.effect)
+}
+
+fn tier_one_teams() -> Teams {
+    use tier_one::*;
+    let mut teams = opening();
+    for (team, heroes) in teams.iter_mut().zip([
+        [CURSED, CASTER, FIGHTER, ROT, PREPPER],
+        [HYPNOTIST, SENSOR, APOSTATE, SYREN, PREPPER],
+    ]) {
+        for (unit, hero) in team.iter_mut().zip(heroes) {
+            unit.hero = Some(hero);
+            unit.stats = hero.stats;
+        }
+    }
+    teams
+}
+
+fn picker(ui: &mut Ui, unit: &mut crate::duel::Unit, form: usize) {
+    let label = unit
+        .hero
+        .map_or(["Lab", "Bloom", "Shards", "Ember", "Rays"][form], |h| {
+            h.name
+        });
+    let response = ui.add_sized(
+        [60., 26.],
+        Button::new(RichText::new(label).size(11.)).truncate(),
+    );
+    egui::Popup::menu(&response).width(232.).show(|ui| {
+        ui.vertical(|ui| {
+            if ui
+                .selectable_label(unit.hero.is_none(), "Plain · no ability")
+                .clicked()
+            {
+                unit.hero = None;
+                ui.close();
+            }
+            for hero in tier_one::ROSTER {
+                let text = format!(
+                    "{}   {}/{}\n{}",
+                    hero.name,
+                    hero.stats.power,
+                    hero.stats.health,
+                    ability(hero)
+                );
+                if ui
+                    .selectable_label(unit.hero == Some(hero), RichText::new(text).size(11.))
+                    .clicked()
+                {
+                    unit.hero = Some(hero);
+                    unit.stats = hero.stats;
+                    ui.close();
+                }
+            }
+        });
+    });
+    response.on_hover_text(unit.hero.map_or_else(|| "Choose hero".into(), ability));
 }
 
 impl Sandbox {
@@ -425,6 +504,7 @@ impl Sandbox {
             ui.strong(RichText::new("Battle setup").color(MINT).size(16.));
             if ui.button("Reset teams").clicked() {
                 d.teams = opening();
+                d.seed = 0;
                 *counts = [1, 1];
                 d.reset_preview();
                 audio.stop_all();
@@ -436,12 +516,27 @@ impl Sandbox {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let previous = (d.teams, *counts);
+                let previous = (d.teams, *counts, d.seed);
                 ui.horizontal(|ui| {
-                    ui.label("Front first");
+                    if ui
+                        .button("Tier 1")
+                        .on_hover_text("Load all nine heroes · 5v5")
+                        .clicked()
+                    {
+                        d.teams = tier_one_teams();
+                        *counts = [5, 5];
+                        d.seed = 0;
+                    }
                     ui.colored_label(POWER, "Power");
                     ui.colored_label(HEALTH, "Health");
                     ui.label("Move");
+                    if ui
+                        .button("Reroll")
+                        .on_hover_text("Change random picks for this setup")
+                        .clicked()
+                    {
+                        d.seed = d.seed.wrapping_add(0x9e3779b9);
+                    }
                 });
                 for (side, count) in counts.iter_mut().enumerate() {
                     ui.separator();
@@ -463,10 +558,7 @@ impl Sandbox {
                             } else {
                                 unit.art
                             };
-                            ui.add_sized(
-                                [48., 26.],
-                                egui::Label::new(["Lab", "Bloom", "Shards", "Ember", "Rays"][form]),
-                            );
+                            picker(ui, unit, form);
                             stepper(ui, &mut unit.stats.power, POWER);
                             ui.add_space(4.);
                             stepper(ui, &mut unit.stats.health, HEALTH);
@@ -488,7 +580,7 @@ impl Sandbox {
                         });
                     }
                 }
-                if previous != (d.teams, *counts) {
+                if previous != (d.teams, *counts, d.seed) {
                     d.reset_preview();
                     audio.stop_all();
                     self.message.clear();
@@ -611,5 +703,63 @@ mod tests {
         });
         invalid(&Setup { speed: 0., ..setup });
         assert!(Setup::decode("bad").is_none());
+    }
+
+    #[test]
+    fn old_codes_and_seeded_hero_teams_round_trip_without_ability_overrides() {
+        let t = StrikeTuning::default();
+        let mut d = Duel::default();
+        let plain = Setup::capture(&d, &t, [1, 1]);
+        let mut legacy = serde_json::to_value(&plain).unwrap();
+        legacy.as_object_mut().unwrap().remove("seed");
+        assert_eq!(Setup::decode(&legacy.to_string()), Some(plain));
+        d.teams = tier_one_teams();
+        d.seed = 512;
+        d.teams[0][0].stats.health = 9;
+        let setup = Setup::capture(&d, &t, [5, 5]);
+        let code = serde_json::to_string(&setup).unwrap();
+        assert_eq!(Setup::decode(&code), Some(setup));
+        assert!(Setup::decode(&code.replace("Cursed", "Unknown")).is_none());
+        for hero in tier_one::ROSTER {
+            assert!(d.teams.iter().flatten().any(|u| u.hero == Some(hero)));
+            assert!(crate::lab::visual_index(hero.name).is_some());
+        }
+    }
+
+    #[test]
+    fn replay_and_seek_agree_on_waves_compaction_and_verdict() {
+        let counts = [5, 5];
+        let mut d = Duel::default();
+        d.teams = tier_one_teams();
+        let mut t = StrikeTuning::default();
+        t.loop_replay = false;
+        d.replay_now(counts);
+        let total = d.position(&t).1;
+        let cues = d.advance(t.contact_time() + 0.01, &t, counts);
+        assert_eq!(cues, [crate::audio::Cue::Impact { survived: true }]);
+        assert_eq!(d.impact_fx(&t).fell, [true, false]);
+        assert_eq!(d.visible(&t).map(|u| u.health), [0, 2]);
+        assert!(d.caption().is_none());
+        d.advance(t.hitstop, &t, counts);
+        assert_eq!(d.visible(&t).map(|u| u.health), [0, 0]);
+        assert!(d.caption().unwrap().contains("Magic Missile 2"));
+        let mut seeker = Duel::default();
+        seeker.teams = d.teams;
+        for i in 0..=120 {
+            let at = i as f32 / 120.;
+            d.replay_now(counts);
+            d.advance(total * at, &t, counts);
+            seeker.seek(at, &t, counts);
+            assert_eq!(d.visible(&t), seeker.visible(&t));
+            assert_eq!(d.caption(), seeker.caption());
+            for side in 0..2 {
+                assert!(d.slots(side, 5).eq(seeker.slots(side, 5)));
+                for rank in 0..5 {
+                    assert_eq!(d.state(side, rank), seeker.state(side, rank));
+                }
+            }
+        }
+        assert!(!d.running(&t));
+        assert!(!d.title(&t).is_empty());
     }
 }
