@@ -12,3 +12,14 @@ fades for 42%, then holds at 0. The whole clip stretches with Tune → Death.
 The renderer samples the pose at the current time, including on backward
 seeks. The exchange still schedules sound, the reserve's step and combat
 events. The shader draws the embers from the dissolve track.
+
+## Hit and ability effects
+
+The six tracks in `impact.json` cover the first 0.30 seconds of each hit
+or reaction wave. Their source is Arena 1.8.2 at `aaa319acf`, under
+`assets/ron/vfxs/{damage,pain,apply_status,magic_missile}.vfx.ron`.
+The original missile object lived longer, but its width reaches zero at
+0.30 seconds. The renderer samples the cubic and moving taper from
+`src/components/material/mod.rs` in screen space, using the current unit
+radius. Self effects use local text without a path. Unlike the 2024 action
+queue, every cast in a wave starts on the same frame.

@@ -26,7 +26,7 @@ fn one() -> f32 {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Track {
+pub(crate) struct Track {
     from: f32,
     to: f32,
     #[serde(default)]
@@ -38,6 +38,9 @@ struct Track {
 }
 
 impl Track {
+    pub fn at(&self, time: f32) -> f32 {
+        self.sample(time, Ease::Linear)
+    }
     fn sample(&self, time: f32, recoil: Ease) -> f32 {
         let ease = match self.ease {
             Curve::Fixed(ease) => ease,

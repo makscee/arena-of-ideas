@@ -98,7 +98,7 @@ impl Setup {
         (setup.counts.iter().all(|n| (1..=CAPACITY).contains(n))
             && SPEEDS.contains(&setup.speed)
             && (0.30..=2.20).contains(&t.weight)
-            && (0.04..=0.60).contains(&t.anticipation)
+            && (0.0..=0.60).contains(&t.anticipation)
             && (0.05..=0.50).contains(&t.lunge)
             && (0.0..=0.30).contains(&t.hitstop)
             && (0.10..=0.80).contains(&t.recoil)
@@ -879,6 +879,48 @@ mod tests {
             assert!(d.teams.iter().flatten().any(|u| u.hero == Some(hero)));
             assert!(crate::lab::visual_index(hero.name).is_some());
         }
+    }
+
+    #[test]
+    fn original_approach_round_trips_and_missile_waves_seek_silently() {
+        use crate::{audio::Cue, playback::StrikePreset};
+        let t = StrikeTuning::from_preset(StrikePreset::Original);
+        let mut d = Duel::default();
+        let mut counts = [1, 1];
+        BATTLES[3].load(&mut d, &mut counts);
+        let setup = Setup::capture(&d, &t, counts);
+        assert!(Setup::decode(&serde_json::to_string(&setup).unwrap()).is_some());
+        d.replay_now(counts);
+        assert_eq!(t.contact_time(), 0.2);
+        assert!(d.advance(0.1, &t, counts).is_empty());
+        for side in 0..2 {
+            let pose = d.front_pose(side, &t);
+            assert!((pose.distance - (1. + (crate::playback::HOME - 1.) / 16.)).abs() < 1e-5);
+            assert_eq!(pose.rotation, 0.);
+        }
+        let first = d.advance(t.hitstop_end() - 0.1 + 0.05, &t, counts);
+        assert_eq!(
+            first,
+            [
+                Cue::Impact { survived: true },
+                Cue::Pain,
+                Cue::Pain,
+                Cue::Status
+            ]
+        );
+        let (i, wave, age) = d.wave().unwrap();
+        assert_eq!(i, 0);
+        assert_eq!(wave.reactions.len(), 3);
+        assert!((age - 0.05).abs() < 1e-5);
+        assert_eq!(d.wave_damage(i, tier_one::Slot(1, 0)), 2);
+        let (at, total) = d.position(&t);
+        assert_eq!(d.advance(0.85, &t, counts), [Cue::Pain, Cue::Status]);
+        assert_eq!(d.wave().unwrap().0, 1);
+        assert_eq!(d.wave_damage(1, tier_one::Slot(0, 1)), 2);
+        d.seek(at / total, &t, counts);
+        assert!((d.wave().unwrap().2 - age).abs() < 1e-5);
+        d.paused = false;
+        assert!(d.advance(0.01, &t, counts).is_empty());
     }
 
     #[test]
