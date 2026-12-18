@@ -296,8 +296,16 @@ Front Enemy and Last Enemy alone cannot reach it while both ends hold.
 
 In 1.8.2, Rot’s Random Enemy could pick any one enemy. Vixen picked up to
 two distinct enemies. Only the single-target version fits the Tier 1
-limit. Which floor introduces each selector and what other ways players
-have to reach the middle remain open.
+limit. Which floor introduces each random selector remains open.
+
+**Stat-based targeting** ([games#115](https://github.com/makscee/games/issues/115))
+belongs in later tiers. Even a selector that picks just one unit by a
+stat is outside Tier 1. It lets players aim at a specific threat regardless
+of position. For example, with enemy health of 3, 5 and 2 from front to
+back, Trimmer’s original Highest HP Enemy selector picks the middle unit.
+Random Enemy can reach it but cannot guarantee the hit. The example
+illustrates the selector only. Exact selectors, tie handling, heroes and
+unlock floors remain open.
 
 ### Fusion and tiers
 
