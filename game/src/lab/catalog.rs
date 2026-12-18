@@ -274,7 +274,22 @@ pub fn library() -> Library {
     ] {
         define("Motion", name, args, help, "")
     }
+    define(
+        "Motion",
+        "Radians",
+        "part:Tile(76,25) radians:0",
+        "Rotate in radians.",
+        "",
+    );
+    define(
+        "Materials",
+        "Outline",
+        "part:Tile(76,25) thickness:1",
+        "Draw the 2024 inward stroke.",
+        "",
+    );
     for (name, help) in [
+        ("Druids", "Use the original Druids house color."),
         ("Gold", "Paint a warm yellow."),
         ("Mint", "Paint a cool green."),
         ("Coral", "Paint a warm coral."),

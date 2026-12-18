@@ -6,11 +6,16 @@ use egui::{
 };
 type Span = std::ops::Range<usize>;
 
+const ROSE: &str = include_str!("../../assets/visuals/rose.expr");
 const EXAMPLE: &str =
     "Combine(Repeat(Translate(Circle, vec2(2.0 * sin(Time + Index * 0.5), Index)), 3), Rect)";
 const SHAPES: &[(&str, &str)] = &[
     ("Circle", "Circle"),
     ("Rect", "Rect"),
+    ("Square", "Square(1.13)"),
+    ("Rotate", "Rotate(Rect, 0.0)"),
+    ("Outline", "Outline(Rect, 1.0)"),
+    ("Druids", "Druids(Rect)"),
     ("Translate", "Translate(Circle, vec2(0.0, 0.0))"),
     ("Repeat", "Repeat(Circle, 3)"),
     ("Combine", "Combine(Circle, Rect)"),
@@ -31,6 +36,9 @@ const WRAP: &[(&str, &str)] = &[
     ("Translate", "Translate($, vec2(0.0, 0.0))"),
     ("Repeat", "Repeat($, 3)"),
     ("Combine", "Combine($, Rect)"),
+    ("Rotate", "Rotate($, 0.0)"),
+    ("Outline", "Outline($, 1.0)"),
+    ("Druids", "Druids($)"),
 ];
 
 fn vocabulary() -> Library {
@@ -54,6 +62,10 @@ fn vocabulary() -> Library {
     for (key, name, fields) in [
         ("Circle", "Circle", ""),
         ("Rect", "Rect", ""),
+        ("Square", "Square", "size"),
+        ("Rotate", "Rotate", "shape radians"),
+        ("Outline", "Outline", "shape thickness"),
+        ("Druids", "Druids", "shape"),
         ("@vector", "vec2", "x y"),
         ("Translate", "Translate", "shape offset"),
         ("Repeat", "Repeat", "shape count"),
@@ -99,6 +111,14 @@ fn lower(n: &Node, inside: bool) -> Result<Node, String> {
     Ok(match n.op.as_str() {
         "Circle" => call("Disc", vec![num(13.)]),
         "Rect" => call("Tile", vec![num(34.), num(20.)]),
+        "Square" => {
+            let size = call("Times", vec![num(100.), lower(&a[0], inside)?]);
+            call("Tile", vec![size.clone(), size])
+        }
+        "Rotate" => call(
+            "Radians",
+            vec![lower(&a[0], inside)?, lower(&a[1], inside)?],
+        ),
         "Translate" => {
             if a[1].op != "@vector" {
                 return Err("Translate needs a vec2 offset".into());
@@ -131,7 +151,10 @@ fn format_call(text: &syntax::Text, path: &Path, depth: usize) -> String {
     let span = &text.spans[path];
     let raw = &text.raw[span.all.clone()];
     let name = &text.raw[span.token.clone()];
-    if !matches!(name, "Combine" | "Repeat" | "Translate" | "vec2") {
+    if !matches!(
+        name,
+        "Combine" | "Repeat" | "Translate" | "vec2" | "Square" | "Rotate" | "Outline" | "Druids"
+    ) {
         return raw.into();
     }
     let children: Vec<_> = (0..)
@@ -337,7 +360,29 @@ impl Editor {
             );
             rest = tail;
         }
-        ui.fonts_mut(|f| f.layout_job(job))
+        ui.fonts_mut(|f| {
+            if marks.hints.is_empty() {
+                return f.layout_job(job);
+            }
+            // egui drops leading_space at soft wraps. Turn the separator space
+            // into a display-only newline so the next row keeps its hint.
+            let galley = f.layout_job(job.clone());
+            let mut changed = false;
+            for &index in marks.hints.keys() {
+                if index == 0 || raw.as_bytes()[index - 1] != b' ' {
+                    continue;
+                }
+                let mut cursor = CCursor::new(index);
+                let previous = galley.pos_from_cursor(cursor);
+                cursor.prefer_next_row = true;
+                if galley.pos_from_cursor(cursor).top() > previous.top() {
+                    let byte = job.text.char_indices().nth(index - 1).unwrap().0;
+                    job.text.replace_range(byte..byte + 1, "\n");
+                    changed = true;
+                }
+            }
+            if changed { f.layout_job(job) } else { galley }
+        })
     }
     fn record(&mut self) {
         if self.past.len() >= 100 {
@@ -473,7 +518,8 @@ impl Editor {
                 .rev()
                 .find(|(name, _)| !name.is_empty())
                 .is_some_and(|(name, i)| {
-                    matches!(*name, "vec2" | "sin" | "cos") || (*name == "Repeat" && *i == 1)
+                    matches!(*name, "vec2" | "sin" | "cos" | "Square")
+                        || (matches!(*name, "Repeat" | "Rotate" | "Outline") && *i == 1)
                 }),
             indexed: stack.contains(&("Repeat", 0)),
         });
@@ -679,6 +725,13 @@ impl Editor {
         ui.horizontal_wrapped(|ui| {
             if ui.button("Example").clicked() {
                 self.change(0..self.raw.len(), EXAMPLE)
+            }
+            if ui
+                .button("Rose")
+                .on_hover_text("Load the original 2024 Rose")
+                .clicked()
+            {
+                self.change(0..self.raw.len(), ROSE.trim())
             }
             if ui.button("Clear").clicked() {
                 self.change(0..self.raw.len(), "")
@@ -1155,7 +1208,10 @@ impl Editor {
                 }
                 if pending
                     && let Some(&(name, arg)) = calls.last()
-                    && matches!(name, "Translate" | "@vector" | "Repeat")
+                    && matches!(
+                        name,
+                        "Translate" | "@vector" | "Repeat" | "Square" | "Rotate" | "Outline"
+                    )
                     && let Some(input) = self.lib[name].inputs.get(arg)
                     && !marks.folds.iter().any(|r| r.contains(&i))
                 {
@@ -1392,5 +1448,28 @@ pub fn evaluate(lib: &Library, n: &Node, t: f32, index: f32) -> f32 {
         "Sine" => a(0).sin(),
         "Cosine" => a(0).cos(),
         _ => 0.,
+    }
+}
+
+#[test]
+fn rose_matches_the_original_mapping() {
+    let lib = vocabulary();
+    let (_, root) = syntax::Text::parse(ROSE.trim(), &lib, &[]).unwrap();
+    assert_eq!(root.op, "Druids");
+    let repeat = &root.args[0];
+    assert_eq!(repeat.op, "Repeat");
+    assert_eq!(repeat.args[1].value, 7.);
+    let rotate = &repeat.args[0];
+    assert_eq!(rotate.op, "Rotate");
+    let outline = &rotate.args[0];
+    assert_eq!(outline.op, "Outline");
+    assert_eq!(outline.args[1].value, 1.);
+    assert_eq!(outline.args[0].op, "Square");
+    assert_eq!(outline.args[0].args[0].value, 1.13);
+    for t in [0., std::f32::consts::FRAC_PI_2, 4.5] {
+        for i in 0..7 {
+            let angle = evaluate(&lib, &rotate.args[1], t, i as f32);
+            assert_eq!(angle, i as f32 * 0.1 * t.sin());
+        }
     }
 }

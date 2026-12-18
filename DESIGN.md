@@ -106,5 +106,5 @@ walk starts with Circle, wraps it in Translate, gives x a sine of Time,
 scales the amplitude, then wraps the result in Repeat and sets y to Index.
 Add is a shortcut for combining independent visuals. Typing and picking
 use the same fuzzy search. The [walkthrough](VISUAL_LAB.md) covers both mouse and keyboard. The presentation
-is provisional. Extracting reusable variables and importing 2024 visuals
-are future work.
+is provisional. Rose is the first 2024 visual port, loaded from an editable expression.
+Reusable variables and bulk import are future work.

@@ -22,6 +22,20 @@ the battle. Copy any expression you want to keep before quitting.
    numeric literal. Undo returns to earlier drafts. An unfinished expression
    leaves the last successful drawing on screen.
 
+### Rose from 2024
+
+Click **Rose** to load [the editable expression](game/assets/visuals/rose.expr)
+on the selected side. Undo restores the previous draft. Pause and seek to
+zero to see all seven outlines coincide. Near 1.57 seconds the last copy
+turns 0.6 radians. Drag the 0.1 in the angle to change the spread, or the
+7 in Repeat to change the number of copies. Undo each change.
+
+The source is the 2024 `assets/ron/heroes/rose.unit.ron` representation.
+`Square(1.13)` uses its full side length in contact radii. `Outline` uses
+the original line thickness and zero-padding clip from `sdf_shape.wgsl`.
+`Druids` applies the house color from `assets/ron/houses/druids.house.ron`
+(#EF6C00). `Rotate` takes radians and `Time` supplies playhead seconds.
+
 ### Keyboard walkthrough
 
 Press **F4** in the sandbox to open the expression editor and focus the

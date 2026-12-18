@@ -430,3 +430,34 @@ fn drafts_survive_switching_sides_and_reopening_the_lab() {
     v.click("Right");
     assert_eq!(v.expression(), "Rect");
 }
+
+#[test]
+fn rose_is_editable_and_loading_it_is_undoable() {
+    let mut v = View::default();
+    v.clicks(&["○ Circle", "Rose", "Hints"]);
+    let labels = v.frame(vec![]);
+    let original = v.lab.program.clone();
+    assert!(original.code.contains("outline("), "{}", v.expression());
+    for name in ["size: ", "radians: ", "thickness: "] {
+        assert!(labels.iter().any(|(s, _)| s == name), "{name} {labels:?}");
+    }
+    let source = v.expression().to_owned();
+    let e = v.lab.editors[0].as_ref().unwrap();
+    let thickness = labels.iter().find(|(s, _)| s == "thickness: ").unwrap().1;
+    let value = e.points[source.find("1.0").unwrap() + 1];
+    assert!((thickness.y - value.y).abs() < 5. && thickness.x < value.x);
+    let p = e.points[source.find("0.1").unwrap() + 1];
+    v.press(p, true);
+    let end = p + vec2(25., 0.);
+    v.frame(vec![Event::PointerMoved(end)]);
+    v.press(end, false);
+    v.frame(vec![]);
+    assert_eq!(v.lab.program.code, original.code);
+    assert_ne!(v.lab.program.values, original.values);
+    v.click("Undo");
+    assert_eq!(v.lab.program, original);
+    v.click("Undo");
+    assert_eq!(v.expression(), "Circle");
+    v.click("Redo");
+    assert_eq!(v.expression(), source);
+}

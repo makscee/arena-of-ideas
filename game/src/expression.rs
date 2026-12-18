@@ -189,6 +189,7 @@ pub fn builtin(name: &str) -> Option<Builtin> {
         "join" => ("a, b", "eye(), ring()"),
         "sin" | "cos" => ("angle", "2.0 * t"),
         "abs" => ("value", "sin(t)"),
+        "outline" => ("shape, thickness", "tile(), 1.0"),
         "rotate" => ("shape, angle", "orb(), 0.4 * t"),
         "wave" => ("shape, height, frequency, speed", "ring(), 0.06, 7, 2.0"),
         _ => return None,
@@ -405,6 +406,10 @@ impl Emitter {
             ("tile" | "diamond", 2) => (
                 Shape,
                 format!("solid({name}({p},{},{}))", number(0)?, number(1)?),
+            ),
+            ("outline", 2) => (
+                Shape,
+                format!("outline({}, {})", argument(0, Shape)?, argument(1, Number)?),
             ),
             ("rgb", 4) => (
                 Shape,
