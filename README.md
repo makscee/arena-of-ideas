@@ -102,10 +102,12 @@ stretch and central rings. Both units still strike together. The rebuild's
 death dissolve stays in every preset.
 
 Press **4** for Missiles. Watch both arcs reach Hypnotist together, then
-the second Caster fire back. Each wave lasts 0.85 s at 1×. Status names
-appear over their recipients and the red missile number shows the total
-damage after Shield and Expose. Pause or scrub to see the individual
-casters, targets and effect values. Move off a unit to dismiss its tooltip.
+the second Caster fire back. At 1× each wave gives the casters 0.30 s to
+announce their abilities. All hits and status changes land together, then
+the results stay in view for 0.85 s before the next wave. The red missile
+number shows damage after Shield and Expose. Pause or scrub to freeze that
+frame. Hover a unit while paused to see its part in this wave, including
+who cast each ability and who received it. Move off it to clear the detail.
 
 Try **Crisp**, **Heavy** and **Snappy**, then adjust timings and easing
 during a fight. **Reset** restores the opening strike and keeps volume,
