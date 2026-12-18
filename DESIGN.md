@@ -167,11 +167,10 @@ we lose. A possible edge case belongs in a playtest before it becomes a rule.
    would always cover Ally Death. Different heroes may share a trigger.
    Fusion makes this comparison important because the player can swap parts.
 
-**Check against the original.** Fighter in 1.8.2 (`aaa319acf`) gained
-Strength before striking. A faithful import of that ability would change
-the first hit. Flag it for redesign. Moving the gain to After Strike would
-also change the outcome if Fighter died on contact. Neither version has been
-accepted for the rebuild.
+**Fighter** gained Strength before striking in 1.8.2 (`aaa319acf`).
+In the rebuild Fighter gains Strength on Self after surviving the strike.
+The first hit uses starting power. Only a later hit can benefit from the
+gain. See the [Tier 1 roster review](#tier-1-roster-review).
 
 ### Reactions and pacing
 
@@ -252,6 +251,7 @@ who receives the effect before fusing.
 | After Strike | Opponent just struck | Self |
 | Death | Self | Killer |
 | Ally Death | Fallen ally | Killer |
+| Enemy Death | Fallen enemy | Killer |
 | Ally Summon | Summoned ally | Summoner |
 | Enemy Summon | Summoned enemy | Summoner |
 | Damage Received | Self | Attacker |
@@ -261,7 +261,7 @@ who receives the effect before fusing.
 These mappings are agreed. See the [Tier 1 pool](#tier-1-pool) for the
 opening selection. Later additions still need the
 [trigger comparison](#strike-and-triggers).
-Killer is now the meaning of Caster on either death event. Remove Killer
+Caster means the killer on all three death events. Remove Killer
 from lists of separate fusion components.
 
 - **After Strike** belongs to each surviving striker. If both A and B
@@ -370,18 +370,25 @@ components it can combine with. The old rarity labels do not assign tiers.
 ### Tier 1 pool
 
 **Agreed** ([games#116](https://github.com/makscee/games/issues/116),
-[games#118](https://github.com/makscee/games/issues/118)).
+[games#118](https://github.com/makscee/games/issues/118),
+[games#119](https://github.com/makscee/games/issues/119)).
 
-- **Triggers** — After Strike, Death, Ally Death.
+- **Triggers** — After Strike, Death, Ally Death, Enemy Death.
 - **Targets** — Self, Trigger Target, Caster, Front Ally, Front Enemy, Random Enemy.
 - **Effects** — Strength, Vitality, Shield, Magic Missile, Weakness, Expose,
   Decay, Amnesia.
 
-The three triggers and six selectors give 18 pairings before choosing an
+The four triggers and six selectors give 24 pairings before choosing an
 effect. Some point to the same unit in a particular situation. For example,
 After Strike with Trigger Target keeps the opponent just struck. Front
 Enemy can reach the next living opponent if the first one fell. Keep both
 choices through fusion.
+
+Enemy Death enters with Prepper. Compare After Strike and Enemy Death
+with Self and Vitality held fixed. If both fronts survive, only After
+Strike fires. If an ally kills an enemy while the owner waits behind
+the front, only Enemy Death fires. A surviving striker that kills its
+opponent can satisfy both. A friendly loss alone triggers neither.
 
 **Stat bonuses** ([games#117](https://github.com/makscee/games/issues/117)).
 Tier 1 offers Strength (increase power) and Vitality (increase HP) as
@@ -399,13 +406,41 @@ Each unfused hero affects at most one target per activation. Keep the
 opening varied through trigger choices, who gets targeted and what the
 effect does. Check that the opening offers different plans on its own.
 Leave summon, damage and status reactions, last-position targeting,
-multi-target selectors and stat-based targeting for later tiers. Hero
-assignments and balance values stay open.
+multi-target selectors and stat-based targeting for later tiers. Remaining
+hero assignments and balance values stay open.
 
 Review the maximum reach of a selector. Vixen’s two random enemies and
 Sanctifier’s adjacent allies can each reach two units, even if a particular
 formation gives them only one. Neither original selector fits Tier 1.
 The existing fusion rule still allows a player to combine two selectors.
+
+### Tier 1 roster review
+
+[Decisions and candidates](https://github.com/makscee/games/issues/119).
+The numbers are for a later balance pass. Candidate rows show how the
+original parts map to the rebuild. They still need Maks’s review.
+
+| Hero | Trigger | Target | Effect | Decision |
+|---|---|---|---|---|
+| Fighter | After Strike | Self | Strength | Agreed |
+| Prepper | Enemy Death | Self | Vitality | Agreed |
+| Syren | Ally Death | Open | Weakness | Trigger agreed |
+| Sensor | After Strike | Trigger Target | Expose | Candidate |
+| Hypnotist | After Strike | Trigger Target | Amnesia | Candidate |
+| Rot | After Strike | Random Enemy | Decay | Candidate |
+| Caster | Ally Death | Caster | Magic Missile | Candidate |
+| Apostate | Ally Death | Front Ally | Shield | Candidate |
+| Cursed | Death | Caster | Weakness | Candidate |
+
+**Syren.** Originally weakened the opponent before striking. With Ally
+Death, Trigger Target is the fallen ally. If an enemy in the back kills
+an ally with a missile, Caster selects that attacker and Front Enemy
+selects the living enemy at the front. Front Enemy is the only opening
+selector missing from the other eight rows. The target choice is open.
+
+**Prepper.** The original gave the front ally Vitality at Battle Start,
+scaled by ally count. The new trigger and target replace that opening
+cast. Whether to retain the multiplier remains open for balancing.
 
 ### Tier progression
 
