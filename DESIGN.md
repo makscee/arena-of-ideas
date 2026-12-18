@@ -109,3 +109,14 @@ Keep the preview separate from production. Leave abilities, fusion, shops,
 progression, the tower, accounts, multiplayer, backend, Steam and a full
 player creation editor for another time. The old tabletop remains available
 at `pre-rebuild-84`. The print tools and balance experiments stand alone.
+
+## Expression prototype · 2026-12-18
+
+Maks builds a unit by manipulating functions in readable text. His first
+walk starts with Circle, wraps it in Translate, gives x a sine of Time,
+scales the amplitude, then wraps the result in Repeat and sets y to Index.
+Add is a shortcut for combining independent visuals. Typing and picking
+use the same fuzzy search. Preserve the existing Visual Lab while testing
+this [walkthrough](VISUAL_LAB.md#expression-prototype). The presentation
+is provisional. Extracting reusable variables and importing 2024 visuals
+are future work.

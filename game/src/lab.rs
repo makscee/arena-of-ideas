@@ -4,6 +4,7 @@ mod inspect;
 mod menu;
 mod model;
 mod navigation;
+mod prototype;
 mod render;
 mod replace;
 mod syntax;
@@ -92,6 +93,8 @@ pub struct Lab {
     pub clock: f32,
     pub copy: f32,
     paused: bool,
+    prototype_open: bool,
+    prototype: Option<prototype::Editor>,
     code: tree::Code,
     visit: Option<replace::Visit>,
     pub program: Program,
@@ -131,6 +134,8 @@ impl Default for Lab {
             clock: 0.,
             copy: -1.,
             paused: false,
+            prototype_open: false,
+            prototype: None,
             code: default(),
             visit: None,
             focus: 0.,
@@ -414,6 +419,27 @@ impl Lab {
         ui.spacing_mut().item_spacing = vec2(5., 4.);
         ui.spacing_mut().button_padding = vec2(7., 6.);
         ui.spacing_mut().interact_size.y = 30.;
+        if self.prototype_open {
+            if ui.button("‹ Visual Lab").clicked() {
+                self.prototype_open = false;
+                self.show(self.doc.render().unwrap());
+                self.reset_view();
+            } else {
+                let mut editor = self.prototype.take().unwrap();
+                editor.ui(ui, self);
+                self.prototype = Some(editor);
+            }
+            return;
+        }
+        if self.edit.is_none() && ui.button("Expression prototype").clicked() {
+            self.dismiss();
+            self.reset_view();
+            self.prototype_open = true;
+            self.prototype
+                .get_or_insert_with(prototype::Editor::new)
+                .resume();
+            return;
+        }
         self.code.block = self.gesture.is_some();
         self.gestures(ui.ctx());
         let narrow = ui.available_width() < 390.;
