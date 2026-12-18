@@ -189,9 +189,34 @@ pub fn builtin(name: &str) -> Option<Builtin> {
         "join" => ("a, b", "eye(), ring()"),
         "sin" | "cos" => ("angle", "2.0 * t"),
         "abs" => ("value", "sin(t)"),
+        "floor" => ("value", "t"),
+        "even" => ("value", "i"),
+        "eq" => ("a, b", "i, 0"),
+        "ifelse" => ("cond, then, else", "1, 1, 0"),
+        "rand" => ("seed", "i"),
+        "srgb" => ("channel", "1"),
         "ink" => (
             "shape, thickness, padding, alpha, factor, filled",
             "circle(), 1, 0, 1, 1, 0",
+        ),
+        "rgba" => ("red, green, blue, alpha, shape", "1, 1, 1, 1, circle()"),
+        "lgrad" => (
+            "shape, x1, y1, x2, y2, p1, p2, r1, g1, b1, a1, r2, g2, b2, a2, factor",
+            "circle(), 0, -0.5, 0, 0.5, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1",
+        ),
+        "rgrad" => (
+            "shape, cx, cy, radius, p1, p2, r1, g1, b1, a1, r2, g2, b2, a2, factor",
+            "circle(), 0, 0, 1, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1",
+        ),
+        "fbm2" => (
+            "shape, factor, octaves, lacunarity, gain, strength, ox, oy",
+            "circle(), 1, 2, 2, 0.5, 0.2, 0, 0",
+        ),
+        "clip_disk" => ("shape, radius, padding", "circle(), 0.5, 0"),
+        "clip_rect" => ("shape, width, height, padding", "tile(), 1, 1, 0"),
+        "curve" => (
+            "dx, dy, curvature, thickness, aa, alpha",
+            "2, 0, 0.5, 0.5, 0.5, 1",
         ),
         "max" => ("a, b", "0, 1"),
         "outline" => ("shape, thickness", "tile(), 1.0"),
@@ -342,6 +367,19 @@ impl Emitter {
             ("sin" | "cos" | "abs" | "sqrt" | "floor" | "fract", 1) => {
                 (Number, format!("{name}({})", number(0)?))
             }
+            ("srgb", 1) => (Number, format!("srgb_channel({})", number(0)?)),
+            ("even", 1) => (Number, format!("even_f({})", number(0)?)),
+            ("rand", 1) => (Number, format!("hash_f({})", number(0)?)),
+            ("eq", 2) => (Number, format!("eq_f({}, {})", number(0)?, number(1)?)),
+            ("ifelse", 3) => (
+                Number,
+                format!(
+                    "select({}, {}, {} > 0.0)",
+                    number(2)?,
+                    number(1)?,
+                    number(0)?
+                ),
+            ),
             ("min" | "max" | "pow", 2) => {
                 (Number, format!("{name}({}, {})", number(0)?, number(1)?))
             }
@@ -436,6 +474,103 @@ impl Emitter {
                     argument(3, Shape)?
                 ),
             ),
+            ("rgba", 5) => (
+                Shape,
+                format!(
+                    "paint_rgba(vec4({}, {}, {}, {}), {})",
+                    number(0)?,
+                    number(1)?,
+                    number(2)?,
+                    number(3)?,
+                    argument(4, Shape)?
+                ),
+            ),
+            ("lgrad", 16) => {
+                let shape = argument(0, Shape)?;
+                let v: Vec<_> = (1..16)
+                    .map(|i| argument(i, Number))
+                    .collect::<Result<_>>()?;
+                (
+                    Shape,
+                    format!(
+                        "linear_gradient({p}, {shape}, {}, {}, {}, {}, {}, {}, vec4({}, {}, {}, {}), vec4({}, {}, {}, {}), {})",
+                        v[0],
+                        v[1],
+                        v[2],
+                        v[3],
+                        v[4],
+                        v[5],
+                        v[6],
+                        v[7],
+                        v[8],
+                        v[9],
+                        v[10],
+                        v[11],
+                        v[12],
+                        v[13],
+                        v[14]
+                    ),
+                )
+            }
+            ("rgrad", 15) => {
+                let shape = argument(0, Shape)?;
+                let v: Vec<_> = (1..15)
+                    .map(|i| argument(i, Number))
+                    .collect::<Result<_>>()?;
+                (
+                    Shape,
+                    format!(
+                        "radial_gradient({p}, {shape}, {}, {}, {}, {}, {}, vec4({}, {}, {}, {}), vec4({}, {}, {}, {}), {})",
+                        v[0],
+                        v[1],
+                        v[2],
+                        v[3],
+                        v[4],
+                        v[5],
+                        v[6],
+                        v[7],
+                        v[8],
+                        v[9],
+                        v[10],
+                        v[11],
+                        v[12],
+                        v[13]
+                    ),
+                )
+            }
+            ("curve", 6) => {
+                let v: Vec<_> = (0..6).map(|i| argument(i, Number)).collect::<Result<_>>()?;
+                (Shape, format!("original_curve({p}, {})", v.join(", ")))
+            }
+            ("clip_disk", 3) => {
+                let inner = argument(0, Shape)?;
+                let r = argument(1, Number)?;
+                let pad = argument(2, Number)?;
+                let bound = self.local(format!("{r} + {pad}"));
+                let inside = self.local(format!("{bound} > 0.0 && length({p}) <= {bound}"));
+                (Shape, format!("clip_form({inside}, {inner})"))
+            }
+            ("clip_rect", 4) => {
+                let inner = argument(0, Shape)?;
+                let w = argument(1, Number)?;
+                let h = argument(2, Number)?;
+                let pad = argument(3, Number)?;
+                let bw = self.local(format!("{w} + {pad}"));
+                let bh = self.local(format!("{h} + {pad}"));
+                let inside = self.local(format!(
+                    "{bw} > 0.0 && {bh} >= 0.0 && abs({p}.x) * 2.0 <= {bw} && abs({p}.y) * 2.0 <= {bh}"
+                ));
+                (Shape, format!("clip_form({inside}, {inner})"))
+            }
+            ("fbm2", 8) => {
+                let v: Vec<_> = (1..8).map(|i| argument(i, Number)).collect::<Result<_>>()?;
+                let q = self.local(format!("fbm_warp_2024({p}, {})", v.join(", ")));
+                let (kind, inner) = self.emit(&args[0], &q, depth + 1)?;
+                if kind != Shape {
+                    return Err("fbm2 wraps a shape".into());
+                }
+                return Ok((Shape, inner));
+            }
             ("oval", 2) => (
                 Shape,
                 format!("solid(oval({p},{},{}))", number(0)?, number(1)?),

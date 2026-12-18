@@ -1,0 +1,1 @@
+Repeat(Fbm(LinearGradient(Stroke(Rectangle(sin(Time) * 0.1 + 0.13, sin(Time) * 0.1 + 1.69), 0.2, 0.5, 1.0), 0.0, 0.0, 0.0, 0.5, 0.0, 1.5, UnitColor, Rgba(1.0, 1.0, 1.0, 1.0)), 1, 1.0, 1.0, 0.13 + Index * 0.03, Time * 5.0, Index), 4)

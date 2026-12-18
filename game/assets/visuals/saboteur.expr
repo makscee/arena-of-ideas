@@ -1,0 +1,1 @@
+Repeat(Rotate(Fbm(LinearGradient(Fill(Disk(1.0), 0.0, 1.0), 0.0, 0.0, 1.0, 1.0, 0.31, 0.34, UnitColor, Rgba(1.0, 1.0, 1.0, 1.0)), 3, 1.6, 2.3 + sin(Time) * 0.5, 1.0, (Time + 0.1) * 0.13, (Time + 0.1) * 0.13), Index * 0.13), 3)

@@ -123,12 +123,12 @@ reference is missing or a creative choice belongs to Maks, isolate that
 case, continue independent work and bundle the open questions. Preserve the
 working editor. Revisit its design when a concrete editing task exposes a problem.
 
-1. **Editable originals.** The first batch covers 33 of 101 visuals. Use
-   the [import report](VISUAL_LAB.md#reproducing-the-import) to group the rest
-   by shared functions. Next come gradients and layered shapes, then noise,
-   seeded variation, curves and context-dependent expressions. Rerun the
-   entire catalog after each change. Keep unsupported entries out of the
-   picker until the original behavior can be reproduced.
+1. **Editable originals.** All 101 of 101 visuals from Arena 1.8.2
+   (`aaa319acf`) are imported into the Units picker, including gradients,
+   layered shapes, 2024 simplex FBM noise, seeded variation, curves and
+   context-dependent expressions. Use the
+   [import report](VISUAL_LAB.md#reproducing-the-import) to verify parity
+   against the 2024 RON sources after any change.
 2. **First battle with original units.** As soon as both chosen visuals
    are supported, use them in the updated duel. The full catalog can wait.
    Keep the gameplay plan and original art separate. Compare the action at

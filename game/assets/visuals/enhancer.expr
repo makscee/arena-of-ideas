@@ -1,0 +1,1 @@
+Color(Repeat(Stroke(Disk(max(sin(Time + 3.1415927 * 1.5 + Index), 0.4 + Index * 0.05)), 1.0, 0.0, sin(Time + Index)), 4), UnitColor)

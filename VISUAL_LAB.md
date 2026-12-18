@@ -29,11 +29,20 @@ or click a row. The selected name becomes the menu button. Selecting a
 unit replaces the active draft and owner in one undoable step. Drafts
 stay in memory. Loading an original again starts from its source.
 
-The current set has 33 originals. Try Guardian for moving circles,
-Hand for rotation and offset, and Bolla for overlapping transparent fills.
+The current set covers all 101 originals from Arena 1.8.2 (`aaa319acf`).
+Try Guardian for moving circles, Hand for rotation and offset, Bolla for
+overlapping transparent fills, Balista and Plague_Doctor for linear and
+radial gradients, Distractor and Harbinger for layered visuals, Absolver
+and Addict for 2024 simplex FBM noise, Virus and Rat for seeded variation,
+and Cursed, Hag or Syren for cubic Bezier curves.
 `Disk`, `Rectangle`, `Square`, `Shift` and `Polar` use the original units
 (one contact radius). Polar takes an angle in radians and a distance.
 `Stroke` and `Fill` retain mesh padding and per-copy opacity.
+`LinearGradient` and `RadialGradient` mix `UnitColor` and `Rgba(r, g, b, a)`
+stops in linear color space, `Fbm` applies the original `noisy_bevy`
+simplex warp inside the unwarped mesh clip, `Curve` draws the original
+30-segment Bezier ribbon, and `even`, `eq`, `If`, `floor` and `rand`
+cover the remaining 2024 math and seeded variation expressions.
 
 ### Rose and Fighter from 2024
 
@@ -89,4 +98,5 @@ feature for every skipped unit. No game installation or checkout switch is neede
 Use `--write` to regenerate the catalog and supported expressions. This
 overwrites generated files. The two initial ports, Rose and Fighter, keep
 their existing source. Run `cargo test --locked -p arena` to exercise the
-picker, owner changes, undo and compilation before and after formatting.
+picker, owner changes, undo, compilation before and after formatting,
+and `naga` WGSL validation across all 101 units.

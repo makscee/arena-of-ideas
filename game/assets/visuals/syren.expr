@@ -1,0 +1,1 @@
+Color(Repeat(Shift(Rotate(Curve(2.0, 0.0, (0.5 - Index * 0.22) * sin(Time + Index * 0.1), 0.3, 0.5, 1.0), 3.1415927 * 0.5), sin(Time) * 0.05, -1.0), 9), UnitColor)

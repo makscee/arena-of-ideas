@@ -520,8 +520,33 @@ fn units_menu_supports_pointer_filter_and_arrow_selection() {
     v.key(egui::Key::ArrowDown);
     v.key(egui::Key::Enter);
     v.frame(vec![]);
-    assert!(v.expression().contains("Fill("), "{}", v.expression());
+    assert!(
+        v.expression().contains("LinearGradient("),
+        "{}",
+        v.expression()
+    );
     v.click("Undo");
     assert!(v.expression().contains("Disk("));
-    assert!(!v.expression().contains("Fill("));
+    assert!(!v.expression().contains("LinearGradient("));
+}
+
+#[test]
+fn gradient_owner_color_hover_and_copy_keep_destination_owner() {
+    let mut v = View::default();
+    v.choose_unit("Units", "balista");
+    assert!(v.expression().contains("LinearGradient("));
+    v.frame(vec![]);
+    let e = v.lab.editors[v.lab.side].as_ref().unwrap();
+    let rgba_pos = e.points[e.source().find("Rgba").unwrap() + 1];
+    let labels = v.frame(vec![Event::PointerMoved(rgba_pos)]);
+    assert!(labels.iter().any(|(s, _)| s == "#FFFFFFFF"), "{labels:?}");
+    let balista = v.expression().to_owned();
+    let balista_prog = v.lab.program.clone();
+
+    v.choose_unit("Balista", "rose");
+    v.chord(egui::Key::A, egui::Modifiers::COMMAND);
+    v.frame(vec![Event::Paste(balista.clone())]);
+    assert_eq!(v.expression(), balista);
+    assert_eq!(v.lab.program.code, balista_prog.code);
+    assert_ne!(v.lab.program.values, balista_prog.values);
 }
