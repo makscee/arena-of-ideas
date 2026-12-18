@@ -699,3 +699,126 @@ fn prototype_hints_values_popup_and_scrub() {
             .contains("2.0 * sin")
     );
 }
+
+impl View {
+    fn key(&mut self, key: egui::Key) {
+        let event = |pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: default(),
+        };
+        self.frame(vec![event(true), event(false)]);
+    }
+    fn type_word(&mut self, s: &str) {
+        self.frame(vec![Event::Text(s.into())]);
+    }
+    fn expression(&self) -> &str {
+        self.lab.prototype.as_ref().unwrap().source()
+    }
+}
+#[test]
+fn keyboard_expression_walk() {
+    use egui::Key::*;
+    let mut v = View::default();
+    v.key(F4);
+    v.frame(vec![]);
+    v.type_word("cir");
+    v.key(Enter);
+    assert_eq!(v.expression(), "Circle");
+    v.key(F6);
+    v.key(ArrowDown);
+    v.key(Enter);
+    v.type_word("tr");
+    v.key(Enter);
+    assert_eq!(v.expression(), "Translate(Circle, vec2(0.0, 0.0))");
+    v.frame(vec![]);
+    v.key(F6);
+    v.type_word("w");
+    v.type_word("sin");
+    v.key(Enter);
+    assert_eq!(v.expression(), "Translate(Circle, vec2(sin(0.0), 0.0))");
+    v.type_word("tm");
+    v.key(Enter);
+    assert!(v.expression().contains("sin(Time)"), "{}", v.expression());
+    v.frame(vec![]);
+    v.key(F6);
+    v.key(F6);
+    v.type_word("w");
+    v.type_word("mul");
+    v.key(Enter);
+    assert!(
+        v.expression().contains("2.0 * sin(Time)"),
+        "{}",
+        v.expression()
+    );
+    v.frame(vec![]);
+    v.key(F6);
+    v.key(F6);
+    v.key(F6);
+    v.type_word("w");
+    v.type_word("rpt");
+    v.key(Enter);
+    assert!(v.expression().starts_with("Repeat("), "{}", v.expression());
+    v.frame(vec![]);
+    v.key(Tab);
+    v.type_word("idx");
+    v.key(Enter);
+    assert!(v.expression().contains("Index"), "{}", v.expression());
+    v.frame(vec![]);
+    v.key(F6);
+    v.key(F6);
+    v.key(F6);
+    v.type_word("a");
+    v.type_word("rc");
+    v.key(Enter);
+    assert!(
+        v.expression().starts_with("Combine(") && v.expression().contains("Rect"),
+        "{}",
+        v.expression()
+    );
+    let saved = v.expression().to_owned();
+    v.key(F6);
+    v.key(ArrowDown);
+    v.key(Escape);
+    assert_eq!(v.expression(), saved);
+    v.key(F4);
+    assert!(!v.lab.open);
+}
+
+#[test]
+fn action_menu_keeps_vertical_order_and_keyboard_focus() {
+    use egui::Key::*;
+    for width in [340., 410.] {
+        let mut v = View { width, ..default() };
+        v.key(F4);
+        v.frame(vec![]);
+        v.type_word("cir");
+        v.key(Enter);
+        v.frame(vec![]);
+        v.key(F6);
+        let labels = v.frame(vec![]);
+        let row = |name: &str| labels.iter().find(|(s, _)| s == name).unwrap().1.y;
+        assert!(row("Replace") < row("Wrap") && row("Wrap") < row("Add"));
+        v.key(ArrowDown);
+        v.key(Enter);
+        v.type_word("rpt");
+        v.key(Enter);
+        assert_eq!(v.expression(), "Repeat(Circle, 3)");
+        v.frame(vec![]);
+        v.key(F6);
+        v.key(F6);
+        v.key(ArrowUp);
+        v.key(Enter);
+        assert!(v.frame(vec![]).iter().any(|(s, _)| s.contains("Repeat(…)")));
+        v.key(F6);
+        v.key(ArrowUp);
+        v.key(Enter);
+        assert!(
+            v.frame(vec![])
+                .iter()
+                .any(|(s, _)| s.contains("Repeat(Circle, 3)"))
+        );
+    }
+}

@@ -413,6 +413,15 @@ impl Lab {
             }
         };
     }
+    pub(crate) fn open_expression(&mut self) {
+        self.open = true;
+        self.dismiss();
+        self.reset_view();
+        self.prototype_open = true;
+        self.prototype
+            .get_or_insert_with(prototype::Editor::new)
+            .resume();
+    }
     fn panel(&mut self, ui: &mut Ui) {
         ui.visuals_mut().override_text_color = Some(Color32::from_rgb(230, 235, 243));
         ui.style_mut().interaction.selectable_labels = false;
@@ -420,8 +429,12 @@ impl Lab {
         ui.spacing_mut().button_padding = vec2(7., 6.);
         ui.spacing_mut().interact_size.y = 30.;
         if self.prototype_open {
-            if ui.button("‹ Visual Lab").clicked() {
+            let exit = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F4));
+            if ui.button("‹ Visual Lab").clicked() || exit {
                 self.prototype_open = false;
+                if exit {
+                    self.open = false;
+                }
                 self.show(self.doc.render().unwrap());
                 self.reset_view();
             } else {
@@ -431,13 +444,11 @@ impl Lab {
             }
             return;
         }
-        if self.edit.is_none() && ui.button("Expression prototype").clicked() {
-            self.dismiss();
-            self.reset_view();
-            self.prototype_open = true;
-            self.prototype
-                .get_or_insert_with(prototype::Editor::new)
-                .resume();
+        if self.edit.is_none()
+            && (ui.button("Expression prototype").clicked()
+                || ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F4)))
+        {
+            self.open_expression();
             return;
         }
         self.code.block = self.gesture.is_some();

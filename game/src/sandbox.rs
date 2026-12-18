@@ -168,6 +168,15 @@ impl Sandbox {
         let screen = ctx.content_rect();
         let size = Vec2::new(screen.width(), screen.height());
         let keys = |key| !ctx.wants_keyboard_input() && ctx.input(|i| i.key_pressed(key));
+        if keys(egui::Key::F4) {
+            ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F4));
+            audio.stop_all();
+            d.reset_preview();
+            self.edit = false;
+            t.open = false;
+            lab.open_expression();
+            return;
+        }
         if keys(egui::Key::H) {
             self.hidden = !self.hidden;
         }

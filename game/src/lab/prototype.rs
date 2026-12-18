@@ -24,8 +24,8 @@ const NUMBERS: &[(&str, &str)] = &[
 const MATH: &[(&str, &str)] = &[
     ("sin", "sin($)"),
     ("cos", "cos($)"),
-    ("Multiply", "2.0 * ($)"),
-    ("Add", "($) + 1.0"),
+    ("Multiply", "2.0 * $"),
+    ("Add", "$ + 1.0"),
 ];
 const WRAP: &[(&str, &str)] = &[
     ("Translate", "Translate($, vec2(0.0, 0.0))"),
@@ -221,6 +221,7 @@ pub(super) struct Editor {
     past: Vec<String>,
     future: Vec<String>,
     caret: usize,
+    keyboard_actions: bool,
     #[cfg(test)]
     pub(super) points: Vec<egui::Pos2>,
     #[cfg(test)]
@@ -245,6 +246,7 @@ impl Editor {
             past: vec![],
             future: vec![],
             caret: 0,
+            keyboard_actions: false,
             #[cfg(test)]
             points: vec![],
             #[cfg(test)]
@@ -354,7 +356,42 @@ impl Editor {
     }
     fn apply(&mut self, p: &Picker, template: &str) {
         let old = &self.raw[p.range.clone()];
+        let target = self.parsed.as_ref().and_then(|(text, root)| {
+            text.spans
+                .iter()
+                .find(|(_, s)| s.all == p.range)
+                .map(|(path, _)| (path.clone(), root.at(path).op.clone()))
+        });
         let value = match p.mode {
+            Mode::Wrap if template.contains(" * ") || template.contains(" + ") => {
+                let multiply = template.contains(" * ");
+                let mut value = if multiply {
+                    if let Some((path, op)) = &target
+                        && matches!(op.as_str(), "Plus" | "Minus")
+                        && let Some((text, _)) = &self.parsed
+                        && text.spans[path].all.start == text.spans[&child(path, 0)].all.start
+                    {
+                        format!("2.0 * ({old})")
+                    } else {
+                        format!("2.0 * {old}")
+                    }
+                } else {
+                    format!("{old} + 1.0")
+                };
+                if let Some((path, _)) = &target
+                    && let Some((&slot, parent)) = path.split_last()
+                    && let Some((_, root)) = &self.parsed
+                {
+                    let op = root.at(parent).op.as_str();
+                    if op == "Negate"
+                        || (!multiply && matches!(op, "Times" | "Divide"))
+                        || (slot == 1 && (op == "Divide" || (!multiply && op == "Minus")))
+                    {
+                        value = format!("({value})");
+                    }
+                }
+                value
+            }
             Mode::Wrap => template.replace('$', old),
             Mode::Add if old.starts_with("Combine(") && old.ends_with(')') => {
                 format!("{}, {template})", &old[..old.len() - 1])
@@ -363,20 +400,30 @@ impl Editor {
             _ => template.into(),
         };
         self.change(p.range.clone(), &value);
-        if p.mode == Mode::Complete && template.contains('(') {
-            if let Ok((text, _)) = syntax::Text::parse(&self.raw, &self.lib, &[]) {
-                let first = text
+        if let Ok((text, _)) = syntax::Text::parse(&self.raw, &self.lib, &[]) {
+            let inserted = target
+                .and_then(|(path, _)| text.spans.get(&path))
+                .or_else(|| {
+                    text.spans
+                        .values()
+                        .filter(|s| s.token.start >= p.range.start)
+                        .min_by_key(|s| s.token.start)
+                });
+            if let Some(span) = inserted {
+                let next = text
                     .spans
                     .values()
                     .filter(|s| {
-                        s.token.start >= p.range.start
+                        span.all.contains(&s.token.start)
                             && self.raw[s.token.clone()].parse::<f32>().is_ok()
                     })
                     .min_by_key(|s| s.token.start);
-                if let Some(s) = first {
-                    self.selection = Some(s.token.clone())
-                }
+                self.selection =
+                    Some(next.map_or_else(|| span.token.end..span.token.end, |s| s.token.clone()));
             }
+        } else {
+            let end = p.range.start + value.len();
+            self.selection = Some(end..end);
         }
     }
     fn completion(&mut self) {
@@ -426,27 +473,120 @@ impl Editor {
             indexed: stack.contains(&("Repeat", 0)),
         });
     }
+    fn actions_at_caret(&mut self) {
+        let Some((text, root)) = &self.parsed else {
+            return;
+        };
+        // F6 again climbs to the enclosing call without moving through punctuation.
+        let current = self
+            .picker
+            .as_ref()
+            .filter(|p| p.mode == Mode::Actions)
+            .and_then(|p| {
+                text.spans
+                    .iter()
+                    .find(|(_, s)| s.all == p.range)
+                    .map(|(path, _)| path)
+            });
+        let found = if let Some(current) = current {
+            (0..current.len())
+                .rev()
+                .filter(|&i| root.at(&current[..i]).op != "@vector")
+                .find_map(|i| text.spans.get_key_value(&current[..i]))
+                .or_else(|| text.spans.get_key_value(current))
+        } else {
+            text.spans
+                .iter()
+                .filter(|(path, s)| {
+                    root.at(path).op != "@vector"
+                        && (s.all.start..=s.all.end).contains(&self.caret)
+                        && !(0..path.len()).any(|i| self.folds.contains(&path[..i]))
+                })
+                .max_by_key(|(path, s)| (s.token.contains(&self.caret), path.len()))
+        };
+        let Some((path, span)) = found else { return };
+        let n = root.at(path);
+        self.keyboard_actions = true;
+        self.selection = Some(span.all.clone());
+        self.picker = Some(Picker {
+            mode: Mode::Actions,
+            range: span.all.clone(),
+            query: String::new(),
+            index: 0,
+            number: n.literal() || self.lib[&n.op].output == Number,
+            indexed: (0..path.len()).any(|i| root.at(&path[..i]).op == "Repeat" && path[i] == 0),
+        });
+    }
     fn ui_picker(&mut self, ui: &mut Ui) {
         let Some(mut p) = self.picker.take() else {
             return;
         };
         if p.mode == Mode::Actions {
-            ui.horizontal_wrapped(|ui| {
-                for (label, mode) in [
-                    ("Replace", Mode::Replace),
-                    ("Wrap", Mode::Wrap),
-                    ("Add", Mode::Add),
-                ] {
-                    if !(p.number && mode == Mode::Add) && ui.button(label).clicked() {
-                        p.mode = mode;
+            let key = |key| ui.input(|i| i.key_pressed(key));
+            let fold = self.parsed.as_ref().and_then(|(t, _)| {
+                t.spans
+                    .iter()
+                    .find(|(_, s)| {
+                        s.all == p.range && s.token.start == s.all.start && s.token.end < s.all.end
+                    })
+                    .map(|(path, _)| path.clone())
+            });
+            let mut rows = vec![("Replace", Mode::Replace, MINT), ("Wrap", Mode::Wrap, LINK)];
+            rows.push(("Add", Mode::Add, GOLD));
+            if fold.is_some() {
+                rows.push((
+                    if fold.as_ref().is_some_and(|p| self.folds.contains(p)) {
+                        "Expand"
+                    } else {
+                        "Collapse (…)"
+                    },
+                    Mode::Actions,
+                    QUIET,
+                ));
+            }
+            for (arrow, step) in [(Key::ArrowDown, 1), (Key::ArrowUp, rows.len() - 1)] {
+                if key(arrow) {
+                    p.index = (p.index + step) % rows.len();
+                    if p.number && rows[p.index].1 == Mode::Add {
+                        p.index = (p.index + step) % rows.len();
                     }
                 }
-            });
+            }
+            let mut pick = key(Key::Enter).then_some(p.index);
+            for (i, (name, _, color)) in rows.iter().enumerate() {
+                if ui
+                    .add_enabled(
+                        !(p.number && rows[i].1 == Mode::Add),
+                        egui::Button::selectable(p.index == i, RichText::new(*name).color(*color))
+                            .min_size(vec2(ui.available_width(), 27.)),
+                    )
+                    .clicked()
+                {
+                    pick = Some(i)
+                }
+            }
+            if let Some(index) = pick {
+                p.mode = rows[index].1;
+                p.index = 0;
+                if p.mode == Mode::Actions
+                    && let Some(path) = fold
+                {
+                    if !self.folds.remove(&path) {
+                        self.folds.insert(path);
+                    }
+                    self.selection = None;
+                    return;
+                }
+            }
         } else {
             if p.mode != Mode::Complete {
-                let field = ui.add(TextEdit::singleline(&mut p.query).hint_text("Find a function"));
-                field.request_focus();
-                if field.changed() {
+                let response = ui.add(
+                    TextEdit::singleline(&mut p.query)
+                        .id(egui::Id::new("expression-filter"))
+                        .hint_text("Find a function"),
+                );
+                response.request_focus();
+                if response.changed() {
                     p.index = 0
                 }
             }
@@ -474,8 +614,15 @@ impl Editor {
                     for (i, (name, template)) in choices.iter().enumerate() {
                         let response = ui.add_enabled(
                             i < count,
-                            egui::Button::selectable(p.index == i && i < count, *name)
-                                .min_size(vec2(ui.available_width(), 26.)),
+                            egui::Button::selectable(
+                                p.index == i && i < count,
+                                RichText::new(*name).color(match *name {
+                                    "Index" | "Time" => LINK,
+                                    "Multiply" | "Add" | "sin" | "cos" => GOLD,
+                                    _ => MINT,
+                                }),
+                            )
+                            .min_size(vec2(ui.available_width(), 26.)),
                         );
                         if response.clicked() {
                             pick = Some(*template)
@@ -526,34 +673,68 @@ impl Editor {
             ui.checkbox(&mut self.hints, "Hints");
             ui.checkbox(&mut self.auto, "Auto format");
             ui.label(if lab.side == 0 { "Left" } else { "Right" });
+            ui.weak("F6 · Actions")
+                .on_hover_text("F6 or Cmd+. at the caret · R Replace · W Wrap · A Add");
         });
         self.update(lab);
         let id = ui.id().with("prototype-text");
         let ctx = ui.ctx().clone();
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+        if ctx.input(|i| {
+            i.key_pressed(Key::F6) || (i.modifiers.command && i.key_pressed(Key::Period))
+        }) {
+            self.actions_at_caret();
+        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
             self.picker = None;
-            ctx.memory_mut(|m| m.surrender_focus(id));
-        }
-        if self
+            self.selection = Some(self.caret..self.caret);
+        } else if self
             .picker
             .as_ref()
             .is_some_and(|p| p.mode == Mode::Actions)
-            && ctx.input(|i| {
+        {
+            if self.keyboard_actions {
+                ctx.input_mut(|i| {
+                    i.events.retain(|event| {
+                        if let egui::Event::Text(s) = event
+                            && let Some(p) = self.picker.as_mut()
+                        {
+                            let action = match s.to_lowercase().as_str() {
+                                "r" => Some(Mode::Replace),
+                                "w" => Some(Mode::Wrap),
+                                "a" if !p.number => Some(Mode::Add),
+                                _ => None,
+                            };
+                            if let Some(mode) = action {
+                                p.mode = mode;
+                                p.index = 0;
+                            }
+                            return false;
+                        }
+                        true
+                    })
+                });
+            } else if ctx.input(|i| {
                 i.events.iter().any(|e| {
                     matches!(
                         e,
-                        egui::Event::Text(_) | egui::Event::Key { pressed: true, .. }
+                        egui::Event::Text(_)
+                            | egui::Event::Paste(_)
+                            | egui::Event::Key {
+                                key: Key::Backspace | Key::Delete,
+                                pressed: true,
+                                ..
+                            }
                     )
                 })
-            })
-        {
-            self.picker = None;
+            }) {
+                self.picker = None;
+            }
         }
+        let mut tab_target = None;
         if ctx.memory(|m| m.has_focus(id))
             && let Some((text, _)) = &self.parsed
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Tab))
         {
-            self.selection = text
+            tab_target = text
                 .spans
                 .values()
                 .filter(|s| self.raw[s.token.clone()].parse::<f32>().is_ok())
@@ -570,6 +751,13 @@ impl Editor {
             state.store(&ctx, id);
             ctx.memory_mut(|m| m.request_focus(id));
         }
+        if self
+            .picker
+            .as_ref()
+            .is_some_and(|p| matches!(p.mode, Mode::Wrap | Mode::Add | Mode::Replace))
+        {
+            ctx.memory_mut(|m| m.request_focus(egui::Id::new("expression-filter")));
+        }
         let marks = self.decorations(ui);
         let mut shown = self.raw.clone();
         let before = &self.raw;
@@ -584,13 +772,18 @@ impl Editor {
             ctx.memory_mut(|m| m.surrender_focus(id));
         }
         let mut intercepted = vec![];
-        if ctx.input(|i| i.key_pressed(Key::ArrowLeft) || i.key_pressed(Key::ArrowRight)) {
+        if self
+            .picker
+            .as_ref()
+            .is_some_and(|p| matches!(p.mode, Mode::Complete | Mode::Actions))
+            && ctx.input(|i| i.key_pressed(Key::ArrowLeft) || i.key_pressed(Key::ArrowRight))
+        {
             self.picker = None;
         }
         if self
             .picker
             .as_ref()
-            .is_some_and(|p| p.mode == Mode::Complete)
+            .is_some_and(|p| matches!(p.mode, Mode::Complete | Mode::Actions))
         {
             ctx.input_mut(|i| {
                 i.events.retain(|e| {
@@ -616,6 +809,7 @@ impl Editor {
             .max_height(height)
             .show(ui, |ui| {
                 TextEdit::multiline(&mut shown)
+                    .lock_focus(true)
                     .id(id)
                     .interactive(!self.scrubbing)
                     .font(egui::FontId::monospace(15.))
@@ -634,6 +828,12 @@ impl Editor {
             });
         ctx.input_mut(|i| i.events.extend(intercepted));
         let out = area.inner;
+        // egui resolves Tab focus traversal during widget layout. Restore the
+        // source selection on the next pass before processing the next key.
+        if tab_target.is_some() {
+            self.selection = tab_target;
+            ctx.request_repaint();
+        }
         #[cfg(test)]
         {
             self.selection_visible = out.cursor_range.is_some_and(|r| !r.is_empty());
@@ -765,6 +965,7 @@ impl Editor {
                             ctx.memory_mut(|m| m.surrender_focus(id));
                             self.picker = None;
                         } else {
+                            self.keyboard_actions = false;
                             self.selection = Some(s.all.clone());
                             if n.op == "@vector" {
                                 self.picker = None;
@@ -853,7 +1054,7 @@ impl Editor {
                 p.range.start
             });
             let screen = ctx.content_rect();
-            let height = if actions { 88. } else { 230. };
+            let height = if actions { 152. } else { 230. };
             let y = if anchor.bottom() + height < screen.bottom() {
                 anchor.bottom() + 4.
             } else {
@@ -872,23 +1073,9 @@ impl Editor {
                 .show(&ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.set_width(216.);
+                        ui.style_mut().spacing.item_spacing.y = 3.;
                         ui.set_max_height(height - 14.);
                         self.ui_picker(ui);
-                        if let Some(p) = &self.picker
-                            && p.mode == Mode::Actions
-                            && let Some((t, _)) = &self.parsed
-                            && let Some((path, _)) = t.spans.iter().find(|(_, s)| {
-                                s.all == p.range
-                                    && s.token.start == s.all.start
-                                    && s.token.end < s.all.end
-                            })
-                            && ui.button("Collapse (…)").clicked()
-                        {
-                            self.folds.insert(path.clone());
-                            self.picker = None;
-                            self.selection = None;
-                            ctx.memory_mut(|m| m.surrender_focus(id));
-                        }
                     });
                 });
             if popup.response.clicked_elsewhere() && !out.response.clicked() {
@@ -988,7 +1175,8 @@ impl Editor {
         self.drag = None;
         self.scrubbing = false;
         self.picker = None;
-        self.selection = None;
+        self.caret = self.caret.min(self.raw.chars().count());
+        self.selection = Some(self.caret..self.caret);
     }
 }
 #[cfg(test)]
@@ -1033,6 +1221,7 @@ mod tests {
         }
         e.update(&mut lab);
         assert!(e.error.is_empty(), "{} {}", e.raw, e.error);
+        assert!(e.raw.contains("2.0 * sin(Time)"));
         assert!(e.raw.contains("Index"));
         assert!(e.raw.contains("Rect"));
         assert!(lab.doc == original);
@@ -1091,5 +1280,38 @@ mod tests {
 impl Editor {
     pub(super) fn source(&self) -> &str {
         &self.raw
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn arithmetic_wrap_keeps_only_required_groups() {
+    let mut lab = Lab::default();
+    for (source, token, op, expected) in [
+        ("Time", "Time", "Multiply", "2.0 * Time"),
+        ("Time + 1.0", "+", "Multiply", "2.0 * (Time + 1.0)"),
+        ("Time * 3.0", "3.0", "Add", "Time * (3.0 + 1.0)"),
+        ("Time / 3.0", "3.0", "Multiply", "Time / (2.0 * 3.0)"),
+        ("sin(Time)", "sin", "Multiply", "2.0 * sin(Time)"),
+    ] {
+        let mut editor = Editor::new();
+        editor.auto = false;
+        editor.change(0..0, &format!("Translate(Circle, vec2({source}, 0))"));
+        editor.update(&mut lab);
+        editor.caret = editor.raw.find(token).unwrap();
+        editor.actions_at_caret();
+        let mut picker = editor.picker.take().unwrap();
+        picker.mode = Mode::Wrap;
+        let template = picker
+            .choices()
+            .into_iter()
+            .find(|(name, _)| *name == op)
+            .unwrap()
+            .1;
+        editor.apply(&picker, template);
+        assert_eq!(
+            editor.raw,
+            format!("Translate(Circle, vec2({expected}, 0))")
+        );
     }
 }

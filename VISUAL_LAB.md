@@ -253,3 +253,23 @@ the regular drawing. Copy the expression before quitting if you want to keep it.
    navigate suggestions, Escape dismisses them and Tab selects the next
    numeric literal. Undo returns to earlier drafts. An unfinished expression
    leaves the last successful drawing on screen.
+
+### Keyboard walkthrough
+
+Press **F4** in the sandbox to open the expression editor and focus the
+source. F4 returns to the sandbox. With an empty draft, type `cir` and
+press Enter. Use **F6** or **Cmd+.** at the caret to open actions. Press
+F6 again to move outward one expression at a time.
+
+1. Choose Wrap with ↓ and Enter. Type `tr` and press Enter for Translate.
+2. On the selected x value use F6, W, `sin`, Enter. Type `tm` and Enter to
+   put Time in the new argument.
+3. Press F6 twice to reach sin, then W, `mul`, Enter. Expect `2.0 * sin(Time)`.
+4. Press F6 three times to reach Translate, then W, `rpt`, Enter.
+   Tab from the amplitude to y. Type `idx` and Enter.
+5. Press F6 three times to reach Repeat. Use A, `rc`, Enter to add Rect.
+   The three copies move together at different heights.
+
+In the keyboard action menu R replaces, W wraps and A adds a shape.
+Up and down navigate, Enter accepts, and Escape returns to the source.
+Clicking a token still lets you type over it immediately.
