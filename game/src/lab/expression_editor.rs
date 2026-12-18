@@ -6,7 +6,26 @@ use egui::{
 };
 type Span = std::ops::Range<usize>;
 
-const ROSE: &str = include_str!("../../assets/visuals/rose.expr");
+// Source colors from the original druids.house.ron and warriors.house.ron.
+// The owner belongs to the draft, never to the expression copied out of it.
+#[derive(Clone, Copy)]
+struct Visual {
+    name: &'static str,
+    source: &'static str,
+    srgb: [u8; 3],
+}
+const ROSE: Visual = Visual {
+    name: "Rose",
+    source: include_str!("../../assets/visuals/rose.expr"),
+    srgb: [0xEF, 0x6C, 0x00],
+};
+const FIGHTER: Visual = Visual {
+    name: "Fighter",
+    source: include_str!("../../assets/visuals/fighter.expr"),
+    srgb: [0xB8, 0x61, 0x25],
+};
+type Snapshot = (String, Option<Visual>);
+
 const EXAMPLE: &str =
     "Combine(Repeat(Translate(Circle, vec2(2.0 * sin(Time + Index * 0.5), Index)), 3), Rect)";
 const SHAPES: &[(&str, &str)] = &[
@@ -15,7 +34,7 @@ const SHAPES: &[(&str, &str)] = &[
     ("Square", "Square(1.13)"),
     ("Rotate", "Rotate(Rect, 0.0)"),
     ("Outline", "Outline(Rect, 1.0)"),
-    ("Druids", "Druids(Rect)"),
+    ("Color", "Color(Rect, UnitColor)"),
     ("Translate", "Translate(Circle, vec2(0.0, 0.0))"),
     ("Repeat", "Repeat(Circle, 3)"),
     ("Combine", "Combine(Circle, Rect)"),
@@ -38,7 +57,7 @@ const WRAP: &[(&str, &str)] = &[
     ("Combine", "Combine($, Rect)"),
     ("Rotate", "Rotate($, 0.0)"),
     ("Outline", "Outline($, 1.0)"),
-    ("Druids", "Druids($)"),
+    ("Color", "Color($, UnitColor)"),
 ];
 
 fn vocabulary() -> Library {
@@ -65,7 +84,8 @@ fn vocabulary() -> Library {
         ("Square", "Square", "size"),
         ("Rotate", "Rotate", "shape radians"),
         ("Outline", "Outline", "shape thickness"),
-        ("Druids", "Druids", "shape"),
+        ("Color", "Color", "shape color"),
+        ("UnitColor", "UnitColor", ""),
         ("@vector", "vec2", "x y"),
         ("Translate", "Translate", "shape offset"),
         ("Repeat", "Repeat", "shape count"),
@@ -75,10 +95,10 @@ fn vocabulary() -> Library {
             .map(|s| {
                 Input::new(
                     s,
-                    if matches!(s, "shape" | "offset") {
-                        Shape
-                    } else {
-                        Number
+                    match s {
+                        "shape" | "offset" => Shape,
+                        "color" => Tint,
+                        _ => Number,
                     },
                     Node::number(0.),
                 )
@@ -90,7 +110,7 @@ fn vocabulary() -> Library {
                 name: name.into(),
                 inputs,
                 group: "Visual Lab",
-                output: Shape,
+                output: if key == "UnitColor" { Tint } else { Shape },
                 help: "",
                 body: None,
                 revision: 0,
@@ -100,15 +120,21 @@ fn vocabulary() -> Library {
     }
     lib
 }
-fn lower(n: &Node, inside: bool) -> Result<Node, String> {
+fn lower(n: &Node, inside: bool, color: [f32; 3]) -> Result<Node, String> {
     let num = Node::number;
     let call = Node::call;
     if n.literal() {
         return Ok(n.clone());
     }
     let a = &n.args;
+    let lower = |node: &Node, nested| lower(node, nested, color);
     let units = |v: Node| call("Times", vec![num(28.), v]);
     Ok(match n.op.as_str() {
+        "Color" => {
+            let [r, g, b] = color;
+            call("Color", vec![num(r), num(g), num(b), lower(&a[0], inside)?])
+        }
+        "UnitColor" => return Err("Use UnitColor as the color in Color(shape, UnitColor)".into()),
         "Circle" => call("Disc", vec![num(13.)]),
         "Rect" => call("Tile", vec![num(34.), num(20.)]),
         "Square" => {
@@ -153,7 +179,7 @@ fn format_call(text: &syntax::Text, path: &Path, depth: usize) -> String {
     let name = &text.raw[span.token.clone()];
     if !matches!(
         name,
-        "Combine" | "Repeat" | "Translate" | "vec2" | "Square" | "Rotate" | "Outline" | "Druids"
+        "Combine" | "Repeat" | "Translate" | "vec2" | "Square" | "Rotate" | "Outline" | "Color"
     ) {
         return raw.into();
     }
@@ -209,17 +235,18 @@ struct Picker {
     range: Span,
     query: String,
     index: usize,
-    number: bool,
+    kind: Kind,
     indexed: bool,
 }
 impl Picker {
     fn choices(&self) -> Vec<(&'static str, &'static str)> {
-        let mut list = match (self.mode, self.number) {
-            (Mode::Wrap, true) => MATH.to_vec(),
-            (Mode::Wrap, false) => WRAP.to_vec(),
-            (Mode::Complete, true) => NUMBERS.to_vec(),
-            (Mode::Complete, false) => [SHAPES, &[("vec2", "vec2(0.0, 0.0)")]].concat(),
-            (_, true) => NUMBERS.to_vec(),
+        let mut list = match (self.mode, self.kind) {
+            (_, Tint) => vec![("UnitColor", "UnitColor")],
+            (Mode::Wrap, Number) => MATH.to_vec(),
+            (Mode::Wrap, Shape) => WRAP.to_vec(),
+            (Mode::Complete, Number) => NUMBERS.to_vec(),
+            (Mode::Complete, Shape) => [SHAPES, &[("vec2", "vec2(0.0, 0.0)")]].concat(),
+            (_, Number) => NUMBERS.to_vec(),
             _ => SHAPES.to_vec(),
         };
         list.retain(|(n, _)| *n != "Index" || self.indexed);
@@ -241,8 +268,9 @@ pub(super) struct Editor {
     drag: Option<(Span, f32, bool)>,
     scrubbing: bool,
     drag_recorded: bool,
-    past: Vec<String>,
-    future: Vec<String>,
+    owner: Option<Visual>,
+    past: Vec<Snapshot>,
+    future: Vec<Snapshot>,
     caret: usize,
     keyboard_actions: bool,
     #[cfg(test)]
@@ -266,6 +294,7 @@ impl Editor {
             drag: None,
             scrubbing: false,
             drag_recorded: false,
+            owner: None,
             past: vec![],
             future: vec![],
             caret: 0,
@@ -275,6 +304,21 @@ impl Editor {
             #[cfg(test)]
             selection_visible: false,
         }
+    }
+    fn unit_color(&self, side: usize) -> [f32; 3] {
+        let Some(Visual {
+            srgb: [r, g, b], ..
+        }) = self.owner
+        else {
+            return crate::TINTS[side][0];
+        };
+        let c = bevy::color::Color::srgb_u8(r, g, b).to_linear();
+        [c.red, c.green, c.blue]
+    }
+    fn load(&mut self, visual: Visual) {
+        self.change(0..self.raw.len(), visual.source.trim());
+        self.owner = Some(visual);
+        self.resume();
     }
     fn update(&mut self, lab: &mut Lab) {
         if !self.dirty {
@@ -291,7 +335,7 @@ impl Editor {
             .map_err(|(_, s)| s)
             .and_then(|(text, n)| {
                 let mut doc = lab.doc.clone();
-                doc.roots[lab.side] = lower(&n, false)?;
+                doc.roots[lab.side] = lower(&n, false, self.unit_color(lab.side))?;
                 let output = doc.render()?;
                 self.parsed = Some((text, n));
                 lab.program = output.0;
@@ -341,7 +385,7 @@ impl Editor {
                 QUIET
             } else if c.is_ascii_digit() || c == '.' {
                 GOLD
-            } else if matches!(token, "Time" | "Index") {
+            } else if matches!(token, "Time" | "Index" | "UnitColor") {
                 LINK
             } else if c.is_alphabetic() {
                 MINT
@@ -388,7 +432,7 @@ impl Editor {
         if self.past.len() >= 100 {
             self.past.remove(0);
         }
-        self.past.push(self.raw.clone());
+        self.past.push((self.raw.clone(), self.owner));
         self.future.clear();
     }
     fn change(&mut self, range: Span, s: &str) {
@@ -513,13 +557,15 @@ impl Editor {
             range: self.caret - word.len()..self.caret,
             query: word.into(),
             index: 0,
-            number: stack
+            kind: stack
                 .iter()
                 .rev()
                 .find(|(name, _)| !name.is_empty())
-                .is_some_and(|(name, i)| {
-                    matches!(*name, "vec2" | "sin" | "cos" | "Square")
-                        || (matches!(*name, "Repeat" | "Rotate" | "Outline") && *i == 1)
+                .map_or(Shape, |(name, i)| match (*name, *i) {
+                    ("Color", 1) => Tint,
+                    ("vec2" | "sin" | "cos" | "Square", _)
+                    | ("Repeat" | "Rotate" | "Outline", 1) => Number,
+                    _ => Shape,
                 }),
             indexed: stack.contains(&("Repeat", 0)),
         });
@@ -564,7 +610,11 @@ impl Editor {
             range: span.all.clone(),
             query: String::new(),
             index: 0,
-            number: n.literal() || self.lib[&n.op].output == Number,
+            kind: if n.literal() {
+                Number
+            } else {
+                self.lib[&n.op].output
+            },
             indexed: (0..path.len()).any(|i| root.at(&path[..i]).op == "Repeat" && path[i] == 0),
         });
     }
@@ -583,7 +633,11 @@ impl Editor {
                     .map(|(path, _)| path.clone())
             });
             let mut rows = vec![("Replace", Mode::Replace, MINT), ("Wrap", Mode::Wrap, LINK)];
-            rows.push(("Add", Mode::Add, GOLD));
+            if p.kind == Tint {
+                rows.truncate(1);
+            } else {
+                rows.push(("Add", Mode::Add, GOLD));
+            }
             if fold.is_some() {
                 rows.push((
                     if fold.as_ref().is_some_and(|p| self.folds.contains(p)) {
@@ -598,7 +652,7 @@ impl Editor {
             for (arrow, step) in [(Key::ArrowDown, 1), (Key::ArrowUp, rows.len() - 1)] {
                 if key(arrow) {
                     p.index = (p.index + step) % rows.len();
-                    if p.number && rows[p.index].1 == Mode::Add {
+                    if p.kind == Number && rows[p.index].1 == Mode::Add {
                         p.index = (p.index + step) % rows.len();
                     }
                 }
@@ -607,7 +661,7 @@ impl Editor {
             for (i, (name, _, color)) in rows.iter().enumerate() {
                 if ui
                     .add_enabled(
-                        !(p.number && rows[i].1 == Mode::Add),
+                        !(p.kind == Number && rows[i].1 == Mode::Add),
                         egui::Button::selectable(p.index == i, RichText::new(*name).color(*color))
                             .min_size(vec2(ui.available_width(), 27.)),
                     )
@@ -668,7 +722,7 @@ impl Editor {
                             egui::Button::selectable(
                                 p.index == i && i < count,
                                 RichText::new(*name).color(match *name {
-                                    "Index" | "Time" => LINK,
+                                    "Index" | "Time" | "UnitColor" => LINK,
                                     "Multiply" | "Add" | "sin" | "cos" => GOLD,
                                     _ => MINT,
                                 }),
@@ -724,17 +778,24 @@ impl Editor {
         };
         ui.horizontal_wrapped(|ui| {
             if ui.button("Example").clicked() {
-                self.change(0..self.raw.len(), EXAMPLE)
+                self.change(0..self.raw.len(), EXAMPLE);
+                self.owner = None;
             }
-            if ui
-                .button("Rose")
-                .on_hover_text("Load the original 2024 Rose")
-                .clicked()
-            {
-                self.change(0..self.raw.len(), ROSE.trim())
+            for visual in [ROSE, FIGHTER] {
+                if ui
+                    .selectable_label(
+                        self.owner.is_some_and(|v| v.name == visual.name),
+                        visual.name,
+                    )
+                    .on_hover_text(format!("Load the original 2024 {}", visual.name))
+                    .clicked()
+                {
+                    self.load(visual);
+                }
             }
             if ui.button("Clear").clicked() {
-                self.change(0..self.raw.len(), "")
+                self.change(0..self.raw.len(), "");
+                self.owner = None;
             }
             for redo in [false, true] {
                 let (src, dst, label) = if redo {
@@ -747,7 +808,9 @@ impl Editor {
                     .clicked()
                     || (!src.is_empty() && shortcut == Some(redo))
                 {
-                    dst.push(std::mem::replace(&mut self.raw, src.pop().unwrap()));
+                    let (text, owner) = src.pop().unwrap();
+                    dst.push((std::mem::replace(&mut self.raw, text), self.owner));
+                    self.owner = owner;
                     self.dirty = true;
                     self.picker = None;
                     self.folds.clear();
@@ -791,8 +854,8 @@ impl Editor {
                         {
                             let action = match s.to_lowercase().as_str() {
                                 "r" => Some(Mode::Replace),
-                                "w" => Some(Mode::Wrap),
-                                "a" if !p.number => Some(Mode::Add),
+                                "w" if p.kind != Tint => Some(Mode::Wrap),
+                                "a" if p.kind == Shape => Some(Mode::Add),
                                 _ => None,
                             };
                             if let Some(mode) = action {
@@ -834,6 +897,7 @@ impl Editor {
                 .map(|s| s.token.clone());
             self.picker = None;
         }
+        let restore_focus = self.selection.is_some() && self.picker.is_none();
         if let Some(r) = self.selection.take() {
             let mut state = TextEdit::load_state(&ctx, id).unwrap_or_default();
             state.cursor.set_char_range(Some(CCursorRange::two(
@@ -920,6 +984,9 @@ impl Editor {
             });
         ctx.input_mut(|i| i.events.extend(intercepted));
         let out = area.inner;
+        if restore_focus {
+            out.response.request_focus();
+        }
         #[cfg(target_arch = "wasm32")]
         {
             let selected = out
@@ -1022,7 +1089,11 @@ impl Editor {
                     }
                     hit = true;
                     let n = root.at(path);
-                    let number = n.literal() || self.lib[&n.op].output == Number;
+                    let kind = if n.literal() {
+                        Number
+                    } else {
+                        self.lib[&n.op].output
+                    };
                     let repeat = (0..path.len())
                         .rev()
                         .find(|&i| root.at(&path[..i]).op == "Repeat" && path[i] == 0);
@@ -1034,7 +1105,14 @@ impl Editor {
                     } else {
                         egui::CursorIcon::PointingHand
                     });
-                    if (number || n.op == "@vector") && self.picker.is_none() && self.drag.is_none()
+                    if kind == Tint && self.picker.is_none() && self.drag.is_none() {
+                        let [r, g, b] = self.unit_color(lab.side);
+                        let color = bevy::color::Color::linear_rgb(r, g, b).to_srgba();
+                        instant_value(&ctx, rect, color.to_hex());
+                    }
+                    if (kind == Number || n.op == "@vector")
+                        && self.picker.is_none()
+                        && self.drag.is_none()
                     {
                         let value = |index| {
                             let eval = |node| evaluate(&self.lib, node, lab.clock, index);
@@ -1079,7 +1157,7 @@ impl Editor {
                                 range: s.all.clone(),
                                 query: String::new(),
                                 index: 0,
-                                number,
+                                kind,
                                 indexed,
                             });
                         }
@@ -1210,7 +1288,13 @@ impl Editor {
                     && let Some(&(name, arg)) = calls.last()
                     && matches!(
                         name,
-                        "Translate" | "@vector" | "Repeat" | "Square" | "Rotate" | "Outline"
+                        "Translate"
+                            | "@vector"
+                            | "Repeat"
+                            | "Square"
+                            | "Rotate"
+                            | "Outline"
+                            | "Color"
                     )
                     && let Some(input) = self.lib[name].inputs.get(arg)
                     && !marks.folds.iter().any(|r| r.contains(&i))
@@ -1319,7 +1403,7 @@ mod tests {
                 mode,
                 range,
                 query: name.into(),
-                number,
+                kind: if number { Number } else { Shape },
                 indexed: true,
                 index: 0,
             };
@@ -1454,8 +1538,9 @@ pub fn evaluate(lib: &Library, n: &Node, t: f32, index: f32) -> f32 {
 #[test]
 fn rose_matches_the_original_mapping() {
     let lib = vocabulary();
-    let (_, root) = syntax::Text::parse(ROSE.trim(), &lib, &[]).unwrap();
-    assert_eq!(root.op, "Druids");
+    let (_, root) = syntax::Text::parse(ROSE.source.trim(), &lib, &[]).unwrap();
+    assert_eq!(root.op, "Color");
+    assert_eq!(root.args[1].op, "UnitColor");
     let repeat = &root.args[0];
     assert_eq!(repeat.op, "Repeat");
     assert_eq!(repeat.args[1].value, 7.);
@@ -1470,6 +1555,44 @@ fn rose_matches_the_original_mapping() {
         for i in 0..7 {
             let angle = evaluate(&lib, &rotate.args[1], t, i as f32);
             assert_eq!(angle, i as f32 * 0.1 * t.sin());
+        }
+    }
+}
+
+#[test]
+fn unit_color_is_only_offered_in_a_color_slot() {
+    let mut editor = Editor::new();
+    for invalid in [
+        "Color(Rect, Time)",
+        "Color(Rect, Circle)",
+        "Rotate(Rect, UnitColor)",
+    ] {
+        assert!(syntax::Text::parse(invalid, &editor.lib, &[]).is_err());
+    }
+    editor.raw = "Color(Circle, uc".into();
+    editor.caret = editor.raw.len();
+    editor.completion();
+    assert_eq!(
+        editor.picker.unwrap().choices(),
+        [("UnitColor", "UnitColor")]
+    );
+}
+
+#[test]
+fn fighter_offsets_match_the_original_unit_vectors() {
+    let lib = vocabulary();
+    let (_, root) = syntax::Text::parse(FIGHTER.source.trim(), &lib, &[]).unwrap();
+    let repeat = &root.args[0];
+    assert_eq!(repeat.args[1].value, 7.);
+    let offset = &repeat.args[0].args[1];
+    for t in [0., std::f32::consts::FRAC_PI_2, 4.5] {
+        for index in 0..7 {
+            let i = index as f32;
+            for (axis, component) in offset.args.iter().zip([i.cos(), i.sin()]) {
+                let actual = evaluate(&lib, axis, t, i) * 0.28;
+                let expected = i * 0.04 * t.sin() * component;
+                assert!((actual - expected).abs() < 1e-6);
+            }
         }
     }
 }

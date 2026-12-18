@@ -69,6 +69,7 @@ pub fn recipe(s: &str) -> Node {
 pub enum Kind {
     Shape,
     Number,
+    Tint,
 }
 pub use Kind::*;
 
@@ -289,7 +290,6 @@ pub fn library() -> Library {
         "",
     );
     for (name, help) in [
-        ("Druids", "Use the original Druids house color."),
         ("Gold", "Paint a warm yellow."),
         ("Mint", "Paint a cool green."),
         ("Coral", "Paint a warm coral."),

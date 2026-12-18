@@ -1,0 +1,13 @@
+Color(
+  Repeat(
+    Translate(
+      Outline(Square(1.13), 1.0),
+      vec2(
+        Index * 0.04 * sin(Time) * cos(Index) / 0.28,
+        Index * 0.04 * sin(Time) * sin(Index) / 0.28
+      )
+    ),
+    7
+  ),
+  UnitColor
+)
