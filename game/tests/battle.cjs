@@ -128,6 +128,9 @@ async function battle(browser) {
   };
   await switchBattle(() => click(408, 570)); // Next, from 5v5 into Duel
   await switchBattle(() => click(251, 570)); // Previous
+  await click(330, 570); // Open the battle menu
+  await switchBattle(() => click(305, 475)); // Shields
+  await switchBattle(() => page.keyboard.press('1'));
   await switchBattle(() => page.keyboard.press('ArrowLeft')); // Wrap to Amnesia
   await switchBattle(() => page.keyboard.press('ArrowRight'));
   for (const key of ['2', '3', '4', '6', '1', '5']) {
