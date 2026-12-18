@@ -417,8 +417,7 @@ Each unfused hero affects at most one target per activation. Keep the
 opening varied through trigger choices, who gets targeted and what the
 effect does. Check that the opening offers different plans on its own.
 Leave summon, damage and status reactions, last-position targeting,
-multi-target selectors and stat-based targeting for later tiers. Balance
-values remain open.
+multi-target selectors and stat-based targeting for later tiers.
 
 Review the maximum reach of a selector. Vixen’s two random enemies and
 Sanctifier’s adjacent allies can each reach two units, even if a particular
@@ -430,21 +429,28 @@ The existing fusion rule still allows a player to combine two selectors.
 **Approved for the first balance pass** ([games#119](https://github.com/makscee/games/issues/119),
 [games#120](https://github.com/makscee/games/issues/120),
 [games#121](https://github.com/makscee/games/issues/121)). These nine
-heroes cover all four triggers, six selectors and eight effects. The
-choices below establish their abilities. Starting stats, effect strengths
-and scaling are still open.
+heroes cover all four triggers, six selectors and eight effects.
+
+**First balance pass** ([games#124](https://github.com/makscee/games/issues/124)).
+Use these base values per activation. Individual starting stats and later
+scaling remain open.
 
 | Hero | Trigger | Target | Effect |
 |---|---|---|---|
-| Fighter | After Strike | Self | Strength |
-| Prepper | Enemy Death | Self | Vitality |
-| Syren | Ally Death | Front Enemy | Weakness |
-| Sensor | After Strike | Trigger Target | Expose |
-| Hypnotist | After Strike | Trigger Target | Amnesia |
-| Rot | After Strike | Random Enemy | Decay |
-| Caster | Ally Death | Caster | Magic Missile |
-| Apostate | Ally Death | Front Ally | Shield |
-| Cursed | Death | Caster | Weakness |
+| Fighter | After Strike | Self | Strength 1 (+1 power) |
+| Prepper | Enemy Death | Self | Vitality 1 (+1 HP) |
+| Syren | Ally Death | Front Enemy | Weakness 1 (−1 power) |
+| Sensor | After Strike | Trigger Target | Expose 1 (+1 damage taken per hit) |
+| Hypnotist | After Strike | Trigger Target | Amnesia 1 (remove one charge from each status, positive and negative) |
+| Rot | After Strike | Random Enemy | Decay 1 (−1 HP) |
+| Caster | Ally Death | Caster | Magic Missile (2 damage) |
+| Apostate | Ally Death | Front Ally | Shield 1 (absorb 1 damage) |
+| Cursed | Death | Caster | Weakness 2 (−2 power) |
+
+**Weakness.** Syren can react to several allied deaths. Cursed acts on
+its own death, so test one extra point in place of its original five
+charges. Each value belongs to the effect. Use the same
+[fusion formula](#fusion-and-tiers) for both.
 
 **Syren** ([games#120](https://github.com/makscee/games/issues/120))
 originally weakened the opponent before striking. In the rebuild, when
@@ -455,12 +461,14 @@ line is empty, the effect has no target.
 
 **Prepper.** The original gave the front ally Vitality at Battle Start,
 scaled by ally count. The new trigger and target replace that opening
-cast. Whether to retain the multiplier remains open for balancing.
+cast. Drop the multiplier because Enemy Death can repeat while Prepper
+waits behind the front. Two enemies falling while Prepper lives give it
++2 HP in total, regardless of how many allies remain.
 
 **Starting scale** ([games#122](https://github.com/makscee/games/issues/122)).
 Use the sandbox’s 3 power / 3 HP duel as the reference for an ordinary
-starting hero. Vary power and health above and below it. Individual stats
-and how much each ability grants remain open.
+starting hero. Vary power and health above and below it. Individual starting
+stats remain open.
 
 Check survival and targeting separately. Against 3/3, a 3/3 trades, a
 3/4 survives at 1 HP with its opponent dead, and a 2/4 leaves both units
