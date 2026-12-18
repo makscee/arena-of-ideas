@@ -381,6 +381,7 @@ enum Stage {
 
 // One page shows up to three contributions from the same snapshot.
 const PAGE_SIZE: usize = 3;
+const REACTION_DISTANCE: f32 = 1.46;
 fn page_time(wave: &Wave) -> f32 {
     0.8 + 0.25 * wave.reactions.len().min(PAGE_SIZE) as f32
 }
@@ -394,6 +395,7 @@ fn reaction_time(round: &Round) -> f32 {
 }
 
 struct Exchange {
+    struck_down: [bool; 2],
     reaction_time: f32,
     outcome: Outcome,
     stage: Stage,
@@ -474,6 +476,7 @@ impl Exchange {
             (Stage::Settled, 1.)
         };
         Self {
+            struck_down: [0, 1].map(|s| round.struck[s][round.front[s]].stats().health == 0),
             reaction_time,
             outcome,
             stage,
@@ -502,7 +505,7 @@ impl Exchange {
         let fell = self.outcome.fell;
         if self.contacted() && !prev.contacted() {
             cues.push(Cue::Impact {
-                survived: fell.contains(&false),
+                survived: self.struck_down.contains(&false),
             });
         }
         if matches!(self.stage, Stage::Post | Stage::Settled)
@@ -799,16 +802,16 @@ impl Duel {
                 self.label(r.target)
             };
             lines.push(format!(
-                "{}  →  {}  ·  {}",
+                "{}  ·  {} on {}",
                 self.label(r.owner),
-                target,
-                r.effect
+                r.effect,
+                target
             ));
         }
         if wave.shared_kill {
             lines.push("Shared kill · no single Caster".into());
         }
-        Some(format!("Wave {}   {}", i + 1, lines.join("\n")))
+        Some(format!("Wave {}\n{}", i + 1, lines.join("\n")))
     }
 
     pub fn title(&self, _tuning: &StrikeTuning) -> String {
@@ -876,7 +879,10 @@ impl Duel {
                 }
             }
             Stage::Reactions => FrontPose {
-                distance: 1.,
+                // Separate the two inside stat badges while reactions are visible.
+                distance: 1.
+                    + (REACTION_DISTANCE - 1.)
+                        * Ease::CubicOut.sample((e.stage_u * e.reaction_time / 0.12).min(1.)),
                 ..FrontPose::default()
             },
             Stage::Hitstop => {
@@ -904,6 +910,11 @@ impl Duel {
                 }
             }
             Stage::Post => {
+                let start = if e.reaction_time > 0. {
+                    REACTION_DISTANCE
+                } else {
+                    1.
+                };
                 let fell = e.outcome.fell[side];
                 let flash = if e.reaction_time > 0. {
                     0.
@@ -915,7 +926,7 @@ impl Duel {
                     let u = e.death_u.clamp(0.0, 1.0);
                     let recoil_k = tuning.recoil_ease.sample(u).clamp(0.0, 1.15);
                     let knock = 1.0 + (HOME - 1.0) * (0.76 + 0.18 * w.min(1.85));
-                    let distance = 1.0 + (knock - 1.0) * recoil_k;
+                    let distance = start + (knock - start) * recoil_k;
                     let scale = (1.0 - 0.46 * u * u).max(0.0);
                     let dissolve = Ease::QuadIn.sample(u);
                     let alpha = (1.0 - Ease::CubicIn.sample(u)).clamp(0.0, 1.0);
@@ -947,7 +958,7 @@ impl Duel {
                     let k = tuning.recoil_ease.sample(u);
                     // Distinct snap-back recoil kick past HOME before planting firmly at rest.
                     let kick = (0.14 + 0.10 * w).min(0.32) * (u * PI).sin() * (1.0 - u);
-                    let distance = (1.0 + (HOME - 1.0) * k + kick).clamp(1.0, HOME + 0.40);
+                    let distance = (start + (HOME - start) * k + kick).clamp(1.0, HOME + 0.40);
                     let launch_stretch = (1.0 - u * 3.0).max(0.0) * (0.14 + 0.06 * w).min(0.24);
                     let settle = ((u - 0.50) / 0.50).clamp(0.0, 1.0);
                     let settle_wave = (settle * PI).sin() * (0.09 + 0.05 * w.min(1.85));
@@ -1043,7 +1054,7 @@ impl Duel {
                 in_hitstop: true,
                 damage: e.outcome.damage,
                 damage_progress: e.dmg_u,
-                fell: e.outcome.fell,
+                fell: e.struck_down,
                 weight: w,
                 shake_y: shake_y(e.ring_u),
             },
@@ -1053,7 +1064,7 @@ impl Duel {
                 in_hitstop: false,
                 damage: e.outcome.damage,
                 damage_progress: e.dmg_u,
-                fell: e.outcome.fell,
+                fell: e.struck_down,
                 weight: w,
                 shake_y: shake_y(e.ring_u),
             },

@@ -35,8 +35,8 @@ async function battle(browser) {
   const cues = () => page.evaluate(() => arenaAudioLog.cues);
   const waitForCue = cue => page.waitForFunction(
     name => arenaAudioLog.cues.includes(name), cue, { timeout: 12000 });
-  const copyCode = async () => {
-    await click(765, 342);
+  const copyCode = async (y = 342) => {
+    await click(765, y);
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+a' : 'Control+a');
     await settle();
     return page.evaluate(() => {
@@ -89,6 +89,34 @@ async function battle(browser) {
   assert.ok(hits.every(e => e.channels === 2 && e.peak > 0 && Math.abs(e.volume - 0.675) < 0.001));
   assert.deepEqual(errors, []);
   console.log('Opaque-origin setup round trip, controls, silent seeking and two strikes passed.');
+
+  await load();
+  await click(220, 26); // Edit
+  await click(704, 42); // Tier 1
+  await click(830, 508); // Save with both teams expanded
+  const preset = JSON.parse(await copyCode(558));
+  assert.deepEqual(preset.counts, [5, 5]);
+  assert.equal(new Set(preset.teams.flat().map(u => u.hero)).size, 9);
+  assert.equal(preset.teams[0][0].hero, 'Cursed');
+  assert.equal(preset.teams[1][0].hero, 'Hypnotist');
+  await click(707, 117); // Pick a different front
+  await click(726, 163); // Fighter
+  await click(870, 42); // Reroll
+  await click(830, 508);
+  const changed = JSON.parse(await copyCode(558));
+  assert.equal(changed.teams[0][0].hero, 'Fighter');
+  assert.deepEqual(changed.teams[0][0].stats, { power: 2, health: 5 });
+  assert.notEqual(changed.seed, preset.seed);
+  await click(704, 42); // Restore the opening chain
+  await click(878, 20);
+  await click(482, 571);
+  await waitForCue('step_up');
+  // Hypnotist survives the strike. Caster finishes it during reactions.
+  assert.deepEqual((await cues()).slice(0, 4), [
+    'windup', 'impact_survive', 'death_double', 'step_up',
+  ]);
+  assert.deepEqual(errors, []);
+  console.log('Tier 1 preset, hero picker, reroll and reaction playback passed.');
 }
 
 (async () => {

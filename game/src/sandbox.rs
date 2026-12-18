@@ -200,8 +200,8 @@ fn picker(ui: &mut Ui, unit: &mut crate::duel::Unit, form: usize) {
             h.name
         });
     let response = ui.add_sized(
-        [48., 26.],
-        Button::new(RichText::new(label).size(if label.len() > 7 { 9.5 } else { 11. })).truncate(),
+        [60., 26.],
+        Button::new(RichText::new(label).size(11.)).truncate(),
     );
     egui::Popup::menu(&response).width(232.).show(|ui| {
         ui.vertical(|ui| {
@@ -735,7 +735,9 @@ mod tests {
         t.loop_replay = false;
         d.replay_now(counts);
         let total = d.position(&t).1;
-        d.advance(t.contact_time() + 0.01, &t, counts);
+        let cues = d.advance(t.contact_time() + 0.01, &t, counts);
+        assert_eq!(cues, [crate::audio::Cue::Impact { survived: true }]);
+        assert_eq!(d.impact_fx(&t).fell, [true, false]);
         assert_eq!(d.visible(&t).map(|u| u.health), [0, 2]);
         assert!(d.caption().is_none());
         d.advance(t.hitstop, &t, counts);
