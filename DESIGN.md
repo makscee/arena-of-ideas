@@ -432,20 +432,24 @@ The existing fusion rule still allows a player to combine two selectors.
 heroes cover all four triggers, six selectors and eight effects.
 
 **First balance pass** ([games#124](https://github.com/makscee/games/issues/124)).
-Use these base values per activation. Individual starting stats and later
-scaling remain open.
+Use these base values per activation. The starting stats are provisional
+([games#126](https://github.com/makscee/games/issues/126), December 19).
+Maks delegated the first estimates so battle work can start. Give the
+four After Strike heroes enough HP to survive 3 power. Cursed can die
+against 3/3 and leave a living killer. Prepper can grow from the back.
+Caster trades health for power and remains vulnerable to Decay.
 
-| Hero | Trigger | Target | Effect |
-|---|---|---|---|
-| Fighter | After Strike | Self | Strength 1 (+1 power) |
-| Prepper | Enemy Death | Self | Vitality 1 (+1 HP) |
-| Syren | Ally Death | Front Enemy | Weakness 1 (−1 power) |
-| Sensor | After Strike | Trigger Target | Expose 1 (+1 damage taken per hit) |
-| Hypnotist | After Strike | Trigger Target | Amnesia 1 (remove one charge from each status, positive and negative) |
-| Rot | After Strike | Random Enemy | Decay 1 (−1 HP) |
-| Caster | Ally Death | Caster | Magic Missile (2 damage) |
-| Apostate | Ally Death | Front Ally | Shield 1 (absorb 1 damage) |
-| Cursed | Death | Caster | Weakness 2 (−2 power) |
+| Hero | Power/HP | Trigger | Target | Effect |
+|---|---|---|---|---|
+| Fighter | 2/5 | After Strike | Self | Strength 1 (+1 power) |
+| Prepper | 3/2 | Enemy Death | Self | Vitality 1 (+1 HP) |
+| Syren | 3/3 | Ally Death | Front Enemy | Weakness 1 (−1 power) |
+| Sensor | 2/4 | After Strike | Trigger Target | Expose 1 (+1 damage taken per hit) |
+| Hypnotist | 3/4 | After Strike | Trigger Target | Amnesia 1 (remove one charge from each status, positive and negative) |
+| Rot | 1/5 | After Strike | Random Enemy | Decay 1 (−1 HP) |
+| Caster | 4/1 | Ally Death | Caster | Magic Missile (2 damage) |
+| Apostate | 3/3 | Ally Death | Front Ally | Shield 1 (absorb 1 damage) |
+| Cursed | 2/3 | Death | Caster | Weakness 2 (−2 power) |
 
 **Weakness.** Syren can react to several allied deaths. Cursed acts on
 its own death, so test one extra point in place of its original five
@@ -469,8 +473,8 @@ waits behind the front. Two enemies falling while Prepper lives give it
 [games#125](https://github.com/makscee/games/issues/125)).
 Use 3 power / 3 HP as the reference. For the first balance pass, give an
 ordinary Tier 1 hero **5–7 total points of power plus HP**. Vary the total
-and the split to suit the hero’s role and ability. Individual starting
-stats remain open.
+and the split to suit the hero’s role and ability. Revisit these estimates
+after playing with the abilities.
 
 Equal totals leave both fresh fronts with the same HP after an unmodified
 opening strike, so they survive or fall together. Varying totals gives
@@ -491,6 +495,11 @@ at 1 HP. The last two qualify for After Strike. Only the last still has
 a living opponent for Sensor’s Expose or Hypnotist’s Amnesia. Trigger
 Target stays with the unit struck even when another enemy steps up.
 Use these matchups to test proposed stats.
+
+**Deferred balancing** ([games#127](https://github.com/makscee/games/issues/127)).
+As new content arrives, use battle simulations to automate most balance
+work and support stat adjustments during play. The first pass uses hand
+estimates. When to apply updates and how to preserve replays remain open.
 
 **Historical comparison** (`aaa319acf`, base stats only).
 Seven heroes start at 1 power. Fighter and Rot start at 0. All four

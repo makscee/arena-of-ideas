@@ -1,5 +1,4 @@
 mod audio;
-mod duel;
 mod expression;
 mod field;
 mod keyboard;
@@ -8,6 +7,7 @@ mod playback;
 mod sandbox;
 mod unit_visual;
 
+use arena::duel;
 use audio::AudioEngine;
 use bevy::{
     mesh::MeshVertexBufferLayoutRef,
