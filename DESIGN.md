@@ -446,7 +446,19 @@ line is empty, the effect has no target.
 scaled by ally count. The new trigger and target replace that opening
 cast. Whether to retain the multiplier remains open for balancing.
 
-**Balance check with original numbers** (`aaa319acf`, base stats only).
+**Starting scale** ([games#122](https://github.com/makscee/games/issues/122)).
+Use the sandbox’s 3 power / 3 HP duel as the reference for an ordinary
+starting hero. Vary power and health above and below it. Individual stats
+and how much each ability grants remain open.
+
+Check survival and targeting separately. Against 3/3, a 3/3 trades, a
+3/4 survives at 1 HP with its opponent dead, and a 2/4 leaves both units
+at 1 HP. The last two qualify for After Strike. Only the last still has
+a living opponent for Sensor’s Expose or Hypnotist’s Amnesia. Trigger
+Target stays with the unit struck even when another enemy steps up.
+Use these matchups to test proposed stats.
+
+**Historical comparison** (`aaa319acf`, base stats only).
 Seven heroes start at 1 power. Fighter and Rot start at 0. All four
 After Strike heroes survive first contact against any of the nine.
 Check whether an extra point of health can change who gets to activate.
