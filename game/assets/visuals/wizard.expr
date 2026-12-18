@@ -1,0 +1,1 @@
+Combine(Color(Stroke(Disk(0.7 + sin(Time) * 0.3), 2.5 + cos(Time), 0.0, 1.0), UnitColor), Color(Repeat(Shift(Fill(Disk(0.2), 0.0, 1.0), sin(Time + Index) * cos((Time + Index) * 1.3) * (0.5 + sin(Time)), cos(Time) * cos((Time + Index) * 1.3) * (0.5 + sin(Time))), 5), UnitColor))

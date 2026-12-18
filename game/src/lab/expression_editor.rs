@@ -27,6 +27,19 @@ const SHAPES: &[(&str, &str)] = &[
     ("Rectangle", "Rectangle(1.0, 0.3)"),
     ("Stroke", "Stroke(Disk(0.5), 1.0, 0.0, 1.0)"),
     ("Fill", "Fill(Disk(0.5), 0.0, 1.0)"),
+    (
+        "LinearGradient",
+        "LinearGradient(Fill(Disk(0.5), 0.0, 1.0), 0.0, -0.5, 0.0, 0.5, 0.0, 1.0, UnitColor, Rgba(0.0, 0.0, 0.0, 0.0))",
+    ),
+    (
+        "RadialGradient",
+        "RadialGradient(Fill(Disk(0.5), 0.0, 1.0), 0.0, 0.0, 1.0, 0.0, 1.0, UnitColor, Rgba(0.0, 0.0, 0.0, 0.0))",
+    ),
+    (
+        "Fbm",
+        "Fbm(Stroke(Disk(0.7), 1.0, 0.0, 1.0), 2, 2.0, 0.5, 0.3, 0.0, 0.0)",
+    ),
+    ("Curve", "Curve(2.0, 0.0, 0.5, 0.5, 0.5, 1.0)"),
     ("Shift", "Shift(Rect, 0.0, 0.0)"),
     ("Polar", "Polar(Rect, 0.0, 0.3)"),
     ("Rotate", "Rotate(Rect, 0.0)"),
@@ -42,12 +55,22 @@ const NUMBERS: &[(&str, &str)] = &[
     ("sin", "sin(0.0)"),
     ("cos", "cos(0.0)"),
     ("abs", "abs(0.0)"),
+    ("floor", "floor(0.0)"),
+    ("even", "even(0.0)"),
+    ("eq", "eq(0.0, 0.0)"),
+    ("If", "If(1.0, 1.0, 0.0)"),
+    ("rand", "rand(0.0)"),
     ("max", "max(0.0, 1.0)"),
 ];
 const MATH: &[(&str, &str)] = &[
     ("sin", "sin($)"),
     ("cos", "cos($)"),
     ("abs", "abs($)"),
+    ("floor", "floor($)"),
+    ("even", "even($)"),
+    ("eq", "eq($, 0.0)"),
+    ("If", "If($, 1.0, 0.0)"),
+    ("rand", "rand($)"),
     ("max", "max($, 1.0)"),
     ("Multiply", "2.0 * $"),
     ("Add", "$ + 1.0"),
@@ -60,6 +83,15 @@ const WRAP: &[(&str, &str)] = &[
     ("Outline", "Outline($, 1.0)"),
     ("Stroke", "Stroke($, 1.0, 0.0, 1.0)"),
     ("Fill", "Fill($, 0.0, 1.0)"),
+    (
+        "LinearGradient",
+        "LinearGradient($, 0.0, -0.5, 0.0, 0.5, 0.0, 1.0, UnitColor, Rgba(0.0, 0.0, 0.0, 0.0))",
+    ),
+    (
+        "RadialGradient",
+        "RadialGradient($, 0.0, 0.0, 1.0, 0.0, 1.0, UnitColor, Rgba(0.0, 0.0, 0.0, 0.0))",
+    ),
+    ("Fbm", "Fbm($, 2, 2.0, 0.5, 0.3, 0.0, 0.0)"),
     ("Shift", "Shift($, 0.0, 0.0)"),
     ("Polar", "Polar($, 0.0, 0.3)"),
     ("Color", "Color($, UnitColor)"),
@@ -73,6 +105,11 @@ fn vocabulary() -> Library {
             "Time"
                 | "Index"
                 | "abs"
+                | "floor"
+                | "even"
+                | "eq"
+                | "If"
+                | "rand"
                 | "max"
                 | "Sine"
                 | "Cosine"
@@ -93,12 +130,25 @@ fn vocabulary() -> Library {
         ("Disk", "Disk", "radius"),
         ("Stroke", "Stroke", "shape thickness padding alpha"),
         ("Fill", "Fill", "shape padding alpha"),
+        (
+            "LinearGradient",
+            "LinearGradient",
+            "shape x1 y1 x2 y2 start end from to",
+        ),
+        (
+            "RadialGradient",
+            "RadialGradient",
+            "shape cx cy radius start end from to",
+        ),
+        ("Fbm", "Fbm", "shape octaves lacunarity gain strength ox oy"),
+        ("Curve", "Curve", "dx dy curvature thickness aa alpha"),
         ("Shift", "Shift", "shape x y"),
         ("Polar", "Polar", "shape radians distance"),
         ("Rotate", "Rotate", "shape radians"),
         ("Outline", "Outline", "shape thickness"),
         ("Color", "Color", "shape color"),
         ("UnitColor", "UnitColor", ""),
+        ("Rgba", "Rgba", "r g b a"),
         ("@vector", "vec2", "x y"),
         ("Translate", "Translate", "shape offset"),
         ("Repeat", "Repeat", "shape count"),
@@ -110,7 +160,7 @@ fn vocabulary() -> Library {
                     s,
                     match s {
                         "shape" | "offset" => Shape,
-                        "color" => Tint,
+                        "color" | "from" | "to" => Tint,
                         _ => Number,
                     },
                     Node::number(0.),
@@ -123,7 +173,11 @@ fn vocabulary() -> Library {
                 name: name.into(),
                 inputs,
                 group: "Visual Lab",
-                output: if key == "UnitColor" { Tint } else { Shape },
+                output: if matches!(key, "UnitColor" | "Rgba") {
+                    Tint
+                } else {
+                    Shape
+                },
                 help: "",
                 body: None,
                 revision: 0,
@@ -133,31 +187,110 @@ fn vocabulary() -> Library {
     }
     lib
 }
-fn lower(n: &Node, inside: bool, color: [f32; 3]) -> Result<Node, String> {
+
+fn primitive_scale(n: &Node) -> f32 {
+    match n.op.as_str() {
+        "Disk" | "Circle" => 1.,
+        "Rectangle" | "Square" | "Rect" => 2.,
+        "Stroke" | "Fill" | "Outline" | "Color" | "LinearGradient" | "RadialGradient" | "Fbm"
+            if !n.args.is_empty() =>
+        {
+            primitive_scale(&n.args[0])
+        }
+        _ => 1.,
+    }
+}
+
+enum MeshClip<'a> {
+    Disk(&'a Node, &'a Node),
+    Rect(&'a Node, &'a Node, &'a Node),
+    Square(&'a Node, &'a Node),
+}
+
+fn extract_mesh_clip(n: &Node) -> Option<MeshClip<'_>> {
+    match n.op.as_str() {
+        "Color" | "LinearGradient" | "RadialGradient" if !n.args.is_empty() => {
+            extract_mesh_clip(&n.args[0])
+        }
+        "Stroke" if n.args.len() >= 3 => {
+            let pad = &n.args[2];
+            match n.args[0].op.as_str() {
+                "Disk" => Some(MeshClip::Disk(&n.args[0].args[0], pad)),
+                "Rectangle" => Some(MeshClip::Rect(&n.args[0].args[0], &n.args[0].args[1], pad)),
+                "Square" => Some(MeshClip::Square(&n.args[0].args[0], pad)),
+                _ => None,
+            }
+        }
+        "Fill" if n.args.len() >= 2 => {
+            let pad = &n.args[1];
+            match n.args[0].op.as_str() {
+                "Disk" => Some(MeshClip::Disk(&n.args[0].args[0], pad)),
+                "Rectangle" => Some(MeshClip::Rect(&n.args[0].args[0], &n.args[0].args[1], pad)),
+                "Square" => Some(MeshClip::Square(&n.args[0].args[0], pad)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn lower_tint(n: &Node, inside: bool, color: [f32; 3]) -> Result<[Node; 4], String> {
+    let num = Node::number;
+    let call = Node::call;
+    match n.op.as_str() {
+        "UnitColor" => Ok([num(color[0]), num(color[1]), num(color[2]), num(1.)]),
+        "Rgba" => Ok([
+            call("srgb", vec![lower(&n.args[0], inside, color, false)?]),
+            call("srgb", vec![lower(&n.args[1], inside, color, false)?]),
+            call("srgb", vec![lower(&n.args[2], inside, color, false)?]),
+            lower(&n.args[3], inside, color, false)?,
+        ]),
+        _ => Err("Expected UnitColor or Rgba(r, g, b, a)".into()),
+    }
+}
+
+fn lower(n: &Node, inside: bool, color: [f32; 3], unclipped: bool) -> Result<Node, String> {
     let num = Node::number;
     let call = Node::call;
     if n.literal() {
         return Ok(n.clone());
     }
     let a = &n.args;
-    let lower = |node: &Node, nested| lower(node, nested, color);
+    let low = |node: &Node, nested| lower(node, nested, color, false);
     let units = |v: Node| call("Times", vec![num(28.), v]);
     Ok(match n.op.as_str() {
         "Color" => {
-            let [r, g, b] = color;
-            call("Color", vec![num(r), num(g), num(b), lower(&a[0], inside)?])
+            if a[1].op == "UnitColor" {
+                let [r, g, b] = color;
+                call(
+                    "Color",
+                    vec![
+                        num(r),
+                        num(g),
+                        num(b),
+                        lower(&a[0], inside, color, unclipped)?,
+                    ],
+                )
+            } else {
+                let [r, g, b, alpha] = lower_tint(&a[1], inside, color)?;
+                call(
+                    "RgbaPaint",
+                    vec![r, g, b, alpha, lower(&a[0], inside, color, unclipped)?],
+                )
+            }
         }
         "UnitColor" => return Err("Use UnitColor as the color in Color(shape, UnitColor)".into()),
+        "Rgba" => return Err("Use Rgba as a color argument".into()),
         "Circle" => call("Disc", vec![num(13.)]),
         "Rect" => call("Tile", vec![num(34.), num(20.)]),
         "Disk" => call(
             "Disc",
-            vec![call("Times", vec![num(100.), lower(&a[0], inside)?])],
+            vec![call("Times", vec![num(100.), low(&a[0], inside)?])],
         ),
         "Rectangle" => call(
             "Tile",
             a.iter()
-                .map(|x| Ok(call("Times", vec![num(100.), lower(x, inside)?])))
+                .map(|x| Ok(call("Times", vec![num(100.), low(x, inside)?])))
                 .collect::<Result<_, String>>()?,
         ),
         "Stroke" | "Fill" => {
@@ -171,22 +304,86 @@ fn lower(n: &Node, inside: bool, color: [f32; 3]) -> Result<Node, String> {
             call(
                 "Ink",
                 vec![
-                    lower(&a[0], inside)?,
-                    if filled {
-                        num(0.)
+                    low(&a[0], inside)?,
+                    if filled { num(0.) } else { low(&a[1], inside)? },
+                    if unclipped {
+                        num(1000.)
                     } else {
-                        lower(&a[1], inside)?
+                        low(&a[pad], inside)?
                     },
-                    lower(&a[pad], inside)?,
-                    lower(&a[pad + 1], inside)?,
+                    low(&a[pad + 1], inside)?,
                     num(scale),
                     num(if filled { 1. } else { 0. }),
                 ],
             )
         }
+        "LinearGradient" => {
+            let factor = primitive_scale(&a[0]);
+            let c1 = lower_tint(&a[7], inside, color)?;
+            let c2 = lower_tint(&a[8], inside, color)?;
+            let mut out = vec![lower(&a[0], inside, color, unclipped)?];
+            for item in &a[1..7] {
+                out.push(low(item, inside)?);
+            }
+            out.extend(c1);
+            out.extend(c2);
+            out.push(num(factor));
+            call("LinearGrad", out)
+        }
+        "RadialGradient" => {
+            let factor = primitive_scale(&a[0]);
+            let c1 = lower_tint(&a[6], inside, color)?;
+            let c2 = lower_tint(&a[7], inside, color)?;
+            let mut out = vec![lower(&a[0], inside, color, unclipped)?];
+            for item in &a[1..6] {
+                out.push(low(item, inside)?);
+            }
+            out.extend(c1);
+            out.extend(c2);
+            out.push(num(factor));
+            call("RadialGrad", out)
+        }
+        "Fbm" => {
+            let clip = extract_mesh_clip(&a[0]);
+            let factor = primitive_scale(&a[0]);
+            let inner = lower(&a[0], inside, color, clip.is_some())?;
+            let warped = call(
+                "FbmWarp",
+                vec![
+                    inner,
+                    num(factor),
+                    low(&a[1], inside)?,
+                    low(&a[2], inside)?,
+                    low(&a[3], inside)?,
+                    low(&a[4], inside)?,
+                    low(&a[5], inside)?,
+                    low(&a[6], inside)?,
+                ],
+            );
+            match clip {
+                Some(MeshClip::Disk(r, pad)) => {
+                    call("ClipDisk", vec![warped, low(r, inside)?, low(pad, inside)?])
+                }
+                Some(MeshClip::Rect(w, h, pad)) => call(
+                    "ClipRect",
+                    vec![warped, low(w, inside)?, low(h, inside)?, low(pad, inside)?],
+                ),
+                Some(MeshClip::Square(s, pad)) => {
+                    let s = low(s, inside)?;
+                    call("ClipRect", vec![warped, s.clone(), s, low(pad, inside)?])
+                }
+                None => warped,
+            }
+        }
+        "Curve" => call(
+            "CurveShape",
+            a.iter()
+                .map(|x| low(x, inside))
+                .collect::<Result<_, String>>()?,
+        ),
         "Shift" | "Polar" => {
-            let x = lower(&a[1], inside)?;
-            let y = lower(&a[2], inside)?;
+            let x = low(&a[1], inside)?;
+            let y = low(&a[2], inside)?;
             let (x, y) = if n.op == "Polar" {
                 let component = |op| call("Times", vec![call(op, vec![x.clone()]), y.clone()]);
                 (component("Cosine"), component("Sine"))
@@ -194,16 +391,13 @@ fn lower(n: &Node, inside: bool, color: [f32; 3]) -> Result<Node, String> {
                 (x, y)
             };
             let points = |v| call("Times", vec![num(100.), v]);
-            call("Move", vec![points(x), points(y), lower(&a[0], inside)?])
+            call("Move", vec![points(x), points(y), low(&a[0], inside)?])
         }
         "Square" => {
-            let size = call("Times", vec![num(100.), lower(&a[0], inside)?]);
+            let size = call("Times", vec![num(100.), low(&a[0], inside)?]);
             call("Tile", vec![size.clone(), size])
         }
-        "Rotate" => call(
-            "Radians",
-            vec![lower(&a[0], inside)?, lower(&a[1], inside)?],
-        ),
+        "Rotate" => call("Radians", vec![low(&a[0], inside)?, low(&a[1], inside)?]),
         "Translate" => {
             if a[1].op != "@vector" {
                 return Err("Translate needs a vec2 offset".into());
@@ -212,23 +406,21 @@ fn lower(n: &Node, inside: bool, color: [f32; 3]) -> Result<Node, String> {
             call(
                 "Move",
                 vec![
-                    units(lower(&v[0], inside)?),
-                    units(lower(&v[1], inside)?),
-                    lower(&a[0], inside)?,
+                    units(low(&v[0], inside)?),
+                    units(low(&v[1], inside)?),
+                    low(&a[0], inside)?,
                 ],
             )
         }
         "Repeat" => call(
             "Fan",
-            vec![lower(&a[1], inside)?, num(0.), num(0.), lower(&a[0], true)?],
+            vec![low(&a[1], inside)?, num(0.), num(0.), low(&a[0], true)?],
         ),
         "@vector" => return Err("Use vec2 as a Translate offset".into()),
         "Index" if !inside => return Err("Index needs an enclosing Repeat".into()),
         op => call(
             op,
-            a.iter()
-                .map(|x| lower(x, inside))
-                .collect::<Result<_, _>>()?,
+            a.iter().map(|x| low(x, inside)).collect::<Result<_, _>>()?,
         ),
     })
 }
@@ -242,6 +434,11 @@ fn format_call(text: &syntax::Text, path: &Path, depth: usize) -> String {
             | "Rectangle"
             | "Stroke"
             | "Fill"
+            | "LinearGradient"
+            | "RadialGradient"
+            | "Fbm"
+            | "Curve"
+            | "Rgba"
             | "Shift"
             | "Polar"
             | "Combine"
@@ -313,7 +510,10 @@ struct Picker {
 impl Picker {
     fn choices(&self) -> Vec<(&'static str, &'static str)> {
         let mut list = match (self.mode, self.kind) {
-            (_, Tint) => vec![("UnitColor", "UnitColor")],
+            (_, Tint) => vec![
+                ("UnitColor", "UnitColor"),
+                ("Rgba", "Rgba(1.0, 1.0, 1.0, 1.0)"),
+            ],
             (Mode::Wrap, Number) => MATH.to_vec(),
             (Mode::Wrap, Shape) => WRAP.to_vec(),
             (Mode::Complete, Number) => NUMBERS.to_vec(),
@@ -411,7 +611,7 @@ impl Editor {
             .map_err(|(_, s)| s)
             .and_then(|(text, n)| {
                 let mut doc = lab.doc.clone();
-                doc.roots[lab.side] = lower(&n, false, self.unit_color(lab.side))?;
+                doc.roots[lab.side] = lower(&n, false, self.unit_color(lab.side), false)?;
                 let output = doc.render()?;
                 self.parsed = Some((text, n));
                 lab.program = output.0;
@@ -1222,9 +1422,22 @@ impl Editor {
                         egui::CursorIcon::PointingHand
                     });
                     if kind == Tint && self.picker.is_none() && self.drag.is_none() {
-                        let [r, g, b] = self.unit_color(lab.side);
-                        let color = bevy::color::Color::linear_rgb(r, g, b).to_srgba();
-                        instant_value(&ctx, rect, color.to_hex());
+                        if n.op == "UnitColor" {
+                            let [r, g, b] = self.unit_color(lab.side);
+                            let color = bevy::color::Color::linear_rgb(r, g, b).to_srgba();
+                            instant_value(&ctx, rect, color.to_hex());
+                        } else if n.op == "Rgba" && n.args.len() == 4 {
+                            let ch = |i| {
+                                (evaluate(&self.lib, &n.args[i], lab.clock, 0.).clamp(0., 1.)
+                                    * 255.)
+                                    .round() as u8
+                            };
+                            instant_value(
+                                &ctx,
+                                rect,
+                                format!("#{:02X}{:02X}{:02X}{:02X}", ch(0), ch(1), ch(2), ch(3)),
+                            );
+                        }
                     }
                     if (kind == Number || n.op == "@vector")
                         && self.picker.is_none()
@@ -1640,6 +1853,35 @@ pub fn evaluate(lib: &Library, n: &Node, t: f32, index: f32) -> f32 {
         "Wave" => a(0) + a(1) * (t * a(2)).sin(),
         "Time" => t,
         "abs" => a(0).abs(),
+        "floor" => a(0).floor(),
+        "even" => {
+            if (a(0) as i32) % 2 == 0 {
+                1.
+            } else {
+                0.
+            }
+        }
+        "eq" => {
+            if (a(0) - a(1)).abs() < 0.0001 {
+                1.
+            } else {
+                0.
+            }
+        }
+        "If" => {
+            if a(0) > 0. {
+                a(1)
+            } else {
+                a(2)
+            }
+        }
+        "rand" => {
+            let mut x = ((a(0) + 0.5).floor() as i32) as u32;
+            x = ((x >> 16) ^ x).wrapping_mul(0x45d9f3b);
+            x = ((x >> 16) ^ x).wrapping_mul(0x45d9f3b);
+            x = (x >> 16) ^ x;
+            (x & 0x00ff_ffff) as f32 / 16_777_216.0
+        }
         "max" => a(0).max(a(1)),
         "Sine" => a(0).sin(),
         "Cosine" => a(0).cos(),
@@ -1696,7 +1938,10 @@ fn unit_color_is_only_offered_in_a_color_slot() {
     editor.completion();
     assert_eq!(
         editor.picker.unwrap().choices(),
-        [("UnitColor", "UnitColor")]
+        [
+            ("UnitColor", "UnitColor"),
+            ("Rgba", "Rgba(1.0, 1.0, 1.0, 1.0)"),
+        ]
     );
 }
 
@@ -1731,8 +1976,11 @@ fn fighter_offsets_match_the_original_unit_vectors() {
 
 #[test]
 fn every_import_compiles_before_and_after_formatting() {
+    assert_eq!(VISUALS.len(), 101);
     let mut editor = Editor::new();
     let mut lab = Lab::default();
+    let mut max_values = 0usize;
+    let mut heaviest = VISUALS[0];
     for &visual in VISUALS {
         let mut original = None;
         for auto in [false, true] {
@@ -1751,5 +1999,136 @@ fn every_import_compiles_before_and_after_formatting() {
                 assert_eq!(before, lab.program, "Formatting changed {}", visual.name);
             }
         }
+        if lab.program.values.len() > max_values {
+            max_values = lab.program.values.len();
+            heaviest = visual;
+        }
+    }
+    // Load the heaviest visual on both sides simultaneously to verify shared uniform & visit budgets.
+    let mut both = Lab::default();
+    let mut left = Editor::new();
+    let mut right = Editor::new();
+    both.side = 0;
+    left.load(heaviest);
+    left.update(&mut both);
+    assert!(
+        left.error.is_empty(),
+        "left {}: {}",
+        heaviest.name,
+        left.error
+    );
+    both.side = 1;
+    right.load(heaviest);
+    right.update(&mut both);
+    assert!(
+        right.error.is_empty(),
+        "right {}: {}",
+        heaviest.name,
+        right.error
+    );
+    assert!(
+        both.program.values.len() <= expression::SLOTS,
+        "exceeded {} slots with {} on both sides",
+        expression::SLOTS,
+        heaviest.name
+    );
+}
+
+#[test]
+fn every_import_produces_valid_wgsl() {
+    use bevy::asset::AssetId;
+    use bevy::render::render_resource::DownlevelFlags;
+    use bevy::render::settings::WgpuFeatures;
+    use bevy::shader::{
+        PipelineCacheError, Shader, ShaderCache, ShaderCacheSource, ShaderDefVal, ValidateShader,
+    };
+
+    #[allow(clippy::result_large_err)]
+    fn accept(_: &(), _: ShaderCacheSource, _: &ValidateShader) -> Result<(), PipelineCacheError> {
+        Ok(())
+    }
+
+    let reserves = crate::lab::reserve_forms();
+    let stub = Shader::from_wgsl(
+        "#define_import_path bevy_sprite::mesh2d_vertex_output\nstruct VertexOutput { @location(0) uv: vec2<f32> };",
+        "stub.wgsl",
+    );
+    let stub_id = AssetId::from(bevy::asset::uuid::Uuid::from_u128(1));
+    let defs = [ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 2)];
+    let mut cache = ShaderCache::new(WgpuFeatures::empty(), DownlevelFlags::empty(), accept);
+    cache.set_shader(stub_id, stub);
+
+    let mut editor = Editor::new();
+    let mut lab = Lab::default();
+    for (idx, &visual) in VISUALS.iter().enumerate() {
+        editor.load(visual);
+        editor.update(&mut lab);
+        assert!(editor.error.is_empty(), "{}: {}", visual.name, editor.error);
+        let wgsl = include_str!("../spirit.wgsl")
+            .replace("// LAB_FUNCTIONS", &lab.program.code)
+            .replace("// RESERVE_FUNCTIONS", &reserves);
+        let id = AssetId::from(bevy::asset::uuid::Uuid::from_u128(100 + idx as u128));
+        cache.set_shader(id, Shader::from_wgsl(wgsl, format!("{}.wgsl", visual.name)));
+        cache
+            .get(&(), idx, id, &defs)
+            .unwrap_or_else(|err| panic!("WGSL failed for {}: {err:?}", visual.name));
+    }
+}
+
+#[test]
+fn imported_features_match_2024_semantics() {
+    let lib = vocabulary();
+    let by_name = |name: &str| VISUALS.iter().find(|v| v.name == name).unwrap();
+
+    // Math: Even, If, eq, floor, rand
+    let (_, crusader) = syntax::Text::parse(by_name("Crusader").source.trim(), &lib, &[]).unwrap();
+    let rot = &crusader.args[0].args[0].args[0].args[1];
+    assert_eq!(evaluate(&lib, rot, 0., 0.), 1.0);
+    assert_eq!(evaluate(&lib, rot, 0., 1.), 0.0);
+    assert_eq!(evaluate(&lib, rot, 0., 2.), 1.0);
+
+    let (_, hypnotist) =
+        syntax::Text::parse(by_name("Hypnotist").source.trim(), &lib, &[]).unwrap();
+    let alpha = &hypnotist.args[0].args[0].args[0].args[2];
+    assert_eq!(evaluate(&lib, alpha, 0., 0.), 1.0);
+    assert_eq!(evaluate(&lib, alpha, 0., 1.), 0.1);
+    assert_eq!(evaluate(&lib, alpha, 0., 5.), 0.1);
+
+    // Seeded random: Virus uses distinct seeds for X (Index) and Y (Index + 100),
+    // while Scavenger reuses the same per-copy seed across size, thickness and rotation.
+    let (_, virus) = syntax::Text::parse(by_name("Virus").source.trim(), &lib, &[]).unwrap();
+    let shift = &virus.args[0].args[0];
+    let rx = evaluate(&lib, &shift.args[1], 1.2, 3.0);
+    let ry = evaluate(&lib, &shift.args[2], 1.2, 3.0);
+    assert!(rx.is_finite() && ry.is_finite());
+    assert_ne!(
+        evaluate(&lib, &Node::call("rand", vec![Node::number(3.0)]), 0., 0.),
+        evaluate(&lib, &Node::call("rand", vec![Node::number(103.0)]), 0., 0.),
+    );
+
+    // FBM + Gradient + Curves emit the expected 2024 WGSL helpers.
+    let mut editor = Editor::new();
+    let mut lab = Lab::default();
+    for (name, needle) in [
+        ("Balista", "linear_gradient("),
+        ("Plague_Doctor", "radial_gradient("),
+        ("Addict", "fbm_warp_2024("),
+        ("Addict", "clip_form("),
+        ("Absolver", "fbm_warp_2024("),
+        ("Absolver", "clip_form("),
+        ("Cursed", "original_curve("),
+        ("Hag", "original_curve("),
+        ("Syren", "original_curve("),
+        ("Harbinger", "radial_gradient("),
+        ("Distractor", "paint_rgba("),
+    ] {
+        editor.load(*by_name(name));
+        editor.update(&mut lab);
+        assert!(editor.error.is_empty(), "{name}: {}", editor.error);
+        assert!(
+            lab.program.code.contains(needle),
+            "{name} missing {needle} in:\n{}",
+            lab.program.code
+        );
     }
 }

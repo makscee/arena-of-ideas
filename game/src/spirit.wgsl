@@ -79,6 +79,37 @@ fn outline(shape: Form, thickness: f32) -> Form {
     return part;
 }
 
+fn grad_step(e0: f32, e1: f32, x: f32) -> f32 {
+    let span = e1 - e0;
+    let t = select(
+        clamp((x - e0) / span, 0.0, 1.0),
+        select(0.0, 1.0, x >= e0),
+        abs(span) < 0.00001
+    );
+    return t * t * (3.0 - 2.0 * t);
+}
+
+fn srgb_channel(c: f32) -> f32 {
+    let x = clamp(c, 0.0, 1.0);
+    return select(pow((x + 0.055) / 1.055, 2.4), x / 12.92, x <= 0.04045);
+}
+
+fn even_f(x: f32) -> f32 {
+    return select(0.0, 1.0, (i32(x) % 2) == 0);
+}
+
+fn eq_f(a: f32, b: f32) -> f32 {
+    return select(0.0, 1.0, abs(a - b) < 0.0001);
+}
+
+fn hash_f(seed: f32) -> f32 {
+    var x = bitcast<u32>(i32(floor(seed + 0.5)));
+    x = ((x >> 16u) ^ x) * 0x45d9f3bu;
+    x = ((x >> 16u) ^ x) * 0x45d9f3bu;
+    x = (x >> 16u) ^ x;
+    return f32(x & 0x00ffffffu) / 16777216.0;
+}
+
 // The old circle mesh spans two radii, while rectangles use full side lengths.
 // Preserve the old padding clip, signed thickness and per-copy transparency.
 fn original_ink(shape: Form, thickness: f32, padding: f32, alpha: f32, factor: f32, filled: f32) -> Form {
@@ -89,6 +120,109 @@ fn original_ink(shape: Form, thickness: f32, padding: f32, alpha: f32, factor: f
     let inside = select(abs(d) < width, d < 0.0, filled > 0.5);
     part.coverage = select(0.0, select(glow, 1.0, inside) * clamp(alpha, 0.0, 1.0), d <= padding);
     if filled < 0.5 { part.d = (abs(d) - width) / factor; }
+    return part;
+}
+
+fn paint_rgba(color: vec4<f32>, shape: Form) -> Form {
+    var part = shape;
+    part.tint = clamp(color.rgb, vec3(0.0), vec3(1.0));
+    part.effect.tint = part.tint;
+    if part.coverage >= 0.0 {
+        part.coverage *= clamp(color.a, 0.0, 1.0);
+    }
+    return part;
+}
+
+fn linear_gradient(
+    p: vec2<f32>,
+    shape: Form,
+    x1: f32,
+    y1: f32,
+    x2: f32,
+    y2: f32,
+    p1: f32,
+    p2: f32,
+    c1: vec4<f32>,
+    c2: vec4<f32>,
+    factor: f32,
+) -> Form {
+    let uv = vec2(p.x, -p.y) * factor;
+    let a = vec2(x1, y1);
+    let b = vec2(x2, y2);
+    let ab = b - a;
+    let denom = dot(ab, ab);
+    let raw = select(0.0, clamp(dot(uv - a, ab) / denom, 0.0, 1.0), denom > 0.000001);
+    let t = grad_step(p1, p2, raw);
+    return paint_rgba(mix(c1, c2, t), shape);
+}
+
+fn radial_gradient(
+    p: vec2<f32>,
+    shape: Form,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    p1: f32,
+    p2: f32,
+    c1: vec4<f32>,
+    c2: vec4<f32>,
+    factor: f32,
+) -> Form {
+    let uv = vec2(p.x, -p.y) * factor;
+    let raw = select(1.0, clamp(length(vec2(cx, cy) - uv) / radius, 0.0, 1.0), abs(radius) > 0.000001);
+    let t = grad_step(p1, p2, raw);
+    return paint_rgba(mix(c1, c2, t), shape);
+}
+
+fn clip_form(inside: bool, shape: Form) -> Form {
+    var part = shape;
+    if !inside {
+        part.coverage = 0.0;
+        part.d = 10000.0;
+    }
+    return part;
+}
+
+// 2024 Curve: CubicBezier([0, (0, c), delta + (0, c), delta]) sampled at 30 vertices.
+fn original_curve(
+    p: vec2<f32>,
+    dx: f32,
+    dy: f32,
+    curvature: f32,
+    thickness: f32,
+    aa: f32,
+    alpha: f32,
+) -> Form {
+    let hw = abs(thickness) * 0.05;
+    let delta = vec2(dx, dy);
+    let min_x = min(0.0, dx) - hw - 0.01;
+    let max_x = max(0.0, dx) + hw + 0.01;
+    let arch = 0.75 * curvature;
+    let min_y = min(min(0.0, dy), min(0.0, dy) + arch) - hw - 0.01;
+    let max_y = max(max(0.0, dy), max(0.0, dy) + arch) + hw + 0.01;
+    var part = solid(10000.0);
+    part.coverage = 0.0;
+    if p.x < min_x || p.x > max_x || p.y < min_y || p.y > max_y || hw <= 0.00001 {
+        return part;
+    }
+    var best_sq = 1e9;
+    var prev = vec2(0.0, 0.0);
+    for (var k = 1; k < 30; k += 1) {
+        let u = f32(k) / 30.0;
+        let s = u * u * (3.0 - 2.0 * u);
+        let curr = delta * s + vec2(0.0, 3.0 * u * (1.0 - u) * curvature);
+        let seg = curr - prev;
+        let seg_len_sq = dot(seg, seg);
+        let proj = select(0.0, clamp(dot(p - prev, seg) / seg_len_sq, 0.0, 1.0), seg_len_sq > 1e-8);
+        let diff = p - (prev + seg * proj);
+        best_sq = min(best_sq, dot(diff, diff));
+        prev = curr;
+    }
+    let dist = sqrt(best_sq);
+    let r = dist / hw;
+    let v = grad_step(1.0, 1.0 - clamp(aa, 0.0, 1.0), r);
+    part.d = dist - hw;
+    part.coverage = v * clamp(alpha, 0.0, 1.0);
     return part;
 }
 
@@ -122,11 +256,21 @@ fn rescale(shape: Form, k: f32) -> Form {
 }
 
 fn combine(a: Form, b: Form) -> Form {
+    if a.d > 9000.0 && a.coverage < 0.0 { return b; }
+    if b.d > 9000.0 && b.coverage < 0.0 { return a; }
     var part = a;
     if b.d < a.d { part = b; }
-    // Repeated same-color outlines accumulate their faint inner glows.
+    // Porter-Duff source-over compositing for 2024 alpha-covered layers and copies.
     if a.coverage >= 0.0 && b.coverage >= 0.0 {
-        part.coverage = a.coverage + (1.0 - a.coverage) * b.coverage;
+        let out_a = b.coverage + a.coverage * (1.0 - b.coverage);
+        part.tint = select(
+            part.tint,
+            (b.tint * b.coverage + a.tint * a.coverage * (1.0 - b.coverage)) / max(out_a, 0.00001),
+            out_a > 0.00001
+        );
+        part.effect.tint = part.tint;
+        part.coverage = out_a;
+        part.selected = max(a.selected, b.selected);
     }
     if !part.lit {
         part.effect = a.effect;
@@ -219,6 +363,67 @@ fn noise_field(point: vec2<f32>) -> f32 {
 fn warp(p: vec2<f32>, t: f32, strength: f32, frequency: f32) -> vec2<f32> {
     let q = p*frequency + t*vec2(0.13,-0.24);
     return p + strength*vec2(noise_field(q),noise_field(q+vec2(7.61)));
+}
+
+// 2024 noisy_bevy 0.7.0 simplex FBM (MIT License: Ian McEwan, Stefan Gustavson, Munrocket, Johan Helsing).
+fn permute_3_(x: vec3<f32>) -> vec3<f32> {
+    return (((x * 34.0) + 1.0) * x) % vec3(289.0);
+}
+
+fn simplex_noise_2d(v: vec2<f32>) -> f32 {
+    let C = vec4(
+        0.211324865405187,
+        0.366025403784439,
+        -0.577350269189626,
+        0.024390243902439
+    );
+    var i = floor(v + dot(v, C.yy));
+    let x0 = v - i + dot(i, C.xx);
+    let i1 = select(vec2(0.0, 1.0), vec2(1.0, 0.0), x0.x > x0.y);
+    let x12 = x0.xyxy + C.xxzz - vec4(i1, 0.0, 0.0);
+    i = i % vec2(289.0);
+    let p = permute_3_(permute_3_(i.y + vec3(0.0, i1.y, 1.0)) + i.x + vec3(0.0, i1.x, 1.0));
+    var m = max(0.5 - vec3(dot(x0, x0), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), vec3(0.0));
+    m *= m;
+    m *= m;
+    let x = 2.0 * fract(p * C.www) - 1.0;
+    let h = abs(x) - 0.5;
+    let ox = floor(x + 0.5);
+    let a0 = x - ox;
+    m = m * (1.79284291400159 - 0.85373472095314 * (a0 * a0 + h * h));
+    let g = vec3(a0.x * x0.x + h.x * x0.y, a0.yz * x12.xz + h.yz * x12.yw);
+    return 130.0 * dot(m, g);
+}
+
+fn fbm_simplex_2d(pos: vec2<f32>, octaves: i32, lacunarity: f32, gain: f32) -> f32 {
+    var sum = 0.0;
+    var amplitude = 1.0;
+    var frequency = 1.0;
+    let n = clamp(octaves, 0, 8);
+    for (var i = 0; i < n; i += 1) {
+        sum += simplex_noise_2d(pos * frequency) * amplitude;
+        amplitude *= gain;
+        frequency *= lacunarity;
+    }
+    return sum;
+}
+
+fn fbm_warp_2024(
+    p: vec2<f32>,
+    factor: f32,
+    octaves: f32,
+    lacunarity: f32,
+    gain: f32,
+    strength: f32,
+    ox: f32,
+    oy: f32,
+) -> vec2<f32> {
+    let uv = vec2(p.x, -p.y) * factor;
+    let off = vec2(ox, oy);
+    let oct = i32(floor(octaves + 0.5));
+    let dx = fbm_simplex_2d(uv + off, oct, lacunarity, gain) * strength;
+    let dy = fbm_simplex_2d(uv + off + vec2(123.45), oct, lacunarity, gain) * strength;
+    return p + vec2(dx, -dy) / max(factor, 0.0001);
 }
 
 // LAB_FUNCTIONS

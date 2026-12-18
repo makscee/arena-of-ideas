@@ -1,0 +1,1 @@
+Repeat(Fbm(LinearGradient(Stroke(Disk(0.86 + sin(Time) * 0.1), 3.0, 0.0, 0.6), -1.0, 0.0, 1.0, 0.0, 0.0, 0.55, UnitColor, Rgba(0.1529, 0.1529, 0.1529, 1.0)), 2, 1.0 + Index * 1.0, sin(Time * 1.0), 1.0, Time * 0.3, Time * 0.3), 2)

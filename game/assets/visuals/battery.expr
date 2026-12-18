@@ -1,0 +1,1 @@
+Color(Repeat(Polar(Rotate(Fbm(Stroke(Square(1.0), 1.0, 0.2, 0.5), 1, 1.0, 1.0, sin(Time) * 0.3, Index, Index), 3.1415927 * 0.25), Index * 3.1415927, 0.5), 4), UnitColor)

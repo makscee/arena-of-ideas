@@ -1,0 +1,1 @@
+Repeat(Polar(LinearGradient(Stroke(Disk(0.6), 0.52, 0.2, 1.0), 0.0, 0.0, 0.0, 1.0, 0.0, 0.66, UnitColor, Rgba(0.0, 0.0, 0.0, 0.0)), Index * (3.1415927 * 0.5) + Time, 0.1), 4)

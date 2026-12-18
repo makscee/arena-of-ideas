@@ -1,0 +1,1 @@
+Color(Repeat(Polar(Stroke(Square(0.19), 2.0, 0.0, sin(Time + rand(Index) * 6.2831855)), rand(Index) * 6.2831855, 0.88), 12), UnitColor)

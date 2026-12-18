@@ -296,6 +296,55 @@ pub fn library() -> Library {
         "Original line or fill with mesh clipping.",
         "",
     );
+    define(
+        "Materials",
+        "RgbaPaint",
+        "red:1 green:1 blue:1 alpha:1 part:Disc(80)",
+        "Paint with linear RGBA channels.",
+        "",
+    );
+    define(
+        "Materials",
+        "LinearGrad",
+        "part:Disc(80) x1:0 y1:0 x2:0 y2:1 p1:0 p2:1 r1:1 g1:1 b1:1 a1:1 r2:0 g2:0 b2:0 a2:0 factor:1",
+        "Original 2024 linear gradient fill.",
+        "",
+    );
+    define(
+        "Materials",
+        "RadialGrad",
+        "part:Disc(80) cx:0 cy:0 rad:1 p1:0 p2:1 r1:1 g1:1 b1:1 a1:1 r2:0 g2:0 b2:0 a2:0 factor:1",
+        "Original 2024 radial gradient fill.",
+        "",
+    );
+    define(
+        "Motion",
+        "FbmWarp",
+        "part:Disc(80) factor:1 octaves:2 lacunarity:2 gain:0.5 strength:0.2 ox:0 oy:0",
+        "Original 2024 simplex FBM coordinate warp.",
+        "",
+    );
+    define(
+        "Motion",
+        "ClipDisk",
+        "part:Disc(80) rad:0.5 padding:0",
+        "Clip a warped 2024 circle to its unwarped mesh.",
+        "",
+    );
+    define(
+        "Motion",
+        "ClipRect",
+        "part:Tile(80,80) w:1 h:1 padding:0",
+        "Clip a warped 2024 rectangle to its unwarped mesh.",
+        "",
+    );
+    define(
+        "Shapes",
+        "CurveShape",
+        "dx:2 dy:0 curvature:0.5 thickness:0.5 aa:0.5 alpha:1",
+        "Original 2024 cubic Bezier curve ribbon.",
+        "",
+    );
     for (name, help) in [
         ("Gold", "Paint a warm yellow."),
         ("Mint", "Paint a cool green."),
@@ -335,6 +384,16 @@ pub fn library() -> Library {
         ("Divide", "value:1 divisor:2", "Divide by a nonzero number."),
         ("Negate", "value:1", "Reverse the sign."),
         ("abs", "value:0", "Absolute value."),
+        ("floor", "value:0", "Round down to the nearest integer."),
+        ("even", "value:0", "1 if integer part is even, 0 otherwise."),
+        ("eq", "a:0 b:0", "1 if equal, 0 otherwise."),
+        ("If", "cond:1 then:1 else:0", "Choose between two numbers."),
+        (
+            "rand",
+            "seed:0",
+            "Deterministic pseudo-random value in [0, 1).",
+        ),
+        ("srgb", "value:1", "Convert sRGB channel to linear."),
         ("max", "a:0 b:1", "Larger of two values."),
         ("Sine", "phase:0", "Sine of an angle in radians."),
         ("Cosine", "phase:0", "Cosine of an angle in radians."),

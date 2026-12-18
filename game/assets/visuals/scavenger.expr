@@ -1,0 +1,1 @@
+Color(Repeat(Rotate(Stroke(Square(0.4 + rand(Index + 100.0) * 1.1), 0.8 + rand(Index + 100.0) * 3.0, 0.0, 0.2), Index + sin(Time + rand(Index + 100.0) * 10.0)), 10), UnitColor)

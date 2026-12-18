@@ -1,0 +1,1 @@
+Color(Repeat(Shift(Rotate(Fbm(Fill(Rectangle(0.47, 0.1), 0.2, 1.0), 1, 1.0, 1.0, sin(Time) * 0.3, Index + Time, Index + Time), 3.1415927 * If(even(Index), 1.0, -1.0) * 0.25), Index * 0.26 + -0.64, 0.0), 6), UnitColor)

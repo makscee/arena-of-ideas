@@ -1,0 +1,1 @@
+Color(Repeat(Shift(Stroke(Disk(0.12), 1.0, 0.0, sin(Time * 2.0 + Index)), rand(Index + 100.0) * (sin(Time * (0.4 + Index * 0.1)) * 0.73), sin(Time * 2.0 + Index) * 1.0), 16), UnitColor)

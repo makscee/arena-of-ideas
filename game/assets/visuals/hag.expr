@@ -1,0 +1,1 @@
+Color(Repeat(Shift(Curve(2.0 + (0.0 - sin(Time)) * 0.4, 0.0, (0.5 - Index * 0.14) * sin(Time + Index * 0.1), 0.3, 0.5, 1.0), -1.0 + sin(Time) * 0.2, 0.0), 14), UnitColor)

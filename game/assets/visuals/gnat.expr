@@ -1,0 +1,1 @@
+Repeat(Rotate(LinearGradient(Stroke(Disk(Index * -0.14 + (0.9 + sin(Time) * 0.05)), 1.0, 0.0, 1.0), 0.0, -0.5, 0.0, 0.5, 0.0, 0.8, UnitColor, Rgba(0.0, 0.0, 0.0, 0.0)), Index * 3.1415927 + Time), 4)

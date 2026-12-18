@@ -1,0 +1,1 @@
+Color(Repeat(Shift(Rotate(Stroke(Rectangle(0.5, 1.82), 3.0, 0.0, 0.3), even(Index)), sin(Index * 0.3 + Time) * 0.1, cos(Index * 0.3 + Time) * 0.1), 8), UnitColor)

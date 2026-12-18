@@ -1,0 +1,1 @@
+Combine(Color(Repeat(Polar(Stroke(Disk(0.53), 1.0, 0.0, 1.0), Index * (3.1415927 * 0.5), sin(Time) * 0.21), 4), UnitColor), Polar(RadialGradient(Fill(Disk(1.0), 0.0, 1.0), 0.0, 0.0, 1.0, -0.62, 1.05, UnitColor, Rgba(0.0, 0.0, 0.0, 0.0)), 0.0 * (3.1415927 * 0.5), sin(Time) * 0.21))

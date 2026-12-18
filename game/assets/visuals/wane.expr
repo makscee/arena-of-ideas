@@ -1,0 +1,1 @@
+Color(Repeat(Fbm(Stroke(Disk(0.8), 1.0, 0.1, 0.5), 3, Index * 2.0, 0.2 + sin(Time) * 0.2, 1.0, Time * 0.2, Time * 0.2), 4), UnitColor)
