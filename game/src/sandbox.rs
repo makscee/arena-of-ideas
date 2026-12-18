@@ -178,19 +178,146 @@ pub fn ability(hero: Hero) -> String {
     format!("{trigger} · {target} · {}", hero.effect)
 }
 
-fn tier_one_teams() -> Teams {
+struct Battle {
+    name: &'static str,
+    sides: [&'static [Hero]; 2],
+    seed: u32,
+}
+
+const BATTLES: [Battle; 6] = {
     use tier_one::*;
-    let mut teams = opening();
-    for (team, heroes) in teams.iter_mut().zip([
-        [CURSED, CASTER, FIGHTER, ROT, PREPPER],
-        [HYPNOTIST, SENSOR, APOSTATE, SYREN, PREPPER],
-    ]) {
-        for (unit, hero) in team.iter_mut().zip(heroes) {
-            unit.hero = Some(hero);
-            unit.stats = hero.stats;
-        }
+    [
+        Battle {
+            name: "All heroes",
+            sides: [
+                &[CURSED, CASTER, FIGHTER, ROT, PREPPER],
+                &[HYPNOTIST, SENSOR, APOSTATE, SYREN, PREPPER],
+            ],
+            seed: 0,
+        },
+        Battle {
+            name: "Duel",
+            sides: [&[FIGHTER], &[SENSOR]],
+            seed: 0,
+        },
+        Battle {
+            name: "Shields",
+            sides: [&[SYREN, FIGHTER, APOSTATE], &[APOSTATE, SENSOR, SYREN]],
+            seed: 0,
+        },
+        Battle {
+            name: "Missiles",
+            sides: [&[CURSED, CASTER, PREPPER], &[HYPNOTIST, CASTER, PREPPER]],
+            seed: 0,
+        },
+        Battle {
+            name: "Back line",
+            sides: [&[ROT, PREPPER], &[FIGHTER, CASTER, APOSTATE]],
+            // Rot reaches the middle Caster on the first strike.
+            seed: 512,
+        },
+        Battle {
+            name: "Amnesia",
+            sides: [&[SYREN, HYPNOTIST], &[CURSED, FIGHTER]],
+            seed: 0,
+        },
+    ]
+};
+
+impl Battle {
+    fn counts(&self) -> [usize; 2] {
+        self.sides.map(|s| s.len())
     }
-    teams
+
+    fn teams(&self) -> Teams {
+        let mut teams = opening();
+        for (row, heroes) in teams.iter_mut().zip(self.sides) {
+            // Increasing a team's size must also reveal real heroes.
+            let extras = tier_one::ROSTER.iter().filter(|h| !heroes.contains(h));
+            for (unit, &hero) in row.iter_mut().zip(heroes.iter().chain(extras)) {
+                unit.hero = Some(hero);
+                unit.stats = hero.stats;
+            }
+        }
+        teams
+    }
+
+    fn load(&self, duel: &mut Duel, counts: &mut [usize; 2]) {
+        duel.reset_preview();
+        duel.teams = self.teams();
+        duel.seed = self.seed;
+        *counts = self.counts();
+    }
+
+    fn active(&self, duel: &Duel, counts: [usize; 2]) -> bool {
+        self.counts() == counts && self.seed == duel.seed && self.teams() == duel.teams
+    }
+}
+
+pub fn opening_battle() -> (Duel, crate::field::Lineup) {
+    let mut duel = Duel::default();
+    let mut lineup = crate::field::Lineup::default();
+    BATTLES[0].load(&mut duel, &mut lineup.0);
+    (duel, lineup)
+}
+
+fn adjacent(current: Option<usize>, next: bool) -> usize {
+    let n = BATTLES.len();
+    if next {
+        (current.unwrap_or(n - 1) + 1) % n
+    } else {
+        (current.unwrap_or(0) + n - 1) % n
+    }
+}
+
+fn battle_picker(ui: &mut Ui, current: Option<usize>, width: f32) -> Option<usize> {
+    let mut selected = None;
+    let arrow = 32.;
+    if button(ui, "<", arrow, false) {
+        selected = Some(adjacent(current, false));
+    }
+    let label = current.map_or("Custom", |i| BATTLES[i].name);
+    let response = ui.add_sized(
+        [width - 2. * (arrow + Controls::GAP), Controls::BUTTON],
+        Button::new(
+            RichText::new(label)
+                .color(MINT)
+                .size(if width < 160. { 11. } else { 14. }),
+        )
+        .truncate(),
+    );
+    if width >= 160. {
+        let c = response.rect.right_center() - vec2(12., 0.);
+        ui.painter().add(egui::Shape::line(
+            vec![c + vec2(-3., -1.5), c + vec2(0., 1.5), c + vec2(3., -1.5)],
+            egui::Stroke::new(1.3, MINT),
+        ));
+    }
+    egui::Popup::menu(&response).width(206.).show(|ui| {
+        ui.vertical(|ui| {
+            ui.strong("Play a battle");
+            for (i, battle) in BATTLES.iter().enumerate() {
+                let [left, right] = battle.counts();
+                let title = format!("{}    {}    {left}v{right}", i + 1, battle.name);
+                let teams = battle
+                    .sides
+                    .map(|side| side.iter().map(|h| h.name).collect::<Vec<_>>().join(", "));
+                if ui
+                    .selectable_label(current == Some(i), title)
+                    .on_hover_text(teams.join("\n"))
+                    .clicked()
+                {
+                    selected = Some(i);
+                    ui.close();
+                }
+            }
+        });
+    });
+    response.on_hover_text("Choose teams · keys 1–6 or left and right arrows");
+    if button(ui, ">", arrow, false) {
+        selected = Some(adjacent(current, true));
+    }
+    selected
 }
 
 fn picker(ui: &mut Ui, unit: &mut crate::duel::Unit, form: usize) {
@@ -275,6 +402,24 @@ impl Sandbox {
             }
         }
         let mut replay = keys(egui::Key::Space);
+        let current = BATTLES.iter().position(|b| b.active(d, *counts));
+        let mut play_battle = None;
+        if !self.edit
+            && !t.open
+            && !egui::Popup::is_any_open(ctx)
+            && ctx.input(|i| i.modifiers.is_none())
+        {
+            use egui::Key::*;
+            play_battle = if keys(ArrowRight) {
+                Some(adjacent(current, true))
+            } else if keys(ArrowLeft) {
+                Some(adjacent(current, false))
+            } else {
+                [Num1, Num2, Num3, Num4, Num5, Num6]
+                    .into_iter()
+                    .position(keys)
+            };
+        }
         if self.hidden {
             self.edit = false;
             t.open = false;
@@ -422,7 +567,15 @@ impl Sandbox {
                         );
                     });
                     let mut choice = None;
+                    let has_heroes = d.teams.iter().flatten().any(|unit| unit.hero.is_some());
                     let mut presets = |ui: &mut Ui| {
+                        if has_heroes {
+                            let space = 3. * preset_width + 2. * Controls::GAP;
+                            if let Some(i) = battle_picker(ui, current, space) {
+                                play_battle = Some(i);
+                            }
+                            return;
+                        }
                         for (label, action) in [
                             ("Equal", Action::Equal),
                             ("+1 HP", Action::Boost),
@@ -482,6 +635,11 @@ impl Sandbox {
                     }
                 });
         }
+        if let Some(i) = play_battle {
+            audio.stop_all();
+            BATTLES[i].load(d, counts);
+            replay = true;
+        }
         if replay {
             audio.unlock();
             audio.stop_for_replay();
@@ -503,10 +661,7 @@ impl Sandbox {
         ui.horizontal(|ui| {
             ui.strong(RichText::new("Battle setup").color(MINT).size(16.));
             if ui.button("Reset teams").clicked() {
-                d.teams = opening();
-                d.seed = 0;
-                *counts = [1, 1];
-                d.reset_preview();
+                BATTLES[0].load(d, counts);
                 audio.stop_all();
             }
             if ui.button("Done").clicked() {
@@ -519,12 +674,12 @@ impl Sandbox {
                 let previous = (d.teams, *counts, d.seed);
                 ui.horizontal(|ui| {
                     if ui
-                        .button("Tier 1")
-                        .on_hover_text("Load all nine heroes · 5v5")
+                        .button("Plain duel")
+                        .on_hover_text("Original 1 HP test without abilities")
                         .clicked()
                     {
-                        d.teams = tier_one_teams();
-                        *counts = [5, 5];
+                        d.teams = opening();
+                        *counts = [1, 1];
                         d.seed = 0;
                     }
                     ui.colored_label(POWER, "Power");
@@ -713,7 +868,7 @@ mod tests {
         let mut legacy = serde_json::to_value(&plain).unwrap();
         legacy.as_object_mut().unwrap().remove("seed");
         assert_eq!(Setup::decode(&legacy.to_string()), Some(plain));
-        d.teams = tier_one_teams();
+        d.teams = BATTLES[0].teams();
         d.seed = 512;
         d.teams[0][0].stats.health = 9;
         let setup = Setup::capture(&d, &t, [5, 5]);
@@ -730,7 +885,7 @@ mod tests {
     fn replay_and_seek_agree_on_waves_compaction_and_verdict() {
         let counts = [5, 5];
         let mut d = Duel::default();
-        d.teams = tier_one_teams();
+        d.teams = BATTLES[0].teams();
         let mut t = StrikeTuning::default();
         t.loop_replay = false;
         d.replay_now(counts);
@@ -761,5 +916,54 @@ mod tests {
         }
         assert!(!d.running(&t));
         assert!(!d.title(&t).is_empty());
+    }
+
+    #[test]
+    fn opening_and_every_preset_use_only_real_heroes_even_when_expanded() {
+        let (mut d, mut lineup) = opening_battle();
+        assert_eq!(lineup.0, [5, 5]);
+        assert!(BATTLES[0].active(&d, lineup.0));
+        assert!(!d.played);
+        for (i, battle) in BATTLES.iter().enumerate() {
+            battle.load(&mut d, &mut lineup.0);
+            assert_eq!(BATTLES.iter().position(|b| b.active(&d, lineup.0)), Some(i));
+            assert!(
+                d.teams
+                    .iter()
+                    .flatten()
+                    .all(|u| u.hero.is_some_and(|h| h.stats == u.stats))
+            );
+            let rounds = tier_one::simulate(&d.teams, lineup.0, d.seed);
+            assert!(!rounds.last().unwrap().stalled);
+            assert_eq!(adjacent(Some(adjacent(Some(i), true)), false), i);
+            d.replay_now(lineup.0);
+            d.seek(0.5, &StrikeTuning::default(), lineup.0);
+        }
+        assert_eq!(adjacent(Some(BATTLES.len() - 1), true), 0);
+        assert_eq!(adjacent(Some(0), false), BATTLES.len() - 1);
+    }
+
+    #[test]
+    fn named_battles_demonstrate_their_interactions() {
+        use tier_one::Effect::*;
+        let [all, duel, shields, missiles, back_line, amnesia] =
+            BATTLES.map(|b| tier_one::simulate(&b.teams(), b.counts(), b.seed));
+        assert_eq!(all[0].waves.len(), 2);
+        assert_eq!(duel[0].after()[0][0].status.strength, 1);
+        assert_eq!(duel[0].after()[0][0].status.expose, 1);
+        assert_eq!(shields[0].after()[0][1].status.shield, 1);
+        assert_eq!(shields[1].outcome.damage[0], 1);
+        assert_eq!(missiles[0].waves.len(), 3);
+        assert!(
+            missiles[0].waves[1]
+                .reactions
+                .iter()
+                .any(|r| r.effect == MagicMissile(2))
+        );
+        assert_eq!(back_line[0].after()[1][1].stats().health, 0);
+        assert_eq!(back_line[0].after()[1][0].status.shield, 1);
+        assert!(amnesia.iter().any(|r| r.struck[1][1].status.strength == 1
+            && r.after()[1][1].status.strength == 1
+            && r.waves[0].reactions.iter().any(|r| r.effect == Amnesia(1))));
     }
 }

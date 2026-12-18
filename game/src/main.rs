@@ -39,18 +39,19 @@ fn gallery_shader_handle(index: u16) -> Handle<Shader> {
 
 fn main() {
     let mut app = App::new();
+    let (duel, lineup) = sandbox::opening_battle();
     app.insert_resource(ClearColor(Color::BLACK))
-        .init_resource::<Duel>()
+        .insert_resource(duel)
         .init_resource::<Sandbox>()
         .init_resource::<StrikeTuning>()
         .init_resource::<AudioEngine>()
         .init_resource::<Lab>()
-        .init_resource::<Lineup>()
+        .insert_resource(lineup)
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "Arena of Ideas".into(),
-                    resolution: (960, 600).into(),
+                    resolution: (1280, 760).into(),
                     canvas: Some("#arena".into()),
                     fit_canvas_to_parent: true,
                     ..default()
