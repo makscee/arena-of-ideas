@@ -482,7 +482,7 @@ impl Editor {
         let Some((text, root)) = &self.parsed else {
             return;
         };
-        // F6 again climbs to the enclosing call without moving through punctuation.
+        // Repeating the shortcut climbs to the enclosing call without moving through punctuation.
         let current = self
             .picker
             .as_ref()
@@ -708,15 +708,20 @@ impl Editor {
             ui.checkbox(&mut self.auto, "Auto format");
 
             ui.weak("F6 · Actions")
-                .on_hover_text("F6 or Cmd+. at the caret · R Replace · W Wrap · A Add");
+                .on_hover_text("Cmd+Enter or F6 at the caret · R Replace · W Wrap · A Add");
         });
         self.update(lab);
         let id = ui.id().with(("expression", lab.side));
         let ctx = ui.ctx().clone();
-        if ctx.input(|i| {
-            i.key_pressed(Key::F6) || (i.modifiers.command && i.key_pressed(Key::Period))
-        }) {
-            self.actions_at_caret();
+        // Consume Enter before the picker can accept its first row.
+        let actions = ctx.input_mut(|i| {
+            i.count_and_consume_key(egui::Modifiers::COMMAND, Key::Enter)
+                + i.count_and_consume_key(egui::Modifiers::NONE, Key::F6)
+        });
+        if actions > 0 {
+            for _ in 0..actions {
+                self.actions_at_caret();
+            }
         } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
             self.picker = None;
             self.selection = Some(self.caret..self.caret);

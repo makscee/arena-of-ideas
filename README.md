@@ -76,7 +76,7 @@ muted and watch the recoil, fading stats and next creature moving up.
 
 Click **Visual lab** or press **F4** to open the [expression editor](VISUAL_LAB.md).
 Choose a side and start with Circle, or use Example. Drag numbers to adjust
-the preview. Use **F6** at the caret for actions. **Duel** returns to the
+the preview. Use **Cmd+Enter** or **F6** at the caret for actions. **Duel** returns to the
 battle. Copy your expressions before closing the app.
 
 ## Play in a browser
