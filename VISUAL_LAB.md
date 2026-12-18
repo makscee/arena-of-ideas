@@ -229,3 +229,25 @@ each part independently selectable. Keep flat geometry still and unlit,
 preserve smooth glow through empty space and let a unit have zero or more
 eyes. Check a narrow viewport and a mouse drag across neighbouring numbers.
 Repeat the duel in [the mission walk](DESIGN.md).
+
+## Expression prototype
+
+From Visual lab choose **Expression prototype**. This experiment has a
+separate scratch expression for the current session. **‹ Visual Lab** restores
+the regular drawing. Copy the expression before quitting if you want to keep it.
+
+1. Choose **Circle**, click its name, then **Wrap → Translate**. Wrap the first
+   zero in **sin**, replace its argument with **Time**, and wrap **sin** in
+   **Multiply**. Drag the multiplier horizontally. Shift slows it down and
+   Command speeds it up.
+2. Wrap **Translate** in **Repeat**. Replace the second coordinate with
+   **Index**. Use **Add → Rect** on Repeat. Copies share an orientation and
+   Index starts at zero. One translation unit is 28 drawing points.
+3. **Example** loads the version with a phase offset. Hover over **sin** to
+   inspect the result for each copy. Click its opening parenthesis to fold it.
+   Click the folded name to reopen. Hints and folds give way to plain source
+   during keyboard editing.
+4. Click Circle, type `rc` and press Enter. Rect replaces Circle. Arrow keys
+   navigate suggestions, Escape dismisses them and Tab selects the next
+   numeric literal. Undo returns to earlier drafts. An unfinished expression
+   leaves the last successful drawing on screen.

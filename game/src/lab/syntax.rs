@@ -182,7 +182,9 @@ impl Parser<'_> {
             .iter()
             .find(|(_, s)| s.name == alias(name) && !s.hidden)
             .ok_or_else(|| (start, format!("Unknown name {name}")))?;
-        if matches!(name, "t" | "i") {
+        if matches!(name, "t" | "i")
+            || (spec.inputs.is_empty() && self.peek() != b'(' && self.lib.contains_key("@vector"))
+        {
             return Ok(Tree::new(key, start..end, start..end, vec![]));
         }
         if self.peek() != b'(' {

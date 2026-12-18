@@ -575,3 +575,65 @@ fn shift_press_on_a_number_leaves_native_selection_enabled() {
     v.press(p + vec2(70., 100.), false);
     assert_eq!(v.lab.text().raw, syntax::START);
 }
+
+#[test]
+fn prototype_mouse_then_keyboard() {
+    let mut v = View::default();
+    let original = v.lab.program.clone();
+    v.clicks(&[
+        "Expression prototype",
+        "○ Circle",
+        "Circle",
+        "Wrap",
+        "Translate",
+    ]);
+    assert_eq!(
+        v.lab.prototype.as_ref().unwrap().source(),
+        "Translate(Circle, vec2(0.0, 0.0))"
+    );
+    v.click("Clear");
+    v.click("○ Circle");
+    v.click("Circle");
+    v.frame(vec![Event::Text("rc".into())]);
+    assert_eq!(v.lab.prototype.as_ref().unwrap().source(), "rc");
+    v.frame(vec![Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: default(),
+    }]);
+    assert_eq!(v.lab.prototype.as_ref().unwrap().source(), "Rect");
+    v.click("‹ Visual Lab");
+    assert_eq!(v.lab.program, original);
+}
+
+#[test]
+fn prototype_drag_fold_and_restore() {
+    let mut v = View::default();
+    v.clicks(&["Expression prototype", "Example"]);
+    v.frame(vec![]);
+    let editor = v.lab.prototype.as_ref().unwrap();
+    let old = editor.source().to_owned();
+    let p = editor.points[old.find("2.0").unwrap() + 1];
+    let program = v.lab.program.clone();
+    v.press(p, true);
+    let end = p + vec2(40., 0.);
+    v.frame(vec![Event::PointerMoved(end)]);
+    v.press(end, false);
+    assert_eq!(v.lab.program.code, program.code);
+    assert_ne!(v.lab.program.values, program.values);
+    v.click("Undo");
+    v.frame(vec![]);
+    let editor = v.lab.prototype.as_ref().unwrap();
+    assert_eq!(editor.source(), old);
+    let p = editor.points[old.find("sin(").unwrap() + 3];
+    v.press(p, true);
+    v.press(p, false);
+    let labels = v.frame(vec![]);
+    assert!(
+        labels.iter().any(|(s, _)| s.contains("sin(…)")),
+        "{labels:?}"
+    );
+    assert_eq!(v.lab.prototype.as_ref().unwrap().source(), old);
+}
