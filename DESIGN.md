@@ -424,7 +424,7 @@ original parts map to the rebuild. They still need Maks’s review.
 |---|---|---|---|---|
 | Fighter | After Strike | Self | Strength | Agreed |
 | Prepper | Enemy Death | Self | Vitality | Agreed |
-| Syren | Ally Death | Open | Weakness | Trigger agreed |
+| Syren | Ally Death | Front Enemy | Weakness | Agreed |
 | Sensor | After Strike | Trigger Target | Expose | Candidate |
 | Hypnotist | After Strike | Trigger Target | Amnesia | Candidate |
 | Rot | After Strike | Random Enemy | Decay | Candidate |
@@ -432,11 +432,12 @@ original parts map to the rebuild. They still need Maks’s review.
 | Apostate | Ally Death | Front Ally | Shield | Candidate |
 | Cursed | Death | Caster | Weakness | Candidate |
 
-**Syren.** Originally weakened the opponent before striking. With Ally
-Death, Trigger Target is the fallen ally. If an enemy in the back kills
-an ally with a missile, Caster selects that attacker and Front Enemy
-selects the living enemy at the front. Front Enemy is the only opening
-selector missing from the other eight rows. The target choice is open.
+**Syren** ([games#120](https://github.com/makscee/games/issues/120))
+originally weakened the opponent before striking. In the rebuild, when
+an ally dies, Syren weakens the first living enemy. If a missile from the
+back line kills the ally, the front enemy still takes Weakness. If both
+fronts fall together, Syren targets the next living enemy. If the enemy
+line is empty, the effect has no target.
 
 **Prepper.** The original gave the front ally Vitality at Battle Start,
 scaled by ally count. The new trigger and target replace that opening
