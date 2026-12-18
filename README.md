@@ -16,9 +16,40 @@ cargo run --locked -p arena
 The game waits for **Start**. Close the window to quit.
 The [browser version](#play-in-a-browser) has the same controls.
 
+## Try the nine Tier 1 heroes
+
+On m4, run `arena` from any directory. **Start** plays the full 5v5.
+Click **All heroes** beside Start to pick another battle. The arrows
+on screen or on the keyboard cycle through the presets. Keys **1–6**
+load both teams and start the chosen fight, even during playback.
+Save custom lineups before switching.
+
+| Key | Battle | Watch for |
+| --- | --- | --- |
+| 1 | All heroes · 5v5 | All nine heroes, with a Prepper on each side |
+| 2 | Duel · 1v1 | Fighter gains Strength as Sensor applies Expose |
+| 3 | Shields · 3v3 | Apostate shields Fighter as Syren weakens it |
+| 4 | Missiles · 3v3 | The second Caster retaliates against the first |
+| 5 | Back line · 2v3 | Rot kills the middle Caster with Decay |
+| 6 | Amnesia · 2v2 | Hypnotist strips Fighter’s previous Strength |
+
+In **All heroes**, pause just after the
+first hit. Hypnotist survives on 2 HP, then Caster’s missile finishes it.
+Scrub forward to see Prepper react before the next pair steps up. Each
+wave applies together. Hover while paused to inspect abilities and charges.
+L2 means the second unit in the original left lineup, even after it moves.
+
+In **Edit**, click any unit name to choose a hero and its starting stats.
+**Plain** removes the ability and keeps the current stats. **Reroll**
+changes the random picks. Replay sticks to the same seed. The
+[roster and playtest assumptions](DESIGN.md#tier-1-roster-review)
+cover the current limits.
+
 ## Try one extra HP
 
-1. Start the opening **1v1**. Both have 3 power and 3 health. They hit
+Choose **Edit → Plain duel → Done** to isolate the original strike.
+
+1. Start the plain **1v1**. Both have 3 power and 3 health. They hit
    together and both die. Choose **+1 HP** and **Replay**. Left survives
    on 1. **Swap** exchanges the front pair’s stats. Replay to see Right
    survive instead.
@@ -33,20 +64,6 @@ The [browser version](#play-in-a-browser) has the same controls.
    ½× and normal speed. **Hide** leaves **Show** in the top right.
    H toggles the controls too.
 
-## Try the nine Tier 1 heroes
-
-Choose **Edit → Tier 1 → Done → Start** for a 5v5. Pause just after the
-first hit. Hypnotist survives on 2 HP, then Caster’s missile finishes it.
-Scrub forward to see Prepper react before the next pair steps up. Each
-wave applies together. Hover while paused to inspect abilities and charges.
-L2 means the second unit in the original left lineup, even after it moves.
-
-In **Edit**, click any unit name to choose a hero and its starting stats.
-**Plain** removes the ability and keeps the current stats. **Reroll**
-changes the random picks. Replay sticks to the same seed. The
-[roster and playtest assumptions](DESIGN.md#tier-1-roster-review)
-cover the current limits.
-
 ## Arrange and save teams
 
 Choose a team size at the top or open **Edit** and set each side to 1–5.
@@ -54,7 +71,7 @@ Each list starts with its front. Use **Up** and **Down** to move a creature
 with its stats, and **−** or **+** to set yellow power and red health from
 1 to 9. **Lab** is that side’s editable Visual lab creature. **Duel** in
 the lab returns to the lineup. **Reset teams** restores the starting roster.
-Team size shortcuts keep edits. **Equal** and **+1 HP** set only the front
+Team size shortcuts keep edits. In the plain duel, **Equal** and **+1 HP** set only the front
 pair to 3/3 vs 3/3 or 3/4 vs 3/3. Edits return the fight to its starting
 position. Press **Replay** when ready.
 
@@ -131,8 +148,8 @@ node game/tests/battle.cjs "$CARGO_TARGET_DIR/arena-web/index.html"
 node game/tests/input.cjs "$CARGO_TARGET_DIR/arena-web/index.html"
 ```
 
-The battle test checks the 1v2 setup across a reload, silent scrubbing,
-recovering hidden controls and both impact sounds in an opaque sandbox.
+The battle test checks all six presets, the plain 1v2 setup across a reload,
+silent scrubbing, hidden controls and impact sounds. The input test
 checks the clipboard shortcuts of the host platform in headless Chromium.
 
 For a cold load, disable the browser cache and record a reload with screenshots

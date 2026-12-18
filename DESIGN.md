@@ -16,7 +16,8 @@ and verification.
 
 ## The walk · 2026-12-16
 
-Open the browser preview or start the native app. Fight two creatures with
+Open the browser preview or start the native app. Choose **Edit → Plain duel
+→ Done** for this original test. Fight two creatures with
 3 power and 3 health each. Both strike and both die. Change just one creature's
 health to 4 and replay. It survives on 1. Run both cases on desktop and in a
 cold browser after each stage. Swap sides to check for an accidental first hit.
@@ -452,11 +453,16 @@ Caster trades health for power and remains vulnerable to Decay.
 | Cursed | 2/3 | Death | Caster | Weakness 2 (−2 power) |
 
 **Playable sandbox** ([games#128](https://github.com/makscee/games/issues/128)).
-Choose **Edit → Tier 1 → Done → Start** to test all nine in a 5v5.
+Open on **All heroes** and choose **Start** to test all nine in a 5v5.
+Maks wants to switch between complete battles without assembling teams
+([games#129](https://github.com/makscee/games/issues/129)). Use the
+[battle presets](README.md#try-the-nine-tier-1-heroes) to play a specific
+interaction. Every preset fills even the inactive slots with heroes so
+increasing team size keeps the battle playable.
 Select a unit’s name in Edit to change its hero. The first row is the
 front. Hover a unit to inspect its ability and active charges. Reroll
-changes the seed. Save, import, replay and seeking keep it. The original
-plain duel is still the default and Reset teams restores it.
+changes the seed. Save, import, replay and seeking keep it. **Reset teams**
+restores All heroes. The original **Plain duel** is available in Edit.
 
 Cursed falls to Hypnotist, leaving Hypnotist at 2 HP. In the first wave,
 Cursed weakens Hypnotist, Caster’s missile kills it and the opposing

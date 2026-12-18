@@ -1,0 +1,6 @@
+#!/bin/zsh -f
+# Follow the m4 symlink and launch the current checkout from any directory.
+set -eu
+cd "${0:A:h:h}"
+export CARGO_TARGET_DIR="$PWD/target"
+exec cargo run --quiet --locked -p arena -- "$@"

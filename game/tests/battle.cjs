@@ -48,6 +48,9 @@ async function battle(browser) {
     });
   };
   await load();
+  await click(220, 26); // Edit
+  await click(704, 42); // Plain duel
+  await click(878, 20); // Done
   await click(77, 26); // 1v2
   await click(330, 571); // +1 HP
   await click(220, 26); // Edit
@@ -59,13 +62,13 @@ async function battle(browser) {
   assert.equal(setup.tuning.weight, 1.45);
   assert.equal(setup.tuning.loop_replay, true);
   await click(808, 18); // Reset teams
-  await click(893, 261); // Load
+  await click(893, 508); // Load from the full team view
   await click(830, 292);
   assert.equal(await copyCode(), code);
 
   await load();
   await click(220, 26);
-  await click(766, 312);
+  await click(766, 558);
   await page.evaluate(value => {
     const data = new DataTransfer();
     data.setData('text/plain', value);
@@ -74,7 +77,7 @@ async function battle(browser) {
     }));
   }, code);
   await settle();
-  await click(892, 312); // Import
+  await click(892, 558); // Import
   await click(830, 292);
   assert.equal(await copyCode(), code);
   await click(878, 20); // Done
@@ -92,7 +95,6 @@ async function battle(browser) {
 
   await load();
   await click(220, 26); // Edit
-  await click(704, 42); // Tier 1
   await click(830, 508); // Save with both teams expanded
   const preset = JSON.parse(await copyCode(558));
   assert.deepEqual(preset.counts, [5, 5]);
@@ -101,13 +103,13 @@ async function battle(browser) {
   assert.equal(preset.teams[1][0].hero, 'Hypnotist');
   await click(707, 117); // Pick a different front
   await click(726, 163); // Fighter
-  await click(870, 42); // Reroll
+  await click(892, 42); // Reroll
   await click(830, 508);
   const changed = JSON.parse(await copyCode(558));
   assert.equal(changed.teams[0][0].hero, 'Fighter');
   assert.deepEqual(changed.teams[0][0].stats, { power: 2, health: 5 });
   assert.notEqual(changed.seed, preset.seed);
-  await click(704, 42); // Restore the opening chain
+  await click(808, 18); // Restore the opening chain
   await click(878, 20);
   await click(482, 571);
   await waitForCue('step_up');
@@ -117,6 +119,29 @@ async function battle(browser) {
   ]);
   assert.deepEqual(errors, []);
   console.log('Tier 1 preset, hero picker, reroll and reaction playback passed.');
+
+  const switchBattle = async change => {
+    const before = (await cues()).filter(cue => cue === 'windup').length;
+    await change();
+    await settle();
+    assert.equal((await cues()).filter(cue => cue === 'windup').length, before + 1);
+  };
+  await switchBattle(() => click(408, 570)); // Next, from 5v5 into Duel
+  await switchBattle(() => click(251, 570)); // Previous
+  await switchBattle(() => page.keyboard.press('ArrowLeft')); // Wrap to Amnesia
+  await switchBattle(() => page.keyboard.press('ArrowRight'));
+  for (const key of ['2', '3', '4', '6', '1', '5']) {
+    await switchBattle(() => page.keyboard.press(key));
+  }
+  await click(220, 26); // Inspect Back line
+  await click(830, 354);
+  const backLine = JSON.parse(await copyCode(404));
+  assert.deepEqual(backLine.counts, [2, 3]);
+  assert.equal(backLine.teams[0][0].hero, 'Rot');
+  assert.equal(backLine.teams[1][1].hero, 'Caster');
+  assert.ok(backLine.teams.flat().every(u => u.hero));
+  assert.deepEqual(errors, []);
+  console.log('All six battles, previous and next, shortcuts and reserve heroes passed.');
 }
 
 (async () => {
