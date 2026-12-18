@@ -234,7 +234,21 @@ one from both parents. Take one remaining component from each parent.
 That gives six choices before accounting for identical parts. A player
 cannot take both single components from the same parent.
 
-For example, in 1.8.2 (`aaa319acf`), at level one Vixen applied 2 Weakness
+**Targeting** ([games#104](https://github.com/makscee/games/issues/104)).
+Every hero supplies three meaningful, independently interchangeable parts.
+The trigger determines when to act. The target selector alone chooses who
+is affected. The effect determines what happens to those targets. Self is
+a real selector. An empty target slot or an effect that picks its own
+recipients breaks this rule.
+
+Check the hero and the house ability it calls. Swap the selector while
+holding the trigger and effect fixed. In 1.8.2 Battle Mage chose three
+random enemies independently inside the effect. Adding a selector for two
+enemies could run all three rolls twice. Inciter’s Betray chose the last
+attacker’s neighbors inside the ability. Both need review. For summons,
+the selector also controls [side and placement](#summons).
+
+**Fusion example.** In 1.8.2 (`aaa319acf`), at level one Vixen applied 2 Weakness
 to two random enemies and Hag applied 1 to all enemies. Combining their
 triggers lets the player take Hag’s reach and Vixen’s stronger effect.
 A tradeoff visible on separate heroes can disappear in fusion. Check what
