@@ -258,8 +258,9 @@ who receives the effect before fusing.
 | Damage Dealt | Victim | Self |
 | Status Received | Self | Status source |
 
-These mappings are agreed. Which events enter the selectable trigger pool
-remains open and subject to the [trigger comparison](#strike-and-triggers).
+These mappings are agreed. See the [Tier 1 pool](#tier-1-pool) for the
+opening selection. Later additions still need the
+[trigger comparison](#strike-and-triggers).
 Killer is now the meaning of Caster on either death event. Remove Killer
 from lists of separate fusion components.
 
@@ -296,7 +297,7 @@ Front Enemy and Last Enemy alone cannot reach it while both ends hold.
 
 In 1.8.2, Rot’s Random Enemy could pick any one enemy. Vixen picked up to
 two distinct enemies. Only the single-target version fits the Tier 1
-limit. Which floor introduces each random selector remains open.
+limit. Random Enemy is available from Tier 1.
 
 **Stat-based targeting** ([games#115](https://github.com/makscee/games/issues/115))
 belongs in later tiers. Even a selector that picks just one unit by a
@@ -366,17 +367,32 @@ Growing the shared tower lets players climb farther. It never makes a tier
 available on an earlier floor. Review each new tier alongside the earlier
 components it can combine with. The old rarity labels do not assign tiers.
 
-**Tier 1** ([games#107](https://github.com/makscee/games/issues/107)).
+### Tier 1 pool
+
+**Agreed** ([games#116](https://github.com/makscee/games/issues/116)).
+
+- **Triggers** — After Strike, Death, Ally Death.
+- **Targets** — Self, Trigger Target, Caster, Front Ally, Front Enemy, Random Enemy.
+
+These give 18 pairings before choosing an effect. Some point to the same
+unit in a particular situation. For example, After Strike with Trigger
+Target keeps the opponent just struck. Front Enemy can reach the next
+living opponent if the first one fell. Keep both choices through fusion.
+
+**Single targets** ([games#107](https://github.com/makscee/games/issues/107)).
 Each unfused hero affects at most one target per activation. Keep the
 opening varied through trigger choices, who gets targeted and what the
 effect does. Check that the opening offers different plans on its own.
-Reserve some strategies for later tiers. The exact trigger mix and which
-strategies arrive later remain open.
+Leave summon, damage and status reactions, last-position targeting,
+multi-target selectors and stat-based targeting for later tiers. Hero
+assignments, effects and numbers remain open.
 
 Review the maximum reach of a selector. Vixen’s two random enemies and
 Sanctifier’s adjacent allies can each reach two units, even if a particular
 formation gives them only one. Neither original selector fits Tier 1.
 The existing fusion rule still allows a player to combine two selectors.
+
+### Tier progression
 
 **Provisional** — explore five tiers.
 
