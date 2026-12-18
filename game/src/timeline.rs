@@ -1,0 +1,2048 @@
+//! Per-unit, beat-driven, deterministic seekable battle choreography timeline.
+//! Compiles pure combat `Round`s + `StrikeSpec` + `BattleConfig` into explicit
+//! named beats, per-unit animation tracks (for both fronts and reserves),
+//! ability curves, rich text events, and edge-triggered audio cues.
+use crate::{
+    director::{
+        BattleConfig, COLOR_AMNESIA, COLOR_DECAY, COLOR_EXPOSE, COLOR_SHIELD, COLOR_STRENGTH,
+        COLOR_VITALITY, COLOR_WEAKNESS, effect_srgb,
+    },
+    duel::{CAPACITY, Teams},
+    tier_one::{self, Board, Effect, Round, Slot, Status, Trigger},
+};
+use serde::{Deserialize, Serialize};
+use std::f32::consts::PI;
+
+pub const HOME: f32 = 2.15;
+pub const ROUND_INTERVAL: f32 = 0.42;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Ease {
+    Linear,
+    QuadIn,
+    CubicIn,
+    ExpoIn,
+    BackIn,
+    QuadOut,
+    CubicOut,
+    ExpoOut,
+    BackOut,
+    CubicInOut,
+    QuartOut,
+}
+
+impl Ease {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Linear => "Linear",
+            Self::QuadIn => "Quad in",
+            Self::CubicIn => "Cubic in",
+            Self::ExpoIn => "Expo in",
+            Self::BackIn => "Back in",
+            Self::QuadOut => "Quad out",
+            Self::CubicOut => "Cubic out",
+            Self::ExpoOut => "Expo out",
+            Self::BackOut => "Back out",
+            Self::CubicInOut => "Smooth",
+            Self::QuartOut => "Quart out",
+        }
+    }
+
+    pub fn sample(self, t: f32) -> f32 {
+        let t = t.clamp(0.0, 1.0);
+        if t <= 0.0 {
+            return 0.0;
+        }
+        if t >= 1.0 {
+            return 1.0;
+        }
+        match self {
+            Self::Linear => t,
+            Self::QuartOut => 1.0 - (1.0 - t).powi(4),
+            Self::QuadIn => t * t,
+            Self::CubicIn => t * t * t,
+            Self::ExpoIn => 2.0_f32.powf(10.0 * (t - 1.0)),
+            Self::BackIn => {
+                const C1: f32 = 1.4;
+                const C3: f32 = C1 + 1.0;
+                C3 * t * t * t - C1 * t * t
+            }
+            Self::QuadOut => 1.0 - (1.0 - t) * (1.0 - t),
+            Self::CubicOut => 1.0 - (1.0 - t).powi(3),
+            Self::ExpoOut => 1.0 - 2.0_f32.powf(-10.0 * t),
+            Self::BackOut => {
+                const C1: f32 = 1.35;
+                const C3: f32 = C1 + 1.0;
+                1.0 + C3 * (t - 1.0).powi(3) + C1 * (t - 1.0).powi(2)
+            }
+            Self::CubicInOut => {
+                if t < 0.5 {
+                    4.0 * t * t * t
+                } else {
+                    1.0 - (-2.0 * t + 2.0).powi(3) * 0.5
+                }
+            }
+        }
+    }
+}
+
+/// Pure strike timing parameters decoupled from Bevy resources.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StrikeSpec {
+    pub weight: f32,
+    pub anticipation: f32,
+    pub lunge: f32,
+    pub hitstop: f32,
+    pub recoil: f32,
+    pub death: f32,
+    pub advance: f32,
+    pub lunge_ease: Ease,
+    pub recoil_ease: Ease,
+    pub advance_ease: Ease,
+}
+
+impl Default for StrikeSpec {
+    fn default() -> Self {
+        Self {
+            weight: 1.45,
+            anticipation: 0.30,
+            lunge: 0.12,
+            hitstop: 0.20,
+            recoil: 0.10,
+            death: 0.50,
+            advance: 0.10,
+            lunge_ease: Ease::ExpoIn,
+            recoil_ease: Ease::ExpoOut,
+            advance_ease: Ease::CubicInOut,
+        }
+    }
+}
+
+impl StrikeSpec {
+    pub fn contact_time(&self) -> f32 {
+        self.anticipation + self.lunge.max(0.01)
+    }
+
+    pub fn hitstop_end(&self) -> f32 {
+        self.contact_time() + self.hitstop.max(0.0)
+    }
+
+    pub fn pullback(&self) -> f32 {
+        (0.42 + 0.16 * self.weight.clamp(0.3, 2.2)).min(0.72)
+    }
+
+    pub fn is_2024(&self) -> bool {
+        self.anticipation <= 0.0001
+    }
+
+    pub fn post_duration(&self, fell: [bool; 2]) -> f32 {
+        let any_fell = fell[0] || fell[1];
+        let any_survived = !fell[0] || !fell[1];
+        match (any_survived, any_fell) {
+            (true, true) => self.recoil.max(self.death),
+            (false, true) => self.death,
+            (true, false) => self.recoil,
+            (false, false) => 0.1,
+        }
+        .max(0.05)
+    }
+
+    pub fn post_length(&self, fell: [bool; 2], stepped_up: [bool; 2]) -> f32 {
+        let dur = self.post_duration(fell);
+        if stepped_up.contains(&true) {
+            dur.max(self.death * 0.75 + self.advance)
+        } else {
+            dur
+        }
+    }
+}
+
+/// Death clip loaded from `game/assets/animations/death.json`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeathTrack {
+    from: f32,
+    to: f32,
+    #[serde(default)]
+    start: f32,
+    #[serde(default = "default_one")]
+    duration: f32,
+    #[serde(default = "default_curve")]
+    ease: DeathCurve,
+}
+
+#[derive(Deserialize)]
+enum DeathBinding {
+    Recoil,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum DeathCurve {
+    Fixed(Ease),
+    Tuned(DeathBinding),
+}
+
+fn default_one() -> f32 {
+    1.0
+}
+fn default_curve() -> DeathCurve {
+    DeathCurve::Fixed(Ease::Linear)
+}
+
+impl DeathTrack {
+    fn sample(&self, time: f32, recoil: Ease) -> f32 {
+        let ease = match self.ease {
+            DeathCurve::Fixed(e) => e,
+            DeathCurve::Tuned(DeathBinding::Recoil) => recoil,
+        };
+        let u = (time - self.start) / self.duration;
+        self.from + (self.to - self.from) * ease.sample(u)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeathClip {
+    recoil: DeathTrack,
+    scale: DeathTrack,
+    dissolve: DeathTrack,
+    alpha: DeathTrack,
+    stat_alpha: DeathTrack,
+    stretch_x: DeathTrack,
+    stretch_y: DeathTrack,
+    rotation: DeathTrack,
+    hide_at: f32,
+}
+
+static DEATH_CLIP: std::sync::LazyLock<DeathClip> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("../assets/animations/death.json"))
+        .expect("invalid built-in death.json")
+});
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum BeatKind {
+    StrikeWindup,
+    StrikeContact,
+    StrikeRecoil,
+    WaveCast { wave: usize },
+    WaveFlight { wave: usize },
+    WaveImpact { wave: usize },
+    DeathDissolve,
+    StepUp,
+    Interval,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Beat {
+    pub index: usize,
+    pub round: usize,
+    pub kind: BeatKind,
+    pub label: String,
+    pub start: f32,
+    pub end: f32,
+    pub focus: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum TimelineCue {
+    Windup,
+    Impact { survived: bool },
+    Pain,
+    StatusAdd,
+    StatusRemove,
+    Death { double: bool },
+    Survive,
+    StepUp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum CurveStyle {
+    StrikeDamage,
+    Missile,
+    Status,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct ScheduledCurve {
+    pub round: usize,
+    pub wave: Option<usize>,
+    pub style: CurveStyle,
+    pub from: Slot,
+    pub to: Slot,
+    pub color: [u8; 3],
+    pub launch_t: f32,
+    pub impact_t: f32,
+    pub end_t: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct ActiveCurve {
+    pub style: CurveStyle,
+    pub from: Slot,
+    pub to: Slot,
+    pub color: [u8; 3],
+    pub arch: f32,
+    /// `0..=1` along Bezier where the ribbon starts.
+    pub tail_u: f32,
+    /// `0..=1` along Bezier where the ribbon head reaches.
+    pub head_u: f32,
+    pub width: f32,
+    pub alpha: f32,
+    pub aa: f32,
+    pub core_width: f32,
+    pub core_alpha: f32,
+    pub core_aa: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub enum TextKind {
+    UseAbility {
+        name: &'static str,
+        color: [u8; 3],
+    },
+    Damage {
+        amount: u16,
+    },
+    StatusDelta {
+        name: &'static str,
+        delta: i32,
+        total: u16,
+        color: [u8; 3],
+    },
+    AmnesiaClear {
+        stripped: u16,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ScheduledText {
+    pub slot: Slot,
+    pub spawn_t: f32,
+    pub kind: TextKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ActiveText {
+    pub slot: Slot,
+    pub spawn_t: f32,
+    pub age: f32,
+    pub kind: TextKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct UnitDeath {
+    slot: Slot,
+    /// Moment HP first dropped to 0 (if different from dissolve_start, unit holds dying breath).
+    fatal_t: f32,
+    dissolve_start: f32,
+    dissolve_end: f32,
+    /// For front-line strike deaths, recoil outward from this start distance (1.0 or HOME).
+    front_start: Option<f32>,
+    /// Rank the unit occupied while dissolving.
+    rank: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RankSlide {
+    slot: Slot,
+    start_t: f32,
+    end_t: f32,
+    from_rank: f32,
+    to_rank: f32,
+    hop: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct UnitPulse {
+    slot: Slot,
+    start_t: f32,
+    end_t: f32,
+    color: [u8; 3],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct UnitStatPunch {
+    slot: Slot,
+    start_t: f32,
+    duration: f32,
+    is_hp: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct BoardTransition {
+    t: f32,
+    round: usize,
+    wave: Option<usize>,
+    board: Board,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct StrikeWindow {
+    round: usize,
+    front: [usize; 2],
+    start_t: f32,
+    contact_t: f32,
+    hitstop_end: f32,
+    recoil_end: f32,
+    /// True if this round has zero waves (preserves exact plain-duel feel).
+    plain_duel: bool,
+    fell_on_strike: [bool; 2],
+    survived_on_1_hp: [bool; 2],
+    /// Rank-0 recoil distance after hitstop in plain duel.
+    post_end: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UnitSample {
+    pub slot: Slot,
+    pub visible: bool,
+    pub alive: bool,
+    pub rank: f32,
+    /// When `Some(d)`, unit is a front striker positioned at `d` contact radii from center.
+    pub front_distance: Option<f32>,
+    pub hop: f32,
+    pub scale: f32,
+    pub stretch: [f32; 2],
+    pub rotation: f32,
+    pub lunge_trail: f32,
+    pub flash: f32,
+    /// `0.0` inactive, `(0..=1]` progress of 2024 expanding white pain halo.
+    pub pain_flash: f32,
+    /// `0.0` inactive, `(0..=1]` progress of 2024 expanding colored buff ring.
+    pub buff_ring: f32,
+    /// `0..=1` intensity of colored cast-announcement rim glow.
+    pub cast_glow: f32,
+    pub accent_color: [u8; 3],
+    pub dissolve: f32,
+    pub survive_pulse: f32,
+    pub alpha: f32,
+    pub stat_alpha: f32,
+    pub hp_punch: f32,
+    pub pwr_punch: f32,
+    pub jitter_y: f32,
+    pub state: tier_one::State,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StrikeImpactSample {
+    pub active: bool,
+    pub flash_progress: f32,
+    pub in_hitstop: bool,
+    pub weight: f32,
+    pub shake_y: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct BattleTimeline {
+    pub counts: [usize; 2],
+    pub total: f32,
+    pub strike: StrikeSpec,
+    pub cfg: BattleConfig,
+    pub beats: Vec<Beat>,
+    pub curves: Vec<ScheduledCurve>,
+    pub texts: Vec<ScheduledText>,
+    pub cues: Vec<(f32, TimelineCue)>,
+    strikes: Vec<StrikeWindow>,
+    deaths: Vec<UnitDeath>,
+    slides: Vec<RankSlide>,
+    pains: Vec<UnitPulse>,
+    buffs: Vec<UnitPulse>,
+    casts: Vec<UnitPulse>,
+    punches: Vec<UnitStatPunch>,
+    boards: Vec<BoardTransition>,
+    initial_board: Board,
+    stalled: bool,
+    final_board: Board,
+}
+
+fn living_ranks(board: &Board, counts: [usize; 2]) -> [[Option<usize>; CAPACITY]; 2] {
+    let mut out = [[None; CAPACITY]; 2];
+    for side in 0..2 {
+        let mut r = 0;
+        for slot in 0..counts[side] {
+            if board[side][slot].stats().health > 0 {
+                out[side][slot] = Some(r);
+                r += 1;
+            }
+        }
+    }
+    out
+}
+
+fn has_death_reaction(teams: &Teams, wave: &tier_one::Wave, slot: Slot) -> bool {
+    let is_death_hero = teams[slot.0][slot.1]
+        .hero
+        .is_some_and(|h| h.trigger == Trigger::Death);
+    is_death_hero && wave.reactions.iter().any(|r| r.owner == slot)
+}
+
+fn status_entries(status: Status) -> [(&'static str, u16, [u8; 3]); 6] {
+    [
+        ("Strength", status.strength, COLOR_STRENGTH),
+        ("Weakness", status.weakness, COLOR_WEAKNESS),
+        ("Vitality", status.vitality, COLOR_VITALITY),
+        ("Decay", status.decay, COLOR_DECAY),
+        ("Shield", status.shield, COLOR_SHIELD),
+        ("Expose", status.expose, COLOR_EXPOSE),
+    ]
+}
+
+fn push_beat(
+    beats: &mut Vec<Beat>,
+    round: usize,
+    kind: BeatKind,
+    label: impl Into<String>,
+    start: f32,
+    end: f32,
+    focus_frac: f32,
+) {
+    if end <= start + 1e-5 {
+        return;
+    }
+    let index = beats.len();
+    beats.push(Beat {
+        index,
+        round,
+        kind,
+        label: label.into(),
+        start,
+        end,
+        focus: start + (end - start) * focus_frac.clamp(0.0, 1.0),
+    });
+}
+
+impl BattleTimeline {
+    pub fn compile(
+        teams: &Teams,
+        counts: [usize; 2],
+        rounds: &[Round],
+        strike: StrikeSpec,
+        cfg: BattleConfig,
+    ) -> Self {
+        let mut beats = Vec::new();
+        let mut curves = Vec::new();
+        let mut texts = Vec::new();
+        let mut cues = Vec::new();
+        let mut strikes = Vec::new();
+        let mut deaths: Vec<UnitDeath> = Vec::new();
+        let mut slides: Vec<RankSlide> = Vec::new();
+        let mut pains = Vec::new();
+        let mut buffs = Vec::new();
+        let mut casts = Vec::new();
+        let mut punches = Vec::new();
+        let mut boards = Vec::new();
+
+        let initial_board = rounds.first().map_or_else(Board::default, |r| r.before);
+        let final_board = rounds.last().map_or(initial_board, |r| *r.after());
+        let stalled = rounds.last().is_some_and(|r| r.stalled);
+
+        // Track each slot's current visual rank across rounds.
+        let mut current_ranks = living_ranks(&initial_board, counts);
+        // Track slots that have already been scheduled for death dissolve.
+        let mut dissolved = [[false; CAPACITY]; 2];
+        // Track slots that dropped to 0 HP (awaiting dissolve).
+        let mut fatal_at: [[Option<f32>; CAPACITY]; 2] = [[None; CAPACITY]; 2];
+
+        let mut cursor = 0.0_f32;
+
+        for (r_idx, round) in rounds.iter().enumerate() {
+            let start_t = cursor;
+            boards.push(BoardTransition {
+                t: start_t,
+                round: r_idx,
+                wave: None,
+                board: round.before,
+            });
+            cues.push((start_t, TimelineCue::Windup));
+
+            let contact_t = start_t + strike.contact_time();
+            let hitstop_end = start_t + strike.hitstop_end();
+
+            push_beat(
+                &mut beats,
+                r_idx,
+                BeatKind::StrikeWindup,
+                format!("R{} · Strike windup", r_idx + 1),
+                start_t,
+                contact_t,
+                0.70,
+            );
+            if strike.hitstop > 0.001 {
+                push_beat(
+                    &mut beats,
+                    r_idx,
+                    BeatKind::StrikeContact,
+                    format!("R{} · Strike impact", r_idx + 1),
+                    contact_t,
+                    hitstop_end,
+                    0.35,
+                );
+            }
+
+            // Contact updates board to `round.struck` simultaneously.
+            boards.push(BoardTransition {
+                t: contact_t,
+                round: r_idx,
+                wave: None,
+                board: round.struck,
+            });
+
+            let fell_on_strike =
+                [0, 1].map(|s| round.struck[s][round.front[s]].stats().health == 0);
+            let survived_on_1_hp = [0, 1].map(|s| {
+                !fell_on_strike[s] && round.struck[s][round.front[s]].stats().health == 1
+            });
+
+            cues.push((
+                contact_t,
+                TimelineCue::Impact {
+                    survived: fell_on_strike.contains(&false),
+                },
+            ));
+            if strike.is_2024() && round.outcome.damage != [0, 0] {
+                cues.push((contact_t, TimelineCue::Pain));
+            }
+
+            for side in 0..2 {
+                let target = Slot(side, round.front[side]);
+                let attacker = Slot(1 - side, round.front[1 - side]);
+                let dmg = round.outcome.damage[side];
+                texts.push(ScheduledText {
+                    slot: target,
+                    spawn_t: contact_t,
+                    kind: TextKind::Damage { amount: dmg },
+                });
+                punches.push(UnitStatPunch {
+                    slot: target,
+                    start_t: contact_t,
+                    duration: 0.26,
+                    is_hp: true,
+                });
+                if dmg > 0 {
+                    // Only fire 2024 damage slash & white pain disc in 2024 strike mode
+                    // so Heavy mode's clash blade + shockwaves never pile into grey soup.
+                    if strike.is_2024() {
+                        curves.push(ScheduledCurve {
+                            round: r_idx,
+                            wave: None,
+                            style: CurveStyle::StrikeDamage,
+                            from: attacker,
+                            to: target,
+                            color: [255, 255, 255],
+                            launch_t: contact_t,
+                            impact_t: contact_t,
+                            end_t: contact_t + cfg.curves.damage_duration,
+                        });
+                        pains.push(UnitPulse {
+                            slot: target,
+                            start_t: contact_t,
+                            end_t: contact_t + cfg.units.pain_duration,
+                            color: [255, 255, 255],
+                        });
+                    }
+                }
+                if fell_on_strike[side] {
+                    fatal_at[side][round.front[side]] = Some(contact_t);
+                }
+            }
+
+            if round.waves.is_empty() {
+                // Plain duel / zero-wave round: preserve exact accepted opening strike timings!
+                let post_len = strike.post_length(fell_on_strike, round.outcome.stepped_up);
+                let post_end = hitstop_end + post_len;
+
+                strikes.push(StrikeWindow {
+                    round: r_idx,
+                    front: round.front,
+                    start_t,
+                    contact_t,
+                    hitstop_end,
+                    recoil_end: hitstop_end + strike.recoil,
+                    plain_duel: true,
+                    fell_on_strike,
+                    survived_on_1_hp,
+                    post_end,
+                });
+
+                let any_fell = fell_on_strike.contains(&true);
+                if any_fell {
+                    cues.push((
+                        hitstop_end,
+                        TimelineCue::Death {
+                            double: fell_on_strike == [true, true],
+                        },
+                    ));
+                    for side in 0..2 {
+                        if fell_on_strike[side] {
+                            let s = Slot(side, round.front[side]);
+                            dissolved[side][s.1] = true;
+                            deaths.push(UnitDeath {
+                                slot: s,
+                                fatal_t: contact_t,
+                                dissolve_start: hitstop_end,
+                                dissolve_end: hitstop_end + strike.death,
+                                front_start: Some(1.0),
+                                rank: 0.0,
+                            });
+                        }
+                    }
+                    push_beat(
+                        &mut beats,
+                        r_idx,
+                        BeatKind::DeathDissolve,
+                        format!("R{} · Death", r_idx + 1),
+                        hitstop_end,
+                        (hitstop_end + strike.death).min(post_end),
+                        0.45,
+                    );
+                } else {
+                    push_beat(
+                        &mut beats,
+                        r_idx,
+                        BeatKind::StrikeRecoil,
+                        format!("R{} · Recoil", r_idx + 1),
+                        hitstop_end,
+                        post_end,
+                        0.50,
+                    );
+                }
+
+                if fell_on_strike[0] != fell_on_strike[1] {
+                    cues.push((hitstop_end + 0.62 * strike.recoil, TimelineCue::Survive));
+                }
+
+                // Reserves slide forward at 0.75 * death in plain duel.
+                if round.outcome.stepped_up.contains(&true) {
+                    let step_start = hitstop_end + 0.75 * strike.death;
+                    let step_end = step_start + strike.advance;
+                    cues.push((step_start, TimelineCue::StepUp));
+                    let next_ranks = living_ranks(round.after(), counts);
+                    for side in 0..2 {
+                        for slot in 0..counts[side] {
+                            if let (Some(from_r), Some(to_r)) =
+                                (current_ranks[side][slot], next_ranks[side][slot])
+                                && from_r != to_r
+                            {
+                                slides.push(RankSlide {
+                                    slot: Slot(side, slot),
+                                    start_t: step_start,
+                                    end_t: step_end,
+                                    from_rank: from_r as f32,
+                                    to_rank: to_r as f32,
+                                    hop: true,
+                                });
+                            }
+                        }
+                    }
+                    current_ranks = next_ranks;
+                    push_beat(
+                        &mut beats,
+                        r_idx,
+                        BeatKind::StepUp,
+                        format!("R{} · Step up", r_idx + 1),
+                        step_start,
+                        step_end,
+                        0.50,
+                    );
+                }
+
+                cursor = post_end;
+            } else {
+                // Multi-wave reaction round!
+                // 1. Cleanly return front pair to HOME slots after hitstop.
+                let recoil_dur = cfg.wave.recoil_before_waves;
+                let recoil_end = hitstop_end + recoil_dur;
+
+                strikes.push(StrikeWindow {
+                    round: r_idx,
+                    front: round.front,
+                    start_t,
+                    contact_t,
+                    hitstop_end,
+                    recoil_end,
+                    plain_duel: false,
+                    fell_on_strike,
+                    survived_on_1_hp,
+                    post_end: recoil_end,
+                });
+
+                push_beat(
+                    &mut beats,
+                    r_idx,
+                    BeatKind::StrikeRecoil,
+                    format!("R{} · Return to slots", r_idx + 1),
+                    hitstop_end,
+                    recoil_end,
+                    0.50,
+                );
+                cursor = recoil_end;
+
+                // 2. If a front unit died on Strike AND has NO Death reaction in Wave 0,
+                //    dissolve it RIGHT NOW before Wave 0 fires so AllyDeath/EnemyDeath
+                //    visually follows the actual death!
+                let immediate_strike_deaths: Vec<Slot> = (0..2)
+                    .filter_map(|side| {
+                        let s = Slot(side, round.front[side]);
+                        (fell_on_strike[side]
+                            && !dissolved[side][s.1]
+                            && !has_death_reaction(teams, &round.waves[0], s))
+                        .then_some(s)
+                    })
+                    .collect();
+
+                if !immediate_strike_deaths.is_empty() {
+                    let d_start = cursor;
+                    let d_end = d_start + strike.death;
+                    cues.push((
+                        d_start,
+                        TimelineCue::Death {
+                            double: immediate_strike_deaths.len() >= 2,
+                        },
+                    ));
+                    for s in &immediate_strike_deaths {
+                        dissolved[s.0][s.1] = true;
+                        deaths.push(UnitDeath {
+                            slot: *s,
+                            fatal_t: fatal_at[s.0][s.1].unwrap_or(contact_t),
+                            dissolve_start: d_start,
+                            dissolve_end: d_end,
+                            front_start: None,
+                            rank: current_ranks[s.0][s.1].unwrap_or(0) as f32,
+                        });
+                    }
+                    push_beat(
+                        &mut beats,
+                        r_idx,
+                        BeatKind::DeathDissolve,
+                        format!("R{} · Strike death", r_idx + 1),
+                        d_start,
+                        d_end,
+                        0.45,
+                    );
+                    cursor = d_end + cfg.wave.after_death_gap;
+                }
+
+                // 3. Process each simultaneous reaction wave cleanly:
+                //    WaveCast -> WaveFlight -> WaveImpact -> DeathDissolve (for newly fallen!)
+                for (w_idx, wave) in round.waves.iter().enumerate() {
+                    let prev_board = if w_idx == 0 {
+                        &round.struck
+                    } else {
+                        &round.waves[w_idx - 1].after
+                    };
+
+                    let has_projectile = wave.reactions.iter().any(|r| r.owner != r.target);
+                    let cast_start = cursor;
+                    let flight_start = cast_start + cfg.wave.cast_lead;
+                    let travel_dur = if has_projectile {
+                        cfg.wave.travel
+                    } else {
+                        (cfg.wave.travel * 0.55).max(0.12)
+                    };
+                    let impact_t = flight_start + travel_dur;
+                    let wave_end = impact_t + cfg.wave.impact_hold;
+
+                    push_beat(
+                        &mut beats,
+                        r_idx,
+                        BeatKind::WaveCast { wave: w_idx },
+                        format!("R{} · Wave {} cast", r_idx + 1, w_idx + 1),
+                        cast_start,
+                        flight_start,
+                        0.60,
+                    );
+                    push_beat(
+                        &mut beats,
+                        r_idx,
+                        BeatKind::WaveFlight { wave: w_idx },
+                        format!("R{} · Wave {} flight", r_idx + 1, w_idx + 1),
+                        flight_start,
+                        impact_t,
+                        0.55,
+                    );
+                    push_beat(
+                        &mut beats,
+                        r_idx,
+                        BeatKind::WaveImpact { wave: w_idx },
+                        format!("R{} · Wave {} impact", r_idx + 1, w_idx + 1),
+                        impact_t,
+                        wave_end,
+                        0.30,
+                    );
+
+                    // Board transitions AT impact_t — never during cast or flight!
+                    boards.push(BoardTransition {
+                        t: impact_t,
+                        round: r_idx,
+                        wave: Some(w_idx),
+                        board: wave.after,
+                    });
+
+                    // Schedule cast cues, curves, self-buffs, and impact reactions.
+                    let mut any_pain = false;
+                    let mut any_status_add = false;
+                    let mut any_status_remove = false;
+                    let mut missile_targets_emitted = Vec::new();
+                    let mut amnesia_targets_emitted = Vec::new();
+                    let mut announced: Vec<(Slot, &'static str)> = Vec::new();
+
+                    for r in &wave.reactions {
+                        let color = effect_srgb(r.effect);
+                        let (eff_name, n) = r.effect.parts();
+
+                        // Cast announcement & subtle cast pulse on caster (deduped if identical)
+                        if !announced.contains(&(r.owner, eff_name)) {
+                            announced.push((r.owner, eff_name));
+                            texts.push(ScheduledText {
+                                slot: r.owner,
+                                spawn_t: cast_start,
+                                kind: TextKind::UseAbility {
+                                    name: eff_name,
+                                    color,
+                                },
+                            });
+                            casts.push(UnitPulse {
+                                slot: r.owner,
+                                start_t: cast_start,
+                                end_t: impact_t,
+                                color,
+                            });
+                        }
+
+                        let is_missile = matches!(r.effect, Effect::MagicMissile(_));
+                        let is_amnesia = matches!(r.effect, Effect::Amnesia(_));
+
+                        if r.owner != r.target {
+                            let tail_wipe = if is_missile {
+                                cfg.curves.missile_tail_wipe
+                            } else {
+                                cfg.curves.status_tail_wipe
+                            };
+                            curves.push(ScheduledCurve {
+                                round: r_idx,
+                                wave: Some(w_idx),
+                                style: if is_missile {
+                                    CurveStyle::Missile
+                                } else {
+                                    CurveStyle::Status
+                                },
+                                from: r.owner,
+                                to: r.target,
+                                color,
+                                launch_t: flight_start,
+                                impact_t,
+                                end_t: impact_t + tail_wipe,
+                            });
+                        } else {
+                            // Self-buff / self-cast plays expanding 2024 pleasure-style ring!
+                            buffs.push(UnitPulse {
+                                slot: r.target,
+                                start_t: flight_start,
+                                end_t: flight_start + cfg.units.buff_duration,
+                                color,
+                            });
+                        }
+
+                        // Impact feedback at `impact_t`
+                        if is_missile {
+                            if !missile_targets_emitted.contains(&r.target) {
+                                missile_targets_emitted.push(r.target);
+                                let actual_dmg = round.wave_damage(w_idx, r.target);
+                                texts.push(ScheduledText {
+                                    slot: r.target,
+                                    spawn_t: impact_t,
+                                    kind: TextKind::Damage { amount: actual_dmg },
+                                });
+                                punches.push(UnitStatPunch {
+                                    slot: r.target,
+                                    start_t: impact_t,
+                                    duration: 0.28,
+                                    is_hp: true,
+                                });
+                                if actual_dmg > 0 {
+                                    any_pain = true;
+                                    pains.push(UnitPulse {
+                                        slot: r.target,
+                                        start_t: impact_t,
+                                        end_t: impact_t + cfg.units.pain_duration,
+                                        color: [255, 255, 255],
+                                    });
+                                }
+                            }
+                        } else if is_amnesia {
+                            any_status_remove = true;
+                            if !amnesia_targets_emitted.contains(&r.target) {
+                                amnesia_targets_emitted.push(r.target);
+                                let strip_amount: u16 = wave
+                                    .reactions
+                                    .iter()
+                                    .filter(|other| other.target == r.target)
+                                    .filter_map(|other| match other.effect {
+                                        Effect::Amnesia(k) => Some(k),
+                                        _ => None,
+                                    })
+                                    .sum();
+                                let old_s = prev_board[r.target.0][r.target.1].status;
+                                let new_s = wave.after[r.target.0][r.target.1].status;
+                                let mut total_stripped = 0u16;
+                                for ((sname, old_v, scol), (_, new_v, _)) in
+                                    status_entries(old_s).into_iter().zip(status_entries(new_s))
+                                {
+                                    let diff = old_v.min(strip_amount);
+                                    if diff > 0 {
+                                        total_stripped += diff;
+                                        texts.push(ScheduledText {
+                                            slot: r.target,
+                                            spawn_t: impact_t,
+                                            kind: TextKind::StatusDelta {
+                                                name: sname,
+                                                delta: -(diff as i32),
+                                                total: new_v,
+                                                color: scol,
+                                            },
+                                        });
+                                    }
+                                }
+                                if total_stripped == 0 {
+                                    texts.push(ScheduledText {
+                                        slot: r.target,
+                                        spawn_t: impact_t,
+                                        kind: TextKind::AmnesiaClear { stripped: 0 },
+                                    });
+                                }
+                                buffs.push(UnitPulse {
+                                    slot: r.target,
+                                    start_t: impact_t,
+                                    end_t: impact_t + cfg.units.buff_duration * 0.85,
+                                    color: COLOR_AMNESIA,
+                                });
+                            }
+                        } else {
+                            any_status_add = true;
+                            let new_st = wave.after[r.target.0][r.target.1].status;
+                            let total = match r.effect {
+                                Effect::Strength(_) => new_st.strength,
+                                Effect::Weakness(_) => new_st.weakness,
+                                Effect::Vitality(_) => new_st.vitality,
+                                Effect::Decay(_) => new_st.decay,
+                                Effect::Shield(_) => new_st.shield,
+                                Effect::Expose(_) => new_st.expose,
+                                _ => 0,
+                            };
+                            texts.push(ScheduledText {
+                                slot: r.target,
+                                spawn_t: impact_t,
+                                kind: TextKind::StatusDelta {
+                                    name: eff_name,
+                                    delta: n as i32,
+                                    total,
+                                    color,
+                                },
+                            });
+                            if r.owner != r.target {
+                                buffs.push(UnitPulse {
+                                    slot: r.target,
+                                    start_t: impact_t,
+                                    end_t: impact_t + cfg.units.buff_duration * 0.85,
+                                    color,
+                                });
+                            }
+                            if matches!(r.effect, Effect::Vitality(_) | Effect::Decay(_)) {
+                                punches.push(UnitStatPunch {
+                                    slot: r.target,
+                                    start_t: impact_t,
+                                    duration: 0.28,
+                                    is_hp: true,
+                                });
+                            }
+                            if matches!(r.effect, Effect::Strength(_) | Effect::Weakness(_)) {
+                                punches.push(UnitStatPunch {
+                                    slot: r.target,
+                                    start_t: impact_t,
+                                    duration: 0.28,
+                                    is_hp: false,
+                                });
+                            }
+                            if matches!(r.effect, Effect::Decay(_)) {
+                                any_pain = true;
+                                pains.push(UnitPulse {
+                                    slot: r.target,
+                                    start_t: impact_t,
+                                    end_t: impact_t + cfg.units.pain_duration,
+                                    color: [255, 255, 255],
+                                });
+                            }
+                        }
+                    }
+
+                    if any_pain {
+                        cues.push((impact_t, TimelineCue::Pain));
+                    }
+                    if any_status_add {
+                        cues.push((impact_t, TimelineCue::StatusAdd));
+                    }
+                    if any_status_remove {
+                        cues.push((impact_t, TimelineCue::StatusRemove));
+                    }
+
+                    // Mark any units newly killed in this wave.
+                    for side in 0..2 {
+                        for slot in 0..counts[side] {
+                            let was_alive = prev_board[side][slot].stats().health > 0;
+                            let now_dead = wave.after[side][slot].stats().health == 0;
+                            if was_alive && now_dead {
+                                fatal_at[side][slot] = Some(impact_t);
+                            }
+                        }
+                    }
+
+                    cursor = wave_end;
+
+                    // Dissolve EVERY currently dead unit (front OR reserve!) that hasn't
+                    // dissolved yet AND doesn't need to hold its dying breath for a `Death`
+                    // reaction in the next wave!
+                    let next_wave = round.waves.get(w_idx + 1);
+                    let mut wave_dissolves = Vec::new();
+                    for side in 0..2 {
+                        for slot in 0..counts[side] {
+                            let s = Slot(side, slot);
+                            if wave.after[side][slot].stats().health == 0
+                                && !dissolved[side][slot]
+                                && fatal_at[side][slot].is_some()
+                                && next_wave.is_none_or(|nw| !has_death_reaction(teams, nw, s))
+                            {
+                                wave_dissolves.push(s);
+                            }
+                        }
+                    }
+
+                    if !wave_dissolves.is_empty() {
+                        let d_start = cursor;
+                        let d_end = d_start + strike.death;
+                        cues.push((
+                            d_start,
+                            TimelineCue::Death {
+                                double: wave_dissolves.len() >= 2,
+                            },
+                        ));
+                        for s in &wave_dissolves {
+                            dissolved[s.0][s.1] = true;
+                            deaths.push(UnitDeath {
+                                slot: *s,
+                                fatal_t: fatal_at[s.0][s.1].unwrap_or(impact_t),
+                                dissolve_start: d_start,
+                                dissolve_end: d_end,
+                                front_start: None,
+                                rank: current_ranks[s.0][s.1].unwrap_or(0) as f32,
+                            });
+                        }
+                        push_beat(
+                            &mut beats,
+                            r_idx,
+                            BeatKind::DeathDissolve,
+                            format!("R{} · Wave {} death", r_idx + 1, w_idx + 1),
+                            d_start,
+                            d_end,
+                            0.45,
+                        );
+                        cursor = d_end;
+                        if next_wave.is_some() {
+                            cursor += cfg.wave.after_death_gap;
+                        }
+                    }
+                }
+
+                // 4. Close gaps smoothly AFTER all corpses have dissolved!
+                let next_ranks = living_ranks(round.after(), counts);
+                let mut any_slide = false;
+                let step_dur = cfg.wave.compaction.max(strike.advance);
+                let step_start = cursor;
+                let step_end = step_start + step_dur;
+
+                for side in 0..2 {
+                    for slot in 0..counts[side] {
+                        if let (Some(from_r), Some(to_r)) =
+                            (current_ranks[side][slot], next_ranks[side][slot])
+                            && from_r != to_r
+                        {
+                            any_slide = true;
+                            slides.push(RankSlide {
+                                slot: Slot(side, slot),
+                                start_t: step_start,
+                                end_t: step_end,
+                                from_rank: from_r as f32,
+                                to_rank: to_r as f32,
+                                hop: true,
+                            });
+                        }
+                    }
+                }
+                if any_slide {
+                    cues.push((step_start, TimelineCue::StepUp));
+                    push_beat(
+                        &mut beats,
+                        r_idx,
+                        BeatKind::StepUp,
+                        format!("R{} · Close gaps", r_idx + 1),
+                        step_start,
+                        step_end,
+                        0.50,
+                    );
+                    current_ranks = next_ranks;
+                    cursor = step_end;
+                }
+            }
+
+            if r_idx + 1 < rounds.len() {
+                let next_t = cursor + ROUND_INTERVAL;
+                push_beat(
+                    &mut beats,
+                    r_idx,
+                    BeatKind::Interval,
+                    format!("R{} → R{}", r_idx + 1, r_idx + 2),
+                    cursor,
+                    next_t,
+                    0.50,
+                );
+                cursor = next_t;
+            }
+        }
+
+        // Keep cues stably sorted by timestamp.
+        cues.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        Self {
+            counts,
+            total: cursor,
+            strike,
+            cfg,
+            beats,
+            curves,
+            texts,
+            cues,
+            strikes,
+            deaths,
+            slides,
+            pains,
+            buffs,
+            casts,
+            punches,
+            boards,
+            initial_board,
+            stalled,
+            final_board,
+        }
+    }
+
+    pub fn board_at(&self, t: f32) -> &Board {
+        let mut active = &self.initial_board;
+        for tr in &self.boards {
+            if t >= tr.t - 1e-6 {
+                active = &tr.board;
+            } else {
+                break;
+            }
+        }
+        active
+    }
+
+    pub fn active_round_and_wave(&self, t: f32) -> (usize, Option<usize>) {
+        if let Some(beat) = self.beat_at(t) {
+            let wave = match beat.kind {
+                BeatKind::WaveCast { wave }
+                | BeatKind::WaveFlight { wave }
+                | BeatKind::WaveImpact { wave } => Some(wave),
+                _ => None,
+            };
+            return (beat.round, wave);
+        }
+        (self.strikes.len().saturating_sub(1), None)
+    }
+
+    pub fn beat_at(&self, t: f32) -> Option<&Beat> {
+        self.beats
+            .iter()
+            .find(|b| t >= b.start - 1e-6 && t < b.end - 1e-6)
+            .or_else(|| self.beats.last().filter(|_| t >= self.total - 1e-5))
+    }
+
+    pub fn next_beat_time(&self, t: f32) -> f32 {
+        for beat in &self.beats {
+            if beat.focus > t + 0.015 {
+                return beat.focus;
+            }
+        }
+        self.total
+    }
+
+    pub fn prev_beat_time(&self, t: f32) -> f32 {
+        for beat in self.beats.iter().rev() {
+            if beat.focus < t - 0.015 {
+                return beat.focus;
+            }
+        }
+        0.0
+    }
+
+    pub fn cues_in(&self, prev_t: f32, next_t: f32) -> Vec<TimelineCue> {
+        if next_t <= prev_t {
+            return Vec::new();
+        }
+        self.cues
+            .iter()
+            .filter(|(t, _)| *t > prev_t && *t <= next_t)
+            .map(|(_, c)| *c)
+            .collect()
+    }
+
+    pub fn sample_impact(&self, t: f32) -> StrikeImpactSample {
+        let w = self.strike.weight.clamp(0.3, 2.2);
+        let shake_y = |u: f32| {
+            let decay = (1.0 - (u * 1.45).min(1.0)).powi(2);
+            (u * PI * 11.0).sin() * decay * (2.6 + 2.4 * w)
+        };
+        for sw in &self.strikes {
+            if t < sw.contact_t || t > sw.post_end {
+                continue;
+            }
+            let since_hit = t - sw.contact_t;
+            let post_dur = if sw.plain_duel {
+                self.strike.post_duration(sw.fell_on_strike)
+            } else {
+                self.cfg.wave.recoil_before_waves
+            };
+            let total_post = self.strike.hitstop + post_dur;
+            let ring_len = (self.strike.hitstop + 0.22).min(total_post * 0.90).max(0.04);
+            let ring_u = (since_hit / ring_len).clamp(0.0, 1.0);
+            let in_hitstop = t < sw.hitstop_end;
+            if in_hitstop || ring_u < 1.0 {
+                return StrikeImpactSample {
+                    active: true,
+                    flash_progress: ring_u,
+                    in_hitstop,
+                    weight: w,
+                    shake_y: shake_y(ring_u),
+                };
+            }
+        }
+        StrikeImpactSample::default()
+    }
+
+    pub fn sample_unit(&self, side: usize, slot_idx: usize, t: f32) -> UnitSample {
+        let slot = Slot(side, slot_idx);
+        let board = self.board_at(t);
+        let state = board[side][slot_idx];
+        let alive = state.stats().health > 0;
+        let facing = if side == 0 { 1.0 } else { -1.0 };
+        let w = self.strike.weight.clamp(0.3, 2.2);
+
+        if slot_idx >= self.counts[side] {
+            return UnitSample {
+                slot,
+                visible: false,
+                alive: false,
+                rank: slot_idx as f32,
+                front_distance: None,
+                hop: 0.0,
+                scale: 0.0,
+                stretch: [1.0, 1.0],
+                rotation: 0.0,
+                lunge_trail: 0.0,
+                flash: 0.0,
+                pain_flash: 0.0,
+                buff_ring: 0.0,
+                cast_glow: 0.0,
+                accent_color: [255, 255, 255],
+                dissolve: 1.0,
+                survive_pulse: 0.0,
+                alpha: 0.0,
+                stat_alpha: 0.0,
+                hp_punch: 0.0,
+                pwr_punch: 0.0,
+                jitter_y: 0.0,
+                state,
+            };
+        }
+
+        // 1. Base rank + smooth rank slide
+        let mut rank = slot_idx as f32;
+        let mut hop = 0.0_f32;
+        for slide in &self.slides {
+            if slide.slot != slot {
+                continue;
+            }
+            if t >= slide.end_t {
+                rank = slide.to_rank;
+            } else if t >= slide.start_t {
+                let u = ((t - slide.start_t) / (slide.end_t - slide.start_t).max(0.001))
+                    .clamp(0.0, 1.0);
+                let k = self.strike.advance_ease.sample(u);
+                rank = slide.from_rank + (slide.to_rank - slide.from_rank) * k;
+                if slide.hop {
+                    hop = (u * PI).sin();
+                }
+            }
+        }
+
+        // 2. Check death record for this unit (applies to BOTH front AND reserve units!)
+        let death = self.deaths.iter().find(|d| d.slot == slot).copied();
+        if let Some(d) = death
+            && t >= d.dissolve_end
+        {
+            return UnitSample {
+                slot,
+                visible: false,
+                alive: false,
+                rank: d.rank,
+                front_distance: None,
+                hop: 0.0,
+                scale: 0.0,
+                stretch: [1.0, 1.0],
+                rotation: 0.0,
+                lunge_trail: 0.0,
+                flash: 0.0,
+                pain_flash: 0.0,
+                buff_ring: 0.0,
+                cast_glow: 0.0,
+                accent_color: [255, 255, 255],
+                dissolve: 1.0,
+                survive_pulse: 0.0,
+                alpha: 0.0,
+                stat_alpha: 0.0,
+                hp_punch: 0.0,
+                pwr_punch: 0.0,
+                jitter_y: 0.0,
+                state,
+            };
+        }
+
+        let mut front_distance = None;
+        let mut scale = 1.0_f32;
+        let mut stretch = [1.0_f32, 1.0];
+        let mut rotation = 0.0_f32;
+        let mut lunge_trail = 0.0_f32;
+        let mut flash = 0.0_f32;
+        let mut dissolve = 0.0_f32;
+        let mut survive_pulse = 0.0_f32;
+        let mut alpha = 1.0_f32;
+        let mut stat_alpha = 1.0_f32;
+        let mut jitter_y = 0.0_f32;
+        let mut visible = true;
+
+        // 3. Active strike window if this unit is the front striker in the current round
+        for sw in &self.strikes {
+            if sw.front[side] != slot_idx || t < sw.start_t || t > sw.post_end {
+                continue;
+            }
+            let pullback = self.strike.pullback();
+            let local = t - sw.start_t;
+            if t < sw.contact_t {
+                if self.strike.is_2024() {
+                    let u = (local / self.strike.lunge.max(0.01)).clamp(0.0, 1.0);
+                    front_distance = Some(HOME + (1.0 - HOME) * self.strike.lunge_ease.sample(u));
+                } else if local < self.strike.anticipation {
+                    let u = (local / self.strike.anticipation).clamp(0.0, 1.0);
+                    let coil = Ease::CubicOut.sample(u);
+                    front_distance = Some(HOME + pullback * coil);
+                    let squash = (0.14 + 0.09 * w).min(0.28) * coil;
+                    let sx = 1.0 - squash;
+                    scale = 1.0 + 0.05 * coil;
+                    stretch = [sx, 1.0 / sx];
+                    rotation = -facing * (0.13 + 0.06 * w).min(0.24) * coil;
+                } else {
+                    let u = ((local - self.strike.anticipation) / self.strike.lunge.max(0.01))
+                        .clamp(0.0, 1.0);
+                    let eased = self.strike.lunge_ease.sample(u);
+                    let start = HOME + pullback;
+                    front_distance =
+                        Some((start + (1.0 - start) * eased).clamp(1.0001, HOME + 0.78));
+                    let stretch_env = (u * PI).sin();
+                    let stretch_amt = (0.15 + 0.09 * w).min(0.30) * stretch_env;
+                    let coil_rem = (1.0 - u * 2.8).max(0.0) * (0.14 + 0.09 * w).min(0.28);
+                    let sx = (1.0 + stretch_amt - coil_rem).clamp(0.72, 1.34);
+                    stretch = [sx, 1.0 / sx];
+                    rotation =
+                        facing * (0.11 * stretch_env - 0.14 * (1.0 - u * 2.5).max(0.0));
+                    lunge_trail = ((u - 0.28) / 0.72).clamp(0.0, 1.0);
+                }
+            } else if t < sw.hitstop_end {
+                front_distance = Some(1.0);
+                if !self.strike.is_2024() {
+                    let h_u = ((t - sw.contact_t) / self.strike.hitstop.max(0.001)).clamp(0.0, 1.0);
+                    let impact_squash = (0.19 + 0.09 * w).min(0.33) * (1.0 - 0.25 * h_u);
+                    let sx = 1.0 - impact_squash;
+                    stretch = [sx, 1.0 / sx];
+                    flash = (1.0 - 0.45 * h_u).clamp(0.0, 1.0);
+                    jitter_y =
+                        (h_u * PI * 9.0).sin() * (1.0 - 0.6 * h_u) * 0.065 * w.min(1.9) * facing;
+                }
+            } else if sw.plain_duel && sw.fell_on_strike[side] {
+                // Handled by death block below!
+            } else {
+                // Recoil smoothly back to HOME slot (either plain-duel survivor or pre-wave return)
+                let recoil_dur = if sw.plain_duel {
+                    self.strike.recoil.max(0.01)
+                } else {
+                    (sw.recoil_end - sw.hitstop_end).max(0.01)
+                };
+                let u = ((t - sw.hitstop_end) / recoil_dur).clamp(0.0, 1.0);
+                let k = self.strike.recoil_ease.sample(u);
+                let kick = if self.strike.is_2024() {
+                    0.0
+                } else {
+                    (0.14 + 0.10 * w).min(0.32) * (u * PI).sin() * (1.0 - u)
+                };
+                front_distance = Some((1.0 + (HOME - 1.0) * k + kick).clamp(1.0, HOME + 0.40));
+                if !self.strike.is_2024() {
+                    let launch_stretch = (1.0 - u * 3.0).max(0.0) * (0.14 + 0.06 * w).min(0.24);
+                    let settle = ((u - 0.50) / 0.50).clamp(0.0, 1.0);
+                    let settle_wave = (settle * PI).sin() * (0.09 + 0.05 * w.min(1.85));
+                    let sx = (1.0 + settle_wave - launch_stretch).clamp(0.76, 1.24);
+                    stretch = [sx, 1.0 / sx];
+                    rotation = -facing * 0.12 * (u * PI).sin() * (1.0 - u);
+                    let flash_len = 0.14_f32.min(recoil_dur * 0.5).max(0.02);
+                    let flash_u = ((t - sw.hitstop_end) / flash_len).clamp(0.0, 1.0);
+                    flash = (0.52 * (1.0 - flash_u)).clamp(0.0, 1.0);
+                }
+                if sw.plain_duel && sw.survived_on_1_hp[side] && u < 1.0 {
+                    let p = ((u - 0.38) / 0.62).clamp(0.0, 1.0);
+                    survive_pulse = (p * PI).sin();
+                }
+            }
+        }
+
+        // 4. Death dissolve (works identically for front units AND reserves!)
+        if let Some(d) = death {
+            if t >= d.dissolve_start {
+                let u = ((t - d.dissolve_start) / (d.dissolve_end - d.dissolve_start).max(0.01))
+                    .clamp(0.0, 1.0);
+                let clip = &*DEATH_CLIP;
+                let sample = |tr: &DeathTrack| tr.sample(u, self.strike.recoil_ease);
+                if let Some(start_dist) = d.front_start {
+                    let knock = 1.0 + (HOME - 1.0) * (0.76 + 0.18 * w.min(1.85));
+                    front_distance =
+                        Some(start_dist + (knock - start_dist) * sample(&clip.recoil).clamp(0.0, 1.15));
+                } else {
+                    rank = d.rank;
+                }
+                scale = sample(&clip.scale);
+                dissolve = sample(&clip.dissolve);
+                alpha = sample(&clip.alpha);
+                stat_alpha = sample(&clip.stat_alpha);
+                stretch = [sample(&clip.stretch_x), sample(&clip.stretch_y)];
+                rotation = facing * sample(&clip.rotation);
+                visible = u < clip.hide_at && alpha > 0.005;
+            } else if t >= d.fatal_t {
+                // Holding dying breath for an imminent Death trigger (e.g. Cursed before Wave 0)
+                alpha = self.cfg.units.dying_alpha;
+            }
+        }
+
+        // 5. Per-unit Pain bounce (`Scale = 1.0 + pain_scale * (1 - u)^2`) & expanding white flash
+        let mut pain_flash = 0.0_f32;
+        for p in &self.pains {
+            if p.slot == slot && t >= p.start_t && t < p.end_t {
+                let u = ((t - p.start_t) / (p.end_t - p.start_t).max(0.001)).clamp(0.0, 1.0);
+                let pain = 1.0 - u;
+                scale *= 1.0 + self.cfg.units.pain_scale * pain * pain;
+                pain_flash = pain_flash.max(u.max(0.001));
+            }
+        }
+
+        // 6. Per-unit Cast glow & pulse
+        let mut cast_glow = 0.0_f32;
+        let mut accent_color = [255, 255, 255];
+        for c in &self.casts {
+            if c.slot == slot && t >= c.start_t && t < c.end_t {
+                let u = ((t - c.start_t) / (c.end_t - c.start_t).max(0.001)).clamp(0.0, 1.0);
+                let env = (u * PI).sin().powf(0.65);
+                if env > cast_glow {
+                    cast_glow = env;
+                    accent_color = c.color;
+                }
+                scale *= 1.0 + self.cfg.units.cast_scale * (u * PI).sin();
+            }
+        }
+
+        // 7. Per-unit Self-Buff / Status-arrival ring (2024 pleasure.vfx-style expanding halo)
+        let mut buff_ring = 0.0_f32;
+        for b in &self.buffs {
+            if b.slot == slot && t >= b.start_t && t < b.end_t {
+                let u = ((t - b.start_t) / (b.end_t - b.start_t).max(0.001)).clamp(0.0, 1.0);
+                buff_ring = u.max(0.001);
+                accent_color = b.color;
+            }
+        }
+
+        // 8. Per-unit HP / PWR badge punches
+        let mut hp_punch = 0.0_f32;
+        let mut pwr_punch = 0.0_f32;
+        for p in &self.punches {
+            if p.slot == slot && t >= p.start_t && t < p.start_t + p.duration {
+                let rem = 1.0 - ((t - p.start_t) / p.duration).clamp(0.0, 1.0);
+                if p.is_hp {
+                    hp_punch = hp_punch.max(rem);
+                } else {
+                    pwr_punch = pwr_punch.max(rem);
+                }
+            }
+        }
+
+        UnitSample {
+            slot,
+            visible,
+            alive,
+            rank,
+            front_distance,
+            hop,
+            scale,
+            stretch,
+            rotation,
+            lunge_trail,
+            flash,
+            pain_flash,
+            buff_ring,
+            cast_glow,
+            accent_color,
+            dissolve,
+            survive_pulse,
+            alpha,
+            stat_alpha,
+            hp_punch: hp_punch * stat_alpha,
+            pwr_punch: pwr_punch * stat_alpha,
+            jitter_y,
+            state,
+        }
+    }
+
+    pub fn sample_curves(&self, t: f32) -> Vec<ActiveCurve> {
+        let mut out = Vec::new();
+        let c = &self.cfg.curves;
+        for sc in &self.curves {
+            if t < sc.launch_t || t >= sc.end_t {
+                continue;
+            }
+            match sc.style {
+                CurveStyle::StrikeDamage => {
+                    let dur = (sc.end_t - sc.launch_t).max(0.01);
+                    let u = ((t - sc.launch_t) / dur).clamp(0.0, 1.0);
+                    let width = c.damage_thickness * (1.0 + 2.0 * Ease::QuartOut.sample(u));
+                    let alpha = 0.45 * (1.0 - Ease::QuartOut.sample(u));
+                    let flash = if t - sc.launch_t < 0.05 { 1.0 } else { 0.0 };
+                    out.push(ActiveCurve {
+                        style: sc.style,
+                        from: sc.from,
+                        to: sc.to,
+                        color: sc.color,
+                        arch: c.damage_arch,
+                        tail_u: 0.0,
+                        head_u: 1.0,
+                        width: width * 3.0,
+                        alpha: alpha.max(flash * 0.9),
+                        aa: 0.5,
+                        core_width: c.damage_thickness * 1.4,
+                        core_alpha: flash,
+                        core_aa: 0.25,
+                    });
+                }
+                CurveStyle::Missile | CurveStyle::Status => {
+                    let is_missile = sc.style == CurveStyle::Missile;
+                    let (arch, base_w, core_ratio, aa, core_aa) = if is_missile {
+                        (
+                            c.missile_arch,
+                            c.missile_thickness,
+                            c.missile_core_ratio,
+                            c.missile_aa,
+                            c.missile_core_aa,
+                        )
+                    } else {
+                        (
+                            c.status_arch,
+                            c.status_thickness,
+                            c.status_core_ratio,
+                            c.status_aa,
+                            c.status_core_aa,
+                        )
+                    };
+                    if t < sc.impact_t {
+                        // Flight phase: head races from caster -> target!
+                        let f = ((t - sc.launch_t) / (sc.impact_t - sc.launch_t).max(0.001))
+                            .clamp(0.0, 1.0);
+                        let head_u = Ease::CubicOut.sample(f);
+                        let tail_u = (((f - 0.28) / 0.72).clamp(0.0, 1.0)) * 0.32;
+                        let swell = 0.70 + 0.30 * f;
+                        out.push(ActiveCurve {
+                            style: sc.style,
+                            from: sc.from,
+                            to: sc.to,
+                            color: sc.color,
+                            arch,
+                            tail_u,
+                            head_u,
+                            width: base_w * 3.6 * swell,
+                            alpha: 0.96,
+                            aa,
+                            core_width: base_w * 3.6 * core_ratio * swell,
+                            core_alpha: 0.95,
+                            core_aa,
+                        });
+                    } else {
+                        // Post-impact whip wipe: tail snaps into target as width tapers to 0!
+                        let w = ((t - sc.impact_t) / (sc.end_t - sc.impact_t).max(0.001))
+                            .clamp(0.0, 1.0);
+                        let tail_u = 0.32 + 0.68 * Ease::QuadOut.sample(w);
+                        let fade = (1.0 - w).max(0.0);
+                        let core_alpha = if is_missile {
+                            if w < 0.38 { (1.0 - w / 0.38) * 0.95 } else { 0.0 }
+                        } else {
+                            fade * 0.85
+                        };
+                        out.push(ActiveCurve {
+                            style: sc.style,
+                            from: sc.from,
+                            to: sc.to,
+                            color: sc.color,
+                            arch,
+                            tail_u,
+                            head_u: 1.0,
+                            width: base_w * 3.6 * fade,
+                            alpha: 0.92 * fade.sqrt(),
+                            aa,
+                            core_width: base_w * 3.6 * core_ratio * (0.8 + 0.4 * fade),
+                            core_alpha,
+                            core_aa,
+                        });
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub fn sample_texts(&self, t: f32) -> Vec<ActiveText> {
+        let lifetime = self.cfg.text.lifetime;
+        self.texts
+            .iter()
+            .filter_map(|item| {
+                let age = t - item.spawn_t;
+                (age >= 0.0 && age < lifetime).then(|| ActiveText {
+                    slot: item.slot,
+                    spawn_t: item.spawn_t,
+                    age,
+                    kind: item.kind.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// Verdict string once the timeline reaches `t >= total`.
+    pub fn verdict(&self) -> String {
+        if self.stalled {
+            return "Battle stopped · no winner".into();
+        }
+        let left = (0..self.counts[0])
+            .find(|&i| self.final_board[0][i].stats().health > 0)
+            .map(|i| self.final_board[0][i].stats().health);
+        let right = (0..self.counts[1])
+            .find(|&i| self.final_board[1][i].stats().health > 0)
+            .map(|i| self.final_board[1][i].stats().health);
+        match (left, right) {
+            (None, None) => "Both fall · Draw".into(),
+            (Some(hp), None) => {
+                let survivors = (0..self.counts[0])
+                    .filter(|&i| self.final_board[0][i].stats().health > 0)
+                    .count();
+                if survivors == 1 && self.counts[0] == 1 {
+                    format!("Left survives on {hp} HP")
+                } else {
+                    "Left wins".into()
+                }
+            }
+            (None, Some(hp)) => {
+                let survivors = (0..self.counts[1])
+                    .filter(|&i| self.final_board[1][i].stats().health > 0)
+                    .count();
+                if survivors == 1 && self.counts[1] == 1 {
+                    format!("Right survives on {hp} HP")
+                } else {
+                    "Right wins".into()
+                }
+            }
+            (Some(_), Some(_)) => String::new(),
+        }
+    }
+
+    /// Automated choreography & readability invariant checker (runs in CLI & tests!).
+    pub fn check_invariants(&self, rounds: &[Round]) -> Vec<String> {
+        let mut errors = Vec::new();
+        if self.total <= 0.0 && !rounds.is_empty() {
+            errors.push("Non-empty battle produced zero duration".into());
+            return errors;
+        }
+
+        // 1. Beats must be monotonic and cover the battle cleanly.
+        for pair in self.beats.windows(2) {
+            if pair[1].start + 1e-4 < pair[0].end {
+                errors.push(format!(
+                    "Overlapping beats: {} ({:.3}..{:.3}) and {} ({:.3}..{:.3})",
+                    pair[0].label, pair[0].start, pair[0].end, pair[1].label, pair[1].start, pair[1].end
+                ));
+            }
+        }
+
+        // 2. Every unit that ends the battle dead MUST have a real dissolve track!
+        for side in 0..2 {
+            for slot in 0..self.counts[side] {
+                if self.final_board[side][slot].stats().health == 0 {
+                    let death = self.deaths.iter().find(|d| d.slot == Slot(side, slot));
+                    match death {
+                        None => errors.push(format!(
+                            "Dead unit {}{} has no dissolve animation (teleports out!)",
+                            ["L", "R"][side],
+                            slot + 1
+                        )),
+                        Some(d) => {
+                            let mid = 0.5 * (d.dissolve_start + d.dissolve_end);
+                            let sample = self.sample_unit(side, slot, mid);
+                            if !(sample.dissolve > 0.05 && sample.dissolve < 0.95 && sample.visible)
+                            {
+                                errors.push(format!(
+                                    "Dead unit {}{} mid-dissolve sample invalid: dissolve={:.2}, visible={}",
+                                    ["L", "R"][side],
+                                    slot + 1,
+                                    sample.dissolve,
+                                    sample.visible
+                                ));
+                            }
+                            let end = self.sample_unit(side, slot, d.dissolve_end + 0.001);
+                            if end.visible {
+                                errors.push(format!(
+                                    "Dead unit {}{} remained visible after dissolve_end",
+                                    ["L", "R"][side],
+                                    slot + 1
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. In multi-wave rounds, no surviving unit slides onto a corpse's rank while it is still dissolving.
+        for slide in &self.slides {
+            // Check whether this slide belongs to a multi-wave round.
+            let in_plain = self.strikes.iter().any(|sw| {
+                sw.plain_duel && slide.start_t >= sw.hitstop_end && slide.start_t <= sw.post_end
+            });
+            if in_plain {
+                continue;
+            }
+            for d in &self.deaths {
+                if d.slot.0 == slide.slot.0
+                    && d.dissolve_end > slide.start_t + 1e-4
+                    && d.dissolve_start < slide.end_t
+                {
+                    errors.push(format!(
+                        "Unit {}{} slides ({:.3}..{:.3}) while corpse {}{} is still dissolving ({:.3}..{:.3})",
+                        ["L", "R"][slide.slot.0],
+                        slide.slot.1 + 1,
+                        slide.start_t,
+                        slide.end_t,
+                        ["L", "R"][d.slot.0],
+                        d.slot.1 + 1,
+                        d.dissolve_start,
+                        d.dissolve_end
+                    ));
+                }
+            }
+        }
+
+        // 4. Every wave curve must fly BEFORE impact (head_u < 1.0 mid-flight, head_u == 1.0 at impact)
+        //    and HP/stats must NOT drop before impact_t!
+        for sc in &self.curves {
+            if matches!(sc.style, CurveStyle::Missile | CurveStyle::Status) {
+                if sc.impact_t <= sc.launch_t {
+                    errors.push(format!(
+                        "Curve {:?} from {:?} to {:?} has zero flight time",
+                        sc.style, sc.from, sc.to
+                    ));
+                } else {
+                    let mid = 0.5 * (sc.launch_t + sc.impact_t);
+                    let active = self.sample_curves(mid);
+                    let found = active.iter().find(|c| {
+                        c.from == sc.from && c.to == sc.to && c.style == sc.style
+                    });
+                    match found {
+                        None => errors.push(format!(
+                            "Curve {:?} missing mid-flight at {:.3}s",
+                            sc.style, mid
+                        )),
+                        Some(c) if c.head_u <= 0.05 || c.head_u >= 0.99 => errors.push(format!(
+                            "Curve {:?} bad mid-flight head_u={:.2} at {:.3}s",
+                            sc.style, c.head_u, mid
+                        )),
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        // 5. No lingering 0-HP ghosts during StepUp or Interval beats.
+        for beat in &self.beats {
+            if matches!(beat.kind, BeatKind::StepUp | BeatKind::Interval) {
+                let sample_t = beat.focus;
+                for side in 0..2 {
+                    for slot in 0..self.counts[side] {
+                        let u = self.sample_unit(side, slot, sample_t);
+                        if u.visible && !u.alive && u.dissolve == 0.0 {
+                            errors.push(format!(
+                                "Undissolved 0-HP ghost {}{} visible during '{}' at {:.3}s",
+                                ["L", "R"][side],
+                                slot + 1,
+                                beat.label,
+                                sample_t
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. Forward & backward seek symmetry check at 40 sample points.
+        let steps = 40;
+        let forward: Vec<Board> = (0..=steps)
+            .map(|i| *self.board_at(self.total * i as f32 / steps as f32))
+            .collect();
+        for i in (0..=steps).rev() {
+            let t = self.total * i as f32 / steps as f32;
+            if self.board_at(t) != &forward[i] {
+                errors.push(format!("Board mismatch on backward seek at {t:.3}s"));
+                break;
+            }
+        }
+
+        errors
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::duel::opening;
+    use crate::tier_one::*;
+
+    fn make_teams(sides: [&[Hero]; 2]) -> (Teams, [usize; 2]) {
+        let mut teams = opening();
+        for (row, heroes) in teams.iter_mut().zip(sides) {
+            for (unit, &hero) in row.iter_mut().zip(heroes) {
+                unit.hero = Some(hero);
+                unit.stats = hero.stats;
+            }
+        }
+        (teams, sides.map(|s| s.len()))
+    }
+
+    #[test]
+    fn missiles_dissolves_every_casualty_including_reserve_caster_before_step_up() {
+        let (teams, counts) = make_teams([
+            &[CURSED, CASTER, PREPPER],
+            &[HYPNOTIST, CASTER, PREPPER],
+        ]);
+        let rounds = simulate(&teams, counts, 0);
+        let tl = BattleTimeline::compile(
+            &teams,
+            counts,
+            &rounds,
+            StrikeSpec::default(),
+            BattleConfig::default(),
+        );
+        let errs = tl.check_invariants(&rounds);
+        assert!(errs.is_empty(), "invariants failed: {errs:#?}");
+
+        // Wave 0 cast precedes Wave 0 impact; Hypnotist still has 2 HP during cast & flight!
+        let w0_cast = tl
+            .beats
+            .iter()
+            .find(|b| b.round == 0 && b.kind == BeatKind::WaveCast { wave: 0 })
+            .unwrap();
+        let w0_flight = tl
+            .beats
+            .iter()
+            .find(|b| b.round == 0 && b.kind == BeatKind::WaveFlight { wave: 0 })
+            .unwrap();
+        let w0_impact = tl
+            .beats
+            .iter()
+            .find(|b| b.round == 0 && b.kind == BeatKind::WaveImpact { wave: 0 })
+            .unwrap();
+        assert_eq!(tl.sample_unit(1, 0, w0_cast.focus).state.stats().health, 2);
+        assert_eq!(
+            tl.sample_unit(1, 0, w0_flight.focus).state.stats().health,
+            2
+        );
+        assert_eq!(
+            tl.sample_unit(1, 0, w0_impact.focus).state.stats().health,
+            0
+        );
+
+        // Left reserve Caster (Slot(0, 1)) MUST play its own ember dissolve right after Wave 1!
+        let caster_death = tl
+            .deaths
+            .iter()
+            .find(|d| d.slot == Slot(0, 1))
+            .expect("reserve Caster must dissolve");
+        let w2_cast = tl
+            .beats
+            .iter()
+            .find(|b| b.round == 0 && b.kind == BeatKind::WaveCast { wave: 2 })
+            .unwrap();
+        assert!(
+            caster_death.dissolve_end <= w2_cast.start + 1e-4,
+            "reserve Caster must finish dissolving before Wave 2"
+        );
+    }
+
+    #[test]
+    fn back_line_rot_dissolves_middle_reserve_and_slides_apostate() {
+        let (teams, counts) = make_teams([&[ROT, PREPPER], &[FIGHTER, CASTER, APOSTATE]]);
+        let rounds = simulate(&teams, counts, 512);
+        let tl = BattleTimeline::compile(
+            &teams,
+            counts,
+            &rounds,
+            StrikeSpec::default(),
+            BattleConfig::default(),
+        );
+        let errs = tl.check_invariants(&rounds);
+        assert!(errs.is_empty(), "invariants failed: {errs:#?}");
+        // Middle reserve Caster (Slot(1, 1)) dissolves; Apostate (Slot(1, 2)) slides from rank 2 -> 1.
+        assert!(tl.deaths.iter().any(|d| d.slot == Slot(1, 1)));
+        assert!(
+            tl.slides
+                .iter()
+                .any(|s| s.slot == Slot(1, 2) && (s.from_rank - 2.0).abs() < 0.01 && (s.to_rank - 1.0).abs() < 0.01)
+        );
+    }
+
+    #[test]
+    fn amnesia_emits_status_remove_cue_and_stripped_status_text() {
+        let (teams, counts) = make_teams([&[SYREN, HYPNOTIST], &[CURSED, FIGHTER]]);
+        let rounds = simulate(&teams, counts, 0);
+        let tl = BattleTimeline::compile(
+            &teams,
+            counts,
+            &rounds,
+            StrikeSpec::default(),
+            BattleConfig::default(),
+        );
+        let errs = tl.check_invariants(&rounds);
+        assert!(errs.is_empty(), "invariants failed: {errs:#?}");
+        assert!(
+            tl.cues
+                .iter()
+                .any(|(_, c)| *c == TimelineCue::StatusRemove),
+            "Amnesia must emit StatusRemove cue"
+        );
+    }
+}

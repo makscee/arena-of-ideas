@@ -1,8 +1,0 @@
-{
-  "damage_width": { "from": 1, "to": 3, "ease": "QuartOut" },
-  "damage_alpha": { "from": 0.4, "to": 0, "ease": "QuartOut" },
-  "pain_radius": { "from": 1, "to": 1.3, "ease": "QuadOut" },
-  "pain_alpha": { "from": 0.8, "to": 0, "ease": "QuartOut" },
-  "missile_width": { "from": 1.5, "to": 0 },
-  "status_width": { "from": 2.5, "to": 0 }
-}

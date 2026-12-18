@@ -75,5 +75,6 @@ send Maks through repeated rounds of hunting for small issues.
 
 ## Pointers
 
+- **Battle visuals, pacing & VFX:** Read [BATTLE_TOOLING.md](BATTLE_TOOLING.md). Edit `game/assets/animations/battle.json` (hot-reloaded on desktop), verify choreography invariants with `cargo run --locked -p arena --bin battle_inspect -- --check`, and inspect desktop + phone contact sheets via `node scripts/battle_filmstrip.mjs` before handing off.
 - **Card portraits / art for a set of cards:** For new portrait work, apply the authorship rule above first. Then follow [art/PORTRAIT_WORKFLOW.md](art/PORTRAIT_WORKFLOW.md) step by step, check [art/SOURCES.md](art/SOURCES.md) **before sourcing** so no historical print is ever reused across two cards, and consult [art/ART_DIRECTION.md](art/ART_DIRECTION.md) for color grammars and Portrait Forge recipes. A faithful 2024 port keeps the original portrait and skips sourcing.
 - **Adjusting the portrait method:** edit [art/PORTRAIT_WORKFLOW.md](art/PORTRAIT_WORKFLOW.md) directly (single source of truth) whenever Maks changes how a stage should work.

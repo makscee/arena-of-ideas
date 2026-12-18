@@ -1,26 +1,25 @@
-# Battle clips
+# Battle clips and presentation config
 
-Edit the JSON and rebuild the game. The desktop and web builds embed the same
-clip. Each track interpolates from `from` to `to` over a fraction of the
-clip. Tracks run together. The default start is 0, duration is 1 and easing
-is linear. Values hold before and after the active interval. Use a positive
-duration. Fixed easing names come from `Ease` in playback.rs. `Recoil` uses
-the curve selected in Tune.
+Two JSON files define battle animation and presentation, embedded identically in
+desktop and WebGL2 builds:
 
-For example, the death clip's stat opacity holds at 1 for the first 30%,
-fades for 42%, then holds at 0. The whole clip stretches with Tune → Death.
-The renderer samples the pose at the current time, including on backward
-seeks. The exchange still schedules sound, the reserve's step and combat
-events. The shader draws the embers from the dissolve track.
+- `death.json` — normalized tracks for the rebuild's ember-dissolve death animation
+  (recoil, scale, dissolve, alpha, stat fade, stretch, rotation). Stretches with
+  **Tune → Strike → Death**, and applies uniformly to **both front and reserve**
+  casualties when they die.
+- `battle.json` — live-tunable battle choreography & VFX parameters:
+  - `wave`: `cast_lead`, `travel`, `impact_hold`, `after_death_gap`,
+    `recoil_before_waves`, `compaction`
+  - `curves`: 2024 GPU `curve.wgsl` Bezier arch, thickness, white core ratio,
+    smoothstep `aa`, and post-impact tail wipe for Magic Missile, Status, and
+    Strike Damage
+  - `units`: 2024 `pain.vfx` duration/scale/flash, `pleasure.vfx` self-buff ring,
+    cast pulse, dying-breath alpha, and `status.rep.ron` concentric status rings
+  - `text`: 2024 `TextColumn` lifetime, fade-in/out, dead-unit alpha, and font scale
 
-## Hit and ability effects
+On native desktop, editing `game/assets/animations/battle.json` hot-reloads live
+without recompiling. You can also tune every parameter in **Tune → Director** and
+click **Copy JSON** to save it back.
 
-The six tracks in `impact.json` share a normalized clock. Their source is Arena 1.8.2 at `aaa319acf`, under
-`assets/ron/vfxs/{damage,pain,apply_status,magic_missile}.vfx.ron`.
-The original missile object lived longer, but its width reaches zero at
-0.30 seconds. Keep that timing for the damage flash. For abilities the
-same envelope plays over 0.65 s, including the white core and taper.
-The renderer samples the cubic and moving taper from
-`src/components/material/mod.rs` in screen space, using the current unit
-radius. Self effects use local text without a path. Unlike the 2024 action
-queue, every cast in a wave starts on the same frame.
+See [BATTLE_TOOLING.md](../../../BATTLE_TOOLING.md) for the full iteration workflow,
+CLI invariant checker, and automated beat filmstrip generator.

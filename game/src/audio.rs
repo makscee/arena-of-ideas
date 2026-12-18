@@ -110,12 +110,14 @@ pub enum VoiceSlot {
     Support = 3,
     Pain = 4,
     Status = 5,
+    StatusRemove = 6,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cue {
     Pain,
     Status,
+    StatusRemove,
     Windup,
     Impact { survived: bool },
     Death { double: bool },
@@ -128,6 +130,7 @@ impl Cue {
         match self {
             Self::Pain => "pain",
             Self::Status => "status",
+            Self::StatusRemove => "status_remove",
             Self::Windup => "windup",
             Self::Impact { survived: true } => "impact_survive",
             Self::Impact { survived: false } => "impact_fall",
@@ -143,6 +146,7 @@ impl Cue {
             Self::Impact { .. } => VoiceSlot::Strike,
             Self::Pain => VoiceSlot::Pain,
             Self::Status => VoiceSlot::Status,
+            Self::StatusRemove => VoiceSlot::StatusRemove,
             Self::Windup => VoiceSlot::Windup,
             Self::Death { .. } => VoiceSlot::Death,
             Self::Survive | Self::StepUp => VoiceSlot::Support,
@@ -173,7 +177,7 @@ impl Cue {
             Self::Impact { .. } => STRIKE_GAIN,
             Self::Death { double: true } => DEATH_DOUBLE_GAIN,
             Self::Death { double: false } => DEATH_SINGLE_GAIN,
-            Self::Pain | Self::Status => 0.30,
+            Self::Pain | Self::Status | Self::StatusRemove => 0.30,
             Self::Windup => WINDUP_GAIN,
             Self::Survive => SURVIVE_GAIN,
             Self::StepUp => STEP_UP_GAIN,
@@ -254,17 +258,20 @@ impl AudioEngine {
         self.cues_played += 1;
 
         match cue {
-            Cue::Pain | Cue::Status => {
+            Cue::Pain | Cue::Status | Cue::StatusRemove => {
                 static PAIN: OnceLock<StereoClip> = OnceLock::new();
                 static STATUS: OnceLock<StereoClip> = OnceLock::new();
-                let clip = if cue == Cue::Pain {
-                    PAIN.get_or_init(|| {
+                static UNDO: OnceLock<StereoClip> = OnceLock::new();
+                let clip = match cue {
+                    Cue::Pain => PAIN.get_or_init(|| {
                         decode_ogg_stereo(include_bytes!("../assets/sfx/insert_wrong.ogg"))
-                    })
-                } else {
-                    STATUS.get_or_init(|| {
+                    }),
+                    Cue::Status => STATUS.get_or_init(|| {
                         decode_ogg_stereo(include_bytes!("../assets/sfx/insert_start.ogg"))
-                    })
+                    }),
+                    _ => UNDO.get_or_init(|| {
+                        decode_ogg_stereo(include_bytes!("../assets/sfx/undo.ogg"))
+                    }),
                 };
                 self.dispatch_clip(slot, clip, gain, rate, cue.name());
             }
@@ -344,7 +351,7 @@ impl AudioEngine {
                         while rx.recv().is_ok() {}
                         return;
                     };
-                    let mut sinks: [Option<Sink>; 6] = Default::default();
+                    let mut sinks: [Option<Sink>; 7] = Default::default();
                     while let Ok(cmd) = rx.recv() {
                         match cmd {
                             NativeCmd::StopAll => {

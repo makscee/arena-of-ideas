@@ -1,175 +1,203 @@
-//! 1.8.2 assets/ron/vfxs, projected through the live battle layout.
+//! Faithful 2024 `TextColumn` rich battle labels over units.
+//! Proportional multi-span typography (`use Ability`, `-2`, `Strength +1 (2)`),
+//! stable chronological stacking per unit, horizontal collision avoidance, and
+//! clean dimming over dissolved units.
 use super::*;
-use crate::{
-    animation::Track,
-    lab,
-    playback::{CAST_LEAD, WAVE_SECONDS},
+use arena::{
+    director::{COLOR_AMNESIA, COLOR_DAMAGE, TextLook, text_srgb},
+    tier_one::Slot,
+    timeline::{ActiveText, TextKind},
 };
-use arena::tier_one::{Effect, Slot};
-use egui::{Painter, Pos2};
-use std::sync::LazyLock;
+use egui::{Painter, Pos2, TextFormat, text::LayoutJob};
 
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Impact {
-    damage_width: Track,
-    damage_alpha: Track,
-    pain_radius: Track,
-    pain_alpha: Track,
-    missile_width: Track,
-    status_width: Track,
+const MUTED_TEXT: Color32 = Color32::from_rgb(176, 186, 200);
+const BRIGHT_TEXT: Color32 = Color32::from_rgb(240, 244, 250);
+
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    if edge1 <= edge0 {
+        return if x >= edge0 { 1.0 } else { 0.0 };
+    }
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
-static FX: LazyLock<Impact> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../assets/animations/impact.json")).expect("impact clip")
-});
-
-// The 2024 material uses a cubic with both controls directly above the
-// endpoints. Its width ramps from zero at the moving tail to a broad tip.
-struct Path<'a> {
-    painter: &'a Painter,
-    from: Pos2,
-    to: Pos2,
-    radius: f32,
+fn line_alpha(age: f32, look: &TextLook, unit_visible: bool) -> f32 {
+    if age < 0.0 || age >= look.lifetime {
+        return 0.0;
+    }
+    let fade_in = smoothstep(0.0, look.fade_in, age);
+    let fade_out = 1.0 - smoothstep(look.lifetime - look.fade_out, look.lifetime, age);
+    let mut a = fade_in.min(fade_out).clamp(0.0, 1.0);
+    if !unit_visible {
+        a *= look.dead_alpha;
+    }
+    a
 }
 
-impl Path<'_> {
-    fn curve(&self, arch: f32, tail: f32, width: f32, color: Color32, aa: f32) {
-        if width <= 0. || color.a() == 0 || tail >= 1. {
-            return;
+fn rgb(c: [u8; 3]) -> Color32 {
+    Color32::from_rgb(c[0], c[1], c[2])
+}
+
+fn format_span(text: &str, font: FontId, color: Color32, alpha: f32, job: &mut LayoutJob) {
+    job.append(
+        text,
+        0.0,
+        TextFormat {
+            font_id: font,
+            color: with_alpha(color, alpha),
+            ..Default::default()
+        },
+    );
+}
+
+fn build_job(kind: &TextKind, base_size: f32, alpha: f32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    let regular = FontId::proportional(base_size);
+    let small = FontId::proportional((base_size * 0.88).max(10.0));
+    let dmg_font = FontId::proportional((base_size * 1.16).clamp(13.0, 22.0));
+
+    match kind {
+        TextKind::UseAbility { name, color } => {
+            format_span("use ", small, MUTED_TEXT, alpha * 0.85, &mut job);
+            format_span(name, regular, rgb(text_srgb(*color)), alpha, &mut job);
         }
-        let delta = self.to - self.from;
-        let mut mesh = egui::Mesh::default();
-        for i in 0..=30 {
-            let k = i as f32 / 30.;
-            let u = tail + k * (1. - tail);
-            let lift = egui::vec2(0., -arch * self.radius);
-            let p = self.from + delta * (u * u * (3. - 2. * u)) + lift * (3. * u * (1. - u));
-            let tangent = delta * (6. * u * (1. - u)) + lift * (3. - 6. * u);
-            let offset = tangent.normalized().rot90() * (0.05 * self.radius * width * k);
-            // Sample the original curve shader's smoothstep across each edge.
-            for (lane, x) in [-1., -1. + aa * 0.5, -1. + aa, 1. - aa, 1. - aa * 0.5, 1.]
-                .into_iter()
-                .enumerate()
-            {
-                let opacity = [0., 0.5, 1., 1., 0.5, 0.][lane];
-                mesh.colored_vertex(p + offset * x, color.gamma_multiply(opacity));
-                if i > 0 && lane > 0 {
-                    let j = 6 * i + lane as u32;
-                    mesh.add_triangle(j - 7, j - 6, j - 1);
-                    mesh.add_triangle(j - 1, j - 6, j);
-                }
+        TextKind::Damage { amount } => {
+            format_span(
+                &format!("-{amount}"),
+                dmg_font,
+                rgb(COLOR_DAMAGE),
+                alpha,
+                &mut job,
+            );
+        }
+        TextKind::StatusDelta {
+            name,
+            delta,
+            total,
+            color,
+        } => {
+            format_span(name, regular.clone(), rgb(text_srgb(*color)), alpha, &mut job);
+            let sign = if *delta >= 0 { "+" } else { "" };
+            format_span(
+                &format!(" {sign}{delta}"),
+                regular,
+                BRIGHT_TEXT,
+                alpha,
+                &mut job,
+            );
+            if *total > 0 && (*delta < 0 || *total != *delta as u16) {
+                format_span(
+                    &format!(" ({total})"),
+                    small,
+                    MUTED_TEXT,
+                    alpha * 0.82,
+                    &mut job,
+                );
             }
         }
-        self.painter.add(egui::Shape::mesh(mesh));
-    }
-
-    fn damage(&self, age: f32, hurt: bool) {
-        if age >= 0.3 {
-            return;
-        }
-        let u = age / 0.3;
-        self.curve(
-            1.,
-            0.,
-            5. * FX.damage_width.at(u),
-            with_alpha(Color32::WHITE, FX.damage_alpha.at(u)),
-            0.5,
-        );
-        if age < 0.05 {
-            self.curve(1., 0., 6., Color32::WHITE, 0.5);
-        }
-        if hurt {
-            self.painter.circle_filled(
-                self.to,
-                self.radius * FX.pain_radius.at(u),
-                with_alpha(Color32::WHITE, FX.pain_alpha.at(u)),
+        TextKind::AmnesiaClear { stripped } => {
+            format_span(
+                "Amnesia",
+                regular,
+                rgb(text_srgb(COLOR_AMNESIA)),
+                alpha,
+                &mut job,
             );
+            let suffix = if *stripped > 0 {
+                format!(" -{stripped}")
+            } else {
+                " · clear".into()
+            };
+            format_span(&suffix, small, MUTED_TEXT, alpha * 0.85, &mut job);
         }
     }
-
-    fn ability(&self, age: f32, color: Color32, missile: bool) {
-        // Stretch the whole 2024 envelope, including tail and white core.
-        let age = age * 0.3 / TRAIL_SECONDS;
-        if age >= 0.3 {
-            return;
-        }
-        let (arch, speed, width, core) = if missile {
-            (0.6, 2., FX.missile_width.at(age / 0.3), 0.3)
-        } else {
-            (2., 1.3, FX.status_width.at(age / 0.3), 0.2)
-        };
-        self.curve(arch, age * speed, width * 4., color, 0.5);
-        if !missile || age < 0.1 {
-            self.curve(
-                arch,
-                age * 2.,
-                width * core * 8.,
-                Color32::WHITE,
-                if missile { 0.1 } else { 0.4 },
-            );
-        }
-    }
+    job
 }
 
-const TRAIL_SECONDS: f32 = 0.65;
-
-fn opacity(age: f32) -> f32 {
-    let smooth = |v: f32| {
-        let x = v.clamp(0., 1.);
-        x * x * (3. - 2. * x)
-    };
-    let history = 1. - 0.63 * smooth((age - (WAVE_SECONDS - CAST_LEAD)) / CAST_LEAD);
-    smooth(age / 0.20) * history * smooth((2. * WAVE_SECONDS - CAST_LEAD - age) / 0.55)
-}
-
-struct Line {
+struct PlacedLine {
+    slot: Slot,
     at: Pos2,
-    age: f32,
-    text: String,
-    tint: Color32,
+    visible: bool,
+    item: ActiveText,
 }
 
-fn columns(
+fn draw_columns(
     painter: &Painter,
-    mut lines: Vec<Line>,
+    lines: Vec<PlacedLine>,
     field: &Field,
     stage: Vec2,
     header: f32,
+    look: &TextLook,
     mut occupied: Vec<egui::Rect>,
 ) {
-    let radius = field.radius;
+    if lines.is_empty() {
+        return;
+    }
+    let radius = field.radius();
     let seek_top = Controls::new(stage).seek_top;
-    // Latest first, so older entries rise by a row when a new hit lands.
-    lines.sort_by(|a, b| a.age.total_cmp(&b.age));
+    let base_size = (radius * look.font_scale).clamp(11.5, 17.5);
 
-    let font = FontId::monospace((radius * 0.32).clamp(12., 18.));
+    // Group by unit slot so each unit owns a stable rising column (newest at bottom,
+    // older entries gently pushed upward just like 2024 `text_column.rs`), sorted left-to-right.
+    let mut by_slot: Vec<(Slot, Pos2, bool, Vec<ActiveText>)> = Vec::new();
     for line in lines {
-        let fade = opacity(line.age);
-        if fade <= 0. {
-            continue;
-        }
-        let galley = painter.layout_no_wrap(line.text, font.clone(), with_alpha(line.tint, fade));
-        let size = galley.size();
-        let x = (line.at.x - size.x * 0.5).clamp(3., (stage.x - size.x - 3.).max(3.));
-        // On stacked boards the incoming paths cross the inner sides of
-        // both rows. Grow each column toward the outside of its row.
-        let below = field.stacked && line.at.y > field.center.y;
-        let y = if below {
-            line.at.y + radius * 1.52
+        if let Some(entry) = by_slot.iter_mut().find(|(s, _, _, _)| *s == line.slot) {
+            entry.3.push(line.item);
         } else {
-            (line.at.y - radius * 1.72 - size.y).max(header + 3.)
-        };
-        let step = if below { size.y + 2. } else { -size.y - 2. };
-        let mut rect = egui::Rect::from_min_size(pos2(x, y), size);
-        while occupied.iter().any(|other| rect.intersects(*other)) {
-            rect = rect.translate(egui::vec2(0., step));
+            by_slot.push((line.slot, line.at, line.visible, vec![line.item]));
         }
-        if rect.top() < header || rect.bottom() > seek_top {
-            continue;
+    }
+    by_slot.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+    for (_, _, _, items) in &mut by_slot {
+        // Newest first (smallest age closest to unit; older lines stack outward).
+        items.sort_by(|a, b| a.age.total_cmp(&b.age));
+    }
+
+    // Interleave row by row across columns (just like 2024 `text_column.rs`) so
+    // horizontal collision bumps only conflicting entries rather than starving neighbors.
+    let max_depth = by_slot.iter().map(|(_, _, _, v)| v.len()).max().unwrap_or(0);
+    for depth in 0..max_depth {
+        for &(_, at, visible, ref items) in &by_slot {
+            let Some(item) = items.get(depth) else {
+                continue;
+            };
+            let alpha = line_alpha(item.age, look, visible);
+            if alpha <= 0.01 {
+                continue;
+            }
+            let job = build_job(&item.kind, base_size, alpha);
+            let galley = painter.layout_job(job);
+            let size = galley.size();
+            let x = (at.x - size.x * 0.5).clamp(4.0, (stage.x - size.x - 4.0).max(4.0));
+
+            // On stacked phone layouts, grow the lower team's column downward outside incoming curves.
+            let below = field.is_stacked() && at.y > field.center().y;
+            let y = if below {
+                at.y + radius * 1.48
+            } else {
+                (at.y - radius * 1.62 - size.y).max(header + 3.0)
+            };
+            let step = if below { size.y + 3.0 } else { -(size.y + 3.0) };
+            let mut rect = egui::Rect::from_min_size(pos2(x, y), size);
+            let pad = egui::vec2(6.0, 2.0);
+            while occupied
+                .iter()
+                .any(|other| other.expand2(pad).intersects(rect))
+            {
+                rect = rect.translate(egui::vec2(0.0, step));
+            }
+            if rect.top() < header + 2.0 || rect.bottom() > seek_top - 2.0 {
+                continue;
+            }
+            occupied.push(rect);
+            // Subtle dark halo behind text for crisp legibility whenever an arch passes near.
+            painter.rect_filled(
+                rect.expand2(egui::vec2(4.0, 1.5)),
+                3.0,
+                Color32::from_rgba_unmultiplied(0, 0, 0, (alpha * 155.0).round() as u8),
+            );
+            painter.galley(rect.min, galley, Color32::WHITE);
         }
-        occupied.push(rect);
-        painter.galley(rect.min, galley, Color32::WHITE);
     }
 }
 
@@ -181,121 +209,53 @@ pub(super) fn paint(
     header: f32,
     stage: Vec2,
 ) {
-    let radius = field.radius;
-    let point = |Slot(side, index): Slot| {
-        let rank = duel
-            .slots(side, field.counts[side])
-            .position(|i| i == index)?;
-        let p = field
-            .unit_pose(Body { side, rank }, duel, tuning, false)?
-            .center;
-        Some(pos2(p.x, p.y))
-    };
-    let mut lines = Vec::new();
-    if let Some((age, damage)) = duel.strike_fx(tuning) {
-        let front = [0, 1].map(|s| point(Slot(s, duel.front(s))));
-        for side in 0..2 {
-            if let Some(to) = front[side] {
-                if let Some(from) = front[1 - side] {
-                    Path {
-                        painter,
-                        from,
-                        to,
-                        radius,
-                    }
-                    .damage(age, damage[side] > 0);
-                }
-                lines.push(Line {
-                    at: to,
-                    age,
-                    text: format!("-{}", damage[side]),
-                    tint: HP_RING_COLOR,
-                });
-            }
-        }
-    }
-    for (i, wave, age) in duel.recent_waves(tuning) {
-        let mut hits = Vec::new();
-        for r in &wave.reactions {
-            let from = point(r.owner);
-            let to = point(r.target);
-            let Slot(side, index) = r.owner;
-            let [red, green, blue] = duel.teams[side][index]
-                .hero
-                .and_then(|h| lab::visual_index(h.name))
-                .map_or([255; 3], |i| lab::VISUALS[i].srgb);
-            let color = Color32::from_rgb(red, green, blue);
-            let tint = mix_color(color, Color32::WHITE, 0.32);
-            let (name, n) = r.effect.parts();
-            if let Some(at) = from
-                && (r.owner != r.target || age < 0.)
-            {
-                lines.push(Line {
-                    at,
-                    age: age + CAST_LEAD,
-                    text: format!("use {name}"),
-                    tint,
-                });
-            }
-            if age < 0. {
-                continue;
-            }
-            let Some(to) = to else { continue };
-            let missile = matches!(r.effect, Effect::MagicMissile(_));
-            let damage = duel.wave_damage(i, r.target);
-            if let Some(from) = from.filter(|p| *p != to) {
-                let path = Path {
-                    painter,
-                    from,
-                    to,
-                    radius,
-                };
-                if missile {
-                    path.damage(age, damage > 0);
-                }
-                path.ability(age, color, missile);
-            }
-            if missile {
-                if !hits.contains(&r.target) {
-                    hits.push(r.target);
-                    lines.push(Line {
-                        at: to,
-                        age,
-                        text: format!("-{damage}"),
-                        tint: HP_RING_COLOR,
-                    });
-                }
-            } else if !matches!(r.effect, Effect::Amnesia(_)) {
-                lines.push(Line {
-                    at: to,
-                    age: if r.owner == r.target {
-                        age + CAST_LEAD
-                    } else {
-                        age
-                    },
-                    text: format!("{name} +{n}"),
-                    tint,
-                });
-            }
-        }
-    }
-    if lines.is_empty() {
+    let texts = duel.active_texts(tuning);
+    if texts.is_empty() {
         return;
     }
+
+    let placed: Vec<PlacedLine> = texts
+        .into_iter()
+        .map(|item| {
+            let anchor = field.slot_anchor(item.slot, duel, tuning);
+            let visible = duel
+                .unit_sample(item.slot.0, item.slot.1, field.counts, tuning)
+                .visible;
+            PlacedLine {
+                slot: item.slot,
+                at: pos2(anchor.x, anchor.y),
+                visible,
+                item,
+            }
+        })
+        .collect();
+
     let mut occupied = Vec::new();
-    if field.stacked {
-        for (side, count) in field.counts.into_iter().enumerate() {
-            for index in duel.slots(side, count) {
-                if let Some(center) = point(Slot(side, index)) {
+    if field.is_stacked() {
+        let r = field.radius();
+        for side in 0..2 {
+            for slot in 0..field.counts[side] {
+                let sample = duel.unit_sample(side, slot, field.counts, tuning);
+                if sample.visible {
+                    let p = field.slot_anchor(Slot(side, slot), duel, tuning);
                     occupied.push(egui::Rect::from_center_size(
-                        center,
-                        egui::Vec2::splat(2.5 * radius),
+                        pos2(p.x, p.y),
+                        egui::Vec2::splat(2.45 * r),
                     ));
                 }
             }
         }
     }
-    columns(painter, lines, field, stage, header, occupied);
+
+    draw_columns(
+        painter,
+        placed,
+        field,
+        stage,
+        header,
+        &duel.config.text,
+        occupied,
+    );
 }
 
 #[cfg(test)]
@@ -306,23 +266,36 @@ mod tests {
     fn narrow_screen_places_lower_damage_outside_the_missile_path() {
         let stage = Vec2::new(390., 720.);
         let field = Field::new(stage, &Lineup([3, 3]));
-        assert!(field.stacked);
+        assert!(field.is_stacked());
         let at = pos2(120., 422.);
         let context = egui::Context::default();
+        let look = TextLook {
+            lifetime: 3.2,
+            fade_in: 0.18,
+            fade_out: 0.45,
+            dead_alpha: 0.48,
+            font_scale: 0.34,
+        };
         let frame = context.run(egui::RawInput::default(), |ctx| {
             let painter = ctx.layer_painter(egui::LayerId::background());
-            let lines = vec![Line {
+            let lines = vec![PlacedLine {
+                slot: Slot(1, 0),
                 at,
-                age: 0.25,
-                text: "-2".into(),
-                tint: HP_RING_COLOR,
+                visible: true,
+                item: ActiveText {
+                    slot: Slot(1, 0),
+                    spawn_t: 0.0,
+                    age: 0.25,
+                    kind: TextKind::Damage { amount: 2 },
+                },
             }];
-            columns(
+            draw_columns(
                 &painter,
                 lines,
                 &field,
                 stage,
                 Controls::new(stage).header_bottom(),
+                &look,
                 vec![],
             );
         });
@@ -334,28 +307,22 @@ mod tests {
                 _ => None,
             })
             .expect("visible damage");
-        assert!(text.pos.y > at.y + field.radius);
+        assert!(text.pos.y > at.y + field.radius());
         assert!(text.pos.y + text.galley.size().y < Controls::new(stage).seek_top);
     }
 
     #[test]
-    fn text_remains_readable_through_the_return_cast() {
-        assert_eq!(opacity(-0.1), 0.);
-        assert_eq!(opacity(CAST_LEAD), 1.);
-        assert!((0.3..0.5).contains(&opacity(WAVE_SECONDS)));
-        assert_eq!(opacity(2. * WAVE_SECONDS), 0.);
-    }
-
-    #[test]
-    fn clips_match_2024_keyframes() {
-        assert_eq!(FX.damage_width.at(0.), 1.);
-        assert_eq!(FX.damage_width.at(0.5), 2.875);
-        assert_eq!(FX.damage_alpha.at(1.), 0.);
-        assert_eq!(FX.pain_radius.at(1.), 1.3);
-        assert_eq!(FX.pain_alpha.at(0.), 0.8);
-        assert_eq!(FX.missile_width.at(0.), 1.5);
-        assert_eq!(FX.status_width.at(0.), 2.5);
-        assert_eq!(FX.missile_width.at(1.), 0.);
-        assert_eq!(FX.status_width.at(1.), 0.);
+    fn dead_unit_text_remains_softly_readable() {
+        let look = TextLook {
+            lifetime: 3.2,
+            fade_in: 0.18,
+            fade_out: 0.45,
+            dead_alpha: 0.48,
+            font_scale: 0.34,
+        };
+        assert_eq!(line_alpha(-0.05, &look, true), 0.0);
+        assert!((line_alpha(0.5, &look, true) - 1.0).abs() < 1e-4);
+        assert!((line_alpha(0.5, &look, false) - 0.48).abs() < 1e-4);
+        assert_eq!(line_alpha(3.25, &look, true), 0.0);
     }
 }

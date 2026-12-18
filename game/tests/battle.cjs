@@ -113,9 +113,10 @@ async function battle(browser) {
   await click(878, 20);
   await click(482, 571);
   await waitForCue('step_up');
-  // Hypnotist survives the strike. Caster finishes it during reactions.
+  // Hypnotist survives the strike; Caster finishes it in Wave 1, then both fallen
+  // fronts dissolve before Wave 2 reacts and survivors close gaps.
   assert.deepEqual((await cues()).slice(0, 7), [
-    'windup', 'impact_survive', 'pain', 'status', 'status', 'death_double', 'step_up',
+    'windup', 'impact_survive', 'pain', 'status', 'death_double', 'status', 'step_up',
   ]);
   assert.deepEqual(errors, []);
   console.log('Tier 1 preset, hero picker, reroll and reaction playback passed.');
