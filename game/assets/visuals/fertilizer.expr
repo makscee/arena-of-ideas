@@ -1,0 +1,1 @@
+Color(Repeat(Rotate(Stroke(Square(1.0), 2.0, 0.0, 1.0), 0.0 + sin(Index + Time)), 4), UnitColor)

@@ -106,6 +106,29 @@ walk starts with Circle, wraps it in Translate, gives x a sine of Time,
 scales the amplitude, then wraps the result in Repeat and sets y to Index.
 Add is a shortcut for combining independent visuals. Typing and picking
 use the same fuzzy search. The [walkthrough](VISUAL_LAB.md) covers both mouse and keyboard. The presentation
-is provisional. Rose and Fighter load editable expressions from the 2024 visuals.
+is provisional. The Units menu loads editable 2024 expressions.
 The owner supplies `UnitColor` independently of the expression text.
-Reusable variables and bulk import are future work.
+
+## Development milestones
+
+Work in batches that Maks can judge in one session. Carry each through
+implementation, comparison with the originals, fixes and retesting.
+Keep going across individual units and routine technical decisions. When a
+reference is missing or a creative choice belongs to Maks, isolate that
+case, continue independent work and bundle the open questions. Preserve the
+working editor. Revisit its design when a concrete editing task exposes a problem.
+
+1. **Editable originals.** The first batch covers 33 of 101 visuals. Use
+   the [import report](VISUAL_LAB.md#reproducing-the-import) to group the rest
+   by shared functions. Next come gradients and layered shapes, then noise,
+   seeded variation, curves and context-dependent expressions. Rerun the
+   entire catalog after each change. Keep unsupported entries out of the
+   picker until the original behavior can be reproduced.
+2. **First battle with original units.** As soon as both chosen visuals
+   are supported, use them in the updated duel. The full catalog can wait.
+   Keep the gameplay plan and original art separate. Compare the action at
+   normal speed, paused and on replay, including the hit and death states.
+3. **Cause and effect.** Trace one complete chain from trigger through
+   target to consequence in the same battle. Review the whole exchange
+   with Maks before expanding to simultaneous chains. Use his references
+   for any new visual cues.

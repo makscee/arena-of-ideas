@@ -1,0 +1,1 @@
+Color(Repeat(Polar(Stroke(Square(abs(sin(Time)) * 0.3 + abs(cos(Time * 0.3)) * 0.88), 1.0, 0.21, 0.8), Index * (3.1415927 * 0.2) + sin(Time * 0.3) * 5.0, 0.2), 10), UnitColor)
