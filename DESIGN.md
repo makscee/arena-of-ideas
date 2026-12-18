@@ -379,13 +379,24 @@ unit in a particular situation. For example, After Strike with Trigger
 Target keeps the opponent just struck. Front Enemy can reach the next
 living opponent if the first one fell. Keep both choices through fusion.
 
+**Stat bonuses** ([games#117](https://github.com/makscee/games/issues/117)).
+Tier 1 offers Strength (increase power) and Vitality (increase HP) as
+separate effects. Players can get both bonuses early by combining effects
+in fusion. That fusion cannot also combine triggers or targets. Blessing
+enters in a later tier and gives both bonuses in a single component.
+
+At one charge each, Strength and Vitality together give the same stat
+increase as one charge of Blessing. Keep the two effects distinct when
+reviewing status interactions. In 1.8.2 the pair applied two statuses,
+while Blessing applied one. This example does not set balance values.
+
 **Single targets** ([games#107](https://github.com/makscee/games/issues/107)).
 Each unfused hero affects at most one target per activation. Keep the
 opening varied through trigger choices, who gets targeted and what the
 effect does. Check that the opening offers different plans on its own.
 Leave summon, damage and status reactions, last-position targeting,
 multi-target selectors and stat-based targeting for later tiers. Hero
-assignments, effects and numbers remain open.
+assignments, remaining effects and numbers stay open.
 
 Review the maximum reach of a selector. Vixen’s two random enemies and
 Sanctifier’s adjacent allies can each reach two units, even if a particular
