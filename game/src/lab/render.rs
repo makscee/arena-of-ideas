@@ -115,6 +115,8 @@ impl Build {
                 "Blend" => call("blend", vec![arg(0), arg(1), pt(2)]),
                 "Cut" => call("cut", vec![arg(0), arg(1)]),
                 "Scale" => call("scale", vec![arg(0), arg(1)]),
+                "Radians" => call("rotate", vec![arg(0), arg(1)]),
+                "Outline" => call("outline", vec![arg(0), arg(1)]),
                 "Turn" => call("spin", vec![angle(), arg(1)]),
                 "Spin" => call("spin", vec![product(angle(), time()), arg(1)]),
                 "Move" => call("move", vec![pt(0), pt(1), arg(2)]),
@@ -134,8 +136,10 @@ impl Build {
                     };
                     call("finish", vec![C(light), arg(0), C(0.)])
                 }
-                "Mint" | "Gold" | "Coral" | "Rose" | "White" => {
+                "Druids" | "Mint" | "Gold" | "Coral" | "Rose" | "White" => {
                     let [r, g, b] = match n.op.as_str() {
+                        // assets/ron/houses/druids.house.ron, #EF6C00 in sRGB.
+                        "Druids" => [0.8631572, 0.14995979, 0.0],
                         "Mint" => [0.0999, 0.7835, 0.6172],
                         "Gold" => [1., 0.6514, 0.1441],
                         "Coral" => [1., 0.2159, 0.1221],

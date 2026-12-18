@@ -59,11 +59,24 @@ struct Form {
     lit: bool,
     effect: Finish,
     selected: f32,
+    coverage: f32, // Negative uses the normal antialiased distance field.
 }
 
 fn solid(d: f32) -> Form {
     let tint = tint_and_facing.rgb;
-    return Form(d, vec2(1000.0), tint, false, Finish(d, tint, -1.0, 0.0), 0.0);
+    return Form(d, vec2(1000.0), tint, false, Finish(d, tint, -1.0, 0.0), 0.0, -1.0);
+}
+
+// 2024 sdf_shape.wgsl measured distance in doubled mesh coordinates.
+// With zero padding the mesh clips the outer half of the stroke and glow.
+fn outline(shape: Form, thickness: f32) -> Form {
+    var part = shape;
+    let width = max(thickness, 0.0) * 0.03;
+    let depth = -2.0 * shape.d;
+    let glow = 0.1 * (1.0 - smoothstep(width, width + 0.1, depth));
+    part.coverage = select(0.0, select(glow, 1.0, depth < width), depth >= 0.0);
+    part.d = max(shape.d, -shape.d - width * 0.5);
+    return part;
 }
 
 fn visible_if(valid: bool, shape: Form) -> Form {
@@ -78,7 +91,7 @@ fn highlight(shape: Form, id: f32, copy: f32) -> Form {
 }
 
 fn surface(light: f32, phase: f32, shape: Form) -> Form {
-    return Form(shape.d, shape.eye, shape.tint, light >= 0.0, Finish(shape.d, shape.tint, light, phase), shape.selected);
+    return Form(shape.d, shape.eye, shape.tint, light >= 0.0, Finish(shape.d, shape.tint, light, phase), shape.selected, shape.coverage);
 }
 
 fn paint(color: vec3<f32>, shape: Form) -> Form {
@@ -98,6 +111,10 @@ fn rescale(shape: Form, k: f32) -> Form {
 fn combine(a: Form, b: Form) -> Form {
     var part = a;
     if b.d < a.d { part = b; }
+    // Repeated same-color outlines accumulate their faint inner glows.
+    if a.coverage >= 0.0 && b.coverage >= 0.0 {
+        part.coverage = a.coverage + (1.0 - a.coverage) * b.coverage;
+    }
     if !part.lit {
         part.effect = a.effect;
         if a.effect.light < 0.0 || (b.effect.light >= 0.0 && b.effect.d < a.effect.d) {
@@ -245,7 +262,7 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     }
     let d = shape.d;
     let edge = max(fwidth(d)*0.65, 0.001);
-    let body = 1.0 - smoothstep(-edge, edge, d);
+    let body = select(1.0 - smoothstep(-edge, edge, d), shape.coverage, shape.coverage >= 0.0);
     let tint = shape.tint;
     var color = vec4(tint, body);
     let fx = shape.effect;
