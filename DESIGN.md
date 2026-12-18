@@ -316,6 +316,17 @@ one from both parents. Take one remaining component from each parent.
 That gives six choices before accounting for identical parts. A player
 cannot take both single components from the same parent.
 
+**Effect source** ([games#123](https://github.com/makscee/games/issues/123)).
+The same formula applies when both effects have the same name. Fusion
+never compares their strengths. Combining effects keeps both copies at
+their respective values. Otherwise the chosen parent supplies the effect.
+
+For example, combine Syren’s and Cursed’s targets. Choosing Syren’s
+Ally Death requires Cursed’s Weakness. Choosing Cursed’s Death requires
+Syren’s Weakness. If the surviving front enemy kills an ally in the first
+case, Front Enemy and Caster both select it. Cursed’s effect applies twice
+because both selectors resolve. This works at any strength.
+
 **Duplicates stack freely** ([games#106](https://github.com/makscee/games/issues/106)).
 Keep both copies when combining identical components. Each matching
 trigger fires, each selector applies separately and each copy of an effect
