@@ -406,8 +406,8 @@ Each unfused hero affects at most one target per activation. Keep the
 opening varied through trigger choices, who gets targeted and what the
 effect does. Check that the opening offers different plans on its own.
 Leave summon, damage and status reactions, last-position targeting,
-multi-target selectors and stat-based targeting for later tiers. Remaining
-hero assignments and balance values stay open.
+multi-target selectors and stat-based targeting for later tiers. Balance
+values remain open.
 
 Review the maximum reach of a selector. Vixen’s two random enemies and
 Sanctifier’s adjacent allies can each reach two units, even if a particular
@@ -416,21 +416,24 @@ The existing fusion rule still allows a player to combine two selectors.
 
 ### Tier 1 roster review
 
-[Decisions and candidates](https://github.com/makscee/games/issues/119).
-The numbers are for a later balance pass. Candidate rows show how the
-original parts map to the rebuild. They still need Maks’s review.
+**Approved for the first balance pass** ([games#119](https://github.com/makscee/games/issues/119),
+[games#120](https://github.com/makscee/games/issues/120),
+[games#121](https://github.com/makscee/games/issues/121)). These nine
+heroes cover all four triggers, six selectors and eight effects. The
+choices below establish their abilities. Starting stats, effect strengths
+and scaling are still open.
 
-| Hero | Trigger | Target | Effect | Decision |
-|---|---|---|---|---|
-| Fighter | After Strike | Self | Strength | Agreed |
-| Prepper | Enemy Death | Self | Vitality | Agreed |
-| Syren | Ally Death | Front Enemy | Weakness | Agreed |
-| Sensor | After Strike | Trigger Target | Expose | Candidate |
-| Hypnotist | After Strike | Trigger Target | Amnesia | Candidate |
-| Rot | After Strike | Random Enemy | Decay | Candidate |
-| Caster | Ally Death | Caster | Magic Missile | Candidate |
-| Apostate | Ally Death | Front Ally | Shield | Candidate |
-| Cursed | Death | Caster | Weakness | Candidate |
+| Hero | Trigger | Target | Effect |
+|---|---|---|---|
+| Fighter | After Strike | Self | Strength |
+| Prepper | Enemy Death | Self | Vitality |
+| Syren | Ally Death | Front Enemy | Weakness |
+| Sensor | After Strike | Trigger Target | Expose |
+| Hypnotist | After Strike | Trigger Target | Amnesia |
+| Rot | After Strike | Random Enemy | Decay |
+| Caster | Ally Death | Caster | Magic Missile |
+| Apostate | Ally Death | Front Ally | Shield |
+| Cursed | Death | Caster | Weakness |
 
 **Syren** ([games#120](https://github.com/makscee/games/issues/120))
 originally weakened the opponent before striking. In the rebuild, when
@@ -442,6 +445,18 @@ line is empty, the effect has no target.
 **Prepper.** The original gave the front ally Vitality at Battle Start,
 scaled by ally count. The new trigger and target replace that opening
 cast. Whether to retain the multiplier remains open for balancing.
+
+**Balance check with original numbers** (`aaa319acf`, base stats only).
+Seven heroes start at 1 power. Fighter and Rot start at 0. All four
+After Strike heroes survive first contact against any of the nine.
+Check whether an extra point of health can change who gets to activate.
+
+Try Caster (1/1) ahead of Syren (1/2) on both sides. Both Casters die.
+With one charge of Weakness per Syren and power allowed to reach zero,
+both survivors become 0/2. Neither can cause the next death by striking.
+A minimum power of 1 would also make Weakness ineffective against every
+unbuffed hero at these numbers. Power limits and how to end a stalled
+battle are open. The 2024 game applied fatigue after turn 20.
 
 ### Tier progression
 
