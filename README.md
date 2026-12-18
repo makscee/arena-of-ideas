@@ -74,107 +74,10 @@ muted and watch the recoil, fading stats and next creature moving up.
 
 ## Try the visual lab
 
-Open **Visual lab** at the top right. **Left** and **Right** each keep their
-own draft. Type in the code, or tap names and numbers to build without typing.
-Mint names are primitives. Underlined violet names are compositions. Tapping
-a name highlights that part and its copies. Tap the drawing to clear focus.
-Use **…** for help and, on narrow screens, **Format** and **Reset**.
-
-### Try a live formula
-
-1. On **Left**, select all the code and paste
-   `Turn(30 * sin(3.0 * t), Tile(90, 12))`. The rectangle rocks. Remove the
-   last `)`. The unfinished draft stays editable and the rectangle keeps
-   moving. Restore the parenthesis.
-2. Tap **sin** to see its value and the resulting angle. Try **Pause**,
-   drag the clock to seek and tap the clock to restart. Press **Play**.
-   Choose **Replace → cos → Back**. The formula inside the call stays
-   intact. **Undo** restores sin. **Reset** brings back the opening marks.
-3. Drag **84** about 70 pixels right, then 100 down. Release at **94**.
-   Type **7** to replace the selected number. Undo twice to recover 84.
-   **Alt/Option** refines the drag, **Shift** selects text and **Escape**
-   cancels a drag. A vertical swipe scrolls before a drag takes hold.
-4. Tap **3.0**, then **+** twice for **3.2**. Try **Fine** for smaller steps
-   or **Set value** for a keypad. Counts run from 1 to 24. Distances use
-   100 points per contact radius. **Reset** this side.
-
-`t` is time in seconds. `i` is the zero-based index of the nearest Repeat or
-Fan. Try `Repeat(7, Move(74, 0, Disc(10 + 5 * sin(i + t))))` and tap **i**.
-Step through the copies. **Format** lays out the code. Fold multiline calls
-with the chevrons. **F6** opens actions at the caret.
-
-### Compare without losing inputs
-
-On a reset **Left**, tap **Orbit → Replace → Rosette → Halo → Rosette → Back**.
-Each choice changes the picture immediately. **Back** keeps `Rosette(9, 84)`
-and opens its menu. One **Undo** restores Orbit. Repeat the sequence ending
-in **Cancel**. Orbit returns and **Redo** still restores Rosette. Undo again.
-Try **Halo → Replace → Ring → Back**. The radius formula survives and the
-width starts at 4. Undo. Clicking away keeps a replacement. Escape cancels it.
-
-**Wrap** and **Add** preview until **Use**. Try **Sparks → Wrap**. Compare
-Mint, Gold, Coral, Rose, White and custom Color. All nine diamonds should
-remain visible. Use Coral, then Undo. Tap **Sparks**, then its gutter grip
-and **Before Orbit**. You can also drag the grip to a labelled line.
-Undo to restore the opening order.
-
-### Make seven bars turn while the sparks stay still
-
-1. **Pause**. On **Left**, choose **Orbit → Source → Repeat** to inspect
-   the primitive. Go **Back → Expand**. Only this call opens into Repeat,
-   Move, Turn and Tile. The image should stay identical.
-2. Tap Repeat's **9 → − → − → Close**. Seven bars remain. Sparks still
-   has nine copies. Drag Move's **84** to shift the bars, then Undo once.
-3. Choose **Repeat → Save as… → count 7 → Save & collapse**. Accept the
-   suggested name **Orbit2**. Undo brings back the parts. Orbit2 stays in
-   **Mine** for this session. Redo brings back the call.
-4. Choose **Orbit2 → Wrap → Spin → Use**. Tap **Play**. Only the seven
-   bars turn. Choose **Join → Add → Ring → Use**. Adjust the inserted Move
-   to place the ring. **Orbit2 → Replace → Orbit → Back** carries seven
-   over to Orbit. A fresh Orbit still defaults to nine. **Spin → Unwrap**
-   stops the bars.
-
-### Make two different units from Jelly
-
-On **Right**, choose **Jelly → Expand**, then **Arms → Expand**. Tap numbers
-and use **Set value → digits → Apply** for the following edits.
-
-- For three slow streamers, set Fan count to **3**, leave arc at **0** and
-  set Sway rate to **1**.
-- From the same branch, set Fan count to **9**, arc to **1**, Sway rate to
-  **8** and Finish light to **2**. Scroll down to **Thread → Replace
-  → Fin → Back**. Compare the fast wheel of fins with the streamers in
-  the same slot and tint.
-
-### Mix flat, lit and moving parts
-
-From a fresh **Right** side, choose **Jelly → Replace → Tile → Back**.
-Try **Tile → Wrap → Glow → Use**, then **Glow → Unwrap**. The same rectangle
-is flat and still again. Choose **Tile → Add → Diamond → Use**. Wrap only
-Diamond with **Mint**, **Glow** and **Spin**, pressing **Use** each time.
-Choose **Join → Add** for **Ring** and then **Disc**. Wrap Tile in **Rose**.
-Check that only the diamond turns and shines. **Materials** includes custom
-Color, Flat and Finish. Plain geometry has no automatic outline or motion.
-
-To try eyes, replace the whole shape with **Disc**. Choose **Disc → Add →
-Eye → Use**, then **Join → Add → Eye → Use**. Change either Move or eye
-radius, remove an eye and undo. For other starters, replace the root with
-**Ember**, **Bloom** or **Marks**.
-
-### Share changes deliberately
-
-**Save as…** works on any subtree. Tap a child to make it a shape input or
-tap individual numbers. Reuse it through **Mine**. To change a shared recipe,
-paste `Join(Orbit(9,84),Orbit(5,68))` on Left. Choose the first
-**Orbit → Source → Edit definition** and drag Tile width. Only this use previews the draft. Check the listed uses, then
-**Cancel**, **Save as new here**, or **Apply** to update both calls at once.
-One Undo reverses Apply. In a draft, **Expose input** gives existing calls
-a default. From the picker, select a recipe and open **Source** to rename,
-duplicate or delete an unused recipe. Saved recipes and history last until
-you close or reload the game.
-
-Choose **Duel** to fight with the edited shapes. Visual size, finish and
-motion never change contact, damage or health.
+Click **Visual lab** or press **F4** to open the [expression editor](VISUAL_LAB.md).
+Choose a side and start with Circle, or use Example. Drag numbers to adjust
+the preview. Use **F6** at the caret for actions. **Duel** returns to the
+battle. Copy your expressions before closing the app.
 
 ## Play in a browser
 
@@ -216,8 +119,6 @@ node game/tests/input.cjs "$CARGO_TARGET_DIR/arena-web/index.html"
 
 The battle test checks the 1v2 setup across a reload, silent scrubbing,
 recovering hidden controls and both impact sounds in an opaque sandbox.
-The lab test checks quick shortcuts and
-number drags in the packaged canvas. It runs both modifier mappings and
 checks the clipboard shortcuts of the host platform in headless Chromium.
 
 For a cold load, disable the browser cache and record a reload with screenshots

@@ -47,20 +47,9 @@ the original mark. A visible circle is a drawing choice.
 
 1. **Foundation.** Start and replay the walk with two presets. Provide a
    playable preview and native launch instructions.
-2. **Unit visuals.** Use one [editable expression](VISUAL_LAB.md). Type or paste
-   code directly. Click a name for its description, result and actions. Drag a value
-   without selecting text or recompiling a shader. Wrap a part, draw another
-   beside it, or save just that branch as a reusable function.
-
-   Replace keeps compatible arguments and updates the code and picture on
-   each choice. Back keeps the latest choice. Cancel restores the original.
-
-   Source inspects a definition. Expand replaces this call with editable
-   parts for a local variation. Editing a shared definition is an explicit
-   action inside Source. Try both on abstract marks and on Jelly.
-
-   Let Maks play the editor in the actual game before starting the battlefield.
-   The duel here only demonstrates the two outcomes. Judge the strike in stage 4.
+2. **Unit visuals.** [Visual Lab](VISUAL_LAB.md) opens the expression
+   editor directly. Type, paste, or build by clicking functions and dragging
+   numbers. The sandbox and lab share the shader renderer.
 3. **Battlefield.** Two opposing horizontal teams of one to five float in
    black space. Adapt spacing and framing so the front pair always touches
    at the centre of the screen, even for uneven teams, stacked rows or a
@@ -110,13 +99,12 @@ progression, the tower, accounts, multiplayer, backend, Steam and a full
 player creation editor for another time. The old tabletop remains available
 at `pre-rebuild-84`. The print tools and balance experiments stand alone.
 
-## Expression prototype · 2026-12-18
+## Expression editor · 2026-12-18
 
 Maks builds a unit by manipulating functions in readable text. His first
 walk starts with Circle, wraps it in Translate, gives x a sine of Time,
 scales the amplitude, then wraps the result in Repeat and sets y to Index.
 Add is a shortcut for combining independent visuals. Typing and picking
-use the same fuzzy search. Preserve the existing Visual Lab while testing
-this [walkthrough](VISUAL_LAB.md#expression-prototype). The presentation
+use the same fuzzy search. The [walkthrough](VISUAL_LAB.md) covers both mouse and keyboard. The presentation
 is provisional. Extracting reusable variables and importing 2024 visuals
 are future work.

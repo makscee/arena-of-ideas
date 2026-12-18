@@ -269,7 +269,7 @@ impl Sandbox {
                             d.reset_preview();
                             self.edit = false;
                             t.open = false;
-                            lab.open = true;
+                            lab.open_expression();
                         }
                     });
                 });
