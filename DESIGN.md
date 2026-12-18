@@ -247,9 +247,9 @@ which unit each trigger would select. For example, the same selector can
 mean the opponent just struck for After Strike and the new enemy for
 Enemy Summon.
 
-**Killer** refers to whoever killed the unit whose death triggered the
-reaction. On Death that unit is the owner. On Ally Death it is the fallen
-ally. A summon alone supplies no killer. Attribution when several sources
+**Killer** remains one shared selector for Death and Ally Death under
+the agreed rule. It selects whoever killed the owner or the fallen ally,
+respectively. A summon alone supplies no killer. Attribution when several sources
 deal lethal damage in one wave remains open.
 
 **Under review** — add Caster alongside Trigger Target to refer to the
@@ -267,9 +267,9 @@ explicit caster. Decide their mappings before implementing them.
 | Ally Summon | New ally | New ally | Summoner |
 | Enemy Summon | New enemy | New enemy | Summoner |
 
-The proposed death rows would make the two selectors overlap. Whether
-Killer remains a separate fusion component or describes a resolved role
-is open. Do not silently change existing combinations.
+The proposed death rows would make the two selectors overlap. Replacing
+the separate Killer component with a resolved role requires an explicit
+decision because it would change existing fusion choices.
 
 Self and formation selectors such as Front Ally and Front Enemy can be
 evaluated across these events. A dead unit can still supply a summon
