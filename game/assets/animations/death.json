@@ -1,0 +1,11 @@
+{
+  "recoil":     { "from": 0, "to": 1, "ease": "Recoil" },
+  "scale":      { "from": 1, "to": 0.54, "ease": "QuadIn" },
+  "dissolve":   { "from": 0, "to": 1, "ease": "QuadIn" },
+  "alpha":      { "from": 1, "to": 0, "ease": "CubicIn" },
+  "stat_alpha": { "from": 1, "to": 0, "start": 0.30, "duration": 0.42 },
+  "stretch_x":  { "from": 1, "to": 0.84 },
+  "stretch_y":  { "from": 1.14, "to": 1 },
+  "rotation":   { "from": 0, "to": -0.28 },
+  "hide_at": 0.995
+}

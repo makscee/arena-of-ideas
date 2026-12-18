@@ -98,6 +98,19 @@ Start with sound on at 0.75 and Loop checked. Wait for Start before
 playing. Loop repeats the whole battle after the result, so the survivor
 gets to face the next opponent before the teams reset.
 
+### Battle animation · 2026-12-19
+
+Maks wants battles to resemble Arena 1.8.2, with room to improve readability.
+Keep the rebuild’s death animation because he prefers its recoil and ember
+dissolve. The original red particles stay in the reference build. The animation
+language can be simpler than the old one.
+
+In a plain 3/3 mirror both units die together. At the default 0.50 s death
+duration their badges start fading 0.15 s into the dissolve and finish at
+0.36 s. With a reserve, its step starts at 0.375 s. Scrubbing back restores
+the same poses without replaying the sounds. These timings describe playback
+only. A unit at zero HP has already lost its After Strike reaction.
+
 ## Boundaries
 
 Keep the preview separate from production. The sandbox leaves fusion,
