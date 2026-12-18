@@ -6,16 +6,110 @@ use egui::{
 };
 type Span = std::ops::Range<usize>;
 
-// Source colors from the original house records.
+// Source colors and stats from the original 2024 hero/house records.
 // The owner belongs to the draft, never to the expression copied out of it.
-#[derive(Clone, Copy)]
-struct Visual {
-    name: &'static str,
-    source: &'static str,
-    srgb: [u8; 3],
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Visual {
+    pub name: &'static str,
+    pub house: &'static str,
+    pub source: &'static str,
+    pub srgb: [u8; 3],
+    pub hp: i32,
+    pub pwr: i32,
+    pub rarity: u8,
 }
-const VISUALS: &[Visual] = include!("../../assets/visuals/catalog.rs");
+pub(crate) const VISUALS: &[Visual] = include!("../../assets/visuals/catalog.rs");
 type Snapshot = (String, Option<Visual>);
+
+pub(crate) fn visual_index(name: &str) -> Option<usize> {
+    VISUALS.iter().position(|v| v.name == name)
+}
+
+pub(crate) fn visual_linear(srgb: [u8; 3]) -> [f32; 3] {
+    let c = bevy::color::Color::srgb_u8(srgb[0], srgb[1], srgb[2]).to_linear();
+    [c.red, c.green, c.blue]
+}
+
+fn same_source(a: &str, b: &str) -> bool {
+    let ta = crate::expression::tokens(a);
+    let tb = crate::expression::tokens(b);
+    ta.len() == tb.len() && ta.iter().zip(&tb).all(|(x, y)| x.text == y.text)
+}
+
+pub(crate) fn compile_gallery_wgsl(
+    visual: Visual,
+    source_override: Option<&str>,
+) -> Result<String, String> {
+    let lib = vocabulary();
+    let base_lib = library();
+    let src = source_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| visual.source.trim());
+    let (_, parsed) = syntax::Text::parse(src, &lib, &[])
+        .map_err(|(_, e)| e)
+        .or_else(|_| syntax::Text::parse(visual.source.trim(), &lib, &[]).map_err(|(_, e)| e))?;
+    let lowered = lower(&parsed, false, visual_linear(visual.srgb), false)?;
+    let hero_fn = render::fixed_form(&base_lib, &lowered, "hero_form")?;
+    Ok(build_gallery_wgsl(&hero_fn))
+}
+
+fn build_gallery_wgsl(hero_fn: &str) -> String {
+    let template = include_str!("../spirit.wgsl");
+    let (head, _) = template
+        .split_once("// GALLERY_SPLIT")
+        .expect("spirit.wgsl missing GALLERY_SPLIT marker");
+    let (before_uniforms, after_start) = head
+        .split_once("// SPIRIT_UNIFORMS_START")
+        .expect("spirit.wgsl missing SPIRIT_UNIFORMS_START");
+    let (_, body) = after_start
+        .split_once("// SPIRIT_UNIFORMS_END")
+        .expect("spirit.wgsl missing SPIRIT_UNIFORMS_END");
+    const GALLERY_UNIFORMS: &str = r#"
+@group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> tint_and_facing: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(1) var<uniform> focus: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(2) var<uniform> frame_color: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(3) var<uniform> clip_rect: vec4<f32>;
+"#;
+    const GALLERY_FRAGMENT: &str = r#"
+@fragment
+fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
+    if mesh.world_position.x < clip_rect.x || mesh.world_position.x > clip_rect.z
+        || mesh.world_position.y < clip_rect.y || mesh.world_position.y > clip_rect.w {
+        discard;
+    }
+    let t = focus.y;
+    let p = (mesh.uv - vec2(0.5)) * vec2(1.0, -1.0) * 4.0;
+    let shape = hero_form(p, t);
+    let d = shape.d;
+    let edge = max(fwidth(d) * 0.65, 0.001);
+    let body = select(1.0 - smoothstep(-edge, edge, d), shape.coverage, shape.coverage >= 0.0);
+    let tint = shape.tint;
+    var color = vec4(tint, body);
+    let fx = shape.effect;
+    if fx.light >= 0.0 {
+        let lit = shade(p, fx.d, fx.tint, fx.light, fx.phase);
+        if shape.lit {
+            color = vec4(lit.rgb, max(body, lit.a));
+        } else {
+            let alpha = body + (1.0 - body) * lit.a;
+            color = vec4(mix(lit.rgb, tint, body / max(alpha, 0.00001)), alpha);
+        }
+    }
+    let eye = shape.eye;
+    let glance = smoothstep(0.83, 0.98, sin(t * 1.73));
+    let pupil = eye - vec2(0.25 - 0.32 * glance, 0.074 * sin(t * 1.8) + 0.15 * glance);
+    let aa = clamp(fwidth(length(eye)) * 0.6, 0.01, 0.09);
+    var ink = mix(vec3(0.014), vec3(0.97, 0.98, 1.0), disc(eye, 0.85, aa));
+    ink = mix(ink, 0.42 * tint, disc(pupil, 0.60, aa));
+    ink = mix(ink, vec3(0.004, 0.006, 0.022), disc(pupil, 0.45, aa));
+    ink = mix(ink, vec3(1.0), disc(pupil - vec2(0.16, 0.24), 0.15, aa));
+    let out_rgb = mix(color.rgb, ink, disc(eye, 1.0, aa) * body);
+    return apply_unit_frame(vec4(out_rgb, color.a), p, frame_color.rgb);
+}
+"#;
+    format!("{before_uniforms}{GALLERY_UNIFORMS}{body}\n{hero_fn}\n{GALLERY_FRAGMENT}")
+}
 
 const EXAMPLE: &str =
     "Combine(Repeat(Translate(Circle, vec2(2.0 * sin(Time + Index * 0.5), Index)), 3), Rect)";
@@ -470,7 +564,7 @@ fn format_call(text: &syntax::Text, path: &Path, depth: usize) -> String {
         parts.join(&format!(",\n{pad}  "))
     )
 }
-fn score(name: &str, q: &str) -> usize {
+pub(super) fn score(name: &str, q: &str) -> usize {
     let name = name.to_ascii_lowercase();
     let q = q.to_ascii_lowercase();
     let mut chars = name.chars();
@@ -581,20 +675,23 @@ impl Editor {
             selection_visible: false,
         }
     }
+    pub(super) fn owner(&self) -> Option<Visual> {
+        self.owner
+    }
     fn unit_color(&self, side: usize) -> [f32; 3] {
-        let Some(Visual {
-            srgb: [r, g, b], ..
-        }) = self.owner
-        else {
+        let Some(Visual { srgb, .. }) = self.owner else {
             return crate::TINTS[side][0];
         };
-        let c = bevy::color::Color::srgb_u8(r, g, b).to_linear();
-        [c.red, c.green, c.blue]
+        visual_linear(srgb)
     }
-    fn load(&mut self, visual: Visual) {
-        self.change(0..self.raw.len(), visual.source.trim());
+    pub(super) fn load_with_draft(&mut self, visual: Visual, draft: Option<&str>) {
+        let source = draft.unwrap_or_else(|| visual.source.trim());
+        self.change(0..self.raw.len(), source);
         self.owner = Some(visual);
         self.resume();
+    }
+    fn load(&mut self, visual: Visual) {
+        self.load_with_draft(visual, None);
     }
     fn update(&mut self, lab: &mut Lab) {
         if !self.dirty {
@@ -603,18 +700,43 @@ impl Editor {
         self.dirty = false;
         self.parsed = None;
         if self.raw.is_empty() {
-            lab.program = lab.doc.render().unwrap().0;
+            lab.live_roots[lab.side] = None;
+            if let Ok(program) = lab.render_live() {
+                lab.program = program;
+            }
             self.error.clear();
             return;
         }
         let result = syntax::Text::parse(&self.raw, &self.lib, &[])
             .map_err(|(_, s)| s)
             .and_then(|(text, n)| {
+                let lowered = lower(&n, false, self.unit_color(lab.side), false)?;
                 let mut doc = lab.doc.clone();
-                doc.roots[lab.side] = lower(&n, false, self.unit_color(lab.side), false)?;
+                for s in 0..2 {
+                    if let Some(root) = &lab.live_roots[s] {
+                        doc.roots[s] = root.clone();
+                    }
+                }
+                doc.roots[lab.side] = lowered.clone();
                 let output = doc.render()?;
+                lab.live_roots[lab.side] = Some(lowered);
                 self.parsed = Some((text, n));
                 lab.program = output.0;
+                if let Some(owner) = self.owner {
+                    let trimmed = self.raw.trim();
+                    if same_source(trimmed, owner.source) {
+                        if lab.hero_drafts.remove(owner.name).is_some() {
+                            lab.mark_gallery_dirty(owner.name);
+                        }
+                    } else if lab
+                        .hero_drafts
+                        .get(owner.name)
+                        .is_none_or(|prev| prev != trimmed)
+                    {
+                        lab.hero_drafts.insert(owner.name, trimmed.to_owned());
+                        lab.mark_gallery_dirty(owner.name);
+                    }
+                }
                 Ok(())
             });
         self.error = result.err().unwrap_or_default();
@@ -1109,6 +1231,15 @@ impl Editor {
                 self.owner = None;
             }
             self.unit_menu(ui);
+            if let Some(owner) = self.owner
+                && !same_source(&self.raw, owner.source)
+                && ui
+                    .button(RichText::new("Reset").color(GOLD))
+                    .on_hover_text("Restore original 2024 expression")
+                    .clicked()
+            {
+                self.load(owner);
+            }
             if ui.button("Clear").clicked() {
                 self.change(0..self.raw.len(), "");
                 self.owner = None;
@@ -1400,7 +1531,7 @@ impl Editor {
                         hit = true;
                         break;
                     }
-                    if !rect.contains(pointer) && !(folded && bracket.contains(pointer)) {
+                    if !(rect.contains(pointer) || (folded && bracket.contains(pointer))) {
                         continue;
                     }
                     hit = true;
@@ -2050,7 +2181,7 @@ fn every_import_produces_valid_wgsl() {
 
     let reserves = crate::lab::reserve_forms();
     let stub = Shader::from_wgsl(
-        "#define_import_path bevy_sprite::mesh2d_vertex_output\nstruct VertexOutput { @location(0) uv: vec2<f32> };",
+        "#define_import_path bevy_sprite::mesh2d_vertex_output\nstruct VertexOutput { @location(0) world_position: vec4<f32>, @location(2) uv: vec2<f32> };",
         "stub.wgsl",
     );
     let stub_id = AssetId::from(bevy::asset::uuid::Uuid::from_u128(1));
@@ -2072,6 +2203,17 @@ fn every_import_produces_valid_wgsl() {
         cache
             .get(&(), idx, id, &defs)
             .unwrap_or_else(|err| panic!("WGSL failed for {}: {err:?}", visual.name));
+
+        let gallery_wgsl = compile_gallery_wgsl(visual, None)
+            .unwrap_or_else(|err| panic!("Gallery WGSL build failed for {}: {err}", visual.name));
+        let gid = AssetId::from(bevy::asset::uuid::Uuid::from_u128(1000 + idx as u128));
+        cache.set_shader(
+            gid,
+            Shader::from_wgsl(gallery_wgsl, format!("gallery_{}.wgsl", visual.name)),
+        );
+        cache
+            .get(&(), 1000 + idx, gid, &defs)
+            .unwrap_or_else(|err| panic!("Gallery WGSL failed for {}: {err:?}", visual.name));
     }
 }
 

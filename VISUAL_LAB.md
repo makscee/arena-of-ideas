@@ -22,12 +22,21 @@ the battle. Copy any expression you want to keep before quitting.
    numeric literal. Undo returns to earlier drafts. An unfinished expression
    leaves the last successful drawing on screen.
 
-### Original units
+### Hero gallery and original units
 
-Open **Units**. Type part of a name, move with ↑ or ↓ and press Enter,
-or click a row. The selected name becomes the menu button. Selecting a
-unit replaces the active draft and owner in one undoable step. Drafts
-stay in memory. Loading an original again starts from its source.
+Click **Gallery** in Visual Lab (or press **G** from the sandbox) to browse all
+101 original 2024 heroes live in a scrollable grid, each rendered in its 2024
+rarity circle with lower-left power (`#FBC02D`) and lower-right health
+(`#FF3D00`) badges. Filter by hero name, house, rarity, or edited status, pause
+or play animations in sync, and click any hero tile (or press Enter after
+searching) to open it in the expression editor. Edits persist per hero in memory
+while the app runs, update the hero's live gallery tile, and can be restored to
+the original 2024 source with **Reset**.
+
+For keyboard-only switching inside the editor, open **Units**, type part of a
+name, move with ↑ or ↓ and press Enter, or click a row. The selected name
+becomes the menu button. Selecting a unit replaces the active draft and owner in
+one undoable step. Loading an original from **Units** starts from its source.
 
 The current set covers all 101 originals from Arena 1.8.2 (`aaa319acf`).
 Try Guardian for moving circles, Hand for rotation and offset, Bolla for
