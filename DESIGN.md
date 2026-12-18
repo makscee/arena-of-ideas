@@ -238,27 +238,38 @@ and when the event supplies no such role. Leave incompatible pairs legal.
 players need to recognize the target component by name and tell who each
 trigger would select. A name tied to one example can make a valid pairing
 look incompatible. Check whether a player can distinguish a change of
-recipient from a pairing that has no target. The exact names and how to
-present them remain open.
+recipient from a pairing that has no target.
 
-**Killer** is one selector. It looks up who killed the unit whose death
-triggered the reaction. On Death that unit is the owner. On Ally Death it
-is the fallen ally. Keep the same selector when swapping or combining
-these triggers. A summon alone supplies no killer. Attribution when several
-sources deal lethal damage in one wave remains open.
+**Trigger Target** ([games#111](https://github.com/makscee/games/issues/111))
+is the name of the selector that follows the trigger. Keep that name when
+the trigger changes. Before committing, players should be able to tell
+which unit each trigger would select. For example, the same selector can
+mean the opponent just struck for After Strike and the new enemy for
+Enemy Summon.
 
-**Working comparison, not a locked pool.** In 1.8.2 (`aaa319acf`), Sensor,
-Coach and Gaffer all used the same `Target` expression. The event supplied
-a different unit in each context. Use this comparison to review whether
-to keep that behavior. A dash means the event supplies no such role.
+**Killer** remains one shared selector for Death and Ally Death under
+the agreed rule. It selects whoever killed the owner or the fallen ally,
+respectively. A summon alone supplies no killer. Attribution when several sources
+deal lethal damage in one wave remains open.
 
-| Event | Original `Target` | Killer | Summoner |
+**Under review** — add Caster alongside Trigger Target to refer to the
+unit that caused the event. In 1.8.2 (`aaa319acf`), Gaffer and Ganger had
+the same Enemy Summon trigger and missile effect. Gaffer targeted the
+summoned unit and Ganger targeted the summoner. This is a reason to keep
+both roles available. The old After Strike and death events supplied no
+explicit caster. Decide their mappings before implementing them.
+
+| Event | Original `Target` | Proposed Trigger Target | Candidate Caster |
 |---|---|---|---|
-| After Strike | Unit just struck | — | — |
-| Death | Dying owner | Owner’s killer | — |
-| Ally Death | Dying ally | Fallen ally’s killer | — |
-| Ally Summon | New ally | — | Unit that summoned it |
-| Enemy Summon | New enemy | — | Unit that summoned it |
+| After Strike | Unit just struck | Unit just struck | Open |
+| Death | Dying owner | Killer | Killer |
+| Ally Death | Dying ally | Killer | Killer |
+| Ally Summon | New ally | New ally | Summoner |
+| Enemy Summon | New enemy | New enemy | Summoner |
+
+The proposed death rows would make the two selectors overlap. Replacing
+the separate Killer component with a resolved role requires an explicit
+decision because it would change existing fusion choices.
 
 Self and formation selectors such as Front Ally and Front Enemy can be
 evaluated across these events. A dead unit can still supply a summon
@@ -304,11 +315,10 @@ useful result. Recognizing which combinations work is part of the strategy.
 Selectors may depend on the event. When a selector finds no target, its
 effect does nothing for that event. Keep the fusion legal.
 
-For example, combine Caster’s Ally Death and Director’s Ally Summon with
-Caster’s Killer selector and Director’s Magic Missile. A summon supplies
-no killer, so no missile fires. When an enemy kills an ally and
-survives, the missile can still hit that enemy. The example uses original
-components without approving either hero for the roster.
+For example, a selector restricted to Killer has no target on Ally Summon.
+Trigger Target would instead select the new ally. Changing between these
+behaviors changes where an effect lands, even if a death reaction looks
+identical. The selector pool and individual heroes remain under review.
 
 **Fusion example.** In 1.8.2 (`aaa319acf`), at level one Vixen applied 2 Weakness
 to two random enemies and Hag applied 1 to all enemies. Combining their
