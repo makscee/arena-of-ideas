@@ -1,0 +1,1 @@
+Color(Repeat(Shift(Stroke(Disk(0.1 + abs(2 - Index) * 0.1), 0.7 + sin(Time - abs(2 - Index)) * 1.0, 0.4, 0.5), (Index * 0.3 + -0.6) * (sin(Time) * 0.1 + 1.0), sin(Time + Index) * 0.1), 5), UnitColor)

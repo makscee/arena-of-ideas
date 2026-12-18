@@ -1,0 +1,1 @@
+Color(Repeat(Polar(Stroke(Disk(0.5), 2.0, 0.0, 1.0), Index * (3.1415927 * 0.5) + (Time * 0.5 + sin(Time + Index * 1.0) * 0.25), 0.3), 4), UnitColor)

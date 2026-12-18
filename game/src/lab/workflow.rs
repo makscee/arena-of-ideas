@@ -65,6 +65,13 @@ impl View {
         self.press(pos, true);
         self.press(pos, false);
     }
+    fn choose_unit(&mut self, current: &str, query: &str) {
+        self.click(current);
+        self.frame(vec![]);
+        self.type_word(query);
+        self.key(egui::Key::Enter);
+        self.frame(vec![]);
+    }
     fn clicks(&mut self, names: &[&str]) {
         for name in names {
             self.click(name)
@@ -434,7 +441,9 @@ fn drafts_survive_switching_sides_and_reopening_the_lab() {
 #[test]
 fn rose_is_editable_and_loading_it_is_undoable() {
     let mut v = View::default();
-    v.clicks(&["○ Circle", "Rose", "Hints"]);
+    v.click("○ Circle");
+    v.choose_unit("Units", "rose");
+    v.click("Hints");
     let labels = v.frame(vec![]);
     let original = v.lab.program.clone();
     assert!(original.code.contains("outline("), "{}", v.expression());
@@ -472,11 +481,11 @@ fn copied_expression_keeps_the_destination_owner() {
         let labels = v.frame(vec![Event::PointerMoved(p)]);
         assert!(labels.iter().any(|(s, _)| s == hex), "{labels:?}");
     };
-    v.click("Rose");
+    v.choose_unit("Units", "rose");
     hover(&mut v, "#EF6C00");
     let rose = v.expression().to_owned();
     let orange = v.lab.program.clone();
-    v.click("Fighter");
+    v.choose_unit("Rose", "fght");
     hover(&mut v, "#B86125");
     let fighter = v.lab.program.clone();
     assert!(fighter.code.contains("outline("));
@@ -497,4 +506,22 @@ fn copied_expression_keeps_the_destination_owner() {
     assert_eq!(v.lab.program, orange);
     v.click("Redo");
     assert_eq!(v.lab.program, fighter);
+}
+
+#[test]
+fn units_menu_supports_pointer_filter_and_arrow_selection() {
+    let mut v = View::default();
+    v.click("Units");
+    v.click("Almsgiver");
+    assert!(v.expression().contains("Disk("));
+    v.click("Almsgiver");
+    v.frame(vec![]);
+    v.type_word("ba");
+    v.key(egui::Key::ArrowDown);
+    v.key(egui::Key::Enter);
+    v.frame(vec![]);
+    assert!(v.expression().contains("Fill("), "{}", v.expression());
+    v.click("Undo");
+    assert!(v.expression().contains("Disk("));
+    assert!(!v.expression().contains("Fill("));
 }

@@ -22,9 +22,22 @@ the battle. Copy any expression you want to keep before quitting.
    numeric literal. Undo returns to earlier drafts. An unfinished expression
    leaves the last successful drawing on screen.
 
+### Original units
+
+Open **Units**. Type part of a name, move with ↑ or ↓ and press Enter,
+or click a row. The selected name becomes the menu button. Selecting a
+unit replaces the active draft and owner in one undoable step. Drafts
+stay in memory. Loading an original again starts from its source.
+
+The current set has 33 originals. Try Guardian for moving circles,
+Hand for rotation and offset, and Bolla for overlapping transparent fills.
+`Disk`, `Rectangle`, `Square`, `Shift` and `Polar` use the original units
+(one contact radius). Polar takes an angle in radians and a distance.
+`Stroke` and `Fill` retain mesh padding and per-copy opacity.
+
 ### Rose and Fighter from 2024
 
-Click **Rose** to load [the editable expression](game/assets/visuals/rose.expr)
+Select **Rose** to load [the editable expression](game/assets/visuals/rose.expr)
 on the selected side. Undo restores the previous draft. Pause and seek to
 zero to see all seven outlines coincide. Near 1.57 seconds the last copy
 turns 0.6 radians. Drag the 0.1 in the angle to change the spread, or the
@@ -35,7 +48,7 @@ The source is the 2024 `assets/ron/heroes/rose.unit.ron` representation.
 the original line thickness and zero-padding clip from `sdf_shape.wgsl`.
 `Rotate` takes radians and `Time` supplies playhead seconds.
 
-Click **Fighter** to load [its expression](game/assets/visuals/fighter.expr).
+Select **Fighter** to load [its expression](game/assets/visuals/fighter.expr).
 The seven squares follow the offsets from `assets/ron/heroes/fighter.unit.ron`.
 The two coordinates expand the original unit vector into cosine and sine.
 Dividing by 0.28 converts contact radii to Translate units.
@@ -66,3 +79,14 @@ the same shortcut again to move outward one expression at a time.
 In the keyboard action menu R replaces, W wraps and A adds a shape.
 Up and down navigate, Enter accepts, and Escape returns to the source.
 Clicking a token still lets you type over it immediately.
+
+### Reproducing the import
+
+With repository history available, run `python3 game/import_visuals.py`.
+It reads the original hero and house files from Arena 1.8.2 at commit
+`aaa319acf`, compares the generated files, and reports the first unsupported
+feature for every skipped unit. No game installation or checkout switch is needed.
+Use `--write` to regenerate the catalog and supported expressions. This
+overwrites generated files. The two initial ports, Rose and Fighter, keep
+their existing source. Run `cargo test --locked -p arena` to exercise the
+picker, owner changes, undo and compilation before and after formatting.

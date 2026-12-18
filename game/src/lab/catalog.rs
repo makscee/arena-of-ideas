@@ -289,6 +289,13 @@ pub fn library() -> Library {
         "Draw the 2024 inward stroke.",
         "",
     );
+    define(
+        "Materials",
+        "Ink",
+        "part:Disc(50) thickness:1 padding:0 alpha:1 factor:1 filled:0",
+        "Original line or fill with mesh clipping.",
+        "",
+    );
     for (name, help) in [
         ("Gold", "Paint a warm yellow."),
         ("Mint", "Paint a cool green."),
@@ -327,6 +334,8 @@ pub fn library() -> Library {
         ),
         ("Divide", "value:1 divisor:2", "Divide by a nonzero number."),
         ("Negate", "value:1", "Reverse the sign."),
+        ("abs", "value:0", "Absolute value."),
+        ("max", "a:0 b:1", "Larger of two values."),
         ("Sine", "phase:0", "Sine of an angle in radians."),
         ("Cosine", "phase:0", "Cosine of an angle in radians."),
         ("Time", "", "Elapsed animation time in seconds."),

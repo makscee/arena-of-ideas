@@ -79,6 +79,19 @@ fn outline(shape: Form, thickness: f32) -> Form {
     return part;
 }
 
+// The old circle mesh spans two radii, while rectangles use full side lengths.
+// Preserve the old padding clip, signed thickness and per-copy transparency.
+fn original_ink(shape: Form, thickness: f32, padding: f32, alpha: f32, factor: f32, filled: f32) -> Form {
+    var part = shape;
+    let d = shape.d * factor;
+    let width = thickness * 0.03;
+    let glow = 0.1 * (1.0 - smoothstep(width, width + 0.1, abs(d)));
+    let inside = select(abs(d) < width, d < 0.0, filled > 0.5);
+    part.coverage = select(0.0, select(glow, 1.0, inside) * clamp(alpha, 0.0, 1.0), d <= padding);
+    if filled < 0.5 { part.d = (abs(d) - width) / factor; }
+    return part;
+}
+
 fn visible_if(valid: bool, shape: Form) -> Form {
     if !valid { return solid(10000.0); }
     return shape;

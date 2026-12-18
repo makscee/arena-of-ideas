@@ -1,0 +1,1 @@
+Color(Repeat(Shift(Stroke(Square(0.26 * Index + (0.27 + (0.0 - sin(Time) * 0.05))), 1.0 + sin(Time + Index) * 6.0, 0.0, 0.5), 0.2 * Index + -0.8, 0.0), 5), UnitColor)
