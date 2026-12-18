@@ -33,6 +33,20 @@ The [browser version](#play-in-a-browser) has the same controls.
    ½× and normal speed. **Hide** leaves **Show** in the top right.
    H toggles the controls too.
 
+## Try the nine Tier 1 heroes
+
+Choose **Edit → Tier 1 → Done → Start** for a 5v5. Pause just after the
+first hit. Hypnotist survives on 2 HP, then Caster’s missile finishes it.
+Scrub forward to see Prepper react before the next pair steps up. Each
+wave applies together. Hover while paused to inspect abilities and charges.
+L2 means the second unit in the original left lineup, even after it moves.
+
+In **Edit**, click any unit name to choose a hero and its starting stats.
+**Plain** removes the ability and keeps the current stats. **Reroll**
+changes the random picks. Replay sticks to the same seed. The
+[roster and playtest assumptions](DESIGN.md#tier-1-roster-review)
+cover the current limits.
+
 ## Arrange and save teams
 
 Choose a team size at the top or open **Edit** and set each side to 1–5.
@@ -45,14 +59,14 @@ pair to 3/3 vs 3/3 or 3/4 vs 3/3. Edits return the fight to its starting
 position. Press **Replay** when ready.
 
 **Edit** has three save slots below the teams. Choose a slot, **Save**,
-change the lineup and **Load**. Each slot stores team sizes, order, stats,
+change the lineup and **Load**. Each slot stores heroes, team sizes, order, stats, seed,
 speed, tuning, sound and loop settings for this session. Visual lab formulas
 have their own session history and stay separate. To keep a battle after
 closing the app, save it and copy the entire code below the slots (click the
 field, select all, copy). Paste it into that field and press **Import** on
 either platform. No browser storage or account is required.
 
-Hover a creature’s centre to see its current place and stats. With full
+Hover a plain creature’s centre to see its current place and stats. With full
 teams on narrow screens, the front pair is the rightmost unit above and
 the leftmost below. They still meet in the centre. Both deal damage before
 either is removed. Survivors carry their remaining HP into the next strike.
