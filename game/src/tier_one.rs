@@ -165,6 +165,16 @@ pub struct Round {
 }
 
 impl Round {
+    /// Actual wounds after Shield and Expose, independent of max-HP changes.
+    pub fn wave_damage(&self, wave: usize, Slot(side, index): Slot) -> u16 {
+        let before = if wave == 0 {
+            &self.struck
+        } else {
+            &self.waves[wave - 1].after
+        };
+        self.waves[wave].after[side][index].wounds - before[side][index].wounds
+    }
+
     pub fn after(&self) -> &Board {
         self.waves.last().map_or(&self.struck, |wave| &wave.after)
     }

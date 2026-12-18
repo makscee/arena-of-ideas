@@ -108,10 +108,14 @@ pub enum VoiceSlot {
     Windup = 1,
     Death = 2,
     Support = 3,
+    Pain = 4,
+    Status = 5,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cue {
+    Pain,
+    Status,
     Windup,
     Impact { survived: bool },
     Death { double: bool },
@@ -122,6 +126,8 @@ pub enum Cue {
 impl Cue {
     pub fn name(self) -> &'static str {
         match self {
+            Self::Pain => "pain",
+            Self::Status => "status",
             Self::Windup => "windup",
             Self::Impact { survived: true } => "impact_survive",
             Self::Impact { survived: false } => "impact_fall",
@@ -135,6 +141,8 @@ impl Cue {
     pub fn slot(self) -> VoiceSlot {
         match self {
             Self::Impact { .. } => VoiceSlot::Strike,
+            Self::Pain => VoiceSlot::Pain,
+            Self::Status => VoiceSlot::Status,
             Self::Windup => VoiceSlot::Windup,
             Self::Death { .. } => VoiceSlot::Death,
             Self::Survive | Self::StepUp => VoiceSlot::Support,
@@ -165,6 +173,7 @@ impl Cue {
             Self::Impact { .. } => STRIKE_GAIN,
             Self::Death { double: true } => DEATH_DOUBLE_GAIN,
             Self::Death { double: false } => DEATH_SINGLE_GAIN,
+            Self::Pain | Self::Status => 0.30,
             Self::Windup => WINDUP_GAIN,
             Self::Survive => SURVIVE_GAIN,
             Self::StepUp => STEP_UP_GAIN,
@@ -227,18 +236,7 @@ impl AudioEngine {
 
     /// Choke a prior exchange's strike/death tails when a fresh replay starts.
     pub fn stop_for_replay(&mut self) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            web_stop_audio(VoiceSlot::Strike as i32);
-            web_stop_audio(VoiceSlot::Death as i32);
-            web_stop_audio(VoiceSlot::Support as i32);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(tx) = &self.native {
-            let _ = tx.send(NativeCmd::StopSlot(VoiceSlot::Strike as usize));
-            let _ = tx.send(NativeCmd::StopSlot(VoiceSlot::Death as usize));
-            let _ = tx.send(NativeCmd::StopSlot(VoiceSlot::Support as usize));
-        }
+        self.stop_all();
     }
 
     pub fn play(&mut self, cue: Cue, weight: f32, muted: bool, volume: f32) {
@@ -256,6 +254,20 @@ impl AudioEngine {
         self.cues_played += 1;
 
         match cue {
+            Cue::Pain | Cue::Status => {
+                static PAIN: OnceLock<StereoClip> = OnceLock::new();
+                static STATUS: OnceLock<StereoClip> = OnceLock::new();
+                let clip = if cue == Cue::Pain {
+                    PAIN.get_or_init(|| {
+                        decode_ogg_stereo(include_bytes!("../assets/sfx/insert_wrong.ogg"))
+                    })
+                } else {
+                    STATUS.get_or_init(|| {
+                        decode_ogg_stereo(include_bytes!("../assets/sfx/insert_start.ogg"))
+                    })
+                };
+                self.dispatch_clip(slot, clip, gain, rate, cue.name());
+            }
             Cue::Impact { .. } => {
                 let clip = strike_clip();
                 self.dispatch_clip(slot, clip, gain, rate, cue.name());
@@ -332,7 +344,7 @@ impl AudioEngine {
                         while rx.recv().is_ok() {}
                         return;
                     };
-                    let mut sinks: [Option<Sink>; 4] = [None, None, None, None];
+                    let mut sinks: [Option<Sink>; 6] = Default::default();
                     while let Ok(cmd) = rx.recv() {
                         match cmd {
                             NativeCmd::StopAll => {

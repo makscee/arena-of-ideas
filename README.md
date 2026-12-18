@@ -96,6 +96,17 @@ hitstop 0.20 s, Expo out recoil 0.10 s, death 0.50 s and Smooth step up
 whole fight after holding the result for 1.6 seconds. Uncheck it to stay
 on the result.
 
+Choose **2024** to compare the original 0.20 s Quart out approach and
+step with the opening strike. Zero anticipation skips the windup motion,
+stretch and central rings. Both units still strike together. The rebuild's
+death dissolve stays in every preset.
+
+Press **4** for Missiles. Watch both arcs reach Hypnotist together, then
+the second Caster fire back. Each wave lasts 0.85 s at 1×. Status names
+appear over their recipients and the red missile number shows the total
+damage after Shield and Expose. Pause or scrub to see the individual
+casters, targets and effect values. Move off a unit to dismiss its tooltip.
+
 Try **Crisp**, **Heavy** and **Snappy**, then adjust timings and easing
 during a fight. **Reset** restores the opening strike and keeps volume,
 mute and loop choices. **Replay now** restarts immediately. **Sound** or

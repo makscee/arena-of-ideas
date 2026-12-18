@@ -1,4 +1,5 @@
 //! The invisible contact circle is the unit of distance for art, hits and hover.
+mod battle_fx;
 use crate::{
     audio::AudioEngine,
     duel::Creature,
@@ -328,7 +329,7 @@ fn tuning_contents(
         .show(ui, |ui| {
             // Feel presets
             let active = tuning.active_preset();
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 for preset in StrikePreset::ALL {
                     if ui
                         .add(
@@ -368,7 +369,7 @@ fn tuning_contents(
                 ui,
                 "Anticipation",
                 &mut tuning.anticipation,
-                0.04..=0.60,
+                0.0..=0.60,
                 "s",
             );
             slider_row(ui, "Lunge", &mut tuning.lunge, 0.05..=0.50, "s");
@@ -501,7 +502,7 @@ pub fn overlay(
     // Centred impact accent: twin shock rings, radial spark ticks, and hitstop clash blade.
     // Floor accent radius so 2v4/5v5 hits still read forcefully even muted.
     let fx = duel.impact_fx(&tuning);
-    if fx.active {
+    if fx.active && tuning.anticipation > 0. {
         let c = pos2(field.center.x, field.center.y);
         // Even at maximum weight, keep the clash and sparks off the
         // controls. Clip only the outer fade at the edges of the arena.
@@ -683,6 +684,8 @@ pub fn overlay(
         }
     }
 
+    battle_fx::paint(&painter, &field, &duel, &tuning, header, stage);
+
     // Simultaneous floating damage popups (-3) bursting from contact.
     if fx.active && fx.damage_progress < 1.0 {
         let u = fx.damage_progress;
@@ -716,7 +719,7 @@ pub fn overlay(
     let text = if duel.paused {
         detail.or_else(|| duel.caption())
     } else {
-        duel.caption().or(detail)
+        detail
     }
     .unwrap_or_else(|| duel.title(&tuning));
     if text.is_empty() {

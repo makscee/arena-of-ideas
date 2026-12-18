@@ -4,7 +4,7 @@ use crate::{
     audio::Cue,
     duel::{Creature, Outcome, Pair, Round, Teams, opening},
 };
-use arena::tier_one::{self, Board, Slot, Wave};
+use arena::tier_one::{self, Board, Effect, Slot, Wave};
 use bevy::prelude::*;
 use std::f32::consts::PI;
 
@@ -32,9 +32,11 @@ pub enum Ease {
     ExpoOut,
     BackOut,
     CubicInOut,
+    QuartOut,
 }
 
-pub const LUNGE_EASES: [Ease; 5] = [
+pub const LUNGE_EASES: [Ease; 6] = [
+    Ease::QuartOut,
     Ease::Linear,
     Ease::QuadIn,
     Ease::CubicIn,
@@ -50,7 +52,12 @@ pub const RECOIL_EASES: [Ease; 5] = [
     Ease::BackOut,
 ];
 
-pub const ADVANCE_EASES: [Ease; 3] = [Ease::QuadOut, Ease::CubicInOut, Ease::BackOut];
+pub const ADVANCE_EASES: [Ease; 4] = [
+    Ease::QuartOut,
+    Ease::QuadOut,
+    Ease::CubicInOut,
+    Ease::BackOut,
+];
 
 impl Ease {
     pub fn label(self) -> &'static str {
@@ -65,6 +72,7 @@ impl Ease {
             Self::ExpoOut => "Expo out",
             Self::BackOut => "Back out",
             Self::CubicInOut => "Smooth",
+            Self::QuartOut => "Quart out",
         }
     }
 
@@ -78,6 +86,7 @@ impl Ease {
         }
         match self {
             Self::Linear => t,
+            Self::QuartOut => 1. - (1. - t).powi(4),
             Self::QuadIn => t * t,
             Self::CubicIn => t * t * t,
             Self::ExpoIn => 2.0_f32.powf(10.0 * (t - 1.0)),
@@ -107,16 +116,18 @@ impl Ease {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StrikePreset {
+    Original,
     Crisp,
     Heavy,
     Snappy,
 }
 
 impl StrikePreset {
-    pub const ALL: [Self; 3] = [Self::Crisp, Self::Heavy, Self::Snappy];
+    pub const ALL: [Self; 4] = [Self::Original, Self::Crisp, Self::Heavy, Self::Snappy];
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Original => "2024",
             Self::Crisp => "Crisp",
             Self::Heavy => "Heavy",
             Self::Snappy => "Snappy",
@@ -167,6 +178,14 @@ impl Default for StrikeTuning {
 impl StrikeTuning {
     pub fn from_preset(preset: StrikePreset) -> Self {
         match preset {
+            StrikePreset::Original => Self {
+                anticipation: 0.,
+                lunge: 0.2,
+                lunge_ease: Ease::QuartOut,
+                advance: 0.2,
+                advance_ease: Ease::QuartOut,
+                ..Self::default()
+            },
             StrikePreset::Crisp => Self {
                 weight: 1.0,
                 anticipation: 0.22,
@@ -249,7 +268,7 @@ impl StrikeTuning {
     }
 
     pub fn contact_time(&self) -> f32 {
-        self.anticipation.max(0.01) + self.lunge.max(0.01)
+        self.anticipation + self.lunge.max(0.01)
     }
 
     pub fn hitstop_end(&self) -> f32 {
@@ -379,19 +398,11 @@ enum Stage {
     Settled,
 }
 
-// One page shows up to three contributions from the same snapshot.
-const PAGE_SIZE: usize = 3;
 const REACTION_DISTANCE: f32 = 1.46;
-fn page_time(wave: &Wave) -> f32 {
-    0.8 + 0.25 * wave.reactions.len().min(PAGE_SIZE) as f32
-}
-
-fn wave_time(wave: &Wave) -> f32 {
-    page_time(wave) * wave.reactions.len().div_ceil(PAGE_SIZE) as f32
-}
+const WAVE_SECONDS: f32 = 0.85;
 
 fn reaction_time(round: &Round) -> f32 {
-    round.waves.iter().map(wave_time).sum()
+    round.waves.len() as f32 * WAVE_SECONDS
 }
 
 struct Exchange {
@@ -501,12 +512,36 @@ impl Exchange {
         )
     }
 
-    fn cues_since(&self, prev: &Self, cues: &mut Vec<Cue>) {
+    fn cues_since(&self, prev: &Self, cues: &mut Vec<Cue>, round: &Round, t: &StrikeTuning) {
         let fell = self.outcome.fell;
         if self.contacted() && !prev.contacted() {
             cues.push(Cue::Impact {
                 survived: self.struck_down.contains(&false),
             });
+            if t.anticipation == 0. && self.outcome.damage != [0, 0] {
+                cues.push(Cue::Pain);
+            }
+        }
+        // One voice per kind per wave. Seeking never traverses these edges.
+        let range = prev.elapsed(t)..self.elapsed(t);
+        for (i, wave) in round.waves.iter().enumerate() {
+            let at = t.hitstop_end() + i as f32 * WAVE_SECONDS;
+            if range.start < at && at <= range.end {
+                if wave
+                    .reactions
+                    .iter()
+                    .any(|r| round.wave_damage(i, r.target) > 0)
+                {
+                    cues.push(Cue::Pain);
+                }
+                if wave
+                    .reactions
+                    .iter()
+                    .any(|r| !matches!(r.effect, Effect::MagicMissile(_)))
+                {
+                    cues.push(Cue::Status);
+                }
+            }
         }
         if matches!(self.stage, Stage::Post | Stage::Settled)
             && !matches!(prev.stage, Stage::Post | Stage::Settled)
@@ -667,7 +702,7 @@ impl Duel {
                 prev.elapsed(t) + remaining
             };
             let next = Exchange::sample(&self.rounds[self.index], elapsed, t);
-            next.cues_since(prev, &mut cues);
+            next.cues_since(prev, &mut cues, &self.rounds[self.index], t);
             self.exchange = Some(next);
             if elapsed < duration || self.index + 1 == self.rounds.len() {
                 break;
@@ -731,21 +766,27 @@ impl Duel {
         }
     }
 
-    fn wave_page(&self) -> Option<(usize, usize)> {
+    pub fn wave(&self) -> Option<(usize, &Wave, f32)> {
         let e = self
             .exchange
             .as_ref()
             .filter(|e| e.stage == Stage::Reactions)?;
-        let mut elapsed = e.stage_u * e.reaction_time;
         let waves = &self.rounds[self.index].waves;
-        for (i, wave) in waves.iter().enumerate() {
-            if elapsed < wave_time(wave) || i + 1 == waves.len() {
-                let page = (elapsed / page_time(wave)) as usize;
-                return Some((i, page.min((wave.reactions.len() - 1) / PAGE_SIZE)));
-            }
-            elapsed -= wave_time(wave);
-        }
-        None
+        let elapsed = e.stage_u * e.reaction_time;
+        let i = ((elapsed / WAVE_SECONDS) as usize).min(waves.len() - 1);
+        Some((i, &waves[i], elapsed - i as f32 * WAVE_SECONDS))
+    }
+
+    pub fn wave_damage(&self, i: usize, target: Slot) -> u16 {
+        self.rounds[self.index].wave_damage(i, target)
+    }
+
+    pub fn strike_fx(&self, t: &StrikeTuning) -> Option<(f32, [u16; 2])> {
+        let e = self
+            .exchange
+            .as_ref()
+            .filter(|e| e.contacted() && e.stage != Stage::Settled)?;
+        Some(((e.elapsed(t) - t.contact_time()).max(0.), e.outcome.damage))
     }
 
     fn snapshot(&self) -> Option<&Board> {
@@ -754,7 +795,7 @@ impl Duel {
         Some(match e.stage {
             Stage::Anticipation | Stage::Lunge => &r.before,
             Stage::Hitstop => &r.struck,
-            Stage::Reactions => &r.waves[self.wave_page()?.0].after,
+            Stage::Reactions => &self.wave()?.1.after,
             Stage::Post | Stage::Settled => r.after(),
         })
     }
@@ -792,10 +833,9 @@ impl Duel {
     }
 
     pub fn caption(&self) -> Option<String> {
-        let (i, page) = self.wave_page()?;
-        let wave = &self.rounds[self.index].waves[i];
+        let (i, wave, _) = self.wave()?;
         let mut lines = vec![];
-        for r in wave.reactions.iter().skip(page * PAGE_SIZE).take(PAGE_SIZE) {
+        for r in &wave.reactions {
             let target = if r.owner == r.target {
                 "Self".to_string()
             } else {
@@ -841,6 +881,15 @@ impl Duel {
         let facing = if side == 0 { 1.0 } else { -1.0 };
 
         match e.stage {
+            Stage::Lunge if tuning.anticipation == 0. => FrontPose {
+                distance: HOME + (1. - HOME) * tuning.lunge_ease.sample(e.stage_u),
+                ..Default::default()
+            },
+            Stage::Hitstop if tuning.anticipation == 0. => FrontPose {
+                distance: 1.,
+                hp_punch: 1. - e.hp_punch_u,
+                ..Default::default()
+            },
             Stage::Anticipation => {
                 let u = e.stage_u.clamp(0.0, 1.0);
                 let coil = Ease::CubicOut.sample(u);
@@ -916,7 +965,7 @@ impl Duel {
                     1.
                 };
                 let fell = e.outcome.fell[side];
-                let flash = if e.reaction_time > 0. {
+                let flash = if e.reaction_time > 0. || tuning.anticipation == 0. {
                     0.
                 } else {
                     (0.52 * (1.0 - e.flash_u)).clamp(0.0, 1.0)
