@@ -26,8 +26,8 @@ the battle. Copy any expression you want to keep before quitting.
 
 Press **F4** in the sandbox to open the expression editor and focus the
 source. F4 returns to the sandbox. With an empty draft, type `cir` and
-press Enter. Use **F6** or **Cmd+.** at the caret to open actions. Press
-F6 again to move outward one expression at a time.
+press Enter. Use **Cmd+Enter** (Ctrl+Enter on Linux and Windows) or **F6** at the caret to open actions. Press
+the same shortcut again to move outward one expression at a time.
 
 1. Choose Wrap with ↓ and Enter. Type `tr` and press Enter for Translate.
 2. On the selected x value use F6, W, `sin`, Enter. Type `tm` and Enter to

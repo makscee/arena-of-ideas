@@ -50,7 +50,7 @@ async function exercise(browser, mac) {
   };
   await settle();
   await click(898, 28);
-  for (const key of ['c', 'i', 'r', 'Enter', 'F6', 'ArrowDown', 'Enter', 't', 'r', 'Enter']) {
+  for (const key of ['c', 'i', 'r', 'Enter', command + '+Enter', 'ArrowDown', 'Enter', 't', 'r', 'Enter']) {
     await press(key);
   }
   await expectText(opening);

@@ -288,12 +288,15 @@ fn expression_hints_values_popup_and_scrub() {
 
 impl View {
     fn key(&mut self, key: egui::Key) {
+        self.chord(key, default());
+    }
+    fn chord(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
         let event = |pressed| Event::Key {
             key,
             physical_key: None,
             pressed,
             repeat: false,
-            modifiers: default(),
+            modifiers,
         };
         self.frame(vec![event(true), event(false)]);
     }
@@ -312,14 +315,14 @@ fn keyboard_expression_walk() {
     v.type_word("cir");
     v.key(Enter);
     assert_eq!(v.expression(), "Circle");
-    v.key(F6);
+    v.chord(Enter, egui::Modifiers::COMMAND);
     v.key(ArrowDown);
     v.key(Enter);
     v.type_word("tr");
     v.key(Enter);
     assert_eq!(v.expression(), "Translate(Circle, vec2(0.0, 0.0))");
     v.frame(vec![]);
-    v.key(F6);
+    v.chord(Enter, egui::Modifiers::COMMAND);
     v.type_word("w");
     v.type_word("sin");
     v.key(Enter);
@@ -328,8 +331,8 @@ fn keyboard_expression_walk() {
     v.key(Enter);
     assert!(v.expression().contains("sin(Time)"), "{}", v.expression());
     v.frame(vec![]);
-    v.key(F6);
-    v.key(F6);
+    v.chord(Enter, egui::Modifiers::COMMAND);
+    v.chord(Enter, egui::Modifiers::COMMAND);
     v.type_word("w");
     v.type_word("mul");
     v.key(Enter);
@@ -339,9 +342,9 @@ fn keyboard_expression_walk() {
         v.expression()
     );
     v.frame(vec![]);
-    v.key(F6);
-    v.key(F6);
-    v.key(F6);
+    v.chord(Enter, egui::Modifiers::COMMAND);
+    v.chord(Enter, egui::Modifiers::COMMAND);
+    v.chord(Enter, egui::Modifiers::COMMAND);
     v.type_word("w");
     v.type_word("rpt");
     v.key(Enter);
@@ -352,9 +355,9 @@ fn keyboard_expression_walk() {
     v.key(Enter);
     assert!(v.expression().contains("Index"), "{}", v.expression());
     v.frame(vec![]);
-    v.key(F6);
-    v.key(F6);
-    v.key(F6);
+    v.chord(Enter, egui::Modifiers::COMMAND);
+    v.chord(Enter, egui::Modifiers::COMMAND);
+    v.chord(Enter, egui::Modifiers::COMMAND);
     v.type_word("a");
     v.type_word("rc");
     v.key(Enter);
@@ -364,7 +367,7 @@ fn keyboard_expression_walk() {
         v.expression()
     );
     let saved = v.expression().to_owned();
-    v.key(F6);
+    v.chord(Enter, egui::Modifiers::COMMAND);
     v.key(ArrowDown);
     v.key(Escape);
     assert_eq!(v.expression(), saved);
