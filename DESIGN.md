@@ -285,6 +285,18 @@ Growing the shared tower lets players climb farther. It never makes a tier
 available on an earlier floor. Review each new tier alongside the earlier
 components it can combine with. The old rarity labels do not assign tiers.
 
+**Tier 1** ([games#107](https://github.com/makscee/games/issues/107)).
+Each unfused hero affects at most one target per activation. Keep the
+opening varied through trigger choices, who gets targeted and what the
+effect does. Check that the opening offers different plans on its own.
+Reserve some strategies for later tiers. The exact trigger mix and which
+strategies arrive later remain open.
+
+Review the maximum reach of a selector. Vixen’s two random enemies and
+Sanctifier’s adjacent allies can each reach two units, even if a particular
+formation gives them only one. Neither original selector fits Tier 1.
+The existing fusion rule still allows a player to combine two selectors.
+
 **Provisional** — explore five tiers.
 
 **Open** — the final tier count, unit assignments, starting floors, shop
