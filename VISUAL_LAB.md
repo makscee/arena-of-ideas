@@ -245,9 +245,11 @@ the regular drawing. Copy the expression before quitting if you want to keep it.
    Index starts at zero. One translation unit is 28 drawing points.
 3. **Example** loads the version with a phase offset. Hover over **sin** to
    inspect the result for each copy. Click its opening parenthesis to fold it.
-   Click the folded name to reopen. Hints and folds give way to plain source
-   during keyboard editing.
-4. Click Circle, type `rc` and press Enter. Rect replaces Circle. Arrow keys
+   Click the folded name to reopen. Turn on Hints and click through the
+   arguments. The labels stay visible. Hover over vec2 for live coordinate
+   pairs by copy. Drag a value across the next argument and back. The text
+   stays unselected and one Undo restores the previous value.
+4. Click Circle, type `rc` and press Enter. Rect replaces Circle. The picker opens beside the selection. Arrow keys
    navigate suggestions, Escape dismisses them and Tab selects the next
    numeric literal. Undo returns to earlier drafts. An unfinished expression
    leaves the last successful drawing on screen.

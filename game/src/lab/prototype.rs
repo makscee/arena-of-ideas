@@ -216,11 +216,15 @@ pub(super) struct Editor {
     hints: bool,
     auto: bool,
     drag: Option<(Span, f32, bool)>,
+    scrubbing: bool,
+    drag_recorded: bool,
     past: Vec<String>,
     future: Vec<String>,
     caret: usize,
     #[cfg(test)]
     pub(super) points: Vec<egui::Pos2>,
+    #[cfg(test)]
+    pub(super) selection_visible: bool,
 }
 impl Editor {
     pub fn new() -> Self {
@@ -236,11 +240,15 @@ impl Editor {
             hints: false,
             auto: true,
             drag: None,
+            scrubbing: false,
+            drag_recorded: false,
             past: vec![],
             future: vec![],
             caret: 0,
             #[cfg(test)]
             points: vec![],
+            #[cfg(test)]
+            selection_visible: false,
         }
     }
     fn update(&mut self, lab: &mut Lab) {
@@ -261,11 +269,36 @@ impl Editor {
             });
         self.error = result.err().unwrap_or_default();
     }
-    fn layout(ui: &Ui, raw: &str, width: f32) -> std::sync::Arc<egui::Galley> {
+    fn layout(ui: &Ui, raw: &str, width: f32, marks: &Decorations) -> std::sync::Arc<egui::Galley> {
         let mut job = egui::text::LayoutJob::default();
         job.wrap.max_width = width;
         let mut rest = raw;
         while let Some(c) = rest.chars().next() {
+            let offset = raw.len() - rest.len();
+            if let Some(span) = marks.folds.iter().find(|r| r.contains(&offset)) {
+                // Preserve one caret position per source character, including line breaks.
+                let mark = match offset - span.start {
+                    0 => "(",
+                    1 => "…",
+                    2 => ")",
+                    _ => "\u{200b}",
+                };
+                job.append(
+                    mark,
+                    0.,
+                    egui::text::TextFormat {
+                        font_id: egui::FontId::monospace(if offset - span.start < 3 {
+                            15.
+                        } else {
+                            0.1
+                        }),
+                        color: QUIET,
+                        ..default()
+                    },
+                );
+                rest = &rest[c.len_utf8()..];
+                continue;
+            }
             let len = if c.is_alphabetic() {
                 rest.find(|v: char| !v.is_alphanumeric())
                     .unwrap_or(rest.len())
@@ -287,7 +320,7 @@ impl Editor {
             };
             job.append(
                 token,
-                0.,
+                marks.hints.get(&offset).map_or(0., |h| h.1),
                 egui::text::TextFormat {
                     font_id: egui::FontId::monospace(if hint { 12. } else { 15. }),
                     line_height: Some(23.),
@@ -537,11 +570,19 @@ impl Editor {
             state.store(&ctx, id);
             ctx.memory_mut(|m| m.request_focus(id));
         }
-        let typing = ctx.memory(|m| m.has_focus(id))
-            && self.drag.is_none()
-            && !ctx.input(|i| i.pointer.primary_down() || i.pointer.primary_released());
-        let (mut shown, map) = self.display(typing);
-        let before = shown.clone();
+        let marks = self.decorations(ui);
+        let mut shown = self.raw.clone();
+        let before = &self.raw;
+        if self.drag.is_some()
+            && ctx.input(|i| i.pointer.is_decidedly_dragging())
+            && !self.scrubbing
+        {
+            self.scrubbing = true;
+            self.drag_recorded = false;
+            self.picker = None;
+            self.selection = None;
+            ctx.memory_mut(|m| m.surrender_focus(id));
+        }
         let mut intercepted = vec![];
         if ctx.input(|i| i.key_pressed(Key::ArrowLeft) || i.key_pressed(Key::ArrowRight)) {
             self.picker = None;
@@ -569,17 +610,25 @@ impl Editor {
                 })
             });
         }
-        let height =
-            (ui.available_height() - if self.picker.is_some() { 170. } else { 60. }).max(64.);
+        let height = (ui.available_height() - 44.).max(64.);
+        let empty = Decorations::default();
         let area = egui::ScrollArea::vertical()
             .max_height(height)
             .show(ui, |ui| {
                 TextEdit::multiline(&mut shown)
                     .id(id)
+                    .interactive(!self.scrubbing)
                     .font(egui::FontId::monospace(15.))
                     .desired_width(ui.available_width())
                     .desired_rows(3)
-                    .layouter(&mut |ui, t, width| Self::layout(ui, t.as_str(), width))
+                    .layouter(&mut |ui, t, width| {
+                        Self::layout(
+                            ui,
+                            t.as_str(),
+                            width,
+                            if t.as_str() == before { &marks } else { &empty },
+                        )
+                    })
                     .hint_text("Type or choose a primitive")
                     .show(ui)
             });
@@ -587,6 +636,7 @@ impl Editor {
         let out = area.inner;
         #[cfg(test)]
         {
+            self.selection_visible = out.cursor_range.is_some_and(|r| !r.is_empty());
             self.points = (0..before.chars().count())
                 .map(|i| {
                     let at = |j| out.galley.pos_from_cursor(CCursor::new(j));
@@ -597,7 +647,25 @@ impl Editor {
         if let Some(r) = out.cursor_range {
             self.caret = r.primary.index;
         }
-        if shown != before && before == self.raw {
+        let at = |b| {
+            out.galley
+                .pos_from_cursor(CCursor::new(b))
+                .translate(out.galley_pos.to_vec2())
+        };
+        if shown == self.raw {
+            let paint = ui.painter().with_clip_rect(area.inner_rect);
+            for (index, (hint, width)) in &marks.hints {
+                let pos = at(*index).left_center() - vec2(*width, 0.);
+                paint.text(
+                    pos,
+                    egui::Align2::LEFT_CENTER,
+                    hint,
+                    egui::FontId::monospace(12.),
+                    QUIET,
+                );
+            }
+        }
+        if shown != self.raw {
             self.record();
             self.raw = shown;
             self.dirty = true;
@@ -612,23 +680,22 @@ impl Editor {
         } else if out.response.clicked() || out.response.dragged() || out.response.hovered() {
             let pointer = ctx.pointer_hover_pos().unwrap_or_default();
             let idx = out.galley.cursor_from_pos(pointer - out.galley_pos).index;
-            let offset = map.get(idx).copied().unwrap_or(self.raw.len());
+            let offset = idx;
             let mut hit = false;
             if let Some((text, root)) = &self.parsed {
                 for (path, s) in &text.spans {
                     let folded = self.folds.contains(path);
-                    if !(s.token.start..=s.token.end + 1).contains(&offset) {
+                    if !folded && !(s.token.start..=s.token.end + 1).contains(&offset) {
                         continue;
                     }
-                    let at = |b| {
-                        out.galley
-                            .pos_from_cursor(CCursor::new(map.partition_point(|v| *v < b)))
-                            .translate(out.galley_pos.to_vec2())
-                    };
+                    if marks.folds.iter().any(|r| r.contains(&s.token.start)) {
+                        continue;
+                    }
                     let rect = at(s.token.start).union(at(s.token.end)).expand(1.);
                     let can_fold = s.token.start == s.all.start
                         && text.raw[s.token.end..s.all.end].starts_with('(');
-                    let bracket = at(s.token.end).union(at(s.token.end + 1));
+                    let bracket =
+                        at(s.token.end).union(at(if folded { s.all.end } else { s.token.end + 1 }));
                     if can_fold && !folded && bracket.contains(pointer) {
                         ui.painter()
                             .rect_filled(bracket, 2., GOLD.gamma_multiply(0.35));
@@ -643,7 +710,7 @@ impl Editor {
                         hit = true;
                         break;
                     }
-                    if !rect.contains(pointer) && !(folded && offset == s.token.end) {
+                    if !rect.contains(pointer) && !(folded && bracket.contains(pointer)) {
                         continue;
                     }
                     hit = true;
@@ -660,8 +727,16 @@ impl Editor {
                     } else {
                         egui::CursorIcon::PointingHand
                     });
-                    if number {
-                        let value = |index| thumbs::evaluate(&self.lib, n, lab.clock, index);
+                    if (number || n.op == "@vector") && self.picker.is_none() && self.drag.is_none()
+                    {
+                        let value = |index| {
+                            let eval = |node| thumbs::evaluate(&self.lib, node, lab.clock, index);
+                            if n.op == "@vector" {
+                                format!("({:.3}, {:.3})", eval(&n.args[0]), eval(&n.args[1]))
+                            } else {
+                                format!("{:.3}", eval(n))
+                            }
+                        };
                         let mut uses_index = false;
                         n.walk(&mut vec![], &mut |_, v| uses_index |= v.op == "Index");
                         let label = if let Some(i) = repeat
@@ -676,13 +751,13 @@ impl Editor {
                             .round()
                             .clamp(1., 24.) as usize;
                             (0..count)
-                                .map(|k| format!("Index {k}   {:.3}", value(k as f32)))
+                                .map(|k| format!("Index {k}   {}", value(k as f32)))
                                 .collect::<Vec<_>>()
                                 .join("\n")
                         } else {
-                            format!("{:.3}", value(0.))
+                            value(0.)
                         };
-                        out.response.clone().on_hover_text(label);
+                        instant_value(&ctx, rect, label);
                     }
                     if out.response.clicked() {
                         if folded {
@@ -718,13 +793,11 @@ impl Editor {
             }
             if !hit && out.response.clicked() {
                 self.picker = None;
-                if before != self.raw {
-                    self.selection = Some(offset..offset)
-                }
             }
         }
         if let Some((r, start, count)) = self.drag.clone() {
-            if out.response.dragged() {
+            if self.scrubbing && ctx.input(|i| i.pointer.primary_down()) {
+                ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                 let m = ctx.input(|i| i.modifiers);
                 let factor = if m.shift {
                     0.1
@@ -733,7 +806,8 @@ impl Editor {
                 } else {
                     1.
                 };
-                let delta = out.response.total_drag_delta().unwrap_or_default().x * factor;
+                let delta =
+                    ctx.input(|i| i.pointer.total_drag_delta().unwrap_or_default().x) * factor;
                 let v = if count {
                     (start + delta / 6.).round().clamp(1., 24.)
                 } else {
@@ -741,8 +815,9 @@ impl Editor {
                 };
                 let value = format!("{}", (v * 1000.).round() / 1000.);
                 if self.raw.get(r.clone()).is_some_and(|s| s != value) {
-                    if out.response.drag_started() {
-                        self.record()
+                    if !self.drag_recorded {
+                        self.record();
+                        self.drag_recorded = true;
                     }
                     self.raw.replace_range(r.clone(), &value);
                     self.dirty = true;
@@ -751,6 +826,7 @@ impl Editor {
                 }
             }
             if !ctx.input(|i| i.pointer.primary_down()) {
+                self.scrubbing = false;
                 self.drag = None
             }
         }
@@ -766,74 +842,151 @@ impl Editor {
                 }
             });
         }
-        if let Some(p) = &self.picker
-            && p.mode == Mode::Actions
-            && let Some((t, _)) = &self.parsed
-            && let Some((path, _)) = t.spans.iter().find(|(_, s)| {
-                s.all == p.range && s.token.start == s.all.start && s.token.end < s.all.end
-            })
-            && ui.button("Collapse (…)").clicked()
-        {
-            self.folds.insert(path.clone());
-            self.picker = None;
-            self.selection = None;
-            ctx.memory_mut(|m| m.surrender_focus(id));
-        }
         if self.picker.is_none() && !self.raw.is_empty() && !self.error.is_empty() {
             ui.colored_label(GOLD, &self.error);
         }
-        self.ui_picker(ui);
+        if let Some(p) = &self.picker {
+            let actions = p.mode == Mode::Actions;
+            let anchor = at(if p.mode == Mode::Complete {
+                self.caret
+            } else {
+                p.range.start
+            });
+            let screen = ctx.content_rect();
+            let height = if actions { 88. } else { 230. };
+            let y = if anchor.bottom() + height < screen.bottom() {
+                anchor.bottom() + 4.
+            } else {
+                anchor.top() - height
+            };
+            let pos = egui::pos2(
+                anchor.left().min(screen.right() - 245.),
+                y.max(screen.top()),
+            );
+            let popup = egui::Area::new(id.with("actions"))
+                .order(egui::Order::Foreground)
+                .movable(false)
+                .fixed_pos(pos)
+                .default_width(228.)
+                .fade_in(false)
+                .show(&ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.set_width(216.);
+                        ui.set_max_height(height - 14.);
+                        self.ui_picker(ui);
+                        if let Some(p) = &self.picker
+                            && p.mode == Mode::Actions
+                            && let Some((t, _)) = &self.parsed
+                            && let Some((path, _)) = t.spans.iter().find(|(_, s)| {
+                                s.all == p.range
+                                    && s.token.start == s.all.start
+                                    && s.token.end < s.all.end
+                            })
+                            && ui.button("Collapse (…)").clicked()
+                        {
+                            self.folds.insert(path.clone());
+                            self.picker = None;
+                            self.selection = None;
+                            ctx.memory_mut(|m| m.surrender_focus(id));
+                        }
+                    });
+                });
+            if popup.response.clicked_elsewhere() && !out.response.clicked() {
+                self.picker = None;
+            }
+        }
         self.update(lab);
     }
-    // Display-only hints and folds are removed when the caret enters source text.
-    fn display(&self, typing: bool) -> (String, Vec<usize>) {
-        let Some((text, root)) = &self.parsed else {
-            return (self.raw.clone(), vec![]);
-        };
-        if typing || (!self.hints && self.folds.is_empty()) {
-            return (self.raw.clone(), (0..=self.raw.len()).collect());
-        }
-        let mut edits = vec![];
-        for (p, s) in &text.spans {
-            if self.folds.contains(p) {
-                edits.push((s.token.end, s.all.end, "(…)".to_owned()))
-            }
-            if self.hints
-                && let Some((&i, parent)) = p.split_last()
-            {
-                let op = &root.at(parent).op;
-                if matches!(op.as_str(), "Translate" | "@vector" | "Repeat") {
-                    edits.push((
-                        s.all.start,
-                        s.all.start,
-                        format!("{}: ", self.lib[op].inputs[i].name),
-                    ));
+    fn decorations(&self, ui: &Ui) -> Decorations {
+        let mut marks = Decorations::default();
+        if let Some((text, _)) = &self.parsed {
+            for p in &self.folds {
+                if let Some(s) = text.spans.get(p)
+                    && !marks.folds.iter().any(|r| r.contains(&s.token.start))
+                {
+                    marks.folds.push(s.token.end..s.all.end);
                 }
             }
         }
-        edits.sort();
-        let mut map = vec![];
-        let mut shown = String::new();
-        let mut pos = 0;
-        for (start, end, value) in edits {
-            if start < pos {
-                continue;
+        // Keep hints even while a replacement name is only partly typed.
+        if self.hints && self.raw.is_ascii() {
+            let mut calls: Vec<(&str, usize)> = Vec::new();
+            let mut pending = false;
+            for (i, c) in self.raw.char_indices() {
+                if c.is_whitespace() {
+                    continue;
+                }
+                if pending
+                    && let Some(&(name, arg)) = calls.last()
+                    && matches!(name, "Translate" | "@vector" | "Repeat")
+                    && let Some(input) = self.lib[name].inputs.get(arg)
+                    && !marks.folds.iter().any(|r| r.contains(&i))
+                {
+                    let label = format!("{}: ", input.name);
+                    let width = ui
+                        .painter()
+                        .layout_no_wrap(label.clone(), egui::FontId::monospace(12.), QUIET)
+                        .size()
+                        .x;
+                    marks.hints.insert(i, (label, width));
+                }
+                pending = false;
+                match c {
+                    '(' => {
+                        let name = self.raw[..i]
+                            .trim_end()
+                            .rsplit(|ch: char| !ch.is_ascii_alphanumeric())
+                            .next()
+                            .unwrap_or("");
+                        calls.push((if name == "vec2" { "@vector" } else { name }, 0usize));
+                        pending = true;
+                    }
+                    ',' => {
+                        if let Some((_, arg)) = calls.last_mut() {
+                            *arg += 1;
+                            pending = true;
+                        }
+                    }
+                    ')' => {
+                        calls.pop();
+                    }
+                    _ => {}
+                }
             }
-            shown.push_str(&self.raw[pos..start]);
-            map.extend(pos..start);
-            shown.push_str(&value);
-            map.extend(value.chars().map(|_| start));
-            pos = end;
         }
-        shown.push_str(&self.raw[pos..]);
-        map.extend(pos..=self.raw.len());
-        (shown, map)
+        marks
     }
+}
+#[derive(Default)]
+struct Decorations {
+    hints: BTreeMap<usize, (String, f32)>,
+    folds: Vec<Span>,
+}
+fn instant_value(ctx: &egui::Context, rect: egui::Rect, label: String) {
+    let paint = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::new("live value"),
+    ));
+    let galley = paint.layout_no_wrap(label, egui::FontId::monospace(13.), Color32::WHITE);
+    let bounds = ctx.content_rect().shrink(4.);
+    let size = galley.size() + vec2(16., 10.);
+    let y = if rect.bottom() + size.y + 5. < bounds.bottom() {
+        rect.bottom() + 5.
+    } else {
+        rect.top() - size.y - 5.
+    };
+    let pos = egui::pos2(
+        rect.left().min(bounds.right() - size.x).max(bounds.left()),
+        y.max(bounds.top()),
+    );
+    paint.rect_filled(egui::Rect::from_min_size(pos, size), 4., SURFACE);
+    paint.galley(pos + vec2(8., 5.), galley, Color32::WHITE);
 }
 impl Editor {
     pub fn resume(&mut self) {
         self.dirty = true;
         self.drag = None;
+        self.scrubbing = false;
         self.picker = None;
         self.selection = None;
     }
@@ -898,12 +1051,17 @@ mod tests {
         assert!(e.error.is_empty(), "{}", e.error);
         let source = e.raw.clone();
         e.hints = true;
-        let (text, map) = e.display(false);
-        assert!(text.contains("x: "));
-        assert_eq!(map[text.find("sin").unwrap()], source.find("sin").unwrap());
+        let ctx = egui::Context::default();
         e.folds.insert(vec![0]);
-        assert!(e.display(false).0.contains("Repeat(…)"));
-        assert_eq!(e.display(true).0, source);
+        let _ = ctx.run(default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let marks = e.decorations(ui);
+                assert_eq!(marks.folds.len(), 1);
+                let layout = Editor::layout(ui, &source, 400., &marks);
+                assert_eq!(layout.text().chars().count(), source.chars().count());
+            });
+        });
+        assert_eq!(e.raw, source);
     }
     #[test]
     fn fuzzy_completion_respects_scope() {

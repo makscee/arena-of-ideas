@@ -637,3 +637,65 @@ fn prototype_drag_fold_and_restore() {
     );
     assert_eq!(v.lab.prototype.as_ref().unwrap().source(), old);
 }
+
+#[test]
+fn prototype_hints_values_popup_and_scrub() {
+    let mut v = View::default();
+    v.clicks(&["Expression prototype", "Example", "Hints"]);
+    v.frame(vec![]);
+    let token = |v: &View, name: &str| {
+        let e = v.lab.prototype.as_ref().unwrap();
+        e.points[e.source().find(name).unwrap() + 1]
+    };
+    let point = token(&v, "vec2");
+    let labels = v.frame(vec![Event::PointerMoved(point)]);
+    assert!(
+        labels
+            .iter()
+            .any(|(s, _)| s.starts_with("Index 0   (") && s.contains("Index 2")),
+        "{labels:?}"
+    );
+    let sin = token(&v, "sin");
+    assert!(
+        v.frame(vec![Event::PointerMoved(sin)])
+            .iter()
+            .any(|(s, _)| s.starts_with("Index 0   "))
+    );
+    v.press(sin, true);
+    v.press(sin, false);
+    let labels = v.frame(vec![]);
+    assert!(labels.iter().any(|(s, _)| s == "x: "));
+    assert!(
+        labels
+            .iter()
+            .any(|(s, pos)| s == "Wrap" && (pos.y - sin.y).abs() < 100.),
+        "{labels:?}"
+    );
+    assert_eq!(token(&v, "sin"), sin);
+    let p = token(&v, "2.0");
+    v.press(p, true);
+    for x in [20., 45., 90.] {
+        let labels = v.frame(vec![Event::PointerMoved(p + vec2(x, 0.))]);
+        let e = v.lab.prototype.as_ref().unwrap();
+        assert!(!e.selection_visible);
+        assert!(labels.iter().any(|(s, _)| s == "x: "));
+    }
+    v.press(p + vec2(90., 0.), false);
+    assert!(
+        v.lab
+            .prototype
+            .as_ref()
+            .unwrap()
+            .source()
+            .contains("3.8 * sin")
+    );
+    v.click("Undo");
+    assert!(
+        v.lab
+            .prototype
+            .as_ref()
+            .unwrap()
+            .source()
+            .contains("2.0 * sin")
+    );
+}
