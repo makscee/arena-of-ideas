@@ -241,21 +241,19 @@ A tradeoff visible on separate heroes can disappear in fusion. Check what
 combinations become available each time a tier opens. The example uses
 historical heroes and values. Their rebuild versions remain open.
 
-Replace rarity with tiers. Pace access to new components by the round of
-the run when their tier can first appear in the shop. Review the pool
-available up to each round, including earlier components that can combine
-with the new ones. The old rarity labels do not assign tiers.
+Replace rarity with tiers. **Each tier has a starting floor**
+([games#103](https://github.com/makscee/games/issues/103)). Units from
+that tier can first appear in the shop on that floor of the player’s run.
+Growing the shared tower lets players climb farther. It never makes a tier
+available on an earlier floor. Review each new tier alongside the earlier
+components it can combine with. The old rarity labels do not assign tiers.
 
-**Provisional** — start by exploring five tiers. A separate minimum height
-for the shared tower could keep some tiers out of the first runs of a
-season. With one shop per floor, a round unlock already requires the tower
-to reach that floor. A separate height gate would let the same floor offer
-different components later in the season, even against an unchanged boss.
+**Provisional** — explore five tiers.
 
-**Open** — the tier count, assignments, unlock rounds, whether to use shared
-height gates, shop odds and prices, fusion eligibility, stat inheritance
-and effect scaling. Check shop timing and duplicate availability before
-adding tier-specific fusion restrictions.
+**Open** — the final tier count, unit assignments, starting floors, shop
+odds and prices, fusion eligibility, stat inheritance and effect scaling.
+Check shop timing and duplicate availability before adding tier-specific
+fusion restrictions.
 
 ### The run
 
