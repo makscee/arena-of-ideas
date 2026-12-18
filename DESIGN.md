@@ -213,10 +213,11 @@ after fusion. Use positions from the triggering event, before gaps close.
 
 **Direction agreed December 18, 2026** ([games#101](https://github.com/makscee/games/issues/101)).
 Review the pool together. Keep simple heroes. Give each unfused hero a job
-in some team or matchup, and keep reasons to welcome a common late in a run.
+in some team or matchup. Keep reasons to welcome an early-tier hero late
+in a run.
 
 - Keep triggers situational at every tier. Use short names such as
-  **After Strike** and explain survival once in the rules. Rarity cannot
+  **After Strike** and explain survival once in the rules. A higher tier cannot
   excuse a trigger that strictly covers another.
 - Allow some direct upgrades in target coverage or effect strength at higher
   tiers. Consider how hard they are to obtain and fuse. Check whether a
@@ -225,16 +226,36 @@ in some team or matchup, and keep reasons to welcome a common late in a run.
   and scaling, and the body’s power and health. Check the combinations that
   fusion makes possible as well as the original heroes.
 
-**Historical example** (1.8.2, `aaa319acf`). At level one Vixen applied
-2 Weakness to two random enemies and Hag applied 1 to all enemies. The
-original fusion could pair Hag’s reach with Vixen’s stronger effect by
-combining their triggers. A tradeoff visible on two separate heroes can
-disappear when their parts are recombined.
+### Fusion and tiers
 
-**Open** — which upgrades to offer, their tiers, costs, and how fusion
-carries strength and identity forward. Check price, shop timing and duplicate
-availability before adding tier restrictions. The example commits neither
-hero nor the old fusion formula to the rebuild.
+**Agreed December 18, 2026** ([games#102](https://github.com/makscee/games/issues/102)).
+Keep the 2024 fusion choice. Of trigger, target and effect, combine exactly
+one from both parents. Take one remaining component from each parent.
+That gives six choices before accounting for identical parts. A player
+cannot take both single components from the same parent.
+
+For example, in 1.8.2 (`aaa319acf`), at level one Vixen applied 2 Weakness
+to two random enemies and Hag applied 1 to all enemies. Combining their
+triggers lets the player take Hag’s reach and Vixen’s stronger effect.
+A tradeoff visible on separate heroes can disappear in fusion. Check what
+combinations become available each time a tier opens. The example uses
+historical heroes and values. Their rebuild versions remain open.
+
+Replace rarity with tiers. Pace access to new components by the round of
+the run when their tier can first appear in the shop. Review the pool
+available up to each round, including earlier components that can combine
+with the new ones. The old rarity labels do not assign tiers.
+
+**Provisional** — start by exploring five tiers. A separate minimum height
+for the shared tower could keep some tiers out of the first runs of a
+season. With one shop per floor, a round unlock already requires the tower
+to reach that floor. A separate height gate would let the same floor offer
+different components later in the season, even against an unchanged boss.
+
+**Open** — the tier count, assignments, unlock rounds, whether to use shared
+height gates, shop odds and prices, fusion eligibility, stat inheritance
+and effect scaling. Check shop timing and duplicate availability before
+adding tier-specific fusion restrictions.
 
 ### The run
 
