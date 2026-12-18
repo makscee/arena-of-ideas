@@ -368,8 +368,7 @@ pub struct ImpactFx {
     pub active: bool,
     pub flash_progress: f32,
     pub in_hitstop: bool,
-    pub damage: [u16; 2],
-    pub damage_progress: f32,
+    #[cfg(test)]
     pub fell: [bool; 2],
     pub weight: f32,
     pub shake_y: f32,
@@ -399,7 +398,9 @@ enum Stage {
 }
 
 const REACTION_DISTANCE: f32 = 1.46;
-const WAVE_SECONDS: f32 = 0.85;
+// Relative to the impact, negative age means the caster is announcing the ability.
+pub const CAST_LEAD: f32 = 0.30;
+pub const WAVE_SECONDS: f32 = CAST_LEAD + 0.85;
 
 fn reaction_time(round: &Round) -> f32 {
     round.waves.len() as f32 * WAVE_SECONDS
@@ -525,7 +526,7 @@ impl Exchange {
         // One voice per kind per wave. Seeking never traverses these edges.
         let range = prev.elapsed(t)..self.elapsed(t);
         for (i, wave) in round.waves.iter().enumerate() {
-            let at = t.hitstop_end() + i as f32 * WAVE_SECONDS;
+            let at = t.hitstop_end() + i as f32 * WAVE_SECONDS + CAST_LEAD;
             if range.start < at && at <= range.end {
                 if wave
                     .reactions
@@ -774,7 +775,25 @@ impl Duel {
         let waves = &self.rounds[self.index].waves;
         let elapsed = e.stage_u * e.reaction_time;
         let i = ((elapsed / WAVE_SECONDS) as usize).min(waves.len() - 1);
-        Some((i, &waves[i], elapsed - i as f32 * WAVE_SECONDS))
+        Some((i, &waves[i], elapsed - i as f32 * WAVE_SECONDS - CAST_LEAD))
+    }
+
+    pub fn recent_waves(&self, t: &StrikeTuning) -> impl Iterator<Item = (usize, &Wave, f32)> {
+        self.exchange
+            .iter()
+            .filter(|e| matches!(e.stage, Stage::Reactions | Stage::Post))
+            .flat_map(move |e| {
+                let elapsed = e.elapsed(t) - t.hitstop_end();
+                self.rounds[self.index]
+                    .waves
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .filter_map(move |(i, w)| {
+                        let age = elapsed - i as f32 * WAVE_SECONDS;
+                        (age >= 0. && age < 2. * WAVE_SECONDS).then_some((i, w, age - CAST_LEAD))
+                    })
+            })
     }
 
     pub fn wave_damage(&self, i: usize, target: Slot) -> u16 {
@@ -795,7 +814,16 @@ impl Duel {
         Some(match e.stage {
             Stage::Anticipation | Stage::Lunge => &r.before,
             Stage::Hitstop => &r.struck,
-            Stage::Reactions => &self.wave()?.1.after,
+            Stage::Reactions => {
+                let (i, wave, age) = self.wave()?;
+                if age >= 0. {
+                    &wave.after
+                } else if i == 0 {
+                    &r.struck
+                } else {
+                    &r.waves[i - 1].after
+                }
+            }
             Stage::Post | Stage::Settled => r.after(),
         })
     }
@@ -832,10 +860,13 @@ impl Duel {
         format!("{}{} {name}", ["L", "R"][s], i + 1)
     }
 
-    pub fn caption(&self) -> Option<String> {
-        let (i, wave, _) = self.wave()?;
+    pub fn reaction_detail(&self, unit: Slot) -> Option<String> {
+        let (_, wave, _) = self.wave()?;
         let mut lines = vec![];
         for r in &wave.reactions {
+            if unit != r.owner && unit != r.target {
+                continue;
+            }
             let target = if r.owner == r.target {
                 "Self".to_string()
             } else {
@@ -848,10 +879,13 @@ impl Duel {
                 target
             ));
         }
+        if lines.is_empty() {
+            return None;
+        }
         if wave.shared_kill {
             lines.push("Shared kill · no single Caster".into());
         }
-        Some(format!("Wave {}\n{}", i + 1, lines.join("\n")))
+        Some(lines.join("\n"))
     }
 
     pub fn title(&self, _tuning: &StrikeTuning) -> String {
@@ -862,7 +896,7 @@ impl Duel {
             return "Battle stopped · no winner".into();
         }
         match e.outcome.after.map(|c| c.health) {
-            [0, 0] if self.index + 1 < self.rounds.len() => "Both fall".into(),
+            [0, 0] if self.index + 1 < self.rounds.len() => String::new(),
             [0, 0] if e.outcome.stepped_up[0] => "Left wins".into(),
             [0, 0] if e.outcome.stepped_up[1] => "Right wins".into(),
             [0, 0] => "Both fall · Draw".into(),
@@ -1076,8 +1110,7 @@ impl Duel {
                 active: true,
                 flash_progress: e.ring_u,
                 in_hitstop: true,
-                damage: e.outcome.damage,
-                damage_progress: e.dmg_u,
+                #[cfg(test)]
                 fell: e.struck_down,
                 weight: w,
                 shake_y: shake_y(e.ring_u),
@@ -1086,8 +1119,7 @@ impl Duel {
                 active: true,
                 flash_progress: e.ring_u,
                 in_hitstop: false,
-                damage: e.outcome.damage,
-                damage_progress: e.dmg_u,
+                #[cfg(test)]
                 fell: e.struck_down,
                 weight: w,
                 shake_y: shake_y(e.ring_u),

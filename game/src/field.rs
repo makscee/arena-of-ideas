@@ -8,8 +8,8 @@ use crate::{
         StrikeTuning,
     },
     unit_visual::{
-        self, BADGE_OFFSET, BADGE_RADIUS, HP_FULL_COLOR, HP_RING_COLOR, UnitPose, badge_font,
-        mix_color, with_alpha,
+        self, BADGE_OFFSET, BADGE_RADIUS, HP_FULL_COLOR, HP_RING_COLOR, UnitPose, mix_color,
+        with_alpha,
     },
 };
 use bevy::prelude::*;
@@ -262,8 +262,9 @@ impl Field {
             .is_some_and(|(center, _)| center.distance(point) <= self.radius)
     }
 
+    #[cfg(test)]
     fn font_size(&self) -> f32 {
-        badge_font(self.radius)
+        unit_visual::badge_font(self.radius)
     }
 }
 
@@ -467,7 +468,6 @@ pub fn overlay(
     let field = Field::new(stage, &lineup);
     let painter = ctx.layer_painter(egui::LayerId::background());
     let pointer = ctx.input(|i| i.pointer.hover_pos().map(|p| Vec2::new(p.x, p.y)));
-    let font = field.font_size();
     let controls = Controls::new(stage);
     let header = controls.header_bottom();
     let mut detail = None;
@@ -600,7 +600,8 @@ pub fn overlay(
                     } else {
                         HP_FULL_COLOR
                     };
-                    let punched = mix_color(base, Color32::from_rgb(255, 235, 224), fp.hp_punch * 0.65);
+                    let punched =
+                        mix_color(base, Color32::from_rgb(255, 235, 224), fp.hp_punch * 0.65);
                     let final_col = if fp.survive_pulse > 0.01 {
                         mix_color(
                             punched,
@@ -679,6 +680,13 @@ pub fn overlay(
                         info.push_str(&effects.join(" · "));
                     }
                 }
+                if duel.paused
+                    && let Some(reactions) =
+                        duel.reaction_detail(arena::tier_one::Slot(side, index))
+                {
+                    info.push('\n');
+                    info.push_str(&reactions);
+                }
                 detail = Some(info);
             }
         }
@@ -686,42 +694,8 @@ pub fn overlay(
 
     battle_fx::paint(&painter, &field, &duel, &tuning, header, stage);
 
-    // Simultaneous floating damage popups (-3) bursting from contact.
-    if fx.active && fx.damage_progress < 1.0 {
-        let u = fx.damage_progress;
-        let pop_alpha = if u < 0.14 {
-            u / 0.14
-        } else {
-            (1.0 - (u - 0.14) / 0.86).powf(1.25)
-        };
-        let pop_scale = 1.0 + 0.30 * (1.0 - (u / 0.26).min(1.0));
-        let rise = (field.radius.max(36.0) * 0.95 + 24.) * Ease::ExpoOut.sample(u);
-        for side in 0..2 {
-            let dir = if side == 0 { -1.0 } else { 1.0 };
-            let x = field.center.x + dir * field.radius.max(34.0) * (1.0 + 0.36 * u);
-            let y = (field.center.y - field.radius * 0.68 - rise).max(header + 14.);
-            let text = format!("-{}", fx.damage[side]);
-            let dmg_color = if fx.fell[side] {
-                Color32::from_rgb(255, 118, 112)
-            } else {
-                Color32::from_rgb(255, 206, 138)
-            };
-            painter.text(
-                pos2(x, y),
-                Align2::CENTER_CENTER,
-                text,
-                FontId::proportional((font * 1.12 * pop_scale).clamp(17., 42.)),
-                with_alpha(dmg_color, pop_alpha),
-            );
-        }
-    }
-
-    let text = if duel.paused {
-        detail.or_else(|| duel.caption())
-    } else {
-        detail
-    }
-    .unwrap_or_else(|| duel.title(&tuning));
+    // Pausing alone leaves the battle frame intact.
+    let text = detail.unwrap_or_else(|| duel.title(&tuning));
     if text.is_empty() {
         return Ok(());
     }
@@ -734,24 +708,26 @@ pub fn overlay(
     let size = (stage.x / 26.)
         .clamp(14., 20.)
         .min((stage.x - 12.) / (width * 0.54));
-    painter.text(
-        pos2(
-            stage.x * 0.5,
-            if lines > 1 {
-                header + 6. + lines as f32 * size * 0.62
-            } else if field.stacked && duel.running(&tuning) {
-                header + 13.
-            } else if field.stacked {
-                stage.y * 0.5
-            } else {
-                (field.fronts[0].y - 1.54 * field.radius - 19.).max(header + 13.)
-            },
-        ),
-        Align2::CENTER_CENTER,
-        text,
-        FontId::proportional(size),
-        Color32::WHITE,
-    );
+    if lines > 1 {
+        painter.text(
+            pos2(12., header + 6.),
+            Align2::LEFT_TOP,
+            text,
+            FontId::proportional(size.min(16.)),
+            Color32::WHITE,
+        );
+    } else {
+        painter.text(
+            pos2(
+                stage.x * 0.5,
+                (field.fronts[0].y - 1.54 * field.radius - 19.).max(header + 13.),
+            ),
+            Align2::CENTER_CENTER,
+            text,
+            FontId::proportional(size),
+            Color32::WHITE,
+        );
+    }
     Ok(())
 }
 
@@ -1115,7 +1091,8 @@ mod tests {
                                 if field.stat_alpha(body, &duel, &tuning) <= 0.01 {
                                     continue;
                                 }
-                                let stepping = duel.reserve_pose(body.side, &tuning).step_progress > 0.0;
+                                let stepping =
+                                    duel.reserve_pose(body.side, &tuning).step_progress > 0.0;
                                 let badges = field.stat_positions(body, &duel, &tuning);
                                 for digit in badges {
                                     // Badges stay on the unit and clear teammates (except the
@@ -1123,7 +1100,8 @@ mod tests {
                                     for &other_unit in &units {
                                         if other_unit.side == body.side
                                             && other_unit.rank != body.rank
-                                            && !(stepping && (body.rank == 0 || other_unit.rank == 0))
+                                            && !(stepping
+                                                && (body.rank == 0 || other_unit.rank == 0))
                                             && let Some((point, r)) =
                                                 field.pose(other_unit, &duel, &tuning)
                                         {

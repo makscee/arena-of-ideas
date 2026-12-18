@@ -882,6 +882,34 @@ mod tests {
     }
 
     #[test]
+    fn missile_cast_precedes_damage_and_retaliation() {
+        let t = StrikeTuning::default();
+        let mut d = Duel::default();
+        let mut counts = [1, 1];
+        BATTLES[3].load(&mut d, &mut counts);
+        d.replay_now(counts);
+        d.advance(t.hitstop_end() + 0.12, &t, counts);
+        assert_eq!(
+            d.visible(&t)[1].health,
+            2,
+            "show the cast before removing HP"
+        );
+        assert_eq!(d.state(0, 1).unwrap().stats().health, 1);
+        let (at, total) = d.position(&t);
+        let cues = d.advance(0.25, &t, counts);
+        assert_eq!(cues, [crate::audio::Cue::Pain, crate::audio::Cue::Status]);
+        assert_eq!(d.visible(&t)[1].health, 0);
+        d.advance(0.65, &t, counts);
+        assert_eq!(
+            d.state(0, 1).unwrap().stats().health,
+            1,
+            "return missile must wait"
+        );
+        d.seek(at / total, &t, counts);
+        assert_eq!(d.visible(&t)[1].health, 2);
+    }
+
+    #[test]
     fn original_approach_round_trips_and_missile_waves_seek_silently() {
         use crate::{audio::Cue, playback::StrikePreset};
         let t = StrikeTuning::from_preset(StrikePreset::Original);
@@ -898,7 +926,11 @@ mod tests {
             assert!((pose.distance - (1. + (crate::playback::HOME - 1.) / 16.)).abs() < 1e-5);
             assert_eq!(pose.rotation, 0.);
         }
-        let first = d.advance(t.hitstop_end() - 0.1 + 0.05, &t, counts);
+        let first = d.advance(
+            t.hitstop_end() - 0.1 + crate::playback::CAST_LEAD + 0.05,
+            &t,
+            counts,
+        );
         assert_eq!(
             first,
             [
@@ -911,10 +943,18 @@ mod tests {
         let (i, wave, age) = d.wave().unwrap();
         assert_eq!(i, 0);
         assert_eq!(wave.reactions.len(), 3);
+        let caster = d.reaction_detail(tier_one::Slot(0, 1)).unwrap();
+        assert!(caster.contains("Magic Missile 2 on R1 Hypnotist"));
+        assert!(!caster.contains("Weakness"));
+        assert!(!caster.contains("Wave"));
+        assert!(d.reaction_detail(tier_one::Slot(1, 1)).is_none());
         assert!((age - 0.05).abs() < 1e-5);
         assert_eq!(d.wave_damage(i, tier_one::Slot(1, 0)), 2);
         let (at, total) = d.position(&t);
-        assert_eq!(d.advance(0.85, &t, counts), [Cue::Pain, Cue::Status]);
+        assert_eq!(
+            d.advance(crate::playback::WAVE_SECONDS, &t, counts),
+            [Cue::Pain, Cue::Status]
+        );
         assert_eq!(d.wave().unwrap().0, 1);
         assert_eq!(d.wave_damage(1, tier_one::Slot(0, 1)), 2);
         d.seek(at / total, &t, counts);
@@ -936,10 +976,14 @@ mod tests {
         assert_eq!(cues, [crate::audio::Cue::Impact { survived: true }]);
         assert_eq!(d.impact_fx(&t).fell, [true, false]);
         assert_eq!(d.visible(&t).map(|u| u.health), [0, 2]);
-        assert!(d.caption().is_none());
-        d.advance(t.hitstop, &t, counts);
+        assert!(d.reaction_detail(tier_one::Slot(1, 0)).is_none());
+        d.advance(t.hitstop + crate::playback::CAST_LEAD, &t, counts);
         assert_eq!(d.visible(&t).map(|u| u.health), [0, 0]);
-        assert!(d.caption().unwrap().contains("Magic Missile 2"));
+        assert!(
+            d.reaction_detail(tier_one::Slot(1, 0))
+                .unwrap()
+                .contains("Magic Missile 2")
+        );
         let mut seeker = Duel::default();
         seeker.teams = d.teams;
         for i in 0..=120 {
@@ -948,7 +992,10 @@ mod tests {
             d.advance(total * at, &t, counts);
             seeker.seek(at, &t, counts);
             assert_eq!(d.visible(&t), seeker.visible(&t));
-            assert_eq!(d.caption(), seeker.caption());
+            assert_eq!(
+                d.reaction_detail(tier_one::Slot(1, 0)),
+                seeker.reaction_detail(tier_one::Slot(1, 0))
+            );
             for side in 0..2 {
                 assert!(d.slots(side, 5).eq(seeker.slots(side, 5)));
                 for rank in 0..5 {

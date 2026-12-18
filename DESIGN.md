@@ -111,6 +111,14 @@ duration their badges start fading 0.15 s into the dissolve and finish at
 the same poses without replaying the sounds. These timings describe playback
 only. A unit at zero HP has already lost its After Strike reaction.
 
+**Readability playtest · 2026-12-19.** Maks found the effect curves too fast
+and the automatic paused Wave breakdown distracting. Keep the same picture
+on pause. Show the details of a unit’s reactions on hover. In Missiles,
+Caster announces Magic Missile while Hypnotist still has 2 HP. Weakness
+and the missile land together. The opposing Caster responds in the next
+wave. The cast lead and slower trails are playback experiments. Combat
+still resolves each wave from one snapshot.
+
 ## Boundaries
 
 Keep the preview separate from production. The sandbox leaves fusion,
