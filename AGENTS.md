@@ -12,7 +12,8 @@ The rebuild rules govern what the hero can do now.
 - **Strike first.** After Strike requires survival. No Battle Start, Before
   Strike or automatic turn casts. Check selectable triggers in both directions
   with the same target and effect. Resolve reactions in simultaneous waves.
-- Review [component balance](DESIGN.md#component-balance) across the pool
+- Review [triggers and targets](DESIGN.md#triggers-and-targets) together,
+  then [component balance](DESIGN.md#component-balance) across the pool
   before recommending a roster. Group simple units together. Use a worked
   exchange when a choice affects play. Distinguish each returning unit’s
   original behavior from what fits today. If the original

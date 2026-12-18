@@ -226,6 +226,38 @@ in a run.
   and scaling, and the body’s power and health. Check the combinations that
   fusion makes possible as well as the original heroes.
 
+### Triggers and targets
+
+**Agreed** ([games#108](https://github.com/makscee/games/issues/108)).
+Review the trigger and target pools together before assigning heroes or
+balancing stats. Reuse a selector wherever its meaning holds. For each
+pair, say which unit it selects, whether that unit can be missing or dying,
+and when the event supplies no such role. Leave incompatible pairs legal.
+
+**Killer** is one selector. It looks up who killed the unit whose death
+triggered the reaction. On Death that unit is the owner. On Ally Death it
+is the fallen ally. Keep the same selector when swapping or combining
+these triggers. A summon alone supplies no killer. Attribution when several
+sources deal lethal damage in one wave remains open.
+
+**Working comparison, not a locked pool.** In 1.8.2 (`aaa319acf`), Sensor,
+Coach and Gaffer all used the same `Target` expression. The event supplied
+a different unit in each context. Use this comparison to review whether
+to keep that behavior. A dash means the event supplies no such role.
+
+| Event | Original `Target` | Killer | Summoner |
+|---|---|---|---|
+| After Strike | Unit just struck | — | — |
+| Death | Dying owner | Owner’s killer | — |
+| Ally Death | Dying ally | Fallen ally’s killer | — |
+| Ally Summon | New ally | — | Unit that summoned it |
+| Enemy Summon | New enemy | — | Unit that summoned it |
+
+Self and formation selectors such as Front Ally and Front Enemy can be
+evaluated across these events. A dead unit can still supply a summon
+position. Which living unit counts as front during a gap is open. Keep
+that question separate from the identity of the unit just struck.
+
 ### Fusion and tiers
 
 **Agreed December 18, 2026** ([games#102](https://github.com/makscee/games/issues/102)).
@@ -266,8 +298,8 @@ Selectors may depend on the event. When a selector finds no target, its
 effect does nothing for that event. Keep the fusion legal.
 
 For example, combine Caster’s Ally Death and Director’s Ally Summon with
-Caster’s Last Attacker and Director’s Magic Missile. A newly summoned ally
-has no last attacker, so no missile fires. When an enemy kills an ally and
+Caster’s Killer selector and Director’s Magic Missile. A summon supplies
+no killer, so no missile fires. When an enemy kills an ally and
 survives, the missile can still hit that enemy. The example uses original
 components without approving either hero for the roster.
 
