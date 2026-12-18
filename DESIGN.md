@@ -248,6 +248,18 @@ enemies could run all three rolls twice. Inciter’s Betray chose the last
 attacker’s neighbors inside the ability. Both need review. For summons,
 the selector also controls [side and placement](#summons).
 
+**Compatibility** ([games#105](https://github.com/makscee/games/issues/105)).
+Allow players to combine parts even when a pairing can never produce a
+useful result. Recognizing which combinations work is part of the strategy.
+Selectors may depend on the event. When a selector finds no target, its
+effect does nothing for that event. Keep the fusion legal.
+
+For example, combine Caster’s Ally Death and Director’s Ally Summon with
+Caster’s Last Attacker and Director’s Magic Missile. A newly summoned ally
+has no last attacker, so no missile fires. When an enemy kills an ally and
+survives, the missile can still hit that enemy. The example uses original
+components without approving either hero for the roster.
+
 **Fusion example.** In 1.8.2 (`aaa319acf`), at level one Vixen applied 2 Weakness
 to two random enemies and Hag applied 1 to all enemies. Combining their
 triggers lets the player take Hag’s reach and Vixen’s stronger effect.
