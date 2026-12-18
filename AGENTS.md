@@ -12,8 +12,10 @@ The rebuild rules govern what the hero can do now.
 - **Strike first.** After Strike requires survival. No Battle Start, Before
   Strike or automatic turn casts. Check selectable triggers in both directions
   with the same target and effect. Resolve reactions in simultaneous waves.
-- For each returning unit, distinguish its original behavior from what fits
-  today. Check one concrete exchange before recommending it. If the original
+- Review [component balance](DESIGN.md#component-balance) across the pool
+  before recommending a roster. Group simple units together. Use a worked
+  exchange when a choice affects play. Distinguish each returning unit’s
+  original behavior from what fits today. If the original
   conflicts, point out the conflict and leave the adaptation open for Maks.
   A visual import says nothing about gameplay approval.
 - Keep accepted, deferred and open decisions distinct. Record Maks’s decisions
