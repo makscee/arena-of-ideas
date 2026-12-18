@@ -569,7 +569,8 @@ impl Editor {
                 })
             });
         }
-        let height = (ui.available_height() * 0.52).max(64.);
+        let height =
+            (ui.available_height() - if self.picker.is_some() { 170. } else { 60. }).max(64.);
         let area = egui::ScrollArea::vertical()
             .max_height(height)
             .show(ui, |ui| {
