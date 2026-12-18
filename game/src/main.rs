@@ -111,9 +111,9 @@ fn sync_shader(
     let program = &lab.program;
     for (body, handle) in &bodies {
         if let Some(material) = materials.get_mut(&handle.0) {
-            material.focus.x = lab.focus;
+            material.focus.x = 0.;
             material.focus.y = lab.clock;
-            material.focus.z = lab.copy;
+            material.focus.z = -1.;
             material.strike =
                 if lab.open || body.slot(&duel, &lineup, false).is_none_or(|b| b.rank != 0) {
                     Vec4::new(0., 0., 0., 1.)

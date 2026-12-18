@@ -1,4 +1,4 @@
-//! Experimental surface. Only a successful lowering changes the live preview.
+//! Visual Lab. Only a successful lowering changes the live preview.
 use super::*;
 use egui::{
     Key, TextEdit,
@@ -77,7 +77,7 @@ fn vocabulary() -> Library {
             Spec {
                 name: name.into(),
                 inputs,
-                group: "Prototype",
+                group: "Visual Lab",
                 output: Shape,
                 help: "",
                 body: None,
@@ -259,6 +259,11 @@ impl Editor {
         }
         self.dirty = false;
         self.parsed = None;
+        if self.raw.is_empty() {
+            lab.program = lab.doc.render().unwrap().0;
+            self.error.clear();
+            return;
+        }
         let result = syntax::Text::parse(&self.raw, &self.lib, &[])
             .map_err(|(_, s)| s)
             .and_then(|(text, n)| {
@@ -266,7 +271,7 @@ impl Editor {
                 doc.roots[lab.side] = lower(&n, false)?;
                 let output = doc.render()?;
                 self.parsed = Some((text, n));
-                lab.show(output);
+                lab.program = output.0;
                 Ok(())
             });
         self.error = result.err().unwrap_or_default();
@@ -608,7 +613,7 @@ impl Editor {
                 pick = Some(choices[p.index].1)
             }
             egui::ScrollArea::vertical()
-                .id_salt("choices-prototype")
+                .id_salt("expression-choices")
                 .max_height(ui.available_height().max(64.))
                 .show(ui, |ui| {
                     for (i, (name, template)) in choices.iter().enumerate() {
@@ -644,6 +649,33 @@ impl Editor {
         self.picker = Some(p);
     }
     pub fn ui(&mut self, ui: &mut Ui, lab: &mut Lab) {
+        let shortcut = if self
+            .picker
+            .as_ref()
+            .is_some_and(|p| matches!(p.mode, Mode::Replace | Mode::Add | Mode::Wrap))
+        {
+            None
+        } else {
+            ui.input_mut(|i| {
+                let mut redo = None;
+                i.events.retain(|e| {
+                    if let egui::Event::Key {
+                        key: Key::Z,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } = e
+                        && modifiers.command
+                    {
+                        redo = Some(modifiers.shift);
+                        false
+                    } else {
+                        true
+                    }
+                });
+                redo
+            })
+        };
         ui.horizontal_wrapped(|ui| {
             if ui.button("Example").clicked() {
                 self.change(0..self.raw.len(), EXAMPLE)
@@ -660,24 +692,26 @@ impl Editor {
                 if ui
                     .add_enabled(!src.is_empty(), egui::Button::new(label))
                     .clicked()
+                    || (!src.is_empty() && shortcut == Some(redo))
                 {
                     dst.push(std::mem::replace(&mut self.raw, src.pop().unwrap()));
                     self.dirty = true;
                     self.picker = None;
                     self.folds.clear();
-                    self.selection = None;
+                    let end = self.raw.chars().count();
+                    self.selection = Some(end..end);
                 }
             }
         });
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.hints, "Hints");
             ui.checkbox(&mut self.auto, "Auto format");
-            ui.label(if lab.side == 0 { "Left" } else { "Right" });
+
             ui.weak("F6 · Actions")
                 .on_hover_text("F6 or Cmd+. at the caret · R Replace · W Wrap · A Add");
         });
         self.update(lab);
-        let id = ui.id().with("prototype-text");
+        let id = ui.id().with(("expression", lab.side));
         let ctx = ui.ctx().clone();
         if ctx.input(|i| {
             i.key_pressed(Key::F6) || (i.modifiers.command && i.key_pressed(Key::Period))
@@ -828,6 +862,21 @@ impl Editor {
             });
         ctx.input_mut(|i| i.events.extend(intercepted));
         let out = area.inner;
+        #[cfg(target_arch = "wasm32")]
+        {
+            let selected = out
+                .cursor_range
+                .map(|c| {
+                    let r = c.as_sorted_char_range();
+                    shown
+                        .chars()
+                        .skip(r.start)
+                        .take(r.len())
+                        .collect::<String>()
+                })
+                .unwrap_or_default();
+            web_selection(&selected);
+        }
         // egui resolves Tab focus traversal during widget layout. Restore the
         // source selection on the next pass before processing the next key.
         if tab_target.is_some() {
@@ -930,7 +979,7 @@ impl Editor {
                     if (number || n.op == "@vector") && self.picker.is_none() && self.drag.is_none()
                     {
                         let value = |index| {
-                            let eval = |node| thumbs::evaluate(&self.lib, node, lab.clock, index);
+                            let eval = |node| evaluate(&self.lib, node, lab.clock, index);
                             if n.op == "@vector" {
                                 format!("({:.3}, {:.3})", eval(&n.args[0]), eval(&n.args[1]))
                             } else {
@@ -942,14 +991,10 @@ impl Editor {
                         let label = if let Some(i) = repeat
                             && uses_index
                         {
-                            let count = thumbs::evaluate(
-                                &self.lib,
-                                &root.at(&path[..i]).args[1],
-                                lab.clock,
-                                0.,
-                            )
-                            .round()
-                            .clamp(1., 24.) as usize;
+                            let count =
+                                evaluate(&self.lib, &root.at(&path[..i]).args[1], lab.clock, 0.)
+                                    .round()
+                                    .clamp(1., 24.) as usize;
                             (0..count)
                                 .map(|k| format!("Index {k}   {}", value(k as f32)))
                                 .collect::<Vec<_>>()
@@ -1313,5 +1358,34 @@ fn arithmetic_wrap_keeps_only_required_groups() {
             editor.raw,
             format!("Translate(Circle, vec2({expected}, 0))")
         );
+    }
+}
+
+pub fn evaluate(lib: &Library, n: &Node, t: f32, index: f32) -> f32 {
+    if n.literal() {
+        return n.value;
+    }
+    if let Some(body) = &lib[&n.op].body {
+        return evaluate(lib, &body.bind(&n.args), t, index);
+    }
+    let a = |i: usize| evaluate(lib, &n.args[i], t, index);
+    match n.op.as_str() {
+        "Plus" => a(0) + a(1),
+        "Negate" => -a(0),
+        "Index" => index,
+        "Divide" => {
+            if a(1).abs() <= 0.000001 {
+                f32::NAN
+            } else {
+                a(0) / a(1)
+            }
+        }
+        "Minus" => a(0) - a(1),
+        "Times" => a(0) * a(1),
+        "Wave" => a(0) + a(1) * (t * a(2)).sin(),
+        "Time" => t,
+        "Sine" => a(0).sin(),
+        "Cosine" => a(0).cos(),
+        _ => 0.,
     }
 }

@@ -5,8 +5,7 @@ const path = require('node:path');
 const { chromium } = require('playwright');
 
 const game = path.resolve(process.argv[2] || 'target/arena-web/index.html');
-const opening = 'Join(\n  Orbit(9, 84),\n  Sparks(9),\n  Halo(38 + 8 * sin(3.0 * t))\n)';
-
+const opening = 'Translate(Circle, vec2(0.0, 0.0))';
 async function exercise(browser, mac) {
   const page = await browser.newPage({
     viewport: { width: 960, height: 600 },
@@ -51,29 +50,10 @@ async function exercise(browser, mac) {
   };
   await settle();
   await click(898, 28);
-  await click(597, 86);
-  await expectText(opening);
-  for (const steep of [true, false]) {
-    await click(597, 86);
-    await page.mouse.move(667, 86);
-    await page.mouse.down();
-    await settle();
-    await page.mouse.move(737, steep ? 186 : 86, { steps: 10 });
-    if (!steep) await page.mouse.move(737, 186, { steps: 10 });
-    await page.mouse.up();
-    await settle();
-    assert.equal(await selected(), '94');
-    await press('7');
-    await expectText(opening.replace('84', '7'));
-    await press(command + '+z');
-    await expectText(opening.replace('84', '94'));
-    await press(command + '+z');
-    await expectText(opening);
-    await press(command + '+Shift+z');
-    await expectText(opening.replace('84', '94'));
-    await press(command + '+z');
-    await expectText(opening);
+  for (const key of ['c', 'i', 'r', 'Enter', 'F6', 'ArrowDown', 'Enter', 't', 'r', 'Enter']) {
+    await press(key);
   }
+  await expectText(opening);
   await page.keyboard.press(command + '+a');
   await press('7');
   await expectText('7');

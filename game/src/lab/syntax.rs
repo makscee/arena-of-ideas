@@ -54,15 +54,6 @@ pub fn alias(name: &str) -> &str {
         _ => name,
     }
 }
-pub fn symbol(op: &str) -> &str {
-    match op {
-        "Sine" => "sin",
-        "Cosine" => "cos",
-        "Time" => "t",
-        "Index" => "i",
-        _ => op,
-    }
-}
 impl Parser<'_> {
     fn peek(&self) -> u8 {
         self.s.as_bytes().get(self.pos).copied().unwrap_or(0)
@@ -273,97 +264,4 @@ impl Text {
         let root = tree.finish(&mut vec![], &mut text.spans);
         Ok((text, root))
     }
-    pub fn display(root: &Node, lib: &Library, params: &[Input]) -> Self {
-        let raw = print(root, lib, params, 0, 38);
-        Self::parse(&raw, lib, params)
-            .map(|p| p.0)
-            .unwrap_or_else(|e| Self {
-                raw,
-                error: Some(e),
-                ..default()
-            })
-    }
-    pub fn update(&self, before: &Node, after: &Node, lib: &Library, params: &[Input]) -> Self {
-        if self.error.is_some() {
-            return self.clone();
-        }
-        let mut raw = self.raw.clone();
-        let mut changes = vec![];
-        let mut covered: Vec<Path> = vec![];
-        before.walk(&mut vec![], &mut |p, n| {
-            if covered.iter().any(|a| p.starts_with(a)) {
-                return;
-            }
-            let Some(span) = self.spans.get(p) else {
-                return;
-            };
-            let next = after.at(p);
-            if n.op != next.op || n.args.len() != next.args.len() {
-                let mut replacement = print(next, lib, params, p.len(), 38);
-                if !next.args.is_empty() {
-                    let mut args = vec![];
-                    for arg in &next.args {
-                        let found = self
-                            .spans
-                            .iter()
-                            .find(|(q, _)| q.starts_with(p) && before.at(q) == arg);
-                        args.push(if let Some((_, s)) = found {
-                            self.raw[s.all.clone()].to_owned()
-                        } else {
-                            print(arg, lib, params, p.len() + 1, 38)
-                        });
-                    }
-                    replacement = call_text(&lib[&next.op].name, &args, p.len(), 38);
-                }
-                changes.push((span.all.clone(), replacement));
-                covered.push(p.clone());
-            } else if n.literal() && next.value != n.value {
-                changes.push((span.token.clone(), next.value.to_string()));
-            } else if !n.literal() && n.param().is_none() {
-                let token = &self.raw[span.token.clone()];
-                if token.len() > 1 && alias(token) != lib[&n.op].name {
-                    changes.push((span.token.clone(), lib[&n.op].name.clone()));
-                }
-            }
-        });
-        changes.sort_by_key(|(r, _)| r.start);
-        for (r, t) in changes.into_iter().rev() {
-            raw.replace_range(r, &t)
-        }
-        Self::parse(&raw, lib, params)
-            .map(|p| p.0)
-            .unwrap_or_else(|_| Self::display(after, lib, params))
-    }
-}
-pub fn call_text(name: &str, args: &[String], indent: usize, width: usize) -> String {
-    let line = format!("{name}({})", args.join(", "));
-    if !args.is_empty()
-        && (name == "Join" || line.len() + indent * 2 > width || line.contains('\n'))
-    {
-        let pad = "  ".repeat(indent);
-        format!(
-            "{name}(\n{pad}  {}\n{pad})",
-            args.join(&format!(",\n{pad}  "))
-        )
-    } else {
-        line
-    }
-}
-pub fn print(n: &Node, lib: &Library, params: &[Input], depth: usize, width: usize) -> String {
-    if n.literal() {
-        return n.value.to_string();
-    }
-    if let Some(i) = n.param() {
-        return params[i].name.clone();
-    }
-    let name = symbol(&lib[&n.op].name);
-    if matches!(name, "t" | "i") {
-        return name.into();
-    }
-    let args = n
-        .args
-        .iter()
-        .map(|a| print(a, lib, params, depth + 1, width))
-        .collect::<Vec<_>>();
-    call_text(name, &args, depth, width)
 }

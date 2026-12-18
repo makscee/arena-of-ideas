@@ -31,9 +31,6 @@ impl Node {
     pub fn at(&self, path: &[usize]) -> &Self {
         path.iter().fold(self, |n, &i| &n.args[i])
     }
-    pub fn at_mut(&mut self, path: &[usize]) -> &mut Self {
-        path.iter().fold(self, |n, &i| &mut n.args[i])
-    }
     pub fn walk(&self, path: &mut Path, f: &mut impl FnMut(&Path, &Node)) {
         f(path, self);
         for (i, n) in self.args.iter().enumerate() {
@@ -107,11 +104,6 @@ impl Range {
     pub fn valid(self, n: f32) -> bool {
         (self.min..=self.max).contains(&n) && (self.max != 24. || n.fract() == 0.)
     }
-    pub fn step(self, start: f32, steps: f32) -> f32 {
-        let scale = 10f64.powi((-(self.step as f64).log10()).ceil().clamp(0., 8.) as i32);
-        let value = start as f64 + steps.round() as f64 * self.step as f64;
-        (((value * scale).round() / scale) as f32).clamp(self.min, self.max)
-    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Input {
@@ -142,6 +134,7 @@ pub struct Spec {
     pub hidden: bool,
 }
 impl Spec {
+    #[cfg(test)]
     pub fn call(&self, key: &str) -> Node {
         Node::call(key, self.inputs.iter().map(|s| s.sample.clone()).collect())
     }
@@ -155,14 +148,6 @@ impl Spec {
                 .collect::<Vec<_>>()
                 .join(", ")
         )
-    }
-    pub fn slots(&self, kind: Kind) -> Vec<usize> {
-        self.inputs
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.kind == kind)
-            .map(|(i, _)| i)
-            .collect()
     }
 }
 pub type Library = BTreeMap<String, Spec>;
