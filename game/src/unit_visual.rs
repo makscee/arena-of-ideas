@@ -93,6 +93,7 @@ pub fn paint_stats(
     hp: i32,
     damaged: bool,
     alpha: f32,
+    pwr_scale: f32,
     hp_scale: f32,
     hp_override: Option<Color32>,
 ) {
@@ -106,7 +107,7 @@ pub fn paint_stats(
         pos2(power_pos.x, power_pos.y),
         Align2::CENTER_CENTER,
         pwr.to_string(),
-        FontId::proportional(font),
+        FontId::proportional(font * pwr_scale),
         with_alpha(PWR_COLOR, alpha),
     );
     painter.text(

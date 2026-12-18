@@ -8,6 +8,9 @@
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var<uniform> focus: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(3) var<uniform> strike: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(4) var<uniform> frame_color: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(5) var<uniform> status_a: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(6) var<uniform> status_b: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(7) var<uniform> accent: vec4<f32>;
 // SPIRIT_UNIFORMS_END
 
 fn turn(p: vec2<f32>, a: f32) -> vec2<f32> {
@@ -511,6 +514,69 @@ fn shade(p: vec2<f32>, d: f32, tint: vec3<f32>, light: f32, t: f32) -> vec4<f32>
     return vec4(rgb, clamp(glow+rim, 0.0, 1.0) * falloff);
 }
 
+fn status_ring_2024(q: vec2<f32>, radius: f32, color: vec3<f32>, opacity: f32) -> vec4<f32> {
+    let d = length(q) - radius;
+    if d > 0.22 || opacity <= 0.001 {
+        return vec4(0.0);
+    }
+    let half_w = max(0.7 * 0.03, fwidth(d) * 0.7);
+    let aa = max(fwidth(d) * 0.75, 0.002);
+    let line = 1.0 - smoothstep(half_w - aa, half_w + aa, abs(d));
+    let glow = 0.14 * (1.0 - smoothstep(half_w, half_w + 0.11, abs(d)));
+    // Faithful 2024 status.rep.ron vertical linear gradient: status color -> subtle fade toward top.
+    let grad_y = clamp((q.y / max(radius, 0.01)) * 0.5 + 0.5, 0.0, 1.0);
+    let grad_t = grad_step(0.0, 0.85, grad_y);
+    let col = mix(color, color * 0.18, grad_t);
+    return vec4(col, max(line, glow) * opacity);
+}
+
+fn apply_battle_status_rings(
+    base: vec4<f32>,
+    q: vec2<f32>,
+    st_a: vec4<f32>,
+    st_b: vec4<f32>,
+    ring_alpha: f32,
+) -> vec4<f32> {
+    if ring_alpha <= 0.001 {
+        return base;
+    }
+    // Exact 2024 house colors in linear space.
+    let c_str = vec3(srgb_channel(184.0 / 255.0), srgb_channel(97.0 / 255.0), srgb_channel(37.0 / 255.0));
+    let c_wk  = vec3(srgb_channel(103.0 / 255.0), srgb_channel(58.0 / 255.0), srgb_channel(183.0 / 255.0));
+    let c_vit = vec3(srgb_channel(66.0 / 255.0), srgb_channel(165.0 / 255.0), srgb_channel(245.0 / 255.0));
+    let c_dec = vec3(srgb_channel(101.0 / 255.0), srgb_channel(141.0 / 255.0), srgb_channel(27.0 / 255.0));
+    let c_shd = vec3(srgb_channel(240.0 / 255.0), srgb_channel(98.0 / 255.0), srgb_channel(146.0 / 255.0));
+    let c_exp = vec3(srgb_channel(255.0 / 255.0), srgb_channel(214.0 / 255.0), 0.0);
+
+    var out = base;
+    var idx = 0.0;
+    if st_a.x > 0.5 {
+        out = over_rgba(out, status_ring_2024(q, 1.18 + idx * 0.105, c_str, ring_alpha));
+        idx += 1.0;
+    }
+    if st_a.y > 0.5 {
+        out = over_rgba(out, status_ring_2024(q, 1.18 + idx * 0.105, c_wk, ring_alpha));
+        idx += 1.0;
+    }
+    if st_a.z > 0.5 {
+        out = over_rgba(out, status_ring_2024(q, 1.18 + idx * 0.105, c_vit, ring_alpha));
+        idx += 1.0;
+    }
+    if st_a.w > 0.5 {
+        out = over_rgba(out, status_ring_2024(q, 1.18 + idx * 0.105, c_dec, ring_alpha));
+        idx += 1.0;
+    }
+    if st_b.x > 0.5 {
+        out = over_rgba(out, status_ring_2024(q, 1.18 + idx * 0.105, c_shd, ring_alpha));
+        idx += 1.0;
+    }
+    if st_b.y > 0.5 {
+        out = over_rgba(out, status_ring_2024(q, 1.18 + idx * 0.105, c_exp, ring_alpha));
+        idx += 1.0;
+    }
+    return out;
+}
+
 // GALLERY_SPLIT
 // LAB_FUNCTIONS
 // RESERVE_FUNCTIONS
@@ -575,7 +641,43 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     }
     if frame_color.w > 0.5 {
         let q = (mesh.uv - vec2(0.5)) * vec2(1.0, -1.0) * 4.0;
-        let framed = apply_unit_frame(vec4(out_rgb, out_a), q, frame_color.rgb);
+        let ring_opacity = clamp(frame_color.w - 0.5, 0.0, 1.0) * 2.0;
+        // 2024 concentric status rings sit cleanly around the main rarity ring, behind stat badges.
+        var framed = vec4(out_rgb, out_a);
+        framed = apply_battle_status_rings(framed, q, status_a, status_b, ring_opacity);
+
+        // Cast-announcement colored rim halo (`status_b.z` = cast_glow, `accent.rgb` = ability color)
+        let cast_glow = status_b.z;
+        if cast_glow > 0.001 {
+            let d_rim = abs(length(q) - 1.0);
+            let halo = exp(-7.5 * d_rim) * cast_glow * 0.85;
+            framed = over_rgba(framed, vec4(accent.rgb, halo));
+        }
+
+        // Self-buff / status arrival expanding ring (`accent.w` = progress 0..1)
+        let buff_u = accent.w;
+        if buff_u > 0.001 {
+            let ease_r = 1.0 - (1.0 - buff_u) * (1.0 - buff_u);
+            let ease_a = pow(1.0 - buff_u, 3.0);
+            let r_ring = mix(0.75, 1.55, ease_r);
+            let d_b = abs(length(q) - r_ring);
+            let ring_a = (1.0 - smoothstep(0.02, 0.14, d_b)) * ease_a * 0.88;
+            framed = over_rgba(framed, vec4(accent.rgb, ring_a));
+        }
+
+        framed = apply_unit_frame(framed, q, frame_color.rgb);
+
+        // 2024 `pain.vfx.ron` expanding soft white flash halo (`status_b.w` = progress 0..1)
+        let pain_u = status_b.w;
+        if pain_u > 0.001 {
+            let ease_r = 1.0 - (1.0 - pain_u) * (1.0 - pain_u);
+            let ease_a = pow(1.0 - pain_u, 4.0);
+            let r_pain = mix(1.0, 1.30, ease_r);
+            let d_p = length(q) - r_pain;
+            let fill_a = (1.0 - smoothstep(-0.08, 0.06, d_p)) * ease_a * 0.65;
+            framed = over_rgba(framed, vec4(vec3(1.0), fill_a));
+        }
+
         out_rgb = framed.rgb;
         out_a = framed.a;
     }

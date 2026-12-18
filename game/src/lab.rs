@@ -260,7 +260,8 @@ pub fn editor(
         let mut switch_side = None;
         for side in 0..2 {
             let body = Body { side, rank: 0 };
-            if let Some((center, radius)) = field.pose(body, &duel, &tuning) {
+            if let Some(pose) = field.lab_pose(body) {
+                let (center, radius) = (pose.center, pose.radius);
                 let (pwr, hp) = lab.side_stats(side);
                 unit_visual::paint_stats(
                     &painter,
@@ -268,6 +269,7 @@ pub fn editor(
                     pwr,
                     hp,
                     false,
+                    1.0,
                     1.0,
                     1.0,
                     None,

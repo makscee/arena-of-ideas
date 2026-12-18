@@ -6,3 +6,4 @@ These recordings are Maks's original 2024 Arena of Ideas sound effects, preserve
 - `debuff.ogg` — subordinate death cue (`48.0 kHz` stereo, `0.800 s`, SHA-256 `0981192089be570a711eb3c5596e09994f0f215230e6a034e08a477a6a53e075`).
 - `insert_wrong.ogg` — Pain, from `aaa319acf:assets/audio/fx/insert_wrong.ogg`.
 - `insert_start.ogg` — StatusAdd, from `aaa319acf:assets/audio/fx/insert_start.ogg`.
+- `undo.ogg` — StatusRemove (Amnesia), from `aaa319acf:assets/audio/fx/undo.ogg`.

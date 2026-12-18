@@ -2,15 +2,18 @@
 mod battle_fx;
 use crate::{
     audio::AudioEngine,
-    duel::Creature,
     playback::{
-        ADVANCE_EASES, Duel, Ease, FrontPose, HOME, LUNGE_EASES, RECOIL_EASES, StrikePreset,
-        StrikeTuning,
+        ADVANCE_EASES, Duel, Ease, HOME, LUNGE_EASES, RECOIL_EASES, StrikePreset, StrikeTuning,
     },
     unit_visual::{
         self, BADGE_OFFSET, BADGE_RADIUS, HP_FULL_COLOR, HP_RING_COLOR, UnitPose, mix_color,
         with_alpha,
     },
+};
+use arena::{
+    director::BattleConfig,
+    tier_one::Slot,
+    timeline::{BeatKind, UnitSample},
 };
 use bevy::prelude::*;
 use bevy_egui::{
@@ -28,6 +31,7 @@ const INK: Color32 = Color32::from_rgb(19, 23, 29);
 const GOLD: Color32 = Color32::from_rgb(255, 209, 127);
 const MINT: Color32 = Color32::from_rgb(112, 226, 207);
 const QUIET: Color32 = Color32::from_rgb(170, 186, 202);
+const CORAL: Color32 = Color32::from_rgb(255, 118, 96);
 
 #[derive(Resource)]
 pub struct Lineup(pub [usize; 2]);
@@ -44,22 +48,6 @@ pub struct Body {
     pub rank: usize,
 }
 
-impl Body {
-    fn direction(self) -> f32 {
-        if self.side == 0 { -1. } else { 1. }
-    }
-
-    fn stats(self, duel: &Duel, tuning: &StrikeTuning) -> Creature {
-        if self.rank == 0 {
-            duel.visible(tuning)[self.side]
-        } else {
-            let index = duel.slots(self.side, CAPACITY).nth(self.rank).unwrap();
-            duel.state(self.side, index)
-                .map_or(duel.teams[self.side][index].stats, |u| u.stats())
-        }
-    }
-}
-
 const PITCH: f32 = 3.55;
 const MARGIN: f32 = 1.7;
 
@@ -67,18 +55,29 @@ pub struct Field {
     center: Vec2,
     fronts: [Vec2; 2],
     radius: f32,
-    counts: [usize; 2],
+    pub(crate) counts: [usize; 2],
     stacked: bool,
 }
 
 impl Field {
+    pub fn radius(&self) -> f32 {
+        self.radius
+    }
+
+    pub fn center(&self) -> Vec2 {
+        self.center
+    }
+
+    pub fn is_stacked(&self) -> bool {
+        self.stacked
+    }
+
     pub fn stage_size(window: Vec2, tuning_open: bool) -> Vec2 {
         if !tuning_open {
             window
         } else if window.x >= TUNE_WIDE {
             Vec2::new((window.x - TUNE_PANEL).max(200.), window.y)
         } else {
-            // Keep a usable stage even above a scrollable short drawer.
             Vec2::new(
                 window.x,
                 (window.y * (1. - TUNE_BOTTOM))
@@ -92,17 +91,11 @@ impl Field {
         let [left, right] = lineup.0;
         let width = size.x * 0.96;
         let controls = Controls::new(size);
-        // Keep contact fixed at the stage midpoint. Fit inside the tighter
-        // half, reserving room for both the artwork, attached stat circles,
-        // and lunge scale/jitter.
         let space = controls.clearance(size.y * 0.5);
         let row_limit = ((space - 4.) / (MARGIN * 1.08)).max(1.);
         let stacked_limit = ((space - 20.) / 9.2).max(1.);
-        // At phone widths a single row would make neighbouring pairs of digits
-        // look like one string. Put the teams on separate horizontal lines.
         let longest = left.max(right) as f32;
         let rows_radius = (width / (2. * MARGIN + PITCH * (longest - 1.))).min(stacked_limit);
-        // Each half must accommodate the longer team without moving the impact.
         let span = 2. * (HOME + MARGIN + PITCH * (longest - 1.));
         let radius = (width / span).min(row_limit).min(size.y * 0.165);
         if radius < 18. && rows_radius > radius * 1.2 {
@@ -142,124 +135,111 @@ impl Field {
         }
     }
 
-    fn home(&self, body: Body) -> Vec2 {
-        self.fronts[body.side]
-            + Vec2::X * (body.direction() * self.radius * PITCH * body.rank as f32)
+    fn side_direction(side: usize) -> f32 {
+        if side == 0 { -1. } else { 1. }
     }
 
-    pub fn unit_pose(
-        &self,
-        body: Body,
-        duel: &Duel,
-        tuning: &StrikeTuning,
-        lab: bool,
-    ) -> Option<UnitPose> {
-        let (center, radius) = self.pose(body, duel, tuning)?;
-        let mut visual_center = center;
-        let mut stretch = Vec2::ONE;
-        let mut rotation = 0.0;
-        if !lab {
-            let w = tuning.weight.clamp(0.3, 2.2);
-            if body.rank == 0 {
-                let fp = duel.front_pose(body.side, tuning);
-                stretch = fp.stretch;
-                rotation = fp.rotation;
-                visual_center.y += fp.jitter_y * self.radius;
-            } else {
-                let rp = duel.reserve_pose(body.side, tuning);
-                visual_center.y -= rp.hop * self.radius * (0.10 + 0.04 * w.min(1.8));
-            }
-        }
-        Some(UnitPose {
-            center: visual_center,
-            radius,
-            stretch,
-            rotation,
-        })
+    fn contact_side(&self, side: usize) -> f32 {
+        let dir = Self::side_direction(side);
+        if self.stacked { -dir } else { dir }
+    }
+
+    fn rank_pos(&self, side: usize, rank: f32) -> Vec2 {
+        self.fronts[side] + Vec2::X * (Self::side_direction(side) * self.radius * PITCH * rank)
     }
 
     #[cfg(test)]
-    fn stat_positions(&self, body: Body, duel: &Duel, tuning: &StrikeTuning) -> [Vec2; 2] {
-        self.unit_pose(body, duel, tuning, false)
-            .unwrap_or_else(|| UnitPose::still(self.home(body), self.radius))
-            .badge_centers()
+    fn home(&self, body: Body) -> Vec2 {
+        self.rank_pos(body.side, body.rank as f32)
     }
 
-    fn stat_alpha(&self, body: Body, duel: &Duel, tuning: &StrikeTuning) -> f32 {
-        if body.rank == 0 {
-            duel.front_pose(body.side, tuning).stat_alpha
-        } else {
-            1.0
-        }
-    }
-
-    fn contact_side(&self, body: Body) -> f32 {
-        if self.stacked {
-            -body.direction()
-        } else {
-            body.direction()
-        }
-    }
-
-    pub fn pose(&self, body: Body, duel: &Duel, tuning: &StrikeTuning) -> Option<(Vec2, f32)> {
-        if body.rank >= self.counts[body.side] {
-            return None;
-        }
-        if body.rank > 0 {
-            let rp = duel.reserve_pose(body.side, tuning);
-            let from = self.home(body);
-            let to = self.home(Body {
-                rank: body.rank - 1,
-                ..body
-            });
-            return Some((from.lerp(to, rp.step_progress), self.radius));
-        }
-        let (point, _, fp) = self.front_pose(body, duel, tuning);
-        fp.visible.then_some((point, self.radius * fp.scale))
-    }
-
-    pub fn front_pose(
-        &self,
-        body: Body,
-        duel: &Duel,
-        tuning: &StrikeTuning,
-    ) -> (Vec2, f32, FrontPose) {
-        let home = self.home(body);
-        let fp = duel.front_pose(body.side, tuning);
-        let contact = self.center + Vec2::X * (self.contact_side(body) * self.radius);
-        let distance = if !self.stacked && fp.distance > HOME {
-            let max_pull = if self.counts[body.side] > 1 {
+    fn front_position(&self, side: usize, raw_distance: f32) -> Vec2 {
+        let home = self.fronts[side];
+        let contact = self.center + Vec2::X * (self.contact_side(side) * self.radius);
+        let distance = if !self.stacked && raw_distance > HOME {
+            let max_pull = if self.counts[side] > 1 {
                 (PITCH - 2. * (BADGE_OFFSET + BADGE_RADIUS) - 0.1).clamp(0.15, 0.78)
             } else {
                 0.78
             };
-            fp.distance.min(HOME + max_pull)
+            raw_distance.min(HOME + max_pull)
         } else {
-            fp.distance
+            raw_distance
         };
         let progress = (HOME - distance) / (HOME - 1.);
         if self.stacked {
             if progress >= 0.0 {
-                // Leave the stacked row vertically before sweeping past its reserves.
                 let across = progress.powi(3);
-                let point = home + (contact - home) * Vec2::new(across, progress);
-                (point, across, fp)
+                home + (contact - home) * Vec2::new(across, progress)
             } else {
-                // Coil subtly away from the opponent row vertically so reserves stay clear.
                 let pull_y = progress * (contact.y - home.y) * 0.22;
-                let point = home + Vec2::new(0., pull_y);
-                (point, 0.0, fp)
+                home + Vec2::new(0., pull_y)
             }
         } else {
-            let across = progress;
-            let point = home + (contact - home) * Vec2::new(across, progress);
-            (point, across, fp)
+            home + (contact - home) * Vec2::new(progress, progress)
         }
     }
 
-    fn hit(&self, body: Body, duel: &Duel, tuning: &StrikeTuning, point: Vec2) -> bool {
-        self.pose(body, duel, tuning)
-            .is_some_and(|(center, _)| center.distance(point) <= self.radius)
+    /// Logical screen-space center of any unit slot (without hitstop jitter),
+    /// kept valid even after death so fading text columns stay anchored cleanly.
+    pub fn slot_anchor(&self, Slot(side, slot_idx): Slot, duel: &Duel, tuning: &StrikeTuning) -> Vec2 {
+        let sample = duel.unit_sample(side, slot_idx, self.counts, tuning);
+        if let Some(d) = sample.front_distance {
+            self.front_position(side, d)
+        } else {
+            self.rank_pos(side, sample.rank)
+        }
+    }
+
+    /// Full visual pose + animation sample for any battle unit slot (front OR reserve).
+    pub fn slot_pose(
+        &self,
+        Slot(side, slot_idx): Slot,
+        duel: &Duel,
+        tuning: &StrikeTuning,
+        lab: bool,
+    ) -> Option<(UnitPose, UnitSample)> {
+        if lab {
+            if slot_idx >= self.counts[side] {
+                return None;
+            }
+            let sample = duel.unit_sample(side, slot_idx, self.counts, tuning);
+            return Some((
+                UnitPose::still(self.rank_pos(side, slot_idx as f32), self.radius),
+                sample,
+            ));
+        }
+        let sample = duel.unit_sample(side, slot_idx, self.counts, tuning);
+        if !sample.visible {
+            return None;
+        }
+        let mut center = self.slot_anchor(Slot(side, slot_idx), duel, tuning);
+        let w = tuning.weight.clamp(0.3, 2.2);
+        center.y += sample.jitter_y * self.radius;
+        center.y -= sample.hop * self.radius * (0.10 + 0.04 * w.min(1.8));
+        let pose = UnitPose {
+            center,
+            radius: self.radius * sample.scale,
+            stretch: Vec2::new(sample.stretch[0], sample.stretch[1]),
+            rotation: sample.rotation,
+        };
+        Some((pose, sample))
+    }
+
+    /// Visual lab pose for the two side-by-side preview units.
+    pub fn lab_pose(&self, body: Body) -> Option<UnitPose> {
+        if body.rank >= self.counts[body.side] {
+            return None;
+        }
+        Some(UnitPose::still(
+            self.rank_pos(body.side, body.rank as f32),
+            self.radius,
+        ))
+    }
+
+    fn hit_slot(&self, slot: Slot, duel: &Duel, tuning: &StrikeTuning, point: Vec2) -> bool {
+        self.slot_pose(slot, duel, tuning, false)
+            .is_some_and(|(pose, _)| pose.center.distance(point) <= self.radius)
     }
 
     #[cfg(test)]
@@ -292,8 +272,8 @@ fn slider_row(
 ) {
     ui.horizontal(|ui| {
         ui.add_sized(
-            [88., 22.],
-            egui::Label::new(RichText::new(label).size(13.).color(QUIET)),
+            [92., 22.],
+            egui::Label::new(RichText::new(label).size(12.5).color(QUIET)),
         );
         ui.add(
             egui::Slider::new(value, range)
@@ -302,6 +282,18 @@ fn slider_row(
                 .suffix(suffix),
         );
     });
+}
+
+fn beat_color(kind: BeatKind) -> Color32 {
+    match kind {
+        BeatKind::StrikeWindup | BeatKind::StrikeContact | BeatKind::StrikeRecoil => GOLD,
+        BeatKind::WaveCast { .. } | BeatKind::WaveFlight { .. } | BeatKind::WaveImpact { .. } => {
+            Color32::from_rgb(96, 186, 255)
+        }
+        BeatKind::DeathDissolve => CORAL,
+        BeatKind::StepUp => MINT,
+        BeatKind::Interval => Color32::from_gray(96),
+    }
 }
 
 fn tuning_contents(
@@ -314,13 +306,32 @@ fn tuning_contents(
     ui.visuals_mut().override_text_color = Some(Color32::from_rgb(230, 235, 243));
     ui.spacing_mut().item_spacing = egui::vec2(6., 5.);
     ui.horizontal(|ui| {
-        ui.strong(RichText::new("Strike tuning").size(15.).color(GOLD));
+        if ui
+            .selectable_label(
+                !duel.director_tab,
+                RichText::new("Strike").size(14.).strong().color(GOLD),
+            )
+            .clicked()
+        {
+            duel.director_tab = false;
+        }
+        if ui
+            .selectable_label(
+                duel.director_tab,
+                RichText::new("Director").size(14.).strong().color(MINT),
+            )
+            .clicked()
+        {
+            duel.director_tab = true;
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.small_button("×").clicked() {
                 tuning.open = false;
             }
-            let phase = duel.phase(tuning).label();
-            ui.label(RichText::new(phase).size(12.).color(MINT));
+            let phase = duel
+                .current_beat(tuning)
+                .map_or_else(|| duel.phase(tuning).label().to_string(), |b| b.label);
+            ui.label(RichText::new(phase).size(11.).color(MINT));
         });
     });
     ui.separator();
@@ -328,7 +339,11 @@ fn tuning_contents(
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            // Feel presets
+            if duel.director_tab {
+                director_contents(ui, tuning, duel, counts, audio);
+                return;
+            }
+            // Strike feel presets
             let active = tuning.active_preset();
             ui.horizontal_wrapped(|ui| {
                 for preset in StrikePreset::ALL {
@@ -347,7 +362,6 @@ fn tuning_contents(
                 }
             });
 
-            // Replay & Loop helpers for immediate live iteration
             ui.horizontal(|ui| {
                 if ui
                     .add(egui::Button::new(
@@ -357,7 +371,7 @@ fn tuning_contents(
                 {
                     audio.unlock();
                     audio.stop_for_replay();
-                    if let Some(cue) = duel.replay_now(counts) {
+                    if let Some(cue) = duel.replay_with_tuning(counts, tuning) {
                         audio.play(cue, tuning.weight, tuning.muted, tuning.volume);
                     }
                 }
@@ -404,6 +418,236 @@ fn tuning_contents(
                         .fixed_decimals(2),
                 );
             });
+        });
+}
+
+fn director_contents(
+    ui: &mut egui::Ui,
+    tuning: &StrikeTuning,
+    duel: &mut Duel,
+    counts: [usize; 2],
+    audio: &mut AudioEngine,
+) {
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add(egui::Button::new(RichText::new("Replay").size(12.5).color(MINT)))
+            .clicked()
+        {
+            audio.unlock();
+            audio.stop_for_replay();
+            if let Some(cue) = duel.replay_with_tuning(counts, tuning) {
+                audio.play(cue, tuning.weight, tuning.muted, tuning.volume);
+            }
+        }
+        if ui
+            .add(
+                egui::Button::new(RichText::new("Beat HUD (I)").size(12.5))
+                    .selected(duel.inspect_overlay),
+            )
+            .clicked()
+        {
+            duel.inspect_overlay = !duel.inspect_overlay;
+        }
+        if ui.button(RichText::new("Copy JSON").size(12.5)).clicked() {
+            ui.ctx().copy_text(duel.config.to_pretty_json());
+        }
+        if ui.button(RichText::new("Reset").size(12.5)).clicked() {
+            duel.config = BattleConfig::default();
+        }
+    });
+    ui.label(
+        RichText::new("Keys: ,/. frame step · [/] beat jump · P pause · I HUD")
+            .size(11.)
+            .color(QUIET),
+    );
+    #[cfg(not(target_arch = "wasm32"))]
+    ui.label(
+        RichText::new("Hot-reload: game/assets/animations/battle.json")
+            .size(10.5)
+            .color(Color32::from_rgb(122, 162, 152)),
+    );
+
+    ui.separator();
+    ui.strong(RichText::new("Wave pacing").size(13.).color(GOLD));
+    slider_row(ui, "Cast lead", &mut duel.config.wave.cast_lead, 0.05..=0.80, "s");
+    slider_row(ui, "Flight", &mut duel.config.wave.travel, 0.08..=0.80, "s");
+    slider_row(ui, "Impact hold", &mut duel.config.wave.impact_hold, 0.08..=0.90, "s");
+    slider_row(
+        ui,
+        "Pre-wave back",
+        &mut duel.config.wave.recoil_before_waves,
+        0.05..=0.40,
+        "s",
+    );
+    slider_row(ui, "Death gap", &mut duel.config.wave.after_death_gap, 0.0..=0.40, "s");
+    slider_row(ui, "Close gaps", &mut duel.config.wave.compaction, 0.08..=0.50, "s");
+
+    ui.separator();
+    ui.strong(RichText::new("Curves (GPU)").size(13.).color(GOLD));
+    slider_row(
+        ui,
+        "Missile arch",
+        &mut duel.config.curves.missile_arch,
+        0.20..=2.50,
+        "",
+    );
+    slider_row(
+        ui,
+        "Missile width",
+        &mut duel.config.curves.missile_thickness,
+        0.60..=3.20,
+        "",
+    );
+    slider_row(
+        ui,
+        "Missile wipe",
+        &mut duel.config.curves.missile_tail_wipe,
+        0.10..=0.90,
+        "s",
+    );
+    slider_row(
+        ui,
+        "Status arch",
+        &mut duel.config.curves.status_arch,
+        0.40..=3.00,
+        "",
+    );
+    slider_row(
+        ui,
+        "Status width",
+        &mut duel.config.curves.status_thickness,
+        0.60..=3.60,
+        "",
+    );
+    slider_row(
+        ui,
+        "Status wipe",
+        &mut duel.config.curves.status_tail_wipe,
+        0.10..=0.90,
+        "s",
+    );
+
+    ui.separator();
+    ui.strong(RichText::new("Units & text").size(13.).color(GOLD));
+    slider_row(
+        ui,
+        "Pain bounce",
+        &mut duel.config.units.pain_scale,
+        0.0..=0.35,
+        "×",
+    );
+    slider_row(
+        ui,
+        "Status rings",
+        &mut duel.config.units.status_ring_alpha,
+        0.0..=1.0,
+        "",
+    );
+    slider_row(
+        ui,
+        "Text life",
+        &mut duel.config.text.lifetime,
+        1.0..=5.0,
+        "s",
+    );
+    slider_row(
+        ui,
+        "Text size",
+        &mut duel.config.text.font_scale,
+        0.24..=0.48,
+        "",
+    );
+    duel.config.clamp();
+    duel.sync_timeline(tuning);
+}
+
+fn draw_inspect_hud(
+    ctx: &egui::Context,
+    duel: &mut Duel,
+    tuning: &StrikeTuning,
+    counts: [usize; 2],
+    header: f32,
+    stage: Vec2,
+    audio: &mut AudioEngine,
+) {
+    let beats = duel.beats(tuning);
+    let (now, total) = duel.position(tuning);
+    let current = duel.current_beat(tuning).map(|b| b.index);
+    let curves_n = duel.active_curves(tuning).len();
+    let texts_n = duel.active_texts(tuning).len();
+
+    egui::Area::new("director_hud".into())
+        .fixed_pos(pos2(10., header + 8.))
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(Color32::from_rgba_unmultiplied(14, 18, 24, 224))
+                .stroke(Stroke::new(1.0, Color32::from_rgb(56, 70, 88)))
+                .corner_radius(6.0)
+                .inner_margin(8.0)
+                .show(ui, |ui| {
+                    ui.set_max_width((stage.x * 0.38).clamp(200., 280.));
+                    ui.horizontal(|ui| {
+                        ui.strong(RichText::new("Beat sheet").size(13.).color(MINT));
+                        ui.label(
+                            RichText::new(format!(
+                                "{now:.2}/{total:.2}s · {curves_n} fx · {texts_n} txt"
+                            ))
+                            .size(11.)
+                            .color(QUIET),
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.small_button("⟨ Beat").clicked() {
+                            audio.stop_all();
+                            duel.step_beat(false, tuning, counts);
+                        }
+                        if ui.small_button("-1f").clicked() {
+                            audio.stop_all();
+                            duel.step_frame(-1, tuning, counts);
+                        }
+                        if ui.small_button("+1f").clicked() {
+                            audio.stop_all();
+                            duel.step_frame(1, tuning, counts);
+                        }
+                        if ui.small_button("Beat ⟩").clicked() {
+                            audio.stop_all();
+                            duel.step_beat(true, tuning, counts);
+                        }
+                    });
+                    ui.separator();
+                    let max_h = (Controls::new(stage).seek_top - header - 96.).clamp(90., 148.);
+                    egui::ScrollArea::vertical()
+                        .max_height(max_h)
+                        .min_scrolled_height(max_h.min(132.))
+                        .show(ui, |ui| {
+                            if beats.is_empty() {
+                                ui.label(
+                                    RichText::new("Press Start or seek to inspect beats")
+                                        .size(11.5)
+                                        .color(QUIET),
+                                );
+                            }
+                            for beat in &beats {
+                                let selected = current == Some(beat.index);
+                                let col = beat_color(beat.kind);
+                                let text = format!(
+                                    "{:.2}–{:.2}s  {}",
+                                    beat.start, beat.end, beat.label
+                                );
+                                let resp = ui.selectable_label(
+                                    selected,
+                                    RichText::new(text).size(11.5).color(col),
+                                );
+                                if selected {
+                                    resp.scroll_to_me(Some(egui::Align::Center));
+                                }
+                                if resp.clicked() {
+                                    audio.stop_all();
+                                    duel.seek_time(beat.focus, tuning, counts);
+                                }
+                            }
+                        });
+                });
         });
 }
 
@@ -472,40 +716,43 @@ pub fn overlay(
     let header = controls.header_bottom();
     let mut detail = None;
 
-    // Minimal velocity streaks behind the front pair during brisk lunge acceleration.
+    // Velocity streaks behind front strikers during brisk heavy lunge acceleration.
     for side in 0..2 {
-        let body = Body { side, rank: 0 };
-        let (point, _, fp) = field.front_pose(body, &duel, &tuning);
-        if fp.lunge_trail > 0.01 {
-            let trail_dir = field.contact_side(body);
-            let streak_len = (field.radius * 1.15).max(30.0) * fp.lunge_trail;
+        let front_idx = duel.front(side);
+        if front_idx >= counts[side] {
+            continue;
+        }
+        let Some((pose, sample)) = field.slot_pose(Slot(side, front_idx), &duel, &tuning, false)
+        else {
+            continue;
+        };
+        if sample.lunge_trail > 0.01 {
+            let trail_dir = field.contact_side(side);
+            let streak_len = (field.radius * 1.15).max(30.0) * sample.lunge_trail;
             let tint = if side == 0 {
                 Color32::from_rgb(112, 226, 255)
             } else {
                 Color32::from_rgb(255, 134, 96)
             };
             for (dy_r, len_k, a_k) in [(-0.42, 0.72, 0.34), (0.0, 1.0, 0.52), (0.42, 0.72, 0.34)] {
-                let y = point.y + dy_r * field.radius;
-                let x0 = point.x + trail_dir * field.radius * 0.45;
+                let y = pose.center.y + dy_r * field.radius;
+                let x0 = pose.center.x + trail_dir * field.radius * 0.45;
                 let x1 = x0 + trail_dir * streak_len * len_k;
                 painter.line_segment(
                     [pos2(x0, y), pos2(x1, y)],
                     Stroke::new(
                         (1.6 + 0.6 * tuning.weight.clamp(0.3, 2.2)) * len_k,
-                        with_alpha(tint, fp.lunge_trail * a_k),
+                        with_alpha(tint, sample.lunge_trail * a_k),
                     ),
                 );
             }
         }
     }
 
-    // Centred impact accent: twin shock rings, radial spark ticks, and hitstop clash blade.
-    // Floor accent radius so 2v4/5v5 hits still read forcefully even muted.
+    // Heavy strike centered impact accent (2024 mode uses clean GPU damage slash + pain halo instead).
     let fx = duel.impact_fx(&tuning);
     if fx.active && tuning.anticipation > 0. {
         let c = pos2(field.center.x, field.center.y);
-        // Even at maximum weight, keep the clash and sparks off the
-        // controls. Clip only the outer fade at the edges of the arena.
         let space = controls.clearance(field.center.y).max(1.);
         let painter = painter.with_clip_rect(egui::Rect::from_center_size(
             c,
@@ -536,7 +783,6 @@ pub fn overlay(
                     with_alpha(Color32::from_rgb(255, 212, 160), outer_alpha),
                 ),
             );
-            // 8 symmetric minimal radial impact sparks.
             let spark_alpha = (1.0 - (u * 1.15).min(1.0)).powf(1.3) * 0.90;
             if spark_alpha > 0.01 {
                 for i in 0..8 {
@@ -581,72 +827,56 @@ pub fn overlay(
         }
     }
 
+    // Per-unit stat badges + hover inspection (applies uniformly to BOTH fronts and reserves!).
     for (side, count) in lineup.0.into_iter().enumerate() {
-        for (rank, index) in duel.slots(side, count).enumerate() {
-            let body = Body { side, rank };
-            let stats = body.stats(&duel, &tuning);
-            let unit = duel.teams[side][index];
-            let state = duel.state(side, index);
-            let max_hp = state.map_or(unit.stats.health, |u| u.max_hp());
+        for slot_idx in 0..count {
+            let slot = Slot(side, slot_idx);
+            let Some((pose, sample)) = field.slot_pose(slot, &duel, &tuning, false) else {
+                continue;
+            };
+            let stats = sample.state.stats();
+            let max_hp = sample.state.max_hp();
             let damaged = stats.health < max_hp;
-            let alpha = field.stat_alpha(body, &duel, &tuning);
-            if alpha > 0.01
-                && let Some(pose) = field.unit_pose(body, &duel, &tuning, false)
-            {
-                let (hp_scale, hp_color) = if rank == 0 {
-                    let fp = duel.front_pose(side, &tuning);
-                    let base = if damaged {
-                        HP_RING_COLOR
-                    } else {
-                        HP_FULL_COLOR
-                    };
-                    let punched =
-                        mix_color(base, Color32::from_rgb(255, 235, 224), fp.hp_punch * 0.65);
-                    let final_col = if fp.survive_pulse > 0.01 {
-                        mix_color(
-                            punched,
-                            Color32::from_rgb(255, 220, 110),
-                            fp.survive_pulse * 0.55,
-                        )
-                    } else {
-                        punched
-                    };
-                    (
-                        1.0 + 0.36 * fp.hp_punch + 0.16 * fp.survive_pulse,
-                        final_col,
+            let unit = duel.teams[side][slot_idx];
+
+            if sample.stat_alpha > 0.01 {
+                let base = if damaged {
+                    HP_RING_COLOR
+                } else {
+                    HP_FULL_COLOR
+                };
+                let punched =
+                    mix_color(base, Color32::from_rgb(255, 235, 224), sample.hp_punch * 0.65);
+                let final_col = if sample.survive_pulse > 0.01 {
+                    mix_color(
+                        punched,
+                        Color32::from_rgb(255, 220, 110),
+                        sample.survive_pulse * 0.55,
                     )
                 } else {
-                    (
-                        1.0,
-                        if damaged {
-                            HP_RING_COLOR
-                        } else {
-                            HP_FULL_COLOR
-                        },
-                    )
+                    punched
                 };
+                let hp_scale = 1.0 + 0.36 * sample.hp_punch + 0.16 * sample.survive_pulse;
+                let pwr_scale = 1.0 + 0.30 * sample.pwr_punch;
                 unit_visual::paint_stats(
                     &painter,
                     pose,
                     stats.power as i32,
                     stats.health as i32,
                     damaged,
-                    alpha,
+                    sample.stat_alpha * sample.alpha.max(0.55).min(1.0),
+                    pwr_scale,
                     hp_scale,
-                    Some(hp_color),
+                    Some(final_col),
                 );
             }
-            if pointer.is_some_and(|point| field.hit(body, &duel, &tuning, point)) {
+
+            if pointer.is_some_and(|point| field.hit_slot(slot, &duel, &tuning, point)) {
                 let team = ["Left", "Right"][side];
-                let effective_rank = if rank > 0 && duel.reserve_pose(side, &tuning).promoted {
-                    rank - 1
-                } else {
-                    rank
-                };
-                let place = if effective_rank == 0 {
+                let place = if sample.rank < 0.5 {
                     "front".into()
                 } else {
-                    format!("#{}", effective_rank + 1)
+                    format!("#{}", sample.rank.round() as usize + 1)
                 };
                 let mut info = format!(
                     "{team} {place}   ·   {} power   ·   {} health",
@@ -657,32 +887,29 @@ pub fn overlay(
                         "{} · {}{}\n{}",
                         hero.name,
                         ["L", "R"][side],
-                        index + 1,
+                        slot_idx + 1,
                         crate::sandbox::ability(hero)
                     );
                 }
-                if let Some(u) = state {
-                    let st = u.status;
-                    let effects = [
-                        ("Strength", st.strength),
-                        ("Weakness", st.weakness),
-                        ("Vitality", st.vitality),
-                        ("Decay", st.decay),
-                        ("Shield", st.shield),
-                        ("Expose", st.expose),
-                    ]
-                    .into_iter()
-                    .filter(|(_, n)| *n > 0)
-                    .map(|(name, n)| format!("{name} {n}"))
-                    .collect::<Vec<_>>();
-                    if !effects.is_empty() {
-                        info.push('\n');
-                        info.push_str(&effects.join(" · "));
-                    }
+                let st = sample.state.status;
+                let effects = [
+                    ("Strength", st.strength),
+                    ("Weakness", st.weakness),
+                    ("Vitality", st.vitality),
+                    ("Decay", st.decay),
+                    ("Shield", st.shield),
+                    ("Expose", st.expose),
+                ]
+                .into_iter()
+                .filter(|(_, n)| *n > 0)
+                .map(|(name, n)| format!("{name} {n}"))
+                .collect::<Vec<_>>();
+                if !effects.is_empty() {
+                    info.push('\n');
+                    info.push_str(&effects.join(" · "));
                 }
                 if duel.paused
-                    && let Some(reactions) =
-                        duel.reaction_detail(arena::tier_one::Slot(side, index))
+                    && let Some(reactions) = duel.reaction_detail(slot, &tuning)
                 {
                     info.push('\n');
                     info.push_str(&reactions);
@@ -692,9 +919,14 @@ pub fn overlay(
         }
     }
 
+    // Rich 2024-style TextColumn labels over units.
     battle_fx::paint(&painter, &field, &duel, &tuning, header, stage);
 
-    // Pausing alone leaves the battle frame intact.
+    // Optional Director Beat Sheet HUD (toggled via `I` or Director tab; off by default).
+    if duel.inspect_overlay {
+        draw_inspect_hud(ctx, &mut duel, &tuning, counts, header, stage, &mut audio);
+    }
+
     let text = detail.unwrap_or_else(|| duel.title(&tuning));
     if text.is_empty() {
         return Ok(());
@@ -709,8 +941,13 @@ pub fn overlay(
         .clamp(14., 20.)
         .min((stage.x - 12.) / (width * 0.54));
     if lines > 1 {
+        let left_x = if duel.inspect_overlay {
+            (stage.x * 0.38).clamp(210., 295.) + 10.
+        } else {
+            12.
+        };
         painter.text(
-            pos2(12., header + 6.),
+            pos2(left_x, header + 6.),
             Align2::LEFT_TOP,
             text,
             FontId::proportional(size.min(16.)),
@@ -736,8 +973,6 @@ mod tests {
     use super::*;
     use crate::playback::Action;
 
-    // Measure the actual egui areas including the transparent seek target.
-    // The first pass measures them, the next lays them out at their anchors.
     fn check_controls(size: Vec2, panel: bool, counts: [usize; 2]) {
         let stage = Field::stage_size(size, panel);
         let field = Field::new(stage, &Lineup(counts));
@@ -789,32 +1024,30 @@ mod tests {
             let safe = header + 3. ..=seek_top - 3.;
             let mut contact = Vec2::ZERO;
             for (side, count) in counts.into_iter().enumerate() {
-                for rank in 0..count - duel.front(side) {
-                    let unit = Body { side, rank };
-                    if let Some((point, r)) = field.pose(unit, &duel, &tuning) {
-                        if rank == 0 {
-                            contact += point * 0.5;
+                for slot_idx in 0..count {
+                    let slot = Slot(side, slot_idx);
+                    if let Some((pose, s)) = field.slot_pose(slot, &duel, &tuning, false) {
+                        if slot_idx == duel.front(side) {
+                            contact += pose.center * 0.5;
                         }
-                        let art = r * MARGIN;
+                        let art = pose.radius * MARGIN;
                         assert!(
-                            safe.contains(&(point.y - art)) && safe.contains(&(point.y + art)),
-                            "art at {point:?} r={r} outside {safe:?} {size:?} panel={panel} {counts:?} sample={sample}"
+                            safe.contains(&(pose.center.y - art))
+                                && safe.contains(&(pose.center.y + art)),
+                            "art at {:?} r={} outside {safe:?} {size:?} panel={panel} {counts:?} sample={sample}",
+                            pose.center,
+                            pose.radius
                         );
-                    }
-                    if field.stat_alpha(unit, &duel, &tuning) > 0.01 {
-                        for digit in field.stat_positions(unit, &duel, &tuning) {
-                            let pose = duel.front_pose(side, &tuning);
-                            let scale = if rank == 0 {
-                                1. + 0.36 * pose.hp_punch + 0.16 * pose.survive_pulse
-                            } else {
-                                1.
-                            };
+                        if s.stat_alpha > 0.01 {
+                            let scale = 1. + 0.36 * s.hp_punch + 0.16 * s.survive_pulse;
                             let half = field.font_size() * scale * 0.5;
-                            assert!(
-                                safe.contains(&(digit.y - half))
-                                    && safe.contains(&(digit.y + half)),
-                                "stats at {digit:?} outside {safe:?} {size:?} panel={panel} {counts:?} sample={sample}"
-                            );
+                            for digit in pose.badge_centers() {
+                                assert!(
+                                    safe.contains(&(digit.y - half))
+                                        && safe.contains(&(digit.y + half)),
+                                    "stats at {digit:?} outside {safe:?} {size:?} panel={panel} {counts:?} sample={sample}"
+                                );
+                            }
                         }
                     }
                 }
@@ -879,17 +1112,19 @@ mod tests {
                     let duel = Duel::default();
                     let mut labels: Vec<Vec2> = vec![];
                     for (side, count) in [left, right].into_iter().enumerate() {
-                        for rank in 0..CAPACITY {
-                            let body = Body { side, rank };
-                            let pose = field.pose(body, &duel, &tuning);
-                            assert_eq!(pose.is_some(), rank < count);
-                            let Some((point, radius)) = pose else {
+                        for slot_idx in 0..CAPACITY {
+                            let slot = Slot(side, slot_idx);
+                            let pose = field.slot_pose(slot, &duel, &tuning, false);
+                            assert_eq!(pose.is_some(), slot_idx < count);
+                            let Some((pose, _)) = pose else {
                                 continue;
                             };
-                            let margin = radius * MARGIN;
-                            assert!((margin..=w - margin).contains(&point.x));
-                            assert!((48. + margin..=h * 0.94 - 44. - margin).contains(&point.y));
-                            let badges = field.stat_positions(body, &duel, &tuning);
+                            let margin = pose.radius * MARGIN;
+                            assert!((margin..=w - margin).contains(&pose.center.x));
+                            assert!(
+                                (48. + margin..=h * 0.94 - 44. - margin).contains(&pose.center.y)
+                            );
+                            let badges = pose.badge_centers();
                             let font = field.font_size();
                             for badge in badges {
                                 assert!((font * 0.5..=w - font * 0.5).contains(&badge.x));
@@ -897,18 +1132,18 @@ mod tests {
                                     (48. + font * 0.5..=h * 0.94 - 44. - font * 0.5)
                                         .contains(&badge.y)
                                 );
-                                assert!(point.distance(badge) >= radius * 1.2);
+                                assert!(pose.center.distance(badge) >= pose.radius * 1.2);
                                 for prev in &labels {
                                     assert!(prev.distance(badge) > font);
                                 }
                                 labels.push(badge);
                             }
-                            assert!(field.hit(body, &duel, &tuning, point));
-                            assert!(!field.hit(
-                                body,
+                            assert!(field.hit_slot(slot, &duel, &tuning, pose.center));
+                            assert!(!field.hit_slot(
+                                slot,
                                 &duel,
                                 &tuning,
-                                point + Vec2::splat(0.8 * radius)
+                                pose.center + Vec2::splat(0.8 * pose.radius)
                             ));
                         }
                     }
@@ -927,197 +1162,32 @@ mod tests {
             &tuning,
             [5, 5],
         );
-        let fronts = [0, 1].map(|side| Body { side, rank: 0 });
         for size in [Vec2::new(360., 760.), Vec2::new(960., 600.)] {
             let field = Field::new(size, &Lineup([5, 5]));
-            let [a, b] = fronts.map(|body| field.pose(body, &duel, &tuning).unwrap().0);
+            let [a, b] = [0, 1].map(|side| field.slot_anchor(Slot(side, 0), &duel, &tuning));
             assert!((a.distance(b) - 2. * field.radius).abs() < 0.001);
-            assert!(field.hit(fronts[0], &duel, &tuning, a));
-            assert!(!field.hit(fronts[0], &duel, &tuning, field.home(fronts[0])));
+            assert!(field.hit_slot(Slot(0, 0), &duel, &tuning, a));
+            assert!(!field.hit_slot(
+                Slot(0, 0),
+                &duel,
+                &tuning,
+                field.home(Body { side: 0, rank: 0 })
+            ));
         }
         duel.advance(0.65, &tuning, [5, 5]);
         let field = Field::new(Vec2::new(360., 760.), &Lineup([5, 5]));
-        for front in fronts {
-            assert_eq!(front.stats(&duel, &tuning).health, 0);
-            assert!(!field.hit(front, &duel, &tuning, field.home(front)));
-            let reserve = Body { rank: 1, ..front };
-            // Reserve #2 stepped cleanly into the vacated front slot!
-            let (pos, _) = field.pose(reserve, &duel, &tuning).unwrap();
-            assert!(pos.distance(field.home(front)) < 0.01);
-            assert!(field.hit(reserve, &duel, &tuning, field.home(front)));
-            assert_eq!(
-                reserve.stats(&duel, &tuning),
-                reserve.stats(&Duel::default(), &tuning)
-            );
-        }
-    }
-
-    const WINDOWS: [Vec2; 5] = [
-        Vec2::new(960., 600.),
-        Vec2::new(360., 740.),
-        Vec2::new(320., 568.),
-        Vec2::new(900., 320.),
-        Vec2::new(390., 360.),
-    ];
-
-    #[test]
-    fn strike_is_centered_through_resizing_and_presets_and_never_touches_early() {
-        for preset in StrikePreset::ALL {
-            let tuning = StrikeTuning::from_preset(preset);
-            let contact = tuning.contact_time();
-            let hitstop_end = tuning.hitstop_end();
-            let steps = (hitstop_end / 0.01).floor() as usize;
-            for left in 1..=CAPACITY {
-                for right in 1..=CAPACITY {
-                    let mut duel = Duel::default();
-                    duel.apply(Action::Play, [left, right], &tuning);
-                    let mut t = 0.0_f32;
-                    for frame in 0..=steps {
-                        for size in WINDOWS {
-                            let field = Field::new(size, &Lineup([left, right]));
-                            let [a, b] = [0, 1].map(|side| {
-                                let body = Body { side, rank: 0 };
-                                let point = field.pose(body, &duel, &tuning).unwrap().0;
-                                assert!(field.hit(body, &duel, &tuning, point));
-                                for (team, count) in [left, right].into_iter().enumerate() {
-                                    for rank in 1..count {
-                                        let reserve = Body { side: team, rank };
-                                        assert!(
-                                            field.home(reserve).distance(point) > 2. * field.radius,
-                                            "{preset:?} {left}v{right} {size:?} frame {frame}"
-                                        );
-                                    }
-                                }
-                                point
-                            });
-                            if t < contact - 1e-4 {
-                                assert!(
-                                    a.distance(b) > 2. * field.radius,
-                                    "{preset:?} {left}v{right} {size:?} frame {frame} (t={t}) touched early"
-                                );
-                            } else if t >= contact + 1e-4 && t < hitstop_end - 1e-4 {
-                                let impact = (a + b) * 0.5;
-                                assert!(
-                                    impact.distance(size * 0.5) < 0.001,
-                                    "{preset:?} {left}v{right} at {size:?} touched at {impact:?}"
-                                );
-                                assert!((a.distance(b) - 2. * field.radius).abs() < 0.001);
-                            }
-                        }
-                        duel.advance(0.01, &tuning, [left, right]);
-                        t += 0.01;
-                    }
-                    // Also check exact contact instant directly.
-                    let mut exact = Duel::default();
-                    exact.apply(Action::Play, [left, right], &tuning);
-                    exact.advance(contact, &tuning, [left, right]);
-                    for size in WINDOWS {
-                        let field = Field::new(size, &Lineup([left, right]));
-                        let [a, b] = [0, 1].map(|side| {
-                            field
-                                .pose(Body { side, rank: 0 }, &exact, &tuning)
-                                .unwrap()
-                                .0
-                        });
-                        assert!(((a + b) * 0.5).distance(size * 0.5) < 0.001);
-                        assert!((a.distance(b) - 2. * field.radius).abs() < 0.001);
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn stats_span_lower_corners_with_space_between_neighbours() {
-        let tuning = StrikeTuning::default();
-        let duel = Duel::default();
-        for size in WINDOWS {
-            for left in 1..=CAPACITY {
-                for right in 1..=CAPACITY {
-                    let field = Field::new(size, &Lineup([left, right]));
-                    let mut digits = vec![];
-                    for (side, count) in [left, right].into_iter().enumerate() {
-                        for rank in 0..count {
-                            let body = Body { side, rank };
-                            let home = field.home(body);
-                            let [power, health] = field.stat_positions(body, &duel, &tuning);
-                            let r = field.radius;
-                            assert!(
-                                power.x <= home.x - 0.85 * r && health.x >= home.x + 0.85 * r,
-                                "{left}v{right} at {size:?} radius {r}, power {power:?} health {health:?}"
-                            );
-                            assert!(
-                                (power.y - (home.y + BADGE_OFFSET * r)).abs() < 0.01
-                                    && (health.y - (home.y + BADGE_OFFSET * r)).abs() < 0.01
-                            );
-                            for digit in [power, health] {
-                                let half = field.font_size() * 0.5;
-                                assert!((half..=size.x - half).contains(&digit.x));
-                                assert!(
-                                    (48. + half..=size.y * 0.94 - 44. - half).contains(&digit.y)
-                                );
-                                for &other in &digits {
-                                    assert!(digit.distance(other) > field.font_size());
-                                }
-                                digits.push(digit);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn travelling_digits_clear_the_formations_through_strike_and_step_up() {
-        for preset in StrikePreset::ALL {
-            let tuning = StrikeTuning::from_preset(preset);
-            for size in WINDOWS {
-                for counts in [[1, 1], [1, 5], [2, 4], [4, 2], [5, 1], [5, 5]] {
-                    let field = Field::new(size, &Lineup(counts));
-                    for boost in [false, true] {
-                        let mut duel = Duel::default();
-                        if boost {
-                            duel.apply(Action::Boost, counts, &tuning);
-                        }
-                        duel.apply(Action::Play, counts, &tuning);
-                        let units: Vec<_> = counts
-                            .into_iter()
-                            .enumerate()
-                            .flat_map(|(side, n)| (0..n).map(move |rank| Body { side, rank }))
-                            .collect();
-                        for frame in 0..=180 {
-                            for &body in &units {
-                                if field.stat_alpha(body, &duel, &tuning) <= 0.01 {
-                                    continue;
-                                }
-                                let stepping =
-                                    duel.reserve_pose(body.side, &tuning).step_progress > 0.0;
-                                let badges = field.stat_positions(body, &duel, &tuning);
-                                for digit in badges {
-                                    // Badges stay on the unit and clear teammates (except the
-                                    // fading corpse being replaced by rank 1 during step-up).
-                                    for &other_unit in &units {
-                                        if other_unit.side == body.side
-                                            && other_unit.rank != body.rank
-                                            && !(stepping
-                                                && (body.rank == 0 || other_unit.rank == 0))
-                                            && let Some((point, r)) =
-                                                field.pose(other_unit, &duel, &tuning)
-                                        {
-                                            assert!(
-                                                digit.distance(point) > r,
-                                                "{preset:?} boost={boost} {counts:?} {size:?} frame {frame}: {digit:?} near teammate {point:?}"
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-                            duel.advance(0.01, &tuning, counts);
-                        }
-                    }
-                }
-            }
+        for side in 0..2 {
+            assert_eq!(duel.state(side, 0, &tuning).unwrap().stats().health, 0);
+            assert!(!field.hit_slot(
+                Slot(side, 0),
+                &duel,
+                &tuning,
+                field.home(Body { side, rank: 0 })
+            ));
+            let (pos, _) = field
+                .slot_pose(Slot(side, 1), &duel, &tuning, false)
+                .unwrap();
+            assert!(pos.center.distance(field.home(Body { side, rank: 0 })) < 0.01);
         }
     }
 

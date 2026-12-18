@@ -389,6 +389,7 @@ pub fn ui(ctx: &egui::Context, lab: &mut Lab) {
                                     false,
                                     1.0,
                                     1.0,
+                                    1.0,
                                     None,
                                 );
 

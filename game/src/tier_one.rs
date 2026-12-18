@@ -75,7 +75,7 @@ pub const ROSTER: [Hero; 9] = [
 ];
 
 /// Positions refer to the lineup before gaps close.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct Slot(pub usize, pub usize);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

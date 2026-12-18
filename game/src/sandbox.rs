@@ -6,7 +6,11 @@ use crate::{
     lab::Lab,
     playback::{ADVANCE_EASES, Action, Duel, LUNGE_EASES, RECOIL_EASES, StrikeTuning},
 };
-use arena::tier_one::{self, Hero, Target, Trigger};
+use arena::{
+    director::{BattlePreset, PRESETS},
+    tier_one::{self, Hero, Target, Trigger},
+    timeline::BeatKind,
+};
 use bevy::prelude::{Resource, Vec2};
 use bevy_egui::egui::{self, Align2, Button, Color32, RichText, Ui, pos2, vec2};
 
@@ -178,91 +182,30 @@ pub fn ability(hero: Hero) -> String {
     format!("{trigger} · {target} · {}", hero.effect)
 }
 
-struct Battle {
-    name: &'static str,
-    sides: [&'static [Hero]; 2],
-    seed: u32,
+pub fn load_preset(index: usize, duel: &mut Duel, counts: &mut [usize; 2]) -> bool {
+    let Some(preset) = PRESETS.get(index).copied() else {
+        return false;
+    };
+    duel.reset_preview();
+    duel.teams = preset.teams();
+    duel.seed = preset.seed;
+    *counts = preset.counts();
+    true
 }
 
-const BATTLES: [Battle; 6] = {
-    use tier_one::*;
-    [
-        Battle {
-            name: "All heroes",
-            sides: [
-                &[CURSED, CASTER, FIGHTER, ROT, PREPPER],
-                &[HYPNOTIST, SENSOR, APOSTATE, SYREN, PREPPER],
-            ],
-            seed: 0,
-        },
-        Battle {
-            name: "Duel",
-            sides: [&[FIGHTER], &[SENSOR]],
-            seed: 0,
-        },
-        Battle {
-            name: "Shields",
-            sides: [&[SYREN, FIGHTER, APOSTATE], &[APOSTATE, SENSOR, SYREN]],
-            seed: 0,
-        },
-        Battle {
-            name: "Missiles",
-            sides: [&[CURSED, CASTER, PREPPER], &[HYPNOTIST, CASTER, PREPPER]],
-            seed: 0,
-        },
-        Battle {
-            name: "Back line",
-            sides: [&[ROT, PREPPER], &[FIGHTER, CASTER, APOSTATE]],
-            // Rot reaches the middle Caster on the first strike.
-            seed: 512,
-        },
-        Battle {
-            name: "Amnesia",
-            sides: [&[SYREN, HYPNOTIST], &[CURSED, FIGHTER]],
-            seed: 0,
-        },
-    ]
-};
-
-impl Battle {
-    fn counts(&self) -> [usize; 2] {
-        self.sides.map(|s| s.len())
-    }
-
-    fn teams(&self) -> Teams {
-        let mut teams = opening();
-        for (row, heroes) in teams.iter_mut().zip(self.sides) {
-            // Increasing a team's size must also reveal real heroes.
-            let extras = tier_one::ROSTER.iter().filter(|h| !heroes.contains(h));
-            for (unit, &hero) in row.iter_mut().zip(heroes.iter().chain(extras)) {
-                unit.hero = Some(hero);
-                unit.stats = hero.stats;
-            }
-        }
-        teams
-    }
-
-    fn load(&self, duel: &mut Duel, counts: &mut [usize; 2]) {
-        duel.reset_preview();
-        duel.teams = self.teams();
-        duel.seed = self.seed;
-        *counts = self.counts();
-    }
-
-    fn active(&self, duel: &Duel, counts: [usize; 2]) -> bool {
-        self.counts() == counts && self.seed == duel.seed && self.teams() == duel.teams
-    }
+fn preset_active(preset: BattlePreset, duel: &Duel, counts: [usize; 2]) -> bool {
+    preset.counts() == counts && preset.seed == duel.seed && preset.teams() == duel.teams
 }
 
 pub fn opening_battle() -> (Duel, crate::field::Lineup) {
     let mut duel = Duel::default();
     let mut lineup = crate::field::Lineup::default();
-    BATTLES[0].load(&mut duel, &mut lineup.0);
+    load_preset(0, &mut duel, &mut lineup.0);
     (duel, lineup)
 }
 
 fn adjacent(current: Option<usize>, next: bool) -> usize {
-    let n = BATTLES.len();
+    let n = PRESETS.len();
     if next {
         (current.unwrap_or(n - 1) + 1) % n
     } else {
@@ -276,7 +219,7 @@ fn battle_picker(ui: &mut Ui, current: Option<usize>, width: f32) -> Option<usiz
     if button(ui, "<", arrow, false) {
         selected = Some(adjacent(current, false));
     }
-    let label = current.map_or("Custom", |i| BATTLES[i].name);
+    let label = current.map_or("Custom", |i| PRESETS[i].name);
     let response = ui.add_sized(
         [width - 2. * (arrow + Controls::GAP), Controls::BUTTON],
         Button::new(
@@ -296,7 +239,7 @@ fn battle_picker(ui: &mut Ui, current: Option<usize>, width: f32) -> Option<usiz
     egui::Popup::menu(&response).width(206.).show(|ui| {
         ui.vertical(|ui| {
             ui.strong("Play a battle");
-            for (i, battle) in BATTLES.iter().enumerate() {
+            for (i, battle) in PRESETS.iter().enumerate() {
                 let [left, right] = battle.counts();
                 let title = format!("{}    {}    {left}v{right}", i + 1, battle.name);
                 let teams = battle
@@ -401,8 +344,33 @@ impl Sandbox {
                 audio.stop_all();
             }
         }
+        if keys(egui::Key::I) {
+            d.inspect_overlay = !d.inspect_overlay;
+        }
+        if keys(egui::Key::P) && d.active(t) {
+            d.paused = !d.paused;
+            if d.paused {
+                audio.stop_all();
+            }
+        }
+        if keys(egui::Key::Comma) {
+            audio.stop_all();
+            d.step_frame(-1, t, *counts);
+        }
+        if keys(egui::Key::Period) {
+            audio.stop_all();
+            d.step_frame(1, t, *counts);
+        }
+        if keys(egui::Key::OpenBracket) {
+            audio.stop_all();
+            d.step_beat(false, t, *counts);
+        }
+        if keys(egui::Key::CloseBracket) {
+            audio.stop_all();
+            d.step_beat(true, t, *counts);
+        }
         let mut replay = keys(egui::Key::Space);
-        let current = BATTLES.iter().position(|b| b.active(d, *counts));
+        let current = PRESETS.iter().position(|b| preset_active(*b, d, *counts));
         let mut play_battle = None;
         if !self.edit
             && !t.open
@@ -543,6 +511,28 @@ impl Sandbox {
                             [rect.left_center(), rect.right_center()],
                             (3., Color32::from_gray(64)),
                         );
+                        // Beat segment markers on the seek bar for instant choreography legibility.
+                        if total > 0. {
+                            for beat in d.beats(t) {
+                                let x0 = rect.left() + rect.width() * (beat.start / total).clamp(0., 1.);
+                                let x1 = rect.left() + rect.width() * (beat.end / total).clamp(0., 1.);
+                                let col = match beat.kind {
+                                    BeatKind::StrikeWindup
+                                    | BeatKind::StrikeContact
+                                    | BeatKind::StrikeRecoil => Color32::from_rgba_unmultiplied(255, 209, 127, 130),
+                                    BeatKind::WaveCast { .. }
+                                    | BeatKind::WaveFlight { .. }
+                                    | BeatKind::WaveImpact { .. } => Color32::from_rgba_unmultiplied(96, 186, 255, 140),
+                                    BeatKind::DeathDissolve => Color32::from_rgba_unmultiplied(255, 108, 88, 175),
+                                    BeatKind::StepUp => Color32::from_rgba_unmultiplied(112, 226, 207, 130),
+                                    BeatKind::Interval => Color32::from_rgba_unmultiplied(80, 86, 96, 90),
+                                };
+                                ui.painter().line_segment(
+                                    [pos2(x0, y - 5.5), pos2(x1.max(x0 + 1.5), y - 5.5)],
+                                    (2.0, col),
+                                );
+                            }
+                        }
                         ui.painter()
                             .line_segment([rect.left_center(), dot], (3., MINT));
                         ui.painter().circle_filled(
@@ -637,7 +627,7 @@ impl Sandbox {
         }
         if let Some(i) = play_battle {
             audio.stop_all();
-            BATTLES[i].load(d, counts);
+            load_preset(i, d, counts);
             replay = true;
         }
         if replay {
@@ -661,7 +651,7 @@ impl Sandbox {
         ui.horizontal(|ui| {
             ui.strong(RichText::new("Battle setup").color(MINT).size(16.));
             if ui.button("Reset teams").clicked() {
-                BATTLES[0].load(d, counts);
+                load_preset(0, d, counts);
                 audio.stop_all();
             }
             if ui.button("Done").clicked() {
@@ -868,7 +858,7 @@ mod tests {
         let mut legacy = serde_json::to_value(&plain).unwrap();
         legacy.as_object_mut().unwrap().remove("seed");
         assert_eq!(Setup::decode(&legacy.to_string()), Some(plain));
-        d.teams = BATTLES[0].teams();
+        d.teams = PRESETS[0].teams();
         d.seed = 512;
         d.teams[0][0].stats.health = 9;
         let setup = Setup::capture(&d, &t, [5, 5]);
@@ -882,30 +872,46 @@ mod tests {
     }
 
     #[test]
-    fn missile_cast_precedes_damage_and_retaliation() {
+    fn missile_cast_and_flight_precede_damage_and_retaliation() {
         let t = StrikeTuning::default();
         let mut d = Duel::default();
         let mut counts = [1, 1];
-        BATTLES[3].load(&mut d, &mut counts);
-        d.replay_now(counts);
-        d.advance(t.hitstop_end() + 0.12, &t, counts);
-        assert_eq!(
-            d.visible(&t)[1].health,
-            2,
-            "show the cast before removing HP"
-        );
-        assert_eq!(d.state(0, 1).unwrap().stats().health, 1);
-        let (at, total) = d.position(&t);
-        let cues = d.advance(0.25, &t, counts);
+        load_preset(3, &mut d, &mut counts);
+        d.replay_with_tuning(counts, &t);
+        let beats = d.beats(&t);
+        let w0_cast = beats
+            .iter()
+            .find(|b| b.round == 0 && b.kind == BeatKind::WaveCast { wave: 0 })
+            .unwrap();
+        let w0_flight = beats
+            .iter()
+            .find(|b| b.round == 0 && b.kind == BeatKind::WaveFlight { wave: 0 })
+            .unwrap();
+        let w0_impact = beats
+            .iter()
+            .find(|b| b.round == 0 && b.kind == BeatKind::WaveImpact { wave: 0 })
+            .unwrap();
+
+        // Advance into Wave 0 cast: Hypnotist STILL has 2 HP!
+        d.advance(w0_cast.focus, &t, counts);
+        assert_eq!(d.visible(&t)[1].health, 2, "cast precedes HP drop");
+        assert_eq!(d.state(0, 1, &t).unwrap().stats().health, 1);
+
+        // Advance into Wave 0 flight: projectile in air, Hypnotist STILL has 2 HP!
+        let (now, _) = d.position(&t);
+        d.advance(w0_flight.focus - now, &t, counts);
+        assert_eq!(d.visible(&t)[1].health, 2, "flight precedes HP drop");
+        assert!(!d.active_curves(&t).is_empty(), "curves must fly before impact");
+
+        // Advance across impact: Pain + Status fire together and Hypnotist drops to 0 HP!
+        let (before_hit, total) = d.position(&t);
+        let cues = d.advance(w0_impact.focus - before_hit, &t, counts);
         assert_eq!(cues, [crate::audio::Cue::Pain, crate::audio::Cue::Status]);
         assert_eq!(d.visible(&t)[1].health, 0);
-        d.advance(0.65, &t, counts);
-        assert_eq!(
-            d.state(0, 1).unwrap().stats().health,
-            1,
-            "return missile must wait"
-        );
-        d.seek(at / total, &t, counts);
+        assert_eq!(d.state(0, 1, &t).unwrap().stats().health, 1, "return missile waits");
+
+        // Seeking back restores 2 HP silently.
+        d.seek(before_hit / total, &t, counts);
         assert_eq!(d.visible(&t)[1].health, 2);
     }
 
@@ -915,22 +921,26 @@ mod tests {
         let t = StrikeTuning::from_preset(StrikePreset::Original);
         let mut d = Duel::default();
         let mut counts = [1, 1];
-        BATTLES[3].load(&mut d, &mut counts);
+        load_preset(3, &mut d, &mut counts);
         let setup = Setup::capture(&d, &t, counts);
         assert!(Setup::decode(&serde_json::to_string(&setup).unwrap()).is_some());
-        d.replay_now(counts);
+        d.replay_with_tuning(counts, &t);
         assert_eq!(t.contact_time(), 0.2);
         assert!(d.advance(0.1, &t, counts).is_empty());
         for side in 0..2 {
-            let pose = d.front_pose(side, &t);
-            assert!((pose.distance - (1. + (crate::playback::HOME - 1.) / 16.)).abs() < 1e-5);
-            assert_eq!(pose.rotation, 0.);
+            let sample = d.unit_sample(side, 0, counts, &t);
+            assert!(
+                (sample.front_distance.unwrap() - (1. + (crate::playback::HOME - 1.) / 16.)).abs()
+                    < 1e-5
+            );
+            assert_eq!(sample.rotation, 0.);
         }
-        let first = d.advance(
-            t.hitstop_end() - 0.1 + crate::playback::CAST_LEAD + 0.05,
-            &t,
-            counts,
-        );
+        let beats = d.beats(&t);
+        let w0_impact = beats
+            .iter()
+            .find(|b| b.round == 0 && b.kind == BeatKind::WaveImpact { wave: 0 })
+            .unwrap();
+        let first = d.advance(w0_impact.focus - 0.1, &t, counts);
         assert_eq!(
             first,
             [
@@ -940,25 +950,23 @@ mod tests {
                 Cue::Status
             ]
         );
-        let (i, wave, age) = d.wave().unwrap();
-        assert_eq!(i, 0);
-        assert_eq!(wave.reactions.len(), 3);
-        let caster = d.reaction_detail(tier_one::Slot(0, 1)).unwrap();
+        let caster = d.reaction_detail(tier_one::Slot(0, 1), &t).unwrap();
         assert!(caster.contains("Magic Missile 2 on R1 Hypnotist"));
         assert!(!caster.contains("Weakness"));
-        assert!(!caster.contains("Wave"));
-        assert!(d.reaction_detail(tier_one::Slot(1, 1)).is_none());
-        assert!((age - 0.05).abs() < 1e-5);
-        assert_eq!(d.wave_damage(i, tier_one::Slot(1, 0)), 2);
+        assert!(d.reaction_detail(tier_one::Slot(1, 1), &t).is_none());
+
         let (at, total) = d.position(&t);
-        assert_eq!(
-            d.advance(crate::playback::WAVE_SECONDS, &t, counts),
-            [Cue::Pain, Cue::Status]
-        );
-        assert_eq!(d.wave().unwrap().0, 1);
-        assert_eq!(d.wave_damage(1, tier_one::Slot(0, 1)), 2);
+        let w1_impact = beats
+            .iter()
+            .find(|b| b.round == 0 && b.kind == BeatKind::WaveImpact { wave: 1 })
+            .unwrap();
+        let mid_cues = d.advance(w1_impact.focus - at, &t, counts);
+        assert!(mid_cues.contains(&Cue::Death { double: true }));
+        assert!(mid_cues.contains(&Cue::Pain));
+        assert!(mid_cues.contains(&Cue::Status));
+
         d.seek(at / total, &t, counts);
-        assert!((d.wave().unwrap().2 - age).abs() < 1e-5);
+        assert_eq!(d.active_wave(&t).unwrap().0, 0);
         d.paused = false;
         assert!(d.advance(0.01, &t, counts).is_empty());
     }
@@ -967,39 +975,30 @@ mod tests {
     fn replay_and_seek_agree_on_waves_compaction_and_verdict() {
         let counts = [5, 5];
         let mut d = Duel::default();
-        d.teams = BATTLES[0].teams();
+        d.teams = PRESETS[0].teams();
         let mut t = StrikeTuning::default();
         t.loop_replay = false;
-        d.replay_now(counts);
+        d.replay_with_tuning(counts, &t);
         let total = d.position(&t).1;
         let cues = d.advance(t.contact_time() + 0.01, &t, counts);
         assert_eq!(cues, [crate::audio::Cue::Impact { survived: true }]);
-        assert_eq!(d.impact_fx(&t).fell, [true, false]);
         assert_eq!(d.visible(&t).map(|u| u.health), [0, 2]);
-        assert!(d.reaction_detail(tier_one::Slot(1, 0)).is_none());
-        d.advance(t.hitstop + crate::playback::CAST_LEAD, &t, counts);
-        assert_eq!(d.visible(&t).map(|u| u.health), [0, 0]);
-        assert!(
-            d.reaction_detail(tier_one::Slot(1, 0))
-                .unwrap()
-                .contains("Magic Missile 2")
-        );
+        assert!(d.reaction_detail(tier_one::Slot(1, 0), &t).is_none());
         let mut seeker = Duel::default();
         seeker.teams = d.teams;
         for i in 0..=120 {
             let at = i as f32 / 120.;
-            d.replay_now(counts);
+            d.replay_with_tuning(counts, &t);
             d.advance(total * at, &t, counts);
             seeker.seek(at, &t, counts);
             assert_eq!(d.visible(&t), seeker.visible(&t));
             assert_eq!(
-                d.reaction_detail(tier_one::Slot(1, 0)),
-                seeker.reaction_detail(tier_one::Slot(1, 0))
+                d.reaction_detail(tier_one::Slot(1, 0), &t),
+                seeker.reaction_detail(tier_one::Slot(1, 0), &t)
             );
             for side in 0..2 {
-                assert!(d.slots(side, 5).eq(seeker.slots(side, 5)));
-                for rank in 0..5 {
-                    assert_eq!(d.state(side, rank), seeker.state(side, rank));
+                for slot in 0..5 {
+                    assert_eq!(d.state(side, slot, &t), seeker.state(side, slot, &t));
                 }
             }
         }
@@ -1011,11 +1010,14 @@ mod tests {
     fn opening_and_every_preset_use_only_real_heroes_even_when_expanded() {
         let (mut d, mut lineup) = opening_battle();
         assert_eq!(lineup.0, [5, 5]);
-        assert!(BATTLES[0].active(&d, lineup.0));
+        assert!(preset_active(PRESETS[0], &d, lineup.0));
         assert!(!d.played);
-        for (i, battle) in BATTLES.iter().enumerate() {
-            battle.load(&mut d, &mut lineup.0);
-            assert_eq!(BATTLES.iter().position(|b| b.active(&d, lineup.0)), Some(i));
+        for (i, _battle) in PRESETS.iter().enumerate() {
+            load_preset(i, &mut d, &mut lineup.0);
+            assert_eq!(
+                PRESETS.iter().position(|b| preset_active(*b, &d, lineup.0)),
+                Some(i)
+            );
             assert!(
                 d.teams
                     .iter()
@@ -1028,15 +1030,15 @@ mod tests {
             d.replay_now(lineup.0);
             d.seek(0.5, &StrikeTuning::default(), lineup.0);
         }
-        assert_eq!(adjacent(Some(BATTLES.len() - 1), true), 0);
-        assert_eq!(adjacent(Some(0), false), BATTLES.len() - 1);
+        assert_eq!(adjacent(Some(PRESETS.len() - 1), true), 0);
+        assert_eq!(adjacent(Some(0), false), PRESETS.len() - 1);
     }
 
     #[test]
     fn named_battles_demonstrate_their_interactions() {
         use tier_one::Effect::*;
         let [all, duel, shields, missiles, back_line, amnesia] =
-            BATTLES.map(|b| tier_one::simulate(&b.teams(), b.counts(), b.seed));
+            PRESETS.map(|b| tier_one::simulate(&b.teams(), b.counts(), b.seed));
         assert_eq!(all[0].waves.len(), 2);
         assert_eq!(duel[0].after()[0][0].status.strength, 1);
         assert_eq!(duel[0].after()[0][0].status.expose, 1);

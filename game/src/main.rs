@@ -1,5 +1,5 @@
-mod animation;
 mod audio;
+mod battle_vfx;
 mod expression;
 mod field;
 mod keyboard;
@@ -8,7 +8,11 @@ mod playback;
 mod sandbox;
 mod unit_visual;
 
-use arena::duel;
+use arena::{
+    director::srgb_to_linear,
+    duel,
+    tier_one::Slot,
+};
 use audio::AudioEngine;
 use bevy::{
     mesh::MeshVertexBufferLayoutRef,
@@ -61,6 +65,7 @@ fn main() {
             }),
             Material2dPlugin::<Spirit>::default(),
             Material2dPlugin::<GalleryMaterial>::default(),
+            battle_vfx::BattleVfxPlugin,
             EguiPlugin {
                 bindless_mode_array_size: None,
                 ..default()
@@ -73,8 +78,15 @@ fn main() {
             EguiPrimaryContextPass,
             (lab::editor, field::overlay, sync_gallery).chain(),
         )
-        .add_systems(Update, (input, draw, sync_shader).chain())
-        .run();
+        .add_systems(Update, (input, draw, sync_shader).chain());
+
+    #[cfg(not(target_arch = "wasm32"))]
+    app.add_systems(Update, hot_reload_battle_config);
+
+    #[cfg(target_arch = "wasm32")]
+    app.add_systems(Update, web_inspect::sync_web_inspect.before(input));
+
+    app.run();
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -103,6 +115,12 @@ struct Spirit {
     strike: Vec4,
     #[uniform(4)]
     frame_color: Vec4,
+    #[uniform(5)]
+    status_a: Vec4,
+    #[uniform(6)]
+    status_b: Vec4,
+    #[uniform(7)]
+    accent: Vec4,
     #[uniform(1)]
     knobs: [Vec4; expression::SLOTS / 4],
 }
@@ -179,16 +197,14 @@ impl Material2d for GalleryMaterial {
 struct GalleryTile(usize);
 
 impl Body {
-    // Edits move the mesh with its unit. Dead reserves leave gaps until
-    // reactions settle, then the remaining meshes take their new ranks.
-    fn slot(self, duel: &Duel, lineup: &Lineup, lab: bool) -> Option<Self> {
+    /// Map this art-pool entity (`self.rank` = `unit.art`) to its original lineup slot.
+    fn lineup_slot(self, duel: &Duel, lineup: &Lineup, lab: bool) -> Option<usize> {
         if lab {
-            return Some(self);
+            return (self.rank == 0).then_some(0);
         }
-        let rank = duel
-            .slots(self.side, lineup.0[self.side])
-            .position(|i| duel.teams[self.side][i].art == self.rank)?;
-        Some(Self { rank, ..self })
+        duel.teams[self.side][..lineup.0[self.side]]
+            .iter()
+            .position(|unit| unit.art == self.rank)
     }
 }
 
@@ -206,18 +222,15 @@ fn sync_shader(
 ) {
     let program = &lab.program;
     let common_ring = rarity_linear(0);
+    let status_alpha = duel.config.units.status_ring_alpha;
     for (body, handle) in &bodies {
         if let Some(material) = materials.get_mut(&handle.0) {
             material.focus.x = 0.;
             material.focus.y = lab.clock;
             material.focus.z = -1.;
+            let slot_idx = body.lineup_slot(&duel, &lineup, lab.open);
             let hero = (!lab.open)
-                .then(|| {
-                    duel.teams[body.side][..lineup.0[body.side]]
-                        .iter()
-                        .find(|unit| unit.art == body.rank)?
-                        .hero
-                })
+                .then(|| slot_idx.and_then(|i| duel.teams[body.side][i].hero))
                 .flatten();
             material.hero = hero.map(|hero| {
                 let idx = lab::visual_index(hero.name).expect("Tier 1 hero in catalog") as u16;
@@ -240,14 +253,43 @@ fn sync_shader(
             } else {
                 common_ring
             };
-            material.frame_color = Vec4::new(ring[0], ring[1], ring[2], 1.0);
-            material.strike =
-                if lab.open || body.slot(&duel, &lineup, false).is_none_or(|b| b.rank != 0) {
-                    Vec4::new(0., 0., 0., 1.)
-                } else {
-                    let fp = duel.front_pose(body.side, &tuning);
-                    Vec4::new(fp.flash, fp.dissolve, fp.survive_pulse, fp.alpha)
-                };
+            // Encode `frame_color.w = 0.5 + 0.5 * status_ring_alpha` (> 0.5 enables frame + rings).
+            let frame_w = if lab.open {
+                1.0
+            } else {
+                0.501 + 0.499 * status_alpha.clamp(0.0, 1.0)
+            };
+            material.frame_color = Vec4::new(ring[0], ring[1], ring[2], frame_w);
+
+            if lab.open {
+                material.strike = Vec4::new(0., 0., 0., 1.);
+                material.status_a = Vec4::ZERO;
+                material.status_b = Vec4::ZERO;
+                material.accent = Vec4::ZERO;
+            } else if let Some(idx) = slot_idx {
+                let s = duel.unit_sample(body.side, idx, lineup.0, &tuning);
+                let st = s.state.status;
+                let rgb = srgb_to_linear(s.accent_color);
+                material.strike = Vec4::new(s.flash, s.dissolve, s.survive_pulse, s.alpha);
+                material.status_a = Vec4::new(
+                    if st.strength > 0 { 1.0 } else { 0.0 },
+                    if st.weakness > 0 { 1.0 } else { 0.0 },
+                    if st.vitality > 0 { 1.0 } else { 0.0 },
+                    if st.decay > 0 { 1.0 } else { 0.0 },
+                );
+                material.status_b = Vec4::new(
+                    if st.shield > 0 { 1.0 } else { 0.0 },
+                    if st.expose > 0 { 1.0 } else { 0.0 },
+                    s.cast_glow,
+                    s.pain_flash,
+                );
+                material.accent = Vec4::new(rgb[0], rgb[1], rgb[2], s.buff_ring);
+            } else {
+                material.strike = Vec4::new(0., 0., 0., 0.);
+                material.status_a = Vec4::ZERO;
+                material.status_b = Vec4::ZERO;
+                material.accent = Vec4::ZERO;
+            }
         }
     }
     if last.as_ref().is_none_or(|old| old.code != program.code) {
@@ -383,8 +425,6 @@ fn setup(
     for (side, team) in TINTS.into_iter().enumerate() {
         let facing = if side == 0 { 1. } else { -1. };
         for (rank, [r, g, b]) in team.into_iter().enumerate() {
-            // Zero selects the lab draft. Mirror the order of the four reserve
-            // recipes so opposite slots have different silhouettes.
             let form = if side == 0 || rank == 0 {
                 rank
             } else {
@@ -399,6 +439,9 @@ fn setup(
                     focus: Vec4::new(0., 0., 0., form as f32),
                     strike: Vec4::new(0., 0., 0., 1.),
                     frame_color: Vec4::new(common_ring[0], common_ring[1], common_ring[2], 1.0),
+                    status_a: Vec4::ZERO,
+                    status_b: Vec4::ZERO,
+                    accent: Vec4::ZERO,
                     knobs: [Vec4::ZERO; expression::SLOTS / 4],
                 })),
             ));
@@ -476,23 +519,183 @@ fn draw(
     };
     camera.translation.y = shake_y;
     for (&body, mut pose, mut visibility) in &mut bodies {
-        let Some(body) = body.slot(&duel, &lineup, lab.open) else {
+        let Some(slot_idx) = body.lineup_slot(&duel, &lineup, lab.open) else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
-        let Some(unit) = field.unit_pose(body, &duel, &tuning, lab.open) else {
+        let unit = if lab.open {
+            field.lab_pose(Body {
+                side: body.side,
+                rank: slot_idx,
+            })
+        } else {
+            field
+                .slot_pose(Slot(body.side, slot_idx), &duel, &tuning, false)
+                .map(|(p, _)| p)
+        };
+        let Some(unit) = unit else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
         visibility.set_if_neq(Visibility::Visible);
         pose.translation = ((unit.center - size * 0.5) * Vec2::new(1., -1.)).extend(0.);
         pose.rotation = Quat::from_rotation_z(unit.rotation);
-        // The shader quad leaves room for art and stat rings outside the contact circle.
+        // The shader quad spans 4 contact radii, accommodating art, status rings and stat badges.
         pose.scale = Vec3::new(
             4. * unit.radius * unit.stretch.x,
             4. * unit.radius * unit.stretch.y,
             1.0,
         );
+    }
+}
+
+/// Native desktop hot-reload for `game/assets/animations/battle.json`.
+/// Edit the JSON file externally and watch the battle update live without recompiling!
+#[cfg(not(target_arch = "wasm32"))]
+fn hot_reload_battle_config(
+    time: Res<Time>,
+    mut duel: ResMut<Duel>,
+    tuning: Res<StrikeTuning>,
+    mut elapsed: Local<f32>,
+    mut last_mtime: Local<Option<std::time::SystemTime>>,
+) {
+    *elapsed += time.delta_secs();
+    if *elapsed < 0.35 {
+        return;
+    }
+    *elapsed = 0.0;
+    let path = std::path::Path::new("game/assets/animations/battle.json");
+    let Ok(meta) = std::fs::metadata(path) else {
+        return;
+    };
+    let Ok(mtime) = meta.modified() else {
+        return;
+    };
+    if *last_mtime == Some(mtime) {
+        return;
+    }
+    *last_mtime = Some(mtime);
+    if let Ok(text) = std::fs::read_to_string(path)
+        && let Ok(cfg) = arena::director::BattleConfig::from_json(&text)
+    {
+        duel.config = cfg;
+        duel.sync_timeline(&tuning);
+    }
+}
+
+/// Deterministic JS inspection bridge for Playwright beat filmstrips & automated visual checks.
+#[cfg(target_arch = "wasm32")]
+mod web_inspect {
+    use super::*;
+    use crate::playback::StrikePreset;
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+    use wasm_bindgen::prelude::*;
+
+    enum Cmd {
+        LoadPreset(usize),
+        SeekTime(f32),
+        SeekFraction(f32),
+        SetTuning(String),
+        SetHud(bool),
+        SetConfig(String),
+    }
+
+    static QUEUE: Mutex<VecDeque<Cmd>> = Mutex::new(VecDeque::new());
+    static SNAPSHOT: Mutex<String> = Mutex::new(String::new());
+
+    #[wasm_bindgen]
+    pub fn arena_inspect_load_preset(index: usize) {
+        QUEUE.lock().unwrap().push_back(Cmd::LoadPreset(index));
+    }
+
+    #[wasm_bindgen]
+    pub fn arena_inspect_seek_time(seconds: f32) {
+        QUEUE.lock().unwrap().push_back(Cmd::SeekTime(seconds));
+    }
+
+    #[wasm_bindgen]
+    pub fn arena_inspect_seek_fraction(fraction: f32) {
+        QUEUE.lock().unwrap().push_back(Cmd::SeekFraction(fraction));
+    }
+
+    #[wasm_bindgen]
+    pub fn arena_inspect_set_tuning(name: String) {
+        QUEUE.lock().unwrap().push_back(Cmd::SetTuning(name));
+    }
+
+    #[wasm_bindgen]
+    pub fn arena_inspect_set_hud(enabled: bool) {
+        QUEUE.lock().unwrap().push_back(Cmd::SetHud(enabled));
+    }
+
+    #[wasm_bindgen]
+    pub fn arena_inspect_set_config(json: String) {
+        QUEUE.lock().unwrap().push_back(Cmd::SetConfig(json));
+    }
+
+    #[wasm_bindgen]
+    pub fn arena_inspect_state() -> String {
+        SNAPSHOT.lock().unwrap().clone()
+    }
+
+    pub fn sync_web_inspect(
+        mut duel: ResMut<Duel>,
+        mut tuning: ResMut<StrikeTuning>,
+        mut lineup: ResMut<Lineup>,
+        mut audio: ResMut<AudioEngine>,
+    ) {
+        while let Some(cmd) = QUEUE.lock().unwrap().pop_front() {
+            match cmd {
+                Cmd::LoadPreset(index) => {
+                    audio.stop_all();
+                    if sandbox::load_preset(index, &mut duel, &mut lineup.0) {
+                        duel.seek_time(0.0, &tuning, lineup.0);
+                    }
+                }
+                Cmd::SeekTime(sec) => {
+                    audio.stop_all();
+                    duel.seek_time(sec, &tuning, lineup.0);
+                }
+                Cmd::SeekFraction(f) => {
+                    audio.stop_all();
+                    duel.seek(f, &tuning, lineup.0);
+                }
+                Cmd::SetTuning(name) => match name.to_lowercase().as_str() {
+                    "2024" | "original" => tuning.apply_preset(StrikePreset::Original),
+                    "crisp" => tuning.apply_preset(StrikePreset::Crisp),
+                    "heavy" => tuning.apply_preset(StrikePreset::Heavy),
+                    "snappy" => tuning.apply_preset(StrikePreset::Snappy),
+                    _ => tuning.apply_strike(StrikeTuning::default()),
+                },
+                Cmd::SetHud(enabled) => duel.inspect_overlay = enabled,
+                Cmd::SetConfig(json) => {
+                    if let Ok(cfg) = arena::director::BattleConfig::from_json(&json) {
+                        duel.config = cfg;
+                        duel.sync_timeline(&tuning);
+                    }
+                }
+            }
+        }
+        let (time, total) = duel.position(&tuning);
+        let beats = duel.beats(&tuning);
+        let current_beat = duel.current_beat(&tuning);
+        let curves = duel.active_curves(&tuning);
+        let texts = duel.active_texts(&tuning);
+        let presets: Vec<&str> = arena::director::PRESETS.iter().map(|p| p.slug).collect();
+        let state = serde_json::json!({
+            "presets": presets,
+            "counts": lineup.0,
+            "time": time,
+            "total": total,
+            "paused": duel.paused,
+            "verdict": duel.title(&tuning),
+            "current_beat": current_beat,
+            "beats": beats,
+            "curves": curves,
+            "texts": texts,
+        });
+        *SNAPSHOT.lock().unwrap() = state.to_string();
     }
 }
 
@@ -508,18 +711,17 @@ mod tests {
                 let lineup = Lineup([left, right]);
                 let mut d = Duel::default();
                 d.teams[0].swap(0, 4);
-                d.replay_now(lineup.0);
+                d.replay_with_tuning(lineup.0, &t);
                 for step in 0..=100 {
                     d.seek(step as f32 / 100., &t, lineup.0);
                     for side in 0..2 {
-                        for rank in 0..CAPACITY {
-                            let art = d.teams[side][rank].art;
-                            let mesh = Body { side, rank: art };
-                            let slot = mesh.slot(&d, &lineup, false);
-                            assert_eq!(
-                                slot.map(|b| b.rank),
-                                (d.front(side)..lineup.0[side]).position(|i| i == rank)
-                            );
+                        for art_id in 0..CAPACITY {
+                            let body = Body { side, rank: art_id };
+                            let mapped = body.lineup_slot(&d, &lineup, false);
+                            let expected = d.teams[side][..lineup.0[side]]
+                                .iter()
+                                .position(|u| u.art == art_id);
+                            assert_eq!(mapped, expected);
                         }
                     }
                 }
