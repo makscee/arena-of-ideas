@@ -369,15 +369,19 @@ components it can combine with. The old rarity labels do not assign tiers.
 
 ### Tier 1 pool
 
-**Agreed** ([games#116](https://github.com/makscee/games/issues/116)).
+**Agreed** ([games#116](https://github.com/makscee/games/issues/116),
+[games#118](https://github.com/makscee/games/issues/118)).
 
 - **Triggers** — After Strike, Death, Ally Death.
 - **Targets** — Self, Trigger Target, Caster, Front Ally, Front Enemy, Random Enemy.
+- **Effects** — Strength, Vitality, Shield, Magic Missile, Weakness, Expose,
+  Decay, Amnesia.
 
-These give 18 pairings before choosing an effect. Some point to the same
-unit in a particular situation. For example, After Strike with Trigger
-Target keeps the opponent just struck. Front Enemy can reach the next
-living opponent if the first one fell. Keep both choices through fusion.
+The three triggers and six selectors give 18 pairings before choosing an
+effect. Some point to the same unit in a particular situation. For example,
+After Strike with Trigger Target keeps the opponent just struck. Front
+Enemy can reach the next living opponent if the first one fell. Keep both
+choices through fusion.
 
 **Stat bonuses** ([games#117](https://github.com/makscee/games/issues/117)).
 Tier 1 offers Strength (increase power) and Vitality (increase HP) as
@@ -396,7 +400,7 @@ opening varied through trigger choices, who gets targeted and what the
 effect does. Check that the opening offers different plans on its own.
 Leave summon, damage and status reactions, last-position targeting,
 multi-target selectors and stat-based targeting for later tiers. Hero
-assignments, remaining effects and numbers stay open.
+assignments and balance values stay open.
 
 Review the maximum reach of a selector. Vixen’s two random enemies and
 Sanctifier’s adjacent allies can each reach two units, even if a particular
