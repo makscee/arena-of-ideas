@@ -2,13 +2,33 @@
 
 Rust/Bevy auto-battler. See [DESIGN.md](DESIGN.md) for the current game.
 
+## Before discussing or changing gameplay
+
+Read [Rebuild decisions](DESIGN.md#rebuild-decisions) first, including for
+shortlists, examples and reviews. The sandbox implements only part of the
+design. The 2024 source establishes a hero’s identity and original behavior.
+The rebuild rules govern what the hero can do now.
+
+- **Strike first.** After Strike requires survival. No Battle Start, Before
+  Strike or automatic turn casts. Check selectable triggers in both directions
+  with the same target and effect. Resolve reactions in simultaneous waves.
+- For each returning unit, distinguish its original behavior from what fits
+  today. Check one concrete exchange before recommending it. If the original
+  conflicts, point out the conflict and leave the adaptation open for Maks.
+  A visual import says nothing about gameplay approval.
+- Keep accepted, deferred and open decisions distinct. Record Maks’s decisions
+  in DESIGN.md in the same change, with the reason and a worked example where
+  timing matters. If a proposal would change a rule, name it and get his
+  explicit decision first. Check earlier records before asking him to recall
+  anything. Never treat silence or an agent’s example as approval.
+
 ## Maks places the dots. AI draws the lines.
 
 Maks wants to recognize his own hand in Arena, including the awkward bits.
 Before proposing a design, generating options or implementing creative work,
 identify what came from him and which decisions are still open.
 
-- **Porting the 2024 game.** Use Maks’s original card layouts, effects,
+- **Faithful 2024 ports.** Use Maks’s original card layouts, effects,
   portraits and names as they were. The original itself is enough. Find the
   actual asset, build, recording or source first. If missing, ask for it.
   Don’t substitute a later remake or quietly polish away a quirk.

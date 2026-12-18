@@ -3,11 +3,16 @@
 Would you root for a creature because it has one extra point of health?
 Make the exchange worth watching again before introducing abilities or strategy.
 
+For unit design, combat and progression, start with the
+[rebuild decisions](#rebuild-decisions). The sandbox below is the first
+playable slice.
+
 ## Authorship · 2026-12-18
 
-[Maks places the dots. AI draws the lines.](AGENTS.md) Keep his 2024 work
-intact when porting it. For new designs and changes, start from his own
-concrete example. Agents handle implementation and verification.
+[Maks places the dots. AI draws the lines.](AGENTS.md) Keep faithful ports
+intact. Review returning units against the rebuild rules. For new designs and
+changes, start from Maks’s own concrete example. Agents handle implementation
+and verification.
 
 ## The walk · 2026-12-16
 
@@ -94,9 +99,9 @@ gets to face the next opponent before the teams reset.
 
 ## Boundaries
 
-Keep the preview separate from production. Leave abilities, fusion, shops,
-progression, the tower, accounts, multiplayer, backend, Steam and a full
-player creation editor for another time. The old tabletop remains available
+Keep the preview separate from production. The first sandbox leaves abilities,
+fusion, shops, progression, the tower, accounts, multiplayer, backend, Steam
+and a full player creation editor for another time. The old tabletop remains available
 at `pre-rebuild-84`. The print tools and balance experiments stand alone.
 
 ## Expression editor · 2026-12-18
@@ -132,3 +137,97 @@ working editor. Revisit its design when a concrete editing task exposes a proble
    target to consequence in the same battle. Review the whole exchange
    with Maks before expanding to simultaneous chains. Use his references
    for any new visual cues.
+
+## Rebuild decisions
+
+Starting rules from Maks’s December 16, 2026 design discussion and its
+“Arena of Ideas · Rebuild decisions” notes, recovered December 18
+([games#100](https://github.com/makscee/games/issues/100)). The first
+battle mission covered only the sandbox. These decisions also apply when
+discussing features that the sandbox does not implement yet.
+
+Start simple. Play one change at a time and revisit it when play shows what
+we lose. A possible edge case belongs in a playtest before it becomes a rule.
+
+### Strike and triggers
+
+1. **The front pair strikes first.** Both hits use the same snapshot. Apply
+   both losses, determine deaths and collect events before any ability fires.
+   No Battle Start or Before Strike, even on selected strikes.
+2. **After Strike means Survive Strike.** This is the only strike trigger.
+   A fighter that dies still deals its blow but earns no After Strike reaction.
+   A separate death reaction is possible. There is no interchangeable
+   version that also fires on the fatal blow.
+3. **React to something that happened.** No automatic every-turn casts or
+   periodic variants in the starting pool. Count actual exchanges separately
+   from turns. How an effect such as Doom counts down remains open.
+4. **Test each selectable trigger against the others.** Hold target and
+   effect fixed. Show an event where only A fires and another where only B
+   fires. If either is impossible, the pair fails. For example, Any Death
+   would always cover Ally Death. Different heroes may share a trigger.
+   Fusion makes this comparison important because the player can swap parts.
+
+**Check against the original.** Fighter in 1.8.2 (`aaa319acf`) gained
+Strength before striking. A faithful import of that ability would change
+the first hit. Flag it for redesign. Moving the gain to After Strike would
+also change the outcome if Fighter died on contact. Neither version has been
+accepted for the rebuild.
+
+### Reactions and pacing
+
+Resolve reactions in simultaneous waves. Every reaction in a wave sees the
+same starting board. Apply their combined impact before checking deaths.
+Consequences feed the next wave. Once reactions settle, close gaps and
+continue with surviving health. Neither position nor animation gives priority.
+
+**Check both orientations.** A fighter with at least 4 maximum HP survives
+at 1 HP. Healing for 3 and taking 2 damage in the same wave leaves it at
+2 HP on either side. A fighter killed by the strike never qualified for
+After Strike. These numbers test resolution, without committing any hero.
+
+Keep both strong fighters and elaborate chains viable. Grow numbers slowly
+so one point matters. Root for another swing. Surviving several hits should
+be unusual even late in a run. Watch whether changing power or position
+changes the result and whether healing, shields or repeated summons reward
+stalling. A long, earned chain should be easy to follow from the strike
+through each unit’s contribution.
+
+**Open** — the full set of event triggers, how to prevent infinite loops,
+chain limits and how to show simultaneous reactions. Examples from the
+discussion do not approve a roster or a particular loop rule.
+
+### Summons
+
+Start with up to five units per side in one line. Combat summons can take
+the line beyond five. The target selector controls placement, including
+after fusion. Use positions from the triggering event, before gaps close.
+
+- Each target gets one summon immediately in front of it, on its own side.
+  Self protects the summoner. Targeting an enemy gives the enemy the summon.
+- A dying target leaves its position to the summon. For example, if the
+  middle unit in a line of three dies, its replacement stays in the middle.
+- Test multiple targets in one wave. Ordering several summons at the same
+  position and handling recursive summons remain open.
+
+### Units, fusion and the run
+
+Fusion is central. Give each unfused hero a job in some team or matchup.
+Watch for a single best selector or trigger that reduces heroes to spare
+parts. The opening shop should suggest a plan and leave room for unexpected
+interactions mid-run. How much identity survives fusion, tier restrictions
+and the role of player creation remain open. Check price, shop timing and
+duplicate availability before adding tier rules.
+
+- One growing tower per season. Save the final board, reset the tower and
+  change the pool between seasons. A mature run should take 30–60 minutes.
+- One shop per floor. An ordinary loss costs one life. Advance after either
+  result if still alive. No extra shop for losing.
+- Players can climb or challenge a particular floor boss. A boss or champion
+  challenge ends the run in one fight, win or lose. Victory claims the floor.
+- Beat the champion on floor 20 and the exact winning team defends floor 21.
+  No victory shop, mirror fight or extra preparation. The next challenger
+  gets one more shop. That tradeoff preserves the team that earned the win.
+
+Watch whether extra preparation against a known champion makes victory
+routine, whether early bosses reward restarting and how long a mature climb
+takes. Leave fixes for playtesting.
