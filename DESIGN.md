@@ -234,6 +234,17 @@ one from both parents. Take one remaining component from each parent.
 That gives six choices before accounting for identical parts. A player
 cannot take both single components from the same parent.
 
+**Duplicates stack freely** ([games#106](https://github.com/makscee/games/issues/106)).
+Keep both copies when combining identical components. Each matching
+trigger fires, each selector applies separately and each copy of an effect
+resolves. This lets a player specialize by collecting the same part again.
+
+For example, Coach and Custodian both react to an ally summon and target
+the summoned unit. Combining their triggers can apply Strength twice to
+one new ally. Combining their selectors can also apply Strength twice.
+Combining their effects gives the ally Strength and Shield. Count separate
+applications when reviewing interactions, even if the stat totals match.
+
 **Targeting** ([games#104](https://github.com/makscee/games/issues/104)).
 Every hero supplies three meaningful, independently interchangeable parts.
 The trigger determines when to act. The target selector alone chooses who
