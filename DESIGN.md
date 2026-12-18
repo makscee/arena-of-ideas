@@ -274,10 +274,19 @@ from lists of separate fusion components.
 - **Open** — how to attribute a death when several sources deal lethal
   damage together. Position and playback order cannot decide it.
 
-Self and formation selectors such as Front Ally and Front Enemy can be
-evaluated across these events. A dead unit can still supply a summon
-position. Which living unit counts as front during a gap is open. Keep
-that question separate from the identity of the unit just struck.
+**Positional selectors** ([games#113](https://github.com/makscee/games/issues/113))
+always skip dead units. Read the living lineup in order at the start of
+each wave, even while gaps are visible. Front, last and adjacent positions
+all follow this rule. If nobody qualifies, the selector finds no target.
+Contextual selectors keep the identities from their event, including a
+fallen unit’s position for [summons](#summons).
+
+**Check a simultaneous replacement.** Fighter, Pleader and Apostate stand
+in that order from the front. Fighter dies. In the same wave, Apostate
+shields Front Ally and another reaction summons at the fallen ally’s
+position via Trigger Target. Pleader gets the shield. The summon takes
+Fighter’s place and is Front Ally for the next wave. Reversing the
+animation order must give the same result.
 
 ### Fusion and tiers
 
