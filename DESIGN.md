@@ -240,36 +240,39 @@ trigger would select. A name tied to one example can make a valid pairing
 look incompatible. Check whether a player can distinguish a change of
 recipient from a pairing that has no target.
 
-**Trigger Target** ([games#111](https://github.com/makscee/games/issues/111))
-is the name of the selector that follows the trigger. Keep that name when
-the trigger changes. Before committing, players should be able to tell
-which unit each trigger would select. For example, the same selector can
-mean the opponent just struck for After Strike and the new enemy for
-Enemy Summon.
+**Contextual selectors** ([games#111](https://github.com/makscee/games/issues/111),
+[games#112](https://github.com/makscee/games/issues/112)). Keep two stable
+names when swapping or combining triggers. **Trigger Target** selects the
+unit the event happened to. **Caster** selects the unit that caused the
+event. Resolve each role separately for each trigger so a player can see
+who receives the effect before fusing.
 
-**Killer** remains one shared selector for Death and Ally Death under
-the agreed rule. It selects whoever killed the owner or the fallen ally,
-respectively. A summon alone supplies no killer. Attribution when several sources
-deal lethal damage in one wave remains open.
+| Event | Trigger Target | Caster |
+|---|---|---|
+| After Strike | Opponent just struck | Self |
+| Death | Self | Killer |
+| Ally Death | Fallen ally | Killer |
+| Ally Summon | Summoned ally | Summoner |
+| Enemy Summon | Summoned enemy | Summoner |
+| Damage Received | Self | Attacker |
+| Damage Dealt | Victim | Self |
+| Status Received | Self | Status source |
 
-**Under review** — add Caster alongside Trigger Target to refer to the
-unit that caused the event. In 1.8.2 (`aaa319acf`), Gaffer and Ganger had
-the same Enemy Summon trigger and missile effect. Gaffer targeted the
-summoned unit and Ganger targeted the summoner. This is a reason to keep
-both roles available. The old After Strike and death events supplied no
-explicit caster. Decide their mappings before implementing them.
+These mappings are agreed. Which events enter the selectable trigger pool
+remains open and subject to the [trigger comparison](#strike-and-triggers).
+Killer is now the meaning of Caster on either death event. Remove Killer
+from lists of separate fusion components.
 
-| Event | Original `Target` | Proposed Trigger Target | Candidate Caster |
-|---|---|---|---|
-| After Strike | Unit just struck | Unit just struck | Open |
-| Death | Dying owner | Killer | Killer |
-| Ally Death | Dying ally | Killer | Killer |
-| Ally Summon | New ally | New ally | Summoner |
-| Enemy Summon | New enemy | New enemy | Summoner |
-
-The proposed death rows would make the two selectors overlap. Replacing
-the separate Killer component with a resolved role requires an explicit
-decision because it would change existing fusion choices.
+- **After Strike** belongs to each surviving striker. If both A and B
+  survive, A’s reaction has A as Caster and B as Trigger Target. B’s
+  reaction reverses those roles. A fatal hit still lands, but the fallen
+  striker gets no After Strike reaction.
+- **Ally Death** can use Trigger Target to summon in the fallen ally’s
+  position or Caster to retaliate against the killer. When a new unit
+  appears, the summon event has its own pair of roles. In the 2024 game,
+  Gaffer shot the summoned enemy and Ganger shot the summoner.
+- **Open** — how to attribute a death when several sources deal lethal
+  damage together. Position and playback order cannot decide it.
 
 Self and formation selectors such as Front Ally and Front Enemy can be
 evaluated across these events. A dead unit can still supply a summon
@@ -315,10 +318,11 @@ useful result. Recognizing which combinations work is part of the strategy.
 Selectors may depend on the event. When a selector finds no target, its
 effect does nothing for that event. Keep the fusion legal.
 
-For example, a selector restricted to Killer has no target on Ally Summon.
-Trigger Target would instead select the new ally. Changing between these
-behaviors changes where an effect lands, even if a death reaction looks
-identical. The selector pool and individual heroes remain under review.
+For example, combine Ally Death and Enemy Summon with Caster and Magic
+Missile. The death reaction targets the killer. The summon reaction
+targets the summoner. Changing the selector to Trigger Target would
+instead select the fallen ally and the summoned enemy. Finding a unit
+does not guarantee that the effect will help the player.
 
 **Fusion example.** In 1.8.2 (`aaa319acf`), at level one Vixen applied 2 Weakness
 to two random enemies and Hag applied 1 to all enemies. Combining their
