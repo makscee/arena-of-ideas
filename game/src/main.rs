@@ -75,8 +75,24 @@ fn main() {
         .run();
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct SpiritKey(Option<u16>);
+
+impl From<&Spirit> for SpiritKey {
+    fn from(material: &Spirit) -> Self {
+        Self(material.hero)
+    }
+}
+
+// Separate from gallery pipelines, which have different uniforms.
+fn battle_shader_handle(index: u16) -> Handle<Shader> {
+    gallery_shader_handle(0x8000 | index)
+}
+
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
+#[bind_group_data(SpiritKey)]
 struct Spirit {
+    hero: Option<u16>,
     #[uniform(0)]
     tint_and_facing: Vec4,
     #[uniform(2)]
@@ -92,6 +108,20 @@ struct Spirit {
 impl Material2d for Spirit {
     fn fragment_shader() -> ShaderRef {
         SHADER.into()
+    }
+
+    fn specialize(
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        key: Material2dKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if let Some(idx) = key.bind_group_data.0
+            && let Some(fragment) = descriptor.fragment.as_mut()
+        {
+            fragment.shader = battle_shader_handle(idx);
+            fragment.shader_defs.push("BATTLE_HERO".into());
+        }
+        Ok(())
     }
 
     fn alpha_mode(&self) -> AlphaMode2d {
@@ -147,16 +177,15 @@ impl Material2d for GalleryMaterial {
 struct GalleryTile(usize);
 
 impl Body {
-    // Mesh identity, including its tint and recipe, stays fixed. Only the
-    // slot relative to the current front changes during edits and playback.
+    // Edits move the mesh with its unit. Dead reserves leave gaps until
+    // reactions settle, then the remaining meshes take their new ranks.
     fn slot(self, duel: &Duel, lineup: &Lineup, lab: bool) -> Option<Self> {
         if lab {
             return Some(self);
         }
-        let start = duel.front(self.side);
-        let rank = duel.teams[self.side][start..lineup.0[self.side]]
-            .iter()
-            .position(|u| u.art == self.rank)?;
+        let rank = duel
+            .slots(self.side, lineup.0[self.side])
+            .position(|i| duel.teams[self.side][i].art == self.rank)?;
         Some(Self { rank, ..self })
     }
 }
@@ -180,7 +209,31 @@ fn sync_shader(
             material.focus.x = 0.;
             material.focus.y = lab.clock;
             material.focus.z = -1.;
-            let ring = if body.rank == 0 {
+            let hero = (!lab.open)
+                .then(|| {
+                    duel.teams[body.side][..lineup.0[body.side]]
+                        .iter()
+                        .find(|unit| unit.art == body.rank)?
+                        .hero
+                })
+                .flatten();
+            material.hero = hero.map(|hero| {
+                let idx = lab::visual_index(hero.name).expect("Tier 1 hero in catalog") as u16;
+                let handle = battle_shader_handle(idx);
+                if !shaders.contains(handle.id()) {
+                    let form = lab::compile_hero_form(lab::VISUALS[idx as usize], None)
+                        .expect("validated Tier 1 expression");
+                    let source = include_str!("spirit.wgsl").replace("// LAB_FUNCTIONS", &form);
+                    shaders
+                        .insert(
+                            handle.id(),
+                            Shader::from_wgsl(source, format!("battle_{}.wgsl", hero.name)),
+                        )
+                        .unwrap();
+                }
+                idx
+            });
+            let ring = if body.rank == 0 && hero.is_none() {
                 lab.side_rarity_linear(body.side)
             } else {
                 common_ring
@@ -339,6 +392,7 @@ fn setup(
                 Body { side, rank },
                 Mesh2d(quad.clone()),
                 MeshMaterial2d(materials.add(Spirit {
+                    hero: None,
                     tint_and_facing: Vec4::new(r, g, b, facing),
                     focus: Vec4::new(0., 0., 0., form as f32),
                     strike: Vec4::new(0., 0., 0., 1.),

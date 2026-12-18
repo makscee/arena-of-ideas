@@ -417,6 +417,22 @@ pub fn simulate(teams: &duel::Teams, counts: [usize; 2], mut seed: u32) -> Vec<R
     rounds
 }
 
+impl std::fmt::Display for Effect {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (name, value) = match *self {
+            Strength(n) => ("Strength", n),
+            Weakness(n) => ("Weakness", n),
+            Vitality(n) => ("Vitality", n),
+            Decay(n) => ("Decay", n),
+            Shield(n) => ("Shield", n),
+            Expose(n) => ("Expose", n),
+            MagicMissile(n) => ("Magic Missile", n),
+            Amnesia(n) => ("Amnesia", n),
+        };
+        write!(f, "{name} {value}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

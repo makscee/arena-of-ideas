@@ -23,7 +23,9 @@ use bevy_egui::{
 use catalog::*;
 use model::*;
 
-pub(crate) use expression_editor::{VISUALS, Visual, compile_gallery_wgsl, visual_linear};
+pub(crate) use expression_editor::{
+    VISUALS, Visual, compile_gallery_wgsl, compile_hero_form, visual_index, visual_linear,
+};
 pub(crate) use render::reserve_forms;
 use std::collections::{BTreeMap, BTreeSet};
 

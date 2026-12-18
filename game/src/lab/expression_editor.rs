@@ -40,6 +40,16 @@ pub(crate) fn compile_gallery_wgsl(
     visual: Visual,
     source_override: Option<&str>,
 ) -> Result<String, String> {
+    Ok(build_gallery_wgsl(&compile_hero_form(
+        visual,
+        source_override,
+    )?))
+}
+
+pub(crate) fn compile_hero_form(
+    visual: Visual,
+    source_override: Option<&str>,
+) -> Result<String, String> {
     let lib = vocabulary();
     let base_lib = library();
     let src = source_override
@@ -50,8 +60,7 @@ pub(crate) fn compile_gallery_wgsl(
         .map_err(|(_, e)| e)
         .or_else(|_| syntax::Text::parse(visual.source.trim(), &lib, &[]).map_err(|(_, e)| e))?;
     let lowered = lower(&parsed, false, visual_linear(visual.srgb), false)?;
-    let hero_fn = render::fixed_form(&base_lib, &lowered, "hero_form")?;
-    Ok(build_gallery_wgsl(&hero_fn))
+    render::fixed_form(&base_lib, &lowered, "hero_form")
 }
 
 fn build_gallery_wgsl(hero_fn: &str) -> String {
@@ -2203,6 +2212,25 @@ fn every_import_produces_valid_wgsl() {
         cache
             .get(&(), idx, id, &defs)
             .unwrap_or_else(|err| panic!("WGSL failed for {}: {err:?}", visual.name));
+
+        if arena::tier_one::ROSTER
+            .iter()
+            .any(|h| h.name == visual.name)
+        {
+            let battle = include_str!("../spirit.wgsl").replace(
+                "// LAB_FUNCTIONS",
+                &compile_hero_form(visual, None).unwrap(),
+            );
+            let bid = AssetId::from(bevy::asset::uuid::Uuid::from_u128(2000 + idx as u128));
+            cache.set_shader(
+                bid,
+                Shader::from_wgsl(battle, format!("battle_{}.wgsl", visual.name)),
+            );
+            let battle_defs = [defs[0].clone(), ShaderDefVal::from("BATTLE_HERO")];
+            cache
+                .get(&(), 2000 + idx, bid, &battle_defs)
+                .unwrap_or_else(|err| panic!("Battle WGSL failed for {}: {err:?}", visual.name));
+        }
 
         let gallery_wgsl = compile_gallery_wgsl(visual, None)
             .unwrap_or_else(|err| panic!("Gallery WGSL build failed for {}: {err}", visual.name));

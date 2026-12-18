@@ -52,7 +52,9 @@ impl Body {
         if self.rank == 0 {
             duel.visible(tuning)[self.side]
         } else {
-            duel.teams[self.side][duel.front(self.side) + self.rank].stats
+            let index = duel.slots(self.side, CAPACITY).nth(self.rank).unwrap();
+            duel.state(self.side, index)
+                .map_or(duel.teams[self.side][index].stats, |u| u.stats())
         }
     }
 }
@@ -579,10 +581,12 @@ pub fn overlay(
     }
 
     for (side, count) in lineup.0.into_iter().enumerate() {
-        for rank in 0..count - duel.front(side) {
+        for (rank, index) in duel.slots(side, count).enumerate() {
             let body = Body { side, rank };
             let stats = body.stats(&duel, &tuning);
-            let max_hp = duel.teams[side][duel.front(side) + rank].stats.health;
+            let unit = duel.teams[side][index];
+            let state = duel.state(side, index);
+            let max_hp = state.map_or(unit.stats.health, |u| u.max_hp());
             let damaged = stats.health < max_hp;
             let alpha = field.stat_alpha(body, &duel, &tuning);
             if alpha > 0.01
@@ -642,10 +646,39 @@ pub fn overlay(
                 } else {
                     format!("#{}", effective_rank + 1)
                 };
-                detail = Some(format!(
+                let mut info = format!(
                     "{team} {place}   ·   {} power   ·   {} health",
                     stats.power, stats.health
-                ));
+                );
+                if let Some(hero) = unit.hero {
+                    info = format!(
+                        "{} · {}{}\n{}",
+                        hero.name,
+                        ["L", "R"][side],
+                        index + 1,
+                        crate::sandbox::ability(hero)
+                    );
+                }
+                if let Some(u) = state {
+                    let st = u.status;
+                    let effects = [
+                        ("Strength", st.strength),
+                        ("Weakness", st.weakness),
+                        ("Vitality", st.vitality),
+                        ("Decay", st.decay),
+                        ("Shield", st.shield),
+                        ("Expose", st.expose),
+                    ]
+                    .into_iter()
+                    .filter(|(_, n)| *n > 0)
+                    .map(|(name, n)| format!("{name} {n}"))
+                    .collect::<Vec<_>>();
+                    if !effects.is_empty() {
+                        info.push('\n');
+                        info.push_str(&effects.join(" · "));
+                    }
+                }
+                detail = Some(info);
             }
         }
     }
@@ -680,14 +713,30 @@ pub fn overlay(
         }
     }
 
-    let text = detail.unwrap_or_else(|| duel.title(&tuning));
+    let text = if duel.paused {
+        detail.or_else(|| duel.caption())
+    } else {
+        duel.caption().or(detail)
+    }
+    .unwrap_or_else(|| duel.title(&tuning));
     if text.is_empty() {
         return Ok(());
     }
+    let lines = text.lines().count();
+    let width = text
+        .lines()
+        .map(|line| line.chars().count())
+        .max()
+        .unwrap_or(1) as f32;
+    let size = (stage.x / 26.)
+        .clamp(14., 20.)
+        .min((stage.x - 12.) / (width * 0.54));
     painter.text(
         pos2(
             stage.x * 0.5,
-            if field.stacked && duel.running(&tuning) {
+            if lines > 1 {
+                header + 6. + lines as f32 * size * 0.62
+            } else if field.stacked && duel.running(&tuning) {
                 header + 13.
             } else if field.stacked {
                 stage.y * 0.5
@@ -697,7 +746,7 @@ pub fn overlay(
         ),
         Align2::CENTER_CENTER,
         text,
-        FontId::proportional((stage.x / 26.).clamp(14., 20.)),
+        FontId::proportional(size),
         Color32::WHITE,
     );
     Ok(())

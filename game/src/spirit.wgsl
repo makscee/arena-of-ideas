@@ -522,6 +522,9 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     // The quad spans 4 contact radii. Art never changes the contact point.
     let p = (mesh.uv - vec2(0.5)) * vec2(facing, -1.0) * 4.0;
     var shape: Form;
+#ifdef BATTLE_HERO
+    shape = hero_form(p,t);
+#else
     switch i32(focus.w) {
         case 1: { shape = bloom_form(p,t); }
         case 2: { shape = shards_form(p,t); }
@@ -531,6 +534,7 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
             if facing > 0.0 { shape = left_form(p,t); } else { shape = right_form(p,t); }
         }
     }
+#endif
     let d = shape.d;
     let edge = max(fwidth(d)*0.65, 0.001);
     let body = select(1.0 - smoothstep(-edge, edge, d), shape.coverage, shape.coverage >= 0.0);
