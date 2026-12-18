@@ -177,6 +177,15 @@ impl Sandbox {
             lab.open_expression();
             return;
         }
+        if keys(egui::Key::G) {
+            ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::G));
+            audio.stop_all();
+            d.reset_preview();
+            self.edit = false;
+            t.open = false;
+            lab.open_gallery();
+            return;
+        }
         if keys(egui::Key::H) {
             self.hidden = !self.hidden;
         }

@@ -6,6 +6,10 @@ use crate::{
         ADVANCE_EASES, Duel, Ease, FrontPose, HOME, LUNGE_EASES, RECOIL_EASES, StrikePreset,
         StrikeTuning,
     },
+    unit_visual::{
+        self, BADGE_OFFSET, BADGE_RADIUS, HP_FULL_COLOR, HP_RING_COLOR, UnitPose, badge_font,
+        mix_color, with_alpha,
+    },
 };
 use bevy::prelude::*;
 use bevy_egui::{
@@ -54,14 +58,7 @@ impl Body {
 }
 
 const PITCH: f32 = 3.55;
-const CORNER: f32 = 0.84;
 const MARGIN: f32 = 1.7;
-const FONT_BASE: f32 = 8.;
-const FONT_SCALE: f32 = 0.48;
-
-fn stat_font(radius: f32) -> f32 {
-    (FONT_BASE + radius * FONT_SCALE).clamp(14., 32.)
-}
 
 pub struct Field {
     center: Vec2,
@@ -93,13 +90,10 @@ impl Field {
         let width = size.x * 0.96;
         let controls = Controls::new(size);
         // Keep contact fixed at the stage midpoint. Fit inside the tighter
-        // half, reserving room for both the artwork and the lower corners.
+        // half, reserving room for both the artwork, attached stat circles,
+        // and lunge scale/jitter.
         let space = controls.clearance(size.y * 0.5);
-        // The red digit is centred 0.55 em below the art and grows to
-        // 1.36 em at impact. Fit that envelope using the same font clamp
-        // as the painter. In two rows also allow for the outward coil.
-        let unclamped = (space - 4. - 1.23 * FONT_BASE) / (MARGIN + 1.23 * FONT_SCALE);
-        let row_limit = ((space - 4. - 1.23 * stat_font(unclamped)) / MARGIN).max(1.);
+        let row_limit = ((space - 4.) / (MARGIN * 1.08)).max(1.);
         let stacked_limit = ((space - 20.) / 9.2).max(1.);
         // At phone widths a single row would make neighbouring pairs of digits
         // look like one string. Put the teams on separate horizontal lines.
@@ -145,40 +139,47 @@ impl Field {
         }
     }
 
-    pub fn radius(&self) -> f32 {
-        self.radius
-    }
-
     fn home(&self, body: Body) -> Vec2 {
         self.fronts[body.side]
             + Vec2::X * (body.direction() * self.radius * PITCH * body.rank as f32)
     }
 
-    fn stats_center(&self, body: Body) -> Vec2 {
-        self.home(body) + Vec2::Y * (MARGIN * self.radius + self.font_size() * 0.55)
-    }
-
-    fn stat_positions(&self, body: Body, duel: &Duel, tuning: &StrikeTuning) -> [Vec2; 2] {
-        let mut center = self.stats_center(body);
-        if body.rank == 0 {
-            let (point, across, _) = self.front_pose(body, duel, tuning);
-            center += point - self.home(body);
-            // At contact leave generous room even when the red health digit punches up.
-            let extra = (self.font_size() * 0.85 - (1. - CORNER) * self.radius).max(0.);
-            center.x += self.contact_side(body) * extra * across.max(0.);
-        } else {
-            let rp = duel.reserve_pose(body.side, tuning);
-            if rp.step_progress != 0.0 {
-                let from = self.home(body);
-                let to = self.home(Body {
-                    rank: body.rank - 1,
-                    ..body
-                });
-                center += (to - from) * rp.step_progress;
+    pub fn unit_pose(
+        &self,
+        body: Body,
+        duel: &Duel,
+        tuning: &StrikeTuning,
+        lab: bool,
+    ) -> Option<UnitPose> {
+        let (center, radius) = self.pose(body, duel, tuning)?;
+        let mut visual_center = center;
+        let mut stretch = Vec2::ONE;
+        let mut rotation = 0.0;
+        if !lab {
+            let w = tuning.weight.clamp(0.3, 2.2);
+            if body.rank == 0 {
+                let fp = duel.front_pose(body.side, tuning);
+                stretch = fp.stretch;
+                rotation = fp.rotation;
+                visual_center.y += fp.jitter_y * self.radius;
+            } else {
+                let rp = duel.reserve_pose(body.side, tuning);
+                visual_center.y -= rp.hop * self.radius * (0.10 + 0.04 * w.min(1.8));
             }
         }
-        let offset = Vec2::X * (CORNER * self.radius);
-        [center - offset, center + offset]
+        Some(UnitPose {
+            center: visual_center,
+            radius,
+            stretch,
+            rotation,
+        })
+    }
+
+    #[cfg(test)]
+    fn stat_positions(&self, body: Body, duel: &Duel, tuning: &StrikeTuning) -> [Vec2; 2] {
+        self.unit_pose(body, duel, tuning, false)
+            .unwrap_or_else(|| UnitPose::still(self.home(body), self.radius))
+            .badge_centers()
     }
 
     fn stat_alpha(&self, body: Body, duel: &Duel, tuning: &StrikeTuning) -> f32 {
@@ -225,7 +226,7 @@ impl Field {
         let contact = self.center + Vec2::X * (self.contact_side(body) * self.radius);
         let distance = if !self.stacked && fp.distance > HOME {
             let max_pull = if self.counts[body.side] > 1 {
-                ((PITCH - 2. * CORNER) - (self.font_size() + 1.5) / self.radius).clamp(0.15, 0.78)
+                (PITCH - 2. * (BADGE_OFFSET + BADGE_RADIUS) - 0.1).clamp(0.15, 0.78)
             } else {
                 0.78
             };
@@ -259,7 +260,7 @@ impl Field {
     }
 
     fn font_size(&self) -> f32 {
-        stat_font(self.radius)
+        badge_font(self.radius)
     }
 }
 
@@ -400,17 +401,6 @@ fn tuning_contents(
                 );
             });
         });
-}
-
-fn with_alpha(color: Color32, alpha: f32) -> Color32 {
-    let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
-    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), a)
-}
-
-fn mix_color(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    let lerp = |x: u8, y: u8| ((x as f32) + ((y as f32) - (x as f32)) * t).round() as u8;
-    Color32::from_rgb(lerp(a.r(), b.r()), lerp(a.g(), b.g()), lerp(a.b(), b.b()))
 }
 
 pub fn overlay(
@@ -592,17 +582,20 @@ pub fn overlay(
         for rank in 0..count - duel.front(side) {
             let body = Body { side, rank };
             let stats = body.stats(&duel, &tuning);
+            let max_hp = duel.teams[side][duel.front(side) + rank].stats.health;
+            let damaged = stats.health < max_hp;
             let alpha = field.stat_alpha(body, &duel, &tuning);
-            if alpha > 0.01 {
-                let [power, health] = field.stat_positions(body, &duel, &tuning);
+            if alpha > 0.01
+                && let Some(pose) = field.unit_pose(body, &duel, &tuning, false)
+            {
                 let (hp_scale, hp_color) = if rank == 0 {
                     let fp = duel.front_pose(side, &tuning);
-                    let base_red = Color32::from_rgb(255, 81, 93);
-                    let punched = mix_color(
-                        base_red,
-                        Color32::from_rgb(255, 235, 224),
-                        fp.hp_punch * 0.65,
-                    );
+                    let base = if damaged {
+                        HP_RING_COLOR
+                    } else {
+                        HP_FULL_COLOR
+                    };
+                    let punched = mix_color(base, Color32::from_rgb(255, 235, 224), fp.hp_punch * 0.65);
                     let final_col = if fp.survive_pulse > 0.01 {
                         mix_color(
                             punched,
@@ -617,21 +610,24 @@ pub fn overlay(
                         final_col,
                     )
                 } else {
-                    (1.0, Color32::from_rgb(255, 81, 93))
+                    (
+                        1.0,
+                        if damaged {
+                            HP_RING_COLOR
+                        } else {
+                            HP_FULL_COLOR
+                        },
+                    )
                 };
-                painter.text(
-                    pos2(power.x, power.y),
-                    Align2::CENTER_CENTER,
-                    stats.power.to_string(),
-                    FontId::proportional(font),
-                    with_alpha(Color32::from_rgb(255, 216, 65), alpha),
-                );
-                painter.text(
-                    pos2(health.x, health.y),
-                    Align2::CENTER_CENTER,
-                    stats.health.to_string(),
-                    FontId::proportional(font * hp_scale),
-                    with_alpha(hp_color, alpha),
+                unit_visual::paint_stats(
+                    &painter,
+                    pose,
+                    stats.power as i32,
+                    stats.health as i32,
+                    damaged,
+                    alpha,
+                    hp_scale,
+                    Some(hp_color),
                 );
             }
             if pointer.is_some_and(|point| field.hit(body, &duel, &tuning, point)) {
@@ -865,17 +861,20 @@ mod tests {
                             let margin = radius * MARGIN;
                             assert!((margin..=w - margin).contains(&point.x));
                             assert!((48. + margin..=h * 0.94 - 44. - margin).contains(&point.y));
-                            let label = field.stats_center(body);
+                            let badges = field.stat_positions(body, &duel, &tuning);
                             let font = field.font_size();
-                            assert!((font..=w - font).contains(&label.x));
-                            assert!(
-                                (48. + font * 0.5..=h * 0.94 - 44. - font * 0.5).contains(&label.y)
-                            );
-                            assert!(point.distance(label) >= margin + font * 0.49);
-                            for prev in &labels {
-                                assert!(prev.distance(label) > font * 1.7);
+                            for badge in badges {
+                                assert!((font * 0.5..=w - font * 0.5).contains(&badge.x));
+                                assert!(
+                                    (48. + font * 0.5..=h * 0.94 - 44. - font * 0.5)
+                                        .contains(&badge.y)
+                                );
+                                assert!(point.distance(badge) >= radius * 1.2);
+                                for prev in &labels {
+                                    assert!(prev.distance(badge) > font);
+                                }
+                                labels.push(badge);
                             }
-                            labels.push(label);
                             assert!(field.hit(body, &duel, &tuning, point));
                             assert!(!field.hit(
                                 body,
@@ -1016,10 +1015,13 @@ mod tests {
                             let [power, health] = field.stat_positions(body, &duel, &tuning);
                             let r = field.radius;
                             assert!(
-                                power.x <= home.x - 0.75 * r && health.x >= home.x + 0.75 * r,
+                                power.x <= home.x - 0.85 * r && health.x >= home.x + 0.85 * r,
                                 "{left}v{right} at {size:?} radius {r}, power {power:?} health {health:?}"
                             );
-                            assert!(power.y > home.y + r && health.y > home.y + r);
+                            assert!(
+                                (power.y - (home.y + BADGE_OFFSET * r)).abs() < 0.01
+                                    && (health.y - (home.y + BADGE_OFFSET * r)).abs() < 0.01
+                            );
                             for digit in [power, health] {
                                 let half = field.font_size() * 0.5;
                                 assert!((half..=size.x - half).contains(&digit.x));
@@ -1057,27 +1059,28 @@ mod tests {
                             .flat_map(|(side, n)| (0..n).map(move |rank| Body { side, rank }))
                             .collect();
                         for frame in 0..=180 {
-                            let mut digits = vec![];
                             for &body in &units {
                                 if field.stat_alpha(body, &duel, &tuning) <= 0.01 {
                                     continue;
                                 }
-                                for digit in field.stat_positions(body, &duel, &tuning) {
-                                    for &other in &digits {
-                                        assert!(
-                                            digit.distance(other) > field.font_size(),
-                                            "{preset:?} boost={boost} {counts:?} {size:?} frame {frame}: {digit:?} near {other:?}"
-                                        );
-                                    }
-                                    for &unit in &units {
-                                        if let Some((point, r)) = field.pose(unit, &duel, &tuning) {
+                                let stepping = duel.reserve_pose(body.side, &tuning).step_progress > 0.0;
+                                let badges = field.stat_positions(body, &duel, &tuning);
+                                for digit in badges {
+                                    // Badges stay on the unit and clear teammates (except the
+                                    // fading corpse being replaced by rank 1 during step-up).
+                                    for &other_unit in &units {
+                                        if other_unit.side == body.side
+                                            && other_unit.rank != body.rank
+                                            && !(stepping && (body.rank == 0 || other_unit.rank == 0))
+                                            && let Some((point, r)) =
+                                                field.pose(other_unit, &duel, &tuning)
+                                        {
                                             assert!(
-                                                digit.distance(point) > r + field.font_size() * 0.5,
-                                                "{preset:?} boost={boost} {counts:?} {size:?} frame {frame}: {digit:?} near {point:?}"
+                                                digit.distance(point) > r,
+                                                "{preset:?} boost={boost} {counts:?} {size:?} frame {frame}: {digit:?} near teammate {point:?}"
                                             );
                                         }
                                     }
-                                    digits.push(digit);
                                 }
                             }
                             duel.advance(0.01, &tuning, counts);

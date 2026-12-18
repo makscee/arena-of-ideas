@@ -2,11 +2,13 @@
     mesh2d_vertex_output::VertexOutput,
 }
 
+// SPIRIT_UNIFORMS_START
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> tint_and_facing: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var<uniform> knobs: array<vec4<f32>, 64>;
-
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var<uniform> focus: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(3) var<uniform> strike: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(4) var<uniform> frame_color: vec4<f32>;
+// SPIRIT_UNIFORMS_END
 
 fn turn(p: vec2<f32>, a: f32) -> vec2<f32> {
     let v = vec2(cos(a), sin(a));
@@ -426,8 +428,55 @@ fn fbm_warp_2024(
     return p + vec2(dx, -dy) / max(factor, 0.0001);
 }
 
-// LAB_FUNCTIONS
-// RESERVE_FUNCTIONS
+// 2024 unit.rep.ron overlay: main rarity ring (r=1.0), PWR badge (-0.9,-0.9), HP badge (+0.9,-0.9).
+fn over_rgba(dst: vec4<f32>, src: vec4<f32>) -> vec4<f32> {
+    let a = src.a + dst.a * (1.0 - src.a);
+    let rgb = select(
+        dst.rgb,
+        (src.rgb * src.a + dst.rgb * dst.a * (1.0 - src.a)) / max(a, 0.00001),
+        a > 0.00001
+    );
+    return vec4(rgb, a);
+}
+
+fn ring_2024(q: vec2<f32>, center: vec2<f32>, radius: f32, color: vec3<f32>) -> vec4<f32> {
+    let d = length(q - center) - radius;
+    if d > 0.2 {
+        return vec4(0.0);
+    }
+    let half_w = max(0.7 * 0.03, fwidth(d) * 0.7);
+    let aa = max(fwidth(d) * 0.75, 0.002);
+    let line = 1.0 - smoothstep(half_w - aa, half_w + aa, abs(d));
+    let glow = 0.1 * (1.0 - smoothstep(half_w, half_w + 0.1, abs(d)));
+    return vec4(color, max(line, glow));
+}
+
+fn badge_2024(q: vec2<f32>, center: vec2<f32>, color: vec3<f32>) -> vec4<f32> {
+    let d = length(q - center) - 0.3;
+    if d > 0.2 {
+        return vec4(0.0);
+    }
+    let aa = max(fwidth(d) * 0.75, 0.002);
+    let backing = vec4(vec3(0.0), (1.0 - smoothstep(-aa, aa, d)) * 0.72);
+    return over_rgba(backing, ring_2024(q, center, 0.3, color));
+}
+
+fn apply_unit_frame(unit: vec4<f32>, q: vec2<f32>, ring_rgb: vec3<f32>) -> vec4<f32> {
+    var out = over_rgba(unit, ring_2024(q, vec2(0.0, 0.0), 1.0, ring_rgb));
+    let pwr_rgb = vec3(
+        srgb_channel(251.0 / 255.0),
+        srgb_channel(192.0 / 255.0),
+        srgb_channel(45.0 / 255.0),
+    );
+    let hp_rgb = vec3(
+        srgb_channel(1.0),
+        srgb_channel(61.0 / 255.0),
+        0.0,
+    );
+    out = over_rgba(out, badge_2024(q, vec2(-0.9, -0.9), pwr_rgb));
+    out = over_rgba(out, badge_2024(q, vec2(0.9, -0.9), hp_rgb));
+    return out;
+}
 
 fn disc(p: vec2<f32>, radius: f32, edge: f32) -> f32 {
     return 1.0 - smoothstep(radius - edge, radius + edge, length(p));
@@ -461,6 +510,10 @@ fn shade(p: vec2<f32>, d: f32, tint: vec3<f32>, light: f32, t: f32) -> vec4<f32>
     let falloff = 1.0 - smoothstep(0.24, 0.42, d);
     return vec4(rgb, clamp(glow+rim, 0.0, 1.0) * falloff);
 }
+
+// GALLERY_SPLIT
+// LAB_FUNCTIONS
+// RESERVE_FUNCTIONS
 
 @fragment
 fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
@@ -515,6 +568,12 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     }
     if survive > 0.001 {
         out_rgb = mix(out_rgb, vec3(1.0, 0.92, 0.76), clamp(survive * 0.30, 0.0, 0.35));
+    }
+    if frame_color.w > 0.5 {
+        let q = (mesh.uv - vec2(0.5)) * vec2(1.0, -1.0) * 4.0;
+        let framed = apply_unit_frame(vec4(out_rgb, out_a), q, frame_color.rgb);
+        out_rgb = framed.rgb;
+        out_a = framed.a;
     }
     if dissolve > 0.001 {
         let n = 0.5 + 0.5 * noise_field(p * 3.2);

@@ -420,10 +420,19 @@ def main():
             if not house or house[1] not in houses:
                 raise Unsupported("owner")
             color = list(bytes.fromhex(houses[house[1]]))
+            hp_match = re.search(r"\bhp:\s*(-?\d+)", text)
+            pwr_match = re.search(r"\bpwr:\s*(-?\d+)", text)
+            rarity_match = re.search(r"\brarity:\s*(\d+)", text)
+            hp = int(hp_match[1]) if hp_match else 1
+            pwr = int(pwr_match[1]) if pwr_match else 1
+            rarity = int(rarity_match[1]) if rarity_match else 0
             # Preserve the two hand-ported expressions and their editing examples.
             if stem not in ("rose", "fighter"):
                 generated[f"{stem}.expr"] = convert(text)
-            entries.append(f'    Visual {{ name: {json.dumps(name)}, source: include_str!("{stem}.expr"), srgb: {color} }},')
+            entries.append(
+                f'    Visual {{ name: {json.dumps(name)}, house: {json.dumps(house[1])}, '
+                f'source: include_str!("{stem}.expr"), srgb: {color}, hp: {hp}, pwr: {pwr}, rarity: {rarity} }},'
+            )
         except Unsupported as exc:
             skipped[str(exc)].append(name)
     if not entries:

@@ -550,3 +550,113 @@ fn gradient_owner_color_hover_and_copy_keep_destination_owner() {
     assert_eq!(v.lab.program.code, balista_prog.code);
     assert_ne!(v.lab.program.values, balista_prog.values);
 }
+
+#[test]
+fn gallery_filters_loads_persists_edits_and_resets() {
+    let mut lab = Lab::default();
+    let ctx = Context::default();
+    lab.open_gallery();
+    let run_gallery = |ctx: &Context, lab: &mut Lab, width: f32, events: Vec<Event>| {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 640.))),
+            events,
+            ..default()
+        };
+        ctx.run(input, |ctx| gallery::ui(ctx, lab))
+            .shapes
+            .into_iter()
+            .filter_map(|s| match s.shape {
+                egui::Shape::Text(t) => {
+                    Some((t.galley.text().into(), t.visual_bounding_rect().center()))
+                }
+                _ => None,
+            })
+            .collect::<Vec<(String, Pos2)>>()
+    };
+
+    // Full gallery renders live tiles and all 101 match unfiltered.
+    assert_eq!(
+        gallery::filtered_heroes(&lab.gallery_state, &lab.hero_drafts).len(),
+        VISUALS.len()
+    );
+    let _ = run_gallery(&ctx, &mut lab, 960., vec![]);
+    let labels = run_gallery(&ctx, &mut lab, 960., vec![]);
+    assert!(!lab.gallery_state.visible_tiles.is_empty());
+    assert!(labels.iter().any(|(s, _)| s == "Absolver"));
+
+    // Filter by rarity and house narrows results cleanly.
+    lab.gallery_state.rarity = Some(3);
+    let legendaries = gallery::filtered_heroes(&lab.gallery_state, &lab.hero_drafts);
+    assert!(!legendaries.is_empty() && legendaries.iter().all(|(_, v)| v.rarity == 3));
+    lab.gallery_state.rarity = None;
+    lab.gallery_state.house = Some("Druids");
+    let druids = gallery::filtered_heroes(&lab.gallery_state, &lab.hero_drafts);
+    assert!(!druids.is_empty() && druids.iter().all(|(_, v)| v.house == "Druids"));
+    lab.gallery_state.house = None;
+
+    // Clicking Rose opens her in the editor on the active side.
+    lab.gallery_state.query = "rose".into();
+    let _ = run_gallery(&ctx, &mut lab, 960., vec![]);
+    let labels = run_gallery(&ctx, &mut lab, 960., vec![]);
+    let rose_pos = labels
+        .iter()
+        .find(|(s, _)| s == "Rose")
+        .expect("Rose tile missing")
+        .1;
+    let click = |pressed| {
+        vec![
+            Event::PointerMoved(rose_pos),
+            Event::PointerButton {
+                pos: rose_pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: default(),
+            },
+        ]
+    };
+    let _ = run_gallery(&ctx, &mut lab, 960., click(true));
+    let _ = run_gallery(&ctx, &mut lab, 960., click(false));
+    assert!(!lab.gallery);
+    assert_eq!(lab.side_owner(lab.side).unwrap().name, "Rose");
+
+    // Editing Rose saves a per-hero draft and marks her gallery shader dirty.
+    let mut v = View {
+        lab,
+        ctx: Context::default(),
+        width: 410.,
+    };
+    v.frame(vec![]);
+    let original_rose = v.expression().to_owned();
+    v.chord(egui::Key::A, egui::Modifiers::COMMAND);
+    v.frame(vec![Event::Paste("Color(Disk(0.8), UnitColor)".into())]);
+    v.frame(vec![]);
+    assert!(v.lab.hero_drafts.contains_key("Rose"));
+    assert!(
+        v.lab
+            .dirty_gallery_heroes
+            .contains(&expression_editor::visual_index("Rose").unwrap())
+    );
+
+    // Switching to Fighter then re-opening Rose from the gallery restores Rose's edited draft.
+    let fighter_idx = expression_editor::visual_index("Fighter").unwrap();
+    let rose_idx = expression_editor::visual_index("Rose").unwrap();
+    v.lab.open_hero(fighter_idx);
+    v.frame(vec![]);
+    assert_eq!(v.lab.side_owner(v.lab.side).unwrap().name, "Fighter");
+    v.lab.open_hero(rose_idx);
+    v.frame(vec![]);
+    assert_eq!(v.expression(), "Color(Disk(0.8), UnitColor)");
+
+    // Clicking Reset restores the original 2024 source and clears the draft.
+    v.click("Reset");
+    v.frame(vec![]);
+    assert_eq!(v.expression(), original_rose);
+    assert!(!v.lab.hero_drafts.contains_key("Rose"));
+
+    // 320px narrow viewport renders at least 2 columns of visible tiles without panicking.
+    v.lab.open_gallery();
+    v.lab.gallery_state.query.clear();
+    let _ = run_gallery(&ctx, &mut v.lab, 320., vec![]);
+    let _ = run_gallery(&ctx, &mut v.lab, 320., vec![]);
+    assert!(v.lab.gallery_state.visible_tiles.len() >= 4);
+}

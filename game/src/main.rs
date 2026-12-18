@@ -6,21 +6,36 @@ mod keyboard;
 mod lab;
 mod playback;
 mod sandbox;
+mod unit_visual;
 
 use audio::AudioEngine;
 use bevy::{
+    mesh::MeshVertexBufferLayoutRef,
     prelude::*,
-    render::render_resource::AsBindGroup,
+    render::render_resource::{
+        AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError,
+    },
     shader::ShaderRef,
-    sprite_render::{AlphaMode2d, Material2d, Material2dPlugin},
+    sprite_render::{AlphaMode2d, Material2d, Material2dKey, Material2dPlugin},
 };
 use bevy_egui::{EguiPlugin, EguiPrimaryContextPass};
 use field::{Body, CAPACITY, Field, Lineup};
 use lab::Lab;
 use playback::{Duel, StrikeTuning};
 use sandbox::Sandbox;
+use std::collections::BTreeSet;
+use unit_visual::rarity_linear;
 
 const SHADER: Handle<Shader> = bevy::asset::uuid_handle!("bf8b197e-55e2-4893-9eb3-cc80b7253db6");
+
+fn gallery_shader_handle(index: u16) -> Handle<Shader> {
+    Handle::Uuid(
+        bevy::asset::uuid::Uuid::from_u128(
+            0x4152_454E_415F_4845_524F_0000_0000_0000 | (index as u128),
+        ),
+        std::marker::PhantomData,
+    )
+}
 
 fn main() {
     let mut app = App::new();
@@ -43,6 +58,7 @@ fn main() {
                 ..default()
             }),
             Material2dPlugin::<Spirit>::default(),
+            Material2dPlugin::<GalleryMaterial>::default(),
             EguiPlugin {
                 bindless_mode_array_size: None,
                 ..default()
@@ -53,7 +69,7 @@ fn main() {
     app.add_systems(Startup, setup)
         .add_systems(
             EguiPrimaryContextPass,
-            (lab::editor, field::overlay).chain(),
+            (lab::editor, field::overlay, sync_gallery).chain(),
         )
         .add_systems(Update, (input, draw, sync_shader).chain())
         .run();
@@ -67,6 +83,8 @@ struct Spirit {
     focus: Vec4,
     #[uniform(3)]
     strike: Vec4,
+    #[uniform(4)]
+    frame_color: Vec4,
     #[uniform(1)]
     knobs: [Vec4; expression::SLOTS / 4],
 }
@@ -80,6 +98,53 @@ impl Material2d for Spirit {
         AlphaMode2d::Blend
     }
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct GalleryKey(u16);
+
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+#[bind_group_data(GalleryKey)]
+struct GalleryMaterial {
+    #[uniform(0)]
+    tint_and_facing: Vec4,
+    #[uniform(1)]
+    focus: Vec4,
+    #[uniform(2)]
+    frame_color: Vec4,
+    #[uniform(3)]
+    clip_rect: Vec4,
+    hero_index: u16,
+}
+
+impl From<&GalleryMaterial> for GalleryKey {
+    fn from(material: &GalleryMaterial) -> Self {
+        GalleryKey(material.hero_index)
+    }
+}
+
+impl Material2d for GalleryMaterial {
+    fn fragment_shader() -> ShaderRef {
+        ShaderRef::Default
+    }
+
+    fn alpha_mode(&self) -> AlphaMode2d {
+        AlphaMode2d::Blend
+    }
+
+    fn specialize(
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        key: Material2dKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if let Some(fragment) = descriptor.fragment.as_mut() {
+            fragment.shader = gallery_shader_handle(key.bind_group_data.0);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Component, Clone, Copy)]
+struct GalleryTile(usize);
 
 impl Body {
     // Mesh identity, including its tint and recipe, stays fixed. Only the
@@ -109,11 +174,18 @@ fn sync_shader(
     bodies: Query<(&Body, &MeshMaterial2d<Spirit>)>,
 ) {
     let program = &lab.program;
+    let common_ring = rarity_linear(0);
     for (body, handle) in &bodies {
         if let Some(material) = materials.get_mut(&handle.0) {
             material.focus.x = 0.;
             material.focus.y = lab.clock;
             material.focus.z = -1.;
+            let ring = if body.rank == 0 {
+                lab.side_rarity_linear(body.side)
+            } else {
+                common_ring
+            };
+            material.frame_color = Vec4::new(ring[0], ring[1], ring[2], 1.0);
             material.strike =
                 if lab.open || body.slot(&duel, &lineup, false).is_none_or(|b| b.rank != 0) {
                     Vec4::new(0., 0., 0., 1.)
@@ -146,6 +218,87 @@ fn sync_shader(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn sync_gallery(
+    mut lab: ResMut<Lab>,
+    mut compiled: Local<BTreeSet<usize>>,
+    mut shaders: ResMut<Assets<Shader>>,
+    mut materials: ResMut<Assets<GalleryMaterial>>,
+    mut tiles: Query<(
+        &GalleryTile,
+        &MeshMaterial2d<GalleryMaterial>,
+        &mut Transform,
+        &mut Visibility,
+    )>,
+) {
+    if !lab.open || !lab.gallery {
+        for (_, _, _, mut vis) in &mut tiles {
+            vis.set_if_neq(Visibility::Hidden);
+        }
+        return;
+    }
+
+    let visible = lab.gallery_state.visible_tiles.clone();
+    let dirty: Vec<usize> = lab.dirty_gallery_heroes.iter().copied().collect();
+    for idx in dirty {
+        if compiled.contains(&idx) {
+            let visual = lab::VISUALS[idx];
+            if let Ok(wgsl) = lab::compile_gallery_wgsl(visual, lab.hero_source(visual)) {
+                let handle = gallery_shader_handle(idx as u16);
+                let _ = shaders.insert(
+                    handle.id(),
+                    Shader::from_wgsl(wgsl, format!("gallery_{}.wgsl", visual.name)),
+                );
+            }
+        }
+        lab.dirty_gallery_heroes.remove(&idx);
+    }
+
+    let mut by_hero: [Option<lab::gallery::VisibleTile>; 128] = [None; 128];
+    for tile in visible {
+        if tile.hero_index < by_hero.len() {
+            by_hero[tile.hero_index] = Some(tile);
+        }
+    }
+
+    for (tile_id, mat_handle, mut pose, mut vis) in &mut tiles {
+        let idx = tile_id.0;
+        let Some(layout) = by_hero.get(idx).and_then(|t| *t) else {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        if !compiled.contains(&idx) {
+            let visual = lab::VISUALS[idx];
+            if let Ok(wgsl) = lab::compile_gallery_wgsl(visual, lab.hero_source(visual)) {
+                let handle = gallery_shader_handle(idx as u16);
+                let _ = shaders.insert(
+                    handle.id(),
+                    Shader::from_wgsl(wgsl, format!("gallery_{}.wgsl", visual.name)),
+                );
+                compiled.insert(idx);
+            } else {
+                vis.set_if_neq(Visibility::Hidden);
+                continue;
+            }
+        }
+        vis.set_if_neq(Visibility::Visible);
+        let size = layout.screen;
+        pose.translation = ((layout.center - size * 0.5) * Vec2::new(1., -1.)).extend(0.);
+        pose.rotation = Quat::IDENTITY;
+        pose.scale = Vec3::new(4. * layout.radius, 4. * layout.radius, 1.0);
+        if let Some(material) = materials.get_mut(&mat_handle.0) {
+            material.focus.y = lab.clock;
+            let clip = layout.clip;
+            material.clip_rect = Vec4::new(
+                clip.left() - size.x * 0.5,
+                size.y * 0.5 - clip.bottom(),
+                clip.right() - size.x * 0.5,
+                size.y * 0.5 - clip.top(),
+            );
+        }
+    }
+}
+
 const TINTS: [[[f32; 3]; CAPACITY]; 2] = [
     [
         [0.025, 0.77, 0.96],
@@ -167,9 +320,11 @@ fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<Spirit>>,
+    mut gallery_materials: ResMut<Assets<GalleryMaterial>>,
 ) {
     commands.spawn((Camera2d, Msaa::Off));
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
+    let common_ring = rarity_linear(0);
     for (side, team) in TINTS.into_iter().enumerate() {
         let facing = if side == 0 { 1. } else { -1. };
         for (rank, [r, g, b]) in team.into_iter().enumerate() {
@@ -187,10 +342,27 @@ fn setup(
                     tint_and_facing: Vec4::new(r, g, b, facing),
                     focus: Vec4::new(0., 0., 0., form as f32),
                     strike: Vec4::new(0., 0., 0., 1.),
+                    frame_color: Vec4::new(common_ring[0], common_ring[1], common_ring[2], 1.0),
                     knobs: [Vec4::ZERO; expression::SLOTS / 4],
                 })),
             ));
         }
+    }
+    for (idx, &visual) in lab::VISUALS.iter().enumerate() {
+        let tint = lab::visual_linear(visual.srgb);
+        let ring = rarity_linear(visual.rarity);
+        commands.spawn((
+            GalleryTile(idx),
+            Visibility::Hidden,
+            Mesh2d(quad.clone()),
+            MeshMaterial2d(gallery_materials.add(GalleryMaterial {
+                tint_and_facing: Vec4::new(tint[0], tint[1], tint[2], 1.0),
+                focus: Vec4::new(0., 0., -1., 0.),
+                frame_color: Vec4::new(ring[0], ring[1], ring[2], 1.0),
+                clip_rect: Vec4::ZERO,
+                hero_index: idx as u16,
+            })),
+        ));
     }
 }
 
@@ -224,6 +396,13 @@ fn draw(
     mut bodies: Query<(&Body, &mut Transform, &mut Visibility)>,
 ) {
     let size = window.size();
+    if lab.open && lab.gallery {
+        camera.translation.y = 0.0;
+        for (_, _, mut visibility) in &mut bodies {
+            visibility.set_if_neq(Visibility::Hidden);
+        }
+        return;
+    }
     let field = if !lab.open {
         Field::new(
             Field::stage_size(size, tuning.open || sandbox.edit),
@@ -240,35 +419,24 @@ fn draw(
         duel.impact_fx(&tuning).shake_y
     };
     camera.translation.y = shake_y;
-    let w = tuning.weight.clamp(0.3, 2.2);
     for (&body, mut pose, mut visibility) in &mut bodies {
         let Some(body) = body.slot(&duel, &lineup, lab.open) else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
-        let Some((center, radius)) = field.pose(body, &duel, &tuning) else {
+        let Some(unit) = field.unit_pose(body, &duel, &tuning, lab.open) else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
         visibility.set_if_neq(Visibility::Visible);
-        let mut visual_center = center;
-        let mut stretch = Vec2::ONE;
-        let mut rotation = 0.0;
-        if !lab.open {
-            if body.rank == 0 {
-                let fp = duel.front_pose(body.side, &tuning);
-                stretch = fp.stretch;
-                rotation = fp.rotation;
-                visual_center.y += fp.jitter_y * field.radius();
-            } else {
-                let rp = duel.reserve_pose(body.side, &tuning);
-                visual_center.y -= rp.hop * field.radius() * (0.10 + 0.04 * w.min(1.8));
-            }
-        }
-        pose.translation = ((visual_center - size * 0.5) * Vec2::new(1., -1.)).extend(0.);
-        pose.rotation = Quat::from_rotation_z(rotation);
-        // The shader quad leaves room for art outside the contact circle.
-        pose.scale = Vec3::new(4. * radius * stretch.x, 4. * radius * stretch.y, 1.0);
+        pose.translation = ((unit.center - size * 0.5) * Vec2::new(1., -1.)).extend(0.);
+        pose.rotation = Quat::from_rotation_z(unit.rotation);
+        // The shader quad leaves room for art and stat rings outside the contact circle.
+        pose.scale = Vec3::new(
+            4. * unit.radius * unit.stretch.x,
+            4. * unit.radius * unit.stretch.y,
+            1.0,
+        );
     }
 }
 

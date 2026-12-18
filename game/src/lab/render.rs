@@ -204,6 +204,15 @@ impl Doc {
 }
 
 // Reserve examples use the same recipes without consuming either editor's uniform slots.
+pub(crate) fn fixed_form(lib: &Library, root: &Node, name: &str) -> Result<String, String> {
+    let mut build = Build {
+        fixed: true,
+        ..default()
+    };
+    let (_, tree) = build.lower(lib, root, &[], 2, &mut vec![], 0)?;
+    expression::fixed_form(name, tree)
+}
+
 pub(crate) fn reserve_forms() -> String {
     let lib = library();
     let mut code = String::new();
@@ -213,14 +222,7 @@ pub(crate) fn reserve_forms() -> String {
         ("ember_form", "Ember(84,59)"),
         ("rays_form", "Join(Spin(-18,Orbit(5,79)),Spin(25,Star(5)))"),
     ] {
-        let mut build = Build {
-            fixed: true,
-            ..default()
-        };
-        let (_, tree) = build
-            .lower(&lib, &recipe(source), &[], 2, &mut vec![], 0)
-            .unwrap();
-        code.push_str(&expression::fixed_form(name, tree).unwrap());
+        code.push_str(&fixed_form(&lib, &recipe(source), name).unwrap());
     }
     code
 }
