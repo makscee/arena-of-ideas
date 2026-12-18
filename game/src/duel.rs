@@ -49,6 +49,8 @@ pub const CAPACITY: usize = 5;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Unit {
     pub art: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hero: Option<crate::tier_one::Hero>,
     pub stats: Creature,
 }
 
@@ -64,38 +66,17 @@ pub fn opening() -> Teams {
             let (power, health) = team[art];
             Unit {
                 art,
+                hero: None,
                 stats: Creature { power, health },
             }
         })
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Round {
-    pub front: [usize; 2],
-    pub outcome: Outcome,
-}
+pub use crate::tier_one::Round;
 
-/// Only fronts can take damage. A reserve still has its setup stats at promotion.
-/// Setup power is positive, so every strike consumes at least one HP per side.
 pub fn battle(teams: &Teams, counts: [usize; 2]) -> Vec<Round> {
-    let mut front = [0; 2];
-    let mut pair = teams.map(|team| team[0].stats);
-    let mut rounds = Vec::new();
-    while front[0] < counts[0] && front[1] < counts[1] {
-        let outcome = resolve(pair, [counts[0] - front[0], counts[1] - front[1]]);
-        rounds.push(Round { front, outcome });
-        pair = outcome.after;
-        for side in 0..2 {
-            if outcome.fell[side] {
-                front[side] += 1;
-                if outcome.stepped_up[side] {
-                    pair[side] = teams[side][front[side]].stats;
-                }
-            }
-        }
-    }
-    rounds
+    crate::tier_one::simulate(teams, counts, 0)
 }
 
 #[cfg(test)]
