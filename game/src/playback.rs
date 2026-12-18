@@ -923,36 +923,11 @@ impl Duel {
                 };
                 let hp_punch = (1.0 - e.hp_punch_u).clamp(0.0, 1.0);
                 if fell {
-                    let u = e.death_u.clamp(0.0, 1.0);
-                    let recoil_k = tuning.recoil_ease.sample(u).clamp(0.0, 1.15);
-                    let knock = 1.0 + (HOME - 1.0) * (0.76 + 0.18 * w.min(1.85));
-                    let distance = start + (knock - start) * recoil_k;
-                    let scale = (1.0 - 0.46 * u * u).max(0.0);
-                    let dissolve = Ease::QuadIn.sample(u);
-                    let alpha = (1.0 - Ease::CubicIn.sample(u)).clamp(0.0, 1.0);
-                    let stat_alpha = if u < 0.30 {
-                        1.0
-                    } else {
-                        (1.0 - (u - 0.30) / 0.42).clamp(0.0, 1.0)
-                    };
-                    let visible = u < 0.995 && alpha > 0.005;
-                    let sx = (1.0 - 0.16 * u).clamp(0.78, 1.15);
-                    let sy = 1.0 + 0.14 * (1.0 - u);
-                    FrontPose {
-                        distance,
-                        scale,
-                        stretch: Vec2::new(sx, sy),
-                        rotation: -facing * 0.28 * u,
-                        lunge_trail: 0.0,
-                        flash,
-                        dissolve,
-                        survive_pulse: 0.0,
-                        alpha,
-                        stat_alpha,
-                        hp_punch: hp_punch * stat_alpha,
-                        jitter_y: 0.0,
-                        visible,
-                    }
+                    let mut pose =
+                        crate::animation::death(e.death_u, start, facing, w, tuning.recoil_ease);
+                    pose.flash = flash;
+                    pose.hp_punch = hp_punch * pose.stat_alpha;
+                    pose
                 } else {
                     let u = e.recoil_u.clamp(0.0, 1.0);
                     let k = tuning.recoil_ease.sample(u);
