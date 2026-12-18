@@ -234,6 +234,13 @@ balancing stats. Reuse a selector wherever its meaning holds. For each
 pair, say which unit it selects, whether that unit can be missing or dying,
 and when the event supplies no such role. Leave incompatible pairs legal.
 
+**Before committing a fusion** ([games#110](https://github.com/makscee/games/issues/110)),
+players need to recognize the target component by name and tell who each
+trigger would select. A name tied to one example can make a valid pairing
+look incompatible. Check whether a player can distinguish a change of
+recipient from a pairing that has no target. The exact names and how to
+present them remain open.
+
 **Killer** is one selector. It looks up who killed the unit whose death
 triggered the reaction. On Death that unit is the owner. On Ally Death it
 is the fallen ally. Keep the same selector when swapping or combining
