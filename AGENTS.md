@@ -37,6 +37,12 @@ When revisiting it, start with one thing Maks wants to make. A recording of
 where he gets stuck or a marked-up frame can isolate the part to rethink.
 Apply the rule above to that part. Avoid a speculative redesign of the rest.
 
+Once Maks has established the interaction, carry it through a complete
+editing session before asking for feedback. Exercise related cases together,
+including pointer and keyboard transitions, hints, folding, undo and the live
+preview. Fix rough edges within that direction independently. A first working
+example is an internal milestone.
+
 Own the checks. Run the relevant [Visual Lab walkthrough](VISUAL_LAB.md),
 compare against the reference, fix reproducible defects in scope and retest
 before handing it back. Say which checks you could not run. Bundle the result into one short task, such as
