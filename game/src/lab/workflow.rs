@@ -461,3 +461,40 @@ fn rose_is_editable_and_loading_it_is_undoable() {
     v.click("Redo");
     assert_eq!(v.expression(), source);
 }
+
+#[test]
+fn copied_expression_keeps_the_destination_owner() {
+    let mut v = View::default();
+    let hover = |v: &mut View, hex: &str| {
+        v.frame(vec![]);
+        let e = v.lab.editors[v.lab.side].as_ref().unwrap();
+        let p = e.points[e.source().find("UnitColor").unwrap() + 2];
+        let labels = v.frame(vec![Event::PointerMoved(p)]);
+        assert!(labels.iter().any(|(s, _)| s == hex), "{labels:?}");
+    };
+    v.click("Rose");
+    hover(&mut v, "#EF6C00");
+    let rose = v.expression().to_owned();
+    let orange = v.lab.program.clone();
+    v.click("Fighter");
+    hover(&mut v, "#B86125");
+    let fighter = v.lab.program.clone();
+    assert!(fighter.code.contains("outline("));
+    v.chord(egui::Key::A, egui::Modifiers::COMMAND);
+    assert!(
+        v.lab.editors[0].as_ref().unwrap().selection_visible,
+        "focus {:?}",
+        v.ctx.memory(|m| m.focused())
+    );
+    v.frame(vec![Event::Paste(rose.clone())]);
+    hover(&mut v, "#B86125");
+    assert_eq!(v.expression(), rose);
+    assert_eq!(v.lab.program.code, orange.code);
+    assert_ne!(v.lab.program.values, orange.values);
+    v.click("Undo");
+    assert_eq!(v.lab.program, fighter);
+    v.click("Undo");
+    assert_eq!(v.lab.program, orange);
+    v.click("Redo");
+    assert_eq!(v.lab.program, fighter);
+}

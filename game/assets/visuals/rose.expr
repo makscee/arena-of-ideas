@@ -1,1 +1,1 @@
-Druids(Repeat(Rotate(Outline(Square(1.13), 1.0), Index * 0.1 * sin(Time)), 7))
+Color(Repeat(Rotate(Outline(Square(1.13), 1.0), Index * 0.1 * sin(Time)), 7), UnitColor)

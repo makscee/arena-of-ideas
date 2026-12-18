@@ -22,7 +22,7 @@ the battle. Copy any expression you want to keep before quitting.
    numeric literal. Undo returns to earlier drafts. An unfinished expression
    leaves the last successful drawing on screen.
 
-### Rose from 2024
+### Rose and Fighter from 2024
 
 Click **Rose** to load [the editable expression](game/assets/visuals/rose.expr)
 on the selected side. Undo restores the previous draft. Pause and seek to
@@ -33,8 +33,19 @@ turns 0.6 radians. Drag the 0.1 in the angle to change the spread, or the
 The source is the 2024 `assets/ron/heroes/rose.unit.ron` representation.
 `Square(1.13)` uses its full side length in contact radii. `Outline` uses
 the original line thickness and zero-padding clip from `sdf_shape.wgsl`.
-`Druids` applies the house color from `assets/ron/houses/druids.house.ron`
-(#EF6C00). `Rotate` takes radians and `Time` supplies playhead seconds.
+`Rotate` takes radians and `Time` supplies playhead seconds.
+
+Click **Fighter** to load [its expression](game/assets/visuals/fighter.expr).
+The seven squares follow the offsets from `assets/ron/heroes/fighter.unit.ron`.
+The two coordinates expand the original unit vector into cosine and sine.
+Dividing by 0.28 converts contact radii to Translate units.
+
+`Color(shape, UnitColor)` reads the current owner's color. Hover over
+`UnitColor` to see its hex value. Copy Rose's text, load Fighter, select
+all and paste. The squares now rotate in Fighter's Warriors color (#B86125).
+Undo twice to restore Rose with her Druids color (#EF6C00). These values
+come from `assets/ron/houses/warriors.house.ron` and `druids.house.ron`.
+Clear and Example reset the owner to the selected side's default unit.
 
 ### Keyboard walkthrough
 
