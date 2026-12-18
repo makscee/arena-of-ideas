@@ -154,7 +154,7 @@ we lose. A possible edge case belongs in a playtest before it becomes a rule.
 1. **The front pair strikes first.** Both hits use the same snapshot. Apply
    both losses, determine deaths and collect events before any ability fires.
    No Battle Start or Before Strike, even on selected strikes.
-2. **After Strike means Survive Strike.** This is the only strike trigger.
+2. **After Strike** requires survival. This is the only strike trigger.
    A fighter that dies still deals its blow but earns no After Strike reaction.
    A separate death reaction is possible. There is no interchangeable
    version that also fires on the fatal blow.
@@ -209,14 +209,37 @@ after fusion. Use positions from the triggering event, before gaps close.
 - Test multiple targets in one wave. Ordering several summons at the same
   position and handling recursive summons remain open.
 
-### Units, fusion and the run
+### Component balance
 
-Fusion is central. Give each unfused hero a job in some team or matchup.
-Watch for a single best selector or trigger that reduces heroes to spare
-parts. The opening shop should suggest a plan and leave room for unexpected
-interactions mid-run. How much identity survives fusion, tier restrictions
-and the role of player creation remain open. Check price, shop timing and
-duplicate availability before adding tier rules.
+**Direction agreed December 18, 2026** ([games#101](https://github.com/makscee/games/issues/101)).
+Review the pool together. Keep simple heroes. Give each unfused hero a job
+in some team or matchup, and keep reasons to welcome a common late in a run.
+
+- Keep triggers situational at every tier. Use short names such as
+  **After Strike** and explain survival once in the rules. Rarity cannot
+  excuse a trigger that strictly covers another.
+- Allow some direct upgrades in target coverage or effect strength at higher
+  tiers. Consider how hard they are to obtain and fuse. Check whether a
+  player still has a reason to choose the alternatives once they own both.
+- Compare trigger frequency, target coverage and precision, effect strength
+  and scaling, and the body’s power and health. Check the combinations that
+  fusion makes possible as well as the original heroes.
+
+**Historical example** (1.8.2, `aaa319acf`). At level one Vixen applied
+2 Weakness to two random enemies and Hag applied 1 to all enemies. The
+original fusion could pair Hag’s reach with Vixen’s stronger effect by
+combining their triggers. A tradeoff visible on two separate heroes can
+disappear when their parts are recombined.
+
+**Open** — which upgrades to offer, their tiers, costs, and how fusion
+carries strength and identity forward. Check price, shop timing and duplicate
+availability before adding tier restrictions. The example commits neither
+hero nor the old fusion formula to the rebuild.
+
+### The run
+
+Fusion is central. The opening shop should suggest a plan and leave room
+for unexpected interactions mid-run. The role of player creation remains open.
 
 - One growing tower per season. Save the final board, reset the tower and
   change the pool between seasons. A mature run should take 30–60 minutes.
