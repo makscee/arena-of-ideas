@@ -83,6 +83,14 @@ impl Trigger {
             Self::StatusReceived => "Status source",
         }
     }
+
+    /// True if allowed in Tier 1 (`DESIGN.md` Tier 1 pool: AfterStrike, Death, AllyDeath, EnemyDeath).
+    pub const fn is_tier1_allowed(self) -> bool {
+        matches!(
+            self,
+            Self::AfterStrike | Self::Death | Self::AllyDeath | Self::EnemyDeath
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
@@ -118,6 +126,19 @@ impl Target {
             Self::RandomEnemy => ("Random Enemy", false),
         }
     }
+
+    /// True if allowed in Tier 1 (`DESIGN.md` Tier 1 pool: single-target non-stat selectors only).
+    pub const fn is_tier1_allowed(self) -> bool {
+        matches!(
+            self,
+            Self::Owner
+                | Self::TriggerTarget
+                | Self::Caster
+                | Self::FrontAlly
+                | Self::FrontEnemy
+                | Self::RandomEnemy
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
@@ -139,6 +160,21 @@ impl Effect {
     /// True when the effect can target a fallen unit's position (e.g. replacement summons).
     pub const fn allows_dead_target(self) -> bool {
         matches!(self, Self::Summon { .. })
+    }
+
+    /// True if allowed in Tier 1 (`DESIGN.md` Tier 1 pool: no summons or Tier 2+ effects).
+    pub const fn is_tier1_allowed(self) -> bool {
+        matches!(
+            self,
+            Self::Strength(_)
+                | Self::Vitality(_)
+                | Self::Weakness(_)
+                | Self::Expose(_)
+                | Self::Amnesia(_)
+                | Self::Decay(_)
+                | Self::MagicMissile(_)
+                | Self::Shield(_)
+        )
     }
 
     pub const fn is_status_add(self) -> bool {
@@ -202,6 +238,31 @@ impl Hero {
     pub fn to_fused(&self) -> FusedUnit {
         FusedUnit::from_hero(self)
     }
+
+    /// Minimum legal tier permitted by `DESIGN.md` component constraints.
+    /// Tier 1 permits only Tier-1 triggers, single-target non-stat selectors, and non-summon Tier-1 effects.
+    pub fn min_legal_tier(&self) -> u8 {
+        if self.trigger.is_tier1_allowed()
+            && self.target.is_tier1_allowed()
+            && self.effect.is_tier1_allowed()
+        {
+            1
+        } else {
+            2
+        }
+    }
+}
+
+/// Optional stat/tier override for one hero in a `HeroPool` (used by `arena_sim`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct HeroOverride {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<u8>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -343,19 +404,73 @@ impl HeroPool {
 
     /// Produce a derived pool with stat overrides (used by balance simulations).
     pub fn with_stat_overrides(&self, overrides: &[(String, Creature)]) -> Result<Self, String> {
+        let converted: Vec<HeroOverride> = overrides
+            .iter()
+            .map(|(name, stats)| HeroOverride {
+                name: name.clone(),
+                power: Some(stats.power),
+                health: Some(stats.health),
+                tier: None,
+            })
+            .collect();
+        self.with_overrides(&converted)
+    }
+
+    /// Produce a derived pool with stat and/or tier overrides (used by balance simulations).
+    pub fn with_overrides(&self, overrides: &[HeroOverride]) -> Result<Self, String> {
         let mut next = self.clone();
-        for (name, stats) in overrides {
-            if stats.health == 0 {
-                return Err(format!("override for '{name}' must have health >= 1"));
-            }
+        for ov in overrides {
             let hero = next
                 .heroes
                 .iter_mut()
-                .find(|h| h.name == *name)
-                .ok_or_else(|| format!("override references unknown hero '{name}'"))?;
-            hero.stats = *stats;
+                .find(|h| h.name == ov.name)
+                .ok_or_else(|| format!("override references unknown hero '{}'", ov.name))?;
+            if let Some(power) = ov.power {
+                hero.stats.power = power;
+            }
+            if let Some(health) = ov.health {
+                if health == 0 {
+                    return Err(format!("override for '{}' must have health >= 1", ov.name));
+                }
+                hero.stats.health = health;
+            }
+            if let Some(tier) = ov.tier {
+                if !(1..=5).contains(&tier) {
+                    return Err(format!(
+                        "override for '{}' has invalid tier {} (expected 1..=5)",
+                        ov.name, tier
+                    ));
+                }
+                hero.tier = tier;
+            }
         }
         Ok(next)
+    }
+
+    /// Construct a validated pool directly from an in-memory hero list.
+    pub fn from_heroes(heroes: Vec<Hero>) -> Result<Self, String> {
+        if heroes.is_empty() {
+            return Err("heroes data cannot be empty".into());
+        }
+        let mut seen = HashSet::with_capacity(heroes.len());
+        for hero in &heroes {
+            if hero.name.trim().is_empty() {
+                return Err("hero name cannot be empty".into());
+            }
+            if !seen.insert(hero.name.clone()) {
+                return Err(format!("duplicate hero '{}'", hero.name));
+            }
+            if !(1..=5).contains(&hero.tier) {
+                return Err(format!(
+                    "hero '{}' has invalid tier {} (expected 1..=5)",
+                    hero.name, hero.tier
+                ));
+            }
+            if hero.stats.health == 0 {
+                return Err(format!("hero '{}' must have health >= 1", hero.name));
+            }
+        }
+        Ok(Self { heroes })
     }
 }
 
@@ -641,7 +756,7 @@ fn collect(
     roster: &duel::Teams,
     board: &Board,
     events: &WaveEvents,
-    choose: &mut impl FnMut(usize) -> usize,
+    choose: &mut impl FnMut(usize, usize) -> usize,
 ) -> Vec<Reaction> {
     let mut reactions = Vec::new();
     for (side, team) in roster.iter().enumerate() {
@@ -661,8 +776,16 @@ fn collect(
 
             let mut fire = |subject: Slot, caster: Option<Slot>| {
                 for &target_sel in &ability.targets {
-                    let resolved =
-                        resolve_target(board, side, owner, target_sel, subject, caster, choose);
+                    let mut side_choose = |count: usize| choose(side, count);
+                    let resolved = resolve_target(
+                        board,
+                        side,
+                        owner,
+                        target_sel,
+                        subject,
+                        caster,
+                        &mut side_choose,
+                    );
                     for &effect in &ability.effects {
                         for &target in &resolved {
                             if effect.allows_dead_target() || board.is_alive(target) {
@@ -981,7 +1104,7 @@ pub fn opening_wave(
     let (_, events) = contact(&mut board, [0, 0]);
     (
         [board[0][0].stats(), board[1][0].stats()],
-        collect(&roster, &board, &events, &mut choose),
+        collect(&roster, &board, &events, &mut |_, count| choose(count)),
     )
 }
 
@@ -990,13 +1113,39 @@ pub fn simulate_lineups(teams: &duel::Teams, seed: u32) -> Vec<Round> {
     simulate(teams, [teams[0].len(), teams[1].len()], seed)
 }
 
+/// Paired-seat simulation entry point with independent per-side RNG streams so swapping
+/// `([A, B], [s0, s1])` with `([B, A], [s1, s0])` tests exact 0% seat-swap symmetry even
+/// when both sides resolve `Target::RandomEnemy` in the same wave.
+pub fn simulate_lineups_with_side_seeds(teams: &duel::Teams, seeds: [u32; 2]) -> Vec<Round> {
+    simulate_with_side_seeds(teams, [teams[0].len(), teams[1].len()], seeds)
+}
+
+/// Produce an immutable playback record using independent per-side RNG streams.
+pub fn simulate_with_side_seeds(
+    teams: &duel::Teams,
+    counts: [usize; 2],
+    mut seeds: [u32; 2],
+) -> Vec<Round> {
+    simulate_with_chooser(teams, counts, move |side, count| {
+        seeds[side] = seeds[side].wrapping_mul(1664525).wrapping_add(1013904223);
+        ((u64::from(seeds[side]) * count as u64) >> 32) as usize
+    })
+}
+
 /// Produce an immutable playback record. Only active slots enter `board`; combat summons
 /// append new stable slot IDs while inserting in front of their target in `board.order`.
 pub fn simulate(teams: &duel::Teams, counts: [usize; 2], mut seed: u32) -> Vec<Round> {
-    let mut choose = |count: usize| {
+    simulate_with_chooser(teams, counts, move |_side, count| {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         ((u64::from(seed) * count as u64) >> 32) as usize
-    };
+    })
+}
+
+fn simulate_with_chooser(
+    teams: &duel::Teams,
+    counts: [usize; 2],
+    mut choose: impl FnMut(usize, usize) -> usize,
+) -> Vec<Round> {
     let (mut board, mut roster) = initial_state(teams, counts);
     let mut rounds = Vec::new();
     while let [Some(left), Some(right)] = [0, 1].map(|s| board.living(s).next()) {
