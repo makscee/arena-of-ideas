@@ -1288,10 +1288,12 @@ def verify_against_heroes_json(audit: dict[str, Any]) -> None:
     by_name = {h["name"]: h for h in audit["heroes"]}
     for rec in current["heroes"]:
         name = rec["name"]
-        assert name in by_name, f"Tier 1 hero {name} missing from audit"
+        assert name in by_name, f"Ported hero {name} missing from audit"
         ah = by_name[name]
-        assert ah["approved_tier1"], f"Tier 1 hero {name} not marked approved_tier1"
-        assert ah["bucket"] in ("A", "B"), f"Tier 1 hero {name} in Bucket C"
+        if rec["tier"] == 1:
+            assert ah["approved_tier1"], f"Tier 1 hero {name} not marked approved_tier1"
+        assert ah["bucket"] in ("A", "B"), f"Ported hero {name} in Bucket C"
+        assert rec["tier"] >= ah["min_tier"], f"{name} tier {rec['tier']} < min_tier {ah['min_tier']}"
         assert ah["rebuild"]["trigger"] == rec["trigger"], f"{name} trigger mismatch"
         assert ah["rebuild"]["target"] == rec["target"], f"{name} target mismatch"
         eff_key, eff_val = next(iter(rec["effect"].items()))
