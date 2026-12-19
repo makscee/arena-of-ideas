@@ -37,7 +37,7 @@ impl Controls {
     const SEEK: f32 = 24.;
 
     pub fn new(stage: Vec2) -> Self {
-        let tools_y = if stage.x < 545. {
+        let tools_y = if stage.x < 602. {
             Self::MARGIN + Self::BUTTON + 5.
         } else {
             Self::MARGIN
@@ -192,6 +192,7 @@ impl FuseDraft {
 
 #[derive(Resource, Default)]
 pub struct Sandbox {
+    pub enter_run: bool,
     pub edit: bool,
     pub fuse: FuseDraft,
     hidden: bool,
@@ -231,6 +232,9 @@ fn stepper(ui: &mut Ui, value: &mut u16, color: Color32) {
 }
 
 pub fn ability(hero: &FusedUnit) -> String {
+    if hero.primary_base() == "Ghost" {
+        return "Turn End · Self · +1/+1".into();
+    }
     hero.ability_summary()
 }
 
@@ -615,6 +619,7 @@ impl Sandbox {
                                 audio.stop_all();
                             }
                         }
+                        self.enter_run |= button(ui, "Run", 50., false);
                     });
                 });
             egui::Area::new("tools".into())

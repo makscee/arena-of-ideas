@@ -658,6 +658,7 @@ pub fn overlay(
     mut contexts: EguiContexts,
     mut lab: ResMut<crate::Lab>,
     mut sandbox: ResMut<Sandbox>,
+    mut session: ResMut<crate::run_ui::Session>,
     mut lineup: ResMut<Lineup>,
     mut duel: ResMut<Duel>,
     mut tuning: ResMut<StrikeTuning>,
@@ -674,14 +675,27 @@ pub fn overlay(
         audio.unlock();
     }
 
-    sandbox.controls(
-        ctx,
-        &mut duel,
-        &mut tuning,
-        &mut lineup.0,
-        &mut audio,
-        &mut lab,
-    );
+    if session.active() {
+        if session.ui(ctx, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio) {
+            return Ok(());
+        }
+    } else {
+        sandbox.controls(
+            ctx,
+            &mut duel,
+            &mut tuning,
+            &mut lineup.0,
+            &mut audio,
+            &mut lab,
+        );
+        if std::mem::take(&mut sandbox.enter_run) {
+            sandbox.edit = false;
+            tuning.open = false;
+            audio.stop_all();
+            session.enter(&mut duel, &mut lineup, &mut tuning);
+            return Ok(());
+        }
+    }
     if lab.open {
         return Ok(());
     }

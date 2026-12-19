@@ -1665,6 +1665,12 @@ fn simulate_with_chooser(
     mut choose: impl FnMut(usize, usize) -> usize,
 ) -> Vec<Round> {
     let (mut board, mut roster) = initial_state(teams, counts);
+    let ghosts = (0..2)
+        .flat_map(|side| board.living(side))
+        .filter(|&Slot(s, i)| {
+            roster[s][i].hero.as_ref().is_some_and(|u| u.primary_base() == "Ghost")
+        })
+        .collect::<Vec<_>>();
     let mut rounds = Vec::new();
     while let [Some(left), Some(right)] = [0, 1].map(|s| board.living(s).next()) {
         let turn = rounds.len() + 1;
@@ -1683,6 +1689,28 @@ fn simulate_with_chooser(
             &mut wave_overflow,
             &mut choose,
         );
+
+        // A starter Ghost's turn-end stat change is not a selectable trigger.
+        // Record a turn-end wave (before Turn 21+ fatigue, matching 2024 `aaa319acf`)
+        // so playback sees the same reserve stats.
+        let mut growth = Vec::new();
+        for &owner @ Slot(side, index) in &ghosts {
+            if board.is_alive(owner) {
+                let unit = &mut board.units[side][index];
+                unit.base_power += 1;
+                unit.base_health += 1;
+                growth.push(Reaction { owner, target: owner, effect: Effect::Growth(1) });
+            }
+        }
+        if !growth.is_empty() {
+            waves.push(Wave {
+                reactions: growth,
+                after: board.clone(),
+                shared_kill: false,
+                summoned: vec![],
+                fatigue_level: None,
+            });
+        }
 
         // Faithful 2024 end-of-turn fatigue (`aaa319acf:src/plugins/battle.rs:216`):
         // for `turn > FATIGUE_START` (Turn 21+), if both sides still have living units,

@@ -418,6 +418,10 @@ impl Duel {
         frac * tl.total
     }
 
+    pub fn result(&self) -> Option<arena::run::ResultKind> {
+        self.rounds.last().filter(|_| self.settled).map(arena::run::ResultKind::from_round)
+    }
+
     pub fn running(&self, _tuning: &StrikeTuning) -> bool {
         self.timeline.is_some() && !self.settled
     }
