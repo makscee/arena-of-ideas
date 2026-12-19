@@ -259,9 +259,14 @@ fn map_cue(cue: TimelineCue) -> Cue {
     match cue {
         TimelineCue::Windup => Cue::Windup,
         TimelineCue::Impact { survived } => Cue::Impact { survived },
+        TimelineCue::Absorb => Cue::Absorb,
+        TimelineCue::RemoteAttack => Cue::RemoteAttack,
+        TimelineCue::FaceHit => Cue::FaceHit,
         TimelineCue::Pain => Cue::Pain,
+        TimelineCue::Buff => Cue::Buff,
         TimelineCue::StatusAdd => Cue::Status,
         TimelineCue::StatusRemove => Cue::StatusRemove,
+        TimelineCue::Merge => Cue::Merge,
         TimelineCue::Death { double } => Cue::Death { double },
         TimelineCue::Survive => Cue::Survive,
         TimelineCue::StepUp => Cue::StepUp,
@@ -701,6 +706,23 @@ impl Duel {
         self.rounds.get(r_idx).map_or(0, |r| r.front[side])
     }
 
+    /// Peak simultaneous visible counts per side across the compiled battle
+    /// (expands smoothly beyond 5 when combat summons enter the lineup).
+    pub fn display_counts(&self, fallback: [usize; 2], tuning: &StrikeTuning) -> [usize; 2] {
+        self.effective_timeline(tuning).map_or(fallback, |tl| {
+            [
+                tl.max_counts[0].max(fallback[0]),
+                tl.max_counts[1].max(fallback[1]),
+            ]
+        })
+    }
+
+    /// Total stable slot IDs on a side (initial units plus any combat summons).
+    pub fn slot_count(&self, side: usize, fallback: usize, tuning: &StrikeTuning) -> usize {
+        self.effective_timeline(tuning)
+            .map_or(fallback, |tl| tl.total_slots[side].max(fallback))
+    }
+
     #[cfg(test)]
     pub fn state(&self, side: usize, index: usize, tuning: &StrikeTuning) -> Option<tier_one::State> {
         let tl = self.effective_timeline(tuning)?;
@@ -730,10 +752,14 @@ impl Duel {
     }
 
     fn label(&self, Slot(s, i): Slot) -> String {
-        let name = self.teams[s]
-            .get(i)
-            .and_then(|u| u.hero.as_ref())
-            .map_or_else(|| "Plain".to_string(), |h| h.name());
+        let name = if i >= self.counts[s] && self.timeline.is_some() {
+            "Summon".to_string()
+        } else {
+            self.teams[s]
+                .get(i)
+                .and_then(|u| u.hero.as_ref())
+                .map_or_else(|| "Plain".to_string(), |h| h.name())
+        };
         format!("{}{} {name}", ["L", "R"][s], i + 1)
     }
 

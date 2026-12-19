@@ -22,7 +22,7 @@ use bevy::{
 const CURVE_SHADER: Handle<Shader> =
     bevy::asset::uuid_handle!("9f5c24a8-19e7-4b64-a311-50e1c67b2024");
 
-const MAX_CURVES: usize = 24;
+const MAX_CURVES: usize = 48;
 const SEGMENTS: usize = 32;
 
 pub struct BattleVfxPlugin;
@@ -121,8 +121,17 @@ fn write_ribbon_mesh(
     if delta.length_squared() < 1.0 {
         return false;
     }
-    let lift = Vec2::new(0.0, arch * radius);
     let fallback_dir = delta.normalize_or(Vec2::X);
+    // Horizontal (desktop) beams arch upward (+Y); steep vertical/diagonal (stacked phone)
+    // beams bow perpendicular to the shot line so twin multi-effect arcs separate cleanly.
+    let verticality = (delta.y.abs() / delta.length().max(1.0)).clamp(0.0, 1.0);
+    let perp = {
+        let n = Vec2::new(-fallback_dir.y, fallback_dir.x);
+        // Keep a consistent bow direction (prefer upward/outward) so parallel lanes stay ordered.
+        if n.x < 0.0 { -n } else { n }
+    };
+    let bow_dir = Vec2::Y.lerp(perp, ((verticality - 0.35) / 0.45).clamp(0.0, 1.0)).normalize_or(Vec2::Y);
+    let lift = bow_dir * (arch * radius);
 
     let mut positions: Vec<[f32; 3]> = Vec::with_capacity((SEGMENTS + 1) * 2);
     let mut uvs: Vec<[f32; 2]> = Vec::with_capacity((SEGMENTS + 1) * 2);
@@ -190,7 +199,8 @@ fn sync_curves(
 
     let size = window.size();
     let stage = Field::stage_size(size, tuning.open || sandbox.edit);
-    let field = Field::new(stage, &lineup);
+    let display = Lineup(duel.display_counts(lineup.0, &tuning));
+    let field = Field::new(stage, &display);
     let active: Vec<ActiveCurve> = duel.active_curves(&tuning);
 
     if active.is_empty() {
@@ -229,9 +239,9 @@ fn sync_curves(
         let from = screen_to_world(from_screen, size);
         let to = screen_to_world(to_screen, size);
 
-        // On stacked phone layouts, reduce arch slightly so curves stay neatly inside the stage.
+        // On stacked phone layouts, reduce arch slightly while keeping multi-effect fan-out readable.
         let arch = if field.is_stacked() {
-            curve.arch * 0.55
+            curve.arch * 0.65
         } else {
             curve.arch
         };

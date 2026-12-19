@@ -4,7 +4,7 @@
 //! clean dimming over dissolved units.
 use super::*;
 use arena::{
-    director::{COLOR_AMNESIA, COLOR_DAMAGE, TextLook, text_srgb},
+    director::{COLOR_AMNESIA, COLOR_DAMAGE, COLOR_SUMMON, TextLook, text_srgb},
     tier_one::Slot,
     timeline::{ActiveText, TextKind},
 };
@@ -74,6 +74,7 @@ fn build_job(kind: &TextKind, base_size: f32, alpha: f32) -> LayoutJob {
             name,
             delta,
             total,
+            count,
             color,
         } => {
             format_span(name, regular.clone(), rgb(text_srgb(*color)), alpha, &mut job);
@@ -85,6 +86,15 @@ fn build_job(kind: &TextKind, base_size: f32, alpha: f32) -> LayoutJob {
                 alpha,
                 &mut job,
             );
+            if *count > 1 {
+                format_span(
+                    &format!(" ×{count}"),
+                    small.clone(),
+                    rgb(text_srgb(*color)),
+                    alpha * 0.92,
+                    &mut job,
+                );
+            }
             if *total > 0 && (*delta < 0 || *total != *delta as u16) {
                 format_span(
                     &format!(" ({total})"),
@@ -109,6 +119,22 @@ fn build_job(kind: &TextKind, base_size: f32, alpha: f32) -> LayoutJob {
                 " · clear".into()
             };
             format_span(&suffix, small, MUTED_TEXT, alpha * 0.85, &mut job);
+        }
+        TextKind::Summon { power, health } => {
+            format_span(
+                "Summon ",
+                regular,
+                rgb(text_srgb(COLOR_SUMMON)),
+                alpha,
+                &mut job,
+            );
+            format_span(
+                &format!("{power}/{health}"),
+                small,
+                BRIGHT_TEXT,
+                alpha,
+                &mut job,
+            );
         }
     }
     job
@@ -135,7 +161,7 @@ fn draw_columns(
     }
     let radius = field.radius();
     let seek_top = Controls::new(stage).seek_top;
-    let base_size = (radius * look.font_scale).clamp(11.5, 17.5);
+    let base_size = (radius * look.font_scale).clamp(10.0, 17.5);
 
     // Group by unit slot so each unit owns a stable rising column (newest at bottom,
     // older entries gently pushed upward just like 2024 `text_column.rs`), sorted left-to-right.
@@ -148,9 +174,22 @@ fn draw_columns(
         }
     }
     by_slot.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
+    let kind_priority = |k: &TextKind| -> u8 {
+        match k {
+            TextKind::Damage { .. } => 0,
+            TextKind::Summon { .. } => 1,
+            TextKind::StatusDelta { .. } | TextKind::AmnesiaClear { .. } => 2,
+            TextKind::UseAbility { .. } => 3,
+        }
+    };
     for (_, _, _, items) in &mut by_slot {
-        // Newest first (smallest age closest to unit; older lines stack outward).
-        items.sort_by(|a, b| a.age.total_cmp(&b.age));
+        // Newest first (smallest age closest to unit; older lines stack outward),
+        // with deterministic priority when multiple fused effects land together.
+        items.sort_by(|a, b| {
+            a.age
+                .total_cmp(&b.age)
+                .then_with(|| kind_priority(&a.kind).cmp(&kind_priority(&b.kind)))
+        });
     }
 
     // Interleave row by row across columns (just like 2024 `text_column.rs`) so
@@ -234,7 +273,8 @@ pub(super) fn paint(
     if field.is_stacked() {
         let r = field.radius();
         for side in 0..2 {
-            for slot in 0..field.counts[side] {
+            let total = duel.slot_count(side, field.counts[side], tuning);
+            for slot in 0..total {
                 let sample = duel.unit_sample(side, slot, field.counts, tuning);
                 if sample.visible {
                     let p = field.slot_anchor(Slot(side, slot), duel, tuning);

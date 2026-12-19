@@ -248,9 +248,14 @@ pub struct Beat {
 pub enum TimelineCue {
     Windup,
     Impact { survived: bool },
+    Absorb,
+    RemoteAttack,
+    FaceHit,
     Pain,
+    Buff,
     StatusAdd,
     StatusRemove,
+    Merge,
     Death { double: bool },
     Survive,
     StepUp,
@@ -274,6 +279,11 @@ pub struct ScheduledCurve {
     pub launch_t: f32,
     pub impact_t: f32,
     pub end_t: f32,
+    /// Per-lane arch offset (in contact radii) so simultaneous multi-effect beams
+    /// between the same pair fan out into distinct parallel arcs instead of overlapping.
+    pub arch_offset: f32,
+    /// Subtle thickness scale when multiple beams share one pair in the same wave.
+    pub width_scale: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -298,7 +308,7 @@ pub struct ActiveCurve {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum TextKind {
     UseAbility {
-        name: &'static str,
+        name: String,
         color: [u8; 3],
     },
     Damage {
@@ -308,10 +318,15 @@ pub enum TextKind {
         name: &'static str,
         delta: i32,
         total: u16,
+        count: u16,
         color: [u8; 3],
     },
     AmnesiaClear {
         stripped: u16,
+    },
+    Summon {
+        power: u16,
+        health: u16,
     },
 }
 
@@ -328,6 +343,14 @@ pub struct ActiveText {
     pub spawn_t: f32,
     pub age: f32,
     pub kind: TextKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct UnitSpawn {
+    slot: Slot,
+    spawn_t: f32,
+    spawn_end: f32,
+    rank: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -436,6 +459,10 @@ pub struct StrikeImpactSample {
 #[derive(Clone, Debug)]
 pub struct BattleTimeline {
     pub counts: [usize; 2],
+    /// Peak simultaneous visible units per side across the entire battle (may exceed 5 with summons).
+    pub max_counts: [usize; 2],
+    /// Total stable slot IDs per side (initial units + combat summons).
+    pub total_slots: [usize; 2],
     pub total: f32,
     pub strike: StrikeSpec,
     pub cfg: BattleConfig,
@@ -444,6 +471,7 @@ pub struct BattleTimeline {
     pub texts: Vec<ScheduledText>,
     pub cues: Vec<(f32, TimelineCue)>,
     strikes: Vec<StrikeWindow>,
+    spawns: Vec<UnitSpawn>,
     deaths: Vec<UnitDeath>,
     slides: Vec<RankSlide>,
     pains: Vec<UnitPulse>,
@@ -524,6 +552,7 @@ impl BattleTimeline {
         let mut texts = Vec::new();
         let mut cues = Vec::new();
         let mut strikes = Vec::new();
+        let mut spawns: Vec<UnitSpawn> = Vec::new();
         let mut deaths: Vec<UnitDeath> = Vec::new();
         let mut slides: Vec<RankSlide> = Vec::new();
         let mut pains = Vec::new();
@@ -531,6 +560,8 @@ impl BattleTimeline {
         let mut casts = Vec::new();
         let mut punches = Vec::new();
         let mut boards = Vec::new();
+        let mut max_counts = counts;
+        let mut total_slots = counts;
 
         let initial_board = rounds
             .first()
@@ -616,6 +647,14 @@ impl BattleTimeline {
             if strike.is_2024() && round.outcome.damage != [0, 0] {
                 cues.push((contact_t, TimelineCue::Pain));
             }
+            let strike_absorbed = (0..2).any(|s| {
+                let id = round.front[s];
+                round.before[s][id].status.shield > round.struck[s][id].status.shield
+            });
+            if strike_absorbed {
+                // Slight offset keeps insert_main.ogg's attack transient completely clean.
+                cues.push((contact_t + 0.04, TimelineCue::Absorb));
+            }
 
             for side in 0..2 {
                 let target = Slot(side, round.front[side]);
@@ -646,6 +685,8 @@ impl BattleTimeline {
                             launch_t: contact_t,
                             impact_t: contact_t,
                             end_t: contact_t + cfg.curves.damage_duration,
+                            arch_offset: 0.0,
+                            width_scale: 1.0,
                         });
                         pains.push(UnitPulse {
                             slot: target,
@@ -889,6 +930,11 @@ impl BattleTimeline {
                     ensure_slot_vecs(&mut dissolved, &wave.after, false);
                     ensure_slot_vecs(&mut fatal_at, &wave.after, None);
                     ensure_slot_vecs(&mut current_ranks, &wave.after, None);
+                    for side in 0..2 {
+                        total_slots[side] = total_slots[side].max(wave.after[side].len());
+                        let living_n = wave.after.living(side).count();
+                        max_counts[side] = max_counts[side].max(living_n);
+                    }
                     boards.push(BoardTransition {
                         t: impact_t,
                         round: r_idx,
@@ -897,39 +943,66 @@ impl BattleTimeline {
                     });
 
                     // Schedule cast cues, curves, self-buffs, and impact reactions.
+                    let mut any_remote_attack = false;
+                    let mut any_face_hit = false;
+                    let mut any_absorb = false;
                     let mut any_pain = false;
-                    let mut any_status_add = false;
+                    let mut any_buff = false;
+                    let mut any_debuff = false;
                     let mut any_status_remove = false;
+                    let mut any_summon = false;
                     let mut missile_targets_emitted = Vec::new();
                     let mut amnesia_targets_emitted = Vec::new();
-                    let mut announced: Vec<(Slot, &'static str)> = Vec::new();
+
+                    // Group cast announcements per owner so multi-effect fused units
+                    // emit one crisp label (`use Strength + Vitality` or `use Weakness ×2`).
+                    let mut owner_casts: Vec<(Slot, Vec<(&'static str, u16, [u8; 3])>)> =
+                        Vec::new();
+                    // Collect status deltas per `(target, effect_name)` so duplicate triggers
+                    // combine into one clean line with explicit hit count (`Weakness +4 ×2 (6)`).
+                    let mut status_deltas: Vec<(Slot, &'static str, i32, u16, u16, [u8; 3])> =
+                        Vec::new();
+                    // Track per-slot buff ring stagger so simultaneous multi-buffs stay distinct.
+                    let mut buff_ring_count: Vec<(Slot, usize)> = Vec::new();
+                    let mut next_buff_delay = |slot: Slot| -> f32 {
+                        if let Some((_, count)) =
+                            buff_ring_count.iter_mut().find(|(s, _)| *s == slot)
+                        {
+                            let idx = *count;
+                            *count += 1;
+                            (idx as f32 * 0.16).min(0.32)
+                        } else {
+                            buff_ring_count.push((slot, 1));
+                            0.0
+                        }
+                    };
+                    let mut wave_curves: Vec<ScheduledCurve> = Vec::new();
 
                     for r in &wave.reactions {
                         let color = effect_srgb(r.effect);
                         let (eff_name, n) = r.effect.parts();
 
-                        // Cast announcement & subtle cast pulse on caster (deduped if identical)
-                        if !announced.contains(&(r.owner, eff_name)) {
-                            announced.push((r.owner, eff_name));
-                            texts.push(ScheduledText {
-                                slot: r.owner,
-                                spawn_t: cast_start,
-                                kind: TextKind::UseAbility {
-                                    name: eff_name,
-                                    color,
-                                },
-                            });
-                            casts.push(UnitPulse {
-                                slot: r.owner,
-                                start_t: cast_start,
-                                end_t: impact_t,
-                                color,
-                            });
+                        if let Some((_, list)) =
+                            owner_casts.iter_mut().find(|(owner, _)| *owner == r.owner)
+                        {
+                            if let Some((_, count, _)) =
+                                list.iter_mut().find(|(name, _, _)| *name == eff_name)
+                            {
+                                *count += 1;
+                            } else {
+                                list.push((eff_name, 1, color));
+                            }
+                        } else {
+                            owner_casts.push((r.owner, vec![(eff_name, 1, color)]));
                         }
 
                         let is_missile = matches!(r.effect, Effect::MagicMissile(_));
                         let is_amnesia = matches!(r.effect, Effect::Amnesia(_));
                         let is_summon = matches!(r.effect, Effect::Summon { .. });
+
+                        if is_missile {
+                            any_remote_attack = true;
+                        }
 
                         if r.owner != r.target {
                             let tail_wipe = if is_missile {
@@ -937,7 +1010,7 @@ impl BattleTimeline {
                             } else {
                                 cfg.curves.status_tail_wipe
                             };
-                            curves.push(ScheduledCurve {
+                            wave_curves.push(ScheduledCurve {
                                 round: r_idx,
                                 wave: Some(w_idx),
                                 style: if is_missile {
@@ -951,13 +1024,16 @@ impl BattleTimeline {
                                 launch_t: flight_start,
                                 impact_t,
                                 end_t: impact_t + tail_wipe,
+                                arch_offset: 0.0,
+                                width_scale: 1.0,
                             });
                         } else {
                             // Self-buff / self-cast plays expanding 2024 pleasure-style ring!
+                            let delay = next_buff_delay(r.target);
                             buffs.push(UnitPulse {
                                 slot: r.target,
-                                start_t: flight_start,
-                                end_t: flight_start + cfg.units.buff_duration,
+                                start_t: flight_start + delay,
+                                end_t: flight_start + delay + cfg.units.buff_duration,
                                 color,
                             });
                         }
@@ -966,6 +1042,11 @@ impl BattleTimeline {
                         if is_missile {
                             if !missile_targets_emitted.contains(&r.target) {
                                 missile_targets_emitted.push(r.target);
+                                let prev_shield = prev_board[r.target.0][r.target.1].status.shield;
+                                let after_shield = wave.after[r.target.0][r.target.1].status.shield;
+                                if prev_shield > after_shield {
+                                    any_absorb = true;
+                                }
                                 let actual_dmg = round.wave_damage(w_idx, r.target);
                                 texts.push(ScheduledText {
                                     slot: r.target,
@@ -979,7 +1060,7 @@ impl BattleTimeline {
                                     is_hp: true,
                                 });
                                 if actual_dmg > 0 {
-                                    any_pain = true;
+                                    any_face_hit = true;
                                     pains.push(UnitPulse {
                                         slot: r.target,
                                         start_t: impact_t,
@@ -1017,6 +1098,7 @@ impl BattleTimeline {
                                                 name: sname,
                                                 delta: -(diff as i32),
                                                 total: new_v,
+                                                count: 1,
                                                 color: scol,
                                             },
                                         });
@@ -1029,25 +1111,35 @@ impl BattleTimeline {
                                         kind: TextKind::AmnesiaClear { stripped: 0 },
                                     });
                                 }
+                                let delay = next_buff_delay(r.target);
                                 buffs.push(UnitPulse {
                                     slot: r.target,
-                                    start_t: impact_t,
-                                    end_t: impact_t + cfg.units.buff_duration * 0.85,
+                                    start_t: impact_t + delay,
+                                    end_t: impact_t + delay + cfg.units.buff_duration * 0.85,
                                     color: COLOR_AMNESIA,
                                 });
                             }
                         } else if is_summon {
-                            any_status_add = true;
+                            any_summon = true;
                             if r.owner != r.target {
+                                let delay = next_buff_delay(r.target);
                                 buffs.push(UnitPulse {
                                     slot: r.target,
-                                    start_t: impact_t,
-                                    end_t: impact_t + cfg.units.buff_duration * 0.85,
+                                    start_t: impact_t + delay,
+                                    end_t: impact_t + delay + cfg.units.buff_duration * 0.85,
                                     color,
                                 });
                             }
                         } else {
-                            any_status_add = true;
+                            let is_positive = matches!(
+                                r.effect,
+                                Effect::Strength(_) | Effect::Vitality(_) | Effect::Shield(_)
+                            );
+                            if is_positive {
+                                any_buff = true;
+                            } else {
+                                any_debuff = true;
+                            }
                             let new_st = wave.after[r.target.0][r.target.1].status;
                             let total = match r.effect {
                                 Effect::Strength(_) => new_st.strength,
@@ -1058,21 +1150,22 @@ impl BattleTimeline {
                                 Effect::Expose(_) => new_st.expose,
                                 _ => 0,
                             };
-                            texts.push(ScheduledText {
-                                slot: r.target,
-                                spawn_t: impact_t,
-                                kind: TextKind::StatusDelta {
-                                    name: eff_name,
-                                    delta: n as i32,
-                                    total,
-                                    color,
-                                },
-                            });
+                            if let Some(entry) = status_deltas
+                                .iter_mut()
+                                .find(|(s, name, _, _, _, _)| *s == r.target && *name == eff_name)
+                            {
+                                entry.2 += n as i32;
+                                entry.3 = total;
+                                entry.4 += 1;
+                            } else {
+                                status_deltas.push((r.target, eff_name, n as i32, total, 1, color));
+                            }
                             if r.owner != r.target {
+                                let delay = next_buff_delay(r.target);
                                 buffs.push(UnitPulse {
                                     slot: r.target,
-                                    start_t: impact_t,
-                                    end_t: impact_t + cfg.units.buff_duration * 0.85,
+                                    start_t: impact_t + delay,
+                                    end_t: impact_t + delay + cfg.units.buff_duration * 0.85,
                                     color,
                                 });
                             }
@@ -1104,14 +1197,162 @@ impl BattleTimeline {
                         }
                     }
 
+                    // Emit consolidated cast announcements + cast rim glow per caster.
+                    for (owner, list) in owner_casts {
+                        let label = list
+                            .iter()
+                            .map(|(name, count, _)| {
+                                if *count > 1 {
+                                    format!("{name} ×{count}")
+                                } else {
+                                    (*name).to_string()
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" + ");
+                        let color = list[0].2;
+                        texts.push(ScheduledText {
+                            slot: owner,
+                            spawn_t: cast_start,
+                            kind: TextKind::UseAbility { name: label, color },
+                        });
+                        casts.push(UnitPulse {
+                            slot: owner,
+                            start_t: cast_start,
+                            end_t: impact_t,
+                            color,
+                        });
+                    }
+
+                    // Emit consolidated status deltas per target/status.
+                    for (slot, name, delta, total, count, color) in status_deltas {
+                        texts.push(ScheduledText {
+                            slot,
+                            spawn_t: impact_t,
+                            kind: TextKind::StatusDelta {
+                                name,
+                                delta,
+                                total,
+                                count,
+                                color,
+                            },
+                        });
+                    }
+
+                    // Fan out simultaneous wave curves sharing the same unordered endpoint pair
+                    // so multi-effect and opposing beams arch cleanly without colliding.
+                    let mut pair_groups: Vec<((Slot, Slot), Vec<usize>)> = Vec::new();
+                    for (idx, sc) in wave_curves.iter().enumerate() {
+                        let key = if sc.from <= sc.to {
+                            (sc.from, sc.to)
+                        } else {
+                            (sc.to, sc.from)
+                        };
+                        if let Some((_, indices)) =
+                            pair_groups.iter_mut().find(|(k, _)| *k == key)
+                        {
+                            indices.push(idx);
+                        } else {
+                            pair_groups.push((key, vec![idx]));
+                        }
+                    }
+                    for (_, indices) in pair_groups {
+                        let k = indices.len();
+                        if k > 1 {
+                            let width_scale = (1.0 - 0.08 * (k.min(4) - 1) as f32).max(0.72);
+                            for (lane, idx) in indices.into_iter().enumerate() {
+                                let spread = lane as f32 - 0.5 * (k - 1) as f32;
+                                wave_curves[idx].arch_offset = spread * 0.68;
+                                wave_curves[idx].width_scale = width_scale;
+                            }
+                        }
+                    }
+                    curves.extend(wave_curves);
+
+                    // Schedule combat summon pop-ins and smooth rank shifts for displaced allies!
+                    if !wave.summoned.is_empty() {
+                        let next_ranks = living_ranks(&wave.after);
+                        let shift_end = impact_t + 0.24_f32.min(cfg.wave.impact_hold);
+                        for sum in &wave.summoned {
+                            let rank = next_ranks[sum.slot.0]
+                                .get(sum.slot.1)
+                                .copied()
+                                .flatten()
+                                .unwrap_or(0) as f32;
+                            spawns.push(UnitSpawn {
+                                slot: sum.slot,
+                                spawn_t: impact_t,
+                                spawn_end: shift_end,
+                                rank,
+                            });
+                            let st = sum.unit.stats;
+                            texts.push(ScheduledText {
+                                slot: sum.slot,
+                                spawn_t: impact_t,
+                                kind: TextKind::Summon {
+                                    power: st.power,
+                                    health: st.health,
+                                },
+                            });
+                            buffs.push(UnitPulse {
+                                slot: sum.slot,
+                                start_t: impact_t,
+                                end_t: impact_t + cfg.units.buff_duration,
+                                color: crate::director::COLOR_SUMMON,
+                            });
+                        }
+                        for side in 0..2 {
+                            for (slot_id, &next_r) in next_ranks[side].iter().enumerate() {
+                                let was_summoned = wave
+                                    .summoned
+                                    .iter()
+                                    .any(|s| s.slot == Slot(side, slot_id));
+                                if was_summoned {
+                                    current_ranks[side][slot_id] = next_r;
+                                    continue;
+                                }
+                                if let (Some(from_r), Some(to_r)) = (
+                                    current_ranks[side].get(slot_id).copied().flatten(),
+                                    next_r,
+                                ) && from_r != to_r
+                                {
+                                    slides.push(RankSlide {
+                                        slot: Slot(side, slot_id),
+                                        start_t: impact_t,
+                                        end_t: shift_end,
+                                        from_rank: from_r as f32,
+                                        to_rank: to_r as f32,
+                                        hop: false,
+                                    });
+                                    current_ranks[side][slot_id] = Some(to_r);
+                                }
+                            }
+                        }
+                    }
+
+                    if any_remote_attack {
+                        cues.push((flight_start, TimelineCue::RemoteAttack));
+                    }
+                    if any_absorb {
+                        cues.push((impact_t, TimelineCue::Absorb));
+                    }
+                    if any_face_hit {
+                        cues.push((impact_t, TimelineCue::FaceHit));
+                    }
                     if any_pain {
                         cues.push((impact_t, TimelineCue::Pain));
                     }
-                    if any_status_add {
+                    if any_buff {
+                        cues.push((impact_t, TimelineCue::Buff));
+                    }
+                    if any_debuff {
                         cues.push((impact_t, TimelineCue::StatusAdd));
                     }
                     if any_status_remove {
                         cues.push((impact_t, TimelineCue::StatusRemove));
+                    }
+                    if any_summon {
+                        cues.push((impact_t, TimelineCue::Merge));
                     }
 
                     // Mark any units newly killed in this wave.
@@ -1231,7 +1472,7 @@ impl BattleTimeline {
                     &mut beats,
                     r_idx,
                     BeatKind::Interval,
-                    format!("R{} → R{}", r_idx + 1, r_idx + 2),
+                    format!("R{} -> R{}", r_idx + 1, r_idx + 2),
                     cursor,
                     next_t,
                     0.50,
@@ -1245,6 +1486,8 @@ impl BattleTimeline {
 
         Self {
             counts,
+            max_counts,
+            total_slots,
             total: cursor,
             strike,
             cfg,
@@ -1253,6 +1496,7 @@ impl BattleTimeline {
             texts,
             cues,
             strikes,
+            spawns,
             deaths,
             slides,
             pains,
@@ -1394,8 +1638,40 @@ impl BattleTimeline {
         let facing = if side == 0 { 1.0 } else { -1.0 };
         let w = self.strike.weight.clamp(0.3, 2.2);
 
+        // 0. Check summon spawn record (summoned units stay hidden before spawn_t and pop in cleanly).
+        let spawn = self.spawns.iter().find(|sp| sp.slot == slot).copied();
+        if let Some(sp) = spawn
+            && t < sp.spawn_t - 1e-6
+        {
+            return UnitSample {
+                slot,
+                visible: false,
+                alive: false,
+                rank: sp.rank,
+                front_distance: None,
+                hop: 0.0,
+                scale: 0.0,
+                stretch: [1.0, 1.0],
+                rotation: 0.0,
+                lunge_trail: 0.0,
+                flash: 0.0,
+                pain_flash: 0.0,
+                buff_ring: 0.0,
+                cast_glow: 0.0,
+                accent_color: [255, 255, 255],
+                dissolve: 0.0,
+                survive_pulse: 0.0,
+                alpha: 0.0,
+                stat_alpha: 0.0,
+                hp_punch: 0.0,
+                pwr_punch: 0.0,
+                jitter_y: 0.0,
+                state,
+            };
+        }
+
         // 1. Base rank + smooth rank slide
-        let mut rank = slot_idx as f32;
+        let mut rank = spawn.map_or(slot_idx as f32, |sp| sp.rank);
         let mut hop = 0.0_f32;
         for slide in &self.slides {
             if slide.slot != slot {
@@ -1458,6 +1734,15 @@ impl BattleTimeline {
         let mut stat_alpha = 1.0_f32;
         let mut jitter_y = 0.0_f32;
         let mut visible = true;
+
+        if let Some(sp) = spawn
+            && t < sp.spawn_end
+        {
+            let u = ((t - sp.spawn_t) / (sp.spawn_end - sp.spawn_t).max(0.001)).clamp(0.0, 1.0);
+            scale *= 0.20 + 0.80 * Ease::BackOut.sample(u);
+            alpha *= Ease::QuadOut.sample(u);
+            stat_alpha *= Ease::QuadOut.sample(u);
+        }
 
         // 3. Active strike window if this unit is the front striker in the current round
         for sw in &self.strikes {
@@ -1677,7 +1962,7 @@ impl BattleTimeline {
                 }
                 CurveStyle::Missile | CurveStyle::Status => {
                     let is_missile = sc.style == CurveStyle::Missile;
-                    let (arch, base_w, core_ratio, aa, core_aa) = if is_missile {
+                    let (base_arch, base_w, core_ratio, aa, core_aa) = if is_missile {
                         (
                             c.missile_arch,
                             c.missile_thickness,
@@ -1694,6 +1979,8 @@ impl BattleTimeline {
                             c.status_core_aa,
                         )
                     };
+                    let arch = (base_arch + sc.arch_offset).max(0.28);
+                    let scaled_w = base_w * sc.width_scale;
                     if t < sc.impact_t {
                         // Flight phase: head races from caster -> target!
                         let f = ((t - sc.launch_t) / (sc.impact_t - sc.launch_t).max(0.001))
@@ -1709,10 +1996,10 @@ impl BattleTimeline {
                             arch,
                             tail_u,
                             head_u,
-                            width: base_w * 3.6 * swell,
+                            width: scaled_w * 3.6 * swell,
                             alpha: 0.96,
                             aa,
-                            core_width: base_w * 3.6 * core_ratio * swell,
+                            core_width: scaled_w * 3.6 * core_ratio * swell,
                             core_alpha: 0.95,
                             core_aa,
                         });
@@ -1735,10 +2022,10 @@ impl BattleTimeline {
                             arch,
                             tail_u,
                             head_u: 1.0,
-                            width: base_w * 3.6 * fade,
+                            width: scaled_w * 3.6 * fade,
                             alpha: 0.92 * fade.sqrt(),
                             aa,
-                            core_width: base_w * 3.6 * core_ratio * (0.8 + 0.4 * fade),
+                            core_width: scaled_w * 3.6 * core_ratio * (0.8 + 0.4 * fade),
                             core_alpha,
                             core_aa,
                         });
@@ -1955,6 +2242,74 @@ impl BattleTimeline {
             }
         }
 
+        // 7. Simultaneous multi-effect beams sharing the same endpoint pair must fan out
+        //    into distinct arches so twin reactions never collapse onto one curve.
+        for beat in &self.beats {
+            if matches!(beat.kind, BeatKind::WaveFlight { .. }) {
+                let active = self.sample_curves(beat.focus);
+                for i in 0..active.len() {
+                    for j in (i + 1)..active.len() {
+                        let a = active[i];
+                        let b = active[j];
+                        let same_pair =
+                            (a.from == b.from && a.to == b.to) || (a.from == b.to && a.to == b.from);
+                        if same_pair && (a.arch - b.arch).abs() < 0.25 {
+                            errors.push(format!(
+                                "Overlapping multi-effect curves on {:?}<->{:?} during '{}' (arch {:.2} vs {:.2})",
+                                a.from, a.to, beat.label, a.arch, b.arch
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        // 8. Combat summons must have explicit spawn tracks and expand `max_counts` / `total_slots`.
+        for round in rounds {
+            for wave in &round.waves {
+                for side in 0..2 {
+                    let living_n = wave.after.living(side).count();
+                    if self.max_counts[side] < living_n {
+                        errors.push(format!(
+                            "Side {side} peak living count {living_n} exceeds timeline max_counts {}",
+                            self.max_counts[side]
+                        ));
+                    }
+                    if self.total_slots[side] < wave.after[side].len() {
+                        errors.push(format!(
+                            "Side {side} board len {} exceeds timeline total_slots {}",
+                            wave.after[side].len(),
+                            self.total_slots[side]
+                        ));
+                    }
+                }
+                for sum in &wave.summoned {
+                    match self.spawns.iter().find(|sp| sp.slot == sum.slot) {
+                        None => errors.push(format!(
+                            "Summoned unit {:?} missing UnitSpawn track",
+                            sum.slot
+                        )),
+                        Some(sp) => {
+                            let before = self.sample_unit(sum.slot.0, sum.slot.1, (sp.spawn_t - 0.02).max(0.0));
+                            if sp.spawn_t > 0.02 && before.visible {
+                                errors.push(format!(
+                                    "Summoned unit {:?} visible before spawn_t {:.3}s",
+                                    sum.slot, sp.spawn_t
+                                ));
+                            }
+                            let at = self.sample_unit(sum.slot.0, sum.slot.1, sp.spawn_t + 0.02);
+                            if !at.visible {
+                                errors.push(format!(
+                                    "Summoned unit {:?} invisible right after spawn_t {:.3}s",
+                                    sum.slot, sp.spawn_t
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         errors
     }
 }
@@ -2078,5 +2433,107 @@ mod tests {
                 .any(|(_, c)| *c == TimelineCue::StatusRemove),
             "Amnesia must emit StatusRemove cue"
         );
+    }
+
+    #[test]
+    fn fusion_multi_effect_beams_fan_out_and_shields_emit_absorb_cue() {
+        let preset = crate::director::PRESETS[6]; // Fusion preset
+        let teams = preset.teams();
+        let counts = preset.counts();
+        let rounds = simulate(&teams, counts, preset.seed);
+        let tl = BattleTimeline::compile(
+            &teams,
+            counts,
+            &rounds,
+            StrikeSpec::default(),
+            BattleConfig::default(),
+        );
+        let errs = tl.check_invariants(&rounds);
+        assert!(errs.is_empty(), "fusion invariants failed: {errs:#?}");
+
+        // Wave 0 flight has Syren+Cursed (L2) firing 2 Weakness curves at Fighter+Prepper (R1)
+        // and they MUST have distinct arches!
+        let w0_flight = tl
+            .beats
+            .iter()
+            .find(|b| b.round == 0 && b.kind == BeatKind::WaveFlight { wave: 0 })
+            .unwrap();
+        let twin: Vec<ActiveCurve> = tl
+            .sample_curves(w0_flight.focus)
+            .into_iter()
+            .filter(|c| c.from == Slot(0, 1) && c.to == Slot(1, 0))
+            .collect();
+        assert_eq!(twin.len(), 2, "expected twin Weakness beams from Syren+Cursed");
+        assert!(
+            (twin[0].arch - twin[1].arch).abs() >= 0.50,
+            "twin beams must fan out cleanly: {:?}",
+            twin
+        );
+
+        // Shields preset triggers Shield absorption -> Absorb cue!
+        let shields = crate::director::PRESETS[2];
+        let s_teams = shields.teams();
+        let s_counts = shields.counts();
+        let s_rounds = simulate(&s_teams, s_counts, shields.seed);
+        let s_tl = BattleTimeline::compile(
+            &s_teams,
+            s_counts,
+            &s_rounds,
+            StrikeSpec::default(),
+            BattleConfig::default(),
+        );
+        assert!(
+            s_tl.cues.iter().any(|(_, c)| *c == TimelineCue::Absorb),
+            "Shield damage absorption must emit TimelineCue::Absorb"
+        );
+    }
+
+    #[test]
+    fn combat_summons_expand_beyond_five_with_spawn_tracks_and_merge_cue() {
+        use crate::duel::{Creature, Unit};
+        use crate::fusion::FusedUnit;
+        let summoner = FusedUnit::custom(
+            "Summoner",
+            Creature {
+                power: 2,
+                health: 5,
+            },
+            vec![Trigger::AfterStrike],
+            vec![Target::Owner, Target::FrontAlly],
+            vec![Effect::Summon {
+                power: 2,
+                health: 2,
+            }],
+        );
+        let teams: Teams = [
+            vec![
+                Unit::from_fused(0, summoner),
+                Unit::from_hero(1, hero("Fighter")),
+                Unit::from_hero(2, hero("Apostate")),
+                Unit::from_hero(3, hero("Syren")),
+                Unit::from_hero(4, hero("Prepper")),
+            ],
+            vec![
+                Unit::from_hero(0, hero("Hypnotist")),
+                Unit::from_hero(1, hero("Sensor")),
+                Unit::from_hero(2, hero("Apostate")),
+                Unit::from_hero(3, hero("Caster")),
+                Unit::from_hero(4, hero("Prepper")),
+            ],
+        ];
+        let counts = [5, 5];
+        let rounds = simulate(&teams, counts, 0);
+        let tl = BattleTimeline::compile(
+            &teams,
+            counts,
+            &rounds,
+            StrikeSpec::default(),
+            BattleConfig::default(),
+        );
+        let errs = tl.check_invariants(&rounds);
+        assert!(errs.is_empty(), "summon-7v5 invariants failed: {errs:#?}");
+        assert!(tl.max_counts[0] >= 7, "Left should grow to 7 units: {:?}", tl.max_counts);
+        assert!(tl.total_slots[0] >= 7);
+        assert!(tl.cues.iter().any(|(_, c)| *c == TimelineCue::Merge));
     }
 }
