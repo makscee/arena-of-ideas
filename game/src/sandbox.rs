@@ -265,11 +265,40 @@ fn combined_axis_tag(choice: FusionChoice) -> &'static str {
     }
 }
 
+fn tier_filter_bar(ui: &mut Ui, id_salt: &str) -> Option<u8> {
+    let mem_id = ui.make_persistent_id((id_salt, "tier_filter"));
+    let mut filter: Option<u8> = ui.ctx().data_mut(|d| d.get_temp(mem_id).unwrap_or(None));
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.;
+        for (label, value) in [
+            ("All", None),
+            ("T1", Some(1)),
+            ("T2", Some(2)),
+            ("T3", Some(3)),
+            ("T4", Some(4)),
+            ("T5", Some(5)),
+        ] {
+            let selected = filter == value;
+            if ui
+                .add_sized(
+                    [31., 22.],
+                    Button::new(RichText::new(label).size(11.)).selected(selected),
+                )
+                .clicked()
+            {
+                filter = value;
+            }
+        }
+    });
+    ui.ctx().data_mut(|d| d.insert_temp(mem_id, filter));
+    filter
+}
+
 fn fuse_parent_picker(ui: &mut Ui, id_salt: &str, selected_name: &mut String, width: f32) {
     let pool = tier_one::HeroPool::default_pool();
     let label = pool.get(selected_name).map_or_else(
         || selected_name.clone(),
-        |h| format!("{} {}/{}", h.name, h.stats.power, h.stats.health),
+        |h| format!("T{} {} {}/{}", h.tier, h.name, h.stats.power, h.stats.health),
     );
     let resp = ui.add_sized(
         [width, 28.],
@@ -277,27 +306,42 @@ fn fuse_parent_picker(ui: &mut Ui, id_salt: &str, selected_name: &mut String, wi
     );
     egui::Popup::menu(&resp)
         .id(ui.make_persistent_id(id_salt))
-        .width(236.)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .width(248.)
         .show(|ui| {
-            ui.vertical(|ui| {
-                for hero in tier_one::roster() {
-                    let fused = hero.to_fused();
-                    let text = format!(
-                        "{}   {}/{}\n{}",
-                        hero.name,
-                        hero.stats.power,
-                        hero.stats.health,
-                        ability(&fused)
-                    );
-                    if ui
-                        .selectable_label(*selected_name == hero.name, RichText::new(text).size(11.))
-                        .clicked()
-                    {
-                        *selected_name = hero.name.clone();
-                        ui.close();
-                    }
-                }
-            });
+            let tier_filter = tier_filter_bar(ui, id_salt);
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .id_salt((id_salt, "scroll"))
+                .max_height(280.)
+                .show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        for hero in tier_one::roster() {
+                            if tier_filter.is_some_and(|t| hero.tier != t) {
+                                continue;
+                            }
+                            let fused = hero.to_fused();
+                            let text = format!(
+                                "T{} {}   {}/{}\n{}",
+                                hero.tier,
+                                hero.name,
+                                hero.stats.power,
+                                hero.stats.health,
+                                ability(&fused)
+                            );
+                            if ui
+                                .selectable_label(
+                                    *selected_name == hero.name,
+                                    RichText::new(text).size(11.),
+                                )
+                                .clicked()
+                            {
+                                *selected_name = hero.name.clone();
+                                ui.close();
+                            }
+                        }
+                    });
+                });
         });
 }
 
@@ -378,14 +422,14 @@ fn battle_picker(ui: &mut Ui, current: Option<usize>, width: f32) -> Option<usiz
             }
         });
     });
-    response.on_hover_text("Choose teams · keys 1–7 or left and right arrows");
+    response.on_hover_text("Choose teams · keys 1-0 or left and right arrows");
     if button(ui, ">", arrow, false) {
         selected = Some(adjacent(current, true));
     }
     selected
 }
 
-fn picker(ui: &mut Ui, unit: &mut crate::duel::Unit, form: usize) {
+fn picker(ui: &mut Ui, id_salt: &str, unit: &mut crate::duel::Unit, form: usize) {
     let label = unit
         .hero
         .as_ref()
@@ -397,39 +441,55 @@ fn picker(ui: &mut Ui, unit: &mut crate::duel::Unit, form: usize) {
         [60., 26.],
         Button::new(RichText::new(label).size(11.)).truncate(),
     );
-    egui::Popup::menu(&response).width(232.).show(|ui| {
-        ui.vertical(|ui| {
-            if ui
-                .selectable_label(unit.hero.is_none(), "Plain · no ability")
-                .clicked()
-            {
-                unit.hero = None;
-                ui.close();
-            }
-            for hero in tier_one::roster() {
-                let fused = hero.to_fused();
-                let text = format!(
-                    "{}   {}/{}\n{}",
-                    hero.name,
-                    hero.stats.power,
-                    hero.stats.health,
-                    ability(&fused)
-                );
-                let selected = unit
-                    .hero
-                    .as_ref()
-                    .is_some_and(|u| u.is_single_base() && u.primary_base() == hero.name);
-                if ui
-                    .selectable_label(selected, RichText::new(text).size(11.))
-                    .clicked()
-                {
-                    unit.hero = Some(fused);
-                    unit.stats = hero.stats;
-                    ui.close();
-                }
-            }
+    egui::Popup::menu(&response)
+        .id(ui.make_persistent_id(id_salt))
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .width(248.)
+        .show(|ui| {
+            let tier_filter = tier_filter_bar(ui, id_salt);
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .id_salt((id_salt, "scroll"))
+                .max_height(280.)
+                .show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        if tier_filter.is_none()
+                            && ui
+                                .selectable_label(unit.hero.is_none(), "Plain · no ability")
+                                .clicked()
+                        {
+                            unit.hero = None;
+                            ui.close();
+                        }
+                        for hero in tier_one::roster() {
+                            if tier_filter.is_some_and(|t| hero.tier != t) {
+                                continue;
+                            }
+                            let fused = hero.to_fused();
+                            let text = format!(
+                                "T{} {}   {}/{}\n{}",
+                                hero.tier,
+                                hero.name,
+                                hero.stats.power,
+                                hero.stats.health,
+                                ability(&fused)
+                            );
+                            let selected = unit
+                                .hero
+                                .as_ref()
+                                .is_some_and(|u| u.is_single_base() && u.primary_base() == hero.name);
+                            if ui
+                                .selectable_label(selected, RichText::new(text).size(11.))
+                                .clicked()
+                            {
+                                unit.hero = Some(fused);
+                                unit.stats = hero.stats;
+                                ui.close();
+                            }
+                        }
+                    });
+                });
         });
-    });
     response.on_hover_text(
         unit.hero
             .as_ref()
@@ -516,7 +576,7 @@ impl Sandbox {
             } else if keys(ArrowLeft) {
                 Some(adjacent(current, false))
             } else {
-                [Num1, Num2, Num3, Num4, Num5, Num6, Num7]
+                [Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9, Num0]
                     .into_iter()
                     .position(keys)
             };
@@ -855,7 +915,8 @@ impl Sandbox {
                             } else {
                                 unit.art
                             };
-                            picker(ui, unit, form);
+                            let picker_id = format!("hero_picker_{side}_{rank}");
+                            picker(ui, &picker_id, unit, form);
                             stepper(ui, &mut unit.stats.power, POWER);
                             ui.add_space(4.);
                             stepper(ui, &mut unit.stats.health, HEALTH);
@@ -1236,12 +1297,14 @@ mod tests {
         assert_eq!(Setup::decode(&code), Some(setup));
         assert!(Setup::decode(&code.replace("Cursed", "Unknown")).is_none());
         for hero in tier_one::roster() {
-            assert!(
-                d.teams
-                    .iter()
-                    .flatten()
-                    .any(|u| u.hero.as_ref().is_some_and(|h| h.primary_base() == hero.name))
-            );
+            if hero.tier == 1 {
+                assert!(
+                    d.teams
+                        .iter()
+                        .flatten()
+                        .any(|u| u.hero.as_ref().is_some_and(|h| h.primary_base() == hero.name))
+                );
+            }
             assert!(crate::lab::visual_index(hero.visual_name()).is_some());
         }
         // Fused-unit preset also round-trips cleanly without accepting arbitrary ability overrides.
@@ -1429,8 +1492,18 @@ mod tests {
     #[test]
     fn named_battles_demonstrate_their_interactions() {
         use tier_one::Effect::*;
-        let [all, duel, shields, missiles, back_line, amnesia, fusion] =
-            PRESETS.map(|b| tier_one::simulate(&b.teams(), b.counts(), b.seed));
+        let [
+            all,
+            duel,
+            shields,
+            missiles,
+            back_line,
+            amnesia,
+            fusion,
+            summons,
+            multi_target,
+            tier2_fusions,
+        ] = PRESETS.map(|b| tier_one::simulate(&b.teams(), b.counts(), b.seed));
         assert_eq!(all[0].waves.len(), 2);
         assert_eq!(duel[0].after()[0][0].status.strength, 1);
         assert_eq!(duel[0].after()[0][0].status.expose, 1);
@@ -1453,6 +1526,33 @@ mod tests {
         assert_eq!(fusion[0].waves[0].after[1][0].status.weakness, 6);
         assert_eq!(fusion[0].waves[0].after[1][0].status.strength, 1);
         assert_eq!(fusion[0].waves[0].after[1][0].status.vitality, 1);
+        // Summons preset: Victim dies and summons Guardian Angel, triggering AllySummon/EnemySummon waves.
+        assert!(
+            summons
+                .iter()
+                .flat_map(|r| &r.waves)
+                .any(|w| !w.summoned.is_empty()),
+            "summons preset must create combat summons"
+        );
+        // Multi-target preset: exercises Thorns, TwoRandomEnemies, AllEnemies/AllAllies/AllUnits, StatusReceived.
+        assert!(
+            multi_target
+                .iter()
+                .flat_map(|r| &r.waves)
+                .flat_map(|w| &w.reactions)
+                .any(|rx| matches!(rx.effect, Thorns(_) | Mend(_) | Blessing(_))),
+            "multi-target preset must fire Tier 2+ multi-target/status reactions"
+        );
+        // Tier 2+ fused chains preset: fires fused Tier 2+ reactions and terminates cleanly.
+        assert!(!tier2_fusions.last().unwrap().stalled);
+        assert!(
+            tier2_fusions
+                .iter()
+                .flat_map(|r| &r.waves)
+                .flat_map(|w| &w.reactions)
+                .any(|rx| matches!(rx.effect, Growth(_) | Charge(_) | Petrify(_) | SummonGuardianAngel(_))),
+            "tier2-fusions preset must fire Tier 2+ fused effects"
+        );
     }
 
     #[test]

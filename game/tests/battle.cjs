@@ -102,13 +102,21 @@ async function battle(browser) {
   assert.equal(preset.teams[0][0].hero, 'Cursed');
   assert.equal(preset.teams[1][0].hero, 'Hypnotist');
   await click(707, 117); // Pick a different front
-  await click(726, 163); // Fighter
+  await click(726, 204); // T1 Fighter (below tier filter bar + Plain)
   await click(892, 42); // Reroll
   await click(830, 508);
   const changed = JSON.parse(await copyCode(558));
   assert.equal(changed.teams[0][0].hero, 'Fighter');
   assert.deepEqual(changed.teams[0][0].stats, { power: 2, health: 5 });
   assert.notEqual(changed.seed, preset.seed);
+  // Browse Tier 2 in the hero picker and pick a Tier 2 hero (Bat 4/2).
+  await click(707, 117); // Reopen L1 hero picker
+  await click(776, 148); // T2 filter tab
+  await click(726, 184); // First T2 hero (Bat 4/2)
+  await click(830, 508);
+  const t2Changed = JSON.parse(await copyCode(558));
+  assert.equal(t2Changed.teams[0][0].hero, 'Bat');
+  assert.deepEqual(t2Changed.teams[0][0].stats, { power: 4, health: 2 });
   await click(808, 18); // Restore the opening chain
   await click(878, 20);
   await click(482, 571);
@@ -131,11 +139,11 @@ async function battle(browser) {
   await switchBattle(() => click(408, 570)); // Next, from 5v5 into Duel
   await switchBattle(() => click(251, 570)); // Previous
   await click(330, 570); // Open the battle menu
-  await switchBattle(() => click(305, 475)); // Shields
+  await switchBattle(() => click(305, 395)); // Shields
   await switchBattle(() => page.keyboard.press('1'));
-  await switchBattle(() => page.keyboard.press('ArrowLeft')); // Wrap to Amnesia
+  await switchBattle(() => page.keyboard.press('ArrowLeft')); // Wrap to Tier 2+ fuse
   await switchBattle(() => page.keyboard.press('ArrowRight'));
-  for (const key of ['2', '3', '4', '6', '1', '5']) {
+  for (const key of ['2', '3', '4', '6', '7', '8', '9', '0', '1', '5']) {
     await switchBattle(() => page.keyboard.press(key));
   }
   await click(220, 26); // Inspect Back line
@@ -146,7 +154,7 @@ async function battle(browser) {
   assert.equal(backLine.teams[1][1].hero, 'Caster');
   assert.ok(backLine.teams.flat().every(u => u.hero));
   assert.deepEqual(errors, []);
-  console.log('All six battles, previous and next, shortcuts and reserve heroes passed.');
+  console.log('All ten battles (incl. Tier 2+ presets), tier picker, shortcuts and reserve heroes passed.');
 
   // Exercise Fuse UI mode inside Edit: open Fuse, place a fused unit, and fight live.
   await click(926, 20); // Fuse toggle button in Edit header

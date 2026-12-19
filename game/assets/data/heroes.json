@@ -9,7 +9,9 @@
       "health": 5,
       "trigger": "AfterStrike",
       "target": "Owner",
-      "effect": { "Strength": 1 }
+      "effect": {
+        "Strength": 1
+      }
     },
     {
       "name": "Prepper",
@@ -19,7 +21,9 @@
       "health": 2,
       "trigger": "EnemyDeath",
       "target": "Owner",
-      "effect": { "Vitality": 1 }
+      "effect": {
+        "Vitality": 1
+      }
     },
     {
       "name": "Syren",
@@ -29,7 +33,9 @@
       "health": 3,
       "trigger": "AllyDeath",
       "target": "FrontEnemy",
-      "effect": { "Weakness": 1 }
+      "effect": {
+        "Weakness": 1
+      }
     },
     {
       "name": "Sensor",
@@ -39,7 +45,9 @@
       "health": 4,
       "trigger": "AfterStrike",
       "target": "TriggerTarget",
-      "effect": { "Expose": 1 }
+      "effect": {
+        "Expose": 1
+      }
     },
     {
       "name": "Hypnotist",
@@ -49,17 +57,21 @@
       "health": 4,
       "trigger": "AfterStrike",
       "target": "TriggerTarget",
-      "effect": { "Amnesia": 1 }
+      "effect": {
+        "Amnesia": 1
+      }
     },
     {
       "name": "Rot",
       "tier": 1,
-      "house": "DeathKnights",
+      "house": "Death Knights",
       "power": 1,
       "health": 5,
       "trigger": "AfterStrike",
       "target": "RandomEnemy",
-      "effect": { "Decay": 1 }
+      "effect": {
+        "Decay": 1
+      }
     },
     {
       "name": "Caster",
@@ -69,7 +81,9 @@
       "health": 1,
       "trigger": "AllyDeath",
       "target": "Caster",
-      "effect": { "MagicMissile": 2 }
+      "effect": {
+        "MagicMissile": 2
+      }
     },
     {
       "name": "Apostate",
@@ -79,7 +93,9 @@
       "health": 3,
       "trigger": "AllyDeath",
       "target": "FrontAlly",
-      "effect": { "Shield": 1 }
+      "effect": {
+        "Shield": 1
+      }
     },
     {
       "name": "Cursed",
@@ -89,7 +105,369 @@
       "health": 3,
       "trigger": "Death",
       "target": "Caster",
-      "effect": { "Weakness": 2 }
+      "effect": {
+        "Weakness": 2
+      }
+    },
+    {
+      "name": "Bat",
+      "tier": 2,
+      "house": "Vampires",
+      "power": 4,
+      "health": 2,
+      "trigger": "AllyDeath",
+      "target": "Caster",
+      "effect": {
+        "Siphon": 1
+      }
+    },
+    {
+      "name": "Fodder",
+      "tier": 2,
+      "house": "Warriors",
+      "power": 3,
+      "health": 4,
+      "trigger": "AfterStrike",
+      "target": "RandomAlly",
+      "effect": {
+        "Strength": 2
+      }
+    },
+    {
+      "name": "Gaffer",
+      "tier": 2,
+      "house": "Mages",
+      "power": 3,
+      "health": 4,
+      "trigger": "EnemySummon",
+      "target": "TriggerTarget",
+      "effect": {
+        "MagicMissile": 2
+      }
+    },
+    {
+      "name": "Hand",
+      "tier": 2,
+      "house": "Alchemists",
+      "power": 3,
+      "health": 4,
+      "trigger": "AfterStrike",
+      "target": "TriggerTarget",
+      "effect": {
+        "Petrify": 1
+      }
+    },
+    {
+      "name": "Pleader",
+      "tier": 2,
+      "house": "Holy",
+      "power": 4,
+      "health": 3,
+      "trigger": "AfterStrike",
+      "target": "Owner",
+      "effect": {
+        "Blessing": 1
+      }
+    },
+    {
+      "name": "Redirector",
+      "tier": 2,
+      "house": "Meta",
+      "power": 4,
+      "health": 3,
+      "trigger": "AllyDeath",
+      "target": "Caster",
+      "effect": {
+        "Amnesia": 1
+      }
+    },
+    {
+      "name": "Victim",
+      "tier": 2,
+      "house": "Paladins",
+      "power": 1,
+      "health": 5,
+      "trigger": "Death",
+      "target": "Owner",
+      "effect": {
+        "SummonGuardianAngel": 1
+      }
+    },
+    {
+      "name": "Whistleblower",
+      "tier": 2,
+      "house": "Rogues",
+      "power": 4,
+      "health": 3,
+      "trigger": "AllyDeath",
+      "target": "Caster",
+      "effect": {
+        "Expose": 2
+      }
+    },
+    {
+      "name": "Absolver",
+      "tier": 3,
+      "house": "Holy",
+      "power": 3,
+      "health": 4,
+      "trigger": "StatusReceived",
+      "target": "Owner",
+      "effect": {
+        "Blessing": 2
+      }
+    },
+    {
+      "name": "Custodian",
+      "tier": 3,
+      "house": "Paladins",
+      "power": 4,
+      "health": 4,
+      "trigger": "AllySummon",
+      "target": "TriggerTarget",
+      "effect": {
+        "Shield": 3
+      }
+    },
+    {
+      "name": "Ganger",
+      "tier": 3,
+      "house": "Mages",
+      "power": 4,
+      "health": 3,
+      "trigger": "EnemySummon",
+      "target": "Caster",
+      "effect": {
+        "MagicMissile": 2
+      }
+    },
+    {
+      "name": "Passer",
+      "tier": 3,
+      "house": "Mages",
+      "power": 4,
+      "health": 3,
+      "trigger": "StatusReceived",
+      "target": "Caster",
+      "effect": {
+        "MagicMissile": 3
+      }
+    },
+    {
+      "name": "Pediatrician",
+      "tier": 3,
+      "house": "Medics",
+      "power": 4,
+      "health": 4,
+      "trigger": "AllySummon",
+      "target": "TriggerTarget",
+      "effect": {
+        "Vitality": 3
+      }
+    },
+    {
+      "name": "Rogue_Bat",
+      "tier": 3,
+      "house": "Rogues",
+      "power": 4,
+      "health": 4,
+      "trigger": "AllyDeath",
+      "target": "Caster",
+      "effect": {
+        "Rob": 1
+      }
+    },
+    {
+      "name": "Taser",
+      "tier": 3,
+      "house": "Robots",
+      "power": 3,
+      "health": 5,
+      "trigger": "AfterStrike",
+      "target": "Owner",
+      "effect": {
+        "Charge": 1
+      }
+    },
+    {
+      "name": "Trickster",
+      "tier": 3,
+      "house": "Rogues",
+      "power": 4,
+      "health": 4,
+      "trigger": "AfterStrike",
+      "target": "TriggerTarget",
+      "effect": {
+        "Rob": 1
+      }
+    },
+    {
+      "name": "Alchemic_Bat",
+      "tier": 4,
+      "house": "Alchemists",
+      "power": 6,
+      "health": 3,
+      "trigger": "AllyDeath",
+      "target": "Caster",
+      "effect": {
+        "Petrify": 2
+      }
+    },
+    {
+      "name": "Director",
+      "tier": 4,
+      "house": "Mages",
+      "power": 5,
+      "health": 4,
+      "trigger": "AllySummon",
+      "target": "RandomEnemy",
+      "effect": {
+        "MagicMissile": 4
+      }
+    },
+    {
+      "name": "Leech",
+      "tier": 4,
+      "house": "Vampires",
+      "power": 4,
+      "health": 4,
+      "trigger": "DamageDealt",
+      "target": "TriggerTarget",
+      "effect": {
+        "Siphon": 2
+      }
+    },
+    {
+      "name": "Morbid",
+      "tier": 4,
+      "house": "Death Knights",
+      "power": 6,
+      "health": 2,
+      "trigger": "AllyDeath",
+      "target": "Caster",
+      "effect": {
+        "Decay": 3
+      }
+    },
+    {
+      "name": "Rose",
+      "tier": 4,
+      "house": "Druids",
+      "power": 4,
+      "health": 4,
+      "trigger": "AfterStrike",
+      "target": "Owner",
+      "effect": {
+        "Thorns": 3
+      }
+    },
+    {
+      "name": "Sanctifier",
+      "tier": 4,
+      "house": "Holy",
+      "power": 1,
+      "health": 7,
+      "trigger": "AllyDeath",
+      "target": "AdjacentAllies",
+      "effect": {
+        "Blessing": 1
+      }
+    },
+    {
+      "name": "Vixen",
+      "tier": 4,
+      "house": "Witches",
+      "power": 5,
+      "health": 3,
+      "trigger": "AfterStrike",
+      "target": "TwoRandomEnemies",
+      "effect": {
+        "Weakness": 2
+      }
+    },
+    {
+      "name": "Almsgiver",
+      "tier": 5,
+      "house": "Holy",
+      "power": 6,
+      "health": 4,
+      "trigger": "AllySummon",
+      "target": "TriggerTarget",
+      "effect": {
+        "Blessing": 3
+      }
+    },
+    {
+      "name": "Coach",
+      "tier": 5,
+      "house": "Warriors",
+      "power": 6,
+      "health": 4,
+      "trigger": "AllySummon",
+      "target": "TriggerTarget",
+      "effect": {
+        "Strength": 4
+      }
+    },
+    {
+      "name": "Folla",
+      "tier": 5,
+      "house": "Dragons",
+      "power": 6,
+      "health": 4,
+      "trigger": "AfterStrike",
+      "target": "Owner",
+      "effect": {
+        "Growth": 2
+      }
+    },
+    {
+      "name": "Hag",
+      "tier": 5,
+      "house": "Witches",
+      "power": 8,
+      "health": 2,
+      "trigger": "Death",
+      "target": "AllEnemies",
+      "effect": {
+        "Weakness": 1
+      }
+    },
+    {
+      "name": "Mentalist",
+      "tier": 5,
+      "house": "Meta",
+      "power": 7,
+      "health": 3,
+      "trigger": "Death",
+      "target": "AllUnits",
+      "effect": {
+        "Amnesia": 4
+      }
+    },
+    {
+      "name": "Pathologist",
+      "tier": 5,
+      "house": "Medics",
+      "power": 3,
+      "health": 7,
+      "trigger": "AllyDeath",
+      "target": "AllAllies",
+      "effect": {
+        "Mend": 0
+      }
+    },
+    {
+      "name": "Ruin",
+      "tier": 5,
+      "house": "Death Knights",
+      "power": 8,
+      "health": 2,
+      "trigger": "Death",
+      "target": "AllEnemies",
+      "effect": {
+        "Decay": 1
+      }
     }
   ]
 }

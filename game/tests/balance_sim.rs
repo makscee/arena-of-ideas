@@ -112,7 +112,10 @@ fn full_analysis_is_bit_for_bit_deterministic_across_runs_and_threads() {
     assert_eq!(snap_t1.baseline.telemetry.seat_swap_asymmetries, 0);
     assert!(snap_t1.baseline.telemetry.seat_swap_checks > 500);
     assert_eq!(snap_t1.baseline.fusion_stress.outcomes_evaluated, 45 * 6);
-    assert!(snap_t1.baseline.fusion_stress.exhaustive);
+    assert_eq!(
+        snap_t1.baseline.fusion_stress.exhaustive,
+        pool.heroes().len() * (pool.heroes().len() + 1) / 2 <= 45
+    );
 
     let json_1 = serde_json::to_string_pretty(&snap_t1).unwrap();
     let json_4 = serde_json::to_string_pretty(&snap_t4).unwrap();

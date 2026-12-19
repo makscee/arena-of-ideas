@@ -251,7 +251,7 @@ const fn h(name: &'static str) -> PresetUnit {
     PresetUnit::Hero(name)
 }
 
-pub const PRESETS: [BattlePreset; 7] = {
+pub const PRESETS: [BattlePreset; 10] = {
     use crate::fusion::{FusionChoice, FusionPick};
     [
         BattlePreset {
@@ -343,6 +343,121 @@ pub const PRESETS: [BattlePreset; 7] = {
                 ],
             ],
             seed: 0,
+        },
+        BattlePreset {
+            slug: "summons",
+            name: "Summons",
+            sides: [
+                &[
+                    h("Victim"),
+                    h("Custodian"),
+                    h("Almsgiver"),
+                    h("Director"),
+                ],
+                &[
+                    h("Gaffer"),
+                    h("Ganger"),
+                    h("Victim"),
+                    h("Coach"),
+                ],
+            ],
+            seed: 7,
+        },
+        BattlePreset {
+            slug: "multi-target",
+            name: "Multi-target",
+            sides: [
+                &[
+                    h("Rose"),
+                    h("Sanctifier"),
+                    h("Pathologist"),
+                    h("Absolver"),
+                    h("Passer"),
+                ],
+                &[
+                    h("Vixen"),
+                    h("Hag"),
+                    h("Ruin"),
+                    h("Leech"),
+                    h("Mentalist"),
+                ],
+            ],
+            seed: 11,
+        },
+        BattlePreset {
+            slug: "tier2-fusions",
+            name: "Tier 2+ fuse",
+            sides: [
+                &[
+                    PresetUnit::Fused {
+                        a: "Folla",
+                        b: "Taser",
+                        choice: FusionChoice {
+                            trigger: FusionPick::ParentA,
+                            target: FusionPick::ParentB,
+                            effect: FusionPick::Combine,
+                        },
+                    },
+                    PresetUnit::Fused {
+                        a: "Victim",
+                        b: "Sanctifier",
+                        choice: FusionChoice {
+                            trigger: FusionPick::Combine,
+                            target: FusionPick::ParentA,
+                            effect: FusionPick::ParentA,
+                        },
+                    },
+                    PresetUnit::Fused {
+                        a: "Morbid",
+                        b: "Director",
+                        choice: FusionChoice {
+                            trigger: FusionPick::Combine,
+                            target: FusionPick::ParentB,
+                            effect: FusionPick::ParentB,
+                        },
+                    },
+                    h("Pediatrician"),
+                ],
+                &[
+                    PresetUnit::Fused {
+                        a: "Hand",
+                        b: "Vixen",
+                        choice: FusionChoice {
+                            trigger: FusionPick::ParentA,
+                            target: FusionPick::ParentB,
+                            effect: FusionPick::Combine,
+                        },
+                    },
+                    PresetUnit::Fused {
+                        a: "Trickster",
+                        b: "Leech",
+                        choice: FusionChoice {
+                            trigger: FusionPick::Combine,
+                            target: FusionPick::ParentB,
+                            effect: FusionPick::ParentA,
+                        },
+                    },
+                    PresetUnit::Fused {
+                        a: "Alchemic_Bat",
+                        b: "Hag",
+                        choice: FusionChoice {
+                            trigger: FusionPick::Combine,
+                            target: FusionPick::ParentB,
+                            effect: FusionPick::ParentA,
+                        },
+                    },
+                    PresetUnit::Fused {
+                        a: "Taser",
+                        b: "Fodder",
+                        choice: FusionChoice {
+                            trigger: FusionPick::ParentA,
+                            target: FusionPick::ParentB,
+                            effect: FusionPick::Combine,
+                        },
+                    },
+                ],
+            ],
+            seed: 19,
         },
     ]
 };

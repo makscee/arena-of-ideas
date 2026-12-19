@@ -14,6 +14,7 @@ use std::{
 
 pub const DEFAULT_HEROES_JSON: &str = include_str!("../assets/data/heroes.json");
 pub const MAX_WAVES_PER_ROUND: usize = 32;
+pub const MAX_REACTIONS_PER_WAVE: usize = 256;
 pub const FATIGUE_START: usize = 20;
 
 /// All 9 agreed contextual event triggers from `DESIGN.md` (`games#111`, `games#112`).
@@ -650,22 +651,23 @@ impl State {
 
     pub fn stats(self) -> Creature {
         Creature {
-            power: (self.base_power
-                + self.status.strength
-                + self.status.blessing
-                + self.status.growth)
+            power: self
+                .base_power
+                .saturating_add(self.status.strength)
+                .saturating_add(self.status.blessing)
+                .saturating_add(self.status.growth)
                 .saturating_sub(self.status.weakness),
             health: self.max_hp().saturating_sub(self.wounds),
         }
     }
 
     pub fn max_hp(self) -> u16 {
-        (self.base_health
-            + self.status.vitality
-            + self.status.blessing
-            + self.status.growth
-            + self.status.siphon_hp)
-            .saturating_sub(self.status.decay + self.status.siphoned_out)
+        self.base_health
+            .saturating_add(self.status.vitality)
+            .saturating_add(self.status.blessing)
+            .saturating_add(self.status.growth)
+            .saturating_add(self.status.siphon_hp)
+            .saturating_sub(self.status.decay.saturating_add(self.status.siphoned_out))
     }
 
     pub fn alive(self) -> bool {
@@ -680,13 +682,13 @@ impl State {
         let absorbed = self.status.shield.min(damage);
         self.status.shield -= absorbed;
         let direct = damage - absorbed;
-        self.wounds += direct;
+        self.wounds = self.wounds.saturating_add(direct);
         let mut total = direct;
         if direct > 0 && self.status.petrify > 0 {
             self.status.petrify -= 1;
             let bonus = self.stats().health / 2;
-            self.wounds += bonus;
-            total += bonus;
+            self.wounds = self.wounds.saturating_add(bonus);
+            total = total.saturating_add(bonus);
         }
         total
     }
@@ -705,6 +707,7 @@ pub struct Board {
     pub units: [Vec<State>; 2],
     pub order: [Vec<usize>; 2],
     pub summons_created: usize,
+    pub summons_created_by_side: [usize; 2],
 }
 
 impl Board {
@@ -902,6 +905,7 @@ fn initial_state(teams: &duel::Teams, counts: [usize; 2]) -> (Board, duel::Teams
             units,
             order,
             summons_created: 0,
+            summons_created_by_side: [0, 0],
         },
         roster,
     )
@@ -1158,7 +1162,7 @@ fn contact(board: &mut Board, front: [usize; 2]) -> ([u16; 2], WaveEvents) {
     };
     let damage = [0, 1].map(|s| {
         let unit = &mut board[s][front[s]];
-        let wounds = unit.hit(power[1 - s] + unit.status.expose);
+        let wounds = unit.hit(power[1 - s].saturating_add(unit.status.expose));
         if wounds > 0 {
             events.damages.push(DamageEvent {
                 attacker: Slot(1 - s, front[1 - s]),
@@ -1204,7 +1208,8 @@ fn apply(
             Effect::Siphon(n) => {
                 let k = target_st.stats().health.min(n);
                 if k > 0 {
-                    owner_gains[reaction.owner.0][reaction.owner.1].siphon_hp += k;
+                    let dst = &mut owner_gains[reaction.owner.0][reaction.owner.1].siphon_hp;
+                    *dst = dst.saturating_add(k);
                     owner_pos_events.push(StatusEvent {
                         source: reaction.owner,
                         recipient: reaction.owner,
@@ -1219,7 +1224,7 @@ fn apply(
                 let mut steal = |src: u16, dst: &mut u16| {
                     let s = src.min(n);
                     if s > 0 {
-                        *dst += s;
+                        *dst = dst.saturating_add(s);
                         any_stolen = true;
                     }
                 };
@@ -1264,74 +1269,74 @@ fn apply(
             for reaction in reactions.iter().filter(|r| r.target == target) {
                 match reaction.effect {
                     Effect::Strength(n) => {
-                        add.strength += n;
+                        add.strength = add.strength.saturating_add(n);
                         if n > 0 {
                             status_sources.push((reaction.owner, 1));
                         }
                     }
                     Effect::Weakness(n) => {
-                        add.weakness += n;
+                        add.weakness = add.weakness.saturating_add(n);
                         if n > 0 {
                             status_sources.push((reaction.owner, -1));
                         }
                     }
                     Effect::Vitality(n) => {
-                        add.vitality += n;
+                        add.vitality = add.vitality.saturating_add(n);
                         if n > 0 {
                             status_sources.push((reaction.owner, 1));
                         }
                     }
                     Effect::Decay(n) => {
-                        add.decay += n;
+                        add.decay = add.decay.saturating_add(n);
                         if n > 0 {
                             status_sources.push((reaction.owner, -1));
                             kill_sources.push(reaction.owner);
                         }
                     }
                     Effect::Shield(n) => {
-                        add.shield += n;
+                        add.shield = add.shield.saturating_add(n);
                         if n > 0 {
                             status_sources.push((reaction.owner, 1));
                         }
                     }
                     Effect::Expose(n) => {
-                        add.expose += n;
+                        add.expose = add.expose.saturating_add(n);
                         if n > 0 {
                             status_sources.push((reaction.owner, -1));
                         }
                     }
                     Effect::Blessing(n) => {
-                        add.blessing += n;
+                        add.blessing = add.blessing.saturating_add(n);
                         if n > 0 {
                             status_sources.push((reaction.owner, 1));
                         }
                     }
                     Effect::Growth(n) => {
-                        add.growth += n;
+                        add.growth = add.growth.saturating_add(n);
                         if n > 0 {
                             status_sources.push((reaction.owner, 1));
                         }
                     }
                     Effect::Thorns(n) => {
-                        add.thorns += n;
+                        add.thorns = add.thorns.saturating_add(n);
                         if n > 0 {
                             status_sources.push((reaction.owner, 1));
                         }
                     }
                     Effect::Petrify(n) => {
-                        add.petrify += n;
+                        add.petrify = add.petrify.saturating_add(n);
                         if n > 0 {
                             status_sources.push((reaction.owner, -1));
                         }
                     }
                     Effect::Amnesia(n) => {
-                        strip += n;
+                        strip = strip.saturating_add(n);
                         if n > 0 {
                             kill_sources.push(reaction.owner);
                         }
                     }
                     Effect::Charge(n) => {
-                        boost += n;
+                        boost = boost.saturating_add(n);
                         if n > 0 {
                             if snap_unit.status.any_positive() {
                                 status_sources.push((reaction.owner, 1));
@@ -1346,33 +1351,36 @@ fn apply(
                     }
                     Effect::Mend(bonus) => {
                         let owner_pwr = snapshot[reaction.owner.0][reaction.owner.1].stats().power;
-                        heal_total += owner_pwr + bonus;
+                        heal_total = heal_total
+                            .saturating_add(owner_pwr.saturating_add(bonus));
                     }
                     Effect::Siphon(n) => {
                         let k = snap_unit.stats().health.min(n);
                         if k > 0 {
-                            add.siphoned_out += k;
+                            add.siphoned_out = add.siphoned_out.saturating_add(k);
                             status_sources.push((reaction.owner, -1));
                             kill_sources.push(reaction.owner);
                         }
                     }
                     Effect::Rob(n) if reaction.owner != target && n > 0 => {
                         let t = snap_unit.status;
-                        rob_strip.strength += t.strength.min(n);
-                        rob_strip.vitality += t.vitality.min(n);
-                        rob_strip.shield += t.shield.min(n);
-                        rob_strip.blessing += t.blessing.min(n);
-                        rob_strip.growth += t.growth.min(n);
-                        rob_strip.thorns += t.thorns.min(n);
-                        rob_strip.siphon_hp += t.siphon_hp.min(n);
+                        rob_strip.strength = rob_strip.strength.saturating_add(t.strength.min(n));
+                        rob_strip.vitality = rob_strip.vitality.saturating_add(t.vitality.min(n));
+                        rob_strip.shield = rob_strip.shield.saturating_add(t.shield.min(n));
+                        rob_strip.blessing = rob_strip.blessing.saturating_add(t.blessing.min(n));
+                        rob_strip.growth = rob_strip.growth.saturating_add(t.growth.min(n));
+                        rob_strip.thorns = rob_strip.thorns.saturating_add(t.thorns.min(n));
+                        rob_strip.siphon_hp =
+                            rob_strip.siphon_hp.saturating_add(t.siphon_hp.min(n));
                         if t.vitality > 0 || t.blessing > 0 || t.growth > 0 || t.siphon_hp > 0 {
                             kill_sources.push(reaction.owner);
                         }
                     }
                     Effect::Rob(_) => {}
                     Effect::MagicMissile(n) | Effect::ThornsRetaliation(n) => {
-                        damage += n + unit_expose;
-                        if n + unit_expose > 0 {
+                        let dealt = n.saturating_add(unit_expose);
+                        damage = damage.saturating_add(dealt);
+                        if dealt > 0 {
                             damage_sources.push(reaction.owner);
                             kill_sources.push(reaction.owner);
                         }
@@ -1390,12 +1398,22 @@ fn apply(
             }
             let old = unit.status;
             let update_pos = |prev: u16, robbed: u16, added: u16| -> u16 {
-                let boosted = if prev > 0 { prev + boost } else { 0 };
-                boosted.saturating_sub(strip + robbed) + added
+                let boosted = if prev > 0 {
+                    prev.saturating_add(boost)
+                } else {
+                    0
+                };
+                boosted
+                    .saturating_sub(strip.saturating_add(robbed))
+                    .saturating_add(added)
             };
             let update_neg = |prev: u16, added: u16| -> u16 {
-                let boosted = if prev > 0 { prev + boost } else { 0 };
-                boosted.saturating_sub(strip) + added
+                let boosted = if prev > 0 {
+                    prev.saturating_add(boost)
+                } else {
+                    0
+                };
+                boosted.saturating_sub(strip).saturating_add(added)
             };
             unit.status = Status {
                 strength: update_pos(old.strength, rob_strip.strength, add.strength),
@@ -1454,8 +1472,9 @@ fn apply(
     summon_reactions.sort_by_key(|r| (r.target.0, r.target.1, r.owner.0 != r.target.0, r.owner.1));
 
     for reaction in summon_reactions {
-        if board.summons_created >= SUMMON_LIMIT {
-            break;
+        let Slot(side, target_id) = reaction.target;
+        if board.summons_created_by_side[side] >= SUMMON_LIMIT {
+            continue;
         }
         let (name, stats, initial_status) = match reaction.effect {
             Effect::Summon { power, health } => (
@@ -1490,7 +1509,6 @@ fn apply(
         if stats.health == 0 {
             continue;
         }
-        let Slot(side, target_id) = reaction.target;
         let Some(insert_pos) = board.order[side].iter().position(|&id| id == target_id) else {
             continue;
         };
@@ -1505,6 +1523,7 @@ fn apply(
         board.units[side].push(state);
         board.order[side].insert(insert_pos, new_id);
         board.summons_created += 1;
+        board.summons_created_by_side[side] += 1;
         roster[side].push(token.clone());
 
         let new_slot = Slot(side, new_id);
@@ -1590,9 +1609,14 @@ fn simulate_with_chooser(
         let (damage, mut events) = contact(&mut board, front);
         let struck = board.clone();
         let mut waves = Vec::new();
+        let mut wave_overflow = false;
         while events.has_any() && waves.len() < MAX_WAVES_PER_ROUND {
             let reactions = collect(&roster, &board, &events, &mut choose);
             if reactions.is_empty() {
+                break;
+            }
+            if reactions.len() > MAX_REACTIONS_PER_WAVE {
+                wave_overflow = true;
                 break;
             }
             let (next_events, summoned) = apply(&mut board, &mut roster, &reactions);
@@ -1617,7 +1641,7 @@ fn simulate_with_chooser(
         };
         // Sandbox guard only. Don't award a victory or introduce fatigue.
         let ongoing = [0, 1].into_iter().all(|s| !fell[s] || stepped_up[s]);
-        let stalled = ongoing && (board == before || rounds.len() >= 255);
+        let stalled = wave_overflow || (ongoing && (board == before || rounds.len() >= 255));
         rounds.push(Round {
             front,
             outcome,
@@ -1663,8 +1687,12 @@ mod tests {
     #[test]
     fn heroes_json_loads_validates_and_supports_overrides() {
         let pool = HeroPool::default_pool();
-        assert_eq!(pool.heroes().len(), 9);
+        assert_eq!(pool.heroes().len(), 39);
         assert_eq!(pool.by_tier(1).count(), 9);
+        assert_eq!(pool.by_tier(2).count(), 8);
+        assert_eq!(pool.by_tier(3).count(), 8);
+        assert_eq!(pool.by_tier(4).count(), 7);
+        assert_eq!(pool.by_tier(5).count(), 7);
         for name in [
             "Fighter",
             "Prepper",
@@ -1679,6 +1707,32 @@ mod tests {
             let hero = pool.get(name).expect("hero present");
             assert_eq!(hero.tier, 1);
             assert!((5..=7).contains(&(hero.stats.power + hero.stats.health)));
+        }
+        for hero in pool.heroes() {
+            assert!(
+                hero.tier >= hero.min_legal_tier(),
+                "{} tier {} < min legal tier {}",
+                hero.name,
+                hero.tier,
+                hero.min_legal_tier()
+            );
+            let total = hero.stats.power + hero.stats.health;
+            let bounds = match hero.tier {
+                1 => 5..=7,
+                2 => 6..=8,
+                3 => 7..=10,
+                4 => 8..=12,
+                _ => 10..=14,
+            };
+            assert!(
+                bounds.contains(&total),
+                "{} T{} stats {}/{} outside {:?}",
+                hero.name,
+                hero.tier,
+                hero.stats.power,
+                hero.stats.health,
+                bounds
+            );
         }
 
         // Round-trip JSON
@@ -1791,7 +1845,8 @@ mod tests {
     #[test]
     fn all_openings_mirror_and_only_survivors_get_after_strike() {
         for a in roster() {
-            assert!((5..=7).contains(&(a.stats.power + a.stats.health)));
+            let total = a.stats.power + a.stats.health;
+            assert!((5..=14).contains(&total));
             for b in roster() {
                 let (after, wave) = opening_wave([&[a], &[b]], |_| 0);
                 let (mut reversed, mut other) = opening_wave([&[b], &[a]], |_| 0);
@@ -1804,7 +1859,9 @@ mod tests {
                 }
                 assert_eq!(wave, other);
                 for reaction in wave {
-                    assert!(after[reaction.target.0].health > 0);
+                    if !reaction.effect.allows_dead_target() {
+                        assert!(after[reaction.target.0].health > 0);
+                    }
                     if [a, b][reaction.owner.0].trigger == Trigger::AfterStrike {
                         assert!(after[reaction.owner.0].health > 0);
                     }
@@ -1912,24 +1969,71 @@ mod tests {
 
     #[test]
     fn all_two_by_two_battles_are_continuous_and_terminate() {
-        for a in roster() {
-            for b in roster() {
-                for c in roster() {
-                    for d in roster() {
-                        let teams = lineup([&[a, b], &[c, d]]);
-                        let rounds = simulate(&teams, [2, 2], 0);
-                        for pair in rounds.windows(2) {
-                            assert_eq!(pair[0].after(), &pair[1].before);
-                        }
-                        let last = rounds.last().unwrap();
-                        assert!(
-                            last.stalled
-                                || (0..2).any(|s| last.after().living(s).next().is_none())
-                        );
+        // Exhaustive over Tier 1 (9^4 = 6,561 battles) plus full pairwise 2v2 sweep across all 39 ported heroes.
+        let t1: Vec<&Hero> = roster().iter().filter(|h| h.tier == 1).collect();
+        let check_pair = |a: &Hero, b: &Hero, c: &Hero, d: &Hero| {
+            let teams = lineup([&[a, b], &[c, d]]);
+            let rounds = simulate(&teams, [2, 2], 0);
+            for pair in rounds.windows(2) {
+                assert_eq!(pair[0].after(), &pair[1].before);
+            }
+            let last = rounds.last().unwrap();
+            assert!(
+                last.stalled || (0..2).any(|s| last.after().living(s).next().is_none())
+            );
+        };
+        for &a in &t1 {
+            for &b in &t1 {
+                for &c in &t1 {
+                    for &d in &t1 {
+                        check_pair(a, b, c, d);
                     }
                 }
             }
         }
+        let all = roster();
+        let n = all.len();
+        for (i, a) in all.iter().enumerate() {
+            for (j, c) in all.iter().enumerate() {
+                let b = &all[(i + 7) % n];
+                let d = &all[(j + 13) % n];
+                check_pair(a, b, c, d);
+            }
+        }
+    }
+
+    #[test]
+    fn per_side_summon_cap_preserves_seat_swap_symmetry() {
+        // Regression for Gaffer+Victim vs Spore hitting SUMMON_LIMIT asymmetrically across sides.
+        let gaffer_victim = FusedUnit::custom(
+            "Gaffer+Victim",
+            Creature { power: 4, health: 6 },
+            vec![Trigger::EnemySummon],
+            vec![Target::TriggerTarget, Target::Owner],
+            vec![Effect::SummonGuardianAngel(1)],
+        );
+        let spore = FusedUnit::custom(
+            "Spore",
+            Creature { power: 2, health: 4 },
+            vec![Trigger::Death],
+            vec![Target::Owner],
+            vec![Effect::SummonTreant(3)],
+        );
+        let fwd = [
+            vec![duel::Unit::from_fused(0, gaffer_victim.clone())],
+            vec![duel::Unit::from_fused(0, spore.clone())],
+        ];
+        let rev = [
+            vec![duel::Unit::from_fused(0, spore)],
+            vec![duel::Unit::from_fused(0, gaffer_victim)],
+        ];
+        let r_fwd = simulate_lineups_with_side_seeds(&fwd, [3532237280, 1963265126]);
+        let r_rev = simulate_lineups_with_side_seeds(&rev, [1963265126, 3532237280]);
+        assert_eq!(r_fwd.len(), r_rev.len());
+        assert_eq!(
+            r_fwd.last().unwrap().after(),
+            &mirror_board(r_rev.last().unwrap().after())
+        );
     }
 
     // --- DESIGN.md Fusion rules (games#102, #105, #106, #110, #123) ---
@@ -2565,6 +2669,7 @@ mod tests {
             units: [b.units[1].clone(), b.units[0].clone()],
             order: [b.order[1].clone(), b.order[0].clone()],
             summons_created: b.summons_created,
+            summons_created_by_side: [b.summons_created_by_side[1], b.summons_created_by_side[0]],
         }
     }
 

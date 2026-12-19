@@ -104,22 +104,62 @@ fn audit_2024_accounts_for_all_101_heroes_and_components() {
     assert_eq!(audit["summary"]["bucket_b"].as_u64(), Some(bucket_counts["B"] as u64));
     assert_eq!(audit["summary"]["bucket_c"].as_u64(), Some(bucket_counts["C"] as u64));
 
-    // Verify every approved Tier 1 hero in heroes.json matches audit_2024.json.
-    let t1_file: Value = serde_json::from_str(HEROES_JSON).expect("heroes.json must be valid JSON");
+    // Verify every ported hero in heroes.json matches audit_2024.json Bucket A or B verbatim,
+    // all 9 approved Tier 1 heroes sit in Tier 1, and only simulator-demoted Spore is excluded.
+    let pool_file: Value = serde_json::from_str(HEROES_JSON).expect("heroes.json must be valid JSON");
     let by_name: HashMap<&str, &Value> = heroes
         .iter()
         .map(|h| (h["name"].as_str().unwrap(), h))
         .collect();
-    for rec in t1_file["heroes"].as_array().unwrap() {
+    let pool_heroes = pool_file["heroes"].as_array().unwrap();
+    assert_eq!(
+        pool_heroes.len(),
+        39,
+        "heroes.json must contain all 39 active Bucket A+B heroes (40 audited minus simulator-demoted Spore)"
+    );
+    let mut ported_names = HashSet::new();
+    let mut tier1_count = 0usize;
+    for rec in pool_heroes {
         let name = rec["name"].as_str().unwrap();
+        assert!(ported_names.insert(name), "duplicate hero {name} in heroes.json");
         let ah = by_name
             .get(name)
-            .unwrap_or_else(|| panic!("approved Tier 1 hero {name} missing from audit_2024.json"));
-        assert_eq!(ah["approved_tier1"], Value::Bool(true));
-        assert_eq!(ah["rebuild"]["trigger"], rec["trigger"]);
-        assert_eq!(ah["rebuild"]["target"], rec["target"]);
+            .unwrap_or_else(|| panic!("ported hero {name} missing from audit_2024.json"));
+        let bucket = ah["bucket"].as_str().unwrap();
+        assert!(
+            matches!(bucket, "A" | "B"),
+            "ported hero {name} must come from Bucket A or B, got {bucket}"
+        );
+        let tier = rec["tier"].as_u64().unwrap();
+        let min_tier = ah["min_tier"].as_u64().unwrap();
+        assert!(
+            tier >= min_tier,
+            "hero {name} assigned tier {tier} < min_tier {min_tier}"
+        );
+        if tier == 1 {
+            assert_eq!(
+                ah["approved_tier1"],
+                Value::Bool(true),
+                "Tier 1 stays restricted to the 9 approved Tier 1 heroes ({name})"
+            );
+            tier1_count += 1;
+        }
+        assert_eq!(ah["rebuild"]["trigger"], rec["trigger"], "{name}: trigger mismatch");
+        assert_eq!(ah["rebuild"]["target"], rec["target"], "{name}: target mismatch");
         let (eff_name, eff_val) = rec["effect"].as_object().unwrap().iter().next().unwrap();
-        assert_eq!(ah["rebuild"]["effect"]["name"].as_str().unwrap(), eff_name);
-        assert_eq!(&ah["rebuild"]["effect"]["value"], eff_val);
+        assert_eq!(
+            ah["rebuild"]["effect"]["name"].as_str().unwrap(),
+            eff_name,
+            "{name}: effect name mismatch"
+        );
+        assert_eq!(
+            &ah["rebuild"]["effect"]["value"], eff_val,
+            "{name}: effect value mismatch"
+        );
     }
+    assert_eq!(tier1_count, 9, "all 9 approved Tier 1 heroes must remain in Tier 1");
+    assert!(
+        !ported_names.contains("Spore"),
+        "Spore is simulator-demoted to Bucket C due to 0/3 Treant zero-power deadlock"
+    );
 }

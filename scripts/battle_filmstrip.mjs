@@ -47,6 +47,9 @@ const PRESETS = [
   'back-line',
   'amnesia',
   'fusion',
+  'summons',
+  'multi-target',
+  'tier2-fusions',
 ];
 
 function parseArgs(argv) {
