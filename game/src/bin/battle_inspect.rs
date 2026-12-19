@@ -90,9 +90,12 @@ fn inspect_preset(
             let texts = tl.sample_texts(beat.focus);
             let mut units = Vec::new();
             for side in 0..2 {
-                for slot in 0..counts[side] {
+                for (slot, unit) in teams[side].iter().enumerate().take(counts[side]) {
                     let s = tl.sample_unit(side, slot, beat.focus);
-                    let hero = teams[side][slot].hero.map_or("Plain", |h| h.name);
+                    let hero = unit
+                        .hero
+                        .as_ref()
+                        .map_or_else(|| "Plain".to_string(), |h| h.name());
                     let st = s.state.stats();
                     let status_str = format_statuses(s.state.status);
                     let state_tag = if !s.visible {

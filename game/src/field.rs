@@ -837,7 +837,7 @@ pub fn overlay(
             let stats = sample.state.stats();
             let max_hp = sample.state.max_hp();
             let damaged = stats.health < max_hp;
-            let unit = duel.teams[side][slot_idx];
+            let unit = &duel.teams[side][slot_idx];
 
             if sample.stat_alpha > 0.01 {
                 let base = if damaged {
@@ -882,10 +882,10 @@ pub fn overlay(
                     "{team} {place}   ·   {} power   ·   {} health",
                     stats.power, stats.health
                 );
-                if let Some(hero) = unit.hero {
+                if let Some(hero) = unit.hero.as_ref() {
                     info = format!(
                         "{} · {}{}\n{}",
-                        hero.name,
+                        hero.name(),
                         ["L", "R"][side],
                         slot_idx + 1,
                         crate::sandbox::ability(hero)

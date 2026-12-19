@@ -626,14 +626,12 @@ impl Duel {
         }
         // Pre-start rest preview
         let visible = slot_idx < counts[side];
-        let stats = self.teams[side][slot_idx].stats;
+        let stats = self.teams[side]
+            .get(slot_idx)
+            .map_or(Creature { power: 0, health: 0 }, |u| u.stats);
         let mut state = tier_one::State::default();
         if visible {
-            // Reconstruct clean initial State via a 1-unit helper without touching private fields
-            let rounds = tier_one::simulate(&self.teams, counts, self.seed);
-            if let Some(first) = rounds.first() {
-                state = first.before[side][slot_idx];
-            }
+            state = tier_one::State::from_stats(stats);
         }
         UnitSample {
             slot: Slot(side, slot_idx),
@@ -707,7 +705,7 @@ impl Duel {
     pub fn state(&self, side: usize, index: usize, tuning: &StrikeTuning) -> Option<tier_one::State> {
         let tl = self.effective_timeline(tuning)?;
         let t = self.effective_time(tuning, &tl);
-        Some(tl.board_at(t)[side][index])
+        tl.board_at(t)[side].get(index).copied()
     }
 
     #[cfg(test)]
@@ -732,7 +730,10 @@ impl Duel {
     }
 
     fn label(&self, Slot(s, i): Slot) -> String {
-        let name = self.teams[s][i].hero.map_or("Plain", |h| h.name);
+        let name = self.teams[s]
+            .get(i)
+            .and_then(|u| u.hero.as_ref())
+            .map_or_else(|| "Plain".to_string(), |h| h.name());
         format!("{}{} {name}", ["L", "R"][s], i + 1)
     }
 

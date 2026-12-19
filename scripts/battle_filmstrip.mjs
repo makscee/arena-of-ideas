@@ -46,6 +46,7 @@ const PRESETS = [
   'missiles',
   'back-line',
   'amnesia',
+  'fusion',
 ];
 
 function parseArgs(argv) {

@@ -8,7 +8,8 @@ use crate::{
 };
 use arena::{
     director::{BattlePreset, PRESETS},
-    tier_one::{self, Hero, Target, Trigger},
+    fusion::FusedUnit,
+    tier_one,
     timeline::BeatKind,
 };
 use bevy::prelude::{Resource, Vec2};
@@ -77,7 +78,7 @@ struct Setup {
 impl Setup {
     fn capture(d: &Duel, t: &StrikeTuning, counts: [usize; 2]) -> Self {
         Self {
-            teams: d.teams,
+            teams: d.teams.clone(),
             seed: d.seed,
             counts,
             tuning: StrikeTuning { open: false, ..*t },
@@ -88,8 +89,11 @@ impl Setup {
     fn decode(text: &str) -> Option<Self> {
         let setup: Self = serde_json::from_str(text).ok()?;
         let t = setup.tuning;
-        for team in setup.teams {
-            let mut ids = team.map(|unit| unit.art);
+        for team in &setup.teams {
+            if team.len() != CAPACITY {
+                return None;
+            }
+            let mut ids: Vec<usize> = team.iter().map(|unit| unit.art).collect();
             ids.sort_unstable();
             if ids != [0, 1, 2, 3, 4]
                 || team.iter().any(|u| {
@@ -117,7 +121,7 @@ impl Setup {
 
     fn restore(&self, d: &mut Duel, t: &mut StrikeTuning, counts: &mut [usize; 2]) {
         d.reset_preview();
-        d.teams = self.teams;
+        d.teams = self.teams.clone();
         d.seed = self.seed;
         d.speed = self.speed;
         *t = self.tuning;
@@ -164,22 +168,8 @@ fn stepper(ui: &mut Ui, value: &mut u16, color: Color32) {
     }
 }
 
-pub fn ability(hero: Hero) -> String {
-    let trigger = match hero.trigger {
-        Trigger::AfterStrike => "After Strike",
-        Trigger::Death => "Death",
-        Trigger::AllyDeath => "Ally Death",
-        Trigger::EnemyDeath => "Enemy Death",
-    };
-    let target = match hero.target {
-        Target::Owner => "Self",
-        Target::TriggerTarget => "Trigger Target",
-        Target::Caster => "Caster",
-        Target::FrontAlly => "Front Ally",
-        Target::FrontEnemy => "Front Enemy",
-        Target::RandomEnemy => "Random Enemy",
-    };
-    format!("{trigger} · {target} · {}", hero.effect)
+pub fn ability(hero: &FusedUnit) -> String {
+    hero.ability_summary()
 }
 
 pub fn load_preset(index: usize, duel: &mut Duel, counts: &mut [usize; 2]) -> bool {
@@ -242,9 +232,12 @@ fn battle_picker(ui: &mut Ui, current: Option<usize>, width: f32) -> Option<usiz
             for (i, battle) in PRESETS.iter().enumerate() {
                 let [left, right] = battle.counts();
                 let title = format!("{}    {}    {left}v{right}", i + 1, battle.name);
-                let teams = battle
-                    .sides
-                    .map(|side| side.iter().map(|h| h.name).collect::<Vec<_>>().join(", "));
+                let teams = battle.sides.map(|side| {
+                    side.iter()
+                        .map(|u| u.display_name())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                });
                 if ui
                     .selectable_label(current == Some(i), title)
                     .on_hover_text(teams.join("\n"))
@@ -256,7 +249,7 @@ fn battle_picker(ui: &mut Ui, current: Option<usize>, width: f32) -> Option<usiz
             }
         });
     });
-    response.on_hover_text("Choose teams · keys 1–6 or left and right arrows");
+    response.on_hover_text("Choose teams · keys 1–7 or left and right arrows");
     if button(ui, ">", arrow, false) {
         selected = Some(adjacent(current, true));
     }
@@ -266,9 +259,11 @@ fn battle_picker(ui: &mut Ui, current: Option<usize>, width: f32) -> Option<usiz
 fn picker(ui: &mut Ui, unit: &mut crate::duel::Unit, form: usize) {
     let label = unit
         .hero
-        .map_or(["Lab", "Bloom", "Shards", "Ember", "Rays"][form], |h| {
-            h.name
-        });
+        .as_ref()
+        .map_or_else(
+            || ["Lab", "Bloom", "Shards", "Ember", "Rays"][form].to_string(),
+            FusedUnit::name,
+        );
     let response = ui.add_sized(
         [60., 26.],
         Button::new(RichText::new(label).size(11.)).truncate(),
@@ -282,26 +277,35 @@ fn picker(ui: &mut Ui, unit: &mut crate::duel::Unit, form: usize) {
                 unit.hero = None;
                 ui.close();
             }
-            for hero in tier_one::ROSTER {
+            for hero in tier_one::roster() {
+                let fused = hero.to_fused();
                 let text = format!(
                     "{}   {}/{}\n{}",
                     hero.name,
                     hero.stats.power,
                     hero.stats.health,
-                    ability(hero)
+                    ability(&fused)
                 );
+                let selected = unit
+                    .hero
+                    .as_ref()
+                    .is_some_and(|u| u.is_single_base() && u.primary_base() == hero.name);
                 if ui
-                    .selectable_label(unit.hero == Some(hero), RichText::new(text).size(11.))
+                    .selectable_label(selected, RichText::new(text).size(11.))
                     .clicked()
                 {
-                    unit.hero = Some(hero);
+                    unit.hero = Some(fused);
                     unit.stats = hero.stats;
                     ui.close();
                 }
             }
         });
     });
-    response.on_hover_text(unit.hero.map_or_else(|| "Choose hero".into(), ability));
+    response.on_hover_text(
+        unit.hero
+            .as_ref()
+            .map_or_else(|| "Choose hero".into(), ability),
+    );
 }
 
 impl Sandbox {
@@ -383,7 +387,7 @@ impl Sandbox {
             } else if keys(ArrowLeft) {
                 Some(adjacent(current, false))
             } else {
-                [Num1, Num2, Num3, Num4, Num5, Num6]
+                [Num1, Num2, Num3, Num4, Num5, Num6, Num7]
                     .into_iter()
                     .position(keys)
             };
@@ -661,7 +665,7 @@ impl Sandbox {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let previous = (d.teams, *counts, d.seed);
+                let previous = (d.teams.clone(), *counts, d.seed);
                 ui.horizontal(|ui| {
                     if ui
                         .button("Plain duel")
@@ -725,7 +729,7 @@ impl Sandbox {
                         });
                     }
                 }
-                if previous != (d.teams, *counts, d.seed) {
+                if previous.0 != d.teams || previous.1 != *counts || previous.2 != d.seed {
                     d.reset_preview();
                     audio.stop_all();
                     self.message.clear();
@@ -865,10 +869,21 @@ mod tests {
         let code = serde_json::to_string(&setup).unwrap();
         assert_eq!(Setup::decode(&code), Some(setup));
         assert!(Setup::decode(&code.replace("Cursed", "Unknown")).is_none());
-        for hero in tier_one::ROSTER {
-            assert!(d.teams.iter().flatten().any(|u| u.hero == Some(hero)));
-            assert!(crate::lab::visual_index(hero.name).is_some());
+        for hero in tier_one::roster() {
+            assert!(
+                d.teams
+                    .iter()
+                    .flatten()
+                    .any(|u| u.hero.as_ref().is_some_and(|h| h.primary_base() == hero.name))
+            );
+            assert!(crate::lab::visual_index(hero.visual_name()).is_some());
         }
+        // Fused-unit preset also round-trips cleanly without accepting arbitrary ability overrides.
+        d.teams = PRESETS[6].teams();
+        let fused_setup = Setup::capture(&d, &t, PRESETS[6].counts());
+        let fused_code = serde_json::to_string(&fused_setup).unwrap();
+        assert_eq!(Setup::decode(&fused_code), Some(fused_setup));
+        assert!(Setup::decode(&fused_code.replace("Syren", "Unknown")).is_none());
     }
 
     #[test]
@@ -985,7 +1000,7 @@ mod tests {
         assert_eq!(d.visible(&t).map(|u| u.health), [0, 2]);
         assert!(d.reaction_detail(tier_one::Slot(1, 0), &t).is_none());
         let mut seeker = Duel::default();
-        seeker.teams = d.teams;
+        seeker.teams = d.teams.clone();
         for i in 0..=120 {
             let at = i as f32 / 120.;
             d.replay_with_tuning(counts, &t);
@@ -1022,7 +1037,7 @@ mod tests {
                 d.teams
                     .iter()
                     .flatten()
-                    .all(|u| u.hero.is_some_and(|h| h.stats == u.stats))
+                    .all(|u| u.hero.as_ref().is_some_and(|h| h.stats() == u.stats))
             );
             let rounds = tier_one::simulate(&d.teams, lineup.0, d.seed);
             assert!(!rounds.last().unwrap().stalled);
@@ -1037,7 +1052,7 @@ mod tests {
     #[test]
     fn named_battles_demonstrate_their_interactions() {
         use tier_one::Effect::*;
-        let [all, duel, shields, missiles, back_line, amnesia] =
+        let [all, duel, shields, missiles, back_line, amnesia, fusion] =
             PRESETS.map(|b| tier_one::simulate(&b.teams(), b.counts(), b.seed));
         assert_eq!(all[0].waves.len(), 2);
         assert_eq!(duel[0].after()[0][0].status.strength, 1);
@@ -1056,5 +1071,10 @@ mod tests {
         assert!(amnesia.iter().any(|r| r.struck[1][1].status.strength == 1
             && r.after()[1][1].status.strength == 1
             && r.waves[0].reactions.iter().any(|r| r.effect == Amnesia(1))));
+        // Fusion preset: Syren+Cursed applies Weakness 2 twice (FrontEnemy + Caster) while
+        // Fighter+Prepper gains both Strength 1 and Vitality 1 on AfterStrike!
+        assert_eq!(fusion[0].waves[0].after[1][0].status.weakness, 6);
+        assert_eq!(fusion[0].waves[0].after[1][0].status.strength, 1);
+        assert_eq!(fusion[0].waves[0].after[1][0].status.vitality, 1);
     }
 }
