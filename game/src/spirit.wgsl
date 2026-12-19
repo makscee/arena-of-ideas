@@ -534,44 +534,78 @@ fn apply_battle_status_rings(
     base: vec4<f32>,
     q: vec2<f32>,
     st_a: vec4<f32>,
-    st_b: vec4<f32>,
+    _st_b: vec4<f32>,
     ring_alpha: f32,
 ) -> vec4<f32> {
     if ring_alpha <= 0.001 {
         return base;
     }
-    // Exact 2024 house colors in linear space.
+    let mask = u32(st_a.x + 0.5);
+    if mask == 0u {
+        return base;
+    }
+    // Exact 2024 house colors in linear space for all 12 battle statuses.
     let c_str = vec3(srgb_channel(184.0 / 255.0), srgb_channel(97.0 / 255.0), srgb_channel(37.0 / 255.0));
     let c_wk  = vec3(srgb_channel(103.0 / 255.0), srgb_channel(58.0 / 255.0), srgb_channel(183.0 / 255.0));
     let c_vit = vec3(srgb_channel(66.0 / 255.0), srgb_channel(165.0 / 255.0), srgb_channel(245.0 / 255.0));
     let c_dec = vec3(srgb_channel(101.0 / 255.0), srgb_channel(141.0 / 255.0), srgb_channel(27.0 / 255.0));
     let c_shd = vec3(srgb_channel(240.0 / 255.0), srgb_channel(98.0 / 255.0), srgb_channel(146.0 / 255.0));
     let c_exp = vec3(srgb_channel(255.0 / 255.0), srgb_channel(214.0 / 255.0), 0.0);
+    let c_bls = vec3(srgb_channel(255.0 / 255.0), srgb_channel(241.0 / 255.0), srgb_channel(118.0 / 255.0));
+    let c_grw = vec3(srgb_channel(220.0 / 255.0), srgb_channel(68.0 / 255.0), srgb_channel(5.0 / 255.0));
+    let c_thr = vec3(srgb_channel(239.0 / 255.0), srgb_channel(108.0 / 255.0), 0.0);
+    let c_pet = vec3(srgb_channel(255.0 / 255.0), srgb_channel(171.0 / 255.0), 0.0);
+    let c_shp = vec3(srgb_channel(186.0 / 255.0), 0.0, srgb_channel(47.0 / 255.0));
+    let c_sou = vec3(srgb_channel(142.0 / 255.0), srgb_channel(20.0 / 255.0), srgb_channel(55.0 / 255.0));
 
     var out = base;
     var idx = 0.0;
-    if st_a.x > 0.5 {
+    if (mask & 1u) != 0u {
         out = over_rgba(out, status_ring_2024(q, 1.18 + idx * 0.105, c_str, ring_alpha));
         idx += 1.0;
     }
-    if st_a.y > 0.5 {
+    if (mask & 2u) != 0u {
         out = over_rgba(out, status_ring_2024(q, 1.18 + idx * 0.105, c_wk, ring_alpha));
         idx += 1.0;
     }
-    if st_a.z > 0.5 {
+    if (mask & 4u) != 0u {
         out = over_rgba(out, status_ring_2024(q, 1.18 + idx * 0.105, c_vit, ring_alpha));
         idx += 1.0;
     }
-    if st_a.w > 0.5 {
+    if (mask & 8u) != 0u {
         out = over_rgba(out, status_ring_2024(q, 1.18 + idx * 0.105, c_dec, ring_alpha));
         idx += 1.0;
     }
-    if st_b.x > 0.5 {
+    if (mask & 16u) != 0u {
         out = over_rgba(out, status_ring_2024(q, 1.18 + idx * 0.105, c_shd, ring_alpha));
         idx += 1.0;
     }
-    if st_b.y > 0.5 {
+    if (mask & 32u) != 0u {
         out = over_rgba(out, status_ring_2024(q, 1.18 + idx * 0.105, c_exp, ring_alpha));
+        idx += 1.0;
+    }
+    if (mask & 64u) != 0u {
+        out = over_rgba(out, status_ring_2024(q, 1.18 + idx * 0.105, c_bls, ring_alpha));
+        idx += 1.0;
+    }
+    if (mask & 128u) != 0u {
+        out = over_rgba(out, status_ring_2024(q, 1.18 + idx * 0.105, c_grw, ring_alpha));
+        idx += 1.0;
+    }
+    if (mask & 256u) != 0u {
+        out = over_rgba(out, status_ring_2024(q, 1.18 + idx * 0.105, c_thr, ring_alpha));
+        idx += 1.0;
+    }
+    if (mask & 512u) != 0u {
+        out = over_rgba(out, status_ring_2024(q, 1.18 + idx * 0.105, c_pet, ring_alpha));
+        idx += 1.0;
+    }
+    if (mask & 1024u) != 0u {
+        out = over_rgba(out, status_ring_2024(q, 1.18 + idx * 0.105, c_shp, ring_alpha));
+        idx += 1.0;
+    }
+    if (mask & 2048u) != 0u {
+        out = over_rgba(out, status_ring_2024(q, 1.18 + idx * 0.105, c_sou, ring_alpha));
         idx += 1.0;
     }
     return out;

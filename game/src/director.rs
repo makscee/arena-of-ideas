@@ -14,6 +14,14 @@ pub const COLOR_AMNESIA: [u8; 3] = [0xEA, 0x80, 0xFC]; // Meta #EA80FC
 pub const COLOR_DECAY: [u8; 3] = [0x65, 0x8D, 0x1B]; // Death Knights #658D1B
 pub const COLOR_MAGIC_MISSILE: [u8; 3] = [0x1E, 0x88, 0xE5]; // Mages #1E88E5
 pub const COLOR_SHIELD: [u8; 3] = [0xF0, 0x62, 0x92]; // Paladins #F06292
+pub const COLOR_BLESSING: [u8; 3] = [0xFF, 0xF1, 0x76]; // Holy #FFF176
+pub const COLOR_GROWTH: [u8; 3] = [0xDC, 0x44, 0x05]; // Dragons #DC4405
+pub const COLOR_THORNS: [u8; 3] = [0xEF, 0x6C, 0x00]; // Druids #EF6C00
+pub const COLOR_PETRIFY: [u8; 3] = [0xFF, 0xAB, 0x00]; // Alchemists #FFAB00
+pub const COLOR_SIPHON: [u8; 3] = [0xBA, 0x00, 0x2F]; // Vampires #BA002F
+pub const COLOR_SIPHONED_OUT: [u8; 3] = [0x8E, 0x14, 0x37]; // Deeper Vampires crimson
+pub const COLOR_CHARGE: [u8; 3] = [0x00, 0xB0, 0x8B]; // Robots #00B08B
+pub const COLOR_ROB: [u8; 3] = [0xFF, 0xD6, 0x00]; // Rogues #FFD600
 pub const COLOR_DAMAGE: [u8; 3] = [0xFF, 0x3D, 0x00]; // #FF3D00
 pub const COLOR_HEAL: [u8; 3] = [0x64, 0xDD, 0x17]; // pleasure.vfx #64DD17
 pub const COLOR_SUMMON: [u8; 3] = [0x80, 0xDE, 0xEA]; // soft cyan summon cue
@@ -21,13 +29,20 @@ pub const COLOR_SUMMON: [u8; 3] = [0x80, 0xDE, 0xEA]; // soft cyan summon cue
 pub fn effect_srgb(effect: Effect) -> [u8; 3] {
     match effect {
         Effect::Strength(_) => COLOR_STRENGTH,
-        Effect::Vitality(_) => COLOR_VITALITY,
+        Effect::Vitality(_) | Effect::Mend(_) => COLOR_VITALITY,
         Effect::Weakness(_) => COLOR_WEAKNESS,
         Effect::Expose(_) => COLOR_EXPOSE,
         Effect::Amnesia(_) => COLOR_AMNESIA,
         Effect::Decay(_) => COLOR_DECAY,
         Effect::MagicMissile(_) => COLOR_MAGIC_MISSILE,
-        Effect::Shield(_) => COLOR_SHIELD,
+        Effect::Shield(_) | Effect::SummonGuardianAngel(_) => COLOR_SHIELD,
+        Effect::Blessing(_) => COLOR_BLESSING,
+        Effect::Growth(_) => COLOR_GROWTH,
+        Effect::Thorns(_) | Effect::ThornsRetaliation(_) | Effect::SummonTreant(_) => COLOR_THORNS,
+        Effect::Petrify(_) => COLOR_PETRIFY,
+        Effect::Siphon(_) => COLOR_SIPHON,
+        Effect::Charge(_) => COLOR_CHARGE,
+        Effect::Rob(_) => COLOR_ROB,
         Effect::Summon { .. } => COLOR_SUMMON,
     }
 }

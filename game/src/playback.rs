@@ -751,9 +751,20 @@ impl Duel {
         Some((w_idx, wave))
     }
 
-    fn label(&self, Slot(s, i): Slot) -> String {
+    pub fn summon_name(&self, slot: Slot) -> Option<&str> {
+        for round in &self.rounds {
+            for wave in &round.waves {
+                if let Some(sum) = wave.summoned.iter().find(|s| s.slot == slot) {
+                    return sum.unit.hero.as_ref().map(|h| h.primary_base());
+                }
+            }
+        }
+        None
+    }
+
+    fn label(&self, slot @ Slot(s, i): Slot) -> String {
         let name = if i >= self.counts[s] && self.timeline.is_some() {
-            "Summon".to_string()
+            self.summon_name(slot).unwrap_or("Summon").to_string()
         } else {
             self.teams[s]
                 .get(i)

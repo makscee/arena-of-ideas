@@ -263,12 +263,12 @@ pub fn run_battle(
     (stats, symmetric)
 }
 
-/// True if any unit in either team uses `Target::RandomEnemy` (so multi-seed sampling adds value).
+/// True if any unit in either team uses a random target selector (so multi-seed sampling adds value).
 pub fn matchup_is_stochastic(teams: &duel::Teams) -> bool {
     teams.iter().flatten().any(|u| {
         u.hero
             .as_ref()
-            .is_some_and(|h| h.targets.contains(&tier_one::Target::RandomEnemy))
+            .is_some_and(|h| h.targets.iter().any(|t| t.is_random()))
     })
 }
 
