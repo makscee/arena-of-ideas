@@ -1,6 +1,33 @@
 #!/bin/zsh -f
-# Follow the m4 symlink and launch the current checkout from any directory.
+# Follow the m4 symlink, fast-forward a clean main checkout to origin/main,
+# and launch the current checkout from any directory.
 set -eu
 cd "${0:A:h:h}"
+
+if [[ -z "${_ARENA_UPDATED:-}" ]]; then
+  branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+  if [[ "$branch" == "main" ]]; then
+    if git diff --quiet && git diff --cached --quiet; then
+      if git fetch --quiet origin main 2>/dev/null; then
+        local_head="$(git rev-parse HEAD)"
+        remote_head="$(git rev-parse origin/main)"
+        if [[ "$local_head" != "$remote_head" ]]; then
+          if git merge --ff-only --quiet origin/main; then
+            print -u2 "arena: updated main (${local_head:0:9} -> ${remote_head:0:9})"
+            export _ARENA_UPDATED=1
+            exec "${0:A}" "$@"
+          else
+            print -u2 "arena: cannot fast-forward main; running local checkout"
+          fi
+        fi
+      else
+        print -u2 "arena: fetch failed (offline?); running local checkout"
+      fi
+    else
+      print -u2 "arena: local edits on main; skipping auto-update"
+    fi
+  fi
+fi
+
 export CARGO_TARGET_DIR="$PWD/target"
 exec cargo run --quiet --locked -p arena -- "$@"
