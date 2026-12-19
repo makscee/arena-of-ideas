@@ -6,7 +6,9 @@
 //!   cargo run --locked -p arena --bin battle_inspect -- --2024 --json all-heroes
 use arena::{
     director::{BattleConfig, BattlePreset, PRESETS},
-    tier_one::{self, Slot},
+    duel::{Creature, Teams, Unit},
+    fusion::FusedUnit,
+    tier_one::{self, Effect, Slot, Target, Trigger},
     timeline::{BattleTimeline, Ease, StrikeSpec},
 };
 
@@ -157,6 +159,65 @@ fn inspect_preset(
     }
 }
 
+fn check_summon_and_multi_effect(cfg: BattleConfig, mode_2024: bool) -> Result<(), Vec<String>> {
+    // Verify a >5-unit combat-summon + multi-effect simultaneous-beam battle:
+    // Left starts with 5 units; two surviving/ally-death summoners grow Left to 7 units in Wave 0!
+    let summoner_a = FusedUnit::custom(
+        "SummonerA",
+        Creature {
+            power: 2,
+            health: 5,
+        },
+        vec![Trigger::AfterStrike],
+        vec![Target::Owner, Target::FrontAlly],
+        vec![Effect::Summon {
+            power: 2,
+            health: 2,
+        }],
+    );
+    let multi_caster = FusedUnit::custom(
+        "TwinBeam",
+        Creature {
+            power: 2,
+            health: 4,
+        },
+        vec![Trigger::AfterStrike],
+        vec![Target::FrontEnemy],
+        vec![Effect::Weakness(1), Effect::MagicMissile(1)],
+    );
+    let teams: Teams = [
+        vec![
+            Unit::from_fused(0, summoner_a),
+            Unit::from_hero(1, tier_one::hero("Fighter")),
+            Unit::from_hero(2, tier_one::hero("Apostate")),
+            Unit::from_hero(3, tier_one::hero("Syren")),
+            Unit::from_hero(4, tier_one::hero("Prepper")),
+        ],
+        vec![
+            Unit::from_fused(0, multi_caster),
+            Unit::from_hero(1, tier_one::hero("Sensor")),
+            Unit::from_hero(2, tier_one::hero("Apostate")),
+            Unit::from_hero(3, tier_one::hero("Caster")),
+            Unit::from_hero(4, tier_one::hero("Prepper")),
+        ],
+    ];
+    let counts = [5, 5];
+    let rounds = tier_one::simulate(&teams, counts, 0);
+    let tl = BattleTimeline::compile(&teams, counts, &rounds, strike_spec(mode_2024), cfg);
+    let mut errors = tl.check_invariants(&rounds);
+    if tl.max_counts[0] <= 5 {
+        errors.push(format!(
+            "Summon check expected Left max_counts > 5, got {}",
+            tl.max_counts[0]
+        ));
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut check_all = false;
@@ -217,12 +278,25 @@ fn main() {
                     }
                 }
             }
+            match check_summon_and_multi_effect(cfg, m2024) {
+                Ok(()) => println!("PASS  {:<12} ({mode})", "summon-7v5"),
+                Err(errs) => {
+                    total_failures += errs.len();
+                    eprintln!("FAIL  {:<12} ({mode}):", "summon-7v5");
+                    for e in errs {
+                        eprintln!("  - {e}");
+                    }
+                }
+            }
         }
         if total_failures > 0 {
             eprintln!("Invariant check failed with {total_failures} error(s).");
             std::process::exit(1);
         }
-        println!("All {} preset/mode timelines passed every choreography invariant.", PRESETS.len() * 2);
+        println!(
+            "All {} preset/mode timelines + 2 summon/multi-effect checks passed every choreography invariant.",
+            PRESETS.len() * 2
+        );
         return;
     }
 

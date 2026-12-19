@@ -24,7 +24,7 @@ use bevy::{
     sprite_render::{AlphaMode2d, Material2d, Material2dKey, Material2dPlugin},
 };
 use bevy_egui::{EguiPlugin, EguiPrimaryContextPass};
-use field::{Body, CAPACITY, Field, Lineup};
+use field::{Body, CAPACITY, Field, Lineup, MAX_RENDER_SLOTS};
 use lab::Lab;
 use playback::{Duel, StrikeTuning};
 use sandbox::Sandbox;
@@ -197,14 +197,28 @@ impl Material2d for GalleryMaterial {
 struct GalleryTile(usize);
 
 impl Body {
-    /// Map this art-pool entity (`self.rank` = `unit.art`) to its original lineup slot.
-    fn lineup_slot(self, duel: &Duel, lineup: &Lineup, lab: bool) -> Option<usize> {
+    /// Map this art-pool entity (`self.rank`) to its stable lineup slot:
+    /// - `rank < CAPACITY`: starting unit slot matching `unit.art == rank`
+    /// - `rank >= CAPACITY`: combat-summoned slot `lineup[side] + (rank - CAPACITY)`
+    fn lineup_slot(
+        self,
+        duel: &Duel,
+        lineup: &Lineup,
+        tuning: &StrikeTuning,
+        lab: bool,
+    ) -> Option<usize> {
         if lab {
             return (self.rank == 0).then_some(0);
         }
-        duel.teams[self.side][..lineup.0[self.side]]
-            .iter()
-            .position(|unit| unit.art == self.rank)
+        if self.rank < CAPACITY {
+            duel.teams[self.side][..lineup.0[self.side]]
+                .iter()
+                .position(|unit| unit.art == self.rank)
+        } else {
+            let slot_idx = lineup.0[self.side] + (self.rank - CAPACITY);
+            let total = duel.slot_count(self.side, lineup.0[self.side], tuning);
+            (slot_idx < total).then_some(slot_idx)
+        }
     }
 }
 
@@ -228,9 +242,15 @@ fn sync_shader(
             material.focus.x = 0.;
             material.focus.y = lab.clock;
             material.focus.z = -1.;
-            let slot_idx = body.lineup_slot(&duel, &lineup, lab.open);
+            let slot_idx = body.lineup_slot(&duel, &lineup, &tuning, lab.open);
             let hero = (!lab.open)
-                .then(|| slot_idx.and_then(|i| duel.teams[body.side][i].hero.as_ref()))
+                .then(|| {
+                    slot_idx.and_then(|i| {
+                        (i < lineup.0[body.side])
+                            .then(|| duel.teams[body.side].get(i).and_then(|u| u.hero.as_ref()))
+                            .flatten()
+                    })
+                })
                 .flatten();
             material.hero = hero.map(|hero| {
                 let visual_name = hero.primary_base();
@@ -425,8 +445,12 @@ fn setup(
     let common_ring = rarity_linear(0);
     for (side, team) in TINTS.into_iter().enumerate() {
         let facing = if side == 0 { 1. } else { -1. };
-        for (rank, [r, g, b]) in team.into_iter().enumerate() {
-            let form = if side == 0 || rank == 0 {
+        for rank in 0..MAX_RENDER_SLOTS {
+            let [r, g, b] = team[rank % CAPACITY];
+            let form = if rank >= CAPACITY {
+                // Summoned combat tokens use clean reserve geometric forms.
+                1 + ((rank - CAPACITY) % (CAPACITY - 1))
+            } else if side == 0 || rank == 0 {
                 rank
             } else {
                 CAPACITY - rank
@@ -504,9 +528,10 @@ fn draw(
         return;
     }
     let field = if !lab.open {
+        let display = Lineup(duel.display_counts(lineup.0, &tuning));
         Field::new(
             Field::stage_size(size, tuning.open || sandbox.edit),
-            &lineup,
+            &display,
         )
     } else if size.x >= lab::WIDE {
         Field::lab(Vec2::new(size.x - lab::PANEL, size.y))
@@ -520,7 +545,7 @@ fn draw(
     };
     camera.translation.y = shake_y;
     for (&body, mut pose, mut visibility) in &mut bodies {
-        let Some(slot_idx) = body.lineup_slot(&duel, &lineup, lab.open) else {
+        let Some(slot_idx) = body.lineup_slot(&duel, &lineup, &tuning, lab.open) else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
@@ -595,6 +620,8 @@ mod web_inspect {
 
     enum Cmd {
         LoadPreset(usize),
+        LoadSummonDemo,
+        OpenFuse(bool),
         SeekTime(f32),
         SeekFraction(f32),
         SetTuning(String),
@@ -608,6 +635,16 @@ mod web_inspect {
     #[wasm_bindgen]
     pub fn arena_inspect_load_preset(index: usize) {
         QUEUE.lock().unwrap().push_back(Cmd::LoadPreset(index));
+    }
+
+    #[wasm_bindgen]
+    pub fn arena_inspect_load_summon_demo() {
+        QUEUE.lock().unwrap().push_back(Cmd::LoadSummonDemo);
+    }
+
+    #[wasm_bindgen]
+    pub fn arena_inspect_open_fuse(enabled: bool) {
+        QUEUE.lock().unwrap().push_back(Cmd::OpenFuse(enabled));
     }
 
     #[wasm_bindgen]
@@ -644,14 +681,79 @@ mod web_inspect {
         mut duel: ResMut<Duel>,
         mut tuning: ResMut<StrikeTuning>,
         mut lineup: ResMut<Lineup>,
+        mut sandbox: ResMut<Sandbox>,
         mut audio: ResMut<AudioEngine>,
     ) {
         while let Some(cmd) = QUEUE.lock().unwrap().pop_front() {
             match cmd {
                 Cmd::LoadPreset(index) => {
                     audio.stop_all();
+                    sandbox.edit = false;
+                    sandbox.fuse.open = false;
                     if sandbox::load_preset(index, &mut duel, &mut lineup.0) {
                         duel.seek_time(0.0, &tuning, lineup.0);
+                    }
+                }
+                Cmd::LoadSummonDemo => {
+                    use arena::{
+                        duel::{Creature, Unit},
+                        fusion::FusedUnit,
+                        tier_one::{self, Effect, Target, Trigger},
+                    };
+                    audio.stop_all();
+                    sandbox.edit = false;
+                    sandbox.fuse.open = false;
+                    let summoner = FusedUnit::custom(
+                        "Fighter",
+                        Creature {
+                            power: 2,
+                            health: 5,
+                        },
+                        vec![Trigger::AfterStrike],
+                        vec![Target::Owner, Target::FrontAlly],
+                        vec![Effect::Summon {
+                            power: 2,
+                            health: 2,
+                        }],
+                    );
+                    let multi = FusedUnit::custom(
+                        "Syren",
+                        Creature {
+                            power: 2,
+                            health: 4,
+                        },
+                        vec![Trigger::AfterStrike],
+                        vec![Target::FrontEnemy],
+                        vec![Effect::Weakness(1), Effect::MagicMissile(1)],
+                    );
+                    duel.reset_preview();
+                    duel.teams = [
+                        vec![
+                            Unit::from_fused(0, summoner),
+                            Unit::from_hero(1, tier_one::hero("Fighter")),
+                            Unit::from_hero(2, tier_one::hero("Apostate")),
+                            Unit::from_hero(3, tier_one::hero("Syren")),
+                            Unit::from_hero(4, tier_one::hero("Prepper")),
+                        ],
+                        vec![
+                            Unit::from_fused(0, multi),
+                            Unit::from_hero(1, tier_one::hero("Sensor")),
+                            Unit::from_hero(2, tier_one::hero("Apostate")),
+                            Unit::from_hero(3, tier_one::hero("Caster")),
+                            Unit::from_hero(4, tier_one::hero("Prepper")),
+                        ],
+                    ];
+                    duel.seed = 0;
+                    lineup.0 = [5, 5];
+                    duel.seek_time(0.0, &tuning, lineup.0);
+                }
+                Cmd::OpenFuse(enabled) => {
+                    audio.stop_all();
+                    tuning.open = false;
+                    sandbox.edit = enabled;
+                    sandbox.fuse.open = enabled;
+                    if enabled {
+                        duel.reset_preview();
                     }
                 }
                 Cmd::SeekTime(sec) => {
@@ -684,9 +786,12 @@ mod web_inspect {
         let curves = duel.active_curves(&tuning);
         let texts = duel.active_texts(&tuning);
         let presets: Vec<&str> = arena::director::PRESETS.iter().map(|p| p.slug).collect();
+        let display_counts = duel.display_counts(lineup.0, &tuning);
         let state = serde_json::json!({
             "presets": presets,
             "counts": lineup.0,
+            "display_counts": display_counts,
+            "fuse_open": sandbox.fuse.open,
             "time": time,
             "total": total,
             "paused": duel.paused,
@@ -718,7 +823,7 @@ mod tests {
                     for side in 0..2 {
                         for art_id in 0..CAPACITY {
                             let body = Body { side, rank: art_id };
-                            let mapped = body.lineup_slot(&d, &lineup, false);
+                            let mapped = body.lineup_slot(&d, &lineup, &t, false);
                             let expected = d.teams[side][..lineup.0[side]]
                                 .iter()
                                 .position(|u| u.art == art_id);
