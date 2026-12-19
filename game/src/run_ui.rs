@@ -96,26 +96,40 @@ impl Session {
         let r = self.run.as_mut().unwrap();
         let floor = r.shop.floor;
         if let Some(kind) = r.fight() {
-            let result = d.result();
-            let mut next = false;
+            if let Some(result) = d.result() {
+                match end_panel(ctx, floor, kind, result, &d.title(t)) {
+                    Some(EndAction::Finish) => {
+                        r.settle(&mut self.tower, result);
+                        self.last = Some((kind, result, floor));
+                        audio.stop_all();
+                        d.reset_preview();
+                        return true;
+                    }
+                    Some(EndAction::Replay) => {
+                        // Rewind the existing fight without submitting another team.
+                        audio.stop_for_replay();
+                        d.seek(0., t, lineup.0);
+                        d.paused = false;
+                        audio.play(crate::audio::Cue::Windup, t.weight, t.muted, t.volume);
+                    }
+                    None => {}
+                }
+                return false;
+            }
             egui::Area::new("run_battle".into())
                 .anchor(Align2::CENTER_TOP, [0., 10.])
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         ui.strong(format!("Floor {floor} · {kind:?}"));
-                        if let Some(outcome) = result {
-                            next = ui.button(format!("{outcome:?} · Continue")).clicked();
-                        } else {
-                            if ui
-                                .button(if d.paused { "Resume" } else { "Pause" })
-                                .clicked()
-                            {
-                                d.paused = !d.paused;
-                                audio.stop_all()
-                            }
-                            if ui.button(format!("{}×", d.speed)).clicked() {
-                                d.speed = if d.speed == 1. { 2. } else { 1. }
-                            }
+                        if ui
+                            .button(if d.paused { "Resume" } else { "Pause" })
+                            .clicked()
+                        {
+                            d.paused = !d.paused;
+                            audio.stop_all()
+                        }
+                        if ui.button(format!("{}×", d.speed)).clicked() {
+                            d.speed = if d.speed == 1. { 2. } else { 1. }
                         }
                         if ui
                             .button(if t.muted { "Sound off" } else { "Sound on" })
@@ -126,13 +140,6 @@ impl Session {
                         }
                     });
                 });
-            if next && let Some(result) = result {
-                r.settle(&mut self.tower, result);
-                self.last = Some((kind, result, floor));
-                audio.stop_all();
-                d.reset_preview();
-                return true;
-            }
             return false;
         }
         let mut action = ShopAction::default();
@@ -223,6 +230,58 @@ impl Session {
         }
         true
     }
+}
+
+enum EndAction {
+    Replay,
+    Finish,
+}
+
+// aaa319acf:src/plugins/battle.rs shows Replay and Finish in a centered
+// popup after playback ends. Keep the exit independent of the playback bar.
+fn end_panel(
+    ctx: &egui::Context,
+    floor: u32,
+    kind: Fight,
+    result: ResultKind,
+    verdict: &str,
+) -> Option<EndAction> {
+    let (heading, color) = match result {
+        ResultKind::Win => ("Victory", MINT),
+        ResultKind::Loss => ("Defeat", Color32::LIGHT_RED),
+        ResultKind::Draw => ("Draw", GOLD),
+        ResultKind::Stalled => ("Battle stopped", GOLD),
+    };
+    let mut action = None;
+    egui::Modal::new("run_battle_end".into())
+        .backdrop_color(Color32::from_black_alpha(180))
+        .frame(egui::Frame::popup(&ctx.style()).inner_margin(16.))
+        .show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 48.).min(300.));
+            ui.vertical_centered(|ui| {
+                ui.label(format!("Floor {floor} · {kind:?}"));
+                ui.heading(RichText::new(heading).color(color).strong());
+                ui.label(verdict);
+            });
+            ui.add_space(13.);
+            ui.columns(2, |cols| {
+                let size = vec2(cols[0].available_width(), 44.);
+                if cols[0].add_sized(size, Button::new("Replay")).clicked() {
+                    action = Some(EndAction::Replay);
+                }
+                let finish =
+                    Button::new(RichText::new("Finish").strong().color(Color32::BLACK)).fill(MINT);
+                if cols[1].add_sized(size, finish).clicked() {
+                    action = Some(EndAction::Finish);
+                }
+            });
+        });
+    if action.is_none()
+        && ctx.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape))
+    {
+        action = Some(EndAction::Finish);
+    }
+    action
 }
 
 fn row(ui: &mut Ui, id: &str, n: usize, mut render: impl FnMut(usize, &mut Ui)) {
@@ -639,6 +698,61 @@ mod tests {
         walk(true)
     }
 
+    #[test]
+    fn finish_keys_only_settle_completed_fights() {
+        for (key, boss) in [(egui::Key::Enter, false), (egui::Key::Escape, true)] {
+            let ctx = egui::Context::default();
+            let mut session = Session::default();
+            let mut lab = Lab::default();
+            let mut audio = AudioEngine::default();
+            let mut duel = Duel::default();
+            let mut lineup = Lineup::default();
+            let mut tuning = StrikeTuning::default();
+            session.enter(&mut duel, &mut lineup, &mut tuning);
+            session.tower = Tower::new(vec![vec![arena::duel::Unit::plain(0, 20, 20)]; 2]);
+            let run = session.run.as_mut().unwrap();
+            run.shop.team.push(hero("Fighter").to_fused());
+            (duel.teams, duel.seed) = run.submit(&mut session.tower, boss).unwrap();
+            duel.replay_with_tuning(lineup.0, &tuning);
+
+            for settled in [false, true] {
+                if settled {
+                    duel.advance(1000., &tuning, lineup.0);
+                    assert_eq!(duel.result(), Some(ResultKind::Loss));
+                }
+                let input = egui::RawInput {
+                    events: [true, false]
+                        .map(|pressed| Event::Key {
+                            key,
+                            physical_key: Some(key),
+                            pressed,
+                            repeat: false,
+                            modifiers: Modifiers::NONE,
+                        })
+                        .into(),
+                    ..Default::default()
+                };
+                let _ = ctx.run(input, |ctx| {
+                    session.ui(
+                        ctx,
+                        &mut lab,
+                        &mut duel,
+                        &mut lineup,
+                        &mut tuning,
+                        &mut audio,
+                    );
+                });
+                assert_eq!(session.in_shop(), settled);
+            }
+            let run = session.run.as_ref().unwrap();
+            assert_eq!(run.over(), boss);
+            assert_eq!(run.shop.floor, if boss { 1 } else { 2 });
+            if !boss {
+                assert_eq!(run.lives, 3);
+            }
+        }
+    }
+
     fn walk(fusion: bool) {
         let ctx = egui::Context::default();
         let mut session = Session::default();
@@ -758,23 +872,24 @@ mod tests {
         let bought = click("Buy", true);
         assert!(bought.iter().any(|(t, _)| t == "2 G"));
         let battle = click("Start Battle", false);
-        let result = |screen: &[(String, Pos2)]| {
-            screen
-                .iter()
-                .find(|(t, _)| t.contains("Continue"))
-                .unwrap()
-                .0
-                .clone()
-        };
-        let shop = click(&result(&battle), false);
+        let finish = battle
+            .iter()
+            .find(|(t, _)| t == "Finish")
+            .expect("visible battle exit")
+            .1;
+        assert!((finish.y - 340.).abs() < 90.);
+        let replayed = click("Replay", false);
+        assert!(replayed.iter().any(|(t, _)| t == "Finish"));
+        let shop = click("Finish", true);
         assert!(shop.iter().any(|(t, _)| t == "Floor 2/3"));
+        assert!(shop.iter().any(|(t, _)| t == "7 G"));
         click("Buy", false);
-        let battle = click("Start Battle", false);
-        let shop = click(&result(&battle), false);
+        click("Start Battle", false);
+        let shop = click("Finish", false);
         assert!(shop.iter().any(|(t, _)| t == "Floor 3/3"));
         click("Buy", false);
-        let battle = click("Final Battle", false);
-        let over = click(&result(&battle), false);
+        click("Final Battle", false);
+        let over = click("Finish", false);
         assert!(over.iter().any(|(t, _)| t == "New Run"));
         let next = click("New Run", false);
         assert!(next.iter().any(|(t, _)| t == "Floor 1/4"));

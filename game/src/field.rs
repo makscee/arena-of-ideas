@@ -958,6 +958,11 @@ pub fn overlay(
         }
     }
 
+    // Keep the final stats behind the run's result panel. It already shows the verdict.
+    if session.active() && duel.result().is_some() {
+        return Ok(());
+    }
+
     // Rich 2024-style TextColumn labels over units.
     battle_fx::paint(&painter, &field, &duel, &tuning, header, stage);
 
