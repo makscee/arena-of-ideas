@@ -213,6 +213,40 @@ changes the result and whether healing, shields or repeated summons reward
 stalling. A long, earned chain should be easy to follow from the strike
 through each unit’s contribution.
 
+**Fatigue · 2026-12-19.** Return the 2024 end-of-turn fatigue rule
+(`aaa319acf:assets/ron/_.global_settings.ron` `fatigue_start: 20` and
+`aaa319acf:src/plugins/battle.rs:216`). At the end of any turn `turn > 20`
+(1-indexed; Turn 21 is the first fatigue turn) where both sides still have at
+least one living unit after the strike and its reaction waves settle, apply
+`dmg = (turn - 20)²` (`1, 4, 9, 16, 25, …`) simultaneously to every living unit
+on both sides. Fatigue passes through the standard damage path (`Shield`
+absorbs it, `Expose` adds to it, `Petrify` triggers on `> 0` wounds) with no
+unit attacker (`Caster` unassigned): `Damage Received`, `Death`, `Ally Death`
+and `Enemy Death` still react in subsequent simultaneous waves, while
+`Damage Dealt`, `Thorns` and `Target::Caster` do not attribute fatigue to a
+unit, and fatigue deaths are not flagged as shared kills.
+
+**Reason.** Quadratic fatigue ends 0-power deadlocks and linear shield/sustain
+loops deterministically with exact 0% seat-swap asymmetry, without imposing a
+minimum power of 1 (which would nullify Weakness against 1-power heroes) or
+aborting battles early on an unchanged board. A 256-strike cutoff remains only
+as an emergency guard.
+
+- **Worked example — `Syren` 0-power standoff:** `Caster (1/1)` ahead of
+  `Syren (1/2)` on both sides. On Turn 1 both Casters die, each Syren weakens
+  the opposing Syren to `0/2`, and both step up. Turns 2–20 exchange 0-damage
+  strikes. At the end of Turn 21 (`f = 1`), Fatigue deals `1` damage to both
+  (`0/1` each). At the end of Turn 22 (`f = 2`), Fatigue deals `4` damage to
+  both, killing both simultaneously for a Draw. If Left’s Syren starts at
+  `1/6` (`0/6` vs `0/2`), Turn 21 leaves `0/5` vs `0/1` and Turn 22 kills Right
+  while Left survives on `0/1` and wins.
+- **Worked example — `Spore` `0/3` Treant mirror:** Two `Spore (2/4)` units
+  trade on Turn 1 and each summons a `0/3` Treant with `Thorns 3`. Turns 2–20
+  deal 0 strike damage. At the end of Turn 21 (`f = 1`), Fatigue deals `1`
+  damage to both Treants (`0/2` each); `Thorns` does not retaliate because
+  Fatigue has no unit attacker. At the end of Turn 22 (`f = 2`), Fatigue deals
+  `4` damage to both, ending the mirror cleanly in a Draw.
+
 **Open** — the full set of event triggers, how to prevent infinite loops,
 chain limits and how to show simultaneous reactions. Examples from the
 discussion do not approve a roster or a particular loop rule.
@@ -500,11 +534,12 @@ such as L2 refer to the original lineup slot throughout the exchange.
 **Playtest assumptions only.** Damage uses the starting Shield and
 Expose. Amnesia strips existing charges, including both buffs and debuffs.
 New charges survive that wave. Decay changes HP directly. Power can reach
-zero. An unchanged board or a safety cutoff of 256 strikes stops playback
-without awarding a win. When multiple owners share a kill the sandbox
-flags it and leaves Caster unassigned. Other death reactions still run.
-Power limits, stall handling and shared attribution remain open. Keep
-these guards separate from approved rules when adding heroes.
+zero; end-of-turn [fatigue](#reactions-and-pacing) after Turn 20 resolves
+0-power standoffs and sustain loops, with a safety cutoff of 256 strikes as an
+emergency guard. When multiple owners share a kill the sandbox flags it and
+leaves Caster unassigned. Other death reactions still run. Power limits and
+shared attribution remain open. Keep these guards separate from approved rules
+when adding heroes.
 
 **Weakness.** Syren can react to several allied deaths. Cursed acts on
 its own death, so test one extra point in place of its original five
@@ -565,8 +600,10 @@ Try Caster (1/1) ahead of Syren (1/2) on both sides. Both Casters die.
 With one charge of Weakness per Syren and power allowed to reach zero,
 both survivors become 0/2. Neither can cause the next death by striking.
 A minimum power of 1 would also make Weakness ineffective against every
-unbuffed hero at these numbers. Power limits and how to end a stalled
-battle are open. The 2024 game applied fatigue after turn 20.
+unbuffed hero at these numbers. End-of-turn
+[fatigue](#reactions-and-pacing) after Turn 20 now resolves this standoff on
+Turns 21–22 (1 damage, then 4 damage) while keeping 0 power legal. Power
+limits remain open.
 
 ### Tier progression
 

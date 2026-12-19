@@ -448,7 +448,8 @@ impl Duel {
             BeatKind::StrikeContact => Phase::Hitstop,
             BeatKind::WaveCast { .. }
             | BeatKind::WaveFlight { .. }
-            | BeatKind::WaveImpact { .. } => Phase::Reactions,
+            | BeatKind::WaveImpact { .. }
+            | BeatKind::Fatigue { .. } => Phase::Reactions,
             BeatKind::StrikeRecoil | BeatKind::DeathDissolve => Phase::RecoilDeath,
             BeatKind::StepUp => Phase::StepUp,
             BeatKind::Interval => Phase::Settled,

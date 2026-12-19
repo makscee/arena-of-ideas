@@ -179,8 +179,11 @@ pub fn summarize_rounds(initial_counts: [usize; 2], rounds: &[Round]) -> BattleS
             if wave.shared_kill {
                 shared_kill_waves += 1;
             }
-            total_reactions += wave.reactions.len();
             total_summons += wave.summoned.len();
+            if wave.fatigue_level.is_some() {
+                continue;
+            }
+            total_reactions += wave.reactions.len();
             for rxn in &wave.reactions {
                 if rxn.owner.1 < initial_counts[rxn.owner.0] {
                     unit_reactions_fired[rxn.owner.0][rxn.owner.1] += 1;

@@ -292,6 +292,7 @@ fn beat_color(kind: BeatKind) -> Color32 {
         BeatKind::WaveCast { .. } | BeatKind::WaveFlight { .. } | BeatKind::WaveImpact { .. } => {
             Color32::from_rgb(96, 186, 255)
         }
+        BeatKind::Fatigue { .. } => Color32::from_rgb(229, 57, 53),
         BeatKind::DeathDissolve => CORAL,
         BeatKind::StepUp => MINT,
         BeatKind::Interval => Color32::from_gray(96),

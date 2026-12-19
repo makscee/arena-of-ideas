@@ -185,7 +185,7 @@ fn solver_enforces_tier1_and_tier2_design_constraints_and_is_reproducible() {
 }
 
 #[test]
-fn overrides_and_zero_power_stall_pathology_detection_work() {
+fn overrides_and_turn_20_fatigue_deadlock_resolution_work() {
     let pool = HeroPool::default_pool();
     let ov = vec![HeroOverride {
         name: "Syren".into(),
@@ -197,6 +197,7 @@ fn overrides_and_zero_power_stall_pathology_detection_work() {
     assert_eq!(overridden.get("Syren").unwrap().stats, Creature { power: 1, health: 2 });
 
     // Classic DESIGN.md 0-power standoff: [Caster, Syren(1/2)] vs [Caster, Syren(1/2)].
+    // Turn-20 fatigue resolves it cleanly on Turn 22 (dmg 1 then dmg 4 -> Draw) with 0% asymmetry.
     let caster = overridden.get("Caster").unwrap();
     let syren = overridden.get("Syren").unwrap();
     let teams: duel::Teams = [
@@ -205,5 +206,6 @@ fn overrides_and_zero_power_stall_pathology_detection_work() {
     ];
     let (stats, sym) = run_battle(&teams, [0, 0], true);
     assert!(sym);
-    assert_eq!(stats.outcome, BattleOutcome::StallZeroPower);
+    assert_eq!(stats.outcome, BattleOutcome::Draw);
+    assert_eq!(stats.strikes, 22);
 }

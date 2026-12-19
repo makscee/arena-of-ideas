@@ -716,6 +716,7 @@ impl Sandbox {
                                     BeatKind::WaveCast { .. }
                                     | BeatKind::WaveFlight { .. }
                                     | BeatKind::WaveImpact { .. } => Color32::from_rgba_unmultiplied(96, 186, 255, 140),
+                                    BeatKind::Fatigue { .. } => Color32::from_rgba_unmultiplied(229, 57, 53, 190),
                                     BeatKind::DeathDissolve => Color32::from_rgba_unmultiplied(255, 108, 88, 175),
                                     BeatKind::StepUp => Color32::from_rgba_unmultiplied(112, 226, 207, 130),
                                     BeatKind::Interval => Color32::from_rgba_unmultiplied(80, 86, 96, 90),
