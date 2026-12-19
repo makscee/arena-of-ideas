@@ -259,9 +259,14 @@ fn map_cue(cue: TimelineCue) -> Cue {
     match cue {
         TimelineCue::Windup => Cue::Windup,
         TimelineCue::Impact { survived } => Cue::Impact { survived },
+        TimelineCue::Absorb => Cue::Absorb,
+        TimelineCue::RemoteAttack => Cue::RemoteAttack,
+        TimelineCue::FaceHit => Cue::FaceHit,
         TimelineCue::Pain => Cue::Pain,
+        TimelineCue::Buff => Cue::Buff,
         TimelineCue::StatusAdd => Cue::Status,
         TimelineCue::StatusRemove => Cue::StatusRemove,
+        TimelineCue::Merge => Cue::Merge,
         TimelineCue::Death { double } => Cue::Death { double },
         TimelineCue::Survive => Cue::Survive,
         TimelineCue::StepUp => Cue::StepUp,
@@ -626,14 +631,12 @@ impl Duel {
         }
         // Pre-start rest preview
         let visible = slot_idx < counts[side];
-        let stats = self.teams[side][slot_idx].stats;
+        let stats = self.teams[side]
+            .get(slot_idx)
+            .map_or(Creature { power: 0, health: 0 }, |u| u.stats);
         let mut state = tier_one::State::default();
         if visible {
-            // Reconstruct clean initial State via a 1-unit helper without touching private fields
-            let rounds = tier_one::simulate(&self.teams, counts, self.seed);
-            if let Some(first) = rounds.first() {
-                state = first.before[side][slot_idx];
-            }
+            state = tier_one::State::from_stats(stats);
         }
         UnitSample {
             slot: Slot(side, slot_idx),
@@ -703,11 +706,28 @@ impl Duel {
         self.rounds.get(r_idx).map_or(0, |r| r.front[side])
     }
 
+    /// Peak simultaneous visible counts per side across the compiled battle
+    /// (expands smoothly beyond 5 when combat summons enter the lineup).
+    pub fn display_counts(&self, fallback: [usize; 2], tuning: &StrikeTuning) -> [usize; 2] {
+        self.effective_timeline(tuning).map_or(fallback, |tl| {
+            [
+                tl.max_counts[0].max(fallback[0]),
+                tl.max_counts[1].max(fallback[1]),
+            ]
+        })
+    }
+
+    /// Total stable slot IDs on a side (initial units plus any combat summons).
+    pub fn slot_count(&self, side: usize, fallback: usize, tuning: &StrikeTuning) -> usize {
+        self.effective_timeline(tuning)
+            .map_or(fallback, |tl| tl.total_slots[side].max(fallback))
+    }
+
     #[cfg(test)]
     pub fn state(&self, side: usize, index: usize, tuning: &StrikeTuning) -> Option<tier_one::State> {
         let tl = self.effective_timeline(tuning)?;
         let t = self.effective_time(tuning, &tl);
-        Some(tl.board_at(t)[side][index])
+        tl.board_at(t)[side].get(index).copied()
     }
 
     #[cfg(test)]
@@ -731,8 +751,26 @@ impl Duel {
         Some((w_idx, wave))
     }
 
-    fn label(&self, Slot(s, i): Slot) -> String {
-        let name = self.teams[s][i].hero.map_or("Plain", |h| h.name);
+    pub fn summon_name(&self, slot: Slot) -> Option<&str> {
+        for round in &self.rounds {
+            for wave in &round.waves {
+                if let Some(sum) = wave.summoned.iter().find(|s| s.slot == slot) {
+                    return sum.unit.hero.as_ref().map(|h| h.primary_base());
+                }
+            }
+        }
+        None
+    }
+
+    fn label(&self, slot @ Slot(s, i): Slot) -> String {
+        let name = if i >= self.counts[s] && self.timeline.is_some() {
+            self.summon_name(slot).unwrap_or("Summon").to_string()
+        } else {
+            self.teams[s]
+                .get(i)
+                .and_then(|u| u.hero.as_ref())
+                .map_or_else(|| "Plain".to_string(), |h| h.name())
+        };
         format!("{}{} {name}", ["L", "R"][s], i + 1)
     }
 

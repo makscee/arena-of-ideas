@@ -132,6 +132,8 @@
       await mod.default({ module_or_path: await new Response(stream).arrayBuffer() });
       globalThis.arenaInspect = {
         loadPreset: i => mod.arena_inspect_load_preset(i),
+        loadSummonDemo: () => mod.arena_inspect_load_summon_demo(),
+        openFuse: on => mod.arena_inspect_open_fuse(Boolean(on)),
         seekTime: s => mod.arena_inspect_seek_time(s),
         seekFraction: f => mod.arena_inspect_seek_fraction(f),
         setTuning: name => mod.arena_inspect_set_tuning(String(name)),

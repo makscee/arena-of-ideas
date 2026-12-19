@@ -338,6 +338,12 @@ one from both parents. Take one remaining component from each parent.
 That gives six choices before accounting for identical parts. A player
 cannot take both single components from the same parent.
 
+**Provisional stat inheritance · 2026-12-19** ([games#131](https://github.com/makscee/games/issues/131)).
+Start with the 2024 fusion stat rule from `aaa319acf:server/src/fused_unit.rs`:
+a fused unit takes `max(power)` and `max(health)` of its parents, while keeping
+the 2024 XP/level hooks (`add_xp`, `add_lvl`) available for future shop work.
+Revisit stat inheritance after playtesting the fused battles.
+
 **Effect source** ([games#123](https://github.com/makscee/games/issues/123)).
 The same formula applies when both effects have the same name. Fusion
 never compares their strengths. Combining effects keeps both copies at
@@ -564,12 +570,18 @@ battle are open. The 2024 game applied fatigue after turn 20.
 
 ### Tier progression
 
-**Provisional** — explore five tiers.
+**Provisional · 2026-12-19** ([games#131](https://github.com/makscee/games/issues/131)) —
+explore five tiers using simulation-guided tiering and stat tuning alongside a
+minimal-adjustment 2024 port. Port only 2024 heroes that fit the rebuild rules
+directly (Bucket A) or with an obvious minimal adaptation (Bucket B, with every
+change logged). Defer any hero requiring larger rework—internal target picking,
+periodic timers, covering triggers or custom economy mechanics—to a separate
+Bucket C list for Maks rather than rewriting it silently.
 
 **Open** — the final tier count, unit assignments, starting floors, shop
-odds and prices, fusion eligibility, stat inheritance and effect scaling.
-Check shop timing and duplicate availability before adding tier-specific
-fusion restrictions.
+odds and prices, fusion eligibility, final stat inheritance after playtesting
+and effect scaling. Check shop timing and duplicate availability before adding
+tier-specific fusion restrictions.
 
 ### The run
 

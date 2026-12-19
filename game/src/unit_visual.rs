@@ -69,9 +69,10 @@ impl UnitPose {
     }
 }
 
-/// Digit font size that fits cleanly inside the 0.6-contact-radius badge diameter.
+/// Digit font size that fits cleanly inside the 0.6-contact-radius badge diameter,
+/// scaling down cleanly for >5-unit summon lineups on narrow phone viewports.
 pub fn badge_font(radius: f32) -> f32 {
-    (radius * 0.50).clamp(10., 34.)
+    (radius * 0.50).clamp(7.5, 34.)
 }
 
 pub fn with_alpha(color: Color32, alpha: f32) -> Color32 {

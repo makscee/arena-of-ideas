@@ -8,7 +8,8 @@ use crate::{
 };
 use arena::{
     director::{BattlePreset, PRESETS},
-    tier_one::{self, Hero, Target, Trigger},
+    fusion::{FusedUnit, FusionChoice, FusionOption, FusionPick},
+    tier_one,
     timeline::BeatKind,
 };
 use bevy::prelude::{Resource, Vec2};
@@ -77,7 +78,7 @@ struct Setup {
 impl Setup {
     fn capture(d: &Duel, t: &StrikeTuning, counts: [usize; 2]) -> Self {
         Self {
-            teams: d.teams,
+            teams: d.teams.clone(),
             seed: d.seed,
             counts,
             tuning: StrikeTuning { open: false, ..*t },
@@ -88,8 +89,11 @@ impl Setup {
     fn decode(text: &str) -> Option<Self> {
         let setup: Self = serde_json::from_str(text).ok()?;
         let t = setup.tuning;
-        for team in setup.teams {
-            let mut ids = team.map(|unit| unit.art);
+        for team in &setup.teams {
+            if team.len() != CAPACITY {
+                return None;
+            }
+            let mut ids: Vec<usize> = team.iter().map(|unit| unit.art).collect();
             ids.sort_unstable();
             if ids != [0, 1, 2, 3, 4]
                 || team.iter().any(|u| {
@@ -117,7 +121,7 @@ impl Setup {
 
     fn restore(&self, d: &mut Duel, t: &mut StrikeTuning, counts: &mut [usize; 2]) {
         d.reset_preview();
-        d.teams = self.teams;
+        d.teams = self.teams.clone();
         d.seed = self.seed;
         d.speed = self.speed;
         *t = self.tuning;
@@ -125,9 +129,71 @@ impl Setup {
     }
 }
 
+const AMBER: Color32 = Color32::from_rgb(235, 178, 96);
+
+#[derive(Clone, Debug)]
+pub struct FuseDraft {
+    pub open: bool,
+    pub parent_a: String,
+    pub parent_b: String,
+    pub choice_index: usize,
+    pub target_side: usize,
+    pub target_slot: usize,
+    pub status: String,
+}
+
+impl Default for FuseDraft {
+    fn default() -> Self {
+        Self {
+            open: false,
+            parent_a: "Syren".into(),
+            parent_b: "Cursed".into(),
+            choice_index: 2,
+            target_side: 0,
+            target_slot: 0,
+            status: String::new(),
+        }
+    }
+}
+
+impl FuseDraft {
+    pub fn options(&self) -> Option<[FusionOption; 6]> {
+        let pool = tier_one::HeroPool::default_pool();
+        let ua = pool.instantiate(&self.parent_a)?;
+        let ub = pool.instantiate(&self.parent_b)?;
+        Some(FusedUnit::fusion_options(&ua, &ub))
+    }
+
+    pub fn place_selected(
+        &mut self,
+        d: &mut Duel,
+        counts: &mut [usize; 2],
+    ) -> Option<FusedUnit> {
+        let options = self.options()?;
+        let opt = &options[self.choice_index.min(options.len() - 1)];
+        let side = self.target_side.min(1);
+        let slot = self.target_slot.min(CAPACITY - 1);
+        if slot >= counts[side] {
+            counts[side] = slot + 1;
+        }
+        let unit = &mut d.teams[side][slot];
+        unit.stats = opt.unit.stats();
+        unit.hero = Some(opt.unit.clone());
+        d.reset_preview();
+        self.status = format!(
+            "Placed {} into {}{}",
+            opt.unit.name(),
+            ["L", "R"][side],
+            slot + 1
+        );
+        Some(opt.unit.clone())
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct Sandbox {
     pub edit: bool,
+    pub fuse: FuseDraft,
     hidden: bool,
     slots: [Option<Setup>; 3],
     slot: usize,
@@ -164,22 +230,119 @@ fn stepper(ui: &mut Ui, value: &mut u16, color: Color32) {
     }
 }
 
-pub fn ability(hero: Hero) -> String {
-    let trigger = match hero.trigger {
-        Trigger::AfterStrike => "After Strike",
-        Trigger::Death => "Death",
-        Trigger::AllyDeath => "Ally Death",
-        Trigger::EnemyDeath => "Enemy Death",
-    };
-    let target = match hero.target {
-        Target::Owner => "Self",
-        Target::TriggerTarget => "Trigger Target",
-        Target::Caster => "Caster",
-        Target::FrontAlly => "Front Ally",
-        Target::FrontEnemy => "Front Enemy",
-        Target::RandomEnemy => "Random Enemy",
-    };
-    format!("{trigger} · {target} · {}", hero.effect)
+pub fn ability(hero: &FusedUnit) -> String {
+    hero.ability_summary()
+}
+
+pub fn ability_with_mappings(hero: &FusedUnit) -> String {
+    let mut out = hero.ability_summary();
+    if hero.is_fused() {
+        for m in hero.preview_mappings() {
+            out.push('\n');
+            if m.has_live_effect {
+                out.push_str(&format!(
+                    "{} + {} -> {}",
+                    m.trigger_name, m.target_name, m.recipient
+                ));
+            } else {
+                out.push_str(&format!(
+                    "{} + {} -> {} (no-op)",
+                    m.trigger_name, m.target_name, m.recipient
+                ));
+            }
+        }
+    }
+    out
+}
+
+fn combined_axis_tag(choice: FusionChoice) -> &'static str {
+    if choice.trigger == FusionPick::Combine {
+        "Combine Triggers"
+    } else if choice.target == FusionPick::Combine {
+        "Combine Targets"
+    } else {
+        "Combine Effects"
+    }
+}
+
+fn tier_filter_bar(ui: &mut Ui, id_salt: &str) -> Option<u8> {
+    let mem_id = ui.make_persistent_id((id_salt, "tier_filter"));
+    let mut filter: Option<u8> = ui.ctx().data_mut(|d| d.get_temp(mem_id).unwrap_or(None));
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.;
+        for (label, value) in [
+            ("All", None),
+            ("T1", Some(1)),
+            ("T2", Some(2)),
+            ("T3", Some(3)),
+            ("T4", Some(4)),
+            ("T5", Some(5)),
+        ] {
+            let selected = filter == value;
+            if ui
+                .add_sized(
+                    [31., 22.],
+                    Button::new(RichText::new(label).size(11.)).selected(selected),
+                )
+                .clicked()
+            {
+                filter = value;
+            }
+        }
+    });
+    ui.ctx().data_mut(|d| d.insert_temp(mem_id, filter));
+    filter
+}
+
+fn fuse_parent_picker(ui: &mut Ui, id_salt: &str, selected_name: &mut String, width: f32) {
+    let pool = tier_one::HeroPool::default_pool();
+    let label = pool.get(selected_name).map_or_else(
+        || selected_name.clone(),
+        |h| format!("T{} {} {}/{}", h.tier, h.name, h.stats.power, h.stats.health),
+    );
+    let resp = ui.add_sized(
+        [width, 28.],
+        Button::new(RichText::new(label).size(12.)).truncate(),
+    );
+    egui::Popup::menu(&resp)
+        .id(ui.make_persistent_id(id_salt))
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .width(248.)
+        .show(|ui| {
+            let tier_filter = tier_filter_bar(ui, id_salt);
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .id_salt((id_salt, "scroll"))
+                .max_height(280.)
+                .show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        for hero in tier_one::roster() {
+                            if tier_filter.is_some_and(|t| hero.tier != t) {
+                                continue;
+                            }
+                            let fused = hero.to_fused();
+                            let text = format!(
+                                "T{} {}   {}/{}\n{}",
+                                hero.tier,
+                                hero.name,
+                                hero.stats.power,
+                                hero.stats.health,
+                                ability(&fused)
+                            );
+                            if ui
+                                .selectable_label(
+                                    *selected_name == hero.name,
+                                    RichText::new(text).size(11.),
+                                )
+                                .clicked()
+                            {
+                                *selected_name = hero.name.clone();
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+        });
 }
 
 pub fn load_preset(index: usize, duel: &mut Duel, counts: &mut [usize; 2]) -> bool {
@@ -242,9 +405,12 @@ fn battle_picker(ui: &mut Ui, current: Option<usize>, width: f32) -> Option<usiz
             for (i, battle) in PRESETS.iter().enumerate() {
                 let [left, right] = battle.counts();
                 let title = format!("{}    {}    {left}v{right}", i + 1, battle.name);
-                let teams = battle
-                    .sides
-                    .map(|side| side.iter().map(|h| h.name).collect::<Vec<_>>().join(", "));
+                let teams = battle.sides.map(|side| {
+                    side.iter()
+                        .map(|u| u.display_name())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                });
                 if ui
                     .selectable_label(current == Some(i), title)
                     .on_hover_text(teams.join("\n"))
@@ -256,52 +422,79 @@ fn battle_picker(ui: &mut Ui, current: Option<usize>, width: f32) -> Option<usiz
             }
         });
     });
-    response.on_hover_text("Choose teams · keys 1–6 or left and right arrows");
+    response.on_hover_text("Choose teams · keys 1-0 or left and right arrows");
     if button(ui, ">", arrow, false) {
         selected = Some(adjacent(current, true));
     }
     selected
 }
 
-fn picker(ui: &mut Ui, unit: &mut crate::duel::Unit, form: usize) {
+fn picker(ui: &mut Ui, id_salt: &str, unit: &mut crate::duel::Unit, form: usize) {
     let label = unit
         .hero
-        .map_or(["Lab", "Bloom", "Shards", "Ember", "Rays"][form], |h| {
-            h.name
-        });
+        .as_ref()
+        .map_or_else(
+            || ["Lab", "Bloom", "Shards", "Ember", "Rays"][form].to_string(),
+            FusedUnit::name,
+        );
     let response = ui.add_sized(
         [60., 26.],
         Button::new(RichText::new(label).size(11.)).truncate(),
     );
-    egui::Popup::menu(&response).width(232.).show(|ui| {
-        ui.vertical(|ui| {
-            if ui
-                .selectable_label(unit.hero.is_none(), "Plain · no ability")
-                .clicked()
-            {
-                unit.hero = None;
-                ui.close();
-            }
-            for hero in tier_one::ROSTER {
-                let text = format!(
-                    "{}   {}/{}\n{}",
-                    hero.name,
-                    hero.stats.power,
-                    hero.stats.health,
-                    ability(hero)
-                );
-                if ui
-                    .selectable_label(unit.hero == Some(hero), RichText::new(text).size(11.))
-                    .clicked()
-                {
-                    unit.hero = Some(hero);
-                    unit.stats = hero.stats;
-                    ui.close();
-                }
-            }
+    egui::Popup::menu(&response)
+        .id(ui.make_persistent_id(id_salt))
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .width(248.)
+        .show(|ui| {
+            let tier_filter = tier_filter_bar(ui, id_salt);
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .id_salt((id_salt, "scroll"))
+                .max_height(280.)
+                .show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        if tier_filter.is_none()
+                            && ui
+                                .selectable_label(unit.hero.is_none(), "Plain · no ability")
+                                .clicked()
+                        {
+                            unit.hero = None;
+                            ui.close();
+                        }
+                        for hero in tier_one::roster() {
+                            if tier_filter.is_some_and(|t| hero.tier != t) {
+                                continue;
+                            }
+                            let fused = hero.to_fused();
+                            let text = format!(
+                                "T{} {}   {}/{}\n{}",
+                                hero.tier,
+                                hero.name,
+                                hero.stats.power,
+                                hero.stats.health,
+                                ability(&fused)
+                            );
+                            let selected = unit
+                                .hero
+                                .as_ref()
+                                .is_some_and(|u| u.is_single_base() && u.primary_base() == hero.name);
+                            if ui
+                                .selectable_label(selected, RichText::new(text).size(11.))
+                                .clicked()
+                            {
+                                unit.hero = Some(fused);
+                                unit.stats = hero.stats;
+                                ui.close();
+                            }
+                        }
+                    });
+                });
         });
-    });
-    response.on_hover_text(unit.hero.map_or_else(|| "Choose hero".into(), ability));
+    response.on_hover_text(
+        unit.hero
+            .as_ref()
+            .map_or_else(|| "Choose hero".into(), ability_with_mappings),
+    );
 }
 
 impl Sandbox {
@@ -383,7 +576,7 @@ impl Sandbox {
             } else if keys(ArrowLeft) {
                 Some(adjacent(current, false))
             } else {
-                [Num1, Num2, Num3, Num4, Num5, Num6]
+                [Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9, Num0]
                     .into_iter()
                     .position(keys)
             };
@@ -656,12 +849,31 @@ impl Sandbox {
             }
             if ui.button("Done").clicked() {
                 self.edit = false;
+                self.fuse.open = false;
+            }
+            let fuse_btn = Button::new(RichText::new("Fuse").color(if self.fuse.open {
+                MINT
+            } else {
+                Color32::from_rgb(228, 234, 242)
+            }))
+            .selected(self.fuse.open);
+            if ui
+                .add(fuse_btn)
+                .on_hover_text("Combine two heroes using the 6 legal 2024 fusion options")
+                .clicked()
+            {
+                self.fuse.open = !self.fuse.open;
+                self.fuse.status.clear();
             }
         });
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let previous = (d.teams, *counts, d.seed);
+                if self.fuse.open {
+                    self.fuse_editor(ui, d, t, counts, audio);
+                    return;
+                }
+                let previous = (d.teams.clone(), *counts, d.seed);
                 ui.horizontal(|ui| {
                     if ui
                         .button("Plain duel")
@@ -703,7 +915,8 @@ impl Sandbox {
                             } else {
                                 unit.art
                             };
-                            picker(ui, unit, form);
+                            let picker_id = format!("hero_picker_{side}_{rank}");
+                            picker(ui, &picker_id, unit, form);
                             stepper(ui, &mut unit.stats.power, POWER);
                             ui.add_space(4.);
                             stepper(ui, &mut unit.stats.health, HEALTH);
@@ -725,7 +938,7 @@ impl Sandbox {
                         });
                     }
                 }
-                if previous != (d.teams, *counts, d.seed) {
+                if previous.0 != d.teams || previous.1 != *counts || previous.2 != d.seed {
                     d.reset_preview();
                     audio.stop_all();
                     self.message.clear();
@@ -805,6 +1018,224 @@ impl Sandbox {
                 ui.colored_label(DIM, &self.message);
             });
     }
+
+    fn fuse_editor(
+        &mut self,
+        ui: &mut Ui,
+        d: &mut Duel,
+        t: &mut StrikeTuning,
+        counts: &mut [usize; 2],
+        audio: &mut AudioEngine,
+    ) {
+        let pool = tier_one::HeroPool::default_pool();
+        let avail_w = ui.available_width().max(240.);
+        let picker_w = ((avail_w - 42.) * 0.5).clamp(96., 155.);
+
+        ui.horizontal(|ui| {
+            fuse_parent_picker(ui, "fuse_parent_a", &mut self.fuse.parent_a, picker_w);
+            if ui
+                .add_sized([28., 28.], Button::new("↔"))
+                .on_hover_text("Swap Parent A and Parent B")
+                .clicked()
+            {
+                std::mem::swap(&mut self.fuse.parent_a, &mut self.fuse.parent_b);
+            }
+            fuse_parent_picker(ui, "fuse_parent_b", &mut self.fuse.parent_b, picker_w);
+        });
+
+        for (tag, name) in [("A", &self.fuse.parent_a), ("B", &self.fuse.parent_b)] {
+            if let Some(hero) = pool.get(name) {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!(
+                            "{tag}: {} {}/{} · {} · {} · {}",
+                            hero.name,
+                            hero.stats.power,
+                            hero.stats.health,
+                            hero.trigger.name(),
+                            hero.target.name(),
+                            hero.effect
+                        ))
+                        .size(10.5)
+                        .color(DIM),
+                    )
+                    .wrap(),
+                );
+            }
+        }
+
+        let Some(options) = self.fuse.options() else {
+            ui.colored_label(HEALTH, "Select two valid heroes to fuse.");
+            return;
+        };
+
+        let sample = &options[0].unit;
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.strong(
+                RichText::new(format!(
+                    "6 fusion options · {} ({}/{})",
+                    sample.name(),
+                    sample.pwr,
+                    sample.hp
+                ))
+                .size(12.5)
+                .color(MINT),
+            );
+        });
+
+        for (idx, opt) in options.iter().enumerate() {
+            let selected = self.fuse.choice_index == idx;
+            let fill = if selected {
+                Color32::from_rgb(30, 44, 54)
+            } else {
+                Color32::from_rgb(24, 29, 37)
+            };
+            let stroke = if selected {
+                egui::Stroke::new(1.5, MINT)
+            } else {
+                egui::Stroke::new(1.0, Color32::from_rgb(48, 56, 68))
+            };
+            let frame_resp = egui::Frame::new()
+                .fill(fill)
+                .stroke(stroke)
+                .corner_radius(4.0)
+                .inner_margin(6.0)
+                .show(ui, |ui| {
+                    ui.set_width((avail_w - 14.).max(220.));
+                    ui.horizontal(|ui| {
+                        let title = format!(
+                            "{}. {}",
+                            idx + 1,
+                            combined_axis_tag(opt.choice)
+                        );
+                        if ui
+                            .selectable_label(
+                                selected,
+                                RichText::new(title).size(12.).strong().color(if selected {
+                                    MINT
+                                } else {
+                                    Color32::from_rgb(232, 238, 246)
+                                }),
+                            )
+                            .clicked()
+                        {
+                            self.fuse.choice_index = idx;
+                        }
+                    });
+                    ui.label(
+                        RichText::new(opt.unit.ability_summary())
+                            .size(11.5)
+                            .color(Color32::from_rgb(218, 226, 236)),
+                    );
+                    for m in &opt.mappings {
+                        let (line, color) = if m.has_live_effect {
+                            (
+                                format!(
+                                    "  {} + {} -> {}",
+                                    m.trigger_name, m.target_name, m.recipient
+                                ),
+                                Color32::from_rgb(148, 224, 210),
+                            )
+                        } else {
+                            (
+                                format!(
+                                    "  {} + {} -> {} (no-op)",
+                                    m.trigger_name, m.target_name, m.recipient
+                                ),
+                                AMBER,
+                            )
+                        };
+                        ui.add(egui::Label::new(RichText::new(line).size(11.).color(color)).wrap());
+                    }
+                });
+            if frame_resp.response.interact(egui::Sense::click()).clicked() {
+                self.fuse.choice_index = idx;
+            }
+        }
+
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Team").size(12.).color(DIM));
+            for (side, label) in [(0, "Left"), (1, "Right")] {
+                if ui
+                    .add_sized(
+                        [54., 26.],
+                        Button::new(label).selected(self.fuse.target_side == side),
+                    )
+                    .clicked()
+                {
+                    self.fuse.target_side = side;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Slot").size(12.).color(DIM));
+            for slot in 0..CAPACITY {
+                let label = format!("{}{}", ["L", "R"][self.fuse.target_side], slot + 1);
+                if ui
+                    .add_sized(
+                        [38., 26.],
+                        Button::new(label).selected(self.fuse.target_slot == slot),
+                    )
+                    .clicked()
+                {
+                    self.fuse.target_slot = slot;
+                }
+            }
+        });
+        let cur_name = d.teams[self.fuse.target_side][self.fuse.target_slot].display_name();
+        let active_tag = if self.fuse.target_slot < counts[self.fuse.target_side] {
+            format!("Replaces {}{}: {cur_name}", ["L", "R"][self.fuse.target_side], self.fuse.target_slot + 1)
+        } else {
+            format!(
+                "Expands {} to {} (slot {})",
+                ["Left", "Right"][self.fuse.target_side],
+                self.fuse.target_slot + 1,
+                self.fuse.target_slot + 1
+            )
+        };
+        ui.label(RichText::new(active_tag).size(11.).color(DIM));
+
+        ui.horizontal(|ui| {
+            if ui
+                .add_sized(
+                    [116., 30.],
+                    Button::new(
+                        RichText::new("Fuse & place")
+                            .strong()
+                            .color(Color32::BLACK),
+                    )
+                    .fill(MINT),
+                )
+                .clicked()
+            {
+                audio.unlock();
+                audio.stop_all();
+                if self.fuse.place_selected(d, counts).is_some() {
+                    audio.play(crate::audio::Cue::Merge, t.weight, t.muted, t.volume);
+                }
+            }
+            if ui
+                .add_sized([78., 30.], Button::new("Fight now"))
+                .clicked()
+            {
+                audio.unlock();
+                audio.stop_for_replay();
+                self.edit = false;
+                self.fuse.open = false;
+                if let Some(cue) = d.apply(Action::Play, *counts, t) {
+                    audio.play(cue, t.weight, t.muted, t.volume);
+                }
+            }
+            if ui.add_sized([54., 30.], Button::new("Teams")).clicked() {
+                self.fuse.open = false;
+            }
+        });
+        if !self.fuse.status.is_empty() {
+            ui.colored_label(MINT, &self.fuse.status);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -865,10 +1296,23 @@ mod tests {
         let code = serde_json::to_string(&setup).unwrap();
         assert_eq!(Setup::decode(&code), Some(setup));
         assert!(Setup::decode(&code.replace("Cursed", "Unknown")).is_none());
-        for hero in tier_one::ROSTER {
-            assert!(d.teams.iter().flatten().any(|u| u.hero == Some(hero)));
-            assert!(crate::lab::visual_index(hero.name).is_some());
+        for hero in tier_one::roster() {
+            if hero.tier == 1 {
+                assert!(
+                    d.teams
+                        .iter()
+                        .flatten()
+                        .any(|u| u.hero.as_ref().is_some_and(|h| h.primary_base() == hero.name))
+                );
+            }
+            assert!(crate::lab::visual_index(hero.visual_name()).is_some());
         }
+        // Fused-unit preset also round-trips cleanly without accepting arbitrary ability overrides.
+        d.teams = PRESETS[6].teams();
+        let fused_setup = Setup::capture(&d, &t, PRESETS[6].counts());
+        let fused_code = serde_json::to_string(&fused_setup).unwrap();
+        assert_eq!(Setup::decode(&fused_code), Some(fused_setup));
+        assert!(Setup::decode(&fused_code.replace("Syren", "Unknown")).is_none());
     }
 
     #[test]
@@ -897,16 +1341,24 @@ mod tests {
         assert_eq!(d.visible(&t)[1].health, 2, "cast precedes HP drop");
         assert_eq!(d.state(0, 1, &t).unwrap().stats().health, 1);
 
-        // Advance into Wave 0 flight: projectile in air, Hypnotist STILL has 2 HP!
+        // Advance into Wave 0 flight: projectile launches (RemoteAttack) and flies before HP drop!
         let (now, _) = d.position(&t);
-        d.advance(w0_flight.focus - now, &t, counts);
+        let flight_cues = d.advance(w0_flight.focus - now, &t, counts);
+        assert_eq!(flight_cues, [crate::audio::Cue::RemoteAttack]);
         assert_eq!(d.visible(&t)[1].health, 2, "flight precedes HP drop");
         assert!(!d.active_curves(&t).is_empty(), "curves must fly before impact");
 
-        // Advance across impact: Pain + Status fire together and Hypnotist drops to 0 HP!
+        // Advance across impact: FaceHit (missile), Buff (Vitality), and Status (Weakness) fire together!
         let (before_hit, total) = d.position(&t);
         let cues = d.advance(w0_impact.focus - before_hit, &t, counts);
-        assert_eq!(cues, [crate::audio::Cue::Pain, crate::audio::Cue::Status]);
+        assert_eq!(
+            cues,
+            [
+                crate::audio::Cue::FaceHit,
+                crate::audio::Cue::Buff,
+                crate::audio::Cue::Status,
+            ]
+        );
         assert_eq!(d.visible(&t)[1].health, 0);
         assert_eq!(d.state(0, 1, &t).unwrap().stats().health, 1, "return missile waits");
 
@@ -946,7 +1398,9 @@ mod tests {
             [
                 Cue::Impact { survived: true },
                 Cue::Pain,
-                Cue::Pain,
+                Cue::RemoteAttack,
+                Cue::FaceHit,
+                Cue::Buff,
                 Cue::Status
             ]
         );
@@ -962,8 +1416,9 @@ mod tests {
             .unwrap();
         let mid_cues = d.advance(w1_impact.focus - at, &t, counts);
         assert!(mid_cues.contains(&Cue::Death { double: true }));
-        assert!(mid_cues.contains(&Cue::Pain));
-        assert!(mid_cues.contains(&Cue::Status));
+        assert!(mid_cues.contains(&Cue::RemoteAttack));
+        assert!(mid_cues.contains(&Cue::FaceHit));
+        assert!(mid_cues.contains(&Cue::Buff));
 
         d.seek(at / total, &t, counts);
         assert_eq!(d.active_wave(&t).unwrap().0, 0);
@@ -985,7 +1440,7 @@ mod tests {
         assert_eq!(d.visible(&t).map(|u| u.health), [0, 2]);
         assert!(d.reaction_detail(tier_one::Slot(1, 0), &t).is_none());
         let mut seeker = Duel::default();
-        seeker.teams = d.teams;
+        seeker.teams = d.teams.clone();
         for i in 0..=120 {
             let at = i as f32 / 120.;
             d.replay_with_tuning(counts, &t);
@@ -1022,7 +1477,7 @@ mod tests {
                 d.teams
                     .iter()
                     .flatten()
-                    .all(|u| u.hero.is_some_and(|h| h.stats == u.stats))
+                    .all(|u| u.hero.as_ref().is_some_and(|h| h.stats() == u.stats))
             );
             let rounds = tier_one::simulate(&d.teams, lineup.0, d.seed);
             assert!(!rounds.last().unwrap().stalled);
@@ -1037,8 +1492,18 @@ mod tests {
     #[test]
     fn named_battles_demonstrate_their_interactions() {
         use tier_one::Effect::*;
-        let [all, duel, shields, missiles, back_line, amnesia] =
-            PRESETS.map(|b| tier_one::simulate(&b.teams(), b.counts(), b.seed));
+        let [
+            all,
+            duel,
+            shields,
+            missiles,
+            back_line,
+            amnesia,
+            fusion,
+            summons,
+            multi_target,
+            tier2_fusions,
+        ] = PRESETS.map(|b| tier_one::simulate(&b.teams(), b.counts(), b.seed));
         assert_eq!(all[0].waves.len(), 2);
         assert_eq!(duel[0].after()[0][0].status.strength, 1);
         assert_eq!(duel[0].after()[0][0].status.expose, 1);
@@ -1056,5 +1521,81 @@ mod tests {
         assert!(amnesia.iter().any(|r| r.struck[1][1].status.strength == 1
             && r.after()[1][1].status.strength == 1
             && r.waves[0].reactions.iter().any(|r| r.effect == Amnesia(1))));
+        // Fusion preset: Syren+Cursed applies Weakness 2 twice (FrontEnemy + Caster) while
+        // Fighter+Prepper gains both Strength 1 and Vitality 1 on AfterStrike!
+        assert_eq!(fusion[0].waves[0].after[1][0].status.weakness, 6);
+        assert_eq!(fusion[0].waves[0].after[1][0].status.strength, 1);
+        assert_eq!(fusion[0].waves[0].after[1][0].status.vitality, 1);
+        // Summons preset: Victim dies and summons Guardian Angel, triggering AllySummon/EnemySummon waves.
+        assert!(
+            summons
+                .iter()
+                .flat_map(|r| &r.waves)
+                .any(|w| !w.summoned.is_empty()),
+            "summons preset must create combat summons"
+        );
+        // Multi-target preset: exercises Thorns, TwoRandomEnemies, AllEnemies/AllAllies/AllUnits, StatusReceived.
+        assert!(
+            multi_target
+                .iter()
+                .flat_map(|r| &r.waves)
+                .flat_map(|w| &w.reactions)
+                .any(|rx| matches!(rx.effect, Thorns(_) | Mend(_) | Blessing(_))),
+            "multi-target preset must fire Tier 2+ multi-target/status reactions"
+        );
+        // Tier 2+ fused chains preset: fires fused Tier 2+ reactions and terminates cleanly.
+        assert!(!tier2_fusions.last().unwrap().stalled);
+        assert!(
+            tier2_fusions
+                .iter()
+                .flat_map(|r| &r.waves)
+                .flat_map(|w| &w.reactions)
+                .any(|rx| matches!(rx.effect, Growth(_) | Charge(_) | Petrify(_) | SummonGuardianAngel(_))),
+            "tier2-fusions preset must fire Tier 2+ fused effects"
+        );
+    }
+
+    #[test]
+    fn fuse_draft_previews_all_six_options_and_places_into_either_team() {
+        let mut draft = FuseDraft {
+            open: true,
+            parent_a: "Sensor".into(),
+            parent_b: "Cursed".into(),
+            choice_index: 0,
+            target_side: 1,
+            target_slot: 3,
+            status: String::new(),
+        };
+        let options = draft.options().expect("valid parents produce 6 options");
+        assert_eq!(options.len(), 6);
+        // Option 0: Combine Triggers (After Strike + Death) · Sensor's Target (Trigger Target) · Cursed's Effect (Weakness 2)
+        // After Strike + Trigger Target => Opponent just struck (live)
+        // Death + Trigger Target => Self (fallen, no-op for non-summon Weakness!)
+        let opt0 = &options[0];
+        assert_eq!(opt0.mappings.len(), 2);
+        assert!(opt0.mappings[0].has_live_effect);
+        assert_eq!(opt0.mappings[0].recipient, "Opponent just struck");
+        assert!(!opt0.mappings[1].has_live_effect);
+        assert!(opt0.mappings[1].recipient_is_fallen);
+
+        let (mut d, mut lineup) = opening_battle();
+        lineup.0 = [1, 1];
+        let placed = draft
+            .place_selected(&mut d, &mut lineup.0)
+            .expect("places fused unit");
+        assert_eq!(lineup.0, [1, 4], "placing into R4 expands Right count to 4");
+        assert_eq!(d.teams[1][3].hero.as_ref(), Some(&placed));
+        assert_eq!(d.teams[1][3].stats, placed.stats());
+        assert!(draft.status.contains("Sensor+Cursed"));
+        assert!(draft.status.contains("R4"));
+
+        // Placed fused unit round-trips through Setup and simulates/scrubs cleanly.
+        let t = StrikeTuning::default();
+        let setup = Setup::capture(&d, &t, lineup.0);
+        let code = serde_json::to_string(&setup).unwrap();
+        assert_eq!(Setup::decode(&code), Some(setup));
+        d.replay_with_tuning(lineup.0, &t);
+        d.seek(0.5, &t, lineup.0);
+        assert!(d.position(&t).1 > 0.0);
     }
 }

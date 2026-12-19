@@ -6,7 +6,9 @@
 //!   cargo run --locked -p arena --bin battle_inspect -- --2024 --json all-heroes
 use arena::{
     director::{BattleConfig, BattlePreset, PRESETS},
-    tier_one::{self, Slot},
+    duel::{Creature, Teams, Unit},
+    fusion::FusedUnit,
+    tier_one::{self, Effect, Slot, Target, Trigger},
     timeline::{BattleTimeline, Ease, StrikeSpec},
 };
 
@@ -18,6 +20,12 @@ fn format_statuses(st: tier_one::Status) -> String {
         ("DEC", st.decay),
         ("SHD", st.shield),
         ("EXP", st.expose),
+        ("BLS", st.blessing),
+        ("GRW", st.growth),
+        ("THR", st.thorns),
+        ("PET", st.petrify),
+        ("SHP", st.siphon_hp),
+        ("SOU", st.siphoned_out),
     ]
     .into_iter()
     .filter(|(_, n)| *n > 0)
@@ -90,9 +98,12 @@ fn inspect_preset(
             let texts = tl.sample_texts(beat.focus);
             let mut units = Vec::new();
             for side in 0..2 {
-                for slot in 0..counts[side] {
+                for (slot, unit) in teams[side].iter().enumerate().take(counts[side]) {
                     let s = tl.sample_unit(side, slot, beat.focus);
-                    let hero = teams[side][slot].hero.map_or("Plain", |h| h.name);
+                    let hero = unit
+                        .hero
+                        .as_ref()
+                        .map_or_else(|| "Plain".to_string(), |h| h.name());
                     let st = s.state.stats();
                     let status_str = format_statuses(s.state.status);
                     let state_tag = if !s.visible {
@@ -147,6 +158,240 @@ fn inspect_preset(
         );
     }
 
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+fn check_summon_and_multi_effect(cfg: BattleConfig, mode_2024: bool) -> Result<(), Vec<String>> {
+    // Verify a >5-unit combat-summon + multi-effect simultaneous-beam battle:
+    // Left starts with 5 units; two surviving/ally-death summoners grow Left to 7 units in Wave 0!
+    let summoner_a = FusedUnit::custom(
+        "SummonerA",
+        Creature {
+            power: 2,
+            health: 5,
+        },
+        vec![Trigger::AfterStrike],
+        vec![Target::Owner, Target::FrontAlly],
+        vec![Effect::Summon {
+            power: 2,
+            health: 2,
+        }],
+    );
+    let multi_caster = FusedUnit::custom(
+        "TwinBeam",
+        Creature {
+            power: 2,
+            health: 4,
+        },
+        vec![Trigger::AfterStrike],
+        vec![Target::FrontEnemy],
+        vec![Effect::Weakness(1), Effect::MagicMissile(1)],
+    );
+    let teams: Teams = [
+        vec![
+            Unit::from_fused(0, summoner_a),
+            Unit::from_hero(1, tier_one::hero("Fighter")),
+            Unit::from_hero(2, tier_one::hero("Apostate")),
+            Unit::from_hero(3, tier_one::hero("Syren")),
+            Unit::from_hero(4, tier_one::hero("Prepper")),
+        ],
+        vec![
+            Unit::from_fused(0, multi_caster),
+            Unit::from_hero(1, tier_one::hero("Sensor")),
+            Unit::from_hero(2, tier_one::hero("Apostate")),
+            Unit::from_hero(3, tier_one::hero("Caster")),
+            Unit::from_hero(4, tier_one::hero("Prepper")),
+        ],
+    ];
+    let counts = [5, 5];
+    let rounds = tier_one::simulate(&teams, counts, 0);
+    let tl = BattleTimeline::compile(&teams, counts, &rounds, strike_spec(mode_2024), cfg);
+    let mut errors = tl.check_invariants(&rounds);
+    if tl.max_counts[0] <= 5 {
+        errors.push(format!(
+            "Summon check expected Left max_counts > 5, got {}",
+            tl.max_counts[0]
+        ));
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+fn check_tier2_mechanics(cfg: BattleConfig, mode_2024: bool) -> Result<(), Vec<String>> {
+    // Exercise every new Tier 2+ orthogonal selector, effect, summon template,
+    // Thorns retaliation, Petrify shatter, Mend healing, Siphon drain, Charge, Rob,
+    // and negative-polarity StatusReceived (Absolver + Passer) end-to-end through
+    // choreography compilation and every BattleTimeline invariant.
+    let spore = FusedUnit::custom(
+        "Spore",
+        Creature { power: 1, health: 1 },
+        vec![Trigger::Death],
+        vec![Target::Owner],
+        vec![Effect::SummonTreant(3)],
+    );
+    let victim = FusedUnit::custom(
+        "Victim",
+        Creature { power: 1, health: 1 },
+        vec![Trigger::Death],
+        vec![Target::Owner],
+        vec![Effect::SummonGuardianAngel(1)],
+    );
+    let pathologist = FusedUnit::custom(
+        "Pathologist",
+        Creature { power: 2, health: 5 },
+        vec![Trigger::AllyDeath],
+        vec![Target::AllAllies],
+        vec![Effect::Mend(0)],
+    );
+    let sanctifier = FusedUnit::custom(
+        "Sanctifier",
+        Creature { power: 1, health: 5 },
+        vec![Trigger::AllyDeath],
+        vec![Target::AdjacentAllies],
+        vec![Effect::Blessing(1)],
+    );
+    let absolver = FusedUnit::custom(
+        "Absolver",
+        Creature { power: 1, health: 5 },
+        vec![Trigger::StatusReceived],
+        vec![Target::Owner],
+        vec![Effect::Blessing(2)],
+    );
+
+    let hand = FusedUnit::custom(
+        "Hand",
+        Creature { power: 2, health: 5 },
+        vec![Trigger::AfterStrike],
+        vec![Target::TriggerTarget],
+        vec![Effect::Petrify(1)],
+    );
+    let leech = FusedUnit::custom(
+        "Leech",
+        Creature { power: 2, health: 4 },
+        vec![Trigger::DamageDealt],
+        vec![Target::TriggerTarget],
+        vec![Effect::Siphon(2)],
+    );
+    let vixen = FusedUnit::custom(
+        "Vixen",
+        Creature { power: 1, health: 4 },
+        vec![Trigger::AfterStrike],
+        vec![Target::TwoRandomEnemies],
+        vec![Effect::Weakness(2)],
+    );
+    let trickster = FusedUnit::custom(
+        "Trickster",
+        Creature { power: 2, health: 4 },
+        vec![Trigger::AfterStrike],
+        vec![Target::TriggerTarget],
+        vec![Effect::Rob(1)],
+    );
+    let taser = FusedUnit::custom(
+        "Taser",
+        Creature { power: 2, health: 5 },
+        vec![Trigger::AfterStrike],
+        vec![Target::Owner],
+        vec![Effect::Charge(1)],
+    );
+    let passer = FusedUnit::custom(
+        "Passer",
+        Creature { power: 1, health: 4 },
+        vec![Trigger::StatusReceived],
+        vec![Target::Caster],
+        vec![Effect::MagicMissile(3)],
+    );
+    let hag = FusedUnit::custom(
+        "Hag",
+        Creature { power: 3, health: 2 },
+        vec![Trigger::Death],
+        vec![Target::AllEnemies],
+        vec![Effect::Weakness(1)],
+    );
+    let mentalist = FusedUnit::custom(
+        "Mentalist",
+        Creature { power: 2, health: 2 },
+        vec![Trigger::Death],
+        vec![Target::AllUnits],
+        vec![Effect::Amnesia(2)],
+    );
+    let folla = FusedUnit::custom(
+        "Folla",
+        Creature { power: 2, health: 5 },
+        vec![Trigger::AfterStrike],
+        vec![Target::Owner],
+        vec![Effect::Growth(2)],
+    );
+    let fodder = FusedUnit::custom(
+        "Fodder",
+        Creature { power: 2, health: 5 },
+        vec![Trigger::AfterStrike],
+        vec![Target::RandomAlly],
+        vec![Effect::Strength(2)],
+    );
+
+    let rose = FusedUnit::custom(
+        "Rose",
+        Creature { power: 1, health: 5 },
+        vec![Trigger::AfterStrike],
+        vec![Target::Owner],
+        vec![Effect::Thorns(3)],
+    );
+
+    let scenarios: [(&str, Teams, u32); 2] = [
+        (
+            "tier2-summons-and-statuses",
+            [
+                vec![
+                    Unit::from_fused(0, spore),
+                    Unit::from_fused(1, pathologist),
+                    Unit::from_fused(2, sanctifier),
+                    Unit::from_fused(3, victim),
+                    Unit::from_fused(4, absolver),
+                ],
+                vec![
+                    Unit::from_fused(0, hand),
+                    Unit::from_fused(1, leech),
+                    Unit::from_fused(2, vixen),
+                    Unit::from_fused(3, hag),
+                    Unit::from_fused(4, passer),
+                ],
+            ],
+            7,
+        ),
+        (
+            "tier2-charge-rob-growth",
+            [
+                vec![
+                    Unit::from_fused(0, folla),
+                    Unit::from_fused(1, fodder),
+                    Unit::from_fused(2, taser),
+                ],
+                vec![
+                    Unit::from_fused(0, trickster),
+                    Unit::from_fused(1, mentalist),
+                    Unit::from_fused(2, rose),
+                ],
+            ],
+            13,
+        ),
+    ];
+
+    let mut errors = Vec::new();
+    for (label, teams, seed) in scenarios {
+        let counts = [teams[0].len(), teams[1].len()];
+        let rounds = tier_one::simulate(&teams, counts, seed);
+        let tl = BattleTimeline::compile(&teams, counts, &rounds, strike_spec(mode_2024), cfg);
+        for err in tl.check_invariants(&rounds) {
+            errors.push(format!("{label}: {err}"));
+        }
+    }
     if errors.is_empty() {
         Ok(())
     } else {
@@ -214,12 +459,35 @@ fn main() {
                     }
                 }
             }
+            match check_summon_and_multi_effect(cfg, m2024) {
+                Ok(()) => println!("PASS  {:<12} ({mode})", "summon-7v5"),
+                Err(errs) => {
+                    total_failures += errs.len();
+                    eprintln!("FAIL  {:<12} ({mode}):", "summon-7v5");
+                    for e in errs {
+                        eprintln!("  - {e}");
+                    }
+                }
+            }
+            match check_tier2_mechanics(cfg, m2024) {
+                Ok(()) => println!("PASS  {:<12} ({mode})", "tier2-kit"),
+                Err(errs) => {
+                    total_failures += errs.len();
+                    eprintln!("FAIL  {:<12} ({mode}):", "tier2-kit");
+                    for e in errs {
+                        eprintln!("  - {e}");
+                    }
+                }
+            }
         }
         if total_failures > 0 {
             eprintln!("Invariant check failed with {total_failures} error(s).");
             std::process::exit(1);
         }
-        println!("All {} preset/mode timelines passed every choreography invariant.", PRESETS.len() * 2);
+        println!(
+            "All {} preset/mode timelines + 2 summon/multi-effect + 2 tier2-mechanics checks passed every choreography invariant.",
+            PRESETS.len() * 2
+        );
         return;
     }
 

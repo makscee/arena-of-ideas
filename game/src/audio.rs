@@ -1,8 +1,9 @@
-//! Strike audio shared identically between desktop (rodio) and WebGL2 (Web Audio).
-//! Maks's original stereo Arena recordings (`insert_main.ogg` for strike impact and
-//! `debuff.ogg` for death) are decoded in pure Rust via `lewton` so both platforms
-//! play identical stereo PCM with zero codec mismatch, voice choking on rapid replay
-//! or loop, and strict gating behind user input.
+//! Strike and battle reaction audio shared identically between desktop (rodio)
+//! and WebGL2 (Web Audio). Maks's original 2024 Arena recordings (`insert_main.ogg`,
+//! `debuff.ogg`, `insert_wrong.ogg`, `insert_start.ogg`, `undo.ogg`, `buff.ogg`,
+//! `remote_attack.ogg`, `absorb.ogg`, `face_hit.ogg`, `merge.ogg`) are decoded in
+//! pure Rust via `lewton` so both platforms play identical stereo PCM with zero
+//! codec mismatch, voice choking on rapid replay/loop, and strict gating behind user input.
 
 use bevy::prelude::Resource;
 use std::f32::consts::TAU;
@@ -13,12 +14,28 @@ pub const SYNTH_RATE: u32 = 44_100;
 
 const STRIKE_OGG: &[u8] = include_bytes!("../assets/sfx/insert_main.ogg");
 const DEATH_OGG: &[u8] = include_bytes!("../assets/sfx/debuff.ogg");
+const PAIN_OGG: &[u8] = include_bytes!("../assets/sfx/insert_wrong.ogg");
+const STATUS_OGG: &[u8] = include_bytes!("../assets/sfx/insert_start.ogg");
+const UNDO_OGG: &[u8] = include_bytes!("../assets/sfx/undo.ogg");
+const BUFF_OGG: &[u8] = include_bytes!("../assets/sfx/buff.ogg");
+const REMOTE_ATTACK_OGG: &[u8] = include_bytes!("../assets/sfx/remote_attack.ogg");
+const ABSORB_OGG: &[u8] = include_bytes!("../assets/sfx/absorb.ogg");
+const FACE_HIT_OGG: &[u8] = include_bytes!("../assets/sfx/face_hit.ogg");
+const MERGE_OGG: &[u8] = include_bytes!("../assets/sfx/merge.ogg");
 
-/// Headroom-safe relative gains so the primary strike keeps its full attack and
-/// character while supporting cues stay subordinate and the combined mix stays below unity.
+/// Headroom-safe relative gains so the primary strike (`insert_main.ogg`) keeps its
+/// full attack and character while reaction cues stay subordinate and never clip unity.
 pub const STRIKE_GAIN: f32 = 0.90;
 pub const DEATH_SINGLE_GAIN: f32 = 0.45;
 pub const DEATH_DOUBLE_GAIN: f32 = 0.54;
+pub const PAIN_GAIN: f32 = 0.30;
+pub const STATUS_GAIN: f32 = 0.30;
+pub const STATUS_REMOVE_GAIN: f32 = 0.30;
+pub const BUFF_GAIN: f32 = 0.28;
+pub const REMOTE_ATTACK_GAIN: f32 = 0.28;
+pub const ABSORB_GAIN: f32 = 0.20;
+pub const FACE_HIT_GAIN: f32 = 0.32;
+pub const MERGE_GAIN: f32 = 0.30;
 pub const WINDUP_GAIN: f32 = 0.20;
 pub const SURVIVE_GAIN: f32 = 0.24;
 pub const STEP_UP_GAIN: f32 = 0.26;
@@ -102,6 +119,49 @@ pub fn death_clip() -> &'static StereoClip {
     CLIP.get_or_init(|| decode_ogg_stereo(DEATH_OGG))
 }
 
+pub fn pain_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(PAIN_OGG))
+}
+
+pub fn status_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(STATUS_OGG))
+}
+
+pub fn status_remove_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(UNDO_OGG))
+}
+
+pub fn buff_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(BUFF_OGG))
+}
+
+pub fn remote_attack_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(REMOTE_ATTACK_OGG))
+}
+
+pub fn absorb_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(ABSORB_OGG))
+}
+
+pub fn face_hit_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(FACE_HIT_OGG))
+}
+
+pub fn merge_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(MERGE_OGG))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const VOICE_SLOTS: usize = 12;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VoiceSlot {
     Strike = 0,
@@ -111,6 +171,11 @@ pub enum VoiceSlot {
     Pain = 4,
     Status = 5,
     StatusRemove = 6,
+    Buff = 7,
+    RemoteAttack = 8,
+    Absorb = 9,
+    FaceHit = 10,
+    Merge = 11,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,6 +183,11 @@ pub enum Cue {
     Pain,
     Status,
     StatusRemove,
+    Buff,
+    RemoteAttack,
+    Absorb,
+    FaceHit,
+    Merge,
     Windup,
     Impact { survived: bool },
     Death { double: bool },
@@ -131,6 +201,11 @@ impl Cue {
             Self::Pain => "pain",
             Self::Status => "status",
             Self::StatusRemove => "status_remove",
+            Self::Buff => "buff",
+            Self::RemoteAttack => "remote_attack",
+            Self::Absorb => "absorb",
+            Self::FaceHit => "face_hit",
+            Self::Merge => "merge",
             Self::Windup => "windup",
             Self::Impact { survived: true } => "impact_survive",
             Self::Impact { survived: false } => "impact_fall",
@@ -147,6 +222,11 @@ impl Cue {
             Self::Pain => VoiceSlot::Pain,
             Self::Status => VoiceSlot::Status,
             Self::StatusRemove => VoiceSlot::StatusRemove,
+            Self::Buff => VoiceSlot::Buff,
+            Self::RemoteAttack => VoiceSlot::RemoteAttack,
+            Self::Absorb => VoiceSlot::Absorb,
+            Self::FaceHit => VoiceSlot::FaceHit,
+            Self::Merge => VoiceSlot::Merge,
             Self::Windup => VoiceSlot::Windup,
             Self::Death { .. } => VoiceSlot::Death,
             Self::Survive | Self::StepUp => VoiceSlot::Support,
@@ -177,7 +257,14 @@ impl Cue {
             Self::Impact { .. } => STRIKE_GAIN,
             Self::Death { double: true } => DEATH_DOUBLE_GAIN,
             Self::Death { double: false } => DEATH_SINGLE_GAIN,
-            Self::Pain | Self::Status | Self::StatusRemove => 0.30,
+            Self::Pain => PAIN_GAIN,
+            Self::Status => STATUS_GAIN,
+            Self::StatusRemove => STATUS_REMOVE_GAIN,
+            Self::Buff => BUFF_GAIN,
+            Self::RemoteAttack => REMOTE_ATTACK_GAIN,
+            Self::Absorb => ABSORB_GAIN,
+            Self::FaceHit => FACE_HIT_GAIN,
+            Self::Merge => MERGE_GAIN,
             Self::Windup => WINDUP_GAIN,
             Self::Survive => SURVIVE_GAIN,
             Self::StepUp => STEP_UP_GAIN,
@@ -215,6 +302,14 @@ impl AudioEngine {
         // Pre-decode embedded stereo recordings on first user gesture so impact onset is instant.
         let _ = strike_clip();
         let _ = death_clip();
+        let _ = pain_clip();
+        let _ = status_clip();
+        let _ = status_remove_clip();
+        let _ = buff_clip();
+        let _ = remote_attack_clip();
+        let _ = absorb_clip();
+        let _ = face_hit_clip();
+        let _ = merge_clip();
         #[cfg(target_arch = "wasm32")]
         web_unlock_audio();
     }
@@ -258,31 +353,20 @@ impl AudioEngine {
         self.cues_played += 1;
 
         match cue {
-            Cue::Pain | Cue::Status | Cue::StatusRemove => {
-                static PAIN: OnceLock<StereoClip> = OnceLock::new();
-                static STATUS: OnceLock<StereoClip> = OnceLock::new();
-                static UNDO: OnceLock<StereoClip> = OnceLock::new();
-                let clip = match cue {
-                    Cue::Pain => PAIN.get_or_init(|| {
-                        decode_ogg_stereo(include_bytes!("../assets/sfx/insert_wrong.ogg"))
-                    }),
-                    Cue::Status => STATUS.get_or_init(|| {
-                        decode_ogg_stereo(include_bytes!("../assets/sfx/insert_start.ogg"))
-                    }),
-                    _ => UNDO.get_or_init(|| {
-                        decode_ogg_stereo(include_bytes!("../assets/sfx/undo.ogg"))
-                    }),
-                };
-                self.dispatch_clip(slot, clip, gain, rate, cue.name());
+            Cue::Pain => self.dispatch_clip(slot, pain_clip(), gain, rate, cue.name()),
+            Cue::Status => self.dispatch_clip(slot, status_clip(), gain, rate, cue.name()),
+            Cue::StatusRemove => {
+                self.dispatch_clip(slot, status_remove_clip(), gain, rate, cue.name())
             }
-            Cue::Impact { .. } => {
-                let clip = strike_clip();
-                self.dispatch_clip(slot, clip, gain, rate, cue.name());
+            Cue::Buff => self.dispatch_clip(slot, buff_clip(), gain, rate, cue.name()),
+            Cue::RemoteAttack => {
+                self.dispatch_clip(slot, remote_attack_clip(), gain, rate, cue.name())
             }
-            Cue::Death { .. } => {
-                let clip = death_clip();
-                self.dispatch_clip(slot, clip, gain, rate, cue.name());
-            }
+            Cue::Absorb => self.dispatch_clip(slot, absorb_clip(), gain, rate, cue.name()),
+            Cue::FaceHit => self.dispatch_clip(slot, face_hit_clip(), gain, rate, cue.name()),
+            Cue::Merge => self.dispatch_clip(slot, merge_clip(), gain, rate, cue.name()),
+            Cue::Impact { .. } => self.dispatch_clip(slot, strike_clip(), gain, rate, cue.name()),
+            Cue::Death { .. } => self.dispatch_clip(slot, death_clip(), gain, rate, cue.name()),
             Cue::Windup | Cue::Survive | Cue::StepUp => {
                 let clip = synthesize_support(cue, weight, SYNTH_RATE);
                 self.dispatch_clip(slot, &clip, gain, rate, cue.name());
@@ -351,7 +435,7 @@ impl AudioEngine {
                         while rx.recv().is_ok() {}
                         return;
                     };
-                    let mut sinks: [Option<Sink>; 7] = Default::default();
+                    let mut sinks: [Option<Sink>; VOICE_SLOTS] = Default::default();
                     while let Ok(cmd) = rx.recv() {
                         match cmd {
                             NativeCmd::StopAll => {
@@ -576,6 +660,42 @@ mod tests {
         );
         // Late tail overlap with Survive or StepUp stays well below unity.
         assert!(strike_max * 0.4 + death_max + survive_max + step_max < 0.95);
+    }
+
+    #[test]
+    fn ported_2024_battle_sfx_decode_cleanly_and_preserve_headroom() {
+        let strike = strike_clip();
+        let clips = [
+            ("pain", pain_clip(), PAIN_GAIN),
+            ("status", status_clip(), STATUS_GAIN),
+            ("status_remove", status_remove_clip(), STATUS_REMOVE_GAIN),
+            ("buff", buff_clip(), BUFF_GAIN),
+            ("remote_attack", remote_attack_clip(), REMOTE_ATTACK_GAIN),
+            ("absorb", absorb_clip(), ABSORB_GAIN),
+            ("face_hit", face_hit_clip(), FACE_HIT_GAIN),
+            ("merge", merge_clip(), MERGE_GAIN),
+        ];
+        for (name, clip, gain) in clips {
+            assert!(clip.sample_rate >= 44_100, "{name} sample_rate too low");
+            assert_eq!(clip.left.len(), clip.right.len(), "{name} channel mismatch");
+            assert!(clip.left.len() > 2_000, "{name} unexpectedly short");
+            assert!(
+                clip.left.iter().chain(&clip.right).all(|s| s.is_finite()),
+                "{name} contains non-finite samples"
+            );
+            let peak = clip.peak();
+            assert!(peak > 0.05 && peak <= 1.05, "{name} unexpected peak {peak}");
+            assert!(
+                clip.rms() * gain < strike.rms() * STRIKE_GAIN * 0.75,
+                "{name} must stay subordinate to insert_main.ogg"
+            );
+        }
+        // Simultaneous wave impact mix (face_hit + buff + status + absorb) stays below unity.
+        let wave_mix = face_hit_clip().peak() * FACE_HIT_GAIN
+            + buff_clip().peak() * BUFF_GAIN
+            + status_clip().peak() * STATUS_GAIN
+            + absorb_clip().peak() * ABSORB_GAIN;
+        assert!(wave_mix < 0.99, "simultaneous wave SFX mix clips: {wave_mix}");
     }
 
     #[test]

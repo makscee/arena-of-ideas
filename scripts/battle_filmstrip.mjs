@@ -46,6 +46,10 @@ const PRESETS = [
   'missiles',
   'back-line',
   'amnesia',
+  'fusion',
+  'summons',
+  'multi-target',
+  'tier2-fusions',
 ];
 
 function parseArgs(argv) {
@@ -103,14 +107,17 @@ function parseArgs(argv) {
   return opts;
 }
 
-function resolvePresetIndex(token) {
+function resolvePresetToken(token) {
+  if (token.toLowerCase() === 'summon-7v5') {
+    return { kind: 'summon-7v5', slug: 'summon-7v5' };
+  }
   if (/^\d+$/.test(token)) {
     const idx = Number(token);
-    if (idx >= 0 && idx < PRESETS.length) return idx;
+    if (idx >= 0 && idx < PRESETS.length) return { kind: 'preset', index: idx, slug: PRESETS[idx] };
   }
   const idx = PRESETS.indexOf(token.toLowerCase());
-  if (idx >= 0) return idx;
-  console.error(`Unknown preset "${token}". Valid: ${PRESETS.join(', ')}`);
+  if (idx >= 0) return { kind: 'preset', index: idx, slug: PRESETS[idx] };
+  console.error(`Unknown preset "${token}". Valid: ${PRESETS.join(', ')}, summon-7v5`);
   process.exit(2);
 }
 
@@ -288,12 +295,16 @@ function writeHtmlReport(outDir, presetSlug, opts, frames, total) {
   await settle(4);
 
   for (const token of opts.presets) {
-    const idx = resolvePresetIndex(token);
-    const slug = PRESETS[idx];
+    const resolved = resolvePresetToken(token);
+    const slug = resolved.slug;
     const presetDir = opts.presets.length > 1 ? path.join(baseOut, slug) : baseOut;
     fs.mkdirSync(presetDir, { recursive: true });
 
-    await page.evaluate(i => globalThis.arenaInspect.loadPreset(i), idx);
+    if (resolved.kind === 'summon-7v5') {
+      await page.evaluate(() => globalThis.arenaInspect.loadSummonDemo());
+    } else {
+      await page.evaluate(i => globalThis.arenaInspect.loadPreset(i), resolved.index);
+    }
     await settle(6);
     const initial = await page.evaluate(() => globalThis.arenaInspect.state());
     const keyBeats = selectKeyBeats(initial.beats, initial.total, opts.maxFrames);

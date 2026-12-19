@@ -48,6 +48,8 @@ pub struct Body {
     pub rank: usize,
 }
 
+pub const MAX_RENDER_SLOTS: usize = CAPACITY + 12;
+
 const PITCH: f32 = 3.55;
 const MARGIN: f32 = 1.7;
 
@@ -88,7 +90,7 @@ impl Field {
     }
 
     pub fn new(size: Vec2, lineup: &Lineup) -> Self {
-        let [left, right] = lineup.0;
+        let [left, right] = [lineup.0[0].max(1), lineup.0[1].max(1)];
         let width = size.x * 0.96;
         let controls = Controls::new(size);
         let space = controls.clearance(size.y * 0.5);
@@ -109,11 +111,11 @@ impl Field {
                     center + Vec2::new(-fronts[1], rise),
                 ],
                 radius: rows_radius,
-                counts: lineup.0,
+                counts: [left, right],
                 stacked: true,
             };
         }
-        Self::row(size * 0.5, radius, lineup.0)
+        Self::row(size * 0.5, radius, [left, right])
     }
 
     pub fn lab(size: Vec2) -> Self {
@@ -709,7 +711,8 @@ pub fn overlay(
     }
 
     let stage = Field::stage_size(window_size, tuning.open || sandbox.edit);
-    let field = Field::new(stage, &lineup);
+    let display = Lineup(duel.display_counts(lineup.0, &tuning));
+    let field = Field::new(stage, &display);
     let painter = ctx.layer_painter(egui::LayerId::background());
     let pointer = ctx.input(|i| i.pointer.hover_pos().map(|p| Vec2::new(p.x, p.y)));
     let controls = Controls::new(stage);
@@ -719,7 +722,7 @@ pub fn overlay(
     // Velocity streaks behind front strikers during brisk heavy lunge acceleration.
     for side in 0..2 {
         let front_idx = duel.front(side);
-        if front_idx >= counts[side] {
+        if front_idx >= duel.slot_count(side, counts[side], &tuning) {
             continue;
         }
         let Some((pose, sample)) = field.slot_pose(Slot(side, front_idx), &duel, &tuning, false)
@@ -827,9 +830,10 @@ pub fn overlay(
         }
     }
 
-    // Per-unit stat badges + hover inspection (applies uniformly to BOTH fronts and reserves!).
-    for (side, count) in lineup.0.into_iter().enumerate() {
-        for slot_idx in 0..count {
+    // Per-unit stat badges + hover inspection (applies uniformly to fronts, reserves, and summons!).
+    for side in 0..2 {
+        let total_slots = duel.slot_count(side, lineup.0[side], &tuning);
+        for slot_idx in 0..total_slots {
             let slot = Slot(side, slot_idx);
             let Some((pose, sample)) = field.slot_pose(slot, &duel, &tuning, false) else {
                 continue;
@@ -837,7 +841,10 @@ pub fn overlay(
             let stats = sample.state.stats();
             let max_hp = sample.state.max_hp();
             let damaged = stats.health < max_hp;
-            let unit = duel.teams[side][slot_idx];
+            let is_summon = slot_idx >= lineup.0[side];
+            let unit = (!is_summon)
+                .then(|| duel.teams[side].get(slot_idx))
+                .flatten();
 
             if sample.stat_alpha > 0.01 {
                 let base = if damaged {
@@ -878,14 +885,25 @@ pub fn overlay(
                 } else {
                     format!("#{}", sample.rank.round() as usize + 1)
                 };
-                let mut info = format!(
-                    "{team} {place}   ·   {} power   ·   {} health",
-                    stats.power, stats.health
-                );
-                if let Some(hero) = unit.hero {
+                let mut info = if is_summon {
+                    let summon_name = duel.summon_name(slot).unwrap_or("Summon");
+                    format!(
+                        "{summon_name} · {}{}\n{team} {place}   ·   {} power   ·   {} health",
+                        ["L", "R"][side],
+                        slot_idx + 1,
+                        stats.power,
+                        stats.health
+                    )
+                } else {
+                    format!(
+                        "{team} {place}   ·   {} power   ·   {} health",
+                        stats.power, stats.health
+                    )
+                };
+                if let Some(hero) = unit.and_then(|u| u.hero.as_ref()) {
                     info = format!(
                         "{} · {}{}\n{}",
-                        hero.name,
+                        hero.name(),
                         ["L", "R"][side],
                         slot_idx + 1,
                         crate::sandbox::ability(hero)
@@ -899,6 +917,12 @@ pub fn overlay(
                     ("Decay", st.decay),
                     ("Shield", st.shield),
                     ("Expose", st.expose),
+                    ("Blessing", st.blessing),
+                    ("Growth", st.growth),
+                    ("Thorns", st.thorns),
+                    ("Petrify", st.petrify),
+                    ("Siphon HP", st.siphon_hp),
+                    ("Siphoned Out", st.siphoned_out),
                 ]
                 .into_iter()
                 .filter(|(_, n)| *n > 0)
@@ -1188,6 +1212,53 @@ mod tests {
                 .slot_pose(Slot(side, 1), &duel, &tuning, false)
                 .unwrap();
             assert!(pos.center.distance(field.home(Body { side, rank: 0 })) < 0.01);
+        }
+    }
+
+    #[test]
+    fn dynamic_lineups_beyond_five_scale_cleanly_on_desktop_and_phone() {
+        for size in [
+            Vec2::new(960., 600.),
+            Vec2::new(390., 720.),
+            Vec2::new(320., 568.),
+        ] {
+            for panel in [false, true] {
+                let stage = Field::stage_size(size, panel);
+                let controls = Controls::new(stage);
+                let safe_y = controls.header_bottom() + 2. ..= controls.seek_top - 2.;
+                for counts in [[6, 5], [7, 5], [8, 6], [8, 8]] {
+                    let field = Field::new(stage, &Lineup(counts));
+                    let mut badges: Vec<Vec2> = Vec::new();
+                    let font = field.font_size();
+                    for (side, count) in counts.into_iter().enumerate() {
+                        for rank in 0..count {
+                            let center = field.rank_pos(side, rank as f32);
+                            let pose = UnitPose::still(center, field.radius());
+                            let margin = pose.radius * MARGIN;
+                            assert!(
+                                (margin - 1. ..= stage.x - margin + 1.).contains(&center.x),
+                                "x out of bounds for {counts:?} on {size:?} panel={panel}"
+                            );
+                            assert!(
+                                safe_y.contains(&(center.y - margin))
+                                    && safe_y.contains(&(center.y + margin)),
+                                "y out of bounds for {counts:?} on {size:?} panel={panel}"
+                            );
+                            for b in pose.badge_centers() {
+                                assert!((font * 0.45..=stage.x - font * 0.45).contains(&b.x));
+                                assert!(safe_y.contains(&(b.y - font * 0.5)) && safe_y.contains(&(b.y + font * 0.5)));
+                                for prev in &badges {
+                                    assert!(
+                                        prev.distance(b) > font * 0.95,
+                                        "badge collision for {counts:?} on {size:?} panel={panel}"
+                                    );
+                                }
+                                badges.push(b);
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

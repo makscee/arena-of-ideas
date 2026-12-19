@@ -1,15 +1,100 @@
-//! Tier 1 battle definitions and simultaneous reaction waves, independent of playback.
-use crate::duel::{self, Creature, Pair};
+//! Data-driven hero pool, dynamic lineup state, all 9 contextual triggers, and
+//! simultaneous reaction waves — completely independent of playback.
+use crate::{
+    duel::{self, Creature, Pair, SUMMON_LIMIT},
+    fusion::{FusedUnit, FusionChoice},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashSet,
+    ops::{Index, IndexMut},
+    path::Path,
+    sync::LazyLock,
+};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub const DEFAULT_HEROES_JSON: &str = include_str!("../assets/data/heroes.json");
+pub const MAX_WAVES_PER_ROUND: usize = 32;
+pub const MAX_REACTIONS_PER_WAVE: usize = 256;
+pub const FATIGUE_START: usize = 20;
+
+/// All 9 agreed contextual event triggers from `DESIGN.md` (`games#111`, `games#112`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub enum Trigger {
     AfterStrike,
     Death,
     AllyDeath,
     EnemyDeath,
+    AllySummon,
+    EnemySummon,
+    DamageReceived,
+    DamageDealt,
+    StatusReceived,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+impl Trigger {
+    pub const ALL: [Self; 9] = [
+        Self::AfterStrike,
+        Self::Death,
+        Self::AllyDeath,
+        Self::EnemyDeath,
+        Self::AllySummon,
+        Self::EnemySummon,
+        Self::DamageReceived,
+        Self::DamageDealt,
+        Self::StatusReceived,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::AfterStrike => "After Strike",
+            Self::Death => "Death",
+            Self::AllyDeath => "Ally Death",
+            Self::EnemyDeath => "Enemy Death",
+            Self::AllySummon => "Ally Summon",
+            Self::EnemySummon => "Enemy Summon",
+            Self::DamageReceived => "Damage Received",
+            Self::DamageDealt => "Damage Dealt",
+            Self::StatusReceived => "Status Received",
+        }
+    }
+
+    /// Role name for `Target::TriggerTarget` on this event (`DESIGN.md` table).
+    pub const fn trigger_target_role(self) -> (&'static str, bool) {
+        match self {
+            Self::AfterStrike => ("Opponent just struck", false),
+            Self::Death => ("Self", true),
+            Self::AllyDeath => ("Fallen ally", true),
+            Self::EnemyDeath => ("Fallen enemy", true),
+            Self::AllySummon => ("Summoned ally", false),
+            Self::EnemySummon => ("Summoned enemy", false),
+            Self::DamageReceived => ("Self", false),
+            Self::DamageDealt => ("Victim", false),
+            Self::StatusReceived => ("Self", false),
+        }
+    }
+
+    /// Role name for `Target::Caster` on this event (`DESIGN.md` table).
+    pub const fn caster_role(self) -> &'static str {
+        match self {
+            Self::AfterStrike => "Self",
+            Self::Death | Self::AllyDeath | Self::EnemyDeath => "Killer",
+            Self::AllySummon | Self::EnemySummon => "Summoner",
+            Self::DamageReceived => "Attacker",
+            Self::DamageDealt => "Self",
+            Self::StatusReceived => "Status source",
+        }
+    }
+
+    /// True if allowed in Tier 1 (`DESIGN.md` Tier 1 pool: AfterStrike, Death, AllyDeath, EnemyDeath).
+    pub const fn is_tier1_allowed(self) -> bool {
+        matches!(
+            self,
+            Self::AfterStrike | Self::Death | Self::AllyDeath | Self::EnemyDeath
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub enum Target {
     Owner,
     TriggerTarget,
@@ -17,9 +102,88 @@ pub enum Target {
     FrontAlly,
     FrontEnemy,
     RandomEnemy,
+    RandomAlly,
+    TwoRandomEnemies,
+    AdjacentAllies,
+    AllAllies,
+    AllEnemies,
+    AllUnits,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+impl Target {
+    pub const ALL: [Self; 12] = [
+        Self::Owner,
+        Self::TriggerTarget,
+        Self::Caster,
+        Self::FrontAlly,
+        Self::FrontEnemy,
+        Self::RandomEnemy,
+        Self::RandomAlly,
+        Self::TwoRandomEnemies,
+        Self::AdjacentAllies,
+        Self::AllAllies,
+        Self::AllEnemies,
+        Self::AllUnits,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Owner => "Self",
+            Self::TriggerTarget => "Trigger Target",
+            Self::Caster => "Caster",
+            Self::FrontAlly => "Front Ally",
+            Self::FrontEnemy => "Front Enemy",
+            Self::RandomEnemy => "Random Enemy",
+            Self::RandomAlly => "Random Ally",
+            Self::TwoRandomEnemies => "2 Random Enemies",
+            Self::AdjacentAllies => "Adjacent Allies",
+            Self::AllAllies => "All Allies",
+            Self::AllEnemies => "All Enemies",
+            Self::AllUnits => "All Units",
+        }
+    }
+
+    /// Resolve who this selector picks for a given trigger, returning `(role_label, is_fallen)`.
+    pub const fn resolve_role(self, trigger: Trigger) -> (&'static str, bool) {
+        match self {
+            Self::Owner => ("Self", matches!(trigger, Trigger::Death)),
+            Self::TriggerTarget => trigger.trigger_target_role(),
+            Self::Caster => (trigger.caster_role(), false),
+            Self::FrontAlly => ("Front Ally", false),
+            Self::FrontEnemy => ("Front Enemy", false),
+            Self::RandomEnemy => ("Random Enemy", false),
+            Self::RandomAlly => ("Random Ally", false),
+            Self::TwoRandomEnemies => ("2 Random Enemies", false),
+            Self::AdjacentAllies => ("Adjacent Allies", false),
+            Self::AllAllies => ("All Allies", false),
+            Self::AllEnemies => ("All Enemies", false),
+            Self::AllUnits => ("All Units", false),
+        }
+    }
+
+    /// True if this selector consumes battle RNG (`RandomEnemy`, `RandomAlly`, `TwoRandomEnemies`).
+    pub const fn is_random(self) -> bool {
+        matches!(
+            self,
+            Self::RandomEnemy | Self::RandomAlly | Self::TwoRandomEnemies
+        )
+    }
+
+    /// True if allowed in Tier 1 (`DESIGN.md` Tier 1 pool: single-target non-stat selectors only).
+    pub const fn is_tier1_allowed(self) -> bool {
+        matches!(
+            self,
+            Self::Owner
+                | Self::TriggerTarget
+                | Self::Caster
+                | Self::FrontAlly
+                | Self::FrontEnemy
+                | Self::RandomEnemy
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub enum Effect {
     Strength(u16),
     Vitality(u16),
@@ -29,53 +193,396 @@ pub enum Effect {
     Decay(u16),
     MagicMissile(u16),
     Shield(u16),
+    /// Holy positive status: `+n` PWR and `+n` HP as a single status (`games#117`).
+    Blessing(u16),
+    /// Dragons positive status: `+n` PWR and `+n` HP (distinct from `Blessing`).
+    Growth(u16),
+    /// Druids positive status: when taking `> 0` damage, deal `charges` damage to attacker.
+    Thorns(u16),
+    /// Alchemists negative status: on next `> 0` damage taken, consume 1 charge and deal `floor(rem_hp / 2)` bonus damage.
+    Petrify(u16),
+    /// Medics heal: restore `owner.power + bonus` wounds (clamped to max HP).
+    Mend(u16),
+    /// Vampires drain: drain `k = min(target.hp, n)` HP (`Siphoned Out` on target, `Siphon HP` on owner).
+    Siphon(u16),
+    /// Robots status boost: increase every active status (`> 0`) on target by `+n` (snapshot mirror of `Amnesia`).
+    Charge(u16),
+    /// Rogues steal: steal up to `n` charges of every positive-polarity status from target onto owner.
+    Rob(u16),
+    /// Paladins summon: Guardian Angel (`10/1` with `Shield n`) placed by target selector (`DESIGN.md` Summons).
+    SummonGuardianAngel(u16),
+    /// Druids summon: Treant (`0/3` with `Thorns n`) placed by target selector (`DESIGN.md` Summons).
+    SummonTreant(u16),
+    /// Generic combat summon token with `(power, health)` placed by target selector (`DESIGN.md` Summons).
+    Summon { power: u16, health: u16 },
+    /// Internal reaction emitted when active `Thorns` retaliates against an attacker (not a hero effect).
+    #[serde(skip)]
+    ThornsRetaliation(u16),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+impl Effect {
+    /// True when the effect can target a fallen unit's position (e.g. replacement summons).
+    pub const fn allows_dead_target(self) -> bool {
+        self.is_summon()
+    }
+
+    pub const fn is_summon(self) -> bool {
+        matches!(
+            self,
+            Self::Summon { .. } | Self::SummonGuardianAngel(_) | Self::SummonTreant(_)
+        )
+    }
+
+    /// True if allowed in Tier 1 (`DESIGN.md` Tier 1 pool: no summons or Tier 2+ effects).
+    pub const fn is_tier1_allowed(self) -> bool {
+        matches!(
+            self,
+            Self::Strength(_)
+                | Self::Vitality(_)
+                | Self::Weakness(_)
+                | Self::Expose(_)
+                | Self::Amnesia(_)
+                | Self::Decay(_)
+                | Self::MagicMissile(_)
+                | Self::Shield(_)
+        )
+    }
+
+    pub const fn is_status_add(self) -> bool {
+        matches!(
+            self,
+            Self::Strength(_)
+                | Self::Vitality(_)
+                | Self::Weakness(_)
+                | Self::Expose(_)
+                | Self::Decay(_)
+                | Self::Shield(_)
+                | Self::Blessing(_)
+                | Self::Growth(_)
+                | Self::Thorns(_)
+                | Self::Petrify(_)
+        )
+    }
+
+    pub fn parts(self) -> (&'static str, u16) {
+        match self {
+            Self::Strength(n) => ("Strength", n),
+            Self::Weakness(n) => ("Weakness", n),
+            Self::Vitality(n) => ("Vitality", n),
+            Self::Decay(n) => ("Decay", n),
+            Self::Shield(n) => ("Shield", n),
+            Self::Expose(n) => ("Expose", n),
+            Self::MagicMissile(n) => ("Magic Missile", n),
+            Self::Amnesia(n) => ("Amnesia", n),
+            Self::Blessing(n) => ("Blessing", n),
+            Self::Growth(n) => ("Growth", n),
+            Self::Thorns(n) => ("Thorns", n),
+            Self::Petrify(n) => ("Petrify", n),
+            Self::Mend(n) => ("Mend", n),
+            Self::Siphon(n) => ("Siphon", n),
+            Self::Charge(n) => ("Charge", n),
+            Self::Rob(n) => ("Rob", n),
+            Self::SummonGuardianAngel(n) => ("Summon Guardian Angel", n),
+            Self::SummonTreant(n) => ("Summon Treant", n),
+            Self::Summon { power, .. } => ("Summon", power),
+            Self::ThornsRetaliation(n) => ("Thorns", n),
+        }
+    }
+}
+
+impl std::fmt::Display for Effect {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            Self::Summon { power, health } => write!(f, "Summon {power}/{health}"),
+            Self::SummonGuardianAngel(shield) => {
+                write!(f, "Summon Guardian Angel (Shield {shield})")
+            }
+            Self::SummonTreant(thorns) => write!(f, "Summon Treant (Thorns {thorns})"),
+            Self::Mend(0) => write!(f, "Mend"),
+            Self::Mend(bonus) => write!(f, "Mend +{bonus}"),
+            Self::ThornsRetaliation(n) => write!(f, "Thorns {n}"),
+            other => {
+                let (name, value) = other.parts();
+                write!(f, "{name} {value}")
+            }
+        }
+    }
+}
+
+/// Validated data-driven hero definition loaded from `game/assets/data/heroes.json`
+/// (embedded for WASM, loadable/overridable from disk for simulation and hot-reload).
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Hero {
-    pub name: &'static str,
+    pub name: String,
+    pub tier: u8,
+    pub house: String,
     pub stats: Creature,
     pub trigger: Trigger,
     pub target: Target,
     pub effect: Effect,
+    pub visual: Option<String>,
 }
 
-const fn hero(
-    name: &'static str,
+impl Hero {
+    pub fn visual_name(&self) -> &str {
+        self.visual.as_deref().unwrap_or(&self.name)
+    }
+
+    pub fn to_fused(&self) -> FusedUnit {
+        FusedUnit::from_hero(self)
+    }
+
+    /// Minimum legal tier permitted by `DESIGN.md` component constraints.
+    /// Tier 1 permits only Tier-1 triggers, single-target non-stat selectors, and non-summon Tier-1 effects.
+    pub fn min_legal_tier(&self) -> u8 {
+        if self.trigger.is_tier1_allowed()
+            && self.target.is_tier1_allowed()
+            && self.effect.is_tier1_allowed()
+        {
+            1
+        } else {
+            2
+        }
+    }
+}
+
+/// Optional stat/tier override for one hero in a `HeroPool` (used by `arena_sim`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct HeroOverride {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<u8>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct HeroRecord {
+    name: String,
+    tier: u8,
+    house: String,
     power: u16,
     health: u16,
     trigger: Trigger,
     target: Target,
     effect: Effect,
-) -> Hero {
-    Hero {
-        name,
-        stats: Creature { power, health },
-        trigger,
-        target,
-        effect,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    visual: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct HeroPoolFile {
+    version: u32,
+    heroes: Vec<HeroRecord>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HeroPool {
+    heroes: Vec<Hero>,
+}
+
+static DEFAULT_POOL: LazyLock<HeroPool> = LazyLock::new(|| {
+    HeroPool::from_json(DEFAULT_HEROES_JSON).expect("built-in heroes.json must be valid")
+});
+
+impl HeroPool {
+    pub fn default_pool() -> &'static Self {
+        &DEFAULT_POOL
+    }
+
+    pub fn from_json(src: &str) -> Result<Self, String> {
+        let parsed: HeroPoolFile =
+            serde_json::from_str(src).map_err(|e| format!("invalid heroes data: {e}"))?;
+        if parsed.version != 1 {
+            return Err(format!(
+                "unsupported heroes data version {}, expected 1",
+                parsed.version
+            ));
+        }
+        if parsed.heroes.is_empty() {
+            return Err("heroes data cannot be empty".into());
+        }
+        let mut seen = HashSet::with_capacity(parsed.heroes.len());
+        let mut heroes = Vec::with_capacity(parsed.heroes.len());
+        for rec in parsed.heroes {
+            if rec.name.trim().is_empty() {
+                return Err("hero name cannot be empty".into());
+            }
+            if !seen.insert(rec.name.clone()) {
+                return Err(format!("duplicate hero '{}'", rec.name));
+            }
+            if !(1..=5).contains(&rec.tier) {
+                return Err(format!(
+                    "hero '{}' has invalid tier {} (expected 1..=5)",
+                    rec.name, rec.tier
+                ));
+            }
+            if rec.health == 0 {
+                return Err(format!("hero '{}' must have health >= 1", rec.name));
+            }
+            heroes.push(Hero {
+                name: rec.name,
+                tier: rec.tier,
+                house: rec.house,
+                stats: Creature {
+                    power: rec.power,
+                    health: rec.health,
+                },
+                trigger: rec.trigger,
+                target: rec.target,
+                effect: rec.effect,
+                visual: rec.visual,
+            });
+        }
+        Ok(Self { heroes })
+    }
+
+    pub fn from_file(path: &Path) -> Result<Self, String> {
+        let src = std::fs::read_to_string(path)
+            .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+        Self::from_json(&src)
+    }
+
+    pub fn to_pretty_json(&self) -> String {
+        let file = HeroPoolFile {
+            version: 1,
+            heroes: self
+                .heroes
+                .iter()
+                .map(|h| HeroRecord {
+                    name: h.name.clone(),
+                    tier: h.tier,
+                    house: h.house.clone(),
+                    power: h.stats.power,
+                    health: h.stats.health,
+                    trigger: h.trigger,
+                    target: h.target,
+                    effect: h.effect,
+                    visual: h.visual.clone(),
+                })
+                .collect(),
+        };
+        serde_json::to_string_pretty(&file).expect("HeroPool serializes")
+    }
+
+    pub fn heroes(&self) -> &[Hero] {
+        &self.heroes
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Hero> {
+        self.heroes.iter().find(|h| h.name == name)
+    }
+
+    pub fn by_tier(&self, tier: u8) -> impl Iterator<Item = &Hero> {
+        self.heroes.iter().filter(move |h| h.tier == tier)
+    }
+
+    pub fn instantiate(&self, name: &str) -> Option<FusedUnit> {
+        self.get(name).map(FusedUnit::from_hero)
+    }
+
+    pub fn fuse(&self, a: &str, b: &str, choice: FusionChoice) -> Result<FusedUnit, String> {
+        let ua = self
+            .instantiate(a)
+            .ok_or_else(|| format!("unknown hero '{a}'"))?;
+        let ub = self
+            .instantiate(b)
+            .ok_or_else(|| format!("unknown hero '{b}'"))?;
+        Ok(FusedUnit::fuse_unrestricted(&ua, &ub, choice))
+    }
+
+    /// Produce a derived pool with stat overrides (used by balance simulations).
+    pub fn with_stat_overrides(&self, overrides: &[(String, Creature)]) -> Result<Self, String> {
+        let converted: Vec<HeroOverride> = overrides
+            .iter()
+            .map(|(name, stats)| HeroOverride {
+                name: name.clone(),
+                power: Some(stats.power),
+                health: Some(stats.health),
+                tier: None,
+            })
+            .collect();
+        self.with_overrides(&converted)
+    }
+
+    /// Produce a derived pool with stat and/or tier overrides (used by balance simulations).
+    pub fn with_overrides(&self, overrides: &[HeroOverride]) -> Result<Self, String> {
+        let mut next = self.clone();
+        for ov in overrides {
+            let hero = next
+                .heroes
+                .iter_mut()
+                .find(|h| h.name == ov.name)
+                .ok_or_else(|| format!("override references unknown hero '{}'", ov.name))?;
+            if let Some(power) = ov.power {
+                hero.stats.power = power;
+            }
+            if let Some(health) = ov.health {
+                if health == 0 {
+                    return Err(format!("override for '{}' must have health >= 1", ov.name));
+                }
+                hero.stats.health = health;
+            }
+            if let Some(tier) = ov.tier {
+                if !(1..=5).contains(&tier) {
+                    return Err(format!(
+                        "override for '{}' has invalid tier {} (expected 1..=5)",
+                        ov.name, tier
+                    ));
+                }
+                hero.tier = tier;
+            }
+        }
+        Ok(next)
+    }
+
+    /// Construct a validated pool directly from an in-memory hero list.
+    pub fn from_heroes(heroes: Vec<Hero>) -> Result<Self, String> {
+        if heroes.is_empty() {
+            return Err("heroes data cannot be empty".into());
+        }
+        let mut seen = HashSet::with_capacity(heroes.len());
+        for hero in &heroes {
+            if hero.name.trim().is_empty() {
+                return Err("hero name cannot be empty".into());
+            }
+            if !seen.insert(hero.name.clone()) {
+                return Err(format!("duplicate hero '{}'", hero.name));
+            }
+            if !(1..=5).contains(&hero.tier) {
+                return Err(format!(
+                    "hero '{}' has invalid tier {} (expected 1..=5)",
+                    hero.name, hero.tier
+                ));
+            }
+            if hero.stats.health == 0 {
+                return Err(format!("hero '{}' must have health >= 1", hero.name));
+            }
+        }
+        Ok(Self { heroes })
     }
 }
 
-use {Effect::*, Target::*, Trigger::*};
+/// Default validated hero roster loaded from `game/assets/data/heroes.json`.
+pub fn roster() -> &'static [Hero] {
+    HeroPool::default_pool().heroes()
+}
 
-// Provisional starting values. A lineup can override stats without changing the pool.
-pub const FIGHTER: Hero = hero("Fighter", 2, 5, AfterStrike, Owner, Strength(1));
-pub const PREPPER: Hero = hero("Prepper", 3, 2, EnemyDeath, Owner, Vitality(1));
-pub const SYREN: Hero = hero("Syren", 3, 3, AllyDeath, FrontEnemy, Weakness(1));
-pub const SENSOR: Hero = hero("Sensor", 2, 4, AfterStrike, TriggerTarget, Expose(1));
-pub const HYPNOTIST: Hero = hero("Hypnotist", 3, 4, AfterStrike, TriggerTarget, Amnesia(1));
-pub const ROT: Hero = hero("Rot", 1, 5, AfterStrike, RandomEnemy, Decay(1));
-pub const CASTER: Hero = hero("Caster", 4, 1, AllyDeath, Caster, MagicMissile(2));
-pub const APOSTATE: Hero = hero("Apostate", 3, 3, AllyDeath, FrontAlly, Shield(1));
-pub const CURSED: Hero = hero("Cursed", 2, 3, Death, Caster, Weakness(2));
+/// Look up a hero by exact name in the default validated pool.
+pub fn hero(name: &str) -> &'static Hero {
+    HeroPool::default_pool()
+        .get(name)
+        .unwrap_or_else(|| panic!("missing hero '{name}' in heroes.json"))
+}
 
-pub const ROSTER: [Hero; 9] = [
-    FIGHTER, PREPPER, SYREN, SENSOR, HYPNOTIST, ROT, CASTER, APOSTATE, CURSED,
-];
-
-/// Positions refer to the lineup before gaps close.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+/// Stable unit identifier `(side, id)`.
+/// Original lineup slots keep IDs `0..initial_count[side]` for the entire battle;
+/// combat summons receive monotonically increasing IDs starting at `initial_count[side]`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
 pub struct Slot(pub usize, pub usize);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -83,24 +590,6 @@ pub struct Reaction {
     pub owner: Slot,
     pub target: Slot,
     pub effect: Effect,
-}
-
-// Setups store the identity separately from editable stats. Never accept
-// arbitrary ability definitions from a pasted setup.
-impl serde::Serialize for Hero {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.name)
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for Hero {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let name = String::deserialize(deserializer)?;
-        ROSTER
-            .into_iter()
-            .find(|h| h.name == name)
-            .ok_or_else(|| serde::de::Error::custom("unknown hero"))
-    }
 }
 
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
@@ -111,6 +600,36 @@ pub struct Status {
     pub decay: u16,
     pub shield: u16,
     pub expose: u16,
+    pub blessing: u16,
+    pub growth: u16,
+    pub thorns: u16,
+    pub petrify: u16,
+    pub siphon_hp: u16,
+    pub siphoned_out: u16,
+}
+
+impl Status {
+    pub const fn any_positive(self) -> bool {
+        self.strength > 0
+            || self.vitality > 0
+            || self.shield > 0
+            || self.blessing > 0
+            || self.growth > 0
+            || self.thorns > 0
+            || self.siphon_hp > 0
+    }
+
+    pub const fn any_negative(self) -> bool {
+        self.weakness > 0
+            || self.decay > 0
+            || self.expose > 0
+            || self.petrify > 0
+            || self.siphoned_out > 0
+    }
+
+    pub const fn any_negative_hp(self) -> bool {
+        self.decay > 0 || self.siphoned_out > 0
+    }
 }
 
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
@@ -122,36 +641,135 @@ pub struct State {
 }
 
 impl State {
+    pub fn from_stats(stats: Creature) -> Self {
+        Self {
+            base_power: stats.power,
+            base_health: stats.health,
+            ..Self::default()
+        }
+    }
+
     pub fn stats(self) -> Creature {
         Creature {
-            power: (self.base_power + self.status.strength).saturating_sub(self.status.weakness),
+            power: self
+                .base_power
+                .saturating_add(self.status.strength)
+                .saturating_add(self.status.blessing)
+                .saturating_add(self.status.growth)
+                .saturating_sub(self.status.weakness),
             health: self.max_hp().saturating_sub(self.wounds),
         }
     }
 
     pub fn max_hp(self) -> u16 {
-        (self.base_health + self.status.vitality).saturating_sub(self.status.decay)
+        self.base_health
+            .saturating_add(self.status.vitality)
+            .saturating_add(self.status.blessing)
+            .saturating_add(self.status.growth)
+            .saturating_add(self.status.siphon_hp)
+            .saturating_sub(self.status.decay.saturating_add(self.status.siphoned_out))
     }
 
-    fn alive(self) -> bool {
+    pub fn alive(self) -> bool {
         self.stats().health > 0
+    }
+
+    pub fn wounds(self) -> u16 {
+        self.wounds
     }
 
     fn hit(&mut self, damage: u16) -> u16 {
         let absorbed = self.status.shield.min(damage);
         self.status.shield -= absorbed;
-        self.wounds += damage - absorbed;
-        damage - absorbed
+        let direct = damage - absorbed;
+        self.wounds = self.wounds.saturating_add(direct);
+        let mut total = direct;
+        if direct > 0 && self.status.petrify > 0 {
+            self.status.petrify -= 1;
+            let bonus = self.stats().health / 2;
+            self.wounds = self.wounds.saturating_add(bonus);
+            total = total.saturating_add(bonus);
+        }
+        total
+    }
+
+    fn heal(&mut self, amount: u16) -> u16 {
+        let healed = self.wounds.min(amount);
+        self.wounds -= healed;
+        healed
     }
 }
 
-pub type Board = [[State; duel::CAPACITY]; 2];
+/// Dynamic battle board preserving stable `Slot(side, id)` indices while allowing
+/// combat summons to insert ahead of living or dying targets in `order[side]`.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Board {
+    pub units: [Vec<State>; 2],
+    pub order: [Vec<usize>; 2],
+    pub summons_created: usize,
+    pub summons_created_by_side: [usize; 2],
+}
+
+impl Board {
+    pub fn living(&self, side: usize) -> impl Iterator<Item = Slot> + '_ {
+        self.order[side]
+            .iter()
+            .copied()
+            .filter(move |&id| self.units[side].get(id).is_some_and(|u| u.alive()))
+            .map(move |id| Slot(side, id))
+    }
+
+    pub fn is_alive(&self, Slot(side, id): Slot) -> bool {
+        self.units[side].get(id).is_some_and(|u| u.alive())
+    }
+
+    pub fn state(&self, Slot(side, id): Slot) -> Option<State> {
+        self.units[side].get(id).copied()
+    }
+
+    /// Map each `id` in `0..self.units[side].len()` to its current living front-to-back rank.
+    pub fn living_ranks(&self, side: usize) -> Vec<Option<usize>> {
+        let mut out = vec![None; self.units[side].len()];
+        let mut rank = 0;
+        for &id in &self.order[side] {
+            if self.units[side].get(id).is_some_and(|u| u.alive()) {
+                out[id] = Some(rank);
+                rank += 1;
+            }
+        }
+        out
+    }
+}
+
+impl Index<usize> for Board {
+    type Output = Vec<State>;
+
+    fn index(&self, side: usize) -> &Self::Output {
+        &self.units[side]
+    }
+}
+
+impl IndexMut<usize> for Board {
+    fn index_mut(&mut self, side: usize) -> &mut Self::Output {
+        &mut self.units[side]
+    }
+}
+
+/// Metadata for a unit summoned during a reaction wave.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SummonedUnit {
+    pub slot: Slot,
+    pub unit: duel::Unit,
+    pub summoner: Slot,
+    pub at_target: Slot,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Wave {
     pub reactions: Vec<Reaction>,
     pub after: Board,
     pub shared_kill: bool,
+    pub summoned: Vec<SummonedUnit>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -165,14 +783,54 @@ pub struct Round {
 }
 
 impl Round {
-    /// Actual wounds after Shield and Expose, independent of max-HP changes.
-    pub fn wave_damage(&self, wave: usize, Slot(side, index): Slot) -> u16 {
+    /// Actual wounds dealt by damaging reactions after Shield, Expose, and Petrify,
+    /// independent of simultaneous healing or max-HP changes.
+    pub fn wave_damage(&self, wave: usize, target @ Slot(side, index): Slot) -> u16 {
         let before = if wave == 0 {
             &self.struck
         } else {
             &self.waves[wave - 1].after
         };
-        self.waves[wave].after[side][index].wounds - before[side][index].wounds
+        let Some(mut unit) = before[side].get(index).copied() else {
+            return 0;
+        };
+        if !unit.alive() {
+            return 0;
+        }
+        let expose = unit.status.expose;
+        let raw: u16 = self.waves[wave]
+            .reactions
+            .iter()
+            .filter(|r| r.target == target)
+            .filter_map(|r| match r.effect {
+                Effect::MagicMissile(n) | Effect::ThornsRetaliation(n) => Some(n + expose),
+                _ => None,
+            })
+            .sum();
+        if raw == 0 {
+            return 0;
+        }
+        unit.hit(raw)
+    }
+
+    /// Raw healing amount directed at `target` in `wave` (from starting-wave owner power + bonus).
+    pub fn wave_heal(&self, wave: usize, target: Slot) -> u16 {
+        let before = if wave == 0 {
+            &self.struck
+        } else {
+            &self.waves[wave - 1].after
+        };
+        self.waves[wave]
+            .reactions
+            .iter()
+            .filter(|r| r.target == target)
+            .filter_map(|r| match r.effect {
+                Effect::Mend(bonus) => before
+                    .state(r.owner)
+                    .map(|owner| owner.stats().power + bonus),
+                _ => None,
+            })
+            .sum()
     }
 
     pub fn after(&self) -> &Board {
@@ -180,228 +838,800 @@ impl Round {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Fall {
     fallen: Slot,
     killer: Option<Slot>,
 }
 
-fn initial(teams: &duel::Teams, counts: [usize; 2]) -> Board {
-    assert!(counts.iter().all(|n| (1..=duel::CAPACITY).contains(n)));
-    std::array::from_fn(|s| {
-        std::array::from_fn(|i| {
-            if i >= counts[s] {
-                return State::default();
-            }
-            let stats = teams[s][i].stats;
-            State {
-                base_power: stats.power,
-                base_health: stats.health,
-                ..State::default()
-            }
-        })
-    })
+#[derive(Clone, Copy, Debug)]
+struct DamageEvent {
+    attacker: Slot,
+    victim: Slot,
 }
 
-fn living(board: &Board, side: usize) -> impl Iterator<Item = Slot> + '_ {
-    board[side]
-        .iter()
-        .enumerate()
-        .filter(|(_, u)| u.alive())
-        .map(move |(i, _)| Slot(side, i))
+#[derive(Clone, Copy, Debug)]
+struct StatusEvent {
+    source: Slot,
+    recipient: Slot,
+    polarity: i8,
 }
 
-// Only the first wave receives strike events. Later waves receive the deaths
-// caused by the preceding wave, including those outside the front pair.
-fn collect(
-    teams: &duel::Teams,
-    board: &Board,
+#[derive(Clone, Copy, Debug)]
+struct SummonEvent {
+    summoner: Slot,
+    summoned: Slot,
+}
+
+#[derive(Clone, Debug, Default)]
+struct WaveEvents {
     strike: Option<[usize; 2]>,
-    falls: &[Fall],
+    falls: Vec<Fall>,
+    damages: Vec<DamageEvent>,
+    statuses: Vec<StatusEvent>,
+    summons: Vec<SummonEvent>,
+}
+
+impl WaveEvents {
+    fn has_any(&self) -> bool {
+        self.strike.is_some()
+            || !self.falls.is_empty()
+            || !self.damages.is_empty()
+            || !self.statuses.is_empty()
+            || !self.summons.is_empty()
+    }
+}
+
+fn initial_state(teams: &duel::Teams, counts: [usize; 2]) -> (Board, duel::Teams) {
+    assert!(
+        counts
+            .iter()
+            .enumerate()
+            .all(|(s, &n)| n >= 1 && n <= teams[s].len()),
+        "counts {counts:?} out of bounds for team lengths [{}, {}]",
+        teams[0].len(),
+        teams[1].len()
+    );
+    let roster: duel::Teams = std::array::from_fn(|s| teams[s][..counts[s]].to_vec());
+    let units: [Vec<State>; 2] = std::array::from_fn(|s| {
+        roster[s]
+            .iter()
+            .map(|u| State::from_stats(u.stats))
+            .collect()
+    });
+    let order: [Vec<usize>; 2] = std::array::from_fn(|s| (0..counts[s]).collect());
+    (
+        Board {
+            units,
+            order,
+            summons_created: 0,
+            summons_created_by_side: [0, 0],
+        },
+        roster,
+    )
+}
+
+fn resolve_target(
+    board: &Board,
+    side: usize,
+    owner: Slot,
+    target: Target,
+    subject: Slot,
+    caster: Option<Slot>,
     choose: &mut impl FnMut(usize) -> usize,
+) -> Vec<Slot> {
+    let enemy = 1 - side;
+    match target {
+        Target::Owner => vec![owner],
+        Target::TriggerTarget => vec![subject],
+        Target::Caster => caster.into_iter().collect(),
+        Target::FrontAlly => board.living(side).next().into_iter().collect(),
+        Target::FrontEnemy => board.living(enemy).next().into_iter().collect(),
+        Target::RandomEnemy => {
+            let count = board.living(enemy).count();
+            if count == 0 {
+                return Vec::new();
+            }
+            let pick = choose(count);
+            assert!(pick < count);
+            board.living(enemy).nth(pick).into_iter().collect()
+        }
+        Target::RandomAlly => {
+            let count = board.living(side).count();
+            if count == 0 {
+                return Vec::new();
+            }
+            let pick = choose(count);
+            assert!(pick < count);
+            board.living(side).nth(pick).into_iter().collect()
+        }
+        Target::TwoRandomEnemies => {
+            let mut pool: Vec<Slot> = board.living(enemy).collect();
+            let mut picked = Vec::with_capacity(2);
+            for _ in 0..2 {
+                if pool.is_empty() {
+                    break;
+                }
+                let pick = choose(pool.len());
+                assert!(pick < pool.len());
+                picked.push(pool.remove(pick));
+            }
+            picked
+        }
+        Target::AdjacentAllies => {
+            // DESIGN.md games#113: positional selectors always skip dead units.
+            // Works cleanly both when owner is alive and when fused with Death.
+            let order = &board.order[side];
+            let Some(pos) = order.iter().position(|&id| id == owner.1) else {
+                return Vec::new();
+            };
+            let mut out = Vec::with_capacity(2);
+            if let Some(prev) = order[..pos]
+                .iter()
+                .rev()
+                .copied()
+                .map(|id| Slot(side, id))
+                .find(|&s| board.is_alive(s))
+            {
+                out.push(prev);
+            }
+            if let Some(next) = order[pos + 1..]
+                .iter()
+                .copied()
+                .map(|id| Slot(side, id))
+                .find(|&s| board.is_alive(s))
+            {
+                out.push(next);
+            }
+            out
+        }
+        Target::AllAllies => board.living(side).collect(),
+        Target::AllEnemies => board.living(enemy).collect(),
+        Target::AllUnits => board.living(side).chain(board.living(enemy)).collect(),
+    }
+}
+
+// Simultaneous wave collection: every unit sees the exact same starting board snapshot
+// (`board`) before any reaction in this wave applies. Duplicates stack freely (`games#106`),
+// combined effects keep their exact values (`games#123`), and incompatible pairs stay legal
+// no-ops when no valid target exists (`games#105`).
+fn collect(
+    roster: &duel::Teams,
+    board: &Board,
+    events: &WaveEvents,
+    choose: &mut impl FnMut(usize, usize) -> usize,
 ) -> Vec<Reaction> {
     let mut reactions = Vec::new();
-    for (side, team) in teams.iter().enumerate() {
+    for (side, team) in roster.iter().enumerate() {
         let enemy = 1 - side;
         for (index, unit) in team.iter().enumerate() {
-            let Some(hero) = unit.hero else { continue };
+            let Some(ability) = unit.hero.as_ref() else {
+                continue;
+            };
+            if ability.triggers.is_empty()
+                || ability.targets.is_empty()
+                || ability.effects.is_empty()
+            {
+                continue;
+            }
             let owner = Slot(side, index);
-            let alive = board[side][index].alive();
-            let mut react = |subject, caster| {
-                let target = match hero.target {
-                    Owner => Some(owner),
-                    TriggerTarget => Some(subject),
-                    Caster => caster,
-                    FrontAlly => living(board, side).next(),
-                    FrontEnemy => living(board, enemy).next(),
-                    RandomEnemy => {
-                        let count = living(board, enemy).count();
-                        if count == 0 {
-                            return;
-                        }
-                        let pick = choose(count);
-                        assert!(pick < count);
-                        living(board, enemy).nth(pick)
-                    }
-                };
-                if let Some(target) = target.filter(|s| board[s.0][s.1].alive()) {
-                    reactions.push(Reaction {
+            let alive = board.is_alive(owner);
+
+            let mut fire = |subject: Slot, caster: Option<Slot>| {
+                for &target_sel in &ability.targets {
+                    let mut side_choose = |count: usize| choose(side, count);
+                    let resolved = resolve_target(
+                        board,
+                        side,
                         owner,
-                        target,
-                        effect: hero.effect,
-                    });
+                        target_sel,
+                        subject,
+                        caster,
+                        &mut side_choose,
+                    );
+                    for &effect in &ability.effects {
+                        for &target in &resolved {
+                            if effect.allows_dead_target() || board.is_alive(target) {
+                                reactions.push(Reaction {
+                                    owner,
+                                    target,
+                                    effect,
+                                });
+                            }
+                        }
+                    }
                 }
             };
-            if let Some(front) = strike
-                && hero.trigger == AfterStrike
-                && alive
-                && front[side] == index
-            {
-                react(Slot(enemy, front[enemy]), Some(owner));
-            }
-            for fall in falls {
-                let applies = match hero.trigger {
-                    Death => fall.fallen == owner,
-                    AllyDeath => alive && fall.fallen.0 == side,
-                    EnemyDeath => alive && fall.fallen.0 == enemy,
-                    AfterStrike => false,
-                };
-                if applies {
-                    react(fall.fallen, fall.killer);
+
+            for &trigger in &ability.triggers {
+                match trigger {
+                    Trigger::AfterStrike => {
+                        if let Some(front) = events.strike
+                            && alive
+                            && front[side] == index
+                        {
+                            fire(Slot(enemy, front[enemy]), Some(owner));
+                        }
+                    }
+                    Trigger::Death => {
+                        for fall in &events.falls {
+                            if fall.fallen == owner {
+                                fire(fall.fallen, fall.killer);
+                            }
+                        }
+                    }
+                    Trigger::AllyDeath => {
+                        if alive {
+                            for fall in &events.falls {
+                                if fall.fallen.0 == side && fall.fallen != owner {
+                                    fire(fall.fallen, fall.killer);
+                                }
+                            }
+                        }
+                    }
+                    Trigger::EnemyDeath => {
+                        if alive {
+                            for fall in &events.falls {
+                                if fall.fallen.0 == enemy {
+                                    fire(fall.fallen, fall.killer);
+                                }
+                            }
+                        }
+                    }
+                    Trigger::AllySummon => {
+                        if alive {
+                            for sum in &events.summons {
+                                if sum.summoned.0 == side && sum.summoned != owner {
+                                    fire(sum.summoned, Some(sum.summoner));
+                                }
+                            }
+                        }
+                    }
+                    Trigger::EnemySummon => {
+                        if alive {
+                            for sum in &events.summons {
+                                if sum.summoned.0 == enemy {
+                                    fire(sum.summoned, Some(sum.summoner));
+                                }
+                            }
+                        }
+                    }
+                    Trigger::DamageReceived => {
+                        if alive {
+                            for dmg in &events.damages {
+                                if dmg.victim == owner {
+                                    fire(dmg.victim, Some(dmg.attacker));
+                                }
+                            }
+                        }
+                    }
+                    Trigger::DamageDealt => {
+                        if alive {
+                            for dmg in &events.damages {
+                                if dmg.attacker == owner {
+                                    fire(dmg.victim, Some(owner));
+                                }
+                            }
+                        }
+                    }
+                    Trigger::StatusReceived => {
+                        // Negative-polarity (debuff) filter matching 2024 `StatusReceived(None, Some(-1))`
+                        // so buffs never self-loop (Absolver) or trigger friendly fire (Passer).
+                        if alive {
+                            for st in &events.statuses {
+                                if st.recipient == owner && st.polarity < 0 {
+                                    fire(st.recipient, Some(st.source));
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
+
+    // Active `Thorns` status retaliation: fires on `DamageEvent` (including fatal hits,
+    // matching 2024 `AfterDamageTaken` so summoned 0/3 Treants retaliate when one-shot).
+    for (side, team) in board.units.iter().enumerate() {
+        for (index, state) in team.iter().enumerate() {
+            let thorns = state.status.thorns;
+            if thorns == 0 {
+                continue;
+            }
+            let owner = Slot(side, index);
+            for dmg in &events.damages {
+                if dmg.victim == owner && board.is_alive(dmg.attacker) {
+                    reactions.push(Reaction {
+                        owner,
+                        target: dmg.attacker,
+                        effect: Effect::ThornsRetaliation(thorns),
+                    });
+                }
+            }
+        }
+    }
+
     reactions
 }
 
-fn contact(board: &mut Board, front: [usize; 2]) -> ([u16; 2], Vec<Fall>) {
+fn contact(board: &mut Board, front: [usize; 2]) -> ([u16; 2], WaveEvents) {
     let power = [0, 1].map(|s| board[s][front[s]].stats().power);
-    let mut falls = Vec::new();
+    let mut events = WaveEvents {
+        strike: Some(front),
+        ..WaveEvents::default()
+    };
     let damage = [0, 1].map(|s| {
         let unit = &mut board[s][front[s]];
-        let damage = unit.hit(power[1 - s] + unit.status.expose);
+        let wounds = unit.hit(power[1 - s].saturating_add(unit.status.expose));
+        if wounds > 0 {
+            events.damages.push(DamageEvent {
+                attacker: Slot(1 - s, front[1 - s]),
+                victim: Slot(s, front[s]),
+            });
+        }
         if !unit.alive() {
-            falls.push(Fall {
+            events.falls.push(Fall {
                 fallen: Slot(s, front[s]),
                 killer: Some(Slot(1 - s, front[1 - s])),
             });
         }
-        damage
+        wounds
     });
-    (damage, falls)
+    (damage, events)
 }
 
-// Fold the wave by recipient. Damage uses old Expose and Shield. Amnesia
-// removes existing charges only. Additions and wounds settle together.
-fn apply(board: &mut Board, reactions: &[Reaction]) -> Vec<Fall> {
-    let mut falls = Vec::new();
-    for (side, team) in board.iter_mut().enumerate() {
-        for (index, unit) in team.iter_mut().enumerate() {
-            if !unit.alive() {
+// Fold the wave by recipient so resolution is completely independent of reaction order.
+// Every reaction reads the wave-start `snapshot`: Damage uses old Expose/Shield/Petrify,
+// simultaneous Mend resolves before death checks (`DESIGN.md`), Amnesia/Charge/Rob/Siphon
+// act on snapshot state, and summons settle together cleanly.
+fn apply(
+    board: &mut Board,
+    roster: &mut duel::Teams,
+    reactions: &[Reaction],
+) -> (WaveEvents, Vec<SummonedUnit>) {
+    let mut next_events = WaveEvents::default();
+    let mut summoned = Vec::new();
+    let snapshot = board.clone();
+
+    // Pre-accumulate cross-unit owner gains from `Siphon` and `Rob` using wave-start snapshot
+    // so every unit's final state is completely independent of side or reaction order.
+    let mut owner_gains: [Vec<Status>; 2] =
+        std::array::from_fn(|s| vec![Status::default(); snapshot.units[s].len()]);
+    let mut owner_pos_events: Vec<StatusEvent> = Vec::new();
+
+    for reaction in reactions {
+        if !snapshot.is_alive(reaction.target) || !snapshot.is_alive(reaction.owner) {
+            continue;
+        }
+        let target_st = snapshot[reaction.target.0][reaction.target.1];
+        match reaction.effect {
+            Effect::Siphon(n) => {
+                let k = target_st.stats().health.min(n);
+                if k > 0 {
+                    let dst = &mut owner_gains[reaction.owner.0][reaction.owner.1].siphon_hp;
+                    *dst = dst.saturating_add(k);
+                    owner_pos_events.push(StatusEvent {
+                        source: reaction.owner,
+                        recipient: reaction.owner,
+                        polarity: 1,
+                    });
+                }
+            }
+            Effect::Rob(n) if reaction.owner != reaction.target && n > 0 => {
+                let t = target_st.status;
+                let g = &mut owner_gains[reaction.owner.0][reaction.owner.1];
+                let mut any_stolen = false;
+                let mut steal = |src: u16, dst: &mut u16| {
+                    let s = src.min(n);
+                    if s > 0 {
+                        *dst = dst.saturating_add(s);
+                        any_stolen = true;
+                    }
+                };
+                steal(t.strength, &mut g.strength);
+                steal(t.vitality, &mut g.vitality);
+                steal(t.shield, &mut g.shield);
+                steal(t.blessing, &mut g.blessing);
+                steal(t.growth, &mut g.growth);
+                steal(t.thorns, &mut g.thorns);
+                steal(t.siphon_hp, &mut g.siphon_hp);
+                if any_stolen {
+                    owner_pos_events.push(StatusEvent {
+                        source: reaction.owner,
+                        recipient: reaction.owner,
+                        polarity: 1,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Phase A: apply all non-summon effects simultaneously to living recipients.
+    for (side, side_gains) in owner_gains.iter().enumerate() {
+        for (index, &gain) in side_gains.iter().enumerate() {
+            if !snapshot.units[side][index].alive() {
                 continue;
             }
             let target = Slot(side, index);
-            let mut add = Status::default();
-            let mut damage = 0;
-            let mut strip = 0;
-            let mut sources = Vec::new();
+            let snap_unit = snapshot.units[side][index];
+            let mut add = gain;
+            let mut rob_strip = Status::default();
+            let mut damage = 0u16;
+            let mut heal_total = 0u16;
+            let mut strip = 0u16;
+            let mut boost = 0u16;
+            let mut kill_sources = Vec::new();
+            let mut damage_sources = Vec::new();
+            let mut status_sources: Vec<(Slot, i8)> = Vec::new();
+
+            let unit_expose = snap_unit.status.expose;
             for reaction in reactions.iter().filter(|r| r.target == target) {
                 match reaction.effect {
-                    Strength(n) => add.strength += n,
-                    Weakness(n) => add.weakness += n,
-                    Vitality(n) => add.vitality += n,
-                    Decay(n) => add.decay += n,
-                    Shield(n) => add.shield += n,
-                    Expose(n) => add.expose += n,
-                    Amnesia(n) => strip += n,
-                    MagicMissile(n) => damage += n + unit.status.expose,
-                }
-                if matches!(reaction.effect, MagicMissile(_) | Decay(_) | Amnesia(_)) {
-                    sources.push(reaction.owner);
+                    Effect::Strength(n) => {
+                        add.strength = add.strength.saturating_add(n);
+                        if n > 0 {
+                            status_sources.push((reaction.owner, 1));
+                        }
+                    }
+                    Effect::Weakness(n) => {
+                        add.weakness = add.weakness.saturating_add(n);
+                        if n > 0 {
+                            status_sources.push((reaction.owner, -1));
+                        }
+                    }
+                    Effect::Vitality(n) => {
+                        add.vitality = add.vitality.saturating_add(n);
+                        if n > 0 {
+                            status_sources.push((reaction.owner, 1));
+                        }
+                    }
+                    Effect::Decay(n) => {
+                        add.decay = add.decay.saturating_add(n);
+                        if n > 0 {
+                            status_sources.push((reaction.owner, -1));
+                            kill_sources.push(reaction.owner);
+                        }
+                    }
+                    Effect::Shield(n) => {
+                        add.shield = add.shield.saturating_add(n);
+                        if n > 0 {
+                            status_sources.push((reaction.owner, 1));
+                        }
+                    }
+                    Effect::Expose(n) => {
+                        add.expose = add.expose.saturating_add(n);
+                        if n > 0 {
+                            status_sources.push((reaction.owner, -1));
+                        }
+                    }
+                    Effect::Blessing(n) => {
+                        add.blessing = add.blessing.saturating_add(n);
+                        if n > 0 {
+                            status_sources.push((reaction.owner, 1));
+                        }
+                    }
+                    Effect::Growth(n) => {
+                        add.growth = add.growth.saturating_add(n);
+                        if n > 0 {
+                            status_sources.push((reaction.owner, 1));
+                        }
+                    }
+                    Effect::Thorns(n) => {
+                        add.thorns = add.thorns.saturating_add(n);
+                        if n > 0 {
+                            status_sources.push((reaction.owner, 1));
+                        }
+                    }
+                    Effect::Petrify(n) => {
+                        add.petrify = add.petrify.saturating_add(n);
+                        if n > 0 {
+                            status_sources.push((reaction.owner, -1));
+                        }
+                    }
+                    Effect::Amnesia(n) => {
+                        strip = strip.saturating_add(n);
+                        if n > 0 {
+                            kill_sources.push(reaction.owner);
+                        }
+                    }
+                    Effect::Charge(n) => {
+                        boost = boost.saturating_add(n);
+                        if n > 0 {
+                            if snap_unit.status.any_positive() {
+                                status_sources.push((reaction.owner, 1));
+                            }
+                            if snap_unit.status.any_negative() {
+                                status_sources.push((reaction.owner, -1));
+                            }
+                            if snap_unit.status.any_negative_hp() {
+                                kill_sources.push(reaction.owner);
+                            }
+                        }
+                    }
+                    Effect::Mend(bonus) => {
+                        let owner_pwr = snapshot[reaction.owner.0][reaction.owner.1].stats().power;
+                        heal_total = heal_total
+                            .saturating_add(owner_pwr.saturating_add(bonus));
+                    }
+                    Effect::Siphon(n) => {
+                        let k = snap_unit.stats().health.min(n);
+                        if k > 0 {
+                            add.siphoned_out = add.siphoned_out.saturating_add(k);
+                            status_sources.push((reaction.owner, -1));
+                            kill_sources.push(reaction.owner);
+                        }
+                    }
+                    Effect::Rob(n) if reaction.owner != target && n > 0 => {
+                        let t = snap_unit.status;
+                        rob_strip.strength = rob_strip.strength.saturating_add(t.strength.min(n));
+                        rob_strip.vitality = rob_strip.vitality.saturating_add(t.vitality.min(n));
+                        rob_strip.shield = rob_strip.shield.saturating_add(t.shield.min(n));
+                        rob_strip.blessing = rob_strip.blessing.saturating_add(t.blessing.min(n));
+                        rob_strip.growth = rob_strip.growth.saturating_add(t.growth.min(n));
+                        rob_strip.thorns = rob_strip.thorns.saturating_add(t.thorns.min(n));
+                        rob_strip.siphon_hp =
+                            rob_strip.siphon_hp.saturating_add(t.siphon_hp.min(n));
+                        if t.vitality > 0 || t.blessing > 0 || t.growth > 0 || t.siphon_hp > 0 {
+                            kill_sources.push(reaction.owner);
+                        }
+                    }
+                    Effect::Rob(_) => {}
+                    Effect::MagicMissile(n) | Effect::ThornsRetaliation(n) => {
+                        let dealt = n.saturating_add(unit_expose);
+                        damage = damage.saturating_add(dealt);
+                        if dealt > 0 {
+                            damage_sources.push(reaction.owner);
+                            kill_sources.push(reaction.owner);
+                        }
+                    }
+                    Effect::Summon { .. }
+                    | Effect::SummonGuardianAngel(_)
+                    | Effect::SummonTreant(_) => {}
                 }
             }
-            unit.hit(damage);
+
+            let unit = &mut board.units[side][index];
+            let wounds = unit.hit(damage);
+            if heal_total > 0 {
+                unit.heal(heal_total);
+            }
             let old = unit.status;
-            unit.status = Status {
-                strength: old.strength.saturating_sub(strip) + add.strength,
-                weakness: old.weakness.saturating_sub(strip) + add.weakness,
-                vitality: old.vitality.saturating_sub(strip) + add.vitality,
-                decay: old.decay.saturating_sub(strip) + add.decay,
-                shield: old.shield.saturating_sub(strip) + add.shield,
-                expose: old.expose.saturating_sub(strip) + add.expose,
+            let update_pos = |prev: u16, robbed: u16, added: u16| -> u16 {
+                let boosted = if prev > 0 {
+                    prev.saturating_add(boost)
+                } else {
+                    0
+                };
+                boosted
+                    .saturating_sub(strip.saturating_add(robbed))
+                    .saturating_add(added)
             };
+            let update_neg = |prev: u16, added: u16| -> u16 {
+                let boosted = if prev > 0 {
+                    prev.saturating_add(boost)
+                } else {
+                    0
+                };
+                boosted.saturating_sub(strip).saturating_add(added)
+            };
+            unit.status = Status {
+                strength: update_pos(old.strength, rob_strip.strength, add.strength),
+                weakness: update_neg(old.weakness, add.weakness),
+                vitality: update_pos(old.vitality, rob_strip.vitality, add.vitality),
+                decay: update_neg(old.decay, add.decay),
+                shield: update_pos(old.shield, rob_strip.shield, add.shield),
+                expose: update_neg(old.expose, add.expose),
+                blessing: update_pos(old.blessing, rob_strip.blessing, add.blessing),
+                growth: update_pos(old.growth, rob_strip.growth, add.growth),
+                thorns: update_pos(old.thorns, rob_strip.thorns, add.thorns),
+                petrify: update_neg(old.petrify, add.petrify),
+                siphon_hp: update_pos(old.siphon_hp, rob_strip.siphon_hp, add.siphon_hp),
+                siphoned_out: update_neg(old.siphoned_out, add.siphoned_out),
+            };
+
+            if wounds > 0 {
+                for attacker in damage_sources {
+                    next_events.damages.push(DamageEvent {
+                        attacker,
+                        victim: target,
+                    });
+                }
+            }
+            for (source, polarity) in status_sources {
+                next_events.statuses.push(StatusEvent {
+                    source,
+                    recipient: target,
+                    polarity,
+                });
+            }
+
             if !unit.alive() {
                 // No positional tie-breaker for shared kills.
-                let killer = sources
+                let killer = kill_sources
                     .first()
                     .copied()
-                    .filter(|s| sources.iter().all(|x| x == s));
-                falls.push(Fall {
+                    .filter(|s| kill_sources.iter().all(|x| x == s));
+                next_events.falls.push(Fall {
                     fallen: target,
                     killer,
                 });
             }
         }
     }
-    falls
+    next_events.statuses.extend(owner_pos_events);
+
+    // Phase B: apply combat summons (order-independent and seat-swap symmetric via relative-side sort).
+    // Each target gets its summon immediately in front of it on its own side;
+    // a dying target leaves its position to the summon (`DESIGN.md` Summons).
+    let mut summon_reactions: Vec<Reaction> = reactions
+        .iter()
+        .copied()
+        .filter(|r| r.effect.is_summon())
+        .collect();
+    summon_reactions.sort_by_key(|r| (r.target.0, r.target.1, r.owner.0 != r.target.0, r.owner.1));
+
+    for reaction in summon_reactions {
+        let Slot(side, target_id) = reaction.target;
+        if board.summons_created_by_side[side] >= SUMMON_LIMIT {
+            continue;
+        }
+        let (name, stats, initial_status) = match reaction.effect {
+            Effect::Summon { power, health } => (
+                "Summon",
+                Creature { power, health },
+                Status::default(),
+            ),
+            Effect::SummonGuardianAngel(shield) => (
+                "Guardian Angel",
+                Creature {
+                    power: 10,
+                    health: 1,
+                },
+                Status {
+                    shield,
+                    ..Status::default()
+                },
+            ),
+            Effect::SummonTreant(thorns) => (
+                "Treant",
+                Creature {
+                    power: 0,
+                    health: 3,
+                },
+                Status {
+                    thorns,
+                    ..Status::default()
+                },
+            ),
+            _ => continue,
+        };
+        if stats.health == 0 {
+            continue;
+        }
+        let Some(insert_pos) = board.order[side].iter().position(|&id| id == target_id) else {
+            continue;
+        };
+
+        let new_id = board.units[side].len();
+        let token = duel::Unit::from_fused(
+            new_id,
+            FusedUnit::custom(name, stats, Vec::new(), Vec::new(), Vec::new()),
+        );
+        let mut state = State::from_stats(stats);
+        state.status = initial_status;
+        board.units[side].push(state);
+        board.order[side].insert(insert_pos, new_id);
+        board.summons_created += 1;
+        board.summons_created_by_side[side] += 1;
+        roster[side].push(token.clone());
+
+        let new_slot = Slot(side, new_id);
+        next_events.summons.push(SummonEvent {
+            summoner: reaction.owner,
+            summoned: new_slot,
+        });
+        summoned.push(SummonedUnit {
+            slot: new_slot,
+            unit: token,
+            summoner: reaction.owner,
+            at_target: reaction.target,
+        });
+    }
+
+    (next_events, summoned)
 }
 
 /// Keep the standalone opening probe on the exact same path as full battles.
 pub fn opening_wave(
-    teams: [&[Hero]; 2],
+    teams: [&[&Hero]; 2],
     mut choose: impl FnMut(usize) -> usize,
 ) -> (Pair, Vec<Reaction>) {
-    let mut setup = duel::opening();
-    for (row, heroes) in setup.iter_mut().zip(teams) {
-        for (unit, &hero) in row.iter_mut().zip(heroes) {
-            unit.hero = Some(hero);
-            unit.stats = hero.stats;
-        }
-    }
-    let mut board = initial(&setup, teams.map(|team| team.len()));
-    let (_, falls) = contact(&mut board, [0, 0]);
+    let setup: duel::Teams = teams.map(|heroes| {
+        heroes
+            .iter()
+            .enumerate()
+            .map(|(art, h)| duel::Unit::from_hero(art, h))
+            .collect()
+    });
+    let (mut board, roster) = initial_state(&setup, teams.map(|t| t.len()));
+    let (_, events) = contact(&mut board, [0, 0]);
     (
-        board.map(|row| row[0].stats()),
-        collect(&setup, &board, Some([0, 0]), &falls, &mut choose),
+        [board[0][0].stats(), board[1][0].stats()],
+        collect(&roster, &board, &events, &mut |_, count| choose(count)),
     )
 }
 
-/// Produce an immutable playback record. Only active slots have HP. Each
-/// additional wave requires a new death, so chains end without a wave cap.
+/// Convenience simulation entry point where each `Vec<Unit>` length is the side's starting count.
+pub fn simulate_lineups(teams: &duel::Teams, seed: u32) -> Vec<Round> {
+    simulate(teams, [teams[0].len(), teams[1].len()], seed)
+}
+
+/// Paired-seat simulation entry point with independent per-side RNG streams so swapping
+/// `([A, B], [s0, s1])` with `([B, A], [s1, s0])` tests exact 0% seat-swap symmetry even
+/// when both sides resolve `Target::RandomEnemy` in the same wave.
+pub fn simulate_lineups_with_side_seeds(teams: &duel::Teams, seeds: [u32; 2]) -> Vec<Round> {
+    simulate_with_side_seeds(teams, [teams[0].len(), teams[1].len()], seeds)
+}
+
+/// Produce an immutable playback record using independent per-side RNG streams.
+pub fn simulate_with_side_seeds(
+    teams: &duel::Teams,
+    counts: [usize; 2],
+    mut seeds: [u32; 2],
+) -> Vec<Round> {
+    simulate_with_chooser(teams, counts, move |side, count| {
+        seeds[side] = seeds[side].wrapping_mul(1664525).wrapping_add(1013904223);
+        ((u64::from(seeds[side]) * count as u64) >> 32) as usize
+    })
+}
+
+/// Produce an immutable playback record. Only active slots enter `board`; combat summons
+/// append new stable slot IDs while inserting in front of their target in `board.order`.
 pub fn simulate(teams: &duel::Teams, counts: [usize; 2], mut seed: u32) -> Vec<Round> {
-    let mut choose = |count: usize| {
+    simulate_with_chooser(teams, counts, move |_side, count| {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         ((u64::from(seed) * count as u64) >> 32) as usize
-    };
-    let mut board = initial(teams, counts);
+    })
+}
+
+fn simulate_with_chooser(
+    teams: &duel::Teams,
+    counts: [usize; 2],
+    mut choose: impl FnMut(usize, usize) -> usize,
+) -> Vec<Round> {
+    let (mut board, mut roster) = initial_state(teams, counts);
     let mut rounds = Vec::new();
-    while let [Some(left), Some(right)] = [0, 1].map(|s| living(&board, s).next()) {
+    while let [Some(left), Some(right)] = [0, 1].map(|s| board.living(s).next()) {
         let front = [left.1, right.1];
         let pair = |b: &Board| [0, 1].map(|s| b[s][front[s]].stats());
-        let before = board;
-        let (damage, mut falls) = contact(&mut board, front);
-        let struck = board;
+        let before = board.clone();
+        let (damage, mut events) = contact(&mut board, front);
+        let struck = board.clone();
         let mut waves = Vec::new();
-        let mut strike = Some(front);
-        loop {
-            let reactions = collect(teams, &board, strike.take(), &falls, &mut choose);
+        let mut wave_overflow = false;
+        while events.has_any() && waves.len() < MAX_WAVES_PER_ROUND {
+            let reactions = collect(&roster, &board, &events, &mut choose);
             if reactions.is_empty() {
                 break;
             }
-            falls = apply(&mut board, &reactions);
-            waves.push(Wave {
-                reactions,
-                after: board,
-                shared_kill: falls.iter().any(|f| f.killer.is_none()),
-            });
-            if falls.is_empty() {
+            if reactions.len() > MAX_REACTIONS_PER_WAVE {
+                wave_overflow = true;
                 break;
             }
+            let (next_events, summoned) = apply(&mut board, &mut roster, &reactions);
+            let shared_kill = next_events.falls.iter().any(|f| f.killer.is_none());
+            waves.push(Wave {
+                reactions,
+                after: board.clone(),
+                shared_kill,
+                summoned,
+            });
+            events = next_events;
         }
         let after = pair(&board);
         let fell = after.map(|u| u.health == 0);
-        let stepped_up = [0, 1].map(|s| fell[s] && living(&board, s).next().is_some());
+        let stepped_up = [0, 1].map(|s| fell[s] && board.living(s).next().is_some());
         let outcome = duel::Outcome {
             before: pair(&before),
             after,
@@ -411,7 +1641,7 @@ pub fn simulate(teams: &duel::Teams, counts: [usize; 2], mut seed: u32) -> Vec<R
         };
         // Sandbox guard only. Don't award a victory or introduce fatigue.
         let ongoing = [0, 1].into_iter().all(|s| !fell[s] || stepped_up[s]);
-        let stalled = ongoing && (board == before || rounds.len() >= 255);
+        let stalled = wave_overflow || (ongoing && (board == before || rounds.len() >= 255));
         rounds.push(Round {
             front,
             outcome,
@@ -427,33 +1657,16 @@ pub fn simulate(teams: &duel::Teams, counts: [usize; 2], mut seed: u32) -> Vec<R
     rounds
 }
 
-impl Effect {
-    pub fn parts(self) -> (&'static str, u16) {
-        match self {
-            Strength(n) => ("Strength", n),
-            Weakness(n) => ("Weakness", n),
-            Vitality(n) => ("Vitality", n),
-            Decay(n) => ("Decay", n),
-            Shield(n) => ("Shield", n),
-            Expose(n) => ("Expose", n),
-            MagicMissile(n) => ("Magic Missile", n),
-            Amnesia(n) => ("Amnesia", n),
-        }
-    }
-}
-
-impl std::fmt::Display for Effect {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (name, value) = self.parts();
-        write!(f, "{name} {value}")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fusion::FusionPick;
 
-    fn reactions(teams: [&[Hero]; 2]) -> Vec<(Slot, Slot, Effect)> {
+    fn h(name: &str) -> &'static Hero {
+        hero(name)
+    }
+
+    fn reactions(teams: [&[&Hero]; 2]) -> Vec<(Slot, Slot, Effect)> {
         opening_wave(teams, |_| 0)
             .1
             .into_iter()
@@ -461,9 +1674,102 @@ mod tests {
             .collect()
     }
 
+    fn lineup(rows: [&[&Hero]; 2]) -> duel::Teams {
+        rows.map(|heroes| {
+            heroes
+                .iter()
+                .enumerate()
+                .map(|(art, h)| duel::Unit::from_hero(art, h))
+                .collect()
+        })
+    }
+
+    #[test]
+    fn heroes_json_loads_validates_and_supports_overrides() {
+        let pool = HeroPool::default_pool();
+        assert_eq!(pool.heroes().len(), 39);
+        assert_eq!(pool.by_tier(1).count(), 9);
+        assert_eq!(pool.by_tier(2).count(), 8);
+        assert_eq!(pool.by_tier(3).count(), 8);
+        assert_eq!(pool.by_tier(4).count(), 7);
+        assert_eq!(pool.by_tier(5).count(), 7);
+        for name in [
+            "Fighter",
+            "Prepper",
+            "Syren",
+            "Sensor",
+            "Hypnotist",
+            "Rot",
+            "Caster",
+            "Apostate",
+            "Cursed",
+        ] {
+            let hero = pool.get(name).expect("hero present");
+            assert_eq!(hero.tier, 1);
+            assert!((5..=7).contains(&(hero.stats.power + hero.stats.health)));
+        }
+        for hero in pool.heroes() {
+            assert!(
+                hero.tier >= hero.min_legal_tier(),
+                "{} tier {} < min legal tier {}",
+                hero.name,
+                hero.tier,
+                hero.min_legal_tier()
+            );
+            let total = hero.stats.power + hero.stats.health;
+            let bounds = match hero.tier {
+                1 => 5..=7,
+                2 => 6..=8,
+                3 => 7..=10,
+                4 => 8..=12,
+                _ => 10..=14,
+            };
+            assert!(
+                bounds.contains(&total),
+                "{} T{} stats {}/{} outside {:?}",
+                hero.name,
+                hero.tier,
+                hero.stats.power,
+                hero.stats.health,
+                bounds
+            );
+        }
+
+        // Round-trip JSON
+        let round = HeroPool::from_json(&pool.to_pretty_json()).unwrap();
+        assert_eq!(&round, pool);
+
+        // Stat overrides
+        let tuned = pool
+            .with_stat_overrides(&[("Fighter".into(), Creature { power: 3, health: 4 })])
+            .unwrap();
+        assert_eq!(
+            tuned.get("Fighter").unwrap().stats,
+            Creature { power: 3, health: 4 }
+        );
+        assert!(
+            pool.with_stat_overrides(&[("Fighter".into(), Creature { power: 1, health: 0 })])
+                .is_err()
+        );
+        assert!(
+            pool.with_stat_overrides(&[("Ghost".into(), Creature { power: 1, health: 1 })])
+                .is_err()
+        );
+
+        // Validation rejects bad data
+        assert!(HeroPool::from_json(r#"{"version":2,"heroes":[]}"#).is_err());
+        assert!(HeroPool::from_json(r#"{"version":1,"heroes":[]}"#).is_err());
+        assert!(
+            HeroPool::from_json(
+                r#"{"version":1,"heroes":[{"name":"A","tier":6,"house":"W","power":1,"health":1,"trigger":"Death","target":"Owner","effect":{"Strength":1}}]}"#
+            )
+            .is_err()
+        );
+    }
+
     #[test]
     fn both_strikers_use_the_initial_snapshot() {
-        let (after, wave) = opening_wave([&[FIGHTER], &[SENSOR]], |_| 0);
+        let (after, wave) = opening_wave([&[h("Fighter")], &[h("Sensor")]], |_| 0);
         assert_eq!(after.map(|s| s.health), [3, 2]);
         assert_eq!(
             wave,
@@ -471,12 +1777,12 @@ mod tests {
                 Reaction {
                     owner: Slot(0, 0),
                     target: Slot(0, 0),
-                    effect: Strength(1)
+                    effect: Effect::Strength(1)
                 },
                 Reaction {
                     owner: Slot(1, 0),
                     target: Slot(0, 0),
-                    effect: Expose(1)
+                    effect: Effect::Expose(1)
                 },
             ]
         );
@@ -484,13 +1790,12 @@ mod tests {
 
     #[test]
     fn killer_stays_the_same_for_death_and_ally_death() {
-        // Hypnotist survives, but its original opponent is gone.
         assert_eq!(
-            reactions([&[CURSED, CASTER], &[HYPNOTIST, PREPPER]]),
+            reactions([&[h("Cursed"), h("Caster")], &[h("Hypnotist"), h("Prepper")]]),
             [
-                (Slot(0, 0), Slot(1, 0), Weakness(2)),
-                (Slot(0, 1), Slot(1, 0), MagicMissile(2)),
-                (Slot(1, 1), Slot(1, 1), Vitality(1)),
+                (Slot(0, 0), Slot(1, 0), Effect::Weakness(2)),
+                (Slot(0, 1), Slot(1, 0), Effect::MagicMissile(2)),
+                (Slot(1, 1), Slot(1, 1), Effect::Vitality(1)),
             ]
         );
     }
@@ -498,31 +1803,40 @@ mod tests {
     #[test]
     fn double_knockout_skips_fallen_fronts_without_redirecting_caster() {
         assert_eq!(
-            reactions([&[SENSOR, APOSTATE, SYREN], &[CASTER, CASTER, PREPPER]]),
+            reactions([
+                &[h("Sensor"), h("Apostate"), h("Syren")],
+                &[h("Caster"), h("Caster"), h("Prepper")]
+            ]),
             [
-                (Slot(0, 1), Slot(0, 1), Shield(1)),
-                (Slot(0, 2), Slot(1, 1), Weakness(1)),
-                (Slot(1, 2), Slot(1, 2), Vitality(1)),
+                (Slot(0, 1), Slot(0, 1), Effect::Shield(1)),
+                (Slot(0, 2), Slot(1, 1), Effect::Weakness(1)),
+                (Slot(1, 2), Slot(1, 2), Effect::Vitality(1)),
             ]
         );
     }
 
     #[test]
     fn random_enemy_skips_dead_and_accepts_a_replay_choice() {
-        let (_, wave) = opening_wave([&[ROT], &[CASTER, SYREN, FIGHTER, APOSTATE]], |count| {
-            assert_eq!(count, 3);
-            1
-        });
+        let (_, wave) = opening_wave(
+            [
+                &[h("Rot")],
+                &[h("Caster"), h("Syren"), h("Fighter"), h("Apostate")],
+            ],
+            |count| {
+                assert_eq!(count, 3);
+                1
+            },
+        );
         assert_eq!(
             wave[0],
             Reaction {
                 owner: Slot(0, 0),
                 target: Slot(1, 2),
-                effect: Decay(1)
+                effect: Effect::Decay(1)
             }
         );
         assert!(
-            opening_wave([&[ROT], &[CASTER]], |_| panic!("empty pool"))
+            opening_wave([&[h("Rot")], &[h("Caster")]], |_| panic!("empty pool"))
                 .1
                 .is_empty()
         );
@@ -530,9 +1844,10 @@ mod tests {
 
     #[test]
     fn all_openings_mirror_and_only_survivors_get_after_strike() {
-        for a in ROSTER {
-            assert!((5..=7).contains(&(a.stats.power + a.stats.health)));
-            for b in ROSTER {
+        for a in roster() {
+            let total = a.stats.power + a.stats.health;
+            assert!((5..=14).contains(&total));
+            for b in roster() {
                 let (after, wave) = opening_wave([&[a], &[b]], |_| 0);
                 let (mut reversed, mut other) = opening_wave([&[b], &[a]], |_| 0);
                 reversed.reverse();
@@ -544,28 +1859,23 @@ mod tests {
                 }
                 assert_eq!(wave, other);
                 for reaction in wave {
-                    assert!(after[reaction.target.0].health > 0);
-                    if [a, b][reaction.owner.0].trigger == AfterStrike {
+                    if !reaction.effect.allows_dead_target() {
+                        assert!(after[reaction.target.0].health > 0);
+                    }
+                    if [a, b][reaction.owner.0].trigger == Trigger::AfterStrike {
                         assert!(after[reaction.owner.0].health > 0);
                     }
                 }
             }
         }
     }
-    fn lineup(rows: [&[Hero]; 2]) -> duel::Teams {
-        let mut teams = duel::opening();
-        for (row, heroes) in teams.iter_mut().zip(rows) {
-            for (unit, &hero) in row.iter_mut().zip(heroes) {
-                unit.hero = Some(hero);
-                unit.stats = hero.stats;
-            }
-        }
-        teams
-    }
 
     #[test]
     fn missile_death_creates_a_new_wave_before_any_promotion() {
-        let teams = lineup([&[CURSED, CASTER, PREPPER], &[HYPNOTIST, CASTER, PREPPER]]);
+        let teams = lineup([
+            &[h("Cursed"), h("Caster"), h("Prepper")],
+            &[h("Hypnotist"), h("Caster"), h("Prepper")],
+        ]);
         let rounds = simulate(&teams, [3, 3], 0);
         let first = &rounds[0];
         assert_eq!(first.struck[1][0].stats().health, 2);
@@ -580,7 +1890,7 @@ mod tests {
 
     #[test]
     fn old_charges_and_simultaneous_changes_are_order_independent() {
-        let mut board = initial(&duel::opening(), [1, 1]);
+        let (mut board, mut roster_a) = initial_state(&duel::opening(), [1, 1]);
         board[0][0].status = Status {
             strength: 2,
             weakness: 1,
@@ -589,22 +1899,23 @@ mod tests {
             ..Status::default()
         };
         board[0][0].wounds = 2;
-        let mut other = board;
+        let mut other = board.clone();
+        let mut roster_b = roster_a.clone();
         let mut wave = [
-            Amnesia(1),
-            MagicMissile(2),
-            Shield(2),
-            Vitality(2),
-            Strength(1),
+            Effect::Amnesia(1),
+            Effect::MagicMissile(2),
+            Effect::Shield(2),
+            Effect::Vitality(2),
+            Effect::Strength(1),
         ]
         .map(|effect| Reaction {
             owner: Slot(1, 0),
             target: Slot(0, 0),
             effect,
         });
-        assert!(apply(&mut board, &wave).is_empty());
+        assert!(apply(&mut board, &mut roster_a, &wave).0.falls.is_empty());
         wave.reverse();
-        assert!(apply(&mut other, &wave).is_empty());
+        assert!(apply(&mut other, &mut roster_b, &wave).0.falls.is_empty());
         assert_eq!(board, other);
         assert_eq!(
             board[0][0].stats(),
@@ -615,14 +1926,14 @@ mod tests {
         );
         assert_eq!(board[0][0].status.shield, 2);
         assert_eq!(board[0][0].status.expose, 0);
-        wave[0].effect = Decay(1);
-        assert_eq!(apply(&mut board, &wave[..1]).len(), 1);
+        wave[0].effect = Effect::Decay(1);
+        assert_eq!(apply(&mut board, &mut roster_a, &wave[..1]).0.falls.len(), 1);
         assert_eq!(board[0][0].status.shield, 2);
     }
 
     #[test]
     fn rot_can_kill_a_reserve_and_replay_the_same_pick() {
-        let teams = lineup([&[ROT], &[FIGHTER, CASTER, APOSTATE]]);
+        let teams = lineup([&[h("Rot")], &[h("Fighter"), h("Caster"), h("Apostate")]]);
         let rounds = simulate(&teams, [1, 3], 512);
         assert_eq!(rounds, simulate(&teams, [1, 3], 512));
         assert_ne!(rounds, simulate(&teams, [1, 3], 0));
@@ -634,7 +1945,10 @@ mod tests {
 
     #[test]
     fn shared_kill_never_picks_a_caster_by_lineup_order() {
-        let teams = lineup([&[CURSED, CASTER, CASTER], &[HYPNOTIST, CASTER]]);
+        let teams = lineup([
+            &[h("Cursed"), h("Caster"), h("Caster")],
+            &[h("Hypnotist"), h("Caster")],
+        ]);
         let rounds = simulate(&teams, [3, 2], 0);
         assert!(rounds[0].waves[0].shared_kill);
         assert_eq!(rounds[0].waves.len(), 1);
@@ -643,7 +1957,7 @@ mod tests {
 
     #[test]
     fn zero_power_standoff_stops_without_a_winner() {
-        let mut teams = lineup([&[CASTER, SYREN], &[CASTER, SYREN]]);
+        let mut teams = lineup([&[h("Caster"), h("Syren")], &[h("Caster"), h("Syren")]]);
         for row in &mut teams {
             row[1].stats.power = 1;
         }
@@ -655,23 +1969,1327 @@ mod tests {
 
     #[test]
     fn all_two_by_two_battles_are_continuous_and_terminate() {
-        for a in ROSTER {
-            for b in ROSTER {
-                for c in ROSTER {
-                    for d in ROSTER {
-                        let teams = lineup([&[a, b], &[c, d]]);
-                        let rounds = simulate(&teams, [2, 2], 0);
-                        for pair in rounds.windows(2) {
-                            assert_eq!(pair[0].after(), &pair[1].before);
-                        }
-                        let last = rounds.last().unwrap();
-                        assert!(
-                            last.stalled
-                                || (0..2).any(|s| living(last.after(), s).next().is_none())
-                        );
+        // Exhaustive over Tier 1 (9^4 = 6,561 battles) plus full pairwise 2v2 sweep across all 39 ported heroes.
+        let t1: Vec<&Hero> = roster().iter().filter(|h| h.tier == 1).collect();
+        let check_pair = |a: &Hero, b: &Hero, c: &Hero, d: &Hero| {
+            let teams = lineup([&[a, b], &[c, d]]);
+            let rounds = simulate(&teams, [2, 2], 0);
+            for pair in rounds.windows(2) {
+                assert_eq!(pair[0].after(), &pair[1].before);
+            }
+            let last = rounds.last().unwrap();
+            assert!(
+                last.stalled || (0..2).any(|s| last.after().living(s).next().is_none())
+            );
+        };
+        for &a in &t1 {
+            for &b in &t1 {
+                for &c in &t1 {
+                    for &d in &t1 {
+                        check_pair(a, b, c, d);
                     }
                 }
             }
+        }
+        let all = roster();
+        let n = all.len();
+        for (i, a) in all.iter().enumerate() {
+            for (j, c) in all.iter().enumerate() {
+                let b = &all[(i + 7) % n];
+                let d = &all[(j + 13) % n];
+                check_pair(a, b, c, d);
+            }
+        }
+    }
+
+    #[test]
+    fn per_side_summon_cap_preserves_seat_swap_symmetry() {
+        // Regression for Gaffer+Victim vs Spore hitting SUMMON_LIMIT asymmetrically across sides.
+        let gaffer_victim = FusedUnit::custom(
+            "Gaffer+Victim",
+            Creature { power: 4, health: 6 },
+            vec![Trigger::EnemySummon],
+            vec![Target::TriggerTarget, Target::Owner],
+            vec![Effect::SummonGuardianAngel(1)],
+        );
+        let spore = FusedUnit::custom(
+            "Spore",
+            Creature { power: 2, health: 4 },
+            vec![Trigger::Death],
+            vec![Target::Owner],
+            vec![Effect::SummonTreant(3)],
+        );
+        let fwd = [
+            vec![duel::Unit::from_fused(0, gaffer_victim.clone())],
+            vec![duel::Unit::from_fused(0, spore.clone())],
+        ];
+        let rev = [
+            vec![duel::Unit::from_fused(0, spore)],
+            vec![duel::Unit::from_fused(0, gaffer_victim)],
+        ];
+        let r_fwd = simulate_lineups_with_side_seeds(&fwd, [3532237280, 1963265126]);
+        let r_rev = simulate_lineups_with_side_seeds(&rev, [1963265126, 3532237280]);
+        assert_eq!(r_fwd.len(), r_rev.len());
+        assert_eq!(
+            r_fwd.last().unwrap().after(),
+            &mirror_board(r_rev.last().unwrap().after())
+        );
+    }
+
+    // --- DESIGN.md Fusion rules (games#102, #105, #106, #110, #123) ---
+
+    #[test]
+    fn fusion_combiner_has_exact_six_choices_max_stats_and_xp_hooks() {
+        let mut syren = h("Syren").to_fused();
+        let mut cursed = h("Cursed").to_fused();
+        assert!(!FusedUnit::can_fuse(&syren, &cursed));
+        assert!(FusedUnit::fuse_checked(&syren, &cursed, FusionChoice::ALL[0]).is_err());
+
+        // Level both to lvl 2 via 2024 XP hooks
+        syren.add_xp(1);
+        cursed.add_xp(1);
+        assert_eq!(syren.lvl, 2);
+        assert_eq!(cursed.lvl, 2);
+        assert!(FusedUnit::can_fuse(&syren, &cursed));
+
+        // 2024 invalid choices rejected
+        assert!(FusionChoice::from_i8(-1, -1, 1).is_err());
+        assert!(FusionChoice::from_i8(0, 0, 0).is_err());
+        assert!(FusionChoice::from_i8(-1, 1, 1).is_err());
+        assert_eq!(FusionChoice::ALL.len(), 6);
+
+        let opts = FusedUnit::fusion_options(&h("Syren").to_fused(), &h("Cursed").to_fused());
+        assert_eq!(opts.len(), 6);
+        for opt in &opts {
+            assert_eq!(opt.unit.name(), "Syren+Cursed");
+            assert_eq!(opt.unit.pwr, 3); // max(3, 2)
+            assert_eq!(opt.unit.hp, 3); // max(3, 3)
+            let (t, g, e) = opt.choice.as_i8();
+            assert_eq!(t + g + e, 0);
+            assert!(t != g && g != e && t != e);
+        }
+
+        // Checked fusion succeeds at lvl 2 and carries excess XP
+        let fused = FusedUnit::fuse_checked(&syren, &cursed, FusionChoice::ALL[2]).unwrap();
+        assert_eq!(fused.bases, ["Syren", "Cursed"]);
+        assert_eq!(fused.pwr, 4); // max(4, 3)
+        assert_eq!(fused.hp, 4); // max(4, 4)
+        assert_eq!(fused.lvl, 2);
+        assert!(!fused.fusible()); // lvl 2 <= 2 bases until leveled to 3
+    }
+
+    #[test]
+    fn fusion_effect_source_preserves_values_and_double_targets_apply_twice() {
+        // DESIGN.md games#123: Syren + Cursed, combine targets, Syren trigger (AllyDeath), Cursed effect (Weakness 2).
+        let choice = FusionChoice::new(
+            FusionPick::ParentA,
+            FusionPick::Combine,
+            FusionPick::ParentB,
+        )
+        .unwrap();
+        let syren_cursed = HeroPool::default_pool()
+            .fuse("Syren", "Cursed", choice)
+            .unwrap();
+        assert_eq!(syren_cursed.triggers, [Trigger::AllyDeath]);
+        assert_eq!(syren_cursed.targets, [Target::FrontEnemy, Target::Caster]);
+        assert_eq!(syren_cursed.effects, [Effect::Weakness(2)]);
+
+        // When surviving front enemy (Fighter 2/5, boosted to 4/5) kills our front Cursed (2/3),
+        // BOTH FrontEnemy and Caster select it, applying Cursed's Weakness 2 TWICE (-4 power)
+        // on top of Cursed's own Death Weakness 2 = 6 total Weakness!
+        let mut right_fighter = duel::Unit::from_hero(0, h("Fighter"));
+        right_fighter.stats = Creature {
+            power: 4,
+            health: 5,
+        };
+        let teams = [
+            vec![
+                duel::Unit::from_hero(0, h("Cursed")),
+                duel::Unit::from_fused(1, syren_cursed),
+            ],
+            vec![right_fighter],
+        ];
+        let rounds = simulate_lineups(&teams, 0);
+        let w0 = &rounds[0].waves[0];
+        let from_fused: Vec<_> = w0
+            .reactions
+            .iter()
+            .filter(|r| r.owner == Slot(0, 1))
+            .collect();
+        assert_eq!(from_fused.len(), 2);
+        assert!(from_fused
+            .iter()
+            .all(|r| r.target == Slot(1, 0) && r.effect == Effect::Weakness(2)));
+        assert_eq!(w0.after[1][0].status.weakness, 6);
+
+        // Combining effects preserves BOTH Syren's Weakness(1) and Cursed's Weakness(2)!
+        let combine_eff = FusionChoice::new(
+            FusionPick::ParentA,
+            FusionPick::ParentB,
+            FusionPick::Combine,
+        )
+        .unwrap();
+        let dual_weak = HeroPool::default_pool()
+            .fuse("Syren", "Cursed", combine_eff)
+            .unwrap();
+        assert_eq!(dual_weak.effects, [Effect::Weakness(1), Effect::Weakness(2)]);
+    }
+
+    #[test]
+    fn duplicate_components_stack_freely_coach_and_custodian() {
+        // DESIGN.md games#106: Coach and Custodian both react to AllySummon targeting TriggerTarget.
+        let coach = FusedUnit::custom(
+            "Coach",
+            Creature {
+                power: 2,
+                health: 3,
+            },
+            vec![Trigger::AllySummon],
+            vec![Target::TriggerTarget],
+            vec![Effect::Strength(1)],
+        );
+        let custodian = FusedUnit::custom(
+            "Custodian",
+            Creature {
+                power: 2,
+                health: 4,
+            },
+            vec![Trigger::AllySummon],
+            vec![Target::TriggerTarget],
+            vec![Effect::Shield(1)],
+        );
+        // 1) Combine triggers -> [AllySummon, AllySummon], Target=Coach, Effect=Coach (Strength 1)
+        let dup_trig = FusedUnit::fuse_unrestricted(
+            &coach,
+            &custodian,
+            FusionChoice::new(
+                FusionPick::Combine,
+                FusionPick::ParentA,
+                FusionPick::ParentB,
+            )
+            .unwrap(),
+        );
+        // ParentB effect is Shield(1); swap to take Strength(1):
+        let dup_trig_str = FusedUnit::fuse_unrestricted(
+            &coach,
+            &custodian,
+            FusionChoice::new(
+                FusionPick::Combine,
+                FusionPick::ParentB,
+                FusionPick::ParentA,
+            )
+            .unwrap(),
+        );
+        assert_eq!(dup_trig.triggers, [Trigger::AllySummon, Trigger::AllySummon]);
+        assert_eq!(
+            dup_trig_str.triggers,
+            [Trigger::AllySummon, Trigger::AllySummon]
+        );
+        assert_eq!(dup_trig_str.effects, [Effect::Strength(1)]);
+
+        // 2) Combine targets -> [TriggerTarget, TriggerTarget]
+        let dup_tgt_str = FusedUnit::fuse_unrestricted(
+            &coach,
+            &custodian,
+            FusionChoice::new(
+                FusionPick::ParentB,
+                FusionPick::Combine,
+                FusionPick::ParentA,
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            dup_tgt_str.targets,
+            [Target::TriggerTarget, Target::TriggerTarget]
+        );
+
+        // 3) Combine effects -> [Strength(1), Shield(1)]
+        let both_eff = FusedUnit::fuse_unrestricted(
+            &coach,
+            &custodian,
+            FusionChoice::new(
+                FusionPick::ParentA,
+                FusionPick::ParentB,
+                FusionPick::Combine,
+            )
+            .unwrap(),
+        );
+        assert_eq!(both_eff.effects, [Effect::Strength(1), Effect::Shield(1)]);
+
+        // Test all three in real combat triggered by an ally summon!
+        let summoner = FusedUnit::custom(
+            "Caller",
+            Creature {
+                power: 1,
+                health: 5,
+            },
+            vec![Trigger::AfterStrike],
+            vec![Target::Owner],
+            vec![Effect::Summon {
+                power: 1,
+                health: 2,
+            }],
+        );
+        for (fused, expected_str, expected_shd, expected_reactions) in [
+            (dup_trig_str, 2, 0, 2),
+            (dup_tgt_str, 2, 0, 2),
+            (both_eff, 1, 1, 2),
+        ] {
+            let teams = [
+                vec![
+                    duel::Unit::from_fused(0, summoner.clone()),
+                    duel::Unit::from_fused(1, fused),
+                ],
+                vec![duel::Unit::plain(0, 1, 9)],
+            ];
+            let rounds = simulate_lineups(&teams, 0);
+            assert!(rounds[0].waves.len() >= 2);
+            let w1 = &rounds[0].waves[1];
+            assert_eq!(w1.reactions.len(), expected_reactions);
+            let summoned_slot = rounds[0].waves[0].summoned[0].slot;
+            assert_eq!(w1.after[0][summoned_slot.1].status.strength, expected_str);
+            assert_eq!(w1.after[0][summoned_slot.1].status.shield, expected_shd);
+        }
+    }
+
+    #[test]
+    fn incompatible_pairs_stay_legal_and_preview_distinguishes_recipients() {
+        // DESIGN.md games#105 & #110: combine AllyDeath + EnemySummon with Caster vs TriggerTarget.
+        let caster_a = FusedUnit::custom(
+            "A",
+            Creature {
+                power: 2,
+                health: 3,
+            },
+            vec![Trigger::AllyDeath],
+            vec![Target::Caster],
+            vec![Effect::MagicMissile(2)],
+        );
+        let enemy_sum_b = FusedUnit::custom(
+            "B",
+            Creature {
+                power: 2,
+                health: 3,
+            },
+            vec![Trigger::EnemySummon],
+            vec![Target::TriggerTarget],
+            vec![Effect::Weakness(1)],
+        );
+        // Combined triggers + TriggerTarget + MagicMissile(2):
+        // AllyDeath -> Fallen ally (fallen -> no-op for MagicMissile, legal!)
+        // EnemySummon -> Summoned enemy (live!)
+        let fused = FusedUnit::fuse_unrestricted(
+            &caster_a,
+            &enemy_sum_b,
+            FusionChoice::new(
+                FusionPick::Combine,
+                FusionPick::ParentB,
+                FusionPick::ParentA,
+            )
+            .unwrap(),
+        );
+        let map = fused.preview_mappings();
+        assert_eq!(map.len(), 2);
+        assert_eq!(map[0].trigger, Trigger::AllyDeath);
+        assert_eq!(map[0].recipient, "Fallen ally");
+        assert!(map[0].recipient_is_fallen);
+        assert!(!map[0].has_live_effect);
+        assert_eq!(map[1].trigger, Trigger::EnemySummon);
+        assert_eq!(map[1].recipient, "Summoned enemy");
+        assert!(!map[1].recipient_is_fallen);
+        assert!(map[1].has_live_effect);
+
+        // Same combined triggers with Caster + MagicMissile(2): both live (Killer & Summoner)!
+        let with_caster = FusedUnit::custom(
+            "A+B",
+            Creature {
+                power: 2,
+                health: 3,
+            },
+            vec![Trigger::AllyDeath, Trigger::EnemySummon],
+            vec![Target::Caster],
+            vec![Effect::MagicMissile(2)],
+        );
+        let cmap = with_caster.preview_mappings();
+        assert_eq!(cmap[0].recipient, "Killer");
+        assert!(cmap[0].has_live_effect);
+        assert_eq!(cmap[1].recipient, "Summoner");
+        assert!(cmap[1].has_live_effect);
+    }
+
+    // --- DESIGN.md Simultaneous replacement & summon placement rules ---
+
+    #[test]
+    fn fighter_pleader_apostate_simultaneous_summon_replacement() {
+        // DESIGN.md lines 307-312:
+        // Fighter, Pleader and Apostate stand in that order from the front. Fighter dies.
+        // In the same wave, Apostate shields Front Ally and another reaction summons at the
+        // fallen ally's position via Trigger Target. Pleader gets the shield. The summon takes
+        // Fighter's place and is Front Ally for the next wave. Reversing reaction order gives
+        // the exact same result.
+        let pleader = FusedUnit::custom(
+            "Pleader",
+            Creature {
+                power: 2,
+                health: 4,
+            },
+            vec![Trigger::AllyDeath],
+            vec![Target::TriggerTarget],
+            vec![Effect::Summon {
+                power: 1,
+                health: 2,
+            }],
+        );
+        // Optional Wave-1 witness reacting to AllySummon -> FrontAlly -> Strength(1)
+        // to prove the summon IS Front Ally in the very next wave!
+        let witness = FusedUnit::custom(
+            "Witness",
+            Creature {
+                power: 1,
+                health: 4,
+            },
+            vec![Trigger::AllySummon],
+            vec![Target::FrontAlly],
+            vec![Effect::Strength(1)],
+        );
+        let killer = duel::Unit::plain(0, 6, 6); // Kills Fighter (2/5) on strike!
+        let teams = [
+            vec![
+                duel::Unit::from_hero(0, h("Fighter")),
+                duel::Unit::from_fused(1, pleader),
+                duel::Unit::from_hero(2, h("Apostate")),
+                duel::Unit::from_fused(3, witness),
+            ],
+            vec![killer],
+        ];
+        let rounds = simulate_lineups(&teams, 0);
+        let r0 = &rounds[0];
+        assert!(r0.struck[0][0].stats().health == 0, "Fighter dies on strike");
+        assert_eq!(r0.waves.len(), 2, "Wave 0: Shield + Summon; Wave 1: AllySummon");
+
+        // Wave 0: Pleader (Slot(0, 1)) gets the shield, Summon (Slot(0, 4)) replaces Fighter!
+        let w0 = &r0.waves[0];
+        assert_eq!(w0.after[0][1].status.shield, 1, "Pleader gets Shield");
+        assert_eq!(w0.summoned.len(), 1);
+        let summon_slot = w0.summoned[0].slot;
+        assert_eq!(summon_slot, Slot(0, 4), "original slot IDs 0..3 preserved");
+        assert_eq!(
+            w0.after.living(0).collect::<Vec<_>>(),
+            vec![Slot(0, 4), Slot(0, 1), Slot(0, 2), Slot(0, 3)],
+            "summon took Fighter's front position"
+        );
+
+        // Wave 1: Witness targets FrontAlly -> picks the summon (Slot(0, 4)), NOT Pleader!
+        let w1 = &r0.waves[1];
+        assert_eq!(w1.reactions.len(), 1);
+        assert_eq!(w1.reactions[0].target, Slot(0, 4));
+        assert_eq!(w1.after[0][4].status.strength, 1);
+
+        // Round 1: the summon is the new front striker on side 0!
+        assert_eq!(rounds[1].front[0], 4);
+
+        // Reversing reaction order inside `apply` produces the exact same board!
+        let (mut board_a, mut roster_a) = initial_state(&teams, [4, 1]);
+        let _ = contact(&mut board_a, [0, 0]);
+        let mut board_b = board_a.clone();
+        let mut roster_b = roster_a.clone();
+        let mut rxns = w0.reactions.clone();
+        let _ = apply(&mut board_a, &mut roster_a, &rxns);
+        rxns.reverse();
+        let _ = apply(&mut board_b, &mut roster_b, &rxns);
+        assert_eq!(board_a, board_b);
+
+        // Mirroring sides produces identical mirrored result (0% seat-swap asymmetry)!
+        let mirrored = [teams[1].clone(), teams[0].clone()];
+        let m_rounds = simulate_lineups(&mirrored, 0);
+        assert_eq!(m_rounds[0].waves[0].after[1][1].status.shield, 1);
+        assert_eq!(m_rounds[0].waves[0].summoned[0].slot, Slot(1, 4));
+        assert_eq!(m_rounds[0].waves[1].reactions[0].target, Slot(1, 4));
+        assert_eq!(m_rounds[1].front[1], 4);
+    }
+
+    #[test]
+    fn middle_unit_death_summon_stays_in_middle_and_line_exceeds_five() {
+        // DESIGN.md: middle unit in a line of three dies -> replacement stays in the middle.
+        let replacer = FusedUnit::custom(
+            "Replacer",
+            Creature {
+                power: 1,
+                health: 6,
+            },
+            vec![Trigger::AllyDeath],
+            vec![Target::TriggerTarget],
+            vec![Effect::Summon {
+                power: 2,
+                health: 2,
+            }],
+        );
+        let teams = [
+            vec![duel::Unit::from_hero(0, h("Rot"))],
+            vec![
+                duel::Unit::from_hero(0, h("Fighter")),
+                duel::Unit::from_hero(1, h("Caster")), // 4/1 middle unit killed by Rot (seed 512)
+                duel::Unit::from_fused(2, replacer),
+            ],
+        ];
+        let rounds = simulate_lineups(&teams, 512);
+        // Rot kills middle Caster (Slot(1, 1)) in Wave 0; Replacer replaces it in Wave 1.
+        assert_eq!(rounds[0].waves[0].after[1][1].stats().health, 0);
+        let w1 = &rounds[0].waves[1];
+        assert_eq!(w1.summoned.len(), 1);
+        assert_eq!(
+            w1.after.living(1).collect::<Vec<_>>(),
+            vec![Slot(1, 0), Slot(1, 3), Slot(1, 2)],
+            "replacement stays in the middle between Fighter and Replacer"
+        );
+
+        // Combat summons can take a 5-unit team beyond 5, capped at SUMMON_LIMIT (30).
+        let spawner = FusedUnit::custom(
+            "Spawner",
+            Creature {
+                power: 1,
+                health: 40,
+            },
+            vec![Trigger::AfterStrike],
+            vec![Target::Owner],
+            vec![Effect::Summon {
+                power: 0,
+                health: 1,
+            }],
+        );
+        let five_vs_one = [
+            vec![
+                duel::Unit::from_fused(0, spawner),
+                duel::Unit::plain(1, 1, 5),
+                duel::Unit::plain(2, 1, 5),
+                duel::Unit::plain(3, 1, 5),
+                duel::Unit::plain(4, 1, 5),
+            ],
+            vec![duel::Unit::plain(0, 1, 50)],
+        ];
+        let big = simulate_lineups(&five_vs_one, 0);
+        assert_eq!(
+            big[0].after().living(0).count(),
+            6,
+            "5-unit team grew to 6 living units via combat summon"
+        );
+        // Summon placed immediately in front of Self (Slot(0, 0)) protects Spawner!
+        assert_eq!(big[0].after().living(0).next(), Some(Slot(0, 5)));
+    }
+
+    #[test]
+    fn all_nine_contextual_triggers_fire_with_agreed_roles() {
+        // 1. DamageReceived (Self / Attacker) & DamageDealt (Victim / Self) & StatusReceived (Self / Status source)
+        let thorn_tank = FusedUnit::custom(
+            "Tank",
+            Creature {
+                power: 1,
+                health: 8,
+            },
+            vec![Trigger::DamageReceived],
+            vec![Target::Caster], // Attacker
+            vec![Effect::Weakness(1)],
+        );
+        let blood_mage = FusedUnit::custom(
+            "Vamp",
+            Creature {
+                power: 2,
+                health: 8,
+            },
+            vec![Trigger::DamageDealt],
+            vec![Target::TriggerTarget], // Victim
+            vec![Effect::Expose(1)],
+        );
+        let mirror_status = FusedUnit::custom(
+            "Reactive",
+            Creature {
+                power: 1,
+                health: 8,
+            },
+            vec![Trigger::StatusReceived],
+            vec![Target::Caster], // Status source
+            vec![Effect::Decay(1)],
+        );
+
+        let teams = [
+            vec![duel::Unit::from_fused(0, thorn_tank)],
+            vec![duel::Unit::from_fused(0, blood_mage)],
+        ];
+        let rounds = simulate_lineups(&teams, 0);
+        // Round 0 Wave 0: Tank takes 2 dmg -> Weakens Vamp (Caster=Attacker);
+        //                 Vamp deals 2 dmg -> Exposes Tank (TriggerTarget=Victim).
+        let w0 = &rounds[0].waves[0];
+        assert!(w0.reactions.contains(&Reaction {
+            owner: Slot(0, 0),
+            target: Slot(1, 0),
+            effect: Effect::Weakness(1),
+        }));
+        assert!(w0.reactions.contains(&Reaction {
+            owner: Slot(1, 0),
+            target: Slot(0, 0),
+            effect: Effect::Expose(1),
+        }));
+
+        // StatusReceived: Sensor exposes Reactive -> Wave 1 Reactive Decays Sensor (Status source).
+        let status_teams = [
+            vec![duel::Unit::from_hero(0, h("Sensor"))],
+            vec![duel::Unit::from_fused(0, mirror_status)],
+        ];
+        let s_rounds = simulate_lineups(&status_teams, 0);
+        assert_eq!(s_rounds[0].waves.len(), 2);
+        assert_eq!(
+            s_rounds[0].waves[1].reactions,
+            vec![Reaction {
+                owner: Slot(1, 0),
+                target: Slot(0, 0),
+                effect: Effect::Decay(1),
+            }]
+        );
+
+        // EnemySummon: Gaffer shoots Summoned enemy (TriggerTarget), Ganger shoots Summoner (Caster).
+        let summoner = FusedUnit::custom(
+            "Summoner",
+            Creature {
+                power: 1,
+                health: 6,
+            },
+            vec![Trigger::AfterStrike],
+            vec![Target::Owner],
+            vec![Effect::Summon {
+                power: 1,
+                health: 3,
+            }],
+        );
+        let gaffer = FusedUnit::custom(
+            "Gaffer",
+            Creature {
+                power: 1,
+                health: 6,
+            },
+            vec![Trigger::EnemySummon],
+            vec![Target::TriggerTarget],
+            vec![Effect::MagicMissile(2)],
+        );
+        let ganger = FusedUnit::custom(
+            "Ganger",
+            Creature {
+                power: 1,
+                health: 6,
+            },
+            vec![Trigger::EnemySummon],
+            vec![Target::Caster],
+            vec![Effect::MagicMissile(1)],
+        );
+        let sum_teams = [
+            vec![duel::Unit::from_fused(0, summoner)],
+            vec![
+                duel::Unit::from_fused(0, gaffer),
+                duel::Unit::from_fused(1, ganger),
+            ],
+        ];
+        let sum_rounds = simulate_lineups(&sum_teams, 0);
+        let w1 = &sum_rounds[0].waves[1];
+        assert!(w1.reactions.contains(&Reaction {
+            owner: Slot(1, 0),
+            target: Slot(0, 1), // Summoned enemy!
+            effect: Effect::MagicMissile(2),
+        }));
+        assert!(w1.reactions.contains(&Reaction {
+            owner: Slot(1, 1),
+            target: Slot(0, 0), // Summoner!
+            effect: Effect::MagicMissile(1),
+        }));
+    }
+
+    #[test]
+    fn summon_limit_caps_at_thirty() {
+        // Recursive summoner: AllySummon -> Self -> Summon(0/1) hits SUMMON_LIMIT = 30 cleanly.
+        let trigger_starter = FusedUnit::custom(
+            "Starter",
+            Creature {
+                power: 1,
+                health: 10,
+            },
+            vec![Trigger::AfterStrike],
+            vec![Target::Owner],
+            vec![Effect::Summon {
+                power: 0,
+                health: 1,
+            }],
+        );
+        let chain_spawner = FusedUnit::custom(
+            "Chain",
+            Creature {
+                power: 1,
+                health: 10,
+            },
+            vec![Trigger::AllySummon],
+            vec![Target::Owner],
+            vec![Effect::Summon {
+                power: 0,
+                health: 1,
+            }],
+        );
+        let teams = [
+            vec![
+                duel::Unit::from_fused(0, trigger_starter),
+                duel::Unit::from_fused(1, chain_spawner),
+            ],
+            vec![duel::Unit::plain(0, 1, 10)],
+        ];
+        let rounds = simulate_lineups(&teams, 0);
+        assert_eq!(rounds[0].after().summons_created, SUMMON_LIMIT);
+        assert_eq!(rounds[0].after()[0].len(), 2 + SUMMON_LIMIT);
+    }
+
+    // --- Tier 2+ Orthogonal Targets, Effects, Symmetry & Audit 2024 Parity (games#136) ---
+
+    fn custom_unit(
+        name: &str,
+        power: u16,
+        health: u16,
+        trigger: Trigger,
+        target: Target,
+        effect: Effect,
+    ) -> duel::Unit {
+        duel::Unit::from_fused(
+            0,
+            FusedUnit::custom(
+                name,
+                Creature { power, health },
+                vec![trigger],
+                vec![target],
+                vec![effect],
+            ),
+        )
+    }
+
+    fn mirror_board(b: &Board) -> Board {
+        Board {
+            units: [b.units[1].clone(), b.units[0].clone()],
+            order: [b.order[1].clone(), b.order[0].clone()],
+            summons_created: b.summons_created,
+            summons_created_by_side: [b.summons_created_by_side[1], b.summons_created_by_side[0]],
+        }
+    }
+
+    #[test]
+    fn tier2_orthogonal_target_selectors_resolve_cleanly_and_skip_dead() {
+        // 1. RandomAlly (includes Self, skips dead)
+        let fodder = custom_unit(
+            "Fodder",
+            2,
+            5,
+            Trigger::AfterStrike,
+            Target::RandomAlly,
+            Effect::Strength(2),
+        );
+        let teams = [
+            vec![fodder, duel::Unit::plain(1, 1, 5), duel::Unit::plain(2, 1, 5)],
+            vec![duel::Unit::plain(0, 1, 5)],
+        ];
+        let (mut board, roster) = initial_state(&teams, [3, 1]);
+        let (_, events) = contact(&mut board, [0, 0]);
+        let r_self = collect(&roster, &board, &events, &mut |_, count| {
+            assert_eq!(count, 3);
+            0
+        });
+        assert_eq!(r_self[0].target, Slot(0, 0));
+        let r_back = collect(&roster, &board, &events, &mut |_, _| 2);
+        assert_eq!(r_back[0].target, Slot(0, 2));
+
+        // 2. TwoRandomEnemies picks 2 distinct living enemies (or 1 when only 1 lives)
+        let vixen = custom_unit(
+            "Vixen",
+            1,
+            5,
+            Trigger::AfterStrike,
+            Target::TwoRandomEnemies,
+            Effect::Weakness(2),
+        );
+        let v_teams = [
+            vec![vixen.clone()],
+            vec![
+                duel::Unit::plain(0, 1, 5),
+                duel::Unit::plain(1, 1, 5),
+                duel::Unit::plain(2, 1, 5),
+            ],
+        ];
+        let (mut vb, vr) = initial_state(&v_teams, [1, 3]);
+        let (_, ve) = contact(&mut vb, [0, 0]);
+        let mut seq = [1usize, 1usize].into_iter();
+        let rx = collect(&vr, &vb, &ve, &mut |_, _| seq.next().unwrap());
+        assert_eq!(rx.len(), 2);
+        assert_eq!(rx[0].target, Slot(1, 1));
+        assert_eq!(rx[1].target, Slot(1, 2));
+        assert_ne!(rx[0].target, rx[1].target);
+
+        // Single living enemy -> 1 reaction, no duplicate
+        let v_one = [vec![vixen], vec![duel::Unit::plain(0, 1, 5)]];
+        let (mut vb1, vr1) = initial_state(&v_one, [1, 1]);
+        let (_, ve1) = contact(&mut vb1, [0, 0]);
+        let rx1 = collect(&vr1, &vb1, &ve1, &mut |_, _| 0);
+        assert_eq!(rx1.len(), 1);
+        assert_eq!(rx1[0].target, Slot(1, 0));
+
+        // 3. AdjacentAllies skips dead units (DESIGN.md games#113)
+        // Lineup: [DeadFront, LivingA, Sanctifier, DeadGap, LivingB]
+        // When DeadFront falls on strike, Sanctifier's living adjacent allies are LivingA & LivingB!
+        let sanctifier = custom_unit(
+            "Sanctifier",
+            1,
+            5,
+            Trigger::AllyDeath,
+            Target::AdjacentAllies,
+            Effect::Blessing(1),
+        );
+        let s_teams = [
+            vec![
+                duel::Unit::plain(0, 1, 1), // dies on strike
+                duel::Unit::plain(1, 1, 5), // LivingA
+                sanctifier,                 // Slot(0, 2)
+                duel::Unit::plain(3, 1, 1), // pre-killed gap
+                duel::Unit::plain(4, 1, 5), // LivingB
+            ],
+            vec![duel::Unit::plain(0, 5, 5)],
+        ];
+        let (mut sb, sr) = initial_state(&s_teams, [5, 1]);
+        sb[0][3].wounds = 1; // DeadGap
+        let (_, se) = contact(&mut sb, [0, 0]);
+        let s_rx = collect(&sr, &sb, &se, &mut |_, _| 0);
+        assert_eq!(
+            s_rx,
+            vec![
+                Reaction {
+                    owner: Slot(0, 2),
+                    target: Slot(0, 1),
+                    effect: Effect::Blessing(1)
+                },
+                Reaction {
+                    owner: Slot(0, 2),
+                    target: Slot(0, 4),
+                    effect: Effect::Blessing(1)
+                },
+            ]
+        );
+
+        // 4. AllAllies, AllEnemies, AllUnits
+        let hag = custom_unit(
+            "Hag",
+            1,
+            1,
+            Trigger::Death,
+            Target::AllEnemies,
+            Effect::Weakness(1),
+        );
+        let mentalist = custom_unit(
+            "Mentalist",
+            1,
+            1,
+            Trigger::Death,
+            Target::AllUnits,
+            Effect::Amnesia(4),
+        );
+        let pathologist = custom_unit(
+            "Pathologist",
+            2,
+            5,
+            Trigger::AllyDeath,
+            Target::AllAllies,
+            Effect::Mend(0),
+        );
+        let a_teams = [
+            vec![hag, pathologist],
+            vec![mentalist, duel::Unit::plain(1, 1, 5)],
+        ];
+        let rounds = simulate_lineups(&a_teams, 0);
+        let w0 = &rounds[0].waves[0];
+        // Hag targets living enemy (Slot(1, 1)); Mentalist targets all living units (Slot(0, 1) & Slot(1, 1));
+        // Pathologist targets all living allies (Slot(0, 1)).
+        assert!(w0.reactions.contains(&Reaction {
+            owner: Slot(0, 0),
+            target: Slot(1, 1),
+            effect: Effect::Weakness(1)
+        }));
+        assert!(w0.reactions.contains(&Reaction {
+            owner: Slot(1, 0),
+            target: Slot(0, 1),
+            effect: Effect::Amnesia(4)
+        }));
+        assert!(w0.reactions.contains(&Reaction {
+            owner: Slot(1, 0),
+            target: Slot(1, 1),
+            effect: Effect::Amnesia(4)
+        }));
+        assert!(w0.reactions.contains(&Reaction {
+            owner: Slot(0, 1),
+            target: Slot(0, 1),
+            effect: Effect::Mend(0)
+        }));
+    }
+
+    #[test]
+    fn blessing_and_growth_are_distinct_statuses_for_amnesia_charge_and_rob() {
+        // DESIGN.md games#117: Blessing (+1/+1 as 1 status) and Growth (+1/+1 as distinct status).
+        let (mut board, mut roster) = initial_state(&duel::opening(), [1, 1]);
+        let rx = [
+            Reaction {
+                owner: Slot(0, 0),
+                target: Slot(0, 0),
+                effect: Effect::Blessing(2),
+            },
+            Reaction {
+                owner: Slot(0, 0),
+                target: Slot(0, 0),
+                effect: Effect::Growth(2),
+            },
+        ];
+        apply(&mut board, &mut roster, &rx);
+        assert_eq!(board[0][0].status.blessing, 2);
+        assert_eq!(board[0][0].status.growth, 2);
+        assert_eq!(board[0][0].stats(), Creature { power: 7, health: 7 });
+
+        // Amnesia(1) strips 1 from EACH distinct status (both Blessing and Growth -> 1 each).
+        apply(
+            &mut board,
+            &mut roster,
+            &[Reaction {
+                owner: Slot(1, 0),
+                target: Slot(0, 0),
+                effect: Effect::Amnesia(1),
+            }],
+        );
+        assert_eq!(board[0][0].status.blessing, 1);
+        assert_eq!(board[0][0].status.growth, 1);
+
+        // Charge(2) boosts ONLY active statuses (+2 to Blessing & Growth; Strength stays 0!).
+        apply(
+            &mut board,
+            &mut roster,
+            &[Reaction {
+                owner: Slot(0, 0),
+                target: Slot(0, 0),
+                effect: Effect::Charge(2),
+            }],
+        );
+        assert_eq!(board[0][0].status.blessing, 3);
+        assert_eq!(board[0][0].status.growth, 3);
+        assert_eq!(board[0][0].status.strength, 0);
+
+        // Rob(1) steals 1 from each positive status onto owner, ignoring negative statuses!
+        board[0][0].status.weakness = 2;
+        apply(
+            &mut board,
+            &mut roster,
+            &[Reaction {
+                owner: Slot(1, 0),
+                target: Slot(0, 0),
+                effect: Effect::Rob(1),
+            }],
+        );
+        assert_eq!(board[0][0].status.blessing, 2);
+        assert_eq!(board[0][0].status.growth, 2);
+        assert_eq!(board[0][0].status.weakness, 2);
+        assert_eq!(board[1][0].status.blessing, 1);
+        assert_eq!(board[1][0].status.growth, 1);
+        assert_eq!(board[1][0].status.weakness, 0);
+    }
+
+    #[test]
+    fn simultaneous_mend_and_damage_matches_design_doc_on_both_sides() {
+        // DESIGN.md lines 236-238:
+        // "A fighter with at least 4 maximum HP survives at 1 HP. Healing for 3 and taking 2
+        //  damage in the same wave leaves it at 2 HP on either side."
+        let setup = [
+            vec![
+                duel::Unit::plain(0, 1, 4), // will survive at 1 HP (3 wounds) after taking 3
+                custom_unit(
+                    "Medic",
+                    3,
+                    5,
+                    Trigger::AllyDeath,
+                    Target::FrontAlly,
+                    Effect::Mend(0),
+                ),
+            ],
+            vec![
+                duel::Unit::plain(0, 3, 1), // strikes for 3, dies on strike
+                custom_unit(
+                    "Bolt",
+                    1,
+                    5,
+                    Trigger::AllyDeath,
+                    Target::FrontEnemy,
+                    Effect::MagicMissile(2),
+                ),
+            ],
+        ];
+        // Wait: Medic needs AllyDeath to fire, so add a 1/1 sacrifice on Left or test directly via apply & full battle!
+        let _ = setup;
+
+        let fighter_side = vec![
+            duel::Unit::plain(0, 1, 1), // dies on strike to trigger Medic
+            duel::Unit::plain(1, 1, 4), // FrontAlly once slot 0 dies; starts at 1 HP (3 wounds)
+            custom_unit(
+                "Medic",
+                3,
+                5,
+                Trigger::AllyDeath,
+                Target::FrontAlly,
+                Effect::Mend(0),
+            ),
+        ];
+        let shooter_side = vec![
+            duel::Unit::plain(0, 2, 1), // kills slot 0 and dies on strike to trigger Bolt
+            custom_unit(
+                "Bolt",
+                1,
+                5,
+                Trigger::AllyDeath,
+                Target::FrontEnemy,
+                Effect::MagicMissile(2),
+            ),
+        ];
+
+        // Test both orientations explicitly!
+        for mirrored in [false, true] {
+            let teams = if mirrored {
+                [shooter_side.clone(), fighter_side.clone()]
+            } else {
+                [fighter_side.clone(), shooter_side.clone()]
+            };
+            let (mut board, mut roster) = initial_state(&teams, [teams[0].len(), teams[1].len()]);
+            let fighter_side_idx = usize::from(mirrored);
+            board[fighter_side_idx][1].wounds = 3; // 4 max HP, 1 HP remaining
+            assert_eq!(board[fighter_side_idx][1].stats().health, 1);
+            let (_, events) = contact(&mut board, [0, 0]);
+            let rxns = collect(&roster, &board, &events, &mut |_, _| 0);
+            let (next_events, _) = apply(&mut board, &mut roster, &rxns);
+            assert!(
+                next_events.falls.is_empty(),
+                "simultaneous heal 3 + damage 2 must prevent death before death checks"
+            );
+            assert_eq!(
+                board[fighter_side_idx][1].stats().health,
+                2,
+                "1 HP + Heal 3 - Damage 2 must equal 2 HP on side {fighter_side_idx}"
+            );
+        }
+    }
+
+    #[test]
+    fn thorns_and_petrify_work_with_shield_and_lethal_retaliation() {
+        // 1. Spore (Death -> Owner -> SummonTreant(3)) spawns 0/3 Treant with Thorns 3.
+        //    When a 4/3 enemy one-shots Treant, Treant still retaliates for 3 Thorns damage and kills it!
+        let spore = custom_unit(
+            "Spore",
+            1,
+            1,
+            Trigger::Death,
+            Target::Owner,
+            Effect::SummonTreant(3),
+        );
+        let teams = [
+            vec![spore],
+            vec![duel::Unit::plain(0, 4, 4)], // kills Spore (takes 1 -> 3 HP), then kills Treant (takes 3 Thorns -> dies!)
+        ];
+        let rounds = simulate_lineups(&teams, 0);
+        // Round 0: Spore dies -> Wave 0 summons Treant (0/3, Thorns 3) at Slot(0, 1).
+        let treant_slot = rounds[0].waves[0].summoned[0].slot;
+        assert_eq!(treant_slot, Slot(0, 1));
+        assert_eq!(rounds[0].after()[0][1].status.thorns, 3);
+        assert_eq!(rounds[0].after()[0][1].stats(), Creature { power: 0, health: 3 });
+        // Round 1: 4/3 strikes Treant (0/3) -> Treant dies, Wave 0 Treant retaliates with Thorns 3 -> kills 4/3!
+        assert_eq!(rounds[1].front, [1, 0]);
+        assert!(rounds[1].waves[0].reactions.contains(&Reaction {
+            owner: Slot(0, 1),
+            target: Slot(1, 0),
+            effect: Effect::ThornsRetaliation(3),
+        }));
+        assert_eq!(rounds[1].after()[1][0].stats().health, 0);
+
+        // 2. Shield absorbing 100% of damage prevents BOTH Thorns and Petrify!
+        let (mut board, mut roster) = initial_state(&duel::opening(), [1, 1]);
+        board[0][0] = State::from_stats(Creature { power: 1, health: 10 });
+        board[0][0].status.shield = 3;
+        board[0][0].status.thorns = 2;
+        board[0][0].status.petrify = 2;
+        let (ev, _) = apply(
+            &mut board,
+            &mut roster,
+            &[Reaction {
+                owner: Slot(1, 0),
+                target: Slot(0, 0),
+                effect: Effect::MagicMissile(2),
+            }],
+        );
+        assert!(ev.damages.is_empty(), "fully shielded hit deals 0 wounds");
+        assert_eq!(board[0][0].status.shield, 1);
+        assert_eq!(board[0][0].status.petrify, 2, "Petrify preserved when 0 wounds taken");
+
+        // 3. Next 3-damage hit breaks remaining 1 Shield -> 2 direct wounds -> 8 remaining HP
+        //    -> Petrify consumes 1 charge and deals floor(8 / 2) = 4 bonus wounds -> 4 HP left!
+        let (ev2, _) = apply(
+            &mut board,
+            &mut roster,
+            &[Reaction {
+                owner: Slot(1, 0),
+                target: Slot(0, 0),
+                effect: Effect::MagicMissile(3),
+            }],
+        );
+        assert_eq!(ev2.damages.len(), 1);
+        assert_eq!(board[0][0].status.shield, 0);
+        assert_eq!(board[0][0].status.petrify, 1);
+        assert_eq!(board[0][0].stats().health, 4);
+
+        // 4. ThornsRetaliation cannot be deserialized from heroes.json
+        assert!(
+            HeroPool::from_json(
+                r#"{"version":1,"heroes":[{"name":"Bad","tier":2,"house":"Druids","power":1,"health":2,"trigger":"AfterStrike","target":"Owner","effect":{"ThornsRetaliation":1}}]}"#
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn siphon_drains_hp_without_self_looping_leech() {
+        let leech = custom_unit(
+            "Leech",
+            1,
+            4,
+            Trigger::DamageDealt,
+            Target::TriggerTarget,
+            Effect::Siphon(2),
+        );
+        let teams = [vec![leech], vec![duel::Unit::plain(0, 1, 5)]];
+        let rounds = simulate_lineups(&teams, 0);
+        // Round 0: Leech deals 1 dmg (enemy at 4 HP), Wave 0 Leech siphons 2 HP:
+        // Enemy gets Siphoned Out 2 (max HP 3, 1 wound -> 2 HP), Leech gets Siphon HP 2 (max HP 6, 1 wound -> 5 HP).
+        // Siphon does NOT deal DamageEvent so Wave 0 ends cleanly without looping!
+        assert_eq!(rounds[0].waves.len(), 1);
+        assert_eq!(rounds[0].after()[1][0].status.siphoned_out, 2);
+        assert_eq!(rounds[0].after()[1][0].stats().health, 2);
+        assert_eq!(rounds[0].after()[0][0].status.siphon_hp, 2);
+        assert_eq!(rounds[0].after()[0][0].stats().health, 5);
+    }
+
+    #[test]
+    fn negative_polarity_status_received_stops_absolver_self_loop_and_passer_friendly_fire() {
+        // Absolver: StatusReceived -> Owner -> Blessing(2).
+        // When Sensor applies Expose(1) (polarity -1), Absolver gains Blessing(2) (polarity +1)
+        // in Wave 1 and STOPS (never loops on its own Blessing!).
+        let absolver = custom_unit(
+            "Absolver",
+            1,
+            6,
+            Trigger::StatusReceived,
+            Target::Owner,
+            Effect::Blessing(2),
+        );
+        let teams = [vec![absolver], vec![duel::Unit::from_hero(0, h("Sensor"))]];
+        let rounds = simulate_lineups(&teams, 0);
+        assert_eq!(rounds[0].waves.len(), 2, "Wave 0: Expose; Wave 1: Blessing; then stop!");
+        assert_eq!(rounds[0].after()[0][0].status.expose, 1);
+        assert_eq!(rounds[0].after()[0][0].status.blessing, 2);
+
+        // Passer: StatusReceived -> Caster -> MagicMissile(3).
+        // Receives Shield(1) from allied Apostate (polarity +1) -> MUST NOT shoot Apostate!
+        // Receives Weakness(1) from enemy Syren (polarity -1) -> MUST shoot Syren!
+        let passer = custom_unit(
+            "Passer",
+            1,
+            5,
+            Trigger::StatusReceived,
+            Target::Caster,
+            Effect::MagicMissile(3),
+        );
+        let p_teams = [
+            vec![
+                duel::Unit::plain(0, 3, 1), // dies on strike
+                passer,                     // becomes FrontAlly -> gets Apostate Shield AND Syren Weakness
+                duel::Unit::from_hero(2, h("Apostate")),
+            ],
+            vec![
+                duel::Unit::plain(0, 3, 1), // dies on strike
+                duel::Unit::from_hero(1, h("Syren")),
+            ],
+        ];
+        let p_rounds = simulate_lineups(&p_teams, 0);
+        let w1 = &p_rounds[0].waves[1];
+        assert_eq!(
+            w1.reactions,
+            vec![Reaction {
+                owner: Slot(0, 1),
+                target: Slot(1, 1), // Enemy Syren ONLY, never allied Apostate (Slot(0, 2))!
+                effect: Effect::MagicMissile(3),
+            }]
+        );
+    }
+
+    #[test]
+    fn guardian_angel_and_treant_obey_orthogonal_target_placement() {
+        // games#104 orthogonality: swapping Victim's target from Owner to FrontEnemy
+        // summons Guardian Angel on the ENEMY side in front of FrontEnemy!
+        let enemy_angel = custom_unit(
+            "GiftAngel",
+            1,
+            5,
+            Trigger::AfterStrike,
+            Target::FrontEnemy,
+            Effect::SummonGuardianAngel(1),
+        );
+        let teams = [vec![enemy_angel], vec![duel::Unit::plain(0, 1, 5)]];
+        let rounds = simulate_lineups(&teams, 0);
+        let sum = &rounds[0].waves[0].summoned[0];
+        assert_eq!(sum.slot, Slot(1, 1), "summon placed on enemy side");
+        assert_eq!(rounds[0].after().living(1).next(), Some(Slot(1, 1)));
+        assert_eq!(rounds[0].after()[1][1].stats(), Creature { power: 10, health: 1 });
+        assert_eq!(rounds[0].after()[1][1].status.shield, 1);
+    }
+
+    #[test]
+    fn all_new_effects_are_order_independent_in_simultaneous_wave_apply() {
+        let teams = [
+            vec![duel::Unit::plain(0, 3, 10), duel::Unit::plain(1, 2, 10)],
+            vec![duel::Unit::plain(0, 3, 10), duel::Unit::plain(1, 2, 10)],
+        ];
+        let (mut board_a, mut roster_a) = initial_state(&teams, [2, 2]);
+        board_a[0][0].status = Status {
+            strength: 2,
+            vitality: 2,
+            shield: 1,
+            blessing: 1,
+            weakness: 1,
+            petrify: 1,
+            ..Status::default()
+        };
+        board_a[0][0].wounds = 4;
+        board_a[1][0].status = Status {
+            growth: 2,
+            thorns: 2,
+            decay: 1,
+            ..Status::default()
+        };
+        board_a[1][0].wounds = 3;
+
+        let mut board_b = board_a.clone();
+        let mut roster_b = roster_a.clone();
+
+        let mut rxns = vec![
+            Reaction { owner: Slot(0, 1), target: Slot(0, 0), effect: Effect::Blessing(1) },
+            Reaction { owner: Slot(0, 1), target: Slot(0, 0), effect: Effect::Growth(1) },
+            Reaction { owner: Slot(0, 1), target: Slot(0, 0), effect: Effect::Thorns(2) },
+            Reaction { owner: Slot(0, 1), target: Slot(0, 0), effect: Effect::Mend(1) },
+            Reaction { owner: Slot(0, 1), target: Slot(0, 0), effect: Effect::Charge(1) },
+            Reaction { owner: Slot(1, 0), target: Slot(0, 0), effect: Effect::MagicMissile(3) },
+            Reaction { owner: Slot(1, 1), target: Slot(0, 0), effect: Effect::Siphon(2) },
+            Reaction { owner: Slot(1, 1), target: Slot(0, 0), effect: Effect::Rob(1) },
+            Reaction { owner: Slot(1, 1), target: Slot(0, 0), effect: Effect::Amnesia(1) },
+            Reaction { owner: Slot(1, 1), target: Slot(0, 0), effect: Effect::Petrify(1) },
+            Reaction { owner: Slot(0, 1), target: Slot(0, 0), effect: Effect::SummonGuardianAngel(1) },
+            Reaction { owner: Slot(1, 1), target: Slot(0, 0), effect: Effect::SummonTreant(3) },
+        ];
+        apply(&mut board_a, &mut roster_a, &rxns);
+        rxns.reverse();
+        apply(&mut board_b, &mut roster_b, &rxns);
+        assert_eq!(board_a, board_b, "reversing reactions must yield identical board");
+    }
+
+    #[test]
+    fn all_40_audit_2024_bucket_ab_heroes_deserialize_and_have_zero_seat_swap_asymmetry() {
+        // Parse Slice 2's audit_2024.json directly and verify 100% engine parity for every Bucket A+B hero!
+        #[derive(Deserialize)]
+        struct AuditFile {
+            heroes: Vec<AuditHero>,
+        }
+        #[derive(Deserialize)]
+        struct AuditHero {
+            name: String,
+            bucket: String,
+            original_2024: AuditOrig,
+            rebuild: Option<AuditRebuild>,
+        }
+        #[derive(Deserialize)]
+        struct AuditOrig {
+            power: u16,
+            health: u16,
+        }
+        #[derive(Deserialize)]
+        struct AuditRebuild {
+            trigger: Trigger,
+            target: Target,
+            effect: AuditEffect,
+            tier1_approved_stats: Option<AuditOrig>,
+        }
+        #[derive(Deserialize)]
+        struct AuditEffect {
+            name: String,
+            value: u16,
+        }
+
+        let audit: AuditFile =
+            serde_json::from_str(include_str!("../assets/data/audit_2024.json"))
+                .expect("audit_2024.json must parse");
+
+        let mut bucket_ab: Vec<(String, duel::Unit, Target)> = Vec::new();
+        for h in &audit.heroes {
+            if h.bucket != "A" && h.bucket != "B" {
+                continue;
+            }
+            let rb = h.rebuild.as_ref().expect("Bucket A/B must have rebuild spec");
+            let eff_json = serde_json::json!({ &rb.effect.name: rb.effect.value });
+            let effect: Effect = serde_json::from_value(eff_json).unwrap_or_else(|e| {
+                panic!(
+                    "Bucket {} hero '{}' effect {:?} failed to deserialize into engine Effect: {e}",
+                    h.bucket, h.name, rb.effect.name
+                )
+            });
+            let stats = rb.tier1_approved_stats.as_ref().unwrap_or(&h.original_2024);
+            let unit = custom_unit(
+                &h.name,
+                stats.power.max(1),
+                stats.health.max(1),
+                rb.trigger,
+                rb.target,
+                effect,
+            );
+            bucket_ab.push((h.name.clone(), unit, rb.target));
+        }
+
+        assert_eq!(bucket_ab.len(), 40, "audit_2024.json must yield all 40 Bucket A+B heroes");
+
+        // Verify exact 0% seat-swap asymmetry for ALL 40 Bucket A+B heroes (including random
+        // selectors via paired per-side RNG streams `simulate_lineups_with_side_seeds`).
+        let baseline_team = [
+            duel::Unit::from_hero(0, h("Fighter")),
+            duel::Unit::from_hero(1, h("Apostate")),
+            duel::Unit::from_hero(2, h("Sensor")),
+        ];
+        for (name, unit, _target) in &bucket_ab {
+            let team_a = vec![
+                unit.clone(),
+                duel::Unit::from_hero(1, h("Cursed")),
+                duel::Unit::from_hero(2, h("Caster")),
+            ];
+            let team_b = baseline_team.to_vec();
+            let r_fwd = simulate_lineups_with_side_seeds(&[team_a.clone(), team_b.clone()], [42, 99]);
+            let r_rev = simulate_lineups_with_side_seeds(&[team_b, team_a], [99, 42]);
+
+            assert!(!r_fwd.is_empty() && !r_rev.is_empty(), "{name}: empty battle");
+            assert_eq!(
+                r_fwd.len(),
+                r_rev.len(),
+                "{name}: seat-swap changed round count ({} vs {})",
+                r_fwd.len(),
+                r_rev.len()
+            );
+            let final_fwd = r_fwd.last().unwrap().after();
+            let final_rev = mirror_board(r_rev.last().unwrap().after());
+            assert_eq!(
+                final_fwd, &final_rev,
+                "{name}: seat-swap asymmetry detected on final board!"
+            );
         }
     }
 }
