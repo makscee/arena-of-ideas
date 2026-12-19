@@ -886,8 +886,9 @@ pub fn overlay(
                     format!("#{}", sample.rank.round() as usize + 1)
                 };
                 let mut info = if is_summon {
+                    let summon_name = duel.summon_name(slot).unwrap_or("Summon");
                     format!(
-                        "Summon · {}{}\n{team} {place}   ·   {} power   ·   {} health",
+                        "{summon_name} · {}{}\n{team} {place}   ·   {} power   ·   {} health",
                         ["L", "R"][side],
                         slot_idx + 1,
                         stats.power,
@@ -916,6 +917,12 @@ pub fn overlay(
                     ("Decay", st.decay),
                     ("Shield", st.shield),
                     ("Expose", st.expose),
+                    ("Blessing", st.blessing),
+                    ("Growth", st.growth),
+                    ("Thorns", st.thorns),
+                    ("Petrify", st.petrify),
+                    ("Siphon HP", st.siphon_hp),
+                    ("Siphoned Out", st.siphoned_out),
                 ]
                 .into_iter()
                 .filter(|(_, n)| *n > 0)

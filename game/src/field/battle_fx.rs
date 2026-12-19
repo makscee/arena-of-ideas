@@ -4,7 +4,7 @@
 //! clean dimming over dissolved units.
 use super::*;
 use arena::{
-    director::{COLOR_AMNESIA, COLOR_DAMAGE, COLOR_SUMMON, TextLook, text_srgb},
+    director::{COLOR_AMNESIA, COLOR_DAMAGE, COLOR_HEAL, TextLook, text_srgb},
     tier_one::Slot,
     timeline::{ActiveText, TextKind},
 };
@@ -70,6 +70,15 @@ fn build_job(kind: &TextKind, base_size: f32, alpha: f32) -> LayoutJob {
                 &mut job,
             );
         }
+        TextKind::Heal { amount } => {
+            format_span(
+                &format!("+{amount}"),
+                dmg_font,
+                rgb(COLOR_HEAL),
+                alpha,
+                &mut job,
+            );
+        }
         TextKind::StatusDelta {
             name,
             delta,
@@ -120,11 +129,16 @@ fn build_job(kind: &TextKind, base_size: f32, alpha: f32) -> LayoutJob {
             };
             format_span(&suffix, small, MUTED_TEXT, alpha * 0.85, &mut job);
         }
-        TextKind::Summon { power, health } => {
+        TextKind::Summon {
+            name,
+            power,
+            health,
+            color,
+        } => {
             format_span(
-                "Summon ",
+                &format!("{name} "),
                 regular,
-                rgb(text_srgb(COLOR_SUMMON)),
+                rgb(text_srgb(*color)),
                 alpha,
                 &mut job,
             );
@@ -135,6 +149,10 @@ fn build_job(kind: &TextKind, base_size: f32, alpha: f32) -> LayoutJob {
                 alpha,
                 &mut job,
             );
+        }
+        TextKind::EffectNoop { name, color } => {
+            format_span(name, regular, rgb(text_srgb(*color)), alpha, &mut job);
+            format_span(" · none", small, MUTED_TEXT, alpha * 0.85, &mut job);
         }
     }
     job
@@ -176,9 +194,11 @@ fn draw_columns(
     by_slot.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
     let kind_priority = |k: &TextKind| -> u8 {
         match k {
-            TextKind::Damage { .. } => 0,
+            TextKind::Damage { .. } | TextKind::Heal { .. } => 0,
             TextKind::Summon { .. } => 1,
-            TextKind::StatusDelta { .. } | TextKind::AmnesiaClear { .. } => 2,
+            TextKind::StatusDelta { .. }
+            | TextKind::AmnesiaClear { .. }
+            | TextKind::EffectNoop { .. } => 2,
             TextKind::UseAbility { .. } => 3,
         }
     };

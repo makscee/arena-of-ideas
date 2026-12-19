@@ -292,18 +292,30 @@ fn sync_shader(
                 let st = s.state.status;
                 let rgb = srgb_to_linear(s.accent_color);
                 material.strike = Vec4::new(s.flash, s.dissolve, s.survive_pulse, s.alpha);
-                material.status_a = Vec4::new(
-                    if st.strength > 0 { 1.0 } else { 0.0 },
-                    if st.weakness > 0 { 1.0 } else { 0.0 },
-                    if st.vitality > 0 { 1.0 } else { 0.0 },
-                    if st.decay > 0 { 1.0 } else { 0.0 },
-                );
-                material.status_b = Vec4::new(
-                    if st.shield > 0 { 1.0 } else { 0.0 },
-                    if st.expose > 0 { 1.0 } else { 0.0 },
-                    s.cast_glow,
-                    s.pain_flash,
-                );
+                let mut status_mask: u32 = 0;
+                for (bit, active) in [
+                    st.strength > 0,
+                    st.weakness > 0,
+                    st.vitality > 0,
+                    st.decay > 0,
+                    st.shield > 0,
+                    st.expose > 0,
+                    st.blessing > 0,
+                    st.growth > 0,
+                    st.thorns > 0,
+                    st.petrify > 0,
+                    st.siphon_hp > 0,
+                    st.siphoned_out > 0,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if active {
+                        status_mask |= 1u32 << bit;
+                    }
+                }
+                material.status_a = Vec4::new(status_mask as f32, 0.0, 0.0, 0.0);
+                material.status_b = Vec4::new(0.0, 0.0, s.cast_glow, s.pain_flash);
                 material.accent = Vec4::new(rgb[0], rgb[1], rgb[2], s.buff_ring);
             } else {
                 material.strike = Vec4::new(0., 0., 0., 0.);

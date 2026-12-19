@@ -20,6 +20,12 @@ fn format_statuses(st: tier_one::Status) -> String {
         ("DEC", st.decay),
         ("SHD", st.shield),
         ("EXP", st.expose),
+        ("BLS", st.blessing),
+        ("GRW", st.growth),
+        ("THR", st.thorns),
+        ("PET", st.petrify),
+        ("SHP", st.siphon_hp),
+        ("SOU", st.siphoned_out),
     ]
     .into_iter()
     .filter(|(_, n)| *n > 0)
@@ -218,6 +224,181 @@ fn check_summon_and_multi_effect(cfg: BattleConfig, mode_2024: bool) -> Result<(
     }
 }
 
+fn check_tier2_mechanics(cfg: BattleConfig, mode_2024: bool) -> Result<(), Vec<String>> {
+    // Exercise every new Tier 2+ orthogonal selector, effect, summon template,
+    // Thorns retaliation, Petrify shatter, Mend healing, Siphon drain, Charge, Rob,
+    // and negative-polarity StatusReceived (Absolver + Passer) end-to-end through
+    // choreography compilation and every BattleTimeline invariant.
+    let spore = FusedUnit::custom(
+        "Spore",
+        Creature { power: 1, health: 1 },
+        vec![Trigger::Death],
+        vec![Target::Owner],
+        vec![Effect::SummonTreant(3)],
+    );
+    let victim = FusedUnit::custom(
+        "Victim",
+        Creature { power: 1, health: 1 },
+        vec![Trigger::Death],
+        vec![Target::Owner],
+        vec![Effect::SummonGuardianAngel(1)],
+    );
+    let pathologist = FusedUnit::custom(
+        "Pathologist",
+        Creature { power: 2, health: 5 },
+        vec![Trigger::AllyDeath],
+        vec![Target::AllAllies],
+        vec![Effect::Mend(0)],
+    );
+    let sanctifier = FusedUnit::custom(
+        "Sanctifier",
+        Creature { power: 1, health: 5 },
+        vec![Trigger::AllyDeath],
+        vec![Target::AdjacentAllies],
+        vec![Effect::Blessing(1)],
+    );
+    let absolver = FusedUnit::custom(
+        "Absolver",
+        Creature { power: 1, health: 5 },
+        vec![Trigger::StatusReceived],
+        vec![Target::Owner],
+        vec![Effect::Blessing(2)],
+    );
+
+    let hand = FusedUnit::custom(
+        "Hand",
+        Creature { power: 2, health: 5 },
+        vec![Trigger::AfterStrike],
+        vec![Target::TriggerTarget],
+        vec![Effect::Petrify(1)],
+    );
+    let leech = FusedUnit::custom(
+        "Leech",
+        Creature { power: 2, health: 4 },
+        vec![Trigger::DamageDealt],
+        vec![Target::TriggerTarget],
+        vec![Effect::Siphon(2)],
+    );
+    let vixen = FusedUnit::custom(
+        "Vixen",
+        Creature { power: 1, health: 4 },
+        vec![Trigger::AfterStrike],
+        vec![Target::TwoRandomEnemies],
+        vec![Effect::Weakness(2)],
+    );
+    let trickster = FusedUnit::custom(
+        "Trickster",
+        Creature { power: 2, health: 4 },
+        vec![Trigger::AfterStrike],
+        vec![Target::TriggerTarget],
+        vec![Effect::Rob(1)],
+    );
+    let taser = FusedUnit::custom(
+        "Taser",
+        Creature { power: 2, health: 5 },
+        vec![Trigger::AfterStrike],
+        vec![Target::Owner],
+        vec![Effect::Charge(1)],
+    );
+    let passer = FusedUnit::custom(
+        "Passer",
+        Creature { power: 1, health: 4 },
+        vec![Trigger::StatusReceived],
+        vec![Target::Caster],
+        vec![Effect::MagicMissile(3)],
+    );
+    let hag = FusedUnit::custom(
+        "Hag",
+        Creature { power: 3, health: 2 },
+        vec![Trigger::Death],
+        vec![Target::AllEnemies],
+        vec![Effect::Weakness(1)],
+    );
+    let mentalist = FusedUnit::custom(
+        "Mentalist",
+        Creature { power: 2, health: 2 },
+        vec![Trigger::Death],
+        vec![Target::AllUnits],
+        vec![Effect::Amnesia(2)],
+    );
+    let folla = FusedUnit::custom(
+        "Folla",
+        Creature { power: 2, health: 5 },
+        vec![Trigger::AfterStrike],
+        vec![Target::Owner],
+        vec![Effect::Growth(2)],
+    );
+    let fodder = FusedUnit::custom(
+        "Fodder",
+        Creature { power: 2, health: 5 },
+        vec![Trigger::AfterStrike],
+        vec![Target::RandomAlly],
+        vec![Effect::Strength(2)],
+    );
+
+    let rose = FusedUnit::custom(
+        "Rose",
+        Creature { power: 1, health: 5 },
+        vec![Trigger::AfterStrike],
+        vec![Target::Owner],
+        vec![Effect::Thorns(3)],
+    );
+
+    let scenarios: [(&str, Teams, u32); 2] = [
+        (
+            "tier2-summons-and-statuses",
+            [
+                vec![
+                    Unit::from_fused(0, spore),
+                    Unit::from_fused(1, pathologist),
+                    Unit::from_fused(2, sanctifier),
+                    Unit::from_fused(3, victim),
+                    Unit::from_fused(4, absolver),
+                ],
+                vec![
+                    Unit::from_fused(0, hand),
+                    Unit::from_fused(1, leech),
+                    Unit::from_fused(2, vixen),
+                    Unit::from_fused(3, hag),
+                    Unit::from_fused(4, passer),
+                ],
+            ],
+            7,
+        ),
+        (
+            "tier2-charge-rob-growth",
+            [
+                vec![
+                    Unit::from_fused(0, folla),
+                    Unit::from_fused(1, fodder),
+                    Unit::from_fused(2, taser),
+                ],
+                vec![
+                    Unit::from_fused(0, trickster),
+                    Unit::from_fused(1, mentalist),
+                    Unit::from_fused(2, rose),
+                ],
+            ],
+            13,
+        ),
+    ];
+
+    let mut errors = Vec::new();
+    for (label, teams, seed) in scenarios {
+        let counts = [teams[0].len(), teams[1].len()];
+        let rounds = tier_one::simulate(&teams, counts, seed);
+        let tl = BattleTimeline::compile(&teams, counts, &rounds, strike_spec(mode_2024), cfg);
+        for err in tl.check_invariants(&rounds) {
+            errors.push(format!("{label}: {err}"));
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut check_all = false;
@@ -288,13 +469,23 @@ fn main() {
                     }
                 }
             }
+            match check_tier2_mechanics(cfg, m2024) {
+                Ok(()) => println!("PASS  {:<12} ({mode})", "tier2-kit"),
+                Err(errs) => {
+                    total_failures += errs.len();
+                    eprintln!("FAIL  {:<12} ({mode}):", "tier2-kit");
+                    for e in errs {
+                        eprintln!("  - {e}");
+                    }
+                }
+            }
         }
         if total_failures > 0 {
             eprintln!("Invariant check failed with {total_failures} error(s).");
             std::process::exit(1);
         }
         println!(
-            "All {} preset/mode timelines + 2 summon/multi-effect checks passed every choreography invariant.",
+            "All {} preset/mode timelines + 2 summon/multi-effect + 2 tier2-mechanics checks passed every choreography invariant.",
             PRESETS.len() * 2
         );
         return;

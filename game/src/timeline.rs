@@ -4,11 +4,13 @@
 //! ability curves, rich text events, and edge-triggered audio cues.
 use crate::{
     director::{
-        BattleConfig, COLOR_AMNESIA, COLOR_DECAY, COLOR_EXPOSE, COLOR_SHIELD, COLOR_STRENGTH,
-        COLOR_VITALITY, COLOR_WEAKNESS, effect_srgb,
+        BattleConfig, COLOR_AMNESIA, COLOR_BLESSING, COLOR_CHARGE, COLOR_DECAY, COLOR_EXPOSE,
+        COLOR_GROWTH, COLOR_HEAL, COLOR_PETRIFY, COLOR_ROB, COLOR_SHIELD, COLOR_SIPHON,
+        COLOR_SIPHONED_OUT, COLOR_STRENGTH, COLOR_SUMMON, COLOR_THORNS, COLOR_VITALITY,
+        COLOR_WEAKNESS, effect_srgb,
     },
     duel::Teams,
-    tier_one::{self, Board, Effect, Round, Slot, Status, Trigger},
+    tier_one::{self, Board, Effect, Round, Slot, Status},
 };
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
@@ -314,6 +316,9 @@ pub enum TextKind {
     Damage {
         amount: u16,
     },
+    Heal {
+        amount: u16,
+    },
     StatusDelta {
         name: &'static str,
         delta: i32,
@@ -324,9 +329,15 @@ pub enum TextKind {
     AmnesiaClear {
         stripped: u16,
     },
+    EffectNoop {
+        name: &'static str,
+        color: [u8; 3],
+    },
     Summon {
+        name: String,
         power: u16,
         health: u16,
+        color: [u8; 3],
     },
 }
 
@@ -496,15 +507,11 @@ fn ensure_slot_vecs<T: Clone>(vecs: &mut [Vec<T>; 2], board: &Board, fill: T) {
     }
 }
 
-fn has_death_reaction(teams: &Teams, wave: &tier_one::Wave, slot: Slot) -> bool {
-    let is_death_hero = teams[slot.0]
-        .get(slot.1)
-        .and_then(|u| u.hero.as_ref())
-        .is_some_and(|h| h.triggers.contains(&Trigger::Death));
-    is_death_hero && wave.reactions.iter().any(|r| r.owner == slot)
+fn has_dying_reaction(wave: &tier_one::Wave, slot: Slot) -> bool {
+    wave.reactions.iter().any(|r| r.owner == slot)
 }
 
-fn status_entries(status: Status) -> [(&'static str, u16, [u8; 3]); 6] {
+fn status_entries(status: Status) -> [(&'static str, u16, [u8; 3]); 12] {
     [
         ("Strength", status.strength, COLOR_STRENGTH),
         ("Weakness", status.weakness, COLOR_WEAKNESS),
@@ -512,6 +519,24 @@ fn status_entries(status: Status) -> [(&'static str, u16, [u8; 3]); 6] {
         ("Decay", status.decay, COLOR_DECAY),
         ("Shield", status.shield, COLOR_SHIELD),
         ("Expose", status.expose, COLOR_EXPOSE),
+        ("Blessing", status.blessing, COLOR_BLESSING),
+        ("Growth", status.growth, COLOR_GROWTH),
+        ("Thorns", status.thorns, COLOR_THORNS),
+        ("Petrify", status.petrify, COLOR_PETRIFY),
+        ("Siphon HP", status.siphon_hp, COLOR_SIPHON),
+        ("Siphoned Out", status.siphoned_out, COLOR_SIPHONED_OUT),
+    ]
+}
+
+fn positive_status_entries(status: Status) -> [(&'static str, u16, [u8; 3]); 7] {
+    [
+        ("Strength", status.strength, COLOR_STRENGTH),
+        ("Vitality", status.vitality, COLOR_VITALITY),
+        ("Shield", status.shield, COLOR_SHIELD),
+        ("Blessing", status.blessing, COLOR_BLESSING),
+        ("Growth", status.growth, COLOR_GROWTH),
+        ("Thorns", status.thorns, COLOR_THORNS),
+        ("Siphon HP", status.siphon_hp, COLOR_SIPHON),
     ]
 }
 
@@ -541,7 +566,7 @@ fn push_beat(
 
 impl BattleTimeline {
     pub fn compile(
-        teams: &Teams,
+        _teams: &Teams,
         counts: [usize; 2],
         rounds: &[Round],
         strike: StrikeSpec,
@@ -741,13 +766,18 @@ impl BattleTimeline {
                             });
                         }
                     }
+                    let death_beat_end = if round.outcome.stepped_up.contains(&true) {
+                        hitstop_end + 0.75 * strike.death
+                    } else {
+                        (hitstop_end + strike.death).min(post_end)
+                    };
                     push_beat(
                         &mut beats,
                         r_idx,
                         BeatKind::DeathDissolve,
                         format!("R{} · Death", r_idx + 1),
                         hitstop_end,
-                        (hitstop_end + strike.death).min(post_end),
+                        death_beat_end,
                         0.45,
                     );
                 } else {
@@ -841,7 +871,7 @@ impl BattleTimeline {
                         let s = Slot(side, round.front[side]);
                         (fell_on_strike[side]
                             && !dissolved[side][s.1]
-                            && !has_death_reaction(teams, &round.waves[0], s))
+                            && !has_dying_reaction(&round.waves[0], s))
                         .then_some(s)
                     })
                     .collect();
@@ -952,16 +982,19 @@ impl BattleTimeline {
                     let mut any_status_remove = false;
                     let mut any_summon = false;
                     let mut missile_targets_emitted = Vec::new();
+                    let mut heal_targets_emitted = Vec::new();
                     let mut amnesia_targets_emitted = Vec::new();
+                    let mut charge_targets_emitted = Vec::new();
+                    let mut rob_pairs_emitted = Vec::new();
 
                     // Group cast announcements per owner so multi-effect fused units
                     // emit one crisp label (`use Strength + Vitality` or `use Weakness ×2`).
-                    let mut owner_casts: Vec<(Slot, Vec<(&'static str, u16, [u8; 3])>)> =
-                        Vec::new();
+                    type CastEntry = (&'static str, u16, [u8; 3]);
+                    type StatusDeltaRow = (Slot, &'static str, i32, u16, u16, [u8; 3]);
+                    let mut owner_casts: Vec<(Slot, Vec<CastEntry>)> = Vec::new();
                     // Collect status deltas per `(target, effect_name)` so duplicate triggers
                     // combine into one clean line with explicit hit count (`Weakness +4 ×2 (6)`).
-                    let mut status_deltas: Vec<(Slot, &'static str, i32, u16, u16, [u8; 3])> =
-                        Vec::new();
+                    let mut status_deltas: Vec<StatusDeltaRow> = Vec::new();
                     // Track per-slot buff ring stagger so simultaneous multi-buffs stay distinct.
                     let mut buff_ring_count: Vec<(Slot, usize)> = Vec::new();
                     let mut next_buff_delay = |slot: Slot| -> f32 {
@@ -996,16 +1029,23 @@ impl BattleTimeline {
                             owner_casts.push((r.owner, vec![(eff_name, 1, color)]));
                         }
 
-                        let is_missile = matches!(r.effect, Effect::MagicMissile(_));
+                        let is_damage_hit = matches!(
+                            r.effect,
+                            Effect::MagicMissile(_) | Effect::ThornsRetaliation(_)
+                        );
                         let is_amnesia = matches!(r.effect, Effect::Amnesia(_));
-                        let is_summon = matches!(r.effect, Effect::Summon { .. });
+                        let is_charge = matches!(r.effect, Effect::Charge(_));
+                        let is_mend = matches!(r.effect, Effect::Mend(_));
+                        let is_siphon = matches!(r.effect, Effect::Siphon(_));
+                        let is_rob = matches!(r.effect, Effect::Rob(_));
+                        let is_summon = r.effect.is_summon();
 
-                        if is_missile {
+                        if is_damage_hit {
                             any_remote_attack = true;
                         }
 
                         if r.owner != r.target {
-                            let tail_wipe = if is_missile {
+                            let tail_wipe = if is_damage_hit {
                                 cfg.curves.missile_tail_wipe
                             } else {
                                 cfg.curves.status_tail_wipe
@@ -1013,7 +1053,7 @@ impl BattleTimeline {
                             wave_curves.push(ScheduledCurve {
                                 round: r_idx,
                                 wave: Some(w_idx),
-                                style: if is_missile {
+                                style: if is_damage_hit {
                                     CurveStyle::Missile
                                 } else {
                                     CurveStyle::Status
@@ -1034,12 +1074,12 @@ impl BattleTimeline {
                                 slot: r.target,
                                 start_t: flight_start + delay,
                                 end_t: flight_start + delay + cfg.units.buff_duration,
-                                color,
+                                color: if is_mend { COLOR_HEAL } else { color },
                             });
                         }
 
                         // Impact feedback at `impact_t`
-                        if is_missile {
+                        if is_damage_hit {
                             if !missile_targets_emitted.contains(&r.target) {
                                 missile_targets_emitted.push(r.target);
                                 let prev_shield = prev_board[r.target.0][r.target.1].status.shield;
@@ -1066,6 +1106,34 @@ impl BattleTimeline {
                                         start_t: impact_t,
                                         end_t: impact_t + cfg.units.pain_duration,
                                         color: [255, 255, 255],
+                                    });
+                                }
+                            }
+                        } else if is_mend {
+                            any_buff = true;
+                            if !heal_targets_emitted.contains(&r.target) {
+                                heal_targets_emitted.push(r.target);
+                                let amount = round.wave_heal(w_idx, r.target);
+                                if amount > 0 {
+                                    texts.push(ScheduledText {
+                                        slot: r.target,
+                                        spawn_t: impact_t,
+                                        kind: TextKind::Heal { amount },
+                                    });
+                                    punches.push(UnitStatPunch {
+                                        slot: r.target,
+                                        start_t: impact_t,
+                                        duration: 0.28,
+                                        is_hp: true,
+                                    });
+                                }
+                                if r.owner != r.target {
+                                    let delay = next_buff_delay(r.target);
+                                    buffs.push(UnitPulse {
+                                        slot: r.target,
+                                        start_t: impact_t + delay,
+                                        end_t: impact_t + delay + cfg.units.buff_duration * 0.85,
+                                        color: COLOR_HEAL,
                                     });
                                 }
                             }
@@ -1119,6 +1187,211 @@ impl BattleTimeline {
                                     color: COLOR_AMNESIA,
                                 });
                             }
+                        } else if is_charge {
+                            any_buff = true;
+                            if !charge_targets_emitted.contains(&r.target) {
+                                charge_targets_emitted.push(r.target);
+                                let boost_amount: u16 = wave
+                                    .reactions
+                                    .iter()
+                                    .filter(|other| other.target == r.target)
+                                    .filter_map(|other| match other.effect {
+                                        Effect::Charge(k) => Some(k),
+                                        _ => None,
+                                    })
+                                    .sum();
+                                let old_s = prev_board[r.target.0][r.target.1].status;
+                                let new_s = wave.after[r.target.0][r.target.1].status;
+                                let mut total_boosted = 0u16;
+                                for ((sname, old_v, scol), (_, new_v, _)) in
+                                    status_entries(old_s).into_iter().zip(status_entries(new_s))
+                                {
+                                    if old_v > 0 && boost_amount > 0 {
+                                        total_boosted += boost_amount;
+                                        texts.push(ScheduledText {
+                                            slot: r.target,
+                                            spawn_t: impact_t,
+                                            kind: TextKind::StatusDelta {
+                                                name: sname,
+                                                delta: boost_amount as i32,
+                                                total: new_v,
+                                                count: 1,
+                                                color: scol,
+                                            },
+                                        });
+                                    }
+                                }
+                                if total_boosted == 0 {
+                                    texts.push(ScheduledText {
+                                        slot: r.target,
+                                        spawn_t: impact_t,
+                                        kind: TextKind::EffectNoop {
+                                            name: "Charge",
+                                            color: COLOR_CHARGE,
+                                        },
+                                    });
+                                }
+                                if r.owner != r.target {
+                                    let delay = next_buff_delay(r.target);
+                                    buffs.push(UnitPulse {
+                                        slot: r.target,
+                                        start_t: impact_t + delay,
+                                        end_t: impact_t + delay + cfg.units.buff_duration * 0.85,
+                                        color: COLOR_CHARGE,
+                                    });
+                                }
+                            }
+                        } else if is_siphon {
+                            let drained = prev_board[r.target.0][r.target.1]
+                                .stats()
+                                .health
+                                .min(n);
+                            if drained > 0 {
+                                any_debuff = true;
+                                any_pain = true;
+                                let target_total =
+                                    wave.after[r.target.0][r.target.1].status.siphoned_out;
+                                if let Some(entry) = status_deltas.iter_mut().find(|(s, name, _, _, _, _)| {
+                                    *s == r.target && *name == "Siphoned Out"
+                                }) {
+                                    entry.2 += drained as i32;
+                                    entry.3 = target_total;
+                                    entry.4 += 1;
+                                } else {
+                                    status_deltas.push((
+                                        r.target,
+                                        "Siphoned Out",
+                                        drained as i32,
+                                        target_total,
+                                        1,
+                                        COLOR_SIPHONED_OUT,
+                                    ));
+                                }
+                                pains.push(UnitPulse {
+                                    slot: r.target,
+                                    start_t: impact_t,
+                                    end_t: impact_t + cfg.units.pain_duration,
+                                    color: [255, 255, 255],
+                                });
+                                punches.push(UnitStatPunch {
+                                    slot: r.target,
+                                    start_t: impact_t,
+                                    duration: 0.28,
+                                    is_hp: true,
+                                });
+                                if prev_board.is_alive(r.owner) {
+                                    any_buff = true;
+                                    let owner_total =
+                                        wave.after[r.owner.0][r.owner.1].status.siphon_hp;
+                                    if let Some(entry) = status_deltas.iter_mut().find(|(s, name, _, _, _, _)| {
+                                        *s == r.owner && *name == "Siphon HP"
+                                    }) {
+                                        entry.2 += drained as i32;
+                                        entry.3 = owner_total;
+                                        entry.4 += 1;
+                                    } else {
+                                        status_deltas.push((
+                                            r.owner,
+                                            "Siphon HP",
+                                            drained as i32,
+                                            owner_total,
+                                            1,
+                                            COLOR_SIPHON,
+                                        ));
+                                    }
+                                    let delay = next_buff_delay(r.owner);
+                                    buffs.push(UnitPulse {
+                                        slot: r.owner,
+                                        start_t: impact_t + delay,
+                                        end_t: impact_t + delay + cfg.units.buff_duration * 0.85,
+                                        color: COLOR_SIPHON,
+                                    });
+                                    punches.push(UnitStatPunch {
+                                        slot: r.owner,
+                                        start_t: impact_t,
+                                        duration: 0.28,
+                                        is_hp: true,
+                                    });
+                                }
+                            }
+                        } else if is_rob {
+                            if !rob_pairs_emitted.contains(&(r.owner, r.target)) {
+                                rob_pairs_emitted.push((r.owner, r.target));
+                                let rob_amount: u16 = wave
+                                    .reactions
+                                    .iter()
+                                    .filter(|other| {
+                                        other.owner == r.owner && other.target == r.target
+                                    })
+                                    .filter_map(|other| match other.effect {
+                                        Effect::Rob(k) => Some(k),
+                                        _ => None,
+                                    })
+                                    .sum();
+                                let old_t = prev_board[r.target.0][r.target.1].status;
+                                let new_t = wave.after[r.target.0][r.target.1].status;
+                                let new_o = wave.after[r.owner.0][r.owner.1].status;
+                                let mut any_stolen = false;
+                                if r.owner != r.target && rob_amount > 0 {
+                                    for (((sname, old_v, scol), (_, nt_v, _)), (_, no_v, _)) in
+                                        positive_status_entries(old_t)
+                                            .into_iter()
+                                            .zip(positive_status_entries(new_t))
+                                            .zip(positive_status_entries(new_o))
+                                    {
+                                        let stolen = old_v.min(rob_amount);
+                                        if stolen > 0 {
+                                            any_stolen = true;
+                                            texts.push(ScheduledText {
+                                                slot: r.target,
+                                                spawn_t: impact_t,
+                                                kind: TextKind::StatusDelta {
+                                                    name: sname,
+                                                    delta: -(stolen as i32),
+                                                    total: nt_v,
+                                                    count: 1,
+                                                    color: scol,
+                                                },
+                                            });
+                                            if prev_board.is_alive(r.owner) {
+                                                texts.push(ScheduledText {
+                                                    slot: r.owner,
+                                                    spawn_t: impact_t,
+                                                    kind: TextKind::StatusDelta {
+                                                        name: sname,
+                                                        delta: stolen as i32,
+                                                        total: no_v,
+                                                        count: 1,
+                                                        color: scol,
+                                                    },
+                                                });
+                                            }
+                                        }
+                                    }
+                                }
+                                if any_stolen {
+                                    any_status_remove = true;
+                                    if prev_board.is_alive(r.owner) {
+                                        any_buff = true;
+                                        let delay = next_buff_delay(r.owner);
+                                        buffs.push(UnitPulse {
+                                            slot: r.owner,
+                                            start_t: impact_t + delay,
+                                            end_t: impact_t + delay + cfg.units.buff_duration * 0.85,
+                                            color: COLOR_ROB,
+                                        });
+                                    }
+                                } else {
+                                    texts.push(ScheduledText {
+                                        slot: r.target,
+                                        spawn_t: impact_t,
+                                        kind: TextKind::EffectNoop {
+                                            name: "Rob",
+                                            color: COLOR_ROB,
+                                        },
+                                    });
+                                }
+                            }
                         } else if is_summon {
                             any_summon = true;
                             if r.owner != r.target {
@@ -1133,7 +1406,12 @@ impl BattleTimeline {
                         } else {
                             let is_positive = matches!(
                                 r.effect,
-                                Effect::Strength(_) | Effect::Vitality(_) | Effect::Shield(_)
+                                Effect::Strength(_)
+                                    | Effect::Vitality(_)
+                                    | Effect::Shield(_)
+                                    | Effect::Blessing(_)
+                                    | Effect::Growth(_)
+                                    | Effect::Thorns(_)
                             );
                             if is_positive {
                                 any_buff = true;
@@ -1148,6 +1426,10 @@ impl BattleTimeline {
                                 Effect::Decay(_) => new_st.decay,
                                 Effect::Shield(_) => new_st.shield,
                                 Effect::Expose(_) => new_st.expose,
+                                Effect::Blessing(_) => new_st.blessing,
+                                Effect::Growth(_) => new_st.growth,
+                                Effect::Thorns(_) => new_st.thorns,
+                                Effect::Petrify(_) => new_st.petrify,
                                 _ => 0,
                             };
                             if let Some(entry) = status_deltas
@@ -1169,7 +1451,13 @@ impl BattleTimeline {
                                     color,
                                 });
                             }
-                            if matches!(r.effect, Effect::Vitality(_) | Effect::Decay(_)) {
+                            if matches!(
+                                r.effect,
+                                Effect::Vitality(_)
+                                    | Effect::Decay(_)
+                                    | Effect::Blessing(_)
+                                    | Effect::Growth(_)
+                            ) {
                                 punches.push(UnitStatPunch {
                                     slot: r.target,
                                     start_t: impact_t,
@@ -1177,7 +1465,13 @@ impl BattleTimeline {
                                     is_hp: true,
                                 });
                             }
-                            if matches!(r.effect, Effect::Strength(_) | Effect::Weakness(_)) {
+                            if matches!(
+                                r.effect,
+                                Effect::Strength(_)
+                                    | Effect::Weakness(_)
+                                    | Effect::Blessing(_)
+                                    | Effect::Growth(_)
+                            ) {
                                 punches.push(UnitStatPunch {
                                     slot: r.target,
                                     start_t: impact_t,
@@ -1286,19 +1580,31 @@ impl BattleTimeline {
                                 rank,
                             });
                             let st = sum.unit.stats;
+                            let name = sum
+                                .unit
+                                .hero
+                                .as_ref()
+                                .map_or_else(|| "Summon".to_string(), |h| h.name());
+                            let sum_color = match name.as_str() {
+                                "Guardian Angel" => COLOR_SHIELD,
+                                "Treant" => COLOR_THORNS,
+                                _ => COLOR_SUMMON,
+                            };
                             texts.push(ScheduledText {
                                 slot: sum.slot,
                                 spawn_t: impact_t,
                                 kind: TextKind::Summon {
+                                    name,
                                     power: st.power,
                                     health: st.health,
+                                    color: sum_color,
                                 },
                             });
                             buffs.push(UnitPulse {
                                 slot: sum.slot,
                                 start_t: impact_t,
                                 end_t: impact_t + cfg.units.buff_duration,
-                                color: crate::director::COLOR_SUMMON,
+                                color: sum_color,
                             });
                         }
                         for side in 0..2 {
@@ -1381,7 +1687,7 @@ impl BattleTimeline {
                             if wave.after[side][slot].stats().health == 0
                                 && !dissolved[side][slot]
                                 && fatal_at[side][slot].is_some()
-                                && next_wave.is_none_or(|nw| !has_death_reaction(teams, nw, s))
+                                && next_wave.is_none_or(|nw| !has_dying_reaction(nw, s))
                             {
                                 wave_dissolves.push(s);
                             }
@@ -2498,7 +2804,7 @@ mod tests {
                 power: 2,
                 health: 5,
             },
-            vec![Trigger::AfterStrike],
+            vec![tier_one::Trigger::AfterStrike],
             vec![Target::Owner, Target::FrontAlly],
             vec![Effect::Summon {
                 power: 2,
@@ -2535,5 +2841,89 @@ mod tests {
         assert!(tl.max_counts[0] >= 7, "Left should grow to 7 units: {:?}", tl.max_counts);
         assert!(tl.total_slots[0] >= 7);
         assert!(tl.cues.iter().any(|(_, c)| *c == TimelineCue::Merge));
+    }
+
+    #[test]
+    fn tier2_effects_emit_heal_summon_thorns_and_pass_all_invariants() {
+        use crate::duel::{Creature, Unit};
+        use crate::fusion::FusedUnit;
+        use crate::tier_one::{Target, Trigger};
+
+        let spore = FusedUnit::custom(
+            "Spore",
+            Creature { power: 1, health: 1 },
+            vec![Trigger::Death],
+            vec![Target::Owner],
+            vec![Effect::SummonTreant(3)],
+        );
+        let pathologist = FusedUnit::custom(
+            "Pathologist",
+            Creature { power: 2, health: 5 },
+            vec![Trigger::AllyDeath],
+            vec![Target::AllAllies],
+            vec![Effect::Mend(0)],
+        );
+        let victim = FusedUnit::custom(
+            "Victim",
+            Creature { power: 1, health: 1 },
+            vec![Trigger::Death],
+            vec![Target::Owner],
+            vec![Effect::SummonGuardianAngel(1)],
+        );
+        let hand = FusedUnit::custom(
+            "Hand",
+            Creature { power: 2, health: 5 },
+            vec![Trigger::AfterStrike],
+            vec![Target::TriggerTarget],
+            vec![Effect::Petrify(1)],
+        );
+        let leech = FusedUnit::custom(
+            "Leech",
+            Creature { power: 2, health: 4 },
+            vec![Trigger::DamageDealt],
+            vec![Target::TriggerTarget],
+            vec![Effect::Siphon(2)],
+        );
+        let teams: Teams = [
+            vec![
+                Unit::from_fused(0, spore),
+                Unit::from_fused(1, pathologist),
+                Unit::from_fused(2, victim),
+            ],
+            vec![
+                Unit::from_fused(0, hand),
+                Unit::from_fused(1, leech),
+            ],
+        ];
+        let counts = [3, 2];
+        let rounds = simulate(&teams, counts, 0);
+        let tl = BattleTimeline::compile(
+            &teams,
+            counts,
+            &rounds,
+            StrikeSpec::default(),
+            BattleConfig::default(),
+        );
+        let errs = tl.check_invariants(&rounds);
+        assert!(errs.is_empty(), "tier2 timeline invariants failed: {errs:#?}");
+        assert!(
+            tl.texts
+                .iter()
+                .any(|t| matches!(t.kind, TextKind::Summon { ref name, .. } if name == "Treant")),
+            "expected Treant summon label"
+        );
+        assert!(
+            tl.texts
+                .iter()
+                .any(|t| matches!(t.kind, TextKind::Heal { amount } if amount > 0)),
+            "expected Mend heal label"
+        );
+        assert!(
+            tl.texts.iter().any(|t| matches!(
+                t.kind,
+                TextKind::UseAbility { ref name, .. } if name.contains("Thorns")
+            )),
+            "expected Treant Thorns retaliation cast label"
+        );
     }
 }
