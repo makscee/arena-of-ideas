@@ -1,0 +1,5634 @@
+{
+  "version": 1,
+  "source_revision": "aaa319acf7fc1eed930d97959b9982d439a948b6",
+  "source_label": "Arena 1.8.2 (2024-11-11)",
+  "global_settings": {
+    "season": 2,
+    "team_slots": 5,
+    "lives_initial": 4,
+    "fatigue_start": 20,
+    "summon_limit": 30
+  },
+  "summary": {
+    "total_heroes": 101,
+    "total_houses": 17,
+    "bucket_a": 23,
+    "bucket_b": 17,
+    "bucket_c": 61,
+    "portable_total": 40,
+    "approved_tier1": 9,
+    "new_targets_for_slice_5": 6,
+    "new_effects_for_slice_5": 10,
+    "conflict_category_counts": {
+      "ability_coupled_trigger": 2,
+      "conditional_covering_trigger": 1,
+      "covering_trigger:any_death": 1,
+      "custom_effect:dynamic_unit_count_scaling": 1,
+      "custom_effect:global_ability_modifier": 4,
+      "custom_effect:raw_damage": 2,
+      "custom_effect:repeat_summon": 1,
+      "custom_effect:single_status_manipulation": 2,
+      "custom_effect:stateful_counter": 1,
+      "deferred_mechanic:doom": 2,
+      "deferred_mechanic:full_copy": 3,
+      "deferred_mechanic:plague": 5,
+      "deferred_mechanic:ritual": 2,
+      "empty_target_slot": 9,
+      "forbidden_trigger:battle_start": 27,
+      "forbidden_trigger:once_after_timer": 2,
+      "forbidden_trigger:periodic_timer": 5,
+      "forbidden_trigger:turn_end": 13,
+      "internal_target_picking:betray": 3,
+      "internal_target_picking:repeat_random": 1,
+      "multi_effect_slot": 2,
+      "multi_selector_slot": 1,
+      "status_coupled_selector": 9
+    }
+  },
+  "houses": [
+    {
+      "name": "Alchemists",
+      "file": "assets/ron/houses/alchemists.house.ron",
+      "color": "#FFAB00",
+      "statuses": [
+        {
+          "name": "Petrify",
+          "description": "Next damage taken will deal half of remaining HP as damage, then consume 1 charge",
+          "polarity": -1,
+          "trigger_raw": "Fire(triggers=[(AfterIncomingDamage, None)], effects=[(WithVar(Charges, I(-1), ChangeStatus('Petrify')), None), (WithVar(Value, Mul(Sub(Context(Hp), Context(Dmg)), F(0.5)), Damage), None)])"
+        }
+      ],
+      "abilities": [
+        {
+          "name": "Petrify",
+          "description": "Next damage taken will deal half of remaining HP as damage, then consume 1 charge",
+          "effect_raw": "List([Vfx('apply_status'), ChangeStatus('Petrify')])"
+        }
+      ],
+      "summons": []
+    },
+    {
+      "name": "Death Knights",
+      "file": "assets/ron/houses/death knights.house.ron",
+      "color": "#658D1B",
+      "statuses": [
+        {
+          "name": "Plague",
+          "description": "Take {Charges} DMG every turn, [Summon Skeleton] after death",
+          "polarity": -1,
+          "trigger_raw": "List([Fire(triggers=[(TurnEnd, None)], effects=[(WithTarget(Owner, WithOwner(Status, WithVar(Value, Context(Charges), Damage))), None)]), Fire(triggers=[(BeforeDeath, None)], effects=[(UseAbility('Summon Skeleton', 0), None)])])"
+        },
+        {
+          "name": "Decay",
+          "description": "-{Charges} HP",
+          "polarity": -1,
+          "trigger_raw": "Change(trigger=Var(Hp), expr=Sub(Zero, Context(Charges)))"
+        }
+      ],
+      "abilities": [
+        {
+          "name": "Plague",
+          "description": "Target takes {1} DMG every turn, [Summon Skeleton] after death",
+          "effect_raw": "List([Vfx('apply_status'), ChangeStatus('Plague')])"
+        },
+        {
+          "name": "Summon Skeleton",
+          "description": "Summon unfriendly 1/4 unit{M1| that applies [Plague] on damage dealt}",
+          "effect_raw": "WithVar(Faction, OppositeFaction, Summon('Skeleton', None))"
+        },
+        {
+          "name": "Decay",
+          "description": "Give -{1} HP",
+          "effect_raw": "List([Vfx('apply_status'), ChangeStatus('Decay')])"
+        }
+      ],
+      "summons": [
+        {
+          "name": "Skeleton",
+          "power_2024": 1,
+          "health_2024": 4,
+          "houses": [
+            "Death Knights"
+          ],
+          "trigger_raw": "Fire(triggers=[(AfterDamageDealt, None)], targets=[(Target, None)], effects=[(If(AbilityContext('Summon Skeleton', M1), UseAbility('Plague', 0), Noop), None)])"
+        }
+      ]
+    },
+    {
+      "name": "Default",
+      "file": "assets/ron/houses/default.house.ron",
+      "color": "#6F6F6F",
+      "statuses": [],
+      "abilities": [],
+      "summons": []
+    },
+    {
+      "name": "Dragons",
+      "file": "assets/ron/houses/dragons.house.ron",
+      "color": "#DC4405",
+      "statuses": [
+        {
+          "name": "Growth",
+          "description": "+{Charges}/+{Charges}",
+          "polarity": 1,
+          "trigger_raw": "List([Change(trigger=Var(Hp), expr=Context(Charges)), Change(trigger=Var(Pwr), expr=Context(Charges))])"
+        }
+      ],
+      "abilities": [
+        {
+          "name": "Grow",
+          "description": "Give +{1}/+{1}",
+          "effect_raw": "List([Vfx('apply_status'), ChangeStatus('Growth')])"
+        }
+      ],
+      "summons": []
+    },
+    {
+      "name": "Druids",
+      "file": "assets/ron/houses/druids.house.ron",
+      "color": "#EF6C00",
+      "statuses": [
+        {
+          "name": "Thorns",
+          "description": "Deal {Charges} DMG to attacker",
+          "polarity": 1,
+          "trigger_raw": "Fire(triggers=[(AfterDamageTaken, None)], targets=[(OwnerStateLast(LastAttacker), None)], effects=[(WithVar(Value, Context(Charges), Damage), None)])"
+        }
+      ],
+      "abilities": [
+        {
+          "name": "Thorns",
+          "description": "Deal {1} DMG to attacker",
+          "effect_raw": "List([Vfx('apply_status'), ChangeStatus('Thorns')])"
+        },
+        {
+          "name": "Summon Treant",
+          "description": "Summon 0/3 unit with [Thorns] ({3})",
+          "effect_raw": "Summon('Treant', WithOwner(Target, WithVar(Charges, I(3), ChangeStatus('Thorns'))))"
+        }
+      ],
+      "summons": [
+        {
+          "name": "Treant",
+          "power_2024": 0,
+          "health_2024": 3,
+          "houses": [
+            "Druids"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Holy",
+      "file": "assets/ron/houses/holy.house.ron",
+      "color": "#FFF176",
+      "statuses": [
+        {
+          "name": "Blessing",
+          "description": "+{Charges}/+{Charges}",
+          "polarity": 1,
+          "trigger_raw": "List([Change(trigger=Var(Hp), expr=Context(Charges)), Change(trigger=Var(Pwr), expr=Context(Charges))])"
+        }
+      ],
+      "abilities": [
+        {
+          "name": "Blessing",
+          "description": "Give +{1}/+{1}",
+          "effect_raw": "List([Vfx('apply_status'), ChangeStatus('Blessing')])"
+        }
+      ],
+      "summons": []
+    },
+    {
+      "name": "Mages",
+      "file": "assets/ron/houses/mages.house.ron",
+      "color": "#1E88E5",
+      "statuses": [],
+      "abilities": [
+        {
+          "name": "Magic Missile",
+          "description": "Deal {Damage} DMG",
+          "effect_raw": "List([WithVar(Value, Sum(AbilityContext('Magic Missile', Damage), Sub(Context(Charges), I(1))), Damage), Vfx('magic_missile')])"
+        }
+      ],
+      "summons": []
+    },
+    {
+      "name": "Medics",
+      "file": "assets/ron/houses/medics.house.ron",
+      "color": "#42A5F5",
+      "statuses": [
+        {
+          "name": "Vitality",
+          "description": "+{Charges} HP",
+          "polarity": 1,
+          "trigger_raw": "Change(trigger=Var(Hp), expr=Context(Charges))"
+        }
+      ],
+      "abilities": [
+        {
+          "name": "Vitality",
+          "description": "Give +{1} HP",
+          "effect_raw": "List([Vfx('apply_status'), ChangeStatus('Vitality')])"
+        },
+        {
+          "name": "Mend",
+          "description": "Heal {Pwr} amount of damage",
+          "effect_raw": "WithVar(Value, Sum(Context(Pwr), Sub(Context(Charges), I(1))), Heal)"
+        }
+      ],
+      "summons": []
+    },
+    {
+      "name": "Meta",
+      "file": "assets/ron/houses/meta.house.ron",
+      "color": "#EA80FC",
+      "statuses": [],
+      "abilities": [
+        {
+          "name": "Amnesia",
+          "description": "Reduce all statuses, limit max {Charges}",
+          "effect_raw": "List([ClearAllStatuses, Vfx('apply_status')])"
+        },
+        {
+          "name": "Betray",
+          "description": "Deal PWR DMG to adjacent allies",
+          "effect_raw": "List([Vfx('apply_status'), List([Text(S('Betray')), WithOwner(Target, WithTarget(AdjacentUnits, Damage))])])"
+        }
+      ],
+      "summons": []
+    },
+    {
+      "name": "Paladins",
+      "file": "assets/ron/houses/paladins.house.ron",
+      "color": "#F06292",
+      "statuses": [
+        {
+          "name": "Shield",
+          "description": "Absorb {Charges} DMG",
+          "polarity": 1,
+          "trigger_raw": "List([Change(trigger=IncomingDamage, expr=Sub(I(0), Min(Context(Charges), Context(Value)))), Fire(triggers=[(AfterIncomingDamage, None)], effects=[(If(GreaterThen(Context(Value), I(0)), WithVar(Charges, Sub(I(0), Min(Context(Value), Context(Charges))), ChangeStatus('Shield')), Noop), None)])])"
+        }
+      ],
+      "abilities": [
+        {
+          "name": "Shield",
+          "description": "Absorb {1} DMG",
+          "effect_raw": "List([Vfx('apply_status'), ChangeStatus('Shield')])"
+        },
+        {
+          "name": "Summon Guardian Angel",
+          "description": "Summon 10/1 with [Shield] ({1})",
+          "effect_raw": "Summon('Guardian Angel', ChangeStatus('Shield'))"
+        }
+      ],
+      "summons": [
+        {
+          "name": "Guardian Angel",
+          "power_2024": 10,
+          "health_2024": 1,
+          "houses": [
+            "Paladins"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Robots",
+      "file": "assets/ron/houses/robots.house.ron",
+      "color": "#00B08B",
+      "statuses": [],
+      "abilities": [
+        {
+          "name": "Charge",
+          "description": "Increase all status charges by {1}",
+          "effect_raw": "List([Vfx('apply_status'), ChangeAllStatuses])"
+        }
+      ],
+      "summons": []
+    },
+    {
+      "name": "Rogues",
+      "file": "assets/ron/houses/rogues.house.ron",
+      "color": "#FFD600",
+      "statuses": [
+        {
+          "name": "Expose",
+          "description": "Damage taken +{Charges}",
+          "polarity": -1,
+          "trigger_raw": "Change(trigger=IncomingDamage, expr=Context(Charges))"
+        }
+      ],
+      "abilities": [
+        {
+          "name": "Expose",
+          "description": "Increase taken damage by {1}",
+          "effect_raw": "List([Vfx('apply_status'), ChangeStatus('Expose')])"
+        },
+        {
+          "name": "Rob",
+          "description": "Steal all positive statuses, limit max {Charges}",
+          "effect_raw": "List([WithVar(Polarity, I(1), StealAllStatuses), Vfx('apply_status')])"
+        }
+      ],
+      "summons": []
+    },
+    {
+      "name": "Shifters",
+      "file": "assets/ron/houses/shifters.house.ron",
+      "color": "#F5F5F5",
+      "statuses": [],
+      "abilities": [
+        {
+          "name": "Full Copy",
+          "description": "Copy all target vars, statuses and triggers",
+          "effect_raw": "List([FullCopy, Vfx('apply_status')])"
+        }
+      ],
+      "summons": []
+    },
+    {
+      "name": "Vampires",
+      "file": "assets/ron/houses/vampires.house.ron",
+      "color": "#BA002F",
+      "statuses": [
+        {
+          "name": "Siphoned Out",
+          "description": "-{Charges} HP",
+          "polarity": -1,
+          "trigger_raw": "Change(trigger=Var(Hp), expr=Sub(I(0), Context(Charges)))"
+        },
+        {
+          "name": "Siphon HP",
+          "description": "+{Charges} Hp",
+          "polarity": 1,
+          "trigger_raw": "Change(trigger=Var(Hp), expr=Context(Charges))"
+        },
+        {
+          "name": "Siphon PWR",
+          "description": "+{Charges} Pwr",
+          "polarity": 1,
+          "trigger_raw": "Change(trigger=Var(Pwr), expr=Context(Charges))"
+        }
+      ],
+      "abilities": [
+        {
+          "name": "Siphon",
+          "description": "Drain {1} HP from target{M1|, gain +1 PWR for each}",
+          "effect_raw": "List([Vfx('apply_status'), WithVar(Charges, Min(TargetState(Hp), Context(Charges)), List([ChangeStatus('Siphoned Out'), WithTarget(Owner, ChangeStatus('Siphon HP')), If(AbilityContext('Siphon', M1), WithTarget(Owner, ChangeStatus('Siphon PWR')), Noop)]))])"
+        }
+      ],
+      "summons": []
+    },
+    {
+      "name": "Warlocks",
+      "file": "assets/ron/houses/warlocks.house.ron",
+      "color": "#7B1FA2",
+      "statuses": [
+        {
+          "name": "Doom",
+          "description": "Die in {Charges} turns then summon Doomguard",
+          "polarity": 0,
+          "trigger_raw": "Fire(triggers=[(TurnEnd, None)], effects=[(If(Equals(StatusCharges('Doom'), I(1)), List([WithTarget(Owner, Kill), WithVar(Faction, StatusStateLast('Doom', Faction), Summon('Doomguard', None))]), Noop), None), (WithVar(Charges, I(-1), WithTarget(Owner, ChangeStatus('Doom'))), None)])"
+        }
+      ],
+      "abilities": [
+        {
+          "name": "Doom",
+          "description": "Kill target in 5 turns then summon allied [Doomguard]",
+          "effect_raw": "List([WithVar(Charges, I(5), List([Vfx('apply_status'), ChangeStatus('Doom')])), StatusSetVar(Target, 'Doom', Faction, Context(Faction))])"
+        },
+        {
+          "name": "Ritual",
+          "description": "Kill self and target, summon enemy [Doomguard]",
+          "effect_raw": "If(GreaterThen(Context(Hp), Context(Dmg)), List([WithTarget(Owner, Kill), Kill, WithVar(Faction, TargetState(Faction), Summon('Doomguard', None))]), Noop)"
+        }
+      ],
+      "summons": [
+        {
+          "name": "Doomguard",
+          "power_2024": 10,
+          "health_2024": 10,
+          "houses": [
+            "Warlocks"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Warriors",
+      "file": "assets/ron/houses/warriors.house.ron",
+      "color": "#B86125",
+      "statuses": [
+        {
+          "name": "Strength",
+          "description": "+{Charges} Pwr",
+          "polarity": 1,
+          "trigger_raw": "Change(trigger=Var(Pwr), expr=Context(Charges))"
+        }
+      ],
+      "abilities": [
+        {
+          "name": "Strength",
+          "description": "Give +{1} Pwr",
+          "effect_raw": "List([Vfx('apply_status'), ChangeStatus('Strength')])"
+        }
+      ],
+      "summons": []
+    },
+    {
+      "name": "Witches",
+      "file": "assets/ron/houses/witches.house.ron",
+      "color": "#673AB7",
+      "statuses": [
+        {
+          "name": "Weakness",
+          "description": "-{Charges} PWR",
+          "polarity": -1,
+          "trigger_raw": "Change(trigger=Var(Pwr), expr=Sub(I(0), Context(Charges)))"
+        }
+      ],
+      "abilities": [
+        {
+          "name": "Weakness",
+          "description": "-{1} PWR",
+          "effect_raw": "List([Vfx('apply_status'), ChangeStatus('Weakness')])"
+        }
+      ],
+      "summons": []
+    }
+  ],
+  "required_components": {
+    "triggers": [
+      {
+        "name": "AfterStrike",
+        "display": "After Strike",
+        "tier_min": 1,
+        "in_engine": true,
+        "notes": "Requires survival; only strike trigger in rebuild (DESIGN.md).",
+        "hero_count": 12,
+        "heroes": [
+          "Fighter",
+          "Fodder",
+          "Folla",
+          "Hand",
+          "Hypnotist",
+          "Pleader",
+          "Rose",
+          "Rot",
+          "Sensor",
+          "Taser",
+          "Trickster",
+          "Vixen"
+        ]
+      },
+      {
+        "name": "Death",
+        "display": "Death",
+        "tier_min": 1,
+        "in_engine": true,
+        "notes": "Owner dies (2024 name: BeforeDeath).",
+        "hero_count": 6,
+        "heroes": [
+          "Cursed",
+          "Hag",
+          "Mentalist",
+          "Ruin",
+          "Spore",
+          "Victim"
+        ]
+      },
+      {
+        "name": "AllyDeath",
+        "display": "Ally Death",
+        "tier_min": 1,
+        "in_engine": true,
+        "notes": "Another allied unit dies; TriggerTarget=fallen ally, Caster=killer.",
+        "hero_count": 11,
+        "heroes": [
+          "Alchemic_Bat",
+          "Apostate",
+          "Bat",
+          "Caster",
+          "Morbid",
+          "Pathologist",
+          "Redirector",
+          "Rogue_Bat",
+          "Sanctifier",
+          "Syren",
+          "Whistleblower"
+        ]
+      },
+      {
+        "name": "EnemyDeath",
+        "display": "Enemy Death",
+        "tier_min": 1,
+        "in_engine": true,
+        "notes": "An enemy unit dies; TriggerTarget=fallen enemy, Caster=killer (Prepper).",
+        "hero_count": 1,
+        "heroes": [
+          "Prepper"
+        ]
+      },
+      {
+        "name": "AllySummon",
+        "display": "Ally Summon",
+        "tier_min": 2,
+        "in_engine": true,
+        "notes": "An allied unit is summoned; TriggerTarget=summoned ally, Caster=summoner.",
+        "hero_count": 5,
+        "heroes": [
+          "Almsgiver",
+          "Coach",
+          "Custodian",
+          "Director",
+          "Pediatrician"
+        ]
+      },
+      {
+        "name": "EnemySummon",
+        "display": "Enemy Summon",
+        "tier_min": 2,
+        "in_engine": true,
+        "notes": "An enemy unit is summoned; TriggerTarget=summoned enemy, Caster=summoner.",
+        "hero_count": 2,
+        "heroes": [
+          "Gaffer",
+          "Ganger"
+        ]
+      },
+      {
+        "name": "DamageReceived",
+        "display": "Damage Received",
+        "tier_min": 2,
+        "in_engine": true,
+        "notes": "Owner takes >0 damage (2024: AfterDamageTaken); used by Thorns status. No Bucket A+B hero uses it directly yet (Virus is blocked only by Plague).",
+        "hero_count": 0,
+        "heroes": []
+      },
+      {
+        "name": "DamageDealt",
+        "display": "Damage Dealt",
+        "tier_min": 2,
+        "in_engine": true,
+        "notes": "Owner deals >0 damage (2024: AfterDamageDealt); TriggerTarget=victim, Caster=Self.",
+        "hero_count": 1,
+        "heroes": [
+          "Leech"
+        ]
+      },
+      {
+        "name": "StatusReceived",
+        "display": "Status Received (Debuff)",
+        "tier_min": 2,
+        "in_engine": true,
+        "notes": "In 2024 all 3 StatusReceived heroes used StatusReceived(None, Some(-1)) (negative polarity / debuff only). Slice 5 must filter to negative-polarity statuses (or avoid self/ally buff triggers) so Absolver cannot self-loop and Passer never shoots buffing allies.",
+        "hero_count": 2,
+        "heroes": [
+          "Absolver",
+          "Passer"
+        ]
+      }
+    ],
+    "targets": [
+      {
+        "name": "Owner",
+        "display": "Self",
+        "tier_min": 1,
+        "in_engine": true,
+        "multi_target": false,
+        "stat_based": false,
+        "notes": "The reacting unit itself (or its dying slot for Death replacement summons).",
+        "hero_count": 9,
+        "heroes": [
+          "Absolver",
+          "Fighter",
+          "Folla",
+          "Pleader",
+          "Prepper",
+          "Rose",
+          "Spore",
+          "Taser",
+          "Victim"
+        ]
+      },
+      {
+        "name": "TriggerTarget",
+        "display": "Trigger Target",
+        "tier_min": 1,
+        "in_engine": true,
+        "multi_target": false,
+        "stat_based": false,
+        "notes": "Contextual unit the triggering event happened to (DESIGN.md table).",
+        "hero_count": 10,
+        "heroes": [
+          "Almsgiver",
+          "Coach",
+          "Custodian",
+          "Gaffer",
+          "Hand",
+          "Hypnotist",
+          "Leech",
+          "Pediatrician",
+          "Sensor",
+          "Trickster"
+        ]
+      },
+      {
+        "name": "Caster",
+        "display": "Caster",
+        "tier_min": 1,
+        "in_engine": true,
+        "multi_target": false,
+        "stat_based": false,
+        "notes": "Contextual unit that caused the triggering event (killer, summoner, attacker, status source).",
+        "hero_count": 10,
+        "heroes": [
+          "Alchemic_Bat",
+          "Bat",
+          "Caster",
+          "Cursed",
+          "Ganger",
+          "Morbid",
+          "Passer",
+          "Redirector",
+          "Rogue_Bat",
+          "Whistleblower"
+        ]
+      },
+      {
+        "name": "FrontAlly",
+        "display": "Front Ally",
+        "tier_min": 1,
+        "in_engine": true,
+        "multi_target": false,
+        "stat_based": false,
+        "notes": "First living ally in lineup order (skips dead units, DESIGN.md games#113).",
+        "hero_count": 1,
+        "heroes": [
+          "Apostate"
+        ]
+      },
+      {
+        "name": "FrontEnemy",
+        "display": "Front Enemy",
+        "tier_min": 1,
+        "in_engine": true,
+        "multi_target": false,
+        "stat_based": false,
+        "notes": "First living enemy in lineup order (skips dead units, DESIGN.md games#113).",
+        "hero_count": 1,
+        "heroes": [
+          "Syren"
+        ]
+      },
+      {
+        "name": "RandomEnemy",
+        "display": "Random Enemy",
+        "tier_min": 1,
+        "in_engine": true,
+        "multi_target": false,
+        "stat_based": false,
+        "notes": "One living enemy chosen uniformly via battle RNG.",
+        "hero_count": 2,
+        "heroes": [
+          "Director",
+          "Rot"
+        ]
+      },
+      {
+        "name": "RandomAlly",
+        "display": "Random Ally",
+        "tier_min": 2,
+        "in_engine": false,
+        "multi_target": false,
+        "stat_based": false,
+        "notes": "One living ally (including Self, matching 2024 RandomUnit(AllAllyUnits)) chosen via battle RNG.",
+        "hero_count": 1,
+        "heroes": [
+          "Fodder"
+        ]
+      },
+      {
+        "name": "TwoRandomEnemies",
+        "display": "2 Random Enemies",
+        "tier_min": 2,
+        "in_engine": false,
+        "multi_target": true,
+        "stat_based": false,
+        "notes": "Up to 2 distinct living enemies chosen via battle RNG (2024 RandomUnitSubset(2, AllEnemyUnits), Vixen).",
+        "hero_count": 1,
+        "heroes": [
+          "Vixen"
+        ]
+      },
+      {
+        "name": "AdjacentAllies",
+        "display": "Adjacent Allies",
+        "tier_min": 2,
+        "in_engine": false,
+        "multi_target": true,
+        "stat_based": false,
+        "notes": "Immediate living neighbors on either side of owner in the living lineup (skips dead units, DESIGN.md games#113, Sanctifier).",
+        "hero_count": 1,
+        "heroes": [
+          "Sanctifier"
+        ]
+      },
+      {
+        "name": "AllAllies",
+        "display": "All Allies",
+        "tier_min": 2,
+        "in_engine": false,
+        "multi_target": true,
+        "stat_based": false,
+        "notes": "All living allied units including Self (2024 AllAllyUnits, Pathologist).",
+        "hero_count": 1,
+        "heroes": [
+          "Pathologist"
+        ]
+      },
+      {
+        "name": "AllEnemies",
+        "display": "All Enemies",
+        "tier_min": 2,
+        "in_engine": false,
+        "multi_target": true,
+        "stat_based": false,
+        "notes": "All living enemy units (2024 AllEnemyUnits, Hag, Ruin).",
+        "hero_count": 2,
+        "heroes": [
+          "Hag",
+          "Ruin"
+        ]
+      },
+      {
+        "name": "AllUnits",
+        "display": "All Units",
+        "tier_min": 2,
+        "in_engine": false,
+        "multi_target": true,
+        "stat_based": false,
+        "notes": "All living units on both teams (2024 AllUnits, Mentalist).",
+        "hero_count": 1,
+        "heroes": [
+          "Mentalist"
+        ]
+      }
+    ],
+    "effects": [
+      {
+        "name": "Strength",
+        "house": "Warriors",
+        "kind": "status",
+        "polarity": 1,
+        "tier_min": 1,
+        "in_engine": true,
+        "description": "+{n} PWR status.",
+        "hero_count": 3,
+        "heroes": [
+          "Coach",
+          "Fighter",
+          "Fodder"
+        ]
+      },
+      {
+        "name": "Vitality",
+        "house": "Medics",
+        "kind": "status",
+        "polarity": 1,
+        "tier_min": 1,
+        "in_engine": true,
+        "description": "+{n} HP status.",
+        "hero_count": 2,
+        "heroes": [
+          "Pediatrician",
+          "Prepper"
+        ]
+      },
+      {
+        "name": "Weakness",
+        "house": "Witches",
+        "kind": "status",
+        "polarity": -1,
+        "tier_min": 1,
+        "in_engine": true,
+        "description": "-{n} PWR status.",
+        "hero_count": 4,
+        "heroes": [
+          "Cursed",
+          "Hag",
+          "Syren",
+          "Vixen"
+        ]
+      },
+      {
+        "name": "Expose",
+        "house": "Rogues",
+        "kind": "status",
+        "polarity": -1,
+        "tier_min": 1,
+        "in_engine": true,
+        "description": "+{n} incoming damage per hit status.",
+        "hero_count": 2,
+        "heroes": [
+          "Sensor",
+          "Whistleblower"
+        ]
+      },
+      {
+        "name": "Amnesia",
+        "house": "Meta",
+        "kind": "instant",
+        "polarity": 0,
+        "tier_min": 1,
+        "in_engine": true,
+        "description": "Reduce every active status on target (positive and negative) by up to {n} charges.",
+        "hero_count": 3,
+        "heroes": [
+          "Hypnotist",
+          "Mentalist",
+          "Redirector"
+        ]
+      },
+      {
+        "name": "Decay",
+        "house": "Death Knights",
+        "kind": "status",
+        "polarity": -1,
+        "tier_min": 1,
+        "in_engine": true,
+        "description": "-{n} HP status.",
+        "hero_count": 3,
+        "heroes": [
+          "Morbid",
+          "Rot",
+          "Ruin"
+        ]
+      },
+      {
+        "name": "MagicMissile",
+        "house": "Mages",
+        "kind": "damage",
+        "polarity": 0,
+        "tier_min": 1,
+        "in_engine": true,
+        "description": "Deal {n} direct damage to target.",
+        "hero_count": 5,
+        "heroes": [
+          "Caster",
+          "Director",
+          "Gaffer",
+          "Ganger",
+          "Passer"
+        ]
+      },
+      {
+        "name": "Shield",
+        "house": "Paladins",
+        "kind": "status",
+        "polarity": 1,
+        "tier_min": 1,
+        "in_engine": true,
+        "description": "Absorb up to {n} incoming damage (consumed as absorbed).",
+        "hero_count": 2,
+        "heroes": [
+          "Apostate",
+          "Custodian"
+        ]
+      },
+      {
+        "name": "Blessing",
+        "house": "Holy",
+        "kind": "status",
+        "polarity": 1,
+        "tier_min": 2,
+        "in_engine": false,
+        "description": "+{n} PWR and +{n} HP as a single positive status (DESIGN.md games#117).",
+        "hero_count": 4,
+        "heroes": [
+          "Absolver",
+          "Almsgiver",
+          "Pleader",
+          "Sanctifier"
+        ]
+      },
+      {
+        "name": "Growth",
+        "house": "Dragons",
+        "kind": "status",
+        "polarity": 1,
+        "tier_min": 2,
+        "in_engine": false,
+        "description": "+{n} PWR and +{n} HP Dragons status (same stat delta as Blessing with distinct status identity).",
+        "hero_count": 1,
+        "heroes": [
+          "Folla"
+        ]
+      },
+      {
+        "name": "Thorns",
+        "house": "Druids",
+        "kind": "status",
+        "polarity": 1,
+        "tier_min": 2,
+        "in_engine": false,
+        "description": "Positive status: when taking >0 damage, deal {charges} damage back to the attacker.",
+        "hero_count": 1,
+        "heroes": [
+          "Rose"
+        ]
+      },
+      {
+        "name": "Petrify",
+        "house": "Alchemists",
+        "kind": "status",
+        "polarity": -1,
+        "tier_min": 2,
+        "in_engine": false,
+        "description": "Negative status: on next incoming damage, deal floor(remaining_hp / 2) bonus damage and consume 1 charge.",
+        "hero_count": 2,
+        "heroes": [
+          "Alchemic_Bat",
+          "Hand"
+        ]
+      },
+      {
+        "name": "Mend",
+        "house": "Medics",
+        "kind": "heal",
+        "polarity": 0,
+        "tier_min": 2,
+        "in_engine": false,
+        "description": "Heal target for owner's current PWR + {bonus} missing HP (clamped to max HP; 2024 bonus = charges - 1).",
+        "hero_count": 1,
+        "heroes": [
+          "Pathologist"
+        ]
+      },
+      {
+        "name": "Siphon",
+        "house": "Vampires",
+        "kind": "drain",
+        "polarity": -1,
+        "tier_min": 2,
+        "in_engine": false,
+        "description": "Drain k = min(target.hp, {n}) HP from target (-k HP negative status 'Siphoned Out') and grant +k HP positive status ('Siphon HP') to owner.",
+        "hero_count": 2,
+        "heroes": [
+          "Bat",
+          "Leech"
+        ]
+      },
+      {
+        "name": "Charge",
+        "house": "Robots",
+        "kind": "instant",
+        "polarity": 0,
+        "tier_min": 2,
+        "in_engine": false,
+        "description": "Increase every active status on target by +{n} charges (mirror of Amnesia, snapshot-based).",
+        "hero_count": 1,
+        "heroes": [
+          "Taser"
+        ]
+      },
+      {
+        "name": "Rob",
+        "house": "Rogues",
+        "kind": "steal",
+        "polarity": 0,
+        "tier_min": 2,
+        "in_engine": false,
+        "description": "Steal up to {n} charges of every positive-polarity status from target onto owner (snapshot-based).",
+        "hero_count": 2,
+        "heroes": [
+          "Rogue_Bat",
+          "Trickster"
+        ]
+      },
+      {
+        "name": "SummonGuardianAngel",
+        "house": "Paladins",
+        "kind": "summon",
+        "polarity": 0,
+        "tier_min": 2,
+        "in_engine": false,
+        "description": "Summon Guardian Angel (2024 base 10/1 with Shield 1) in front of living target or at dying target's slot on target's side (DESIGN.md Summons).",
+        "hero_count": 1,
+        "heroes": [
+          "Victim"
+        ]
+      },
+      {
+        "name": "SummonTreant",
+        "house": "Druids",
+        "kind": "summon",
+        "polarity": 0,
+        "tier_min": 2,
+        "in_engine": false,
+        "description": "Summon Treant (2024 base 0/3 with Thorns 3) in front of living target or at dying target's slot on target's side (DESIGN.md Summons).",
+        "hero_count": 1,
+        "heroes": [
+          "Spore"
+        ]
+      }
+    ],
+    "summon_templates": [
+      {
+        "name": "Guardian Angel",
+        "house": "Paladins",
+        "power_2024": 10,
+        "health_2024": 1,
+        "initial_status": {
+          "name": "Shield",
+          "charges": 1
+        },
+        "summoned_by": [
+          "Victim"
+        ],
+        "source_file": "assets/ron/houses/paladins.house.ron"
+      },
+      {
+        "name": "Treant",
+        "house": "Druids",
+        "power_2024": 0,
+        "health_2024": 3,
+        "initial_status": {
+          "name": "Thorns",
+          "charges": 3
+        },
+        "summoned_by": [
+          "Spore"
+        ],
+        "source_file": "assets/ron/houses/druids.house.ron"
+      }
+    ],
+    "bucket_c_deferred_selectors": [
+      {
+        "name": "LastAlly",
+        "raw_2024": "MaxUnit(Context(Slot), AllAllyUnits)",
+        "tier_min": 2,
+        "heroes": [
+          "Booster"
+        ],
+        "why_deferred": "Only appears on TurnEnd hero Booster in 2024."
+      },
+      {
+        "name": "LastEnemy",
+        "raw_2024": "MaxUnit(Context(Slot), AllEnemyUnits)",
+        "tier_min": 2,
+        "heroes": [
+          "Harbinger"
+        ],
+        "why_deferred": "Only appears on OnceAfter + Doom hero Harbinger in 2024."
+      },
+      {
+        "name": "HighestHpEnemy",
+        "raw_2024": "MaxUnit(OwnerState(Hp), AllEnemyUnits)",
+        "tier_min": 2,
+        "heroes": [
+          "Trimmer"
+        ],
+        "why_deferred": "Only appears on BattleStart hero Trimmer in 2024 (stat-based selector example in DESIGN.md games#115)."
+      },
+      {
+        "name": "HighestPwrEnemy",
+        "raw_2024": "MaxUnit(OwnerState(Pwr), AllEnemyUnits)",
+        "tier_min": 2,
+        "heroes": [
+          "Balancer"
+        ],
+        "why_deferred": "Only appears on BattleStart hero Balancer in 2024 (note: 2024 display label had typo 'enemy with max {Hp}' while code used OwnerState(Pwr))."
+      },
+      {
+        "name": "AllOtherUnits",
+        "raw_2024": "AllOtherUnits",
+        "tier_min": 2,
+        "heroes": [
+          "Lilith"
+        ],
+        "why_deferred": "Only appears on BattleStart hero Lilith in 2024."
+      },
+      {
+        "name": "RandomAdjacentAlly",
+        "raw_2024": "RandomUnit(AdjacentUnits)",
+        "tier_min": 2,
+        "heroes": [
+          "Doppelganger",
+          "Ritualist"
+        ],
+        "why_deferred": "Only appears on BattleStart heroes Doppelganger (Full Copy) and Ritualist (Ritual) in 2024."
+      },
+      {
+        "name": "StatusFilteredSelectors",
+        "raw_2024": "FilterStatusUnits(...) / FilterNoStatusUnits(...)",
+        "tier_min": 2,
+        "heroes": [
+          "Balista",
+          "Digger",
+          "Divinity",
+          "Guardian",
+          "King",
+          "Physician",
+          "Plague_Doctor",
+          "Wane",
+          "Wither"
+        ],
+        "why_deferred": "Only appear on TurnEnd / Period(TurnEnd) heroes in 2024 and couple target selection to a specific house status."
+      }
+    ]
+  },
+  "heroes": [
+    {
+      "name": "Absolver",
+      "slug": "absolver",
+      "visual": "absolver.expr",
+      "source_file": "assets/ron/heroes/absolver.unit.ron",
+      "house": "Holy",
+      "house_color": "#FFF176",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 0,
+        "health": 3,
+        "rarity": 0,
+        "triggers": [
+          "StatusReceived(None, Some(-1))"
+        ],
+        "targets": [
+          "Owner"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Blessing', 1)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Blessing",
+        "ability_base_offset": 1,
+        "ability_lvl1_value": 2,
+        "ability_description": "Give +{1}/+{1}"
+      },
+      "bucket": "B",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "StatusReceived",
+        "trigger_filter": "negative_polarity",
+        "target": "Owner",
+        "effect": {
+          "name": "Blessing",
+          "value": 2
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [
+        "Trigger: StatusReceived(None, Some(-1)) -> StatusReceived (negative-polarity / debuff filter so buffs never self-loop or friendly-fire)."
+      ],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Addict",
+      "slug": "addict",
+      "visual": "addict.expr",
+      "source_file": "assets/ron/heroes/addict.unit.ron",
+      "house": "Rogues",
+      "house_color": "#FFD600",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 3,
+        "health": 1,
+        "rarity": 0,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "AdjacentUnits"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Rob', 3)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Rob",
+        "ability_base_offset": 3,
+        "ability_lvl1_value": 4,
+        "ability_description": "Steal all positive statuses, limit max {Charges}"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. Target (AdjacentAllies) and effect (Rob 4) are already clean orthogonal components; needs Maks's trigger choice."
+    },
+    {
+      "name": "Alchemic_Bat",
+      "slug": "alchemic_bat",
+      "visual": "alchemic_bat.expr",
+      "source_file": "assets/ron/heroes/alchemic_bat.unit.ron",
+      "house": "Alchemists",
+      "house_color": "#FFAB00",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 3,
+        "health": 1,
+        "rarity": 1,
+        "triggers": [
+          "AllyDeath"
+        ],
+        "targets": [
+          "TargetStateLast(LastAttacker)"
+        ],
+        "target_labels": [
+          "last attacker"
+        ],
+        "effects": [
+          "UseAbility('Petrify', 1)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Petrify",
+        "ability_base_offset": 1,
+        "ability_lvl1_value": 2,
+        "ability_description": "Next damage taken will deal half of remaining HP as damage, then consume 1 charge"
+      },
+      "bucket": "B",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "AllyDeath",
+        "trigger_filter": null,
+        "target": "Caster",
+        "effect": {
+          "name": "Petrify",
+          "value": 2
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [
+        "Target: TargetStateLast(LastAttacker) -> Caster (killer role on death trigger, DESIGN.md games#111/#112)."
+      ],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Almsgiver",
+      "slug": "almsgiver",
+      "visual": "almsgiver.expr",
+      "source_file": "assets/ron/heroes/almsgiver.unit.ron",
+      "house": "Holy",
+      "house_color": "#FFF176",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 3,
+        "rarity": 1,
+        "triggers": [
+          "AllySummon"
+        ],
+        "targets": [
+          "Target"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Blessing', 2)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Blessing",
+        "ability_base_offset": 2,
+        "ability_lvl1_value": 3,
+        "ability_description": "Give +{1}/+{1}"
+      },
+      "bucket": "A",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "AllySummon",
+        "trigger_filter": null,
+        "target": "TriggerTarget",
+        "effect": {
+          "name": "Blessing",
+          "value": 3
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Apostate",
+      "slug": "apostate",
+      "visual": "apostate.expr",
+      "source_file": "assets/ron/heroes/apostate.unit.ron",
+      "house": "Paladins",
+      "house_color": "#F06292",
+      "approved_tier1": true,
+      "original_2024": {
+        "power": 1,
+        "health": 2,
+        "rarity": 1,
+        "triggers": [
+          "AllyDeath"
+        ],
+        "targets": [
+          "SlotUnit(I(0))"
+        ],
+        "target_labels": [
+          "front ally"
+        ],
+        "effects": [
+          "UseAbility('Shield', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Shield",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Absorb {1} DMG"
+      },
+      "bucket": "A",
+      "min_tier": 1,
+      "rebuild": {
+        "trigger": "AllyDeath",
+        "trigger_filter": null,
+        "target": "FrontAlly",
+        "effect": {
+          "name": "Shield",
+          "value": 1
+        },
+        "tier1_approved_stats": {
+          "power": 3,
+          "health": 3
+        }
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Balancer",
+      "slug": "balancer",
+      "visual": "balancer.expr",
+      "source_file": "assets/ron/heroes/balancer.unit.ron",
+      "house": "Witches",
+      "house_color": "#673AB7",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 3,
+        "rarity": 0,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "MaxUnit(OwnerState(Pwr), AllEnemyUnits)"
+        ],
+        "target_labels": [
+          "enemy with max {Hp}"
+        ],
+        "effects": [
+          "UseAbility('Weakness', 4)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Weakness",
+        "ability_base_offset": 4,
+        "ability_lvl1_value": 5,
+        "ability_description": "-{1} PWR"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. Note: 2024 RON code selects MaxUnit(OwnerState(Pwr)) while its display text says 'enemy with max {Hp}'. Target (HighestPwrEnemy) and effect (Weakness 5) are already clean orthogonal components; needs Maks's trigger choice."
+    },
+    {
+      "name": "Balista",
+      "slug": "balista",
+      "visual": "balista.expr",
+      "source_file": "assets/ron/heroes/balista.unit.ron",
+      "house": "Paladins",
+      "house_color": "#F06292",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 0,
+        "health": 1,
+        "rarity": 1,
+        "triggers": [
+          "TurnEnd"
+        ],
+        "targets": [
+          "FilterStatusUnits('Shield', AllEnemyUnits)"
+        ],
+        "target_labels": [
+          "all enemies with [Shield]"
+        ],
+        "effects": [
+          "WithVar(Value, Context(Lvl), Damage)"
+        ],
+        "effect_labels": [
+          "deal {Lvl} DMG"
+        ],
+        "ability_name": null,
+        "ability_base_offset": null,
+        "ability_lvl1_value": null,
+        "ability_description": null
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:turn_end",
+        "status_coupled_selector",
+        "custom_effect:raw_damage"
+      ],
+      "conflict_reason": "Uses automatic TurnEnd cast, forbidden by DESIGN.md ('React to something that happened. No automatic every-turn casts'). Uses status-filtered selector FilterStatusUnits('Shield', AllEnemyUnits), coupling targeting to a specific house status. Inline raw damage expression (WithVar(Value, Context(Lvl), Damage)) outside house ability catalog."
+    },
+    {
+      "name": "Bat",
+      "slug": "bat",
+      "visual": "bat.expr",
+      "source_file": "assets/ron/heroes/bat.unit.ron",
+      "house": "Vampires",
+      "house_color": "#BA002F",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 2,
+        "health": 1,
+        "rarity": 1,
+        "triggers": [
+          "AllyDeath"
+        ],
+        "targets": [
+          "TargetStateLast(LastAttacker)"
+        ],
+        "target_labels": [
+          "last attacker"
+        ],
+        "effects": [
+          "UseAbility('Siphon', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Siphon",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Drain {1} HP from target{M1|, gain +1 PWR for each}"
+      },
+      "bucket": "B",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "AllyDeath",
+        "trigger_filter": null,
+        "target": "Caster",
+        "effect": {
+          "name": "Siphon",
+          "value": 1
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [
+        "Target: TargetStateLast(LastAttacker) -> Caster (killer role on death trigger, DESIGN.md games#111/#112)."
+      ],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Battery",
+      "slug": "battery",
+      "visual": "battery.expr",
+      "source_file": "assets/ron/heroes/battery.unit.ron",
+      "house": "Robots",
+      "house_color": "#00B08B",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 2,
+        "health": 1,
+        "rarity": 1,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "AdjacentUnits"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Charge', 2)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Charge",
+        "ability_base_offset": 2,
+        "ability_lvl1_value": 3,
+        "ability_description": "Increase all status charges by {1}"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. Target (AdjacentAllies) and effect (Charge 3) are already clean orthogonal components; needs Maks's trigger choice."
+    },
+    {
+      "name": "Battle_Mage",
+      "slug": "battle_mage",
+      "visual": "battle_mage.expr",
+      "source_file": "assets/ron/heroes/battle_mage.unit.ron",
+      "house": "Mages",
+      "house_color": "#1E88E5",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 2,
+        "rarity": 1,
+        "triggers": [
+          "AfterStrike"
+        ],
+        "targets": [],
+        "target_labels": [],
+        "effects": [
+          "Repeat(I(3), WithTarget(RandomUnit(AllEnemyUnits), UseAbility('Magic Missile', 0)))"
+        ],
+        "effect_labels": [
+          "use [Magic Missile] ({Lvl}) on random enemy 3 times"
+        ],
+        "ability_name": null,
+        "ability_base_offset": null,
+        "ability_lvl1_value": null,
+        "ability_description": null
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "empty_target_slot",
+        "internal_target_picking:repeat_random"
+      ],
+      "conflict_reason": "Has empty target slot targets: [], violating DESIGN.md Targeting (games#104: every hero must supply three interchangeable components). Effect internally rolls RandomUnit(AllEnemyUnits) 3 times inside Repeat(3, WithTarget(...)), violating DESIGN.md Targeting (games#104)."
+    },
+    {
+      "name": "Bloodthinner",
+      "slug": "bloodthinner",
+      "visual": "bloodthinner.expr",
+      "source_file": "assets/ron/heroes/bloodthinner.unit.ron",
+      "house": "Vampires",
+      "house_color": "#BA002F",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 3,
+        "rarity": 1,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [],
+        "target_labels": [],
+        "effects": [
+          "AbilityStateAddVar('Siphon', M1, B(true))"
+        ],
+        "effect_labels": [
+          "[Siphon] gives PWR"
+        ],
+        "ability_name": null,
+        "ability_base_offset": null,
+        "ability_lvl1_value": null,
+        "ability_description": null
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start",
+        "empty_target_slot",
+        "custom_effect:global_ability_modifier"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. Has empty target slot targets: [], violating DESIGN.md Targeting (games#104: every hero must supply three interchangeable components). Mutates global team ability state (AbilityStateAddVar('Siphon', M1, B(true))) instead of acting on resolved targets (games#104)."
+    },
+    {
+      "name": "Bolla",
+      "slug": "bolla",
+      "visual": "bolla.expr",
+      "source_file": "assets/ron/heroes/bolla.unit.ron",
+      "house": "Dragons",
+      "house_color": "#DC4405",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 1,
+        "rarity": 2,
+        "triggers": [
+          "TurnEnd"
+        ],
+        "targets": [
+          "Owner"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Grow', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Grow",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Give +{1}/+{1}"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:turn_end"
+      ],
+      "conflict_reason": "Uses automatic TurnEnd cast, forbidden by DESIGN.md ('React to something that happened. No automatic every-turn casts')."
+    },
+    {
+      "name": "Booster",
+      "slug": "booster",
+      "visual": "booster.expr",
+      "source_file": "assets/ron/heroes/booster.unit.ron",
+      "house": "Medics",
+      "house_color": "#42A5F5",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 0,
+        "health": 2,
+        "rarity": 0,
+        "triggers": [
+          "TurnEnd"
+        ],
+        "targets": [
+          "MaxUnit(Context(Slot), AllAllyUnits)"
+        ],
+        "target_labels": [
+          "last ally"
+        ],
+        "effects": [
+          "UseAbility('Vitality', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Vitality",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Give +{1} HP"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:turn_end"
+      ],
+      "conflict_reason": "Uses automatic TurnEnd cast, forbidden by DESIGN.md ('React to something that happened. No automatic every-turn casts')."
+    },
+    {
+      "name": "Caster",
+      "slug": "caster",
+      "visual": "caster.expr",
+      "source_file": "assets/ron/heroes/caster.unit.ron",
+      "house": "Mages",
+      "house_color": "#1E88E5",
+      "approved_tier1": true,
+      "original_2024": {
+        "power": 1,
+        "health": 1,
+        "rarity": 0,
+        "triggers": [
+          "AllyDeath"
+        ],
+        "targets": [
+          "TargetStateLast(LastAttacker)"
+        ],
+        "target_labels": [
+          "last attacker"
+        ],
+        "effects": [
+          "UseAbility('Magic Missile', 1)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Magic Missile",
+        "ability_base_offset": 1,
+        "ability_lvl1_value": 2,
+        "ability_description": "Deal {Damage} DMG"
+      },
+      "bucket": "B",
+      "min_tier": 1,
+      "rebuild": {
+        "trigger": "AllyDeath",
+        "trigger_filter": null,
+        "target": "Caster",
+        "effect": {
+          "name": "MagicMissile",
+          "value": 2
+        },
+        "tier1_approved_stats": {
+          "power": 4,
+          "health": 1
+        }
+      },
+      "adaptation_diff": [
+        "Target: TargetStateLast(LastAttacker) -> Caster (killer role on AllyDeath, DESIGN.md games#111/#112).",
+        "Approved Tier 1 roster (games#119, games#124, provisional stats 4/1)."
+      ],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Coach",
+      "slug": "coach",
+      "visual": "coach.expr",
+      "source_file": "assets/ron/heroes/coach.unit.ron",
+      "house": "Warriors",
+      "house_color": "#B86125",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 3,
+        "health": 3,
+        "rarity": 1,
+        "triggers": [
+          "AllySummon"
+        ],
+        "targets": [
+          "Target"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Strength', 3)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Strength",
+        "ability_base_offset": 3,
+        "ability_lvl1_value": 4,
+        "ability_description": "Give +{1} Pwr"
+      },
+      "bucket": "A",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "AllySummon",
+        "trigger_filter": null,
+        "target": "TriggerTarget",
+        "effect": {
+          "name": "Strength",
+          "value": 4
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Commander",
+      "slug": "commander",
+      "visual": "commander.expr",
+      "source_file": "assets/ron/heroes/commander.unit.ron",
+      "house": "Warriors",
+      "house_color": "#B86125",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 3,
+        "health": 2,
+        "rarity": 1,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "AdjacentUnits"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Strength', 1)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Strength",
+        "ability_base_offset": 1,
+        "ability_lvl1_value": 2,
+        "ability_description": "Give +{1} Pwr"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. Target (AdjacentAllies) and effect (Strength 2) are already clean orthogonal components; needs Maks's trigger choice."
+    },
+    {
+      "name": "Crusader",
+      "slug": "crusader",
+      "visual": "crusader.expr",
+      "source_file": "assets/ron/heroes/crusader.unit.ron",
+      "house": "Holy",
+      "house_color": "#FFF176",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 1,
+        "rarity": 3,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "Owner"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "WithVar(Lvl, Mul(ListCount(AllEnemyUnits), Context(Lvl)), UseAbility('Blessing', 0))"
+        ],
+        "effect_labels": [
+          "use [Blessing] ({Lvl}) per enemy"
+        ],
+        "ability_name": null,
+        "ability_base_offset": null,
+        "ability_lvl1_value": null,
+        "ability_description": null
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start",
+        "custom_effect:dynamic_unit_count_scaling"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. Scales ability level dynamically by board count (WithVar(Lvl, Mul(ListCount(AllEnemyUnits), Context(Lvl)), UseAbility('Blessing', 0))) inside the effect."
+    },
+    {
+      "name": "Cursed",
+      "slug": "cursed",
+      "visual": "cursed.expr",
+      "source_file": "assets/ron/heroes/cursed.unit.ron",
+      "house": "Witches",
+      "house_color": "#673AB7",
+      "approved_tier1": true,
+      "original_2024": {
+        "power": 1,
+        "health": 3,
+        "rarity": 0,
+        "triggers": [
+          "BeforeDeath"
+        ],
+        "targets": [
+          "OwnerStateLast(LastAttacker)"
+        ],
+        "target_labels": [
+          "last attacker"
+        ],
+        "effects": [
+          "UseAbility('Weakness', 4)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Weakness",
+        "ability_base_offset": 4,
+        "ability_lvl1_value": 5,
+        "ability_description": "-{1} PWR"
+      },
+      "bucket": "B",
+      "min_tier": 1,
+      "rebuild": {
+        "trigger": "Death",
+        "trigger_filter": null,
+        "target": "Caster",
+        "effect": {
+          "name": "Weakness",
+          "value": 2
+        },
+        "tier1_approved_stats": {
+          "power": 2,
+          "health": 3
+        }
+      },
+      "adaptation_diff": [
+        "Trigger: BeforeDeath -> Death (canonical rebuild own-death trigger name).",
+        "Target: OwnerStateLast(LastAttacker) -> Caster (killer role on Death, DESIGN.md games#111/#112).",
+        "Effect value: Weakness 5 -> Weakness 2 per DESIGN.md Tier 1 first balance pass (games#124, provisional stats 2/3)."
+      ],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Custodian",
+      "slug": "custodian",
+      "visual": "custodian.expr",
+      "source_file": "assets/ron/heroes/custodian.unit.ron",
+      "house": "Paladins",
+      "house_color": "#F06292",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 2,
+        "health": 2,
+        "rarity": 0,
+        "triggers": [
+          "AllySummon"
+        ],
+        "targets": [
+          "Target"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Shield', 2)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Shield",
+        "ability_base_offset": 2,
+        "ability_lvl1_value": 3,
+        "ability_description": "Absorb {1} DMG"
+      },
+      "bucket": "A",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "AllySummon",
+        "trigger_filter": null,
+        "target": "TriggerTarget",
+        "effect": {
+          "name": "Shield",
+          "value": 3
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Deceptor",
+      "slug": "deceptor",
+      "visual": "deceptor.expr",
+      "source_file": "assets/ron/heroes/deceptor.unit.ron",
+      "house": "Meta",
+      "house_color": "#EA80FC",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 1,
+        "rarity": 0,
+        "triggers": [
+          "AfterStrike"
+        ],
+        "targets": [
+          "Target"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Betray', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Betray",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Deal PWR DMG to adjacent allies"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "internal_target_picking:betray"
+      ],
+      "conflict_reason": "House ability Betray internally selects AdjacentUnits of the target (WithOwner(Target, WithTarget(AdjacentUnits, Damage))), violating DESIGN.md Targeting (games#104)."
+    },
+    {
+      "name": "Detective",
+      "slug": "detective",
+      "visual": "detective.expr",
+      "source_file": "assets/ron/heroes/detective.unit.ron",
+      "house": "Rogues",
+      "house_color": "#FFD600",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 2,
+        "health": 2,
+        "rarity": 3,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "AllEnemyUnits"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Expose', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Expose",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Increase taken damage by {1}"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. Target (AllEnemies) and effect (Expose 1) are already clean orthogonal components; needs Maks's trigger choice."
+    },
+    {
+      "name": "Digger",
+      "slug": "digger",
+      "visual": "digger.expr",
+      "source_file": "assets/ron/heroes/digger.unit.ron",
+      "house": "Rogues",
+      "house_color": "#FFD600",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 2,
+        "rarity": 1,
+        "triggers": [
+          "TurnEnd"
+        ],
+        "targets": [
+          "RandomUnit(FilterStatusUnits('Expose', AllEnemyUnits))"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Expose', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Expose",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Increase taken damage by {1}"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:turn_end",
+        "status_coupled_selector"
+      ],
+      "conflict_reason": "Uses automatic TurnEnd cast, forbidden by DESIGN.md ('React to something that happened. No automatic every-turn casts'). Uses status-filtered selector RandomUnit(FilterStatusUnits('Expose', AllEnemyUnits)), coupling targeting to a specific house status."
+    },
+    {
+      "name": "Director",
+      "slug": "director",
+      "visual": "director.expr",
+      "source_file": "assets/ron/heroes/director.unit.ron",
+      "house": "Mages",
+      "house_color": "#1E88E5",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 3,
+        "rarity": 1,
+        "triggers": [
+          "AllySummon"
+        ],
+        "targets": [
+          "RandomUnit(AllEnemyUnits)"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Magic Missile', 3)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Magic Missile",
+        "ability_base_offset": 3,
+        "ability_lvl1_value": 4,
+        "ability_description": "Deal {Damage} DMG"
+      },
+      "bucket": "A",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "AllySummon",
+        "trigger_filter": null,
+        "target": "RandomEnemy",
+        "effect": {
+          "name": "MagicMissile",
+          "value": 4
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Distractor",
+      "slug": "distractor",
+      "visual": "distractor.expr",
+      "source_file": "assets/ron/heroes/distractor.unit.ron",
+      "house": "Rogues",
+      "house_color": "#FFD600",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 2,
+        "rarity": 1,
+        "triggers": [
+          "AllyUsedAbility('Rob')"
+        ],
+        "targets": [
+          "RandomUnit(AllEnemyUnits)"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Expose', 1)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Expose",
+        "ability_base_offset": 1,
+        "ability_lvl1_value": 2,
+        "ability_description": "Increase taken damage by {1}"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "ability_coupled_trigger"
+      ],
+      "conflict_reason": "Uses ability-specific trigger AllyUsedAbility('Rob'), coupled to one named house ability rather than an orthogonal event trigger."
+    },
+    {
+      "name": "Divinity",
+      "slug": "divinity",
+      "visual": "divinity.expr",
+      "source_file": "assets/ron/heroes/divinity.unit.ron",
+      "house": "Holy",
+      "house_color": "#FFF176",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 0,
+        "health": 3,
+        "rarity": 1,
+        "triggers": [
+          "TurnEnd"
+        ],
+        "targets": [
+          "RandomUnit(FilterStatusUnits('Blessing', AllAllyUnits))"
+        ],
+        "target_labels": [
+          "random ally with [Blessing]"
+        ],
+        "effects": [
+          "UseAbility('Blessing', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Blessing",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Give +{1}/+{1}"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:turn_end",
+        "status_coupled_selector"
+      ],
+      "conflict_reason": "Uses automatic TurnEnd cast, forbidden by DESIGN.md ('React to something that happened. No automatic every-turn casts'). Uses status-filtered selector RandomUnit(FilterStatusUnits('Blessing', AllAllyUnits)), coupling targeting to a specific house status."
+    },
+    {
+      "name": "Doctor",
+      "slug": "doctor",
+      "visual": "doctor.expr",
+      "source_file": "assets/ron/heroes/doctor.unit.ron",
+      "house": "Medics",
+      "house_color": "#42A5F5",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 3,
+        "rarity": 3,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "AllAllyUnits"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Vitality', 2)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Vitality",
+        "ability_base_offset": 2,
+        "ability_lvl1_value": 3,
+        "ability_description": "Give +{1} HP"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. Target (AllAllies) and effect (Vitality 3) are already clean orthogonal components; needs Maks's trigger choice."
+    },
+    {
+      "name": "Doppelganger",
+      "slug": "doppelganger",
+      "visual": "doppelganger.expr",
+      "source_file": "assets/ron/heroes/doppelganger.unit.ron",
+      "house": "Shifters",
+      "house_color": "#F5F5F5",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 3,
+        "health": 6,
+        "rarity": 2,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "RandomUnit(AdjacentUnits)"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Full Copy', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Full Copy",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Copy all target vars, statuses and triggers"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start",
+        "deferred_mechanic:full_copy"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. House ability Full Copy overwrites owner's vars, statuses, and triggers with target's; simultaneous-wave mutual copy and multi-target fusion ordering remain open for Maks."
+    },
+    {
+      "name": "Enhancer",
+      "slug": "enhancer",
+      "visual": "enhancer.expr",
+      "source_file": "assets/ron/heroes/enhancer.unit.ron",
+      "house": "Mages",
+      "house_color": "#1E88E5",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 0,
+        "health": 1,
+        "rarity": 0,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [],
+        "target_labels": [],
+        "effects": [
+          "AbilityStateAddVar('Magic Missile', Damage, Context(Lvl))"
+        ],
+        "effect_labels": [
+          "[Magic Missle] DMG increase by {Lvl}"
+        ],
+        "ability_name": null,
+        "ability_base_offset": null,
+        "ability_lvl1_value": null,
+        "ability_description": null
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start",
+        "empty_target_slot",
+        "custom_effect:global_ability_modifier"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. Has empty target slot targets: [], violating DESIGN.md Targeting (games#104: every hero must supply three interchangeable components). Mutates global team ability state (AbilityStateAddVar('Magic Missile', Damage, Context(Lvl))) instead of acting on resolved targets (games#104)."
+    },
+    {
+      "name": "Equalizer",
+      "slug": "equalizer",
+      "visual": "equalizer.expr",
+      "source_file": "assets/ron/heroes/equalizer.unit.ron",
+      "house": "Alchemists",
+      "house_color": "#FFAB00",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 2,
+        "health": 4,
+        "rarity": 3,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "AllUnits"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Petrify', 3)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Petrify",
+        "ability_base_offset": 3,
+        "ability_lvl1_value": 4,
+        "ability_description": "Next damage taken will deal half of remaining HP as damage, then consume 1 charge"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. Target (AllUnits) and effect (Petrify 4) are already clean orthogonal components; needs Maks's trigger choice."
+    },
+    {
+      "name": "Famine",
+      "slug": "famine",
+      "visual": "famine.expr",
+      "source_file": "assets/ron/heroes/famine.unit.ron",
+      "house": "Death Knights",
+      "house_color": "#658D1B",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 3,
+        "rarity": 3,
+        "triggers": [
+          "Period(0, 4, TurnEnd)"
+        ],
+        "targets": [
+          "AllEnemyUnits"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Plague', 2)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Plague",
+        "ability_base_offset": 2,
+        "ability_lvl1_value": 3,
+        "ability_description": "Target takes {1} DMG every turn, [Summon Skeleton] after death"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:periodic_timer",
+        "deferred_mechanic:plague"
+      ],
+      "conflict_reason": "Uses periodic counter trigger Period(0, 4, TurnEnd), forbidden by DESIGN.md ('No automatic every-turn casts or periodic variants'). House status Plague relies on a forbidden TurnEnd periodic damage tick plus an OppositeFaction death-summon (Skeleton) that overrides target-based summon placement."
+    },
+    {
+      "name": "Fertilizer",
+      "slug": "fertilizer",
+      "visual": "fertilizer.expr",
+      "source_file": "assets/ron/heroes/fertilizer.unit.ron",
+      "house": "Druids",
+      "house_color": "#EF6C00",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 3,
+        "rarity": 3,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "AllAllyUnits"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Thorns', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Thorns",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Deal {1} DMG to attacker"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. Target (AllAllies) and effect (Thorns 1) are already clean orthogonal components; needs Maks's trigger choice."
+    },
+    {
+      "name": "Fighter",
+      "slug": "fighter",
+      "visual": "fighter.expr",
+      "source_file": "assets/ron/heroes/fighter.unit.ron",
+      "house": "Warriors",
+      "house_color": "#B86125",
+      "approved_tier1": true,
+      "original_2024": {
+        "power": 0,
+        "health": 2,
+        "rarity": 0,
+        "triggers": [
+          "BeforeStrike"
+        ],
+        "targets": [
+          "Owner"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Strength', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Strength",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Give +{1} Pwr"
+      },
+      "bucket": "B",
+      "min_tier": 1,
+      "rebuild": {
+        "trigger": "AfterStrike",
+        "trigger_filter": null,
+        "target": "Owner",
+        "effect": {
+          "name": "Strength",
+          "value": 1
+        },
+        "tier1_approved_stats": {
+          "power": 2,
+          "health": 5
+        }
+      },
+      "adaptation_diff": [
+        "Trigger: BeforeStrike -> AfterStrike (no Before Strike in rebuild; requires survival, DESIGN.md).",
+        "Approved Tier 1 roster (games#119, games#124, provisional stats 2/5)."
+      ],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Fodder",
+      "slug": "fodder",
+      "visual": "fodder.expr",
+      "source_file": "assets/ron/heroes/fodder.unit.ron",
+      "house": "Warriors",
+      "house_color": "#B86125",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 2,
+        "health": 4,
+        "rarity": 0,
+        "triggers": [
+          "BeforeStrike"
+        ],
+        "targets": [
+          "RandomUnit(AllAllyUnits)"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Strength', 1)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Strength",
+        "ability_base_offset": 1,
+        "ability_lvl1_value": 2,
+        "ability_description": "Give +{1} Pwr"
+      },
+      "bucket": "B",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "AfterStrike",
+        "trigger_filter": null,
+        "target": "RandomAlly",
+        "effect": {
+          "name": "Strength",
+          "value": 2
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [
+        "Trigger: BeforeStrike -> AfterStrike (no Before Strike in rebuild; requires survival, DESIGN.md)."
+      ],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Folla",
+      "slug": "folla",
+      "visual": "folla.expr",
+      "source_file": "assets/ron/heroes/folla.unit.ron",
+      "house": "Dragons",
+      "house_color": "#DC4405",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 0,
+        "health": 1,
+        "rarity": 1,
+        "triggers": [
+          "AfterStrike"
+        ],
+        "targets": [
+          "Owner"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Grow', 1)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Grow",
+        "ability_base_offset": 1,
+        "ability_lvl1_value": 2,
+        "ability_description": "Give +{1}/+{1}"
+      },
+      "bucket": "A",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "AfterStrike",
+        "trigger_filter": null,
+        "target": "Owner",
+        "effect": {
+          "name": "Growth",
+          "value": 2
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Fruiter",
+      "slug": "fruiter",
+      "visual": "fruiter.expr",
+      "source_file": "assets/ron/heroes/fruiter.unit.ron",
+      "house": "Druids",
+      "house_color": "#EF6C00",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 2,
+        "rarity": 0,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [],
+        "target_labels": [],
+        "effects": [
+          "AbilityStateAddVar('Treant', Pwr, Context(Lvl))",
+          "AbilityStateAddVar('Treant', Hp, Context(Lvl))"
+        ],
+        "effect_labels": [
+          "[Treant] PWR increase by {Lvl}",
+          "[Treant] HP increase by {Lvl}"
+        ],
+        "ability_name": null,
+        "ability_base_offset": null,
+        "ability_lvl1_value": null,
+        "ability_description": null
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start",
+        "empty_target_slot",
+        "multi_effect_slot",
+        "custom_effect:global_ability_modifier"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. Has empty target slot targets: [], violating DESIGN.md Targeting (games#104: every hero must supply three interchangeable components). Specifies 2 effects (AbilityStateAddVar('Treant', Pwr, Context(Lvl)); AbilityStateAddVar('Treant', Hp, Context(Lvl))) in one unfused hero."
+    },
+    {
+      "name": "Fungoid",
+      "slug": "fungoid",
+      "visual": "fungoid.expr",
+      "source_file": "assets/ron/heroes/fungoid.unit.ron",
+      "house": "Druids",
+      "house_color": "#EF6C00",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 2,
+        "rarity": 2,
+        "triggers": [
+          "AllyDeath"
+        ],
+        "targets": [],
+        "target_labels": [],
+        "effects": [
+          "List([If(LessThen(ToI(OwnerStateLast(Charges)), I(4)), List([StateAddVar(Charges, Owner, I(1)), UseAbility('Summon Treant', 0)]), Noop)])"
+        ],
+        "effect_labels": [
+          "[Summon Treant] (max 4)"
+        ],
+        "ability_name": null,
+        "ability_base_offset": null,
+        "ability_lvl1_value": null,
+        "ability_description": null
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "empty_target_slot",
+        "custom_effect:stateful_counter"
+      ],
+      "conflict_reason": "Has empty target slot targets: [], violating DESIGN.md Targeting (games#104: every hero must supply three interchangeable components). Tracks mutable per-unit activation cap (max 4 charges) inside the effect to avoid infinite AllyDeath -> Summon Treant loops."
+    },
+    {
+      "name": "Gaffer",
+      "slug": "gaffer",
+      "visual": "gaffer.expr",
+      "source_file": "assets/ron/heroes/gaffer.unit.ron",
+      "house": "Mages",
+      "house_color": "#1E88E5",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 3,
+        "rarity": 0,
+        "triggers": [
+          "EnemySummon"
+        ],
+        "targets": [
+          "Target"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Magic Missile', 1)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Magic Missile",
+        "ability_base_offset": 1,
+        "ability_lvl1_value": 2,
+        "ability_description": "Deal {Damage} DMG"
+      },
+      "bucket": "A",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "EnemySummon",
+        "trigger_filter": null,
+        "target": "TriggerTarget",
+        "effect": {
+          "name": "MagicMissile",
+          "value": 2
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Ganger",
+      "slug": "ganger",
+      "visual": "ganger.expr",
+      "source_file": "assets/ron/heroes/ganger.unit.ron",
+      "house": "Mages",
+      "house_color": "#1E88E5",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 3,
+        "rarity": 0,
+        "triggers": [
+          "EnemySummon"
+        ],
+        "targets": [
+          "Caster"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Magic Missile', 1)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Magic Missile",
+        "ability_base_offset": 1,
+        "ability_lvl1_value": 2,
+        "ability_description": "Deal {Damage} DMG"
+      },
+      "bucket": "A",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "EnemySummon",
+        "trigger_filter": null,
+        "target": "Caster",
+        "effect": {
+          "name": "MagicMissile",
+          "value": 2
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Gardener",
+      "slug": "gardener",
+      "visual": "gardener.expr",
+      "source_file": "assets/ron/heroes/gardener.unit.ron",
+      "house": "Druids",
+      "house_color": "#EF6C00",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 4,
+        "rarity": 1,
+        "triggers": [
+          "TurnEnd"
+        ],
+        "targets": [
+          "SlotUnit(I(0))"
+        ],
+        "target_labels": [
+          "front ally"
+        ],
+        "effects": [
+          "UseAbility('Thorns', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Thorns",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Deal {1} DMG to attacker"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:turn_end"
+      ],
+      "conflict_reason": "Uses automatic TurnEnd cast, forbidden by DESIGN.md ('React to something that happened. No automatic every-turn casts')."
+    },
+    {
+      "name": "Gnat",
+      "slug": "gnat",
+      "visual": "gnat.expr",
+      "source_file": "assets/ron/heroes/gnat.unit.ron",
+      "house": "Vampires",
+      "house_color": "#BA002F",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 1,
+        "rarity": 2,
+        "triggers": [
+          "TurnEnd"
+        ],
+        "targets": [
+          "RandomUnit(AllEnemyUnits)"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Siphon', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Siphon",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Drain {1} HP from target{M1|, gain +1 PWR for each}"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:turn_end"
+      ],
+      "conflict_reason": "Uses automatic TurnEnd cast, forbidden by DESIGN.md ('React to something that happened. No automatic every-turn casts')."
+    },
+    {
+      "name": "Guardian",
+      "slug": "guardian",
+      "visual": "guardian.expr",
+      "source_file": "assets/ron/heroes/guardian.unit.ron",
+      "house": "Paladins",
+      "house_color": "#F06292",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 2,
+        "rarity": 1,
+        "triggers": [
+          "Period(0, 1, TurnEnd)"
+        ],
+        "targets": [
+          "RandomUnit(FilterNoStatusUnits('Shield', AllAllyUnits))"
+        ],
+        "target_labels": [
+          "ally with no [Shield]"
+        ],
+        "effects": [
+          "UseAbility('Shield', 2)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Shield",
+        "ability_base_offset": 2,
+        "ability_lvl1_value": 3,
+        "ability_description": "Absorb {1} DMG"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:periodic_timer",
+        "status_coupled_selector"
+      ],
+      "conflict_reason": "Uses periodic counter trigger Period(0, 1, TurnEnd), forbidden by DESIGN.md ('No automatic every-turn casts or periodic variants'). Uses status-filtered selector RandomUnit(FilterNoStatusUnits('Shield', AllAllyUnits)), coupling targeting to a specific house status."
+    },
+    {
+      "name": "Hag",
+      "slug": "hag",
+      "visual": "hag.expr",
+      "source_file": "assets/ron/heroes/hag.unit.ron",
+      "house": "Witches",
+      "house_color": "#673AB7",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 3,
+        "health": 2,
+        "rarity": 2,
+        "triggers": [
+          "BeforeDeath"
+        ],
+        "targets": [
+          "AllEnemyUnits"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Weakness', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Weakness",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "-{1} PWR"
+      },
+      "bucket": "A",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "Death",
+        "trigger_filter": null,
+        "target": "AllEnemies",
+        "effect": {
+          "name": "Weakness",
+          "value": 1
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Hand",
+      "slug": "hand",
+      "visual": "hand.expr",
+      "source_file": "assets/ron/heroes/hand.unit.ron",
+      "house": "Alchemists",
+      "house_color": "#FFAB00",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 3,
+        "rarity": 0,
+        "triggers": [
+          "AfterStrike"
+        ],
+        "targets": [
+          "Target"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Petrify', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Petrify",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Next damage taken will deal half of remaining HP as damage, then consume 1 charge"
+      },
+      "bucket": "A",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "AfterStrike",
+        "trigger_filter": null,
+        "target": "TriggerTarget",
+        "effect": {
+          "name": "Petrify",
+          "value": 1
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Harbinger",
+      "slug": "harbinger",
+      "visual": "harbinger.expr",
+      "source_file": "assets/ron/heroes/harbinger.unit.ron",
+      "house": "Warlocks",
+      "house_color": "#7B1FA2",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 4,
+        "rarity": 0,
+        "triggers": [
+          "OnceAfter(0, AfterStrike)"
+        ],
+        "targets": [
+          "MaxUnit(Context(Slot), AllEnemyUnits)"
+        ],
+        "target_labels": [
+          "last enemy"
+        ],
+        "effects": [
+          "UseAbility('Doom', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Doom",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Kill target in 5 turns then summon allied [Doomguard]"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:once_after_timer",
+        "deferred_mechanic:doom"
+      ],
+      "conflict_reason": "Uses one-shot/turn countdown trigger OnceAfter(0, AfterStrike), outside rebuild orthogonal event triggers. House status Doom relies on a 5-turn TurnEnd countdown timer then kills owner and summons Doomguard; DESIGN.md explicitly leaves how Doom counts down open for Maks."
+    },
+    {
+      "name": "Harvest",
+      "slug": "harvest",
+      "visual": "harvest.expr",
+      "source_file": "assets/ron/heroes/harvest.unit.ron",
+      "house": "Druids",
+      "house_color": "#EF6C00",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 4,
+        "rarity": 1,
+        "triggers": [
+          "OnceAfter(4, TurnEnd)"
+        ],
+        "targets": [],
+        "target_labels": [],
+        "effects": [
+          "Repeat(I(3), UseAbility('Summon Treant', 0))"
+        ],
+        "effect_labels": [
+          "[Summon Treant] 3 times"
+        ],
+        "ability_name": null,
+        "ability_base_offset": null,
+        "ability_lvl1_value": null,
+        "ability_description": null
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:once_after_timer",
+        "empty_target_slot",
+        "custom_effect:repeat_summon"
+      ],
+      "conflict_reason": "Uses one-shot/turn countdown trigger OnceAfter(4, TurnEnd), outside rebuild orthogonal event triggers. Has empty target slot targets: [], violating DESIGN.md Targeting (games#104: every hero must supply three interchangeable components). Effect uses inline Repeat loop (Repeat(I(3), UseAbility('Summon Treant', 0))) rather than a single orthogonal component."
+    },
+    {
+      "name": "Henchman",
+      "slug": "henchman",
+      "visual": "henchman.expr",
+      "source_file": "assets/ron/heroes/henchman.unit.ron",
+      "house": "Warlocks",
+      "house_color": "#7B1FA2",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 4,
+        "rarity": 0,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "Owner"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Doom', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Doom",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Kill target in 5 turns then summon allied [Doomguard]"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start",
+        "deferred_mechanic:doom"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. House status Doom relies on a 5-turn TurnEnd countdown timer then kills owner and summons Doomguard; DESIGN.md explicitly leaves how Doom counts down open for Maks."
+    },
+    {
+      "name": "Hypnotist",
+      "slug": "hypnotist",
+      "visual": "hypnotist.expr",
+      "source_file": "assets/ron/heroes/hypnotist.unit.ron",
+      "house": "Meta",
+      "house_color": "#EA80FC",
+      "approved_tier1": true,
+      "original_2024": {
+        "power": 1,
+        "health": 3,
+        "rarity": 0,
+        "triggers": [
+          "AfterStrike"
+        ],
+        "targets": [
+          "Target"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Amnesia', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Amnesia",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Reduce all statuses, limit max {Charges}"
+      },
+      "bucket": "A",
+      "min_tier": 1,
+      "rebuild": {
+        "trigger": "AfterStrike",
+        "trigger_filter": null,
+        "target": "TriggerTarget",
+        "effect": {
+          "name": "Amnesia",
+          "value": 1
+        },
+        "tier1_approved_stats": {
+          "power": 3,
+          "health": 4
+        }
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Inciter",
+      "slug": "inciter",
+      "visual": "inciter.expr",
+      "source_file": "assets/ron/heroes/inciter.unit.ron",
+      "house": "Meta",
+      "house_color": "#EA80FC",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 2,
+        "health": 2,
+        "rarity": 1,
+        "triggers": [
+          "AllyDeath"
+        ],
+        "targets": [
+          "TargetStateLast(LastAttacker)"
+        ],
+        "target_labels": [
+          "last attacker"
+        ],
+        "effects": [
+          "UseAbility('Betray', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Betray",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Deal PWR DMG to adjacent allies"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "internal_target_picking:betray"
+      ],
+      "conflict_reason": "House ability Betray internally selects AdjacentUnits of the target (WithOwner(Target, WithTarget(AdjacentUnits, Damage))), violating DESIGN.md Targeting (games#104)."
+    },
+    {
+      "name": "Injector",
+      "slug": "injector",
+      "visual": "injector.expr",
+      "source_file": "assets/ron/heroes/injector.unit.ron",
+      "house": "Death Knights",
+      "house_color": "#658D1B",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 3,
+        "rarity": 0,
+        "triggers": [
+          "AfterDamageDealt"
+        ],
+        "targets": [
+          "Target"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Plague', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Plague",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Target takes {1} DMG every turn, [Summon Skeleton] after death"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "deferred_mechanic:plague"
+      ],
+      "conflict_reason": "House status Plague relies on a forbidden TurnEnd periodic damage tick plus an OppositeFaction death-summon (Skeleton) that overrides target-based summon placement. Trigger (DamageDealt) and target (TriggerTarget) are already clean orthogonal components; unblocks once Maks designs rebuild Plague."
+    },
+    {
+      "name": "Keeper",
+      "slug": "keeper",
+      "visual": "keeper.expr",
+      "source_file": "assets/ron/heroes/keeper.unit.ron",
+      "house": "Paladins",
+      "house_color": "#F06292",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 3,
+        "rarity": 0,
+        "triggers": [
+          "Period(1, 1, BeforeStrike)"
+        ],
+        "targets": [
+          "Owner"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Shield', 1)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Shield",
+        "ability_base_offset": 1,
+        "ability_lvl1_value": 2,
+        "ability_description": "Absorb {1} DMG"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:periodic_timer"
+      ],
+      "conflict_reason": "Uses periodic counter trigger Period(1, 1, BeforeStrike), forbidden by DESIGN.md ('No automatic every-turn casts or periodic variants')."
+    },
+    {
+      "name": "King",
+      "slug": "king",
+      "visual": "king.expr",
+      "source_file": "assets/ron/heroes/king.unit.ron",
+      "house": "Paladins",
+      "house_color": "#F06292",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 2,
+        "rarity": 1,
+        "triggers": [
+          "TurnEnd"
+        ],
+        "targets": [
+          "FilterStatusUnits('Shield', AllUnits)"
+        ],
+        "target_labels": [
+          "All units with [Shield]"
+        ],
+        "effects": [
+          "WithVar(Charges, Context(Lvl), StealStatus('Shield'))"
+        ],
+        "effect_labels": [
+          "steal [Shield] ({Lvl})"
+        ],
+        "ability_name": null,
+        "ability_base_offset": null,
+        "ability_lvl1_value": null,
+        "ability_description": null
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:turn_end",
+        "status_coupled_selector",
+        "custom_effect:single_status_manipulation"
+      ],
+      "conflict_reason": "Uses automatic TurnEnd cast, forbidden by DESIGN.md ('React to something that happened. No automatic every-turn casts'). Uses status-filtered selector FilterStatusUnits('Shield', AllUnits), coupling targeting to a specific house status. Custom inline status manipulation (WithVar(Charges, Context(Lvl), StealStatus('Shield'))) tied to one specific house status."
+    },
+    {
+      "name": "Leech",
+      "slug": "leech",
+      "visual": "leech.expr",
+      "source_file": "assets/ron/heroes/leech.unit.ron",
+      "house": "Vampires",
+      "house_color": "#BA002F",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 2,
+        "rarity": 1,
+        "triggers": [
+          "AfterDamageDealt"
+        ],
+        "targets": [
+          "Target"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Siphon', 1)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Siphon",
+        "ability_base_offset": 1,
+        "ability_lvl1_value": 2,
+        "ability_description": "Drain {1} HP from target{M1|, gain +1 PWR for each}"
+      },
+      "bucket": "A",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "DamageDealt",
+        "trigger_filter": null,
+        "target": "TriggerTarget",
+        "effect": {
+          "name": "Siphon",
+          "value": 2
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Lightning",
+      "slug": "lightning",
+      "visual": "lightning.expr",
+      "source_file": "assets/ron/heroes/lightning.unit.ron",
+      "house": "Robots",
+      "house_color": "#00B08B",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 3,
+        "health": 3,
+        "rarity": 3,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "AllUnits"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Charge', 3)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Charge",
+        "ability_base_offset": 3,
+        "ability_lvl1_value": 4,
+        "ability_description": "Increase all status charges by {1}"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. Target (AllUnits) and effect (Charge 4) are already clean orthogonal components; needs Maks's trigger choice."
+    },
+    {
+      "name": "Lilith",
+      "slug": "lilith",
+      "visual": "lilith.expr",
+      "source_file": "assets/ron/heroes/lilith.unit.ron",
+      "house": "Vampires",
+      "house_color": "#BA002F",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 4,
+        "health": 1,
+        "rarity": 3,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "AllOtherUnits"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Siphon', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Siphon",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Drain {1} HP from target{M1|, gain +1 PWR for each}"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. Target (AllOtherUnits) and effect (Siphon 1) are already clean orthogonal components; needs Maks's trigger choice."
+    },
+    {
+      "name": "Master",
+      "slug": "master",
+      "visual": "master.expr",
+      "source_file": "assets/ron/heroes/master.unit.ron",
+      "house": "Death Knights",
+      "house_color": "#658D1B",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 2,
+        "health": 3,
+        "rarity": 0,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [],
+        "target_labels": [],
+        "effects": [
+          "AbilityStateAddVar('Skeleton', Pwr, Sum(Context(Lvl), I(1)))",
+          "AbilityStateAddVar('Skeleton', Hp, Sum(Context(Lvl), I(1)))"
+        ],
+        "effect_labels": [
+          "[Skeleton] PWR add {Lvl} + 1",
+          "[Skeleton] PWR add {Lvl} + 1"
+        ],
+        "ability_name": null,
+        "ability_base_offset": null,
+        "ability_lvl1_value": null,
+        "ability_description": null
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start",
+        "empty_target_slot",
+        "multi_effect_slot",
+        "custom_effect:global_ability_modifier"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. Has empty target slot targets: [], violating DESIGN.md Targeting (games#104: every hero must supply three interchangeable components). Specifies 2 effects (AbilityStateAddVar('Skeleton', Pwr, Sum(Context(Lvl), I(1))); AbilityStateAddVar('Skeleton', Hp, Sum(Context(Lvl), I(1)))) in one unfused hero."
+    },
+    {
+      "name": "Mentalist",
+      "slug": "mentalist",
+      "visual": "mentalist.expr",
+      "source_file": "assets/ron/heroes/mentalist.unit.ron",
+      "house": "Meta",
+      "house_color": "#EA80FC",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 2,
+        "health": 1,
+        "rarity": 3,
+        "triggers": [
+          "BeforeDeath"
+        ],
+        "targets": [
+          "AllUnits"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Amnesia', 3)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Amnesia",
+        "ability_base_offset": 3,
+        "ability_lvl1_value": 4,
+        "ability_description": "Reduce all statuses, limit max {Charges}"
+      },
+      "bucket": "A",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "Death",
+        "trigger_filter": null,
+        "target": "AllUnits",
+        "effect": {
+          "name": "Amnesia",
+          "value": 4
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Mesmerist",
+      "slug": "mesmerist",
+      "visual": "mesmerist.expr",
+      "source_file": "assets/ron/heroes/mesmerist.unit.ron",
+      "house": "Meta",
+      "house_color": "#EA80FC",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 1,
+        "rarity": 1,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "RandomUnit(AllEnemyUnits)"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Betray', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Betray",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Deal PWR DMG to adjacent allies"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start",
+        "internal_target_picking:betray"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. House ability Betray internally selects AdjacentUnits of the target (WithOwner(Target, WithTarget(AdjacentUnits, Damage))), violating DESIGN.md Targeting (games#104)."
+    },
+    {
+      "name": "Mirror",
+      "slug": "mirror",
+      "visual": "mirror.expr",
+      "source_file": "assets/ron/heroes/mirror.unit.ron",
+      "house": "Shifters",
+      "house_color": "#F5F5F5",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 0,
+        "health": 6,
+        "rarity": 1,
+        "triggers": [
+          "BeforeStrike"
+        ],
+        "targets": [
+          "Target"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Full Copy', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Full Copy",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Copy all target vars, statuses and triggers"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "deferred_mechanic:full_copy"
+      ],
+      "conflict_reason": "House ability Full Copy overwrites owner's vars, statuses, and triggers with target's; simultaneous-wave mutual copy and multi-target fusion ordering remain open for Maks. Also used BeforeStrike so Mirror copied the opposing fighter before exchanging blows; moving to AfterStrike changes its identity."
+    },
+    {
+      "name": "Morbid",
+      "slug": "morbid",
+      "visual": "morbid.expr",
+      "source_file": "assets/ron/heroes/morbid.unit.ron",
+      "house": "Death Knights",
+      "house_color": "#658D1B",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 2,
+        "rarity": 2,
+        "triggers": [
+          "AllyDeath"
+        ],
+        "targets": [
+          "TargetStateLast(LastAttacker)"
+        ],
+        "target_labels": [
+          "last attacker"
+        ],
+        "effects": [
+          "UseAbility('Decay', 2)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Decay",
+        "ability_base_offset": 2,
+        "ability_lvl1_value": 3,
+        "ability_description": "Give -{1} HP"
+      },
+      "bucket": "B",
+      "min_tier": 1,
+      "rebuild": {
+        "trigger": "AllyDeath",
+        "trigger_filter": null,
+        "target": "Caster",
+        "effect": {
+          "name": "Decay",
+          "value": 3
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [
+        "Target: TargetStateLast(LastAttacker) -> Caster (killer role on death trigger, DESIGN.md games#111/#112)."
+      ],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Nurse",
+      "slug": "nurse",
+      "visual": "nurse.expr",
+      "source_file": "assets/ron/heroes/nurse.unit.ron",
+      "house": "Medics",
+      "house_color": "#42A5F5",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 0,
+        "health": 2,
+        "rarity": 1,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "AdjacentUnits"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Vitality', 3)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Vitality",
+        "ability_base_offset": 3,
+        "ability_lvl1_value": 4,
+        "ability_description": "Give +{1} HP"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. Target (AdjacentAllies) and effect (Vitality 4) are already clean orthogonal components; needs Maks's trigger choice."
+    },
+    {
+      "name": "Passer",
+      "slug": "passer",
+      "visual": "passer.expr",
+      "source_file": "assets/ron/heroes/passer.unit.ron",
+      "house": "Mages",
+      "house_color": "#1E88E5",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 0,
+        "health": 3,
+        "rarity": 0,
+        "triggers": [
+          "StatusReceived(None, Some(-1))"
+        ],
+        "targets": [
+          "Caster"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Magic Missile', 2)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Magic Missile",
+        "ability_base_offset": 2,
+        "ability_lvl1_value": 3,
+        "ability_description": "Deal {Damage} DMG"
+      },
+      "bucket": "B",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "StatusReceived",
+        "trigger_filter": "negative_polarity",
+        "target": "Caster",
+        "effect": {
+          "name": "MagicMissile",
+          "value": 3
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [
+        "Trigger: StatusReceived(None, Some(-1)) -> StatusReceived (negative-polarity / debuff filter so buffs never self-loop or friendly-fire)."
+      ],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Pathologist",
+      "slug": "pathologist",
+      "visual": "pathologist.expr",
+      "source_file": "assets/ron/heroes/pathologist.unit.ron",
+      "house": "Medics",
+      "house_color": "#42A5F5",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 2,
+        "health": 4,
+        "rarity": 3,
+        "triggers": [
+          "AllyDeath"
+        ],
+        "targets": [
+          "AllAllyUnits"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Mend', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Mend",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Heal {Pwr} amount of damage"
+      },
+      "bucket": "A",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "AllyDeath",
+        "trigger_filter": null,
+        "target": "AllAllies",
+        "effect": {
+          "name": "Mend",
+          "value": 0
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Pediatrician",
+      "slug": "pediatrician",
+      "visual": "pediatrician.expr",
+      "source_file": "assets/ron/heroes/pediatrician.unit.ron",
+      "house": "Medics",
+      "house_color": "#42A5F5",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 3,
+        "rarity": 1,
+        "triggers": [
+          "AllySummon"
+        ],
+        "targets": [
+          "Target"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Vitality', 2)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Vitality",
+        "ability_base_offset": 2,
+        "ability_lvl1_value": 3,
+        "ability_description": "Give +{1} HP"
+      },
+      "bucket": "A",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "AllySummon",
+        "trigger_filter": null,
+        "target": "TriggerTarget",
+        "effect": {
+          "name": "Vitality",
+          "value": 3
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Physician",
+      "slug": "physician",
+      "visual": "physician.expr",
+      "source_file": "assets/ron/heroes/physician.unit.ron",
+      "house": "Medics",
+      "house_color": "#42A5F5",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 2,
+        "health": 2,
+        "rarity": 2,
+        "triggers": [
+          "TurnEnd"
+        ],
+        "targets": [
+          "FilterStatusUnits('Vitality', AllAllyUnits)"
+        ],
+        "target_labels": [
+          "all allies with [Vitality]"
+        ],
+        "effects": [
+          "UseAbility('Mend', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Mend",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Heal {Pwr} amount of damage"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:turn_end",
+        "status_coupled_selector"
+      ],
+      "conflict_reason": "Uses automatic TurnEnd cast, forbidden by DESIGN.md ('React to something that happened. No automatic every-turn casts'). Uses status-filtered selector FilterStatusUnits('Vitality', AllAllyUnits), coupling targeting to a specific house status."
+    },
+    {
+      "name": "Pit",
+      "slug": "pit",
+      "visual": "pit.expr",
+      "source_file": "assets/ron/heroes/pit.unit.ron",
+      "house": "Warlocks",
+      "house_color": "#7B1FA2",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 1,
+        "rarity": 1,
+        "triggers": [
+          "StatusReceived(None, Some(-1))"
+        ],
+        "targets": [
+          "Caster"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Ritual', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Ritual",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Kill self and target, summon enemy [Doomguard]"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "deferred_mechanic:ritual"
+      ],
+      "conflict_reason": "House ability Ritual is a custom multi-step sacrifice (If Hp > Dmg: kill self + kill target + summon 10/10 Doomguard on target's faction) with unresolved multi-target fusion semantics."
+    },
+    {
+      "name": "Plague_Doctor",
+      "slug": "plague_doctor",
+      "visual": "plague_doctor.expr",
+      "source_file": "assets/ron/heroes/plague_doctor.unit.ron",
+      "house": "Death Knights",
+      "house_color": "#658D1B",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 5,
+        "rarity": 0,
+        "triggers": [
+          "TurnEnd"
+        ],
+        "targets": [
+          "RandomUnit(FilterStatusUnits('Plague', AllAllyUnits))"
+        ],
+        "target_labels": [
+          "random ally with [Plague]"
+        ],
+        "effects": [
+          "List([ClearStatus('Plague'), Vfx('apply_status')])"
+        ],
+        "effect_labels": [
+          "clear [Plague]"
+        ],
+        "ability_name": null,
+        "ability_base_offset": null,
+        "ability_lvl1_value": null,
+        "ability_description": null
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:turn_end",
+        "status_coupled_selector",
+        "custom_effect:single_status_manipulation"
+      ],
+      "conflict_reason": "Uses automatic TurnEnd cast, forbidden by DESIGN.md ('React to something that happened. No automatic every-turn casts'). Uses status-filtered selector RandomUnit(FilterStatusUnits('Plague', AllAllyUnits)), coupling targeting to a specific house status. Custom inline status manipulation (List([ClearStatus('Plague'), Vfx('apply_status')])) tied to one specific house status."
+    },
+    {
+      "name": "Planter",
+      "slug": "planter",
+      "visual": "planter.expr",
+      "source_file": "assets/ron/heroes/planter.unit.ron",
+      "house": "Druids",
+      "house_color": "#EF6C00",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 2,
+        "health": 2,
+        "rarity": 0,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [],
+        "target_labels": [],
+        "effects": [
+          "UseAbility('Summon Treant', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Summon Treant",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Summon 0/3 unit with [Thorns] ({3})"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start",
+        "empty_target_slot"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. Has empty target slot targets: [], violating DESIGN.md Targeting (games#104: every hero must supply three interchangeable components)."
+    },
+    {
+      "name": "Pleader",
+      "slug": "pleader",
+      "visual": "pleader.expr",
+      "source_file": "assets/ron/heroes/pleader.unit.ron",
+      "house": "Holy",
+      "house_color": "#FFF176",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 2,
+        "health": 4,
+        "rarity": 0,
+        "triggers": [
+          "AfterStrike"
+        ],
+        "targets": [
+          "Owner"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Blessing', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Blessing",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Give +{1}/+{1}"
+      },
+      "bucket": "A",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "AfterStrike",
+        "trigger_filter": null,
+        "target": "Owner",
+        "effect": {
+          "name": "Blessing",
+          "value": 1
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Prepper",
+      "slug": "prepper",
+      "visual": "prepper.expr",
+      "source_file": "assets/ron/heroes/prepper.unit.ron",
+      "house": "Medics",
+      "house_color": "#42A5F5",
+      "approved_tier1": true,
+      "original_2024": {
+        "power": 1,
+        "health": 1,
+        "rarity": 2,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "SlotUnit(I(0))"
+        ],
+        "target_labels": [
+          "front ally"
+        ],
+        "effects": [
+          "WithVar(Lvl, Mul(ListCount(AllAllyUnits), Context(Lvl)), UseAbility('Vitality', 0))"
+        ],
+        "effect_labels": [
+          "use [Vitality] ({Lvl}) per ally"
+        ],
+        "ability_name": null,
+        "ability_base_offset": null,
+        "ability_lvl1_value": null,
+        "ability_description": null
+      },
+      "bucket": "B",
+      "min_tier": 1,
+      "rebuild": {
+        "trigger": "EnemyDeath",
+        "trigger_filter": null,
+        "target": "Owner",
+        "effect": {
+          "name": "Vitality",
+          "value": 1
+        },
+        "tier1_approved_stats": {
+          "power": 3,
+          "health": 2
+        }
+      },
+      "adaptation_diff": [
+        "Maks-approved Tier 1 rebuild design (games#119, DESIGN.md): replaced BattleStart + FrontAlly + ally-count scaling with EnemyDeath + Owner + Vitality 1 (provisional stats 3/2)."
+      ],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Priest",
+      "slug": "priest",
+      "visual": "priest.expr",
+      "source_file": "assets/ron/heroes/priest.unit.ron",
+      "house": "Holy",
+      "house_color": "#FFF176",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 2,
+        "health": 1,
+        "rarity": 3,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "AllAllyUnits"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Blessing', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Blessing",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Give +{1}/+{1}"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. Target (AllAllies) and effect (Blessing 1) are already clean orthogonal components; needs Maks's trigger choice."
+    },
+    {
+      "name": "Protector",
+      "slug": "protector",
+      "visual": "protector.expr",
+      "source_file": "assets/ron/heroes/protector.unit.ron",
+      "house": "Paladins",
+      "house_color": "#F06292",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 1,
+        "rarity": 0,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "SlotUnit(I(0))"
+        ],
+        "target_labels": [
+          "front ally"
+        ],
+        "effects": [
+          "UseAbility('Shield', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Shield",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Absorb {1} DMG"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. Target (FrontAlly) and effect (Shield 1) are already clean orthogonal components; needs Maks's trigger choice."
+    },
+    {
+      "name": "Rat",
+      "slug": "rat",
+      "visual": "rat.expr",
+      "source_file": "assets/ron/heroes/rat.unit.ron",
+      "house": "Death Knights",
+      "house_color": "#658D1B",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 1,
+        "rarity": 1,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "RandomUnitSubset(I(2), AllEnemyUnits)"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Plague', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Plague",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Target takes {1} DMG every turn, [Summon Skeleton] after death"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start",
+        "deferred_mechanic:plague"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. House status Plague relies on a forbidden TurnEnd periodic damage tick plus an OppositeFaction death-summon (Skeleton) that overrides target-based summon placement."
+    },
+    {
+      "name": "Redirector",
+      "slug": "redirector",
+      "visual": "redirector.expr",
+      "source_file": "assets/ron/heroes/redirector.unit.ron",
+      "house": "Meta",
+      "house_color": "#EA80FC",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 2,
+        "health": 2,
+        "rarity": 1,
+        "triggers": [
+          "AllyDeath"
+        ],
+        "targets": [
+          "TargetStateLast(LastAttacker)"
+        ],
+        "target_labels": [
+          "last attacker"
+        ],
+        "effects": [
+          "UseAbility('Amnesia', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Amnesia",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Reduce all statuses, limit max {Charges}"
+      },
+      "bucket": "B",
+      "min_tier": 1,
+      "rebuild": {
+        "trigger": "AllyDeath",
+        "trigger_filter": null,
+        "target": "Caster",
+        "effect": {
+          "name": "Amnesia",
+          "value": 1
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [
+        "Target: TargetStateLast(LastAttacker) -> Caster (killer role on death trigger, DESIGN.md games#111/#112)."
+      ],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Ritualist",
+      "slug": "ritualist",
+      "visual": "ritualist.expr",
+      "source_file": "assets/ron/heroes/ritualist.unit.ron",
+      "house": "Warlocks",
+      "house_color": "#7B1FA2",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 2,
+        "health": 2,
+        "rarity": 0,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "RandomUnit(AdjacentUnits)"
+        ],
+        "target_labels": [
+          "random adjacent ally"
+        ],
+        "effects": [
+          "UseAbility('Ritual', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Ritual",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Kill self and target, summon enemy [Doomguard]"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start",
+        "deferred_mechanic:ritual"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. House ability Ritual is a custom multi-step sacrifice (If Hp > Dmg: kill self + kill target + summon 10/10 Doomguard on target's faction) with unresolved multi-target fusion semantics."
+    },
+    {
+      "name": "Robber",
+      "slug": "robber",
+      "visual": "robber.expr",
+      "source_file": "assets/ron/heroes/robber.unit.ron",
+      "house": "Rogues",
+      "house_color": "#FFD600",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 3,
+        "rarity": 2,
+        "triggers": [
+          "If(Equals(ListCount(AllAllyUnits), I(1)), AllyDeath)"
+        ],
+        "targets": [
+          "AllEnemyUnits"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Rob', 1)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Rob",
+        "ability_base_offset": 1,
+        "ability_lvl1_value": 2,
+        "ability_description": "Steal all positive statuses, limit max {Charges}"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "conditional_covering_trigger"
+      ],
+      "conflict_reason": "Uses conditional compound trigger If(Equals(ListCount(AllAllyUnits), I(1)), AllyDeath) ('last ally died'), strictly covered by AllyDeath (fails trigger-pair independence)."
+    },
+    {
+      "name": "Rod",
+      "slug": "rod",
+      "visual": "rod.expr",
+      "source_file": "assets/ron/heroes/rod.unit.ron",
+      "house": "Robots",
+      "house_color": "#00B08B",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 2,
+        "health": 2,
+        "rarity": 2,
+        "triggers": [
+          "AllyUsedAbility('Charge')"
+        ],
+        "targets": [
+          "RandomUnit(AllEnemyUnits)"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "Damage"
+        ],
+        "effect_labels": [
+          "Damage {Pwr}"
+        ],
+        "ability_name": null,
+        "ability_base_offset": null,
+        "ability_lvl1_value": null,
+        "ability_description": null
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "ability_coupled_trigger",
+        "custom_effect:raw_damage"
+      ],
+      "conflict_reason": "Uses ability-specific trigger AllyUsedAbility('Charge'), coupled to one named house ability rather than an orthogonal event trigger. Inline raw damage expression (Damage) outside house ability catalog."
+    },
+    {
+      "name": "Rogue_Bat",
+      "slug": "rogue_bat",
+      "visual": "rogue_bat.expr",
+      "source_file": "assets/ron/heroes/rogue_bat.unit.ron",
+      "house": "Rogues",
+      "house_color": "#FFD600",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 0,
+        "health": 2,
+        "rarity": 1,
+        "triggers": [
+          "AllyDeath"
+        ],
+        "targets": [
+          "TargetStateLast(LastAttacker)"
+        ],
+        "target_labels": [
+          "last attacker"
+        ],
+        "effects": [
+          "UseAbility('Rob', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Rob",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Steal all positive statuses, limit max {Charges}"
+      },
+      "bucket": "B",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "AllyDeath",
+        "trigger_filter": null,
+        "target": "Caster",
+        "effect": {
+          "name": "Rob",
+          "value": 1
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [
+        "Target: TargetStateLast(LastAttacker) -> Caster (killer role on death trigger, DESIGN.md games#111/#112)."
+      ],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Rose",
+      "slug": "rose",
+      "visual": "rose.expr",
+      "source_file": "assets/ron/heroes/rose.unit.ron",
+      "house": "Druids",
+      "house_color": "#EF6C00",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 0,
+        "health": 3,
+        "rarity": 0,
+        "triggers": [
+          "AfterStrike"
+        ],
+        "targets": [
+          "Owner"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Thorns', 2)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Thorns",
+        "ability_base_offset": 2,
+        "ability_lvl1_value": 3,
+        "ability_description": "Deal {1} DMG to attacker"
+      },
+      "bucket": "A",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "AfterStrike",
+        "trigger_filter": null,
+        "target": "Owner",
+        "effect": {
+          "name": "Thorns",
+          "value": 3
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Rot",
+      "slug": "rot",
+      "visual": "rot.expr",
+      "source_file": "assets/ron/heroes/rot.unit.ron",
+      "house": "Death Knights",
+      "house_color": "#658D1B",
+      "approved_tier1": true,
+      "original_2024": {
+        "power": 0,
+        "health": 3,
+        "rarity": 1,
+        "triggers": [
+          "AfterStrike"
+        ],
+        "targets": [
+          "RandomUnit(AllEnemyUnits)"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Decay', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Decay",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Give -{1} HP"
+      },
+      "bucket": "A",
+      "min_tier": 1,
+      "rebuild": {
+        "trigger": "AfterStrike",
+        "trigger_filter": null,
+        "target": "RandomEnemy",
+        "effect": {
+          "name": "Decay",
+          "value": 1
+        },
+        "tier1_approved_stats": {
+          "power": 1,
+          "health": 5
+        }
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Ruin",
+      "slug": "ruin",
+      "visual": "ruin.expr",
+      "source_file": "assets/ron/heroes/ruin.unit.ron",
+      "house": "Death Knights",
+      "house_color": "#658D1B",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 2,
+        "health": 2,
+        "rarity": 2,
+        "triggers": [
+          "BeforeDeath"
+        ],
+        "targets": [
+          "AllEnemyUnits"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Decay', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Decay",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Give -{1} HP"
+      },
+      "bucket": "A",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "Death",
+        "trigger_filter": null,
+        "target": "AllEnemies",
+        "effect": {
+          "name": "Decay",
+          "value": 1
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Saboteur",
+      "slug": "saboteur",
+      "visual": "saboteur.expr",
+      "source_file": "assets/ron/heroes/saboteur.unit.ron",
+      "house": "Rogues",
+      "house_color": "#FFD600",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 2,
+        "health": 2,
+        "rarity": 0,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "WithVar(Faction, OppositeFaction, SlotUnit(I(0)))"
+        ],
+        "target_labels": [
+          "front enemy"
+        ],
+        "effects": [
+          "UseAbility('Rob', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Rob",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Steal all positive statuses, limit max {Charges}"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. Target (FrontEnemy) and effect (Rob 1) are already clean orthogonal components; needs Maks's trigger choice."
+    },
+    {
+      "name": "Sanctifier",
+      "slug": "sanctifier",
+      "visual": "sanctifier.expr",
+      "source_file": "assets/ron/heroes/sanctifier.unit.ron",
+      "house": "Holy",
+      "house_color": "#FFF176",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 4,
+        "rarity": 1,
+        "triggers": [
+          "AllyDeath"
+        ],
+        "targets": [
+          "AdjacentUnits"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Blessing', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Blessing",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Give +{1}/+{1}"
+      },
+      "bucket": "A",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "AllyDeath",
+        "trigger_filter": null,
+        "target": "AdjacentAllies",
+        "effect": {
+          "name": "Blessing",
+          "value": 1
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Scavenger",
+      "slug": "scavenger",
+      "visual": "scavenger.expr",
+      "source_file": "assets/ron/heroes/scavenger.unit.ron",
+      "house": "Dragons",
+      "house_color": "#DC4405",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 1,
+        "rarity": 2,
+        "triggers": [
+          "AnyDeath"
+        ],
+        "targets": [
+          "Owner"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Grow', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Grow",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Give +{1}/+{1}"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "covering_trigger:any_death"
+      ],
+      "conflict_reason": "Uses AnyDeath, which strictly covers AllyDeath and EnemyDeath and fails trigger-pair independence (DESIGN.md Strike and triggers #4)."
+    },
+    {
+      "name": "Sensor",
+      "slug": "sensor",
+      "visual": "sensor.expr",
+      "source_file": "assets/ron/heroes/sensor.unit.ron",
+      "house": "Rogues",
+      "house_color": "#FFD600",
+      "approved_tier1": true,
+      "original_2024": {
+        "power": 1,
+        "health": 3,
+        "rarity": 0,
+        "triggers": [
+          "AfterStrike"
+        ],
+        "targets": [
+          "Target"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Expose', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Expose",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Increase taken damage by {1}"
+      },
+      "bucket": "A",
+      "min_tier": 1,
+      "rebuild": {
+        "trigger": "AfterStrike",
+        "trigger_filter": null,
+        "target": "TriggerTarget",
+        "effect": {
+          "name": "Expose",
+          "value": 1
+        },
+        "tier1_approved_stats": {
+          "power": 2,
+          "health": 4
+        }
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Sexton",
+      "slug": "sexton",
+      "visual": "sexton.expr",
+      "source_file": "assets/ron/heroes/sexton.unit.ron",
+      "house": "Paladins",
+      "house_color": "#F06292",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 2,
+        "rarity": 1,
+        "triggers": [
+          "Period(0, 2, AllyDeath)"
+        ],
+        "targets": [],
+        "target_labels": [],
+        "effects": [
+          "UseAbility('Summon Guardian Angel', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Summon Guardian Angel",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Summon 10/1 with [Shield] ({1})"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:periodic_timer",
+        "empty_target_slot"
+      ],
+      "conflict_reason": "Uses periodic counter trigger Period(0, 2, AllyDeath), forbidden by DESIGN.md ('No automatic every-turn casts or periodic variants'). Has empty target slot targets: [], violating DESIGN.md Targeting (games#104: every hero must supply three interchangeable components)."
+    },
+    {
+      "name": "Spore",
+      "slug": "spore",
+      "visual": "spore.expr",
+      "source_file": "assets/ron/heroes/spore.unit.ron",
+      "house": "Druids",
+      "house_color": "#EF6C00",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 1,
+        "rarity": 0,
+        "triggers": [
+          "BeforeDeath"
+        ],
+        "targets": [],
+        "target_labels": [],
+        "effects": [
+          "UseAbility('Summon Treant', 1)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Summon Treant",
+        "ability_base_offset": 1,
+        "ability_lvl1_value": 2,
+        "ability_description": "Summon 0/3 unit with [Thorns] ({3})"
+      },
+      "bucket": "B",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "Death",
+        "trigger_filter": null,
+        "target": "Owner",
+        "effect": {
+          "name": "SummonTreant",
+          "value": 3
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [
+        "Target: empty targets [] -> Owner (Self) per DESIGN.md Summons ('A dying target leaves its position to the summon', matching Victim's explicit Owner target)."
+      ],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Spy",
+      "slug": "spy",
+      "visual": "spy.expr",
+      "source_file": "assets/ron/heroes/spy.unit.ron",
+      "house": "Shifters",
+      "house_color": "#F5F5F5",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 0,
+        "health": 3,
+        "rarity": 0,
+        "triggers": [
+          "AfterStrike"
+        ],
+        "targets": [
+          "RandomUnit(AllEnemyUnits)"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Full Copy', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Full Copy",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Copy all target vars, statuses and triggers"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "deferred_mechanic:full_copy"
+      ],
+      "conflict_reason": "House ability Full Copy overwrites owner's vars, statuses, and triggers with target's; simultaneous-wave mutual copy and multi-target fusion ordering remain open for Maks."
+    },
+    {
+      "name": "Surgeon",
+      "slug": "surgeon",
+      "visual": "surgeon.expr",
+      "source_file": "assets/ron/heroes/surgeon.unit.ron",
+      "house": "Medics",
+      "house_color": "#42A5F5",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 2,
+        "health": 2,
+        "rarity": 2,
+        "triggers": [
+          "Period(0, 2, TurnEnd)"
+        ],
+        "targets": [
+          "AllAllyUnits"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Mend', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Mend",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Heal {Pwr} amount of damage"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:periodic_timer"
+      ],
+      "conflict_reason": "Uses periodic counter trigger Period(0, 2, TurnEnd), forbidden by DESIGN.md ('No automatic every-turn casts or periodic variants')."
+    },
+    {
+      "name": "Syren",
+      "slug": "syren",
+      "visual": "syren.expr",
+      "source_file": "assets/ron/heroes/syren.unit.ron",
+      "house": "Witches",
+      "house_color": "#673AB7",
+      "approved_tier1": true,
+      "original_2024": {
+        "power": 1,
+        "health": 2,
+        "rarity": 1,
+        "triggers": [
+          "BeforeStrike"
+        ],
+        "targets": [
+          "Target"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Weakness', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Weakness",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "-{1} PWR"
+      },
+      "bucket": "B",
+      "min_tier": 1,
+      "rebuild": {
+        "trigger": "AllyDeath",
+        "trigger_filter": null,
+        "target": "FrontEnemy",
+        "effect": {
+          "name": "Weakness",
+          "value": 1
+        },
+        "tier1_approved_stats": {
+          "power": 3,
+          "health": 3
+        }
+      },
+      "adaptation_diff": [
+        "Maks-approved Tier 1 rebuild design (games#120, DESIGN.md): replaced BeforeStrike + TriggerTarget with AllyDeath + FrontEnemy + Weakness 1 (provisional stats 3/3)."
+      ],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Taser",
+      "slug": "taser",
+      "visual": "taser.expr",
+      "source_file": "assets/ron/heroes/taser.unit.ron",
+      "house": "Robots",
+      "house_color": "#00B08B",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 2,
+        "rarity": 1,
+        "triggers": [
+          "BeforeStrike"
+        ],
+        "targets": [
+          "Owner"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Charge', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Charge",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Increase all status charges by {1}"
+      },
+      "bucket": "B",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "AfterStrike",
+        "trigger_filter": null,
+        "target": "Owner",
+        "effect": {
+          "name": "Charge",
+          "value": 1
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [
+        "Trigger: BeforeStrike -> AfterStrike (no Before Strike in rebuild; requires survival, DESIGN.md)."
+      ],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Trickster",
+      "slug": "trickster",
+      "visual": "trickster.expr",
+      "source_file": "assets/ron/heroes/trickster.unit.ron",
+      "house": "Rogues",
+      "house_color": "#FFD600",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 2,
+        "rarity": 1,
+        "triggers": [
+          "BeforeStrike"
+        ],
+        "targets": [
+          "Target"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Rob', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Rob",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Steal all positive statuses, limit max {Charges}"
+      },
+      "bucket": "B",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "AfterStrike",
+        "trigger_filter": null,
+        "target": "TriggerTarget",
+        "effect": {
+          "name": "Rob",
+          "value": 1
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [
+        "Trigger: BeforeStrike -> AfterStrike (no Before Strike in rebuild; requires survival, DESIGN.md)."
+      ],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Trimmer",
+      "slug": "trimmer",
+      "visual": "trimmer.expr",
+      "source_file": "assets/ron/heroes/trimmer.unit.ron",
+      "house": "Alchemists",
+      "house_color": "#FFAB00",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 3,
+        "rarity": 0,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "MaxUnit(OwnerState(Hp), AllEnemyUnits)"
+        ],
+        "target_labels": [
+          "enemy with max Hp"
+        ],
+        "effects": [
+          "UseAbility('Petrify', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Petrify",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Next damage taken will deal half of remaining HP as damage, then consume 1 charge"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. Target (HighestHpEnemy) and effect (Petrify 1) are already clean orthogonal components; needs Maks's trigger choice."
+    },
+    {
+      "name": "Victim",
+      "slug": "victim",
+      "visual": "victim.expr",
+      "source_file": "assets/ron/heroes/victim.unit.ron",
+      "house": "Paladins",
+      "house_color": "#F06292",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 1,
+        "rarity": 0,
+        "triggers": [
+          "BeforeDeath"
+        ],
+        "targets": [
+          "Owner"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Summon Guardian Angel', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Summon Guardian Angel",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Summon 10/1 with [Shield] ({1})"
+      },
+      "bucket": "A",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "Death",
+        "trigger_filter": null,
+        "target": "Owner",
+        "effect": {
+          "name": "SummonGuardianAngel",
+          "value": 1
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Virus",
+      "slug": "virus",
+      "visual": "virus.expr",
+      "source_file": "assets/ron/heroes/virus.unit.ron",
+      "house": "Death Knights",
+      "house_color": "#658D1B",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 0,
+        "health": 2,
+        "rarity": 1,
+        "triggers": [
+          "AfterDamageTaken"
+        ],
+        "targets": [
+          "Caster"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Plague', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Plague",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Target takes {1} DMG every turn, [Summon Skeleton] after death"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "deferred_mechanic:plague"
+      ],
+      "conflict_reason": "House status Plague relies on a forbidden TurnEnd periodic damage tick plus an OppositeFaction death-summon (Skeleton) that overrides target-based summon placement. Trigger (DamageReceived) and target (Caster) are already clean orthogonal components; unblocks once Maks designs rebuild Plague."
+    },
+    {
+      "name": "Vixen",
+      "slug": "vixen",
+      "visual": "vixen.expr",
+      "source_file": "assets/ron/heroes/vixen.unit.ron",
+      "house": "Witches",
+      "house_color": "#673AB7",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 3,
+        "rarity": 1,
+        "triggers": [
+          "AfterStrike"
+        ],
+        "targets": [
+          "RandomUnitSubset(I(2), AllEnemyUnits)"
+        ],
+        "target_labels": [
+          "2 random enemies"
+        ],
+        "effects": [
+          "UseAbility('Weakness', 1)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Weakness",
+        "ability_base_offset": 1,
+        "ability_lvl1_value": 2,
+        "ability_description": "-{1} PWR"
+      },
+      "bucket": "A",
+      "min_tier": 2,
+      "rebuild": {
+        "trigger": "AfterStrike",
+        "trigger_filter": null,
+        "target": "TwoRandomEnemies",
+        "effect": {
+          "name": "Weakness",
+          "value": 2
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Wane",
+      "slug": "wane",
+      "visual": "wane.expr",
+      "source_file": "assets/ron/heroes/wane.unit.ron",
+      "house": "Witches",
+      "house_color": "#673AB7",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 0,
+        "health": 3,
+        "rarity": 1,
+        "triggers": [
+          "TurnEnd"
+        ],
+        "targets": [
+          "RandomUnit(FilterStatusUnits('Weakness', AllEnemyUnits))"
+        ],
+        "target_labels": [
+          "random enemy with [Weakness]"
+        ],
+        "effects": [
+          "UseAbility('Weakness', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Weakness",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "-{1} PWR"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:turn_end",
+        "status_coupled_selector"
+      ],
+      "conflict_reason": "Uses automatic TurnEnd cast, forbidden by DESIGN.md ('React to something that happened. No automatic every-turn casts'). Uses status-filtered selector RandomUnit(FilterStatusUnits('Weakness', AllEnemyUnits)), coupling targeting to a specific house status."
+    },
+    {
+      "name": "Whistleblower",
+      "slug": "whistleblower",
+      "visual": "whistleblower.expr",
+      "source_file": "assets/ron/heroes/whistleblower.unit.ron",
+      "house": "Rogues",
+      "house_color": "#FFD600",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 2,
+        "health": 2,
+        "rarity": 1,
+        "triggers": [
+          "AllyDeath"
+        ],
+        "targets": [
+          "TargetStateLast(LastAttacker)"
+        ],
+        "target_labels": [
+          "last attacker"
+        ],
+        "effects": [
+          "UseAbility('Expose', 1)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Expose",
+        "ability_base_offset": 1,
+        "ability_lvl1_value": 2,
+        "ability_description": "Increase taken damage by {1}"
+      },
+      "bucket": "B",
+      "min_tier": 1,
+      "rebuild": {
+        "trigger": "AllyDeath",
+        "trigger_filter": null,
+        "target": "Caster",
+        "effect": {
+          "name": "Expose",
+          "value": 2
+        },
+        "tier1_approved_stats": null
+      },
+      "adaptation_diff": [
+        "Target: TargetStateLast(LastAttacker) -> Caster (killer role on death trigger, DESIGN.md games#111/#112)."
+      ],
+      "conflict_categories": [],
+      "conflict_reason": null
+    },
+    {
+      "name": "Wire",
+      "slug": "wire",
+      "visual": "wire.expr",
+      "source_file": "assets/ron/heroes/wire.unit.ron",
+      "house": "Robots",
+      "house_color": "#00B08B",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 2,
+        "rarity": 0,
+        "triggers": [
+          "BattleStart"
+        ],
+        "targets": [
+          "SlotUnit(I(0))",
+          "WithVar(Faction, OppositeFaction, SlotUnit(I(0)))"
+        ],
+        "target_labels": [
+          "front ally",
+          "front enemy"
+        ],
+        "effects": [
+          "UseAbility('Charge', 4)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Charge",
+        "ability_base_offset": 4,
+        "ability_lvl1_value": 5,
+        "ability_description": "Increase all status charges by {1}"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:battle_start",
+        "multi_selector_slot"
+      ],
+      "conflict_reason": "Uses BattleStart trigger, forbidden by DESIGN.md ('No Battle Start or Before Strike'); no unambiguous replacement trigger without Maks's design. Specifies 2 separate target selectors (SlotUnit(I(0)), WithVar(Faction, OppositeFaction, SlotUnit(I(0)))) in one unfused hero slot."
+    },
+    {
+      "name": "Wither",
+      "slug": "wither",
+      "visual": "wither.expr",
+      "source_file": "assets/ron/heroes/wither.unit.ron",
+      "house": "Death Knights",
+      "house_color": "#658D1B",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 0,
+        "health": 4,
+        "rarity": 0,
+        "triggers": [
+          "TurnEnd"
+        ],
+        "targets": [
+          "RandomUnit(FilterStatusUnits('Decay', AllEnemyUnits))"
+        ],
+        "target_labels": [
+          "random enemy with [Decay]"
+        ],
+        "effects": [
+          "UseAbility('Decay', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Decay",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Give -{1} HP"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:turn_end",
+        "status_coupled_selector"
+      ],
+      "conflict_reason": "Uses automatic TurnEnd cast, forbidden by DESIGN.md ('React to something that happened. No automatic every-turn casts'). Uses status-filtered selector RandomUnit(FilterStatusUnits('Decay', AllEnemyUnits)), coupling targeting to a specific house status."
+    },
+    {
+      "name": "Wizard",
+      "slug": "wizard",
+      "visual": "wizard.expr",
+      "source_file": "assets/ron/heroes/wizard.unit.ron",
+      "house": "Mages",
+      "house_color": "#1E88E5",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 1,
+        "health": 1,
+        "rarity": 1,
+        "triggers": [
+          "TurnEnd"
+        ],
+        "targets": [
+          "RandomUnit(AllEnemyUnits)"
+        ],
+        "target_labels": [
+          null
+        ],
+        "effects": [
+          "UseAbility('Magic Missile', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Magic Missile",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Deal {Damage} DMG"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "forbidden_trigger:turn_end"
+      ],
+      "conflict_reason": "Uses automatic TurnEnd cast, forbidden by DESIGN.md ('React to something that happened. No automatic every-turn casts')."
+    },
+    {
+      "name": "Zombie_Bat",
+      "slug": "zombie_bat",
+      "visual": "zombie_bat.expr",
+      "source_file": "assets/ron/heroes/zombie_bat.unit.ron",
+      "house": "Death Knights",
+      "house_color": "#658D1B",
+      "approved_tier1": false,
+      "original_2024": {
+        "power": 3,
+        "health": 1,
+        "rarity": 1,
+        "triggers": [
+          "AllyDeath"
+        ],
+        "targets": [
+          "TargetStateLast(LastAttacker)"
+        ],
+        "target_labels": [
+          "last attacker"
+        ],
+        "effects": [
+          "UseAbility('Plague', 0)"
+        ],
+        "effect_labels": [
+          null
+        ],
+        "ability_name": "Plague",
+        "ability_base_offset": 0,
+        "ability_lvl1_value": 1,
+        "ability_description": "Target takes {1} DMG every turn, [Summon Skeleton] after death"
+      },
+      "bucket": "C",
+      "min_tier": null,
+      "rebuild": null,
+      "adaptation_diff": [],
+      "conflict_categories": [
+        "deferred_mechanic:plague"
+      ],
+      "conflict_reason": "House status Plague relies on a forbidden TurnEnd periodic damage tick plus an OppositeFaction death-summon (Skeleton) that overrides target-based summon placement. Trigger (AllyDeath) and target (Caster) are already clean orthogonal components; unblocks once Maks designs rebuild Plague."
+    }
+  ]
+}
