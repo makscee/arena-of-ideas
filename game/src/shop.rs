@@ -1,0 +1,228 @@
+//! Local Normal shop. Floor numbers start at one. Only the economy experiment
+//! varies prices, first floors and per-hero weights.
+use crate::{
+    duel::{CAPACITY, Unit},
+    fusion::{FusedUnit, FusionChoice},
+    rng::Rng,
+    tier_one::{Hero, HeroPool},
+};
+
+#[derive(Clone, Copy, Debug)]
+pub struct Economy {
+    pub prices: [u32; 5],
+    pub starts: [u32; 5],
+    pub weights: [u32; 5],
+}
+impl Economy {
+    pub fn weight(self, tier: u8, floor: u32) -> u32 {
+        let i = tier as usize - 1;
+        if floor >= self.starts[i] {
+            self.weights[i]
+        } else {
+            0
+        }
+    }
+    pub fn price(self, tier: u8) -> u32 {
+        self.prices[tier as usize - 1]
+    }
+}
+#[derive(Clone, Debug)]
+pub struct Offer {
+    pub hero: &'static Hero,
+    pub frozen: bool,
+}
+#[derive(Clone, Debug)]
+pub struct Shop {
+    pub economy: Economy,
+    pub floor: u32,
+    pub gold: u32,
+    pub free: u32,
+    pub offers: Vec<Option<Offer>>,
+    pub team: Vec<FusedUnit>,
+    seed: u64,
+    roll: u64,
+}
+fn pool() -> &'static HeroPool {
+    HeroPool::default_pool()
+}
+fn houses(unit: &FusedUnit) -> impl Iterator<Item = &'static str> + '_ {
+    unit.bases
+        .iter()
+        .map(|name| pool().get(name).unwrap().house.as_str())
+}
+pub fn matches(target: &FusedUnit, source: &Hero) -> bool {
+    if target.is_fused() {
+        houses(target).any(|h| h == source.house)
+    } else {
+        target.primary_base() == source.name
+    }
+}
+pub fn lineup(units: &[FusedUnit]) -> Vec<Unit> {
+    units
+        .iter()
+        .take(CAPACITY)
+        .enumerate()
+        .map(|(i, f)| Unit::from_fused(i, f.clone()))
+        .collect()
+}
+impl Shop {
+    pub fn new(seed: u64, economy: Economy) -> Self {
+        let mut shop = Self {
+            seed,
+            economy,
+            floor: 1,
+            gold: 5,
+            free: 2,
+            offers: vec![],
+            team: vec![],
+            roll: 0,
+        };
+        shop.fill();
+        shop
+    }
+    fn growth(&self) -> u32 {
+        (self.floor - 1) * 34 / 100
+    }
+    pub fn advance(&mut self) {
+        self.floor += 1;
+        self.gold += (5 + self.growth()).min(7);
+        self.free += 1;
+        self.roll = 0;
+        self.fill();
+    }
+    pub fn eligible(&self, family: bool) -> impl Iterator<Item = (&'static Hero, u32)> + '_ {
+        pool().heroes().iter().filter_map(move |hero| {
+            let weight = self.economy.weight(hero.tier, self.floor);
+            (weight > 0
+                && (!family
+                    || self.team.is_empty()
+                    || self.team.iter().flat_map(houses).any(|h| h == hero.house)))
+            .then_some((hero, weight))
+        })
+    }
+    fn fill(&mut self) {
+        self.offers
+            .resize((3 + self.growth()).min(6) as usize, None);
+        let mut rng = Rng::derive(self.seed, self.floor as u64, self.roll);
+        self.roll += 1;
+        for i in 0..self.offers.len() {
+            if self.offers[i].as_ref().is_some_and(|o| o.frozen) {
+                continue;
+            }
+            let total = self.eligible(i == 0).map(|(_, w)| w).sum::<u32>();
+            let mut n = rng.gen_range(total as usize) as u32;
+            let hero = self
+                .eligible(i == 0)
+                .find_map(|(h, w)| {
+                    if n < w {
+                        Some(h)
+                    } else {
+                        n -= w;
+                        None
+                    }
+                })
+                .expect("unlocked shop pool");
+            self.offers[i] = Some(Offer {
+                hero,
+                frozen: false,
+            });
+        }
+    }
+    pub fn opening(&self) -> bool {
+        self.floor == 1 && self.team.is_empty()
+    }
+    pub fn reroll_price(&self) -> u32 {
+        u32::from(!self.opening() && self.free == 0)
+    }
+    pub fn reroll(&mut self) -> bool {
+        if self.gold < self.reroll_price() {
+            return false;
+        }
+        if !self.opening() {
+            if self.free > 0 {
+                self.free -= 1
+            } else {
+                self.gold -= 1
+            }
+        }
+        self.fill();
+        true
+    }
+    pub fn freeze(&mut self, i: usize) {
+        if let Some(Some(o)) = self.offers.get_mut(i) {
+            o.frozen = !o.frozen
+        }
+    }
+    pub fn buy(&mut self, i: usize, stack: Option<usize>) -> bool {
+        let Some(Some(o)) = self.offers.get(i) else {
+            return false;
+        };
+        let cost = self.economy.price(o.hero.tier) - u32::from(stack.is_some());
+        if self.gold < cost {
+            return false;
+        }
+        if let Some(j) = stack {
+            let Some(t) = self.team.get_mut(j) else {
+                return false;
+            };
+            if !matches(t, o.hero) {
+                return false;
+            }
+            t.add_xp(1)
+        } else {
+            // The original inserts at the front and permits extra shop units.
+            self.team.insert(0, o.hero.to_fused());
+        }
+        self.offers[i] = None;
+        self.gold -= cost;
+        true
+    }
+    pub fn sell_price(&self, i: usize) -> u32 {
+        self.team[i]
+            .bases
+            .iter()
+            .map(|n| self.economy.price(pool().get(n).unwrap().tier))
+            .max()
+            .unwrap()
+            - 2
+    }
+    pub fn sell(&mut self, i: usize) {
+        self.gold += self.sell_price(i);
+        self.team.remove(i);
+    }
+    pub fn reorder(&mut self, i: usize, j: usize) {
+        let u = self.team.remove(i);
+        self.team.insert(j, u);
+    }
+    pub fn can_stack(&self, i: usize, j: usize) -> bool {
+        i != j
+            && !self.team[i].is_fused()
+            && matches(
+                &self.team[j],
+                pool().get(self.team[i].primary_base()).unwrap(),
+            )
+    }
+    pub fn stack(&mut self, i: usize, j: usize) -> bool {
+        if !self.can_stack(i, j) {
+            return false;
+        }
+        self.team[j].add_xp(1);
+        self.team.remove(i);
+        true
+    }
+    pub fn fuse(&mut self, i: usize, j: usize, choice: FusionChoice) -> Result<(), String> {
+        if i == j {
+            return Err("Choose two units".into());
+        }
+        let unit = FusedUnit::fuse_checked(&self.team[i], &self.team[j], choice)?;
+        self.team[i] = unit;
+        self.team.remove(j);
+        Ok(())
+    }
+}
+
+pub const PLAYTEST: Economy = Economy {
+    prices: [3; 5],
+    starts: [1, 3, 5, 7, 9],
+    weights: [1; 5],
+};

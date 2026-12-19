@@ -181,7 +181,8 @@ we lose. A possible edge case belongs in a playtest before it becomes a rule.
    A separate death reaction is possible. There is no interchangeable
    version that also fires on the fatal blow.
 3. **React to something that happened.** No automatic every-turn casts or
-   periodic variants in the starting pool. Count actual exchanges separately
+   periodic variants in the starting pool. The only exception is the enemy-only
+   [starter Ghost](#local-tower-playtest). Count actual exchanges separately
    from turns. How an effect such as Doom counts down remains open.
 4. **Test each selectable trigger against the others.** Hold target and
    effect fixed. Show an event where only A fires and another where only B
@@ -615,10 +616,10 @@ change logged). Defer any hero requiring larger rework—internal target picking
 periodic timers, covering triggers or custom economy mechanics—to a separate
 Bucket C list for Maks rather than rewriting it silently.
 
-**Open** — the final tier count, unit assignments, starting floors, shop
-odds and prices, fusion eligibility, final stat inheritance after playtesting
-and effect scaling. Check shop timing and duplicate availability before adding
-tier-specific fusion restrictions.
+**Open** — the final tier count, unit assignments, stat inheritance and
+effect scaling. The [local playtest](#local-tower-playtest) sets provisional
+starting floors, shop odds, prices and fusion eligibility. Check shop timing
+and duplicate availability before adding tier-specific fusion restrictions.
 
 ### The run
 
@@ -638,3 +639,56 @@ for unexpected interactions mid-run. The role of player creation remains open.
 Watch whether extra preparation against a known champion makes victory
 routine, whether early bosses reward restarting and how long a mature climb
 takes. Leave fixes for playtesting.
+
+### Local tower playtest
+
+**Maks, December 19, 2026.** Start a Run from the sandbox. Keep the 2024
+Normal layout from `aaa319acf` with offers above the team, stats and battle
+actions on the right, and Left / Result / Right in the fusion dialog.
+Keep the next opponent hidden until battle. Only the Crown shows the
+champion outside combat. One local season lasts while the app stays open.
+
+- Start with four lives. Draws count as losses. Reaching floors 5, 10, 15
+  and so on banks one recovery. Spend one on a later ordinary win below
+  four lives. For example, lose on 4 with four lives, enter 5 with three
+  lives and a recovery, win there and enter 6 with four lives.
+- Use the 2024 income and slot curves with floor 1 as the opening shop.
+  Start with 5 G and three offers. Add 1 to both every three floors, up
+  to 7 G income and six offers. Keep unspent gold and frozen offers.
+  Reroll freely with an empty team on floor 1. Start with two free rolls,
+  gain one per floor and pay 1 G per extra roll. When the team has units,
+  each new roll of slot one draws only from their houses.
+- **Playtest prices and tiers.** Every hero costs 3 G and sells for 1 G.
+  Tiers open on floors 1, 3, 5, 7 and 9 of this run. Give each eligible
+  hero equal weight and draw with replacement. This lets 5 G buy a hero
+  and stack a duplicate in the opening shop. The simulator also found
+  that buying for team size and buying duplicates stayed competitive.
+- Shop stacks cost 2 G. A team stack consumes the source instead. Each
+  adds 1 XP. A single hero accepts its own duplicate. A fusion accepts
+  a single from any parent house. Leveling spends the current level in
+  XP and gives +1/+1. Fuse for free when each parent's level exceeds its
+  base count. Two level-2 singles can fuse. Their two-base result needs
+  level 3 to fuse again. Keep the original six choices and XP transfer.
+  New buys go to the front. Only the first five units enter battle.
+- **Starter Ghost exception.** Preserve the 2024 start with one, two and
+  three Ghosts. Each starts at 0/1. After the strike and all reactions,
+  each living Ghost gains +1/+1, including reserves. If Fighter kills
+  the first Ghost, the second strikes next at 1/2. This keeps the original
+  growing challenge without adding a turn trigger to the fusion pool.
+  Ghost never appears in offers.
+- The initial champion defends floor 3. A win there makes the submitted
+  lineup champion on 4. A later climb uses the three starter encounters,
+  then draws from previous teams submitted on that floor. Challenge a
+  lower boss instead to claim its floor. Either challenge ends the run.
+  Keep exact pre-combat stats, XP, fusion components and order.
+
+**Economy experiment.** Run `cargo run --locked -p arena --bin shop_sim -- 256`
+and repeat with `-- 512 10000` for fresh seeds. Compare 24 combinations
+of price, unlock interval and weighting. One bot fills the line first,
+the other prioritizes stacks. Both fuse when eligible, choose a random
+legal recipe and continue through all 20 shops regardless of losses.
+The selected economy gave the first bot 51.6% of points in the sweep and
+52.6% on fresh seeds, counting ties and stalls as half for this comparison.
+Median first fusion was floor 2 versus floor 5 at 4 G with the same unlocks.
+The bots never sell, freeze or plan combos. Use these results to compare
+drafts. Survival rates and final balance still need playtesting.

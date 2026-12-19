@@ -6,6 +6,7 @@ mod keyboard;
 mod lab;
 mod playback;
 mod sandbox;
+mod run_ui;
 mod unit_visual;
 
 use arena::{
@@ -48,6 +49,7 @@ fn main() {
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(duel)
         .init_resource::<Sandbox>()
+        .init_resource::<run_ui::Session>()
         .init_resource::<StrikeTuning>()
         .init_resource::<AudioEngine>()
         .init_resource::<Lab>()
@@ -254,10 +256,10 @@ fn sync_shader(
                 .flatten();
             material.hero = hero.map(|hero| {
                 let visual_name = hero.primary_base();
-                let idx = lab::visual_index(visual_name).expect("hero visual in catalog") as u16;
+                let idx = run_ui::visual_index(visual_name) as u16;
                 let handle = battle_shader_handle(idx);
                 if !shaders.contains(handle.id()) {
-                    let form = lab::compile_hero_form(lab::VISUALS[idx as usize], None)
+                    let form = lab::compile_hero_form(run_ui::visual(idx as usize), None)
                         .expect("validated hero expression");
                     let source = include_str!("spirit.wgsl").replace("// LAB_FUNCTIONS", &form);
                     shaders
@@ -361,7 +363,7 @@ fn sync_gallery(
         &mut Visibility,
     )>,
 ) {
-    if !lab.open || !lab.gallery {
+    if lab.gallery_state.visible_tiles.is_empty() {
         for (_, _, _, mut vis) in &mut tiles {
             vis.set_if_neq(Visibility::Hidden);
         }
@@ -384,21 +386,16 @@ fn sync_gallery(
         lab.dirty_gallery_heroes.remove(&idx);
     }
 
-    let mut by_hero: [Option<lab::gallery::VisibleTile>; 128] = [None; 128];
-    for tile in visible {
-        if tile.hero_index < by_hero.len() {
-            by_hero[tile.hero_index] = Some(tile);
-        }
-    }
-
+    // Assign render instances by visible position so two offers of the
+    // same hero can share one shader without sharing a transform.
     for (tile_id, mat_handle, mut pose, mut vis) in &mut tiles {
-        let idx = tile_id.0;
-        let Some(layout) = by_hero.get(idx).and_then(|t| *t) else {
+        let Some(&layout) = visible.get(tile_id.0) else {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         };
+        let idx = layout.hero_index;
+        let visual = run_ui::visual(idx);
         if !compiled.contains(&idx) {
-            let visual = lab::VISUALS[idx];
             if let Ok(wgsl) = lab::compile_gallery_wgsl(visual, lab.hero_source(visual)) {
                 let handle = gallery_shader_handle(idx as u16);
                 let _ = shaders.insert(
@@ -417,6 +414,11 @@ fn sync_gallery(
         pose.rotation = Quat::IDENTITY;
         pose.scale = Vec3::new(4. * layout.radius, 4. * layout.radius, 1.0);
         if let Some(material) = materials.get_mut(&mat_handle.0) {
+            material.hero_index = idx as u16;
+            let [r, g, b] = lab::visual_linear(visual.srgb);
+            material.tint_and_facing = Vec4::new(r, g, b, 1.);
+            let [r, g, b] = rarity_linear(visual.rarity);
+            material.frame_color = Vec4::new(r, g, b, 1.);
             material.focus.y = lab.clock;
             let clip = layout.clip;
             material.clip_rect = Vec4::new(
@@ -527,12 +529,12 @@ fn draw(
     tuning: Res<StrikeTuning>,
     window: Single<&Window>,
     lab: Res<Lab>,
-    (lineup, sandbox): (Res<Lineup>, Res<Sandbox>),
+    (lineup, sandbox, session): (Res<Lineup>, Res<Sandbox>, Res<run_ui::Session>),
     mut camera: Single<&mut Transform, (With<Camera2d>, Without<Body>)>,
     mut bodies: Query<(&Body, &mut Transform, &mut Visibility)>,
 ) {
     let size = window.size();
-    if lab.open && lab.gallery {
+    if session.in_shop() || (lab.open && lab.gallery) {
         camera.translation.y = 0.0;
         for (_, _, mut visibility) in &mut bodies {
             visibility.set_if_neq(Visibility::Hidden);
@@ -695,8 +697,10 @@ mod web_inspect {
         mut lineup: ResMut<Lineup>,
         mut sandbox: ResMut<Sandbox>,
         mut audio: ResMut<AudioEngine>,
+        session: Res<run_ui::Session>,
     ) {
         while let Some(cmd) = QUEUE.lock().unwrap().pop_front() {
+            if session.active() { continue; }
             match cmd {
                 Cmd::LoadPreset(index) => {
                     audio.stop_all();
