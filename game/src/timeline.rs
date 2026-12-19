@@ -5,9 +5,9 @@
 use crate::{
     director::{
         BattleConfig, COLOR_AMNESIA, COLOR_BLESSING, COLOR_CHARGE, COLOR_DECAY, COLOR_EXPOSE,
-        COLOR_GROWTH, COLOR_HEAL, COLOR_PETRIFY, COLOR_ROB, COLOR_SHIELD, COLOR_SIPHON,
-        COLOR_SIPHONED_OUT, COLOR_STRENGTH, COLOR_SUMMON, COLOR_THORNS, COLOR_VITALITY,
-        COLOR_WEAKNESS, effect_srgb,
+        COLOR_FATIGUE, COLOR_GROWTH, COLOR_HEAL, COLOR_PETRIFY, COLOR_ROB, COLOR_SHIELD,
+        COLOR_SIPHON, COLOR_SIPHONED_OUT, COLOR_STRENGTH, COLOR_SUMMON, COLOR_THORNS,
+        COLOR_VITALITY, COLOR_WEAKNESS, effect_srgb,
     },
     duel::Teams,
     tier_one::{self, Board, Effect, Round, Slot, Status},
@@ -230,6 +230,7 @@ pub enum BeatKind {
     WaveCast { wave: usize },
     WaveFlight { wave: usize },
     WaveImpact { wave: usize },
+    Fatigue { level: u16 },
     DeathDissolve,
     StepUp,
     Interval,
@@ -314,6 +315,10 @@ pub enum TextKind {
         color: [u8; 3],
     },
     Damage {
+        amount: u16,
+    },
+    Fatigue {
+        level: u16,
         amount: u16,
     },
     Heal {
@@ -508,7 +513,7 @@ fn ensure_slot_vecs<T: Clone>(vecs: &mut [Vec<T>; 2], board: &Board, fill: T) {
 }
 
 fn has_dying_reaction(wave: &tier_one::Wave, slot: Slot) -> bool {
-    wave.reactions.iter().any(|r| r.owner == slot)
+    wave.fatigue_level.is_none() && wave.reactions.iter().any(|r| r.owner == slot)
 }
 
 fn status_entries(status: Status) -> [(&'static str, u16, [u8; 3]); 12] {
@@ -917,6 +922,83 @@ impl BattleTimeline {
                         &round.waves[w_idx - 1].after
                     };
 
+                    let (impact_t, wave_end) = if let Some(level) = wave.fatigue_level {
+                        // Simultaneous end-of-turn arena fatigue pulse (no fake cast/buff ring).
+                        let lead = (cfg.wave.cast_lead * 0.65).max(0.08);
+                        let impact_t = cursor + lead;
+                        let wave_end = impact_t + cfg.wave.impact_hold;
+                        let dmg = level.saturating_mul(level);
+                        let focus_frac =
+                            ((impact_t + cfg.wave.impact_hold * 0.35) - cursor) / (wave_end - cursor);
+
+                        push_beat(
+                            &mut beats,
+                            r_idx,
+                            BeatKind::Fatigue { level },
+                            format!("R{} · Fatigue {} (-{})", r_idx + 1, level, dmg),
+                            cursor,
+                            wave_end,
+                            focus_frac,
+                        );
+
+                        ensure_slot_vecs(&mut dissolved, &wave.after, false);
+                        ensure_slot_vecs(&mut fatal_at, &wave.after, None);
+                        ensure_slot_vecs(&mut current_ranks, &wave.after, None);
+                        for side in 0..2 {
+                            total_slots[side] = total_slots[side].max(wave.after[side].len());
+                            let living_n = wave.after.living(side).count();
+                            max_counts[side] = max_counts[side].max(living_n);
+                        }
+                        boards.push(BoardTransition {
+                            t: impact_t,
+                            round: r_idx,
+                            wave: Some(w_idx),
+                            board: wave.after.clone(),
+                        });
+
+                        let mut any_absorb = false;
+                        let mut any_face_hit = false;
+                        for r in &wave.reactions {
+                            let prev_shield = prev_board[r.target.0][r.target.1].status.shield;
+                            let after_shield = wave.after[r.target.0][r.target.1].status.shield;
+                            if prev_shield > after_shield {
+                                any_absorb = true;
+                            }
+                            let actual_dmg = round.wave_damage(w_idx, r.target);
+                            texts.push(ScheduledText {
+                                slot: r.target,
+                                spawn_t: impact_t,
+                                kind: TextKind::Fatigue {
+                                    level,
+                                    amount: actual_dmg,
+                                },
+                            });
+                            punches.push(UnitStatPunch {
+                                slot: r.target,
+                                start_t: impact_t,
+                                duration: 0.28,
+                                is_hp: true,
+                            });
+                            if actual_dmg > 0 {
+                                any_face_hit = true;
+                                pains.push(UnitPulse {
+                                    slot: r.target,
+                                    start_t: impact_t,
+                                    end_t: impact_t + cfg.units.pain_duration,
+                                    color: COLOR_FATIGUE,
+                                });
+                            }
+                        }
+                        if any_absorb {
+                            cues.push((impact_t, TimelineCue::Absorb));
+                        }
+                        if any_face_hit {
+                            cues.push((impact_t, TimelineCue::FaceHit));
+                            cues.push((impact_t, TimelineCue::Pain));
+                        }
+
+                        (impact_t, wave_end)
+                    } else {
                     let has_projectile = wave.reactions.iter().any(|r| r.owner != r.target);
                     let cast_start = cursor;
                     let flight_start = cast_start + cfg.wave.cast_lead;
@@ -1661,6 +1743,9 @@ impl BattleTimeline {
                         cues.push((impact_t, TimelineCue::Merge));
                     }
 
+                    (impact_t, wave_end)
+                    };
+
                     // Mark any units newly killed in this wave.
                     for side in 0..2 {
                         for (slot, unit) in wave.after[side].iter().enumerate() {
@@ -1718,7 +1803,11 @@ impl BattleTimeline {
                             &mut beats,
                             r_idx,
                             BeatKind::DeathDissolve,
-                            format!("R{} · Wave {} death", r_idx + 1, w_idx + 1),
+                            if wave.fatigue_level.is_some() {
+                                format!("R{} · Fatigue death", r_idx + 1)
+                            } else {
+                                format!("R{} · Wave {} death", r_idx + 1, w_idx + 1)
+                            },
                             d_start,
                             d_end,
                             0.45,

@@ -218,6 +218,10 @@ pub enum Effect {
     /// Internal reaction emitted when active `Thorns` retaliates against an attacker (not a hero effect).
     #[serde(skip)]
     ThornsRetaliation(u16),
+    /// Internal arena fatigue damage (`(turn - FATIGUE_START)^2` for `turn > FATIGUE_START`)
+    /// dealt simultaneously to every living unit at end of turn (`aaa319acf:src/plugins/battle.rs:216`).
+    #[serde(skip)]
+    Fatigue(u16),
 }
 
 impl Effect {
@@ -286,6 +290,7 @@ impl Effect {
             Self::SummonTreant(n) => ("Summon Treant", n),
             Self::Summon { power, .. } => ("Summon", power),
             Self::ThornsRetaliation(n) => ("Thorns", n),
+            Self::Fatigue(n) => ("Fatigue", n),
         }
     }
 }
@@ -770,6 +775,9 @@ pub struct Wave {
     pub after: Board,
     pub shared_kill: bool,
     pub summoned: Vec<SummonedUnit>,
+    /// `Some(f)` (`f = turn - FATIGUE_START >= 1`, `dmg = f * f`) when this wave is
+    /// the simultaneous end-of-turn fatigue pulse; `None` for hero/status reaction waves.
+    pub fatigue_level: Option<u16>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -803,7 +811,9 @@ impl Round {
             .iter()
             .filter(|r| r.target == target)
             .filter_map(|r| match r.effect {
-                Effect::MagicMissile(n) | Effect::ThornsRetaliation(n) => Some(n + expose),
+                Effect::MagicMissile(n) | Effect::ThornsRetaliation(n) | Effect::Fatigue(n) => {
+                    Some(n.saturating_add(expose))
+                }
                 _ => None,
             })
             .sum();
@@ -842,11 +852,12 @@ impl Round {
 struct Fall {
     fallen: Slot,
     killer: Option<Slot>,
+    shared_kill: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct DamageEvent {
-    attacker: Slot,
+    attacker: Option<Slot>,
     victim: Slot,
 }
 
@@ -1100,7 +1111,7 @@ fn collect(
                         if alive {
                             for dmg in &events.damages {
                                 if dmg.victim == owner {
-                                    fire(dmg.victim, Some(dmg.attacker));
+                                    fire(dmg.victim, dmg.attacker);
                                 }
                             }
                         }
@@ -1108,7 +1119,7 @@ fn collect(
                     Trigger::DamageDealt => {
                         if alive {
                             for dmg in &events.damages {
-                                if dmg.attacker == owner {
+                                if dmg.attacker == Some(owner) {
                                     fire(dmg.victim, Some(owner));
                                 }
                             }
@@ -1140,10 +1151,13 @@ fn collect(
             }
             let owner = Slot(side, index);
             for dmg in &events.damages {
-                if dmg.victim == owner && board.is_alive(dmg.attacker) {
+                if dmg.victim == owner
+                    && let Some(attacker) = dmg.attacker
+                    && board.is_alive(attacker)
+                {
                     reactions.push(Reaction {
                         owner,
-                        target: dmg.attacker,
+                        target: attacker,
                         effect: Effect::ThornsRetaliation(thorns),
                     });
                 }
@@ -1165,7 +1179,7 @@ fn contact(board: &mut Board, front: [usize; 2]) -> ([u16; 2], WaveEvents) {
         let wounds = unit.hit(power[1 - s].saturating_add(unit.status.expose));
         if wounds > 0 {
             events.damages.push(DamageEvent {
-                attacker: Slot(1 - s, front[1 - s]),
+                attacker: Some(Slot(1 - s, front[1 - s])),
                 victim: Slot(s, front[s]),
             });
         }
@@ -1173,6 +1187,7 @@ fn contact(board: &mut Board, front: [usize; 2]) -> ([u16; 2], WaveEvents) {
             events.falls.push(Fall {
                 fallen: Slot(s, front[s]),
                 killer: Some(Slot(1 - s, front[1 - s])),
+                shared_kill: false,
             });
         }
         wounds
@@ -1263,6 +1278,7 @@ fn apply(
             let mut boost = 0u16;
             let mut kill_sources = Vec::new();
             let mut damage_sources = Vec::new();
+            let mut had_environmental_damage = false;
             let mut status_sources: Vec<(Slot, i8)> = Vec::new();
 
             let unit_expose = snap_unit.status.expose;
@@ -1385,6 +1401,13 @@ fn apply(
                             kill_sources.push(reaction.owner);
                         }
                     }
+                    Effect::Fatigue(n) => {
+                        let dealt = n.saturating_add(unit_expose);
+                        damage = damage.saturating_add(dealt);
+                        if dealt > 0 {
+                            had_environmental_damage = true;
+                        }
+                    }
                     Effect::Summon { .. }
                     | Effect::SummonGuardianAngel(_)
                     | Effect::SummonTreant(_) => {}
@@ -1433,7 +1456,13 @@ fn apply(
             if wounds > 0 {
                 for attacker in damage_sources {
                     next_events.damages.push(DamageEvent {
-                        attacker,
+                        attacker: Some(attacker),
+                        victim: target,
+                    });
+                }
+                if had_environmental_damage {
+                    next_events.damages.push(DamageEvent {
+                        attacker: None,
                         victim: target,
                     });
                 }
@@ -1447,14 +1476,17 @@ fn apply(
             }
 
             if !unit.alive() {
-                // No positional tie-breaker for shared kills.
+                // No positional tie-breaker for shared kills; environmental fatigue deaths
+                // have no unit killer and are not flagged as shared kills.
                 let killer = kill_sources
                     .first()
                     .copied()
                     .filter(|s| kill_sources.iter().all(|x| x == s));
+                let shared_kill = killer.is_none() && !kill_sources.is_empty();
                 next_events.falls.push(Fall {
                     fallen: target,
                     killer,
+                    shared_kill,
                 });
             }
         }
@@ -1595,6 +1627,38 @@ pub fn simulate(teams: &duel::Teams, counts: [usize; 2], mut seed: u32) -> Vec<R
     })
 }
 
+fn drain_reaction_waves(
+    roster: &mut duel::Teams,
+    board: &mut Board,
+    mut events: WaveEvents,
+    waves: &mut Vec<Wave>,
+    wave_overflow: &mut bool,
+    choose: &mut impl FnMut(usize, usize) -> usize,
+) {
+    let mut phase_waves = 0usize;
+    while events.has_any() && phase_waves < MAX_WAVES_PER_ROUND {
+        let reactions = collect(roster, board, &events, choose);
+        if reactions.is_empty() {
+            break;
+        }
+        if reactions.len() > MAX_REACTIONS_PER_WAVE {
+            *wave_overflow = true;
+            break;
+        }
+        let (next_events, summoned) = apply(board, roster, &reactions);
+        let shared_kill = next_events.falls.iter().any(|f| f.shared_kill);
+        waves.push(Wave {
+            reactions,
+            after: board.clone(),
+            shared_kill,
+            summoned,
+            fatigue_level: None,
+        });
+        phase_waves += 1;
+        events = next_events;
+    }
+}
+
 fn simulate_with_chooser(
     teams: &duel::Teams,
     counts: [usize; 2],
@@ -1603,32 +1667,61 @@ fn simulate_with_chooser(
     let (mut board, mut roster) = initial_state(teams, counts);
     let mut rounds = Vec::new();
     while let [Some(left), Some(right)] = [0, 1].map(|s| board.living(s).next()) {
+        let turn = rounds.len() + 1;
         let front = [left.1, right.1];
         let pair = |b: &Board| [0, 1].map(|s| b[s][front[s]].stats());
         let before = board.clone();
-        let (damage, mut events) = contact(&mut board, front);
+        let (damage, events) = contact(&mut board, front);
         let struck = board.clone();
         let mut waves = Vec::new();
         let mut wave_overflow = false;
-        while events.has_any() && waves.len() < MAX_WAVES_PER_ROUND {
-            let reactions = collect(&roster, &board, &events, &mut choose);
-            if reactions.is_empty() {
-                break;
-            }
-            if reactions.len() > MAX_REACTIONS_PER_WAVE {
-                wave_overflow = true;
-                break;
-            }
-            let (next_events, summoned) = apply(&mut board, &mut roster, &reactions);
-            let shared_kill = next_events.falls.iter().any(|f| f.killer.is_none());
+        drain_reaction_waves(
+            &mut roster,
+            &mut board,
+            events,
+            &mut waves,
+            &mut wave_overflow,
+            &mut choose,
+        );
+
+        // Faithful 2024 end-of-turn fatigue (`aaa319acf:src/plugins/battle.rs:216`):
+        // for `turn > FATIGUE_START` (Turn 21+), if both sides still have living units,
+        // deal `f * f` (`f = turn - FATIGUE_START`) damage simultaneously to every living unit
+        // and resolve any resulting reaction waves. Fatigue always fires on Turn 21+ even if
+        // the strike's own reaction chain hit MAX_WAVES_PER_ROUND.
+        if !wave_overflow
+            && turn > FATIGUE_START
+            && board.living(0).next().is_some()
+            && board.living(1).next().is_some()
+        {
+            let level = (turn - FATIGUE_START).min(u16::MAX as usize) as u16;
+            let dmg = level.saturating_mul(level);
+            let fatigue_reactions: Vec<Reaction> = (0..2)
+                .flat_map(|side| board.living(side))
+                .map(|slot| Reaction {
+                    owner: slot,
+                    target: slot,
+                    effect: Effect::Fatigue(dmg),
+                })
+                .collect();
+            let (next_events, summoned) = apply(&mut board, &mut roster, &fatigue_reactions);
             waves.push(Wave {
-                reactions,
+                reactions: fatigue_reactions,
                 after: board.clone(),
-                shared_kill,
+                shared_kill: false,
                 summoned,
+                fatigue_level: Some(level),
             });
-            events = next_events;
+            drain_reaction_waves(
+                &mut roster,
+                &mut board,
+                next_events,
+                &mut waves,
+                &mut wave_overflow,
+                &mut choose,
+            );
         }
+
         let after = pair(&board);
         let fell = after.map(|u| u.health == 0);
         let stepped_up = [0, 1].map(|s| fell[s] && board.living(s).next().is_some());
@@ -1639,9 +1732,10 @@ fn simulate_with_chooser(
             fell,
             stepped_up,
         };
-        // Sandbox guard only. Don't award a victory or introduce fatigue.
         let ongoing = [0, 1].into_iter().all(|s| !fell[s] || stepped_up[s]);
-        let stalled = wave_overflow || (ongoing && (board == before || rounds.len() >= 255));
+        // Emergency safety guard only: Turn-20 quadratic fatigue resolves 0-power deadlocks
+        // and sustain loops deterministically.
+        let stalled = wave_overflow || (ongoing && rounds.len() >= 255);
         rounds.push(Round {
             front,
             outcome,
@@ -1956,15 +2050,133 @@ mod tests {
     }
 
     #[test]
-    fn zero_power_standoff_stops_without_a_winner() {
+    fn zero_power_standoff_resolves_via_turn_20_fatigue() {
         let mut teams = lineup([&[h("Caster"), h("Syren")], &[h("Caster"), h("Syren")]]);
         for row in &mut teams {
             row[1].stats.power = 1;
+            row[1].stats.health = 2;
         }
         let rounds = simulate(&teams, [2, 2], 0);
-        assert_eq!(rounds.len(), 2);
-        assert!(rounds[1].stalled);
-        assert_eq!(rounds[1].outcome.fell, [false, false]);
+        // Turn 1: Casters trade, Syrens weaken each other to 0/2.
+        // Turns 2..20: 0-damage exchanges, no fatigue.
+        // Turn 21 (idx 20): Fatigue 1 deals 1 damage -> both 0/1.
+        // Turn 22 (idx 21): Fatigue 2 deals 4 damage -> both die cleanly (Draw, not stalled).
+        assert_eq!(rounds.len(), 22);
+        assert!(rounds[..20].iter().all(|r| r.waves.iter().all(|w| w.fatigue_level.is_none())));
+        assert_eq!(rounds[20].waves.len(), 1);
+        assert_eq!(rounds[20].waves[0].fatigue_level, Some(1));
+        assert_eq!(rounds[20].after()[0][1].stats().health, 1);
+        assert_eq!(rounds[20].after()[1][1].stats().health, 1);
+        assert_eq!(rounds[21].waves.len(), 1);
+        assert_eq!(rounds[21].waves[0].fatigue_level, Some(2));
+        assert!(!rounds[21].stalled);
+        assert_eq!(rounds[21].outcome.fell, [true, true]);
+        assert!(rounds[21].after().living(0).next().is_none());
+        assert!(rounds[21].after().living(1).next().is_none());
+    }
+
+    #[test]
+    fn fatigue_ramp_spore_mirror_statuses_and_symmetry() {
+        // 1. Asymmetric Syren 0-power standoff: 0/6 survives Turn 22 (1 + 4 = 5 dmg) vs 0/2.
+        let mut syren_asym = lineup([&[h("Caster"), h("Syren")], &[h("Caster"), h("Syren")]]);
+        syren_asym[0][1].stats = Creature { power: 1, health: 6 };
+        syren_asym[1][1].stats = Creature { power: 1, health: 2 };
+        let rounds = simulate(&syren_asym, [2, 2], 0);
+        assert_eq!(rounds.len(), 22);
+        assert!(!rounds[21].stalled);
+        assert_eq!(rounds[21].after()[0][1].stats().health, 1);
+        assert_eq!(rounds[21].after()[1][1].stats().health, 0);
+
+        // 2. Spore 0/3 Treant mirror: Thorns does NOT self-retaliate on fatigue; both fall on Turn 22.
+        let spore = FusedUnit::custom(
+            "Spore",
+            Creature { power: 2, health: 4 },
+            vec![Trigger::Death],
+            vec![Target::Owner],
+            vec![Effect::SummonTreant(3)],
+        );
+        let spore_teams: duel::Teams = [
+            vec![duel::Unit::from_fused(0, spore.clone())],
+            vec![duel::Unit::from_fused(0, spore)],
+        ];
+        let spore_rounds = simulate_lineups_with_side_seeds(&spore_teams, [11, 29]);
+        // Turn 1: Spores trade (2/4 vs 2/4 -> 2/2 each), Turn 2: both die & summon 0/3 Treants.
+        // Turns 3..20: 0-damage Treant strikes. Turn 21: Fatigue 1 -> 0/2 each. Turn 22: Fatigue 2 -> Draw.
+        assert_eq!(spore_rounds.len(), 22);
+        assert!(!spore_rounds[21].stalled);
+        assert_eq!(spore_rounds[20].waves.len(), 1, "Thorns must not fire on fatigue");
+        assert_eq!(spore_rounds[20].waves[0].fatigue_level, Some(1));
+        assert_eq!(spore_rounds[20].after()[0][1].stats().health, 2);
+        assert_eq!(spore_rounds[20].after()[1][1].stats().health, 2);
+        assert!(!spore_rounds[21].waves[0].shared_kill, "Fatigue death is not a shared kill");
+        assert!(spore_rounds[21].after().living(0).next().is_none());
+        assert!(spore_rounds[21].after().living(1).next().is_none());
+
+        // 3. Turn 23 quadratic ramp (dmg = 9) + Shield absorption + post-fatigue Death reaction (Victim).
+        let shielded = FusedUnit::custom(
+            "Wall",
+            Creature { power: 0, health: 10 },
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        let victim_0 = FusedUnit::custom(
+            "Victim0",
+            Creature { power: 0, health: 1 },
+            vec![Trigger::Death],
+            vec![Target::Owner],
+            vec![Effect::SummonGuardianAngel(1)],
+        );
+        let ramp_teams: duel::Teams = [
+            vec![duel::Unit::from_fused(0, shielded.clone())],
+            vec![duel::Unit::from_fused(0, victim_0)],
+        ];
+        let ramp = simulate_lineups_with_side_seeds(&ramp_teams, [7, 13]);
+        // Turn 21 (idx 20): Fatigue 1 kills Victim0 (0/1) -> Wave 1 summons Guardian Angel (10/1, Shield 1).
+        // Wall survives Turn 21 at 9 HP. Turn 22: Guardian Angel (10/1) kills Wall (9 HP) in one strike!
+        assert_eq!(ramp[20].waves.len(), 2, "Victim0 Death summon must fire after Turn 21 fatigue");
+        assert_eq!(ramp[20].waves[0].fatigue_level, Some(1));
+        assert_eq!(ramp[20].waves[1].summoned.len(), 1);
+        assert_eq!(ramp.len(), 22);
+        assert!(ramp[21].after().living(0).next().is_none());
+        assert_eq!(ramp[21].after().living(1).count(), 1);
+        // No fatigue wave on Turn 22 because Left was already eliminated by the strike!
+        assert!(ramp[21].waves.iter().all(|w| w.fatigue_level.is_none()));
+
+        // Seat-swap symmetry on asymmetric fatigue battle.
+        let rev_teams: duel::Teams = [ramp_teams[1].clone(), ramp_teams[0].clone()];
+        let ramp_rev = simulate_lineups_with_side_seeds(&rev_teams, [13, 7]);
+        assert_eq!(ramp.len(), ramp_rev.len());
+        assert_eq!(
+            ramp.last().unwrap().after(),
+            &mirror_board(ramp_rev.last().unwrap().after())
+        );
+
+        // 4. Quadratic 1 + 4 + 9 = 14 damage check on two 0/14 walls (die on Turn 23).
+        let wall14 = FusedUnit::custom(
+            "Wall14",
+            Creature { power: 0, health: 14 },
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        let w_rounds = simulate_lineups_with_side_seeds(
+            &[vec![duel::Unit::from_fused(0, wall14.clone())], vec![duel::Unit::from_fused(0, wall14)]],
+            [0, 0],
+        );
+        assert_eq!(w_rounds.len(), 23);
+        assert_eq!(w_rounds[20].after()[0][0].stats().health, 13); // 14 - 1
+        assert_eq!(w_rounds[21].after()[0][0].stats().health, 9);  // 13 - 4
+        assert_eq!(w_rounds[22].after()[0][0].stats().health, 0);  // 9 - 9
+        assert_eq!(w_rounds[22].waves[0].fatigue_level, Some(3));
+
+        // 5. Effect::Fatigue cannot be deserialized from heroes.json.
+        assert!(
+            HeroPool::from_json(
+                r#"{"version":1,"heroes":[{"name":"Bad","tier":2,"house":"Meta","power":1,"health":2,"trigger":"AfterStrike","target":"Owner","effect":{"Fatigue":1}}]}"#
+            )
+            .is_err()
+        );
     }
 
     #[test]

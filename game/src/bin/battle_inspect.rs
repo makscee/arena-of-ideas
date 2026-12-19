@@ -9,7 +9,7 @@ use arena::{
     duel::{Creature, Teams, Unit},
     fusion::FusedUnit,
     tier_one::{self, Effect, Slot, Target, Trigger},
-    timeline::{BattleTimeline, Ease, StrikeSpec},
+    timeline::{BattleTimeline, BeatKind, Ease, StrikeSpec, TextKind},
 };
 
 fn format_statuses(st: tier_one::Status) -> String {
@@ -399,6 +399,75 @@ fn check_tier2_mechanics(cfg: BattleConfig, mode_2024: bool) -> Result<(), Vec<S
     }
 }
 
+fn check_fatigue(cfg: BattleConfig, mode_2024: bool) -> Result<(), Vec<String>> {
+    // Exercise Turn-20 fatigue choreography on both 0-power deadlocks from DESIGN.md:
+    // 1. Syren (1/2) behind Caster mirror -> Turn 21 Fatigue 1 (-1), Turn 22 Fatigue 2 (-4) Draw
+    // 2. Spore (2/4) 0/3 Treant mirror -> Turn 21 Fatigue 1 (-1), Turn 22 Fatigue 2 (-4) Draw
+    let mut syren_mirror: Teams = [
+        vec![
+            Unit::from_hero(0, tier_one::hero("Caster")),
+            Unit::from_hero(1, tier_one::hero("Syren")),
+        ],
+        vec![
+            Unit::from_hero(0, tier_one::hero("Caster")),
+            Unit::from_hero(1, tier_one::hero("Syren")),
+        ],
+    ];
+    for side in &mut syren_mirror {
+        side[1].stats = Creature { power: 1, health: 2 };
+    }
+
+    let spore = FusedUnit::custom(
+        "Spore",
+        Creature { power: 2, health: 4 },
+        vec![Trigger::Death],
+        vec![Target::Owner],
+        vec![Effect::SummonTreant(3)],
+    );
+    let spore_mirror: Teams = [
+        vec![Unit::from_fused(0, spore.clone())],
+        vec![Unit::from_fused(0, spore)],
+    ];
+
+    let mut errors = Vec::new();
+    for (label, teams) in [("fatigue-syren", syren_mirror), ("fatigue-spore", spore_mirror)] {
+        let counts = [teams[0].len(), teams[1].len()];
+        let rounds = tier_one::simulate(&teams, counts, 0);
+        let tl = BattleTimeline::compile(&teams, counts, &rounds, strike_spec(mode_2024), cfg);
+        for err in tl.check_invariants(&rounds) {
+            errors.push(format!("{label}: {err}"));
+        }
+        let has_f1 = tl
+            .beats
+            .iter()
+            .any(|b| b.kind == BeatKind::Fatigue { level: 1 });
+        let has_f2 = tl
+            .beats
+            .iter()
+            .any(|b| b.kind == BeatKind::Fatigue { level: 2 });
+        let has_text = tl
+            .texts
+            .iter()
+            .any(|t| matches!(t.kind, TextKind::Fatigue { level: 1, amount: 1 }));
+        if !has_f1 || !has_f2 || !has_text {
+            errors.push(format!(
+                "{label}: missing fatigue beats/text (f1={has_f1}, f2={has_f2}, txt={has_text})"
+            ));
+        }
+        if tl.verdict() != "Both fall · Draw" {
+            errors.push(format!(
+                "{label}: expected Draw verdict, got '{}'",
+                tl.verdict()
+            ));
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut check_all = false;
@@ -479,13 +548,23 @@ fn main() {
                     }
                 }
             }
+            match check_fatigue(cfg, m2024) {
+                Ok(()) => println!("PASS  {:<12} ({mode})", "fatigue-t20"),
+                Err(errs) => {
+                    total_failures += errs.len();
+                    eprintln!("FAIL  {:<12} ({mode}):", "fatigue-t20");
+                    for e in errs {
+                        eprintln!("  - {e}");
+                    }
+                }
+            }
         }
         if total_failures > 0 {
             eprintln!("Invariant check failed with {total_failures} error(s).");
             std::process::exit(1);
         }
         println!(
-            "All {} preset/mode timelines + 2 summon/multi-effect + 2 tier2-mechanics checks passed every choreography invariant.",
+            "All {} preset/mode timelines + 2 summon/multi-effect + 2 tier2-mechanics + 2 fatigue checks passed every choreography invariant.",
             PRESETS.len() * 2
         );
         return;

@@ -25,6 +25,7 @@ pub const COLOR_ROB: [u8; 3] = [0xFF, 0xD6, 0x00]; // Rogues #FFD600
 pub const COLOR_DAMAGE: [u8; 3] = [0xFF, 0x3D, 0x00]; // #FF3D00
 pub const COLOR_HEAL: [u8; 3] = [0x64, 0xDD, 0x17]; // pleasure.vfx #64DD17
 pub const COLOR_SUMMON: [u8; 3] = [0x80, 0xDE, 0xEA]; // soft cyan summon cue
+pub const COLOR_FATIGUE: [u8; 3] = [0xE5, 0x39, 0x35]; // deep ember crimson fatigue cue
 
 pub fn effect_srgb(effect: Effect) -> [u8; 3] {
     match effect {
@@ -44,6 +45,7 @@ pub fn effect_srgb(effect: Effect) -> [u8; 3] {
         Effect::Charge(_) => COLOR_CHARGE,
         Effect::Rob(_) => COLOR_ROB,
         Effect::Summon { .. } => COLOR_SUMMON,
+        Effect::Fatigue(_) => COLOR_FATIGUE,
     }
 }
 
