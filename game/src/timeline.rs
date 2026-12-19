@@ -7,7 +7,7 @@ use crate::{
         BattleConfig, COLOR_AMNESIA, COLOR_DECAY, COLOR_EXPOSE, COLOR_SHIELD, COLOR_STRENGTH,
         COLOR_VITALITY, COLOR_WEAKNESS, effect_srgb,
     },
-    duel::{CAPACITY, Teams},
+    duel::Teams,
     tier_one::{self, Board, Effect, Round, Slot, Status, Trigger},
 };
 use serde::{Deserialize, Serialize};
@@ -456,24 +456,23 @@ pub struct BattleTimeline {
     final_board: Board,
 }
 
-fn living_ranks(board: &Board, counts: [usize; 2]) -> [[Option<usize>; CAPACITY]; 2] {
-    let mut out = [[None; CAPACITY]; 2];
+fn living_ranks(board: &Board) -> [Vec<Option<usize>>; 2] {
+    [board.living_ranks(0), board.living_ranks(1)]
+}
+
+fn ensure_slot_vecs<T: Clone>(vecs: &mut [Vec<T>; 2], board: &Board, fill: T) {
     for side in 0..2 {
-        let mut r = 0;
-        for slot in 0..counts[side] {
-            if board[side][slot].stats().health > 0 {
-                out[side][slot] = Some(r);
-                r += 1;
-            }
+        if vecs[side].len() < board[side].len() {
+            vecs[side].resize(board[side].len(), fill.clone());
         }
     }
-    out
 }
 
 fn has_death_reaction(teams: &Teams, wave: &tier_one::Wave, slot: Slot) -> bool {
-    let is_death_hero = teams[slot.0][slot.1]
-        .hero
-        .is_some_and(|h| h.trigger == Trigger::Death);
+    let is_death_hero = teams[slot.0]
+        .get(slot.1)
+        .and_then(|u| u.hero.as_ref())
+        .is_some_and(|h| h.triggers.contains(&Trigger::Death));
     is_death_hero && wave.reactions.iter().any(|r| r.owner == slot)
 }
 
@@ -533,26 +532,40 @@ impl BattleTimeline {
         let mut punches = Vec::new();
         let mut boards = Vec::new();
 
-        let initial_board = rounds.first().map_or_else(Board::default, |r| r.before);
-        let final_board = rounds.last().map_or(initial_board, |r| *r.after());
+        let initial_board = rounds
+            .first()
+            .map_or_else(Board::default, |r| r.before.clone());
+        let final_board = rounds
+            .last()
+            .map_or_else(|| initial_board.clone(), |r| r.after().clone());
         let stalled = rounds.last().is_some_and(|r| r.stalled);
 
         // Track each slot's current visual rank across rounds.
-        let mut current_ranks = living_ranks(&initial_board, counts);
+        let mut current_ranks = living_ranks(&initial_board);
         // Track slots that have already been scheduled for death dissolve.
-        let mut dissolved = [[false; CAPACITY]; 2];
+        let mut dissolved: [Vec<bool>; 2] = [
+            vec![false; initial_board[0].len()],
+            vec![false; initial_board[1].len()],
+        ];
         // Track slots that dropped to 0 HP (awaiting dissolve).
-        let mut fatal_at: [[Option<f32>; CAPACITY]; 2] = [[None; CAPACITY]; 2];
+        let mut fatal_at: [Vec<Option<f32>>; 2] = [
+            vec![None; initial_board[0].len()],
+            vec![None; initial_board[1].len()],
+        ];
 
         let mut cursor = 0.0_f32;
 
         for (r_idx, round) in rounds.iter().enumerate() {
+            ensure_slot_vecs(&mut dissolved, &round.before, false);
+            ensure_slot_vecs(&mut fatal_at, &round.before, None);
+            ensure_slot_vecs(&mut current_ranks, &round.before, None);
+
             let start_t = cursor;
             boards.push(BoardTransition {
                 t: start_t,
                 round: r_idx,
                 wave: None,
-                board: round.before,
+                board: round.before.clone(),
             });
             cues.push((start_t, TimelineCue::Windup));
 
@@ -585,7 +598,7 @@ impl BattleTimeline {
                 t: contact_t,
                 round: r_idx,
                 wave: None,
-                board: round.struck,
+                board: round.struck.clone(),
             });
 
             let fell_on_strike =
@@ -717,12 +730,13 @@ impl BattleTimeline {
                     let step_start = hitstop_end + 0.75 * strike.death;
                     let step_end = step_start + strike.advance;
                     cues.push((step_start, TimelineCue::StepUp));
-                    let next_ranks = living_ranks(round.after(), counts);
+                    let next_ranks = living_ranks(round.after());
                     for side in 0..2 {
-                        for slot in 0..counts[side] {
-                            if let (Some(from_r), Some(to_r)) =
-                                (current_ranks[side][slot], next_ranks[side][slot])
-                                && from_r != to_r
+                        for (slot, &next_r) in next_ranks[side].iter().enumerate() {
+                            if let (Some(from_r), Some(to_r)) = (
+                                current_ranks[side].get(slot).copied().flatten(),
+                                next_r,
+                            ) && from_r != to_r
                             {
                                 slides.push(RankSlide {
                                     slot: Slot(side, slot),
@@ -872,11 +886,14 @@ impl BattleTimeline {
                     );
 
                     // Board transitions AT impact_t — never during cast or flight!
+                    ensure_slot_vecs(&mut dissolved, &wave.after, false);
+                    ensure_slot_vecs(&mut fatal_at, &wave.after, None);
+                    ensure_slot_vecs(&mut current_ranks, &wave.after, None);
                     boards.push(BoardTransition {
                         t: impact_t,
                         round: r_idx,
                         wave: Some(w_idx),
-                        board: wave.after,
+                        board: wave.after.clone(),
                     });
 
                     // Schedule cast cues, curves, self-buffs, and impact reactions.
@@ -912,6 +929,7 @@ impl BattleTimeline {
 
                         let is_missile = matches!(r.effect, Effect::MagicMissile(_));
                         let is_amnesia = matches!(r.effect, Effect::Amnesia(_));
+                        let is_summon = matches!(r.effect, Effect::Summon { .. });
 
                         if r.owner != r.target {
                             let tail_wipe = if is_missile {
@@ -1018,6 +1036,16 @@ impl BattleTimeline {
                                     color: COLOR_AMNESIA,
                                 });
                             }
+                        } else if is_summon {
+                            any_status_add = true;
+                            if r.owner != r.target {
+                                buffs.push(UnitPulse {
+                                    slot: r.target,
+                                    start_t: impact_t,
+                                    end_t: impact_t + cfg.units.buff_duration * 0.85,
+                                    color,
+                                });
+                            }
                         } else {
                             any_status_add = true;
                             let new_st = wave.after[r.target.0][r.target.1].status;
@@ -1088,9 +1116,11 @@ impl BattleTimeline {
 
                     // Mark any units newly killed in this wave.
                     for side in 0..2 {
-                        for slot in 0..counts[side] {
-                            let was_alive = prev_board[side][slot].stats().health > 0;
-                            let now_dead = wave.after[side][slot].stats().health == 0;
+                        for (slot, unit) in wave.after[side].iter().enumerate() {
+                            let was_alive = prev_board[side]
+                                .get(slot)
+                                .is_some_and(|u| u.stats().health > 0);
+                            let now_dead = unit.stats().health == 0;
                             if was_alive && now_dead {
                                 fatal_at[side][slot] = Some(impact_t);
                             }
@@ -1105,7 +1135,7 @@ impl BattleTimeline {
                     let next_wave = round.waves.get(w_idx + 1);
                     let mut wave_dissolves = Vec::new();
                     for side in 0..2 {
-                        for slot in 0..counts[side] {
+                        for slot in 0..wave.after[side].len() {
                             let s = Slot(side, slot);
                             if wave.after[side][slot].stats().health == 0
                                 && !dissolved[side][slot]
@@ -1154,17 +1184,18 @@ impl BattleTimeline {
                 }
 
                 // 4. Close gaps smoothly AFTER all corpses have dissolved!
-                let next_ranks = living_ranks(round.after(), counts);
+                let next_ranks = living_ranks(round.after());
                 let mut any_slide = false;
                 let step_dur = cfg.wave.compaction.max(strike.advance);
                 let step_start = cursor;
                 let step_end = step_start + step_dur;
 
                 for side in 0..2 {
-                    for slot in 0..counts[side] {
-                        if let (Some(from_r), Some(to_r)) =
-                            (current_ranks[side][slot], next_ranks[side][slot])
-                            && from_r != to_r
+                    for (slot, &next_r) in next_ranks[side].iter().enumerate() {
+                        if let (Some(from_r), Some(to_r)) = (
+                            current_ranks[side].get(slot).copied().flatten(),
+                            next_r,
+                        ) && from_r != to_r
                         {
                             any_slide = true;
                             slides.push(RankSlide {
@@ -1332,12 +1363,7 @@ impl BattleTimeline {
     pub fn sample_unit(&self, side: usize, slot_idx: usize, t: f32) -> UnitSample {
         let slot = Slot(side, slot_idx);
         let board = self.board_at(t);
-        let state = board[side][slot_idx];
-        let alive = state.stats().health > 0;
-        let facing = if side == 0 { 1.0 } else { -1.0 };
-        let w = self.strike.weight.clamp(0.3, 2.2);
-
-        if slot_idx >= self.counts[side] {
+        let Some(state) = board[side].get(slot_idx).copied() else {
             return UnitSample {
                 slot,
                 visible: false,
@@ -1361,9 +1387,12 @@ impl BattleTimeline {
                 hp_punch: 0.0,
                 pwr_punch: 0.0,
                 jitter_y: 0.0,
-                state,
+                state: tier_one::State::default(),
             };
-        }
+        };
+        let alive = state.stats().health > 0;
+        let facing = if side == 0 { 1.0 } else { -1.0 };
+        let w = self.strike.weight.clamp(0.3, 2.2);
 
         // 1. Base rank + smooth rank slide
         let mut rank = slot_idx as f32;
@@ -1741,18 +1770,20 @@ impl BattleTimeline {
         if self.stalled {
             return "Battle stopped · no winner".into();
         }
-        let left = (0..self.counts[0])
-            .find(|&i| self.final_board[0][i].stats().health > 0)
-            .map(|i| self.final_board[0][i].stats().health);
-        let right = (0..self.counts[1])
-            .find(|&i| self.final_board[1][i].stats().health > 0)
-            .map(|i| self.final_board[1][i].stats().health);
+        let left = self
+            .final_board
+            .living(0)
+            .next()
+            .map(|s| self.final_board[0][s.1].stats().health);
+        let right = self
+            .final_board
+            .living(1)
+            .next()
+            .map(|s| self.final_board[1][s.1].stats().health);
         match (left, right) {
             (None, None) => "Both fall · Draw".into(),
             (Some(hp), None) => {
-                let survivors = (0..self.counts[0])
-                    .filter(|&i| self.final_board[0][i].stats().health > 0)
-                    .count();
+                let survivors = self.final_board.living(0).count();
                 if survivors == 1 && self.counts[0] == 1 {
                     format!("Left survives on {hp} HP")
                 } else {
@@ -1760,9 +1791,7 @@ impl BattleTimeline {
                 }
             }
             (None, Some(hp)) => {
-                let survivors = (0..self.counts[1])
-                    .filter(|&i| self.final_board[1][i].stats().health > 0)
-                    .count();
+                let survivors = self.final_board.living(1).count();
                 if survivors == 1 && self.counts[1] == 1 {
                     format!("Right survives on {hp} HP")
                 } else {
@@ -1793,7 +1822,7 @@ impl BattleTimeline {
 
         // 2. Every unit that ends the battle dead MUST have a real dissolve track!
         for side in 0..2 {
-            for slot in 0..self.counts[side] {
+            for slot in 0..self.final_board[side].len() {
                 if self.final_board[side][slot].stats().health == 0 {
                     let death = self.deaths.iter().find(|d| d.slot == Slot(side, slot));
                     match death {
@@ -1892,8 +1921,12 @@ impl BattleTimeline {
         for beat in &self.beats {
             if matches!(beat.kind, BeatKind::StepUp | BeatKind::Interval) {
                 let sample_t = beat.focus;
+                let board_len = [
+                    self.board_at(sample_t)[0].len(),
+                    self.board_at(sample_t)[1].len(),
+                ];
                 for side in 0..2 {
-                    for slot in 0..self.counts[side] {
+                    for slot in 0..board_len[side] {
                         let u = self.sample_unit(side, slot, sample_t);
                         if u.visible && !u.alive && u.dissolve == 0.0 {
                             errors.push(format!(
@@ -1912,7 +1945,7 @@ impl BattleTimeline {
         // 6. Forward & backward seek symmetry check at 40 sample points.
         let steps = 40;
         let forward: Vec<Board> = (0..=steps)
-            .map(|i| *self.board_at(self.total * i as f32 / steps as f32))
+            .map(|i| self.board_at(self.total * i as f32 / steps as f32).clone())
             .collect();
         for i in (0..=steps).rev() {
             let t = self.total * i as f32 / steps as f32;
@@ -1932,12 +1965,13 @@ mod tests {
     use crate::duel::opening;
     use crate::tier_one::*;
 
-    fn make_teams(sides: [&[Hero]; 2]) -> (Teams, [usize; 2]) {
+    fn make_teams(sides: [&[&str]; 2]) -> (Teams, [usize; 2]) {
         let mut teams = opening();
-        for (row, heroes) in teams.iter_mut().zip(sides) {
-            for (unit, &hero) in row.iter_mut().zip(heroes) {
-                unit.hero = Some(hero);
-                unit.stats = hero.stats;
+        for (row, names) in teams.iter_mut().zip(sides) {
+            for (unit, &name) in row.iter_mut().zip(names) {
+                let h = hero(name);
+                unit.hero = Some(h.to_fused());
+                unit.stats = h.stats;
             }
         }
         (teams, sides.map(|s| s.len()))
@@ -1946,8 +1980,8 @@ mod tests {
     #[test]
     fn missiles_dissolves_every_casualty_including_reserve_caster_before_step_up() {
         let (teams, counts) = make_teams([
-            &[CURSED, CASTER, PREPPER],
-            &[HYPNOTIST, CASTER, PREPPER],
+            &["Cursed", "Caster", "Prepper"],
+            &["Hypnotist", "Caster", "Prepper"],
         ]);
         let rounds = simulate(&teams, counts, 0);
         let tl = BattleTimeline::compile(
@@ -2005,7 +2039,7 @@ mod tests {
 
     #[test]
     fn back_line_rot_dissolves_middle_reserve_and_slides_apostate() {
-        let (teams, counts) = make_teams([&[ROT, PREPPER], &[FIGHTER, CASTER, APOSTATE]]);
+        let (teams, counts) = make_teams([&["Rot", "Prepper"], &["Fighter", "Caster", "Apostate"]]);
         let rounds = simulate(&teams, counts, 512);
         let tl = BattleTimeline::compile(
             &teams,
@@ -2027,7 +2061,7 @@ mod tests {
 
     #[test]
     fn amnesia_emits_status_remove_cue_and_stripped_status_text() {
-        let (teams, counts) = make_teams([&[SYREN, HYPNOTIST], &[CURSED, FIGHTER]]);
+        let (teams, counts) = make_teams([&["Syren", "Hypnotist"], &["Cursed", "Fighter"]]);
         let rounds = simulate(&teams, counts, 0);
         let tl = BattleTimeline::compile(
             &teams,

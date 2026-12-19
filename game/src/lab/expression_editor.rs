@@ -2213,7 +2213,7 @@ fn every_import_produces_valid_wgsl() {
             .get(&(), idx, id, &defs)
             .unwrap_or_else(|err| panic!("WGSL failed for {}: {err:?}", visual.name));
 
-        if arena::tier_one::ROSTER
+        if arena::tier_one::roster()
             .iter()
             .any(|h| h.name == visual.name)
         {

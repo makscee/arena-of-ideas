@@ -1,6 +1,6 @@
 //! The entire fight, resolved before playback. There is no clock, initiative or death processing between hits.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Creature {
     pub power: u16,
     pub health: u16,
@@ -44,17 +44,52 @@ pub fn resolve(before: Pair, counts: [usize; 2]) -> Outcome {
     }
 }
 
+/// Starting team size capacity before combat summons.
 pub const CAPACITY: usize = 5;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// Global combat summon cap matching `aaa319acf:assets/ron/_.global_settings.ron`.
+pub const SUMMON_LIMIT: usize = 30;
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Unit {
     pub art: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hero: Option<crate::tier_one::Hero>,
+    pub hero: Option<crate::fusion::FusedUnit>,
     pub stats: Creature,
 }
 
-pub type Teams = [[Unit; CAPACITY]; 2];
+impl Unit {
+    pub fn plain(art: usize, power: u16, health: u16) -> Self {
+        Self {
+            art,
+            hero: None,
+            stats: Creature { power, health },
+        }
+    }
+
+    pub fn from_fused(art: usize, fused: crate::fusion::FusedUnit) -> Self {
+        let stats = fused.stats();
+        Self {
+            art,
+            hero: Some(fused),
+            stats,
+        }
+    }
+
+    pub fn from_hero(art: usize, hero: &crate::tier_one::Hero) -> Self {
+        Self::from_fused(art, crate::fusion::FusedUnit::from_hero(hero))
+    }
+
+    pub fn display_name(&self) -> String {
+        self.hero
+            .as_ref()
+            .map_or_else(|| "Plain".into(), crate::fusion::FusedUnit::name)
+    }
+}
+
+/// Dynamic team lineups (`Vec<Unit>` per side), supporting starting teams up to `CAPACITY`
+/// and combat summons beyond 5 up to `SUMMON_LIMIT`.
+pub type Teams = [Vec<Unit>; 2];
 
 pub fn opening() -> Teams {
     [
@@ -62,14 +97,10 @@ pub fn opening() -> Teams {
         [(3, 3), (4, 3), (2, 4), (5, 2), (3, 5)],
     ]
     .map(|team| {
-        std::array::from_fn(|art| {
-            let (power, health) = team[art];
-            Unit {
-                art,
-                hero: None,
-                stats: Creature { power, health },
-            }
-        })
+        team.into_iter()
+            .enumerate()
+            .map(|(art, (power, health))| Unit::plain(art, power, health))
+            .collect()
     })
 }
 
@@ -154,7 +185,10 @@ mod tests {
                 let rounds = battle(&teams, counts);
                 assert_eq!(rounds, battle(&teams, counts));
                 let mut expected = [0; 2];
-                let mut hp = teams.map(|team| team.map(|unit| unit.stats.health));
+                let mut hp: [Vec<u16>; 2] = [
+                    teams[0].iter().map(|u| u.stats.health).collect(),
+                    teams[1].iter().map(|u| u.stats.health).collect(),
+                ];
                 for round in rounds {
                     assert_eq!(round.front, expected);
                     for side in 0..2 {

@@ -230,19 +230,20 @@ fn sync_shader(
             material.focus.z = -1.;
             let slot_idx = body.lineup_slot(&duel, &lineup, lab.open);
             let hero = (!lab.open)
-                .then(|| slot_idx.and_then(|i| duel.teams[body.side][i].hero))
+                .then(|| slot_idx.and_then(|i| duel.teams[body.side][i].hero.as_ref()))
                 .flatten();
             material.hero = hero.map(|hero| {
-                let idx = lab::visual_index(hero.name).expect("Tier 1 hero in catalog") as u16;
+                let visual_name = hero.primary_base();
+                let idx = lab::visual_index(visual_name).expect("hero visual in catalog") as u16;
                 let handle = battle_shader_handle(idx);
                 if !shaders.contains(handle.id()) {
                     let form = lab::compile_hero_form(lab::VISUALS[idx as usize], None)
-                        .expect("validated Tier 1 expression");
+                        .expect("validated hero expression");
                     let source = include_str!("spirit.wgsl").replace("// LAB_FUNCTIONS", &form);
                     shaders
                         .insert(
                             handle.id(),
-                            Shader::from_wgsl(source, format!("battle_{}.wgsl", hero.name)),
+                            Shader::from_wgsl(source, format!("battle_{visual_name}.wgsl")),
                         )
                         .unwrap();
                 }
