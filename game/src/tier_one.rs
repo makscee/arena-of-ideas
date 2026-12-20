@@ -1087,6 +1087,13 @@ fn collect_pending(
                     );
                     for &effect in &ability.effects {
                         for &target in &resolved {
+                            // A full side cannot accept another summon. Don't count those
+                            // no-ops toward the wave cap or play them back as casts.
+                            if effect.is_summon()
+                                && board.summons_created_by_side[target.0] >= SUMMON_LIMIT
+                            {
+                                continue;
+                            }
                             if effect.allows_dead_target() || board.is_alive(target) {
                                 reactions.push((
                                     Reaction { owner, target, effect },
@@ -2988,6 +2995,35 @@ mod tests {
             assert_eq!(owners, [Slot(0, 2), Slot(0, 3)]);
             pending.reverse();
         }
+    }
+
+    #[test]
+    fn mass_deaths_at_the_summon_limit_do_not_stall_a_real_fusion() {
+        // arena_sim seed 20261220. Ruin kills a crowd of Guardian Angels.
+        let mut teams = lineup([
+            &[h("Hypnotist"), h("Whistleblower"), h("Absolver"), h("Alchemic_Bat"), h("Ruin")],
+            &[h("Custodian"), h("Rose"), h("Victim"), h("Trickster"), h("Pathologist")],
+        ]);
+        for (side, a, b, choice) in [
+            (0, "Absolver", "Sanctifier", 2),
+            (1, "Victim", "Pathologist", 1),
+        ] {
+            let fused = FusedUnit::fuse_unrestricted(
+                &h(a).to_fused(),
+                &h(b).to_fused(),
+                FusionChoice::ALL[choice],
+            );
+            teams[side][2] = duel::Unit::from_fused(2, fused);
+        }
+        let seeds = [1067212483, 3932245077];
+        let rounds = simulate_lineups_with_side_seeds(&teams, seeds);
+        let last = rounds.last().unwrap();
+        assert!(!last.stalled);
+        assert_eq!(last.after().summons_created_by_side[1], SUMMON_LIMIT);
+        teams.swap(0, 1);
+        let swapped = simulate_lineups_with_side_seeds(&teams, [seeds[1], seeds[0]]);
+        assert!(!swapped.last().unwrap().stalled);
+        assert_eq!(last.after(), &mirror_board(swapped.last().unwrap().after()));
     }
 
     #[test]
