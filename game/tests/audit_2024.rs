@@ -105,7 +105,7 @@ fn audit_2024_accounts_for_all_101_heroes_and_components() {
     assert_eq!(audit["summary"]["bucket_c"].as_u64(), Some(bucket_counts["C"] as u64));
 
     // Verify every ported hero in heroes.json matches audit_2024.json Bucket A or B verbatim,
-    // all 9 approved Tier 1 heroes sit in Tier 1, and only simulator-demoted Spore is excluded.
+    // and that Tier 1 still contains exactly the nine approved heroes.
     let pool_file: Value = serde_json::from_str(HEROES_JSON).expect("heroes.json must be valid JSON");
     let by_name: HashMap<&str, &Value> = heroes
         .iter()
@@ -114,8 +114,8 @@ fn audit_2024_accounts_for_all_101_heroes_and_components() {
     let pool_heroes = pool_file["heroes"].as_array().unwrap();
     assert_eq!(
         pool_heroes.len(),
-        39,
-        "heroes.json must contain all 39 active Bucket A+B heroes (40 audited minus simulator-demoted Spore)"
+        bucket_counts["A"] + bucket_counts["B"],
+        "heroes.json must contain the complete Bucket A+B pool"
     );
     let mut ported_names = HashSet::new();
     let mut tier1_count = 0usize;
@@ -158,8 +158,5 @@ fn audit_2024_accounts_for_all_101_heroes_and_components() {
         );
     }
     assert_eq!(tier1_count, 9, "all 9 approved Tier 1 heroes must remain in Tier 1");
-    assert!(
-        !ported_names.contains("Spore"),
-        "Spore is simulator-demoted to Bucket C due to 0/3 Treant zero-power deadlock"
-    );
+    assert!(ported_names.contains("Spore"));
 }

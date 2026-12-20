@@ -182,6 +182,18 @@
       }
     },
     {
+      "name": "Spore",
+      "tier": 2,
+      "house": "Druids",
+      "power": 1,
+      "health": 5,
+      "trigger": "Death",
+      "target": "Owner",
+      "effect": {
+        "SummonTreant": 3
+      }
+    },
+    {
       "name": "Victim",
       "tier": 2,
       "house": "Paladins",

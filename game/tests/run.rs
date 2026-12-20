@@ -212,7 +212,7 @@ fn checked_in_economy_opens_the_same_tiers_on_short_and_tall_towers() {
         let mut r = Run::new(92, PLAYTEST);
         assert!(r.shop.buy(0, None));
         assert_eq!(r.shop.gold, 2);
-        for (floor, count) in [9, 9, 17, 17, 25, 25, 32, 32, 39].into_iter().enumerate() {
+        for (floor, count) in [9, 9, 18, 18, 26, 26, 33, 33, 40].into_iter().enumerate() {
             assert_eq!(r.shop.floor, floor as u32 + 1);
             let unlocked = r.shop.eligible(false).collect::<Vec<_>>();
             assert_eq!(unlocked.len(), count);
