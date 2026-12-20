@@ -453,6 +453,7 @@ impl Duel {
             BeatKind::WaveCast { .. }
             | BeatKind::WaveFlight { .. }
             | BeatKind::WaveImpact { .. }
+            | BeatKind::StatusTick
             | BeatKind::Fatigue { .. } => Phase::Reactions,
             BeatKind::StrikeRecoil | BeatKind::DeathDissolve => Phase::RecoilDeath,
             BeatKind::StepUp => Phase::StepUp,
@@ -756,6 +757,20 @@ impl Duel {
         Some((w_idx, wave))
     }
 
+    /// Resolve the active `FusedUnit` identity for `slot` at the current playback time
+    /// (updates cleanly across `FullCopy` transformations and combat summons, even when scrubbing).
+    pub fn unit_hero_at(
+        &self,
+        slot @ Slot(side, idx): Slot,
+        tuning: &StrikeTuning,
+    ) -> Option<arena::fusion::FusedUnit> {
+        if let Some(tl) = self.effective_timeline(tuning) {
+            let t = self.effective_time(tuning, &tl);
+            return tl.hero_at(slot, t).cloned();
+        }
+        self.teams[side].get(idx).and_then(|u| u.hero.clone())
+    }
+
     pub fn summon_name(&self, slot: Slot) -> Option<&str> {
         for round in &self.rounds {
             for wave in &round.waves {
@@ -767,14 +782,13 @@ impl Duel {
         None
     }
 
-    fn label(&self, slot @ Slot(s, i): Slot) -> String {
-        let name = if i >= self.counts[s] && self.timeline.is_some() {
+    fn label(&self, slot @ Slot(s, i): Slot, tuning: &StrikeTuning) -> String {
+        let name = if let Some(hero) = self.unit_hero_at(slot, tuning) {
+            hero.name()
+        } else if i >= self.counts[s] && self.timeline.is_some() {
             self.summon_name(slot).unwrap_or("Summon").to_string()
         } else {
-            self.teams[s]
-                .get(i)
-                .and_then(|u| u.hero.as_ref())
-                .map_or_else(|| "Plain".to_string(), |h| h.name())
+            "Plain".to_string()
         };
         format!("{}{} {name}", ["L", "R"][s], i + 1)
     }
@@ -789,11 +803,11 @@ impl Duel {
             let target = if r.owner == r.target {
                 "Self".to_string()
             } else {
-                self.label(r.target)
+                self.label(r.target, tuning)
             };
             lines.push(format!(
                 "{}  ·  {} on {}",
-                self.label(r.owner),
+                self.label(r.owner, tuning),
                 r.effect,
                 target
             ));

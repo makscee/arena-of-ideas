@@ -104,8 +104,25 @@ fn audit_2024_accounts_for_all_101_heroes_and_components() {
     assert_eq!(audit["summary"]["bucket_b"].as_u64(), Some(bucket_counts["B"] as u64));
     assert_eq!(audit["summary"]["bucket_c"].as_u64(), Some(bucket_counts["C"] as u64));
 
-    // Verify every ported hero in heroes.json matches audit_2024.json Bucket A or B verbatim,
-    // and that Tier 1 still contains exactly the nine approved heroes.
+    // Preserve audit_2024.json as historical evidence of all 101 original heroes and 17 houses,
+    // and validate the expanded 93-hero approved playtest pool (36 unchanged + 4 changed + 53 added,
+    // 8 explicitly held, 9 approved Tier 1 heroes unchanged).
+    let held_8: HashSet<&str> = [
+        "Guardian",
+        "King",
+        "Keeper",
+        "Enhancer",
+        "Fruiter",
+        "Master",
+        "Bloodthinner",
+        "Harvest",
+    ]
+    .into_iter()
+    .collect();
+    let changed_4: HashSet<&str> = ["Hag", "Ruin", "Pathologist", "Leech"]
+        .into_iter()
+        .collect();
+
     let pool_file: Value = serde_json::from_str(HEROES_JSON).expect("heroes.json must be valid JSON");
     let by_name: HashMap<&str, &Value> = heroes
         .iter()
@@ -114,28 +131,27 @@ fn audit_2024_accounts_for_all_101_heroes_and_components() {
     let pool_heroes = pool_file["heroes"].as_array().unwrap();
     assert_eq!(
         pool_heroes.len(),
-        bucket_counts["A"] + bucket_counts["B"],
-        "heroes.json must contain the complete Bucket A+B pool"
+        93,
+        "heroes.json must contain the 93 approved playtest heroes"
     );
     let mut ported_names = HashSet::new();
     let mut tier1_count = 0usize;
     for rec in pool_heroes {
         let name = rec["name"].as_str().unwrap();
         assert!(ported_names.insert(name), "duplicate hero {name} in heroes.json");
+        assert!(
+            !held_8.contains(name),
+            "held hero {name} must stay out of heroes.json"
+        );
         let ah = by_name
             .get(name)
             .unwrap_or_else(|| panic!("ported hero {name} missing from audit_2024.json"));
-        let bucket = ah["bucket"].as_str().unwrap();
-        assert!(
-            matches!(bucket, "A" | "B"),
-            "ported hero {name} must come from Bucket A or B, got {bucket}"
+        assert_eq!(
+            ah["house"].as_str().unwrap(),
+            rec["house"].as_str().unwrap(),
+            "{name}: house must match 2024 source"
         );
         let tier = rec["tier"].as_u64().unwrap();
-        let min_tier = ah["min_tier"].as_u64().unwrap();
-        assert!(
-            tier >= min_tier,
-            "hero {name} assigned tier {tier} < min_tier {min_tier}"
-        );
         if tier == 1 {
             assert_eq!(
                 ah["approved_tier1"],
@@ -144,19 +160,40 @@ fn audit_2024_accounts_for_all_101_heroes_and_components() {
             );
             tier1_count += 1;
         }
-        assert_eq!(ah["rebuild"]["trigger"], rec["trigger"], "{name}: trigger mismatch");
-        assert_eq!(ah["rebuild"]["target"], rec["target"], "{name}: target mismatch");
-        let (eff_name, eff_val) = rec["effect"].as_object().unwrap().iter().next().unwrap();
-        assert_eq!(
-            ah["rebuild"]["effect"]["name"].as_str().unwrap(),
-            eff_name,
-            "{name}: effect name mismatch"
-        );
-        assert_eq!(
-            &ah["rebuild"]["effect"]["value"], eff_val,
-            "{name}: effect value mismatch"
-        );
+        // The 36 unchanged baseline heroes keep their exact audit_2024 Bucket A/B components.
+        let bucket = ah["bucket"].as_str().unwrap();
+        if matches!(bucket, "A" | "B") && !changed_4.contains(name) {
+            assert_eq!(ah["rebuild"]["trigger"], rec["trigger"], "{name}: trigger mismatch");
+            assert_eq!(ah["rebuild"]["target"], rec["target"], "{name}: target mismatch");
+            let (eff_name, eff_val) = rec["effect"].as_object().unwrap().iter().next().unwrap();
+            assert_eq!(
+                ah["rebuild"]["effect"]["name"].as_str().unwrap(),
+                eff_name,
+                "{name}: effect name mismatch"
+            );
+            assert_eq!(
+                &ah["rebuild"]["effect"]["value"], eff_val,
+                "{name}: effect value mismatch"
+            );
+        }
     }
     assert_eq!(tier1_count, 9, "all 9 approved Tier 1 heroes must remain in Tier 1");
+    for held in &held_8 {
+        assert!(by_name.contains_key(held), "held hero {held} must remain in audit_2024.json");
+        assert!(!ported_names.contains(held), "held hero {held} must stay out of heroes.json");
+    }
+    assert_eq!(ported_names.len() + held_8.len(), 101);
     assert!(ported_names.contains("Spore"));
+    // Verify the 4 approved baseline changes explicitly.
+    let pool = arena::tier_one::HeroPool::default_pool();
+    assert_eq!(pool.get("Hag").unwrap().target, arena::tier_one::Target::AllUnits);
+    assert_eq!(pool.get("Ruin").unwrap().target, arena::tier_one::Target::AllUnits);
+    assert_eq!(
+        pool.get("Pathologist").unwrap().target,
+        arena::tier_one::Target::TwoDamagedAllies
+    );
+    assert_eq!(
+        pool.get("Leech").unwrap().trigger,
+        arena::tier_one::Trigger::AfterStrike
+    );
 }

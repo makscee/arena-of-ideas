@@ -292,6 +292,7 @@ fn beat_color(kind: BeatKind) -> Color32 {
         BeatKind::WaveCast { .. } | BeatKind::WaveFlight { .. } | BeatKind::WaveImpact { .. } => {
             Color32::from_rgb(96, 186, 255)
         }
+        BeatKind::StatusTick => Color32::from_rgb(139, 195, 74),
         BeatKind::Fatigue { .. } => Color32::from_rgb(229, 57, 53),
         BeatKind::DeathDissolve => CORAL,
         BeatKind::StepUp => MINT,
@@ -857,9 +858,7 @@ pub fn overlay(
             let max_hp = sample.state.max_hp();
             let damaged = stats.health < max_hp;
             let is_summon = slot_idx >= lineup.0[side];
-            let unit = (!is_summon)
-                .then(|| duel.teams[side].get(slot_idx))
-                .flatten();
+            let active_hero = duel.unit_hero_at(slot, &tuning);
 
             if sample.stat_alpha > 0.01 {
                 let base = if damaged {
@@ -915,7 +914,7 @@ pub fn overlay(
                         stats.power, stats.health
                     )
                 };
-                if let Some(hero) = unit.and_then(|u| u.hero.as_ref()) {
+                if let Some(hero) = active_hero.as_ref().filter(|_| !is_summon) {
                     info = format!(
                         "{} · {}{}\n{}",
                         hero.name(),
@@ -938,6 +937,8 @@ pub fn overlay(
                     ("Petrify", st.petrify),
                     ("Siphon HP", st.siphon_hp),
                     ("Siphoned Out", st.siphoned_out),
+                    ("Plague", st.plague),
+                    ("Doom", st.doom),
                 ]
                 .into_iter()
                 .filter(|(_, n)| *n > 0)

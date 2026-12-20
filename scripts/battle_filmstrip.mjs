@@ -50,6 +50,8 @@ const PRESETS = [
   'summons',
   'multi-target',
   'tier2-fusions',
+  'timed-statuses',
+  'copy-ritual',
 ];
 
 function parseArgs(argv) {
@@ -59,7 +61,7 @@ function parseArgs(argv) {
     tuning: 'default',
     viewport: '960x600',
     out: '.scratch/battle-filmstrip',
-    web: 'target/arena-web/index.html',
+    web: path.join(process.env.CARGO_TARGET_DIR || 'target', 'arena-web/index.html'),
     config: null,
     hud: false,
     maxFrames: 14,

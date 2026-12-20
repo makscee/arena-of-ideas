@@ -28,12 +28,15 @@ const GHOST: lab::Visual = lab::Visual {
     pwr: 0,
     rarity: 0,
 };
-pub fn visual_index(name: &str) -> usize {
+pub fn visual_index_opt(name: &str) -> Option<usize> {
     if name == "Ghost" {
-        lab::VISUALS.len()
+        Some(lab::VISUALS.len())
     } else {
-        lab::visual_index(name).expect("hero visual in catalog")
+        lab::visual_index(name)
     }
+}
+pub fn visual_index(name: &str) -> usize {
+    visual_index_opt(name).expect("hero visual in catalog")
 }
 pub fn visual(i: usize) -> lab::Visual {
     if i == lab::VISUALS.len() {

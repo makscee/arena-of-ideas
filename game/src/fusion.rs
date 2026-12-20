@@ -381,8 +381,13 @@ impl FusedUnit {
         let mut out = Vec::with_capacity(self.triggers.len() * self.targets.len());
         for &trigger in &self.triggers {
             for &target in &self.targets {
-                let (recipient, recipient_is_fallen) = target.resolve_role(trigger);
-                let has_live_effect = any_effect && (!recipient_is_fallen || any_allows_dead);
+                let (recipient, recipient_is_fallen, has_live_effect) =
+                    match target.resolve_role(trigger) {
+                        Some((role, is_fallen)) => {
+                            (role, is_fallen, any_effect && (!is_fallen || any_allows_dead))
+                        }
+                        None => ("None", false, false),
+                    };
                 out.push(TriggerTargetMapping {
                     trigger,
                     trigger_name: trigger.name(),

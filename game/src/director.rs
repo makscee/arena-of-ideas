@@ -22,6 +22,10 @@ pub const COLOR_SIPHON: [u8; 3] = [0xBA, 0x00, 0x2F]; // Vampires #BA002F
 pub const COLOR_SIPHONED_OUT: [u8; 3] = [0x8E, 0x14, 0x37]; // Deeper Vampires crimson
 pub const COLOR_CHARGE: [u8; 3] = [0x00, 0xB0, 0x8B]; // Robots #00B08B
 pub const COLOR_ROB: [u8; 3] = [0xFF, 0xD6, 0x00]; // Rogues #FFD600
+pub const COLOR_PLAGUE: [u8; 3] = [0x8B, 0xC3, 0x4A]; // Death Knights Plague bright toxic green
+pub const COLOR_DOOM: [u8; 3] = [0x7B, 0x1F, 0xA2]; // Warlocks #7B1FA2
+pub const COLOR_FULL_COPY: [u8; 3] = [0xF5, 0xF5, 0xF5]; // Shifters #F5F5F5
+pub const COLOR_BETRAY: [u8; 3] = [0xEA, 0x80, 0xFC]; // Meta #EA80FC
 pub const COLOR_DAMAGE: [u8; 3] = [0xFF, 0x3D, 0x00]; // #FF3D00
 pub const COLOR_HEAL: [u8; 3] = [0x64, 0xDD, 0x17]; // pleasure.vfx #64DD17
 pub const COLOR_SUMMON: [u8; 3] = [0x80, 0xDE, 0xEA]; // soft cyan summon cue
@@ -33,17 +37,26 @@ pub fn effect_srgb(effect: Effect) -> [u8; 3] {
         Effect::Vitality(_) | Effect::Mend(_) => COLOR_VITALITY,
         Effect::Weakness(_) => COLOR_WEAKNESS,
         Effect::Expose(_) => COLOR_EXPOSE,
-        Effect::Amnesia(_) => COLOR_AMNESIA,
+        Effect::Amnesia(_) | Effect::Betray => COLOR_BETRAY,
         Effect::Decay(_) => COLOR_DECAY,
         Effect::MagicMissile(_) => COLOR_MAGIC_MISSILE,
-        Effect::Shield(_) | Effect::SummonGuardianAngel(_) => COLOR_SHIELD,
-        Effect::Blessing(_) => COLOR_BLESSING,
+        Effect::Shield(_) | Effect::SummonGuardianAngel(_) | Effect::LevelDamage(_) => COLOR_SHIELD,
+        Effect::Blessing(_) | Effect::BlessingPerLivingEnemy(_) => COLOR_BLESSING,
         Effect::Growth(_) => COLOR_GROWTH,
-        Effect::Thorns(_) | Effect::ThornsRetaliation(_) | Effect::SummonTreant(_) => COLOR_THORNS,
+        Effect::Thorns(_)
+        | Effect::ThornsRetaliation(_)
+        | Effect::SummonTreant(_)
+        | Effect::SummonTreantCapped { .. } => COLOR_THORNS,
         Effect::Petrify(_) => COLOR_PETRIFY,
         Effect::Siphon(_) => COLOR_SIPHON,
-        Effect::Charge(_) => COLOR_CHARGE,
+        Effect::Charge(_) | Effect::PowerDamage => COLOR_CHARGE,
         Effect::Rob(_) => COLOR_ROB,
+        Effect::Plague(_)
+        | Effect::PlagueTick(_)
+        | Effect::RemovePlague(_)
+        | Effect::SummonSkeleton => COLOR_PLAGUE,
+        Effect::Doom(_) | Effect::DoomTick | Effect::DoomExpire | Effect::Ritual => COLOR_DOOM,
+        Effect::FullCopy => COLOR_FULL_COPY,
         Effect::Summon { .. } => COLOR_SUMMON,
         Effect::Fatigue(_) => COLOR_FATIGUE,
     }
@@ -253,7 +266,7 @@ const fn h(name: &'static str) -> PresetUnit {
     PresetUnit::Hero(name)
 }
 
-pub const PRESETS: [BattlePreset; 10] = {
+pub const PRESETS: [BattlePreset; 12] = {
     use crate::fusion::{FusionChoice, FusionPick};
     [
         BattlePreset {
@@ -460,6 +473,48 @@ pub const PRESETS: [BattlePreset; 10] = {
                 ],
             ],
             seed: 19,
+        },
+        BattlePreset {
+            slug: "timed-statuses",
+            name: "Plague & Doom",
+            sides: [
+                &[
+                    h("Injector"),
+                    h("Rat"),
+                    h("Plague_Doctor"),
+                    h("Harbinger"),
+                    h("Famine"),
+                ],
+                &[
+                    h("Virus"),
+                    h("Planter"),
+                    h("Zombie_Bat"),
+                    h("Fungoid"),
+                    h("Sexton"),
+                ],
+            ],
+            seed: 23,
+        },
+        BattlePreset {
+            slug: "copy-ritual",
+            name: "Copy & Ritual",
+            sides: [
+                &[
+                    h("Spy"),
+                    h("Mirror"),
+                    h("Pit"),
+                    h("Deceptor"),
+                    h("Battle_Mage"),
+                ],
+                &[
+                    h("Doppelganger"),
+                    h("Ritualist"),
+                    h("Scavenger"),
+                    h("Balista"),
+                    h("Rod"),
+                ],
+            ],
+            seed: 29,
         },
     ]
 };

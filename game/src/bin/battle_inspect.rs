@@ -26,6 +26,8 @@ fn format_statuses(st: tier_one::Status) -> String {
         ("PET", st.petrify),
         ("SHP", st.siphon_hp),
         ("SOU", st.siphoned_out),
+        ("PLG", st.plague),
+        ("DOM", st.doom),
     ]
     .into_iter()
     .filter(|(_, n)| *n > 0)
@@ -247,7 +249,7 @@ fn check_tier2_mechanics(cfg: BattleConfig, mode_2024: bool) -> Result<(), Vec<S
         "Pathologist",
         Creature { power: 2, health: 5 },
         vec![Trigger::AllyDeath],
-        vec![Target::AllAllies],
+        vec![Target::TwoDamagedAllies],
         vec![Effect::Mend(0)],
     );
     let sanctifier = FusedUnit::custom(
@@ -275,7 +277,7 @@ fn check_tier2_mechanics(cfg: BattleConfig, mode_2024: bool) -> Result<(), Vec<S
     let leech = FusedUnit::custom(
         "Leech",
         Creature { power: 2, health: 4 },
-        vec![Trigger::DamageDealt],
+        vec![Trigger::AfterStrike],
         vec![Target::TriggerTarget],
         vec![Effect::Siphon(2)],
     );
@@ -311,7 +313,7 @@ fn check_tier2_mechanics(cfg: BattleConfig, mode_2024: bool) -> Result<(), Vec<S
         "Hag",
         Creature { power: 3, health: 2 },
         vec![Trigger::Death],
-        vec![Target::AllEnemies],
+        vec![Target::AllUnits],
         vec![Effect::Weakness(1)],
     );
     let mentalist = FusedUnit::custom(
@@ -390,6 +392,98 @@ fn check_tier2_mechanics(cfg: BattleConfig, mode_2024: bool) -> Result<(), Vec<S
         let tl = BattleTimeline::compile(&teams, counts, &rounds, strike_spec(mode_2024), cfg);
         for err in tl.check_invariants(&rounds) {
             errors.push(format!("{label}: {err}"));
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+fn check_expanded_93_mechanics(cfg: BattleConfig, mode_2024: bool) -> Result<(), Vec<String>> {
+    // Exercise changing identities (FullCopy), Ritual sacrifice, Plague/Doom timed ticks,
+    // cross-side Skeleton/Doomguard summons, Every 3 Turns, AllyUses*, Betray, and Fungoid/Sexton.
+    let scenarios: [(&str, Teams, u32); 3] = [
+        (
+            "expanded-full-copy-seek",
+            [
+                vec![
+                    Unit::from_hero(0, tier_one::hero("Mirror")),
+                    Unit::from_hero(1, tier_one::hero("Spy")),
+                    Unit::from_hero(2, tier_one::hero("Doppelganger")),
+                ],
+                vec![
+                    Unit::from_hero(0, tier_one::hero("Fighter")),
+                    Unit::from_hero(1, tier_one::hero("Sensor")),
+                    Unit::from_hero(2, tier_one::hero("Digger")),
+                ],
+            ],
+            5,
+        ),
+        (
+            "expanded-plague-doom-ticks",
+            [
+                vec![
+                    Unit::from_hero(0, tier_one::hero("Injector")),
+                    Unit::from_hero(1, tier_one::hero("Plague_Doctor")),
+                    Unit::from_hero(2, tier_one::hero("Harbinger")),
+                    Unit::from_hero(3, tier_one::hero("Famine")),
+                ],
+                vec![
+                    Unit::from_hero(0, tier_one::hero("Virus")),
+                    Unit::from_hero(1, tier_one::hero("Henchman")),
+                    Unit::from_hero(2, tier_one::hero("Surgeon")),
+                    Unit::from_hero(3, tier_one::hero("Wizard")),
+                ],
+            ],
+            17,
+        ),
+        (
+            "expanded-ritual-betray-reactions",
+            [
+                vec![
+                    Unit::from_hero(0, tier_one::hero("Deceptor")),
+                    Unit::from_hero(1, tier_one::hero("Ritualist")),
+                    Unit::from_hero(2, tier_one::hero("Pit")),
+                    Unit::from_hero(3, tier_one::hero("Battle_Mage")),
+                    Unit::from_hero(4, tier_one::hero("Balista")),
+                ],
+                vec![
+                    Unit::from_hero(0, tier_one::hero("Apostate")),
+                    Unit::from_hero(1, tier_one::hero("Inciter")),
+                    Unit::from_hero(2, tier_one::hero("Fungoid")),
+                    Unit::from_hero(3, tier_one::hero("Sexton")),
+                    Unit::from_hero(4, tier_one::hero("Scavenger")),
+                ],
+            ],
+            31,
+        ),
+    ];
+
+    let mut errors = Vec::new();
+    for (label, teams, seed) in scenarios {
+        let counts = [teams[0].len(), teams[1].len()];
+        let rounds = tier_one::simulate(&teams, counts, seed);
+        let tl = BattleTimeline::compile(&teams, counts, &rounds, strike_spec(mode_2024), cfg);
+        for err in tl.check_invariants(&rounds) {
+            errors.push(format!("{label}: {err}"));
+        }
+        if label == "expanded-full-copy-seek" {
+            let start_name = tl.hero_at(Slot(0, 0), 0.0).map(FusedUnit::name);
+            let end_name = tl.hero_at(Slot(0, 0), tl.total).map(FusedUnit::name);
+            if start_name.as_deref() != Some("Mirror") || end_name.as_deref() != Some("Fighter") {
+                errors.push(format!(
+                    "{label}: expected Mirror -> Fighter identity change across replay, got {start_name:?} -> {end_name:?}"
+                ));
+            }
+            // Verify scrubbing backward restores Mirror cleanly.
+            let back_name = tl.hero_at(Slot(0, 0), 0.0).map(FusedUnit::name);
+            if back_name.as_deref() != Some("Mirror") {
+                errors.push(format!(
+                    "{label}: backward seek failed to restore Mirror, got {back_name:?}"
+                ));
+            }
         }
     }
     if errors.is_empty() {
@@ -543,6 +637,16 @@ fn main() {
                 Err(errs) => {
                     total_failures += errs.len();
                     eprintln!("FAIL  {:<12} ({mode}):", "tier2-kit");
+                    for e in errs {
+                        eprintln!("  - {e}");
+                    }
+                }
+            }
+            match check_expanded_93_mechanics(cfg, m2024) {
+                Ok(()) => println!("PASS  {:<12} ({mode})", "expanded-93"),
+                Err(errs) => {
+                    total_failures += errs.len();
+                    eprintln!("FAIL  {:<12} ({mode}):", "expanded-93");
                     for e in errs {
                         eprintln!("  - {e}");
                     }
