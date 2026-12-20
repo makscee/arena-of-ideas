@@ -815,3 +815,45 @@ The selected economy gave the first bot 51.6% of points in the sweep and
 Median first fusion was floor 2 versus floor 5 at 4 G with the same unlocks.
 The bots never sell, freeze or plan combos. Use these results to compare
 drafts. Survival rates and final balance still need playtesting.
+
+### Normal shop UI and unit cards · 2026-12-20
+
+**Maks, December 20, 2026.** Approved the hybrid 2024/2025 Normal shop UI
+and unit card presentation for local Run mode:
+
+- **2024 layout and mechanics.** Offers sit above the team in right-to-left
+  order so the Family Slot (offer 0) and Front (logical team slot 0) stay on
+  the right. Desktop places run info, shop odds and battle actions in a right
+  rail; phone collapses stats and battle actions into a compact top strip
+  with horizontally swipeable offer and team rows anchored at the right.
+  Offer slots stay fixed in place when bought (showing a dashed `Sold`
+  placeholder). Reordering supports insertion drag with an arrow on desktop
+  and explicit `← Back` / `Front →` controls inside Inspection for touch.
+  Only the first five units fight (reserves are marked in red). Offering a
+  shop stack when only one team unit matches stacks immediately; multiple
+  matches prompt the player to pick the recipient.
+- **2025 card framing and typography.** Use Merriweather headings, Sometype
+  Mono body and bold labels, solid dark text backing (`#151515` shells,
+  `#1A1A1A` titles, `#101010` ability blocks, `#080808` inspection cards)
+  and priced buttons (`Buy 3g`, `Stack 2g`, `Sell +1g`, `Reroll`). Offers
+  display full Trigger / Target / Effect rows with colored vertical bars
+  and separate lines for repeated components; owned team cards stay compact
+  and reveal full stats, XP, houses, fusibility, definitions and trigger →
+  target mappings on hover peek (desktop) or tap/click inspection.
+- **Composed portraits and 2024 multicolor fused names.** Portraits compose
+  all parent animated shader visuals together with 2024 multicolor split
+  names (`aaa319acf:src/plugins/unit.rs`), keeping corner stats (underlined
+  gold PWR lower left, white/red HP lower right) and Arabic level upper left.
+- **Colored Roman tiers I–V (display only).** Show each unit’s current tier
+  (never legacy rarity) as an upper-right Roman numeral badge in Merriweather
+  with a matching portrait ring and shop-odds color: `I` silver `#B0BEC5`,
+  `II` green `#64DD17`, `III` blue `#0277BD`, `IV` purple `#AB47BC`, `V`
+  orange `#F57C00`. Fused portraits use the highest parent tier on the ring
+  and badge while inspection and fusion cards list each parent’s tier beside
+  its house.
+- **Fusion dialog and visibility.** Keep the 3-column Left / Result / Right
+  fusion modal with aligned Trigger / Target / Effect selectors across all
+  six legal combinations, Swap, Cancel, Accept, and live trigger → target
+  resolution previews flagging legal no-ops. Opponents (including bosses)
+  stay hidden until battle; only the Crown modal reveals the current
+  champion outside combat.

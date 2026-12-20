@@ -1,24 +1,79 @@
-//! Local version of aaa319acf:src/plugins/shop.rs. The sandbox owns a
-//! separate Duel so edits, replays and scrubbing can't change a submitted team.
+//! Approved hybrid 2024/2025 Normal shop, inspection, Crown and fusion UI for
+//! local Run mode. Owns its own Run/Tower state while keeping Sandbox separate.
 use crate::{
     audio::AudioEngine,
     field::Lineup,
     lab::{self, Lab, gallery::VisibleTile},
     playback::{Duel, StrikeTuning},
-    sandbox::{ability, ability_with_mappings},
-    unit_visual::{UnitPose, paint_stats},
+    unit_visual::{fused_tier, mix_color, tier_color32, tier_roman, tier_text_color, with_alpha},
 };
 use arena::{
     fusion::{FusedUnit, FusionChoice},
     run::{Fight, ResultKind, Run, Tower},
     shop::{PLAYTEST, Shop, matches},
-    tier_one::hero,
+    tier_one::{Effect, HeroPool},
 };
 use bevy::prelude::{Resource, Vec2};
-use bevy_egui::egui::{self, Align2, Button, Color32, RichText, ScrollArea, Ui, vec2};
+use bevy_egui::egui::{
+    self, Align2, Color32, CornerRadius, CursorIcon, FontData, FontDefinitions, FontFamily, FontId,
+    Id, LayerId, Order, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextFormat,
+    Ui, pos2, text::LayoutJob, vec2,
+};
+use std::{cell::Cell, collections::HashSet, sync::Arc, time::Duration};
 
-const GOLD: Color32 = Color32::from_rgb(255, 209, 127);
+// Exact approved palette from Arena-shop.html
+const BG_ARENA: Color32 = Color32::from_rgb(0x09, 0x09, 0x09);
+const BG_PANEL: Color32 = Color32::from_rgb(0x15, 0x15, 0x15);
+const BG_TITLE: Color32 = Color32::from_rgb(0x1A, 0x1A, 0x1A);
+const BG_ABILITY: Color32 = Color32::from_rgb(0x10, 0x10, 0x10);
+const BG_DETAIL: Color32 = Color32::from_rgb(0x08, 0x08, 0x08);
+const BG_DIALOG: Color32 = Color32::from_rgb(0x19, 0x19, 0x19);
+const BG_ORB: Color32 = Color32::from_rgb(0x0C, 0x0A, 0x08);
+
+const LINE_OUTER: Color32 = Color32::from_rgb(0x33, 0x33, 0x33);
+const LINE_TITLE: Color32 = Color32::from_rgb(0x34, 0x34, 0x34);
+const LINE_ABILITY: Color32 = Color32::from_rgb(0x35, 0x35, 0x35);
+const LINE_TEAM: Color32 = Color32::from_rgb(0x38, 0x38, 0x38);
+const LINE_SOLD: Color32 = Color32::from_rgb(0x43, 0x43, 0x43);
+const LINE_DEFS: Color32 = Color32::from_rgb(0x48, 0x48, 0x48);
+const LINE_SLOT: Color32 = Color32::from_rgb(0x58, 0x58, 0x58);
+const LINE_DIALOG: Color32 = Color32::from_rgb(0x5A, 0x5A, 0x5A);
+
+const INK: Color32 = Color32::from_rgb(0xDA, 0xDA, 0xD9);
+const SUB: Color32 = Color32::from_rgb(0xAA, 0xA6, 0xA4);
+const MUTED: Color32 = Color32::from_rgb(0x99, 0x99, 0x99);
+const FINE: Color32 = Color32::from_rgb(0x92, 0x92, 0x92);
+const GOLD: Color32 = Color32::from_rgb(0xFF, 0xB4, 0x2C);
+const GOLD_HEAD: Color32 = Color32::from_rgb(0xF5, 0xAE, 0x32);
+const GOLD_FUSE: Color32 = Color32::from_rgb(0xFF, 0xBC, 0x37);
+const GOLD_CROWN: Color32 = Color32::from_rgb(0xFF, 0xC0, 0x46);
+const GOLD_ARROW: Color32 = Color32::from_rgb(0xE2, 0x98, 0x11);
+const GOLD_OVER: Color32 = Color32::from_rgb(0xFF, 0xC4, 0x54);
 const MINT: Color32 = Color32::from_rgb(112, 226, 207);
+const GOOD: Color32 = Color32::from_rgb(0x9E, 0xDB, 0x55);
+const DANGER: Color32 = Color32::from_rgb(0xFF, 0x69, 0x78);
+const RESERVE_BORDER: Color32 = Color32::from_rgb(0xA7, 0x25, 0x25);
+const RESERVE_TEXT: Color32 = Color32::from_rgb(0xFF, 0x88, 0x88);
+
+const BAR_TRG: Color32 = Color32::from_rgb(0xF7, 0xCA, 0x55);
+const BAR_TAR: Color32 = Color32::from_rgb(0xDC, 0x68, 0x14);
+const BAR_EFF: Color32 = Color32::from_rgb(0xDE, 0x1C, 0x1C);
+
+const ORB_LVL: Color32 = Color32::from_rgb(0xCD, 0x62, 0x18);
+const ORB_PWR: Color32 = Color32::from_rgb(0xE6, 0xA5, 0x1A);
+const ORB_PWR_TEXT: Color32 = Color32::from_rgb(0xFF, 0xCA, 0x3C);
+const ORB_HP: Color32 = Color32::from_rgb(0xE2, 0x2C, 0x11);
+
+const STAT_LVL: Color32 = Color32::from_rgb(0xE7, 0x7F, 0xED);
+const STAT_XP: Color32 = Color32::from_rgb(0xCF, 0x85, 0xC7);
+
+const BTN_BG: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
+const BTN_BORDER: Color32 = Color32::from_rgb(0x37, 0x37, 0x37);
+const BTN_HOVER_BG: Color32 = Color32::from_rgb(0x28, 0x21, 0x13);
+const BTN_ICE_BG: Color32 = Color32::from_rgb(0x39, 0x39, 0x39);
+const BTN_ICE_BORDER: Color32 = Color32::from_rgb(0x70, 0x70, 0x70);
+const BTN_FUSE_BORDER: Color32 = Color32::from_rgb(0x71, 0x52, 0x19);
+
 const GHOST: lab::Visual = lab::Visual {
     name: "Ghost",
     house: "Default",
@@ -28,6 +83,10 @@ const GHOST: lab::Visual = lab::Visual {
     pwr: 0,
     rarity: 0,
 };
+const FONT_MERRI_BYTES: &[u8] = include_bytes!("../assets/fonts/Merriweather_24pt-Medium.ttf");
+const FONT_TYPE_BYTES: &[u8] = include_bytes!("../assets/fonts/SometypeMono-Regular.ttf");
+const FONT_TYPE_BOLD_BYTES: &[u8] = include_bytes!("../assets/fonts/SometypeMono-Bold.ttf");
+
 pub fn visual_index_opt(name: &str) -> Option<usize> {
     if name == "Ghost" {
         Some(lab::VISUALS.len())
@@ -35,6 +94,7 @@ pub fn visual_index_opt(name: &str) -> Option<usize> {
         lab::visual_index(name)
     }
 }
+
 pub fn visual_index(name: &str) -> usize {
     visual_index_opt(name).expect("hero visual in catalog")
 }
@@ -46,7 +106,269 @@ pub fn visual(i: usize) -> lab::Visual {
     }
 }
 
-#[derive(Default, Clone, Copy, PartialEq)]
+thread_local! {
+    static SHOP_FONTS_READY: Cell<bool> = const { Cell::new(false) };
+}
+
+fn font_merri(size: f32) -> FontId {
+    if SHOP_FONTS_READY.with(Cell::get) {
+        FontId::new(size, FontFamily::Name("merri".into()))
+    } else {
+        FontId::proportional(size)
+    }
+}
+
+fn font_type(size: f32) -> FontId {
+    if SHOP_FONTS_READY.with(Cell::get) {
+        FontId::new(size, FontFamily::Name("type".into()))
+    } else {
+        FontId::monospace(size)
+    }
+}
+
+fn font_bold(size: f32) -> FontId {
+    if SHOP_FONTS_READY.with(Cell::get) {
+        FontId::new(size, FontFamily::Name("type_bold".into()))
+    } else {
+        FontId::monospace(size)
+    }
+}
+
+fn sync_shop_fonts(ctx: &egui::Context) {
+    let target = FontFamily::Name("type_bold".into());
+    let ready = ctx.fonts_mut(|f| f.families().contains(&target));
+    SHOP_FONTS_READY.with(|cell| cell.set(ready));
+    if ready {
+        return;
+    }
+    let key = Id::new("arena_shop_fonts_requested");
+    if ctx.data(|d| d.get_temp::<bool>(key).unwrap_or(false)) {
+        ctx.request_repaint();
+        return;
+    }
+    let mut defs = FontDefinitions::default();
+    let fallback: Vec<String> = defs
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+
+    defs.font_data.insert(
+        "arena_merri".into(),
+        Arc::new(FontData::from_static(FONT_MERRI_BYTES)),
+    );
+    defs.font_data.insert(
+        "arena_type".into(),
+        Arc::new(FontData::from_static(FONT_TYPE_BYTES)),
+    );
+    defs.font_data.insert(
+        "arena_type_bold".into(),
+        Arc::new(FontData::from_static(FONT_TYPE_BOLD_BYTES)),
+    );
+
+    let mut merri = vec!["arena_merri".to_owned()];
+    merri.extend(fallback.iter().cloned());
+    let mut regular = vec!["arena_type".to_owned()];
+    regular.extend(fallback.iter().cloned());
+    let mut bold = vec!["arena_type_bold".to_owned()];
+    bold.extend(fallback);
+
+    defs.families.insert(FontFamily::Name("merri".into()), merri);
+    defs.families.insert(FontFamily::Name("type".into()), regular);
+    defs.families.insert(FontFamily::Name("type_bold".into()), bold);
+
+    ctx.set_fonts(defs);
+    ctx.data_mut(|d| d.insert_temp(key, true));
+    ctx.request_repaint();
+}
+
+fn hero_color(name: &str) -> Color32 {
+    let [r, g, b] = visual(visual_index(name)).srgb;
+    Color32::from_rgb(r, g, b)
+}
+
+fn tint_color(c: Color32) -> Color32 {
+    mix_color(c, Color32::WHITE, 0.17)
+}
+
+fn effect_tint_color(c: Color32) -> Color32 {
+    mix_color(c, Color32::WHITE, 0.23)
+}
+
+fn border_tint_color(c: Color32) -> Color32 {
+    mix_color(c, Color32::from_rgb(0x33, 0x33, 0x33), 0.20)
+}
+
+/// 2024 multicolor fused name segments (`aaa319acf:src/plugins/unit.rs` & `Arena-shop.html`).
+pub fn fused_name_segments(u: &FusedUnit) -> Vec<(String, Color32)> {
+    if u.bases.len() == 1 {
+        let name = &u.bases[0];
+        return vec![(name.clone(), tint_color(hero_color(name)))];
+    }
+    u.bases
+        .iter()
+        .enumerate()
+        .map(|(i, base)| {
+            let mid = base.len() / 2;
+            let slice = if i == 0 { &base[..mid] } else { &base[mid..] };
+            let capped: String = slice.chars().take(3).collect();
+            (capped, tint_color(hero_color(base)))
+        })
+        .collect()
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+pub fn fused_name_plain(u: &FusedUnit) -> String {
+    fused_name_segments(u)
+        .into_iter()
+        .map(|(s, _)| s)
+        .collect()
+}
+
+fn fused_name_job(u: &FusedUnit, font: FontId, wrap_width: f32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = wrap_width;
+    for (part, color) in fused_name_segments(u) {
+        job.append(&part, 0.0, TextFormat::simple(font.clone(), color));
+    }
+    job
+}
+
+fn base_tier_and_house(base: &str) -> (Option<u8>, &'static str, Color32) {
+    if let Some(h) = HeroPool::default_pool().get(base) {
+        (Some(h.tier), h.house.as_str(), hero_color(base))
+    } else {
+        let v = visual(visual_index(base));
+        (None, v.house, Color32::from_rgb(v.srgb[0], v.srgb[1], v.srgb[2]))
+    }
+}
+
+fn houses_job(u: &FusedUnit, size: f32, wrap_width: f32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = wrap_width;
+    for (idx, base) in u.bases.iter().enumerate() {
+        if idx > 0 {
+            job.append(" + ", 0.0, TextFormat::simple(font_type(size), SUB));
+        }
+        let (tier, house, col) = base_tier_and_house(base);
+        if let Some(t) = tier {
+            job.append(
+                tier_roman(t),
+                0.0,
+                TextFormat::simple(font_bold(size), tier_text_color(t)),
+            );
+            job.append(" ", 0.0, TextFormat::simple(font_type(size), SUB));
+        }
+        job.append(
+            house,
+            0.0,
+            TextFormat::simple(font_type(size), tint_color(col)),
+        );
+    }
+    job
+}
+
+fn effect_label_parts(effect: Effect) -> (&'static str, Option<String>) {
+    match effect {
+        Effect::SummonTreant(_) => ("Summon Treant", None),
+        Effect::SummonTreantCapped { max, .. } => ("Summon Treant", Some(format!("max {max}"))),
+        Effect::SummonGuardianAngel(_) => ("Summon Guardian Angel", None),
+        Effect::Summon { power, health } => ("Summon", Some(format!("{power}/{health}"))),
+        Effect::Mend(0) => ("Mend", None),
+        Effect::Mend(bonus) => ("Mend", Some(format!("+{bonus}"))),
+        Effect::BlessingPerLivingEnemy(1) => ("Blessing", Some("/enemy".into())),
+        Effect::BlessingPerLivingEnemy(n) => ("Blessing", Some(format!("{n}/enemy"))),
+        Effect::LevelDamage(0) => ("Level Damage", None),
+        Effect::LevelDamage(bonus) => ("Level Damage", Some(format!("+{bonus}"))),
+        Effect::PowerDamage => ("Power Damage", None),
+        Effect::FullCopy => ("Full Copy", None),
+        Effect::Ritual => ("Ritual", None),
+        Effect::Betray => ("Betray", None),
+        Effect::SummonSkeleton => ("Summon Skeleton", None),
+        Effect::DoomTick | Effect::DoomExpire => ("Doom", None),
+        other => {
+            let (name, val) = other.parts();
+            (name, Some(val.to_string()))
+        }
+    }
+}
+
+fn effect_definition(effect: Effect) -> String {
+    match effect {
+        Effect::Strength(_) => "Gain 1 power per charge.".into(),
+        Effect::Vitality(_) => "Gain 1 HP per charge.".into(),
+        Effect::Weakness(_) => "Lose 1 power per charge.".into(),
+        Effect::Expose(_) => "Take 1 extra damage per hit per charge.".into(),
+        Effect::Amnesia(_) => "Remove one charge from every positive and negative status.".into(),
+        Effect::Decay(_) => "Lose 1 HP per charge.".into(),
+        Effect::MagicMissile(n) => format!("Deal {n} damage."),
+        Effect::Shield(_) => "Absorb 1 damage per charge.".into(),
+        Effect::Blessing(_) => "Gain 1 power and 1 HP per charge.".into(),
+        Effect::BlessingPerLivingEnemy(n) => {
+            format!("Apply {n} Blessing per living enemy at resolution.")
+        }
+        Effect::Growth(_) => "Gain 1 power and 1 HP per charge (separate from Blessing).".into(),
+        Effect::Thorns(_) => "When wounded, deal 1 damage per charge to the attacker.".into(),
+        Effect::Petrify(_) => {
+            "The next hit that wounds the target also removes half its remaining HP, rounded down."
+                .into()
+        }
+        Effect::Mend(0) => "Restore wounds equal to power, up to max HP.".into(),
+        Effect::Mend(b) => format!("Restore wounds equal to power + {b}, up to max HP."),
+        Effect::Siphon(_) => "Drain HP from the target and add it to self.".into(),
+        Effect::Charge(_) => "Add charges to every active status on the target.".into(),
+        Effect::Rob(_) => "Steal charges of every positive status onto self.".into(),
+        Effect::Plague(_) => {
+            "At end of turn, old charges deal damage; dying with Plague summons a 1/4 Skeleton at the opposite front."
+                .into()
+        }
+        Effect::RemovePlague(n) => {
+            format!("Remove up to {n} Plague charges (oldest eligible charges first).")
+        }
+        Effect::Doom(n) => {
+            format!("Add {n} Doom charges; ticks down at end of turn and at 1 kills the bearer to summon a 10/10 Doomguard at caster's front.")
+        }
+        Effect::FullCopy => {
+            "Copy the target's current stats, wounds, level, active statuses and ability for this battle."
+                .into()
+        }
+        Effect::Ritual => {
+            "Sacrifice self and the target directly to summon a 10/10 Doomguard in the target's slot."
+                .into()
+        }
+        Effect::Betray => "The target deals its power as damage to its living adjacent allies.".into(),
+        Effect::LevelDamage(0) => "Deal damage equal to this unit's level.".into(),
+        Effect::LevelDamage(b) => format!("Deal damage equal to this unit's level + {b}."),
+        Effect::PowerDamage => "Deal damage equal to this unit's power.".into(),
+        Effect::SummonGuardianAngel(s) => {
+            format!("Summon a 10/1 Guardian Angel with Shield {s} at the selected slot.")
+        }
+        Effect::SummonTreant(t) => {
+            format!("Summon a 0/3 Treant with Thorns {t} at the selected slot.")
+        }
+        Effect::SummonTreantCapped { thorns, max } => {
+            format!("Summon a 0/3 Treant with Thorns {thorns} (max {max} per battle per copy).")
+        }
+        Effect::Summon { power, health } => {
+            format!("Summon a {power}/{health} token at the selected slot.")
+        }
+        Effect::ThornsRetaliation(_) => "Retaliation damage from active Thorns.".into(),
+        Effect::PlagueTick(_) => "End-of-turn damage from active Plague charges.".into(),
+        Effect::SummonSkeleton => "Summon a 1/4 Skeleton at the opposite front.".into(),
+        Effect::DoomTick => "End-of-turn Doom countdown tick.".into(),
+        Effect::DoomExpire => "Doom expires, killing the bearer and summoning a 10/10 Doomguard.".into(),
+        Effect::Fatigue(_) => "End-of-turn arena fatigue damage.".into(),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum InspectTarget {
+    Offer(usize),
+    Team(usize),
+    Crown(usize),
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 enum Selection {
     #[default]
     None,
@@ -54,8 +376,23 @@ enum Selection {
     StackTeam(usize),
     Fuse(usize),
     Fusion(usize, usize, [i8; 3]),
+    Inspect(InspectTarget),
     Crown,
 }
+
+#[derive(Clone, Copy)]
+struct DragState {
+    from: usize,
+    origin: Pos2,
+    active: bool,
+}
+
+#[derive(Clone, Copy)]
+struct HoverState {
+    target: InspectTarget,
+    since: f64,
+}
+
 #[derive(Default, Resource)]
 pub struct Session {
     tower: Tower,
@@ -64,14 +401,23 @@ pub struct Session {
     selection: Selection,
     last: Option<(Fight, ResultKind, u32)>,
     serial: u64,
+    drag: Option<DragState>,
+    hover: Option<HoverState>,
+    offers_scroll_key: Option<(u64, u32, usize, u8)>,
+    offers_scroll_init: u8,
+    team_scroll_key: Option<(u64, u32, usize, u8)>,
+    team_scroll_init: u8,
 }
+
 impl Session {
     pub fn active(&self) -> bool {
         self.saved.is_some()
     }
+
     pub fn in_shop(&self) -> bool {
         self.active() && self.run.as_ref().is_some_and(|r| r.fight().is_none())
     }
+
     pub fn enter(&mut self, duel: &mut Duel, lineup: &mut Lineup, tuning: &mut StrikeTuning) {
         self.saved = Some((std::mem::take(duel), lineup.0, tuning.loop_replay));
         tuning.loop_replay = false;
@@ -80,12 +426,254 @@ impl Session {
             self.restart()
         }
     }
+
     fn restart(&mut self) {
         self.serial += 1;
         self.run = Some(Run::new(self.serial, PLAYTEST));
         self.selection = Selection::None;
         self.last = None;
+        self.drag = None;
+        self.hover = None;
+        self.offers_scroll_key = None;
+        self.offers_scroll_init = 0;
+        self.team_scroll_key = None;
+        self.team_scroll_init = 0;
     }
+
+    /// Deterministic verification states for automated visual capture (WASM inspect & tests).
+    #[cfg(any(test, target_arch = "wasm32"))]
+    pub fn load_test_scenario(&mut self, name: &str) {
+        use arena::tier_one::hero;
+        self.serial += 1;
+        let mut run = Run::new(self.serial, PLAYTEST);
+        self.selection = Selection::None;
+        self.last = None;
+        self.drag = None;
+        self.hover = None;
+        self.offers_scroll_key = None;
+        self.offers_scroll_init = 0;
+        self.team_scroll_key = None;
+        self.team_scroll_init = 0;
+
+        let make_unit = |hero_name: &str, lvl: u32, xp: u32| {
+            let mut u = hero(hero_name).to_fused();
+            while u.lvl < lvl {
+                u.add_xp(u.lvl);
+            }
+            u.xp = xp;
+            u
+        };
+        let make_offer = |hero_name: &str, frozen: bool| {
+            Some(arena::shop::Offer {
+                hero: hero(hero_name),
+                frozen,
+            })
+        };
+        let make_tower = |floors: usize| {
+            let ghost = FusedUnit::custom(
+                "Ghost",
+                arena::duel::Creature {
+                    power: 0,
+                    health: 1,
+                },
+                vec![],
+                vec![],
+                vec![],
+            );
+            Tower::new(
+                (1..=floors)
+                    .map(|n| {
+                        (0..n.min(5))
+                            .map(|art| arena::duel::Unit::from_fused(art, ghost.clone()))
+                            .collect()
+                    })
+                    .collect(),
+            )
+        };
+        self.tower = Tower::default();
+
+        match name {
+            "opening" => {
+                // True Floor 1 opening shop (5G, 3 offers, empty team, ∞ free rerolls)
+            }
+            "mid_run" => {
+                self.tower = make_tower(8);
+                run.shop.floor = 4;
+                run.shop.gold = 5;
+                run.shop.free = 2;
+                run.lives = 3;
+                run.streak = 2;
+                self.last = Some((Fight::Climb, ResultKind::Win, 3));
+                run.shop.team = vec![
+                    make_unit("Fighter", 2, 0),
+                    make_unit("Prepper", 2, 0),
+                    make_unit("Cursed", 1, 0),
+                    make_unit("Spore", 1, 0),
+                ];
+                run.shop.offers = vec![
+                    make_offer("Spore", false),
+                    make_offer("Hypnotist", false),
+                    make_offer("Pleader", true),
+                    make_offer("Prepper", false),
+                ];
+            }
+            "six_offers" => {
+                self.tower = make_tower(12);
+                run.shop.floor = 10;
+                run.shop.gold = 9;
+                run.shop.free = 1;
+                run.lives = 3;
+                run.recoveries = 1;
+                run.streak = 4;
+                self.last = Some((Fight::Climb, ResultKind::Win, 9));
+                let a = make_unit("Fighter", 2, 0);
+                let b = make_unit("Spore", 2, 0);
+                let mut fused = FusedUnit::fuse_checked(
+                    &a,
+                    &b,
+                    FusionChoice::from_i8(-1, 1, 0).unwrap(),
+                )
+                .unwrap();
+                fused.add_xp(1);
+                run.shop.team = vec![
+                    fused,
+                    make_unit("Pleader", 2, 0),
+                    make_unit("Hypnotist", 2, 0),
+                    make_unit("Caster", 1, 0),
+                    make_unit("Apostate", 1, 0),
+                ];
+                run.shop.offers = vec![
+                    make_offer("Spore", false),
+                    make_offer("Custodian", false),
+                    make_offer("Vixen", true),
+                    make_offer("Folla", false),
+                    make_offer("Hand", false),
+                    make_offer("Caster", false),
+                ];
+            }
+            "overflow" => {
+                self.tower = make_tower(10);
+                run.shop.floor = 7;
+                run.shop.gold = 6;
+                run.shop.free = 0;
+                run.lives = 2;
+                run.recoveries = 1;
+                run.streak = 1;
+                run.shop.team = vec![
+                    make_unit("Fighter", 2, 0),
+                    make_unit("Pleader", 2, 0),
+                    make_unit("Spore", 1, 0),
+                    make_unit("Cursed", 1, 0),
+                    make_unit("Apostate", 1, 0),
+                    make_unit("Caster", 1, 0),
+                    make_unit("Syren", 1, 0),
+                ];
+                run.shop.offers = vec![
+                    make_offer("Fighter", false),
+                    None,
+                    make_offer("Hand", true),
+                    make_offer("Victim", false),
+                    make_offer("Prepper", false),
+                ];
+            }
+            "mixed_fusion" => {
+                self.tower = make_tower(10);
+                run.shop.floor = 9;
+                run.shop.gold = 7;
+                run.shop.free = 1;
+                run.lives = 3;
+                let a = make_unit("Fighter", 2, 0);
+                let b = make_unit("Folla", 2, 0);
+                run.shop.team = vec![a, b, make_unit("Spore", 2, 0)];
+                self.selection = Selection::Fusion(0, 1, [-1, 1, 0]);
+            }
+            "long_repeated" => {
+                self.tower = make_tower(12);
+                run.shop.floor = 10;
+                run.shop.gold = 8;
+                run.shop.free = 0;
+                let a = make_unit("Syren", 2, 0);
+                let b = make_unit("Cursed", 2, 0);
+                let mut f1 = FusedUnit::fuse_checked(
+                    &a,
+                    &b,
+                    FusionChoice::from_i8(0, -1, 1).unwrap(),
+                )
+                .unwrap();
+                f1.add_xp(5);
+                let c = make_unit("Spore", 2, 0);
+                let d = make_unit("Vixen", 2, 0);
+                let mut f2 = FusedUnit::fuse_checked(
+                    &c,
+                    &d,
+                    FusionChoice::from_i8(-1, 1, 0).unwrap(),
+                )
+                .unwrap();
+                f2.add_xp(5);
+                run.shop.team = vec![f1, f2];
+                self.selection = Selection::Fusion(0, 1, [-1, 1, 0]);
+            }
+            "inspect_fused" => {
+                self.tower = make_tower(10);
+                run.shop.floor = 9;
+                run.shop.gold = 7;
+                run.shop.free = 1;
+                let a = make_unit("Fighter", 2, 0);
+                let b = make_unit("Spore", 2, 0);
+                let mut fused = FusedUnit::fuse_checked(
+                    &a,
+                    &b,
+                    FusionChoice::from_i8(-1, 1, 0).unwrap(),
+                )
+                .unwrap();
+                fused.add_xp(2);
+                run.shop.team = vec![fused, make_unit("Pleader", 2, 0), make_unit("Cursed", 1, 0)];
+                run.shop.offers = vec![
+                    make_offer("Spore", false),
+                    make_offer("Hypnotist", false),
+                    make_offer("Pleader", true),
+                    make_offer("Prepper", false),
+                ];
+                self.selection = Selection::Inspect(InspectTarget::Team(0));
+            }
+            "crown" => {
+                run.shop.floor = 4;
+                run.shop.gold = 5;
+                run.shop.team = vec![make_unit("Fighter", 2, 0), make_unit("Spore", 1, 0)];
+                self.selection = Selection::Crown;
+            }
+            _ => {}
+        }
+        self.run = Some(run);
+    }
+
+    #[cfg(any(test, target_arch = "wasm32"))]
+    pub fn debug_state(&self) -> serde_json::Value {
+        let r = self.run.as_ref();
+        serde_json::json!({
+            "active": self.active(),
+            "in_shop": self.in_shop(),
+            "floor": r.map(|r| r.shop.floor),
+            "gold": r.map(|r| r.shop.gold),
+            "free": r.map(|r| r.shop.free),
+            "lives": r.map(|r| r.lives),
+            "recoveries": r.map(|r| r.recoveries),
+            "streak": r.map(|r| r.streak),
+            "tower_height": self.tower.height(),
+            "selection": format!("{:?}", self.selection),
+            "offers": r.map(|r| r.shop.offers.iter().map(|o| o.as_ref().map(|o| (o.hero.name.as_str(), o.frozen))).collect::<Vec<_>>()),
+            "team": r.map(|r| r.shop.team.iter().map(|u| serde_json::json!({
+                "name": fused_name_plain(u),
+                "bases": u.bases,
+                "pwr": u.pwr,
+                "hp": u.hp,
+                "lvl": u.lvl,
+                "xp": u.xp,
+                "tier": fused_tier(u),
+            })).collect::<Vec<_>>()),
+        })
+    }
+
     /// Return true when the battlefield overlay should be hidden.
     pub fn ui(
         &mut self,
@@ -96,20 +684,24 @@ impl Session {
         t: &mut StrikeTuning,
         audio: &mut AudioEngine,
     ) -> bool {
+        sync_shop_fonts(ctx);
         let r = self.run.as_mut().unwrap();
         let floor = r.shop.floor;
         if let Some(kind) = r.fight() {
+            lab.gallery_state.visible_tiles.clear();
             if let Some(result) = d.result() {
                 match end_panel(ctx, floor, kind, result, &d.title(t)) {
                     Some(EndAction::Finish) => {
                         r.settle(&mut self.tower, result);
                         self.last = Some((kind, result, floor));
+                        self.selection = Selection::None;
+                        self.drag = None;
+                        self.hover = None;
                         audio.stop_all();
                         d.reset_preview();
                         return true;
                     }
                     Some(EndAction::Replay) => {
-                        // Rewind the existing fight without submitting another team.
                         audio.stop_for_replay();
                         d.seek(0., t, lineup.0);
                         d.paused = false;
@@ -145,85 +737,392 @@ impl Session {
                 });
             return false;
         }
-        let mut action = ShopAction::default();
+
+        // Escape closes any active modal or selection.
+        if self.selection != Selection::None
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            self.selection = match self.selection {
+                Selection::Inspect(InspectTarget::Crown(_)) => Selection::Crown,
+                _ => Selection::None,
+            };
+            self.hover = None;
+        }
+
+        // Validate selection indices against live state (e.g. if a unit was sold/fused).
+        match self.selection {
+            Selection::StackOffer(i) if r.shop.offers.get(i).and_then(|o| o.as_ref()).is_none() => {
+                self.selection = Selection::None;
+            }
+            Selection::StackTeam(i) | Selection::Fuse(i) if i >= r.shop.team.len() => {
+                self.selection = Selection::None;
+            }
+            Selection::Fusion(a, b, _)
+                if a >= r.shop.team.len() || b >= r.shop.team.len() || a == b =>
+            {
+                self.selection = Selection::None;
+            }
+            Selection::Inspect(InspectTarget::Offer(i))
+                if r.shop.offers.get(i).and_then(|o| o.as_ref()).is_none() =>
+            {
+                self.selection = Selection::None;
+            }
+            Selection::Inspect(InspectTarget::Team(i)) if i >= r.shop.team.len() => {
+                self.selection = Selection::None;
+            }
+            Selection::Inspect(InspectTarget::Crown(i)) if i >= self.tower.crown().len() => {
+                self.selection = Selection::Crown;
+            }
+            _ => {}
+        }
+
+        let modal_open = matches!(
+            self.selection,
+            Selection::Inspect(_) | Selection::Fusion(_, _, _) | Selection::Crown
+        );
+        if modal_open {
+            self.drag = None;
+            self.hover = None;
+        }
+
         let tiles = &mut lab.gallery_state.visible_tiles;
+        tiles.clear();
+
+        // Render the shop panel.
+        let screen_rect = ctx.content_rect();
+        let screen = Vec2::new(screen_rect.width(), screen_rect.height());
+        let now = ctx.input(|i| i.time);
+        let mut action = ShopAction::default();
+        let mut hovered_this_frame: Option<(InspectTarget, Rect)> = None;
+        let mut team_slot_rects: Vec<(usize, Rect)> = Vec::new();
+        let mut arena_rect = screen_rect;
+
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.inner_margin(10.))
+            .frame(egui::Frame::NONE.fill(BG_ARENA))
             .show(ctx, |ui| {
-                ui.spacing_mut().interact_size.y = 28.;
-                ui.style_mut().visuals.override_text_color = Some(Color32::from_gray(219));
+                ui.style_mut().interaction.selectable_labels = false;
+                ui.style_mut().visuals.override_text_color = Some(INK);
+
+                let win_w = ui.available_width();
+                let layout = LayoutMetrics::for_width(win_w);
+                let content_w = win_w.min(1280.0);
+                let side_pad = ((win_w - content_w) * 0.5).max(0.0);
+
                 ScrollArea::vertical()
-                    .id_salt("run")
+                    .id_salt("run_shop_scroll")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        if self.selection == Selection::Crown {
-                            ui.horizontal(|ui| {
-                                ui.heading(format!("Crown · Floor {}", self.tower.height()));
-                                if ui.button("Back").clicked() {
-                                    self.selection = Selection::None
-                                }
-                            });
-                            let team = self.tower.crown();
-                            row(ui, "champion", team.len(), |i, ui| {
-                                card(ui, tiles, team[i].hero.as_ref().unwrap(), true);
-                            });
-                            return;
-                        }
-                        if let Selection::Fusion(a, b, picks) = self.selection {
-                            let before = r.shop.team.len();
-                            fusion_dialog(ui, tiles, &mut r.shop, &mut self.selection, a, b, picks);
-                            if r.shop.team.len() < before {
-                                audio.play(crate::audio::Cue::Merge, t.weight, t.muted, t.volume);
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                            if side_pad > 0.0 {
+                                ui.add_space(side_pad);
                             }
-                            return;
-                        }
-                        let over = r.over();
-                        let wide = ui.available_width() >= 780.;
-                        if wide {
-                            let rect = ui.available_rect_before_wrap();
-                            let split = rect.right() - 182.;
-                            let mut right = rect;
-                            right.min.x = split + 12.;
-                            let mut rail = ui.new_child(egui::UiBuilder::new().max_rect(right));
-                            action.sidebar(
-                                &mut rail,
-                                false,
-                                &mut self.selection,
-                                r,
-                                self.tower.height(),
-                                self.last,
+                            let resp = ui.allocate_ui_with_layout(
+                                vec2(content_w, 0.0),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    egui::Frame::NONE
+                                        .fill(BG_ARENA)
+                                        .inner_margin(layout.pad)
+                                        .show(ui, |ui| {
+                                            ui.set_width((content_w - layout.pad * 2.0).max(200.0));
+                                            let over = self.run.as_ref().unwrap().over();
+                                            let interactive = !modal_open;
+                                            let avail_w = ui.available_width();
+                                            let height = self.tower.height();
+
+                                            if layout.phone {
+                                                {
+                                                    let r = self.run.as_ref().unwrap();
+                                                    action.phone_top_bar(
+                                                        ui,
+                                                        layout,
+                                                        &mut self.selection,
+                                                        r,
+                                                        height,
+                                                        self.last,
+                                                        interactive,
+                                                    );
+                                                }
+                                                ui.add_space(10.0);
+                                                self.render_main_area(
+                                                    ui,
+                                                    tiles,
+                                                    screen,
+                                                    layout,
+                                                    avail_w,
+                                                    over,
+                                                    interactive,
+                                                    &mut hovered_this_frame,
+                                                    &mut team_slot_rects,
+                                                );
+                                            } else {
+                                                let rail_w = (avail_w * 0.18).clamp(138.0, 194.0);
+                                                let gap = layout.board_gap;
+                                                let main_w = (avail_w - rail_w - gap).max(320.0);
+                                                ui.horizontal_top(|ui| {
+                                                    ui.spacing_mut().item_spacing = vec2(gap, 0.0);
+                                                    ui.allocate_ui_with_layout(
+                                                        vec2(main_w, 0.0),
+                                                        egui::Layout::top_down(egui::Align::Min),
+                                                        |ui| {
+                                                            ui.set_width(main_w);
+                                                            self.render_main_area(
+                                                                ui,
+                                                                tiles,
+                                                                screen,
+                                                                layout,
+                                                                main_w,
+                                                                over,
+                                                                interactive,
+                                                                &mut hovered_this_frame,
+                                                                &mut team_slot_rects,
+                                                            );
+                                                        },
+                                                    );
+                                                    let rail_top = ui.cursor().min;
+                                                    let rail_resp = ui.allocate_ui_with_layout(
+                                                        vec2(rail_w, 0.0),
+                                                        egui::Layout::top_down(egui::Align::Min),
+                                                        |ui| {
+                                                            ui.set_width(rail_w);
+                                                            let left_pad = layout.rail_pad;
+                                                            egui::Frame::NONE
+                                                                .inner_margin(egui::Margin {
+                                                                    left: left_pad as i8,
+                                                                    right: 0,
+                                                                    top: 0,
+                                                                    bottom: 0,
+                                                                })
+                                                                .show(ui, |ui| {
+                                                                    ui.set_width(
+                                                                        (rail_w - left_pad)
+                                                                            .max(100.0),
+                                                                    );
+                                                                    let r = self.run.as_ref().unwrap();
+                                                                    action.desktop_rail(
+                                                                        ui,
+                                                                        layout,
+                                                                        &mut self.selection,
+                                                                        r,
+                                                                        height,
+                                                                        self.last,
+                                                                        interactive,
+                                                                    );
+                                                                });
+                                                        },
+                                                    );
+                                                    let rail_h = rail_resp
+                                                        .response
+                                                        .rect
+                                                        .height()
+                                                        .max(ui.min_rect().bottom() - rail_top.y);
+                                                    ui.painter().line_segment(
+                                                        [
+                                                            pos2(rail_top.x, rail_top.y),
+                                                            pos2(rail_top.x, rail_top.y + rail_h),
+                                                        ],
+                                                        Stroke::new(1.0, LINE_OUTER),
+                                                    );
+                                                });
+                                            }
+                                        });
+                                },
                             );
-                            ui.set_max_width(split - rect.left());
-                        } else {
-                            action.sidebar(
-                                ui,
-                                true,
-                                &mut self.selection,
-                                r,
-                                self.tower.height(),
-                                self.last,
-                            );
-                            ui.separator();
-                        }
-                        if !over {
-                            offers(ui, tiles, &mut r.shop, &mut self.selection);
-                        }
-                        team(ui, tiles, &mut r.shop, &mut self.selection, over);
+                            arena_rect = resp.response.rect.intersect(screen_rect);
+                        });
                     });
             });
+
+        // Handle active team slot insertion drag + arrow overlay.
+        let r = self.run.as_mut().unwrap();
+        if let Some(mut drag) = self.drag {
+            let pointer_pos = ctx.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()));
+            let down = ctx.input(|i| i.pointer.primary_down());
+            if let Some(pos) = pointer_pos {
+                if !drag.active && pos.distance(drag.origin) >= 6.0 {
+                    drag.active = true;
+                    self.hover = None;
+                }
+                if drag.active {
+                    let over_slot = team_slot_rects
+                        .iter()
+                        .find(|(_, rect)| rect.contains(pos))
+                        .map(|&(idx, rect)| (idx, rect));
+                    let fg = ctx.layer_painter(LayerId::new(
+                        Order::Foreground,
+                        Id::new("shop_drag_arrow"),
+                    ));
+                    if let Some((_, rect)) = over_slot {
+                        fg.rect_stroke(
+                            rect,
+                            CornerRadius::same(2),
+                            Stroke::new(2.0, GOLD_OVER),
+                            StrokeKind::Outside,
+                        );
+                        paint_dashed_rect(&fg, rect.shrink(2.0), 1.5, Color32::WHITE, 5.0, 4.0);
+                    }
+                    paint_drag_arrow(&fg, drag.origin, pos);
+                    if !down {
+                        if let Some((to, _)) = over_slot
+                            && to != drag.from
+                            && to < r.shop.team.len()
+                            && drag.from < r.shop.team.len()
+                        {
+                            r.shop.reorder(drag.from, to);
+                        }
+                        self.drag = None;
+                    } else {
+                        self.drag = Some(drag);
+                    }
+                } else if !down {
+                    self.drag = None;
+                } else {
+                    self.drag = Some(drag);
+                }
+            } else if !down {
+                self.drag = None;
+            }
+        }
+
+        // Update hover peek timer (desktop hover preview after 380ms).
+        let bg_tile_end = tiles.len();
+        let phone = screen_rect.width() <= 680.0;
+        if !modal_open && !phone && self.selection == Selection::None && self.drag.is_none() {
+            if let Some((target, anchor)) = hovered_this_frame {
+                match self.hover {
+                    Some(prev) if prev.target == target => {
+                        self.hover = Some(HoverState {
+                            target,
+                            since: prev.since,
+                        });
+                    }
+                    _ => {
+                        self.hover = Some(HoverState { target, since: now });
+                    }
+                }
+                let elapsed = now - self.hover.unwrap().since;
+                if elapsed < 0.38 {
+                    ctx.request_repaint_after(Duration::from_millis(50));
+                } else if let Some(unit) = self.resolve_target(target) {
+                    let peek_w = (arena_rect.width() * 0.92).min(338.0);
+                    let place_right = anchor.right() + peek_w + 12.0 <= arena_rect.right();
+                    let px = if place_right {
+                        anchor.right() + 6.0
+                    } else {
+                        (anchor.left() - peek_w - 6.0).max(arena_rect.left() + 4.0)
+                    };
+                    let py = anchor.top().max(arena_rect.top() + 5.0);
+                    let resp = egui::Area::new(Id::new("shop_hover_peek"))
+                        .order(Order::Tooltip)
+                        .interactable(false)
+                        .movable(false)
+                        .default_width(peek_w)
+                        .fixed_pos(pos2(px, py))
+                        .constrain_to(screen_rect.shrink(4.0))
+                        .show(ctx, |ui| {
+                            ui.set_max_width(peek_w);
+                            egui::Frame::NONE
+                                .fill(BG_DETAIL)
+                                .stroke(Stroke::new(1.0, LINE_DIALOG))
+                                .corner_radius(CornerRadius::same(10))
+                                .show(ui, |ui| {
+                                    ui.set_width(peek_w);
+                                    ui.set_max_width(peek_w);
+                                    paint_detail_card(
+                                        ui,
+                                        &unit,
+                                        DetailMetrics::standard(false),
+                                        true,
+                                    );
+                                });
+                        });
+                    let peek_rect = resp.response.rect;
+                    for tile in &mut tiles[..bg_tile_end] {
+                        tile.occlude = Some(peek_rect);
+                    }
+                }
+            } else {
+                self.hover = None;
+            }
+        } else {
+            self.hover = None;
+        }
+
+        // Render modal overlays (Inspect, Fusion, Crown) over dimmed shop.
+        if modal_open {
+            egui::Area::new(Id::new("shop_modal_veil"))
+                .order(Order::Middle)
+                .interactable(false)
+                .movable(false)
+                .fixed_pos(screen_rect.min)
+                .show(ctx, |ui| {
+                    ui.painter().rect_filled(
+                        screen_rect,
+                        CornerRadius::ZERO,
+                        Color32::from_rgba_unmultiplied(0, 0, 0, 188),
+                    );
+                });
+
+            let prev_selection = self.selection;
+            let dialog_rect = match self.selection {
+                Selection::Inspect(target) => {
+                    self.render_inspect_modal(ctx, tiles, screen, target)
+                }
+                Selection::Fusion(a, b, picks) => {
+                    let before = self.run.as_ref().unwrap().shop.team.len();
+                    let rect = self.render_fusion_modal(ctx, a, b, picks);
+                    if self.run.as_ref().unwrap().shop.team.len() < before {
+                        audio.play(crate::audio::Cue::Merge, t.weight, t.muted, t.volume);
+                    }
+                    rect
+                }
+                Selection::Crown => self.render_crown_modal(ctx, tiles, screen),
+                _ => None,
+            };
+
+            if let Some(drect) = dialog_rect {
+                for tile in &mut tiles[..bg_tile_end] {
+                    tile.alpha = 0.24;
+                    tile.occlude = Some(drect);
+                }
+            } else {
+                for tile in &mut tiles[..bg_tile_end] {
+                    tile.alpha = 0.24;
+                }
+            }
+            let clicked_outside = self.selection == prev_selection
+                && ctx.input(|i| {
+                    i.pointer.primary_clicked()
+                        && i.pointer
+                            .interact_pos()
+                            .is_some_and(|p| dialog_rect.is_none_or(|r| !r.contains(p)))
+                });
+            if clicked_outside {
+                self.selection = match self.selection {
+                    Selection::Inspect(InspectTarget::Crown(_)) => Selection::Crown,
+                    _ => Selection::None,
+                };
+            }
+        }
+
         if action.exit {
             let (old, counts, looping) = self.saved.take().unwrap();
             *d = old;
             lineup.0 = counts;
             t.loop_replay = looping;
             self.selection = Selection::None;
+            self.drag = None;
+            self.hover = None;
             tiles.clear();
         } else if action.restart {
             self.restart()
         } else if let Some(boss) = action.submit
-            && let Some((teams, seed)) = r.submit(&mut self.tower, boss)
+            && let Some((teams, seed)) = self.run.as_mut().unwrap().submit(&mut self.tower, boss)
         {
             tiles.clear();
+            self.drag = None;
+            self.hover = None;
             lineup.0 = teams.each_ref().map(Vec::len);
             d.teams = teams;
             d.seed = seed;
@@ -233,6 +1132,2892 @@ impl Session {
         }
         true
     }
+
+    fn resolve_target(&self, target: InspectTarget) -> Option<FusedUnit> {
+        let r = self.run.as_ref()?;
+        match target {
+            InspectTarget::Offer(i) => r.shop.offers.get(i)?.as_ref().map(|o| o.hero.to_fused()),
+            InspectTarget::Team(i) => r.shop.team.get(i).cloned(),
+            InspectTarget::Crown(i) => self.tower.crown().get(i)?.hero.clone(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_main_area(
+        &mut self,
+        ui: &mut Ui,
+        tiles: &mut Vec<VisibleTile>,
+        screen: Vec2,
+        layout: LayoutMetrics,
+        avail_w: f32,
+        over: bool,
+        interactive: bool,
+        hovered_out: &mut Option<(InspectTarget, Rect)>,
+        team_slot_rects: &mut Vec<(usize, Rect)>,
+    ) {
+        if !over {
+            self.render_offers_section(
+                ui,
+                tiles,
+                screen,
+                layout,
+                avail_w,
+                interactive,
+                hovered_out,
+            );
+        }
+        self.render_team_section(
+            ui,
+            tiles,
+            screen,
+            layout,
+            avail_w,
+            over,
+            interactive,
+            hovered_out,
+            team_slot_rects,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_offers_section(
+        &mut self,
+        ui: &mut Ui,
+        tiles: &mut Vec<VisibleTile>,
+        screen: Vec2,
+        layout: LayoutMetrics,
+        avail_w: f32,
+        interactive: bool,
+        hovered_out: &mut Option<(InspectTarget, Rect)>,
+    ) {
+        let r = self.run.as_mut().unwrap();
+        let shop = &mut r.shop;
+        let offer_count = shop.offers.len().max(1);
+        let gap = layout.offers_gap;
+        let card_w = layout.offer_card_width(avail_w, offer_count);
+        let total_w = card_w * offer_count as f32 + gap * offer_count.saturating_sub(1) as f32;
+        let needs_scroll = total_w > avail_w + 1.0;
+
+        // Header bar: Shop (left) | Reroll (center) | Family Slot (right)
+        let left_w = (avail_w * if layout.phone { 0.22 } else { 0.29 }).max(62.0);
+        let right_w = (avail_w * if layout.phone { 0.28 } else { 0.29 }).max(74.0);
+        let center_w = (avail_w - left_w - right_w - 10.0).max(110.0);
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = vec2(5.0, 0.0);
+            ui.allocate_ui_with_layout(
+                vec2(left_w, 34.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(left_w);
+                    ui.label(RichText::new("Shop").font(font_bold(15.0)).color(INK));
+                    if layout.phone && needs_scroll {
+                        ui.label(
+                            RichText::new("Swipe →")
+                                .font(font_type(10.0))
+                                .color(Color32::from_rgb(0xA8, 0xA8, 0xA8)),
+                        );
+                    }
+                },
+            );
+            ui.allocate_ui_with_layout(
+                vec2(center_w, 34.0),
+                egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                |ui| {
+                    ui.set_width(center_w);
+                    let cost = shop.reroll_price();
+                    let mut job = LayoutJob::default();
+                    let f = font_bold(if layout.phone { 12.0 } else { 13.5 });
+                    job.append("Reroll ", 0.0, TextFormat::simple(f.clone(), INK));
+                    let suffix = if shop.opening() {
+                        "(∞ free)".to_owned()
+                    } else if shop.free > 0 {
+                        format!("({} free)", shop.free)
+                    } else {
+                        format!("{cost}g")
+                    };
+                    job.append(&suffix, 0.0, TextFormat::simple(f, GOLD));
+                    let enabled =
+                        interactive && self.selection == Selection::None && shop.gold >= cost;
+                    if shop_btn(ui, BtnStyle::Default, enabled, center_w, 34.0, job).clicked() {
+                        shop.reroll();
+                    }
+                },
+            );
+            ui.allocate_ui_with_layout(
+                vec2(right_w, 34.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    ui.set_width(right_w);
+                    if !shop.team.is_empty() {
+                        let fs = if layout.narrow_phone {
+                            9.5
+                        } else if layout.phone {
+                            10.5
+                        } else {
+                            12.0
+                        };
+                        ui.label(RichText::new("Family Slot").font(font_type(fs)).color(SUB))
+                            .on_hover_text("New offers here come from your team's houses.");
+                    }
+                },
+            );
+        });
+        ui.add_space(if layout.phone { 8.0 } else { 10.0 });
+
+        // Uniform shell height across all offers in this row so buttons align cleanly.
+        let target_shell_h = estimate_offer_shell_height(shop, card_w, layout);
+
+        let scroll_bucket = if layout.narrow_phone {
+            0
+        } else if layout.phone {
+            1
+        } else {
+            2
+        };
+        let scroll_key = (self.serial, shop.floor, offer_count, scroll_bucket);
+        if self.offers_scroll_key != Some(scroll_key) {
+            self.offers_scroll_key = Some(scroll_key);
+            self.offers_scroll_init = 2;
+        }
+        let init_right = self.offers_scroll_init > 0;
+        if self.offers_scroll_init > 0 {
+            self.offers_scroll_init -= 1;
+        }
+
+        let mut buy_idx: Option<usize> = None;
+        let mut freeze_idx: Option<usize> = None;
+        let mut stack_offer_idx: Option<usize> = None;
+        let mut inspect_offer_idx: Option<usize> = None;
+
+        let mut scroll = ScrollArea::horizontal()
+            .id_salt("shop_offers_row")
+            .auto_shrink([false, true])
+            .scroll_source(if interactive && self.drag.is_none() {
+                egui::scroll_area::ScrollSource::ALL
+            } else {
+                egui::scroll_area::ScrollSource::NONE
+            });
+        if needs_scroll && init_right {
+            scroll = scroll.horizontal_scroll_offset((total_w - avail_w).max(0.0));
+        }
+
+        scroll.show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing = vec2(gap, 0.0);
+                // Right-to-left order: Family Slot (index 0) sits on the RIGHT.
+                for i in (0..shop.offers.len()).rev() {
+                    ui.allocate_ui_with_layout(
+                        vec2(card_w, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_width(card_w);
+                            ui.spacing_mut().item_spacing = vec2(0.0, 5.0);
+
+                            let Some(offer) = &shop.offers[i] else {
+                                let (sold_rect, _) = ui.allocate_exact_size(
+                                    vec2(card_w, target_shell_h),
+                                    Sense::hover(),
+                                );
+                                paint_dashed_rect(
+                                    ui.painter(),
+                                    sold_rect,
+                                    1.0,
+                                    LINE_SOLD,
+                                    6.0,
+                                    4.0,
+                                );
+                                ui.painter().text(
+                                    sold_rect.center(),
+                                    Align2::CENTER_CENTER,
+                                    "Sold",
+                                    font_type(12.0),
+                                    Color32::from_rgb(0x77, 0x77, 0x77),
+                                );
+                                // Reserve the 3 button slots so row height stays steady.
+                                ui.add_space(layout.btn_h * 3.0 + 10.0);
+                                return;
+                            };
+
+                            let fused = offer.hero.to_fused();
+                            let h_col = hero_color(&offer.hero.name);
+                            let base_border = border_tint_color(h_col);
+
+                            // Card shell (.shell)
+                            let shell_id = ui.make_persistent_id(("offer_shell", i));
+                            let was_hovered = interactive
+                                && ui.ctx().data(|d| {
+                                    d.get_temp::<bool>(shell_id).unwrap_or(false)
+                                });
+                            let border_col = if was_hovered { GOLD } else { base_border };
+
+                            let shell_frame = egui::Frame::NONE
+                                .fill(BG_PANEL)
+                                .stroke(Stroke::new(1.0, border_col))
+                                .corner_radius(CornerRadius::same(8))
+                                .show(ui, |ui| {
+                                    ui.set_width((card_w - 2.0).max(60.0));
+                                    ui.set_min_height(target_shell_h);
+                                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+
+                                    // .title header
+                                    let title_pad_v = if layout.wide_desktop { 6.0 } else { 5.0 };
+                                    let title_resp = egui::Frame::NONE
+                                        .fill(BG_TITLE)
+                                        .corner_radius(CornerRadius {
+                                            nw: 7,
+                                            ne: 7,
+                                            sw: 0,
+                                            se: 0,
+                                        })
+                                        .inner_margin(egui::Margin::symmetric(4, title_pad_v as i8))
+                                        .show(ui, |ui| {
+                                            ui.set_width((card_w - 10.0).max(52.0));
+                                            ui.vertical_centered(|ui| {
+                                                let title_sz = layout.card_title_size(card_w);
+                                                let name_job = fused_name_job(
+                                                    &fused,
+                                                    font_merri(title_sz),
+                                                    card_w - 12.0,
+                                                );
+                                                ui.add(egui::Label::new(name_job).truncate());
+                                                ui.add_space(1.0);
+                                                ui.label(
+                                                    RichText::new(&offer.hero.house)
+                                                        .font(font_type(layout.house_size))
+                                                        .color(Color32::from_rgb(0xBA, 0xBA, 0xBA)),
+                                                );
+                                            });
+                                        })
+                                        .response;
+                                    ui.painter().line_segment(
+                                        [
+                                            pos2(title_resp.rect.left(), title_resp.rect.bottom()),
+                                            pos2(title_resp.rect.right(), title_resp.rect.bottom()),
+                                        ],
+                                        Stroke::new(1.0, LINE_TITLE),
+                                    );
+
+                                    // .portrait
+                                    let port_margin = if layout.wide_desktop { 8.0 } else { 7.0 };
+                                    ui.add_space(port_margin);
+                                    let port_side = ((card_w - 2.0) * 0.74).clamp(64.0, 126.0);
+                                    ui.horizontal(|ui| {
+                                        let left_sp = ((card_w - 2.0 - port_side) * 0.5).max(0.0);
+                                        ui.add_space(left_sp);
+                                        paint_portrait(
+                                            ui,
+                                            tiles,
+                                            screen,
+                                            &fused,
+                                            port_side,
+                                            1.0,
+                                        );
+                                    });
+                                    ui.add_space(port_margin);
+
+                                    // .ability block fills bottom of shell
+                                    let rem_h = (target_shell_h
+                                        - title_resp.rect.height()
+                                        - port_side
+                                        - port_margin * 2.0)
+                                        .max(54.0);
+                                    let ab_rect = paint_ability_block(
+                                        ui,
+                                        &fused,
+                                        card_w - 2.0,
+                                        rem_h,
+                                        layout.offer_ability_size(card_w),
+                                        BG_ABILITY,
+                                        true,
+                                        false,
+                                        CornerRadius {
+                                            nw: 0,
+                                            ne: 0,
+                                            sw: 7,
+                                            se: 7,
+                                        },
+                                    );
+                                    let _ = ab_rect;
+                                });
+
+                            let shell_rect = shell_frame.response.rect;
+                            let resp = ui.interact(
+                                shell_rect,
+                                shell_id.with("click"),
+                                if interactive {
+                                    Sense::click()
+                                } else {
+                                    Sense::hover()
+                                },
+                            );
+                            let visible_shell = ui.clip_rect().intersect(shell_rect);
+                            let pointer_in = interactive
+                                && visible_shell.is_positive()
+                                && ui.ctx().input(|inp| {
+                                    inp.pointer
+                                        .hover_pos()
+                                        .is_some_and(|p| visible_shell.contains(p))
+                                });
+                            let hovered_now = interactive && (resp.hovered() || pointer_in);
+                            ui.ctx().data_mut(|d| d.insert_temp(shell_id, hovered_now));
+                            if hovered_now {
+                                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                *hovered_out = Some((InspectTarget::Offer(i), shell_rect));
+                            }
+                            if interactive && resp.clicked() && self.selection == Selection::None {
+                                inspect_offer_idx = Some(i);
+                            }
+
+                            // Action buttons below offer shell
+                            let btn_h = layout.btn_h;
+                            let btn_font = layout.btn_font;
+                            if self.selection == Selection::StackOffer(i) {
+                                let cancel_job =
+                                    plain_job("Cancel", font_type(btn_font), DANGER);
+                                if shop_btn(
+                                    ui,
+                                    BtnStyle::Danger,
+                                    interactive,
+                                    card_w,
+                                    btn_h,
+                                    cancel_job,
+                                )
+                                .clicked()
+                                {
+                                    self.selection = Selection::None;
+                                }
+                                ui.add_space(btn_h * 2.0 + 10.0);
+                            } else {
+                                let cost = shop.economy.price(offer.hero.tier);
+                                let no_sel = interactive && self.selection == Selection::None;
+
+                                // Buy
+                                let buy_job = priced_job("Buy ", &format!("{cost}g"), btn_font);
+                                if shop_btn(
+                                    ui,
+                                    BtnStyle::Default,
+                                    no_sel && shop.gold >= cost,
+                                    card_w,
+                                    btn_h,
+                                    buy_job,
+                                )
+                                .clicked()
+                                {
+                                    buy_idx = Some(i);
+                                }
+
+                                // Freeze / Unfreeze
+                                let (frz_label, frz_style, frz_col) = if offer.frozen {
+                                    ("Unfreeze", BtnStyle::Ice, Color32::WHITE)
+                                } else {
+                                    ("Freeze", BtnStyle::Flat, Color32::from_rgb(0xAA, 0xAA, 0xAA))
+                                };
+                                let frz_job = plain_job(frz_label, font_type(btn_font), frz_col);
+                                if shop_btn(ui, frz_style, no_sel, card_w, btn_h, frz_job).clicked()
+                                {
+                                    freeze_idx = Some(i);
+                                }
+
+                                // Stack (optional 3rd row)
+                                let has_match = shop.team.iter().any(|u| matches(u, offer.hero));
+                                if has_match {
+                                    let stack_cost = cost.saturating_sub(1);
+                                    let st_job =
+                                        priced_job("Stack ", &format!("{stack_cost}g"), btn_font);
+                                    if shop_btn(
+                                        ui,
+                                        BtnStyle::Default,
+                                        no_sel && shop.gold >= stack_cost,
+                                        card_w,
+                                        btn_h,
+                                        st_job,
+                                    )
+                                    .clicked()
+                                    {
+                                        stack_offer_idx = Some(i);
+                                    }
+                                } else {
+                                    ui.add_space(btn_h);
+                                }
+                            }
+                        },
+                    );
+                }
+            });
+        });
+
+        if let Some(i) = buy_idx {
+            shop.buy(i, None);
+        } else if let Some(i) = freeze_idx {
+            shop.freeze(i);
+        } else if let Some(i) = stack_offer_idx {
+            if let Some(Some(offer)) = shop.offers.get(i) {
+                let recipients: Vec<usize> = shop
+                    .team
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(j, u)| matches(u, offer.hero).then_some(j))
+                    .collect();
+                if recipients.len() == 1 {
+                    shop.buy(i, Some(recipients[0]));
+                } else if recipients.len() > 1 {
+                    self.selection = Selection::StackOffer(i);
+                }
+            }
+        } else if let Some(i) = inspect_offer_idx {
+            self.selection = Selection::Inspect(InspectTarget::Offer(i));
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_team_section(
+        &mut self,
+        ui: &mut Ui,
+        tiles: &mut Vec<VisibleTile>,
+        screen: Vec2,
+        layout: LayoutMetrics,
+        avail_w: f32,
+        over: bool,
+        interactive: bool,
+        hovered_out: &mut Option<(InspectTarget, Rect)>,
+        team_slot_rects: &mut Vec<(usize, Rect)>,
+    ) {
+        let r = self.run.as_mut().unwrap();
+        let shop = &mut r.shop;
+        let slots = shop.team.len().max(5);
+        let gap = layout.team_gap;
+
+        // Top border divider
+        ui.add_space(if layout.phone { 8.0 } else { 11.0 });
+        let div_y = ui.cursor().min.y;
+        ui.painter().line_segment(
+            [pos2(ui.min_rect().left(), div_y), pos2(ui.min_rect().left() + avail_w, div_y)],
+            Stroke::new(1.0, LINE_TEAM),
+        );
+        ui.add_space(if layout.phone { 8.0 } else { 10.0 });
+
+        // Team header bar: Team | hint / selection prompt + Cancel | Front →
+        let choosing = matches!(
+            self.selection,
+            Selection::StackOffer(_) | Selection::StackTeam(_) | Selection::Fuse(_)
+        );
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = vec2(if layout.phone { 6.0 } else { 12.0 }, 0.0);
+            ui.label(RichText::new("Team").font(font_bold(15.0)).color(INK));
+            let hint_sz = if layout.phone { 10.5 } else { 12.0 };
+            let hint = match self.selection {
+                Selection::StackOffer(_) | Selection::StackTeam(_) => "Choose a stack target",
+                Selection::Fuse(_) => "Choose a fusion partner",
+                _ if over => "Final lineup",
+                _ if layout.phone => "Tap to inspect",
+                _ => "Drag to reorder",
+            };
+            if !layout.narrow_phone || choosing {
+                ui.label(RichText::new(hint).font(font_type(hint_sz)).color(SUB));
+            }
+            if choosing {
+                let job = plain_job("Cancel", font_type(11.5), DANGER);
+                if shop_btn(ui, BtnStyle::Danger, interactive, 64.0, 26.0, job).clicked() {
+                    self.selection = Selection::None;
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if !(layout.phone && choosing) {
+                    let right_text = if shop.team.len() > 5 {
+                        "First five fight · Front →"
+                    } else {
+                        "Front →"
+                    };
+                    ui.label(
+                        RichText::new(right_text)
+                            .font(font_type(hint_sz))
+                            .color(if shop.team.len() > 5 { GOLD } else { SUB }),
+                    );
+                }
+            });
+        });
+        ui.add_space(6.0);
+
+        let slot_w = layout.team_slot_width(avail_w, slots);
+        let total_w = slot_w * slots as f32 + gap * slots.saturating_sub(1) as f32;
+        let needs_scroll = total_w > avail_w + 1.0;
+
+        let scroll_bucket = if layout.narrow_phone {
+            0
+        } else if layout.phone {
+            1
+        } else {
+            2
+        };
+        let scroll_key = (self.serial, shop.floor, shop.team.len(), scroll_bucket);
+        if self.team_scroll_key != Some(scroll_key) {
+            self.team_scroll_key = Some(scroll_key);
+            self.team_scroll_init = 2;
+        }
+        let init_right = self.team_scroll_init > 0;
+        if self.team_scroll_init > 0 {
+            self.team_scroll_init -= 1;
+        }
+
+        let mut sell_idx: Option<usize> = None;
+        let mut stack_action: Option<(bool, usize, usize)> = None;
+        let mut inspect_team_idx: Option<usize> = None;
+
+        let mut scroll = ScrollArea::horizontal()
+            .id_salt("shop_team_row")
+            .auto_shrink([false, true])
+            .scroll_source(if interactive && self.drag.is_none() {
+                egui::scroll_area::ScrollSource::ALL
+            } else {
+                egui::scroll_area::ScrollSource::NONE
+            });
+        if needs_scroll && init_right {
+            scroll = scroll.horizontal_scroll_offset((total_w - avail_w).max(0.0));
+        }
+
+        scroll.show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing = vec2(gap, 0.0);
+                // Right-to-left order: Front (logical slot 0) sits on the RIGHT.
+                for i in (0..slots).rev() {
+                    ui.allocate_ui_with_layout(
+                        vec2(slot_w, 0.0),
+                        egui::Layout::top_down(egui::Align::Center),
+                        |ui| {
+                            ui.set_width(slot_w);
+                            ui.spacing_mut().item_spacing = vec2(0.0, 4.0);
+
+                            // Index numeral above top-right of slot (matches .slot .index)
+                            let (idx_rect, _) =
+                                ui.allocate_exact_size(vec2(slot_w, 14.0), Sense::hover());
+                            ui.painter().text(
+                                pos2(idx_rect.right() - 3.0, idx_rect.center().y),
+                                Align2::RIGHT_CENTER,
+                                i.to_string(),
+                                font_type(10.0),
+                                Color32::from_rgb(0x96, 0x96, 0x96),
+                            );
+
+                            let square_side = if layout.wide_desktop {
+                                slot_w.min(148.0)
+                            } else {
+                                slot_w
+                            };
+
+                            let Some(u) = shop.team.get(i) else {
+                                let (empty_rect, _) = ui.allocate_exact_size(
+                                    vec2(square_side, square_side),
+                                    Sense::hover(),
+                                );
+                                ui.painter().rect_filled(
+                                    empty_rect,
+                                    CornerRadius::ZERO,
+                                    BG_ABILITY,
+                                );
+                                paint_dashed_rect(
+                                    ui.painter(),
+                                    empty_rect,
+                                    1.0,
+                                    LINE_TEAM,
+                                    5.0,
+                                    4.0,
+                                );
+                                return;
+                            };
+
+                            let reserve = i >= 5;
+                            let slot_id = ui.make_persistent_id(("team_slot", i));
+                            let was_hovered = interactive
+                                && ui.ctx().data(|d| {
+                                    d.get_temp::<bool>(slot_id).unwrap_or(false)
+                                });
+                            let (slot_rect, resp) = ui.allocate_exact_size(
+                                vec2(square_side, square_side),
+                                if interactive {
+                                    Sense::click_and_drag()
+                                } else {
+                                    Sense::hover()
+                                },
+                            );
+                            team_slot_rects.push((i, slot_rect));
+
+                            ui.painter().rect_filled(slot_rect, CornerRadius::ZERO, BG_ABILITY);
+                            let border_col = if was_hovered {
+                                GOLD
+                            } else if reserve {
+                                RESERVE_BORDER
+                            } else {
+                                LINE_SLOT
+                            };
+                            paint_dashed_rect(ui.painter(), slot_rect, 1.0, border_col, 5.0, 4.0);
+
+                            let port_side = (square_side * 0.91).min(150.0);
+                            let port_rect = Rect::from_center_size(
+                                slot_rect.center(),
+                                vec2(port_side, port_side),
+                            );
+                            paint_portrait_in_rect(
+                                ui,
+                                tiles,
+                                screen,
+                                u,
+                                port_rect,
+                                1.0,
+                            );
+
+                            let visible_slot = ui.clip_rect().intersect(slot_rect);
+                            let pointer_in = interactive
+                                && visible_slot.is_positive()
+                                && ui.ctx().input(|inp| {
+                                    inp.pointer
+                                        .hover_pos()
+                                        .is_some_and(|p| visible_slot.contains(p))
+                                });
+                            let hovered_now = interactive && (resp.hovered() || pointer_in);
+                            ui.ctx().data_mut(|d| d.insert_temp(slot_id, hovered_now));
+                            if hovered_now {
+                                if self.selection == Selection::None && !over {
+                                    ui.ctx().set_cursor_icon(if self.drag.is_some() {
+                                        CursorIcon::Grabbing
+                                    } else {
+                                        CursorIcon::Grab
+                                    });
+                                } else {
+                                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                }
+                                *hovered_out = Some((InspectTarget::Team(i), slot_rect));
+                            }
+                            if interactive
+                                && !over
+                                && self.selection == Selection::None
+                                && resp.drag_started()
+                            {
+                                self.drag = Some(DragState {
+                                    from: i,
+                                    origin: slot_rect.center(),
+                                    active: false,
+                                });
+                            }
+                            if interactive
+                                && resp.clicked()
+                                && self.selection == Selection::None
+                                && self.drag.is_none_or(|d| !d.active)
+                            {
+                                inspect_team_idx = Some(i);
+                            }
+
+                            // Colored name below slot
+                            let name_sz = layout.unit_name_size(slot_w);
+                            let name_job = fused_name_job(u, font_bold(name_sz), slot_w);
+                            ui.add(egui::Label::new(name_job).truncate());
+
+                            // XP / Reserve subtitle
+                            let sub_sz = if layout.narrow_phone {
+                                9.5
+                            } else if layout.phone {
+                                10.5
+                            } else if layout.wide_desktop {
+                                12.5
+                            } else {
+                                11.0
+                            };
+                            let (sub_text, sub_col) = if reserve {
+                                ("Reserve".to_owned(), RESERVE_TEXT)
+                            } else {
+                                (format!("XP {}/{}", u.xp, u.lvl), SUB)
+                            };
+                            ui.label(RichText::new(sub_text).font(font_type(sub_sz)).color(sub_col));
+
+                            if over {
+                                return;
+                            }
+
+                            let btn_h = layout.btn_h;
+                            let btn_font = layout.team_btn_font;
+                            if self.selection == Selection::None {
+                                // Sell +Xg (flat pill)
+                                let sell_g = shop.sell_price(i);
+                                let sell_job =
+                                    priced_job("Sell ", &format!("+{sell_g}g"), btn_font);
+                                if shop_btn(
+                                    ui,
+                                    BtnStyle::Flat,
+                                    interactive,
+                                    slot_w,
+                                    btn_h,
+                                    sell_job,
+                                )
+                                .clicked()
+                                {
+                                    sell_idx = Some(i);
+                                }
+
+                                // Fuse (gold style, if a partner can fuse)
+                                let has_fuse = shop
+                                    .team
+                                    .iter()
+                                    .enumerate()
+                                    .any(|(j, b)| j != i && FusedUnit::can_fuse(u, b));
+                                if has_fuse {
+                                    let fuse_job = plain_job("Fuse", font_type(btn_font), GOLD_FUSE);
+                                    if shop_btn(
+                                        ui,
+                                        BtnStyle::Fuse,
+                                        interactive,
+                                        slot_w,
+                                        btn_h,
+                                        fuse_job,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.selection = Selection::Fuse(i);
+                                    }
+                                }
+
+                                // Stack (if this unit can stack onto another team unit)
+                                if (0..shop.team.len()).any(|j| shop.can_stack(i, j)) {
+                                    let st_job = plain_job("Stack", font_type(btn_font), INK);
+                                    if shop_btn(
+                                        ui,
+                                        BtnStyle::Default,
+                                        interactive,
+                                        slot_w,
+                                        btn_h,
+                                        st_job,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.selection = Selection::StackTeam(i);
+                                    }
+                                }
+                            } else {
+                                match self.selection {
+                                    Selection::StackOffer(j)
+                                        if shop
+                                            .offers
+                                            .get(j)
+                                            .and_then(|o| o.as_ref())
+                                            .is_some_and(|o| matches(u, o.hero)) =>
+                                    {
+                                        let job =
+                                            plain_job("Stack", font_type(btn_font), GOLD_FUSE);
+                                        if shop_btn(
+                                            ui,
+                                            BtnStyle::Fuse,
+                                            interactive,
+                                            slot_w,
+                                            btn_h,
+                                            job,
+                                        )
+                                        .clicked()
+                                        {
+                                            stack_action = Some((true, j, i));
+                                        }
+                                    }
+                                    Selection::StackTeam(j) if shop.can_stack(j, i) => {
+                                        let job =
+                                            plain_job("Stack", font_type(btn_font), GOLD_FUSE);
+                                        if shop_btn(
+                                            ui,
+                                            BtnStyle::Fuse,
+                                            interactive,
+                                            slot_w,
+                                            btn_h,
+                                            job,
+                                        )
+                                        .clicked()
+                                        {
+                                            stack_action = Some((false, j, i));
+                                        }
+                                    }
+                                    Selection::Fuse(j)
+                                        if j != i && FusedUnit::can_fuse(&shop.team[j], u) =>
+                                    {
+                                        let job =
+                                            plain_job("Choose", font_type(btn_font), GOLD_FUSE);
+                                        if shop_btn(
+                                            ui,
+                                            BtnStyle::Fuse,
+                                            interactive,
+                                            slot_w,
+                                            btn_h,
+                                            job,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.selection = Selection::Fusion(j, i, [-1, 1, 0]);
+                                        }
+                                    }
+                                    Selection::Fuse(j) | Selection::StackTeam(j) if j == i => {
+                                        let job =
+                                            plain_job("Cancel", font_type(btn_font), DANGER);
+                                        if shop_btn(
+                                            ui,
+                                            BtnStyle::Danger,
+                                            interactive,
+                                            slot_w,
+                                            btn_h,
+                                            job,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.selection = Selection::None;
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        },
+                    );
+                }
+            });
+        });
+
+        if let Some(i) = sell_idx {
+            shop.sell(i);
+        }
+        if let Some((from_offer, j, i)) = stack_action {
+            if from_offer {
+                shop.buy(j, Some(i));
+            } else {
+                shop.stack(j, i);
+            }
+            self.selection = Selection::None;
+        }
+        if let Some(i) = inspect_team_idx {
+            self.selection = Selection::Inspect(InspectTarget::Team(i));
+        }
+    }
+
+    fn render_inspect_modal(
+        &mut self,
+        ctx: &egui::Context,
+        tiles: &mut Vec<VisibleTile>,
+        screen: Vec2,
+        target: InspectTarget,
+    ) -> Option<Rect> {
+        let unit = self.resolve_target(target)?;
+        let screen_rect = ctx.content_rect();
+        let phone = screen_rect.width() <= 680.0;
+        let dialog_w = (screen_rect.width() - if phone { 16.0 } else { 32.0 }).min(368.0);
+        let top_pad = if phone { 12.0 } else { 36.0 };
+
+        let mut close_clicked = false;
+        let mut reorder_to: Option<usize> = None;
+
+        let over = self.run.as_ref().is_some_and(|r| r.over());
+        let team_len = self.run.as_ref().map_or(0, |r| r.shop.team.len());
+
+        let resp = egui::Area::new(Id::new("shop_inspect_modal"))
+            .order(Order::Foreground)
+            .movable(false)
+            .fixed_pos(screen_rect.min)
+            .show(ctx, |ui| {
+                ui.set_min_size(screen_rect.size());
+                ui.set_max_size(screen_rect.size());
+                let mut inner_rect = Rect::NOTHING;
+                ScrollArea::vertical()
+                    .id_salt("inspect_modal_scroll")
+                    .max_height(screen_rect.height())
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add_space(top_pad);
+                        let side_pad = ((screen_rect.width() - dialog_w) * 0.5).max(4.0);
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                            ui.add_space(side_pad);
+                            let col = ui.allocate_ui_with_layout(
+                                vec2(dialog_w, 0.0),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    egui::Frame::NONE
+                                        .fill(BG_DIALOG)
+                                        .stroke(Stroke::new(1.0, LINE_DIALOG))
+                                        .corner_radius(CornerRadius::same(8))
+                                        .inner_margin(12.0)
+                                        .show(ui, |ui| {
+                                            ui.set_width((dialog_w - 24.0).max(200.0));
+                                    let inner_w = ui.available_width();
+                                    // Header bar: "Shop · Tier II" / "Team · Slot 0 · Tier I" + Close
+                                    ui.horizontal(|ui| {
+                                        let mut title = LayoutJob::default();
+                                        let prefix = match target {
+                                            InspectTarget::Offer(_) => "Shop",
+                                            InspectTarget::Team(i) => {
+                                                title.append(
+                                                    &format!("Team · Slot {i}"),
+                                                    0.0,
+                                                    TextFormat::simple(font_bold(15.0), GOLD_HEAD),
+                                                );
+                                                ""
+                                            }
+                                            InspectTarget::Crown(i) => {
+                                                title.append(
+                                                    &format!("Crown · Slot {i}"),
+                                                    0.0,
+                                                    TextFormat::simple(font_bold(15.0), GOLD_HEAD),
+                                                );
+                                                ""
+                                            }
+                                        };
+                                        if !prefix.is_empty() {
+                                            title.append(
+                                                prefix,
+                                                0.0,
+                                                TextFormat::simple(font_bold(15.0), GOLD_HEAD),
+                                            );
+                                        }
+                                        if let Some(tier) = fused_tier(&unit) {
+                                            title.append(
+                                                " · ",
+                                                0.0,
+                                                TextFormat::simple(font_bold(15.0), GOLD_HEAD),
+                                            );
+                                            title.append(
+                                                &format!("Tier {}", tier_roman(tier)),
+                                                0.0,
+                                                TextFormat::simple(
+                                                    font_bold(15.0),
+                                                    tier_text_color(tier),
+                                                ),
+                                            );
+                                        }
+                                        ui.label(title);
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                let lbl =
+                                                    if matches!(target, InspectTarget::Crown(_)) {
+                                                        "Back"
+                                                    } else {
+                                                        "Close"
+                                                    };
+                                                let job = plain_job(lbl, font_type(12.5), INK);
+                                                if shop_btn(
+                                                    ui,
+                                                    BtnStyle::Default,
+                                                    true,
+                                                    64.0,
+                                                    30.0,
+                                                    job,
+                                                )
+                                                .clicked()
+                                                {
+                                                    close_clicked = true;
+                                                }
+                                            },
+                                        );
+                                    });
+                                    ui.add_space(6.0);
+
+                                    // Centered animated portrait (100x100)
+                                    let port_side = 100.0;
+                                    ui.horizontal(|ui| {
+                                        ui.add_space(((inner_w - port_side) * 0.5).max(0.0));
+                                        paint_portrait(ui, tiles, screen, &unit, port_side, 1.0);
+                                    });
+                                    ui.add_space(10.0);
+
+                                    // Full detail card
+                                    paint_detail_card(
+                                        ui,
+                                        &unit,
+                                        DetailMetrics::standard(false),
+                                        true,
+                                    );
+
+                                    // Non-drag touch reorder controls for owned team units
+                                    if let InspectTarget::Team(i) = target
+                                        && !over
+                                        && team_len > 1
+                                    {
+                                        ui.add_space(12.0);
+                                        let btn_w = ((inner_w - 7.0) * 0.5).max(80.0);
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing = vec2(7.0, 0.0);
+                                            let back_job =
+                                                plain_job("← Back", font_type(13.0), INK);
+                                            if shop_btn(
+                                                ui,
+                                                BtnStyle::Default,
+                                                i + 1 < team_len,
+                                                btn_w,
+                                                34.0,
+                                                back_job,
+                                            )
+                                            .clicked()
+                                            {
+                                                reorder_to = Some(i + 1);
+                                            }
+                                            let front_job =
+                                                plain_job("Front →", font_type(13.0), INK);
+                                            if shop_btn(
+                                                ui,
+                                                BtnStyle::Default,
+                                                i > 0,
+                                                btn_w,
+                                                34.0,
+                                                front_job,
+                                            )
+                                            .clicked()
+                                            {
+                                                reorder_to = Some(i - 1);
+                                            }
+                                        });
+                                    }
+                                });
+                                },
+                            );
+                            inner_rect = col.response.rect;
+                        });
+                        ui.add_space(top_pad);
+                    });
+                inner_rect
+            });
+
+        if let Some(new_idx) = reorder_to
+            && let InspectTarget::Team(old_idx) = target
+        {
+            self.run.as_mut().unwrap().shop.reorder(old_idx, new_idx);
+            self.selection = Selection::Inspect(InspectTarget::Team(new_idx));
+        } else if close_clicked {
+            self.selection = match target {
+                InspectTarget::Crown(_) => Selection::Crown,
+                _ => Selection::None,
+            };
+        }
+
+        Some(resp.inner)
+    }
+
+    fn render_fusion_modal(
+        &mut self,
+        ctx: &egui::Context,
+        a: usize,
+        b: usize,
+        picks: [i8; 3],
+    ) -> Option<Rect> {
+        let screen_rect = ctx.content_rect();
+        let phone = screen_rect.width() <= 680.0;
+        let narrow = screen_rect.width() <= 380.0;
+        let pad_x = if phone { 8.0 } else { 32.0 };
+        let dialog_w = (screen_rect.width() - pad_x).min(1000.0);
+        let top_pad = if phone { 10.0 } else { 28.0 };
+        let inner_pad = if phone { 7.0 } else { 12.0 };
+
+        let choice = FusionChoice::from_i8(picks[0], picks[1], picks[2]).ok()?;
+        let left = self.run.as_ref()?.shop.team.get(a)?.clone();
+        let right = self.run.as_ref()?.shop.team.get(b)?.clone();
+        let result = FusedUnit::fuse_checked(&left, &right, choice).ok()?;
+
+        let mut next_selection: Option<Selection> = None;
+        let mut do_accept = false;
+
+        let resp = egui::Area::new(Id::new("shop_fusion_modal"))
+            .order(Order::Foreground)
+            .movable(false)
+            .fixed_pos(screen_rect.min)
+            .show(ctx, |ui| {
+                ui.set_min_size(screen_rect.size());
+                ui.set_max_size(screen_rect.size());
+                let mut inner_rect = Rect::NOTHING;
+                ScrollArea::vertical()
+                    .id_salt("fusion_modal_scroll")
+                    .max_height(screen_rect.height())
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add_space(top_pad);
+                        let side_pad = ((screen_rect.width() - dialog_w) * 0.5).max(4.0);
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                            ui.add_space(side_pad);
+                            let col = ui.allocate_ui_with_layout(
+                                vec2(dialog_w, 0.0),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    egui::Frame::NONE
+                                        .fill(BG_DIALOG)
+                                        .stroke(Stroke::new(1.0, LINE_DIALOG))
+                                        .corner_radius(CornerRadius::same(8))
+                                        .inner_margin(inner_pad)
+                                        .show(ui, |ui| {
+                                            ui.set_width((dialog_w - inner_pad * 2.0).max(260.0));
+                                    let inner_w = ui.available_width();
+                                    // Header: Fusion + Swap
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new("Fusion")
+                                                .font(font_bold(15.0))
+                                                .color(GOLD_HEAD),
+                                        );
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                let swap_job = plain_job(
+                                                    "Swap",
+                                                    font_type(if phone { 12.0 } else { 13.0 }),
+                                                    INK,
+                                                );
+                                                if shop_btn(
+                                                    ui,
+                                                    BtnStyle::Default,
+                                                    true,
+                                                    62.0,
+                                                    30.0,
+                                                    swap_job,
+                                                )
+                                                .clicked()
+                                                {
+                                                    next_selection =
+                                                        Some(Selection::Fusion(b, a, [-1, 1, 0]));
+                                                }
+                                            },
+                                        );
+                                    });
+                                    ui.add_space(6.0);
+
+                                    // 3-column Left / Result / Right detail cards
+                                    let col_gap = if phone { 4.0 } else { 8.0 };
+                                    let col_w = ((inner_w - col_gap * 2.0) / 3.0).max(80.0);
+                                    let cards = [&left, &result, &right];
+                                    let headings = ["Left", "Result", "Right"];
+                                    let metrics = DetailMetrics::fusion(
+                                        screen_rect.width(),
+                                        phone,
+                                        narrow,
+                                        col_w,
+                                    );
+
+                                    ui.horizontal_top(|ui| {
+                                        ui.spacing_mut().item_spacing = vec2(col_gap, 0.0);
+                                        for i in 0..3 {
+                                            ui.allocate_ui_with_layout(
+                                                vec2(col_w, 0.0),
+                                                egui::Layout::top_down(egui::Align::Center),
+                                                |ui| {
+                                                    ui.set_width(col_w);
+                                                    ui.label(
+                                                        RichText::new(headings[i])
+                                                            .font(font_bold(if phone {
+                                                                12.0
+                                                            } else {
+                                                                14.0
+                                                            }))
+                                                            .color(INK),
+                                                    );
+                                                    ui.add_space(5.0);
+                                                    paint_detail_card(ui, cards[i], metrics, false);
+                                                },
+                                            );
+                                        }
+                                    });
+                                    ui.add_space(8.0);
+
+                                    // 3 aligned Trigger / Target / Effect choice rows across all 3 columns
+                                    let axis_names = ["Trigger", "Target", "Effect"];
+                                    let btn_h = if phone { 32.0 } else { 30.0 };
+                                    let btn_font = if phone { 11.5 } else { 12.5 };
+                                    for (axis, &axis_name) in axis_names.iter().enumerate() {
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing = vec2(col_gap, 0.0);
+                                            for col in 0..3 {
+                                                let source = col as i8 - 1;
+                                                let active = picks[axis] == source;
+                                                let style = if active {
+                                                    BtnStyle::Active
+                                                } else {
+                                                    BtnStyle::Default
+                                                };
+                                                let col_txt = if active { GOLD } else { INK };
+                                                let job = plain_job(
+                                                    axis_name,
+                                                    font_type(btn_font),
+                                                    col_txt,
+                                                );
+                                                if shop_btn(ui, style, true, col_w, btn_h, job)
+                                                    .clicked()
+                                                    && !active
+                                                {
+                                                    let mut next = picks;
+                                                    if let Some(other) =
+                                                        picks.iter().position(|&p| p == source)
+                                                    {
+                                                        next.swap(axis, other);
+                                                    }
+                                                    next_selection =
+                                                        Some(Selection::Fusion(a, b, next));
+                                                }
+                                            }
+                                        });
+                                        ui.add_space(5.0);
+                                    }
+
+                                    // Live trigger -> target preview mappings
+                                    ui.add_space(5.0);
+                                    let div_y = ui.cursor().min.y;
+                                    ui.painter().line_segment(
+                                        [
+                                            pos2(ui.min_rect().left(), div_y),
+                                            pos2(ui.min_rect().left() + inner_w, div_y),
+                                        ],
+                                        Stroke::new(1.0, Color32::from_rgb(0x40, 0x40, 0x40)),
+                                    );
+                                    ui.add_space(8.0);
+                                    paint_mappings(
+                                        ui,
+                                        &result,
+                                        if phone { 11.0 } else { 12.5 },
+                                        inner_w,
+                                    );
+
+                                    // Bottom Cancel / Accept row
+                                    ui.add_space(12.0);
+                                    let half_w = ((inner_w - 6.0) * 0.5).max(100.0);
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
+                                        let cancel_job =
+                                            plain_job("Cancel", font_type(13.0), DANGER);
+                                        if shop_btn(
+                                            ui,
+                                            BtnStyle::Danger,
+                                            true,
+                                            half_w,
+                                            36.0,
+                                            cancel_job,
+                                        )
+                                        .clicked()
+                                        {
+                                            next_selection = Some(Selection::None);
+                                        }
+                                        let accept_job =
+                                            plain_job("Accept", font_bold(13.0), GOLD_FUSE);
+                                        if shop_btn(
+                                            ui,
+                                            BtnStyle::Fuse,
+                                            true,
+                                            half_w,
+                                            36.0,
+                                            accept_job,
+                                        )
+                                        .clicked()
+                                        {
+                                            do_accept = true;
+                                        }
+                                    });
+                                });
+                                },
+                            );
+                            inner_rect = col.response.rect;
+                        });
+                        ui.add_space(top_pad);
+                    });
+                inner_rect
+            });
+
+        if do_accept {
+            if self.run.as_mut().unwrap().shop.fuse(a, b, choice).is_ok() {
+                self.selection = Selection::None;
+            }
+        } else if let Some(sel) = next_selection {
+            self.selection = sel;
+        }
+
+        Some(resp.inner)
+    }
+
+    fn render_crown_modal(
+        &mut self,
+        ctx: &egui::Context,
+        tiles: &mut Vec<VisibleTile>,
+        screen: Vec2,
+    ) -> Option<Rect> {
+        let screen_rect = ctx.content_rect();
+        let phone = screen_rect.width() <= 680.0;
+        let dialog_w = (screen_rect.width() - if phone { 16.0 } else { 32.0 }).min(560.0);
+        let top_pad = if phone { 16.0 } else { 44.0 };
+        let height = self.tower.height();
+        let champion: Vec<FusedUnit> = self
+            .tower
+            .crown()
+            .iter()
+            .filter_map(|u| u.hero.clone())
+            .collect();
+
+        let mut close_clicked = false;
+        let mut inspect_idx: Option<usize> = None;
+
+        let resp = egui::Area::new(Id::new("shop_crown_modal"))
+            .order(Order::Foreground)
+            .movable(false)
+            .fixed_pos(screen_rect.min)
+            .show(ctx, |ui| {
+                ui.set_min_size(screen_rect.size());
+                ui.set_max_size(screen_rect.size());
+                let mut inner_rect = Rect::NOTHING;
+                ScrollArea::vertical()
+                    .id_salt("crown_modal_scroll")
+                    .max_height(screen_rect.height())
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add_space(top_pad);
+                        let side_pad = ((screen_rect.width() - dialog_w) * 0.5).max(4.0);
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                            ui.add_space(side_pad);
+                            let col = ui.allocate_ui_with_layout(
+                                vec2(dialog_w, 0.0),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    egui::Frame::NONE
+                                        .fill(BG_DIALOG)
+                                        .stroke(Stroke::new(1.0, LINE_DIALOG))
+                                        .corner_radius(CornerRadius::same(8))
+                                        .inner_margin(12.0)
+                                        .show(ui, |ui| {
+                                            ui.set_width((dialog_w - 24.0).max(220.0));
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(format!("Crown · Floor {height}"))
+                                                .font(font_bold(15.0))
+                                                .color(GOLD_HEAD),
+                                        );
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                let job = plain_job("Back", font_type(12.5), INK);
+                                                if shop_btn(
+                                                    ui,
+                                                    BtnStyle::Default,
+                                                    true,
+                                                    60.0,
+                                                    30.0,
+                                                    job,
+                                                )
+                                                .clicked()
+                                                {
+                                                    close_clicked = true;
+                                                }
+                                            },
+                                        );
+                                    });
+                                    ui.add_space(6.0);
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "Champion · {} {} · Front → (tap a unit to inspect)",
+                                            champion.len(),
+                                            if champion.len() == 1 { "unit" } else { "units" }
+                                        ))
+                                        .font(font_type(12.0))
+                                        .color(SUB),
+                                    );
+                                    ui.add_space(10.0);
+
+                                    let n = champion.len().max(1);
+                                    let gap = 8.0;
+                                    let inner_w = ui.available_width();
+                                    let item_w = ((inner_w - gap * (n - 1) as f32) / n as f32)
+                                        .clamp(68.0, 96.0);
+                                    let total_w = item_w * n as f32 + gap * (n - 1) as f32;
+                                    let inset = ((inner_w - total_w) * 0.5).max(0.0);
+
+                                    ScrollArea::horizontal()
+                                        .id_salt("crown_team_row")
+                                        .auto_shrink([false, true])
+                                        .show(ui, |ui| {
+                                            ui.horizontal_top(|ui| {
+                                                ui.spacing_mut().item_spacing = vec2(gap, 0.0);
+                                                if inset > 0.0 {
+                                                    ui.add_space(inset);
+                                                }
+                                                // Front on right (matching Team orientation)
+                                                for i in (0..champion.len()).rev() {
+                                                    let u = &champion[i];
+                                                    let col_resp = ui.allocate_ui_with_layout(
+                                                        vec2(item_w, 0.0),
+                                                        egui::Layout::top_down(egui::Align::Center),
+                                                        |ui| {
+                                                            ui.set_width(item_w);
+                                                            let port_side =
+                                                                (item_w - 4.0).min(76.0);
+                                                            let rect = paint_portrait(
+                                                                ui, tiles, screen, u, port_side,
+                                                                1.0,
+                                                            );
+                                                            ui.add_space(4.0);
+                                                            let job = fused_name_job(
+                                                                u,
+                                                                font_bold(12.0),
+                                                                item_w,
+                                                            );
+                                                            ui.add(egui::Label::new(job).truncate());
+                                                            rect
+                                                        },
+                                                    );
+                                                    let click = ui.interact(
+                                                        col_resp.response.rect,
+                                                        Id::new(("crown_unit", i)),
+                                                        Sense::click(),
+                                                    );
+                                                    if click.hovered() {
+                                                        ui.ctx().set_cursor_icon(
+                                                            CursorIcon::PointingHand,
+                                                        );
+                                                    }
+                                                    if click.clicked() {
+                                                        inspect_idx = Some(i);
+                                                    }
+                                                }
+                                            });
+                                        });
+                                });
+                                },
+                            );
+                            inner_rect = col.response.rect;
+                        });
+                        ui.add_space(top_pad);
+                    });
+                inner_rect
+            });
+
+        if close_clicked {
+            self.selection = Selection::None;
+        } else if let Some(i) = inspect_idx {
+            self.selection = Selection::Inspect(InspectTarget::Crown(i));
+        }
+
+        Some(resp.inner)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct LayoutMetrics {
+    wide_desktop: bool,
+    phone: bool,
+    narrow_phone: bool,
+    pad: f32,
+    board_gap: f32,
+    rail_pad: f32,
+    offers_gap: f32,
+    team_gap: f32,
+    btn_h: f32,
+    btn_font: f32,
+    team_btn_font: f32,
+    house_size: f32,
+}
+
+impl LayoutMetrics {
+    fn for_width(w: f32) -> Self {
+        let wide_desktop = w >= 950.0;
+        let phone = w <= 680.0;
+        let narrow_phone = w <= 380.0;
+        Self {
+            wide_desktop,
+            phone,
+            narrow_phone,
+            pad: if wide_desktop {
+                20.0
+            } else if phone {
+                10.0
+            } else {
+                14.0
+            },
+            board_gap: 14.0,
+            rail_pad: if wide_desktop { 18.0 } else { 13.0 },
+            offers_gap: if wide_desktop { 12.0 } else { 8.0 },
+            team_gap: if wide_desktop {
+                14.0
+            } else if phone {
+                7.0
+            } else {
+                10.0
+            },
+            btn_h: if phone { 33.0 } else { 30.0 },
+            btn_font: if narrow_phone {
+                11.0
+            } else if phone {
+                12.0
+            } else if wide_desktop {
+                13.0
+            } else {
+                12.5
+            },
+            team_btn_font: if narrow_phone {
+                10.5
+            } else if phone {
+                11.0
+            } else if wide_desktop {
+                13.0
+            } else {
+                12.0
+            },
+            house_size: if wide_desktop { 12.0 } else { 11.0 },
+        }
+    }
+
+    fn offer_card_width(self, avail_w: f32, offer_count: usize) -> f32 {
+        let gap = self.offers_gap;
+        if self.phone {
+            let visible = if avail_w <= 500.0 { 2.0 } else { 3.0 };
+            ((avail_w - gap * (visible - 1.0)) / visible).floor().max(132.0)
+        } else {
+            let fit = ((avail_w - gap * offer_count.saturating_sub(1) as f32)
+                / offer_count.max(1) as f32)
+                .floor();
+            // Fit all 3-6 offers cleanly on wide desktop; scroll only if cards would crush below 140px.
+            fit.max(140.0)
+        }
+    }
+
+    fn team_slot_width(self, avail_w: f32, slots: usize) -> f32 {
+        let gap = self.team_gap;
+        if self.phone {
+            let visible = if avail_w <= 500.0 { 4.0 } else { 5.0 };
+            ((avail_w - gap * (visible - 1.0)) / visible).floor().max(74.0)
+        } else {
+            let fit = ((avail_w - gap * slots.saturating_sub(1) as f32) / slots.max(5) as f32)
+                .floor();
+            fit.max(106.0)
+        }
+    }
+
+    fn card_title_size(self, card_w: f32) -> f32 {
+        if self.wide_desktop && card_w >= 175.0 {
+            21.0
+        } else if card_w < 150.0 {
+            16.5
+        } else {
+            18.5
+        }
+    }
+
+    fn offer_ability_size(self, card_w: f32) -> f32 {
+        if self.wide_desktop && card_w >= 180.0 {
+            13.5
+        } else if card_w < 152.0 {
+            11.0
+        } else {
+            12.0
+        }
+    }
+
+    fn unit_name_size(self, slot_w: f32) -> f32 {
+        if self.wide_desktop && slot_w >= 130.0 {
+            15.0
+        } else if self.narrow_phone || slot_w < 84.0 {
+            10.5
+        } else if self.phone {
+            11.5
+        } else {
+            13.0
+        }
+    }
+}
+
+fn estimate_offer_shell_height(shop: &Shop, card_w: f32, layout: LayoutMetrics) -> f32 {
+    let title_h = if layout.wide_desktop { 48.0 } else { 42.0 };
+    let port_margin = if layout.wide_desktop { 8.0 } else { 7.0 };
+    let port_side = ((card_w - 2.0) * 0.74).clamp(64.0, 126.0);
+    let ab_font = layout.offer_ability_size(card_w);
+    let max_lines = shop
+        .offers
+        .iter()
+        .flatten()
+        .map(|o| {
+            let u = o.hero.to_fused();
+            let extra = u
+                .effects
+                .iter()
+                .filter(|e| {
+                    matches!(
+                        e,
+                        Effect::SummonGuardianAngel(_)
+                            | Effect::SummonTreant(_)
+                            | Effect::SummonTreantCapped { .. }
+                    )
+                })
+                .count();
+            3 + extra
+        })
+        .max()
+        .unwrap_or(3);
+    let ab_h = 16.0 + max_lines as f32 * (ab_font * 1.40) + 8.0;
+    title_h + port_margin * 2.0 + port_side + ab_h
+}
+
+#[derive(Clone, Copy)]
+struct DetailMetrics {
+    name_size: f32,
+    stats_size: f32,
+    sub_size: f32,
+    ability_size: f32,
+    defs_size: f32,
+    cap_min_h: f32,
+    stack_ability_labels: bool,
+    compact_stats_grid: bool,
+    pad_x: f32,
+}
+
+impl DetailMetrics {
+    fn standard(compact: bool) -> Self {
+        Self {
+            name_size: if compact { 17.0 } else { 20.0 },
+            stats_size: 12.0,
+            sub_size: 11.5,
+            ability_size: 12.5,
+            defs_size: 11.5,
+            cap_min_h: 0.0,
+            stack_ability_labels: false,
+            compact_stats_grid: false,
+            pad_x: 10.0,
+        }
+    }
+
+    fn fusion(screen_w: f32, phone: bool, narrow: bool, col_w: f32) -> Self {
+        if narrow {
+            Self {
+                name_size: 12.0,
+                stats_size: 9.5,
+                sub_size: 9.5,
+                ability_size: 10.5,
+                defs_size: 9.5,
+                cap_min_h: 132.0,
+                stack_ability_labels: true,
+                compact_stats_grid: true,
+                pad_x: 4.0,
+            }
+        } else if phone {
+            Self {
+                name_size: 13.0,
+                stats_size: 10.0,
+                sub_size: 10.0,
+                ability_size: 11.0,
+                defs_size: 10.0,
+                cap_min_h: 126.0,
+                stack_ability_labels: true,
+                compact_stats_grid: col_w < 130.0,
+                pad_x: 5.0,
+            }
+        } else if screen_w >= 950.0 {
+            Self {
+                name_size: 19.5,
+                stats_size: 12.5,
+                sub_size: 12.0,
+                ability_size: 13.5,
+                defs_size: 12.5,
+                cap_min_h: 112.0,
+                stack_ability_labels: false,
+                compact_stats_grid: false,
+                pad_x: 9.0,
+            }
+        } else {
+            Self {
+                name_size: 16.5,
+                stats_size: 11.5,
+                sub_size: 11.0,
+                ability_size: 12.0,
+                defs_size: 11.0,
+                cap_min_h: 116.0,
+                stack_ability_labels: col_w < 210.0,
+                compact_stats_grid: col_w < 165.0,
+                pad_x: 7.0,
+            }
+        }
+    }
+}
+
+fn paint_detail_card(ui: &mut Ui, u: &FusedUnit, m: DetailMetrics, show_mappings: bool) {
+    let w = ui.available_width();
+    let ring_col = fused_tier(u)
+        .map(tier_color32)
+        .unwrap_or_else(|| tier_color32(1));
+
+    egui::Frame::NONE
+        .fill(BG_DETAIL)
+        .corner_radius(CornerRadius {
+            nw: 0,
+            ne: 0,
+            sw: 10,
+            se: 10,
+        })
+        .show(ui, |ui| {
+            ui.set_width(w);
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+
+            // Top .cap box with single or multi-parent house colored border
+            let cap_resp = egui::Frame::NONE
+                .fill(BG_DETAIL)
+                .inner_margin(egui::Margin {
+                    left: m.pad_x as i8,
+                    right: m.pad_x as i8,
+                    top: if m.stack_ability_labels { 7 } else { 10 },
+                    bottom: 13,
+                })
+                .show(ui, |ui| {
+                    ui.set_width((w - m.pad_x * 2.0).max(60.0));
+                    if m.cap_min_h > 0.0 {
+                        ui.set_min_height((m.cap_min_h - 20.0).max(60.0));
+                    }
+                    ui.vertical_centered(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(0.0, 5.0);
+                        let name_job = fused_name_job(u, font_bold(m.name_size), ui.available_width());
+                        ui.label(name_job);
+
+                        // Stats row (or 2x2 grid on narrow phone fusion)
+                        if m.compact_stats_grid {
+                            let mut row1 = LayoutJob::default();
+                            append_stat(&mut row1, "Pwr ", &u.pwr.to_string(), GOLD, m.stats_size);
+                            row1.append("  ", 0.0, TextFormat::simple(font_type(m.stats_size), INK));
+                            append_stat(&mut row1, "Hp ", &u.hp.to_string(), DANGER, m.stats_size);
+                            ui.label(row1);
+
+                            let mut row2 = LayoutJob::default();
+                            append_stat(&mut row2, "Lvl ", &u.lvl.to_string(), STAT_LVL, m.stats_size);
+                            row2.append("  ", 0.0, TextFormat::simple(font_type(m.stats_size), INK));
+                            append_stat(
+                                &mut row2,
+                                "Xp ",
+                                &format!("{}/{}", u.xp, u.lvl),
+                                STAT_XP,
+                                m.stats_size,
+                            );
+                            ui.label(row2);
+                        } else {
+                            let mut stats = LayoutJob::default();
+                            stats.wrap.max_width = ui.available_width();
+                            append_stat(&mut stats, "Pwr ", &u.pwr.to_string(), GOLD, m.stats_size);
+                            stats.append("  ", 0.0, TextFormat::simple(font_type(m.stats_size), INK));
+                            append_stat(&mut stats, "Hp ", &u.hp.to_string(), DANGER, m.stats_size);
+                            stats.append("  ", 0.0, TextFormat::simple(font_type(m.stats_size), INK));
+                            append_stat(&mut stats, "Lvl ", &u.lvl.to_string(), STAT_LVL, m.stats_size);
+                            stats.append("  ", 0.0, TextFormat::simple(font_type(m.stats_size), INK));
+                            append_stat(
+                                &mut stats,
+                                "Xp ",
+                                &format!("{}/{}", u.xp, u.lvl),
+                                STAT_XP,
+                                m.stats_size,
+                            );
+                            ui.label(stats);
+                        }
+
+                        // Fusibility status
+                        if u.primary_base() != "Ghost" {
+                            if u.fusible() {
+                                ui.label(
+                                    RichText::new("Fusible")
+                                        .font(font_bold(m.sub_size))
+                                        .color(GOLD),
+                                );
+                            } else {
+                                ui.label(
+                                    RichText::new(format!("Fusible from lvl {}", u.bases.len() + 1))
+                                        .font(font_type(m.sub_size))
+                                        .color(SUB),
+                                );
+                            }
+                        }
+
+                        // Houses with each parent's Roman tier numeral
+                        ui.label(houses_job(u, m.sub_size, ui.available_width()));
+                    });
+                })
+                .response;
+
+            // Paint cap border (gradient across parent house colors when fused!)
+            let cap_rect = cap_resp.rect;
+            paint_cap_border(ui.painter(), cap_rect, u);
+
+            // Tier indicator dot centered on bottom border of cap (.cap:after)
+            let dot_center = pos2(cap_rect.center().x, cap_rect.bottom());
+            ui.painter().circle(
+                dot_center,
+                7.5,
+                ring_col,
+                Stroke::new(2.0, Color32::from_rgb(0x30, 0x30, 0x30)),
+            );
+
+            // .ability rows
+            ui.add_space(7.0);
+            paint_ability_block(
+                ui,
+                u,
+                w,
+                0.0,
+                m.ability_size,
+                BG_DETAIL,
+                false,
+                m.stack_ability_labels,
+                CornerRadius::ZERO,
+            );
+
+            // .defs block (deduplicated effect definitions)
+            let defs = collect_definitions(u);
+            if !defs.is_empty() {
+                egui::Frame::NONE
+                    .fill(BG_DETAIL)
+                    .inner_margin(egui::Margin {
+                        left: m.pad_x as i8,
+                        right: m.pad_x as i8,
+                        top: 0,
+                        bottom: 10,
+                    })
+                    .show(ui, |ui| {
+                        ui.set_width((w - m.pad_x * 2.0).max(56.0));
+                        let line_y = ui.cursor().min.y;
+                        ui.painter().line_segment(
+                            [
+                                pos2(ui.min_rect().left(), line_y),
+                                pos2(ui.min_rect().left() + ui.available_width(), line_y),
+                            ],
+                            Stroke::new(1.0, LINE_DEFS),
+                        );
+                        ui.add_space(7.0);
+                        ui.spacing_mut().item_spacing = vec2(0.0, 5.0);
+                        for (name, color, desc) in defs {
+                            let mut job = LayoutJob::default();
+                            job.wrap.max_width = ui.available_width();
+                            job.append(
+                                name,
+                                0.0,
+                                TextFormat::simple(font_bold(m.defs_size), color),
+                            );
+                            job.append(" ", 0.0, TextFormat::simple(font_type(m.defs_size), SUB));
+                            job.append(&desc, 0.0, TextFormat::simple(font_type(m.defs_size), SUB));
+                            ui.label(job);
+                        }
+                    });
+            }
+
+            // In Inspect / Hover peek, also show trigger -> target resolution for fused units.
+            if show_mappings && u.is_fused() {
+                egui::Frame::NONE
+                    .fill(BG_DETAIL)
+                    .inner_margin(egui::Margin {
+                        left: m.pad_x as i8,
+                        right: m.pad_x as i8,
+                        top: 0,
+                        bottom: 10,
+                    })
+                    .show(ui, |ui| {
+                        ui.set_width((w - m.pad_x * 2.0).max(56.0));
+                        let line_y = ui.cursor().min.y;
+                        ui.painter().line_segment(
+                            [
+                                pos2(ui.min_rect().left(), line_y),
+                                pos2(ui.min_rect().left() + ui.available_width(), line_y),
+                            ],
+                            Stroke::new(1.0, Color32::from_rgb(0x40, 0x40, 0x40)),
+                        );
+                        ui.add_space(6.0);
+                        paint_mappings(ui, u, m.defs_size, ui.available_width());
+                    });
+            }
+        });
+}
+
+fn append_stat(job: &mut LayoutJob, label: &str, value: &str, label_col: Color32, size: f32) {
+    job.append(label, 0.0, TextFormat::simple(font_bold(size), label_col));
+    job.append(value, 0.0, TextFormat::simple(font_bold(size), INK));
+}
+
+fn paint_cap_border(painter: &egui::Painter, rect: Rect, u: &FusedUnit) {
+    let colors: Vec<Color32> = u.bases.iter().map(|b| hero_color(b)).collect();
+    if colors.len() <= 1 {
+        let col = colors.first().copied().unwrap_or(LINE_DIALOG);
+        painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, col), StrokeKind::Inside);
+        return;
+    }
+    let first = colors[0];
+    let last = *colors.last().unwrap();
+    let steps = 24usize;
+    let dx = rect.width() / steps as f32;
+    for s in 0..steps {
+        let t = (s as f32 + 0.5) / steps as f32;
+        let scaled = t * (colors.len() - 1) as f32;
+        let idx = (scaled.floor() as usize).min(colors.len() - 2);
+        let frac = scaled - idx as f32;
+        let col = mix_color(colors[idx], colors[idx + 1], frac);
+        let x0 = rect.left() + s as f32 * dx;
+        let x1 = x0 + dx + 0.5;
+        painter.line_segment([pos2(x0, rect.top() + 0.5), pos2(x1, rect.top() + 0.5)], Stroke::new(1.0, col));
+        painter.line_segment(
+            [pos2(x0, rect.bottom() - 0.5), pos2(x1, rect.bottom() - 0.5)],
+            Stroke::new(1.0, col),
+        );
+    }
+    painter.line_segment(
+        [pos2(rect.left() + 0.5, rect.top()), pos2(rect.left() + 0.5, rect.bottom())],
+        Stroke::new(1.0, first),
+    );
+    painter.line_segment(
+        [pos2(rect.right() - 0.5, rect.top()), pos2(rect.right() - 0.5, rect.bottom())],
+        Stroke::new(1.0, last),
+    );
+}
+
+fn collect_definitions(u: &FusedUnit) -> Vec<(&'static str, Color32, String)> {
+    if u.primary_base() == "Ghost" {
+        return vec![(
+            "Ghost",
+            tint_color(hero_color("Ghost")),
+            "At the end of each turn, every living Ghost gains +1 power and +1 HP.".into(),
+        )];
+    }
+    let mut seen: HashSet<&'static str> = HashSet::new();
+    let mut out = Vec::new();
+    for (idx, &eff) in u.effects.iter().enumerate() {
+        let (name, _) = effect_label_parts(eff);
+        if seen.insert(name) {
+            let base = u
+                .effect_indices
+                .get(idx)
+                .and_then(|&bi| u.bases.get(bi as usize))
+                .map_or(u.primary_base(), String::as_str);
+            out.push((name, tint_color(hero_color(base)), effect_definition(eff)));
+        }
+    }
+    out
+}
+
+fn paint_mappings(ui: &mut Ui, u: &FusedUnit, size: f32, max_w: f32) {
+    ui.spacing_mut().item_spacing = vec2(0.0, 3.0);
+    for m in u.preview_mappings() {
+        let mut job = LayoutJob::default();
+        job.wrap.max_width = max_w;
+        job.append(
+            &format!("{} + {} → ", m.trigger_name, m.target_name),
+            0.0,
+            TextFormat::simple(font_type(size), Color32::from_rgb(0xCC, 0xCC, 0xCC)),
+        );
+        job.append(
+            m.recipient,
+            0.0,
+            TextFormat::simple(font_bold(size), INK),
+        );
+        if !m.has_live_effect {
+            job.append(" (no-op)", 0.0, TextFormat::simple(font_bold(size), DANGER));
+        }
+        ui.label(job);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_ability_block(
+    ui: &mut Ui,
+    u: &FusedUnit,
+    width: f32,
+    min_h: f32,
+    font_size: f32,
+    bg: Color32,
+    top_border: bool,
+    stack_labels: bool,
+    corner: CornerRadius,
+) -> Rect {
+    let pad_x = if stack_labels { 4.0 } else { 7.0 };
+    let pad_y = 8.0;
+    let resp = egui::Frame::NONE
+        .fill(bg)
+        .corner_radius(corner)
+        .inner_margin(egui::Margin::symmetric(pad_x as i8, pad_y as i8))
+        .show(ui, |ui| {
+            let inner_w = (width - pad_x * 2.0).max(52.0);
+            ui.set_width(inner_w);
+            if min_h > pad_y * 2.0 {
+                ui.set_min_height(min_h - pad_y * 2.0);
+            }
+            ui.spacing_mut().item_spacing = vec2(0.0, 5.0);
+
+            if u.primary_base() == "Ghost" {
+                paint_ability_part(
+                    ui,
+                    "trg:",
+                    BAR_TRG,
+                    &[plain_job("Turn End", font_type(font_size), INK)],
+                    font_size,
+                    inner_w,
+                    stack_labels,
+                );
+                paint_ability_part(
+                    ui,
+                    "tar:",
+                    BAR_TAR,
+                    &[plain_job("Self", font_type(font_size), INK)],
+                    font_size,
+                    inner_w,
+                    stack_labels,
+                );
+                paint_ability_part(
+                    ui,
+                    "eff:",
+                    BAR_EFF,
+                    &[plain_job("+1/+1", font_bold(font_size), INK)],
+                    font_size,
+                    inner_w,
+                    stack_labels,
+                );
+                return;
+            }
+
+            let val_w = if stack_labels {
+                (inner_w - 6.0).max(40.0)
+            } else {
+                (inner_w - font_size * 2.5 - 12.0).max(40.0)
+            };
+
+            let trg_jobs: Vec<LayoutJob> = u
+                .triggers
+                .iter()
+                .map(|t| {
+                    let mut job = plain_job(t.name(), font_type(font_size), INK);
+                    job.wrap.max_width = val_w;
+                    job
+                })
+                .collect();
+            let tar_jobs: Vec<LayoutJob> = u
+                .targets
+                .iter()
+                .map(|t| {
+                    let mut job = plain_job(t.name(), font_type(font_size), INK);
+                    job.wrap.max_width = val_w;
+                    job
+                })
+                .collect();
+            let eff_jobs: Vec<LayoutJob> = u
+                .effects
+                .iter()
+                .enumerate()
+                .map(|(idx, &eff)| {
+                    let base = u
+                        .effect_indices
+                        .get(idx)
+                        .and_then(|&bi| u.bases.get(bi as usize))
+                        .map_or(u.primary_base(), String::as_str);
+                    let col = effect_tint_color(hero_color(base));
+                    let (name, val) = effect_label_parts(eff);
+                    let mut job = LayoutJob::default();
+                    job.wrap.max_width = val_w;
+                    job.append(name, 0.0, TextFormat::simple(font_bold(font_size), col));
+                    if let Some(v) = val {
+                        job.append(
+                            &format!(" {v}"),
+                            0.0,
+                            TextFormat::simple(font_type(font_size), INK),
+                        );
+                    }
+                    job
+                })
+                .collect();
+
+            paint_ability_part(ui, "trg:", BAR_TRG, &trg_jobs, font_size, inner_w, stack_labels);
+            paint_ability_part(ui, "tar:", BAR_TAR, &tar_jobs, font_size, inner_w, stack_labels);
+            paint_ability_part(ui, "eff:", BAR_EFF, &eff_jobs, font_size, inner_w, stack_labels);
+        })
+        .response;
+
+    if top_border {
+        ui.painter().line_segment(
+            [
+                pos2(resp.rect.left(), resp.rect.top()),
+                pos2(resp.rect.right(), resp.rect.top()),
+            ],
+            Stroke::new(1.0, LINE_ABILITY),
+        );
+    }
+    resp.rect
+}
+
+fn paint_ability_part(
+    ui: &mut Ui,
+    label: &str,
+    bar_color: Color32,
+    values: &[LayoutJob],
+    font_size: f32,
+    inner_w: f32,
+    stack_labels: bool,
+) {
+    let label_font = font_type((font_size * 0.94).max(9.5));
+    let draw_values = |ui: &mut Ui, val_w: f32| {
+        let bar_x = ui.cursor().min.x;
+        let resp = ui.allocate_ui_with_layout(
+            vec2(val_w, 0.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.spacing_mut().item_spacing = vec2(0.0, 2.5);
+                egui::Frame::NONE
+                    .inner_margin(egui::Margin {
+                        left: 6,
+                        right: 0,
+                        top: 0,
+                        bottom: 0,
+                    })
+                    .show(ui, |ui| {
+                        ui.set_width((val_w - 6.0).max(32.0));
+                        for job in values {
+                            ui.label(job.clone());
+                        }
+                    });
+            },
+        );
+        let r = resp.response.rect;
+        ui.painter().line_segment(
+            [pos2(bar_x + 1.0, r.top() + 1.0), pos2(bar_x + 1.0, r.bottom() - 1.0)],
+            Stroke::new(1.5, bar_color),
+        );
+    };
+
+    if stack_labels {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+            ui.label(RichText::new(label).font(label_font).color(MUTED));
+            draw_values(ui, inner_w);
+        });
+    } else {
+        let lbl_w = (font_size * 2.55).max(26.0);
+        let val_w = (inner_w - lbl_w - 4.0).max(40.0);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
+            ui.allocate_ui_with_layout(
+                vec2(lbl_w, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.label(RichText::new(label).font(label_font).color(MUTED));
+                },
+            );
+            draw_values(ui, val_w);
+        });
+    }
+}
+
+fn paint_portrait(
+    ui: &mut Ui,
+    tiles: &mut Vec<VisibleTile>,
+    screen: Vec2,
+    u: &FusedUnit,
+    side: f32,
+    art_alpha: f32,
+) -> Rect {
+    let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::empty());
+    paint_portrait_in_rect(ui, tiles, screen, u, rect, art_alpha);
+    rect
+}
+
+fn paint_portrait_in_rect(
+    ui: &mut Ui,
+    tiles: &mut Vec<VisibleTile>,
+    screen: Vec2,
+    u: &FusedUnit,
+    rect: Rect,
+    art_alpha: f32,
+) {
+    let clip = ui.clip_rect().intersect(rect);
+    if !clip.is_positive() {
+        return;
+    }
+    let painter = ui.painter().with_clip_rect(ui.clip_rect());
+    let s = rect.width().min(rect.height());
+    let center = rect.center();
+    let tier = fused_tier(u);
+    let ring_col = tier.map(tier_color32).unwrap_or_else(|| tier_color32(1));
+
+    // .disc (inset 5.8%, glowing tier ring + #090909 background)
+    let disc_r = s * 0.442;
+    let ring_w = (s * 0.021).max(1.7);
+    painter.circle_filled(center, disc_r, BG_ARENA);
+    painter.circle_stroke(center, disc_r, Stroke::new(ring_w * 2.8, with_alpha(ring_col, 0.16)));
+    painter.circle_stroke(center, disc_r, Stroke::new(ring_w * 1.7, with_alpha(ring_col, 0.32)));
+    painter.circle_stroke(center, disc_r, Stroke::new(ring_w, ring_col));
+
+    // Compose animated GPU shader tile per base hero in order (rendered on Layer 1 over disc,
+    // with shader cutouts protecting the 4 corner orbs).
+    let art_radius = s * 0.414;
+    for base in &u.bases {
+        tiles.push(VisibleTile {
+            hero_index: visual_index(base),
+            center: Vec2::new(center.x, center.y),
+            radius: art_radius,
+            clip,
+            occlude: None,
+            screen,
+            art_only: true,
+            overlay: true,
+            alpha: art_alpha,
+        });
+    }
+
+    // 4 corner orbs matching Arena-shop.html & shader orb cutout coordinates exactly
+    // Top-left: Level (Arabic)
+    paint_orb(
+        &painter,
+        pos2(rect.left() + s * 0.115, rect.top() + s * 0.105),
+        s * 0.105,
+        ORB_LVL,
+        &u.lvl.to_string(),
+        font_bold((s * 0.14).clamp(8.5, 22.0)),
+        Color32::WHITE,
+        false,
+    );
+
+    // Top-right: Tier (colored Roman numeral I-V in Merriweather)
+    if let Some(t) = tier {
+        let roman = tier_roman(t);
+        let font_k = match roman.len() {
+            1 => 0.14,
+            2 => 0.124,
+            _ => 0.108,
+        };
+        paint_orb(
+            &painter,
+            pos2(rect.left() + s * 0.875, rect.top() + s * 0.115),
+            s * 0.115,
+            ring_col,
+            roman,
+            font_merri((s * font_k).clamp(8.0, 21.0)),
+            tier_text_color(t),
+            false,
+        );
+    }
+
+    // Bottom-left: PWR (gold, bold, underlined)
+    paint_orb(
+        &painter,
+        pos2(rect.left() + s * 0.135, rect.top() + s * 0.865),
+        s * 0.135,
+        ORB_PWR,
+        &u.pwr.to_string(),
+        font_bold((s * 0.18).clamp(9.5, 26.0)),
+        ORB_PWR_TEXT,
+        true,
+    );
+
+    // Bottom-right: HP (red ring, bold white)
+    paint_orb(
+        &painter,
+        pos2(rect.left() + s * 0.865, rect.top() + s * 0.865),
+        s * 0.135,
+        ORB_HP,
+        &u.hp.to_string(),
+        font_bold((s * 0.18).clamp(9.5, 26.0)),
+        Color32::WHITE,
+        false,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_orb(
+    painter: &egui::Painter,
+    center: Pos2,
+    radius: f32,
+    ring_col: Color32,
+    text: &str,
+    font: FontId,
+    text_col: Color32,
+    underline: bool,
+) {
+    let border_w = (radius * 0.17).max(1.3);
+    painter.circle_stroke(
+        center,
+        radius + border_w * 0.4,
+        Stroke::new(border_w * 2.2, with_alpha(ring_col, 0.24)),
+    );
+    painter.circle_filled(center, radius, BG_ORB);
+    painter.circle_stroke(
+        center,
+        radius - border_w * 0.6,
+        Stroke::new(border_w * 1.4, with_alpha(ring_col, 0.26)),
+    );
+    painter.circle_stroke(center, radius, Stroke::new(border_w, ring_col));
+    let galley = painter.layout_no_wrap(text.to_owned(), font, text_col);
+    let text_pos = center - galley.size() * 0.5;
+    painter.galley(text_pos, galley.clone(), text_col);
+    if underline {
+        let y = text_pos.y + galley.size().y - 0.5;
+        let hw = galley.size().x * 0.48;
+        painter.line_segment(
+            [pos2(center.x - hw, y), pos2(center.x + hw, y)],
+            Stroke::new(1.0, text_col),
+        );
+    }
+}
+
+fn paint_dashed_rect(
+    painter: &egui::Painter,
+    rect: Rect,
+    width: f32,
+    color: Color32,
+    dash: f32,
+    gap: f32,
+) {
+    let stroke = Stroke::new(width, color);
+    let edges = [
+        (rect.left_top(), rect.right_top()),
+        (rect.right_top(), rect.right_bottom()),
+        (rect.right_bottom(), rect.left_bottom()),
+        (rect.left_bottom(), rect.left_top()),
+    ];
+    for (a, b) in edges {
+        let d = b - a;
+        let len = d.length();
+        if len <= 0.1 {
+            continue;
+        }
+        let dir = d / len;
+        let mut t = 0.0;
+        while t < len {
+            let end = (t + dash).min(len);
+            painter.line_segment([a + dir * t, a + dir * end], stroke);
+            t += dash + gap;
+        }
+    }
+}
+
+fn paint_drag_arrow(painter: &egui::Painter, from: Pos2, to: Pos2) {
+    let delta = to - from;
+    let len = delta.length();
+    if len < 4.0 {
+        return;
+    }
+    let dir = delta / len;
+    let perp = vec2(-dir.y, dir.x);
+    let stroke = Stroke::new(2.5, GOLD_ARROW);
+    painter.line_segment([from, to], stroke);
+    let head = 10.0;
+    let wing = 6.0;
+    let base = to - dir * head;
+    painter.line_segment([base + perp * wing, to], stroke);
+    painter.line_segment([base - perp * wing, to], stroke);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BtnStyle {
+    Default,
+    Active,
+    Flat,
+    Ice,
+    Fuse,
+    Danger,
+    Crown,
+}
+
+fn plain_job(text: &str, font: FontId, color: Color32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.append(text, 0.0, TextFormat::simple(font, color));
+    job
+}
+
+fn priced_job(prefix: &str, price: &str, size: f32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.append(prefix, 0.0, TextFormat::simple(font_type(size), INK));
+    job.append(price, 0.0, TextFormat::simple(font_bold(size), GOLD));
+    job
+}
+
+fn shop_btn(
+    ui: &mut Ui,
+    style: BtnStyle,
+    enabled: bool,
+    width: f32,
+    height: f32,
+    mut job: LayoutJob,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(
+        vec2(width, height),
+        if enabled { Sense::click() } else { Sense::hover() },
+    );
+    let hovered = enabled && resp.hovered();
+    if hovered {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    let alpha = if enabled { 1.0 } else { 0.42 };
+    let (fill, border, radius) = match style {
+        BtnStyle::Default => (
+            if hovered { BTN_HOVER_BG } else { BTN_BG },
+            if hovered { GOLD } else { BTN_BORDER },
+            6,
+        ),
+        BtnStyle::Active => (BTN_HOVER_BG, GOLD, 6),
+        BtnStyle::Flat => (
+            if hovered { BTN_HOVER_BG } else { Color32::TRANSPARENT },
+            if hovered { GOLD } else { LINE_TEAM },
+            16,
+        ),
+        BtnStyle::Ice => (
+            if hovered { BTN_HOVER_BG } else { BTN_ICE_BG },
+            if hovered { GOLD } else { BTN_ICE_BORDER },
+            16,
+        ),
+        BtnStyle::Fuse => (
+            if hovered { BTN_HOVER_BG } else { BTN_BG },
+            if hovered { GOLD } else { BTN_FUSE_BORDER },
+            6,
+        ),
+        BtnStyle::Danger => (
+            if hovered { BTN_HOVER_BG } else { BTN_BG },
+            if hovered { GOLD } else { BTN_BORDER },
+            6,
+        ),
+        BtnStyle::Crown => (
+            if hovered { BTN_HOVER_BG } else { Color32::TRANSPARENT },
+            if hovered { GOLD } else { LINE_TEAM },
+            16,
+        ),
+    };
+
+    if fill != Color32::TRANSPARENT {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(radius), with_alpha(fill, alpha));
+    }
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(radius),
+        Stroke::new(1.0, with_alpha(border, alpha)),
+        StrokeKind::Inside,
+    );
+
+    for sec in &mut job.sections {
+        if hovered && !matches!(style, BtnStyle::Danger) {
+            sec.format.color = GOLD;
+        }
+        if !enabled {
+            sec.format.color = with_alpha(sec.format.color, alpha);
+        }
+    }
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    let press_y = if enabled && resp.is_pointer_button_down_on() {
+        1.0
+    } else {
+        0.0
+    };
+    let pos = pos2(
+        rect.center().x - galley.size().x * 0.5,
+        rect.center().y - galley.size().y * 0.5 + press_y,
+    );
+    ui.painter()
+        .with_clip_rect(rect.shrink2(vec2(3.0, 1.0)))
+        .galley(pos, galley, INK);
+    resp
+}
+
+#[derive(Default)]
+struct ShopAction {
+    submit: Option<bool>,
+    exit: bool,
+    restart: bool,
+}
+
+impl ShopAction {
+    #[allow(clippy::too_many_arguments)]
+    fn desktop_rail(
+        &mut self,
+        ui: &mut Ui,
+        layout: LayoutMetrics,
+        selection: &mut Selection,
+        r: &Run,
+        height: u32,
+        last: Option<(Fight, ResultKind, u32)>,
+        interactive: bool,
+    ) {
+        let w = ui.available_width();
+        let floor = r.shop.floor;
+        let over = r.over();
+        let stat_lbl_sz = if layout.wide_desktop { 13.0 } else { 12.0 };
+        let stat_val_sz = if layout.wide_desktop { 15.5 } else { 14.0 };
+
+        ui.label(RichText::new("Info").font(font_bold(15.0)).color(INK));
+        ui.add_space(10.0);
+
+        // Info stats block
+        let lives_col = if r.lives >= 3 {
+            GOOD
+        } else if r.lives == 2 {
+            GOLD
+        } else {
+            DANGER
+        };
+        stat_row(
+            ui,
+            w,
+            "Gold",
+            &format!("{} G", r.shop.gold),
+            stat_lbl_sz,
+            18.0,
+            GOLD,
+        );
+        ui.add_space(6.0);
+        stat_row(
+            ui,
+            w,
+            "Lives",
+            &format!("{}/4", r.lives),
+            stat_lbl_sz,
+            stat_val_sz,
+            lives_col,
+        );
+        ui.add_space(6.0);
+        stat_row(
+            ui,
+            w,
+            "Floor",
+            &format!("{floor}/{height}"),
+            stat_lbl_sz,
+            stat_val_sz,
+            Color32::from_rgb(0xE3, 0xE3, 0xE3),
+        );
+        ui.add_space(6.0);
+        stat_row(
+            ui,
+            w,
+            "Streak",
+            &r.streak.to_string(),
+            stat_lbl_sz,
+            stat_val_sz,
+            Color32::from_rgb(0xE3, 0xE3, 0xE3),
+        );
+        if r.recoveries > 0 {
+            ui.add_space(6.0);
+            stat_row(
+                ui,
+                w,
+                "Recoveries",
+                &format!("+{}", r.recoveries),
+                stat_lbl_sz,
+                stat_val_sz,
+                GOOD,
+            );
+        }
+        ui.add_space(10.0);
+        rail_divider(ui, w);
+
+        // Game Over / Victory status OR Shop Odds
+        if over {
+            ui.add_space(10.0);
+            let won = last.is_some_and(|(_, o, _)| o == ResultKind::Win);
+            ui.label(
+                RichText::new(if won { "Victory" } else { "Game over" })
+                    .font(font_bold(16.0))
+                    .color(if won { GOOD } else { DANGER }),
+            );
+            if won && let Some((kind, _, _)) = last {
+                ui.add_space(3.0);
+                ui.label(
+                    RichText::new(format!(
+                        "Defending floor {}",
+                        if kind == Fight::Champion {
+                            floor + 1
+                        } else {
+                            floor
+                        }
+                    ))
+                    .font(font_type(12.0))
+                    .color(SUB),
+                );
+            }
+            ui.add_space(10.0);
+            rail_divider(ui, w);
+        } else {
+            ui.add_space(9.0);
+            ui.label(RichText::new("Shop odds").font(font_type(11.5)).color(SUB))
+                .on_hover_text(
+                    "Unrestricted offers. The first slot draws from houses on your team.",
+                );
+            ui.add_space(6.0);
+            let mut counts = [0u32; 5];
+            for (h, weight) in r.shop.eligible(false) {
+                counts[h.tier as usize - 1] += weight;
+            }
+            let total: u32 = counts.iter().sum();
+            let odds_sz = if layout.wide_desktop { 13.0 } else { 12.0 };
+            for (idx, &count) in counts.iter().enumerate() {
+                let tier = idx as u8 + 1;
+                let unlocked = count > 0 && total > 0;
+                ui.horizontal(|ui| {
+                    ui.set_width(w);
+                    ui.label(
+                        RichText::new(format!("Tier {}", tier_roman(tier)))
+                            .font(font_bold(odds_sz))
+                            .color(tier_text_color(tier)),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if unlocked {
+                            let pct = (100.0 * count as f32 / total as f32).round() as u32;
+                            ui.label(
+                                RichText::new(format!("{pct}%"))
+                                    .font(font_bold(odds_sz))
+                                    .color(INK),
+                            );
+                        } else {
+                            ui.label(
+                                RichText::new(format!("F{}", r.shop.economy.starts[idx]))
+                                    .font(font_type(odds_sz))
+                                    .color(MUTED),
+                            );
+                        }
+                    });
+                });
+                ui.add_space(3.0);
+            }
+            ui.add_space(9.0);
+            rail_divider(ui, w);
+        }
+
+        // Battle & navigation buttons
+        ui.add_space(12.0);
+        let btn_font = if layout.wide_desktop { 13.5 } else { 12.5 };
+        let choosing = matches!(
+            *selection,
+            Selection::StackOffer(_) | Selection::StackTeam(_) | Selection::Fuse(_)
+        );
+        if over {
+            let job = plain_job("New Run", font_bold(btn_font), GOLD);
+            if shop_btn(ui, BtnStyle::Fuse, interactive, w, 36.0, job).clicked() {
+                self.restart = true;
+            }
+        } else if !choosing {
+            let summit = floor == height;
+            let ready = interactive && !r.shop.team.is_empty();
+            let battle_lbl = if summit {
+                "Final Battle"
+            } else {
+                "Start Battle"
+            };
+            let b_job = plain_job(battle_lbl, font_bold(btn_font), INK);
+            if shop_btn(ui, BtnStyle::Default, ready, w, 36.0, b_job).clicked() {
+                self.submit = Some(false);
+            }
+            if !summit {
+                ui.add_space(8.0);
+                let boss_job = plain_job("Boss Battle", font_bold(btn_font), DANGER);
+                if shop_btn(ui, BtnStyle::Danger, ready, w, 36.0, boss_job)
+                    .on_hover_text("One fight ends the run. Win to claim this floor.")
+                    .clicked()
+                {
+                    self.submit = Some(true);
+                }
+            }
+        } else {
+            let cancel_job = plain_job("Cancel", font_bold(btn_font), DANGER);
+            if shop_btn(ui, BtnStyle::Danger, interactive, w, 36.0, cancel_job).clicked() {
+                *selection = Selection::None;
+            }
+        }
+
+        ui.add_space(12.0);
+        let crown_job = plain_job("Crown", font_bold(btn_font), GOLD_CROWN);
+        if shop_btn(ui, BtnStyle::Crown, interactive, w, 36.0, crown_job).clicked() {
+            *selection = Selection::Crown;
+        }
+        ui.add_space(7.0);
+        let sb_job = plain_job(
+            "Sandbox",
+            font_type(btn_font - 0.5),
+            Color32::from_rgb(0xAA, 0xAA, 0xAA),
+        );
+        if shop_btn(ui, BtnStyle::Flat, interactive, w, 32.0, sb_job).clicked() {
+            self.exit = true;
+        }
+
+        // Fine footer metadata
+        ui.add_space(18.0);
+        let fine_sz = if layout.wide_desktop { 12.5 } else { 11.0 };
+        ui.label(RichText::new("Normal").font(font_type(fine_sz)).color(FINE));
+        if let Some((kind, outcome, f)) = last {
+            let summary = match kind {
+                Fight::Climb => format!("Floor {f} · {outcome:?}"),
+                _ => format!("Floor {f} · {kind:?} · {outcome:?}"),
+            };
+            ui.label(RichText::new(summary).font(font_type(fine_sz)).color(FINE));
+        }
+        if r.shop.team.len() > 5 {
+            ui.add_space(3.0);
+            ui.label(
+                RichText::new("Only the first five fight.")
+                    .font(font_type(fine_sz))
+                    .color(GOLD),
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn phone_top_bar(
+        &mut self,
+        ui: &mut Ui,
+        layout: LayoutMetrics,
+        selection: &mut Selection,
+        r: &Run,
+        height: u32,
+        last: Option<(Fight, ResultKind, u32)>,
+        interactive: bool,
+    ) {
+        let w = ui.available_width();
+        let floor = r.shop.floor;
+        let over = r.over();
+        let lives_col = if r.lives >= 3 {
+            GOOD
+        } else if r.lives == 2 {
+            GOLD
+        } else {
+            DANGER
+        };
+
+        // Row 1: Compact horizontal stats strip
+        let mut items: Vec<LayoutJob> = Vec::with_capacity(5);
+        let mk = |lbl: &str, val: &str, col: Color32, val_sz: f32| {
+            let mut j = LayoutJob::default();
+            j.append(lbl, 0.0, TextFormat::simple(font_type(11.0), Color32::from_rgb(0xAA, 0xAA, 0xAA)));
+            j.append(val, 0.0, TextFormat::simple(font_bold(val_sz), col));
+            j
+        };
+        items.push(mk("Gold ", &format!("{} G", r.shop.gold), GOLD, 15.0));
+        items.push(mk("Lives ", &format!("{}/4", r.lives), lives_col, 12.0));
+        items.push(mk(
+            "Floor ",
+            &format!("{floor}/{height}"),
+            Color32::from_rgb(0xE3, 0xE3, 0xE3),
+            12.0,
+        ));
+        if !layout.narrow_phone {
+            items.push(mk(
+                "Streak ",
+                &r.streak.to_string(),
+                Color32::from_rgb(0xE3, 0xE3, 0xE3),
+                12.0,
+            ));
+        }
+        if r.recoveries > 0 {
+            items.push(mk("Rec ", &format!("+{}", r.recoveries), GOOD, 12.0));
+        }
+        let item_count = items.len();
+        let col_w = w / item_count as f32;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+            for (idx, job) in items.into_iter().enumerate() {
+                let align = if idx == 0 {
+                    egui::Layout::left_to_right(egui::Align::Center)
+                } else if idx + 1 == item_count {
+                    egui::Layout::right_to_left(egui::Align::Center)
+                } else {
+                    egui::Layout::centered_and_justified(egui::Direction::LeftToRight)
+                };
+                ui.allocate_ui_with_layout(vec2(col_w, 22.0), align, |ui| {
+                    ui.label(job);
+                });
+            }
+        });
+        ui.add_space(4.0);
+        rail_divider(ui, w);
+        ui.add_space(6.0);
+
+        if over {
+            let won = last.is_some_and(|(_, o, _)| o == ResultKind::Win);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(if won { "Victory" } else { "Game over" })
+                        .font(font_bold(14.0))
+                        .color(if won { GOOD } else { DANGER }),
+                );
+                if won && let Some((kind, _, _)) = last {
+                    ui.label(
+                        RichText::new(format!(
+                            "· Defending floor {}",
+                            if kind == Fight::Champion {
+                                floor + 1
+                            } else {
+                                floor
+                            }
+                        ))
+                        .font(font_type(11.5))
+                        .color(SUB),
+                    );
+                }
+            });
+            ui.add_space(5.0);
+        }
+
+        // Row 2: Compact action buttons
+        let gap = 5.0;
+        let btn_font = if layout.narrow_phone { 10.5 } else { 11.5 };
+        let btn_h = 32.0;
+        let summit = floor == height;
+        let choosing = matches!(
+            *selection,
+            Selection::StackOffer(_) | Selection::StackTeam(_) | Selection::Fuse(_)
+        );
+        let show_boss = !over && !choosing && !summit;
+        let count = if show_boss { 4 } else { 3 };
+        let sb_w = if layout.narrow_phone { 62.0 } else { 70.0 };
+        let main_count = count - 1;
+        let each_w = ((w - sb_w - gap * (count - 1) as f32) / main_count as f32).max(66.0);
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = vec2(gap, 0.0);
+            if over {
+                let job = plain_job("New Run", font_bold(btn_font), GOLD);
+                if shop_btn(ui, BtnStyle::Fuse, interactive, each_w, btn_h, job).clicked() {
+                    self.restart = true;
+                }
+            } else if !choosing {
+                let ready = interactive && !r.shop.team.is_empty();
+                let lbl = if summit { "Final Battle" } else { "Start Battle" };
+                let b_job = plain_job(lbl, font_bold(btn_font), INK);
+                if shop_btn(ui, BtnStyle::Default, ready, each_w, btn_h, b_job).clicked() {
+                    self.submit = Some(false);
+                }
+                if show_boss {
+                    let boss_job = plain_job("Boss Battle", font_bold(btn_font), DANGER);
+                    if shop_btn(ui, BtnStyle::Danger, ready, each_w, btn_h, boss_job).clicked() {
+                        self.submit = Some(true);
+                    }
+                }
+            } else {
+                let cancel_job = plain_job("Cancel", font_bold(btn_font), DANGER);
+                if shop_btn(ui, BtnStyle::Danger, interactive, each_w, btn_h, cancel_job).clicked()
+                {
+                    *selection = Selection::None;
+                }
+            }
+            let crown_job = plain_job("Crown", font_bold(btn_font), GOLD_CROWN);
+            if shop_btn(ui, BtnStyle::Crown, interactive, each_w, btn_h, crown_job).clicked() {
+                *selection = Selection::Crown;
+            }
+            let sb_job = plain_job(
+                "Sandbox",
+                font_type(btn_font),
+                Color32::from_rgb(0xAA, 0xAA, 0xAA),
+            );
+            if shop_btn(ui, BtnStyle::Flat, interactive, sb_w, btn_h, sb_job).clicked() {
+                self.exit = true;
+            }
+        });
+    }
+}
+
+fn stat_row(
+    ui: &mut Ui,
+    w: f32,
+    label: &str,
+    value: &str,
+    lbl_sz: f32,
+    val_sz: f32,
+    val_col: Color32,
+) {
+    ui.horizontal(|ui| {
+        ui.set_width(w);
+        ui.label(
+            RichText::new(label)
+                .font(font_type(lbl_sz))
+                .color(Color32::from_rgb(0xAA, 0xAA, 0xAA)),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new(value).font(font_bold(val_sz)).color(val_col));
+        });
+    });
+}
+
+fn rail_divider(ui: &mut Ui, w: f32) {
+    let y = ui.cursor().min.y;
+    let x = ui.min_rect().left();
+    ui.painter()
+        .line_segment([pos2(x, y), pos2(x + w, y)], Stroke::new(1.0, LINE_OUTER));
 }
 
 enum EndAction {
@@ -269,11 +4054,13 @@ fn end_panel(
             ui.add_space(13.);
             ui.columns(2, |cols| {
                 let size = vec2(cols[0].available_width(), 44.);
-                if cols[0].add_sized(size, Button::new("Replay")).clicked() {
+                if cols[0].add_sized(size, egui::Button::new("Replay")).clicked() {
                     action = Some(EndAction::Replay);
                 }
-                let finish =
-                    Button::new(RichText::new("Finish").strong().color(Color32::BLACK)).fill(MINT);
+                let finish = egui::Button::new(
+                    RichText::new("Finish").strong().color(Color32::BLACK),
+                )
+                .fill(MINT);
                 if cols[1].add_sized(size, finish).clicked() {
                     action = Some(EndAction::Finish);
                 }
@@ -287,418 +4074,416 @@ fn end_panel(
     action
 }
 
-fn row(ui: &mut Ui, id: &str, n: usize, mut render: impl FnMut(usize, &mut Ui)) {
-    let gap = 8.;
-    let available = ui.available_width();
-    let w = ((available + gap) / n as f32 - gap).clamp(112., 210.);
-    let inset = ((available - (w + gap) * n as f32 + gap) * 0.5).max(0.);
-    ScrollArea::horizontal()
-        .id_salt(id)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                ui.add_space(inset);
-                for i in 0..n {
-                    ui.allocate_ui_with_layout(
-                        vec2(w, 0.),
-                        egui::Layout::top_down(egui::Align::Center),
-                        |ui| {
-                            ui.set_width(w);
-                            render(i, ui);
-                        },
-                    );
-                }
-            });
-        });
-}
-
-fn card(ui: &mut Ui, tiles: &mut Vec<VisibleTile>, u: &FusedUnit, owned: bool) -> egui::Response {
-    let base = u.primary_base();
-    let w = ui.available_width();
-    let h = (w * 0.68).min(108.);
-    let (rect, response) = ui.allocate_exact_size(vec2(w, h), egui::Sense::click_and_drag());
-    let screen = ui.ctx().content_rect().size();
-    let center = Vec2::new(rect.center().x, rect.center().y - 3.);
-    let radius = h * 0.36;
-    if ui.is_rect_visible(rect) {
-        tiles.push(VisibleTile {
-            hero_index: visual_index(base),
-            center,
-            radius,
-            clip: ui.clip_rect().intersect(rect),
-            screen: Vec2::new(screen.x, screen.y),
-        });
-        paint_stats(
-            ui.painter(),
-            UnitPose::still(center, radius),
-            u.pwr.into(),
-            u.hp.into(),
-            false,
-            1.,
-            1.,
-            1.,
-            None,
-        );
-    }
-    ui.add(egui::Label::new(RichText::new(u.name()).strong()).truncate())
-        .on_hover_text(u.name());
-    if base != "Ghost" {
-        let h = hero(base);
-        ui.small(if owned {
-            format!("Lv {} · XP {}/{}", u.lvl, u.xp, u.lvl)
-        } else {
-            format!("T{} · {}", h.tier, h.house)
-        });
-    }
-    ui.add(egui::Label::new(ability(u)).wrap());
-    response.on_hover_text(ability_with_mappings(u))
-}
-
-fn offers(ui: &mut Ui, tiles: &mut Vec<VisibleTile>, shop: &mut Shop, selection: &mut Selection) {
-    let cost = shop.reroll_price();
-    let price = if shop.opening() {
-        "0 G (∞)".into()
-    } else if cost == 0 {
-        format!("0 G ({})", shop.free)
-    } else {
-        "1 G".into()
-    };
-    ui.vertical_centered(|ui| {
-        if ui
-            .add_enabled(
-                *selection == Selection::None && shop.gold >= cost,
-                Button::new(format!("Reroll  −{price}")).min_size(vec2(165., 32.)),
-            )
-            .clicked()
-        {
-            shop.reroll();
-        }
-    });
-    row(ui, "offers", shop.offers.len(), |i, ui| {
-        let Some(o) = &shop.offers[i] else {
-            ui.weak("Sold");
-            return;
-        };
-        card(ui, tiles, &o.hero.to_fused(), false);
-        if *selection == Selection::StackOffer(i) {
-            if ui.button("Cancel").clicked() {
-                *selection = Selection::None
-            }
-        } else if *selection == Selection::None {
-            let cost = shop.economy.price(o.hero.tier);
-            let stack = shop.team.iter().any(|u| matches(u, o.hero));
-            let frozen = o.frozen;
-            if ui
-                .add_enabled(shop.gold >= cost, Button::new(format!("Buy  −{cost} G")))
-                .clicked()
-            {
-                shop.buy(i, None);
-                return;
-            }
-            if ui
-                .button(if frozen { "Unfreeze" } else { "Freeze" })
-                .clicked()
-            {
-                shop.freeze(i)
-            }
-            if stack
-                && ui
-                    .add_enabled(
-                        shop.gold >= cost - 1,
-                        Button::new(format!("Stack  −{} G", cost - 1)),
-                    )
-                    .clicked()
-            {
-                *selection = Selection::StackOffer(i)
-            }
-        }
-        if i == 0 && !shop.team.is_empty() {
-            ui.small("Family slot")
-                .on_hover_text("New offers here come from your team's houses.");
-        }
-    });
-    ui.add_space(12.);
-    ui.separator();
-}
-fn team(
-    ui: &mut Ui,
-    tiles: &mut Vec<VisibleTile>,
-    shop: &mut Shop,
-    selection: &mut Selection,
-    over: bool,
-) {
-    ui.horizontal(|ui| {
-        ui.heading("Team");
-        ui.label(match selection {
-            Selection::StackOffer(_) | Selection::StackTeam(_) => "Choose a stack target",
-            Selection::Fuse(_) => "Choose a fusion partner",
-            _ if over => "Final lineup",
-            _ => "Front first · Drag to reorder",
-        });
-    });
-    let mut swap = None;
-    let mut remove = None;
-    let mut stack = None;
-    row(ui, "team", shop.team.len().max(5), |i, ui| {
-        let Some(u) = shop.team.get(i) else {
-            ui.weak(format!("— {} —", i + 1));
-            return;
-        };
-        let response = card(ui, tiles, u, true);
-        if over {
-            return;
-        }
-        if *selection == Selection::None {
-            response.dnd_set_drag_payload(i);
-            if let Some(from) = response.dnd_release_payload::<usize>() {
-                swap = Some((*from, i))
-            }
-            ui.horizontal(|ui| {
-                if ui.add_enabled(i > 0, Button::new("◀")).clicked() {
-                    swap = Some((i, i - 1))
-                }
-                if ui
-                    .add_enabled(i + 1 < shop.team.len(), Button::new("▶"))
-                    .clicked()
-                {
-                    swap = Some((i, i + 1))
-                }
-            });
-            if ui
-                .button(format!("Sell  +{} G", shop.sell_price(i)))
-                .clicked()
-            {
-                remove = Some(i)
-            }
-            if (0..shop.team.len()).any(|j| shop.can_stack(i, j)) && ui.button("Stack").clicked() {
-                *selection = Selection::StackTeam(i)
-            }
-            if shop
-                .team
-                .iter()
-                .enumerate()
-                .any(|(j, b)| j != i && FusedUnit::can_fuse(u, b))
-                && ui.button("Fuse").clicked()
-            {
-                *selection = Selection::Fuse(i)
-            }
-        } else {
-            match *selection {
-                Selection::StackOffer(j) if matches(u, shop.offers[j].as_ref().unwrap().hero) => {
-                    if ui.button("Stack").clicked() {
-                        stack = Some((true, j, i))
-                    }
-                }
-                Selection::StackTeam(j) if shop.can_stack(j, i) => {
-                    if ui.button("Stack").clicked() {
-                        stack = Some((false, j, i))
-                    }
-                }
-                Selection::Fuse(j) if j != i && FusedUnit::can_fuse(&shop.team[j], u) => {
-                    if ui.button("Choose").clicked() {
-                        *selection = Selection::Fusion(j, i, [-1, 1, 0])
-                    }
-                }
-                Selection::Fuse(j) | Selection::StackTeam(j) if j == i => {
-                    if ui.button("Cancel").clicked() {
-                        *selection = Selection::None
-                    }
-                }
-                _ => (),
-            }
-        }
-    });
-    if let Some((from, to)) = swap {
-        shop.reorder(from, to)
-    }
-    if let Some(i) = remove {
-        shop.sell(i)
-    }
-    if let Some((offer, j, i)) = stack {
-        if offer {
-            shop.buy(j, Some(i));
-        } else {
-            shop.stack(j, i);
-        }
-        *selection = Selection::None;
-    }
-}
-
-fn fusion_dialog(
-    ui: &mut Ui,
-    tiles: &mut Vec<VisibleTile>,
-    shop: &mut Shop,
-    selection: &mut Selection,
-    a: usize,
-    b: usize,
-    picks: [i8; 3],
-) {
-    ui.horizontal(|ui| {
-        ui.heading("Fusion");
-        if ui.button("Swap").clicked() {
-            *selection = Selection::Fusion(b, a, [-1, 1, 0])
-        }
-        if ui.button("Cancel").clicked() {
-            *selection = Selection::None
-        }
-    });
-    let choice = FusionChoice::from_i8(picks[0], picks[1], picks[2]).unwrap();
-    let left = &shop.team[a];
-    let right = &shop.team[b];
-    let result = FusedUnit::fuse_checked(left, right, choice).unwrap();
-    row(ui, "fusion", 3, |i, ui| {
-        ui.strong(["Left", "Result", "Right"][i]);
-        card(ui, tiles, [left, &result, right][i], true);
-        let source = i as i8 - 1;
-        for (axis, name) in ["Trigger", "Target", "Effect"].iter().enumerate() {
-            if ui.selectable_label(picks[axis] == source, *name).clicked() {
-                let mut next = picks;
-                next.swap(axis, picks.iter().position(|&p| p == source).unwrap());
-                *selection = Selection::Fusion(a, b, next);
-            }
-        }
-    });
-    ui.separator();
-    ui.label(ability_with_mappings(&result));
-    if ui.button("Confirm fusion").clicked() {
-        shop.fuse(a, b, choice).unwrap();
-        *selection = Selection::None;
-    }
-}
-
-#[derive(Default)]
-struct ShopAction {
-    submit: Option<bool>,
-    exit: bool,
-    restart: bool,
-}
-impl ShopAction {
-    fn sidebar(
-        &mut self,
-        ui: &mut Ui,
-        compact: bool,
-        selection: &mut Selection,
-        r: &Run,
-        height: u32,
-        last: Option<(Fight, ResultKind, u32)>,
-    ) {
-        let floor = r.shop.floor;
-        let over = r.over();
-        let stats = |ui: &mut Ui| {
-            ui.colored_label(
-                GOLD,
-                RichText::new(format!("{} G", r.shop.gold))
-                    .strong()
-                    .size(19.),
-            );
-            ui.strong(format!("Lives {}/4", r.lives));
-            ui.strong(format!("Floor {floor}/{}", height));
-            ui.label(format!("Streak {}", r.streak));
-        };
-        if compact {
-            ui.horizontal_wrapped(stats);
-        } else {
-            stats(ui);
-            ui.add_space(12.);
-        }
-        if let Some((kind, outcome, f)) = last {
-            ui.label(format!("Floor {f} · {kind:?} · {outcome:?}"));
-        }
-        if over {
-            let won = last.is_some_and(|(_, o, _)| o == ResultKind::Win);
-            ui.heading(if won { "Victory" } else { "Game over" });
-            if won {
-                ui.label(format!(
-                    "Defending floor {}",
-                    if last.unwrap().0 == Fight::Champion {
-                        floor + 1
-                    } else {
-                        floor
-                    }
-                ));
-            }
-        } else {
-            if r.recoveries > 0 {
-                ui.label(format!("Life recoveries · {}", r.recoveries));
-            }
-            let mut counts = [0; 5];
-            for (h, w) in r.shop.eligible(false) {
-                counts[h.tier as usize - 1] += w;
-            }
-            let total = counts.iter().sum::<u32>() as f32;
-            let odds = counts
-                .iter()
-                .enumerate()
-                .map(|(i, &n)| format!("T{} {:.0}%", i + 1, 100. * n as f32 / total))
-                .collect::<Vec<_>>();
-            ui.small(odds.join(if compact { "   " } else { "\n" }))
-                .on_hover_text(
-                    "Unrestricted offers. The first slot draws from houses on your team.",
-                );
-            if r.shop.team.len() > 5 {
-                ui.colored_label(GOLD, "Only the first five fight.");
-            }
-        }
-        let mut buttons = |ui: &mut Ui| {
-            if over {
-                self.restart = ui.button("New Run").clicked();
-            } else if *selection == Selection::None {
-                let summit = floor == height;
-                let ready = !r.shop.team.is_empty();
-                if ui
-                    .add_enabled(
-                        ready,
-                        Button::new(
-                            RichText::new(if summit {
-                                "Final Battle"
-                            } else {
-                                "Start Battle"
-                            })
-                            .color(MINT),
-                        ),
-                    )
-                    .clicked()
-                {
-                    self.submit = Some(false)
-                }
-                if !summit
-                    && ui
-                        .add_enabled(ready, Button::new("Boss Battle"))
-                        .on_hover_text("One fight ends the run. Win to claim this floor.")
-                        .clicked()
-                {
-                    self.submit = Some(true)
-                }
-            } else if ui.button("Cancel").clicked() {
-                *selection = Selection::None
-            }
-            if ui.button("Crown").clicked() {
-                *selection = Selection::Crown
-            }
-            self.exit = ui.button("Sandbox").clicked();
-        };
-        if compact {
-            ui.horizontal_wrapped(buttons);
-        } else {
-            ui.add_space(14.);
-            ui.vertical_centered_justified(&mut buttons);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Shape};
+    use arena::tier_one::hero;
+    use egui::{Event, Modifiers, PointerButton, Shape};
+
+    fn collect_texts(out: &egui::FullOutput) -> Vec<(String, Pos2)> {
+        out.shapes
+            .iter()
+            .filter_map(|s| {
+                if let Shape::Text(t) = &s.shape {
+                    Some((
+                        t.galley.text().to_owned(),
+                        t.visual_bounding_rect().center(),
+                    ))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_frame(
+        ctx: &egui::Context,
+        session: &mut Session,
+        lab: &mut Lab,
+        duel: &mut Duel,
+        lineup: &mut Lineup,
+        tuning: &mut StrikeTuning,
+        audio: &mut AudioEngine,
+        size: egui::Vec2,
+        events: Vec<Event>,
+    ) -> Vec<(String, Pos2)> {
+        let screen = Rect::from_min_size(Pos2::ZERO, size);
+        lab.gallery_state.visible_tiles.clear();
+        duel.advance(1000., tuning, lineup.0);
+        let out = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                session.ui(ctx, lab, duel, lineup, tuning, audio);
+            },
+        );
+        collect_texts(&out)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn click_label(
+        ctx: &egui::Context,
+        session: &mut Session,
+        lab: &mut Lab,
+        duel: &mut Duel,
+        lineup: &mut Lineup,
+        tuning: &mut StrikeTuning,
+        audio: &mut AudioEngine,
+        size: egui::Vec2,
+        label: &str,
+    ) -> Vec<(String, Pos2)> {
+        run_frame(ctx, session, lab, duel, lineup, tuning, audio, size, vec![]);
+        let visible = run_frame(ctx, session, lab, duel, lineup, tuning, audio, size, vec![]);
+        let pos = visible
+            .iter()
+            .rfind(|(t, p)| {
+                (t == label || (label == "Buy" && t.starts_with("Buy ")))
+                    && p.x > 0.0
+                    && p.x < size.x
+                    && p.y > 0.0
+                    && p.y < size.y
+            })
+            .unwrap_or_else(|| panic!("missing visible {label:?} in {visible:?}"))
+            .1;
+        for pressed in [true, false] {
+            run_frame(
+                ctx,
+                session,
+                lab,
+                duel,
+                lineup,
+                tuning,
+                audio,
+                size,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        run_frame(ctx, session, lab, duel, lineup, tuning, audio, size, vec![]);
+        run_frame(ctx, session, lab, duel, lineup, tuning, audio, size, vec![])
+    }
+
+    #[test]
+    fn fused_names_and_tier_display_follow_2024_and_approved_rules() {
+        let mut a = hero("Fighter").to_fused();
+        let mut b = hero("Prepper").to_fused();
+        a.add_xp(1);
+        b.add_xp(1);
+        let fp = FusedUnit::fuse_checked(&a, &b, FusionChoice::from_i8(-1, 1, 0).unwrap()).unwrap();
+        assert_eq!(fused_name_plain(&fp), "Figppe");
+        assert_eq!(fused_tier(&fp), Some(1));
+
+        let mut s = hero("Spore").to_fused();
+        s.add_xp(1);
+        let fs = FusedUnit::fuse_checked(&a, &s, FusionChoice::from_i8(-1, 1, 0).unwrap()).unwrap();
+        assert_eq!(fused_name_plain(&fs), "Figore");
+        assert_eq!(fused_tier(&fs), Some(2));
+
+        let mut c = hero("Folla").to_fused();
+        c.add_xp(1);
+        let fc = FusedUnit::fuse_checked(&a, &c, FusionChoice::from_i8(-1, 1, 0).unwrap()).unwrap();
+        assert_eq!(fused_tier(&fc), Some(5));
+        assert_eq!(tier_roman(1), "I");
+        assert_eq!(tier_roman(5), "V");
+        assert_eq!(tier_color32(2), Color32::from_rgb(0x64, 0xDD, 0x17));
+        assert_eq!(base_tier_and_house("Fighter").1, "Warriors");
+    }
+
+    #[test]
+    fn all_scenarios_and_touch_reorder_work_across_viewports() {
+        let ctx = egui::Context::default();
+        let mut session = Session::default();
+        let mut lab = Lab::default();
+        let mut audio = AudioEngine::default();
+        let mut duel = Duel::default();
+        let mut lineup = Lineup::default();
+        let mut tuning = StrikeTuning {
+            muted: true,
+            ..Default::default()
+        };
+        session.enter(&mut duel, &mut lineup, &mut tuning);
+
+        for scenario in [
+            "opening",
+            "mid_run",
+            "six_offers",
+            "overflow",
+            "mixed_fusion",
+            "long_repeated",
+            "inspect_fused",
+            "crown",
+        ] {
+            session.load_test_scenario(scenario);
+            let dbg = session.debug_state();
+            assert_eq!(dbg["in_shop"], true);
+            for size in [vec2(1280.0, 820.0), vec2(390.0, 844.0), vec2(360.0, 780.0)] {
+                let texts = run_frame(
+                    &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+                    size, vec![],
+                );
+                assert!(!texts.is_empty(), "scenario {scenario} empty at {size:?}");
+            }
+        }
+
+        // Touch reorder inside Inspect modal (Slot 0 -> Slot 1 via "← Back", then back to Slot 0 via "Front →")
+        session.load_test_scenario("inspect_fused");
+        let phone = vec2(390.0, 844.0);
+        let first_before = fused_name_plain(&session.run.as_ref().unwrap().shop.team[0]);
+        let after_back = click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio, phone,
+            "← Back",
+        );
+        assert_eq!(
+            fused_name_plain(&session.run.as_ref().unwrap().shop.team[1]),
+            first_before,
+            "selection={:?}, after_back_len={}",
+            session.selection,
+            after_back.len()
+        );
+        assert_eq!(session.selection, Selection::Inspect(InspectTarget::Team(1)));
+        click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio, phone,
+            "Front →",
+        );
+        assert_eq!(
+            fused_name_plain(&session.run.as_ref().unwrap().shop.team[0]),
+            first_before
+        );
+        assert_eq!(session.selection, Selection::Inspect(InspectTarget::Team(0)));
+    }
+
+    #[test]
+    fn hover_peek_drag_reorder_and_freeze_through_reroll_work() {
+        let ctx = egui::Context::default();
+        let mut session = Session::default();
+        let mut lab = Lab::default();
+        let mut audio = AudioEngine::default();
+        let mut duel = Duel::default();
+        let mut lineup = Lineup::default();
+        let mut tuning = StrikeTuning {
+            muted: true,
+            ..Default::default()
+        };
+        session.enter(&mut duel, &mut lineup, &mut tuning);
+        session.load_test_scenario("mid_run");
+        let desktop = vec2(1280.0, 820.0);
+
+        let run_at = |session: &mut Session,
+                      lab: &mut Lab,
+                      duel: &mut Duel,
+                      lineup: &mut Lineup,
+                      tuning: &mut StrikeTuning,
+                      audio: &mut AudioEngine,
+                      time: f64,
+                      events: Vec<Event>| {
+            let screen = Rect::from_min_size(Pos2::ZERO, desktop);
+            lab.gallery_state.visible_tiles.clear();
+            let out = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    session.ui(ctx, lab, duel, lineup, tuning, audio);
+                },
+            );
+            collect_texts(&out)
+        };
+
+        // Prime fonts and layout
+        run_at(&mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio, 0.1, vec![]);
+        let frame = run_at(&mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio, 0.2, vec![]);
+
+        // Hover over Offer 0 ("Spore" at top-right of shop offers)
+        let spore_pos = frame
+            .iter()
+            .find(|(t, p)| t == "Spore" && p.y < 200.0)
+            .expect("Spore offer title")
+            .1;
+        let before_delay = run_at(
+            &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio, 1.0,
+            vec![Event::PointerMoved(spore_pos)],
+        );
+        assert!(
+            !before_delay.iter().any(|(t, _)| t.contains("Treant with Thorns")),
+            "peek should wait 380ms before appearing"
+        );
+        let _ = run_at(
+            &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio, 1.5,
+            vec![Event::PointerMoved(spore_pos)],
+        );
+        let after_delay = run_at(
+            &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio, 1.55,
+            vec![Event::PointerMoved(spore_pos)],
+        );
+        assert!(
+            after_delay.iter().any(|(t, _)| t.contains("Treant with Thorns")),
+            "hover peek missing! hover={:?} spore_pos={spore_pos:?} after_delay_tail={:?}",
+            session.hover.map(|h| (h.target, h.since)),
+            &after_delay[after_delay.len().saturating_sub(15)..]
+        );
+        assert!(
+            lab.gallery_state.visible_tiles.iter().any(|t| t.occlude.is_some()),
+            "hover peek should occlude background GPU portraits behind it"
+        );
+
+        // Move pointer away and verify drag-to-reorder from Team slot 0 (Fighter) to slot 2 (Cursed)
+        let team_frame = run_at(
+            &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio, 2.0,
+            vec![Event::PointerMoved(pos2(5.0, 5.0))],
+        );
+        let fighter_y = team_frame
+            .iter()
+            .find(|(t, p)| t == "Fighter" && p.y > 500.0)
+            .expect("Fighter team name")
+            .1;
+        let cursed_y = team_frame
+            .iter()
+            .find(|(t, p)| t == "Cursed" && p.y > 500.0)
+            .expect("Cursed team name")
+            .1;
+        let from_slot = pos2(fighter_y.x, fighter_y.y - 75.0);
+        let to_slot = pos2(cursed_y.x, cursed_y.y - 75.0);
+
+        run_at(
+            &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio, 2.1,
+            vec![
+                Event::PointerMoved(from_slot),
+                Event::PointerButton {
+                    pos: from_slot,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+        run_at(
+            &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio, 2.2,
+            vec![Event::PointerMoved(to_slot)],
+        );
+        run_at(
+            &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio, 2.3,
+            vec![
+                Event::PointerMoved(to_slot),
+                Event::PointerButton {
+                    pos: to_slot,
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+        let names: Vec<String> = session
+            .run
+            .as_ref()
+            .unwrap()
+            .shop
+            .team
+            .iter()
+            .map(fused_name_plain)
+            .collect();
+        assert_eq!(names, vec!["Prepper", "Cursed", "Fighter", "Spore"]);
+
+        // Freeze through reroll: Pleader (offer 2) is frozen in mid_run; clicking Reroll keeps Pleader frozen.
+        let frozen_before = session.run.as_ref().unwrap().shop.offers[2]
+            .as_ref()
+            .unwrap()
+            .hero
+            .name
+            .clone();
+        assert!(session.run.as_ref().unwrap().shop.offers[2].as_ref().unwrap().frozen);
+        click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+            desktop, "Reroll (2 free)",
+        );
+        let shop = &session.run.as_ref().unwrap().shop;
+        assert_eq!(shop.free, 1);
+        assert!(shop.offers[2].as_ref().unwrap().frozen);
+        assert_eq!(shop.offers[2].as_ref().unwrap().hero.name, frozen_before);
+    }
+
+    #[test]
+    fn single_offer_stack_shortcut_and_multi_recipient_choice() {
+        let ctx = egui::Context::default();
+        let mut session = Session::default();
+        let mut lab = Lab::default();
+        let mut audio = AudioEngine::default();
+        let mut duel = Duel::default();
+        let mut lineup = Lineup::default();
+        let mut tuning = StrikeTuning {
+            muted: true,
+            ..Default::default()
+        };
+        session.enter(&mut duel, &mut lineup, &mut tuning);
+        let size = vec2(1180.0, 760.0);
+
+        // Single Fighter on team + Fighter in offer -> Stack 2g stacks immediately without selection
+        {
+            let shop = &mut session.run.as_mut().unwrap().shop;
+            shop.gold = 5;
+            shop.team = vec![hero("Fighter").to_fused()];
+            shop.offers = vec![
+                Some(arena::shop::Offer {
+                    hero: hero("Fighter"),
+                    frozen: false,
+                }),
+                Some(arena::shop::Offer {
+                    hero: hero("Cursed"),
+                    frozen: false,
+                }),
+                Some(arena::shop::Offer {
+                    hero: hero("Syren"),
+                    frozen: false,
+                }),
+            ];
+        }
+        click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio, size,
+            "Stack 2g",
+        );
+        let shop = &session.run.as_ref().unwrap().shop;
+        assert_eq!(session.selection, Selection::None);
+        assert_eq!(shop.team[0].lvl, 2);
+        assert_eq!(shop.gold, 3);
+
+        // Two Fighters on team + Fighter in offer -> Stack 2g enters StackOffer selection
+        {
+            let shop = &mut session.run.as_mut().unwrap().shop;
+            shop.gold = 5;
+            shop.team = vec![hero("Fighter").to_fused(), hero("Fighter").to_fused()];
+            shop.offers[0] = Some(arena::shop::Offer {
+                hero: hero("Fighter"),
+                frozen: false,
+            });
+        }
+        click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio, size,
+            "Stack 2g",
+        );
+        assert_eq!(session.selection, Selection::StackOffer(0));
+    }
+
     #[test]
     fn run_walk() {
-        walk(false)
+        walk(false);
     }
 
     #[test]
     fn fusion_walk() {
-        walk(true)
+        walk(true);
     }
 
     #[test]
@@ -768,6 +4553,9 @@ mod tests {
             ..Default::default()
         };
         session.enter(&mut duel, &mut lineup, &mut tuning);
+        let desktop = vec2(1180.0, 760.0);
+        let phone = vec2(390.0, 844.0);
+
         if fusion {
             let shop = &mut session.run.as_mut().unwrap().shop;
             for name in ["Syren", "Cursed"] {
@@ -775,127 +4563,149 @@ mod tests {
                 u.add_xp(1);
                 shop.team.push(u);
             }
-        }
-        let mut step = |events: Vec<Event>, phone: bool| {
-            let size = if phone {
-                vec2(390., 844.)
-            } else {
-                vec2(960., 680.)
-            };
-            let screen = Rect::from_min_size(Pos2::ZERO, size);
-            lab.gallery_state.visible_tiles.clear();
-            duel.advance(1000., &tuning, lineup.0);
-            let out = ctx.run(
-                egui::RawInput {
-                    screen_rect: Some(screen),
-                    events,
-                    ..Default::default()
-                },
-                |ctx| {
-                    session.ui(
-                        ctx,
-                        &mut lab,
-                        &mut duel,
-                        &mut lineup,
-                        &mut tuning,
-                        &mut audio,
-                    );
-                },
+            click_label(
+                &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+                desktop, "Fuse",
             );
-            out.shapes
-                .into_iter()
-                .filter_map(|s| {
-                    if let Shape::Text(t) = s.shape {
-                        Some((
-                            t.galley.text().to_owned(),
-                            t.visual_bounding_rect().center(),
-                        ))
-                    } else {
-                        None
-                    }
-                })
-                .collect::<Vec<_>>()
-        };
-        let mut click = |label: &str, phone: bool| {
-            step(vec![], phone);
-            let visible = step(vec![], phone);
-            let pos = visible
-                .iter()
-                .find(|(t, _)| t == label || (label == "Buy" && t.starts_with(label)))
-                .unwrap_or_else(|| panic!("missing {label} in {visible:?}"))
-                .1;
-            assert!(pos.x > 0. && pos.x < if phone { 390. } else { 960. });
-            for pressed in [true, false] {
-                step(
-                    vec![
-                        Event::PointerMoved(pos),
-                        Event::PointerButton {
-                            pos,
-                            button: PointerButton::Primary,
-                            pressed,
-                            modifiers: Modifiers::NONE,
-                        },
-                    ],
-                    phone,
-                );
-            }
-            step(vec![], phone);
-            step(vec![], phone)
-        };
-        if fusion {
-            click("Fuse", false);
-            click("Choose", false);
-            click("Swap", true);
-            click("Target", true);
-            click("Cancel", true);
-            click("Fuse", true);
-            let draft = click("Choose", true);
-            assert!(draft.iter().any(|(t, _)| t.contains("->")));
-            let accepted = click("Confirm fusion", true);
-            assert!(accepted.iter().any(|(t, _)| t == "Syren+Cursed"));
+            click_label(
+                &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+                desktop, "Choose",
+            );
+            click_label(
+                &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+                phone, "Swap",
+            );
+            click_label(
+                &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+                phone, "Target",
+            );
+            click_label(
+                &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+                phone, "Cancel",
+            );
+            click_label(
+                &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+                phone, "Fuse",
+            );
+            let draft = click_label(
+                &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+                phone, "Choose",
+            );
+            assert!(draft.iter().any(|(t, _)| t.contains('→')));
+            let accepted = click_label(
+                &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+                phone, "Accept",
+            );
+            assert!(
+                accepted.iter().any(|(t, _)| t == "Sysed" || t == "Curren"),
+                "sel={:?} team={:?} accepted={accepted:?}",
+                session.selection,
+                session.run.as_ref().unwrap().shop.team.iter().map(fused_name_plain).collect::<Vec<_>>()
+            );
+            // Phone shows 2 visible offers + 2 composed shader tiles for the fused unit (= 4).
+            assert_eq!(lab.gallery_state.visible_tiles.len(), 2 + 2);
+            run_frame(
+                &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+                desktop, vec![],
+            );
+            // Desktop shows all 3 offers + 2 composed shader tiles for the fused unit (= 5).
+            assert_eq!(lab.gallery_state.visible_tiles.len(), 3 + 2);
             let shop = &session.run.as_ref().unwrap().shop;
             assert_eq!(shop.team.len(), 1);
             assert_eq!(shop.gold, 5);
             return;
         }
-        let opening = click("Freeze", false);
-        let centers: Vec<_> = opening
+
+        let opening = click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+            desktop, "Freeze",
+        );
+        let buy_centers: Vec<_> = opening
             .iter()
-            .filter(|(t, _)| t.starts_with("Buy"))
+            .filter(|(t, _)| t.starts_with("Buy "))
             .map(|(_, pos)| pos.x)
             .collect();
-        assert_eq!(centers.len(), 3);
-        assert!(centers.windows(2).all(|x| x[1] - x[0] > 180.));
-        assert!(centers[2] < 700.);
+        assert_eq!(buy_centers.len(), 3);
         assert!(opening.iter().any(|(t, _)| t == "Unfreeze"));
         assert!(!opening.iter().any(|(t, _)| t.contains("Ghost")));
-        let crown = click("Crown", true);
+        assert!(opening.iter().any(|(t, _)| t == "Tier I"));
+        assert!(opening.iter().any(|(t, _)| t == "Sandbox"));
+
+        // Crown reveals the 3 starter Ghosts on floor 3, and Back returns cleanly.
+        let crown = click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio, phone,
+            "Crown",
+        );
         assert_eq!(crown.iter().filter(|(t, _)| t == "Ghost").count(), 3);
-        click("Back", true);
-        let bought = click("Buy", true);
-        assert!(bought.iter().any(|(t, _)| t == "2 G"));
-        let battle = click("Start Battle", false);
+        click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio, phone,
+            "Back",
+        );
+
+        // Buy on phone, verify Family Slot + Front -> and gold drop from 5 G to 2 G.
+        let bought = click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio, phone,
+            "Buy",
+        );
+        assert!(bought.iter().any(|(t, _)| t.contains("2 G")));
+        assert!(bought.iter().any(|(t, _)| t == "Family Slot"));
+
+        // Start Battle -> Replay -> Finish -> Floor 2/3 & 7 G.
+        let battle = click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+            desktop, "Start Battle",
+        );
         let finish = battle
             .iter()
             .find(|(t, _)| t == "Finish")
             .expect("visible battle exit")
             .1;
-        assert!((finish.y - 340.).abs() < 90.);
-        let replayed = click("Replay", false);
+        assert!((finish.y - 380.0).abs() < 120.0);
+        let replayed = click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+            desktop, "Replay",
+        );
         assert!(replayed.iter().any(|(t, _)| t == "Finish"));
-        let shop = click("Finish", true);
-        assert!(shop.iter().any(|(t, _)| t == "Floor 2/3"));
-        assert!(shop.iter().any(|(t, _)| t == "7 G"));
-        click("Buy", false);
-        click("Start Battle", false);
-        let shop = click("Finish", false);
-        assert!(shop.iter().any(|(t, _)| t == "Floor 3/3"));
-        click("Buy", false);
-        click("Final Battle", false);
-        let over = click("Finish", false);
+        let shop = click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio, phone,
+            "Finish",
+        );
+        assert!(shop.iter().any(|(t, _)| t.contains("2/3")));
+        assert!(shop.iter().any(|(t, _)| t.contains("7 G")));
+
+        click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+            desktop, "Buy",
+        );
+        click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+            desktop, "Start Battle",
+        );
+        let shop = click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+            desktop, "Finish",
+        );
+        assert!(shop.iter().any(|(t, _)| t.contains("3/3")));
+
+        click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+            desktop, "Buy",
+        );
+        click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+            desktop, "Final Battle",
+        );
+        let over = click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+            desktop, "Finish",
+        );
         assert!(over.iter().any(|(t, _)| t == "New Run"));
-        let next = click("New Run", false);
-        assert!(next.iter().any(|(t, _)| t == "Floor 1/4"));
+        let next = click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+            desktop, "New Run",
+        );
+        let expected_floor = format!("1/{}", session.tower.height());
+        assert!(next.iter().any(|(t, _)| t.contains(&expected_floor)));
         assert!(session.run.as_ref().unwrap().shop.team.is_empty());
         assert!(lab::compile_hero_form(GHOST, None).is_ok());
     }

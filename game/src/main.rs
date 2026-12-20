@@ -16,6 +16,7 @@ use arena::{
 };
 use audio::AudioEngine;
 use bevy::{
+    camera::visibility::RenderLayers,
     mesh::MeshVertexBufferLayoutRef,
     prelude::*,
     render::render_resource::{
@@ -24,7 +25,9 @@ use bevy::{
     shader::ShaderRef,
     sprite_render::{AlphaMode2d, Material2d, Material2dKey, Material2dPlugin},
 };
-use bevy_egui::{EguiPlugin, EguiPrimaryContextPass};
+use bevy_egui::{
+    EguiContext, EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass, PrimaryEguiContext,
+};
 use field::{Body, CAPACITY, Field, Lineup, MAX_RENDER_SLOTS};
 use lab::Lab;
 use playback::{Duel, StrikeTuning};
@@ -53,6 +56,10 @@ fn main() {
         .init_resource::<StrikeTuning>()
         .init_resource::<AudioEngine>()
         .init_resource::<Lab>()
+        .insert_resource(EguiGlobalSettings {
+            auto_create_primary_context: false,
+            ..default()
+        })
         .insert_resource(lineup)
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
@@ -165,6 +172,8 @@ struct GalleryMaterial {
     frame_color: Vec4,
     #[uniform(3)]
     clip_rect: Vec4,
+    #[uniform(4)]
+    occlude_rect: Vec4,
     hero_index: u16,
 }
 
@@ -197,6 +206,9 @@ impl Material2d for GalleryMaterial {
 
 #[derive(Component, Clone, Copy)]
 struct GalleryTile(usize);
+
+#[derive(Component)]
+struct MainCamera;
 
 impl Body {
     /// Map this art-pool entity (`self.rank`) to its stable lineup slot:
@@ -267,7 +279,11 @@ fn sync_shader(
                 }
                 Some(idx)
             });
-            let ring = if body.rank == 0 && hero.is_none() {
+            let ring = if let Some(hero) = hero {
+                unit_visual::fused_tier(&hero)
+                    .map(unit_visual::tier_linear)
+                    .unwrap_or(common_ring)
+            } else if body.rank == 0 {
                 lab.side_rarity_linear(body.side)
             } else {
                 common_ring
@@ -359,10 +375,11 @@ fn sync_gallery(
         &MeshMaterial2d<GalleryMaterial>,
         &mut Transform,
         &mut Visibility,
+        &mut RenderLayers,
     )>,
 ) {
     if lab.gallery_state.visible_tiles.is_empty() {
-        for (_, _, _, mut vis) in &mut tiles {
+        for (_, _, _, mut vis, _) in &mut tiles {
             vis.set_if_neq(Visibility::Hidden);
         }
         return;
@@ -386,7 +403,7 @@ fn sync_gallery(
 
     // Assign render instances by visible position so two offers of the
     // same hero can share one shader without sharing a transform.
-    for (tile_id, mat_handle, mut pose, mut vis) in &mut tiles {
+    for (tile_id, mat_handle, mut pose, mut vis, mut layers) in &mut tiles {
         let Some(&layout) = visible.get(tile_id.0) else {
             vis.set_if_neq(Visibility::Hidden);
             continue;
@@ -407,17 +424,31 @@ fn sync_gallery(
             }
         }
         vis.set_if_neq(Visibility::Visible);
+        let desired_layer = if layout.overlay {
+            RenderLayers::layer(1)
+        } else {
+            RenderLayers::layer(0)
+        };
+        if *layers != desired_layer {
+            *layers = desired_layer;
+        }
         let size = layout.screen;
-        pose.translation = ((layout.center - size * 0.5) * Vec2::new(1., -1.)).extend(0.);
+        pose.translation =
+            ((layout.center - size * 0.5) * Vec2::new(1., -1.)).extend(tile_id.0 as f32 * 0.001);
         pose.rotation = Quat::IDENTITY;
         pose.scale = Vec3::new(4. * layout.radius, 4. * layout.radius, 1.0);
         if let Some(material) = materials.get_mut(&mat_handle.0) {
             material.hero_index = idx as u16;
             let [r, g, b] = lab::visual_linear(visual.srgb);
-            material.tint_and_facing = Vec4::new(r, g, b, 1.);
+            material.tint_and_facing = Vec4::new(r, g, b, layout.alpha);
             let [r, g, b] = rarity_linear(visual.rarity);
-            material.frame_color = Vec4::new(r, g, b, 1.);
+            material.frame_color = Vec4::new(r, g, b, if layout.art_only { 0.0 } else { 1.0 });
             material.focus.y = lab.clock;
+            material.focus.z = if layout.art_only {
+                if idx == lab::VISUALS.len() { 1.0 } else { 2.0 }
+            } else {
+                -1.0
+            };
             let clip = layout.clip;
             material.clip_rect = Vec4::new(
                 clip.left() - size.x * 0.5,
@@ -425,6 +456,16 @@ fn sync_gallery(
                 clip.right() - size.x * 0.5,
                 size.y * 0.5 - clip.top(),
             );
+            material.occlude_rect = if let Some(occ) = layout.occlude {
+                Vec4::new(
+                    occ.left() - size.x * 0.5,
+                    size.y * 0.5 - occ.bottom(),
+                    occ.right() - size.x * 0.5,
+                    size.y * 0.5 - occ.top(),
+                )
+            } else {
+                Vec4::ZERO
+            };
         }
     }
 }
@@ -452,7 +493,24 @@ fn setup(
     mut materials: ResMut<Assets<Spirit>>,
     mut gallery_materials: ResMut<Assets<GalleryMaterial>>,
 ) {
-    commands.spawn((Camera2d, Msaa::Off));
+    commands.spawn((
+        MainCamera,
+        Camera2d,
+        Msaa::Off,
+        EguiContext::default(),
+        PrimaryEguiContext,
+        RenderLayers::layer(0),
+    ));
+    commands.spawn((
+        Camera2d,
+        Camera {
+            order: 1,
+            clear_color: ClearColorConfig::None,
+            ..default()
+        },
+        Msaa::Off,
+        RenderLayers::layer(1),
+    ));
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
     let common_ring = rarity_linear(0);
     for (side, team) in TINTS.into_iter().enumerate() {
@@ -484,19 +542,23 @@ fn setup(
             ));
         }
     }
-    for (idx, &visual) in lab::VISUALS.iter().enumerate() {
+    let tile_count = lab::VISUALS.len().max(128);
+    for idx in 0..tile_count {
+        let visual = lab::VISUALS[idx % lab::VISUALS.len()];
         let tint = lab::visual_linear(visual.srgb);
         let ring = rarity_linear(visual.rarity);
         commands.spawn((
             GalleryTile(idx),
             Visibility::Hidden,
+            RenderLayers::layer(0),
             Mesh2d(quad.clone()),
             MeshMaterial2d(gallery_materials.add(GalleryMaterial {
                 tint_and_facing: Vec4::new(tint[0], tint[1], tint[2], 1.0),
                 focus: Vec4::new(0., 0., -1., 0.),
                 frame_color: Vec4::new(ring[0], ring[1], ring[2], 1.0),
                 clip_rect: Vec4::ZERO,
-                hero_index: idx as u16,
+                occlude_rect: Vec4::ZERO,
+                hero_index: (idx % lab::VISUALS.len()) as u16,
             })),
         ));
     }
@@ -528,7 +590,7 @@ fn draw(
     window: Single<&Window>,
     lab: Res<Lab>,
     (lineup, sandbox, session): (Res<Lineup>, Res<Sandbox>, Res<run_ui::Session>),
-    mut camera: Single<&mut Transform, (With<Camera2d>, Without<Body>)>,
+    mut camera: Single<&mut Transform, (With<MainCamera>, Without<Body>)>,
     mut bodies: Query<(&Body, &mut Transform, &mut Visibility)>,
 ) {
     let size = window.size();
@@ -639,6 +701,8 @@ mod web_inspect {
         SetTuning(String),
         SetHud(bool),
         SetConfig(String),
+        EnterRun,
+        RunScenario(String),
     }
 
     static QUEUE: Mutex<VecDeque<Cmd>> = Mutex::new(VecDeque::new());
@@ -685,6 +749,16 @@ mod web_inspect {
     }
 
     #[wasm_bindgen]
+    pub fn arena_inspect_enter_run() {
+        QUEUE.lock().unwrap().push_back(Cmd::EnterRun);
+    }
+
+    #[wasm_bindgen]
+    pub fn arena_inspect_run_scenario(name: String) {
+        QUEUE.lock().unwrap().push_back(Cmd::RunScenario(name));
+    }
+
+    #[wasm_bindgen]
     pub fn arena_inspect_state() -> String {
         SNAPSHOT.lock().unwrap().clone()
     }
@@ -695,10 +769,32 @@ mod web_inspect {
         mut lineup: ResMut<Lineup>,
         mut sandbox: ResMut<Sandbox>,
         mut audio: ResMut<AudioEngine>,
-        session: Res<run_ui::Session>,
+        mut session: ResMut<run_ui::Session>,
     ) {
         while let Some(cmd) = QUEUE.lock().unwrap().pop_front() {
-            if session.active() { continue; }
+            match cmd {
+                Cmd::EnterRun => {
+                    audio.stop_all();
+                    sandbox.edit = false;
+                    tuning.open = false;
+                    if !session.active() {
+                        session.enter(&mut duel, &mut lineup, &mut tuning);
+                    }
+                    continue;
+                }
+                Cmd::RunScenario(name) => {
+                    audio.stop_all();
+                    sandbox.edit = false;
+                    tuning.open = false;
+                    if !session.active() {
+                        session.enter(&mut duel, &mut lineup, &mut tuning);
+                    }
+                    session.load_test_scenario(&name);
+                    continue;
+                }
+                _ if session.active() => continue,
+                _ => {}
+            }
             match cmd {
                 Cmd::LoadPreset(index) => {
                     audio.stop_all();
@@ -792,6 +888,7 @@ mod web_inspect {
                         duel.sync_timeline(&tuning);
                     }
                 }
+                Cmd::EnterRun | Cmd::RunScenario(_) => unreachable!(),
             }
         }
         let (time, total) = duel.position(&tuning);
@@ -814,6 +911,7 @@ mod web_inspect {
             "beats": beats,
             "curves": curves,
             "texts": texts,
+            "run": session.debug_state(),
         });
         *SNAPSHOT.lock().unwrap() = state.to_string();
     }

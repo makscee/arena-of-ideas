@@ -79,12 +79,18 @@ fn build_gallery_wgsl(hero_fn: &str) -> String {
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var<uniform> focus: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var<uniform> frame_color: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(3) var<uniform> clip_rect: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(4) var<uniform> occlude_rect: vec4<f32>;
 "#;
     const GALLERY_FRAGMENT: &str = r#"
 @fragment
 fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     if mesh.world_position.x < clip_rect.x || mesh.world_position.x > clip_rect.z
         || mesh.world_position.y < clip_rect.y || mesh.world_position.y > clip_rect.w {
+        discard;
+    }
+    if occlude_rect.z > occlude_rect.x && occlude_rect.w > occlude_rect.y
+        && mesh.world_position.x >= occlude_rect.x && mesh.world_position.x <= occlude_rect.z
+        && mesh.world_position.y >= occlude_rect.y && mesh.world_position.y <= occlude_rect.w {
         discard;
     }
     let t = focus.y;
@@ -114,7 +120,27 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
     ink = mix(ink, vec3(0.004, 0.006, 0.022), disc(pupil, 0.45, aa));
     ink = mix(ink, vec3(1.0), disc(pupil - vec2(0.16, 0.24), 0.15, aa));
     let out_rgb = mix(color.rgb, ink, disc(eye, 1.0, aa) * body);
-    return apply_unit_frame(vec4(out_rgb, color.a), p, frame_color.rgb);
+    if frame_color.w > 0.5 {
+        return apply_unit_frame(vec4(out_rgb, color.a), p, frame_color.rgb);
+    }
+    if abs(p.x) > 1.12 || abs(p.y) > 1.12 {
+        discard;
+    }
+    var mask = 1.0;
+    if focus.z > 0.5 {
+        let orb_aa = max(fwidth(length(p)) * 1.1, 0.015);
+        mask *= smoothstep(0.265 - orb_aa, 0.265 + orb_aa, length(p - vec2(-0.930, 0.954)));
+        mask *= smoothstep(0.335 - orb_aa, 0.335 + orb_aa, length(p - vec2(-0.882, -0.882)));
+        mask *= smoothstep(0.335 - orb_aa, 0.335 + orb_aa, length(p - vec2(0.882, -0.882)));
+        if focus.z > 1.5 {
+            mask *= smoothstep(0.290 - orb_aa, 0.290 + orb_aa, length(p - vec2(0.906, 0.930)));
+        }
+    }
+    let out_a = color.a * tint_and_facing.w * mask;
+    if out_a <= 0.002 {
+        discard;
+    }
+    return vec4(out_rgb, out_a);
 }
 "#;
     format!("{before_uniforms}{GALLERY_UNIFORMS}{body}\n{hero_fn}\n{GALLERY_FRAGMENT}")

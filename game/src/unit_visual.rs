@@ -1,6 +1,7 @@
 //! Faithful 2024 unit frame geometry (`assets/ron/unit.rep.ron` at `aaa319acf`).
 //! Main circle at radius 1.0 (rarity color), PWR circle at (-0.9, -0.9) (#FBC02D),
 //! HP circle at (+0.9, -0.9) (#FF3D00), with digits centered inside each badge.
+use arena::{fusion::FusedUnit, tier_one::HeroPool};
 use bevy::prelude::*;
 use bevy_egui::egui::{Align2, Color32, FontId, Painter, pos2};
 
@@ -13,6 +14,17 @@ pub const RARITY_SRGB: [[u8; 3]; 4] = [
 ];
 
 pub const RARITY_NAMES: [&str; 4] = ["Common", "Rare", "Epic", "Legendary"];
+
+/// Approved Tier I–V display palette (matches shop odds and portrait rings/badges).
+pub const TIER_SRGB: [[u8; 3]; 5] = [
+    [0xB0, 0xBE, 0xC5], // I   #B0BEC5 silver
+    [0x64, 0xDD, 0x17], // II  #64DD17 green
+    [0x02, 0x77, 0xBD], // III #0277BD blue
+    [0xAB, 0x47, 0xBC], // IV  #AB47BC purple
+    [0xF5, 0x7C, 0x00], // V   #F57C00 orange
+];
+
+pub const TIER_ROMAN: [&str; 5] = ["I", "II", "III", "IV", "V"];
 
 /// Exact 2024 stat colors from `assets/ron/unit.rep.ron` at `aaa319acf`.
 pub const PWR_COLOR: Color32 = Color32::from_rgb(0xFB, 0xC0, 0x2D); // #FBC02D
@@ -33,6 +45,37 @@ pub fn rarity_linear(rarity: u8) -> [f32; 3] {
     let [r, g, b] = RARITY_SRGB[(rarity as usize).min(RARITY_SRGB.len() - 1)];
     let c = Color::srgb_u8(r, g, b).to_linear();
     [c.red, c.green, c.blue]
+}
+
+pub fn tier_color32(tier: u8) -> Color32 {
+    let idx = tier.saturating_sub(1).min(4) as usize;
+    let [r, g, b] = TIER_SRGB[idx];
+    Color32::from_rgb(r, g, b)
+}
+
+pub fn tier_linear(tier: u8) -> [f32; 3] {
+    let idx = tier.saturating_sub(1).min(4) as usize;
+    let [r, g, b] = TIER_SRGB[idx];
+    let c = Color::srgb_u8(r, g, b).to_linear();
+    [c.red, c.green, c.blue]
+}
+
+pub fn tier_roman(tier: u8) -> &'static str {
+    let idx = tier.saturating_sub(1).min(4) as usize;
+    TIER_ROMAN[idx]
+}
+
+pub fn tier_text_color(tier: u8) -> Color32 {
+    mix_color(tier_color32(tier), Color32::WHITE, 0.24)
+}
+
+/// Highest parent tier for a unit in the live pool, or `None` for non-pool tokens like Ghost.
+pub fn fused_tier(unit: &FusedUnit) -> Option<u8> {
+    let pool = HeroPool::default_pool();
+    unit.bases
+        .iter()
+        .filter_map(|name| pool.get(name).map(|h| h.tier))
+        .max()
 }
 
 #[derive(Clone, Copy, Debug)]
