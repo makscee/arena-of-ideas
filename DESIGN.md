@@ -241,16 +241,32 @@ as an emergency guard.
   both, killing both simultaneously for a Draw. If Left’s Syren starts at
   `1/6` (`0/6` vs `0/2`), Turn 21 leaves `0/5` vs `0/1` and Turn 22 kills Right
   while Left survives on `0/1` and wins.
-- **Worked example — `Spore` `0/3` Treant mirror:** Two `Spore (2/4)` units
-  trade on Turn 1 and each summons a `0/3` Treant with `Thorns 3`. Turns 2–20
+- **Worked example — `Spore` `0/3` Treant mirror:** Two `Spore (1/5)` units
+  trade on Turn 5 and each summons a `0/3` Treant with `Thorns 3`. Turns 6–20
   deal 0 strike damage. At the end of Turn 21 (`f = 1`), Fatigue deals `1`
   damage to both Treants (`0/2` each); `Thorns` does not retaliate because
   Fatigue has no unit attacker. At the end of Turn 22 (`f = 2`), Fatigue deals
   `4` damage to both, ending the mirror cleanly in a Draw.
 
-**Open** — the full set of event triggers, how to prevent infinite loops,
-chain limits and how to show simultaneous reactions. Examples from the
-discussion do not approve a roster or a particular loop rule.
+**Reaction loops · 2026-12-20** ([games#142](https://github.com/makscee/games/issues/142)).
+Block a reaction only when the same unit has already reacted on the path
+that caused this event. A strike starts fresh. Striking, being targeted or
+receiving damage does not spend a reaction. If A reacts and B answers, the
+effect on A lands, but A cannot answer it again. The same applies to a
+direct self-debuff, Thorns and summons. A shared death is one event with
+all contributing paths. Fatigue starts a fresh set of reactions.
+
+Keep separate events and [duplicate components](#fusion-and-tiers). In
+**Missiles** (press **4**), Cursed falls and the right Prepper goes from
+2 to 3 HP. The left Caster kills Hypnotist. The right Caster retaliates
+and kills the left Caster. That death did not come from Prepper, so it
+gains another HP and reaches **4** before the next strike. This preserves
+the payoff for building a chain while stopping feedback loops. The earlier
+web game's additional once-per-chain limit would have left it at 3.
+
+**Open** — the full set of event triggers, limits on the size of a wave
+and how to show simultaneous reactions. The engine's emergency caps are
+safeguards, independent of the reaction rule.
 
 ### Summons
 
@@ -262,8 +278,9 @@ after fusion. Use positions from the triggering event, before gaps close.
   Self protects the summoner. Targeting an enemy gives the enemy the summon.
 - A dying target leaves its position to the summon. For example, if the
   middle unit in a line of three dies, its replacement stays in the middle.
-- Test multiple targets in one wave. Ordering several summons at the same
-  position and handling recursive summons remain open.
+- Test multiple targets in one wave. A summon cannot lead back to the
+  same summoner’s reaction on its own path. Ordering several summons at
+  the same position remains open.
 
 ### Component balance
 
@@ -615,6 +632,14 @@ directly (Bucket A) or with an obvious minimal adaptation (Bucket B, with every
 change logged). Defer any hero requiring larger rework—internal target picking,
 periodic timers, covering triggers or custom economy mechanics—to a separate
 Bucket C list for Maks rather than rewriting it silently.
+
+**Spore returns · 2026-12-20** ([games#142](https://github.com/makscee/games/issues/142)).
+Maks chose to bring Spore back now that fatigue ends the Treant mirror.
+In 1.8.2 the 1/1 Druid summoned a 0/3 Treant with Thorns 3 on BeforeDeath
+without a selector. Use Death → Self → Summon Treant with the same token.
+The Treant replaces Spore in its slot. Trial stats and tier assignments
+are delegated for playtesting. Start Spore at 1/5 in Tier 2 (floor 3).
+This brings the playable pool to 40 heroes across five tiers (9/9/8/7/7).
 
 **Open** — the final tier count, unit assignments, stat inheritance and
 effect scaling. The [local playtest](#local-tower-playtest) sets provisional

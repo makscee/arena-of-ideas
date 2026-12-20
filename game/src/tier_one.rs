@@ -848,28 +848,57 @@ impl Round {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+// Each event carries only its own reacting ancestors. A strike and fatigue
+// start empty. Stable slots survive deaths, promotions and summon insertion.
+// Keep this private to resolution, out of the replay and its public Reaction.
+#[derive(Clone, Debug, Default)]
+struct Chain(Vec<Slot>);
+
+impl Chain {
+    fn extend(&self, owner: Slot) -> Option<Self> {
+        if self.0.contains(&owner) {
+            return None;
+        }
+        let mut path = self.clone();
+        path.0.push(owner);
+        Some(path)
+    }
+
+    fn include(&mut self, other: &Self) {
+        for &slot in &other.0 {
+            if !self.0.contains(&slot) {
+                self.0.push(slot);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 struct Fall {
+    chain: Chain,
     fallen: Slot,
     killer: Option<Slot>,
     shared_kill: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct DamageEvent {
+    chain: Chain,
     attacker: Option<Slot>,
     victim: Slot,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct StatusEvent {
+    chain: Chain,
     source: Slot,
     recipient: Slot,
     polarity: i8,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct SummonEvent {
+    chain: Chain,
     summoner: Slot,
     summoned: Slot,
 }
@@ -1012,6 +1041,18 @@ fn collect(
     events: &WaveEvents,
     choose: &mut impl FnMut(usize, usize) -> usize,
 ) -> Vec<Reaction> {
+    collect_pending(roster, board, events, choose)
+        .into_iter()
+        .map(|(reaction, _)| reaction)
+        .collect()
+}
+
+fn collect_pending(
+    roster: &duel::Teams,
+    board: &Board,
+    events: &WaveEvents,
+    choose: &mut impl FnMut(usize, usize) -> usize,
+) -> Vec<(Reaction, Chain)> {
     let mut reactions = Vec::new();
     for (side, team) in roster.iter().enumerate() {
         let enemy = 1 - side;
@@ -1028,7 +1069,11 @@ fn collect(
             let owner = Slot(side, index);
             let alive = board.is_alive(owner);
 
-            let mut fire = |subject: Slot, caster: Option<Slot>| {
+            let mut fire = |subject: Slot, caster: Option<Slot>, parent: &Chain| {
+                // Check before resolving targets so a blocked loop spends no random roll.
+                let Some(chain) = parent.extend(owner) else {
+                    return;
+                };
                 for &target_sel in &ability.targets {
                     let mut side_choose = |count: usize| choose(side, count);
                     let resolved = resolve_target(
@@ -1042,12 +1087,18 @@ fn collect(
                     );
                     for &effect in &ability.effects {
                         for &target in &resolved {
+                            // A full side cannot accept another summon. Don't count those
+                            // no-ops toward the wave cap or play them back as casts.
+                            if effect.is_summon()
+                                && board.summons_created_by_side[target.0] >= SUMMON_LIMIT
+                            {
+                                continue;
+                            }
                             if effect.allows_dead_target() || board.is_alive(target) {
-                                reactions.push(Reaction {
-                                    owner,
-                                    target,
-                                    effect,
-                                });
+                                reactions.push((
+                                    Reaction { owner, target, effect },
+                                    chain.clone(),
+                                ));
                             }
                         }
                     }
@@ -1061,13 +1112,13 @@ fn collect(
                             && alive
                             && front[side] == index
                         {
-                            fire(Slot(enemy, front[enemy]), Some(owner));
+                            fire(Slot(enemy, front[enemy]), Some(owner), &Chain::default());
                         }
                     }
                     Trigger::Death => {
                         for fall in &events.falls {
                             if fall.fallen == owner {
-                                fire(fall.fallen, fall.killer);
+                                fire(fall.fallen, fall.killer, &fall.chain);
                             }
                         }
                     }
@@ -1075,7 +1126,7 @@ fn collect(
                         if alive {
                             for fall in &events.falls {
                                 if fall.fallen.0 == side && fall.fallen != owner {
-                                    fire(fall.fallen, fall.killer);
+                                    fire(fall.fallen, fall.killer, &fall.chain);
                                 }
                             }
                         }
@@ -1084,7 +1135,7 @@ fn collect(
                         if alive {
                             for fall in &events.falls {
                                 if fall.fallen.0 == enemy {
-                                    fire(fall.fallen, fall.killer);
+                                    fire(fall.fallen, fall.killer, &fall.chain);
                                 }
                             }
                         }
@@ -1093,7 +1144,7 @@ fn collect(
                         if alive {
                             for sum in &events.summons {
                                 if sum.summoned.0 == side && sum.summoned != owner {
-                                    fire(sum.summoned, Some(sum.summoner));
+                                    fire(sum.summoned, Some(sum.summoner), &sum.chain);
                                 }
                             }
                         }
@@ -1102,7 +1153,7 @@ fn collect(
                         if alive {
                             for sum in &events.summons {
                                 if sum.summoned.0 == enemy {
-                                    fire(sum.summoned, Some(sum.summoner));
+                                    fire(sum.summoned, Some(sum.summoner), &sum.chain);
                                 }
                             }
                         }
@@ -1111,7 +1162,7 @@ fn collect(
                         if alive {
                             for dmg in &events.damages {
                                 if dmg.victim == owner {
-                                    fire(dmg.victim, dmg.attacker);
+                                    fire(dmg.victim, dmg.attacker, &dmg.chain);
                                 }
                             }
                         }
@@ -1120,7 +1171,7 @@ fn collect(
                         if alive {
                             for dmg in &events.damages {
                                 if dmg.attacker == Some(owner) {
-                                    fire(dmg.victim, Some(owner));
+                                    fire(dmg.victim, Some(owner), &dmg.chain);
                                 }
                             }
                         }
@@ -1131,7 +1182,7 @@ fn collect(
                         if alive {
                             for st in &events.statuses {
                                 if st.recipient == owner && st.polarity < 0 {
-                                    fire(st.recipient, Some(st.source));
+                                    fire(st.recipient, Some(st.source), &st.chain);
                                 }
                             }
                         }
@@ -1154,12 +1205,16 @@ fn collect(
                 if dmg.victim == owner
                     && let Some(attacker) = dmg.attacker
                     && board.is_alive(attacker)
+                    && let Some(chain) = dmg.chain.extend(owner)
                 {
-                    reactions.push(Reaction {
-                        owner,
-                        target: attacker,
-                        effect: Effect::ThornsRetaliation(thorns),
-                    });
+                    reactions.push((
+                        Reaction {
+                            owner,
+                            target: attacker,
+                            effect: Effect::ThornsRetaliation(thorns),
+                        },
+                        chain,
+                    ));
                 }
             }
         }
@@ -1179,12 +1234,14 @@ fn contact(board: &mut Board, front: [usize; 2]) -> ([u16; 2], WaveEvents) {
         let wounds = unit.hit(power[1 - s].saturating_add(unit.status.expose));
         if wounds > 0 {
             events.damages.push(DamageEvent {
+                chain: Chain::default(),
                 attacker: Some(Slot(1 - s, front[1 - s])),
                 victim: Slot(s, front[s]),
             });
         }
         if !unit.alive() {
             events.falls.push(Fall {
+                chain: Chain::default(),
                 fallen: Slot(s, front[s]),
                 killer: Some(Slot(1 - s, front[1 - s])),
                 shared_kill: false,
@@ -1195,14 +1252,27 @@ fn contact(board: &mut Board, front: [usize; 2]) -> ([u16; 2], WaveEvents) {
     (damage, events)
 }
 
-// Fold the wave by recipient so resolution is completely independent of reaction order.
-// Every reaction reads the wave-start `snapshot`: Damage uses old Expose/Shield/Petrify,
-// simultaneous Mend resolves before death checks (`DESIGN.md`), Amnesia/Charge/Rob/Siphon
-// act on snapshot state, and summons settle together cleanly.
 fn apply(
     board: &mut Board,
     roster: &mut duel::Teams,
     reactions: &[Reaction],
+) -> (WaveEvents, Vec<SummonedUnit>) {
+    // Environmental fatigue and standalone probes have no reacting ancestor.
+    let pending = reactions
+        .iter()
+        .map(|&r| (r, Chain::default()))
+        .collect::<Vec<_>>();
+    apply_pending(board, roster, &pending)
+}
+
+// Fold the wave by recipient so resolution is completely independent of reaction order.
+// Every reaction reads the wave-start `snapshot`: Damage uses old Expose/Shield/Petrify,
+// simultaneous Mend resolves before death checks (`DESIGN.md`), Amnesia/Charge/Rob/Siphon
+// act on snapshot state, and summons settle together cleanly.
+fn apply_pending(
+    board: &mut Board,
+    roster: &mut duel::Teams,
+    reactions: &[(Reaction, Chain)],
 ) -> (WaveEvents, Vec<SummonedUnit>) {
     let mut next_events = WaveEvents::default();
     let mut summoned = Vec::new();
@@ -1214,7 +1284,7 @@ fn apply(
         std::array::from_fn(|s| vec![Status::default(); snapshot.units[s].len()]);
     let mut owner_pos_events: Vec<StatusEvent> = Vec::new();
 
-    for reaction in reactions {
+    for (reaction, chain) in reactions {
         if !snapshot.is_alive(reaction.target) || !snapshot.is_alive(reaction.owner) {
             continue;
         }
@@ -1226,6 +1296,7 @@ fn apply(
                     let dst = &mut owner_gains[reaction.owner.0][reaction.owner.1].siphon_hp;
                     *dst = dst.saturating_add(k);
                     owner_pos_events.push(StatusEvent {
+                        chain: chain.clone(),
                         source: reaction.owner,
                         recipient: reaction.owner,
                         polarity: 1,
@@ -1252,6 +1323,7 @@ fn apply(
                 steal(t.siphon_hp, &mut g.siphon_hp);
                 if any_stolen {
                     owner_pos_events.push(StatusEvent {
+                        chain: chain.clone(),
                         source: reaction.owner,
                         recipient: reaction.owner,
                         polarity: 1,
@@ -1279,89 +1351,89 @@ fn apply(
             let mut kill_sources = Vec::new();
             let mut damage_sources = Vec::new();
             let mut had_environmental_damage = false;
-            let mut status_sources: Vec<(Slot, i8)> = Vec::new();
+            let mut status_sources = Vec::new();
 
             let unit_expose = snap_unit.status.expose;
-            for reaction in reactions.iter().filter(|r| r.target == target) {
+            for (reaction, chain) in reactions.iter().filter(|(r, _)| r.target == target) {
                 match reaction.effect {
                     Effect::Strength(n) => {
                         add.strength = add.strength.saturating_add(n);
                         if n > 0 {
-                            status_sources.push((reaction.owner, 1));
+                            status_sources.push((chain, reaction.owner, 1));
                         }
                     }
                     Effect::Weakness(n) => {
                         add.weakness = add.weakness.saturating_add(n);
                         if n > 0 {
-                            status_sources.push((reaction.owner, -1));
+                            status_sources.push((chain, reaction.owner, -1));
                         }
                     }
                     Effect::Vitality(n) => {
                         add.vitality = add.vitality.saturating_add(n);
                         if n > 0 {
-                            status_sources.push((reaction.owner, 1));
+                            status_sources.push((chain, reaction.owner, 1));
                         }
                     }
                     Effect::Decay(n) => {
                         add.decay = add.decay.saturating_add(n);
                         if n > 0 {
-                            status_sources.push((reaction.owner, -1));
-                            kill_sources.push(reaction.owner);
+                            status_sources.push((chain, reaction.owner, -1));
+                            kill_sources.push((reaction, chain));
                         }
                     }
                     Effect::Shield(n) => {
                         add.shield = add.shield.saturating_add(n);
                         if n > 0 {
-                            status_sources.push((reaction.owner, 1));
+                            status_sources.push((chain, reaction.owner, 1));
                         }
                     }
                     Effect::Expose(n) => {
                         add.expose = add.expose.saturating_add(n);
                         if n > 0 {
-                            status_sources.push((reaction.owner, -1));
+                            status_sources.push((chain, reaction.owner, -1));
                         }
                     }
                     Effect::Blessing(n) => {
                         add.blessing = add.blessing.saturating_add(n);
                         if n > 0 {
-                            status_sources.push((reaction.owner, 1));
+                            status_sources.push((chain, reaction.owner, 1));
                         }
                     }
                     Effect::Growth(n) => {
                         add.growth = add.growth.saturating_add(n);
                         if n > 0 {
-                            status_sources.push((reaction.owner, 1));
+                            status_sources.push((chain, reaction.owner, 1));
                         }
                     }
                     Effect::Thorns(n) => {
                         add.thorns = add.thorns.saturating_add(n);
                         if n > 0 {
-                            status_sources.push((reaction.owner, 1));
+                            status_sources.push((chain, reaction.owner, 1));
                         }
                     }
                     Effect::Petrify(n) => {
                         add.petrify = add.petrify.saturating_add(n);
                         if n > 0 {
-                            status_sources.push((reaction.owner, -1));
+                            status_sources.push((chain, reaction.owner, -1));
                         }
                     }
                     Effect::Amnesia(n) => {
                         strip = strip.saturating_add(n);
                         if n > 0 {
-                            kill_sources.push(reaction.owner);
+                            kill_sources.push((reaction, chain));
                         }
                     }
                     Effect::Charge(n) => {
                         boost = boost.saturating_add(n);
                         if n > 0 {
                             if snap_unit.status.any_positive() {
-                                status_sources.push((reaction.owner, 1));
+                                status_sources.push((chain, reaction.owner, 1));
                             }
                             if snap_unit.status.any_negative() {
-                                status_sources.push((reaction.owner, -1));
+                                status_sources.push((chain, reaction.owner, -1));
                             }
                             if snap_unit.status.any_negative_hp() {
-                                kill_sources.push(reaction.owner);
+                                kill_sources.push((reaction, chain));
                             }
                         }
                     }
@@ -1374,8 +1446,8 @@ fn apply(
                         let k = snap_unit.stats().health.min(n);
                         if k > 0 {
                             add.siphoned_out = add.siphoned_out.saturating_add(k);
-                            status_sources.push((reaction.owner, -1));
-                            kill_sources.push(reaction.owner);
+                            status_sources.push((chain, reaction.owner, -1));
+                            kill_sources.push((reaction, chain));
                         }
                     }
                     Effect::Rob(n) if reaction.owner != target && n > 0 => {
@@ -1389,7 +1461,7 @@ fn apply(
                         rob_strip.siphon_hp =
                             rob_strip.siphon_hp.saturating_add(t.siphon_hp.min(n));
                         if t.vitality > 0 || t.blessing > 0 || t.growth > 0 || t.siphon_hp > 0 {
-                            kill_sources.push(reaction.owner);
+                            kill_sources.push((reaction, chain));
                         }
                     }
                     Effect::Rob(_) => {}
@@ -1397,8 +1469,8 @@ fn apply(
                         let dealt = n.saturating_add(unit_expose);
                         damage = damage.saturating_add(dealt);
                         if dealt > 0 {
-                            damage_sources.push(reaction.owner);
-                            kill_sources.push(reaction.owner);
+                            damage_sources.push((reaction.owner, chain));
+                            kill_sources.push((reaction, chain));
                         }
                     }
                     Effect::Fatigue(n) => {
@@ -1454,21 +1526,24 @@ fn apply(
             };
 
             if wounds > 0 {
-                for attacker in damage_sources {
+                for (attacker, chain) in damage_sources {
                     next_events.damages.push(DamageEvent {
+                        chain: chain.clone(),
                         attacker: Some(attacker),
                         victim: target,
                     });
                 }
                 if had_environmental_damage {
                     next_events.damages.push(DamageEvent {
+                        chain: Chain::default(),
                         attacker: None,
                         victim: target,
                     });
                 }
             }
-            for (source, polarity) in status_sources {
+            for (chain, source, polarity) in status_sources {
                 next_events.statuses.push(StatusEvent {
+                    chain: chain.clone(),
                     source,
                     recipient: target,
                     polarity,
@@ -1480,10 +1555,28 @@ fn apply(
                 // have no unit killer and are not flagged as shared kills.
                 let killer = kill_sources
                     .first()
-                    .copied()
-                    .filter(|s| kill_sources.iter().all(|x| x == s));
+                    .map(|(r, _)| r.owner)
+                    .filter(|s| kill_sources.iter().all(|(r, _)| r.owner == *s));
                 let shared_kill = killer.is_none() && !kill_sources.is_empty();
+                // One death joins its contributing paths. Keep Caster attribution
+                // separate: a fully shielded hit or a strip with no HP buff to
+                // remove cannot create a loop through another unit's kill.
+                let mut chain = Chain::default();
+                for (reaction, cause) in kill_sources {
+                    let st = snap_unit.status;
+                    let contributes = match reaction.effect {
+                        Effect::MagicMissile(_) | Effect::ThornsRetaliation(_) => wounds > 0,
+                        Effect::Amnesia(_) => {
+                            st.vitality > 0 || st.blessing > 0 || st.growth > 0 || st.siphon_hp > 0
+                        }
+                        _ => true,
+                    };
+                    if contributes {
+                        chain.include(cause);
+                    }
+                }
                 next_events.falls.push(Fall {
+                    chain,
                     fallen: target,
                     killer,
                     shared_kill,
@@ -1496,14 +1589,13 @@ fn apply(
     // Phase B: apply combat summons (order-independent and seat-swap symmetric via relative-side sort).
     // Each target gets its summon immediately in front of it on its own side;
     // a dying target leaves its position to the summon (`DESIGN.md` Summons).
-    let mut summon_reactions: Vec<Reaction> = reactions
+    let mut summon_reactions: Vec<_> = reactions
         .iter()
-        .copied()
-        .filter(|r| r.effect.is_summon())
+        .filter(|(r, _)| r.effect.is_summon())
         .collect();
-    summon_reactions.sort_by_key(|r| (r.target.0, r.target.1, r.owner.0 != r.target.0, r.owner.1));
+    summon_reactions.sort_by_key(|(r, _)| (r.target.0, r.target.1, r.owner.0 != r.target.0, r.owner.1));
 
-    for reaction in summon_reactions {
+    for (reaction, chain) in summon_reactions {
         let Slot(side, target_id) = reaction.target;
         if board.summons_created_by_side[side] >= SUMMON_LIMIT {
             continue;
@@ -1560,6 +1652,7 @@ fn apply(
 
         let new_slot = Slot(side, new_id);
         next_events.summons.push(SummonEvent {
+            chain: chain.clone(),
             summoner: reaction.owner,
             summoned: new_slot,
         });
@@ -1637,7 +1730,7 @@ fn drain_reaction_waves(
 ) {
     let mut phase_waves = 0usize;
     while events.has_any() && phase_waves < MAX_WAVES_PER_ROUND {
-        let reactions = collect(roster, board, &events, choose);
+        let reactions = collect_pending(roster, board, &events, choose);
         if reactions.is_empty() {
             break;
         }
@@ -1645,10 +1738,10 @@ fn drain_reaction_waves(
             *wave_overflow = true;
             break;
         }
-        let (next_events, summoned) = apply(board, roster, &reactions);
+        let (next_events, summoned) = apply_pending(board, roster, &reactions);
         let shared_kill = next_events.falls.iter().any(|f| f.shared_kill);
         waves.push(Wave {
-            reactions,
+            reactions: reactions.into_iter().map(|(reaction, _)| reaction).collect(),
             after: board.clone(),
             shared_kill,
             summoned,
@@ -1809,9 +1902,9 @@ mod tests {
     #[test]
     fn heroes_json_loads_validates_and_supports_overrides() {
         let pool = HeroPool::default_pool();
-        assert_eq!(pool.heroes().len(), 39);
+        assert_eq!(pool.heroes().len(), 40);
         assert_eq!(pool.by_tier(1).count(), 9);
-        assert_eq!(pool.by_tier(2).count(), 8);
+        assert_eq!(pool.by_tier(2).count(), 9);
         assert_eq!(pool.by_tier(3).count(), 8);
         assert_eq!(pool.by_tier(4).count(), 7);
         assert_eq!(pool.by_tier(5).count(), 7);
@@ -2116,20 +2209,11 @@ mod tests {
         assert_eq!(rounds[21].after()[1][1].stats().health, 0);
 
         // 2. Spore 0/3 Treant mirror: Thorns does NOT self-retaliate on fatigue; both fall on Turn 22.
-        let spore = FusedUnit::custom(
-            "Spore",
-            Creature { power: 2, health: 4 },
-            vec![Trigger::Death],
-            vec![Target::Owner],
-            vec![Effect::SummonTreant(3)],
-        );
-        let spore_teams: duel::Teams = [
-            vec![duel::Unit::from_fused(0, spore.clone())],
-            vec![duel::Unit::from_fused(0, spore)],
-        ];
+        let spore_teams = lineup([&[h("Spore")], &[h("Spore")]]);
         let spore_rounds = simulate_lineups_with_side_seeds(&spore_teams, [11, 29]);
-        // Turn 1: Spores trade (2/4 vs 2/4 -> 2/2 each), Turn 2: both die & summon 0/3 Treants.
-        // Turns 3..20: 0-damage Treant strikes. Turn 21: Fatigue 1 -> 0/2 each. Turn 22: Fatigue 2 -> Draw.
+        // Both 1/5 Spores die on Turn 5. Their Treants survive until Turn 22.
+        assert_eq!(spore_rounds[4].after().summons_created, 2);
+        assert_eq!(spore_rounds[4].after()[0][1].status.thorns, 3);
         assert_eq!(spore_rounds.len(), 22);
         assert!(!spore_rounds[21].stalled);
         assert_eq!(spore_rounds[20].waves.len(), 1, "Thorns must not fire on fatigue");
@@ -2209,7 +2293,7 @@ mod tests {
 
     #[test]
     fn all_two_by_two_battles_are_continuous_and_terminate() {
-        // Exhaustive over Tier 1 (9^4 = 6,561 battles) plus full pairwise 2v2 sweep across all 39 ported heroes.
+        // Exhaustive over Tier 1 (9^4 = 6,561 battles) plus full pairwise 2v2 sweep across all 40 ported heroes.
         let t1: Vec<&Hero> = roster().iter().filter(|h| h.tier == 1).collect();
         let check_pair = |a: &Hero, b: &Hero, c: &Hero, d: &Hero| {
             let teams = lineup([&[a, b], &[c, d]]);
@@ -2842,8 +2926,7 @@ mod tests {
     }
 
     #[test]
-    fn summon_limit_caps_at_thirty() {
-        // Recursive summoner: AllySummon -> Self -> Summon(0/1) hits SUMMON_LIMIT = 30 cleanly.
+    fn summon_chain_stops_at_its_own_summon() {
         let trigger_starter = FusedUnit::custom(
             "Starter",
             Creature {
@@ -2878,8 +2961,127 @@ mod tests {
             vec![duel::Unit::plain(0, 1, 10)],
         ];
         let rounds = simulate_lineups(&teams, 0);
-        assert_eq!(rounds[0].after().summons_created, SUMMON_LIMIT);
-        assert_eq!(rounds[0].after()[0].len(), 2 + SUMMON_LIMIT);
+        assert_eq!(rounds[0].after().summons_created, 2);
+        assert_eq!(rounds[0].waves.len(), 2);
+    }
+
+    #[test]
+    fn death_joins_only_contributing_paths_regardless_of_order() {
+        let teams = lineup([
+            &[h("Prepper"), h("Prepper"), h("Prepper"), h("Prepper")],
+            &[h("Sensor")],
+        ]);
+        let target = Slot(1, 0);
+        let mut pending = [
+            Effect::Decay(2),
+            Effect::Decay(2),
+            Effect::MagicMissile(1),
+            Effect::Amnesia(1),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, effect)| {
+            let owner = Slot(0, index);
+            (Reaction { owner, target, effect }, Chain(vec![owner]))
+        })
+        .collect::<Vec<_>>();
+        for _ in 0..2 {
+            let (mut board, mut roster) = initial_state(&teams, [4, 1]);
+            board[1][0].status.shield = 1;
+            let (events, _) = apply_pending(&mut board, &mut roster, &pending);
+            assert_eq!(events.falls.len(), 1);
+            let answers = collect(&roster, &board, &events, &mut |_, _| unreachable!());
+            let owners = answers.iter().map(|r| r.owner).collect::<Vec<_>>();
+            assert_eq!(owners, [Slot(0, 2), Slot(0, 3)]);
+            pending.reverse();
+        }
+    }
+
+    #[test]
+    fn mass_deaths_at_the_summon_limit_do_not_stall_a_real_fusion() {
+        // arena_sim seed 20261220. Ruin kills a crowd of Guardian Angels.
+        let mut teams = lineup([
+            &[h("Hypnotist"), h("Whistleblower"), h("Absolver"), h("Alchemic_Bat"), h("Ruin")],
+            &[h("Custodian"), h("Rose"), h("Victim"), h("Trickster"), h("Pathologist")],
+        ]);
+        for (side, a, b, choice) in [
+            (0, "Absolver", "Sanctifier", 2),
+            (1, "Victim", "Pathologist", 1),
+        ] {
+            let fused = FusedUnit::fuse_unrestricted(
+                &h(a).to_fused(),
+                &h(b).to_fused(),
+                FusionChoice::ALL[choice],
+            );
+            teams[side][2] = duel::Unit::from_fused(2, fused);
+        }
+        let seeds = [1067212483, 3932245077];
+        let rounds = simulate_lineups_with_side_seeds(&teams, seeds);
+        let last = rounds.last().unwrap();
+        assert!(!last.stalled);
+        assert_eq!(last.after().summons_created_by_side[1], SUMMON_LIMIT);
+        teams.swap(0, 1);
+        let swapped = simulate_lineups_with_side_seeds(&teams, [seeds[1], seeds[0]]);
+        assert!(!swapped.last().unwrap().stalled);
+        assert_eq!(last.after(), &mirror_board(swapped.last().unwrap().after()));
+    }
+
+    #[test]
+    fn summon_limit_still_caps_independent_summons() {
+        let teams = lineup([&[h("Spore")], &[h("Fighter")]]);
+        let (mut board, mut roster) = initial_state(&teams, [1, 1]);
+        let summon = Reaction {
+            owner: Slot(0, 0),
+            target: Slot(0, 0),
+            effect: Effect::SummonTreant(3),
+        };
+        let (_, summoned) = apply(&mut board, &mut roster, &[summon; SUMMON_LIMIT + 1]);
+        assert_eq!(summoned.len(), SUMMON_LIMIT);
+        assert_eq!(board[0].len(), 1 + SUMMON_LIMIT);
+    }
+
+    #[test]
+    fn duplicate_triggers_act_on_each_independent_debuff_but_never_their_own() {
+        let reactive = FusedUnit::custom(
+            "Reactive",
+            Creature { power: 1, health: 20 },
+            vec![Trigger::StatusReceived; 2],
+            vec![Target::Owner],
+            vec![Effect::Weakness(1)],
+        );
+        let source = FusedUnit::custom(
+            "Source",
+            Creature { power: 1, health: 20 },
+            vec![Trigger::AfterStrike],
+            vec![Target::TriggerTarget],
+            vec![Effect::Weakness(1); 2],
+        );
+        let teams = [
+            vec![duel::Unit::from_fused(0, reactive)],
+            vec![duel::Unit::from_fused(0, source)],
+        ];
+        let rounds = simulate_lineups(&teams, 0);
+        for round in &rounds[..2] {
+            assert_eq!(round.waves.len(), 2);
+            assert_eq!(round.waves[1].reactions.len(), 4);
+        }
+        assert_eq!(rounds[1].after()[0][0].status.weakness, 12);
+    }
+
+    #[test]
+    fn damage_can_return_to_a_unit_but_cannot_trigger_it_again_on_that_path() {
+        let counter = || custom_unit(
+            "Counter", 1, 20, Trigger::DamageReceived, Target::Caster, Effect::MagicMissile(1),
+        );
+        let rounds = simulate_lineups(&[vec![counter()], vec![counter()]], 0);
+        // Two independent paths, one per strike hit. Both A -> B and B -> A
+        // resolve, but neither A -> B -> A nor B -> A -> B can continue.
+        assert_eq!(rounds[0].waves.len(), 2);
+        for wave in &rounds[0].waves {
+            assert_eq!(wave.reactions.len(), 2);
+        }
+        assert_eq!(rounds[0].after()[0][0].stats().health, 17);
+        assert_eq!(rounds[0].after()[1][0].stats().health, 17);
     }
 
     // --- Tier 2+ Orthogonal Targets, Effects, Symmetry & Audit 2024 Parity (games#136) ---
