@@ -119,7 +119,7 @@ pub fn summarize_rounds(initial_counts: [usize; 2], rounds: &[Round]) -> BattleS
                 shared_kill_waves += 1;
             }
             total_summons += wave.summoned.len();
-            if wave.fatigue_level.is_some() {
+            if wave.fatigue_level.is_some() || wave.turn_end_tick {
                 continue;
             }
             total_reactions += wave.reactions.len();
@@ -205,12 +205,16 @@ pub fn run_battle(
     (stats, symmetric)
 }
 
-/// True if any unit in either team uses a random target selector (so multi-seed sampling adds value).
+/// True if any unit in either team uses a random selector, random tie-break trigger, or copy/ritual tie-break.
 pub fn matchup_is_stochastic(teams: &duel::Teams) -> bool {
     teams.iter().flatten().any(|u| {
-        u.hero
-            .as_ref()
-            .is_some_and(|h| h.targets.iter().any(|t| t.is_random()))
+        u.hero.as_ref().is_some_and(|h| {
+            h.targets.iter().any(|t| t.is_random())
+                || h.triggers.iter().any(|t| t.may_use_rng())
+                || h.effects
+                    .iter()
+                    .any(|e| matches!(e, tier_one::Effect::FullCopy | tier_one::Effect::Ritual))
+        })
     })
 }
 

@@ -114,7 +114,7 @@
       "tier": 2,
       "house": "Vampires",
       "power": 4,
-      "health": 2,
+      "health": 4,
       "trigger": "AllyDeath",
       "target": "Caster",
       "effect": {
@@ -122,11 +122,57 @@
       }
     },
     {
+      "name": "Booster",
+      "house": "Medics",
+      "tier": 2,
+      "power": 2,
+      "health": 5,
+      "trigger": "Every3Turns",
+      "target": "LastAlly",
+      "effect": {
+        "Vitality": 2
+      }
+    },
+    {
+      "name": "Deceptor",
+      "house": "Meta",
+      "tier": 2,
+      "power": 3,
+      "health": 5,
+      "trigger": "AfterStrike",
+      "target": "TriggerTarget",
+      "effect": "Betray"
+    },
+    {
+      "name": "Digger",
+      "house": "Rogues",
+      "tier": 2,
+      "power": 4,
+      "health": 4,
+      "trigger": "AllyUsesExpose",
+      "target": "RandomEnemyWithExpose",
+      "effect": {
+        "Expose": 2
+      }
+    },
+    {
+      "name": "Doctor",
+      "house": "Medics",
+      "tier": 2,
+      "power": 3,
+      "health": 4,
+      "trigger": "FirstAllyDeath",
+      "target": "FrontAlly",
+      "effect": {
+        "Vitality": 3
+      }
+    },
+    {
       "name": "Fodder",
       "tier": 2,
       "house": "Warriors",
       "power": 3,
-      "health": 4,
+      "health": 5,
       "trigger": "AfterStrike",
       "target": "RandomAlly",
       "effect": {
@@ -137,12 +183,24 @@
       "name": "Gaffer",
       "tier": 2,
       "house": "Mages",
-      "power": 3,
+      "power": 4,
       "health": 4,
       "trigger": "EnemySummon",
       "target": "TriggerTarget",
       "effect": {
         "MagicMissile": 2
+      }
+    },
+    {
+      "name": "Gardener",
+      "house": "Druids",
+      "tier": 2,
+      "power": 2,
+      "health": 6,
+      "trigger": "Every3Turns",
+      "target": "FrontAlly",
+      "effect": {
+        "Thorns": 2
       }
     },
     {
@@ -158,11 +216,47 @@
       }
     },
     {
+      "name": "Injector",
+      "house": "Death Knights",
+      "tier": 2,
+      "power": 2,
+      "health": 5,
+      "trigger": "AfterStrike",
+      "target": "TriggerTarget",
+      "effect": {
+        "Plague": 1
+      }
+    },
+    {
+      "name": "Plague_Doctor",
+      "house": "Death Knights",
+      "tier": 2,
+      "power": 3,
+      "health": 5,
+      "trigger": "Every3Turns",
+      "target": "RandomAllyWithPlague",
+      "effect": {
+        "RemovePlague": 1
+      }
+    },
+    {
+      "name": "Planter",
+      "house": "Druids",
+      "tier": 2,
+      "power": 3,
+      "health": 4,
+      "trigger": "FirstAllyDeath",
+      "target": "TriggerTarget",
+      "effect": {
+        "SummonTreant": 3
+      }
+    },
+    {
       "name": "Pleader",
       "tier": 2,
       "house": "Holy",
       "power": 4,
-      "health": 3,
+      "health": 4,
       "trigger": "AfterStrike",
       "target": "Owner",
       "effect": {
@@ -170,15 +264,39 @@
       }
     },
     {
+      "name": "Protector",
+      "house": "Paladins",
+      "tier": 2,
+      "power": 3,
+      "health": 4,
+      "trigger": "FirstAllyDeath",
+      "target": "FrontAlly",
+      "effect": {
+        "Shield": 2
+      }
+    },
+    {
       "name": "Redirector",
       "tier": 2,
       "house": "Meta",
       "power": 4,
-      "health": 3,
+      "health": 4,
       "trigger": "AllyDeath",
       "target": "Caster",
       "effect": {
         "Amnesia": 1
+      }
+    },
+    {
+      "name": "Saboteur",
+      "house": "Rogues",
+      "tier": 2,
+      "power": 4,
+      "health": 4,
+      "trigger": "FirstAllyDeath",
+      "target": "FrontEnemy",
+      "effect": {
+        "Rob": 2
       }
     },
     {
@@ -206,11 +324,35 @@
       }
     },
     {
+      "name": "Virus",
+      "house": "Death Knights",
+      "tier": 2,
+      "power": 3,
+      "health": 5,
+      "trigger": "DamageReceived",
+      "target": "Caster",
+      "effect": {
+        "Plague": 1
+      }
+    },
+    {
+      "name": "Wane",
+      "house": "Witches",
+      "tier": 2,
+      "power": 3,
+      "health": 5,
+      "trigger": "AllyUsesWeakness",
+      "target": "RandomEnemyWithWeakness",
+      "effect": {
+        "Weakness": 2
+      }
+    },
+    {
       "name": "Whistleblower",
       "tier": 2,
       "house": "Rogues",
       "power": 4,
-      "health": 3,
+      "health": 4,
       "trigger": "AllyDeath",
       "target": "Caster",
       "effect": {
@@ -218,11 +360,47 @@
       }
     },
     {
+      "name": "Wither",
+      "house": "Death Knights",
+      "tier": 2,
+      "power": 3,
+      "health": 5,
+      "trigger": "AllyUsesDecay",
+      "target": "RandomEnemyWithDecay",
+      "effect": {
+        "Decay": 2
+      }
+    },
+    {
+      "name": "Wizard",
+      "house": "Mages",
+      "tier": 2,
+      "power": 3,
+      "health": 4,
+      "trigger": "Every3Turns",
+      "target": "RandomEnemy",
+      "effect": {
+        "MagicMissile": 2
+      }
+    },
+    {
+      "name": "Zombie_Bat",
+      "house": "Death Knights",
+      "tier": 2,
+      "power": 4,
+      "health": 3,
+      "trigger": "AllyDeath",
+      "target": "Caster",
+      "effect": {
+        "Plague": 1
+      }
+    },
+    {
       "name": "Absolver",
       "tier": 3,
       "house": "Holy",
-      "power": 3,
-      "health": 4,
+      "power": 4,
+      "health": 5,
       "trigger": "StatusReceived",
       "target": "Owner",
       "effect": {
@@ -230,11 +408,71 @@
       }
     },
     {
+      "name": "Addict",
+      "house": "Rogues",
+      "tier": 3,
+      "power": 5,
+      "health": 3,
+      "trigger": "FirstAllyDeath",
+      "target": "AdjacentAllies",
+      "effect": {
+        "Rob": 2
+      }
+    },
+    {
+      "name": "Balancer",
+      "house": "Witches",
+      "tier": 3,
+      "power": 4,
+      "health": 5,
+      "trigger": "FirstEnemyDeath",
+      "target": "HighestPowerEnemy",
+      "effect": {
+        "Weakness": 3
+      }
+    },
+    {
+      "name": "Balista",
+      "house": "Paladins",
+      "tier": 3,
+      "power": 5,
+      "health": 5,
+      "trigger": "AllyUsesShield",
+      "target": "AllShieldedUnits",
+      "effect": {
+        "LevelDamage": 1
+      }
+    },
+    {
+      "name": "Battery",
+      "house": "Robots",
+      "tier": 3,
+      "power": 4,
+      "health": 4,
+      "trigger": "FirstAllyDeath",
+      "target": "AdjacentAllies",
+      "effect": {
+        "Charge": 2
+      }
+    },
+    {
+      "name": "Commander",
+      "house": "Warriors",
+      "tier": 3,
+      "power": 4,
+      "health": 3,
+      "trigger": "FirstAllyDeath",
+      "target": "AdjacentAllies",
+      "effect": {
+        "Strength": 2
+      }
+    },
+    {
       "name": "Custodian",
       "tier": 3,
       "house": "Paladins",
-      "power": 4,
-      "health": 4,
+      "power": 5,
+      "health": 5,
       "trigger": "AllySummon",
       "target": "TriggerTarget",
       "effect": {
@@ -242,11 +480,47 @@
       }
     },
     {
+      "name": "Distractor",
+      "house": "Rogues",
+      "tier": 3,
+      "power": 4,
+      "health": 5,
+      "trigger": "AllyUsesRob",
+      "target": "RandomEnemy",
+      "effect": {
+        "Expose": 2
+      }
+    },
+    {
+      "name": "Divinity",
+      "house": "Holy",
+      "tier": 3,
+      "power": 3,
+      "health": 6,
+      "trigger": "AllyUsesBlessing",
+      "target": "RandomAllyWithBlessing",
+      "effect": {
+        "Blessing": 1
+      }
+    },
+    {
+      "name": "Fertilizer",
+      "house": "Druids",
+      "tier": 3,
+      "power": 4,
+      "health": 5,
+      "trigger": "FirstAllyDeath",
+      "target": "AdjacentAllies",
+      "effect": {
+        "Thorns": 2
+      }
+    },
+    {
       "name": "Ganger",
       "tier": 3,
       "house": "Mages",
-      "power": 4,
-      "health": 3,
+      "power": 5,
+      "health": 4,
       "trigger": "EnemySummon",
       "target": "Caster",
       "effect": {
@@ -254,11 +528,77 @@
       }
     },
     {
+      "name": "Gnat",
+      "house": "Vampires",
+      "tier": 3,
+      "power": 4,
+      "health": 4,
+      "trigger": "Every3Turns",
+      "target": "RandomEnemy",
+      "effect": {
+        "Siphon": 2
+      }
+    },
+    {
+      "name": "Henchman",
+      "house": "Warlocks",
+      "tier": 3,
+      "power": 3,
+      "health": 6,
+      "trigger": "FirstAllyDeath",
+      "target": "Owner",
+      "effect": {
+        "Doom": 5
+      }
+    },
+    {
+      "name": "Inciter",
+      "house": "Meta",
+      "tier": 3,
+      "power": 4,
+      "health": 4,
+      "trigger": "AllyDeath",
+      "target": "Caster",
+      "effect": "Betray"
+    },
+    {
+      "name": "Mesmerist",
+      "house": "Meta",
+      "tier": 3,
+      "power": 3,
+      "health": 4,
+      "trigger": "FirstEnemyDeath",
+      "target": "RandomEnemy",
+      "effect": "Betray"
+    },
+    {
+      "name": "Mirror",
+      "house": "Shifters",
+      "tier": 3,
+      "power": 1,
+      "health": 7,
+      "trigger": "AfterStrike",
+      "target": "TriggerTarget",
+      "effect": "FullCopy"
+    },
+    {
+      "name": "Nurse",
+      "house": "Medics",
+      "tier": 3,
+      "power": 3,
+      "health": 5,
+      "trigger": "FirstAllyDeath",
+      "target": "AdjacentAllies",
+      "effect": {
+        "Vitality": 3
+      }
+    },
+    {
       "name": "Passer",
       "tier": 3,
       "house": "Mages",
-      "power": 4,
-      "health": 3,
+      "power": 5,
+      "health": 4,
       "trigger": "StatusReceived",
       "target": "Caster",
       "effect": {
@@ -278,6 +618,42 @@
       }
     },
     {
+      "name": "Physician",
+      "house": "Medics",
+      "tier": 3,
+      "power": 4,
+      "health": 5,
+      "trigger": "AllyUsesVitality",
+      "target": "AllUnitsWithVitality",
+      "effect": {
+        "Mend": 0
+      }
+    },
+    {
+      "name": "Priest",
+      "house": "Holy",
+      "tier": 3,
+      "power": 4,
+      "health": 4,
+      "trigger": "FirstAllyDeath",
+      "target": "AdjacentAllies",
+      "effect": {
+        "Blessing": 1
+      }
+    },
+    {
+      "name": "Rat",
+      "house": "Death Knights",
+      "tier": 3,
+      "power": 4,
+      "health": 3,
+      "trigger": "FirstAllyDeath",
+      "target": "TwoRandomEnemies",
+      "effect": {
+        "Plague": 1
+      }
+    },
+    {
       "name": "Rogue_Bat",
       "tier": 3,
       "house": "Rogues",
@@ -290,11 +666,33 @@
       }
     },
     {
+      "name": "Spy",
+      "house": "Shifters",
+      "tier": 3,
+      "power": 2,
+      "health": 6,
+      "trigger": "AfterStrike",
+      "target": "RandomEnemy",
+      "effect": "FullCopy"
+    },
+    {
+      "name": "Surgeon",
+      "house": "Medics",
+      "tier": 3,
+      "power": 4,
+      "health": 5,
+      "trigger": "Every3Turns",
+      "target": "TwoDamagedAllies",
+      "effect": {
+        "Mend": 0
+      }
+    },
+    {
       "name": "Taser",
       "tier": 3,
       "house": "Robots",
-      "power": 3,
-      "health": 5,
+      "power": 4,
+      "health": 6,
       "trigger": "AfterStrike",
       "target": "Owner",
       "effect": {
@@ -305,12 +703,36 @@
       "name": "Trickster",
       "tier": 3,
       "house": "Rogues",
-      "power": 4,
-      "health": 4,
+      "power": 5,
+      "health": 5,
       "trigger": "AfterStrike",
       "target": "TriggerTarget",
       "effect": {
         "Rob": 1
+      }
+    },
+    {
+      "name": "Trimmer",
+      "house": "Alchemists",
+      "tier": 3,
+      "power": 4,
+      "health": 5,
+      "trigger": "FirstEnemyDeath",
+      "target": "HighestMaxHpEnemy",
+      "effect": {
+        "Petrify": 1
+      }
+    },
+    {
+      "name": "Wire",
+      "house": "Robots",
+      "tier": 3,
+      "power": 4,
+      "health": 5,
+      "trigger": "FirstEnemyDeath",
+      "target": "BothFronts",
+      "effect": {
+        "Charge": 3
       }
     },
     {
@@ -326,11 +748,35 @@
       }
     },
     {
+      "name": "Bolla",
+      "house": "Dragons",
+      "tier": 4,
+      "power": 4,
+      "health": 6,
+      "trigger": "Every3Turns",
+      "target": "Owner",
+      "effect": {
+        "Growth": 2
+      }
+    },
+    {
+      "name": "Detective",
+      "house": "Rogues",
+      "tier": 4,
+      "power": 5,
+      "health": 5,
+      "trigger": "FirstEnemyDeath",
+      "target": "AllUnits",
+      "effect": {
+        "Expose": 1
+      }
+    },
+    {
       "name": "Director",
       "tier": 4,
       "house": "Mages",
-      "power": 5,
-      "health": 4,
+      "power": 6,
+      "health": 5,
       "trigger": "AllySummon",
       "target": "RandomEnemy",
       "effect": {
@@ -338,12 +784,34 @@
       }
     },
     {
-      "name": "Leech",
+      "name": "Doppelganger",
+      "house": "Shifters",
       "tier": 4,
-      "house": "Vampires",
+      "power": 4,
+      "health": 6,
+      "trigger": "AllyDeath",
+      "target": "RandomAdjacentAlly",
+      "effect": "FullCopy"
+    },
+    {
+      "name": "Harbinger",
+      "house": "Warlocks",
+      "tier": 4,
       "power": 4,
       "health": 4,
-      "trigger": "DamageDealt",
+      "trigger": "FirstAllyDeath",
+      "target": "LastEnemy",
+      "effect": {
+        "Doom": 5
+      }
+    },
+    {
+      "name": "Leech",
+      "house": "Vampires",
+      "tier": 4,
+      "power": 4,
+      "health": 5,
+      "trigger": "AfterStrike",
       "target": "TriggerTarget",
       "effect": {
         "Siphon": 2
@@ -362,11 +830,41 @@
       }
     },
     {
+      "name": "Pit",
+      "house": "Warlocks",
+      "tier": 4,
+      "power": 5,
+      "health": 6,
+      "trigger": "StatusReceived",
+      "target": "Caster",
+      "effect": "Ritual"
+    },
+    {
+      "name": "Ritualist",
+      "house": "Warlocks",
+      "tier": 4,
+      "power": 5,
+      "health": 4,
+      "trigger": "AllyDeath",
+      "target": "RandomAdjacentAlly",
+      "effect": "Ritual"
+    },
+    {
+      "name": "Rod",
+      "house": "Robots",
+      "tier": 4,
+      "power": 5,
+      "health": 5,
+      "trigger": "AllyUsesCharge",
+      "target": "RandomEnemy",
+      "effect": "PowerDamage"
+    },
+    {
       "name": "Rose",
       "tier": 4,
       "house": "Druids",
-      "power": 4,
-      "health": 4,
+      "power": 5,
+      "health": 6,
       "trigger": "AfterStrike",
       "target": "Owner",
       "effect": {
@@ -410,6 +908,18 @@
       }
     },
     {
+      "name": "Battle_Mage",
+      "house": "Mages",
+      "tier": 5,
+      "power": 5,
+      "health": 5,
+      "trigger": "AfterStrike",
+      "target": "ThreeRandomEnemiesWithRepeats",
+      "effect": {
+        "MagicMissile": 1
+      }
+    },
+    {
       "name": "Coach",
       "tier": 5,
       "house": "Warriors",
@@ -419,6 +929,42 @@
       "target": "TriggerTarget",
       "effect": {
         "Strength": 4
+      }
+    },
+    {
+      "name": "Crusader",
+      "house": "Holy",
+      "tier": 5,
+      "power": 6,
+      "health": 4,
+      "trigger": "FirstAllyDeath",
+      "target": "Owner",
+      "effect": {
+        "BlessingPerLivingEnemy": 1
+      }
+    },
+    {
+      "name": "Equalizer",
+      "house": "Alchemists",
+      "tier": 5,
+      "power": 5,
+      "health": 5,
+      "trigger": "FirstEnemyDeath",
+      "target": "AllUnits",
+      "effect": {
+        "Petrify": 1
+      }
+    },
+    {
+      "name": "Famine",
+      "house": "Death Knights",
+      "tier": 5,
+      "power": 5,
+      "health": 5,
+      "trigger": "Every3Turns",
+      "target": "TwoRandomEnemies",
+      "effect": {
+        "Plague": 1
       }
     },
     {
@@ -434,15 +980,54 @@
       }
     },
     {
-      "name": "Hag",
+      "name": "Fungoid",
+      "house": "Druids",
       "tier": 5,
+      "power": 5,
+      "health": 5,
+      "trigger": "AllyDeath",
+      "target": "TriggerTarget",
+      "effect": {
+        "SummonTreantCapped": {
+          "thorns": 3,
+          "max": 4
+        }
+      }
+    },
+    {
+      "name": "Hag",
       "house": "Witches",
+      "tier": 5,
       "power": 8,
-      "health": 2,
+      "health": 5,
       "trigger": "Death",
-      "target": "AllEnemies",
+      "target": "AllUnits",
       "effect": {
         "Weakness": 1
+      }
+    },
+    {
+      "name": "Lightning",
+      "house": "Robots",
+      "tier": 5,
+      "power": 6,
+      "health": 5,
+      "trigger": "FirstAllyDeath",
+      "target": "AllUnits",
+      "effect": {
+        "Charge": 3
+      }
+    },
+    {
+      "name": "Lilith",
+      "house": "Vampires",
+      "tier": 5,
+      "power": 6,
+      "health": 4,
+      "trigger": "FirstEnemyDeath",
+      "target": "AllOtherUnits",
+      "effect": {
+        "Siphon": 1
       }
     },
     {
@@ -450,7 +1035,7 @@
       "tier": 5,
       "house": "Meta",
       "power": 7,
-      "health": 3,
+      "health": 5,
       "trigger": "Death",
       "target": "AllUnits",
       "effect": {
@@ -459,26 +1044,62 @@
     },
     {
       "name": "Pathologist",
-      "tier": 5,
       "house": "Medics",
-      "power": 3,
-      "health": 7,
+      "tier": 5,
+      "power": 5,
+      "health": 8,
       "trigger": "AllyDeath",
-      "target": "AllAllies",
+      "target": "TwoDamagedAllies",
       "effect": {
         "Mend": 0
       }
     },
     {
-      "name": "Ruin",
+      "name": "Robber",
+      "house": "Rogues",
       "tier": 5,
+      "power": 5,
+      "health": 6,
+      "trigger": "FirstAllyDeath",
+      "target": "AllUnits",
+      "effect": {
+        "Rob": 2
+      }
+    },
+    {
+      "name": "Ruin",
       "house": "Death Knights",
+      "tier": 5,
       "power": 8,
-      "health": 2,
+      "health": 5,
       "trigger": "Death",
-      "target": "AllEnemies",
+      "target": "AllUnits",
       "effect": {
         "Decay": 1
+      }
+    },
+    {
+      "name": "Scavenger",
+      "house": "Dragons",
+      "tier": 5,
+      "power": 6,
+      "health": 4,
+      "trigger": "AnyDeath",
+      "target": "Owner",
+      "effect": {
+        "Growth": 1
+      }
+    },
+    {
+      "name": "Sexton",
+      "house": "Paladins",
+      "tier": 5,
+      "power": 6,
+      "health": 4,
+      "trigger": "EveryThirdAllyDeath",
+      "target": "TriggerTarget",
+      "effect": {
+        "SummonGuardianAngel": 1
       }
     }
   ]

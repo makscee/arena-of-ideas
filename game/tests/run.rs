@@ -206,13 +206,24 @@ fn reserve_ghosts_grow_only_after_strikes() {
 
 #[test]
 fn checked_in_economy_opens_the_same_tiers_on_short_and_tall_towers() {
-    use arena::shop::PLAYTEST;
+    use arena::{shop::PLAYTEST, tier_one::HeroPool};
+    let pool = HeroPool::default_pool();
+    let t1 = pool.by_tier(1).count();
+    let t12 = t1 + pool.by_tier(2).count();
+    let t123 = t12 + pool.by_tier(3).count();
+    let t1234 = t123 + pool.by_tier(4).count();
+    let all = pool.heroes().len();
+    assert_eq!(t1, 9);
+    assert_eq!(all, 93);
     for height in [10, 21] {
         let mut t = tower(height);
         let mut r = Run::new(92, PLAYTEST);
         assert!(r.shop.buy(0, None));
         assert_eq!(r.shop.gold, 2);
-        for (floor, count) in [9, 9, 18, 18, 26, 26, 33, 33, 40].into_iter().enumerate() {
+        for (floor, count) in [t1, t1, t12, t12, t123, t123, t1234, t1234, all]
+            .into_iter()
+            .enumerate()
+        {
             assert_eq!(r.shop.floor, floor as u32 + 1);
             let unlocked = r.shop.eligible(false).collect::<Vec<_>>();
             assert_eq!(unlocked.len(), count);

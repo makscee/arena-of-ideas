@@ -83,19 +83,21 @@ const GHOST: lab::Visual = lab::Visual {
     pwr: 0,
     rarity: 0,
 };
-
 const FONT_MERRI_BYTES: &[u8] = include_bytes!("../assets/fonts/Merriweather_24pt-Medium.ttf");
 const FONT_TYPE_BYTES: &[u8] = include_bytes!("../assets/fonts/SometypeMono-Regular.ttf");
 const FONT_TYPE_BOLD_BYTES: &[u8] = include_bytes!("../assets/fonts/SometypeMono-Bold.ttf");
 
-pub fn visual_index(name: &str) -> usize {
+pub fn visual_index_opt(name: &str) -> Option<usize> {
     if name == "Ghost" {
-        lab::VISUALS.len()
+        Some(lab::VISUALS.len())
     } else {
-        lab::visual_index(name).expect("hero visual in catalog")
+        lab::visual_index(name)
     }
 }
 
+pub fn visual_index(name: &str) -> usize {
+    visual_index_opt(name).expect("hero visual in catalog")
+}
 pub fn visual(i: usize) -> lab::Visual {
     if i == lab::VISUALS.len() {
         GHOST
@@ -269,10 +271,21 @@ fn houses_job(u: &FusedUnit, size: f32, wrap_width: f32) -> LayoutJob {
 fn effect_label_parts(effect: Effect) -> (&'static str, Option<String>) {
     match effect {
         Effect::SummonTreant(_) => ("Summon Treant", None),
+        Effect::SummonTreantCapped { max, .. } => ("Summon Treant", Some(format!("max {max}"))),
         Effect::SummonGuardianAngel(_) => ("Summon Guardian Angel", None),
         Effect::Summon { power, health } => ("Summon", Some(format!("{power}/{health}"))),
         Effect::Mend(0) => ("Mend", None),
         Effect::Mend(bonus) => ("Mend", Some(format!("+{bonus}"))),
+        Effect::BlessingPerLivingEnemy(1) => ("Blessing", Some("/enemy".into())),
+        Effect::BlessingPerLivingEnemy(n) => ("Blessing", Some(format!("{n}/enemy"))),
+        Effect::LevelDamage(0) => ("Level Damage", None),
+        Effect::LevelDamage(bonus) => ("Level Damage", Some(format!("+{bonus}"))),
+        Effect::PowerDamage => ("Power Damage", None),
+        Effect::FullCopy => ("Full Copy", None),
+        Effect::Ritual => ("Ritual", None),
+        Effect::Betray => ("Betray", None),
+        Effect::SummonSkeleton => ("Summon Skeleton", None),
+        Effect::DoomTick | Effect::DoomExpire => ("Doom", None),
         other => {
             let (name, val) = other.parts();
             (name, Some(val.to_string()))
@@ -291,6 +304,9 @@ fn effect_definition(effect: Effect) -> String {
         Effect::MagicMissile(n) => format!("Deal {n} damage."),
         Effect::Shield(_) => "Absorb 1 damage per charge.".into(),
         Effect::Blessing(_) => "Gain 1 power and 1 HP per charge.".into(),
+        Effect::BlessingPerLivingEnemy(n) => {
+            format!("Apply {n} Blessing per living enemy at resolution.")
+        }
         Effect::Growth(_) => "Gain 1 power and 1 HP per charge (separate from Blessing).".into(),
         Effect::Thorns(_) => "When wounded, deal 1 damage per charge to the attacker.".into(),
         Effect::Petrify(_) => {
@@ -302,16 +318,45 @@ fn effect_definition(effect: Effect) -> String {
         Effect::Siphon(_) => "Drain HP from the target and add it to self.".into(),
         Effect::Charge(_) => "Add charges to every active status on the target.".into(),
         Effect::Rob(_) => "Steal charges of every positive status onto self.".into(),
+        Effect::Plague(_) => {
+            "At end of turn, old charges deal damage; dying with Plague summons a 1/4 Skeleton at the opposite front."
+                .into()
+        }
+        Effect::RemovePlague(n) => {
+            format!("Remove up to {n} Plague charges (oldest eligible charges first).")
+        }
+        Effect::Doom(n) => {
+            format!("Add {n} Doom charges; ticks down at end of turn and at 1 kills the bearer to summon a 10/10 Doomguard at caster's front.")
+        }
+        Effect::FullCopy => {
+            "Copy the target's current stats, wounds, level, active statuses and ability for this battle."
+                .into()
+        }
+        Effect::Ritual => {
+            "Sacrifice self and the target directly to summon a 10/10 Doomguard in the target's slot."
+                .into()
+        }
+        Effect::Betray => "The target deals its power as damage to its living adjacent allies.".into(),
+        Effect::LevelDamage(0) => "Deal damage equal to this unit's level.".into(),
+        Effect::LevelDamage(b) => format!("Deal damage equal to this unit's level + {b}."),
+        Effect::PowerDamage => "Deal damage equal to this unit's power.".into(),
         Effect::SummonGuardianAngel(s) => {
             format!("Summon a 10/1 Guardian Angel with Shield {s} at the selected slot.")
         }
         Effect::SummonTreant(t) => {
             format!("Summon a 0/3 Treant with Thorns {t} at the selected slot.")
         }
+        Effect::SummonTreantCapped { thorns, max } => {
+            format!("Summon a 0/3 Treant with Thorns {thorns} (max {max} per battle per copy).")
+        }
         Effect::Summon { power, health } => {
             format!("Summon a {power}/{health} token at the selected slot.")
         }
         Effect::ThornsRetaliation(_) => "Retaliation damage from active Thorns.".into(),
+        Effect::PlagueTick(_) => "End-of-turn damage from active Plague charges.".into(),
+        Effect::SummonSkeleton => "Summon a 1/4 Skeleton at the opposite front.".into(),
+        Effect::DoomTick => "End-of-turn Doom countdown tick.".into(),
+        Effect::DoomExpire => "Doom expires, killing the bearer and summoning a 10/10 Doomguard.".into(),
         Effect::Fatigue(_) => "End-of-turn arena fatigue damage.".into(),
     }
 }
@@ -2683,7 +2728,14 @@ fn estimate_offer_shell_height(shop: &Shop, card_w: f32, layout: LayoutMetrics) 
             let extra = u
                 .effects
                 .iter()
-                .filter(|e| matches!(e, Effect::SummonGuardianAngel(_) | Effect::SummonTreant(_)))
+                .filter(|e| {
+                    matches!(
+                        e,
+                        Effect::SummonGuardianAngel(_)
+                            | Effect::SummonTreant(_)
+                            | Effect::SummonTreantCapped { .. }
+                    )
+                })
                 .count();
             3 + extra
         })

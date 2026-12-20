@@ -641,6 +641,104 @@ The Treant replaces Spore in its slot. Trial stats and tier assignments
 are delegated for playtesting. Start Spore at 1/5 in Tier 2 (floor 3).
 This brings the playable pool to 40 heroes across five tiers (9/9/8/7/7).
 
+**Content review · 2026-12-21 (93-hero playtest pool, 8 held).** Maks reviewed
+all 101 original 1.8.2 (`aaa319acf`) heroes and approved expanding the playable
+pool from 40 to **93 heroes** (36 retain their components, 4 change, 53 added),
+keeping **8 held** for later and preserving all 101 original hero and 17 house
+sources in `game/assets/data/audit_2024.json` as historical evidence. The nine
+Tier 1 heroes remain unchanged. Where these decisions conflict with earlier
+December 16–18 rebuild rules, the December 21 decisions explicitly update them:
+
+- **Four changes to the 40-hero baseline:** `Hag` (`Death · All Allies and
+  Enemies · Weakness`), `Ruin` (`Death · All Allies and Enemies · Decay`),
+  `Pathologist` (`Ally Death · Two Damaged Allies · Mend`), and `Leech`
+  (`After Strike · Trigger Target · Siphon`). Moving `Leech` (and adding
+  `Injector`) to `After Strike` lets fully shielded blows still drain or infect
+  a living opponent and leaves `Damage Dealt` without a planned supplier.
+- **Explicit exceptions to trigger coverage (updates *Strike and triggers* #4):**
+  `First Ally Death` and `Every Third Ally Death` are narrower than `Ally Death`;
+  `First Enemy Death` is narrower than `Enemy Death`; `Any Death` (excluding
+  the owner's own death, as in 2024) covers both side-specific death triggers
+  so `Scavenger` grows twice on a front-pair trade while surviving in reserve.
+  All remain available in fusion. `First Ally Death` and `First Enemy Death`
+  fire once per trigger copy; if the first qualifying wave has multiple deaths,
+  pick one with seeded randomness keeping fallen unit and killer together (so
+  `Harbinger` applies 5 Doom once even when two allies fall together).
+  `Every Third Ally Death` counts individual losses including separate losses in
+  one wave (`Sexton` replaces the 3rd, 6th, … fallen ally with a Guardian Angel).
+  Continue testing all other selectable trigger pairs both ways with target and
+  effect fixed.
+- **Periodic turns (updates *Strike and triggers* #3):** Eight heroes (`Famine`,
+  `Plague_Doctor`, `Surgeon`, `Bolla`, `Booster`, `Gardener`, `Gnat`, `Wizard`)
+  use `Every 3 Turns`, firing for living units including reserves on turns 3, 6,
+  9, … with no offset timer. Turn resolution order: (1) front-pair strike and
+  reaction waves, (2) `Every 3 Turns` periodic casts and their reaction waves,
+  (3) surviving old timed status charges (`Plague` and `Doom`) and their
+  reaction waves, (4) starter Ghost growth, (5) Turn 21+ fatigue.
+- **Timed statuses (`Plague` and `Doom`):** New `Plague` and `Doom` charges
+  first tick on the following turn regardless of when they arrived. `Plague`
+  (polarity −1) deals turn-end damage equal to eligible old charges; dying with
+  any `Plague` summons one ordinary 1/4 `Skeleton` at the front of the opposite
+  side. `Doom` (neutral, polarity 0) adds 5 charges additively (`4 + 5 = 9`) and
+  remembers the casting side; expiring at 1 old charge kills the bearer directly
+  and summons a 10/10 `Doomguard` at the front of the casting side. Earlier
+  death yields no `Doomguard`. Cross-side front placement is an explicit
+  exception to normal selector-driven summon placement.
+  - *Worked example — Plague Doctor & Famine on Turn 3:* A 1 HP `Fighter` with 1
+    old `Plague` survives Turn 3 if `Plague_Doctor` removes 1 `Plague` during
+    Turn 3's `Every 3 Turns` step before statuses tick. `Famine`'s newly applied
+    Turn 3 `Plague` first hurts at the end of Turn 4.
+  - *Worked example — Doom timing:* `Harbinger` applies 5 `Doom` on Turn 3
+    (new, no Turn 3 tick). It ticks down at the end of Turns 4 (`4`), 5 (`3`),
+    6 (`2`), 7 (`1`), and expires at the end of Turn 8, killing the bearer and
+    summoning a 10/10 `Doomguard` at the front of `Harbinger`'s side.
+- **Selectors (removes `All Allies` and `All Enemies`):** Remove `All Allies`
+  and `All Enemies` from the selectable pool so team-wide effects carry a real
+  cost via `All Allies and Enemies` (including the owner when alive); keep
+  `Lilith`'s `All Other Units` exclusion of herself. Add `Last Ally`, `Last
+  Enemy`, `Both Fronts`, `Random Adjacent Ally`, `Two Damaged Allies` (up to 2
+  distinct living wounded allies including owner), `Three Random Enemies
+  (repeats)` (`Battle_Mage` draws 3 times with replacement so `A, A, B` applies
+  twice to `A`), `Highest Max HP Enemy` (`Trimmer`: a wounded 2/8 beats a
+  healthy 6/6), `Highest Power Enemy` (`Balancer`: current power), status-filter
+  selectors (`Random Ally with Plague`, `Random Enemy with Expose/Weakness/Decay`,
+  `Random Ally with Blessing`, `All Shielded Units`, `All Units with Vitality`).
+- **Ritual and Full Copy:** Resolve at most one victim (`Ritual`) or one copied
+  unit (`Full Copy`) per owner per wave: take the first listed eligible living
+  target or first draw within a trigger firing, and break genuine simultaneous
+  ties with seeded randomness while preserving other fused effects on all their
+  targets. `Ritual` kills the living caster and victim directly and places one
+  10/10 `Doomguard` on the victim's side at the victim's position. `Full Copy`
+  reads the wave-start target's stats, wounds, level, active status charges
+  (setting each `> 0` source status without clearing unrelated statuses, as in
+  2024), and battle-local ability while preserving side, position, and stable
+  slot identity; mutual copies see each other's pre-copy state.
+- **Ability triggers (`Ally uses <Ability>`):** Eight heroes (`Digger`, `Wane`,
+  `Wither`, `Divinity`, `Balista`, `Physician`, `Rod`, `Distractor`) react to
+  an ally casting a matching named ability. Each matching allied cast creates
+  one event per effect copy before target selection, even if no target exists
+  (`Vixen` hitting two enemies triggers `Wane` once; two independent casts
+  trigger it twice). Its `Caster` is the ability user and it has no `Trigger
+  Target`. Status ticks are not new casts; the normal causal loop rule applies.
+- **Specific effects and summon ties:** `Betray` (`Deceptor`, `Inciter`,
+  `Mesmerist`) is an agreed exception to selector-only targeting: the selected
+  unit deals its current power as damage to its own living adjacent allies.
+  `Crusader` counts living enemies at wave start (`4` enemies → `4` Blessing per
+  application, including after fusion). `Fungoid` keeps its 4-summon maximum
+  per effect copy, sharing the fallen target's position like `Planter` and
+  `Sexton`. When multiple summons (e.g. `Victim` and `Fungoid`) enter the same
+  gap in one wave, resolve their ordering with seeded randomness.
+- **Held for later (8 heroes):** `Guardian`, `King`, and `Keeper` stay out as a
+  group; `Enhancer`, `Fruiter`, `Master`, and `Bloodthinner` await a concrete
+  example of a team upgrade with an interchangeable fusion target; `Harvest`
+  stays out with its one-time turn-5 timer and triple summon.
+- **Playtest assumptions (distinct from approved rules):** Stats, tiers (Tiers
+  2–5), and effect strengths for the 84 non-Tier-1 heroes are provisional and
+  simulation-tuned for playtesting. Tied stat selectors, simultaneous third
+  losses for `Sexton`, simultaneous opposing-side `Doom` applications, and
+  competing `Ritual` claims on the same victim use seat-swap-symmetric seeded
+  randomness until playtesting exposes a rule choice for Maks.
+
 **Open** — the final tier count, unit assignments, stat inheritance and
 effect scaling. The [local playtest](#local-tower-playtest) sets provisional
 starting floors, shop odds, prices and fusion eligibility. Check shop timing

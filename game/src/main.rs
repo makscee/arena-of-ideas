@@ -259,16 +259,12 @@ fn sync_shader(
             let slot_idx = body.lineup_slot(&duel, &lineup, &tuning, lab.open);
             let hero = (!lab.open)
                 .then(|| {
-                    slot_idx.and_then(|i| {
-                        (i < lineup.0[body.side])
-                            .then(|| duel.teams[body.side].get(i).and_then(|u| u.hero.as_ref()))
-                            .flatten()
-                    })
+                    slot_idx.and_then(|i| duel.unit_hero_at(Slot(body.side, i), &tuning))
                 })
                 .flatten();
-            material.hero = hero.map(|hero| {
+            material.hero = hero.as_ref().and_then(|hero| {
                 let visual_name = hero.primary_base();
-                let idx = run_ui::visual_index(visual_name) as u16;
+                let idx = run_ui::visual_index_opt(visual_name)? as u16;
                 let handle = battle_shader_handle(idx);
                 if !shaders.contains(handle.id()) {
                     let form = lab::compile_hero_form(run_ui::visual(idx as usize), None)
@@ -281,10 +277,10 @@ fn sync_shader(
                         )
                         .unwrap();
                 }
-                idx
+                Some(idx)
             });
             let ring = if let Some(hero) = hero {
-                unit_visual::fused_tier(hero)
+                unit_visual::fused_tier(&hero)
                     .map(unit_visual::tier_linear)
                     .unwrap_or(common_ring)
             } else if body.rank == 0 {
@@ -324,6 +320,8 @@ fn sync_shader(
                     st.petrify > 0,
                     st.siphon_hp > 0,
                     st.siphoned_out > 0,
+                    st.plague > 0,
+                    st.doom > 0,
                 ]
                 .into_iter()
                 .enumerate()

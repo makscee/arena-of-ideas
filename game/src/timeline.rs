@@ -4,12 +4,13 @@
 //! ability curves, rich text events, and edge-triggered audio cues.
 use crate::{
     director::{
-        BattleConfig, COLOR_AMNESIA, COLOR_BLESSING, COLOR_CHARGE, COLOR_DECAY, COLOR_EXPOSE,
-        COLOR_FATIGUE, COLOR_GROWTH, COLOR_HEAL, COLOR_PETRIFY, COLOR_ROB, COLOR_SHIELD,
-        COLOR_SIPHON, COLOR_SIPHONED_OUT, COLOR_STRENGTH, COLOR_SUMMON, COLOR_THORNS,
-        COLOR_VITALITY, COLOR_WEAKNESS, effect_srgb,
+        BattleConfig, COLOR_AMNESIA, COLOR_BETRAY, COLOR_BLESSING, COLOR_CHARGE, COLOR_DECAY,
+        COLOR_DOOM, COLOR_EXPOSE, COLOR_FATIGUE, COLOR_FULL_COPY, COLOR_GROWTH, COLOR_HEAL,
+        COLOR_PETRIFY, COLOR_PLAGUE, COLOR_ROB, COLOR_SHIELD, COLOR_SIPHON, COLOR_SIPHONED_OUT,
+        COLOR_STRENGTH, COLOR_SUMMON, COLOR_THORNS, COLOR_VITALITY, COLOR_WEAKNESS, effect_srgb,
     },
     duel::Teams,
+    fusion::FusedUnit,
     tier_one::{self, Board, Effect, Round, Slot, Status},
 };
 use serde::{Deserialize, Serialize};
@@ -230,6 +231,7 @@ pub enum BeatKind {
     WaveCast { wave: usize },
     WaveFlight { wave: usize },
     WaveImpact { wave: usize },
+    StatusTick,
     Fatigue { level: u16 },
     DeathDissolve,
     StepUp,
@@ -416,6 +418,13 @@ struct BoardTransition {
     board: Board,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct IdentityTransition {
+    t: f32,
+    slot: Slot,
+    hero: Option<FusedUnit>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct StrikeWindow {
     round: usize,
@@ -495,6 +504,8 @@ pub struct BattleTimeline {
     casts: Vec<UnitPulse>,
     punches: Vec<UnitStatPunch>,
     boards: Vec<BoardTransition>,
+    identities: Vec<IdentityTransition>,
+    initial_heroes: [Vec<Option<FusedUnit>>; 2],
     initial_board: Board,
     stalled: bool,
     final_board: Board,
@@ -513,10 +524,12 @@ fn ensure_slot_vecs<T: Clone>(vecs: &mut [Vec<T>; 2], board: &Board, fill: T) {
 }
 
 fn has_dying_reaction(wave: &tier_one::Wave, slot: Slot) -> bool {
-    wave.fatigue_level.is_none() && wave.reactions.iter().any(|r| r.owner == slot)
+    wave.fatigue_level.is_none()
+        && !wave.turn_end_tick
+        && wave.reactions.iter().any(|r| r.owner == slot)
 }
 
-fn status_entries(status: Status) -> [(&'static str, u16, [u8; 3]); 12] {
+fn status_entries(status: Status) -> [(&'static str, u16, [u8; 3]); 14] {
     [
         ("Strength", status.strength, COLOR_STRENGTH),
         ("Weakness", status.weakness, COLOR_WEAKNESS),
@@ -530,6 +543,8 @@ fn status_entries(status: Status) -> [(&'static str, u16, [u8; 3]); 12] {
         ("Petrify", status.petrify, COLOR_PETRIFY),
         ("Siphon HP", status.siphon_hp, COLOR_SIPHON),
         ("Siphoned Out", status.siphoned_out, COLOR_SIPHONED_OUT),
+        ("Plague", status.plague, COLOR_PLAGUE),
+        ("Doom", status.doom, COLOR_DOOM),
     ]
 }
 
@@ -571,7 +586,7 @@ fn push_beat(
 
 impl BattleTimeline {
     pub fn compile(
-        _teams: &Teams,
+        teams: &Teams,
         counts: [usize; 2],
         rounds: &[Round],
         strike: StrikeSpec,
@@ -590,6 +605,14 @@ impl BattleTimeline {
         let mut casts = Vec::new();
         let mut punches = Vec::new();
         let mut boards = Vec::new();
+        let mut identities: Vec<IdentityTransition> = Vec::new();
+        let initial_heroes: [Vec<Option<FusedUnit>>; 2] = std::array::from_fn(|s| {
+            teams[s]
+                .iter()
+                .take(counts[s])
+                .map(|u| u.hero.clone())
+                .collect()
+        });
         let mut max_counts = counts;
         let mut total_slots = counts;
 
@@ -998,6 +1021,204 @@ impl BattleTimeline {
                         }
 
                         (impact_t, wave_end)
+                    } else if wave.turn_end_tick {
+                        // Simultaneous end-of-turn Plague / Doom status tick pulse.
+                        let lead = (cfg.wave.cast_lead * 0.65).max(0.08);
+                        let impact_t = cursor + lead;
+                        let wave_end = impact_t + cfg.wave.impact_hold;
+                        let focus_frac =
+                            ((impact_t + cfg.wave.impact_hold * 0.35) - cursor) / (wave_end - cursor);
+
+                        push_beat(
+                            &mut beats,
+                            r_idx,
+                            BeatKind::StatusTick,
+                            format!("R{} · Status tick", r_idx + 1),
+                            cursor,
+                            wave_end,
+                            focus_frac,
+                        );
+
+                        ensure_slot_vecs(&mut dissolved, &wave.after, false);
+                        ensure_slot_vecs(&mut fatal_at, &wave.after, None);
+                        ensure_slot_vecs(&mut current_ranks, &wave.after, None);
+                        for side in 0..2 {
+                            total_slots[side] = total_slots[side].max(wave.after[side].len());
+                            let living_n = wave.after.living(side).count();
+                            max_counts[side] = max_counts[side].max(living_n);
+                        }
+                        boards.push(BoardTransition {
+                            t: impact_t,
+                            round: r_idx,
+                            wave: Some(w_idx),
+                            board: wave.after.clone(),
+                        });
+
+                        let mut any_absorb = false;
+                        let mut any_face_hit = false;
+                        let mut any_status_remove = false;
+                        let mut any_summon = !wave.summoned.is_empty();
+                        for r in &wave.reactions {
+                            match r.effect {
+                                Effect::PlagueTick(_) => {
+                                    let prev_shield = prev_board[r.target.0][r.target.1].status.shield;
+                                    let after_shield = wave.after[r.target.0][r.target.1].status.shield;
+                                    if prev_shield > after_shield {
+                                        any_absorb = true;
+                                    }
+                                    let actual_dmg = round.wave_damage(w_idx, r.target);
+                                    texts.push(ScheduledText {
+                                        slot: r.target,
+                                        spawn_t: impact_t,
+                                        kind: TextKind::Damage { amount: actual_dmg },
+                                    });
+                                    punches.push(UnitStatPunch {
+                                        slot: r.target,
+                                        start_t: impact_t,
+                                        duration: 0.28,
+                                        is_hp: true,
+                                    });
+                                    if actual_dmg > 0 {
+                                        any_face_hit = true;
+                                        pains.push(UnitPulse {
+                                            slot: r.target,
+                                            start_t: impact_t,
+                                            end_t: impact_t + cfg.units.pain_duration,
+                                            color: COLOR_PLAGUE,
+                                        });
+                                    }
+                                }
+                                Effect::DoomTick => {
+                                    any_status_remove = true;
+                                    let rem = wave.after[r.target.0][r.target.1].status.doom;
+                                    texts.push(ScheduledText {
+                                        slot: r.target,
+                                        spawn_t: impact_t,
+                                        kind: TextKind::StatusDelta {
+                                            name: "Doom",
+                                            delta: -1,
+                                            total: rem,
+                                            count: 1,
+                                            color: COLOR_DOOM,
+                                        },
+                                    });
+                                }
+                                Effect::DoomExpire => {
+                                    any_face_hit = true;
+                                    any_summon = true;
+                                    texts.push(ScheduledText {
+                                        slot: r.target,
+                                        spawn_t: impact_t,
+                                        kind: TextKind::UseAbility {
+                                            name: "Doom".into(),
+                                            color: COLOR_DOOM,
+                                        },
+                                    });
+                                    pains.push(UnitPulse {
+                                        slot: r.target,
+                                        start_t: impact_t,
+                                        end_t: impact_t + cfg.units.pain_duration,
+                                        color: COLOR_DOOM,
+                                    });
+                                }
+                                _ => {}
+                            }
+                        }
+
+                        if !wave.summoned.is_empty() {
+                            let next_ranks = living_ranks(&wave.after);
+                            let shift_end = impact_t + 0.24_f32.min(cfg.wave.impact_hold);
+                            for sum in &wave.summoned {
+                                let rank = next_ranks[sum.slot.0]
+                                    .get(sum.slot.1)
+                                    .copied()
+                                    .flatten()
+                                    .unwrap_or(0) as f32;
+                                spawns.push(UnitSpawn {
+                                    slot: sum.slot,
+                                    spawn_t: impact_t,
+                                    spawn_end: shift_end,
+                                    rank,
+                                });
+                                identities.push(IdentityTransition {
+                                    t: impact_t,
+                                    slot: sum.slot,
+                                    hero: sum.unit.hero.clone(),
+                                });
+                                let st = sum.unit.stats;
+                                let name = sum
+                                    .unit
+                                    .hero
+                                    .as_ref()
+                                    .map_or_else(|| "Summon".to_string(), |h| h.name());
+                                let sum_color = match name.as_str() {
+                                    "Guardian Angel" => COLOR_SHIELD,
+                                    "Treant" => COLOR_THORNS,
+                                    "Skeleton" => COLOR_PLAGUE,
+                                    "Doomguard" => COLOR_DOOM,
+                                    _ => COLOR_SUMMON,
+                                };
+                                texts.push(ScheduledText {
+                                    slot: sum.slot,
+                                    spawn_t: impact_t,
+                                    kind: TextKind::Summon {
+                                        name,
+                                        power: st.power,
+                                        health: st.health,
+                                        color: sum_color,
+                                    },
+                                });
+                                buffs.push(UnitPulse {
+                                    slot: sum.slot,
+                                    start_t: impact_t,
+                                    end_t: impact_t + cfg.units.buff_duration,
+                                    color: sum_color,
+                                });
+                            }
+                            for side in 0..2 {
+                                for (slot_id, &next_r) in next_ranks[side].iter().enumerate() {
+                                    let was_summoned = wave
+                                        .summoned
+                                        .iter()
+                                        .any(|s| s.slot == Slot(side, slot_id));
+                                    if was_summoned {
+                                        current_ranks[side][slot_id] = next_r;
+                                        continue;
+                                    }
+                                    if let (Some(from_r), Some(to_r)) = (
+                                        current_ranks[side].get(slot_id).copied().flatten(),
+                                        next_r,
+                                    ) && from_r != to_r
+                                    {
+                                        slides.push(RankSlide {
+                                            slot: Slot(side, slot_id),
+                                            start_t: impact_t,
+                                            end_t: shift_end,
+                                            from_rank: from_r as f32,
+                                            to_rank: to_r as f32,
+                                            hop: false,
+                                        });
+                                        current_ranks[side][slot_id] = Some(to_r);
+                                    }
+                                }
+                            }
+                        }
+
+                        if any_absorb {
+                            cues.push((impact_t, TimelineCue::Absorb));
+                        }
+                        if any_face_hit {
+                            cues.push((impact_t, TimelineCue::FaceHit));
+                            cues.push((impact_t, TimelineCue::Pain));
+                        }
+                        if any_status_remove {
+                            cues.push((impact_t, TimelineCue::StatusRemove));
+                        }
+                        if any_summon {
+                            cues.push((impact_t, TimelineCue::Merge));
+                        }
+
+                        (impact_t, wave_end)
                     } else {
                     let has_projectile = wave.reactions.iter().any(|r| r.owner != r.target);
                     let cast_start = cursor;
@@ -1113,13 +1334,20 @@ impl BattleTimeline {
 
                         let is_damage_hit = matches!(
                             r.effect,
-                            Effect::MagicMissile(_) | Effect::ThornsRetaliation(_)
+                            Effect::MagicMissile(_)
+                                | Effect::ThornsRetaliation(_)
+                                | Effect::LevelDamage(_)
+                                | Effect::PowerDamage
                         );
                         let is_amnesia = matches!(r.effect, Effect::Amnesia(_));
                         let is_charge = matches!(r.effect, Effect::Charge(_));
                         let is_mend = matches!(r.effect, Effect::Mend(_));
                         let is_siphon = matches!(r.effect, Effect::Siphon(_));
                         let is_rob = matches!(r.effect, Effect::Rob(_));
+                        let is_remove_plague = matches!(r.effect, Effect::RemovePlague(_));
+                        let is_full_copy = r.effect == Effect::FullCopy;
+                        let is_ritual = r.effect == Effect::Ritual;
+                        let is_betray = r.effect == Effect::Betray;
                         let is_summon = r.effect.is_summon();
 
                         if is_damage_hit {
@@ -1474,9 +1702,132 @@ impl BattleTimeline {
                                     });
                                 }
                             }
+                        } else if is_remove_plague {
+                            let old_p = prev_board[r.target.0][r.target.1].status.plague;
+                            let new_p = wave.after[r.target.0][r.target.1].status.plague;
+                            let removed = old_p.min(n);
+                            if removed > 0 {
+                                any_status_remove = true;
+                                texts.push(ScheduledText {
+                                    slot: r.target,
+                                    spawn_t: impact_t,
+                                    kind: TextKind::StatusDelta {
+                                        name: "Plague",
+                                        delta: -(removed as i32),
+                                        total: new_p,
+                                        count: 1,
+                                        color: COLOR_PLAGUE,
+                                    },
+                                });
+                            } else {
+                                texts.push(ScheduledText {
+                                    slot: r.target,
+                                    spawn_t: impact_t,
+                                    kind: TextKind::EffectNoop {
+                                        name: "Cleanse Plague",
+                                        color: COLOR_PLAGUE,
+                                    },
+                                });
+                            }
+                            let delay = next_buff_delay(r.target);
+                            buffs.push(UnitPulse {
+                                slot: r.target,
+                                start_t: impact_t + delay,
+                                end_t: impact_t + delay + cfg.units.buff_duration * 0.85,
+                                color: COLOR_PLAGUE,
+                            });
+                        } else if is_full_copy {
+                            any_buff = true;
+                            let delay = next_buff_delay(r.owner);
+                            buffs.push(UnitPulse {
+                                slot: r.owner,
+                                start_t: impact_t + delay,
+                                end_t: impact_t + delay + cfg.units.buff_duration,
+                                color: COLOR_FULL_COPY,
+                            });
+                            punches.push(UnitStatPunch {
+                                slot: r.owner,
+                                start_t: impact_t,
+                                duration: 0.28,
+                                is_hp: true,
+                            });
+                            punches.push(UnitStatPunch {
+                                slot: r.owner,
+                                start_t: impact_t,
+                                duration: 0.28,
+                                is_hp: false,
+                            });
+                        } else if is_ritual {
+                            any_pain = true;
+                            any_summon = true;
+                            for victim in [r.owner, r.target] {
+                                pains.push(UnitPulse {
+                                    slot: victim,
+                                    start_t: impact_t,
+                                    end_t: impact_t + cfg.units.pain_duration,
+                                    color: COLOR_DOOM,
+                                });
+                            }
+                        } else if is_betray {
+                            any_debuff = true;
+                            texts.push(ScheduledText {
+                                slot: r.target,
+                                spawn_t: impact_t,
+                                kind: TextKind::UseAbility {
+                                    name: "Betray".into(),
+                                    color: COLOR_BETRAY,
+                                },
+                            });
+                            // Emit damage feedback on each living adjacent ally hit by Betray.
+                            let side = r.target.0;
+                            let order = &prev_board.order[side];
+                            if let Some(pos) = order.iter().position(|&id| id == r.target.1) {
+                                let prev_nb = order[..pos]
+                                    .iter()
+                                    .rev()
+                                    .copied()
+                                    .map(|id| Slot(side, id))
+                                    .find(|&s| prev_board.is_alive(s));
+                                let next_nb = order[pos + 1..]
+                                    .iter()
+                                    .copied()
+                                    .map(|id| Slot(side, id))
+                                    .find(|&s| prev_board.is_alive(s));
+                                for nb in prev_nb.into_iter().chain(next_nb) {
+                                    if !missile_targets_emitted.contains(&nb) {
+                                        missile_targets_emitted.push(nb);
+                                        let actual_dmg = round.wave_damage(w_idx, nb);
+                                        if prev_board[nb.0][nb.1].status.shield
+                                            > wave.after[nb.0][nb.1].status.shield
+                                        {
+                                            any_absorb = true;
+                                        }
+                                        texts.push(ScheduledText {
+                                            slot: nb,
+                                            spawn_t: impact_t,
+                                            kind: TextKind::Damage { amount: actual_dmg },
+                                        });
+                                        punches.push(UnitStatPunch {
+                                            slot: nb,
+                                            start_t: impact_t,
+                                            duration: 0.28,
+                                            is_hp: true,
+                                        });
+                                        if actual_dmg > 0 {
+                                            any_face_hit = true;
+                                            pains.push(UnitPulse {
+                                                slot: nb,
+                                                start_t: impact_t,
+                                                end_t: impact_t + cfg.units.pain_duration,
+                                                color: [255, 255, 255],
+                                            });
+                                        }
+                                    }
+                                }
+                            }
                         } else if is_summon {
                             any_summon = true;
-                            if r.owner != r.target {
+                            if r.owner != r.target && r.effect != Effect::SummonSkeleton {
                                 let delay = next_buff_delay(r.target);
                                 buffs.push(UnitPulse {
                                     slot: r.target,
@@ -1492,6 +1843,7 @@ impl BattleTimeline {
                                     | Effect::Vitality(_)
                                     | Effect::Shield(_)
                                     | Effect::Blessing(_)
+                                    | Effect::BlessingPerLivingEnemy(_)
                                     | Effect::Growth(_)
                                     | Effect::Thorns(_)
                             );
@@ -1501,6 +1853,12 @@ impl BattleTimeline {
                                 any_debuff = true;
                             }
                             let new_st = wave.after[r.target.0][r.target.1].status;
+                            let delta_amt = match r.effect {
+                                Effect::BlessingPerLivingEnemy(k) => {
+                                    k.saturating_mul(prev_board.living(1 - r.owner.0).count() as u16)
+                                }
+                                _ => n,
+                            };
                             let total = match r.effect {
                                 Effect::Strength(_) => new_st.strength,
                                 Effect::Weakness(_) => new_st.weakness,
@@ -1508,21 +1866,32 @@ impl BattleTimeline {
                                 Effect::Decay(_) => new_st.decay,
                                 Effect::Shield(_) => new_st.shield,
                                 Effect::Expose(_) => new_st.expose,
-                                Effect::Blessing(_) => new_st.blessing,
+                                Effect::Blessing(_) | Effect::BlessingPerLivingEnemy(_) => {
+                                    new_st.blessing
+                                }
                                 Effect::Growth(_) => new_st.growth,
                                 Effect::Thorns(_) => new_st.thorns,
                                 Effect::Petrify(_) => new_st.petrify,
+                                Effect::Plague(_) => new_st.plague,
+                                Effect::Doom(_) => new_st.doom,
                                 _ => 0,
                             };
                             if let Some(entry) = status_deltas
                                 .iter_mut()
                                 .find(|(s, name, _, _, _, _)| *s == r.target && *name == eff_name)
                             {
-                                entry.2 += n as i32;
+                                entry.2 += delta_amt as i32;
                                 entry.3 = total;
                                 entry.4 += 1;
                             } else {
-                                status_deltas.push((r.target, eff_name, n as i32, total, 1, color));
+                                status_deltas.push((
+                                    r.target,
+                                    eff_name,
+                                    delta_amt as i32,
+                                    total,
+                                    1,
+                                    color,
+                                ));
                             }
                             if r.owner != r.target {
                                 let delay = next_buff_delay(r.target);
@@ -1538,6 +1907,7 @@ impl BattleTimeline {
                                 Effect::Vitality(_)
                                     | Effect::Decay(_)
                                     | Effect::Blessing(_)
+                                    | Effect::BlessingPerLivingEnemy(_)
                                     | Effect::Growth(_)
                             ) {
                                 punches.push(UnitStatPunch {
@@ -1552,6 +1922,7 @@ impl BattleTimeline {
                                 Effect::Strength(_)
                                     | Effect::Weakness(_)
                                     | Effect::Blessing(_)
+                                    | Effect::BlessingPerLivingEnemy(_)
                                     | Effect::Growth(_)
                             ) {
                                 punches.push(UnitStatPunch {
@@ -1645,6 +2016,16 @@ impl BattleTimeline {
                     }
                     curves.extend(wave_curves);
 
+                    // Record FullCopy battle-local identity transitions at impact_t so seeking
+                    // forward or backward always shows the truthful hero visual and ability.
+                    for tr in &wave.transformed {
+                        identities.push(IdentityTransition {
+                            t: impact_t,
+                            slot: tr.slot,
+                            hero: tr.unit.hero.clone(),
+                        });
+                    }
+
                     // Schedule combat summon pop-ins and smooth rank shifts for displaced allies!
                     if !wave.summoned.is_empty() {
                         let next_ranks = living_ranks(&wave.after);
@@ -1661,6 +2042,11 @@ impl BattleTimeline {
                                 spawn_end: shift_end,
                                 rank,
                             });
+                            identities.push(IdentityTransition {
+                                t: impact_t,
+                                slot: sum.slot,
+                                hero: sum.unit.hero.clone(),
+                            });
                             let st = sum.unit.stats;
                             let name = sum
                                 .unit
@@ -1670,6 +2056,8 @@ impl BattleTimeline {
                             let sum_color = match name.as_str() {
                                 "Guardian Angel" => COLOR_SHIELD,
                                 "Treant" => COLOR_THORNS,
+                                "Skeleton" => COLOR_PLAGUE,
+                                "Doomguard" => COLOR_DOOM,
                                 _ => COLOR_SUMMON,
                             };
                             texts.push(ScheduledText {
@@ -1899,10 +2287,31 @@ impl BattleTimeline {
             casts,
             punches,
             boards,
+            identities,
+            initial_heroes,
             initial_board,
             stalled,
             final_board,
         }
+    }
+
+    /// Resolve a slot's active `FusedUnit` identity at timestamp `t` (supports both
+    /// initial units, `FullCopy` battle-local transformations, and combat summons).
+    pub fn hero_at(&self, slot @ Slot(side, idx): Slot, t: f32) -> Option<&FusedUnit> {
+        let mut active = self
+            .initial_heroes
+            .get(side)
+            .and_then(|team| team.get(idx))
+            .and_then(|opt| opt.as_ref());
+        for tr in &self.identities {
+            if tr.t > t + 1e-6 {
+                break;
+            }
+            if tr.slot == slot {
+                active = tr.hero.as_ref();
+            }
+        }
+        active
     }
 
     pub fn board_at(&self, t: f32) -> &Board {
@@ -2624,15 +3033,40 @@ impl BattleTimeline {
             }
         }
 
-        // 6. Forward & backward seek symmetry check at 40 sample points.
+        // 6. Forward & backward seek symmetry check at 40 sample points (board AND changing identities).
         let steps = 40;
         let forward: Vec<Board> = (0..=steps)
             .map(|i| self.board_at(self.total * i as f32 / steps as f32).clone())
+            .collect();
+        let forward_ids: Vec<Vec<(Slot, Option<String>)>> = (0..=steps)
+            .map(|i| {
+                let t = self.total * i as f32 / steps as f32;
+                (0..2)
+                    .flat_map(|s| {
+                        (0..self.total_slots[s]).map(move |idx| {
+                            let slot = Slot(s, idx);
+                            (slot, self.hero_at(slot, t).map(FusedUnit::name))
+                        })
+                    })
+                    .collect()
+            })
             .collect();
         for i in (0..=steps).rev() {
             let t = self.total * i as f32 / steps as f32;
             if self.board_at(t) != &forward[i] {
                 errors.push(format!("Board mismatch on backward seek at {t:.3}s"));
+                break;
+            }
+            let back_ids: Vec<(Slot, Option<String>)> = (0..2)
+                .flat_map(|s| {
+                    (0..self.total_slots[s]).map(move |idx| {
+                        let slot = Slot(s, idx);
+                        (slot, self.hero_at(slot, t).map(FusedUnit::name))
+                    })
+                })
+                .collect();
+            if back_ids != forward_ids[i] {
+                errors.push(format!("Unit identity mismatch on backward seek at {t:.3}s"));
                 break;
             }
         }
@@ -2949,7 +3383,7 @@ mod tests {
             "Pathologist",
             Creature { power: 2, health: 5 },
             vec![Trigger::AllyDeath],
-            vec![Target::AllAllies],
+            vec![Target::TwoDamagedAllies],
             vec![Effect::Mend(0)],
         );
         let victim = FusedUnit::custom(
@@ -2976,8 +3410,8 @@ mod tests {
         let teams: Teams = [
             vec![
                 Unit::from_fused(0, spore),
-                Unit::from_fused(1, pathologist),
-                Unit::from_fused(2, victim),
+                Unit::from_fused(1, victim),
+                Unit::from_fused(2, pathologist.clone()),
             ],
             vec![
                 Unit::from_fused(0, hand),
@@ -3002,17 +3436,37 @@ mod tests {
             "expected Treant summon label"
         );
         assert!(
-            tl.texts
-                .iter()
-                .any(|t| matches!(t.kind, TextKind::Heal { amount } if amount > 0)),
-            "expected Mend heal label"
-        );
-        assert!(
             tl.texts.iter().any(|t| matches!(
                 t.kind,
                 TextKind::UseAbility { ref name, .. } if name.contains("Thorns")
             )),
             "expected Treant Thorns retaliation cast label"
+        );
+        // Verify TwoDamagedAllies Mend emits a Heal label when an ally (or owner) has wounds.
+        // Pathologist takes 1 strike wound from Rot; Rot's Decay kills reserve Caster in Wave 0;
+        // Wave 1 Pathologist triggers AllyDeath -> TwoDamagedAllies -> Mend on itself!
+        let heal_teams: Teams = [
+            vec![
+                Unit::from_fused(0, pathologist),
+                Unit::from_hero(1, hero("Caster")),
+            ],
+            vec![Unit::from_hero(0, hero("Rot"))],
+        ];
+        let heal_rounds = simulate(&heal_teams, [2, 1], 512);
+        let heal_tl = BattleTimeline::compile(
+            &heal_teams,
+            [2, 1],
+            &heal_rounds,
+            StrikeSpec::default(),
+            BattleConfig::default(),
+        );
+        assert!(heal_tl.check_invariants(&heal_rounds).is_empty());
+        assert!(
+            heal_tl
+                .texts
+                .iter()
+                .any(|t| matches!(t.kind, TextKind::Heal { amount } if amount > 0)),
+            "expected Mend heal label on wounded ally"
         );
     }
 }

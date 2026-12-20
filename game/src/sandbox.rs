@@ -721,6 +721,7 @@ impl Sandbox {
                                     BeatKind::WaveCast { .. }
                                     | BeatKind::WaveFlight { .. }
                                     | BeatKind::WaveImpact { .. } => Color32::from_rgba_unmultiplied(96, 186, 255, 140),
+                                    BeatKind::StatusTick => Color32::from_rgba_unmultiplied(139, 195, 74, 165),
                                     BeatKind::Fatigue { .. } => Color32::from_rgba_unmultiplied(229, 57, 53, 190),
                                     BeatKind::DeathDissolve => Color32::from_rgba_unmultiplied(255, 108, 88, 175),
                                     BeatKind::StepUp => Color32::from_rgba_unmultiplied(112, 226, 207, 130),
@@ -1509,6 +1510,8 @@ mod tests {
             summons,
             multi_target,
             tier2_fusions,
+            timed_statuses,
+            copy_ritual,
         ] = PRESETS.map(|b| tier_one::simulate(&b.teams(), b.counts(), b.seed));
         assert_eq!(all[0].waves.len(), 2);
         assert_eq!(duel[0].after()[0][0].status.strength, 1);
@@ -1558,6 +1561,26 @@ mod tests {
                 .flat_map(|w| &w.reactions)
                 .any(|rx| matches!(rx.effect, Growth(_) | Charge(_) | Petrify(_) | SummonGuardianAngel(_))),
             "tier2-fusions preset must fire Tier 2+ fused effects"
+        );
+        // Plague & Doom preset: fires timed statuses and summons without stalling.
+        assert!(!timed_statuses.last().unwrap().stalled);
+        assert!(
+            timed_statuses
+                .iter()
+                .flat_map(|r| &r.waves)
+                .flat_map(|w| &w.reactions)
+                .any(|rx| matches!(rx.effect, Plague(_) | Doom(_) | SummonTreant(_) | SummonTreantCapped { .. })),
+            "timed-statuses preset must fire Plague/Doom/Treant effects"
+        );
+        // Copy & Ritual preset: exercises FullCopy, Ritual, Betray, and ability reactions cleanly.
+        assert!(!copy_ritual.last().unwrap().stalled);
+        assert!(
+            copy_ritual
+                .iter()
+                .flat_map(|r| &r.waves)
+                .flat_map(|w| &w.reactions)
+                .any(|rx| matches!(rx.effect, FullCopy | Ritual | Betray)),
+            "copy-ritual preset must fire FullCopy/Ritual/Betray"
         );
     }
 
