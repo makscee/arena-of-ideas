@@ -139,6 +139,8 @@
         setTuning: name => mod.arena_inspect_set_tuning(String(name)),
         setHud: on => mod.arena_inspect_set_hud(Boolean(on)),
         setConfig: cfg => mod.arena_inspect_set_config(typeof cfg === 'string' ? cfg : JSON.stringify(cfg)),
+        enterRun: () => mod.arena_inspect_enter_run(),
+        runScenario: name => mod.arena_inspect_run_scenario(String(name)),
         state: () => {
           const raw = mod.arena_inspect_state();
           return raw ? JSON.parse(raw) : null;

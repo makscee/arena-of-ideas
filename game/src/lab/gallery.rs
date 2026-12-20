@@ -11,7 +11,11 @@ pub struct VisibleTile {
     pub center: Vec2,
     pub radius: f32,
     pub clip: Rect,
+    pub occlude: Option<Rect>,
     pub screen: Vec2,
+    pub art_only: bool,
+    pub overlay: bool,
+    pub alpha: f32,
 }
 
 #[derive(Default)]
@@ -377,7 +381,11 @@ pub fn ui(ctx: &egui::Context, lab: &mut Lab) {
                                     center: unit_center,
                                     radius: unit_radius,
                                     clip: scroll_clip.intersect(art_rect),
+                                    occlude: None,
                                     screen,
+                                    art_only: false,
+                                    overlay: false,
+                                    alpha: 1.0,
                                 });
 
                                 // Paint PWR & HP digits inside their 2024 circles.
