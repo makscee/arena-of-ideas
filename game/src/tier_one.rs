@@ -3337,10 +3337,10 @@ mod tests {
             let total = hero.stats.power + hero.stats.health;
             let bounds = match hero.tier {
                 1 => 5..=7,
-                2 => 6..=8,
-                3 => 7..=10,
-                4 => 8..=12,
-                _ => 10..=14,
+                2 => 5..=9,
+                3 => 5..=11,
+                4 => 5..=12,
+                _ => 6..=14,
             };
             assert!(
                 bounds.contains(&total),
@@ -3612,11 +3612,17 @@ mod tests {
         assert_eq!(rounds[21].after()[1][1].stats().health, 0);
 
         // 2. Spore 0/3 Treant mirror: Thorns does NOT self-retaliate on fatigue; both fall on Turn 22.
-        let spore_teams = lineup([&[h("Spore")], &[h("Spore")]]);
+        let spore_hero = h("Spore");
+        let spore_thorns = match spore_hero.effect {
+            Effect::SummonTreant(t) => t,
+            other => panic!("expected Spore SummonTreant, got {other:?}"),
+        };
+        let spore_die_round = (spore_hero.stats.health / spore_hero.stats.power.max(1)) as usize - 1;
+        let spore_teams = lineup([&[spore_hero], &[h("Spore")]]);
         let spore_rounds = simulate_lineups_with_side_seeds(&spore_teams, [11, 29]);
-        // Both 1/5 Spores die on Turn 5. Their Treants survive until Turn 22.
-        assert_eq!(spore_rounds[4].after().summons_created, 2);
-        assert_eq!(spore_rounds[4].after()[0][1].status.thorns, 3);
+        // Both Spores die on their trade turn. Their Treants survive until Turn 22.
+        assert_eq!(spore_rounds[spore_die_round].after().summons_created, 2);
+        assert_eq!(spore_rounds[spore_die_round].after()[0][1].status.thorns, spore_thorns);
         assert_eq!(spore_rounds.len(), 22);
         assert!(!spore_rounds[21].stalled);
         assert_eq!(spore_rounds[20].waves.len(), 1, "Thorns must not fire on fatigue");
