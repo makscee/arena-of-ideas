@@ -61,6 +61,9 @@ fn build_job(kind: &TextKind, base_size: f32, alpha: f32) -> LayoutJob {
             format_span("use ", small, MUTED_TEXT, alpha * 0.85, &mut job);
             format_span(name, regular, rgb(text_srgb(*color)), alpha, &mut job);
         }
+        TextKind::Damage { amount: 0 } => {
+            format_span("0", dmg_font, MUTED_TEXT, alpha, &mut job);
+        }
         TextKind::Damage { amount } => {
             format_span(
                 &format!("-{amount}"),

@@ -3,6 +3,12 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require('playwright');
+const { heroes } = require('../assets/data/heroes.json');
+
+function rosterStats(name) {
+  const { power, health } = heroes.find(hero => hero.name === name);
+  return { power, health };
+}
 
 async function battle(browser) {
   const page = await browser.newPage({ viewport: { width: 960, height: 600 } });
@@ -107,16 +113,16 @@ async function battle(browser) {
   await click(830, 508);
   const changed = JSON.parse(await copyCode(558));
   assert.equal(changed.teams[0][0].hero, 'Fighter');
-  assert.deepEqual(changed.teams[0][0].stats, { power: 2, health: 5 });
+  assert.deepEqual(changed.teams[0][0].stats, rosterStats('Fighter'));
   assert.notEqual(changed.seed, preset.seed);
-  // Browse Tier 2 in the hero picker and pick a Tier 2 hero (Bat 4/2).
+  // Browse Tier 2 in the hero picker and pick a Tier 2 hero (Bat).
   await click(707, 117); // Reopen L1 hero picker
   await click(776, 148); // T2 filter tab
-  await click(726, 184); // First T2 hero (Bat 4/2)
+  await click(726, 184); // First T2 hero (Bat)
   await click(830, 508);
   const t2Changed = JSON.parse(await copyCode(558));
   assert.equal(t2Changed.teams[0][0].hero, 'Bat');
-  assert.deepEqual(t2Changed.teams[0][0].stats, { power: 4, health: 2 });
+  assert.deepEqual(t2Changed.teams[0][0].stats, rosterStats('Bat'));
   await click(808, 18); // Restore the opening chain
   await click(878, 20);
   await click(482, 571);

@@ -8,6 +8,7 @@
   canvas { display: block; outline: none; touch-action: none; }
   p { position: absolute; top: 44%; width: 100%; text-align: center; font: 16px system-ui; }
 </style>
+<body>
 <canvas id="arena" tabindex="0" aria-label="Arena of Ideas"></canvas>
 <p id="loading" role="status">Loading the duel…</p>
 <script type="module">
@@ -122,7 +123,7 @@
   const loading = document.querySelector('#loading');
   try {
     if (!document.createElement('canvas').getContext('webgl2')) {
-      loading.textContent = 'This duel needs WebGL2. Check hardware acceleration in your browser.';
+      loading.textContent = 'Arena needs WebGL2. Check hardware acceleration in your browser.';
     } else {
       const mod = await import('data:text/javascript;base64,BINDGEN_JS');
       const data = atob('GZIP_WASM');
@@ -139,6 +140,7 @@
         setTuning: name => mod.arena_inspect_set_tuning(String(name)),
         setHud: on => mod.arena_inspect_set_hud(Boolean(on)),
         setConfig: cfg => mod.arena_inspect_set_config(typeof cfg === 'string' ? cfg : JSON.stringify(cfg)),
+        runControls: () => JSON.parse(mod.arena_run_controls()),
         enterRun: () => mod.arena_inspect_enter_run(),
         runScenario: name => mod.arena_inspect_run_scenario(String(name)),
         state: () => {
@@ -146,10 +148,11 @@
           return raw ? JSON.parse(raw) : null;
         },
       };
+      if (document.body.hasAttribute('data-play')) arenaInspect.enterRun();
       loading.remove();
     }
   } catch (error) {
-    loading.textContent = 'The duel could not load. Reload to try again.';
+    loading.textContent = 'Arena could not load. Reload to try again.';
     console.error(error);
   }
 </script>

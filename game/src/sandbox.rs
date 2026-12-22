@@ -19,7 +19,7 @@ const MINT: Color32 = Color32::from_rgb(112, 226, 207);
 const DIM: Color32 = Color32::from_rgb(158, 174, 192);
 const POWER: Color32 = Color32::from_rgb(255, 216, 65);
 const HEALTH: Color32 = Color32::from_rgb(255, 81, 93);
-const SPEEDS: [f32; 4] = [1., 2., 0.25, 0.5];
+pub(crate) const SPEEDS: [f32; 4] = [1., 2., 0.25, 0.5];
 
 // Keep the full seek hit area clear, including the space above the line.
 // Short windows use a single row of smaller buttons under the timeline.
