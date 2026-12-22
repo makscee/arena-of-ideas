@@ -42,6 +42,7 @@
   // Background music streaming (when served alongside ./music/game theme 1..9.ogg).
   // In single-file opaque-origin previews (self.origin === 'null'), sibling fetches are skipped silently.
   const musicOrder = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+  const musicTrims = [0.317, 0.252, 0.444, 0.352, 0.214, 0.205, 0.163, 0.246, 0.302];
   for (let i = musicOrder.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [musicOrder[i], musicOrder[j]] = [musicOrder[j], musicOrder[i]];
@@ -49,6 +50,10 @@
   let musicIdx = 0;
   let musicEl = null;
   let musicBroken = false;
+  function currentMusicTrim() {
+    const n = musicOrder[musicIdx] || 1;
+    return musicTrims[n - 1] ?? 0.25;
+  }
   function playNextMusicTrack(vol) {
     if (musicBroken || self.origin === 'null') return;
     if (!musicEl) {
@@ -70,7 +75,7 @@
     if (!musicEl.src || !musicEl.src.endsWith(src.slice(2))) {
       musicEl.src = src;
     }
-    musicEl.volume = Math.max(0, Math.min(1, vol));
+    musicEl.volume = Math.max(0, Math.min(1, vol * currentMusicTrim()));
     audioLog.music.track = `game theme ${n}.ogg`;
     musicEl.play().then(() => { audioLog.music.playing = true; }).catch(() => { audioLog.music.playing = false; });
   }
@@ -87,7 +92,7 @@
     if (!musicEl || !musicEl.src) {
       playNextMusicTrack(vol);
     } else {
-      musicEl.volume = vol;
+      musicEl.volume = Math.max(0, Math.min(1, vol * currentMusicTrim()));
       if (musicEl.paused) {
         musicEl.play().then(() => { audioLog.music.playing = true; }).catch(() => { audioLog.music.playing = false; });
       }
@@ -147,7 +152,7 @@
       source.buffer = buffer;
       source.playbackRate.value = Math.max(0.5, Math.min(2.0, rate));
       const gain = audioCtx.createGain();
-      const clampedVol = Math.max(0, Math.min(1, volume));
+      const clampedVol = Math.max(0, Math.min(2.5, volume));
       gain.gain.value = clampedVol;
       source.connect(gain);
       gain.connect(audioCtx.destination);
