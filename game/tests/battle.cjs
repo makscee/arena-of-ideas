@@ -89,8 +89,9 @@ async function battle(browser) {
   await click(878, 20); // Done
   await click(702, 25); // Hide
   await click(923, 25); // Show
+  const beforeScrub = (await cues()).length;
   for (const x of [295, 315, 545, 425, 280]) await click(x, 538);
-  assert.deepEqual(await cues(), [], 'scrubbing must stay silent');
+  assert.deepEqual((await cues()).slice(beforeScrub), [], 'scrubbing must stay silent');
   await click(482, 571);
   await waitForCue('death_double');
   const hits = await page.evaluate(() => arenaAudioLog.events.filter(e => e.slot === 0));
@@ -130,7 +131,8 @@ async function battle(browser) {
   // Hypnotist survives the strike; Caster's Magic Missile (remote_attack -> face_hit) finishes it
   // in Wave 1 alongside Right Prepper's Vitality (buff) and Cursed's Weakness (status), then both
   // fallen fronts dissolve before Wave 2 (Prepper/Apostate buff + Syren Weakness status) and step_up.
-  assert.deepEqual((await cues()).slice(0, 10), [
+  const battleCues = (await cues()).filter(c => c !== 'click');
+  assert.deepEqual(battleCues.slice(0, 10), [
     'windup', 'impact_survive', 'remote_attack', 'face_hit', 'buff', 'status', 'death_double', 'buff', 'status', 'step_up',
   ]);
   assert.deepEqual(errors, []);

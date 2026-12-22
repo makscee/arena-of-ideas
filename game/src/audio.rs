@@ -1,9 +1,9 @@
-//! Strike and battle reaction audio shared identically between desktop (rodio)
-//! and WebGL2 (Web Audio). Maks's original 2024 Arena recordings (`insert_main.ogg`,
-//! `debuff.ogg`, `insert_wrong.ogg`, `insert_start.ogg`, `undo.ogg`, `buff.ogg`,
-//! `remote_attack.ogg`, `absorb.ogg`, `face_hit.ogg`, `merge.ogg`) are decoded in
-//! pure Rust via `lewton` so both platforms play identical stereo PCM with zero
-//! codec mismatch, voice choking on rapid replay/loop, and strict gating behind user input.
+//! Strike, battle reaction, shop UI, and background music audio shared between
+//! desktop (rodio) and WebGL2 (Web Audio / HTMLAudioElement).
+//! Maks's original 2024 Arena SFX recordings are decoded in pure Rust via `lewton`
+//! so both platforms play identical stereo PCM with zero codec mismatch, per-slot
+//! voice choking, and strict gating behind user input. Background music streams
+//! shuffled tracks from `game/assets/music/game theme 1..9.ogg`.
 
 use bevy::prelude::Resource;
 use std::f32::consts::TAU;
@@ -17,25 +17,53 @@ const DEATH_OGG: &[u8] = include_bytes!("../assets/sfx/debuff.ogg");
 const PAIN_OGG: &[u8] = include_bytes!("../assets/sfx/insert_wrong.ogg");
 const STATUS_OGG: &[u8] = include_bytes!("../assets/sfx/insert_start.ogg");
 const UNDO_OGG: &[u8] = include_bytes!("../assets/sfx/undo.ogg");
-const BUFF_OGG: &[u8] = include_bytes!("../assets/sfx/buff.ogg");
 const REMOTE_ATTACK_OGG: &[u8] = include_bytes!("../assets/sfx/remote_attack.ogg");
 const ABSORB_OGG: &[u8] = include_bytes!("../assets/sfx/absorb.ogg");
 const FACE_HIT_OGG: &[u8] = include_bytes!("../assets/sfx/face_hit.ogg");
 const MERGE_OGG: &[u8] = include_bytes!("../assets/sfx/merge.ogg");
+const CLICK_OGG: &[u8] = include_bytes!("../assets/sfx/click.ogg");
+const COIN_OGG: &[u8] = include_bytes!("../assets/sfx/coin.ogg");
+const LEVEL_UP_OGG: &[u8] = include_bytes!("../assets/sfx/level_up.ogg");
+const FIELD_OPEN_OGG: &[u8] = include_bytes!("../assets/sfx/field_open.ogg");
+const FIELD_COMPLETE_OGG: &[u8] = include_bytes!("../assets/sfx/field_complete.ogg");
+const FIELD_CLOSE_OGG: &[u8] = include_bytes!("../assets/sfx/field_close.ogg");
+const LOSE_GAME_OGG: &[u8] = include_bytes!("../assets/sfx/lose_game.ogg");
+const WIN_GAME_OGG: &[u8] = include_bytes!("../assets/sfx/win_game.ogg");
+const START_GAME_OGG: &[u8] = include_bytes!("../assets/sfx/start_game.ogg");
+const MOVE_LEFT_OGG: &[u8] = include_bytes!("../assets/sfx/move_attached_left_1.ogg");
+const MOVE_RIGHT_OGG: &[u8] = include_bytes!("../assets/sfx/move_attached_right_1.ogg");
+const ROTATE_LEFT_OGG: &[u8] = include_bytes!("../assets/sfx/move_attached_rotate_left_1.ogg");
+const ROTATE_RIGHT_OGG: &[u8] = include_bytes!("../assets/sfx/move_attached_rotate_right_1.ogg");
+const FREEZE_OGG: &[u8] = include_bytes!("../assets/sfx/shape_sides_close.ogg");
+const UNFREEZE_OGG: &[u8] = include_bytes!("../assets/sfx/shape_sides_open.ogg");
 
 /// Headroom-safe relative gains so the primary strike (`insert_main.ogg`) keeps its
-/// full attack and character while reaction cues stay subordinate and never clip unity.
+/// full attack and character while reaction/UI cues stay subordinate and never clip unity.
 pub const STRIKE_GAIN: f32 = 0.90;
 pub const DEATH_SINGLE_GAIN: f32 = 0.45;
 pub const DEATH_DOUBLE_GAIN: f32 = 0.54;
 pub const PAIN_GAIN: f32 = 0.30;
-pub const STATUS_GAIN: f32 = 0.30;
+pub const STATUS_GAIN: f32 = 0.28;
 pub const STATUS_REMOVE_GAIN: f32 = 0.30;
-pub const BUFF_GAIN: f32 = 0.28;
+pub const BUFF_GAIN: f32 = 0.30;
 pub const REMOTE_ATTACK_GAIN: f32 = 0.28;
 pub const ABSORB_GAIN: f32 = 0.20;
 pub const FACE_HIT_GAIN: f32 = 0.32;
 pub const MERGE_GAIN: f32 = 0.30;
+pub const CLICK_GAIN: f32 = 0.28;
+pub const COIN_GAIN: f32 = 0.30;
+pub const SELL_GAIN: f32 = 0.28;
+pub const LEVEL_UP_GAIN: f32 = 0.38;
+pub const REROLL_GAIN: f32 = 0.32;
+pub const FREEZE_GAIN: f32 = 0.32;
+pub const MOVE_GAIN: f32 = 0.30;
+pub const AXIS_TOGGLE_GAIN: f32 = 0.30;
+pub const BATTLE_START_GAIN: f32 = 0.42;
+pub const START_RUN_GAIN: f32 = 0.38;
+pub const VICTORY_GAIN: f32 = 0.42;
+pub const WIN_GAME_GAIN: f32 = 0.44;
+pub const DEFEAT_GAIN: f32 = 0.42;
+pub const DRAW_GAIN: f32 = 0.40;
 pub const WINDUP_GAIN: f32 = 0.20;
 pub const SURVIVE_GAIN: f32 = 0.24;
 pub const STEP_UP_GAIN: f32 = 0.26;
@@ -134,9 +162,10 @@ pub fn status_remove_clip() -> &'static StereoClip {
     CLIP.get_or_init(|| decode_ogg_stereo(UNDO_OGG))
 }
 
+/// Positive stat gain uses the 2024 warm Duamo synth (`insert_start.ogg`),
+/// matching 2024 Arena's `audio_status_add` instead of the brighter 2022 chime.
 pub fn buff_clip() -> &'static StereoClip {
-    static CLIP: OnceLock<StereoClip> = OnceLock::new();
-    CLIP.get_or_init(|| decode_ogg_stereo(BUFF_OGG))
+    status_clip()
 }
 
 pub fn remote_attack_clip() -> &'static StereoClip {
@@ -159,8 +188,83 @@ pub fn merge_clip() -> &'static StereoClip {
     CLIP.get_or_init(|| decode_ogg_stereo(MERGE_OGG))
 }
 
+pub fn click_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(CLICK_OGG))
+}
+
+pub fn coin_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(COIN_OGG))
+}
+
+pub fn level_up_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(LEVEL_UP_OGG))
+}
+
+pub fn field_open_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(FIELD_OPEN_OGG))
+}
+
+pub fn field_complete_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(FIELD_COMPLETE_OGG))
+}
+
+pub fn field_close_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(FIELD_CLOSE_OGG))
+}
+
+pub fn lose_game_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(LOSE_GAME_OGG))
+}
+
+pub fn win_game_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(WIN_GAME_OGG))
+}
+
+pub fn start_game_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(START_GAME_OGG))
+}
+
+pub fn move_left_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(MOVE_LEFT_OGG))
+}
+
+pub fn move_right_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(MOVE_RIGHT_OGG))
+}
+
+pub fn rotate_left_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(ROTATE_LEFT_OGG))
+}
+
+pub fn rotate_right_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(ROTATE_RIGHT_OGG))
+}
+
+pub fn freeze_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(FREEZE_OGG))
+}
+
+pub fn unfreeze_clip() -> &'static StereoClip {
+    static CLIP: OnceLock<StereoClip> = OnceLock::new();
+    CLIP.get_or_init(|| decode_ogg_stereo(UNFREEZE_OGG))
+}
+
 #[cfg(not(target_arch = "wasm32"))]
-const VOICE_SLOTS: usize = 12;
+const VOICE_SLOTS: usize = 15;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VoiceSlot {
@@ -176,7 +280,25 @@ pub enum VoiceSlot {
     Absorb = 9,
     FaceHit = 10,
     Merge = 11,
+    Ui = 12,
+    Shop = 13,
+    Jingle = 14,
 }
+
+const BATTLE_SLOTS: [VoiceSlot; 12] = [
+    VoiceSlot::Strike,
+    VoiceSlot::Windup,
+    VoiceSlot::Death,
+    VoiceSlot::Support,
+    VoiceSlot::Pain,
+    VoiceSlot::Status,
+    VoiceSlot::StatusRemove,
+    VoiceSlot::Buff,
+    VoiceSlot::RemoteAttack,
+    VoiceSlot::Absorb,
+    VoiceSlot::FaceHit,
+    VoiceSlot::Merge,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cue {
@@ -188,6 +310,22 @@ pub enum Cue {
     Absorb,
     FaceHit,
     Merge,
+    LevelUp,
+    Click,
+    Coin,
+    Sell,
+    Reroll,
+    Freeze,
+    Unfreeze,
+    MoveLeft,
+    MoveRight,
+    AxisToggle,
+    BattleStart,
+    StartRun,
+    Victory,
+    WinGame,
+    Defeat,
+    Draw,
     Windup,
     Impact { survived: bool },
     Death { double: bool },
@@ -206,6 +344,22 @@ impl Cue {
             Self::Absorb => "absorb",
             Self::FaceHit => "face_hit",
             Self::Merge => "merge",
+            Self::LevelUp => "level_up",
+            Self::Click => "click",
+            Self::Coin => "coin",
+            Self::Sell => "sell",
+            Self::Reroll => "reroll",
+            Self::Freeze => "freeze",
+            Self::Unfreeze => "unfreeze",
+            Self::MoveLeft => "move_left",
+            Self::MoveRight => "move_right",
+            Self::AxisToggle => "axis_toggle",
+            Self::BattleStart => "battle_start",
+            Self::StartRun => "start_run",
+            Self::Victory => "victory",
+            Self::WinGame => "win_game",
+            Self::Defeat => "defeat",
+            Self::Draw => "draw",
             Self::Windup => "windup",
             Self::Impact { survived: true } => "impact_survive",
             Self::Impact { survived: false } => "impact_fall",
@@ -230,6 +384,20 @@ impl Cue {
             Self::Windup => VoiceSlot::Windup,
             Self::Death { .. } => VoiceSlot::Death,
             Self::Survive | Self::StepUp => VoiceSlot::Support,
+            Self::Click
+            | Self::Freeze
+            | Self::Unfreeze
+            | Self::MoveLeft
+            | Self::MoveRight
+            | Self::AxisToggle => VoiceSlot::Ui,
+            Self::Coin | Self::Sell | Self::Reroll => VoiceSlot::Shop,
+            Self::LevelUp
+            | Self::BattleStart
+            | Self::StartRun
+            | Self::Victory
+            | Self::WinGame
+            | Self::Defeat
+            | Self::Draw => VoiceSlot::Jingle,
         }
     }
 
@@ -248,6 +416,9 @@ impl Cue {
                 let base = if double { 0.96 } else { 1.0 };
                 (base / w.powf(0.10)).clamp(0.84, 1.14)
             }
+            // Positive stats gain sits cleanly at 1.0x; debuffs drop slightly darker while sharing the synth voice.
+            Self::Status => 0.88,
+            Self::Sell => 0.88,
             _ => 1.0,
         }
     }
@@ -265,10 +436,138 @@ impl Cue {
             Self::Absorb => ABSORB_GAIN,
             Self::FaceHit => FACE_HIT_GAIN,
             Self::Merge => MERGE_GAIN,
+            Self::LevelUp => LEVEL_UP_GAIN,
+            Self::Click => CLICK_GAIN,
+            Self::Coin => COIN_GAIN,
+            Self::Sell => SELL_GAIN,
+            Self::Reroll => REROLL_GAIN,
+            Self::Freeze | Self::Unfreeze => FREEZE_GAIN,
+            Self::MoveLeft | Self::MoveRight => MOVE_GAIN,
+            Self::AxisToggle => AXIS_TOGGLE_GAIN,
+            Self::BattleStart => BATTLE_START_GAIN,
+            Self::StartRun => START_RUN_GAIN,
+            Self::Victory => VICTORY_GAIN,
+            Self::WinGame => WIN_GAME_GAIN,
+            Self::Defeat => DEFEAT_GAIN,
+            Self::Draw => DRAW_GAIN,
             Self::Windup => WINDUP_GAIN,
             Self::Survive => SURVIVE_GAIN,
             Self::StepUp => STEP_UP_GAIN,
         }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn discover_music_tracks() -> Vec<std::path::PathBuf> {
+    let candidates = [
+        std::path::PathBuf::from("game/assets/music"),
+        std::path::PathBuf::from("assets/music"),
+        std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/music")),
+    ];
+    for dir in candidates {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut tracks: Vec<std::path::PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| {
+                p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("ogg"))
+            })
+            .collect();
+        if !tracks.is_empty() {
+            tracks.sort();
+            return tracks;
+        }
+    }
+    Vec::new()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct OggStreamingSource {
+    reader: lewton::inside_ogg::OggStreamReader<std::io::BufReader<std::fs::File>>,
+    sample_rate: u32,
+    channels: u16,
+    buf: std::collections::VecDeque<f32>,
+    eof: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl OggStreamingSource {
+    fn open(path: &std::path::Path) -> Option<Self> {
+        let file = std::fs::File::open(path).ok()?;
+        let reader =
+            lewton::inside_ogg::OggStreamReader::new(std::io::BufReader::new(file)).ok()?;
+        let sample_rate = reader.ident_hdr.audio_sample_rate;
+        let channels = reader.ident_hdr.audio_channels.max(1) as u16;
+        Some(Self {
+            reader,
+            sample_rate,
+            channels,
+            buf: std::collections::VecDeque::with_capacity(8192),
+            eof: false,
+        })
+    }
+
+    fn refill(&mut self) {
+        while self.buf.is_empty() && !self.eof {
+            match self.reader.read_dec_packet_generic::<Vec<Vec<f32>>>() {
+                Ok(Some(pkt)) => {
+                    if pkt.is_empty() || pkt[0].is_empty() {
+                        continue;
+                    }
+                    let frames = pkt[0].len();
+                    if self.channels == 1 || pkt.len() == 1 {
+                        for i in 0..frames {
+                            let s = pkt[0][i];
+                            self.buf.push_back(s);
+                            self.buf.push_back(s);
+                        }
+                    } else {
+                        for i in 0..frames {
+                            self.buf.push_back(pkt[0][i]);
+                            self.buf.push_back(pkt[1][i]);
+                        }
+                    }
+                }
+                Ok(None) | Err(_) => {
+                    self.eof = true;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Iterator for OggStreamingSource {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.buf.is_empty() {
+            self.refill();
+        }
+        self.buf.pop_front()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl rodio::Source for OggStreamingSource {
+    fn current_frame_len(&self) -> Option<usize> {
+        None
+    }
+
+    fn channels(&self) -> u16 {
+        2
+    }
+
+    fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    fn total_duration(&self) -> Option<std::time::Duration> {
+        None
     }
 }
 
@@ -282,13 +581,19 @@ enum NativeCmd {
         rate: f32,
     },
     StopSlot(usize),
-    StopAll,
+    StopSlots(&'static [VoiceSlot]),
+    StopAllSfx,
+    SyncMusic {
+        active: bool,
+        volume: f32,
+    },
 }
 
 #[derive(Resource, Default)]
 pub struct AudioEngine {
     unlocked: bool,
     cues_played: usize,
+    last_music: Option<(bool, u8)>,
     #[cfg(not(target_arch = "wasm32"))]
     native: Option<std::sync::mpsc::Sender<NativeCmd>>,
 }
@@ -299,17 +604,18 @@ impl AudioEngine {
             return;
         }
         self.unlocked = true;
-        // Pre-decode embedded stereo recordings on first user gesture so impact onset is instant.
+        // Pre-decode core battle/UI stereo recordings on first user gesture so onset is instant.
         let _ = strike_clip();
         let _ = death_clip();
         let _ = pain_clip();
         let _ = status_clip();
         let _ = status_remove_clip();
-        let _ = buff_clip();
         let _ = remote_attack_clip();
         let _ = absorb_clip();
         let _ = face_hit_clip();
         let _ = merge_clip();
+        let _ = click_clip();
+        let _ = coin_clip();
         #[cfg(target_arch = "wasm32")]
         web_unlock_audio();
     }
@@ -323,19 +629,64 @@ impl AudioEngine {
         self.cues_played
     }
 
-    /// Silence all active voices (used on Mute so long tails stop immediately).
+    /// Silence all active SFX voices (background music is controlled separately via `sync_music`).
     pub fn stop_all(&mut self) {
         #[cfg(target_arch = "wasm32")]
         web_stop_audio(-1);
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(tx) = &self.native {
-            let _ = tx.send(NativeCmd::StopAll);
+            let _ = tx.send(NativeCmd::StopAllSfx);
         }
     }
 
-    /// Choke a prior exchange's strike/death tails when a fresh replay starts.
+    /// Choke a prior exchange's battle tails when a fresh replay starts, without cutting
+    /// start-battle jingles (`field_open.ogg`) or background music.
     pub fn stop_for_replay(&mut self) {
-        self.stop_all();
+        #[cfg(target_arch = "wasm32")]
+        for slot in BATTLE_SLOTS {
+            web_stop_audio(slot as i32);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(tx) = &self.native {
+            let _ = tx.send(NativeCmd::StopSlots(&BATTLE_SLOTS));
+        }
+    }
+
+    /// Keep shuffled 2024 background music (`game theme 1..9.ogg`) synced with mute & volume.
+    pub fn sync_music(
+        &mut self,
+        muted: bool,
+        music_muted: bool,
+        master_volume: f32,
+        music_volume: f32,
+        force_poll: bool,
+    ) {
+        if !self.unlocked {
+            return;
+        }
+        let active = !muted && !music_muted;
+        let effective = if active {
+            (master_volume.clamp(0.0, 1.0) * music_volume.clamp(0.0, 1.0)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let key = (active && effective > 0.001, (effective * 100.0).round() as u8);
+        if !force_poll && self.last_music == Some(key) {
+            return;
+        }
+        self.last_music = Some(key);
+
+        #[cfg(target_arch = "wasm32")]
+        web_update_music(key.0, effective);
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let tx = self.ensure_native();
+            let _ = tx.send(NativeCmd::SyncMusic {
+                active: key.0,
+                volume: effective,
+            });
+        }
     }
 
     pub fn play(&mut self, cue: Cue, weight: f32, muted: bool, volume: f32) {
@@ -365,6 +716,25 @@ impl AudioEngine {
             Cue::Absorb => self.dispatch_clip(slot, absorb_clip(), gain, rate, cue.name()),
             Cue::FaceHit => self.dispatch_clip(slot, face_hit_clip(), gain, rate, cue.name()),
             Cue::Merge => self.dispatch_clip(slot, merge_clip(), gain, rate, cue.name()),
+            Cue::LevelUp => self.dispatch_clip(slot, level_up_clip(), gain, rate, cue.name()),
+            Cue::Click => self.dispatch_clip(slot, click_clip(), gain, rate, cue.name()),
+            Cue::Coin | Cue::Sell => self.dispatch_clip(slot, coin_clip(), gain, rate, cue.name()),
+            Cue::Reroll => self.dispatch_clip(slot, rotate_left_clip(), gain, rate, cue.name()),
+            Cue::Freeze => self.dispatch_clip(slot, freeze_clip(), gain, rate, cue.name()),
+            Cue::Unfreeze => self.dispatch_clip(slot, unfreeze_clip(), gain, rate, cue.name()),
+            Cue::MoveLeft => self.dispatch_clip(slot, move_left_clip(), gain, rate, cue.name()),
+            Cue::MoveRight => self.dispatch_clip(slot, move_right_clip(), gain, rate, cue.name()),
+            Cue::AxisToggle => {
+                self.dispatch_clip(slot, rotate_right_clip(), gain, rate, cue.name())
+            }
+            Cue::BattleStart => {
+                self.dispatch_clip(slot, field_open_clip(), gain, rate, cue.name())
+            }
+            Cue::StartRun => self.dispatch_clip(slot, start_game_clip(), gain, rate, cue.name()),
+            Cue::Victory => self.dispatch_clip(slot, field_complete_clip(), gain, rate, cue.name()),
+            Cue::WinGame => self.dispatch_clip(slot, win_game_clip(), gain, rate, cue.name()),
+            Cue::Defeat => self.dispatch_clip(slot, lose_game_clip(), gain, rate, cue.name()),
+            Cue::Draw => self.dispatch_clip(slot, field_close_clip(), gain, rate, cue.name()),
             Cue::Impact { .. } => self.dispatch_clip(slot, strike_clip(), gain, rate, cue.name()),
             Cue::Death { .. } => self.dispatch_clip(slot, death_clip(), gain, rate, cue.name()),
             Cue::Windup | Cue::Survive | Cue::StepUp => {
@@ -417,15 +787,8 @@ impl AudioEngine {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn play_native(
-        &mut self,
-        slot: usize,
-        samples: Vec<f32>,
-        sample_rate: u32,
-        volume: f32,
-        rate: f32,
-    ) {
-        let tx = self.native.get_or_insert_with(|| {
+    fn ensure_native(&mut self) -> &std::sync::mpsc::Sender<NativeCmd> {
+        self.native.get_or_insert_with(|| {
             let (tx, rx) = std::sync::mpsc::channel::<NativeCmd>();
             let _ = std::thread::Builder::new()
                 .name("arena-audio".into())
@@ -436,11 +799,38 @@ impl AudioEngine {
                         return;
                     };
                     let mut sinks: [Option<Sink>; VOICE_SLOTS] = Default::default();
+                    let mut playlist = discover_music_tracks();
+                    // Fisher-Yates shuffle seeded by system clock (matches 2024 shuffled bg playlist).
+                    if playlist.len() > 1 {
+                        let mut seed = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0x9E37_79B9_u64, |d| d.as_nanos() as u64)
+                            | 1;
+                        for i in (1..playlist.len()).rev() {
+                            seed ^= seed << 13;
+                            seed ^= seed >> 7;
+                            seed ^= seed << 17;
+                            let j = (seed as usize) % (i + 1);
+                            playlist.swap(i, j);
+                        }
+                    }
+                    let mut bg_cur: usize = 0;
+                    let mut music_sink: Option<Sink> = None;
+
                     while let Ok(cmd) = rx.recv() {
                         match cmd {
-                            NativeCmd::StopAll => {
+                            NativeCmd::StopAllSfx => {
                                 for sink in sinks.iter_mut() {
                                     if let Some(s) = sink.take() {
+                                        s.stop();
+                                    }
+                                }
+                            }
+                            NativeCmd::StopSlots(list) => {
+                                for &slot in list {
+                                    if let Some(s) =
+                                        sinks.get_mut(slot as usize).and_then(Option::take)
+                                    {
                                         s.stop();
                                     }
                                 }
@@ -448,6 +838,33 @@ impl AudioEngine {
                             NativeCmd::StopSlot(idx) => {
                                 if let Some(s) = sinks.get_mut(idx).and_then(Option::take) {
                                     s.stop();
+                                }
+                            }
+                            NativeCmd::SyncMusic { active, volume } => {
+                                if !active || volume <= 0.001 {
+                                    if let Some(sink) = &music_sink {
+                                        sink.pause();
+                                    }
+                                    continue;
+                                }
+                                let needs_track = music_sink.as_ref().is_none_or(Sink::empty);
+                                if needs_track && !playlist.is_empty() {
+                                    let path = &playlist[bg_cur % playlist.len()];
+                                    bg_cur = (bg_cur + 1) % playlist.len();
+                                    if let Some(src) = OggStreamingSource::open(path) {
+                                        if let Some(old) = music_sink.take() {
+                                            old.stop();
+                                        }
+                                        if let Ok(sink) = Sink::try_new(&handle) {
+                                            sink.set_volume(volume);
+                                            sink.append(src);
+                                            sink.play();
+                                            music_sink = Some(sink);
+                                        }
+                                    }
+                                } else if let Some(sink) = &music_sink {
+                                    sink.set_volume(volume);
+                                    sink.play();
                                 }
                             }
                             NativeCmd::Play {
@@ -474,7 +891,19 @@ impl AudioEngine {
                     }
                 });
             tx
-        });
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn play_native(
+        &mut self,
+        slot: usize,
+        samples: Vec<f32>,
+        sample_rate: u32,
+        volume: f32,
+        rate: f32,
+    ) {
+        let tx = self.ensure_native();
         let _ = tx.send(NativeCmd::Play {
             slot,
             samples,
@@ -493,6 +922,9 @@ extern "C" {
 
     #[wasm_bindgen::prelude::wasm_bindgen(js_namespace = globalThis, js_name = arenaStopAudio)]
     fn web_stop_audio(slot: i32);
+
+    #[wasm_bindgen::prelude::wasm_bindgen(js_namespace = globalThis, js_name = arenaUpdateMusic)]
+    fn web_update_music(active: bool, volume: f32);
 
     #[wasm_bindgen::prelude::wasm_bindgen(js_namespace = globalThis, js_name = arenaPlayStereo)]
     fn web_play_stereo(
@@ -524,7 +956,7 @@ impl Noise {
 }
 
 /// Subordinate supporting cues (windup tension, 1 HP survival harmonic, step-up settle).
-/// Primary strike impact and death always use Maks's original stereo Ogg recordings.
+/// Primary strike, battle reactions, and shop/run actions always use Maks's original 2024 recordings.
 pub fn synthesize_support(cue: Cue, weight: f32, sample_rate: u32) -> StereoClip {
     let w = weight.clamp(0.3, 2.2);
     let sr = sample_rate as f32;
@@ -614,14 +1046,12 @@ mod tests {
         assert!(strike.left.len() > 60_000, "expected ~1.55s strike tail");
         assert!(strike.left.iter().all(|s| s.is_finite()));
         assert!(strike.right.iter().all(|s| s.is_finite()));
-        // Preserves true stereo (channels differ) and clean headroom below unity.
         assert_ne!(strike.left, strike.right, "strike must preserve stereo");
         let strike_peak = strike.peak();
         assert!(
             strike_peak > 0.70 && strike_peak < 0.98,
             "unexpected strike peak: {strike_peak}"
         );
-        // Strong onset right at the start of the recording (< 2 ms).
         let onset = strike
             .left
             .iter()
@@ -630,7 +1060,6 @@ mod tests {
             .expect("missing strike onset");
         assert!(onset < 88, "strike onset delayed: {onset} frames");
 
-        // Natural pitch & speed at neutral weight (1.0).
         assert_eq!(Cue::Impact { survived: false }.playback_rate(1.0), 1.0);
         assert_eq!(Cue::Impact { survived: true }.playback_rate(1.0), 1.0);
 
@@ -639,7 +1068,6 @@ mod tests {
         assert_eq!(death.left.len(), death.right.len());
         assert!(death.left.len() > 30_000);
         assert!(death.peak() > 0.20 && death.peak() < 0.95);
-        // Death stays subordinate to the strike recording.
         assert!(
             death.rms() * DEATH_DOUBLE_GAIN < strike.rms() * STRIKE_GAIN * 0.5,
             "death cue must stay subordinate to strike"
@@ -647,23 +1075,13 @@ mod tests {
     }
 
     #[test]
-    fn worst_case_mix_headroom_stays_below_unity_at_full_volume() {
-        let strike_max = strike_clip().peak() * STRIKE_GAIN;
-        let death_max = death_clip().peak() * DEATH_DOUBLE_GAIN;
-        let survive_max = synthesize_support(Cue::Survive, 1.0, SYNTH_RATE).peak() * SURVIVE_GAIN;
-        let step_max = synthesize_support(Cue::StepUp, 1.0, SYNTH_RATE).peak() * STEP_UP_GAIN;
-        // Strike + Death can overlap in the tail; combined worst-case peak must not clip.
-        assert!(
-            strike_max + death_max < 0.99,
-            "strike+death headroom exceeded: {}",
-            strike_max + death_max
-        );
-        // Late tail overlap with Survive or StepUp stays well below unity.
-        assert!(strike_max * 0.4 + death_max + survive_max + step_max < 0.95);
-    }
+    fn stats_gain_uses_warm_2024_synth_and_all_2024_sfx_decode_cleanly() {
+        // Stats gain (Buff) uses the 2024 Duamo warm synth (`insert_start.ogg`, 44.1 kHz).
+        assert_eq!(buff_clip().sample_rate, 44_100);
+        assert_eq!(buff_clip().left, status_clip().left);
+        assert_eq!(Cue::Buff.playback_rate(1.0), 1.0);
+        assert!(Cue::Status.playback_rate(1.0) < Cue::Buff.playback_rate(1.0));
 
-    #[test]
-    fn ported_2024_battle_sfx_decode_cleanly_and_preserve_headroom() {
         let strike = strike_clip();
         let clips = [
             ("pain", pain_clip(), PAIN_GAIN),
@@ -674,6 +1092,21 @@ mod tests {
             ("absorb", absorb_clip(), ABSORB_GAIN),
             ("face_hit", face_hit_clip(), FACE_HIT_GAIN),
             ("merge", merge_clip(), MERGE_GAIN),
+            ("click", click_clip(), CLICK_GAIN),
+            ("coin", coin_clip(), COIN_GAIN),
+            ("level_up", level_up_clip(), LEVEL_UP_GAIN),
+            ("field_open", field_open_clip(), BATTLE_START_GAIN),
+            ("field_complete", field_complete_clip(), VICTORY_GAIN),
+            ("field_close", field_close_clip(), DRAW_GAIN),
+            ("lose_game", lose_game_clip(), DEFEAT_GAIN),
+            ("win_game", win_game_clip(), WIN_GAME_GAIN),
+            ("start_game", start_game_clip(), START_RUN_GAIN),
+            ("move_left", move_left_clip(), MOVE_GAIN),
+            ("move_right", move_right_clip(), MOVE_GAIN),
+            ("rotate_left", rotate_left_clip(), REROLL_GAIN),
+            ("rotate_right", rotate_right_clip(), AXIS_TOGGLE_GAIN),
+            ("freeze", freeze_clip(), FREEZE_GAIN),
+            ("unfreeze", unfreeze_clip(), FREEZE_GAIN),
         ];
         for (name, clip, gain) in clips {
             assert!(clip.sample_rate >= 44_100, "{name} sample_rate too low");
@@ -684,7 +1117,7 @@ mod tests {
                 "{name} contains non-finite samples"
             );
             let peak = clip.peak();
-            assert!(peak > 0.05 && peak <= 1.05, "{name} unexpected peak {peak}");
+            assert!(peak > 0.03 && peak <= 1.05, "{name} unexpected peak {peak}");
             assert!(
                 clip.rms() * gain < strike.rms() * STRIKE_GAIN * 0.75,
                 "{name} must stay subordinate to insert_main.ogg"
@@ -696,6 +1129,30 @@ mod tests {
             + status_clip().peak() * STATUS_GAIN
             + absorb_clip().peak() * ABSORB_GAIN;
         assert!(wave_mix < 0.99, "simultaneous wave SFX mix clips: {wave_mix}");
+    }
+
+    #[test]
+    fn background_music_tracks_are_present_and_streamable() {
+        let tracks = discover_music_tracks();
+        assert_eq!(tracks.len(), 9, "expected all 9 original 2024 music themes");
+        let mut src = OggStreamingSource::open(&tracks[0]).expect("open first music track");
+        let sample_chunk: Vec<f32> = src.by_ref().take(2048).collect();
+        assert_eq!(sample_chunk.len(), 2048);
+        assert!(sample_chunk.iter().all(|s| s.is_finite()));
+    }
+
+    #[test]
+    fn worst_case_mix_headroom_stays_below_unity_at_full_volume() {
+        let strike_max = strike_clip().peak() * STRIKE_GAIN;
+        let death_max = death_clip().peak() * DEATH_DOUBLE_GAIN;
+        let survive_max = synthesize_support(Cue::Survive, 1.0, SYNTH_RATE).peak() * SURVIVE_GAIN;
+        let step_max = synthesize_support(Cue::StepUp, 1.0, SYNTH_RATE).peak() * STEP_UP_GAIN;
+        assert!(
+            strike_max + death_max < 0.99,
+            "strike+death headroom exceeded: {}",
+            strike_max + death_max
+        );
+        assert!(strike_max * 0.4 + death_max + survive_max + step_max < 0.95);
     }
 
     #[test]

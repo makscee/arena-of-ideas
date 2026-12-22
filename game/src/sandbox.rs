@@ -631,6 +631,7 @@ impl Sandbox {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 5.;
                         if button(ui, "Hide", 48., false) {
+                            audio.play(crate::audio::Cue::Click, t.weight, t.muted, t.volume);
                             self.hidden = true;
                             self.edit = false;
                             t.open = false;
@@ -651,9 +652,13 @@ impl Sandbox {
                             t.muted = !t.muted;
                             if t.muted {
                                 audio.stop_all();
+                            } else {
+                                audio.play(crate::audio::Cue::Click, t.weight, false, t.volume);
                             }
+                            audio.sync_music(t.muted, t.music_muted, t.volume, t.music_volume, false);
                         }
                         if button(ui, "Tune", 54., t.open) {
+                            audio.play(crate::audio::Cue::Click, t.weight, t.muted, t.volume);
                             t.open = !t.open;
                             self.edit = false;
                         }
@@ -665,6 +670,7 @@ impl Sandbox {
                             .clicked()
                         {
                             audio.stop_all();
+                            audio.play(crate::audio::Cue::Click, t.weight, t.muted, t.volume);
                             d.reset_preview();
                             self.edit = false;
                             t.open = false;
@@ -812,16 +818,19 @@ impl Sandbox {
                             if d.paused {
                                 audio.stop_all();
                             }
+                            audio.play(crate::audio::Cue::Click, t.weight, t.muted, t.volume);
                         }
                         if button(ui, &format!("{}×", d.speed), speed_width, false) {
                             let index = SPEEDS.iter().position(|v| *v == d.speed).unwrap();
                             d.speed = SPEEDS[(index + 1) % SPEEDS.len()];
+                            audio.play(crate::audio::Cue::Click, t.weight, t.muted, t.volume);
                         }
                     });
                     if let Some(action) = choice {
                         d.reset_preview();
                         d.apply(action, *counts, t);
                         audio.stop_all();
+                        audio.play(crate::audio::Cue::Click, t.weight, t.muted, t.volume);
                     }
                 });
         }
@@ -853,8 +862,10 @@ impl Sandbox {
             if ui.button("Reset teams").clicked() {
                 load_preset(0, d, counts);
                 audio.stop_all();
+                audio.play(crate::audio::Cue::Click, t.weight, t.muted, t.volume);
             }
             if ui.button("Done").clicked() {
+                audio.play(crate::audio::Cue::Click, t.weight, t.muted, t.volume);
                 self.edit = false;
                 self.fuse.open = false;
             }
@@ -869,6 +880,7 @@ impl Sandbox {
                 .on_hover_text("Combine two heroes using the 6 legal 2024 fusion options")
                 .clicked()
             {
+                audio.play(crate::audio::Cue::Click, t.weight, t.muted, t.volume);
                 self.fuse.open = !self.fuse.open;
                 self.fuse.status.clear();
             }

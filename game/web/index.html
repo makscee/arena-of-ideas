@@ -30,8 +30,69 @@
   // voice choking so rapid Replay or Loop never stacks or clips long strike tails.
   let audioCtx = null;
   const activeSlots = new Map();
-  const audioLog = { unlocked: false, state: 'uninitialized', cues: [], events: [], maxActive: 0 };
+  const audioLog = {
+    unlocked: false,
+    state: 'uninitialized',
+    cues: [],
+    events: [],
+    maxActive: 0,
+    music: { active: false, volume: 0, track: null, playing: false },
+  };
   globalThis.arenaAudioLog = audioLog;
+  // Background music streaming (when served alongside ./music/game theme 1..9.ogg).
+  // In single-file opaque-origin previews (self.origin === 'null'), sibling fetches are skipped silently.
+  const musicOrder = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+  for (let i = musicOrder.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [musicOrder[i], musicOrder[j]] = [musicOrder[j], musicOrder[i]];
+  }
+  let musicIdx = 0;
+  let musicEl = null;
+  let musicBroken = false;
+  function playNextMusicTrack(vol) {
+    if (musicBroken || self.origin === 'null') return;
+    if (!musicEl) {
+      musicEl = new Audio();
+      musicEl.preload = 'auto';
+      musicEl.addEventListener('ended', () => {
+        musicIdx = (musicIdx + 1) % musicOrder.length;
+        if (audioLog.music.active && audioLog.music.volume > 0.001) {
+          playNextMusicTrack(audioLog.music.volume);
+        }
+      });
+      musicEl.addEventListener('error', () => {
+        musicBroken = true;
+        audioLog.music.playing = false;
+      });
+    }
+    const n = musicOrder[musicIdx];
+    const src = `./music/${encodeURIComponent(`game theme ${n}.ogg`)}`;
+    if (!musicEl.src || !musicEl.src.endsWith(src.slice(2))) {
+      musicEl.src = src;
+    }
+    musicEl.volume = Math.max(0, Math.min(1, vol));
+    audioLog.music.track = `game theme ${n}.ogg`;
+    musicEl.play().then(() => { audioLog.music.playing = true; }).catch(() => { audioLog.music.playing = false; });
+  }
+  globalThis.arenaUpdateMusic = (active, volume) => {
+    const vol = Math.max(0, Math.min(1, volume));
+    audioLog.music.active = Boolean(active);
+    audioLog.music.volume = vol;
+    if (!audioLog.unlocked || !active || vol <= 0.001) {
+      if (musicEl && !musicEl.paused) musicEl.pause();
+      audioLog.music.playing = false;
+      return;
+    }
+    if (musicBroken || self.origin === 'null') return;
+    if (!musicEl || !musicEl.src) {
+      playNextMusicTrack(vol);
+    } else {
+      musicEl.volume = vol;
+      if (musicEl.paused) {
+        musicEl.play().then(() => { audioLog.music.playing = true; }).catch(() => { audioLog.music.playing = false; });
+      }
+    }
+  };
   function unlockAudio() {
     try {
       const Ctx = window.AudioContext || window.webkitAudioContext;

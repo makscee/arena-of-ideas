@@ -75,6 +75,10 @@ impl StrikePreset {
     }
 }
 
+fn default_music_volume() -> f32 {
+    0.45
+}
+
 #[derive(Resource, Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StrikeTuning {
     pub weight: f32,
@@ -90,6 +94,10 @@ pub struct StrikeTuning {
     pub loop_replay: bool,
     pub muted: bool,
     pub volume: f32,
+    #[serde(default)]
+    pub music_muted: bool,
+    #[serde(default = "default_music_volume")]
+    pub music_volume: f32,
     #[serde(skip)]
     pub open: bool,
 }
@@ -109,6 +117,8 @@ impl Default for StrikeTuning {
             advance_ease: Ease::CubicInOut,
             muted: false,
             volume: 0.75,
+            music_muted: false,
+            music_volume: default_music_volume(),
             loop_replay: true,
             open: false,
         }
@@ -153,9 +163,7 @@ impl StrikeTuning {
                 recoil_ease: Ease::ExpoOut,
                 advance_ease: Ease::CubicInOut,
                 loop_replay: false,
-                muted: false,
-                volume: 0.75,
-                open: false,
+                ..Self::default()
             },
             StrikePreset::Heavy => Self {
                 weight: 1.85,
@@ -169,9 +177,7 @@ impl StrikeTuning {
                 recoil_ease: Ease::CubicOut,
                 advance_ease: Ease::CubicInOut,
                 loop_replay: false,
-                muted: false,
-                volume: 0.75,
-                open: false,
+                ..Self::default()
             },
             StrikePreset::Snappy => Self {
                 weight: 0.60,
@@ -185,9 +191,7 @@ impl StrikeTuning {
                 recoil_ease: Ease::BackOut,
                 advance_ease: Ease::BackOut,
                 loop_replay: false,
-                muted: false,
-                volume: 0.75,
-                open: false,
+                ..Self::default()
             },
         }
     }
@@ -200,6 +204,8 @@ impl StrikeTuning {
         *self = Self {
             muted: self.muted,
             volume: self.volume,
+            music_muted: self.music_muted,
+            music_volume: self.music_volume,
             loop_replay: self.loop_replay,
             open: self.open,
             ..target

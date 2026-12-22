@@ -57,6 +57,7 @@ fn main() {
         .init_resource::<StrikeTuning>()
         .init_resource::<AudioEngine>()
         .init_resource::<Lab>()
+        .init_resource::<BattleVisualLayers>()
         .insert_resource(EguiGlobalSettings {
             auto_create_primary_context: false,
             ..default()
@@ -208,8 +209,46 @@ impl Material2d for GalleryMaterial {
 #[derive(Component, Clone, Copy)]
 struct GalleryTile(usize);
 
+#[derive(Component, Clone, Copy)]
+struct FusionLayer(usize);
+
+#[derive(Resource)]
+struct BattleQuad(Handle<Mesh>);
+
+#[derive(Resource, Default)]
+struct BattleVisualLayers(usize);
+
+const INITIAL_FUSION_LAYERS: usize = 80;
+
 #[derive(Component)]
 struct MainCamera;
+
+fn ensure_battle_shader(shaders: &mut Assets<Shader>, visual_name: &str) -> Option<u16> {
+    let idx = run_ui::visual_index_opt(visual_name)? as u16;
+    let handle = battle_shader_handle(idx);
+    if !shaders.contains(handle.id()) {
+        let form = lab::compile_hero_form(run_ui::visual(idx as usize), None)
+            .expect("validated hero expression");
+        let source = include_str!("spirit.wgsl").replace("// LAB_FUNCTIONS", &form);
+        shaders
+            .insert(
+                handle.id(),
+                Shader::from_wgsl(source, format!("battle_{visual_name}.wgsl")),
+            )
+            .unwrap();
+    }
+    Some(idx)
+}
+
+fn hero_battle_visuals(
+    shaders: &mut Assets<Shader>,
+    hero: &arena::fusion::FusedUnit,
+) -> Vec<u16> {
+    hero.bases
+        .iter()
+        .filter_map(|name| ensure_battle_shader(shaders, name))
+        .collect()
+}
 
 impl Body {
     /// Map this art-pool entity (`self.rank`) to its stable lineup slot:
@@ -239,20 +278,35 @@ impl Body {
 
 #[allow(clippy::too_many_arguments)]
 fn sync_shader(
+    mut commands: Commands,
     lab: Res<Lab>,
     duel: Res<Duel>,
     tuning: Res<StrikeTuning>,
     lineup: Res<Lineup>,
+    quad: Res<BattleQuad>,
+    mut layer_count: ResMut<BattleVisualLayers>,
     mut reserves: Local<String>,
     mut last: Local<Option<expression::Program>>,
     mut shaders: ResMut<Assets<Shader>>,
     mut materials: ResMut<Assets<Spirit>>,
-    bodies: Query<(&Body, &MeshMaterial2d<Spirit>)>,
+    bodies: Query<(&Body, &Transform, &Visibility, &MeshMaterial2d<Spirit>)>,
+    mut fusion_layers: Query<
+        (&FusionLayer, &mut Transform, &mut Visibility, &MeshMaterial2d<Spirit>),
+        Without<Body>,
+    >,
 ) {
+    struct LayerSpec {
+        transform: Transform,
+        material: Spirit,
+    }
+
     let program = &lab.program;
     let common_ring = rarity_linear(0);
     let status_alpha = duel.config.units.status_ring_alpha;
-    for (body, handle) in &bodies {
+    let battle_frame_w = 0.501 + 0.499 * status_alpha.clamp(0.0, 1.0);
+    let mut pending_layers: Vec<LayerSpec> = Vec::new();
+
+    for (body, body_pose, body_vis, handle) in &bodies {
         if let Some(material) = materials.get_mut(&handle.0) {
             material.focus.x = 0.;
             material.focus.y = lab.clock;
@@ -263,23 +317,11 @@ fn sync_shader(
                     slot_idx.and_then(|i| duel.unit_hero_at(Slot(body.side, i), &tuning))
                 })
                 .flatten();
-            material.hero = hero.as_ref().and_then(|hero| {
-                let visual_name = hero.primary_base();
-                let idx = run_ui::visual_index_opt(visual_name)? as u16;
-                let handle = battle_shader_handle(idx);
-                if !shaders.contains(handle.id()) {
-                    let form = lab::compile_hero_form(run_ui::visual(idx as usize), None)
-                        .expect("validated hero expression");
-                    let source = include_str!("spirit.wgsl").replace("// LAB_FUNCTIONS", &form);
-                    shaders
-                        .insert(
-                            handle.id(),
-                            Shader::from_wgsl(source, format!("battle_{visual_name}.wgsl")),
-                        )
-                        .unwrap();
-                }
-                Some(idx)
-            });
+            let visuals: Vec<u16> = hero
+                .as_ref()
+                .map(|h| hero_battle_visuals(&mut shaders, h))
+                .unwrap_or_default();
+            material.hero = visuals.first().copied();
             let ring = if let Some(hero) = hero {
                 unit_visual::fused_tier(&hero)
                     .map(unit_visual::tier_linear)
@@ -290,10 +332,14 @@ fn sync_shader(
                 common_ring
             };
             // Encode `frame_color.w = 0.5 + 0.5 * status_ring_alpha` (> 0.5 enables frame + rings).
+            // For fused units (`visuals.len() > 1`), draw frame/rings/badges only on the topmost
+            // layer so every composed base visual renders cleanly inside the unit frame.
             let frame_w = if lab.open {
                 1.0
+            } else if visuals.len() > 1 {
+                0.0
             } else {
-                0.501 + 0.499 * status_alpha.clamp(0.0, 1.0)
+                battle_frame_w
             };
             material.frame_color = Vec4::new(ring[0], ring[1], ring[2], frame_w);
 
@@ -340,7 +386,49 @@ fn sync_shader(
                 material.status_b = Vec4::ZERO;
                 material.accent = Vec4::ZERO;
             }
+
+            if !lab.open && *body_vis == Visibility::Visible && visuals.len() > 1 {
+                let base_mat = material.clone();
+                let extra_count = visuals.len() - 1;
+                for (i, &hero_idx) in visuals[1..].iter().enumerate() {
+                    let is_top = i + 1 == extra_count;
+                    let mut layer_mat = base_mat.clone();
+                    layer_mat.hero = Some(hero_idx);
+                    layer_mat.frame_color.w = if is_top { battle_frame_w } else { 0.0 };
+                    let mut tf = *body_pose;
+                    tf.translation.z = (i + 1) as f32 * 0.001;
+                    pending_layers.push(LayerSpec {
+                        transform: tf,
+                        material: layer_mat,
+                    });
+                }
+            }
         }
+    }
+
+    layer_count.0 = pending_layers.len();
+    let mut existing_count = 0usize;
+    for (layer, mut pose, mut vis, mat_handle) in &mut fusion_layers {
+        existing_count = existing_count.max(layer.0 + 1);
+        if let Some(spec) = pending_layers.get(layer.0) {
+            *pose = spec.transform;
+            vis.set_if_neq(Visibility::Visible);
+            if let Some(mat) = materials.get_mut(&mat_handle.0) {
+                *mat = spec.material.clone();
+            }
+        } else {
+            vis.set_if_neq(Visibility::Hidden);
+        }
+    }
+    for (idx, spec) in pending_layers.into_iter().enumerate().skip(existing_count) {
+        commands.spawn((
+            FusionLayer(idx),
+            spec.transform,
+            Visibility::Visible,
+            RenderLayers::layer(0),
+            Mesh2d(quad.0.clone()),
+            MeshMaterial2d(materials.add(spec.material)),
+        ));
     }
     if last.as_ref().is_none_or(|old| old.code != program.code) {
         if reserves.is_empty() {
@@ -493,7 +581,12 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<Spirit>>,
     mut gallery_materials: ResMut<Assets<GalleryMaterial>>,
+    mut audio: ResMut<AudioEngine>,
 ) {
+    #[cfg(not(target_arch = "wasm32"))]
+    audio.unlock();
+    #[cfg(target_arch = "wasm32")]
+    let _ = &mut audio;
     commands.spawn((
         MainCamera,
         Camera2d,
@@ -513,6 +606,7 @@ fn setup(
         RenderLayers::layer(1),
     ));
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
+    commands.insert_resource(BattleQuad(quad.clone()));
     let common_ring = rarity_linear(0);
     for (side, team) in TINTS.into_iter().enumerate() {
         let facing = if side == 0 { 1. } else { -1. };
@@ -543,6 +637,25 @@ fn setup(
             ));
         }
     }
+    for idx in 0..INITIAL_FUSION_LAYERS {
+        commands.spawn((
+            FusionLayer(idx),
+            Visibility::Hidden,
+            RenderLayers::layer(0),
+            Mesh2d(quad.clone()),
+            MeshMaterial2d(materials.add(Spirit {
+                hero: None,
+                tint_and_facing: Vec4::new(1., 1., 1., 1.),
+                focus: Vec4::new(0., 0., -1., 0.),
+                strike: Vec4::new(0., 0., 0., 0.),
+                frame_color: Vec4::new(common_ring[0], common_ring[1], common_ring[2], 0.0),
+                status_a: Vec4::ZERO,
+                status_b: Vec4::ZERO,
+                accent: Vec4::ZERO,
+                knobs: [Vec4::ZERO; expression::SLOTS / 4],
+            })),
+        ));
+    }
     let tile_count = lab::VISUALS.len().max(128);
     for idx in 0..tile_count {
         let visual = lab::VISUALS[idx % lab::VISUALS.len()];
@@ -572,15 +685,46 @@ fn input(
     lineup: Res<Lineup>,
     time: Res<Time>,
     lab: Res<Lab>,
+    session: Res<run_ui::Session>,
+    mut music_poll: Local<f32>,
 ) {
+    *music_poll += time.delta_secs();
+    let force_poll = if *music_poll >= 0.5 {
+        *music_poll = 0.0;
+        true
+    } else {
+        false
+    };
+    audio.sync_music(
+        tuning.muted,
+        tuning.music_muted,
+        tuning.volume,
+        tuning.music_volume,
+        force_poll,
+    );
     if lab.open {
         return;
     }
+    let had_result = duel.result();
     let cues = duel.advance(time.delta_secs(), &tuning, lineup.0);
     for cue in cues {
         if cue == audio::Cue::Windup {
             audio.stop_for_replay();
         }
+        audio.play(cue, tuning.weight, tuning.muted, tuning.volume);
+    }
+    // Emit battle outcome jingle once when playback finishes naturally (in sandbox or tower run).
+    if had_result.is_none()
+        && let Some(outcome) = duel.result()
+    {
+        let cue = match (session.active_fight(), outcome) {
+            (Some(arena::run::Fight::Boss | arena::run::Fight::Champion), arena::run::ResultKind::Win) => {
+                audio::Cue::WinGame
+            }
+            (_, arena::run::ResultKind::Win) => audio::Cue::Victory,
+            (_, arena::run::ResultKind::Loss) => audio::Cue::Defeat,
+            (_, arena::run::ResultKind::Draw | arena::run::ResultKind::Stalled) => audio::Cue::Draw,
+        };
         audio.play(cue, tuning.weight, tuning.muted, tuning.volume);
     }
 }
@@ -771,6 +915,7 @@ mod web_inspect {
         mut sandbox: ResMut<Sandbox>,
         mut audio: ResMut<AudioEngine>,
         mut session: ResMut<run_ui::Session>,
+        fusion_layers: Res<BattleVisualLayers>,
     ) {
         while let Some(cmd) = QUEUE.lock().unwrap().pop_front() {
             match cmd {
@@ -903,6 +1048,7 @@ mod web_inspect {
             "presets": presets,
             "counts": lineup.0,
             "display_counts": display_counts,
+            "battle_fusion_layers": fusion_layers.0,
             "fuse_open": sandbox.fuse.open,
             "time": time,
             "total": total,
@@ -946,5 +1092,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn fused_unit_resolves_all_base_visuals_for_battle() {
+        use arena::{
+            fusion::{FusedUnit, FusionChoice},
+            tier_one::hero,
+        };
+        let mut shaders = Assets::<Shader>::default();
+        let a = hero("Fighter").to_fused();
+        let b = hero("Syren").to_fused();
+        let c = hero("Cursed").to_fused();
+        let ab = FusedUnit::fuse_unrestricted(&a, &b, FusionChoice::ALL[0]);
+        let abc = FusedUnit::fuse_unrestricted(&ab, &c, FusionChoice::ALL[2]);
+
+        let ab_visuals = hero_battle_visuals(&mut shaders, &ab);
+        assert_eq!(ab_visuals.len(), 2, "2-unit fusion must resolve both battle visuals");
+        assert_eq!(ab_visuals[0] as usize, run_ui::visual_index("Fighter"));
+        assert_eq!(ab_visuals[1] as usize, run_ui::visual_index("Syren"));
+
+        let abc_visuals = hero_battle_visuals(&mut shaders, &abc);
+        assert_eq!(abc_visuals.len(), 3, "3-unit fusion must resolve all 3 battle visuals");
+        assert_eq!(abc_visuals[2] as usize, run_ui::visual_index("Cursed"));
     }
 }
