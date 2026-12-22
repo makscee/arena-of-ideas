@@ -393,9 +393,10 @@ struct HoverState {
     since: f64,
 }
 
-#[derive(Default, Resource)]
+#[derive(Resource)]
 pub struct Session {
     tower: Tower,
+    seeded_tower: bool,
     run: Option<Run>,
     saved: Option<(Duel, [usize; 2], bool)>,
     selection: Selection,
@@ -407,6 +408,28 @@ pub struct Session {
     offers_scroll_init: u8,
     team_scroll_key: Option<(u64, u32, usize, u8)>,
     team_scroll_init: u8,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        let tower = Tower::seeded();
+        let seeded_tower = tower.height() > tower.initial_len();
+        Self {
+            tower,
+            seeded_tower,
+            run: None,
+            saved: None,
+            selection: Selection::None,
+            last: None,
+            serial: 0,
+            drag: None,
+            hover: None,
+            offers_scroll_key: None,
+            offers_scroll_init: 0,
+            team_scroll_key: None,
+            team_scroll_init: 0,
+        }
+    }
 }
 
 impl Session {
@@ -425,6 +448,16 @@ impl Session {
         if self.run.is_none() {
             self.restart()
         }
+    }
+
+    fn switch_tower(&mut self, seeded: bool) {
+        self.tower = if seeded {
+            Tower::seeded()
+        } else {
+            Tower::default()
+        };
+        self.seeded_tower = seeded && self.tower.height() > self.tower.initial_len();
+        self.restart();
     }
 
     fn restart(&mut self) {
@@ -480,17 +513,31 @@ impl Session {
                 vec![],
                 vec![],
             );
-            Tower::new(
-                (1..=floors)
-                    .map(|n| {
-                        (0..n.min(5))
-                            .map(|art| arena::duel::Unit::from_fused(art, ghost.clone()))
-                            .collect()
-                    })
-                    .collect(),
-            )
+            let initial: Vec<Vec<arena::duel::Unit>> = (1..=3.min(floors))
+                .map(|n| {
+                    (0..n)
+                        .map(|art| arena::duel::Unit::from_fused(art, ghost.clone()))
+                        .collect()
+                })
+                .collect();
+            let mut tower_floors: Vec<arena::run::Floor> = initial
+                .iter()
+                .map(|_| arena::run::Floor {
+                    boss: None,
+                    challengers: vec![],
+                })
+                .collect();
+            let boss_stub = vec![arena::duel::Unit::from_hero(0, hero("Fighter"))];
+            for _ in initial.len()..floors {
+                tower_floors.push(arena::run::Floor {
+                    boss: Some(boss_stub.clone()),
+                    challengers: vec![boss_stub.clone()],
+                });
+            }
+            Tower::from_floors(initial, tower_floors)
         };
         self.tower = Tower::default();
+        self.seeded_tower = false;
 
         match name {
             "opening" => {
@@ -662,6 +709,8 @@ impl Session {
             "recoveries": r.map(|r| r.recoveries),
             "streak": r.map(|r| r.streak),
             "tower_height": self.tower.height(),
+            "seeded_tower": self.seeded_tower,
+            "has_boss": r.map(|r| self.tower.has_boss(r.shop.floor)),
             "selection": format!("{:?}", self.selection),
             "offers": r.map(|r| r.shop.offers.iter().map(|o| o.as_ref().map(|o| (o.hero.name.as_str(), o.frozen))).collect::<Vec<_>>()),
             "team": r.map(|r| r.shop.team.iter().map(|u| serde_json::json!({
@@ -864,6 +913,10 @@ impl Session {
                                             let interactive = !modal_open;
                                             let avail_w = ui.available_width();
                                             let height = self.tower.height();
+                                            let has_boss = self
+                                                .tower
+                                                .has_boss(self.run.as_ref().unwrap().shop.floor);
+                                            let seeded_tower = self.seeded_tower;
 
                                             if layout.phone {
                                                 {
@@ -874,6 +927,7 @@ impl Session {
                                                         &mut self.selection,
                                                         r,
                                                         height,
+                                                        has_boss,
                                                         self.last,
                                                         interactive,
                                                     );
@@ -940,6 +994,8 @@ impl Session {
                                                                         &mut self.selection,
                                                                         r,
                                                                         height,
+                                                                        has_boss,
+                                                                        seeded_tower,
                                                                         self.last,
                                                                         interactive,
                                                                     );
@@ -1151,6 +1207,8 @@ impl Session {
             self.drag = None;
             self.hover = None;
             tiles.clear();
+        } else if action.toggle_tower {
+            self.switch_tower(!self.seeded_tower);
         } else if action.restart {
             self.restart()
         } else if let Some(boss) = action.submit
@@ -2490,7 +2548,9 @@ impl Session {
             .collect();
 
         let mut close_clicked = false;
+        let mut toggle_tower_clicked = false;
         let mut inspect_idx: Option<usize> = None;
+        let seeded_tower = self.seeded_tower;
 
         let resp = egui::Area::new(Id::new("shop_crown_modal"))
             .order(Order::Foreground)
@@ -2542,6 +2602,35 @@ impl Session {
                                                 .clicked()
                                                 {
                                                     close_clicked = true;
+                                                }
+                                                ui.add_space(6.0);
+                                                let toggle_lbl = if seeded_tower {
+                                                    "Empty Tower"
+                                                } else {
+                                                    "Seeded Tower"
+                                                };
+                                                let toggle_tip = if seeded_tower {
+                                                    "Start a fresh 3-Ghost tower with no seeded bots"
+                                                } else {
+                                                    "Load the seeded Floor 20 bot tower"
+                                                };
+                                                let t_job = plain_job(
+                                                    toggle_lbl,
+                                                    font_type(11.5),
+                                                    Color32::from_rgb(0xBB, 0xBB, 0xBB),
+                                                );
+                                                if shop_btn(
+                                                    ui,
+                                                    BtnStyle::Flat,
+                                                    true,
+                                                    104.0,
+                                                    30.0,
+                                                    t_job,
+                                                )
+                                                .on_hover_text(toggle_tip)
+                                                .clicked()
+                                                {
+                                                    toggle_tower_clicked = true;
                                                 }
                                             },
                                         );
@@ -2625,7 +2714,9 @@ impl Session {
                 inner_rect
             });
 
-        if close_clicked {
+        if toggle_tower_clicked {
+            self.switch_tower(!self.seeded_tower);
+        } else if close_clicked {
             self.selection = Selection::None;
         } else if let Some(i) = inspect_idx {
             self.selection = Selection::Inspect(InspectTarget::Crown(i));
@@ -3693,6 +3784,7 @@ struct ShopAction {
     submit: Option<bool>,
     exit: bool,
     restart: bool,
+    toggle_tower: bool,
 }
 
 impl ShopAction {
@@ -3704,6 +3796,8 @@ impl ShopAction {
         selection: &mut Selection,
         r: &Run,
         height: u32,
+        has_boss: bool,
+        seeded_tower: bool,
         last: Option<(Fight, ResultKind, u32)>,
         interactive: bool,
     ) {
@@ -3874,7 +3968,7 @@ impl ShopAction {
             if shop_btn(ui, BtnStyle::Default, ready, w, 36.0, b_job).clicked() {
                 self.submit = Some(false);
             }
-            if !summit {
+            if !summit && has_boss {
                 ui.add_space(8.0);
                 let boss_job = plain_job("Boss Battle", font_bold(btn_font), DANGER);
                 if shop_btn(ui, BtnStyle::Danger, ready, w, 36.0, boss_job)
@@ -3905,8 +3999,30 @@ impl ShopAction {
         if shop_btn(ui, BtnStyle::Flat, interactive, w, 32.0, sb_job).clicked() {
             self.exit = true;
         }
+        ui.add_space(6.0);
+        let tower_lbl = if seeded_tower {
+            "Empty Tower"
+        } else {
+            "Seeded Tower"
+        };
+        let tower_tip = if seeded_tower {
+            "Switch to an empty 3-Ghost tower and start a fresh run."
+        } else {
+            "Load the seeded Floor 20 bot tower and start a fresh run."
+        };
+        let tower_job = plain_job(
+            tower_lbl,
+            font_type(btn_font - 1.0),
+            Color32::from_rgb(0x99, 0x99, 0x99),
+        );
+        if shop_btn(ui, BtnStyle::Flat, interactive, w, 28.0, tower_job)
+            .on_hover_text(tower_tip)
+            .clicked()
+        {
+            self.toggle_tower = true;
+        }
 
-        if !over && floor < height && !choosing {
+        if !over && floor < height && has_boss && !choosing {
             ui.label(RichText::new("Boss Battle ends your run, win or lose.")
                 .font(font_type(11.)).color(DANGER));
         }
@@ -3940,6 +4056,7 @@ impl ShopAction {
         selection: &mut Selection,
         r: &Run,
         height: u32,
+        has_boss: bool,
         last: Option<(Fight, ResultKind, u32)>,
         interactive: bool,
     ) {
@@ -4037,7 +4154,7 @@ impl ShopAction {
             *selection,
             Selection::StackOffer(_) | Selection::StackTeam(_) | Selection::Fuse(_)
         );
-        let show_boss = !over && !choosing && !summit;
+        let show_boss = !over && !choosing && !summit && has_boss;
         let count = if show_boss { 4 } else { 3 };
         let sb_w = if layout.narrow_phone { 62.0 } else { 70.0 };
         let main_count = count - 1;
@@ -4587,6 +4704,52 @@ mod tests {
     }
 
     #[test]
+    fn boss_battle_hidden_on_ghosts_and_shown_on_real_floors() {
+        let ctx = egui::Context::default();
+        let mut session = Session::default();
+        let mut lab = Lab::default();
+        let mut audio = AudioEngine::default();
+        let mut duel = Duel::default();
+        let mut lineup = Lineup::default();
+        let mut tuning = StrikeTuning {
+            muted: true,
+            ..Default::default()
+        };
+        session.enter(&mut duel, &mut lineup, &mut tuning);
+        assert!(session.tower.height() >= 20);
+        session
+            .run
+            .as_mut()
+            .unwrap()
+            .shop
+            .team
+            .push(hero("Fighter").to_fused());
+
+        for size in [vec2(1180.0, 760.0), vec2(390.0, 844.0)] {
+            for floor in 1..=3 {
+                session.run.as_mut().unwrap().shop.floor = floor;
+                let labels = run_frame(
+                    &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+                    size, vec![],
+                );
+                assert!(
+                    !labels.iter().any(|(t, _)| t == "Boss Battle"),
+                    "Boss Battle must not appear on ghost floor {floor} at {size:?}"
+                );
+            }
+            session.run.as_mut().unwrap().shop.floor = 4;
+            let labels = run_frame(
+                &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+                size, vec![],
+            );
+            assert!(
+                labels.iter().any(|(t, _)| t == "Boss Battle"),
+                "Boss Battle must appear on real Floor 4 at {size:?}"
+            );
+        }
+    }
+
+    #[test]
     fn run_walk() {
         walk(false);
     }
@@ -4607,8 +4770,26 @@ mod tests {
             let mut lineup = Lineup::default();
             let mut tuning = StrikeTuning::default();
             session.enter(&mut duel, &mut lineup, &mut tuning);
-            session.tower = Tower::new(vec![vec![arena::duel::Unit::plain(0, 20, 20)]; 2]);
+            let strong = vec![arena::duel::Unit::plain(0, 20, 20)];
+            session.tower = Tower::from_floors(
+                vec![strong.clone()],
+                vec![
+                    arena::run::Floor {
+                        boss: None,
+                        challengers: vec![],
+                    },
+                    arena::run::Floor {
+                        boss: Some(strong.clone()),
+                        challengers: vec![strong.clone()],
+                    },
+                    arena::run::Floor {
+                        boss: Some(strong),
+                        challengers: vec![],
+                    },
+                ],
+            );
             let run = session.run.as_mut().unwrap();
+            run.shop.floor = 2;
             run.shop.team.push(hero("Fighter").to_fused());
             (duel.teams, duel.seed) = run.submit(&mut session.tower, boss).unwrap();
             duel.replay_with_tuning(lineup.0, &tuning);
@@ -4644,7 +4825,7 @@ mod tests {
             }
             let run = session.run.as_ref().unwrap();
             assert_eq!(run.over(), boss);
-            assert_eq!(run.shop.floor, if boss { 1 } else { 2 });
+            assert_eq!(run.shop.floor, if boss { 2 } else { 3 });
             if !boss {
                 assert_eq!(run.lives, 3);
             }
@@ -4726,6 +4907,23 @@ mod tests {
             return;
         }
 
+        // Default session boots into the Floor 20 seeded bot tower; Boss Battle
+        // is never offered on starter Ghost floors (1..=3).
+        assert!(session.tower.height() >= 20);
+        let seeded_opening = run_frame(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+            desktop, vec![],
+        );
+        assert!(!seeded_opening.iter().any(|(t, _)| t == "Boss Battle"));
+        assert!(seeded_opening.iter().any(|(t, _)| t == "Empty Tower"));
+
+        // Switching to Empty Tower resets to the 3-Ghost starter tower.
+        click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+            desktop, "Empty Tower",
+        );
+        assert_eq!(session.tower.height(), 3);
+
         let opening = click_label(
             &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
             desktop, "Freeze",
@@ -4738,8 +4936,10 @@ mod tests {
         assert_eq!(buy_centers.len(), 3);
         assert!(opening.iter().any(|(t, _)| t == "Unfreeze"));
         assert!(!opening.iter().any(|(t, _)| t.contains("Ghost")));
+        assert!(!opening.iter().any(|(t, _)| t == "Boss Battle"));
         assert!(opening.iter().any(|(t, _)| t == "Tier I"));
         assert!(opening.iter().any(|(t, _)| t == "Sandbox"));
+        assert!(opening.iter().any(|(t, _)| t == "Seeded Tower"));
 
         // Crown reveals the 3 starter Ghosts on floor 3, and Back returns cleanly.
         let crown = click_label(

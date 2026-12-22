@@ -804,6 +804,22 @@ champion outside combat. One local season lasts while the app stays open.
   then draws from previous teams submitted on that floor. Challenge a
   lower boss instead to claim its floor. Either challenge ends the run.
   Keep exact pre-combat stats, XP, fusion components and order.
+- **No Boss Battle on starter Ghosts · 2026-12-22.** Starter Ghost floors
+  (floors 1–3) have no claimable floor boss, matching 2024
+  `aaa319acf:server/src/arena.rs::update_boss`. Only floor 3 acts as the
+  initial `Final Battle` when `height == 3`; once floor 4 exists, floors
+  1–3 are climb-only warmups and `Boss Battle` is available exclusively on
+  real claimed floors (`4..height`).
+- **Pre-seeded development tower · 2026-12-22.** Local Run mode boots into
+  a Floor-20 tower embedded from `game/assets/data/seed_tower.json` (with
+  an `Empty Tower` / `Seeded Tower` switch in the rail and Crown modal to
+  start a fresh 3-Ghost tower). Regenerate after any balance or economy
+  change with `cargo run --release --locked -p arena --bin seed_tower -- --height 20 --runs 280 --out game/assets/data/seed_tower.json`.
+  Bots play full strength with no artificial skill handicapping across
+  eight structural strategies (`Vanguard`, `Martyr`, `Swarm`, `Hexer`,
+  `Affliction`, `Catalyst`, `HyperFuse`, `TempoPivot`) using live combat
+  rollouts against the growing tower, printing per-strategy viability and
+  hero coverage so balance or script gaps surface immediately.
 
 **Economy experiment.** Run `cargo run --locked -p arena --bin shop_sim -- 256`
 and repeat with `-- 512 10000` for fresh seeds. Compare 24 combinations

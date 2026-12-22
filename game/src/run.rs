@@ -4,36 +4,155 @@ use crate::{
     rng::Rng,
     shop::{Economy, Shop, lineup},
 };
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug)]
-struct Floor {
-    boss: Vec<Unit>,
-    challengers: Vec<Vec<Unit>>,
+const SEEDED_TOWER_JSON: &str = include_str!("../assets/data/seed_tower.json");
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Floor {
+    pub boss: Option<Vec<Unit>>,
+    pub challengers: Vec<Vec<Unit>>,
 }
-#[derive(Debug)]
+
+fn default_initial_enemies() -> Vec<Vec<Unit>> {
+    // aaa319acf:server/src/migration.rs. Ghost stays out of HeroPool.
+    let stats = crate::duel::Creature {
+        power: 0,
+        health: 1,
+    };
+    let ghost = crate::fusion::FusedUnit::custom("Ghost", stats, vec![], vec![], vec![]);
+    (1..=3)
+        .map(|n| {
+            (0..n)
+                .map(|art| Unit::from_fused(art, ghost.clone()))
+                .collect()
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tower {
     floors: Vec<Floor>,
+    #[serde(skip, default = "default_initial_enemies")]
     initial: Vec<Vec<Unit>>,
 }
+
 impl Tower {
+    /// Construct a fresh tower from starter encounters (e.g. 1, 2, 3 Ghosts).
+    /// Starter floors have no claimable floor boss; only the summit of an
+    /// unclaimed tower can be challenged via `Final Battle`.
     pub fn new(initial: Vec<Vec<Unit>>) -> Self {
         assert!(!initial.is_empty() && initial.iter().all(|t| !t.is_empty()));
         Self {
             floors: initial
                 .iter()
-                .map(|t| Floor {
-                    boss: t.clone(),
+                .map(|_| Floor {
+                    boss: None,
                     challengers: vec![],
                 })
                 .collect(),
             initial,
         }
     }
+
+    /// Construct a tower from explicit starter encounters and full floor data.
+    pub fn from_floors(initial: Vec<Vec<Unit>>, floors: Vec<Floor>) -> Self {
+        assert!(!initial.is_empty() && initial.iter().all(|t| !t.is_empty()));
+        assert!(floors.len() >= initial.len());
+        assert!(
+            floors
+                .iter()
+                .all(|f| f.boss.as_ref().is_none_or(|b| !b.is_empty()))
+        );
+        Self { floors, initial }
+    }
+
+    /// Load the pre-seeded development tower embedded from `game/assets/data/seed_tower.json`.
+    /// Falls back to an empty starter tower if the embedded file is blank.
+    pub fn seeded() -> Self {
+        let trimmed = SEEDED_TOWER_JSON.trim();
+        if trimmed.is_empty() {
+            return Self::default();
+        }
+        Self::from_json(trimmed).expect("valid embedded seed_tower.json")
+    }
+
+    pub fn from_json(json: &str) -> Result<Self, String> {
+        let tower: Self = serde_json::from_str(json).map_err(|e| format!("parse tower: {e}"))?;
+        if tower.initial.is_empty() || tower.initial.iter().any(Vec::is_empty) {
+            return Err("tower initial encounters must be non-empty".into());
+        }
+        if tower.floors.len() < tower.initial.len() {
+            return Err("tower has fewer floors than initial encounters".into());
+        }
+        for (idx, floor) in tower.floors.iter().enumerate() {
+            if idx < tower.initial.len() && floor.boss.is_some() {
+                return Err(format!("starter floor {} must not have a floor boss", idx + 1));
+            }
+            if floor.boss.as_ref().is_some_and(Vec::is_empty) {
+                return Err(format!("floor {} has an empty boss team", idx + 1));
+            }
+            if floor.challengers.iter().any(Vec::is_empty) {
+                return Err(format!("floor {} has an empty challenger team", idx + 1));
+            }
+        }
+        Ok(tower)
+    }
+
+    pub fn to_json(&self) -> Result<String, String> {
+        serde_json::to_string(self).map_err(|e| format!("serialize tower: {e}"))
+    }
+
     pub fn height(&self) -> u32 {
         self.floors.len() as u32
     }
+
+    pub fn initial_len(&self) -> u32 {
+        self.initial.len() as u32
+    }
+
+    /// True if `floor` (1-indexed) has a real player/bot-claimed floor boss
+    /// that can be challenged via Boss Battle. Starter ghost floors never do.
+    pub fn has_boss(&self, floor: u32) -> bool {
+        let Some(i) = floor.checked_sub(1).map(|n| n as usize) else {
+            return false;
+        };
+        self.floors.get(i).is_some_and(|f| f.boss.is_some())
+    }
+
+    pub fn boss(&self, floor: u32) -> Option<&[Unit]> {
+        let i = floor.checked_sub(1)? as usize;
+        self.floors.get(i)?.boss.as_deref()
+    }
+
+    pub fn challengers(&self, floor: u32) -> &[Vec<Unit>] {
+        let Some(i) = floor.checked_sub(1).map(|n| n as usize) else {
+            return &[];
+        };
+        self.floors
+            .get(i)
+            .map_or(&[], |f| f.challengers.as_slice())
+    }
+
+    pub fn initial_enemy(&self, floor: u32) -> Option<&[Unit]> {
+        let i = floor.checked_sub(1)? as usize;
+        self.initial.get(i).map(Vec::as_slice)
+    }
+
+    pub fn floors(&self) -> &[Floor] {
+        &self.floors
+    }
+
+    pub fn floors_mut(&mut self) -> &mut [Floor] {
+        &mut self.floors
+    }
+
     pub fn crown(&self) -> &[Unit] {
-        &self.floors.last().unwrap().boss
+        let top = self.floors.len() - 1;
+        self.floors[top]
+            .boss
+            .as_deref()
+            .unwrap_or_else(|| &self.initial[top])
     }
 }
 
@@ -43,6 +162,7 @@ pub enum Fight {
     Boss,
     Champion,
 }
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResultKind {
     Win,
@@ -50,6 +170,7 @@ pub enum ResultKind {
     Draw,
     Stalled,
 }
+
 impl ResultKind {
     pub fn from_round(round: &Round) -> Self {
         if round.stalled {
@@ -62,6 +183,7 @@ impl ResultKind {
         }
     }
 }
+
 #[derive(Debug)]
 enum Phase {
     Shopping,
@@ -78,6 +200,7 @@ pub struct Run {
     phase: Phase,
     rng: Rng,
 }
+
 impl Run {
     pub fn new(seed: u64, economy: Economy) -> Self {
         Self {
@@ -89,9 +212,11 @@ impl Run {
             rng: Rng::derive(seed, 1, 1),
         }
     }
+
     pub fn over(&self) -> bool {
         matches!(self.phase, Phase::Over)
     }
+
     pub fn fight(&self) -> Option<Fight> {
         if let Phase::Fighting(f, _) = self.phase {
             Some(f)
@@ -99,32 +224,48 @@ impl Run {
             None
         }
     }
+
     pub fn submit(&mut self, tower: &mut Tower, boss: bool) -> Option<(Teams, u32)> {
         if !matches!(self.phase, Phase::Shopping) || self.shop.team.is_empty() {
             return None;
         }
         let floor = self.shop.floor;
         let i = floor as usize - 1;
-        let fight = if floor == tower.height() {
+        if i >= tower.floors.len() {
+            return None;
+        }
+        let summit = floor == tower.height();
+        let fight = if summit {
             Fight::Champion
         } else if boss {
+            tower.floors[i].boss.as_ref()?;
             Fight::Boss
         } else {
             Fight::Climb
         };
-        let entry = &mut tower.floors[i];
         let enemy = match fight {
-            Fight::Boss | Fight::Champion => entry.boss.clone(),
+            Fight::Champion => tower.crown().to_vec(),
+            Fight::Boss => tower.floors[i].boss.clone()?,
             Fight::Climb => tower.initial.get(i).cloned().unwrap_or_else(|| {
-                // A former summit has at least the team that first beat it.
-                entry.challengers[self.rng.gen_range(entry.challengers.len())].clone()
+                let entry = &tower.floors[i];
+                if entry.challengers.is_empty() {
+                    entry
+                        .boss
+                        .clone()
+                        .expect("non-initial floor has boss or challengers")
+                } else {
+                    entry.challengers[self.rng.gen_range(entry.challengers.len())].clone()
+                }
             }),
         };
         let team = lineup(&self.shop.team);
-        entry.challengers.push(team.clone());
+        if i >= tower.initial.len() {
+            tower.floors[i].challengers.push(team.clone());
+        }
         self.phase = Phase::Fighting(fight, team.clone());
         Some(([team, enemy], self.rng.next_u32()))
     }
+
     pub fn settle(&mut self, tower: &mut Tower, result: ResultKind) -> bool {
         let Phase::Fighting(fight, team) = &self.phase else {
             return false;
@@ -134,10 +275,12 @@ impl Run {
             if win {
                 match fight {
                     Fight::Champion => tower.floors.push(Floor {
-                        boss: team.clone(),
+                        boss: Some(team.clone()),
                         challengers: vec![],
                     }),
-                    Fight::Boss => tower.floors[self.shop.floor as usize - 1].boss = team.clone(),
+                    Fight::Boss => {
+                        tower.floors[self.shop.floor as usize - 1].boss = Some(team.clone())
+                    }
                     Fight::Climb => unreachable!(),
                 }
             }
@@ -169,20 +312,6 @@ impl Run {
 
 impl Default for Tower {
     fn default() -> Self {
-        // aaa319acf:server/src/migration.rs. Ghost stays out of HeroPool.
-        let stats = crate::duel::Creature {
-            power: 0,
-            health: 1,
-        };
-        let ghost = crate::fusion::FusedUnit::custom("Ghost", stats, vec![], vec![], vec![]);
-        Self::new(
-            (1..=3)
-                .map(|n| {
-                    (0..n)
-                        .map(|art| Unit::from_fused(art, ghost.clone()))
-                        .collect()
-                })
-                .collect(),
-        )
+        Self::new(default_initial_enemies())
     }
 }

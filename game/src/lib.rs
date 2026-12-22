@@ -1,3 +1,5 @@
+#[cfg(not(target_arch = "wasm32"))]
+pub mod bot;
 pub mod director;
 pub mod duel;
 pub mod fusion;
