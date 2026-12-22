@@ -873,3 +873,31 @@ and unit card presentation for local Run mode:
   resolution previews flagging legal no-ops. Opponents (including bosses)
   stay hidden until battle; only the Crown modal reveals the current
   champion outside combat.
+
+### Battle readability, 2025 status/stat pills & hover cards · 2026-12-22
+
+**Maks, December 22, 2026.** Improved in-battle readability and brought back
+his Figma/2025 `TagWidget` two-tone pill design (`a57f4ea45:client/src/ui/widgets/tag.rs`)
+for both battle statuses and unit card stats:
+
+- **Resting-slot floating battle texts.** Anchor every battle floating text to
+  its unit’s resting slot rank at spawn time rather than live strike lunge or
+  recoil coordinates, so front-unit exchanges stay steady and separated.
+- **Distinct bold visual categories.** Load `SometypeMono-Bold` across all
+  battles (Sandbox and Run): damage and heal numbers render as large bold
+  outlined arcade numbers (`-2`, `+2`) that snap in immediately on impact;
+  status gains/losses render as solid-fill 2025 two-tone pills (`[Weakness | +2]`);
+  ability casts render as understated dark-backed `cast Name` badges with a
+  thin left accent strip so casts and status gains are never confused.
+- **Under-unit 2-letter status bars.** Display every unit’s active battle
+  statuses directly beneath its PWR/HP orbs using the 2025 two-tone pill
+  (`St`, `Vi`, `Sh`, `Bl`, `Gr`, `Th`, `Si`, `We`, `Ex`, `De`, `Pe`, `So`,
+  `Pl`, `Do` with stack counts on dark right cells), clearing orb stretch
+  during hitstop and fading cleanly on death.
+- **2025 stat pills on unit cards & battle hover cards.** Replace flat stat
+  text in unit detail cards (Shop hover peek, Inspect, Fusion, and Battle)
+  with 2025 `TagWidget` pills (`[Pwr | N]`, `[Hp | N]`, `[Lvl | N]`,
+  `[Xp | x/y]`). Hovering a unit (or its status bar) during battle now opens
+  the full unit inspection card beside the unit with live stats, active status
+  pills, ability rows, effect + status definitions, and paused wave reaction
+  details instead of placeholder corner text.

@@ -146,7 +146,7 @@ impl Field {
         if self.stacked { -dir } else { dir }
     }
 
-    fn rank_pos(&self, side: usize, rank: f32) -> Vec2 {
+    pub(crate) fn rank_pos(&self, side: usize, rank: f32) -> Vec2 {
         self.fronts[side] + Vec2::X * (Self::side_direction(side) * self.radius * PITCH * rank)
     }
 
@@ -669,6 +669,7 @@ pub fn overlay(
         return Ok(());
     }
     let ctx = contexts.ctx_mut()?;
+    crate::run_ui::sync_shop_fonts(ctx);
     let screen = ctx.content_rect();
     let window_size = Vec2::new(screen.width(), screen.height());
 
@@ -733,7 +734,13 @@ pub fn overlay(
     let pointer = ctx.input(|i| i.pointer.hover_pos().map(|p| Vec2::new(p.x, p.y)));
     let controls = Controls::new(stage);
     let header = controls.header_bottom();
-    let mut detail = None;
+    let mut hovered_card: Option<(
+        arena::fusion::FusedUnit,
+        crate::run_ui::BattleCardInfo,
+        egui::Pos2,
+        f32,
+    )> = None;
+    let mut status_occupied: Vec<egui::Rect> = Vec::new();
 
     // Velocity streaks behind front strikers during brisk heavy lunge acceleration.
     for side in 0..2 {
@@ -860,7 +867,9 @@ pub fn overlay(
             let is_summon = slot_idx >= lineup.0[side];
             let active_hero = duel.unit_hero_at(slot, &tuning);
 
+            let mut status_rect: Option<egui::Rect> = None;
             if sample.stat_alpha > 0.01 {
+                let badge_alpha = sample.stat_alpha * sample.alpha.clamp(0.55, 1.0);
                 let base = if damaged {
                     HP_RING_COLOR
                 } else {
@@ -885,76 +894,98 @@ pub fn overlay(
                     stats.power as i32,
                     stats.health as i32,
                     damaged,
-                    sample.stat_alpha * sample.alpha.max(0.55).min(1.0),
+                    badge_alpha,
                     pwr_scale,
                     hp_scale,
                     Some(final_col),
                 );
+
+                // 2025-style 2-letter status bar directly below the unit's stat badges.
+                let active_st = crate::tag::active_statuses(sample.state.status);
+                if !active_st.is_empty() {
+                    let tags: Vec<crate::tag::TagSpec> = active_st
+                        .into_iter()
+                        .map(|st| {
+                            crate::tag::TagSpec::new(
+                                st.code,
+                                st.count.to_string(),
+                                st.fill_color(),
+                            )
+                        })
+                        .collect();
+                    let tag_font = (pose.radius * 0.25).clamp(8.5, 12.5);
+                    let max_w = (pose.radius * 3.30).max(74.0);
+                    let orb_bottom =
+                        pose.center.y + pose.radius * (BADGE_OFFSET * pose.stretch.y + BADGE_RADIUS);
+                    let top_y = orb_bottom + (pose.radius * 0.12).max(4.0);
+                    status_rect = crate::tag::paint_tag_rows_centered(
+                        &painter,
+                        pose.center.x,
+                        top_y,
+                        max_w,
+                        &tags,
+                        tag_font,
+                        badge_alpha,
+                        (4.0, (stage.x - 4.0).max(4.0)),
+                    );
+                    if let Some(r) = status_rect {
+                        status_occupied.push(r);
+                    }
+                }
             }
 
-            if pointer.is_some_and(|point| field.hit_slot(slot, &duel, &tuning, point)) {
-                let team = ["Left", "Right"][side];
+            let over_unit = pointer.is_some_and(|point| {
+                field.hit_slot(slot, &duel, &tuning, point)
+                    || status_rect.is_some_and(|r| r.expand(2.0).contains(pos2(point.x, point.y)))
+            });
+            if over_unit {
+                let team = if session.active() {
+                    if side == 0 { "You" } else { "Enemy" }
+                } else if field.is_stacked() {
+                    ["Top", "Bottom"][side]
+                } else {
+                    ["Left", "Right"][side]
+                };
                 let place = if sample.rank < 0.5 {
-                    "front".into()
+                    "Front".into()
                 } else {
                     format!("#{}", sample.rank.round() as usize + 1)
                 };
-                let mut info = if is_summon {
-                    let summon_name = duel.summon_name(slot).unwrap_or("Summon");
-                    format!(
-                        "{summon_name} · {}{}\n{team} {place}   ·   {} power   ·   {} health",
-                        ["L", "R"][side],
-                        slot_idx + 1,
-                        stats.power,
-                        stats.health
-                    )
+                let slot_code = format!("{}{}", ["L", "R"][side], slot_idx + 1);
+                let card_unit = if let Some(hero) = active_hero {
+                    hero
                 } else {
-                    format!(
-                        "{team} {place}   ·   {} power   ·   {} health",
-                        stats.power, stats.health
+                    let name = if is_summon {
+                        duel.summon_name(slot).unwrap_or("Summon")
+                    } else {
+                        "Plain"
+                    };
+                    arena::fusion::FusedUnit::custom(
+                        name,
+                        stats,
+                        vec![],
+                        vec![],
+                        vec![],
                     )
                 };
-                if let Some(hero) = active_hero.as_ref().filter(|_| !is_summon) {
-                    info = format!(
-                        "{} · {}{}\n{}",
-                        hero.name(),
-                        ["L", "R"][side],
-                        slot_idx + 1,
-                        crate::sandbox::ability(hero)
-                    );
-                }
-                let st = sample.state.status;
-                let effects = [
-                    ("Strength", st.strength),
-                    ("Weakness", st.weakness),
-                    ("Vitality", st.vitality),
-                    ("Decay", st.decay),
-                    ("Shield", st.shield),
-                    ("Expose", st.expose),
-                    ("Blessing", st.blessing),
-                    ("Growth", st.growth),
-                    ("Thorns", st.thorns),
-                    ("Petrify", st.petrify),
-                    ("Siphon HP", st.siphon_hp),
-                    ("Siphoned Out", st.siphoned_out),
-                    ("Plague", st.plague),
-                    ("Doom", st.doom),
-                ]
-                .into_iter()
-                .filter(|(_, n)| *n > 0)
-                .map(|(name, n)| format!("{name} {n}"))
-                .collect::<Vec<_>>();
-                if !effects.is_empty() {
-                    info.push('\n');
-                    info.push_str(&effects.join(" · "));
-                }
-                if duel.paused
-                    && let Some(reactions) = duel.reaction_detail(slot, &tuning)
-                {
-                    info.push('\n');
-                    info.push_str(&reactions);
-                }
-                detail = Some(info);
+                let info = crate::run_ui::BattleCardInfo {
+                    slot_label: format!("{team} · {place} · {slot_code}"),
+                    power: stats.power,
+                    health: stats.health,
+                    max_hp,
+                    status: sample.state.status,
+                    show_level: session.active(),
+                    reactions: duel
+                        .paused
+                        .then(|| duel.reaction_detail(slot, &tuning))
+                        .flatten(),
+                };
+                hovered_card = Some((
+                    card_unit,
+                    info,
+                    pos2(pose.center.x, pose.center.y),
+                    pose.radius,
+                ));
             }
         }
     }
@@ -964,49 +995,51 @@ pub fn overlay(
         return Ok(());
     }
 
-    // Rich 2024-style TextColumn labels over units.
-    battle_fx::paint(&painter, &field, &duel, &tuning, header, stage);
+    // High-legibility resting-anchor battle floating text columns.
+    battle_fx::paint(
+        &painter,
+        &field,
+        &duel,
+        &tuning,
+        header,
+        stage,
+        status_occupied,
+    );
 
     // Optional Director Beat Sheet HUD (toggled via `I` or Director tab; off by default).
     if duel.inspect_overlay {
         draw_inspect_hud(ctx, &mut duel, &tuning, counts, header, stage, &mut audio);
     }
 
-    let text = detail.unwrap_or_else(|| duel.title(&tuning));
-    if text.is_empty() {
-        return Ok(());
-    }
-    let lines = text.lines().count();
-    let width = text
-        .lines()
-        .map(|line| line.chars().count())
-        .max()
-        .unwrap_or(1) as f32;
-    let size = (stage.x / 26.)
-        .clamp(14., 20.)
-        .min((stage.x - 12.) / (width * 0.54));
-    if lines > 1 {
-        let left_x = if duel.inspect_overlay {
-            (stage.x * 0.38).clamp(210., 295.) + 10.
-        } else {
-            12.
-        };
-        painter.text(
-            pos2(left_x, header + 6.),
-            Align2::LEFT_TOP,
-            text,
-            FontId::proportional(size.min(16.)),
-            Color32::WHITE,
+    // Full unit inspection card on battle hover (replaces the old top-left placeholder text).
+    if let Some((unit, info, anchor_center, anchor_radius)) = hovered_card {
+        crate::run_ui::paint_battle_hover_card(
+            ctx,
+            &unit,
+            &info,
+            anchor_center,
+            anchor_radius,
+            stage,
+            header,
+            controls.seek_top,
         );
-    } else {
+    }
+
+    // Centered single-line verdict banner once settled in Sandbox.
+    let title = duel.title(&tuning);
+    if !title.is_empty() {
+        let width = title.chars().count().max(1) as f32;
+        let size = (stage.x / 26.)
+            .clamp(14., 20.)
+            .min((stage.x - 12.) / (width * 0.54));
         painter.text(
             pos2(
                 stage.x * 0.5,
                 (field.fronts[0].y - 1.54 * field.radius - 19.).max(header + 13.),
             ),
             Align2::CENTER_CENTER,
-            text,
-            FontId::proportional(size),
+            title,
+            crate::run_ui::font_bold(size),
             Color32::WHITE,
         );
     }

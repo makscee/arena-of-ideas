@@ -3,7 +3,7 @@
 //! HP circle at (+0.9, -0.9) (#FF3D00), with digits centered inside each badge.
 use arena::{fusion::FusedUnit, tier_one::HeroPool};
 use bevy::prelude::*;
-use bevy_egui::egui::{Align2, Color32, FontId, Painter, pos2};
+use bevy_egui::egui::{Align2, Color32, Painter, pos2};
 
 /// Exact 2024 `RARITY_COLORS` from `src/resources/rarity.rs` at `aaa319acf`.
 pub const RARITY_SRGB: [[u8; 3]; 4] = [
@@ -151,14 +151,14 @@ pub fn paint_stats(
         pos2(power_pos.x, power_pos.y),
         Align2::CENTER_CENTER,
         pwr.to_string(),
-        FontId::proportional(font * pwr_scale),
+        crate::run_ui::font_bold(font * pwr_scale),
         with_alpha(PWR_COLOR, alpha),
     );
     painter.text(
         pos2(health_pos.x, health_pos.y),
         Align2::CENTER_CENTER,
         hp.to_string(),
-        FontId::proportional(font * hp_scale),
+        crate::run_ui::font_bold(font * hp_scale),
         with_alpha(hp_color, alpha),
     );
 }
