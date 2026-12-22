@@ -8,17 +8,20 @@ if [[ -z "${_ARENA_UPDATED:-}" ]]; then
   branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
   if [[ "$branch" == "main" ]]; then
     if git diff --quiet && git diff --cached --quiet; then
-      if git fetch --quiet origin main 2>/dev/null; then
+      print -u2 "arena: checking origin/main..."
+      if git fetch origin main; then
         local_head="$(git rev-parse HEAD)"
         remote_head="$(git rev-parse origin/main)"
         if [[ "$local_head" != "$remote_head" ]]; then
-          if git merge --ff-only --quiet origin/main; then
-            print -u2 "arena: updated main (${local_head:0:9} -> ${remote_head:0:9})"
+          print -u2 "arena: updating main (${local_head:0:9} -> ${remote_head:0:9})..."
+          if git merge --ff-only origin/main >&2; then
             export _ARENA_UPDATED=1
             exec "${0:A}" "$@"
           else
             print -u2 "arena: cannot fast-forward main; running local checkout"
           fi
+        else
+          print -u2 "arena: up to date (${local_head:0:9})"
         fi
       else
         print -u2 "arena: fetch failed (offline?); running local checkout"
@@ -26,8 +29,11 @@ if [[ -z "${_ARENA_UPDATED:-}" ]]; then
     else
       print -u2 "arena: local edits on main; skipping auto-update"
     fi
+  else
+    print -u2 "arena: on ${branch:-detached} ($(git rev-parse --short HEAD 2>/dev/null || echo unknown)); skipping auto-update"
   fi
 fi
 
+print -u2 "arena: building and launching..."
 export CARGO_TARGET_DIR="$PWD/target"
-exec cargo run --quiet --locked -p arena -- "$@"
+exec cargo run --locked -p arena -- "$@"
