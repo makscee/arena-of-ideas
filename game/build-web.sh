@@ -21,4 +21,9 @@ page = page.replace("GZIP_WASM", base64.b64encode(gzip.compress(wasm, mtime=0)).
 play = page.replace("<body>", "<body data-play>").replace("Loading the duel…", "Loading the shop…")
 (out / "play.html").write_text(play)
 PY
+# Copy background music beside the HTML build for local/hosted web play (sandbox opaque previews skip sibling fetches).
+if [ -d game/assets/music ]; then
+    mkdir -p "$out/music"
+    cp -f game/assets/music/*.ogg "$out/music/"
+fi
 echo "Open $out/index.html for the sandbox or share $out/play.html for the tower"

@@ -428,6 +428,8 @@ pub struct Session {
     offers_scroll_init: u8,
     team_scroll_key: Option<(u64, u32, usize, u8)>,
     team_scroll_init: u8,
+    last_shop_content_h: f32,
+    last_shop_viewport_h: f32,
 }
 
 impl Default for Session {
@@ -448,6 +450,8 @@ impl Default for Session {
             offers_scroll_init: 0,
             team_scroll_key: None,
             team_scroll_init: 0,
+            last_shop_content_h: 0.0,
+            last_shop_viewport_h: 0.0,
         }
     }
 }
@@ -459,6 +463,10 @@ impl Session {
 
     pub fn in_shop(&self) -> bool {
         self.active() && self.run.as_ref().is_some_and(|r| r.fight().is_none())
+    }
+
+    pub fn active_fight(&self) -> Option<Fight> {
+        self.active().then(|| self.run.as_ref()?.fight()).flatten()
     }
 
     pub fn enter(&mut self, duel: &mut Duel, lineup: &mut Lineup, tuning: &mut StrikeTuning) {
@@ -742,6 +750,8 @@ impl Session {
                 "xp": u.xp,
                 "tier": fused_tier(u),
             })).collect::<Vec<_>>()),
+            "shop_content_h": self.last_shop_content_h,
+            "shop_viewport_h": self.last_shop_viewport_h,
         })
     }
 
@@ -771,6 +781,7 @@ impl Session {
                         self.drag = None;
                         self.hover = None;
                         audio.stop_all();
+                        audio.play(crate::audio::Cue::Click, t.weight, t.muted, t.volume);
                         d.reset_preview();
                         return true;
                     }
@@ -778,6 +789,7 @@ impl Session {
                         audio.stop_for_replay();
                         d.seek(0., t, lineup.0);
                         d.paused = false;
+                        audio.play(crate::audio::Cue::BattleStart, t.weight, t.muted, t.volume);
                         audio.play(crate::audio::Cue::Windup, t.weight, t.muted, t.volume);
                     }
                     None => {}
@@ -803,30 +815,54 @@ impl Session {
                             .clicked() || key(egui::Key::P)
                         {
                             d.paused = !d.paused;
-                            audio.stop_all()
+                            audio.stop_all();
+                            audio.play(crate::audio::Cue::Click, t.weight, t.muted, t.volume);
                         }
                         if ui.button(format!("{}×", d.speed)).clicked() {
                             let speeds = crate::sandbox::SPEEDS;
                             let i = speeds.iter().position(|v| *v == d.speed).unwrap_or(0);
                             d.speed = speeds[(i + 1) % speeds.len()];
+                            audio.play(crate::audio::Cue::Click, t.weight, t.muted, t.volume);
                         }
                         if ui
                             .button(if t.muted { "Sound off" } else { "Sound on" })
                             .clicked() || key(egui::Key::M)
                         {
                             t.muted = !t.muted;
-                            audio.stop_all()
+                            if t.muted {
+                                audio.stop_all();
+                            } else {
+                                audio.play(crate::audio::Cue::Click, t.weight, false, t.volume);
+                            }
+                            audio.sync_music(t.muted, t.music_muted, t.volume, t.music_volume, false);
+                        }
+                        if ui
+                            .add_enabled(
+                                !t.muted,
+                                egui::Button::new(if t.music_muted || t.muted {
+                                    "Music off"
+                                } else {
+                                    "Music on"
+                                }),
+                            )
+                            .clicked()
+                        {
+                            t.music_muted = !t.music_muted;
+                            audio.play(crate::audio::Cue::Click, t.weight, t.muted, t.volume);
+                            audio.sync_music(t.muted, t.music_muted, t.volume, t.music_volume, false);
                         }
                     });
                     if d.paused {
                         ui.horizontal(|ui| {
                             if ui.button("Previous beat").clicked() || key(egui::Key::OpenBracket) {
                                 d.step_beat(false, t, lineup.0);
+                                audio.play(crate::audio::Cue::MoveLeft, t.weight, t.muted, t.volume);
                             }
                             if track_control("Next beat", ui.button("Next beat")).clicked()
                                 || key(egui::Key::CloseBracket)
                             {
                                 d.step_beat(true, t, lineup.0);
+                                audio.play(crate::audio::Cue::MoveRight, t.weight, t.muted, t.volume);
                             }
                         });
                         if let Some(beat) = d.current_beat(t) {
@@ -842,6 +878,7 @@ impl Session {
         }
 
         // Escape closes any active modal or selection.
+        let mut sfx_queue: Vec<crate::audio::Cue> = Vec::new();
         if self.selection != Selection::None
             && ctx.input(|i| i.key_pressed(egui::Key::Escape))
         {
@@ -850,6 +887,7 @@ impl Session {
                 _ => Selection::None,
             };
             self.hover = None;
+            sfx_queue.push(crate::audio::Cue::Click);
         }
 
         // Validate selection indices against live state (e.g. if a unit was sold/fused).
@@ -900,6 +938,77 @@ impl Session {
         let mut team_slot_rects: Vec<(usize, Rect)> = Vec::new();
         let mut arena_rect = screen_rect;
 
+        // Precompute exact vertical button/ability rows so desktop shop fits without
+        // a vertical scrollbar even when height is lower and Fuse/Stack buttons appear.
+        let shop_over = r.over();
+        let offer_btn_rows: usize = if shop_over {
+            0
+        } else if r
+            .shop
+            .offers
+            .iter()
+            .flatten()
+            .any(|o| r.shop.team.iter().any(|u| matches(u, o.hero)))
+        {
+            3
+        } else {
+            2
+        };
+        let team_btn_rows: usize = if shop_over || r.shop.team.is_empty() {
+            0
+        } else if self.selection != Selection::None {
+            1
+        } else {
+            r.shop
+                .team
+                .iter()
+                .enumerate()
+                .map(|(i, u)| {
+                    let fuse_row = usize::from(
+                        r.shop
+                            .team
+                            .iter()
+                            .enumerate()
+                            .any(|(j, b)| j != i && FusedUnit::can_fuse(u, b)),
+                    );
+                    let stack_row = usize::from(
+                        (0..r.shop.team.len()).any(|j| r.shop.can_stack(i, j)),
+                    );
+                    1 + fuse_row + stack_row
+                })
+                .max()
+                .unwrap_or(1)
+        };
+        let max_ab_lines: usize = if shop_over {
+            0
+        } else {
+            r.shop
+                .offers
+                .iter()
+                .flatten()
+                .map(|o| {
+                    let u = o.hero.to_fused();
+                    let extra = u
+                        .effects
+                        .iter()
+                        .filter(|e| {
+                            matches!(
+                                e,
+                                Effect::SummonGuardianAngel(_)
+                                    | Effect::SummonTreant(_)
+                                    | Effect::SummonTreantCapped { .. }
+                            )
+                        })
+                        .count();
+                    3 + extra
+                })
+                .max()
+                .unwrap_or(3)
+        };
+        let has_empty_team_hint = r.shop.team.is_empty() && !shop_over;
+        let muted_now = t.muted;
+        let music_muted_now = t.music_muted;
+
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(BG_ARENA))
             .show(ctx, |ui| {
@@ -907,11 +1016,19 @@ impl Session {
                 ui.style_mut().visuals.override_text_color = Some(INK);
 
                 let win_w = ui.available_width();
-                let layout = LayoutMetrics::for_screen(win_w, screen.y);
+                let layout = LayoutMetrics::for_shop(
+                    win_w,
+                    screen.y,
+                    offer_btn_rows,
+                    team_btn_rows,
+                    max_ab_lines,
+                    has_empty_team_hint,
+                );
                 let content_w = win_w.min(1280.0);
                 let side_pad = ((win_w - content_w) * 0.5).max(0.0);
+                self.last_shop_viewport_h = screen.y;
 
-                ScrollArea::vertical()
+                let scroll_out = ScrollArea::vertical()
                     .id_salt("run_shop_scroll")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
@@ -950,6 +1067,7 @@ impl Session {
                                                         has_boss,
                                                         self.last,
                                                         interactive,
+                                                        &mut sfx_queue,
                                                     );
                                                 }
                                                 ui.add_space(10.0);
@@ -961,8 +1079,10 @@ impl Session {
                                                     avail_w,
                                                     over,
                                                     interactive,
+                                                    offer_btn_rows,
                                                     &mut hovered_this_frame,
                                                     &mut team_slot_rects,
+                                                    &mut sfx_queue,
                                                 );
                                             } else {
                                                 let rail_w = (avail_w * 0.18).clamp(138.0, 194.0);
@@ -983,8 +1103,10 @@ impl Session {
                                                                 main_w,
                                                                 over,
                                                                 interactive,
+                                                                offer_btn_rows,
                                                                 &mut hovered_this_frame,
                                                                 &mut team_slot_rects,
+                                                                &mut sfx_queue,
                                                             );
                                                         },
                                                     );
@@ -1018,6 +1140,9 @@ impl Session {
                                                                         seeded_tower,
                                                                         self.last,
                                                                         interactive,
+                                                                        muted_now,
+                                                                        music_muted_now,
+                                                                        &mut sfx_queue,
                                                                     );
                                                                 });
                                                         },
@@ -1042,6 +1167,7 @@ impl Session {
                             arena_rect = resp.response.rect.intersect(screen_rect);
                         });
                     });
+                self.last_shop_content_h = scroll_out.content_size.y;
             });
 
         // Handle active team slot insertion drag + arrow overlay.
@@ -1080,6 +1206,11 @@ impl Session {
                             && drag.from < r.shop.team.len()
                         {
                             r.shop.reorder(drag.from, to);
+                            sfx_queue.push(if to > drag.from {
+                                crate::audio::Cue::MoveLeft
+                            } else {
+                                crate::audio::Cue::MoveRight
+                            });
                         }
                         self.drag = None;
                     } else {
@@ -1178,17 +1309,17 @@ impl Session {
             let prev_selection = self.selection;
             let dialog_rect = match self.selection {
                 Selection::Inspect(target) => {
-                    self.render_inspect_modal(ctx, tiles, screen, target)
+                    self.render_inspect_modal(ctx, tiles, screen, target, &mut sfx_queue)
                 }
                 Selection::Fusion(a, b, picks) => {
                     let before = self.run.as_ref().unwrap().shop.team.len();
-                    let rect = self.render_fusion_modal(ctx, a, b, picks);
+                    let rect = self.render_fusion_modal(ctx, a, b, picks, &mut sfx_queue);
                     if self.run.as_ref().unwrap().shop.team.len() < before {
-                        audio.play(crate::audio::Cue::Merge, t.weight, t.muted, t.volume);
+                        sfx_queue.push(crate::audio::Cue::Merge);
                     }
                     rect
                 }
-                Selection::Crown => self.render_crown_modal(ctx, tiles, screen),
+                Selection::Crown => self.render_crown_modal(ctx, tiles, screen, &mut sfx_queue),
                 _ => None,
             };
 
@@ -1214,7 +1345,23 @@ impl Session {
                     Selection::Inspect(InspectTarget::Crown(_)) => Selection::Crown,
                     _ => Selection::None,
                 };
+                sfx_queue.push(crate::audio::Cue::Click);
             }
+        }
+
+        if action.toggle_sound {
+            t.muted = !t.muted;
+            if t.muted {
+                audio.stop_all();
+            } else {
+                sfx_queue.push(crate::audio::Cue::Click);
+            }
+            audio.sync_music(t.muted, t.music_muted, t.volume, t.music_volume, false);
+        }
+        if action.toggle_music {
+            t.music_muted = !t.music_muted;
+            sfx_queue.push(crate::audio::Cue::Click);
+            audio.sync_music(t.muted, t.music_muted, t.volume, t.music_volume, false);
         }
 
         if action.exit {
@@ -1228,10 +1375,13 @@ impl Session {
             self.drag = None;
             self.hover = None;
             tiles.clear();
+            sfx_queue.push(crate::audio::Cue::Click);
         } else if action.toggle_tower {
             self.switch_tower(!self.seeded_tower);
+            sfx_queue.push(crate::audio::Cue::StartRun);
         } else if action.restart {
-            self.restart()
+            self.restart();
+            sfx_queue.push(crate::audio::Cue::StartRun);
         } else if let Some(boss) = action.submit
             && let Some((teams, seed)) = self.run.as_mut().unwrap().submit(&mut self.tower, boss)
         {
@@ -1241,9 +1391,13 @@ impl Session {
             lineup.0 = teams.each_ref().map(Vec::len);
             d.teams = teams;
             d.seed = seed;
+            sfx_queue.push(crate::audio::Cue::BattleStart);
             if let Some(cue) = d.replay_with_tuning(lineup.0, t) {
-                audio.play(cue, t.weight, t.muted, t.volume)
+                sfx_queue.push(cue);
             }
+        }
+        for cue in sfx_queue {
+            audio.play(cue, t.weight, t.muted, t.volume);
         }
         true
     }
@@ -1267,8 +1421,10 @@ impl Session {
         avail_w: f32,
         over: bool,
         interactive: bool,
+        offer_btn_rows: usize,
         hovered_out: &mut Option<(InspectTarget, Rect)>,
         team_slot_rects: &mut Vec<(usize, Rect)>,
+        sfx: &mut Vec<crate::audio::Cue>,
     ) {
         if !over {
             self.render_offers_section(
@@ -1278,7 +1434,9 @@ impl Session {
                 layout,
                 avail_w,
                 interactive,
+                offer_btn_rows,
                 hovered_out,
+                sfx,
             );
         }
         self.render_team_section(
@@ -1291,6 +1449,7 @@ impl Session {
             interactive,
             hovered_out,
             team_slot_rects,
+            sfx,
         );
     }
 
@@ -1303,7 +1462,9 @@ impl Session {
         layout: LayoutMetrics,
         avail_w: f32,
         interactive: bool,
+        offer_btn_rows: usize,
         hovered_out: &mut Option<(InspectTarget, Rect)>,
+        sfx: &mut Vec<crate::audio::Cue>,
     ) {
         let r = self.run.as_mut().unwrap();
         let shop = &mut r.shop;
@@ -1356,6 +1517,7 @@ impl Session {
                         && shop.can_reroll();
                     if shop_btn(ui, BtnStyle::Default, enabled, center_w, 34.0, job).clicked() {
                         shop.reroll();
+                        sfx.push(crate::audio::Cue::Reroll);
                     }
                 },
             );
@@ -1378,7 +1540,7 @@ impl Session {
                 },
             );
         });
-        ui.add_space(if layout.phone { 8.0 } else { 10.0 });
+        ui.add_space(layout.section_gap);
 
         // Uniform shell height across all offers in this row so buttons align cleanly.
         let target_shell_h = estimate_offer_shell_height(shop, card_w, layout);
@@ -1427,7 +1589,7 @@ impl Session {
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
                             ui.set_width(card_w);
-                            ui.spacing_mut().item_spacing = vec2(0.0, 5.0);
+                            ui.spacing_mut().item_spacing = vec2(0.0, layout.btn_gap);
 
                             let Some(offer) = &shop.offers[i] else {
                                 let (sold_rect, _) = ui.allocate_exact_size(
@@ -1449,8 +1611,9 @@ impl Session {
                                     font_type(12.0),
                                     Color32::from_rgb(0x77, 0x77, 0x77),
                                 );
-                                // Reserve the 3 button slots so row height stays steady.
-                                ui.add_space(layout.btn_h * 3.0 + 10.0);
+                                // Reserve the active button rows so row height stays steady.
+                                let rows = offer_btn_rows.max(2) as f32;
+                                ui.add_space(layout.btn_h * rows + layout.btn_gap * (rows - 1.0));
                                 return;
                             };
 
@@ -1601,8 +1764,12 @@ impl Session {
                                 .clicked()
                                 {
                                     self.selection = Selection::None;
+                                    sfx.push(crate::audio::Cue::Click);
                                 }
-                                ui.add_space(btn_h * 2.0 + 10.0);
+                                let rem_rows = offer_btn_rows.saturating_sub(1) as f32;
+                                if rem_rows > 0.0 {
+                                    ui.add_space(btn_h * rem_rows + layout.btn_gap * rem_rows);
+                                }
                             } else {
                                 let cost = shop.economy.price(offer.hero.tier);
                                 let no_sel = interactive && self.selection == Selection::None;
@@ -1634,7 +1801,7 @@ impl Session {
                                     freeze_idx = Some(i);
                                 }
 
-                                // Stack (optional 3rd row)
+                                // Stack (optional 3rd row, only reserved when an offer matches team)
                                 let has_match = shop.team.iter().any(|u| matches(u, offer.hero));
                                 if has_match {
                                     let stack_cost = cost.saturating_sub(1);
@@ -1652,7 +1819,7 @@ impl Session {
                                     {
                                         stack_offer_idx = Some(i);
                                     }
-                                } else {
+                                } else if offer_btn_rows >= 3 {
                                     ui.add_space(btn_h);
                                 }
                             }
@@ -1663,9 +1830,20 @@ impl Session {
         });
 
         if let Some(i) = buy_idx {
-            shop.buy(i, None);
+            if shop.buy(i, None) {
+                sfx.push(crate::audio::Cue::Coin);
+            }
         } else if let Some(i) = freeze_idx {
+            let was_frozen = shop.offers.get(i).and_then(|o| o.as_ref()).is_some_and(|o| o.frozen);
             shop.freeze(i);
+            let now_frozen = shop.offers.get(i).and_then(|o| o.as_ref()).is_some_and(|o| o.frozen);
+            if now_frozen != was_frozen {
+                sfx.push(if now_frozen {
+                    crate::audio::Cue::Freeze
+                } else {
+                    crate::audio::Cue::Unfreeze
+                });
+            }
         } else if let Some(i) = stack_offer_idx {
             if let Some(Some(offer)) = shop.offers.get(i) {
                 let recipients: Vec<usize> = shop
@@ -1675,13 +1853,24 @@ impl Session {
                     .filter_map(|(j, u)| matches(u, offer.hero).then_some(j))
                     .collect();
                 if recipients.len() == 1 {
-                    shop.buy(i, Some(recipients[0]));
+                    let target = recipients[0];
+                    let lvl_before = shop.team[target].lvl;
+                    if shop.buy(i, Some(target)) {
+                        let leveled = shop.team.get(target).is_some_and(|u| u.lvl > lvl_before);
+                        sfx.push(if leveled {
+                            crate::audio::Cue::LevelUp
+                        } else {
+                            crate::audio::Cue::Merge
+                        });
+                    }
                 } else if recipients.len() > 1 {
                     self.selection = Selection::StackOffer(i);
+                    sfx.push(crate::audio::Cue::Click);
                 }
             }
         } else if let Some(i) = inspect_offer_idx {
             self.selection = Selection::Inspect(InspectTarget::Offer(i));
+            sfx.push(crate::audio::Cue::Click);
         }
     }
 
@@ -1697,6 +1886,7 @@ impl Session {
         interactive: bool,
         hovered_out: &mut Option<(InspectTarget, Rect)>,
         team_slot_rects: &mut Vec<(usize, Rect)>,
+        sfx: &mut Vec<crate::audio::Cue>,
     ) {
         let r = self.run.as_mut().unwrap();
         let shop = &mut r.shop;
@@ -1704,13 +1894,13 @@ impl Session {
         let gap = layout.team_gap;
 
         // Top border divider
-        ui.add_space(if layout.phone { 8.0 } else { 11.0 });
+        ui.add_space(layout.section_gap);
         let div_y = ui.cursor().min.y;
         ui.painter().line_segment(
             [pos2(ui.min_rect().left(), div_y), pos2(ui.min_rect().left() + avail_w, div_y)],
             Stroke::new(1.0, LINE_TEAM),
         );
-        ui.add_space(if layout.phone { 8.0 } else { 10.0 });
+        ui.add_space(layout.section_gap);
 
         if shop.team.is_empty() && !over {
             ui.label(RichText::new("Yellow = power · Red = HP · Front heroes hit together")
@@ -1744,6 +1934,7 @@ impl Session {
                 let job = plain_job("Cancel", font_type(11.5), DANGER);
                 if shop_btn(ui, BtnStyle::Danger, interactive, 64.0, 26.0, job).clicked() {
                     self.selection = Selection::None;
+                    sfx.push(crate::audio::Cue::Click);
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1810,7 +2001,7 @@ impl Session {
                         egui::Layout::top_down(egui::Align::Center),
                         |ui| {
                             ui.set_width(slot_w);
-                            ui.spacing_mut().item_spacing = vec2(0.0, 4.0);
+                            ui.spacing_mut().item_spacing = vec2(0.0, layout.team_item_gap);
 
                             // Index numeral above top-right of slot (matches .slot .index)
                             let (idx_rect, _) =
@@ -1996,6 +2187,7 @@ impl Session {
                                     .clicked()
                                     {
                                         self.selection = Selection::Fuse(i);
+                                        sfx.push(crate::audio::Cue::Click);
                                     }
                                 }
 
@@ -2013,6 +2205,7 @@ impl Session {
                                     .clicked()
                                     {
                                         self.selection = Selection::StackTeam(i);
+                                        sfx.push(crate::audio::Cue::Click);
                                     }
                                 }
                             } else {
@@ -2071,6 +2264,7 @@ impl Session {
                                         .clicked()
                                         {
                                             self.selection = Selection::Fusion(j, i, [-1, 1, 0]);
+                                            sfx.push(crate::audio::Cue::Click);
                                         }
                                     }
                                     Selection::Fuse(j) | Selection::StackTeam(j) if j == i => {
@@ -2087,6 +2281,7 @@ impl Session {
                                         .clicked()
                                         {
                                             self.selection = Selection::None;
+                                            sfx.push(crate::audio::Cue::Click);
                                         }
                                     }
                                     _ => {}
@@ -2099,18 +2294,33 @@ impl Session {
         });
 
         if let Some(i) = sell_idx {
+            let before = shop.team.len();
             shop.sell(i);
+            if shop.team.len() < before {
+                sfx.push(crate::audio::Cue::Sell);
+            }
         }
         if let Some((from_offer, j, i)) = stack_action {
-            if from_offer {
-                shop.buy(j, Some(i));
+            let lvl_before = shop.team.get(i).map_or(0, |u| u.lvl);
+            let ok = if from_offer {
+                shop.buy(j, Some(i))
             } else {
-                shop.stack(j, i);
+                shop.stack(j, i)
+            };
+            if ok {
+                let target_idx = if !from_offer && j < i { i - 1 } else { i };
+                let leveled = shop.team.get(target_idx).is_some_and(|u| u.lvl > lvl_before);
+                sfx.push(if leveled {
+                    crate::audio::Cue::LevelUp
+                } else {
+                    crate::audio::Cue::Merge
+                });
             }
             self.selection = Selection::None;
         }
         if let Some(i) = inspect_team_idx {
             self.selection = Selection::Inspect(InspectTarget::Team(i));
+            sfx.push(crate::audio::Cue::Click);
         }
     }
 
@@ -2120,6 +2330,7 @@ impl Session {
         tiles: &mut Vec<VisibleTile>,
         screen: Vec2,
         target: InspectTarget,
+        sfx: &mut Vec<crate::audio::Cue>,
     ) -> Option<Rect> {
         let unit = self.resolve_target(target)?;
         let screen_rect = ctx.content_rect();
@@ -2306,11 +2517,17 @@ impl Session {
         {
             self.run.as_mut().unwrap().shop.reorder(old_idx, new_idx);
             self.selection = Selection::Inspect(InspectTarget::Team(new_idx));
+            sfx.push(if new_idx > old_idx {
+                crate::audio::Cue::MoveLeft
+            } else {
+                crate::audio::Cue::MoveRight
+            });
         } else if close_clicked {
             self.selection = match target {
                 InspectTarget::Crown(_) => Selection::Crown,
                 _ => Selection::None,
             };
+            sfx.push(crate::audio::Cue::Click);
         }
 
         Some(resp.inner)
@@ -2322,6 +2539,7 @@ impl Session {
         a: usize,
         b: usize,
         picks: [i8; 3],
+        sfx: &mut Vec<crate::audio::Cue>,
     ) -> Option<Rect> {
         let screen_rect = ctx.content_rect();
         let phone = screen_rect.width() <= 680.0;
@@ -2396,6 +2614,7 @@ impl Session {
                                                 {
                                                     next_selection =
                                                         Some(Selection::Fusion(b, a, [-1, 1, 0]));
+                                                    sfx.push(crate::audio::Cue::AxisToggle);
                                                 }
                                             },
                                         );
@@ -2472,6 +2691,7 @@ impl Session {
                                                     }
                                                     next_selection =
                                                         Some(Selection::Fusion(a, b, next));
+                                                    sfx.push(crate::audio::Cue::AxisToggle);
                                                 }
                                             }
                                         });
@@ -2514,6 +2734,7 @@ impl Session {
                                         .clicked()
                                         {
                                             next_selection = Some(Selection::None);
+                                            sfx.push(crate::audio::Cue::Click);
                                         }
                                         let accept_job =
                                             plain_job("Accept", font_bold(13.0), GOLD_FUSE);
@@ -2556,6 +2777,7 @@ impl Session {
         ctx: &egui::Context,
         tiles: &mut Vec<VisibleTile>,
         screen: Vec2,
+        sfx: &mut Vec<crate::audio::Cue>,
     ) -> Option<Rect> {
         let screen_rect = ctx.content_rect();
         let phone = screen_rect.width() <= 680.0;
@@ -2738,10 +2960,13 @@ impl Session {
 
         if toggle_tower_clicked {
             self.switch_tower(!self.seeded_tower);
+            sfx.push(crate::audio::Cue::StartRun);
         } else if close_clicked {
             self.selection = Selection::None;
+            sfx.push(crate::audio::Cue::Click);
         } else if let Some(i) = inspect_idx {
             self.selection = Selection::Inspect(InspectTarget::Crown(i));
+            sfx.push(crate::audio::Cue::Click);
         }
 
         Some(resp.inner)
@@ -2753,6 +2978,7 @@ struct LayoutMetrics {
     portrait_limit: f32,
     team_limit: f32,
     wide_desktop: bool,
+    rail_compact: bool,
     phone: bool,
     narrow_phone: bool,
     pad: f32,
@@ -2760,62 +2986,136 @@ struct LayoutMetrics {
     rail_pad: f32,
     offers_gap: f32,
     team_gap: f32,
+    section_gap: f32,
     btn_h: f32,
+    btn_gap: f32,
+    team_item_gap: f32,
     btn_font: f32,
     team_btn_font: f32,
     house_size: f32,
 }
 
 impl LayoutMetrics {
-    fn for_screen(w: f32, h: f32) -> Self {
-        let compact = w > 680.0 && h < 750.;
-        let wide_desktop = w >= 950.0 && !compact;
+    fn for_shop(
+        w: f32,
+        h: f32,
+        offer_btn_rows: usize,
+        team_btn_rows: usize,
+        max_ab_lines: usize,
+        has_empty_team_hint: bool,
+    ) -> Self {
         let phone = w <= 680.0;
         let narrow_phone = w <= 380.0;
-        // Keep the team's stats in view on laptop screens. Leave buttons and
-        // text at their normal sizes and scroll for taller fusion controls.
+        if phone {
+            return Self {
+                portrait_limit: (h - 630.).clamp(86., 126.),
+                team_limit: 148.,
+                wide_desktop: false,
+                rail_compact: false,
+                phone: true,
+                narrow_phone,
+                pad: 10.0,
+                board_gap: 14.0,
+                rail_pad: 13.0,
+                offers_gap: 8.0,
+                team_gap: 7.0,
+                section_gap: 8.0,
+                btn_h: 33.0,
+                btn_gap: 5.0,
+                team_item_gap: 4.0,
+                btn_font: if narrow_phone { 11.0 } else { 12.0 },
+                team_btn_font: if narrow_phone { 10.5 } else { 11.0 },
+                house_size: 11.0,
+            };
+        }
+
+        // Desktop: budget the exact vertical chrome (including Fuse / Stack buttons)
+        // so the full shop fits cleanly without triggering a vertical scrollbar on shorter screens.
+        let tight = h < 660.0;
+        let medium = h < 800.0;
+        let wide_desktop = w >= 950.0 && !medium;
+        let pad = if wide_desktop {
+            20.0
+        } else if tight {
+            8.0
+        } else if h < 720.0 {
+            10.0
+        } else {
+            14.0
+        };
+        let section_gap = if wide_desktop {
+            10.0
+        } else if tight {
+            5.0
+        } else {
+            7.0
+        };
+        let btn_h = if tight {
+            24.0
+        } else if h < 720.0 {
+            26.0
+        } else if medium {
+            28.0
+        } else {
+            30.0
+        };
+        let btn_gap = if tight { 3.0 } else if medium { 4.0 } else { 5.0 };
+        let team_item_gap = if tight { 2.0 } else if medium { 3.0 } else { 4.0 };
+        let ab_font = if wide_desktop { 13.5 } else { 12.0 };
+        let title_h = if wide_desktop { 48.0 } else { 42.0 };
+        let port_margin = if wide_desktop { 8.0 } else { 6.0 };
+
+        let mut fixed_h = pad * 2.0 + 10.0;
+        if offer_btn_rows > 0 {
+            let lines = max_ab_lines.max(3) as f32;
+            let ab_h = 16.0 + lines * (ab_font * 1.40) + 8.0;
+            // Shop header (34) + gap + shell non-portrait + offer buttons
+            fixed_h += 34.0 + section_gap + title_h + port_margin * 2.0 + ab_h + 4.0;
+            fixed_h += offer_btn_rows as f32 * (btn_h + btn_gap) + 4.0;
+        }
+        // Divider + Team header + optional empty-team hint
+        fixed_h += section_gap * 2.0 + 30.0 + if has_empty_team_hint { 20.0 } else { 0.0 };
+        // Team slot chrome: index (14) + name (~19) + xp (~15) + gaps + active team buttons
+        fixed_h += 14.0
+            + 19.0
+            + 15.0
+            + team_item_gap * (3.0 + team_btn_rows as f32)
+            + team_btn_rows as f32 * btn_h
+            + 6.0;
+
+        let portrait_budget = (h - fixed_h).max(128.0);
+        let (portrait_limit, team_limit) = if portrait_budget >= 126.0 + 148.0 {
+            (126.0, 148.0)
+        } else {
+            let p = (portrait_budget * 0.46).clamp(64.0, 126.0);
+            let t = (portrait_budget - p).clamp(64.0, 148.0);
+            (p, t)
+        };
+
         Self {
-            portrait_limit: if compact {
-                ((h - 440.) * 0.5).clamp(78., 126.)
-            } else if phone {
-                (h - 630.).clamp(86., 126.)
-            } else {
-                126.
-            },
-            team_limit: if compact { ((h - 440.) * 0.5).clamp(78., 148.) } else { 148. },
+            portrait_limit,
+            team_limit,
             wide_desktop,
-            phone,
-            narrow_phone,
-            pad: if wide_desktop {
-                20.0
-            } else if phone {
-                10.0
-            } else {
-                14.0
-            },
+            rail_compact: h < 740.0,
+            phone: false,
+            narrow_phone: false,
+            pad,
             board_gap: 14.0,
             rail_pad: if wide_desktop { 18.0 } else { 13.0 },
             offers_gap: if wide_desktop { 12.0 } else { 8.0 },
-            team_gap: if wide_desktop {
-                14.0
-            } else if phone {
-                7.0
-            } else {
-                10.0
-            },
-            btn_h: if phone { 33.0 } else { 30.0 },
-            btn_font: if narrow_phone {
-                11.0
-            } else if phone {
-                12.0
+            team_gap: if wide_desktop { 14.0 } else { 10.0 },
+            section_gap,
+            btn_h,
+            btn_gap,
+            team_item_gap,
+            btn_font: if tight {
+                11.5
             } else if wide_desktop {
                 13.0
             } else {
                 12.5
             },
-            team_btn_font: if narrow_phone {
-                10.5
-            } else if phone {
+            team_btn_font: if tight {
                 11.0
             } else if wide_desktop {
                 13.0
@@ -3979,6 +4279,8 @@ struct ShopAction {
     exit: bool,
     restart: bool,
     toggle_tower: bool,
+    toggle_sound: bool,
+    toggle_music: bool,
 }
 
 impl ShopAction {
@@ -3994,15 +4296,24 @@ impl ShopAction {
         seeded_tower: bool,
         last: Option<(Fight, ResultKind, u32)>,
         interactive: bool,
+        muted: bool,
+        music_muted: bool,
+        sfx: &mut Vec<crate::audio::Cue>,
     ) {
         let w = ui.available_width();
         let floor = r.shop.floor;
         let over = r.over();
+        let rc = layout.rail_compact;
+        let sp_sm = if rc { 3.0 } else { 6.0 };
+        let sp_md = if rc { 6.0 } else { 10.0 };
+        let sp_lg = if rc { 8.0 } else { 12.0 };
+        let primary_h = if rc { 31.0 } else { 36.0 };
+        let flat_h = if rc { 26.0 } else { 30.0 };
         let stat_lbl_sz = if layout.wide_desktop { 13.0 } else { 12.0 };
         let stat_val_sz = if layout.wide_desktop { 15.5 } else { 14.0 };
 
         ui.label(RichText::new("Info").font(font_bold(15.0)).color(INK));
-        ui.add_space(10.0);
+        ui.add_space(sp_md);
 
         // Info stats block
         let lives_col = if r.lives >= 3 {
@@ -4018,10 +4329,10 @@ impl ShopAction {
             "Gold",
             &format!("{} G", r.shop.gold),
             stat_lbl_sz,
-            18.0,
+            if rc { 16.0 } else { 18.0 },
             GOLD,
         );
-        ui.add_space(6.0);
+        ui.add_space(sp_sm);
         stat_row(
             ui,
             w,
@@ -4031,7 +4342,7 @@ impl ShopAction {
             stat_val_sz,
             lives_col,
         );
-        ui.add_space(6.0);
+        ui.add_space(sp_sm);
         stat_row(
             ui,
             w,
@@ -4041,7 +4352,7 @@ impl ShopAction {
             stat_val_sz,
             Color32::from_rgb(0xE3, 0xE3, 0xE3),
         );
-        ui.add_space(6.0);
+        ui.add_space(sp_sm);
         stat_row(
             ui,
             w,
@@ -4052,7 +4363,7 @@ impl ShopAction {
             Color32::from_rgb(0xE3, 0xE3, 0xE3),
         );
         if r.recoveries > 0 {
-            ui.add_space(6.0);
+            ui.add_space(sp_sm);
             stat_row(
                 ui,
                 w,
@@ -4063,12 +4374,12 @@ impl ShopAction {
                 GOOD,
             );
         }
-        ui.add_space(10.0);
+        ui.add_space(sp_md);
         rail_divider(ui, w);
 
         // Game Over / Victory status OR Shop Odds
         if over {
-            ui.add_space(10.0);
+            ui.add_space(sp_md);
             let won = last.is_some_and(|(_, o, _)| o == ResultKind::Win);
             ui.label(
                 RichText::new(if won { "Victory" } else { "Game over" })
@@ -4090,15 +4401,15 @@ impl ShopAction {
                     .color(SUB),
                 );
             }
-            ui.add_space(10.0);
+            ui.add_space(sp_md);
             rail_divider(ui, w);
         } else {
-            ui.add_space(9.0);
+            ui.add_space(sp_md - 1.0);
             ui.label(RichText::new("Shop odds").font(font_type(11.5)).color(SUB))
                 .on_hover_text(
                     "Unrestricted offers. The first slot draws from houses on your team.",
                 );
-            ui.add_space(6.0);
+            ui.add_space(sp_sm);
             let mut counts = [0u32; 5];
             for (h, weight) in r.shop.eligible(false) {
                 counts[h.tier as usize - 1] += weight;
@@ -4132,14 +4443,14 @@ impl ShopAction {
                         }
                     });
                 });
-                ui.add_space(3.0);
+                ui.add_space(if rc { 1.5 } else { 3.0 });
             }
-            ui.add_space(9.0);
+            ui.add_space(sp_md - 1.0);
             rail_divider(ui, w);
         }
 
         // Battle & navigation buttons
-        ui.add_space(12.0);
+        ui.add_space(sp_lg);
         let btn_font = if layout.wide_desktop { 13.5 } else { 12.5 };
         let choosing = matches!(
             *selection,
@@ -4147,7 +4458,7 @@ impl ShopAction {
         );
         if over {
             let job = plain_job("New Run", font_bold(btn_font), GOLD);
-            if shop_btn(ui, BtnStyle::Fuse, interactive, w, 36.0, job).clicked() {
+            if shop_btn(ui, BtnStyle::Fuse, interactive, w, primary_h, job).clicked() {
                 self.restart = true;
             }
         } else if !choosing {
@@ -4159,13 +4470,13 @@ impl ShopAction {
                 "Start Battle"
             };
             let b_job = plain_job(battle_lbl, font_bold(btn_font), INK);
-            if shop_btn(ui, BtnStyle::Default, ready, w, 36.0, b_job).clicked() {
+            if shop_btn(ui, BtnStyle::Default, ready, w, primary_h, b_job).clicked() {
                 self.submit = Some(false);
             }
             if !summit && has_boss {
-                ui.add_space(8.0);
+                ui.add_space(sp_sm + 2.0);
                 let boss_job = plain_job("Boss Battle", font_bold(btn_font), DANGER);
-                if shop_btn(ui, BtnStyle::Danger, ready, w, 36.0, boss_job)
+                if shop_btn(ui, BtnStyle::Danger, ready, w, primary_h, boss_job)
                     .on_hover_text("One fight ends the run. Win to claim this floor.")
                     .clicked()
                 {
@@ -4174,26 +4485,28 @@ impl ShopAction {
             }
         } else {
             let cancel_job = plain_job("Cancel", font_bold(btn_font), DANGER);
-            if shop_btn(ui, BtnStyle::Danger, interactive, w, 36.0, cancel_job).clicked() {
+            if shop_btn(ui, BtnStyle::Danger, interactive, w, primary_h, cancel_job).clicked() {
                 *selection = Selection::None;
+                sfx.push(crate::audio::Cue::Click);
             }
         }
 
-        ui.add_space(12.0);
+        ui.add_space(sp_lg);
         let crown_job = plain_job("Crown", font_bold(btn_font), GOLD_CROWN);
-        if shop_btn(ui, BtnStyle::Crown, interactive, w, 36.0, crown_job).clicked() {
+        if shop_btn(ui, BtnStyle::Crown, interactive, w, primary_h, crown_job).clicked() {
             *selection = Selection::Crown;
+            sfx.push(crate::audio::Cue::Click);
         }
-        ui.add_space(7.0);
+        ui.add_space(sp_sm + 1.0);
         let sb_job = plain_job(
             "Sandbox",
             font_type(btn_font - 0.5),
             Color32::from_rgb(0xAA, 0xAA, 0xAA),
         );
-        if shop_btn(ui, BtnStyle::Flat, interactive, w, 32.0, sb_job).clicked() {
+        if shop_btn(ui, BtnStyle::Flat, interactive, w, flat_h, sb_job).clicked() {
             self.exit = true;
         }
-        ui.add_space(6.0);
+        ui.add_space(sp_sm);
         let tower_lbl = if seeded_tower {
             "Empty Tower"
         } else {
@@ -4209,12 +4522,43 @@ impl ShopAction {
             font_type(btn_font - 1.0),
             Color32::from_rgb(0x99, 0x99, 0x99),
         );
-        if shop_btn(ui, BtnStyle::Flat, interactive, w, 28.0, tower_job)
+        if shop_btn(ui, BtnStyle::Flat, interactive, w, flat_h - 2.0, tower_job)
             .on_hover_text(tower_tip)
             .clicked()
         {
             self.toggle_tower = true;
         }
+        ui.add_space(sp_sm);
+        let half_w = ((w - 5.0) * 0.5).max(48.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = vec2(5.0, 0.0);
+            let snd_lbl = if muted { "Muted" } else { "Sound" };
+            let snd_col = if muted { MUTED } else { Color32::from_rgb(0xBB, 0xBB, 0xBB) };
+            let snd_job = plain_job(snd_lbl, font_type(btn_font - 1.5), snd_col);
+            if shop_btn(ui, BtnStyle::Flat, interactive, half_w, flat_h - 3.0, snd_job)
+                .on_hover_text("Toggle all audio")
+                .clicked()
+            {
+                self.toggle_sound = true;
+            }
+            let mus_off = muted || music_muted;
+            let mus_lbl = if mus_off { "Music off" } else { "Music" };
+            let mus_col = if mus_off { MUTED } else { Color32::from_rgb(0xBB, 0xBB, 0xBB) };
+            let mus_job = plain_job(mus_lbl, font_type(btn_font - 1.5), mus_col);
+            if shop_btn(
+                ui,
+                BtnStyle::Flat,
+                interactive && !muted,
+                half_w,
+                flat_h - 3.0,
+                mus_job,
+            )
+            .on_hover_text("Toggle background music")
+            .clicked()
+            {
+                self.toggle_music = true;
+            }
+        });
 
         if !over && floor < height && has_boss && !choosing {
             ui.label(RichText::new("Boss Battle ends your run, win or lose.")
@@ -4222,7 +4566,7 @@ impl ShopAction {
         }
 
         // Fine footer metadata
-        ui.add_space(18.0);
+        ui.add_space(if rc { 8.0 } else { 14.0 });
         let fine_sz = if layout.wide_desktop { 12.5 } else { 11.0 };
         ui.label(RichText::new("Normal").font(font_type(fine_sz)).color(FINE));
         if let Some((kind, outcome, f)) = last {
@@ -4253,6 +4597,7 @@ impl ShopAction {
         has_boss: bool,
         last: Option<(Fight, ResultKind, u32)>,
         interactive: bool,
+        sfx: &mut Vec<crate::audio::Cue>,
     ) {
         let w = ui.available_width();
         let floor = r.shop.floor;
@@ -4379,11 +4724,13 @@ impl ShopAction {
                 if shop_btn(ui, BtnStyle::Danger, interactive, each_w, btn_h, cancel_job).clicked()
                 {
                     *selection = Selection::None;
+                    sfx.push(crate::audio::Cue::Click);
                 }
             }
             let crown_job = plain_job("Crown", font_bold(btn_font), GOLD_CROWN);
             if shop_btn(ui, BtnStyle::Crown, interactive, each_w, btn_h, crown_job).clicked() {
                 *selection = Selection::Crown;
+                sfx.push(crate::audio::Cue::Click);
             }
             let sb_job = plain_job(
                 "Sandbox",
@@ -5212,5 +5559,159 @@ mod tests {
         assert!(next.iter().any(|(t, _)| t.contains(&expected_floor)));
         assert!(session.run.as_ref().unwrap().shop.team.is_empty());
         assert!(lab::compile_hero_form(GHOST, None).is_ok());
+    }
+
+    #[test]
+    fn desktop_shop_fits_without_vertical_scroll_when_fuse_and_stack_appear() {
+        let ctx = egui::Context::default();
+        let mut session = Session::default();
+        let mut lab = Lab::default();
+        let mut audio = AudioEngine::default();
+        let mut duel = Duel::default();
+        let mut lineup = Lineup::default();
+        let mut tuning = StrikeTuning {
+            muted: true,
+            ..Default::default()
+        };
+        session.enter(&mut duel, &mut lineup, &mut tuning);
+
+        // Realistic worst-case desktop shop: Floor 4 (Boss Battle on rail),
+        // 4-line Summon offer (Spore) + matching offer Stack, and Team with Sell + Fuse + Stack!
+        {
+            let run = session.run.as_mut().unwrap();
+            run.shop.floor = 4;
+            run.shop.gold = 9;
+            run.recoveries = 1;
+            let mut f1 = hero("Fighter").to_fused();
+            f1.add_xp(1);
+            let mut s1 = hero("Syren").to_fused();
+            s1.add_xp(1);
+            run.shop.team = vec![f1, s1, hero("Fighter").to_fused(), hero("Cursed").to_fused()];
+            run.shop.offers = vec![
+                Some(arena::shop::Offer {
+                    hero: hero("Fighter"),
+                    frozen: false,
+                }),
+                Some(arena::shop::Offer {
+                    hero: hero("Spore"),
+                    frozen: false,
+                }),
+                Some(arena::shop::Offer {
+                    hero: hero("Prepper"),
+                    frozen: false,
+                }),
+                Some(arena::shop::Offer {
+                    hero: hero("Syren"),
+                    frozen: false,
+                }),
+            ];
+        }
+
+        for size in [
+            vec2(1280.0, 760.0),
+            vec2(1280.0, 700.0),
+            vec2(1180.0, 660.0),
+            vec2(1024.0, 620.0),
+            vec2(960.0, 600.0),
+        ] {
+            // Run two frames so egui layout stabilizes.
+            let _ = run_frame(
+                &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+                size, vec![],
+            );
+            let labels = run_frame(
+                &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+                size, vec![],
+            );
+            assert!(
+                labels.iter().any(|(t, _)| t == "Fuse"),
+                "Fuse button should be visible at {size:?}"
+            );
+            assert!(
+                session.last_shop_content_h <= size.y + 1.0,
+                "Desktop shop overflowed vertically at {size:?}: content_h={} > viewport_h={}",
+                session.last_shop_content_h,
+                size.y
+            );
+        }
+    }
+
+    #[test]
+    fn shop_actions_emit_audio_feedback() {
+        let ctx = egui::Context::default();
+        let mut session = Session::default();
+        let mut lab = Lab::default();
+        let mut audio = AudioEngine::default();
+        audio.unlock();
+        let mut duel = Duel::default();
+        let mut lineup = Lineup::default();
+        let mut tuning = StrikeTuning {
+            muted: false,
+            volume: 0.75,
+            ..Default::default()
+        };
+        session.enter(&mut duel, &mut lineup, &mut tuning);
+        let desktop = vec2(1280.0, 760.0);
+
+        {
+            let shop = &mut session.run.as_mut().unwrap().shop;
+            shop.gold = 20;
+            shop.offers = vec![
+                Some(arena::shop::Offer {
+                    hero: hero("Fighter"),
+                    frozen: false,
+                }),
+                Some(arena::shop::Offer {
+                    hero: hero("Fighter"),
+                    frozen: false,
+                }),
+                Some(arena::shop::Offer {
+                    hero: hero("Syren"),
+                    frozen: false,
+                }),
+            ];
+        }
+
+        let before = audio.cues_played();
+        click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+            desktop, "Freeze",
+        );
+        assert!(audio.cues_played() > before, "Freeze must emit SFX");
+
+        let before = audio.cues_played();
+        click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+            desktop, "Unfreeze",
+        );
+        assert!(audio.cues_played() > before, "Unfreeze must emit SFX");
+
+        let before = audio.cues_played();
+        click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+            desktop, "Buy 3g",
+        );
+        assert!(audio.cues_played() > before, "Buy must emit SFX");
+
+        let before = audio.cues_played();
+        click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+            desktop, "Stack 2g",
+        );
+        assert!(audio.cues_played() > before, "Stack/LevelUp must emit SFX");
+
+        let before = audio.cues_played();
+        click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+            desktop, "Reroll (2 free)",
+        );
+        assert!(audio.cues_played() > before, "Reroll must emit SFX");
+
+        let before = audio.cues_played();
+        click_label(
+            &ctx, &mut session, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio,
+            desktop, "Sell +1g",
+        );
+        assert!(audio.cues_played() > before, "Sell must emit SFX");
     }
 }

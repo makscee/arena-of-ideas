@@ -1692,6 +1692,7 @@ impl BattleTimeline {
                                         });
                                     }
                                 } else {
+                                    any_status_remove = true;
                                     texts.push(ScheduledText {
                                         slot: r.target,
                                         spawn_t: impact_t,
@@ -1720,6 +1721,7 @@ impl BattleTimeline {
                                     },
                                 });
                             } else {
+                                any_status_remove = true;
                                 texts.push(ScheduledText {
                                     slot: r.target,
                                     spawn_t: impact_t,

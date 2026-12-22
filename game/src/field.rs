@@ -413,11 +413,52 @@ fn tuning_contents(
                     tuning.muted = !tuning.muted;
                     if tuning.muted {
                         audio.stop_all();
+                    } else {
+                        audio.play(crate::audio::Cue::Click, tuning.weight, false, tuning.volume);
                     }
+                    audio.sync_music(
+                        tuning.muted,
+                        tuning.music_muted,
+                        tuning.volume,
+                        tuning.music_volume,
+                        false,
+                    );
                 }
                 ui.add_enabled(
                     !tuning.muted,
                     egui::Slider::new(&mut tuning.volume, 0.0..=1.0)
+                        .step_by(0.05)
+                        .fixed_decimals(2),
+                );
+            });
+            ui.horizontal(|ui| {
+                let label = if tuning.music_muted || tuning.muted {
+                    "Music off"
+                } else {
+                    "Music on"
+                };
+                if ui
+                    .add_enabled(
+                        !tuning.muted,
+                        egui::Button::new(RichText::new(label).size(13.))
+                            .selected(!tuning.music_muted && !tuning.muted),
+                    )
+                    .clicked()
+                {
+                    audio.unlock();
+                    tuning.music_muted = !tuning.music_muted;
+                    audio.play(crate::audio::Cue::Click, tuning.weight, tuning.muted, tuning.volume);
+                    audio.sync_music(
+                        tuning.muted,
+                        tuning.music_muted,
+                        tuning.volume,
+                        tuning.music_volume,
+                        false,
+                    );
+                }
+                ui.add_enabled(
+                    !tuning.muted && !tuning.music_muted,
+                    egui::Slider::new(&mut tuning.music_volume, 0.0..=1.0)
                         .step_by(0.05)
                         .fixed_decimals(2),
                 );
@@ -603,18 +644,22 @@ fn draw_inspect_hud(
                     ui.horizontal(|ui| {
                         if ui.small_button("⟨ Beat").clicked() {
                             audio.stop_all();
+                            audio.play(crate::audio::Cue::MoveLeft, tuning.weight, tuning.muted, tuning.volume);
                             duel.step_beat(false, tuning, counts);
                         }
                         if ui.small_button("-1f").clicked() {
                             audio.stop_all();
+                            audio.play(crate::audio::Cue::Click, tuning.weight, tuning.muted, tuning.volume);
                             duel.step_frame(-1, tuning, counts);
                         }
                         if ui.small_button("+1f").clicked() {
                             audio.stop_all();
+                            audio.play(crate::audio::Cue::Click, tuning.weight, tuning.muted, tuning.volume);
                             duel.step_frame(1, tuning, counts);
                         }
                         if ui.small_button("Beat ⟩").clicked() {
                             audio.stop_all();
+                            audio.play(crate::audio::Cue::MoveRight, tuning.weight, tuning.muted, tuning.volume);
                             duel.step_beat(true, tuning, counts);
                         }
                     });
@@ -694,6 +739,7 @@ pub fn overlay(
             sandbox.edit = false;
             tuning.open = false;
             audio.stop_all();
+            audio.play(crate::audio::Cue::StartRun, tuning.weight, tuning.muted, tuning.volume);
             session.enter(&mut duel, &mut lineup, &mut tuning);
             return Ok(());
         }
