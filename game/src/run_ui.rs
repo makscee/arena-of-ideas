@@ -110,7 +110,7 @@ thread_local! {
     static SHOP_FONTS_READY: Cell<bool> = const { Cell::new(false) };
 }
 
-fn font_merri(size: f32) -> FontId {
+pub(crate) fn font_merri(size: f32) -> FontId {
     if SHOP_FONTS_READY.with(Cell::get) {
         FontId::new(size, FontFamily::Name("merri".into()))
     } else {
@@ -118,7 +118,7 @@ fn font_merri(size: f32) -> FontId {
     }
 }
 
-fn font_type(size: f32) -> FontId {
+pub(crate) fn font_type(size: f32) -> FontId {
     if SHOP_FONTS_READY.with(Cell::get) {
         FontId::new(size, FontFamily::Name("type".into()))
     } else {
@@ -126,7 +126,7 @@ fn font_type(size: f32) -> FontId {
     }
 }
 
-fn font_bold(size: f32) -> FontId {
+pub(crate) fn font_bold(size: f32) -> FontId {
     if SHOP_FONTS_READY.with(Cell::get) {
         FontId::new(size, FontFamily::Name("type_bold".into()))
     } else {
@@ -134,7 +134,7 @@ fn font_bold(size: f32) -> FontId {
     }
 }
 
-fn sync_shop_fonts(ctx: &egui::Context) {
+pub(crate) fn sync_shop_fonts(ctx: &egui::Context) {
     let target = FontFamily::Name("type_bold".into());
     let ready = ctx.fonts_mut(|f| f.families().contains(&target));
     SHOP_FONTS_READY.with(|cell| cell.set(ready));
@@ -183,8 +183,18 @@ fn sync_shop_fonts(ctx: &egui::Context) {
 }
 
 fn hero_color(name: &str) -> Color32 {
-    let [r, g, b] = visual(visual_index(name)).srgb;
-    Color32::from_rgb(r, g, b)
+    if let Some(idx) = visual_index_opt(name) {
+        let [r, g, b] = visual(idx).srgb;
+        return Color32::from_rgb(r, g, b);
+    }
+    let srgb = match name {
+        "Treant" => arena::director::COLOR_THORNS,
+        "Skeleton" => arena::director::COLOR_PLAGUE,
+        "Doomguard" => arena::director::COLOR_DOOM,
+        "Guardian Angel" => arena::director::COLOR_SHIELD,
+        _ => [0x9A, 0xA8, 0xBC],
+    };
+    Color32::from_rgb(srgb[0], srgb[1], srgb[2])
 }
 
 fn tint_color(c: Color32) -> Color32 {
@@ -237,9 +247,19 @@ fn fused_name_job(u: &FusedUnit, font: FontId, wrap_width: f32) -> LayoutJob {
 fn base_tier_and_house(base: &str) -> (Option<u8>, &'static str, Color32) {
     if let Some(h) = HeroPool::default_pool().get(base) {
         (Some(h.tier), h.house.as_str(), hero_color(base))
-    } else {
-        let v = visual(visual_index(base));
+    } else if let Some(idx) = visual_index_opt(base) {
+        let v = visual(idx);
         (None, v.house, Color32::from_rgb(v.srgb[0], v.srgb[1], v.srgb[2]))
+    } else {
+        let house = match base {
+            "Treant" => "Druids · Token",
+            "Skeleton" => "Death Knights · Token",
+            "Doomguard" => "Warlocks · Token",
+            "Guardian Angel" => "Paladins · Token",
+            "Plain" => "Creature",
+            _ => "Token",
+        };
+        (None, house, hero_color(base))
     }
 }
 
@@ -1124,6 +1144,7 @@ impl Session {
                                         &unit,
                                         DetailMetrics::standard(false),
                                         true,
+                                        None,
                                     );
                                 });
                         });
@@ -2228,6 +2249,7 @@ impl Session {
                                         &unit,
                                         DetailMetrics::standard(false),
                                         true,
+                                        None,
                                     );
 
                                     // Non-drag touch reorder controls for owned team units
@@ -2410,7 +2432,7 @@ impl Session {
                                                             .color(INK),
                                                     );
                                                     ui.add_space(5.0);
-                                                    paint_detail_card(ui, cards[i], metrics, false);
+                                                    paint_detail_card(ui, cards[i], metrics, false, None);
                                                 },
                                             );
                                         }
@@ -2930,7 +2952,7 @@ impl DetailMetrics {
                 sub_size: 9.5,
                 ability_size: 10.5,
                 defs_size: 9.5,
-                cap_min_h: 132.0,
+                cap_min_h: 140.0,
                 stack_ability_labels: true,
                 compact_stats_grid: true,
                 pad_x: 4.0,
@@ -2942,7 +2964,7 @@ impl DetailMetrics {
                 sub_size: 10.0,
                 ability_size: 11.0,
                 defs_size: 10.0,
-                cap_min_h: 126.0,
+                cap_min_h: 134.0,
                 stack_ability_labels: true,
                 compact_stats_grid: col_w < 130.0,
                 pad_x: 5.0,
@@ -2950,11 +2972,11 @@ impl DetailMetrics {
         } else if screen_w >= 950.0 {
             Self {
                 name_size: 19.5,
-                stats_size: 12.5,
+                stats_size: 12.0,
                 sub_size: 12.0,
                 ability_size: 13.5,
                 defs_size: 12.5,
-                cap_min_h: 112.0,
+                cap_min_h: 124.0,
                 stack_ability_labels: false,
                 compact_stats_grid: false,
                 pad_x: 9.0,
@@ -2962,11 +2984,11 @@ impl DetailMetrics {
         } else {
             Self {
                 name_size: 16.5,
-                stats_size: 11.5,
+                stats_size: 11.0,
                 sub_size: 11.0,
                 ability_size: 12.0,
                 defs_size: 11.0,
-                cap_min_h: 116.0,
+                cap_min_h: 128.0,
                 stack_ability_labels: col_w < 210.0,
                 compact_stats_grid: col_w < 165.0,
                 pad_x: 7.0,
@@ -2975,11 +2997,90 @@ impl DetailMetrics {
     }
 }
 
-fn paint_detail_card(ui: &mut Ui, u: &FusedUnit, m: DetailMetrics, show_mappings: bool) {
+pub(crate) struct BattleCardInfo {
+    pub slot_label: String,
+    pub power: u16,
+    pub health: u16,
+    pub max_hp: u16,
+    pub status: arena::tier_one::Status,
+    pub show_level: bool,
+    pub reactions: Option<String>,
+}
+
+/// Render the full 2024/2025 unit inspection card on battle hover, positioned cleanly
+/// beside the hovered unit without covering it or overflowing the stage.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_battle_hover_card(
+    ctx: &egui::Context,
+    unit: &FusedUnit,
+    battle: &BattleCardInfo,
+    anchor_center: Pos2,
+    anchor_radius: f32,
+    stage: Vec2,
+    header: f32,
+    seek_top: f32,
+) {
+    let compact = stage.x < 560.0;
+    let card_w = (stage.x * if compact { 0.72 } else { 0.36 })
+        .clamp(228.0, 324.0)
+        .min((stage.x - 12.0).max(180.0));
+    let gap = anchor_radius * 1.25 + 14.0;
+    let right_x = anchor_center.x + gap;
+    let left_x = anchor_center.x - gap - card_w;
+    let px = if right_x + card_w <= stage.x - 6.0 {
+        right_x
+    } else if left_x >= 6.0 {
+        left_x
+    } else if anchor_center.x > stage.x * 0.5 {
+        6.0
+    } else {
+        (stage.x - card_w - 6.0).max(6.0)
+    };
+    let py = (anchor_center.y - 96.0).clamp(header + 6.0, (seek_top - 180.0).max(header + 6.0));
+    let bounds = Rect::from_min_max(
+        pos2(4.0, header + 4.0),
+        pos2((stage.x - 4.0).max(card_w + 8.0), (seek_top - 4.0).max(header + 60.0)),
+    );
+
+    egui::Area::new(Id::new("battle_hover_card"))
+        .order(Order::Tooltip)
+        .interactable(false)
+        .movable(false)
+        .default_width(card_w)
+        .fixed_pos(pos2(px, py))
+        .constrain_to(bounds)
+        .show(ctx, |ui| {
+            ui.set_max_width(card_w);
+            egui::Frame::NONE
+                .fill(BG_DETAIL)
+                .stroke(Stroke::new(1.0, LINE_DIALOG))
+                .corner_radius(CornerRadius::same(10))
+                .show(ui, |ui| {
+                    ui.set_width(card_w);
+                    ui.set_max_width(card_w);
+                    paint_detail_card(
+                        ui,
+                        unit,
+                        DetailMetrics::standard(compact),
+                        true,
+                        Some(battle),
+                    );
+                });
+        });
+}
+
+fn paint_detail_card(
+    ui: &mut Ui,
+    u: &FusedUnit,
+    m: DetailMetrics,
+    show_mappings: bool,
+    battle: Option<&BattleCardInfo>,
+) {
     let w = ui.available_width();
     let ring_col = fused_tier(u)
         .map(tier_color32)
         .unwrap_or_else(|| tier_color32(1));
+    let active_st = battle.map(|b| crate::tag::active_statuses(b.status));
 
     egui::Frame::NONE
         .fill(BG_DETAIL)
@@ -3003,55 +3104,113 @@ fn paint_detail_card(ui: &mut Ui, u: &FusedUnit, m: DetailMetrics, show_mappings
                     bottom: 13,
                 })
                 .show(ui, |ui| {
-                    ui.set_width((w - m.pad_x * 2.0).max(60.0));
+                    let cap_w = (w - m.pad_x * 2.0).max(60.0);
+                    ui.set_width(cap_w);
                     if m.cap_min_h > 0.0 {
                         ui.set_min_height((m.cap_min_h - 20.0).max(60.0));
                     }
                     ui.vertical_centered(|ui| {
                         ui.spacing_mut().item_spacing = vec2(0.0, 5.0);
+                        if let Some(b) = battle {
+                            ui.label(
+                                RichText::new(&b.slot_label)
+                                    .font(font_type((m.sub_size - 1.0).max(9.5)))
+                                    .color(SUB),
+                            );
+                        }
                         let name_job = fused_name_job(u, font_bold(m.name_size), ui.available_width());
                         ui.label(name_job);
 
-                        // Stats row (or 2x2 grid on narrow phone fusion)
-                        if m.compact_stats_grid {
-                            let mut row1 = LayoutJob::default();
-                            append_stat(&mut row1, "Pwr ", &u.pwr.to_string(), GOLD, m.stats_size);
-                            row1.append("  ", 0.0, TextFormat::simple(font_type(m.stats_size), INK));
-                            append_stat(&mut row1, "Hp ", &u.hp.to_string(), DANGER, m.stats_size);
-                            ui.label(row1);
-
-                            let mut row2 = LayoutJob::default();
-                            append_stat(&mut row2, "Lvl ", &u.lvl.to_string(), STAT_LVL, m.stats_size);
-                            row2.append("  ", 0.0, TextFormat::simple(font_type(m.stats_size), INK));
-                            append_stat(
-                                &mut row2,
-                                "Xp ",
-                                &format!("{}/{}", u.xp, u.lvl),
-                                STAT_XP,
-                                m.stats_size,
+                        // 2025 TagWidget stat pills (`[Pwr | N] [Hp | N] [Lvl | N] [Xp | x/y]`)
+                        let pwr_col = crate::tag::tag_fill_from_c32(GOLD);
+                        let hp_col = crate::tag::tag_fill_from_c32(ORB_HP);
+                        let lvl_col = crate::tag::tag_fill_from_c32(STAT_LVL);
+                        let xp_col = crate::tag::tag_fill_from_c32(STAT_XP);
+                        let mut stat_tags = Vec::new();
+                        if let Some(b) = battle {
+                            let pwr_val_col = if b.power > u.pwr {
+                                GOOD
+                            } else if b.power < u.pwr {
+                                DANGER
+                            } else {
+                                crate::tag::TAG_VALUE_INK
+                            };
+                            let damaged = b.health < b.max_hp;
+                            let hp_text = if damaged {
+                                format!("{}/{}", b.health, b.max_hp)
+                            } else {
+                                b.health.to_string()
+                            };
+                            let hp_val_col = if damaged {
+                                DANGER
+                            } else if b.health > u.hp {
+                                GOOD
+                            } else {
+                                crate::tag::TAG_VALUE_INK
+                            };
+                            stat_tags.push(
+                                crate::tag::TagSpec::new("Pwr", b.power.to_string(), pwr_col)
+                                    .with_value_color(pwr_val_col),
                             );
-                            ui.label(row2);
+                            stat_tags.push(
+                                crate::tag::TagSpec::new("Hp", hp_text, hp_col)
+                                    .with_value_color(hp_val_col),
+                            );
+                            if b.show_level || u.lvl > 1 {
+                                stat_tags.push(crate::tag::TagSpec::new(
+                                    "Lvl",
+                                    u.lvl.to_string(),
+                                    lvl_col,
+                                ));
+                            }
                         } else {
-                            let mut stats = LayoutJob::default();
-                            stats.wrap.max_width = ui.available_width();
-                            append_stat(&mut stats, "Pwr ", &u.pwr.to_string(), GOLD, m.stats_size);
-                            stats.append("  ", 0.0, TextFormat::simple(font_type(m.stats_size), INK));
-                            append_stat(&mut stats, "Hp ", &u.hp.to_string(), DANGER, m.stats_size);
-                            stats.append("  ", 0.0, TextFormat::simple(font_type(m.stats_size), INK));
-                            append_stat(&mut stats, "Lvl ", &u.lvl.to_string(), STAT_LVL, m.stats_size);
-                            stats.append("  ", 0.0, TextFormat::simple(font_type(m.stats_size), INK));
-                            append_stat(
-                                &mut stats,
-                                "Xp ",
-                                &format!("{}/{}", u.xp, u.lvl),
-                                STAT_XP,
-                                m.stats_size,
-                            );
-                            ui.label(stats);
+                            stat_tags.push(crate::tag::TagSpec::new(
+                                "Pwr",
+                                u.pwr.to_string(),
+                                pwr_col,
+                            ));
+                            stat_tags.push(crate::tag::TagSpec::new("Hp", u.hp.to_string(), hp_col));
+                            stat_tags.push(crate::tag::TagSpec::new(
+                                "Lvl",
+                                u.lvl.to_string(),
+                                lvl_col,
+                            ));
+                            stat_tags.push(crate::tag::TagSpec::new(
+                                "Xp",
+                                format!("{}/{}", u.xp, u.lvl),
+                                xp_col,
+                            ));
+                        }
+                        let tag_font = (m.stats_size - 0.5).clamp(8.5, 11.5);
+                        if m.compact_stats_grid && stat_tags.len() == 4 {
+                            crate::tag::ui_tag_rows_centered(ui, &stat_tags[..2], tag_font, cap_w);
+                            crate::tag::ui_tag_rows_centered(ui, &stat_tags[2..], tag_font, cap_w);
+                        } else {
+                            crate::tag::ui_tag_rows_centered(ui, &stat_tags, tag_font, cap_w);
                         }
 
-                        // Fusibility status
-                        if u.primary_base() != "Ghost" {
+                        // Active battle statuses as 2025 TagWidget pills (full names so hover explains 2-letter tags!)
+                        if let Some(statuses) = active_st.as_ref().filter(|s| !s.is_empty()) {
+                            let status_tags: Vec<crate::tag::TagSpec> = statuses
+                                .iter()
+                                .map(|st| {
+                                    crate::tag::TagSpec::new(
+                                        st.name,
+                                        st.count.to_string(),
+                                        st.fill_color(),
+                                    )
+                                })
+                                .collect();
+                            crate::tag::ui_tag_rows_centered(
+                                ui,
+                                &status_tags,
+                                (tag_font - 0.5).max(9.0),
+                                cap_w,
+                            );
+                        }
+
+                        // Fusibility status (shop / inspect / fusion only; omitted in live battle)
+                        if battle.is_none() && u.primary_base() != "Ghost" {
                             if u.fusible() {
                                 ui.label(
                                     RichText::new("Fusible")
@@ -3086,22 +3245,33 @@ fn paint_detail_card(ui: &mut Ui, u: &FusedUnit, m: DetailMetrics, show_mappings
                 Stroke::new(2.0, Color32::from_rgb(0x30, 0x30, 0x30)),
             );
 
-            // .ability rows
-            ui.add_space(7.0);
-            paint_ability_block(
-                ui,
-                u,
-                w,
-                0.0,
-                m.ability_size,
-                BG_DETAIL,
-                false,
-                m.stack_ability_labels,
-                CornerRadius::ZERO,
-            );
+            // .ability rows (omit empty ability section for plain creatures / stat-only tokens)
+            if !u.triggers.is_empty() || !u.targets.is_empty() || !u.effects.is_empty() {
+                ui.add_space(7.0);
+                paint_ability_block(
+                    ui,
+                    u,
+                    w,
+                    0.0,
+                    m.ability_size,
+                    BG_DETAIL,
+                    false,
+                    m.stack_ability_labels,
+                    CornerRadius::ZERO,
+                );
+            } else {
+                ui.add_space(9.0);
+            }
 
-            // .defs block (deduplicated effect definitions)
-            let defs = collect_definitions(u);
+            // .defs block (deduplicated effect definitions + any active battle statuses on this unit)
+            let mut defs = collect_definitions(u);
+            if let Some(statuses) = active_st.as_ref() {
+                for st in statuses {
+                    if !defs.iter().any(|(name, _, _)| *name == st.name) {
+                        defs.push((st.name, st.fill_color(), st.description.to_owned()));
+                    }
+                }
+            }
             if !defs.is_empty() {
                 egui::Frame::NONE
                     .fill(BG_DETAIL)
@@ -3138,7 +3308,7 @@ fn paint_detail_card(ui: &mut Ui, u: &FusedUnit, m: DetailMetrics, show_mappings
                     });
             }
 
-            // In Inspect / Hover peek, also show trigger -> target resolution for fused units.
+            // In Inspect / Hover peek / Battle hover, also show trigger -> target resolution for fused units.
             if show_mappings && u.is_fused() {
                 egui::Frame::NONE
                     .fill(BG_DETAIL)
@@ -3162,12 +3332,36 @@ fn paint_detail_card(ui: &mut Ui, u: &FusedUnit, m: DetailMetrics, show_mappings
                         paint_mappings(ui, u, m.defs_size, ui.available_width());
                     });
             }
-        });
-}
 
-fn append_stat(job: &mut LayoutJob, label: &str, value: &str, label_col: Color32, size: f32) {
-    job.append(label, 0.0, TextFormat::simple(font_bold(size), label_col));
-    job.append(value, 0.0, TextFormat::simple(font_bold(size), INK));
+            // Paused wave reaction details when inspecting a unit mid-wave in battle.
+            if let Some(reactions) = battle.and_then(|b| b.reactions.as_deref()) {
+                egui::Frame::NONE
+                    .fill(BG_DETAIL)
+                    .inner_margin(egui::Margin {
+                        left: m.pad_x as i8,
+                        right: m.pad_x as i8,
+                        top: 0,
+                        bottom: 10,
+                    })
+                    .show(ui, |ui| {
+                        ui.set_width((w - m.pad_x * 2.0).max(56.0));
+                        let line_y = ui.cursor().min.y;
+                        ui.painter().line_segment(
+                            [
+                                pos2(ui.min_rect().left(), line_y),
+                                pos2(ui.min_rect().left() + ui.available_width(), line_y),
+                            ],
+                            Stroke::new(1.0, Color32::from_rgb(0x40, 0x40, 0x40)),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new(reactions)
+                                .font(font_type(m.defs_size))
+                                .color(MINT),
+                        );
+                    });
+            }
+        });
 }
 
 fn paint_cap_border(painter: &egui::Painter, rect: Rect, u: &FusedUnit) {

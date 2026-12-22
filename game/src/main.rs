@@ -5,8 +5,9 @@ mod field;
 mod keyboard;
 mod lab;
 mod playback;
-mod sandbox;
 mod run_ui;
+mod sandbox;
+mod tag;
 mod unit_visual;
 
 use arena::{

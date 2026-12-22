@@ -671,6 +671,13 @@ impl Duel {
         }
     }
 
+    pub fn unit_rank_at(&self, slot @ Slot(side, idx): Slot, at_time: f32, tuning: &StrikeTuning) -> f32 {
+        if let Some(tl) = self.effective_timeline(tuning) {
+            return tl.sample_unit(side, idx, at_time.clamp(0.0, tl.total)).rank;
+        }
+        slot.1 as f32
+    }
+
     pub fn active_curves(&self, tuning: &StrikeTuning) -> Vec<ActiveCurve> {
         let Some(tl) = self.effective_timeline(tuning) else {
             return Vec::new();
