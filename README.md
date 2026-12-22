@@ -1,8 +1,28 @@
 # Arena of Ideas
 
-[The First Battle](DESIGN.md) is a sandbox for one question. Does one more
-point of health make you root for a creature? The previous 4×3 tabletop
-is tagged `pre-rebuild-84`.
+## Play the tower
+
+Open the single-file **play.html** from the [web build](#play-in-a-browser)
+or choose **Run** in the desktop sandbox. Everything stays in this tab or
+window. Reloading starts a new season.
+
+1. Pick a hero for 3 gold. Yellow is power, red is health. Rerolls are
+   unlimited until your first purchase. Freeze keeps an offer for later.
+   Have 2 gold left? Reroll for a matching hero and **Stack** for 1 XP.
+   Two level-2 heroes can **Fuse**.
+2. New heroes join at the right. The first five fight automatically.
+   Drag to reorder, or tap a portrait and use Back or Front. Choose
+   **Start Battle** to climb. **Boss Battle** ends the run immediately
+   after that fight, even on a win.
+3. Both front heroes hit together. After Strike needs a survivor.
+   Pause with **P** and step through a chain with **[** and **]**.
+   **Replay** repeats the same fight. **Finish** applies its result once.
+   A loss or draw on the climb costs one life.
+4. Win the **Final Battle** to add your team to the tower. Choose
+   **New Run** in the same window to try to beat it.
+
+See [the run rules](DESIGN.md#local-tower-playtest) for the economy and
+[the battle tools](BATTLE_TOOLING.md) for recording fights.
 
 ## Play on desktop
 
@@ -157,9 +177,20 @@ the rendered glow, all nine painted diamonds and the coral ring on either target
 After building the browser game, with Playwright and its Chromium installed, run
 
 ```sh
+cargo test --locked -p arena --test first_run -- --nocapture
+node game/tests/first_run.cjs "$CARGO_TARGET_DIR/arena-web/play.html" "$CARGO_TARGET_DIR/first-run"
 node game/tests/battle.cjs "$CARGO_TARGET_DIR/arena-web/index.html"
 node game/tests/input.cjs "$CARGO_TARGET_DIR/arena-web/index.html"
 ```
+
+The first-run tests exercise the real shop, tower, combat and playback.
+The Rust test prints win counts and playback seconds for matched opening
+seeds and repeat climbs. These simple buyers skip fusion and rerolls.
+The browser test plays a complete climb with desktop clicks and phone-sized
+touch input. It reads state for assertions and saves screenshots for review.
+Check the opening, team stats, paused strike and outcome at both sizes.
+The test reads button positions from the rendered layout and sends real
+input. No fixture injects a team or skips a fight.
 
 The battle test checks all six presets, the plain 1v2 setup across a reload,
 silent scrubbing, hidden controls and impact sounds. The input test

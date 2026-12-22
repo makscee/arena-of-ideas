@@ -134,8 +134,28 @@ impl Shop {
     pub fn reroll_price(&self) -> u32 {
         u32::from(!self.opening() && self.free == 0)
     }
+    // In the local tower an empty team cannot fight or earn more gold.
+    // Keep a route to the next battle even after selling the final unit.
+    fn recruit_price(&self) -> u32 {
+        self.eligible(false)
+            .map(|(h, _)| self.economy.price(h.tier))
+            .min()
+            .unwrap()
+    }
+    pub fn can_reroll(&self) -> bool {
+        let reserve = if self.team.is_empty() {
+            self.recruit_price()
+        } else {
+            0
+        };
+        self.gold >= self.reroll_price() + reserve
+            && self
+                .offers
+                .iter()
+                .any(|o| o.as_ref().is_none_or(|o| !o.frozen))
+    }
     pub fn reroll(&mut self) -> bool {
-        if self.gold < self.reroll_price() {
+        if !self.can_reroll() {
             return false;
         }
         if !self.opening() {
@@ -186,7 +206,25 @@ impl Shop {
             .unwrap()
             - 2
     }
+    pub fn can_sell(&self, i: usize) -> bool {
+        if i >= self.team.len() {
+            return false;
+        }
+        if self.team.len() > 1 {
+            return true;
+        }
+        let gold = self.gold + self.sell_price(i);
+        let refresh = u32::from(self.floor > 1 && self.free == 0);
+        self.offers
+            .iter()
+            .flatten()
+            .any(|o| self.economy.price(o.hero.tier) <= gold)
+            || gold >= self.recruit_price() + refresh
+    }
     pub fn sell(&mut self, i: usize) {
+        if !self.can_sell(i) {
+            return;
+        }
         self.gold += self.sell_price(i);
         self.team.remove(i);
     }

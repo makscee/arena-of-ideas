@@ -17,5 +17,8 @@ wasm = (out / "arena_bg.wasm").read_bytes()
 page = page.replace("BINDGEN_JS", base64.b64encode(js).decode("ascii"))
 page = page.replace("GZIP_WASM", base64.b64encode(gzip.compress(wasm, mtime=0)).decode("ascii"))
 (out / "index.html").write_text(page)
+# Share the actual tower without asking players to navigate the sandbox.
+play = page.replace("<body>", "<body data-play>").replace("Loading the duel…", "Loading the shop…")
+(out / "play.html").write_text(play)
 PY
-echo "Open or share $out/index.html"
+echo "Open $out/index.html for the sandbox or share $out/play.html for the tower"

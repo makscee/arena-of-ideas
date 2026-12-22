@@ -637,7 +637,7 @@ impl Session {
                 self.selection = Selection::Inspect(InspectTarget::Team(0));
             }
             "crown" => {
-                run.shop.floor = 4;
+                run.shop.floor = self.tower.height();
                 run.shop.gold = 5;
                 run.shop.team = vec![make_unit("Fighter", 2, 0), make_unit("Spore", 1, 0)];
                 self.selection = Selection::Crown;
@@ -653,6 +653,8 @@ impl Session {
         serde_json::json!({
             "active": self.active(),
             "in_shop": self.in_shop(),
+            "over": r.is_some_and(Run::over),
+            "fight": r.and_then(Run::fight).map(|kind| format!("{kind:?}")),
             "floor": r.map(|r| r.shop.floor),
             "gold": r.map(|r| r.shop.gold),
             "free": r.map(|r| r.shop.free),
@@ -684,13 +686,15 @@ impl Session {
         t: &mut StrikeTuning,
         audio: &mut AudioEngine,
     ) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        CONTROLS.with_borrow_mut(Vec::clear);
         sync_shop_fonts(ctx);
         let r = self.run.as_mut().unwrap();
         let floor = r.shop.floor;
         if let Some(kind) = r.fight() {
             lab.gallery_state.visible_tiles.clear();
             if let Some(result) = d.result() {
-                match end_panel(ctx, floor, kind, result, &d.title(t)) {
+                match end_panel(ctx, r, kind, result, &d.title(t)) {
                     Some(EndAction::Finish) => {
                         r.settle(&mut self.tower, result);
                         self.last = Some((kind, result, floor));
@@ -711,29 +715,59 @@ impl Session {
                 }
                 return false;
             }
+            let key = |k| ctx.input(|i| i.modifiers.is_none() && i.key_pressed(k));
+            let counts = d.display_counts(lineup.0, t);
+            let field = crate::field::Field::new(
+                Vec2::new(ctx.content_rect().width(), ctx.content_rect().height()),
+                &Lineup(counts),
+            );
+            let side = if field.is_stacked() { "top" } else { "left" };
             egui::Area::new("run_battle".into())
                 .anchor(Align2::CENTER_TOP, [0., 10.])
                 .show(ctx, |ui| {
+                    ui.spacing_mut().interact_size.y = 34.;
                     ui.horizontal(|ui| {
-                        ui.strong(format!("Floor {floor} · {kind:?}"));
-                        if ui
-                            .button(if d.paused { "Resume" } else { "Pause" })
-                            .clicked()
+                        ui.strong(format!("F{floor} · You on {side}"));
+                        let pause = if d.paused { "Resume" } else { "Pause" };
+                        if track_control(pause, ui.button(pause))
+                            .on_hover_text("P · Pause or resume")
+                            .clicked() || key(egui::Key::P)
                         {
                             d.paused = !d.paused;
                             audio.stop_all()
                         }
                         if ui.button(format!("{}×", d.speed)).clicked() {
-                            d.speed = if d.speed == 1. { 2. } else { 1. }
+                            let speeds = crate::sandbox::SPEEDS;
+                            let i = speeds.iter().position(|v| *v == d.speed).unwrap_or(0);
+                            d.speed = speeds[(i + 1) % speeds.len()];
                         }
                         if ui
                             .button(if t.muted { "Sound off" } else { "Sound on" })
-                            .clicked()
+                            .clicked() || key(egui::Key::M)
                         {
                             t.muted = !t.muted;
                             audio.stop_all()
                         }
                     });
+                    if d.paused {
+                        ui.horizontal(|ui| {
+                            if ui.button("Previous beat").clicked() || key(egui::Key::OpenBracket) {
+                                d.step_beat(false, t, lineup.0);
+                            }
+                            if track_control("Next beat", ui.button("Next beat")).clicked()
+                                || key(egui::Key::CloseBracket)
+                            {
+                                d.step_beat(true, t, lineup.0);
+                            }
+                        });
+                        if let Some(beat) = d.current_beat(t) {
+                            ui.label(beat.label);
+                        }
+                    } else if d.teams[1].first().and_then(|u| u.hero.as_ref())
+                        .is_some_and(|h| h.primary_base() == "Ghost")
+                    {
+                        ui.label("Surviving Ghosts gain +1 power and +1 HP each turn.");
+                    }
                 });
             return false;
         }
@@ -804,7 +838,7 @@ impl Session {
                 ui.style_mut().visuals.override_text_color = Some(INK);
 
                 let win_w = ui.available_width();
-                let layout = LayoutMetrics::for_width(win_w);
+                let layout = LayoutMetrics::for_screen(win_w, screen.y);
                 let content_w = win_w.min(1280.0);
                 let side_pad = ((win_w - content_w) * 0.5).max(0.0);
 
@@ -1107,6 +1141,8 @@ impl Session {
         }
 
         if action.exit {
+            #[cfg(target_arch = "wasm32")]
+            CONTROLS.with_borrow_mut(Vec::clear);
             let (old, counts, looping) = self.saved.take().unwrap();
             *d = old;
             lineup.0 = counts;
@@ -1237,8 +1273,8 @@ impl Session {
                         format!("{cost}g")
                     };
                     job.append(&suffix, 0.0, TextFormat::simple(f, GOLD));
-                    let enabled =
-                        interactive && self.selection == Selection::None && shop.gold >= cost;
+                    let enabled = interactive && self.selection == Selection::None
+                        && shop.can_reroll();
                     if shop_btn(ui, BtnStyle::Default, enabled, center_w, 34.0, job).clicked() {
                         shop.reroll();
                     }
@@ -1401,7 +1437,7 @@ impl Session {
                                     // .portrait
                                     let port_margin = if layout.wide_desktop { 8.0 } else { 7.0 };
                                     ui.add_space(port_margin);
-                                    let port_side = ((card_w - 2.0) * 0.74).clamp(64.0, 126.0);
+                                    let port_side = ((card_w - 2.0) * 0.74).clamp(64.0, layout.portrait_limit);
                                     ui.horizontal(|ui| {
                                         let left_sp = ((card_w - 2.0 - port_side) * 0.5).max(0.0);
                                         ui.add_space(left_sp);
@@ -1597,6 +1633,12 @@ impl Session {
         );
         ui.add_space(if layout.phone { 8.0 } else { 10.0 });
 
+        if shop.team.is_empty() && !over {
+            ui.label(RichText::new("Yellow = power · Red = HP · Front heroes hit together")
+                .font(font_type(if layout.phone { 10. } else { 12. })).color(INK));
+            ui.add_space(4.);
+        }
+
         // Team header bar: Team | hint / selection prompt + Cancel | Front →
         let choosing = matches!(
             self.selection,
@@ -1610,10 +1652,13 @@ impl Session {
                 Selection::StackOffer(_) | Selection::StackTeam(_) => "Choose a stack target",
                 Selection::Fuse(_) => "Choose a fusion partner",
                 _ if over => "Final lineup",
+                _ if shop.team.is_empty() => "Pick a hero to start",
+                _ if shop.team.len() == 1 && shop.gold >= 2 => "Stack a match for +1 XP",
+                _ if shop.team.len() == 1 => "Start Battle to climb",
                 _ if layout.phone => "Tap to inspect",
                 _ => "Drag to reorder",
             };
-            if !layout.narrow_phone || choosing {
+            if !layout.narrow_phone || choosing || shop.team.is_empty() {
                 ui.label(RichText::new(hint).font(font_type(hint_sz)).color(SUB));
             }
             if choosing {
@@ -1699,11 +1744,7 @@ impl Session {
                                 Color32::from_rgb(0x96, 0x96, 0x96),
                             );
 
-                            let square_side = if layout.wide_desktop {
-                                slot_w.min(148.0)
-                            } else {
-                                slot_w
-                            };
+                            let square_side = slot_w.min(layout.team_limit);
 
                             let Some(u) = shop.team.get(i) else {
                                 let (empty_rect, _) = ui.allocate_exact_size(
@@ -1734,7 +1775,10 @@ impl Session {
                                 });
                             let (slot_rect, resp) = ui.allocate_exact_size(
                                 vec2(square_side, square_side),
-                                if interactive {
+                                if interactive && layout.phone {
+                                    // Leave horizontal swipes to the row. Touch reorder lives in Inspect.
+                                    Sense::click()
+                                } else if interactive {
                                     Sense::click_and_drag()
                                 } else {
                                     Sense::hover()
@@ -1843,11 +1887,12 @@ impl Session {
                                 if shop_btn(
                                     ui,
                                     BtnStyle::Flat,
-                                    interactive,
+                                    interactive && shop.can_sell(i),
                                     slot_w,
                                     btn_h,
                                     sell_job,
                                 )
+                                .on_hover_text("Keep one hero unless you can afford a replacement.")
                                 .clicked()
                                 {
                                     sell_idx = Some(i);
@@ -2592,6 +2637,8 @@ impl Session {
 
 #[derive(Clone, Copy)]
 struct LayoutMetrics {
+    portrait_limit: f32,
+    team_limit: f32,
     wide_desktop: bool,
     phone: bool,
     narrow_phone: bool,
@@ -2607,11 +2654,22 @@ struct LayoutMetrics {
 }
 
 impl LayoutMetrics {
-    fn for_width(w: f32) -> Self {
-        let wide_desktop = w >= 950.0;
+    fn for_screen(w: f32, h: f32) -> Self {
+        let compact = w > 680.0 && h < 750.;
+        let wide_desktop = w >= 950.0 && !compact;
         let phone = w <= 680.0;
         let narrow_phone = w <= 380.0;
+        // Keep the team's stats in view on laptop screens. Leave buttons and
+        // text at their normal sizes and scroll for taller fusion controls.
         Self {
+            portrait_limit: if compact {
+                ((h - 440.) * 0.5).clamp(78., 126.)
+            } else if phone {
+                (h - 630.).clamp(86., 126.)
+            } else {
+                126.
+            },
+            team_limit: if compact { ((h - 440.) * 0.5).clamp(78., 148.) } else { 148. },
             wide_desktop,
             phone,
             narrow_phone,
@@ -2717,7 +2775,7 @@ impl LayoutMetrics {
 fn estimate_offer_shell_height(shop: &Shop, card_w: f32, layout: LayoutMetrics) -> f32 {
     let title_h = if layout.wide_desktop { 48.0 } else { 42.0 };
     let port_margin = if layout.wide_desktop { 8.0 } else { 7.0 };
-    let port_side = ((card_w - 2.0) * 0.74).clamp(64.0, 126.0);
+    let port_side = ((card_w - 2.0) * 0.74).clamp(64.0, layout.portrait_limit);
     let ab_font = layout.offer_ability_size(card_w);
     let max_lines = shop
         .offers
@@ -3066,6 +3124,9 @@ fn collect_definitions(u: &FusedUnit) -> Vec<(&'static str, Color32, String)> {
     }
     let mut seen: HashSet<&'static str> = HashSet::new();
     let mut out = Vec::new();
+    if u.triggers.contains(&arena::tier_one::Trigger::AfterStrike) {
+        out.push(("After Strike", INK, "Only fires if this hero survives the strike.".into()));
+    }
     for (idx, &eff) in u.effects.iter().enumerate() {
         let (name, _) = effect_label_parts(eff);
         if seen.insert(name) {
@@ -3512,6 +3573,34 @@ fn priced_job(prefix: &str, price: &str, size: f32) -> LayoutJob {
     job
 }
 
+// The web walkthrough reads the last painted button centres. It still has
+// to deliver real mouse/touch events, including through clipping and modals.
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static CONTROLS: std::cell::RefCell<Vec<(String, f32, f32)>> = const {
+        std::cell::RefCell::new(Vec::new())
+    };
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn arena_run_controls() -> String {
+    CONTROLS.with_borrow(|items| serde_json::to_string(items).unwrap())
+}
+
+fn track_control(label: &str, response: egui::Response) -> egui::Response {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let p = response.rect.center();
+        if response.interact_rect.contains(p) {
+            CONTROLS.with_borrow_mut(|items| items.push((label.to_owned(), p.x, p.y)));
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = label;
+    response
+}
+
 fn shop_btn(
     ui: &mut Ui,
     style: BtnStyle,
@@ -3524,6 +3613,7 @@ fn shop_btn(
         vec2(width, height),
         if enabled { Sense::click() } else { Sense::hover() },
     );
+    let resp = if enabled { track_control(&job.text, resp) } else { resp };
     let hovered = enabled && resp.hovered();
     if hovered {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -3816,6 +3906,11 @@ impl ShopAction {
             self.exit = true;
         }
 
+        if !over && floor < height && !choosing {
+            ui.label(RichText::new("Boss Battle ends your run, win or lose.")
+                .font(font_type(11.)).color(DANGER));
+        }
+
         // Fine footer metadata
         ui.add_space(18.0);
         let fine_sz = if layout.wide_desktop { 12.5 } else { 11.0 };
@@ -3988,6 +4083,10 @@ impl ShopAction {
                 self.exit = true;
             }
         });
+        if show_boss {
+            ui.label(RichText::new("Boss Battle ends your run, win or lose.")
+                .font(font_type(11.)).color(DANGER));
+        }
     }
 }
 
@@ -4029,11 +4128,12 @@ enum EndAction {
 // popup after playback ends. Keep the exit independent of the playback bar.
 fn end_panel(
     ctx: &egui::Context,
-    floor: u32,
+    run: &Run,
     kind: Fight,
     result: ResultKind,
     verdict: &str,
 ) -> Option<EndAction> {
+    let floor = run.shop.floor;
     let (heading, color) = match result {
         ResultKind::Win => ("Victory", MINT),
         ResultKind::Loss => ("Defeat", Color32::LIGHT_RED),
@@ -4049,19 +4149,29 @@ fn end_panel(
             ui.vertical_centered(|ui| {
                 ui.label(format!("Floor {floor} · {kind:?}"));
                 ui.heading(RichText::new(heading).color(color).strong());
-                ui.label(verdict);
+                ui.label(verdict.replace("Left", "Your team").replace("Right", "Opponent"));
+                let next = match (kind, result) {
+                    (Fight::Climb, ResultKind::Win) => format!("Next shop · Floor {}", floor + 1),
+                    (Fight::Climb, _) if run.lives == 1 => "Last life lost · Run over".to_owned(),
+                    (Fight::Climb, _) => format!("Lose 1 life · Next shop on floor {}", floor + 1),
+                    (Fight::Champion, ResultKind::Win) => format!("Your team defends floor {}", floor + 1),
+                    (Fight::Boss, ResultKind::Win) => format!("Your team defends floor {floor}"),
+                    _ => "Run over".to_owned(),
+                };
+                ui.label(next);
             });
             ui.add_space(13.);
             ui.columns(2, |cols| {
                 let size = vec2(cols[0].available_width(), 44.);
-                if cols[0].add_sized(size, egui::Button::new("Replay")).clicked() {
+                let replay = cols[0].add_sized(size, egui::Button::new("Replay"));
+                if track_control("Replay", replay).clicked() {
                     action = Some(EndAction::Replay);
                 }
                 let finish = egui::Button::new(
                     RichText::new("Finish").strong().color(Color32::BLACK),
                 )
                 .fill(MINT);
-                if cols[1].add_sized(size, finish).clicked() {
+                if track_control("Finish", cols[1].add_sized(size, finish)).clicked() {
                     action = Some(EndAction::Finish);
                 }
             });
