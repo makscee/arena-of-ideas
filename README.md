@@ -20,6 +20,12 @@ window. Reloading starts a new season.
    A loss or draw on the climb costs one life.
 4. Win the **Final Battle** to add your team to the tower. Choose
    **New Run** in the same window to try to beat it.
+5. By default, Run mode opens on a pre-seeded Floor 20 bot tower
+   (`game/assets/data/seed_tower.json`); choose **Empty Tower** (in the
+   side rail or Crown modal) to play from an empty 3-Ghost tower.
+   Starter Ghost floors (1–3) have no **Boss Battle**; real floor bosses
+   begin on floor 4. Regenerate the seeded pool after any balance change:
+   `cargo run --release --locked -p arena --bin seed_tower -- --height 20 --runs 280 --out game/assets/data/seed_tower.json`.
 
 See [the run rules](DESIGN.md#local-tower-playtest) for the economy and
 [the battle tools](BATTLE_TOOLING.md) for recording fights.

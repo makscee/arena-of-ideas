@@ -1,9 +1,9 @@
 use arena::{
     duel::Unit,
     fusion::FusionChoice,
-    run::{Fight, ResultKind, Run, Tower},
+    run::{Fight, Floor, ResultKind, Run, Tower},
     shop::{Economy, Offer, Shop},
-    tier_one::hero,
+    tier_one::{HeroPool, hero},
 };
 
 const TRIAL: Economy = Economy {
@@ -92,7 +92,21 @@ fn stacking_and_checked_fusion() {
     assert!(s.team[0].fusible());
 }
 fn tower(n: usize) -> Tower {
-    Tower::new(vec![vec![Unit::plain(0, 1, 1)]; n])
+    let stub = vec![Unit::plain(0, 1, 1)];
+    if n <= 1 {
+        return Tower::new(vec![stub]);
+    }
+    let mut floors = vec![Floor {
+        boss: None,
+        challengers: vec![],
+    }];
+    for _ in 1..n {
+        floors.push(Floor {
+            boss: Some(stub.clone()),
+            challengers: vec![stub.clone()],
+        });
+    }
+    Tower::from_floors(vec![stub], floors)
 }
 fn player() -> Run {
     let mut run = Run::new(100, TRIAL);
@@ -251,4 +265,104 @@ fn only_submitted_five_defend_with_all_fusion_data_intact() {
     assert_eq!(teams[0][0].hero.as_ref(), Some(&r.shop.team[0]));
     assert!(r.settle(&mut t, ResultKind::Win));
     assert_eq!(t.crown(), teams[0]);
+}
+
+#[test]
+fn ghost_starter_floors_never_allow_boss_battle() {
+    let mut t = Tower::default();
+    assert_eq!(t.height(), 3);
+    assert!(!t.has_boss(1));
+    assert!(!t.has_boss(2));
+    assert!(!t.has_boss(3));
+
+    // Fresh tower: Floor 1 and Floor 2 reject Boss Battle; Floor 3 is Final Battle (Champion).
+    let mut r = player();
+    assert!(r.submit(&mut t, true).is_none());
+    play(&mut r, &mut t, false, ResultKind::Win);
+    assert_eq!(r.shop.floor, 2);
+    assert!(r.submit(&mut t, true).is_none());
+    play(&mut r, &mut t, false, ResultKind::Win);
+    assert_eq!(r.shop.floor, 3);
+    let (_, _) = r.submit(&mut t, false).unwrap();
+    assert_eq!(r.fight(), Some(Fight::Champion));
+    assert!(r.settle(&mut t, ResultKind::Win));
+    assert_eq!(t.height(), 4);
+
+    // Once Floor 4 exists, Floors 1..=3 STILL have no boss, while Floor 4 has a real boss.
+    assert!(!t.has_boss(1));
+    assert!(!t.has_boss(2));
+    assert!(!t.has_boss(3));
+    assert!(t.has_boss(4));
+
+    // Grow to Floor 5 so Floor 4 becomes a non-summit floor with a claimable boss.
+    let mut r = player();
+    for _ in 1..=3 {
+        assert!(r.submit(&mut t, true).is_none());
+        play(&mut r, &mut t, false, ResultKind::Win);
+    }
+    assert_eq!(r.shop.floor, 4);
+    let (_, _) = r.submit(&mut t, false).unwrap();
+    assert_eq!(r.fight(), Some(Fight::Champion));
+    assert!(r.settle(&mut t, ResultKind::Win));
+    assert_eq!(t.height(), 5);
+
+    // Floor 3 must still refuse Boss Battle, while Floor 4 allows Boss Battle.
+    let mut r = player();
+    for _ in 1..=3 {
+        assert!(r.submit(&mut t, true).is_none());
+        play(&mut r, &mut t, false, ResultKind::Win);
+    }
+    assert_eq!(r.shop.floor, 4);
+    assert!(r.submit(&mut t, true).is_some());
+    assert_eq!(r.fight(), Some(Fight::Boss));
+}
+
+#[test]
+fn seeded_tower_loads_valid_floor_20_pool() {
+    let tower = Tower::seeded();
+    assert_eq!(Tower::from_json(&tower.to_json().unwrap()).unwrap(), tower);
+    assert!(
+        tower.height() >= 20,
+        "expected seeded tower height >= 20, got {}",
+        tower.height()
+    );
+    assert!(!tower.has_boss(1));
+    assert!(!tower.has_boss(2));
+    assert!(!tower.has_boss(3));
+
+    let pool = HeroPool::default_pool();
+    for floor in 4..=tower.height() {
+        assert!(tower.has_boss(floor), "floor {floor} should have a real boss");
+        let boss = tower.boss(floor).unwrap();
+        assert!(!boss.is_empty());
+        for unit in boss {
+            let fused = unit.hero.as_ref().expect("seeded boss unit has hero");
+            assert_ne!(fused.primary_base(), "Ghost");
+            for base in &fused.bases {
+                assert!(
+                    pool.get(base).is_some(),
+                    "unknown hero base {base} on floor {floor} boss"
+                );
+            }
+        }
+        if floor < tower.height() {
+            assert!(
+                !tower.challengers(floor).is_empty(),
+                "floor {floor} should have real challenger teams"
+            );
+            for team in tower.challengers(floor) {
+                assert!(!team.is_empty());
+                for unit in team {
+                    let fused = unit.hero.as_ref().expect("seeded challenger unit has hero");
+                    assert_ne!(fused.primary_base(), "Ghost");
+                    for base in &fused.bases {
+                        assert!(
+                            pool.get(base).is_some(),
+                            "unknown hero base {base} on floor {floor} challenger"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

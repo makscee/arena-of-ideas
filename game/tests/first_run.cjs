@@ -48,12 +48,23 @@ async function walk(browser, width, height, touch) {
     assert.equal(await page.evaluate(() => self.origin), 'null');
     const start = (await snapshot()).run;
     assert.deepEqual([start.floor, start.gold, start.team.length, start.lives], [1, 5, 0, 4]);
+    assert.ok(start.tower_height >= 20, 'default startup uses seeded Floor 20 tower');
+    assert.equal(start.has_boss, false, 'starter ghost Floor 1 never has a floor boss');
+    assert.equal((await buttons('Boss Battle')).length, 0, 'Boss Battle hidden on ghosts');
+
+    // Switch to an empty 3-Ghost tower via Crown modal (works on both phone & desktop).
+    await press('Crown');
+    await press('Empty Tower');
+    await wait(() => arenaInspect.state().run.tower_height === 3);
+    const emptyStart = (await snapshot()).run;
+    assert.deepEqual([emptyStart.floor, emptyStart.gold, emptyStart.team.length, emptyStart.lives], [1, 5, 0, 4]);
     await capture('opening');
     await press('Freeze', 1);
     assert.equal((await snapshot()).run.offers[1][1], true);
     for (let floor = 1; floor <= 3; floor++) {
       const shop = (await snapshot()).run;
       assert.equal(shop.floor, floor);
+      assert.equal((await buttons('Boss Battle')).length, 0, 'Boss Battle hidden on ghost floor ' + floor);
       await press('Buy');
       const bought = (await snapshot()).run;
       assert.equal(bought.team[0].name, shop.offers[0][0]);
@@ -62,7 +73,7 @@ async function walk(browser, width, height, touch) {
       if (floor === 1) {
         await press('Reroll');
         const rolled = (await snapshot()).run;
-        assert.deepEqual(rolled.offers[1], [start.offers[1][0], true]);
+        assert.deepEqual(rolled.offers[1], [emptyStart.offers[1][0], true]);
         assert.equal(rolled.free, 1);
         assert.equal(rolled.offers[0][0], bought.team[0].name);
         await press('Stack');
@@ -107,7 +118,7 @@ async function walk(browser, width, height, touch) {
       assert.equal(next.over, floor === 3);
       if (floor < 3) {
         assert.equal(next.gold, result.run.gold + 5);
-        assert.deepEqual(next.offers[1], [start.offers[1][0], true]);
+        assert.deepEqual(next.offers[1], [emptyStart.offers[1][0], true]);
       }
     }
     await capture('champion');
@@ -116,13 +127,7 @@ async function walk(browser, width, height, touch) {
     await wait(() => arenaInspect.state().run.floor === 1);
     const fresh = (await snapshot()).run;
     assert.deepEqual([fresh.tower_height, fresh.gold, fresh.team.length], [4, 5, 0]);
-    await press('Buy');
-    await press('Boss Battle');
-    await wait(() => !!arenaInspect.state().verdict, 15000);
-    assert.equal((await snapshot()).run.fight, 'Boss');
-    await press('Finish');
-    await wait(() => arenaInspect.state().run.over);
-    assert.equal((await snapshot()).run.tower_height, 4);
+    assert.equal((await buttons('Boss Battle')).length, 0, 'Boss Battle still hidden on Floor 1 ghosts');
     assert.deepEqual(errors, []);
     console.log(width + 'px tower climb, replay, crown and fresh run passed');
   } catch (error) {
