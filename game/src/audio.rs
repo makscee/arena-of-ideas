@@ -38,35 +38,60 @@ const FREEZE_OGG: &[u8] = include_bytes!("../assets/sfx/shape_sides_close.ogg");
 const UNFREEZE_OGG: &[u8] = include_bytes!("../assets/sfx/shape_sides_open.ogg");
 
 /// Headroom-safe relative gains so the primary strike (`insert_main.ogg`) keeps its
-/// full attack and character while reaction/UI cues stay subordinate and never clip unity.
+/// full attack, reaction/UI SFX stay crisp and clearly above the music bed, and
+/// simultaneous wave mixes never clip unity.
 pub const STRIKE_GAIN: f32 = 0.90;
 pub const DEATH_SINGLE_GAIN: f32 = 0.45;
 pub const DEATH_DOUBLE_GAIN: f32 = 0.54;
-pub const PAIN_GAIN: f32 = 0.30;
-pub const STATUS_GAIN: f32 = 0.28;
-pub const STATUS_REMOVE_GAIN: f32 = 0.30;
-pub const BUFF_GAIN: f32 = 0.30;
-pub const REMOTE_ATTACK_GAIN: f32 = 0.28;
-pub const ABSORB_GAIN: f32 = 0.20;
-pub const FACE_HIT_GAIN: f32 = 0.32;
-pub const MERGE_GAIN: f32 = 0.30;
-pub const CLICK_GAIN: f32 = 0.28;
-pub const COIN_GAIN: f32 = 0.30;
-pub const SELL_GAIN: f32 = 0.28;
-pub const LEVEL_UP_GAIN: f32 = 0.38;
-pub const REROLL_GAIN: f32 = 0.32;
-pub const FREEZE_GAIN: f32 = 0.32;
-pub const MOVE_GAIN: f32 = 0.30;
-pub const AXIS_TOGGLE_GAIN: f32 = 0.30;
-pub const BATTLE_START_GAIN: f32 = 0.42;
-pub const START_RUN_GAIN: f32 = 0.38;
-pub const VICTORY_GAIN: f32 = 0.42;
-pub const WIN_GAME_GAIN: f32 = 0.44;
-pub const DEFEAT_GAIN: f32 = 0.42;
-pub const DRAW_GAIN: f32 = 0.40;
-pub const WINDUP_GAIN: f32 = 0.20;
-pub const SURVIVE_GAIN: f32 = 0.24;
-pub const STEP_UP_GAIN: f32 = 0.26;
+pub const PAIN_GAIN: f32 = 0.85;
+pub const STATUS_GAIN: f32 = 0.65;
+pub const STATUS_REMOVE_GAIN: f32 = 0.78;
+pub const BUFF_GAIN: f32 = 0.72;
+pub const REMOTE_ATTACK_GAIN: f32 = 0.60;
+pub const ABSORB_GAIN: f32 = 0.55;
+pub const FACE_HIT_GAIN: f32 = 0.62;
+pub const MERGE_GAIN: f32 = 0.62;
+pub const CLICK_GAIN: f32 = 0.65;
+pub const COIN_GAIN: f32 = 0.65;
+pub const SELL_GAIN: f32 = 0.60;
+pub const LEVEL_UP_GAIN: f32 = 0.72;
+pub const REROLL_GAIN: f32 = 0.78;
+pub const FREEZE_GAIN: f32 = 2.00;
+pub const MOVE_GAIN: f32 = 0.85;
+pub const AXIS_TOGGLE_GAIN: f32 = 1.15;
+pub const BATTLE_START_GAIN: f32 = 1.90;
+pub const START_RUN_GAIN: f32 = 0.62;
+pub const VICTORY_GAIN: f32 = 1.90;
+pub const WIN_GAME_GAIN: f32 = 0.75;
+pub const DEFEAT_GAIN: f32 = 0.62;
+pub const DRAW_GAIN: f32 = 1.90;
+pub const WINDUP_GAIN: f32 = 0.22;
+pub const SURVIVE_GAIN: f32 = 0.28;
+pub const STEP_UP_GAIN: f32 = 0.30;
+
+/// Per-track RMS trims (`target_rms = 0.032` at slider 1.0) so all 9 music themes
+/// sit at the same gentle background bed (~12 dB under SFX at default `music_volume = 0.35`).
+pub const MUSIC_TRACK_TRIMS: [f32; 9] = [
+    0.317, // game theme 1.ogg (raw rms 0.1009)
+    0.252, // game theme 2.ogg (raw rms 0.1268)
+    0.444, // game theme 3.ogg (raw rms 0.0720)
+    0.352, // game theme 4.ogg (raw rms 0.0910)
+    0.214, // game theme 5.ogg (raw rms 0.1492)
+    0.205, // game theme 6.ogg (raw rms 0.1561)
+    0.163, // game theme 7.ogg (raw rms 0.1964)
+    0.246, // game theme 8.ogg (raw rms 0.1302)
+    0.302, // game theme 9.ogg (raw rms 0.1058)
+];
+
+pub fn music_track_trim(path: &std::path::Path) -> f32 {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let idx = stem
+        .rsplit_once(' ')
+        .and_then(|(_, n)| n.parse::<usize>().ok())
+        .and_then(|n| n.checked_sub(1));
+    idx.and_then(|i| MUSIC_TRACK_TRIMS.get(i).copied())
+        .unwrap_or(0.25)
+}
 
 #[derive(Clone, Debug)]
 pub struct StereoClip {
@@ -698,7 +723,7 @@ impl AudioEngine {
         if matches!(cue, Cue::Impact { .. }) {
             self.stop_slot(VoiceSlot::Windup);
         }
-        let gain = (master * cue.relative_gain()).clamp(0.0, 1.0);
+        let gain = (master * cue.relative_gain()).clamp(0.0, 2.5);
         let rate = cue.playback_rate(weight);
         let slot = cue.slot();
         self.cues_played += 1;
@@ -815,6 +840,7 @@ impl AudioEngine {
                         }
                     }
                     let mut bg_cur: usize = 0;
+                    let mut current_track_trim: f32 = 0.25;
                     let mut music_sink: Option<Sink> = None;
 
                     while let Ok(cmd) = rx.recv() {
@@ -851,19 +877,21 @@ impl AudioEngine {
                                 if needs_track && !playlist.is_empty() {
                                     let path = &playlist[bg_cur % playlist.len()];
                                     bg_cur = (bg_cur + 1) % playlist.len();
+                                    let trim = music_track_trim(path);
                                     if let Some(src) = OggStreamingSource::open(path) {
                                         if let Some(old) = music_sink.take() {
                                             old.stop();
                                         }
                                         if let Ok(sink) = Sink::try_new(&handle) {
-                                            sink.set_volume(volume);
+                                            current_track_trim = trim;
+                                            sink.set_volume((volume * trim).clamp(0.0, 1.0));
                                             sink.append(src);
                                             sink.play();
                                             music_sink = Some(sink);
                                         }
                                     }
                                 } else if let Some(sink) = &music_sink {
-                                    sink.set_volume(volume);
+                                    sink.set_volume((volume * current_track_trim).clamp(0.0, 1.0));
                                     sink.play();
                                 }
                             }
@@ -1119,6 +1147,11 @@ mod tests {
             let peak = clip.peak();
             assert!(peak > 0.03 && peak <= 1.05, "{name} unexpected peak {peak}");
             assert!(
+                peak * gain < 0.85,
+                "{name} scaled peak {} risks clipping",
+                peak * gain
+            );
+            assert!(
                 clip.rms() * gain < strike.rms() * STRIKE_GAIN * 0.75,
                 "{name} must stay subordinate to insert_main.ogg"
             );
@@ -1132,13 +1165,30 @@ mod tests {
     }
 
     #[test]
-    fn background_music_tracks_are_present_and_streamable() {
+    fn background_music_tracks_are_present_streamable_and_stay_under_sfx() {
         let tracks = discover_music_tracks();
         assert_eq!(tracks.len(), 9, "expected all 9 original 2024 music themes");
         let mut src = OggStreamingSource::open(&tracks[0]).expect("open first music track");
         let sample_chunk: Vec<f32> = src.by_ref().take(2048).collect();
         assert_eq!(sample_chunk.len(), 2048);
         assert!(sample_chunk.iter().all(|s| s.is_finite()));
+
+        // At default music_volume (0.35), leveled music RMS (~0.0112) sits >8 dB below SFX (~0.032+).
+        let default_music_rms = 0.032 * 0.35;
+        for (name, clip, gain) in [
+            ("buff", buff_clip(), BUFF_GAIN),
+            ("pain", pain_clip(), PAIN_GAIN),
+            ("coin", coin_clip(), COIN_GAIN),
+            ("face_hit", face_hit_clip(), FACE_HIT_GAIN),
+            ("battle_start", field_open_clip(), BATTLE_START_GAIN),
+            ("freeze", freeze_clip(), FREEZE_GAIN),
+        ] {
+            let sfx_rms = clip.rms() * gain;
+            assert!(
+                sfx_rms > default_music_rms * 2.4,
+                "{name} SFX RMS ({sfx_rms:.4}) must sit clearly above default music bed ({default_music_rms:.4})"
+            );
+        }
     }
 
     #[test]

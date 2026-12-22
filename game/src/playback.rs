@@ -76,7 +76,7 @@ impl StrikePreset {
 }
 
 fn default_music_volume() -> f32 {
-    0.45
+    0.35
 }
 
 #[derive(Resource, Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
