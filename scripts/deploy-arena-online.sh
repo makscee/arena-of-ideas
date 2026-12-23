@@ -86,6 +86,8 @@ ${TG_XML}
   <key>StandardOutPath</key><string>${REMOTE_DIR}/data/server.log</string>
   <key>StandardErrorPath</key><string>${REMOTE_DIR}/data/server.log</string>
 </dict></plist>
+PLIST
+plutil -lint ~/Library/LaunchAgents/${PLIST_LABEL}.plist >/dev/null
 launchctl bootstrap \"gui/\$UID_NOW\" ~/Library/LaunchAgents/${PLIST_LABEL}.plist
 launchctl kickstart -k \"gui/\$UID_NOW/${PLIST_LABEL}\"
 "
