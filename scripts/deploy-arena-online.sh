@@ -98,5 +98,9 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
   sleep 0.5
 done
 ssh m1 "curl -fsS http://127.0.0.1:${PORT}${BASE_PATH}/api/health | grep '\"arena-server\"'"
+if [[ "$MODE" == "--live" ]]; then
+  ssh m1 "curl -fsS http://127.0.0.1:${PORT}${BASE_PATH}/api/me | grep -q '\"enabled\":true'"
+  echo "Verified Telegram bot poller is enabled on live."
+fi
 echo ""
 echo "Deployed cleanly: ${PUBLIC_ORIGIN}${PUBLIC_BASE}/"

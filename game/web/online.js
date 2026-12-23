@@ -200,12 +200,15 @@ const state = {
   telegram: { enabled: false, bot: 'arenaofideas_bot' },
   inGame: false,
   authEpoch: 0,
+  loggingOut: false,
   guestSubmitting: false,
   wantEnter: null, // { forceNew, playerId, runId, revision, authEpoch } | null
   initialReplayId: detectInitialReplayId(),
   replayActive: false,
   tgFlowId: 0,
-  tgSession: null, // { flowId, code, pollSecret, url, timer, inFlightPoll, mode }
+  tgSession: null, // { flowId, code, pollSecret, url, timer, mode }
+  tgInFlightPoll: null, // raw /poll HTTP promise only (never the post-poll handler)
+  tgCancelDrain: Promise.resolve(), // shared drain chain for Cancel -> Logout
   mutationInFlight: false,
 };
 
@@ -351,25 +354,32 @@ async function stopTelegramPoll(notifyServer = false, bumpFlow = true) {
   state.tgSession = null;
   el('lobby-tg-sheet').classList.add('hidden');
   el('acct-tg-sheet').classList.add('hidden');
-  if (notifyServer && prev?.code && prev?.pollSecret) {
-    await apiJson('POST', '/api/auth/telegram/cancel', {
-      code: prev.code,
-      pollSecret: prev.pollSecret,
-    }).catch(() => {});
-  }
-  // Drain any in-flight poll response before returning so a late poll cannot set a cookie after logout.
-  if (prev?.inFlightPoll) {
-    await prev.inFlightPoll.catch(() => {});
-  }
+
+  const inFlight = state.tgInFlightPoll;
+  const drain = (async () => {
+    if (notifyServer && prev?.code && prev?.pollSecret) {
+      await apiJson('POST', '/api/auth/telegram/cancel', {
+        code: prev.code,
+        pollSecret: prev.pollSecret,
+      }).catch(() => {});
+    }
+    if (inFlight) {
+      await inFlight.catch(() => {});
+    }
+  })();
+  // Chain onto shared drain promise so Cancel followed immediately by Logout still drains the poll.
+  const combined = state.tgCancelDrain.then(() => drain, () => drain);
+  state.tgCancelDrain = combined;
+  await combined;
 }
 
 async function startTelegramFlow(where) {
-  if (!state.telegram?.enabled) return;
+  if (!state.telegram?.enabled || state.loggingOut) return;
   // Capture flow generation BEFORE awaiting cancellation so a logout/supersede invalidates us cleanly.
   const flowId = ++state.tgFlowId;
   const authEpoch = state.authEpoch;
   await stopTelegramPoll(true, false);
-  if (flowId !== state.tgFlowId || authEpoch !== state.authEpoch) return;
+  if (flowId !== state.tgFlowId || authEpoch !== state.authEpoch || state.loggingOut) return;
 
   const sheetId = where === 'acct' ? 'acct-tg-sheet' : 'lobby-tg-sheet';
   const linkId = where === 'acct' ? 'acct-tg-link' : 'lobby-tg-link';
@@ -379,7 +389,7 @@ async function startTelegramFlow(where) {
 
   try {
     const data = await apiJson('POST', '/api/auth/telegram/start', {});
-    if (flowId !== state.tgFlowId || authEpoch !== state.authEpoch) {
+    if (flowId !== state.tgFlowId || authEpoch !== state.authEpoch || state.loggingOut) {
       // Cancelled or superseded while /start was in flight: invalidate server-side.
       apiJson('POST', '/api/auth/telegram/cancel', {
         code: data.code,
@@ -397,7 +407,6 @@ async function startTelegramFlow(where) {
       pollSecret: data.pollSecret,
       url: data.url,
       timer: null,
-      inFlightPoll: null,
       mode: data.mode,
     };
     state.tgSession = session;
@@ -407,51 +416,52 @@ async function startTelegramFlow(where) {
       session.timer = setTimeout(pollOnce, 1600);
     };
 
-    const pollOnce = () => {
+    const pollOnce = async () => {
       if (state.tgFlowId !== flowId || state.tgSession !== session) return;
-      const req = (async () => {
-        try {
-          const res = await apiJson('POST', '/api/auth/telegram/poll', {
-            code: session.code,
-            pollSecret: session.pollSecret,
-          });
-          if (state.tgFlowId !== flowId || state.tgSession !== session) return;
-          if (res.status === 'ready') {
-            await stopTelegramPoll(false);
-            state.wantEnter = null;
-            state.authEpoch += 1;
-            await refreshMe();
-            renderLobbyAuth();
-            renderAccountModal();
-            showToast(`Signed in as ${res.player.username}`);
-            if (state.inGame) {
-              pushOnlineSyncToWasm();
-            } else if (state.wasmReady) {
-              await enterGame(false);
-            }
-            return;
-          }
-          if (res.status === 'declined') {
-            await stopTelegramPoll(false);
-            el(errId).textContent = 'Declined in Telegram (or already linked to another account).';
-            return;
-          }
-          if (res.status === 'expired') {
-            await stopTelegramPoll(false);
-            el(errId).textContent = 'Telegram link expired — try again.';
-            return;
-          }
-          scheduleNext();
-        } catch (e) {
-          if (state.tgFlowId !== flowId || state.tgSession !== session) return;
-          el(statusId).textContent = `Waiting for Telegram… (${e.message})`;
-          scheduleNext();
-        }
-      })();
-      session.inFlightPoll = req;
-      req.finally(() => {
-        if (session.inFlightPoll === req) session.inFlightPoll = null;
+      const pollReq = apiJson('POST', '/api/auth/telegram/poll', {
+        code: session.code,
+        pollSecret: session.pollSecret,
       });
+      state.tgInFlightPoll = pollReq;
+      let res;
+      try {
+        res = await pollReq;
+      } catch (e) {
+        if (state.tgInFlightPoll === pollReq) state.tgInFlightPoll = null;
+        if (state.tgFlowId !== flowId || state.tgSession !== session) return;
+        el(statusId).textContent = `Waiting for Telegram… (${e.message})`;
+        scheduleNext();
+        return;
+      } finally {
+        if (state.tgInFlightPoll === pollReq) state.tgInFlightPoll = null;
+      }
+      if (state.tgFlowId !== flowId || state.tgSession !== session) return;
+      if (res.status === 'ready') {
+        await stopTelegramPoll(false);
+        state.wantEnter = null;
+        state.authEpoch += 1;
+        await refreshMe();
+        renderLobbyAuth();
+        renderAccountModal();
+        showToast(`Signed in as ${res.player.username}`);
+        if (state.inGame) {
+          pushOnlineSyncToWasm();
+        } else if (state.wasmReady) {
+          await enterGame(false);
+        }
+        return;
+      }
+      if (res.status === 'declined') {
+        await stopTelegramPoll(false);
+        el(errId).textContent = 'Declined in Telegram (or already linked to another account).';
+        return;
+      }
+      if (res.status === 'expired') {
+        await stopTelegramPoll(false);
+        el(errId).textContent = 'Telegram link expired — try again.';
+        return;
+      }
+      scheduleNext();
     };
     scheduleNext();
   } catch (e) {
@@ -461,8 +471,11 @@ async function startTelegramFlow(where) {
 }
 
 async function refreshMe() {
+  const epoch = state.authEpoch;
   const prevPlayerId = state.player?.id ?? null;
   const data = await apiJson('GET', '/api/me');
+  // Discard stale session refresh if logout/login happened while /api/me was in flight.
+  if (epoch !== state.authEpoch || state.loggingOut) return;
   state.meLoaded = true;
   state.player = data.player || null;
   state.activeRun = data.activeRun || null;
@@ -491,7 +504,7 @@ function pushOnlineSyncToWasm() {
 
 async function enterGame(forceNew, expected = null) {
   unlockAudio();
-  if (!state.player) return;
+  if (!state.player || state.loggingOut) return;
   const authEpoch = state.authEpoch;
   const playerId = state.player.id;
   const expRunId = expected ? expected.runId : (state.activeRun?.id ?? null);
@@ -514,7 +527,7 @@ async function enterGame(forceNew, expected = null) {
       payload.expectedRevision = expRev;
     }
     const res = await apiJson('POST', '/api/run/start', payload);
-    if (state.authEpoch !== authEpoch || state.player?.id !== playerId) {
+    if (state.authEpoch !== authEpoch || state.player?.id !== playerId || state.loggingOut) {
       return;
     }
     state.activeRun = res.run;
@@ -846,19 +859,28 @@ el('lobby-tg-btn').addEventListener('click', () => startTelegramFlow('lobby'));
 el('authed-link-tg-btn').addEventListener('click', () => startTelegramFlow('lobby'));
 el('lobby-tg-cancel').addEventListener('click', () => stopTelegramPoll(true));
 el('lobby-logout-btn').addEventListener('click', async () => {
+  if (state.loggingOut) return;
   el('lobby-error').textContent = '';
-  // Synchronously cancel pending queued entry and invalidate in-flight entry/poll transitions.
+  // Synchronously block entry/refreshes, cancel queued entry, and invalidate in-flight transitions.
+  state.loggingOut = true;
   state.wantEnter = null;
   state.authEpoch += 1;
+  el('authed-play-btn').disabled = true;
+  el('authed-fresh-btn').disabled = true;
   try {
     await stopTelegramPoll(true);
     await apiJson('POST', '/api/auth/logout', {});
+    state.authEpoch += 1;
     state.player = null;
     state.activeRun = null;
     state.inGame = false;
     renderLobbyAuth();
   } catch (err) {
     el('lobby-error').textContent = `Could not log out: ${err.message}`;
+  } finally {
+    state.loggingOut = false;
+    el('authed-play-btn').disabled = false;
+    el('authed-fresh-btn').disabled = false;
   }
 });
 
@@ -891,12 +913,15 @@ el('acct-rename-form').addEventListener('submit', async e => {
 el('acct-link-tg-btn').addEventListener('click', () => startTelegramFlow('acct'));
 el('acct-tg-cancel').addEventListener('click', () => stopTelegramPoll(true));
 el('acct-logout-btn').addEventListener('click', async () => {
+  if (state.loggingOut) return;
   el('acct-error').textContent = '';
+  state.loggingOut = true;
   state.wantEnter = null;
   state.authEpoch += 1;
   try {
     await stopTelegramPoll(true);
     await apiJson('POST', '/api/auth/logout', {});
+    state.authEpoch += 1;
     state.player = null;
     state.activeRun = null;
     state.inGame = false;
@@ -906,6 +931,8 @@ el('acct-logout-btn').addEventListener('click', async () => {
     showToast('Logged out');
   } catch (err) {
     el('acct-error').textContent = `Could not log out: ${err.message}`;
+  } finally {
+    state.loggingOut = false;
   }
 });
 
