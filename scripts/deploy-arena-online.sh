@@ -81,12 +81,21 @@ ${TG_XML}
   <key>StandardErrorPath</key><string>${REMOTE_DIR}/data/server.log</string>
 </dict></plist>
 launchctl bootout gui/\$(id -u)/${PLIST_LABEL} 2>/dev/null || true
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if ! lsof -nP -iTCP:${PORT} -sTCP:LISTEN >/dev/null 2>&1; then break; fi
+  sleep 0.5
+done
 launchctl bootstrap gui/\$(id -u) ~/Library/LaunchAgents/${PLIST_LABEL}.plist
 launchctl kickstart -k gui/\$(id -u)/${PLIST_LABEL}
 "
 
-echo "[4/4] Verifying health endpoint on m1:$PORT..."
-sleep 1
-ssh m1 "curl -fsS http://127.0.0.1:${PORT}${BASE_PATH}/api/health"
+echo "[4/4] Verifying arena-server health endpoint on m1:$PORT..."
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if ssh m1 "curl -fsS http://127.0.0.1:${PORT}${BASE_PATH}/api/health | grep -q '\"arena-server\"'"; then
+    break
+  fi
+  sleep 0.5
+done
+ssh m1 "curl -fsS http://127.0.0.1:${PORT}${BASE_PATH}/api/health | grep '\"arena-server\"'"
 echo ""
 echo "Deployed cleanly: ${PUBLIC_ORIGIN}${PUBLIC_BASE}/"
