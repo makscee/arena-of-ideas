@@ -1,0 +1,415 @@
+@font-face {
+  font-family: 'ArenaMerri';
+  src: url('./fonts/Merriweather_24pt-Medium.ttf?v=ASSET_HASH') format('truetype');
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'ArenaMono';
+  src: url('./fonts/SometypeMono-Regular.ttf?v=ASSET_HASH') format('truetype');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'ArenaMono';
+  src: url('./fonts/SometypeMono-Bold.ttf?v=ASSET_HASH') format('truetype');
+  font-weight: 700;
+  font-display: swap;
+}
+
+:root {
+  --bg-arena: #090909;
+  --bg-panel: #151515;
+  --bg-title: #1A1A1A;
+  --bg-ability: #101010;
+  --bg-detail: #080808;
+  --bg-dialog: #191919;
+  --line-outer: #333333;
+  --line-dialog: #5A5A5A;
+  --ink: #DADAD9;
+  --sub: #AAA6A4;
+  --muted: #999999;
+  --gold: #FFB42C;
+  --gold-head: #F5AE32;
+  --gold-crown: #FFC046;
+  --gold-border: #715219;
+  --mint: #70E2CF;
+  --good: #9EDB55;
+  --danger: #FF6978;
+  --pwr: #FFCA3C;
+  --hp: #E22C11;
+  --tg: #2AABEE;
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-arena);
+  color: var(--ink);
+  font-family: 'ArenaMono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  -webkit-font-smoothing: antialiased;
+}
+
+canvas#arena {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+  touch-action: none;
+}
+
+.hidden { display: none !important; }
+
+/* Lobby & Modal Overlay */
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: radial-gradient(ellipse at 50% 22%, rgba(255, 180, 44, 0.08), #090909 64%), #090909;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.overlay.backdrop {
+  background: rgba(0, 0, 0, 0.78);
+  backdrop-filter: blur(4px);
+}
+
+.shell {
+  width: 100%;
+  max-width: 540px;
+  background: var(--bg-panel);
+  border: 1px solid var(--line-dialog);
+  border-radius: 10px;
+  padding: 22px 22px 18px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
+  margin: auto;
+}
+
+.shell-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.brand-title {
+  margin: 0;
+  font-family: 'ArenaMerri', Georgia, serif;
+  font-size: 25px;
+  font-weight: 500;
+  color: var(--gold-head);
+  letter-spacing: 0.01em;
+}
+
+.tower-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bg-detail);
+  border: 1px solid var(--gold-border);
+  color: var(--gold-crown);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.card-box {
+  background: var(--bg-ability);
+  border: 1px solid var(--line-outer);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+}
+
+.section-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--sub);
+  margin-bottom: 8px;
+}
+
+.crown-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.crown-owner {
+  font-weight: 700;
+  color: var(--gold-crown);
+  font-size: 14px;
+}
+
+.badge {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #232323;
+  border: 1px solid #3c3c3c;
+  color: var(--sub);
+}
+
+.badge.tg {
+  background: rgba(42, 171, 238, 0.14);
+  border-color: rgba(42, 171, 238, 0.45);
+  color: #79d2ff;
+}
+
+.badge.good {
+  background: rgba(158, 219, 85, 0.12);
+  border-color: rgba(158, 219, 85, 0.35);
+  color: var(--good);
+}
+
+.champ-units {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.unit-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background: var(--bg-title);
+  border: 1px solid var(--line-outer);
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.unit-chip .uname { font-weight: 700; color: var(--ink); }
+.unit-chip .upwr { color: var(--pwr); font-weight: 700; }
+.unit-chip .uhp { color: #ff6e5a; font-weight: 700; }
+
+/* Form & Buttons */
+.field-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.text-input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-detail);
+  color: var(--ink);
+  border: 1px solid var(--line-dialog);
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-family: inherit;
+  font-size: 14px;
+  outline: none;
+}
+
+.text-input:focus {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px rgba(255, 180, 44, 0.18);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  border: 1px solid #3c3c3c;
+  background: #262626;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background 0.12s, border-color 0.12s, opacity 0.12s;
+}
+
+.btn:hover:not(:disabled) {
+  background: #302818;
+  border-color: var(--gold-border);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: linear-gradient(180deg, #3b2c10, #2a1f0b);
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #4b3815, #34260d);
+  border-color: var(--gold-crown);
+}
+
+.btn-tg {
+  background: rgba(42, 171, 238, 0.12);
+  border-color: rgba(42, 171, 238, 0.5);
+  color: #82d4ff;
+}
+
+.btn-tg:hover:not(:disabled) {
+  background: rgba(42, 171, 238, 0.22);
+  border-color: #2AABEE;
+}
+
+.btn-ghost {
+  background: transparent;
+  border-color: var(--line-outer);
+  color: var(--sub);
+  font-weight: 400;
+  padding: 7px 11px;
+  font-size: 12px;
+}
+
+.btn-full { width: 100%; }
+
+.btn-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0;
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+.divider::before, .divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line-outer);
+}
+
+.error-msg {
+  color: var(--danger);
+  font-size: 12px;
+  margin-top: 8px;
+  line-height: 1.4;
+}
+
+.hint-msg {
+  color: var(--sub);
+  font-size: 12px;
+  margin-top: 6px;
+  line-height: 1.4;
+}
+
+/* Telegram sheet */
+.tg-box {
+  background: #101920;
+  border: 1px solid rgba(42, 171, 238, 0.45);
+  border-radius: 8px;
+  padding: 12px;
+  margin-top: 10px;
+}
+
+.tg-box p {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+/* 3-line How to play */
+.how-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 1.42;
+  color: var(--sub);
+}
+
+.how-list strong { color: var(--ink); }
+
+/* Streaming load progress */
+.engine-bar {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-outer);
+}
+
+.engine-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--sub);
+  margin-bottom: 6px;
+}
+
+.progress-track {
+  height: 6px;
+  background: var(--bg-detail);
+  border: 1px solid var(--line-outer);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #b87b16, var(--gold));
+  transition: width 0.14s ease-out;
+}
+
+.progress-fill.ready {
+  background: linear-gradient(90deg, #4f9e30, var(--good));
+}
+
+/* Toast notification */
+.toast {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: var(--bg-dialog);
+  border: 1px solid var(--gold);
+  color: var(--gold-crown);
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+}
+
+@media (max-width: 560px) {
+  .overlay { padding: 10px; align-items: flex-start; }
+  .shell { padding: 16px 14px 14px; }
+  .brand-title { font-size: 21px; }
+  .field-row { flex-direction: column; }
+}

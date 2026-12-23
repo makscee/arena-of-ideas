@@ -4,6 +4,7 @@ mod expression;
 mod field;
 mod keyboard;
 mod lab;
+mod online;
 mod playback;
 mod run_ui;
 mod sandbox;
@@ -848,6 +849,9 @@ mod web_inspect {
         SetConfig(String),
         EnterRun,
         RunScenario(String),
+        OnlineSync(String),
+        OnlineOpenReplay(String),
+        OnlineError(String),
     }
 
     static QUEUE: Mutex<VecDeque<Cmd>> = Mutex::new(VecDeque::new());
@@ -904,6 +908,21 @@ mod web_inspect {
     }
 
     #[wasm_bindgen]
+    pub fn arena_online_sync(json: String) {
+        QUEUE.lock().unwrap().push_back(Cmd::OnlineSync(json));
+    }
+
+    #[wasm_bindgen]
+    pub fn arena_online_open_replay(json: String) {
+        QUEUE.lock().unwrap().push_back(Cmd::OnlineOpenReplay(json));
+    }
+
+    #[wasm_bindgen]
+    pub fn arena_online_error(msg: String) {
+        QUEUE.lock().unwrap().push_back(Cmd::OnlineError(msg));
+    }
+
+    #[wasm_bindgen]
     pub fn arena_inspect_state() -> String {
         SNAPSHOT.lock().unwrap().clone()
     }
@@ -936,6 +955,38 @@ mod web_inspect {
                         session.enter(&mut duel, &mut lineup, &mut tuning);
                     }
                     session.load_test_scenario(&name);
+                    continue;
+                }
+                Cmd::OnlineSync(json) => {
+                    sandbox.edit = false;
+                    tuning.open = false;
+                    if let Ok(payload) = serde_json::from_str::<crate::online::OnlineSyncPayload>(&json) {
+                        session.apply_online_sync(
+                            payload,
+                            &mut duel,
+                            &mut lineup,
+                            &mut tuning,
+                            &mut audio,
+                        );
+                    }
+                    continue;
+                }
+                Cmd::OnlineOpenReplay(json) => {
+                    sandbox.edit = false;
+                    tuning.open = false;
+                    if let Ok(battle) = serde_json::from_str::<crate::online::OnlineBattle>(&json) {
+                        session.open_online_replay(
+                            battle,
+                            &mut duel,
+                            &mut lineup,
+                            &mut tuning,
+                            &mut audio,
+                        );
+                    }
+                    continue;
+                }
+                Cmd::OnlineError(_msg) => {
+                    session.clear_online_busy();
                     continue;
                 }
                 _ if session.active() => continue,
@@ -1034,7 +1085,11 @@ mod web_inspect {
                         duel.sync_timeline(&tuning);
                     }
                 }
-                Cmd::EnterRun | Cmd::RunScenario(_) => unreachable!(),
+                Cmd::EnterRun
+                | Cmd::RunScenario(_)
+                | Cmd::OnlineSync(_)
+                | Cmd::OnlineOpenReplay(_)
+                | Cmd::OnlineError(_) => unreachable!(),
             }
         }
         let (time, total) = duel.position(&tuning);

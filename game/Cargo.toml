@@ -6,6 +6,7 @@ publish = false
 default-run = "arena"
 
 [dependencies]
+arena_core = { path = "../crates/arena_core" }
 bevy = { version = "0.18", default-features = false, features = [
     "default_app", "bevy_winit", "bevy_ui_render", "default_font",
     "webgl2", "x11", "wayland",

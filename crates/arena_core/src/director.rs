@@ -3,7 +3,7 @@
 use crate::tier_one::Effect;
 use serde::{Deserialize, Serialize};
 
-pub const DEFAULT_BATTLE_JSON: &str = include_str!("../assets/animations/battle.json");
+pub const DEFAULT_BATTLE_JSON: &str = include_str!("../../../game/assets/animations/battle.json");
 
 /// Exact 2024 house colors from `aaa319acf:assets/ron/houses/*.house.ron`.
 pub const COLOR_STRENGTH: [u8; 3] = [0xB8, 0x61, 0x25]; // Warriors #B86125

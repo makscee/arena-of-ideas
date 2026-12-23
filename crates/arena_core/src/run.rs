@@ -6,7 +6,8 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-const SEEDED_TOWER_JSON: &str = include_str!("../assets/data/seed_tower.json");
+const SEEDED_TOWER_JSON: &str = include_str!("../../../game/assets/data/seed_tower.json");
+const SEEDED_TOWER_10_JSON: &str = include_str!("../../../game/assets/data/seed_tower_10.json");
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Floor {
@@ -75,6 +76,15 @@ impl Tower {
             return Self::default();
         }
         Self::from_json(trimmed).expect("valid embedded seed_tower.json")
+    }
+
+    /// Load the 10-floor bot-seeded launch tower embedded from `game/assets/data/seed_tower_10.json`.
+    pub fn seeded_10() -> Self {
+        let trimmed = SEEDED_TOWER_10_JSON.trim();
+        if trimmed.is_empty() {
+            return Self::default();
+        }
+        Self::from_json(trimmed).expect("valid embedded seed_tower_10.json")
     }
 
     pub fn from_json(json: &str) -> Result<Self, String> {
@@ -156,14 +166,16 @@ impl Tower {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Fight {
     Climb,
     Boss,
     Champion,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ResultKind {
     Win,
     Loss,
@@ -184,14 +196,14 @@ impl ResultKind {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 enum Phase {
     Shopping,
     Fighting(Fight, Vec<Unit>),
     Over,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Run {
     pub shop: Shop,
     pub lives: u32,
@@ -217,12 +229,86 @@ impl Run {
         matches!(self.phase, Phase::Over)
     }
 
+    pub fn is_shopping(&self) -> bool {
+        matches!(self.phase, Phase::Shopping)
+    }
+
     pub fn fight(&self) -> Option<Fight> {
         if let Phase::Fighting(f, _) = self.phase {
             Some(f)
         } else {
             None
         }
+    }
+
+    pub fn pending_fight(&self) -> Option<(Fight, &[Unit])> {
+        if let Phase::Fighting(f, team) = &self.phase {
+            Some((*f, team.as_slice()))
+        } else {
+            None
+        }
+    }
+
+    /// Server-authoritative transition from `Shopping` into `Fighting`,
+    /// returning the submitted lineup and deterministic battle seed.
+    pub fn begin_online_fight(&mut self, fight: Fight) -> Option<(Vec<Unit>, u32)> {
+        if !matches!(self.phase, Phase::Shopping) || self.shop.team.is_empty() {
+            return None;
+        }
+        let team = lineup(&self.shop.team);
+        let seed = self.rng.next_u32();
+        self.phase = Phase::Fighting(fight, team.clone());
+        Some((team, seed))
+    }
+
+    /// Shared run-state transition after a fight settles (used by both offline
+    /// and online modes so lives, recovery, streak, and floor progression stay identical).
+    fn apply_settlement(&mut self, fight: Fight, result: ResultKind) {
+        let win = result == ResultKind::Win;
+        if fight != Fight::Climb {
+            self.phase = Phase::Over;
+            return;
+        }
+        if win {
+            self.streak += 1;
+            if self.recoveries > 0 && self.lives < 4 {
+                self.lives += 1;
+                self.recoveries -= 1;
+            }
+        } else {
+            self.streak = 0;
+            self.lives -= 1;
+            if self.lives == 0 {
+                self.phase = Phase::Over;
+                return;
+            }
+        }
+        self.shop.advance();
+        if self.shop.floor.is_multiple_of(5) {
+            self.recoveries += 1;
+        }
+        self.phase = Phase::Shopping;
+    }
+
+    /// Server-authoritative settlement of an active fight. Returns
+    /// `(fight_kind, submitted_team, won)`.
+    pub fn settle_online(&mut self, result: ResultKind) -> Option<(Fight, Vec<Unit>, bool)> {
+        let Phase::Fighting(fight, team) = &self.phase else {
+            return None;
+        };
+        let fight = *fight;
+        let team = team.clone();
+        let win = result == ResultKind::Win;
+        self.apply_settlement(fight, result);
+        Some((fight, team, win))
+    }
+
+    /// Copy safe to send to a browser client without leaking server RNG seeds.
+    pub fn redacted_for_client(&self) -> Self {
+        let mut copy = self.clone();
+        copy.shop = self.shop.redacted();
+        copy.rng = Rng::new(1);
+        copy
     }
 
     pub fn submit(&mut self, tower: &mut Tower, boss: bool) -> Option<(Teams, u32)> {
@@ -270,42 +356,20 @@ impl Run {
         let Phase::Fighting(fight, team) = &self.phase else {
             return false;
         };
+        let fight = *fight;
+        let team = team.clone();
         let win = result == ResultKind::Win;
-        if *fight != Fight::Climb {
-            if win {
-                match fight {
-                    Fight::Champion => tower.floors.push(Floor {
-                        boss: Some(team.clone()),
-                        challengers: vec![],
-                    }),
-                    Fight::Boss => {
-                        tower.floors[self.shop.floor as usize - 1].boss = Some(team.clone())
-                    }
-                    Fight::Climb => unreachable!(),
-                }
-            }
-            self.phase = Phase::Over;
-            return true;
-        }
-        if win {
-            self.streak += 1;
-            if self.recoveries > 0 && self.lives < 4 {
-                self.lives += 1;
-                self.recoveries -= 1;
-            }
-        } else {
-            self.streak = 0;
-            self.lives -= 1;
-            if self.lives == 0 {
-                self.phase = Phase::Over;
-                return true;
+        if fight != Fight::Climb && win {
+            match fight {
+                Fight::Champion => tower.floors.push(Floor {
+                    boss: Some(team),
+                    challengers: vec![],
+                }),
+                Fight::Boss => tower.floors[self.shop.floor as usize - 1].boss = Some(team),
+                Fight::Climb => unreachable!(),
             }
         }
-        self.shop.advance();
-        if self.shop.floor.is_multiple_of(5) {
-            self.recoveries += 1
-        }
-        self.phase = Phase::Shopping;
+        self.apply_settlement(fight, result);
         true
     }
 }

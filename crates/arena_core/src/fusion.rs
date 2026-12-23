@@ -515,6 +515,10 @@ struct FusedRecipe {
     lvl: u32,
     #[serde(default, skip_serializing_if = "is_zero")]
     xp: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pwr: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hp: Option<u16>,
 }
 
 fn default_lvl() -> u32 {
@@ -538,7 +542,7 @@ enum WireHero {
 // accept arbitrary ability definitions from a pasted setup.
 impl Serialize for FusedUnit {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if self.is_single_base() {
+        if self.is_single_base() || (self.bases.len() == 1 && self.bases[0] == "Ghost") {
             serializer.serialize_str(&self.bases[0])
         } else {
             let recipe = FusedRecipe {
@@ -548,6 +552,8 @@ impl Serialize for FusedUnit {
                 effects: self.effect_indices.clone(),
                 lvl: self.lvl,
                 xp: self.xp,
+                pwr: Some(self.pwr),
+                hp: Some(self.hp),
             };
             recipe.serialize(serializer)
         }
@@ -558,20 +564,62 @@ impl<'de> Deserialize<'de> for FusedUnit {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let pool = HeroPool::default_pool();
         match WireHero::deserialize(deserializer)? {
+            WireHero::Single(name) if name == "Ghost" => Ok(FusedUnit::custom(
+                "Ghost",
+                Creature {
+                    power: 0,
+                    health: 1,
+                },
+                vec![],
+                vec![],
+                vec![],
+            )),
             WireHero::Single(name) => pool
                 .get(&name)
                 .map(FusedUnit::from_hero)
                 .ok_or_else(|| serde::de::Error::custom(format!("unknown hero '{name}'"))),
-            WireHero::Fused(r) => FusedUnit::from_recipe(
-                pool,
-                r.bases,
-                r.triggers,
-                r.targets,
-                r.effects,
-                r.lvl,
-                r.xp,
-            )
-            .map_err(serde::de::Error::custom),
+            WireHero::Fused(r) => {
+                let mut fused = FusedUnit::from_recipe(
+                    pool,
+                    r.bases,
+                    r.triggers,
+                    r.targets,
+                    r.effects,
+                    r.lvl,
+                    r.xp,
+                )
+                .map_err(serde::de::Error::custom)?;
+                if let Some(pwr) = r.pwr {
+                    fused.pwr = pwr;
+                }
+                if let Some(hp) = r.hp {
+                    fused.hp = hp;
+                }
+                Ok(fused)
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tier_one::hero;
+
+    #[test]
+    fn unequal_level_fusion_preserves_exact_stats_through_serde() {
+        let mut syren = hero("Syren").to_fused();
+        syren.add_lvl();
+        syren.add_lvl(); // L3: 5/5
+        let mut hyp = hero("Hypnotist").to_fused();
+        hyp.add_lvl(); // L2: 4/5
+        let fused = FusedUnit::fuse_checked(&syren, &hyp, FusionChoice::ALL[0]).unwrap();
+        let json = serde_json::to_string(&fused).unwrap();
+        let decoded: FusedUnit = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded.pwr, fused.pwr);
+        assert_eq!(decoded.hp, fused.hp);
+        assert_eq!(decoded.lvl, fused.lvl);
+        assert_eq!(decoded.xp, fused.xp);
+        assert_eq!(decoded.stats(), fused.stats());
     }
 }

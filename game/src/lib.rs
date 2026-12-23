@@ -1,13 +1,12 @@
 #[cfg(not(target_arch = "wasm32"))]
-pub mod bot;
-pub mod director;
-pub mod duel;
-pub mod fusion;
+pub use arena_core::bot;
+pub use arena_core::director;
+pub use arena_core::duel;
+pub use arena_core::fusion;
+pub use arena_core::rng;
+pub use arena_core::run;
+pub use arena_core::shop;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod sim;
-pub mod tier_one;
-pub mod timeline;
-
-pub mod rng;
-pub mod shop;
-pub mod run;
+pub use arena_core::sim;
+pub use arena_core::tier_one;
+pub use arena_core::timeline;
