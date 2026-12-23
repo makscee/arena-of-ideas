@@ -438,9 +438,18 @@ async function startTelegramFlow(where) {
       if (state.tgFlowId !== flowId || state.tgSession !== session) return;
       if (res.status === 'ready') {
         await stopTelegramPoll(false);
+        if (state.loggingOut) return;
         state.wantEnter = null;
-        state.authEpoch += 1;
-        await refreshMe();
+        const postEpoch = ++state.authEpoch;
+        try {
+          await refreshMe();
+        } catch (err) {
+          if (postEpoch === state.authEpoch && !state.loggingOut) {
+            el(errId).textContent = `Signed in, but could not refresh session: ${err.message}`;
+          }
+          return;
+        }
+        if (postEpoch !== state.authEpoch || state.loggingOut) return;
         renderLobbyAuth();
         renderAccountModal();
         showToast(`Signed in as ${res.player.username}`);
@@ -471,6 +480,7 @@ async function startTelegramFlow(where) {
 }
 
 async function refreshMe() {
+  if (state.loggingOut) return;
   const epoch = state.authEpoch;
   const prevPlayerId = state.player?.id ?? null;
   const data = await apiJson('GET', '/api/me');
@@ -890,6 +900,7 @@ el('acct-close-btn').addEventListener('click', () => {
   el('account-overlay').classList.add('hidden');
 });
 el('acct-lobby-btn').addEventListener('click', () => {
+  if (state.loggingOut) return;
   stopTelegramPoll(true);
   el('account-overlay').classList.add('hidden');
   refreshMe().catch(() => {});
@@ -897,17 +908,22 @@ el('acct-lobby-btn').addEventListener('click', () => {
 });
 el('acct-rename-form').addEventListener('submit', async e => {
   e.preventDefault();
+  if (state.loggingOut || !state.player) return;
   el('acct-error').textContent = '';
+  const epoch = state.authEpoch;
   const username = el('acct-rename-input').value.trim();
   try {
     const res = await apiJson('POST', '/api/auth/rename', { username });
+    if (epoch !== state.authEpoch || state.loggingOut) return;
     state.player = res.player;
     renderAccountModal();
     renderLobbyAuth();
     pushOnlineSyncToWasm();
     showToast(`Renamed to ${res.player.username}`);
   } catch (err) {
-    el('acct-error').textContent = err.message;
+    if (epoch === state.authEpoch && !state.loggingOut) {
+      el('acct-error').textContent = err.message;
+    }
   }
 });
 el('acct-link-tg-btn').addEventListener('click', () => startTelegramFlow('acct'));
@@ -918,6 +934,9 @@ el('acct-logout-btn').addEventListener('click', async () => {
   state.loggingOut = true;
   state.wantEnter = null;
   state.authEpoch += 1;
+  el('authed-play-btn').disabled = true;
+  el('authed-fresh-btn').disabled = true;
+  el('acct-lobby-btn').disabled = true;
   try {
     await stopTelegramPoll(true);
     await apiJson('POST', '/api/auth/logout', {});
@@ -933,6 +952,9 @@ el('acct-logout-btn').addEventListener('click', async () => {
     el('acct-error').textContent = `Could not log out: ${err.message}`;
   } finally {
     state.loggingOut = false;
+    el('authed-play-btn').disabled = false;
+    el('authed-fresh-btn').disabled = false;
+    el('acct-lobby-btn').disabled = false;
   }
 });
 
