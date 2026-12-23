@@ -34,6 +34,9 @@ async fn main() {
     let cookie_secure = std::env::var("ARENA_COOKIE_SECURE")
         .ok()
         .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    let allow_test_fixtures = std::env::var("ARENA_ALLOW_TEST_FIXTURES")
+        .ok()
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
 
     let bot_token = load_bot_token();
     let fake_telegram = std::env::var("ARENA_TELEGRAM_FAKE")
@@ -65,6 +68,7 @@ async fn main() {
         telegram_bot,
         telegram_enabled,
         cookie_secure,
+        allow_test_fixtures,
         ..ServerConfig::default()
     });
     let state = AppState {

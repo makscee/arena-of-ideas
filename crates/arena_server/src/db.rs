@@ -261,7 +261,7 @@ pub fn sanitize_telegram_name(first_name: &str, last_name: Option<&str>, usernam
 }
 
 pub struct Db {
-    conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 impl Db {
@@ -386,6 +386,7 @@ impl Db {
              CREATE INDEX IF NOT EXISTS idx_runs_player_status ON runs(player_id, status, updated_at DESC);",
         )?;
         self.seed_tower_if_empty()?;
+        self.init_chains()?;
         Ok(())
     }
 

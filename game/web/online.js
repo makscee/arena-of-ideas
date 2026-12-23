@@ -16,6 +16,17 @@ function appUrl(path) {
 const urlParams = new URLSearchParams(window.location.search);
 const devMode = urlParams.get('dev') === '1' || urlParams.get('mode') === 'sandbox';
 
+function detectInitialChainsReplayId() {
+  const rel = BASE_PREFIX && window.location.pathname.startsWith(BASE_PREFIX)
+    ? window.location.pathname.slice(BASE_PREFIX.length)
+    : window.location.pathname;
+  const m = rel.match(/^\/c\/([A-Za-z0-9_-]{4,32})\/?$/);
+  return m ? m[1] : null;
+}
+
+const chainsMode = urlParams.get('mode') === 'chains' || Boolean(detectInitialChainsReplayId());
+const walkFixtureParam = urlParams.get('fixture') || null;
+
 function detectInitialReplayId() {
   const rel = BASE_PREFIX && window.location.pathname.startsWith(BASE_PREFIX)
     ? window.location.pathname.slice(BASE_PREFIX.length)
@@ -204,6 +215,7 @@ const state = {
   guestSubmitting: false,
   wantEnter: null, // { forceNew, playerId, runId, revision, authEpoch } | null
   initialReplayId: detectInitialReplayId(),
+  initialChainsReplayId: detectInitialChainsReplayId(),
   replayActive: false,
   tgFlowId: 0,
   tgSession: null, // { flowId, code, pollSecret, url, timer, mode }
@@ -248,7 +260,11 @@ function escapeHtml(s) {
 }
 
 function formatUnitName(u) {
-  if (!u || !u.hero) return 'Plain';
+  if (!u) return 'Plain';
+  if (Array.isArray(u.bases)) {
+    return u.bases.join('+');
+  }
+  if (!u.hero) return 'Plain';
   if (typeof u.hero === 'string') return u.hero;
   const bases = u.hero.bases || [];
   if (bases.length <= 1) return bases[0] || 'Unit';
@@ -278,8 +294,8 @@ function renderCrownPreview() {
   const team = [...(crown.team || [])].reverse();
   unitsEl.innerHTML = team.map(u => {
     const name = escapeHtml(formatUnitName(u));
-    const pwr = u.stats?.power ?? 0;
-    const hp = u.stats?.health ?? 0;
+    const pwr = u.stats?.power ?? u.power ?? 0;
+    const hp = u.stats?.health ?? u.health ?? 0;
     const lvl = typeof u.hero === 'object' && u.hero && u.hero.lvl > 1 ? ` L${u.hero.lvl}` : '';
     return `<span class="unit-chip"><span class="uname">${name}${lvl}</span><span class="upwr">${pwr}</span>/<span class="uhp">${hp}</span></span>`;
   }).join('');
@@ -483,7 +499,7 @@ async function refreshMe() {
   if (state.loggingOut) return;
   const epoch = state.authEpoch;
   const prevPlayerId = state.player?.id ?? null;
-  const data = await apiJson('GET', '/api/me');
+  const data = await apiJson('GET', chainsMode ? '/api/chains/me' : '/api/me');
   // Discard stale session refresh if logout/login happened while /api/me was in flight.
   if (epoch !== state.authEpoch || state.loggingOut) return;
   state.meLoaded = true;
@@ -503,6 +519,15 @@ async function refreshMe() {
 
 function pushOnlineSyncToWasm() {
   if (!state.wasmReady || !state.wasmMod) return;
+  if (chainsMode) {
+    const payload = {
+      player: state.player,
+      run: state.activeRun,
+      tower: state.tower,
+    };
+    state.wasmMod.arena_chains_sync(JSON.stringify(payload));
+    return;
+  }
   const payload = {
     player: state.player,
     run: state.activeRun,
@@ -531,12 +556,22 @@ async function enterGame(forceNew, expected = null) {
     return;
   }
   try {
-    const payload = { forceNew: Boolean(forceNew) };
-    if (forceNew && expRunId != null && expRev != null) {
-      payload.expectedRunId = expRunId;
-      payload.expectedRevision = expRev;
+    let res;
+    if (chainsMode) {
+      const payload = { forceNew: Boolean(forceNew) };
+      // Only seed the verification walk fixture when starting a fresh run (never clobbering a resumed run on reload!).
+      if (walkFixtureParam && (forceNew || !state.activeRun || state.activeRun.over)) {
+        payload.fixture = walkFixtureParam;
+      }
+      res = await apiJson('POST', '/api/chains/run/start', payload);
+    } else {
+      const payload = { forceNew: Boolean(forceNew) };
+      if (forceNew && expRunId != null && expRev != null) {
+        payload.expectedRunId = expRunId;
+        payload.expectedRevision = expRev;
+      }
+      res = await apiJson('POST', '/api/run/start', payload);
     }
-    const res = await apiJson('POST', '/api/run/start', payload);
     if (state.authEpoch !== authEpoch || state.player?.id !== playerId || state.loggingOut) {
       return;
     }
@@ -552,6 +587,33 @@ async function enterGame(forceNew, expected = null) {
     if (state.authEpoch !== authEpoch) return;
     el('lobby-error').textContent = e.message;
     await refreshMe().catch(() => {});
+  }
+}
+
+async function openChainsReplayById(battleId, pushUrl = true) {
+  try {
+    const battle = await apiJson('GET', `/api/chains/battles/${encodeURIComponent(battleId)}`);
+    if (pushUrl) {
+      window.history.pushState({ chainsReplay: battleId }, '', appUrl(`/c/${battleId}`));
+    }
+    state.replayActive = true;
+    if (!state.wasmReady) {
+      el('replay-banner').textContent = `Loading Ability Chains replay · Floor ${battle.floor} · ${battle.leftName} vs ${battle.rightName}…`;
+      el('replay-banner').classList.remove('hidden');
+      state.pendingChainsReplay = battle;
+      return;
+    }
+    el('lobby-overlay').classList.add('hidden');
+    el('account-overlay').classList.add('hidden');
+    el('replay-banner').classList.add('hidden');
+    state.wasmMod.arena_chains_open_replay(JSON.stringify(battle));
+    el('arena').focus();
+  } catch (e) {
+    showToast(e.message || 'Replay not found');
+    state.initialChainsReplayId = null;
+    if (!state.inGame) {
+      el('lobby-overlay').classList.remove('hidden');
+    }
   }
 }
 
@@ -591,6 +653,96 @@ async function copyReplayUrl(battleId) {
     window.prompt('Copy battle replay link:', url);
   }
 }
+
+// --- WASM -> JS Ability Chains Event Handler (`makscee/games#154`) ---
+globalThis.arenaChainsDispatch = rawJson => {
+  let ev;
+  try {
+    ev = JSON.parse(rawJson);
+  } catch (_) {
+    return;
+  }
+  if (ev.type === 'open_replay' && ev.battleId) {
+    openChainsReplayById(ev.battleId, true);
+    return;
+  }
+  if (ev.type === 'exit_replay') {
+    state.replayActive = false;
+    const qs = walkFixtureParam ? `?mode=chains&fixture=${encodeURIComponent(walkFixtureParam)}` : '?mode=chains';
+    window.history.pushState({}, '', appUrl(`/${qs}`));
+    if (state.inGame && state.player && state.activeRun) {
+      pushOnlineSyncToWasm();
+    } else {
+      el('lobby-overlay').classList.remove('hidden');
+      refreshMe().catch(() => {});
+    }
+    return;
+  }
+  if (state.mutationInFlight) return;
+  state.mutationInFlight = true;
+  (async () => {
+    try {
+      const cur = state.activeRun;
+      if (ev.type === 'shop_action') {
+        if (!cur) throw new Error('No active chains run');
+        const res = await apiJson('POST', '/api/chains/run/action', {
+          runId: cur.id,
+          expectedRevision: cur.revision,
+          action: ev.action,
+        });
+        state.activeRun = res.run;
+        pushOnlineSyncToWasm();
+      } else if (ev.type === 'battle') {
+        if (!cur) throw new Error('No active chains run');
+        const res = await apiJson('POST', '/api/chains/run/battle', {
+          runId: cur.id,
+          expectedRevision: cur.revision,
+          kind: ev.kind,
+        });
+        state.activeRun = res.run;
+        if (res.tower) {
+          state.tower = res.tower;
+          renderCrownPreview();
+        }
+        pushOnlineSyncToWasm();
+      } else if (ev.type === 'settle') {
+        if (!cur) throw new Error('No active chains run');
+        const res = await apiJson('POST', '/api/chains/run/settle', {
+          runId: cur.id,
+          expectedRevision: cur.revision,
+          battleId: cur.pendingBattle?.id ?? '',
+        });
+        state.activeRun = res.run;
+        if (res.tower) {
+          state.tower = res.tower;
+          renderCrownPreview();
+        }
+        pushOnlineSyncToWasm();
+      } else if (ev.type === 'new_run') {
+        const res = await apiJson('POST', '/api/chains/run/start', {
+          forceNew: true,
+        });
+        state.activeRun = res.run;
+        if (res.tower) {
+          state.tower = res.tower;
+          renderCrownPreview();
+        }
+        pushOnlineSyncToWasm();
+      }
+    } catch (err) {
+      showToast(err.message || 'Sync error');
+      if (state.wasmReady && state.wasmMod) {
+        state.wasmMod.arena_chains_error(String(err.message || 'Sync error'));
+      }
+      await refreshMe().catch(() => {});
+      if (state.wasmReady && state.wasmMod && state.inGame && state.activeRun) {
+        pushOnlineSyncToWasm();
+      }
+    } finally {
+      state.mutationInFlight = false;
+    }
+  })();
+};
 
 // --- WASM -> JS Online Event Handler ---
 globalThis.arenaOnlineDispatch = rawJson => {
@@ -790,6 +942,15 @@ async function bootWasm() {
       return;
     }
 
+    if (state.pendingChainsReplay) {
+      const battle = state.pendingChainsReplay;
+      state.pendingChainsReplay = null;
+      el('lobby-overlay').classList.add('hidden');
+      el('replay-banner').classList.add('hidden');
+      mod.arena_chains_open_replay(JSON.stringify(battle));
+      return;
+    }
+
     if (state.pendingReplay) {
       const battle = state.pendingReplay;
       state.pendingReplay = null;
@@ -977,6 +1138,8 @@ window.addEventListener('popstate', () => {
   ];
   if (state.initialReplayId) {
     bootTasks.push(openReplayById(state.initialReplayId, false));
+  } else if (state.initialChainsReplayId) {
+    bootTasks.push(openChainsReplayById(state.initialChainsReplayId, false));
   }
   await Promise.all(bootTasks);
 })();

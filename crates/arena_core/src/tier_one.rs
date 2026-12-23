@@ -938,6 +938,25 @@ impl State {
         }
     }
 
+    /// Construct a board snapshot state from an Ability Chains combat unit snapshot.
+    pub fn from_chain_snapshot(
+        base_power: u16,
+        base_health: u16,
+        current_health: u16,
+        status: Status,
+    ) -> Self {
+        Self {
+            status,
+            wounds: base_health.saturating_sub(current_health),
+            base_power,
+            base_health,
+            plague_old: status.plague,
+            doom_old: status.doom,
+            doom_side: None,
+            lvl: 1,
+        }
+    }
+
     pub fn from_unit(unit: &duel::Unit) -> Self {
         Self {
             base_power: unit.stats.power,

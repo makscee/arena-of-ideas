@@ -286,6 +286,8 @@ pub struct Duel {
     pub config: BattleConfig,
     rounds: Vec<Round>,
     timeline: Option<BattleTimeline>,
+    chain_battle: Option<([Vec<arena::chains::ChainUnit>; 2], arena::chains::ChainBattleLog)>,
+    pub causal_trace: Vec<arena::chains::CausalEventRecord>,
     counts: [usize; 2],
     time: f32,
     settled: bool,
@@ -305,6 +307,8 @@ impl Default for Duel {
             config: BattleConfig::default(),
             rounds: Vec::new(),
             timeline: None,
+            chain_battle: None,
+            causal_trace: Vec::new(),
             counts: [1, 1],
             time: 0.0,
             settled: false,
@@ -322,6 +326,8 @@ impl Duel {
     pub fn reset_preview(&mut self) {
         self.timeline = None;
         self.rounds.clear();
+        self.chain_battle = None;
+        self.causal_trace.clear();
         self.time = 0.0;
         self.settled = false;
         self.wait = 0.0;
@@ -351,8 +357,11 @@ impl Duel {
             0.0
         };
 
-        let new_tl =
-            BattleTimeline::compile(&self.teams, self.counts, &self.rounds, spec, self.config);
+        let new_tl = if let Some((ref ct, ref log)) = self.chain_battle {
+            arena::chains::compile_chain_timeline(ct, log, spec, self.config).2
+        } else {
+            BattleTimeline::compile(&self.teams, self.counts, &self.rounds, spec, self.config)
+        };
 
         if was_settled {
             self.time = new_tl.total;
@@ -381,6 +390,10 @@ impl Duel {
         let spec = tuning.spec();
         if tl.strike == spec && tl.cfg == self.config {
             Some(std::borrow::Cow::Borrowed(tl))
+        } else if let Some((ref ct, ref log)) = self.chain_battle {
+            Some(std::borrow::Cow::Owned(
+                arena::chains::compile_chain_timeline(ct, log, spec, self.config).2,
+            ))
         } else {
             Some(std::borrow::Cow::Owned(BattleTimeline::compile(
                 &self.teams,
@@ -514,6 +527,8 @@ impl Duel {
     fn prepare(&mut self, counts: [usize; 2], tuning: &StrikeTuning) {
         self.played = true;
         self.counts = counts;
+        self.chain_battle = None;
+        self.causal_trace.clear();
         self.rounds = tier_one::simulate(&self.teams, counts, self.seed);
         self.timeline = Some(BattleTimeline::compile(
             &self.teams,
@@ -525,6 +540,32 @@ impl Duel {
         self.time = 0.0;
         self.settled = self.rounds.is_empty();
         self.wait = 0.0;
+    }
+
+    /// Play a deterministic Ability Chains battle through the native Bevy GPU timeline
+    /// with full causal annotations and replay support (`makscee/games#154`).
+    pub fn play_chains_battle(
+        &mut self,
+        teams: &[Vec<arena::chains::ChainUnit>; 2],
+        seed: u32,
+        tuning: &StrikeTuning,
+    ) -> Option<Cue> {
+        let log = arena::chains::simulate_chains(teams, seed);
+        let (render_teams, rounds, timeline, _report) =
+            arena::chains::compile_chain_timeline(teams, &log, tuning.spec(), self.config);
+        self.played = true;
+        self.seed = seed;
+        self.counts = [render_teams[0].len(), render_teams[1].len()];
+        self.teams = render_teams;
+        self.rounds = rounds;
+        self.causal_trace = log.causal_trace.clone();
+        self.chain_battle = Some((teams.clone(), log));
+        self.timeline = Some(timeline);
+        self.time = 0.0;
+        self.settled = self.rounds.is_empty();
+        self.wait = 0.0;
+        self.paused = false;
+        Some(Cue::Windup)
     }
 
     #[cfg(test)]

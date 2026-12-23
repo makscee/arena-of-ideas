@@ -1,5 +1,6 @@
 mod audio;
 mod battle_vfx;
+mod chains_ui;
 mod expression;
 mod field;
 mod keyboard;
@@ -55,6 +56,7 @@ fn main() {
         .insert_resource(duel)
         .init_resource::<Sandbox>()
         .init_resource::<run_ui::Session>()
+        .init_resource::<chains_ui::ChainsSession>()
         .init_resource::<StrikeTuning>()
         .init_resource::<AudioEngine>()
         .init_resource::<Lab>()
@@ -735,12 +737,17 @@ fn draw(
     tuning: Res<StrikeTuning>,
     window: Single<&Window>,
     lab: Res<Lab>,
-    (lineup, sandbox, session): (Res<Lineup>, Res<Sandbox>, Res<run_ui::Session>),
+    (lineup, sandbox, session, chains): (
+        Res<Lineup>,
+        Res<Sandbox>,
+        Res<run_ui::Session>,
+        Res<chains_ui::ChainsSession>,
+    ),
     mut camera: Single<&mut Transform, (With<MainCamera>, Without<Body>)>,
     mut bodies: Query<(&Body, &mut Transform, &mut Visibility)>,
 ) {
     let size = window.size();
-    if session.in_shop() || (lab.open && lab.gallery) {
+    if session.in_shop() || chains.in_shop() || (lab.open && lab.gallery) {
         camera.translation.y = 0.0;
         for (_, _, mut visibility) in &mut bodies {
             visibility.set_if_neq(Visibility::Hidden);
@@ -852,6 +859,9 @@ mod web_inspect {
         OnlineSync(String),
         OnlineOpenReplay(String),
         OnlineError(String),
+        ChainsSync(String),
+        ChainsOpenReplay(String),
+        ChainsError(String),
     }
 
     static QUEUE: Mutex<VecDeque<Cmd>> = Mutex::new(VecDeque::new());
@@ -923,6 +933,21 @@ mod web_inspect {
     }
 
     #[wasm_bindgen]
+    pub fn arena_chains_sync(json: String) {
+        QUEUE.lock().unwrap().push_back(Cmd::ChainsSync(json));
+    }
+
+    #[wasm_bindgen]
+    pub fn arena_chains_open_replay(json: String) {
+        QUEUE.lock().unwrap().push_back(Cmd::ChainsOpenReplay(json));
+    }
+
+    #[wasm_bindgen]
+    pub fn arena_chains_error(msg: String) {
+        QUEUE.lock().unwrap().push_back(Cmd::ChainsError(msg));
+    }
+
+    #[wasm_bindgen]
     pub fn arena_inspect_state() -> String {
         SNAPSHOT.lock().unwrap().clone()
     }
@@ -934,6 +959,7 @@ mod web_inspect {
         mut sandbox: ResMut<Sandbox>,
         mut audio: ResMut<AudioEngine>,
         mut session: ResMut<run_ui::Session>,
+        mut chains: ResMut<chains_ui::ChainsSession>,
         fusion_layers: Res<BattleVisualLayers>,
     ) {
         while let Some(cmd) = QUEUE.lock().unwrap().pop_front() {
@@ -989,7 +1015,39 @@ mod web_inspect {
                     session.clear_online_busy();
                     continue;
                 }
-                _ if session.active() => continue,
+                Cmd::ChainsSync(json) => {
+                    sandbox.edit = false;
+                    tuning.open = false;
+                    if let Ok(payload) = serde_json::from_str::<crate::chains_ui::ChainsSyncPayload>(&json) {
+                        chains.apply_sync(
+                            payload,
+                            &mut duel,
+                            &mut lineup,
+                            &mut tuning,
+                            &mut audio,
+                        );
+                    }
+                    continue;
+                }
+                Cmd::ChainsOpenReplay(json) => {
+                    sandbox.edit = false;
+                    tuning.open = false;
+                    if let Ok(battle) = serde_json::from_str::<arena::chains::ChainBattleRecord>(&json) {
+                        chains.open_replay(
+                            battle,
+                            &mut duel,
+                            &mut lineup,
+                            &mut tuning,
+                            &mut audio,
+                        );
+                    }
+                    continue;
+                }
+                Cmd::ChainsError(msg) => {
+                    chains.clear_busy(Some(msg));
+                    continue;
+                }
+                _ if session.active() || chains.active() => continue,
                 _ => {}
             }
             match cmd {
@@ -1089,7 +1147,10 @@ mod web_inspect {
                 | Cmd::RunScenario(_)
                 | Cmd::OnlineSync(_)
                 | Cmd::OnlineOpenReplay(_)
-                | Cmd::OnlineError(_) => unreachable!(),
+                | Cmd::OnlineError(_)
+                | Cmd::ChainsSync(_)
+                | Cmd::ChainsOpenReplay(_)
+                | Cmd::ChainsError(_) => unreachable!(),
             }
         }
         let (time, total) = duel.position(&tuning);
@@ -1113,7 +1174,9 @@ mod web_inspect {
             "beats": beats,
             "curves": curves,
             "texts": texts,
+            "causal_trace": duel.causal_trace,
             "run": session.debug_state(),
+            "chains": chains.debug_state(),
         });
         *SNAPSHOT.lock().unwrap() = state.to_string();
     }

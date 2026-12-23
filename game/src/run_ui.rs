@@ -4760,7 +4760,12 @@ pub fn arena_run_controls() -> String {
     CONTROLS.with_borrow(|items| serde_json::to_string(items).unwrap())
 }
 
-fn track_control(label: &str, response: egui::Response) -> egui::Response {
+pub(crate) fn clear_controls() {
+    #[cfg(target_arch = "wasm32")]
+    CONTROLS.with_borrow_mut(Vec::clear);
+}
+
+pub(crate) fn track_control(label: &str, response: egui::Response) -> egui::Response {
     #[cfg(target_arch = "wasm32")]
     {
         let p = response.rect.center();
