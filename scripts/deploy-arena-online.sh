@@ -55,7 +55,13 @@ if [[ -n "$TG_ENV" ]]; then
   TG_XML="    <key>ARENA_TELEGRAM_ENV</key><string>$TG_ENV</string>"
 fi
 
-ssh m1 "cat > ~/Library/LaunchAgents/${PLIST_LABEL}.plist <<'PLIST'
+ssh m1 "UID_NOW=\$(id -u)
+launchctl bootout \"gui/\$UID_NOW/${PLIST_LABEL}\" 2>/dev/null || true
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if ! /usr/sbin/lsof -nP -iTCP:${PORT} -sTCP:LISTEN >/dev/null 2>&1; then break; fi
+  sleep 0.5
+done
+cat > ~/Library/LaunchAgents/${PLIST_LABEL}.plist <<'PLIST'
 <?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\"><dict>
@@ -80,13 +86,8 @@ ${TG_XML}
   <key>StandardOutPath</key><string>${REMOTE_DIR}/data/server.log</string>
   <key>StandardErrorPath</key><string>${REMOTE_DIR}/data/server.log</string>
 </dict></plist>
-launchctl bootout gui/\$(id -u)/${PLIST_LABEL} 2>/dev/null || true
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  if ! lsof -nP -iTCP:${PORT} -sTCP:LISTEN >/dev/null 2>&1; then break; fi
-  sleep 0.5
-done
-launchctl bootstrap gui/\$(id -u) ~/Library/LaunchAgents/${PLIST_LABEL}.plist
-launchctl kickstart -k gui/\$(id -u)/${PLIST_LABEL}
+launchctl bootstrap \"gui/\$UID_NOW\" ~/Library/LaunchAgents/${PLIST_LABEL}.plist
+launchctl kickstart -k \"gui/\$UID_NOW/${PLIST_LABEL}\"
 "
 
 echo "[4/4] Verifying arena-server health endpoint on m1:$PORT..."
