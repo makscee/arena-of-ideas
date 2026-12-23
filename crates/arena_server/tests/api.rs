@@ -578,3 +578,194 @@ async fn starter_boss_rejected_force_new_requires_revision_and_authed_guest_bloc
     .await;
     assert_eq!(st, StatusCode::CONFLICT);
 }
+
+#[tokio::test]
+async fn chains_walk_api_fixture_guard_floor_rules_and_replay() {
+    // 1. Default server rejects fixture="walk" (verification-only fixture guard).
+    let state_default = test_state("", "", std::env::temp_dir(), false);
+    let app_default = build_router(state_default);
+    let (st, cookie, _) = send_json(
+        &app_default,
+        "POST",
+        "/api/auth/guest",
+        None,
+        Some(json!({ "username": "NormalUser" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let cookie = cookie.unwrap();
+
+    let (st, _, _) = send_json(
+        &app_default,
+        "POST",
+        "/api/chains/run/start",
+        Some(&cookie),
+        Some(json!({ "fixture": "walk" })),
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::BAD_REQUEST,
+        "Walk fixture must be rejected unless allow_test_fixtures is enabled"
+    );
+
+    // Normal run starts with empty team (no guaranteed triple) and no boss on floor 1.
+    let (st, _, normal_run) = send_json(
+        &app_default,
+        "POST",
+        "/api/chains/run/start",
+        Some(&cookie),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(normal_run["run"]["run"]["shop"]["is_walk_fixture"], false);
+    assert_eq!(
+        normal_run["run"]["run"]["shop"]["team"].as_array().unwrap().len(),
+        0
+    );
+    assert_eq!(normal_run["run"]["hasBoss"], false);
+
+    // 2. Test-fixture-enabled server executes the full Walk end-to-end.
+    let db = Db::open_in_memory().expect("in-memory db");
+    let state = AppState {
+        db: Arc::new(Mutex::new(db)),
+        config: Arc::new(ServerConfig {
+            allow_test_fixtures: true,
+            ..ServerConfig::default()
+        }),
+        limiter: Arc::new(RateLimiter::default()),
+    };
+    let app = build_router(state);
+    let (st, wcookie, _) = send_json(
+        &app,
+        "POST",
+        "/api/auth/guest",
+        None,
+        Some(json!({ "username": "WalkTester" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let wcookie = wcookie.unwrap();
+
+    let (st, _, started) = send_json(
+        &app,
+        "POST",
+        "/api/chains/run/start",
+        Some(&wcookie),
+        Some(json!({ "fixture": "walk" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let run_id = started["run"]["id"].as_str().unwrap().to_owned();
+    let rev1 = started["run"]["revision"].as_u64().unwrap();
+    assert_eq!(started["run"]["run"]["shop"]["is_walk_fixture"], true);
+    assert_eq!(started["run"]["hasBoss"], false);
+
+    // Floor 1 rejects Boss battle (climb-only on floors 1-2).
+    let (st, _, _) = send_json(
+        &app,
+        "POST",
+        "/api/chains/run/battle",
+        Some(&wcookie),
+        Some(json!({ "runId": run_id, "expectedRevision": rev1, "kind": "boss" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Buy third copy of Caster onto index 1 -> unlocks triple (3/3).
+    let (st, _, stacked) = send_json(
+        &app,
+        "POST",
+        "/api/chains/run/action",
+        Some(&wcookie),
+        Some(json!({
+            "runId": run_id,
+            "expectedRevision": rev1,
+            "action": { "type": "buy", "offer": 0, "stack": 1 }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let rev2 = stacked["run"]["revision"].as_u64().unwrap();
+    assert_eq!(stacked["run"]["run"]["shop"]["team"][1]["triple_ready"], true);
+
+    // Fuse Magic Missile 2 -> Plague 1 retaining Caster's body/condition (left).
+    let (st, _, fused) = send_json(
+        &app,
+        "POST",
+        "/api/chains/run/action",
+        Some(&wcookie),
+        Some(json!({
+            "runId": run_id,
+            "expectedRevision": rev2,
+            "action": {
+                "type": "fuse",
+                "left": 1,
+                "right": 2,
+                "choice": { "keep_body": "left", "chain_order": "left_then_right" }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let rev3 = fused["run"]["revision"].as_u64().unwrap();
+    assert_eq!(fused["run"]["run"]["shop"]["team"].as_array().unwrap().len(), 2);
+
+    // Battle on Floor 1: Magic Missile 2 lethal hit -> Plague infects on impact -> raises Skeleton!
+    let (st, _, fought) = send_json(
+        &app,
+        "POST",
+        "/api/chains/run/battle",
+        Some(&wcookie),
+        Some(json!({ "runId": run_id, "expectedRevision": rev3, "kind": "climb" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let rev4 = fought["run"]["revision"].as_u64().unwrap();
+    let battle = &fought["run"]["pendingBattle"];
+    let battle_id = battle["id"].as_str().unwrap().to_owned();
+    assert_eq!(battle["outcome"], "win");
+    assert_ne!(battle["rightName"], "Ghost");
+    let trace = battle["causalTrace"].as_array().unwrap();
+    assert!(
+        trace.iter().any(|e| e["ability"] == "MagicMissile" && e["lethal_contact"] == true),
+        "expected lethal MagicMissile in trace: {trace:?}"
+    );
+    assert!(
+        trace.iter().any(|e| e["raised_skeleton"].is_array()),
+        "expected friendly Skeleton raised in trace: {trace:?}"
+    );
+
+    // Settle -> reaches Floor 2 shop with lastFight.battleId persisted.
+    let (st, _, settled) = send_json(
+        &app,
+        "POST",
+        "/api/chains/run/settle",
+        Some(&wcookie),
+        Some(json!({ "runId": run_id, "expectedRevision": rev4, "battleId": battle_id })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(settled["run"]["run"]["shop"]["floor"], 2);
+    assert_eq!(settled["run"]["lastFight"]["battleId"], battle_id);
+
+    // Reload (/api/chains/me) recovers Floor 2 + lastFight, and /api/chains/battles/{id} replays identical fight!
+    let (st, _, me) = send_json(&app, "GET", "/api/chains/me", Some(&wcookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(me["activeRun"]["run"]["shop"]["floor"], 2);
+    assert_eq!(me["activeRun"]["lastFight"]["battleId"], battle_id);
+
+    let (st, _, replay) = send_json(
+        &app,
+        "GET",
+        &format!("/api/chains/battles/{battle_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(replay["id"], battle_id);
+    assert_eq!(replay["outcome"], "win");
+    assert_eq!(replay["causalTrace"], battle["causalTrace"]);
+}

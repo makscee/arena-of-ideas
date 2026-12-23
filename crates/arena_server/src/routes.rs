@@ -6,6 +6,7 @@ use crate::{
     telegram::DEFAULT_BOT_USERNAME,
 };
 use arena_core::{
+    chains::{shop::ChainShopAction, tower::ChainFight},
     run::{Fight, ResultKind},
     shop::ShopAction,
 };
@@ -36,6 +37,7 @@ pub struct ServerConfig {
     pub telegram_bot: String,
     pub telegram_enabled: bool,
     pub cookie_secure: bool,
+    pub allow_test_fixtures: bool,
     pub guest_limit_per_hour: usize,
     pub telegram_limit_per_hour: usize,
 }
@@ -71,6 +73,7 @@ impl Default for ServerConfig {
             telegram_bot: DEFAULT_BOT_USERNAME.into(),
             telegram_enabled: false,
             cookie_secure: false,
+            allow_test_fixtures: false,
             guest_limit_per_hour: 40,
             telegram_limit_per_hour: 25,
         }
@@ -271,7 +274,13 @@ pub fn build_router(state: AppState) -> Router {
         .route("/run/action", post(post_run_action))
         .route("/run/battle", post(post_run_battle))
         .route("/run/settle", post(post_run_settle))
-        .route("/battles/{id}", get(get_battle));
+        .route("/battles/{id}", get(get_battle))
+        .route("/chains/me", get(get_chains_me))
+        .route("/chains/run/start", post(post_chains_run_start))
+        .route("/chains/run/action", post(post_chains_run_action))
+        .route("/chains/run/battle", post(post_chains_run_battle))
+        .route("/chains/run/settle", post(post_chains_run_settle))
+        .route("/chains/battles/{id}", get(get_chains_battle));
 
     let base_prefix = state.config.normalized_base();
 
@@ -280,6 +289,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/", get(serve_index))
         .route("/index.html", get(serve_index))
         .route("/b/{id}", get(serve_battle_page))
+        .route("/c/{id}", get(serve_chains_battle_page))
         .nest_service(
             "/assets",
             tower::ServiceBuilder::new()
@@ -865,4 +875,244 @@ fn inject_battle_og(
         return out;
     }
     html.replacen("</head>", &format!("{tags}\n</head>"), 1)
+}
+
+// --- Ability Chains API endpoints (`makscee/games#154`, `#161`) ---
+
+async fn get_chains_me(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let player = match resolve_authed(&state, &headers).await {
+        Ok(p) => p,
+        Err(e) => return err_response(e),
+    };
+    let db = state.db.lock().await;
+    let tower = match db.chain_tower_summary() {
+        Ok(t) => t,
+        Err(e) => return err_response(e),
+    };
+    let active_run = match player {
+        Some(ref p) => match db.get_active_chain_run(&p.id) {
+            Ok(r) => r,
+            Err(e) => return err_response(e),
+        },
+        None => None,
+    };
+    Json(serde_json::json!({
+        "player": player,
+        "activeRun": active_run,
+        "tower": tower,
+        "allowTestFixtures": state.config.allow_test_fixtures,
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct ChainsStartRunRequest {
+    #[serde(default)]
+    force_new: bool,
+    #[serde(default)]
+    fixture: Option<String>,
+}
+
+async fn post_chains_run_start(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ChainsStartRunRequest>,
+) -> Response {
+    if let Err(r) = check_json_csrf(&headers) {
+        return r;
+    }
+    let player = match require_authed(&state, &headers).await {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    let walk_fixture = match body.fixture.as_deref() {
+        None | Some("") => false,
+        Some("walk") => {
+            if !state.config.allow_test_fixtures {
+                return err_response(DbError::BadRequest(
+                    "Verification fixtures are disabled on this server.".into(),
+                ));
+            }
+            true
+        }
+        Some(other) => {
+            return err_response(DbError::BadRequest(format!(
+                "Unknown verification fixture: {other}"
+            )));
+        }
+    };
+    let mut db = state.db.lock().await;
+    match db.start_or_resume_chain_run(&player.id, body.force_new, walk_fixture, now_unix()) {
+        Ok(run) => match db.chain_tower_summary() {
+            Ok(tower) => Json(serde_json::json!({ "run": run, "tower": tower })).into_response(),
+            Err(e) => err_response(e),
+        },
+        Err(e) => err_response(e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChainsActionRequest {
+    run_id: String,
+    expected_revision: u64,
+    action: ChainShopAction,
+}
+
+async fn post_chains_run_action(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ChainsActionRequest>,
+) -> Response {
+    if let Err(r) = check_json_csrf(&headers) {
+        return r;
+    }
+    let player = match require_authed(&state, &headers).await {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    let mut db = state.db.lock().await;
+    match db.apply_chain_shop_action(
+        &player.id,
+        &body.run_id,
+        body.expected_revision,
+        body.action,
+        now_unix(),
+    ) {
+        Ok(run) => Json(serde_json::json!({ "run": run })).into_response(),
+        Err(e) => err_response(e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChainsBattleRequest {
+    run_id: String,
+    expected_revision: u64,
+    kind: ChainFight,
+}
+
+async fn post_chains_run_battle(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ChainsBattleRequest>,
+) -> Response {
+    if let Err(r) = check_json_csrf(&headers) {
+        return r;
+    }
+    let player = match require_authed(&state, &headers).await {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    let mut db = state.db.lock().await;
+    match db.submit_chain_battle(
+        &player,
+        &body.run_id,
+        body.expected_revision,
+        body.kind,
+        now_unix(),
+    ) {
+        Ok((run, tower)) => {
+            Json(serde_json::json!({ "run": run, "tower": tower })).into_response()
+        }
+        Err(e) => err_response(e),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChainsSettleRequest {
+    run_id: String,
+    expected_revision: u64,
+    battle_id: String,
+}
+
+async fn post_chains_run_settle(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ChainsSettleRequest>,
+) -> Response {
+    if let Err(r) = check_json_csrf(&headers) {
+        return r;
+    }
+    let player = match require_authed(&state, &headers).await {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    let mut db = state.db.lock().await;
+    match db.settle_chain_battle(
+        &player,
+        &body.run_id,
+        body.expected_revision,
+        &body.battle_id,
+        now_unix(),
+    ) {
+        Ok((run, tower)) => {
+            Json(serde_json::json!({ "run": run, "tower": tower })).into_response()
+        }
+        Err(e) => err_response(e),
+    }
+}
+
+async fn get_chains_battle(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let db = state.db.lock().await;
+    match db.get_chain_battle(&id) {
+        Ok(Some(battle)) => Json(battle).into_response(),
+        Ok(None) => err_response(DbError::NotFound("Battle replay not found.".into())),
+        Err(e) => err_response(e),
+    }
+}
+
+async fn serve_chains_battle_page(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let html = match read_index_html(&state.config) {
+        Ok(h) => h,
+        Err(r) => return r,
+    };
+    let battle = {
+        let db = state.db.lock().await;
+        db.get_chain_battle(&id).ok().flatten()
+    };
+    let patched = match battle {
+        Some(ref b) => {
+            let title = escape_html_attr(&format!(
+                "Arena of Ideas · {} vs {} (Floor {} Ability Chains)",
+                b.left_name, b.right_name, b.floor
+            ));
+            let desc = escape_html_attr(&format!(
+                "Ability Chains battle replay ({} turns, {} causal events).",
+                b.turns,
+                b.causal_trace.len()
+            ));
+            let tags = format!(
+                "<title>{title}</title>\n\
+                 <meta property=\"og:title\" content=\"{title}\">\n\
+                 <meta property=\"og:description\" content=\"{desc}\">"
+            );
+            if let Some(start) = html.find("<!-- ARENA_OG_START -->")
+                && let Some(end) = html.find("<!-- ARENA_OG_END -->")
+            {
+                let mut out = String::with_capacity(html.len() + tags.len());
+                out.push_str(&html[..start]);
+                out.push_str(&tags);
+                out.push_str(&html[end + "<!-- ARENA_OG_END -->".len()..]);
+                out
+            } else {
+                html.replacen("</head>", &format!("{tags}\n</head>"), 1)
+            }
+        }
+        None => html,
+    };
+    let mut resp = Html(patched).into_response();
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache, must-revalidate"),
+    );
+    resp
 }
