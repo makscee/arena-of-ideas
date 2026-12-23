@@ -4,13 +4,16 @@ use crate::{
     audio::AudioEngine,
     field::Lineup,
     lab::{self, Lab, gallery::VisibleTile},
+    online::{self, OnlineBattle, OnlineContext},
     playback::{Duel, StrikeTuning},
     unit_visual::{fused_tier, mix_color, tier_color32, tier_roman, tier_text_color, with_alpha},
 };
+#[cfg(target_arch = "wasm32")]
+use crate::online::OnlineSyncPayload;
 use arena::{
     fusion::{FusedUnit, FusionChoice},
     run::{Fight, ResultKind, Run, Tower},
-    shop::{PLAYTEST, Shop, matches},
+    shop::{PLAYTEST, Shop, ShopAction as NetShopAction, matches},
     tier_one::{Effect, HeroPool},
 };
 use bevy::prelude::{Resource, Vec2};
@@ -430,6 +433,7 @@ pub struct Session {
     team_scroll_init: u8,
     last_shop_content_h: f32,
     last_shop_viewport_h: f32,
+    online: Option<OnlineContext>,
 }
 
 impl Default for Session {
@@ -452,6 +456,7 @@ impl Default for Session {
             team_scroll_init: 0,
             last_shop_content_h: 0.0,
             last_shop_viewport_h: 0.0,
+            online: None,
         }
     }
 }
@@ -462,11 +467,181 @@ impl Session {
     }
 
     pub fn in_shop(&self) -> bool {
-        self.active() && self.run.as_ref().is_some_and(|r| r.fight().is_none())
+        if !self.active() {
+            return false;
+        }
+        if let Some(ref online) = self.online
+            && (online.replay_battle.is_some() || online.pending_battle.is_some())
+        {
+            return false;
+        }
+        self.run.as_ref().is_some_and(|r| r.fight().is_none())
     }
 
     pub fn active_fight(&self) -> Option<Fight> {
-        self.active().then(|| self.run.as_ref()?.fight()).flatten()
+        if !self.active() {
+            return None;
+        }
+        if let Some(ref online) = self.online {
+            if let Some(ref b) = online.replay_battle {
+                return Some(b.fight_kind);
+            }
+            if let Some(ref b) = online.pending_battle {
+                return Some(b.fight_kind);
+            }
+        }
+        self.run.as_ref()?.fight()
+    }
+
+    fn is_online(&self) -> bool {
+        self.online.is_some()
+    }
+
+    fn crown_units(&self) -> &[arena::duel::Unit] {
+        if let Some(ref online) = self.online
+            && let Some(ref tower) = online.tower
+        {
+            return &tower.crown.team;
+        }
+        self.tower.crown()
+    }
+
+    fn tower_height(&self) -> u32 {
+        if let Some(ref online) = self.online
+            && let Some(ref tower) = online.tower
+        {
+            return tower.height;
+        }
+        self.tower.height()
+    }
+
+    fn current_has_boss(&self) -> bool {
+        if let Some(ref online) = self.online {
+            return online.has_boss;
+        }
+        self.run
+            .as_ref()
+            .is_some_and(|r| self.tower.has_boss(r.shop.floor))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn clear_online_busy(&mut self) {
+        if let Some(ref mut online) = self.online {
+            online.busy = false;
+            online.pending_inspect_team = None;
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn apply_online_sync(
+        &mut self,
+        payload: OnlineSyncPayload,
+        duel: &mut Duel,
+        lineup: &mut Lineup,
+        tuning: &mut StrikeTuning,
+        audio: &mut AudioEngine,
+    ) {
+        if !self.active() {
+            self.enter(duel, lineup, tuning);
+        }
+        let ctx = self.online.get_or_insert_with(OnlineContext::default);
+        let prev_pending_id = ctx.pending_battle.as_ref().map(|b| b.id.clone());
+        let was_replay = ctx.replay_battle.is_some();
+        let pending_inspect = ctx.pending_inspect_team.take();
+        ctx.busy = false;
+        ctx.replay_battle = None;
+        ctx.dev_mode = payload.dev_mode;
+        if payload.player.is_some() {
+            ctx.player = payload.player;
+        }
+        if payload.tower.is_some() {
+            ctx.tower = payload.tower;
+        }
+        if let Some(snap) = payload.run {
+            let team_len = snap.run.shop.team.len();
+            if let Some(idx) = pending_inspect
+                && matches!(self.selection, Selection::Inspect(InspectTarget::Team(_)))
+                && idx < team_len
+            {
+                self.selection = Selection::Inspect(InspectTarget::Team(idx));
+            }
+            ctx.has_boss = snap.has_boss;
+            if let Some(ref lf) = snap.last_fight {
+                self.last = Some((lf.kind, lf.outcome, lf.floor));
+                ctx.last_battle_id = Some(lf.battle_id.clone());
+                ctx.last_opponent = Some(lf.opponent_name.clone());
+            } else {
+                self.last = None;
+                ctx.last_battle_id = None;
+                ctx.last_opponent = None;
+            }
+            let new_pending = snap.pending_battle.clone();
+            ctx.pending_battle = snap.pending_battle;
+            self.run = Some(snap.run);
+
+            if let Some(battle) = new_pending {
+                if prev_pending_id.as_deref() != Some(battle.id.as_str()) || was_replay {
+                    self.selection = Selection::None;
+                    self.drag = None;
+                    self.hover = None;
+                    let teams = [battle.left_team, battle.right_team];
+                    lineup.0 = teams.each_ref().map(Vec::len);
+                    duel.teams = teams;
+                    duel.seed = battle.seed;
+                    audio.stop_all();
+                    audio.play(
+                        crate::audio::Cue::BattleStart,
+                        tuning.weight,
+                        tuning.muted,
+                        tuning.volume,
+                    );
+                    if let Some(cue) = duel.replay_with_tuning(lineup.0, tuning) {
+                        audio.play(cue, tuning.weight, tuning.muted, tuning.volume);
+                    }
+                }
+            } else if prev_pending_id.is_some() || was_replay {
+                self.selection = Selection::None;
+                self.drag = None;
+                self.hover = None;
+                audio.stop_all();
+                duel.reset_preview();
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn open_online_replay(
+        &mut self,
+        battle: OnlineBattle,
+        duel: &mut Duel,
+        lineup: &mut Lineup,
+        tuning: &mut StrikeTuning,
+        audio: &mut AudioEngine,
+    ) {
+        if !self.active() {
+            self.enter(duel, lineup, tuning);
+        }
+        let ctx = self.online.get_or_insert_with(OnlineContext::default);
+        ctx.busy = false;
+        let teams = [battle.left_team.clone(), battle.right_team.clone()];
+        let seed = battle.seed;
+        ctx.replay_battle = Some(battle);
+        self.selection = Selection::None;
+        self.drag = None;
+        self.hover = None;
+        lineup.0 = teams.each_ref().map(Vec::len);
+        duel.teams = teams;
+        duel.seed = seed;
+        audio.stop_all();
+        audio.play(
+            crate::audio::Cue::BattleStart,
+            tuning.weight,
+            tuning.muted,
+            tuning.volume,
+        );
+        if let Some(cue) = duel.replay_with_tuning(lineup.0, tuning) {
+            audio.play(cue, tuning.weight, tuning.muted, tuning.volume);
+        }
     }
 
     pub fn enter(&mut self, duel: &mut Duel, lineup: &mut Lineup, tuning: &mut StrikeTuning) {
@@ -768,13 +943,135 @@ impl Session {
         #[cfg(target_arch = "wasm32")]
         CONTROLS.with_borrow_mut(Vec::clear);
         sync_shop_fonts(ctx);
+
+        // Standalone shareable battle replay viewer (/b/<id> or Crown activity Watch)
+        if let Some(replay) = self
+            .online
+            .as_ref()
+            .and_then(|o| o.replay_battle.clone())
+        {
+            lab.gallery_state.visible_tiles.clear();
+            let has_run = self.run.is_some()
+                && self
+                    .online
+                    .as_ref()
+                    .and_then(|o| o.player.as_ref())
+                    .is_some();
+            if let Some(result) = d.result() {
+                match replay_end_panel(ctx, &replay, result, &d.title(t), has_run) {
+                    Some(ReplayEndAction::Replay) => {
+                        audio.stop_for_replay();
+                        d.seek(0., t, lineup.0);
+                        d.paused = false;
+                        audio.play(crate::audio::Cue::BattleStart, t.weight, t.muted, t.volume);
+                        audio.play(crate::audio::Cue::Windup, t.weight, t.muted, t.volume);
+                    }
+                    Some(ReplayEndAction::Share) => {
+                        online::emit_copy_replay(&replay.id);
+                        audio.play(crate::audio::Cue::Click, t.weight, t.muted, t.volume);
+                    }
+                    Some(ReplayEndAction::Exit) => {
+                        if let Some(ref mut o) = self.online {
+                            o.replay_battle = None;
+                        }
+                        audio.stop_all();
+                        audio.play(crate::audio::Cue::Click, t.weight, t.muted, t.volume);
+                        d.reset_preview();
+                        online::emit_exit_replay();
+                        return true;
+                    }
+                    None => {}
+                }
+                return false;
+            }
+            let key = |k| ctx.input(|i| i.modifiers.is_none() && i.key_pressed(k));
+            let kind_lbl = match replay.fight_kind {
+                Fight::Climb => "Climb",
+                Fight::Boss => "Boss",
+                Fight::Champion => "Final",
+            };
+            egui::Area::new("replay_battle".into())
+                .anchor(Align2::CENTER_TOP, [0., 10.])
+                .show(ctx, |ui| {
+                    ui.spacing_mut().interact_size.y = 34.;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.strong(format!(
+                            "Replay · F{} {} · {} vs {}",
+                            replay.floor, kind_lbl, replay.left_name, replay.right_name
+                        ));
+                        let pause = if d.paused { "Resume" } else { "Pause" };
+                        if track_control(pause, ui.button(pause)).clicked() || key(egui::Key::P) {
+                            d.paused = !d.paused;
+                            audio.stop_all();
+                            audio.play(crate::audio::Cue::Click, t.weight, t.muted, t.volume);
+                        }
+                        if ui.button(format!("{}×", d.speed)).clicked() {
+                            let speeds = crate::sandbox::SPEEDS;
+                            let i = speeds.iter().position(|v| *v == d.speed).unwrap_or(0);
+                            d.speed = speeds[(i + 1) % speeds.len()];
+                            audio.play(crate::audio::Cue::Click, t.weight, t.muted, t.volume);
+                        }
+                        if ui.button("Copy link").clicked() {
+                            online::emit_copy_replay(&replay.id);
+                            audio.play(crate::audio::Cue::Click, t.weight, t.muted, t.volume);
+                        }
+                        let exit_lbl = if has_run { "Back to Run" } else { "Play Arena" };
+                        if ui.button(exit_lbl).clicked() || key(egui::Key::Escape) {
+                            if let Some(ref mut o) = self.online {
+                                o.replay_battle = None;
+                            }
+                            audio.stop_all();
+                            audio.play(crate::audio::Cue::Click, t.weight, t.muted, t.volume);
+                            d.reset_preview();
+                            online::emit_exit_replay();
+                        }
+                    });
+                    if d.paused {
+                        ui.horizontal(|ui| {
+                            if ui.button("Previous beat").clicked() || key(egui::Key::OpenBracket) {
+                                d.step_beat(false, t, lineup.0);
+                                audio.play(crate::audio::Cue::MoveLeft, t.weight, t.muted, t.volume);
+                            }
+                            if track_control("Next beat", ui.button("Next beat")).clicked()
+                                || key(egui::Key::CloseBracket)
+                            {
+                                d.step_beat(true, t, lineup.0);
+                                audio.play(crate::audio::Cue::MoveRight, t.weight, t.muted, t.volume);
+                            }
+                        });
+                        if let Some(beat) = d.current_beat(t) {
+                            ui.label(beat.label);
+                        }
+                    }
+                });
+            return false;
+        }
+
+        let is_online = self.is_online();
+        let online_busy = self.online.as_ref().is_some_and(|o| o.busy);
+        let pending_battle = self
+            .online
+            .as_ref()
+            .and_then(|o| o.pending_battle.clone());
+        let crown_len = self.crown_units().len();
+
         let r = self.run.as_mut().unwrap();
         let floor = r.shop.floor;
         if let Some(kind) = r.fight() {
             lab.gallery_state.visible_tiles.clear();
             if let Some(result) = d.result() {
-                match end_panel(ctx, r, kind, result, &d.title(t)) {
+                let battle_id = pending_battle.as_ref().map(|b| b.id.as_str());
+                let opp_name = pending_battle.as_ref().map(|b| b.right_name.as_str());
+                match end_panel(ctx, r, kind, result, &d.title(t), battle_id, opp_name, online_busy) {
                     Some(EndAction::Finish) => {
+                        if is_online {
+                            if let Some(ref mut o) = self.online {
+                                o.busy = true;
+                            }
+                            online::emit_settle();
+                            audio.play(crate::audio::Cue::Click, t.weight, t.muted, t.volume);
+                            return false;
+                        }
                         r.settle(&mut self.tower, result);
                         self.last = Some((kind, result, floor));
                         self.selection = Selection::None;
@@ -792,6 +1089,12 @@ impl Session {
                         audio.play(crate::audio::Cue::BattleStart, t.weight, t.muted, t.volume);
                         audio.play(crate::audio::Cue::Windup, t.weight, t.muted, t.volume);
                     }
+                    Some(EndAction::Share) => {
+                        if let Some(bid) = battle_id {
+                            online::emit_copy_replay(bid);
+                            audio.play(crate::audio::Cue::Click, t.weight, t.muted, t.volume);
+                        }
+                    }
                     None => {}
                 }
                 return false;
@@ -803,12 +1106,22 @@ impl Session {
                 &Lineup(counts),
             );
             let side = if field.is_stacked() { "top" } else { "left" };
+            let battle_header = if let Some(ref b) = pending_battle {
+                let tag = match b.fight_kind {
+                    Fight::Climb => "",
+                    Fight::Boss => " Boss",
+                    Fight::Champion => " Final",
+                };
+                format!("F{floor}{tag} · {} vs {} ({side})", b.left_name, b.right_name)
+            } else {
+                format!("F{floor} · You on {side}")
+            };
             egui::Area::new("run_battle".into())
                 .anchor(Align2::CENTER_TOP, [0., 10.])
                 .show(ctx, |ui| {
                     ui.spacing_mut().interact_size.y = 34.;
-                    ui.horizontal(|ui| {
-                        ui.strong(format!("F{floor} · You on {side}"));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.strong(&battle_header);
                         let pause = if d.paused { "Resume" } else { "Pause" };
                         if track_control(pause, ui.button(pause))
                             .on_hover_text("P · Pause or resume")
@@ -911,7 +1224,7 @@ impl Session {
             Selection::Inspect(InspectTarget::Team(i)) if i >= r.shop.team.len() => {
                 self.selection = Selection::None;
             }
-            Selection::Inspect(InspectTarget::Crown(i)) if i >= self.tower.crown().len() => {
+            Selection::Inspect(InspectTarget::Crown(i)) if i >= crown_len => {
                 self.selection = Selection::Crown;
             }
             _ => {}
@@ -1047,13 +1360,30 @@ impl Session {
                                         .show(ui, |ui| {
                                             ui.set_width((content_w - layout.pad * 2.0).max(200.0));
                                             let over = self.run.as_ref().unwrap().over();
-                                            let interactive = !modal_open;
+                                            let interactive = !modal_open && !online_busy;
                                             let avail_w = ui.available_width();
-                                            let height = self.tower.height();
-                                            let has_boss = self
-                                                .tower
-                                                .has_boss(self.run.as_ref().unwrap().shop.floor);
+                                            let height = self.tower_height();
+                                            let has_boss = self.current_has_boss();
                                             let seeded_tower = self.seeded_tower;
+                                            let online_rail = self.online.as_ref().map(|o| {
+                                                let uname = o
+                                                    .player
+                                                    .as_ref()
+                                                    .map(|p| p.username.as_str())
+                                                    .unwrap_or("Guest");
+                                                let tg = o
+                                                    .player
+                                                    .as_ref()
+                                                    .is_some_and(|p| p.telegram_linked);
+                                                (
+                                                    uname.to_owned(),
+                                                    tg,
+                                                    o.dev_mode,
+                                                    o.busy,
+                                                    o.last_battle_id.clone(),
+                                                    o.last_opponent.clone(),
+                                                )
+                                            });
 
                                             if layout.phone {
                                                 {
@@ -1067,6 +1397,9 @@ impl Session {
                                                         has_boss,
                                                         self.last,
                                                         interactive,
+                                                        online_rail.as_ref().map(|(u, tg, dev, busy, _, _)| {
+                                                            (u.as_str(), *tg, *dev, *busy)
+                                                        }),
                                                         &mut sfx_queue,
                                                     );
                                                 }
@@ -1142,6 +1475,16 @@ impl Session {
                                                                         interactive,
                                                                         muted_now,
                                                                         music_muted_now,
+                                                                        online_rail.as_ref().map(|(u, tg, dev, busy, bid, opp)| {
+                                                                            OnlineRailInfo {
+                                                                                username: u.as_str(),
+                                                                                tg_linked: *tg,
+                                                                                dev_mode: *dev,
+                                                                                busy: *busy,
+                                                                                last_battle_id: bid.as_deref(),
+                                                                                last_opponent: opp.as_deref(),
+                                                                            }
+                                                                        }),
                                                                         &mut sfx_queue,
                                                                     );
                                                                 });
@@ -1205,7 +1548,17 @@ impl Session {
                             && to < r.shop.team.len()
                             && drag.from < r.shop.team.len()
                         {
-                            r.shop.reorder(drag.from, to);
+                            if is_online {
+                                if let Some(ref mut o) = self.online {
+                                    o.busy = true;
+                                }
+                                online::emit_shop_action(&NetShopAction::Reorder {
+                                    from: drag.from,
+                                    to,
+                                });
+                            } else {
+                                r.shop.reorder(drag.from, to);
+                            }
                             sfx_queue.push(if to > drag.from {
                                 crate::audio::Cue::MoveLeft
                             } else {
@@ -1364,7 +1717,13 @@ impl Session {
             audio.sync_music(t.muted, t.music_muted, t.volume, t.music_volume, false);
         }
 
-        if action.exit {
+        if action.open_account {
+            online::emit_open_account();
+            sfx_queue.push(crate::audio::Cue::Click);
+        } else if let Some(ref bid) = action.copy_replay {
+            online::emit_copy_replay(bid);
+            sfx_queue.push(crate::audio::Cue::Click);
+        } else if action.exit {
             #[cfg(target_arch = "wasm32")]
             CONTROLS.with_borrow_mut(Vec::clear);
             let (old, counts, looping) = self.saved.take().unwrap();
@@ -1380,20 +1739,44 @@ impl Session {
             self.switch_tower(!self.seeded_tower);
             sfx_queue.push(crate::audio::Cue::StartRun);
         } else if action.restart {
-            self.restart();
+            if is_online {
+                if let Some(ref mut o) = self.online {
+                    o.busy = true;
+                }
+                online::emit_new_run();
+            } else {
+                self.restart();
+            }
             sfx_queue.push(crate::audio::Cue::StartRun);
-        } else if let Some(boss) = action.submit
-            && let Some((teams, seed)) = self.run.as_mut().unwrap().submit(&mut self.tower, boss)
-        {
-            tiles.clear();
-            self.drag = None;
-            self.hover = None;
-            lineup.0 = teams.each_ref().map(Vec::len);
-            d.teams = teams;
-            d.seed = seed;
-            sfx_queue.push(crate::audio::Cue::BattleStart);
-            if let Some(cue) = d.replay_with_tuning(lineup.0, t) {
-                sfx_queue.push(cue);
+        } else if let Some(boss) = action.submit {
+            if is_online {
+                let floor_now = self.run.as_ref().unwrap().shop.floor;
+                let height_now = self.tower_height();
+                let kind = if floor_now == height_now {
+                    Fight::Champion
+                } else if boss {
+                    Fight::Boss
+                } else {
+                    Fight::Climb
+                };
+                if let Some(ref mut o) = self.online {
+                    o.busy = true;
+                }
+                online::emit_battle(kind);
+                sfx_queue.push(crate::audio::Cue::Click);
+            } else if let Some((teams, seed)) =
+                self.run.as_mut().unwrap().submit(&mut self.tower, boss)
+            {
+                tiles.clear();
+                self.drag = None;
+                self.hover = None;
+                lineup.0 = teams.each_ref().map(Vec::len);
+                d.teams = teams;
+                d.seed = seed;
+                sfx_queue.push(crate::audio::Cue::BattleStart);
+                if let Some(cue) = d.replay_with_tuning(lineup.0, t) {
+                    sfx_queue.push(cue);
+                }
             }
         }
         for cue in sfx_queue {
@@ -1407,7 +1790,13 @@ impl Session {
         match target {
             InspectTarget::Offer(i) => r.shop.offers.get(i)?.as_ref().map(|o| o.hero.to_fused()),
             InspectTarget::Team(i) => r.shop.team.get(i).cloned(),
-            InspectTarget::Crown(i) => self.tower.crown().get(i)?.hero.clone(),
+            InspectTarget::Crown(i) => self.crown_units().get(i).and_then(|u| {
+                u.hero.clone().map(|mut h| {
+                    h.pwr = u.stats.power;
+                    h.hp = u.stats.health;
+                    h
+                })
+            }),
         }
     }
 
@@ -1516,7 +1905,14 @@ impl Session {
                     let enabled = interactive && self.selection == Selection::None
                         && shop.can_reroll();
                     if shop_btn(ui, BtnStyle::Default, enabled, center_w, 34.0, job).clicked() {
-                        shop.reroll();
+                        if self.online.is_some() {
+                            if let Some(ref mut o) = self.online {
+                                o.busy = true;
+                            }
+                            online::emit_shop_action(&NetShopAction::Reroll);
+                        } else {
+                            shop.reroll();
+                        }
                         sfx.push(crate::audio::Cue::Reroll);
                     }
                 },
@@ -1829,20 +2225,42 @@ impl Session {
             });
         });
 
+        let is_online = self.online.is_some();
         if let Some(i) = buy_idx {
-            if shop.buy(i, None) {
+            if is_online {
+                if let Some(ref mut o) = self.online {
+                    o.busy = true;
+                }
+                online::emit_shop_action(&NetShopAction::Buy {
+                    offer: i,
+                    stack: None,
+                });
+                sfx.push(crate::audio::Cue::Coin);
+            } else if shop.buy(i, None) {
                 sfx.push(crate::audio::Cue::Coin);
             }
         } else if let Some(i) = freeze_idx {
             let was_frozen = shop.offers.get(i).and_then(|o| o.as_ref()).is_some_and(|o| o.frozen);
-            shop.freeze(i);
-            let now_frozen = shop.offers.get(i).and_then(|o| o.as_ref()).is_some_and(|o| o.frozen);
-            if now_frozen != was_frozen {
-                sfx.push(if now_frozen {
+            if is_online {
+                if let Some(ref mut o) = self.online {
+                    o.busy = true;
+                }
+                online::emit_shop_action(&NetShopAction::Freeze { offer: i });
+                sfx.push(if !was_frozen {
                     crate::audio::Cue::Freeze
                 } else {
                     crate::audio::Cue::Unfreeze
                 });
+            } else {
+                shop.freeze(i);
+                let now_frozen = shop.offers.get(i).and_then(|o| o.as_ref()).is_some_and(|o| o.frozen);
+                if now_frozen != was_frozen {
+                    sfx.push(if now_frozen {
+                        crate::audio::Cue::Freeze
+                    } else {
+                        crate::audio::Cue::Unfreeze
+                    });
+                }
             }
         } else if let Some(i) = stack_offer_idx {
             if let Some(Some(offer)) = shop.offers.get(i) {
@@ -1855,7 +2273,16 @@ impl Session {
                 if recipients.len() == 1 {
                     let target = recipients[0];
                     let lvl_before = shop.team[target].lvl;
-                    if shop.buy(i, Some(target)) {
+                    if is_online {
+                        if let Some(ref mut o) = self.online {
+                            o.busy = true;
+                        }
+                        online::emit_shop_action(&NetShopAction::Buy {
+                            offer: i,
+                            stack: Some(target),
+                        });
+                        sfx.push(crate::audio::Cue::Merge);
+                    } else if shop.buy(i, Some(target)) {
                         let leveled = shop.team.get(target).is_some_and(|u| u.lvl > lvl_before);
                         sfx.push(if leveled {
                             crate::audio::Cue::LevelUp
@@ -2293,28 +2720,52 @@ impl Session {
             });
         });
 
+        let is_online = self.online.is_some();
         if let Some(i) = sell_idx {
-            let before = shop.team.len();
-            shop.sell(i);
-            if shop.team.len() < before {
+            if is_online {
+                if let Some(ref mut o) = self.online {
+                    o.busy = true;
+                }
+                online::emit_shop_action(&NetShopAction::Sell { unit: i });
                 sfx.push(crate::audio::Cue::Sell);
+            } else {
+                let before = shop.team.len();
+                shop.sell(i);
+                if shop.team.len() < before {
+                    sfx.push(crate::audio::Cue::Sell);
+                }
             }
         }
         if let Some((from_offer, j, i)) = stack_action {
-            let lvl_before = shop.team.get(i).map_or(0, |u| u.lvl);
-            let ok = if from_offer {
-                shop.buy(j, Some(i))
-            } else {
-                shop.stack(j, i)
-            };
-            if ok {
-                let target_idx = if !from_offer && j < i { i - 1 } else { i };
-                let leveled = shop.team.get(target_idx).is_some_and(|u| u.lvl > lvl_before);
-                sfx.push(if leveled {
-                    crate::audio::Cue::LevelUp
+            if is_online {
+                if let Some(ref mut o) = self.online {
+                    o.busy = true;
+                }
+                if from_offer {
+                    online::emit_shop_action(&NetShopAction::Buy {
+                        offer: j,
+                        stack: Some(i),
+                    });
                 } else {
-                    crate::audio::Cue::Merge
-                });
+                    online::emit_shop_action(&NetShopAction::StackTeam { from: j, to: i });
+                }
+                sfx.push(crate::audio::Cue::Merge);
+            } else {
+                let lvl_before = shop.team.get(i).map_or(0, |u| u.lvl);
+                let ok = if from_offer {
+                    shop.buy(j, Some(i))
+                } else {
+                    shop.stack(j, i)
+                };
+                if ok {
+                    let target_idx = if !from_offer && j < i { i - 1 } else { i };
+                    let leveled = shop.team.get(target_idx).is_some_and(|u| u.lvl > lvl_before);
+                    sfx.push(if leveled {
+                        crate::audio::Cue::LevelUp
+                    } else {
+                        crate::audio::Cue::Merge
+                    });
+                }
             }
             self.selection = Selection::None;
         }
@@ -2468,6 +2919,7 @@ impl Session {
                                         && !over
                                         && team_len > 1
                                     {
+                                        let reorder_ready = !self.online.as_ref().is_some_and(|o| o.busy);
                                         ui.add_space(12.0);
                                         let btn_w = ((inner_w - 7.0) * 0.5).max(80.0);
                                         ui.horizontal(|ui| {
@@ -2477,7 +2929,7 @@ impl Session {
                                             if shop_btn(
                                                 ui,
                                                 BtnStyle::Default,
-                                                i + 1 < team_len,
+                                                reorder_ready && i + 1 < team_len,
                                                 btn_w,
                                                 34.0,
                                                 back_job,
@@ -2491,7 +2943,7 @@ impl Session {
                                             if shop_btn(
                                                 ui,
                                                 BtnStyle::Default,
-                                                i > 0,
+                                                reorder_ready && i > 0,
                                                 btn_w,
                                                 34.0,
                                                 front_job,
@@ -2515,8 +2967,17 @@ impl Session {
         if let Some(new_idx) = reorder_to
             && let InspectTarget::Team(old_idx) = target
         {
-            self.run.as_mut().unwrap().shop.reorder(old_idx, new_idx);
-            self.selection = Selection::Inspect(InspectTarget::Team(new_idx));
+            if let Some(ref mut o) = self.online {
+                o.busy = true;
+                o.pending_inspect_team = Some(new_idx);
+                online::emit_shop_action(&NetShopAction::Reorder {
+                    from: old_idx,
+                    to: new_idx,
+                });
+            } else {
+                self.run.as_mut().unwrap().shop.reorder(old_idx, new_idx);
+                self.selection = Selection::Inspect(InspectTarget::Team(new_idx));
+            }
             sfx.push(if new_idx > old_idx {
                 crate::audio::Cue::MoveLeft
             } else {
@@ -2762,7 +3223,18 @@ impl Session {
             });
 
         if do_accept {
-            if self.run.as_mut().unwrap().shop.fuse(a, b, choice).is_ok() {
+            if self.online.is_some() {
+                if let Some(ref mut o) = self.online {
+                    o.busy = true;
+                }
+                online::emit_shop_action(&NetShopAction::Fuse {
+                    left: a,
+                    right: b,
+                    choice: picks,
+                });
+                sfx.push(crate::audio::Cue::Merge);
+                self.selection = Selection::None;
+            } else if self.run.as_mut().unwrap().shop.fuse(a, b, choice).is_ok() {
                 self.selection = Selection::None;
             }
         } else if let Some(sel) = next_selection {
@@ -2783,17 +3255,33 @@ impl Session {
         let phone = screen_rect.width() <= 680.0;
         let dialog_w = (screen_rect.width() - if phone { 16.0 } else { 32.0 }).min(560.0);
         let top_pad = if phone { 16.0 } else { 44.0 };
-        let height = self.tower.height();
+        let height = self.tower_height();
         let champion: Vec<FusedUnit> = self
-            .tower
-            .crown()
+            .crown_units()
             .iter()
-            .filter_map(|u| u.hero.clone())
+            .filter_map(|u| {
+                u.hero.clone().map(|mut h| {
+                    h.pwr = u.stats.power;
+                    h.hp = u.stats.health;
+                    h
+                })
+            })
             .collect();
+        let is_online = self.online.is_some();
+        let dev_mode = self.online.as_ref().is_none_or(|o| o.dev_mode);
+        let crown_meta = self.online.as_ref().and_then(|o| o.tower.as_ref()).map(|t| {
+            (
+                t.crown.owner_name.clone(),
+                t.crown.is_bot,
+                t.crown.defenses,
+                t.activity.clone(),
+            )
+        });
 
         let mut close_clicked = false;
         let mut toggle_tower_clicked = false;
         let mut inspect_idx: Option<usize> = None;
+        let mut watch_battle_id: Option<String> = None;
         let seeded_tower = self.seeded_tower;
 
         let resp = egui::Area::new(Id::new("shop_crown_modal"))
@@ -2847,47 +3335,67 @@ impl Session {
                                                 {
                                                     close_clicked = true;
                                                 }
-                                                ui.add_space(6.0);
-                                                let toggle_lbl = if seeded_tower {
-                                                    "Empty Tower"
-                                                } else {
-                                                    "Seeded Tower"
-                                                };
-                                                let toggle_tip = if seeded_tower {
-                                                    "Start a fresh 3-Ghost tower with no seeded bots"
-                                                } else {
-                                                    "Load the seeded Floor 20 bot tower"
-                                                };
-                                                let t_job = plain_job(
-                                                    toggle_lbl,
-                                                    font_type(11.5),
-                                                    Color32::from_rgb(0xBB, 0xBB, 0xBB),
-                                                );
-                                                if shop_btn(
-                                                    ui,
-                                                    BtnStyle::Flat,
-                                                    true,
-                                                    104.0,
-                                                    30.0,
-                                                    t_job,
-                                                )
-                                                .on_hover_text(toggle_tip)
-                                                .clicked()
-                                                {
-                                                    toggle_tower_clicked = true;
+                                                if !is_online || dev_mode {
+                                                    ui.add_space(6.0);
+                                                    let toggle_lbl = if seeded_tower {
+                                                        "Empty Tower"
+                                                    } else {
+                                                        "Seeded Tower"
+                                                    };
+                                                    let toggle_tip = if seeded_tower {
+                                                        "Start a fresh 3-Ghost tower with no seeded bots"
+                                                    } else {
+                                                        "Load the seeded Floor 20 bot tower"
+                                                    };
+                                                    let t_job = plain_job(
+                                                        toggle_lbl,
+                                                        font_type(11.5),
+                                                        Color32::from_rgb(0xBB, 0xBB, 0xBB),
+                                                    );
+                                                    if shop_btn(
+                                                        ui,
+                                                        BtnStyle::Flat,
+                                                        true,
+                                                        104.0,
+                                                        30.0,
+                                                        t_job,
+                                                    )
+                                                    .on_hover_text(toggle_tip)
+                                                    .clicked()
+                                                    {
+                                                        toggle_tower_clicked = true;
+                                                    }
                                                 }
                                             },
                                         );
                                     });
                                     ui.add_space(6.0);
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "Champion · {} {} · Front → (tap a unit to inspect)",
+                                    let subtitle = if let Some((ref owner, is_bot, defenses, _)) = crown_meta {
+                                        let bot_tag = if is_bot { " [bot]" } else { "" };
+                                        let def_tag = if defenses > 0 {
+                                            format!(
+                                                " · {defenses} {}",
+                                                if defenses == 1 { "defense" } else { "defenses" }
+                                            )
+                                        } else {
+                                            String::new()
+                                        };
+                                        format!(
+                                            "Defended by {owner}{bot_tag}{def_tag} · {} {} (tap to inspect)",
                                             champion.len(),
                                             if champion.len() == 1 { "unit" } else { "units" }
-                                        ))
-                                        .font(font_type(12.0))
-                                        .color(SUB),
+                                        )
+                                    } else {
+                                        format!(
+                                            "Champion · {} {} · Front -> (tap a unit to inspect)",
+                                            champion.len(),
+                                            if champion.len() == 1 { "unit" } else { "units" }
+                                        )
+                                    };
+                                    ui.label(
+                                        RichText::new(subtitle)
+                                            .font(font_type(12.0))
+                                            .color(SUB),
                                     );
                                     ui.add_space(10.0);
 
@@ -2948,6 +3456,81 @@ impl Session {
                                                 }
                                             });
                                         });
+
+                                    if let Some((_, _, _, ref activity)) = crown_meta
+                                        && !activity.is_empty()
+                                    {
+                                        ui.add_space(12.0);
+                                        rail_divider(ui, ui.available_width());
+                                        ui.add_space(10.0);
+                                        ui.label(
+                                            RichText::new("Recent Tower Activity")
+                                                .font(font_bold(12.5))
+                                                .color(INK),
+                                        );
+                                        ui.add_space(6.0);
+                                        for item in activity.iter().take(12) {
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 8.0;
+                                                let kind_tag = if item.kind == "champion" {
+                                                    format!("F{} Crown", item.floor)
+                                                } else {
+                                                    format!("F{} Boss", item.floor)
+                                                };
+                                                let tag_col = if item.kind == "champion" {
+                                                    GOLD_CROWN
+                                                } else {
+                                                    MINT
+                                                };
+                                                ui.label(
+                                                    RichText::new(kind_tag)
+                                                        .font(font_bold(11.5))
+                                                        .color(tag_col),
+                                                );
+                                                let text = match item.loser_name.as_deref() {
+                                                    Some(loser) => {
+                                                        format!("{} beat {}", item.winner_name, loser)
+                                                    }
+                                                    None => {
+                                                        format!("{} holds summit", item.winner_name)
+                                                    }
+                                                };
+                                                ui.label(
+                                                    RichText::new(text)
+                                                        .font(font_type(11.5))
+                                                        .color(SUB),
+                                                );
+                                                if let Some(ref bid) = item.battle_id {
+                                                    ui.with_layout(
+                                                        egui::Layout::right_to_left(
+                                                            egui::Align::Center,
+                                                        ),
+                                                        |ui| {
+                                                            let w_job = plain_job(
+                                                                "Watch",
+                                                                font_bold(11.0),
+                                                                GOLD,
+                                                            );
+                                                            if shop_btn(
+                                                                ui,
+                                                                BtnStyle::Fuse,
+                                                                true,
+                                                                56.0,
+                                                                22.0,
+                                                                w_job,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                watch_battle_id =
+                                                                    Some(bid.clone());
+                                                            }
+                                                        },
+                                                    );
+                                                }
+                                            });
+                                            ui.add_space(4.0);
+                                        }
+                                    }
                                 });
                                 },
                             );
@@ -2958,7 +3541,11 @@ impl Session {
                 inner_rect
             });
 
-        if toggle_tower_clicked {
+        if let Some(bid) = watch_battle_id {
+            self.selection = Selection::None;
+            online::emit_open_replay(&bid);
+            sfx.push(crate::audio::Cue::Click);
+        } else if toggle_tower_clicked {
             self.switch_tower(!self.seeded_tower);
             sfx.push(crate::audio::Cue::StartRun);
         } else if close_clicked {
@@ -4273,6 +4860,15 @@ fn shop_btn(
     resp
 }
 
+struct OnlineRailInfo<'a> {
+    username: &'a str,
+    tg_linked: bool,
+    dev_mode: bool,
+    busy: bool,
+    last_battle_id: Option<&'a str>,
+    last_opponent: Option<&'a str>,
+}
+
 #[derive(Default)]
 struct ShopAction {
     submit: Option<bool>,
@@ -4281,6 +4877,8 @@ struct ShopAction {
     toggle_tower: bool,
     toggle_sound: bool,
     toggle_music: bool,
+    open_account: bool,
+    copy_replay: Option<String>,
 }
 
 impl ShopAction {
@@ -4298,6 +4896,7 @@ impl ShopAction {
         interactive: bool,
         muted: bool,
         music_muted: bool,
+        online: Option<OnlineRailInfo<'_>>,
         sfx: &mut Vec<crate::audio::Cue>,
     ) {
         let w = ui.available_width();
@@ -4497,36 +5096,77 @@ impl ShopAction {
             *selection = Selection::Crown;
             sfx.push(crate::audio::Cue::Click);
         }
-        ui.add_space(sp_sm + 1.0);
-        let sb_job = plain_job(
-            "Sandbox",
-            font_type(btn_font - 0.5),
-            Color32::from_rgb(0xAA, 0xAA, 0xAA),
-        );
-        if shop_btn(ui, BtnStyle::Flat, interactive, w, flat_h, sb_job).clicked() {
-            self.exit = true;
-        }
-        ui.add_space(sp_sm);
-        let tower_lbl = if seeded_tower {
-            "Empty Tower"
+        if let Some(ref info) = online {
+            let (uname, tg_linked, dev_mode, busy) =
+                (info.username, info.tg_linked, info.dev_mode, info.busy);
+            ui.add_space(sp_sm + 1.0);
+            let mut acct_job = LayoutJob::default();
+            acct_job.append(
+                uname,
+                0.0,
+                TextFormat::simple(font_bold(btn_font - 1.0), INK),
+            );
+            if tg_linked {
+                acct_job.append(
+                    " [TG]",
+                    0.0,
+                    TextFormat::simple(font_bold(btn_font - 2.0), Color32::from_rgb(0x79, 0xD2, 0xFF)),
+                );
+            }
+            let acct_tip = if tg_linked {
+                "Account & Telegram sync"
+            } else {
+                "Account · Link Telegram to sync across devices"
+            };
+            if shop_btn(ui, BtnStyle::Flat, !busy, w, flat_h, acct_job)
+                .on_hover_text(acct_tip)
+                .clicked()
+            {
+                self.open_account = true;
+            }
+            if dev_mode {
+                ui.add_space(sp_sm);
+                let sb_job = plain_job(
+                    "Sandbox",
+                    font_type(btn_font - 0.5),
+                    Color32::from_rgb(0xAA, 0xAA, 0xAA),
+                );
+                if shop_btn(ui, BtnStyle::Flat, interactive, w, flat_h, sb_job).clicked() {
+                    self.exit = true;
+                }
+            }
         } else {
-            "Seeded Tower"
-        };
-        let tower_tip = if seeded_tower {
-            "Switch to an empty 3-Ghost tower and start a fresh run."
-        } else {
-            "Load the seeded Floor 20 bot tower and start a fresh run."
-        };
-        let tower_job = plain_job(
-            tower_lbl,
-            font_type(btn_font - 1.0),
-            Color32::from_rgb(0x99, 0x99, 0x99),
-        );
-        if shop_btn(ui, BtnStyle::Flat, interactive, w, flat_h - 2.0, tower_job)
-            .on_hover_text(tower_tip)
-            .clicked()
-        {
-            self.toggle_tower = true;
+            ui.add_space(sp_sm + 1.0);
+            let sb_job = plain_job(
+                "Sandbox",
+                font_type(btn_font - 0.5),
+                Color32::from_rgb(0xAA, 0xAA, 0xAA),
+            );
+            if shop_btn(ui, BtnStyle::Flat, interactive, w, flat_h, sb_job).clicked() {
+                self.exit = true;
+            }
+            ui.add_space(sp_sm);
+            let tower_lbl = if seeded_tower {
+                "Empty Tower"
+            } else {
+                "Seeded Tower"
+            };
+            let tower_tip = if seeded_tower {
+                "Switch to an empty 3-Ghost tower and start a fresh run."
+            } else {
+                "Load the seeded Floor 20 bot tower and start a fresh run."
+            };
+            let tower_job = plain_job(
+                tower_lbl,
+                font_type(btn_font - 1.0),
+                Color32::from_rgb(0x99, 0x99, 0x99),
+            );
+            if shop_btn(ui, BtnStyle::Flat, interactive, w, flat_h - 2.0, tower_job)
+                .on_hover_text(tower_tip)
+                .clicked()
+            {
+                self.toggle_tower = true;
+            }
         }
         ui.add_space(sp_sm);
         let half_w = ((w - 5.0) * 0.5).max(48.0);
@@ -4568,13 +5208,35 @@ impl ShopAction {
         // Fine footer metadata
         ui.add_space(if rc { 8.0 } else { 14.0 });
         let fine_sz = if layout.wide_desktop { 12.5 } else { 11.0 };
-        ui.label(RichText::new("Normal").font(font_type(fine_sz)).color(FINE));
-        if let Some((kind, outcome, f)) = last {
-            let summary = match kind {
-                Fight::Climb => format!("Floor {f} · {outcome:?}"),
-                _ => format!("Floor {f} · {kind:?} · {outcome:?}"),
-            };
-            ui.label(RichText::new(summary).font(font_type(fine_sz)).color(FINE));
+        if let Some(ref info) = online {
+            let (busy, last_bid, last_opp) =
+                (info.busy, info.last_battle_id, info.last_opponent);
+            let mode_lbl = if busy { "Syncing..." } else { "Online Tower" };
+            ui.label(RichText::new(mode_lbl).font(font_type(fine_sz)).color(if busy { GOLD } else { FINE }));
+            if let Some((kind, outcome, f)) = last {
+                let opp = last_opp.map(|o| format!(" vs {o}")).unwrap_or_default();
+                let summary = match kind {
+                    Fight::Climb => format!("F{f}{opp} · {outcome:?}"),
+                    _ => format!("F{f} {kind:?}{opp} · {outcome:?}"),
+                };
+                ui.label(RichText::new(summary).font(font_type(fine_sz)).color(FINE));
+                if let Some(bid) = last_bid {
+                    ui.add_space(4.0);
+                    let rep_job = plain_job("Copy last replay", font_type(fine_sz), SUB);
+                    if shop_btn(ui, BtnStyle::Flat, true, w, 24.0, rep_job).clicked() {
+                        self.copy_replay = Some(bid.to_owned());
+                    }
+                }
+            }
+        } else {
+            ui.label(RichText::new("Normal").font(font_type(fine_sz)).color(FINE));
+            if let Some((kind, outcome, f)) = last {
+                let summary = match kind {
+                    Fight::Climb => format!("Floor {f} · {outcome:?}"),
+                    _ => format!("Floor {f} · {kind:?} · {outcome:?}"),
+                };
+                ui.label(RichText::new(summary).font(font_type(fine_sz)).color(FINE));
+            }
         }
         if r.shop.team.len() > 5 {
             ui.add_space(3.0);
@@ -4597,6 +5259,7 @@ impl ShopAction {
         has_boss: bool,
         last: Option<(Fight, ResultKind, u32)>,
         interactive: bool,
+        online: Option<(&str, bool, bool, bool)>,
         sfx: &mut Vec<crate::audio::Cue>,
     ) {
         let w = ui.available_width();
@@ -4732,13 +5395,31 @@ impl ShopAction {
                 *selection = Selection::Crown;
                 sfx.push(crate::audio::Cue::Click);
             }
-            let sb_job = plain_job(
-                "Sandbox",
-                font_type(btn_font),
-                Color32::from_rgb(0xAA, 0xAA, 0xAA),
-            );
-            if shop_btn(ui, BtnStyle::Flat, interactive, sb_w, btn_h, sb_job).clicked() {
-                self.exit = true;
+            if let Some((uname, tg_linked, _dev_mode, busy)) = online {
+                let lbl = if uname.chars().count() <= 6 {
+                    if tg_linked {
+                        format!("{uname}*")
+                    } else {
+                        uname.to_owned()
+                    }
+                } else if tg_linked {
+                    "Acct*".to_owned()
+                } else {
+                    "Account".to_owned()
+                };
+                let acct_job = plain_job(&lbl, font_type(btn_font), INK);
+                if shop_btn(ui, BtnStyle::Flat, !busy, sb_w, btn_h, acct_job).clicked() {
+                    self.open_account = true;
+                }
+            } else {
+                let sb_job = plain_job(
+                    "Sandbox",
+                    font_type(btn_font),
+                    Color32::from_rgb(0xAA, 0xAA, 0xAA),
+                );
+                if shop_btn(ui, BtnStyle::Flat, interactive, sb_w, btn_h, sb_job).clicked() {
+                    self.exit = true;
+                }
             }
         });
         if show_boss {
@@ -4780,16 +5461,91 @@ fn rail_divider(ui: &mut Ui, w: f32) {
 enum EndAction {
     Replay,
     Finish,
+    Share,
+}
+
+enum ReplayEndAction {
+    Replay,
+    Share,
+    Exit,
+}
+
+fn replay_end_panel(
+    ctx: &egui::Context,
+    replay: &OnlineBattle,
+    result: ResultKind,
+    verdict: &str,
+    has_run: bool,
+) -> Option<ReplayEndAction> {
+    let (heading, color) = match result {
+        ResultKind::Win => (format!("{} won", replay.left_name), MINT),
+        ResultKind::Loss => (format!("{} won", replay.right_name), Color32::LIGHT_RED),
+        ResultKind::Draw => ("Draw".into(), GOLD),
+        ResultKind::Stalled => ("Battle stopped".into(), GOLD),
+    };
+    let kind_lbl = match replay.fight_kind {
+        Fight::Climb => "Climb",
+        Fight::Boss => "Boss Battle",
+        Fight::Champion => "Final Battle",
+    };
+    let mut action = None;
+    egui::Modal::new("online_replay_end".into())
+        .backdrop_color(Color32::from_black_alpha(180))
+        .frame(egui::Frame::popup(&ctx.style()).inner_margin(16.))
+        .show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 48.).min(330.));
+            ui.vertical_centered(|ui| {
+                ui.label(format!(
+                    "Replay · Floor {} · {kind_lbl}",
+                    replay.floor
+                ));
+                ui.label(format!("{} vs {}", replay.left_name, replay.right_name));
+                ui.heading(RichText::new(heading).color(color).strong());
+                ui.label(
+                    verdict
+                        .replace("Left", &replay.left_name)
+                        .replace("Right", &replay.right_name),
+                );
+            });
+            ui.add_space(13.);
+            ui.columns(2, |cols| {
+                let size = vec2(cols[0].available_width(), 40.);
+                if cols[0].add_sized(size, egui::Button::new("Replay")).clicked() {
+                    action = Some(ReplayEndAction::Replay);
+                }
+                if cols[1].add_sized(size, egui::Button::new("Copy link")).clicked() {
+                    action = Some(ReplayEndAction::Share);
+                }
+            });
+            ui.add_space(8.);
+            let exit_lbl = if has_run { "Back to Run" } else { "Play Arena" };
+            let exit_btn = egui::Button::new(RichText::new(exit_lbl).strong().color(Color32::BLACK))
+                .fill(GOLD);
+            if ui
+                .add_sized(vec2(ui.available_width(), 40.), exit_btn)
+                .clicked()
+            {
+                action = Some(ReplayEndAction::Exit);
+            }
+        });
+    if action.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        action = Some(ReplayEndAction::Exit);
+    }
+    action
 }
 
 // aaa319acf:src/plugins/battle.rs shows Replay and Finish in a centered
 // popup after playback ends. Keep the exit independent of the playback bar.
+#[allow(clippy::too_many_arguments)]
 fn end_panel(
     ctx: &egui::Context,
     run: &Run,
     kind: Fight,
     result: ResultKind,
     verdict: &str,
+    battle_id: Option<&str>,
+    opponent_name: Option<&str>,
+    busy: bool,
 ) -> Option<EndAction> {
     let floor = run.shop.floor;
     let (heading, color) = match result {
@@ -4799,15 +5555,20 @@ fn end_panel(
         ResultKind::Stalled => ("Battle stopped", GOLD),
     };
     let mut action = None;
+    let right_label = opponent_name.unwrap_or("Opponent");
     egui::Modal::new("run_battle_end".into())
         .backdrop_color(Color32::from_black_alpha(180))
         .frame(egui::Frame::popup(&ctx.style()).inner_margin(16.))
         .show(ctx, |ui| {
-            ui.set_width((ctx.content_rect().width() - 48.).min(300.));
+            ui.set_width((ctx.content_rect().width() - 48.).min(310.));
             ui.vertical_centered(|ui| {
-                ui.label(format!("Floor {floor} · {kind:?}"));
+                if let Some(opp) = opponent_name {
+                    ui.label(format!("Floor {floor} · {kind:?} vs {opp}"));
+                } else {
+                    ui.label(format!("Floor {floor} · {kind:?}"));
+                }
                 ui.heading(RichText::new(heading).color(color).strong());
-                ui.label(verdict.replace("Left", "Your team").replace("Right", "Opponent"));
+                ui.label(verdict.replace("Left", "Your team").replace("Right", right_label));
                 let next = match (kind, result) {
                     (Fight::Climb, ResultKind::Win) => format!("Next shop · Floor {}", floor + 1),
                     (Fight::Climb, _) if run.lives == 1 => "Last life lost · Run over".to_owned(),
@@ -4825,16 +5586,30 @@ fn end_panel(
                 if track_control("Replay", replay).clicked() {
                     action = Some(EndAction::Replay);
                 }
+                let finish_lbl = if busy { "Saving..." } else { "Finish" };
                 let finish = egui::Button::new(
-                    RichText::new("Finish").strong().color(Color32::BLACK),
+                    RichText::new(finish_lbl).strong().color(Color32::BLACK),
                 )
                 .fill(MINT);
-                if track_control("Finish", cols[1].add_sized(size, finish)).clicked() {
+                let finish_resp = cols[1]
+                    .add_enabled_ui(!busy, |ui| ui.add_sized(size, finish))
+                    .inner;
+                if track_control("Finish", finish_resp).clicked() {
                     action = Some(EndAction::Finish);
                 }
             });
+            if battle_id.is_some() {
+                ui.add_space(8.);
+                if ui
+                    .add_sized(vec2(ui.available_width(), 34.), egui::Button::new("Share replay link"))
+                    .clicked()
+                {
+                    action = Some(EndAction::Share);
+                }
+            }
         });
     if action.is_none()
+        && !busy
         && ctx.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape))
     {
         action = Some(EndAction::Finish);

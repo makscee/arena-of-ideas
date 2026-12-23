@@ -12,7 +12,7 @@ use std::{
     sync::LazyLock,
 };
 
-pub const DEFAULT_HEROES_JSON: &str = include_str!("../assets/data/heroes.json");
+pub const DEFAULT_HEROES_JSON: &str = include_str!("../../../game/assets/data/heroes.json");
 pub const MAX_WAVES_PER_ROUND: usize = 32;
 pub const MAX_REACTIONS_PER_WAVE: usize = 2048;
 pub const FATIGUE_START: usize = 20;

@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/arena_card_render", "game"]
+members = [".", "crates/arena_card_render", "crates/arena_core", "crates/arena_server", "game"]
 
 [package]
 name = "arena-print-tools"

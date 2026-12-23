@@ -6,8 +6,9 @@ use crate::{
     rng::Rng,
     tier_one::{Hero, HeroPool},
 };
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Economy {
     pub prices: [u32; 5],
     pub starts: [u32; 5],
@@ -31,7 +32,37 @@ pub struct Offer {
     pub hero: &'static Hero,
     pub frozen: bool,
 }
-#[derive(Clone, Debug)]
+
+#[derive(Serialize, Deserialize)]
+struct OfferWire {
+    hero: String,
+    frozen: bool,
+}
+
+impl Serialize for Offer {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        OfferWire {
+            hero: self.hero.name.clone(),
+            frozen: self.frozen,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Offer {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = OfferWire::deserialize(deserializer)?;
+        let hero = pool()
+            .get(&wire.hero)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown offer hero {}", wire.hero)))?;
+        Ok(Self {
+            hero,
+            frozen: wire.frozen,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Shop {
     pub economy: Economy,
     pub floor: u32,
@@ -41,6 +72,36 @@ pub struct Shop {
     pub team: Vec<FusedUnit>,
     seed: u64,
     roll: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ShopAction {
+    Buy {
+        offer: usize,
+        #[serde(default)]
+        stack: Option<usize>,
+    },
+    Reroll,
+    Freeze {
+        offer: usize,
+    },
+    Sell {
+        unit: usize,
+    },
+    Reorder {
+        from: usize,
+        to: usize,
+    },
+    StackTeam {
+        from: usize,
+        to: usize,
+    },
+    Fuse {
+        left: usize,
+        right: usize,
+        choice: [i8; 3],
+    },
 }
 fn pool() -> &'static HeroPool {
     HeroPool::default_pool()
@@ -252,10 +313,68 @@ impl Shop {
         if i == j {
             return Err("Choose two units".into());
         }
+        if i >= self.team.len() || j >= self.team.len() {
+            return Err("Unit index out of range".into());
+        }
         let unit = FusedUnit::fuse_checked(&self.team[i], &self.team[j], choice)?;
         self.team[i] = unit;
         self.team.remove(j);
         Ok(())
+    }
+
+    pub fn apply_action(&mut self, action: ShopAction) -> Result<(), String> {
+        match action {
+            ShopAction::Buy { offer, stack } => {
+                if !self.buy(offer, stack) {
+                    return Err("Cannot buy or stack that offer".into());
+                }
+            }
+            ShopAction::Reroll => {
+                if !self.reroll() {
+                    return Err("Cannot reroll".into());
+                }
+            }
+            ShopAction::Freeze { offer } => {
+                if self.offers.get(offer).and_then(|o| o.as_ref()).is_none() {
+                    return Err("Offer slot is empty".into());
+                }
+                self.freeze(offer);
+            }
+            ShopAction::Sell { unit } => {
+                if !self.can_sell(unit) {
+                    return Err("Cannot sell that unit".into());
+                }
+                self.sell(unit);
+            }
+            ShopAction::Reorder { from, to } => {
+                if from >= self.team.len() || to >= self.team.len() {
+                    return Err("Reorder index out of range".into());
+                }
+                if from != to {
+                    self.reorder(from, to);
+                }
+            }
+            ShopAction::StackTeam { from, to } => {
+                if from >= self.team.len() || to >= self.team.len() || !self.stack(from, to) {
+                    return Err("Cannot stack those units".into());
+                }
+            }
+            ShopAction::Fuse {
+                left,
+                right,
+                choice,
+            } => {
+                let parsed = FusionChoice::from_i8(choice[0], choice[1], choice[2])?;
+                self.fuse(left, right, parsed)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn redacted(&self) -> Self {
+        let mut copy = self.clone();
+        copy.seed = 0;
+        copy
     }
 }
 

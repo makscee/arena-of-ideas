@@ -901,3 +901,37 @@ for both battle statuses and unit card stats:
   the full unit inspection card beside the unit with live stats, active status
   pills, ability rows, effect + status definitions, and paused wave reaction
   details instead of placeholder corner text.
+
+### Online Build 1 (`arena.makscee.ru`) · 2026-12-23
+
+**Maks, December 23, 2026.** Approved the architecture and initial presentation
+for the first shareable online web build hosted at `arena.makscee.ru`:
+
+- **Guest-first with required username + Telegram login.** Players enter a
+  chosen username before starting their first run (saved in an `HttpOnly`
+  session cookie so reloads resume automatically). Linking or logging in with
+  Telegram via `@arenaofideas_bot` deep-link confirmation (`t.me/arenaofideas_bot?start=<code>`
+  with `[Yes]` / `[No]` in Telegram) protects the account and syncs runs across
+  desktop and phone. Linking a guest session to an unlinked Telegram account
+  preserves the active run and claimed floors.
+- **Compact Lobby overlay.** Opening `arena.makscee.ru` displays an instant
+  Lobby overlay styled in the approved 2025 dark/gold palette (`Merriweather`,
+  `Sometype Mono`, `#090909` / `#151515` / `#FFB42C`) while the streaming WASM
+  client loads in the background. It shows the live current Champion, Tower
+  height, username entry / Play or Continue Run, Telegram login, and a 3-line
+  How to Play; clicking Play unlocks Web Audio cleanly.
+- **10-floor bot-seeded launch Tower.** Live launches with a 10-floor Tower
+  (`game/assets/data/seed_tower_10.json`: Floors 1–3 starter Ghosts, Floors
+  4–10 bot-seeded bosses and challengers) so early players can climb and claim
+  Floor 11 right away while organically replacing bot bosses and challengers.
+- **Online core features for Build 1.** Rust `arena_server` shares the exact
+  `arena_core` engine with the WASM client (zero rules drift) backed by SQLite
+  on `m1`: authoritative persistent Runs, shared Tower with owner names and
+  defense counts, opponent names in battle, Recent Tower Activity feed in the
+  Crown modal, and shareable deterministic Battle Replays at `/b/<id>`.
+- **Hosted streaming delivery.** Keep single-file `play.html` for private
+  sandboxed previews; serve `arena.makscee.ru` as streaming static assets
+  (`WebAssembly.instantiateStreaming` + Caddy `zstd`/`gzip` + immutable
+  caching), hiding dev-only controls (`Sandbox`, `Empty/Seeded Tower`) behind
+  `?dev=1`. Live cutover on `arena.makscee.ru` waits for staging verification
+  and Maks's explicit go.

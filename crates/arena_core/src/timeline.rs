@@ -219,7 +219,7 @@ struct DeathClip {
 }
 
 static DEATH_CLIP: std::sync::LazyLock<DeathClip> = std::sync::LazyLock::new(|| {
-    serde_json::from_str(include_str!("../assets/animations/death.json"))
+    serde_json::from_str(include_str!("../../../game/assets/animations/death.json"))
         .expect("invalid built-in death.json")
 });
 

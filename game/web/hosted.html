@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="theme-color" content="#090909">
+<!-- ARENA_OG_START -->
+<title>Arena of Ideas · Shared Auto-Battler Tower</title>
+<meta name="description" content="Recruit heroes, fuse triggers, targets &amp; effects, climb the shared Tower, and claim the Crown.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Arena of Ideas">
+<meta property="og:title" content="Arena of Ideas · Shared Auto-Battler Tower">
+<meta property="og:description" content="Recruit heroes, fuse abilities, climb the shared Tower, and claim the Crown in your browser.">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Arena of Ideas · Shared Auto-Battler Tower">
+<meta name="twitter:description" content="Recruit heroes, fuse abilities, climb the shared Tower, and claim the Crown.">
+<!-- ARENA_OG_END -->
+<link rel="stylesheet" href="__PUBLIC_BASE__/assets/lobby.css?v=ASSET_HASH">
+</head>
+<body>
+<canvas id="arena" tabindex="0" aria-label="Arena of Ideas"></canvas>
+
+<!-- Instant 2025 dark/gold Lobby overlay -->
+<div id="lobby-overlay" class="overlay">
+  <div class="shell">
+    <div class="shell-header">
+      <h1 class="brand-title">Arena of Ideas</h1>
+      <span id="tower-height-pill" class="tower-pill">Tower · Loading…</span>
+    </div>
+
+    <div id="replay-banner" class="card-box hidden" style="border-color: var(--gold); color: var(--gold-crown);"></div>
+
+    <!-- Live Crown preview -->
+    <div class="card-box">
+      <div class="section-label">
+        <span id="crown-floor-label">Current Crown</span>
+      </div>
+      <div class="crown-meta">
+        <span id="crown-owner" class="crown-owner">Loading champion…</span>
+        <span id="crown-bot-badge" class="badge hidden">bot</span>
+        <span id="crown-defenses" class="hint-msg hidden" style="margin:0"></span>
+      </div>
+      <div id="crown-units" class="champ-units"></div>
+    </div>
+
+    <!-- Guest entry (requires username) OR Returning player -->
+    <div class="card-box">
+      <div id="guest-panel">
+        <div class="section-label"><span>Play</span></div>
+        <form id="guest-form" autocomplete="off">
+          <div class="field-row">
+            <input
+              id="guest-username-input"
+              class="text-input"
+              type="text"
+              minlength="2"
+              maxlength="20"
+              placeholder="Choose a username…"
+              aria-label="Username"
+              disabled
+              required
+            >
+            <button id="guest-enter-btn" class="btn btn-primary" type="submit" disabled>Checking session…</button>
+          </div>
+        </form>
+        <div id="lobby-tg-divider" class="divider">or</div>
+        <button id="lobby-tg-btn" class="btn btn-tg btn-full" type="button">Log in with Telegram</button>
+      </div>
+
+      <div id="authed-panel" class="hidden">
+        <div class="section-label">
+          <span>Account</span>
+          <button id="lobby-logout-btn" class="btn btn-ghost" type="button" style="padding:2px 8px;font-size:11px">Log out</button>
+        </div>
+        <div class="crown-meta" style="margin-bottom:10px">
+          <span style="color:var(--sub);font-size:13px">Playing as</span>
+          <span id="authed-username" style="font-weight:700;color:var(--ink);font-size:15px"></span>
+          <span id="authed-tg-badge" class="badge tg hidden">Telegram linked</span>
+        </div>
+        <div class="btn-row" style="margin-bottom:8px">
+          <button id="authed-play-btn" class="btn btn-primary" style="flex:1" type="button">Continue Run</button>
+          <button id="authed-fresh-btn" class="btn btn-ghost hidden" type="button">New Run</button>
+        </div>
+        <button id="authed-link-tg-btn" class="btn btn-tg btn-full hidden" type="button">
+          Link Telegram to sync devices
+        </button>
+      </div>
+
+      <!-- Telegram deep-link confirmation sheet -->
+      <div id="lobby-tg-sheet" class="tg-box hidden">
+        <p id="lobby-tg-status">Open Telegram and confirm to continue.</p>
+        <div class="btn-row">
+          <a id="lobby-tg-link" class="btn btn-tg" style="flex:1" href="#" target="_blank" rel="noopener">Open @arenaofideas_bot</a>
+          <button id="lobby-tg-cancel" class="btn btn-ghost" type="button">Cancel</button>
+        </div>
+      </div>
+
+      <div id="lobby-error" class="error-msg" role="alert"></div>
+    </div>
+
+    <!-- 3-line How to Play -->
+    <div class="card-box" style="margin-bottom:0">
+      <div class="section-label"><span>How to Play</span></div>
+      <ul class="how-list">
+        <li><strong>1. Build &amp; Fuse:</strong> Buy heroes (3g), stack duplicates for XP (2g), and fuse two Level-2 heroes to combine triggers, targets &amp; effects.</li>
+        <li><strong>2. Climb:</strong> Your first five units fight automatically. Front pairs strike together; losses cost 1 life, and every 5th floor banks a recovery for your next win below 4 lives.</li>
+        <li><strong>3. Claim the Crown:</strong> Win a floor’s <strong>Boss Battle</strong> to hold it, or beat the summit’s <strong>Final Battle</strong> to raise the Tower.</li>
+      </ul>
+    </div>
+
+    <!-- Streaming WASM progress bar -->
+    <div class="engine-bar">
+      <div class="engine-meta">
+        <span id="engine-progress-label">Preparing game engine…</span>
+        <span id="engine-progress-pct">0%</span>
+      </div>
+      <div class="progress-track">
+        <div id="engine-progress-fill" class="progress-fill"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- In-game Account / Telegram modal -->
+<div id="account-overlay" class="overlay backdrop hidden">
+  <div class="shell" style="max-width:440px">
+    <div class="shell-header">
+      <h2 class="brand-title" style="font-size:20px">Account</h2>
+      <button id="acct-close-btn" class="btn btn-ghost" type="button">Back to Game</button>
+    </div>
+
+    <div class="card-box">
+      <div class="section-label"><span>Handle</span></div>
+      <div class="crown-meta" style="margin-bottom:10px">
+        <span style="color:var(--sub);font-size:12px">Current:</span>
+        <span id="acct-username" style="font-weight:700;color:var(--gold-crown)"></span>
+      </div>
+      <form id="acct-rename-form" class="field-row" autocomplete="off">
+        <input id="acct-rename-input" class="text-input" type="text" minlength="2" maxlength="20" required>
+        <button class="btn" type="submit">Rename</button>
+      </form>
+    </div>
+
+    <div id="acct-tg-card" class="card-box">
+      <div class="section-label"><span>Telegram Sync</span></div>
+      <div id="acct-tg-linked" class="hidden">
+        <span class="badge tg" id="acct-tg-handle">Connected</span>
+        <p class="hint-msg">Your handle and active run sync across desktop and phone.</p>
+      </div>
+      <div id="acct-tg-unlinked">
+        <p class="hint-msg" style="margin-top:0;margin-bottom:10px">Link Telegram to protect your username and continue runs on any device.</p>
+        <button id="acct-link-tg-btn" class="btn btn-tg btn-full" type="button">Link Telegram (@arenaofideas_bot)</button>
+      </div>
+      <div id="acct-tg-sheet" class="tg-box hidden">
+        <p id="acct-tg-status">Open Telegram and tap Yes to link this account.</p>
+        <div class="btn-row">
+          <a id="acct-tg-link" class="btn btn-tg" style="flex:1" href="#" target="_blank" rel="noopener">Open @arenaofideas_bot</a>
+          <button id="acct-tg-cancel" class="btn btn-ghost" type="button">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="acct-error" class="error-msg" role="alert"></div>
+
+    <div class="btn-row" style="margin-top:12px;justify-content:space-between">
+      <button id="acct-lobby-btn" class="btn btn-ghost" type="button">Open Lobby</button>
+      <button id="acct-logout-btn" class="btn btn-ghost" style="color:var(--danger);border-color:#5a282e" type="button">Log out</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden" role="status"></div>
+
+<script>
+  window.__ARENA_BASE__ = "__PUBLIC_BASE__";
+  window.__ARENA_ASSETS__ = {
+    js: '__PUBLIC_BASE__/assets/arena.ASSET_HASH.js',
+    wasm: '__PUBLIC_BASE__/assets/arena_bg.ASSET_HASH.wasm',
+  };
+</script>
+<script type="module" src="__PUBLIC_BASE__/assets/online.js?v=ASSET_HASH"></script>
+</body>
+</html>
