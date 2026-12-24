@@ -2,10 +2,11 @@
   "wave": {
     "cast_lead": 0.26,
     "travel": 0.28,
-    "impact_hold": 0.34,
+    "impact_hold": 0.36,
     "after_death_gap": 0.12,
     "recoil_before_waves": 0.16,
-    "compaction": 0.22
+    "compaction": 0.22,
+    "chain_link_step": 0.18
   },
   "curves": {
     "missile_arch": 0.65,
@@ -22,7 +23,11 @@
     "status_tail_wipe": 0.36,
     "damage_arch": 1.00,
     "damage_thickness": 1.80,
-    "damage_duration": 0.30
+    "damage_duration": 0.30,
+    "handoff_arch": 1.25,
+    "handoff_thickness": 1.75,
+    "handoff_core_ratio": 0.42,
+    "handoff_tail_wipe": 0.40
   },
   "units": {
     "pain_duration": 0.30,

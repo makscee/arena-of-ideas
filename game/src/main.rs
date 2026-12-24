@@ -1,5 +1,6 @@
 mod audio;
 mod battle_vfx;
+mod chains_battle_hud;
 mod chains_ui;
 mod expression;
 mod field;
@@ -372,6 +373,8 @@ fn sync_shader(
                     st.siphoned_out > 0,
                     st.plague > 0,
                     st.doom > 0,
+                    st.feast > 0,
+                    st.rebirth > 0,
                 ]
                 .into_iter()
                 .enumerate()
@@ -848,6 +851,7 @@ mod web_inspect {
     enum Cmd {
         LoadPreset(usize),
         LoadSummonDemo,
+        LoadChainPreset(String),
         OpenFuse(bool),
         SeekTime(f32),
         SeekFraction(f32),
@@ -875,6 +879,11 @@ mod web_inspect {
     #[wasm_bindgen]
     pub fn arena_inspect_load_summon_demo() {
         QUEUE.lock().unwrap().push_back(Cmd::LoadSummonDemo);
+    }
+
+    #[wasm_bindgen]
+    pub fn arena_inspect_load_chain_preset(slug: String) {
+        QUEUE.lock().unwrap().push_back(Cmd::LoadChainPreset(slug));
     }
 
     #[wasm_bindgen]
@@ -1047,6 +1056,37 @@ mod web_inspect {
                     chains.clear_busy(Some(msg));
                     continue;
                 }
+                Cmd::SeekTime(sec) => {
+                    audio.stop_all();
+                    duel.seek_time(sec, &tuning, lineup.0);
+                    continue;
+                }
+                Cmd::SeekFraction(f) => {
+                    audio.stop_all();
+                    duel.seek(f, &tuning, lineup.0);
+                    continue;
+                }
+                Cmd::SetTuning(name) => {
+                    match name.to_lowercase().as_str() {
+                        "2024" | "original" => tuning.apply_preset(StrikePreset::Original),
+                        "crisp" => tuning.apply_preset(StrikePreset::Crisp),
+                        "heavy" => tuning.apply_preset(StrikePreset::Heavy),
+                        "snappy" => tuning.apply_preset(StrikePreset::Snappy),
+                        _ => tuning.apply_strike(StrikeTuning::default()),
+                    }
+                    continue;
+                }
+                Cmd::SetHud(enabled) => {
+                    duel.inspect_overlay = enabled;
+                    continue;
+                }
+                Cmd::SetConfig(json) => {
+                    if let Ok(cfg) = arena::director::BattleConfig::from_json(&json) {
+                        duel.config = cfg;
+                        duel.sync_timeline(&tuning);
+                    }
+                    continue;
+                }
                 _ if session.active() || chains.active() => continue,
                 _ => {}
             }
@@ -1056,6 +1096,15 @@ mod web_inspect {
                     sandbox.edit = false;
                     sandbox.fuse.open = false;
                     if sandbox::load_preset(index, &mut duel, &mut lineup.0) {
+                        duel.seek_time(0.0, &tuning, lineup.0);
+                    }
+                }
+                Cmd::LoadChainPreset(slug) => {
+                    audio.stop_all();
+                    sandbox.edit = false;
+                    sandbox.fuse.open = false;
+                    if let Some(counts) = duel.load_chain_preset(&slug, &tuning) {
+                        lineup.0 = counts;
                         duel.seek_time(0.0, &tuning, lineup.0);
                     }
                 }
@@ -1121,29 +1170,12 @@ mod web_inspect {
                         duel.reset_preview();
                     }
                 }
-                Cmd::SeekTime(sec) => {
-                    audio.stop_all();
-                    duel.seek_time(sec, &tuning, lineup.0);
-                }
-                Cmd::SeekFraction(f) => {
-                    audio.stop_all();
-                    duel.seek(f, &tuning, lineup.0);
-                }
-                Cmd::SetTuning(name) => match name.to_lowercase().as_str() {
-                    "2024" | "original" => tuning.apply_preset(StrikePreset::Original),
-                    "crisp" => tuning.apply_preset(StrikePreset::Crisp),
-                    "heavy" => tuning.apply_preset(StrikePreset::Heavy),
-                    "snappy" => tuning.apply_preset(StrikePreset::Snappy),
-                    _ => tuning.apply_strike(StrikeTuning::default()),
-                },
-                Cmd::SetHud(enabled) => duel.inspect_overlay = enabled,
-                Cmd::SetConfig(json) => {
-                    if let Ok(cfg) = arena::director::BattleConfig::from_json(&json) {
-                        duel.config = cfg;
-                        duel.sync_timeline(&tuning);
-                    }
-                }
-                Cmd::EnterRun
+                Cmd::SeekTime(_)
+                | Cmd::SeekFraction(_)
+                | Cmd::SetTuning(_)
+                | Cmd::SetHud(_)
+                | Cmd::SetConfig(_)
+                | Cmd::EnterRun
                 | Cmd::RunScenario(_)
                 | Cmd::OnlineSync(_)
                 | Cmd::OnlineOpenReplay(_)

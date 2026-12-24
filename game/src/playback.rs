@@ -543,7 +543,7 @@ impl Duel {
     }
 
     /// Play a deterministic Ability Chains battle through the native Bevy GPU timeline
-    /// with full causal annotations and replay support (`makscee/games#154`).
+    /// with full causal annotations and replay support (`makscee/games#154`, `#160`).
     pub fn play_chains_battle(
         &mut self,
         teams: &[Vec<arena::chains::ChainUnit>; 2],
@@ -568,12 +568,40 @@ impl Duel {
         Some(Cue::Windup)
     }
 
+    /// Load a canonical Ability Chains showcase preset by slug for headless/filmstrip inspection.
+    #[allow(dead_code)]
+    pub fn load_chain_preset(&mut self, slug: &str, tuning: &StrikeTuning) -> Option<[usize; 2]> {
+        let (teams, seed) = arena::chains::build_chain_preset(slug)?;
+        let _ = self.play_chains_battle(&teams, seed, tuning);
+        self.paused = true;
+        Some(self.counts)
+    }
+
+    pub fn causal_event_times(&self, tuning: &StrikeTuning) -> Vec<f32> {
+        self.effective_timeline(tuning)
+            .map(|tl| tl.causal_event_times.clone())
+            .unwrap_or_default()
+    }
+
     #[cfg(test)]
     pub fn replay_now(&mut self, counts: [usize; 2]) -> Option<Cue> {
         self.replay_with_tuning(counts, &StrikeTuning::default())
     }
 
     pub fn replay_with_tuning(&mut self, counts: [usize; 2], tuning: &StrikeTuning) -> Option<Cue> {
+        if let Some((ref ct, ref log)) = self.chain_battle {
+            let (render_teams, rounds, timeline, _report) =
+                arena::chains::compile_chain_timeline(ct, log, tuning.spec(), self.config);
+            self.counts = [render_teams[0].len(), render_teams[1].len()];
+            self.teams = render_teams;
+            self.rounds = rounds;
+            self.timeline = Some(timeline);
+            self.time = 0.0;
+            self.settled = self.rounds.is_empty();
+            self.wait = 0.0;
+            self.paused = false;
+            return Some(Cue::Windup);
+        }
         self.prepare(counts, tuning);
         self.paused = false;
         Some(Cue::Windup)
@@ -848,6 +876,39 @@ impl Duel {
     }
 
     pub fn reaction_detail(&self, unit: Slot, tuning: &StrikeTuning) -> Option<String> {
+        if let Some((_, ref log)) = self.chain_battle {
+            let tl = self.effective_timeline(tuning)?;
+            let t = self.effective_time(tuning, &tl);
+            let (r_idx, wave_opt) = tl.active_round_and_wave(t);
+            let w_idx = wave_opt?;
+            let wave = log.rounds.get(r_idx)?.waves.get(w_idx)?;
+            let mut lines = Vec::new();
+            for ev in &wave.events {
+                if unit != ev.owner && unit != ev.source && unit != ev.target {
+                    continue;
+                }
+                let mut tags = Vec::new();
+                if ev.lethal_contact {
+                    tags.push("LETHAL");
+                }
+                if ev.absorbed_contact {
+                    tags.push("SHIELDED");
+                }
+                if ev.delayed {
+                    tags.push("DELAYED");
+                }
+                if ev.raised_skeleton.is_some() {
+                    tags.push("SKELETON 1/4");
+                }
+                let suffix = if tags.is_empty() {
+                    String::new()
+                } else {
+                    format!(" [{}]", tags.join(" · "))
+                };
+                lines.push(format!("{}{}", ev.cause_summary, suffix));
+            }
+            return (!lines.is_empty()).then(|| lines.join("\n"));
+        }
         let (_, wave) = self.active_wave(tuning)?;
         let mut lines = vec![];
         for r in &wave.reactions {
@@ -1087,5 +1148,43 @@ mod tests {
         assert!(d.advance(1.0, &t, [1, 2]).is_empty(), "stepped battle stays paused");
         d.step_frame(-1, &t, [1, 2]);
         assert!(d.position(&t).0 < prev);
+    }
+
+    #[test]
+    fn chains_battle_replay_and_seek_preserve_causality_and_determinism() {
+        let tuning = StrikeTuning {
+            loop_replay: false,
+            ..StrikeTuning::default()
+        };
+        let mut duel = Duel::default();
+        let counts = duel
+            .load_chain_preset("walk-lethal-plague", &tuning)
+            .expect("walk preset loads");
+        let total = duel.position(&tuning).1;
+        assert!(total > 0.5);
+        let trace_before = duel.causal_trace.clone();
+        assert!(!trace_before.is_empty());
+
+        // Forward and backward seek across 24 points must match bit-for-bit.
+        let mut forward_hp = Vec::new();
+        for i in 0..=24 {
+            duel.seek(i as f32 / 24.0, &tuning, counts);
+            forward_hp.push(duel.unit_sample(1, 0, counts, &tuning).state.stats().health);
+        }
+        for i in (0..=24).rev() {
+            duel.seek(i as f32 / 24.0, &tuning, counts);
+            assert_eq!(
+                duel.unit_sample(1, 0, counts, &tuning).state.stats().health,
+                forward_hp[i]
+            );
+        }
+
+        // Calling replay_with_tuning preserves the Ability Chains battle (never falls back to legacy tier_one).
+        duel.replay_with_tuning(counts, &tuning);
+        assert_eq!(duel.causal_trace, trace_before);
+        while duel.running(&tuning) {
+            duel.advance(1.0 / 30.0, &tuning, counts);
+        }
+        assert_eq!(duel.result(), Some(arena::run::ResultKind::Win));
     }
 }

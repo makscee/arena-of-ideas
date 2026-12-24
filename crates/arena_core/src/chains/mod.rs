@@ -40,7 +40,10 @@ pub use roster::{
     TIER_QUOTAS, TeamUpgrade, walk_fixture_roster,
 };
 pub use shop::{ChainEconomy, ChainOffer, ChainShop, ChainShopAction};
-pub use timeline::{ChainTimelineReport, compile_chain_timeline};
+pub use timeline::{
+    CHAIN_PRESETS, ChainShowcasePreset, ChainTimelineReport, build_chain_preset,
+    check_chains_invariants, compile_chain_timeline, simulate_and_check_preset,
+};
 pub use tower::{
     ChainBattleRecord, ChainFight, ChainFloor, ChainRun, ChainTower, FLOOR_BOSS_MIN,
 };
