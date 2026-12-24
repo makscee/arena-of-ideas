@@ -37,7 +37,6 @@ pub struct ChainsBattleHudMeta<'a> {
     pub is_replay: bool,
     pub has_active_run: bool,
     pub lives: u32,
-    pub recoveries: u32,
     pub busy: bool,
 }
 
@@ -350,18 +349,10 @@ pub fn render(
                                     GOOD,
                                 ),
                                 (ChainFight::Climb, ResultKind::Draw | ResultKind::Stalled) => {
-                                    if m.lives <= 1 && m.recoveries == 0 {
+                                    if m.lives <= 1 {
                                         (
                                             "Draw (counts as loss) -> Out of lives · Run ends".to_owned(),
                                             DANGER,
-                                        )
-                                    } else if m.lives <= 1 {
-                                        (
-                                            format!(
-                                                "Draw (counts as loss) -> Recovery used · Floor {}",
-                                                m.floor + 1
-                                            ),
-                                            GOLD,
                                         )
                                     } else {
                                         (
@@ -374,20 +365,11 @@ pub fn render(
                                     }
                                 }
                                 (ChainFight::Climb, ResultKind::Loss) => {
-                                    if m.lives <= 1 && m.recoveries == 0 {
+                                    if m.lives <= 1 {
                                         (
                                             format!(
                                                 "You lost ({} won) -> Out of lives · Run ends",
                                                 m.right_name
-                                            ),
-                                            DANGER,
-                                        )
-                                    } else if m.lives <= 1 {
-                                        (
-                                            format!(
-                                                "You lost ({} won) -> Recovery used · Floor {}",
-                                                m.right_name,
-                                                m.floor + 1
                                             ),
                                             DANGER,
                                         )

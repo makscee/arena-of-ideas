@@ -1210,7 +1210,6 @@ impl ChainsSession {
         let is_replay = self.replay_battle.is_some();
         let has_active_run = self.snapshot.is_some();
         let lives = self.snapshot.as_ref().map(|s| s.run.lives).unwrap_or(0);
-        let recoveries = self.snapshot.as_ref().map(|s| s.run.recoveries).unwrap_or(0);
         let battle = self
             .replay_battle
             .as_ref()
@@ -1224,7 +1223,6 @@ impl ChainsSession {
             is_replay,
             has_active_run,
             lives,
-            recoveries,
             busy: self.busy,
         });
         let action = crate::chains_battle_hud::render(

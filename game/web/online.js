@@ -675,6 +675,7 @@ function handleOnlineDispatch(rawJson) {
       .then(tower => {
         if (!tower || state.loggingOut) return;
         state.tower = tower;
+        if (state.activeRun) state.activeRun.towerHeight = tower.height;
         renderCrownPreview();
         if (state.wasmReady && state.wasmMod && typeof state.wasmMod.arena_online_sync_tower === 'function') {
           state.wasmMod.arena_online_sync_tower(JSON.stringify(tower));
@@ -1109,6 +1110,8 @@ window.addEventListener('popstate', () => {
     el('auth-card')?.classList.add('hidden');
     el('replay-banner').textContent = 'Loading shared battle replay…';
     el('replay-banner').classList.remove('hidden');
+  } else {
+    renderLobbyAuth();
   }
   const bootTasks = [
     refreshMe().catch(err => {
