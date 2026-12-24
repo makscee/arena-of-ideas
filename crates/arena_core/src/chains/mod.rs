@@ -45,5 +45,6 @@ pub use timeline::{
     check_chains_invariants, compile_chain_timeline, simulate_and_check_preset,
 };
 pub use tower::{
-    ChainBattleRecord, ChainFight, ChainFloor, ChainRun, ChainTower, FLOOR_BOSS_MIN,
+    ChainBattleRecord, ChainFight, ChainFloor, ChainRun, ChainSeedEntry, ChainSeedFloor,
+    ChainTower, ChainTowerSeed, DEFAULT_SEED_HEIGHT, FLOOR_BOSS_MIN, validate_chain_team,
 };

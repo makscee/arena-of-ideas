@@ -992,42 +992,10 @@ mod web_inspect {
                     session.load_test_scenario(&name);
                     continue;
                 }
-                Cmd::OnlineSync(json) => {
+                Cmd::OnlineSync(json) | Cmd::ChainsSync(json) => {
                     sandbox.edit = false;
                     tuning.open = false;
-                    if let Ok(payload) = serde_json::from_str::<crate::online::OnlineSyncPayload>(&json) {
-                        session.apply_online_sync(
-                            payload,
-                            &mut duel,
-                            &mut lineup,
-                            &mut tuning,
-                            &mut audio,
-                        );
-                    }
-                    continue;
-                }
-                Cmd::OnlineOpenReplay(json) => {
-                    sandbox.edit = false;
-                    tuning.open = false;
-                    if let Ok(battle) = serde_json::from_str::<crate::online::OnlineBattle>(&json) {
-                        session.open_online_replay(
-                            battle,
-                            &mut duel,
-                            &mut lineup,
-                            &mut tuning,
-                            &mut audio,
-                        );
-                    }
-                    continue;
-                }
-                Cmd::OnlineError(_msg) => {
-                    session.clear_online_busy();
-                    continue;
-                }
-                Cmd::ChainsSync(json) => {
-                    sandbox.edit = false;
-                    tuning.open = false;
-                    if let Ok(payload) = serde_json::from_str::<crate::chains_ui::ChainsSyncPayload>(&json) {
+                    if let Ok(payload) = serde_json::from_str::<crate::online::ChainsOnlineSyncPayload>(&json) {
                         chains.apply_sync(
                             payload,
                             &mut duel,
@@ -1038,7 +1006,7 @@ mod web_inspect {
                     }
                     continue;
                 }
-                Cmd::ChainsOpenReplay(json) => {
+                Cmd::OnlineOpenReplay(json) | Cmd::ChainsOpenReplay(json) => {
                     sandbox.edit = false;
                     tuning.open = false;
                     if let Ok(battle) = serde_json::from_str::<arena::chains::ChainBattleRecord>(&json) {
@@ -1052,7 +1020,7 @@ mod web_inspect {
                     }
                     continue;
                 }
-                Cmd::ChainsError(msg) => {
+                Cmd::OnlineError(msg) | Cmd::ChainsError(msg) => {
                     chains.clear_busy(Some(msg));
                     continue;
                 }

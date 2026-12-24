@@ -1,3 +1,4 @@
+use arena_core::chains::tower::ChainTowerSeed;
 use arena_server::{
     AppState,
     db::Db,
@@ -6,6 +7,20 @@ use arena_server::{
 };
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 use tokio::sync::Mutex;
+
+fn load_seed_from_env() -> Option<ChainTowerSeed> {
+    let path = std::env::var("ARENA_TOWER_SEED").ok()?;
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let raw = std::fs::read_to_string(trimmed)
+        .unwrap_or_else(|e| panic!("failed to read ARENA_TOWER_SEED ({trimmed}): {e}"));
+    Some(
+        ChainTowerSeed::from_json(&raw)
+            .unwrap_or_else(|e| panic!("invalid ARENA_TOWER_SEED ({trimmed}): {e}")),
+    )
+}
 
 #[tokio::main]
 async fn main() {
@@ -16,6 +31,60 @@ async fn main() {
         )
         .init();
 
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let db_path = std::env::var("ARENA_DB").unwrap_or_else(|_| "data/arena.db".into());
+    let custom_seed = load_seed_from_env();
+
+    // Explicit one-time clean-start maintenance CLI (`makscee/games#153`, `#161`).
+    // Never runs during ordinary deploys or server startups.
+    if args.iter().any(|a| a == "--clean-reset-db") {
+        if !args.iter().any(|a| a == "--yes-wipe-all-arena-data") {
+            eprintln!(
+                "Refusing clean reset without explicit --yes-wipe-all-arena-data confirmation."
+            );
+            std::process::exit(2);
+        }
+        let path = PathBuf::from(&db_path);
+        match Db::clean_reset_file(&path, custom_seed.as_ref()) {
+            Ok(report) => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).expect("serialize clean reset report")
+                );
+                return;
+            }
+            Err(e) => {
+                eprintln!("Clean reset failed: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+
+    if args.iter().any(|a| a == "--init-only") {
+        let path = PathBuf::from(&db_path);
+        let db = if db_path == ":memory:" {
+            Db::open_in_memory_with_seed(custom_seed.as_ref())
+        } else {
+            Db::open_with_seed(&path, custom_seed.as_ref())
+        };
+        match db {
+            Ok(db) => {
+                let report = db
+                    .clean_reset_report(&path)
+                    .expect("read db status report");
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).expect("serialize db report")
+                );
+                return;
+            }
+            Err(e) => {
+                eprintln!("Database init failed: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     let host = std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".into());
     let port: u16 = std::env::var("PORT")
         .ok()
@@ -25,7 +94,6 @@ async fn main() {
     let public_base = std::env::var("ARENA_PUBLIC_BASE").unwrap_or_default();
     let public_origin = std::env::var("ARENA_PUBLIC_ORIGIN")
         .unwrap_or_else(|_| "https://arena.makscee.ru".into());
-    let db_path = std::env::var("ARENA_DB").unwrap_or_else(|_| "data/arena.db".into());
     let web_dir = PathBuf::from(
         std::env::var("ARENA_WEB_DIR").unwrap_or_else(|_| "target/arena-web-hosted".into()),
     );
@@ -45,9 +113,10 @@ async fn main() {
     let telegram_enabled = bot_token.is_some() || fake_telegram;
 
     let db = if db_path == ":memory:" {
-        Db::open_in_memory().expect("open in-memory db")
+        Db::open_in_memory_with_seed(custom_seed.as_ref()).expect("open in-memory db")
     } else {
-        Db::open(&PathBuf::from(&db_path)).expect("open sqlite db")
+        Db::open_with_seed(&PathBuf::from(&db_path), custom_seed.as_ref())
+            .expect("open sqlite db")
     };
     let db = Arc::new(Mutex::new(db));
 
@@ -57,7 +126,9 @@ async fn main() {
             run_polling_loop(db_clone, token).await;
         });
     } else {
-        tracing::info!("ARENA_TELEGRAM_BOT_TOKEN / ARENA_TELEGRAM_ENV not set; Telegram bot poller disabled");
+        tracing::info!(
+            "ARENA_TELEGRAM_BOT_TOKEN / ARENA_TELEGRAM_ENV not set; Telegram bot poller disabled"
+        );
     }
 
     let config = Arc::new(ServerConfig {
