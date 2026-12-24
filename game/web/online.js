@@ -315,7 +315,7 @@ function renderLobbyAuth() {
   const authedPanel = el('authed-panel');
   const p = state.player;
   const tgEnabled = Boolean(state.telegram?.enabled);
-  const loadingReplay = Boolean((state.initialReplayId || state.replayActive) && !state.wasmReady);
+  const loadingReplay = Boolean(state.initialReplayId || (state.replayActive && !state.wasmReady));
   if (authCard) authCard.classList.toggle('hidden', loadingReplay);
   el('lobby-tg-btn').classList.toggle('hidden', !tgEnabled);
   el('lobby-tg-divider').classList.toggle('hidden', !tgEnabled);
@@ -632,13 +632,17 @@ async function openReplayById(battleId, pushUrl = true) {
     el('lobby-overlay').classList.add('hidden');
     el('account-overlay').classList.add('hidden');
     el('replay-banner').classList.add('hidden');
+    state.initialReplayId = null;
     state.wasmMod.arena_online_open_replay(JSON.stringify(battle));
     el('arena').focus();
   } catch (e) {
     showToast(e.message || 'Replay not found');
     state.initialReplayId = null;
+    state.replayActive = false;
+    el('replay-banner').classList.add('hidden');
     if (!state.inGame) {
       el('lobby-overlay').classList.remove('hidden');
+      renderLobbyAuth();
     }
   }
 }
@@ -672,7 +676,9 @@ function handleOnlineDispatch(rawJson) {
         if (!tower || state.loggingOut) return;
         state.tower = tower;
         renderCrownPreview();
-        pushOnlineSyncToWasm();
+        if (state.wasmReady && state.wasmMod && typeof state.wasmMod.arena_online_sync_tower === 'function') {
+          state.wasmMod.arena_online_sync_tower(JSON.stringify(tower));
+        }
       })
       .catch(() => {});
     return;
@@ -686,6 +692,7 @@ function handleOnlineDispatch(rawJson) {
     return;
   }
   if (ev.type === 'exit_replay') {
+    state.initialReplayId = null;
     state.replayActive = false;
     const qs = walkFixtureParam ? `?fixture=${encodeURIComponent(walkFixtureParam)}` : '';
     window.history.pushState({}, '', appUrl(`/${qs}`));
@@ -693,6 +700,7 @@ function handleOnlineDispatch(rawJson) {
       pushOnlineSyncToWasm();
     } else {
       el('lobby-overlay').classList.remove('hidden');
+      renderLobbyAuth();
       refreshMe().catch(() => {});
     }
     return;
@@ -876,6 +884,7 @@ async function bootWasm() {
     if (state.pendingReplay) {
       const battle = state.pendingReplay;
       state.pendingReplay = null;
+      state.initialReplayId = null;
       el('lobby-overlay').classList.add('hidden');
       el('replay-banner').classList.add('hidden');
       mod.arena_online_open_replay(JSON.stringify(battle));
@@ -929,7 +938,7 @@ el('guest-form').addEventListener('submit', async e => {
     await enterGame(false);
   } catch (err) {
     if (state.authEpoch === epoch) {
-      if (err.status === 409) {
+      if (err.status === 409 && /already taken/i.test(err.message)) {
         el('lobby-error').textContent = 'That username is already taken. Returning players must log in with Telegram (guest names cannot be reclaimed after sign-out), or choose a new name.';
       } else {
         el('lobby-error').textContent = err.message;
@@ -1096,6 +1105,11 @@ window.addEventListener('popstate', () => {
 
 // Boot in parallel: fetch live Tower + session immediately while streaming WASM.
 (async () => {
+  if (state.initialReplayId) {
+    el('auth-card')?.classList.add('hidden');
+    el('replay-banner').textContent = 'Loading shared battle replay…';
+    el('replay-banner').classList.remove('hidden');
+  }
   const bootTasks = [
     refreshMe().catch(err => {
       el('lobby-error').textContent = `Server unavailable: ${err.message}`;

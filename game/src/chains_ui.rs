@@ -136,7 +136,7 @@ pub struct ChainsSession {
     fusion_modal: Option<FusionModalState>,
     drag: Option<DragState>,
     hover: Option<HoverState>,
-    offers_scroll_key: Option<(u32, u32, usize, u8)>,
+    offers_scroll_key: Option<(u32, usize, u8)>,
     offers_scroll_init: u8,
     team_scroll_key: Option<(u32, usize, u8)>,
     team_scroll_init: u8,
@@ -1096,6 +1096,14 @@ impl ChainsSession {
         }
     }
 
+    /// Refresh Tower crown/activity metadata without disturbing active replay, modals, or busy state.
+    pub fn apply_tower_sync(&mut self, tower: ChainsTowerSummary) {
+        if let Some(snap) = self.snapshot.as_mut() {
+            snap.tower_height = tower.height;
+        }
+        self.tower = Some(tower);
+    }
+
     pub fn debug_state(&self) -> serde_json::Value {
         let snap = self.snapshot.as_ref();
         let fusion_preview = self.fusion_modal.and_then(|fm| {
@@ -1201,12 +1209,8 @@ impl ChainsSession {
     ) {
         let is_replay = self.replay_battle.is_some();
         let has_active_run = self.snapshot.is_some();
-        let tower_height = self
-            .snapshot
-            .as_ref()
-            .map(|s| s.tower_height)
-            .or_else(|| self.tower.as_ref().map(|t| t.height))
-            .unwrap_or(10);
+        let lives = self.snapshot.as_ref().map(|s| s.run.lives).unwrap_or(0);
+        let recoveries = self.snapshot.as_ref().map(|s| s.run.recoveries).unwrap_or(0);
         let battle = self
             .replay_battle
             .as_ref()
@@ -1219,7 +1223,8 @@ impl ChainsSession {
             right_name: &b.right_name,
             is_replay,
             has_active_run,
-            tower_height,
+            lives,
+            recoveries,
             busy: self.busy,
         });
         let action = crate::chains_battle_hud::render(
@@ -2242,6 +2247,7 @@ impl ChainsSession {
             if ui_btn(ui, &reroll_key, BtnTone::Default, can_reroll, reroll_w, 26.0, reroll_job)
                 .clicked()
             {
+                self.offers_scroll_key = None;
                 *pending_action = Some(ChainShopAction::Reroll);
                 sfx.push(Cue::Reroll);
             }
@@ -2263,11 +2269,19 @@ impl ChainsSession {
             + port_side
             + 8.0
             + (if layout.phone || layout.compact_v { 48.0 } else { 54.0 })
-            + if has_offer_upgrade { 18.0 } else { 0.0 }
-            + if has_offer_match { 18.0 } else { 0.0 };
+            + if has_offer_upgrade {
+                if layout.phone { 28.0 } else { 18.0 }
+            } else {
+                0.0
+            }
+            + if has_offer_match {
+                if layout.phone { 24.0 } else { 18.0 }
+            } else {
+                0.0
+            };
 
         let bucket = if layout.narrow_phone { 0 } else if layout.phone { 1 } else { 2 };
-        let skey = (shop.floor, shop.reroll_price(), offer_count, bucket);
+        let skey = (shop.floor, offer_count, bucket);
         if self.offers_scroll_key != Some(skey) {
             self.offers_scroll_key = Some(skey);
             self.offers_scroll_init = 2;
@@ -2467,17 +2481,21 @@ impl ChainsSession {
 
                                             // Fielded Team Upgrade badge (if donor)
                                             if let Some(ref up) = h.upgrade {
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        RichText::new(format!(
-                                                            "✦ {} (while fielded)",
-                                                            up.title
-                                                        ))
-                                                        .font(font_bold((layout.body_font - 1.0).max(9.0)))
+                                                let up_txt = if layout.phone {
+                                                    format!("✦ {} · fielded", up.title)
+                                                } else {
+                                                    format!("✦ {} (while fielded)", up.title)
+                                                };
+                                                let up_lbl = egui::Label::new(
+                                                    RichText::new(up_txt)
+                                                        .font(font_bold((layout.body_font - 1.0).max(8.8)))
                                                         .color(GOLD),
-                                                    )
-                                                    .truncate(),
                                                 );
+                                                if layout.phone {
+                                                    ui.add(up_lbl.wrap());
+                                                } else {
+                                                    ui.add(up_lbl.truncate());
+                                                }
                                             }
 
                                             // Exact Stack / +X XP carry preview when matching a team unit
@@ -2498,15 +2516,21 @@ impl ChainsSession {
                                                     }
                                                 };
                                                 let hint_col = if h.upgrade.is_some() { AMBER } else { GOOD };
-                                                let suffix = if h.upgrade.is_some() { " (won't transfer ✦)" } else { "" };
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        RichText::new(format!("{hint}{suffix}"))
-                                                            .font(font_bold((layout.body_font - 1.2).max(8.8)))
-                                                            .color(hint_col),
-                                                    )
-                                                    .truncate(),
+                                                let suffix = if h.upgrade.is_some() {
+                                                    if layout.phone { " · no ✦ bonus" } else { " (won't transfer ✦)" }
+                                                } else {
+                                                    ""
+                                                };
+                                                let hint_lbl = egui::Label::new(
+                                                    RichText::new(format!("{hint}{suffix}"))
+                                                        .font(font_bold((layout.body_font - 1.2).max(8.5)))
+                                                        .color(hint_col),
                                                 );
+                                                if layout.phone {
+                                                    ui.add(hint_lbl.wrap());
+                                                } else {
+                                                    ui.add(hint_lbl.truncate());
+                                                }
                                             }
                                         })
                                         .response;
@@ -2666,8 +2690,8 @@ impl ChainsSession {
         if over {
             let (banner_title, banner_sub, banner_col, banner_bg) = match snap.last_fight.as_ref() {
                 Some(lf) if lf.kind == ChainFight::Champion && lf.outcome == arena::run::ResultKind::Win => (
-                    format!("★ CROWN CLAIMED ON FLOOR {}!", lf.floor),
-                    format!("You defeated {} and raised the shared Tower!", lf.opponent_name),
+                    format!("★ CROWN CLAIMED ON FLOOR {}!", lf.floor + 1),
+                    format!("You defeated {} and raised the shared Tower to Floor {}!", lf.opponent_name, lf.floor + 1),
                     GOLD_CROWN,
                     Color32::from_rgb(0x28, 0x20, 0x10),
                 ),

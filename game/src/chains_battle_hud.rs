@@ -36,7 +36,8 @@ pub struct ChainsBattleHudMeta<'a> {
     pub right_name: &'a str,
     pub is_replay: bool,
     pub has_active_run: bool,
-    pub tower_height: u32,
+    pub lives: u32,
+    pub recoveries: u32,
     pub busy: bool,
 }
 
@@ -315,7 +316,8 @@ pub fn render(
                                 (ChainFight::Champion, ResultKind::Win) => (
                                     format!(
                                         "★ You won ({}) -> Claimed Crown on Floor {}!",
-                                        m.left_name, m.floor
+                                        m.left_name,
+                                        m.floor + 1
                                     ),
                                     GOLD,
                                 ),
@@ -343,29 +345,62 @@ pub fn render(
                                     ),
                                     DANGER,
                                 ),
-                                (ChainFight::Climb, ResultKind::Win) => {
-                                    let next_fl = (m.floor + 1).min(m.tower_height.max(m.floor + 1));
-                                    (
-                                        format!("You won ({}) -> Advance to Floor {next_fl}", m.left_name),
-                                        GOOD,
-                                    )
-                                }
+                                (ChainFight::Climb, ResultKind::Win) => (
+                                    format!("You won ({}) -> Advance to Floor {}", m.left_name, m.floor + 1),
+                                    GOOD,
+                                ),
                                 (ChainFight::Climb, ResultKind::Draw | ResultKind::Stalled) => {
-                                    let next_fl = (m.floor + 1).min(m.tower_height.max(m.floor + 1));
-                                    (
-                                        format!("Draw (counts as loss) -> -1 life, Floor {next_fl}"),
-                                        GOLD,
-                                    )
+                                    if m.lives <= 1 && m.recoveries == 0 {
+                                        (
+                                            "Draw (counts as loss) -> Out of lives · Run ends".to_owned(),
+                                            DANGER,
+                                        )
+                                    } else if m.lives <= 1 {
+                                        (
+                                            format!(
+                                                "Draw (counts as loss) -> Recovery used · Floor {}",
+                                                m.floor + 1
+                                            ),
+                                            GOLD,
+                                        )
+                                    } else {
+                                        (
+                                            format!(
+                                                "Draw (counts as loss) -> -1 life, Floor {}",
+                                                m.floor + 1
+                                            ),
+                                            GOLD,
+                                        )
+                                    }
                                 }
                                 (ChainFight::Climb, ResultKind::Loss) => {
-                                    let next_fl = (m.floor + 1).min(m.tower_height.max(m.floor + 1));
-                                    (
-                                        format!(
-                                            "You lost ({} won) -> -1 life, Floor {next_fl}",
-                                            m.right_name
-                                        ),
-                                        DANGER,
-                                    )
+                                    if m.lives <= 1 && m.recoveries == 0 {
+                                        (
+                                            format!(
+                                                "You lost ({} won) -> Out of lives · Run ends",
+                                                m.right_name
+                                            ),
+                                            DANGER,
+                                        )
+                                    } else if m.lives <= 1 {
+                                        (
+                                            format!(
+                                                "You lost ({} won) -> Recovery used · Floor {}",
+                                                m.right_name,
+                                                m.floor + 1
+                                            ),
+                                            DANGER,
+                                        )
+                                    } else {
+                                        (
+                                            format!(
+                                                "You lost ({} won) -> -1 life, Floor {}",
+                                                m.right_name,
+                                                m.floor + 1
+                                            ),
+                                            DANGER,
+                                        )
+                                    }
                                 }
                             }
                         };

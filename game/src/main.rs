@@ -862,6 +862,7 @@ mod web_inspect {
         EnterRun,
         RunScenario(String),
         OnlineSync(String),
+        OnlineSyncTower(String),
         OnlineOpenReplay(String),
         OnlineError(String),
         ChainsSync(String),
@@ -930,6 +931,11 @@ mod web_inspect {
     #[wasm_bindgen]
     pub fn arena_online_sync(json: String) {
         QUEUE.lock().unwrap().push_back(Cmd::OnlineSync(json));
+    }
+
+    #[wasm_bindgen]
+    pub fn arena_online_sync_tower(json: String) {
+        QUEUE.lock().unwrap().push_back(Cmd::OnlineSyncTower(json));
     }
 
     #[wasm_bindgen]
@@ -1004,6 +1010,12 @@ mod web_inspect {
                             &mut tuning,
                             &mut audio,
                         );
+                    }
+                    continue;
+                }
+                Cmd::OnlineSyncTower(json) => {
+                    if let Ok(tower) = serde_json::from_str::<crate::online::ChainsOnlineTower>(&json) {
+                        chains.apply_tower_sync(tower);
                     }
                     continue;
                 }
@@ -1147,6 +1159,7 @@ mod web_inspect {
                 | Cmd::EnterRun
                 | Cmd::RunScenario(_)
                 | Cmd::OnlineSync(_)
+                | Cmd::OnlineSyncTower(_)
                 | Cmd::OnlineOpenReplay(_)
                 | Cmd::OnlineError(_)
                 | Cmd::ChainsSync(_)
