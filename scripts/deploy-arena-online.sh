@@ -36,7 +36,12 @@ cd "$ROOT"
 CARGO_TARGET_DIR="$TARGET_DIR" cargo build --release --locked -p arena_server --bin arena_server
 CARGO_TARGET_DIR="$TARGET_DIR" ./game/build-web.sh
 
+# Verification shops are opt-in on the private lab only. Live never accepts them.
+FIXTURE_XML=""
 if [[ "$MODE" == "--staging" ]]; then
+  if [[ "${ARENA_ALLOW_TEST_FIXTURES:-0}" == 1 ]]; then
+    FIXTURE_XML="    <key>ARENA_ALLOW_TEST_FIXTURES</key><string>1</string>"
+  fi
   REMOTE_DIR="/Users/admin/arena-online-staging"
   PLIST_LABEL="ru.makscee.arena-lab"
   PORT="8796"
@@ -98,6 +103,7 @@ cat > ~/Library/LaunchAgents/${PLIST_LABEL}.plist <<'PLIST'
     <key>ARENA_DB</key><string>${DB_PATH}</string>
     <key>ARENA_WEB_DIR</key><string>${REMOTE_DIR}/web</string>
     <key>ARENA_COOKIE_SECURE</key><string>1</string>
+${FIXTURE_XML}
 ${TG_XML}
   </dict>
   <key>RunAtLoad</key><true/>
