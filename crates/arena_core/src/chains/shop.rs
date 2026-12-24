@@ -11,6 +11,10 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+const fn default_growth_interval() -> u32 {
+    3
+}
+
 /// Tunable economy parameters for Ability Chains (`DESIGN.md#roster-shop-economy-and-tower-rules`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChainEconomy {
@@ -28,6 +32,9 @@ pub struct ChainEconomy {
     /// Offer count on floor 1 (scales up to `max_offers`).
     pub base_offers: usize,
     pub max_offers: usize,
+    /// Floors between each +1 step in income and offer count (default `3`: floors 4, 7, 10, ...).
+    #[serde(default = "default_growth_interval")]
+    pub growth_interval: u32,
     /// Paid reroll cost (always paid; no free rerolls even on floor 1).
     pub reroll_cost: u32,
     /// Gold returned when selling a unit.
@@ -45,6 +52,7 @@ impl Default for ChainEconomy {
             max_income: 7,
             base_offers: 3,
             max_offers: 6,
+            growth_interval: default_growth_interval(),
             reroll_cost: 1,
             sell_refund: 1,
         }
@@ -52,11 +60,38 @@ impl Default for ChainEconomy {
 }
 
 impl ChainEconomy {
+    pub fn growth_steps(self, floor: u32) -> u32 {
+        if self.growth_interval == 0 {
+            0
+        } else {
+            floor.saturating_sub(1) / self.growth_interval
+        }
+    }
+
+    pub fn income_for_floor(self, floor: u32) -> u32 {
+        self.base_income
+            .saturating_add(self.growth_steps(floor))
+            .min(self.max_income)
+    }
+
+    pub fn offer_count_for_floor(self, floor: u32) -> usize {
+        self.base_offers
+            .saturating_add(self.growth_steps(floor) as usize)
+            .min(self.max_offers)
+    }
+
     pub fn is_tier_unlocked(self, tier: u8, floor: u32) -> bool {
         let Some(idx) = tier.checked_sub(1).map(|i| i as usize) else {
             return false;
         };
         self.tier_floors.get(idx).is_some_and(|&f| floor >= f)
+    }
+
+    pub fn unlocked_tier_max(self, floor: u32) -> u8 {
+        (1..=4u8)
+            .rev()
+            .find(|&t| self.is_tier_unlocked(t, floor))
+            .unwrap_or(0)
     }
 
     pub fn buy_price(self, tier: u8) -> u32 {
@@ -190,10 +225,6 @@ impl ChainShop {
         }
     }
 
-    fn growth(&self) -> u32 {
-        (self.floor.saturating_sub(1)) * 34 / 100
-    }
-
     pub fn eligible<'a>(&self, roster: &'a ChainRoster) -> Vec<&'a ChainHero> {
         roster
             .heroes
@@ -205,8 +236,7 @@ impl ChainShop {
     /// Uniform draw with replacement over all eligible heroes for `self.floor`.
     /// No color weighting, no family slot, no hidden bias.
     pub fn fill_uniform(&mut self, roster: &ChainRoster) {
-        let target_len = (self.economy.base_offers + self.growth() as usize)
-            .min(self.economy.max_offers);
+        let target_len = self.economy.offer_count_for_floor(self.floor);
         self.offers.resize(target_len, None);
         let eligible = self.eligible(roster);
         assert!(
@@ -230,7 +260,7 @@ impl ChainShop {
 
     pub fn advance(&mut self, roster: &ChainRoster) {
         self.floor += 1;
-        self.gold += (self.economy.base_income + self.growth()).min(self.economy.max_income);
+        self.gold += self.economy.income_for_floor(self.floor);
         self.roll = 0;
         self.fill_uniform(roster);
     }
@@ -278,6 +308,45 @@ impl ChainShop {
         true
     }
 
+    pub fn offer_price(&self, offer: usize, stack: Option<usize>) -> Option<u32> {
+        let o = self.offers.get(offer)?.as_ref()?;
+        Some(if stack.is_some() {
+            self.economy.stack_price(o.hero.tier)
+        } else {
+            self.economy.buy_price(o.hero.tier)
+        })
+    }
+
+    pub fn can_buy(&self, offer: usize, stack: Option<usize>) -> bool {
+        let Some(Some(o)) = self.offers.get(offer) else {
+            return false;
+        };
+        let Some(cost) = self.offer_price(offer, stack) else {
+            return false;
+        };
+        if self.gold < cost {
+            return false;
+        }
+        match stack {
+            Some(target_idx) => self
+                .team
+                .get(target_idx)
+                .is_some_and(|u| u.can_accept_single_stack(&o.hero)),
+            None => true,
+        }
+    }
+
+    pub fn stack_targets_for_offer(&self, offer: usize) -> Vec<usize> {
+        let Some(Some(o)) = self.offers.get(offer) else {
+            return Vec::new();
+        };
+        self.team
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, u)| u.can_accept_single_stack(&o.hero).then_some(idx))
+            .collect()
+    }
+
     pub fn buy(&mut self, offer: usize, stack: Option<usize>) -> Result<(), String> {
         let Some(Some(o)) = self.offers.get(offer) else {
             return Err("Offer slot is empty".into());
@@ -304,6 +373,10 @@ impl ChainShop {
         Ok(())
     }
 
+    pub fn sell_price(&self, unit: usize) -> Option<u32> {
+        (unit < self.team.len()).then_some(self.economy.sell_refund)
+    }
+
     pub fn can_sell(&self, unit: usize, roster: &ChainRoster) -> bool {
         if unit >= self.team.len() {
             return false;
@@ -316,7 +389,8 @@ impl ChainShop {
             .iter()
             .flatten()
             .any(|o| self.economy.buy_price(o.hero.tier) <= after_gold)
-            || after_gold >= self.min_recruit_price(roster) + self.reroll_price()
+            || (!self.offers.is_empty()
+                && after_gold >= self.min_recruit_price(roster) + self.reroll_price())
     }
 
     pub fn sell(&mut self, unit: usize, roster: &ChainRoster) -> Result<(), String> {
@@ -339,6 +413,13 @@ impl ChainShop {
         Ok(())
     }
 
+    pub fn can_stack_team(&self, from: usize, to: usize) -> bool {
+        from != to
+            && from < self.team.len()
+            && to < self.team.len()
+            && self.team[to].can_accept_team_stack(&self.team[from])
+    }
+
     pub fn stack_team(&mut self, from: usize, to: usize) -> Result<(), String> {
         if from == to || from >= self.team.len() || to >= self.team.len() {
             return Err("Invalid stack indices".into());
@@ -347,6 +428,26 @@ impl ChainShop {
         self.team[to].apply_team_stack(&source)?;
         self.team.remove(from);
         Ok(())
+    }
+
+    pub fn can_fuse(&self, left: usize, right: usize) -> bool {
+        left != right
+            && left < self.team.len()
+            && right < self.team.len()
+            && ChainUnit::can_fuse(&self.team[left], &self.team[right])
+    }
+
+    pub fn fusion_partners(&self, unit: usize) -> Vec<usize> {
+        if unit >= self.team.len() {
+            return Vec::new();
+        }
+        self.team
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, other)| {
+                (idx != unit && ChainUnit::can_fuse(&self.team[unit], other)).then_some(idx)
+            })
+            .collect()
     }
 
     pub fn fuse(
