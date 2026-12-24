@@ -390,9 +390,8 @@ impl Db {
         now: i64,
     ) -> Result<ChainRunSnapshot, DbError> {
         if !force_new
-            && !walk_fixture
             && let Some(existing) = self.get_active_chain_run(player_id)?
-            && !existing.run.shop.is_walk_fixture
+            && existing.run.shop.is_walk_fixture == walk_fixture
         {
             return Ok(existing);
         }

@@ -797,6 +797,18 @@ async fn chains_walk_api_fixture_guard_floor_rules_and_replay() {
     assert_eq!(replay["outcome"], "win");
     assert_eq!(replay["causalTrace"], battle["causalTrace"]);
 
+    // Continuing a Walk after reload keeps its original run, floor and roster.
+    let (st, _, resumed) = send_json(
+        &app,
+        "POST",
+        "/api/chains/run/start",
+        Some(&wcookie),
+        Some(json!({ "fixture": "walk" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(resumed["run"], me["activeRun"]);
+
     // Starting normally after a Walk must not resume the verification shop.
     let (st, _, fresh) = send_json(
         &app,
