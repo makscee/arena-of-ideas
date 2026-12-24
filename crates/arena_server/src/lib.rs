@@ -1,3 +1,4 @@
+pub mod chains_db;
 pub mod db;
 pub mod routes;
 pub mod telegram;

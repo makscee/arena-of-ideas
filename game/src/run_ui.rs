@@ -8,8 +8,6 @@ use crate::{
     playback::{Duel, StrikeTuning},
     unit_visual::{fused_tier, mix_color, tier_color32, tier_roman, tier_text_color, with_alpha},
 };
-#[cfg(target_arch = "wasm32")]
-use crate::online::OnlineSyncPayload;
 use arena::{
     fusion::{FusedUnit, FusionChoice},
     run::{Fight, ResultKind, Run, Tower},
@@ -89,6 +87,7 @@ const GHOST: lab::Visual = lab::Visual {
 const FONT_MERRI_BYTES: &[u8] = include_bytes!("../assets/fonts/Merriweather_24pt-Medium.ttf");
 const FONT_TYPE_BYTES: &[u8] = include_bytes!("../assets/fonts/SometypeMono-Regular.ttf");
 const FONT_TYPE_BOLD_BYTES: &[u8] = include_bytes!("../assets/fonts/SometypeMono-Bold.ttf");
+const FONT_SYMBOLS_BYTES: &[u8] = include_bytes!("../../assets/fonts/DejaVuSans-Bold.ttf");
 
 pub fn visual_index_opt(name: &str) -> Option<usize> {
     if name == "Ghost" {
@@ -168,24 +167,34 @@ pub(crate) fn sync_shop_fonts(ctx: &egui::Context) {
         "arena_type_bold".into(),
         Arc::new(FontData::from_static(FONT_TYPE_BOLD_BYTES)),
     );
+    defs.font_data.insert(
+        "arena_symbols".into(),
+        Arc::new(FontData::from_static(FONT_SYMBOLS_BYTES)),
+    );
 
-    let mut merri = vec!["arena_merri".to_owned()];
+    let mut merri = vec!["arena_merri".to_owned(), "arena_symbols".to_owned()];
     merri.extend(fallback.iter().cloned());
-    let mut regular = vec!["arena_type".to_owned()];
+    let mut regular = vec!["arena_type".to_owned(), "arena_symbols".to_owned()];
     regular.extend(fallback.iter().cloned());
-    let mut bold = vec!["arena_type_bold".to_owned()];
-    bold.extend(fallback);
+    let mut bold = vec!["arena_type_bold".to_owned(), "arena_symbols".to_owned()];
+    bold.extend(fallback.iter().cloned());
 
     defs.families.insert(FontFamily::Name("merri".into()), merri);
     defs.families.insert(FontFamily::Name("type".into()), regular);
     defs.families.insert(FontFamily::Name("type_bold".into()), bold);
+    if let Some(prop) = defs.families.get_mut(&FontFamily::Proportional) {
+        prop.insert(1.min(prop.len()), "arena_symbols".to_owned());
+    }
+    if let Some(mono) = defs.families.get_mut(&FontFamily::Monospace) {
+        mono.insert(1.min(mono.len()), "arena_symbols".to_owned());
+    }
 
     ctx.set_fonts(defs);
     ctx.data_mut(|d| d.insert_temp(key, true));
     ctx.request_repaint();
 }
 
-fn hero_color(name: &str) -> Color32 {
+pub(crate) fn hero_color(name: &str) -> Color32 {
     if let Some(idx) = visual_index_opt(name) {
         let [r, g, b] = visual(idx).srgb;
         return Color32::from_rgb(r, g, b);
@@ -200,7 +209,7 @@ fn hero_color(name: &str) -> Color32 {
     Color32::from_rgb(srgb[0], srgb[1], srgb[2])
 }
 
-fn tint_color(c: Color32) -> Color32 {
+pub(crate) fn tint_color(c: Color32) -> Color32 {
     mix_color(c, Color32::WHITE, 0.17)
 }
 
@@ -522,126 +531,6 @@ impl Session {
         self.run
             .as_ref()
             .is_some_and(|r| self.tower.has_boss(r.shop.floor))
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub fn clear_online_busy(&mut self) {
-        if let Some(ref mut online) = self.online {
-            online.busy = false;
-            online.pending_inspect_team = None;
-        }
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub fn apply_online_sync(
-        &mut self,
-        payload: OnlineSyncPayload,
-        duel: &mut Duel,
-        lineup: &mut Lineup,
-        tuning: &mut StrikeTuning,
-        audio: &mut AudioEngine,
-    ) {
-        if !self.active() {
-            self.enter(duel, lineup, tuning);
-        }
-        let ctx = self.online.get_or_insert_with(OnlineContext::default);
-        let prev_pending_id = ctx.pending_battle.as_ref().map(|b| b.id.clone());
-        let was_replay = ctx.replay_battle.is_some();
-        let pending_inspect = ctx.pending_inspect_team.take();
-        ctx.busy = false;
-        ctx.replay_battle = None;
-        ctx.dev_mode = payload.dev_mode;
-        if payload.player.is_some() {
-            ctx.player = payload.player;
-        }
-        if payload.tower.is_some() {
-            ctx.tower = payload.tower;
-        }
-        if let Some(snap) = payload.run {
-            let team_len = snap.run.shop.team.len();
-            if let Some(idx) = pending_inspect
-                && matches!(self.selection, Selection::Inspect(InspectTarget::Team(_)))
-                && idx < team_len
-            {
-                self.selection = Selection::Inspect(InspectTarget::Team(idx));
-            }
-            ctx.has_boss = snap.has_boss;
-            if let Some(ref lf) = snap.last_fight {
-                self.last = Some((lf.kind, lf.outcome, lf.floor));
-                ctx.last_battle_id = Some(lf.battle_id.clone());
-                ctx.last_opponent = Some(lf.opponent_name.clone());
-            } else {
-                self.last = None;
-                ctx.last_battle_id = None;
-                ctx.last_opponent = None;
-            }
-            let new_pending = snap.pending_battle.clone();
-            ctx.pending_battle = snap.pending_battle;
-            self.run = Some(snap.run);
-
-            if let Some(battle) = new_pending {
-                if prev_pending_id.as_deref() != Some(battle.id.as_str()) || was_replay {
-                    self.selection = Selection::None;
-                    self.drag = None;
-                    self.hover = None;
-                    let teams = [battle.left_team, battle.right_team];
-                    lineup.0 = teams.each_ref().map(Vec::len);
-                    duel.teams = teams;
-                    duel.seed = battle.seed;
-                    audio.stop_all();
-                    audio.play(
-                        crate::audio::Cue::BattleStart,
-                        tuning.weight,
-                        tuning.muted,
-                        tuning.volume,
-                    );
-                    if let Some(cue) = duel.replay_with_tuning(lineup.0, tuning) {
-                        audio.play(cue, tuning.weight, tuning.muted, tuning.volume);
-                    }
-                }
-            } else if prev_pending_id.is_some() || was_replay {
-                self.selection = Selection::None;
-                self.drag = None;
-                self.hover = None;
-                audio.stop_all();
-                duel.reset_preview();
-            }
-        }
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub fn open_online_replay(
-        &mut self,
-        battle: OnlineBattle,
-        duel: &mut Duel,
-        lineup: &mut Lineup,
-        tuning: &mut StrikeTuning,
-        audio: &mut AudioEngine,
-    ) {
-        if !self.active() {
-            self.enter(duel, lineup, tuning);
-        }
-        let ctx = self.online.get_or_insert_with(OnlineContext::default);
-        ctx.busy = false;
-        let teams = [battle.left_team.clone(), battle.right_team.clone()];
-        let seed = battle.seed;
-        ctx.replay_battle = Some(battle);
-        self.selection = Selection::None;
-        self.drag = None;
-        self.hover = None;
-        lineup.0 = teams.each_ref().map(Vec::len);
-        duel.teams = teams;
-        duel.seed = seed;
-        audio.stop_all();
-        audio.play(
-            crate::audio::Cue::BattleStart,
-            tuning.weight,
-            tuning.muted,
-            tuning.volume,
-        );
-        if let Some(cue) = duel.replay_with_tuning(lineup.0, tuning) {
-            audio.play(cue, tuning.weight, tuning.muted, tuning.volume);
-        }
     }
 
     pub fn enter(&mut self, duel: &mut Duel, lineup: &mut Lineup, tuning: &mut StrikeTuning) {
@@ -4637,7 +4526,7 @@ fn paint_portrait_in_rect(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn paint_orb(
+pub(crate) fn paint_orb(
     painter: &egui::Painter,
     center: Pos2,
     radius: f32,
@@ -4673,7 +4562,7 @@ fn paint_orb(
     }
 }
 
-fn paint_dashed_rect(
+pub(crate) fn paint_dashed_rect(
     painter: &egui::Painter,
     rect: Rect,
     width: f32,
@@ -4704,7 +4593,7 @@ fn paint_dashed_rect(
     }
 }
 
-fn paint_drag_arrow(painter: &egui::Painter, from: Pos2, to: Pos2) {
+pub(crate) fn paint_drag_arrow(painter: &egui::Painter, from: Pos2, to: Pos2) {
     let delta = to - from;
     let len = delta.length();
     if len < 4.0 {
@@ -4760,7 +4649,12 @@ pub fn arena_run_controls() -> String {
     CONTROLS.with_borrow(|items| serde_json::to_string(items).unwrap())
 }
 
-fn track_control(label: &str, response: egui::Response) -> egui::Response {
+pub(crate) fn clear_controls() {
+    #[cfg(target_arch = "wasm32")]
+    CONTROLS.with_borrow_mut(Vec::clear);
+}
+
+pub(crate) fn track_control(label: &str, response: egui::Response) -> egui::Response {
     #[cfg(target_arch = "wasm32")]
     {
         let p = response.rect.center();

@@ -15,13 +15,31 @@ function appUrl(path) {
 
 const urlParams = new URLSearchParams(window.location.search);
 const devMode = urlParams.get('dev') === '1' || urlParams.get('mode') === 'sandbox';
+const walkFixtureParam = urlParams.get('fixture') || null;
 
 function detectInitialReplayId() {
   const rel = BASE_PREFIX && window.location.pathname.startsWith(BASE_PREFIX)
     ? window.location.pathname.slice(BASE_PREFIX.length)
     : window.location.pathname;
-  const m = rel.match(/^\/b\/([A-Za-z0-9_-]{4,32})\/?$/);
+  const m = rel.match(/^\/[bc]\/([A-Za-z0-9_-]{4,32})\/?$/);
   return m ? m[1] : null;
+}
+
+function clearStaleClientStorage() {
+  for (const storeName of ['localStorage', 'sessionStorage']) {
+    try {
+      const store = window[storeName];
+      if (!store) continue;
+      const toRemove = [];
+      for (let i = 0; i < store.length; i++) {
+        const k = store.key(i);
+        if (k && /^arena_(?:legacy|run|session|online|chains|tower|shop|battle|audio|prefs|state)/i.test(k)) {
+          toRemove.push(k);
+        }
+      }
+      for (const k of toRemove) store.removeItem(k);
+    } catch (_) {}
+  }
 }
 
 // --- Web Audio & Clipboard bridge (matches single-file index.html) ---
@@ -236,7 +254,9 @@ async function apiJson(method, path, body) {
   const resp = await fetch(apiUrl(path), opts);
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
-    throw new Error(data.error || `Request failed (${resp.status})`);
+    const err = new Error(data.error || `Request failed (${resp.status})`);
+    err.status = resp.status;
+    throw err;
   }
   return data;
 }
@@ -248,7 +268,11 @@ function escapeHtml(s) {
 }
 
 function formatUnitName(u) {
-  if (!u || !u.hero) return 'Plain';
+  if (!u) return 'Plain';
+  if (Array.isArray(u.bases)) {
+    return u.bases.join('+');
+  }
+  if (!u.hero) return 'Plain';
   if (typeof u.hero === 'string') return u.hero;
   const bases = u.hero.bases || [];
   if (bases.length <= 1) return bases[0] || 'Unit';
@@ -278,8 +302,8 @@ function renderCrownPreview() {
   const team = [...(crown.team || [])].reverse();
   unitsEl.innerHTML = team.map(u => {
     const name = escapeHtml(formatUnitName(u));
-    const pwr = u.stats?.power ?? 0;
-    const hp = u.stats?.health ?? 0;
+    const pwr = u.stats?.power ?? u.power ?? 0;
+    const hp = u.stats?.health ?? u.health ?? 0;
     const lvl = typeof u.hero === 'object' && u.hero && u.hero.lvl > 1 ? ` L${u.hero.lvl}` : '';
     return `<span class="unit-chip"><span class="uname">${name}${lvl}</span><span class="upwr">${pwr}</span>/<span class="uhp">${hp}</span></span>`;
   }).join('');
@@ -479,6 +503,22 @@ async function startTelegramFlow(where) {
   }
 }
 
+function recoverToLobby(message) {
+  state.player = null;
+  state.activeRun = null;
+  state.inGame = false;
+  state.replayActive = false;
+  state.wantEnter = null;
+  clearStaleClientStorage();
+  el('account-overlay').classList.add('hidden');
+  el('replay-banner').classList.add('hidden');
+  el('lobby-overlay').classList.remove('hidden');
+  if (message) {
+    el('lobby-error').textContent = message;
+  }
+  renderLobbyAuth();
+}
+
 async function refreshMe() {
   if (state.loggingOut) return;
   const epoch = state.authEpoch;
@@ -491,6 +531,12 @@ async function refreshMe() {
   state.activeRun = data.activeRun || null;
   state.tower = data.tower || null;
   if (data.telegram) state.telegram = data.telegram;
+  if (!state.player) {
+    clearStaleClientStorage();
+    if (state.inGame) {
+      recoverToLobby('Your session expired or the Tower was reset. Sign in to start a fresh run.');
+    }
+  }
   if (state.wantEnter && state.wantEnter.playerId !== (state.player?.id ?? null)) {
     state.wantEnter = null;
   }
@@ -536,6 +582,11 @@ async function enterGame(forceNew, expected = null) {
       payload.expectedRunId = expRunId;
       payload.expectedRevision = expRev;
     }
+    // A Walk reload must request the same roster. Preserve an active normal run on Continue.
+    const resumingWalk = state.activeRun?.run?.shop?.is_walk_fixture;
+    if (walkFixtureParam && (forceNew || !state.activeRun || state.activeRun.over || resumingWalk)) {
+      payload.fixture = walkFixtureParam;
+    }
     const res = await apiJson('POST', '/api/run/start', payload);
     if (state.authEpoch !== authEpoch || state.player?.id !== playerId || state.loggingOut) {
       return;
@@ -550,7 +601,11 @@ async function enterGame(forceNew, expected = null) {
     el('arena').focus();
   } catch (e) {
     if (state.authEpoch !== authEpoch) return;
-    el('lobby-error').textContent = e.message;
+    if (e.status === 401) {
+      recoverToLobby('Your session expired or the Tower was reset. Sign in to start a fresh run.');
+    } else {
+      el('lobby-error').textContent = e.message;
+    }
     await refreshMe().catch(() => {});
   }
 }
@@ -592,8 +647,8 @@ async function copyReplayUrl(battleId) {
   }
 }
 
-// --- WASM -> JS Online Event Handler ---
-globalThis.arenaOnlineDispatch = rawJson => {
+// --- Unified WASM -> JS Ability Chains Event Handler ---
+function handleOnlineDispatch(rawJson) {
   let ev;
   try {
     ev = JSON.parse(rawJson);
@@ -615,7 +670,8 @@ globalThis.arenaOnlineDispatch = rawJson => {
   }
   if (ev.type === 'exit_replay') {
     state.replayActive = false;
-    window.history.pushState({}, '', appUrl('/'));
+    const qs = walkFixtureParam ? `?fixture=${encodeURIComponent(walkFixtureParam)}` : '';
+    window.history.pushState({}, '', appUrl(`/${qs}`));
     if (state.inGame && state.player && state.activeRun) {
       pushOnlineSyncToWasm();
     } else {
@@ -682,9 +738,14 @@ globalThis.arenaOnlineDispatch = rawJson => {
         pushOnlineSyncToWasm();
       }
     } catch (err) {
+      if (err.status === 401) {
+        recoverToLobby('Your session expired or the Tower was reset. Sign in to start a fresh run.');
+        showToast('Session expired — please sign in again');
+        await refreshMe().catch(() => {});
+        return;
+      }
       showToast(err.message || 'Sync error');
       if (state.wasmReady && state.wasmMod) {
-        // Clear any pending optimistic inspect/busy state BEFORE error-recovery sync.
         state.wasmMod.arena_online_error(String(err.message || 'Sync error'));
       }
       await refreshMe().catch(() => {});
@@ -695,7 +756,10 @@ globalThis.arenaOnlineDispatch = rawJson => {
       state.mutationInFlight = false;
     }
   })();
-};
+}
+
+globalThis.arenaOnlineDispatch = handleOnlineDispatch;
+globalThis.arenaChainsDispatch = handleOnlineDispatch;
 
 // --- True streaming WASM Loader with live progress via TransformStream ---
 async function fetchWasmStreamingWithProgress(url) {
@@ -764,6 +828,7 @@ async function bootWasm() {
     globalThis.arenaInspect = {
       loadPreset: i => mod.arena_inspect_load_preset(i),
       loadSummonDemo: () => mod.arena_inspect_load_summon_demo(),
+      loadChainPreset: slug => mod.arena_inspect_load_chain_preset(String(slug)),
       openFuse: on => mod.arena_inspect_open_fuse(Boolean(on)),
       seekTime: s => mod.arena_inspect_seek_time(s),
       seekFraction: f => mod.arena_inspect_seek_fraction(f),
@@ -773,6 +838,7 @@ async function bootWasm() {
       runControls: () => JSON.parse(mod.arena_run_controls()),
       enterRun: () => mod.arena_inspect_enter_run(),
       runScenario: name => mod.arena_inspect_run_scenario(String(name)),
+      chainsSync: payload => mod.arena_chains_sync(typeof payload === 'string' ? payload : JSON.stringify(payload)),
       state: () => {
         const raw = mod.arena_inspect_state();
         return raw ? JSON.parse(raw) : null;
@@ -884,6 +950,7 @@ el('lobby-logout-btn').addEventListener('click', async () => {
     state.player = null;
     state.activeRun = null;
     state.inGame = false;
+    clearStaleClientStorage();
     renderLobbyAuth();
   } catch (err) {
     el('lobby-error').textContent = `Could not log out: ${err.message}`;
@@ -944,6 +1011,7 @@ el('acct-logout-btn').addEventListener('click', async () => {
     state.player = null;
     state.activeRun = null;
     state.inGame = false;
+    clearStaleClientStorage();
     el('account-overlay').classList.add('hidden');
     el('lobby-overlay').classList.remove('hidden');
     renderLobbyAuth();

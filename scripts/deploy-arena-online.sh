@@ -1,15 +1,28 @@
 #!/usr/bin/env bash
-# Deploy Arena of Ideas Online Build 1 (Rust arena_server + hosted streaming WASM)
+# Deploy Arena of Ideas Online (Rust arena_server + hosted streaming WASM)
 # from m4 (heavy build host per R6) to m1 (always-on service host).
 #
+# Guardrail (`makscee/games#153`, `#161`):
+#   Ordinary deploys NEVER wipe, truncate, or reset the Arena SQLite database.
+#   The one-time Ability Chains clean start is strictly explicit and separate:
+#   see `scripts/clean-reset-arena-db.sh`.
+#
 # Usage:
-#   ./scripts/deploy-arena-online.sh --staging   # deploy to m1 :8796 (arena-lab, keeps arena.makscee.ru dark)
-#   ./scripts/deploy-arena-online.sh --live      # deploy to m1 :8791 (arena.makscee.ru — ONLY on Maks's explicit go)
+#   ./scripts/deploy-arena-online.sh --staging            # deploy to m1 :8796 (arena-lab)
+#   ./scripts/deploy-arena-online.sh --live               # ordinary deploy to m1 :8791 (preserves DB)
+#   ./scripts/deploy-arena-online.sh --live --no-start    # sync binary/web/plist before one-time clean-reset-arena-db.sh
 set -euo pipefail
 
 MODE="${1:-}"
+NO_START="0"
+if [[ "${2:-}" == "--no-start" ]]; then
+  NO_START="1"
+elif [[ -n "${2:-}" ]]; then
+  echo "Unknown flag: ${2}" >&2
+  exit 2
+fi
 if [[ "$MODE" != "--staging" && "$MODE" != "--live" ]]; then
-  echo "Usage: $0 --staging | --live" >&2
+  echo "Usage: $0 --staging | --live [--no-start]" >&2
   exit 2
 fi
 
@@ -49,13 +62,19 @@ rsync -az "$BIN" "m1:$REMOTE_DIR/bin/arena_server.new"
 ssh m1 "mv -f '$REMOTE_DIR/bin/arena_server.new' '$REMOTE_DIR/bin/arena_server' && chmod +x '$REMOTE_DIR/bin/arena_server'"
 rsync -az --delete "$WEB/" "m1:$REMOTE_DIR/web/"
 
-echo "[3/4] Writing launchd plist ($PLIST_LABEL on :$PORT) and restarting..."
 TG_XML=""
 if [[ -n "$TG_ENV" ]]; then
   TG_XML="    <key>ARENA_TELEGRAM_ENV</key><string>$TG_ENV</string>"
 fi
 
-ssh m1 "UID_NOW=\$(id -u)
+if [[ "$NO_START" == "1" ]]; then
+  echo "[3/4] Writing launchd plist ($PLIST_LABEL on :$PORT) without starting (--no-start)..."
+else
+  echo "[3/4] Writing launchd plist ($PLIST_LABEL on :$PORT) and restarting..."
+fi
+
+ssh m1 "set -euo pipefail
+UID_NOW=\$(id -u)
 launchctl bootout \"gui/\$UID_NOW/${PLIST_LABEL}\" 2>/dev/null || true
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   if ! /usr/sbin/lsof -nP -iTCP:${PORT} -sTCP:LISTEN >/dev/null 2>&1; then break; fi
@@ -86,20 +105,34 @@ ${TG_XML}
   <key>StandardOutPath</key><string>${REMOTE_DIR}/data/server.log</string>
   <key>StandardErrorPath</key><string>${REMOTE_DIR}/data/server.log</string>
 </dict></plist>
-launchctl bootstrap \"gui/\$UID_NOW\" ~/Library/LaunchAgents/${PLIST_LABEL}.plist
-launchctl kickstart -k \"gui/\$UID_NOW/${PLIST_LABEL}\"
+PLIST
+plutil -lint ~/Library/LaunchAgents/${PLIST_LABEL}.plist >/dev/null
+if [[ '${NO_START}' != '1' ]]; then
+  launchctl bootstrap \"gui/\$UID_NOW\" ~/Library/LaunchAgents/${PLIST_LABEL}.plist
+  launchctl kickstart -k \"gui/\$UID_NOW/${PLIST_LABEL}\"
+fi
 "
+
+if [[ "$NO_START" == "1" ]]; then
+  echo "[4/4] Staged binary, web assets, and plist without starting (DB untouched)."
+  if [[ "$MODE" == "--live" ]]; then
+    echo "Next (for one-time clean start): ./scripts/clean-reset-arena-db.sh --live --yes-wipe-live-arena-db --seed game/assets/data/chains_seed_tower_10.json"
+  else
+    echo "Next: run ./scripts/deploy-arena-online.sh --staging when ready to start staging."
+  fi
+  exit 0
+fi
 
 echo "[4/4] Verifying arena-server health endpoint on m1:$PORT..."
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  if ssh m1 "curl -fsS http://127.0.0.1:${PORT}${BASE_PATH}/api/health | grep -q '\"arena-server\"'"; then
+  if ssh m1 "set -euo pipefail; curl -fsS http://127.0.0.1:${PORT}${BASE_PATH}/api/health | grep -q '\"arena-server\"'"; then
     break
   fi
   sleep 0.5
 done
-ssh m1 "curl -fsS http://127.0.0.1:${PORT}${BASE_PATH}/api/health | grep '\"arena-server\"'"
+ssh m1 "set -euo pipefail; curl -fsS http://127.0.0.1:${PORT}${BASE_PATH}/api/health | grep '\"arena-server\"'"
 if [[ "$MODE" == "--live" ]]; then
-  ssh m1 "curl -fsS http://127.0.0.1:${PORT}${BASE_PATH}/api/me | grep -q '\"enabled\":true'"
+  ssh m1 "set -euo pipefail; curl -fsS http://127.0.0.1:${PORT}${BASE_PATH}/api/me | grep -q '\"enabled\":true'"
   echo "Verified Telegram bot poller is enabled on live."
 fi
 echo ""

@@ -4,6 +4,13 @@
 //! orderings, purchases, stacks, and late-tier pivots using live combat rollouts
 //! against real teams from the growing tower, combined with structural strategy
 //! lenses over triggers, targets, effects, and houses.
+//!
+//! Ability Chains bots, opening analysis, and legal 10-floor Tower seeding live in
+//! [`crate::chains::bot`] and are re-exported here for convenience.
+pub use crate::chains::bot::{
+    ChainSeedConfig, ChainSeedReport, ChainStrategy, ChainStrategyStats, OpeningPolicy,
+    OpeningPolicySummary, OpeningRunRecord, PolicyHeadToHead, analyze_openings, seed_chains_tower,
+};
 use crate::{
     duel::{CAPACITY, Unit},
     fusion::{FusedUnit, FusionChoice},

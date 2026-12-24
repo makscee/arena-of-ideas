@@ -271,6 +271,7 @@ pub enum CurveStyle {
     StrikeDamage,
     Missile,
     Status,
+    ChainHandoff,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -346,6 +347,17 @@ pub enum TextKind {
         health: u16,
         color: [u8; 3],
     },
+    /// Crisp Ability Chains causal badge showing WHY a chain link fired (without `"cast "` prefix).
+    ChainLink {
+        cause: String,
+        badge: Option<String>,
+        color: [u8; 3],
+    },
+    /// Distinct Shield absorption indicator (replaces mute grey `0` on fully-shielded hits).
+    Absorbed {
+        amount: u16,
+        direct: u16,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -364,81 +376,88 @@ pub struct ActiveText {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct UnitSpawn {
-    slot: Slot,
-    spawn_t: f32,
-    spawn_end: f32,
-    rank: f32,
+pub(crate) struct UnitSpawn {
+    pub(crate) slot: Slot,
+    pub(crate) spawn_t: f32,
+    pub(crate) spawn_end: f32,
+    pub(crate) rank: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct UnitDeath {
-    slot: Slot,
+pub(crate) struct UnitRevival {
+    pub(crate) slot: Slot,
+    pub(crate) revive_t: f32,
+    pub(crate) revive_end: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct UnitDeath {
+    pub(crate) slot: Slot,
     /// Moment HP first dropped to 0 (if different from dissolve_start, unit holds dying breath).
-    fatal_t: f32,
-    dissolve_start: f32,
-    dissolve_end: f32,
+    pub(crate) fatal_t: f32,
+    pub(crate) dissolve_start: f32,
+    pub(crate) dissolve_end: f32,
     /// For front-line strike deaths, recoil outward from this start distance (1.0 or HOME).
-    front_start: Option<f32>,
+    pub(crate) front_start: Option<f32>,
     /// Rank the unit occupied while dissolving.
-    rank: f32,
+    pub(crate) rank: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct RankSlide {
-    slot: Slot,
-    start_t: f32,
-    end_t: f32,
-    from_rank: f32,
-    to_rank: f32,
-    hop: bool,
+pub(crate) struct RankSlide {
+    pub(crate) slot: Slot,
+    pub(crate) start_t: f32,
+    pub(crate) end_t: f32,
+    pub(crate) from_rank: f32,
+    pub(crate) to_rank: f32,
+    pub(crate) hop: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct UnitPulse {
-    slot: Slot,
-    start_t: f32,
-    end_t: f32,
-    color: [u8; 3],
+pub(crate) struct UnitPulse {
+    pub(crate) slot: Slot,
+    pub(crate) start_t: f32,
+    pub(crate) end_t: f32,
+    pub(crate) color: [u8; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct UnitStatPunch {
-    slot: Slot,
-    start_t: f32,
-    duration: f32,
-    is_hp: bool,
+pub(crate) struct UnitStatPunch {
+    pub(crate) slot: Slot,
+    pub(crate) start_t: f32,
+    pub(crate) duration: f32,
+    pub(crate) is_hp: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct BoardTransition {
-    t: f32,
-    round: usize,
-    wave: Option<usize>,
-    board: Board,
+pub(crate) struct BoardTransition {
+    pub(crate) t: f32,
+    pub(crate) round: usize,
+    pub(crate) wave: Option<usize>,
+    pub(crate) board: Board,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct IdentityTransition {
-    t: f32,
-    slot: Slot,
-    hero: Option<FusedUnit>,
+pub(crate) struct IdentityTransition {
+    pub(crate) t: f32,
+    pub(crate) slot: Slot,
+    pub(crate) hero: Option<FusedUnit>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct StrikeWindow {
-    round: usize,
-    front: [usize; 2],
-    start_t: f32,
-    contact_t: f32,
-    hitstop_end: f32,
-    recoil_end: f32,
+pub(crate) struct StrikeWindow {
+    pub(crate) round: usize,
+    pub(crate) front: [usize; 2],
+    pub(crate) start_t: f32,
+    pub(crate) contact_t: f32,
+    pub(crate) hitstop_end: f32,
+    pub(crate) recoil_end: f32,
     /// True if this round has zero waves (preserves exact plain-duel feel).
-    plain_duel: bool,
-    fell_on_strike: [bool; 2],
-    survived_on_1_hp: [bool; 2],
+    pub(crate) plain_duel: bool,
+    pub(crate) fell_on_strike: [bool; 2],
+    pub(crate) survived_on_1_hp: [bool; 2],
     /// Rank-0 recoil distance after hitstop in plain duel.
-    post_end: f32,
+    pub(crate) post_end: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -495,27 +514,30 @@ pub struct BattleTimeline {
     pub curves: Vec<ScheduledCurve>,
     pub texts: Vec<ScheduledText>,
     pub cues: Vec<(f32, TimelineCue)>,
-    strikes: Vec<StrikeWindow>,
-    spawns: Vec<UnitSpawn>,
-    deaths: Vec<UnitDeath>,
-    slides: Vec<RankSlide>,
-    pains: Vec<UnitPulse>,
-    buffs: Vec<UnitPulse>,
-    casts: Vec<UnitPulse>,
-    punches: Vec<UnitStatPunch>,
-    boards: Vec<BoardTransition>,
-    identities: Vec<IdentityTransition>,
-    initial_heroes: [Vec<Option<FusedUnit>>; 2],
-    initial_board: Board,
-    stalled: bool,
-    final_board: Board,
+    /// Timestamps parallel to `ChainBattleLog::causal_trace` for clickable log seeking.
+    pub causal_event_times: Vec<f32>,
+    pub(crate) strikes: Vec<StrikeWindow>,
+    pub(crate) spawns: Vec<UnitSpawn>,
+    pub(crate) revivals: Vec<UnitRevival>,
+    pub(crate) deaths: Vec<UnitDeath>,
+    pub(crate) slides: Vec<RankSlide>,
+    pub(crate) pains: Vec<UnitPulse>,
+    pub(crate) buffs: Vec<UnitPulse>,
+    pub(crate) casts: Vec<UnitPulse>,
+    pub(crate) punches: Vec<UnitStatPunch>,
+    pub(crate) boards: Vec<BoardTransition>,
+    pub(crate) identities: Vec<IdentityTransition>,
+    pub(crate) initial_heroes: [Vec<Option<FusedUnit>>; 2],
+    pub(crate) initial_board: Board,
+    pub(crate) stalled: bool,
+    pub(crate) final_board: Board,
 }
 
-fn living_ranks(board: &Board) -> [Vec<Option<usize>>; 2] {
+pub(crate) fn living_ranks(board: &Board) -> [Vec<Option<usize>>; 2] {
     [board.living_ranks(0), board.living_ranks(1)]
 }
 
-fn ensure_slot_vecs<T: Clone>(vecs: &mut [Vec<T>; 2], board: &Board, fill: T) {
+pub(crate) fn ensure_slot_vecs<T: Clone>(vecs: &mut [Vec<T>; 2], board: &Board, fill: T) {
     for side in 0..2 {
         if vecs[side].len() < board[side].len() {
             vecs[side].resize(board[side].len(), fill.clone());
@@ -560,7 +582,7 @@ fn positive_status_entries(status: Status) -> [(&'static str, u16, [u8; 3]); 7] 
     ]
 }
 
-fn push_beat(
+pub(crate) fn push_beat(
     beats: &mut Vec<Beat>,
     round: usize,
     kind: BeatKind,
@@ -2280,8 +2302,10 @@ impl BattleTimeline {
             curves,
             texts,
             cues,
+            causal_event_times: Vec::new(),
             strikes,
             spawns,
+            revivals: Vec::new(),
             deaths,
             slides,
             pains,
@@ -2496,8 +2520,20 @@ impl BattleTimeline {
             }
         }
 
-        // 2. Check death record for this unit (applies to BOTH front AND reserve units!)
-        let death = self.deaths.iter().find(|d| d.slot == slot).copied();
+        // 2. Check death & Rebirth revival records for this unit (applies to BOTH front AND reserve units!)
+        let active_revival = self
+            .revivals
+            .iter()
+            .rev()
+            .find(|r| r.slot == slot && t >= r.revive_t - 1e-6)
+            .copied();
+        let death = self
+            .deaths
+            .iter()
+            .rev()
+            .find(|d| d.slot == slot && t >= d.fatal_t - 1e-6)
+            .copied()
+            .filter(|d| active_revival.is_none_or(|r| r.revive_t < d.fatal_t - 1e-6));
         if let Some(d) = death
             && t >= d.dissolve_end
         {
@@ -2548,6 +2584,15 @@ impl BattleTimeline {
             scale *= 0.20 + 0.80 * Ease::BackOut.sample(u);
             alpha *= Ease::QuadOut.sample(u);
             stat_alpha *= Ease::QuadOut.sample(u);
+        }
+        if let Some(rv) = active_revival
+            && t < rv.revive_end
+        {
+            let u = ((t - rv.revive_t) / (rv.revive_end - rv.revive_t).max(0.001)).clamp(0.0, 1.0);
+            scale *= 0.35 + 0.65 * Ease::BackOut.sample(u);
+            alpha *= Ease::QuadOut.sample(u);
+            stat_alpha *= Ease::QuadOut.sample(u);
+            survive_pulse = survive_pulse.max((u * PI).sin());
         }
 
         // 3. Active strike window if this unit is the front striker in the current round
@@ -2766,13 +2811,22 @@ impl BattleTimeline {
                         core_aa: 0.25,
                     });
                 }
-                CurveStyle::Missile | CurveStyle::Status => {
+                CurveStyle::Missile | CurveStyle::Status | CurveStyle::ChainHandoff => {
                     let is_missile = sc.style == CurveStyle::Missile;
+                    let is_handoff = sc.style == CurveStyle::ChainHandoff;
                     let (base_arch, base_w, core_ratio, aa, core_aa) = if is_missile {
                         (
                             c.missile_arch,
                             c.missile_thickness,
                             c.missile_core_ratio,
+                            c.missile_aa,
+                            c.missile_core_aa,
+                        )
+                    } else if is_handoff {
+                        (
+                            c.handoff_arch,
+                            c.handoff_thickness,
+                            c.handoff_core_ratio,
                             c.missile_aa,
                             c.missile_core_aa,
                         )
@@ -2913,11 +2967,11 @@ impl BattleTimeline {
             }
         }
 
-        // 2. Every unit that ends the battle dead MUST have a real dissolve track!
+        // 2. Every unit that ends the battle dead MUST have a real final dissolve track!
         for side in 0..2 {
             for slot in 0..self.final_board[side].len() {
                 if self.final_board[side][slot].stats().health == 0 {
-                    let death = self.deaths.iter().find(|d| d.slot == Slot(side, slot));
+                    let death = self.deaths.iter().rev().find(|d| d.slot == Slot(side, slot));
                     match death {
                         None => errors.push(format!(
                             "Dead unit {}{} has no dissolve animation (teleports out!)",
@@ -2980,10 +3034,13 @@ impl BattleTimeline {
             }
         }
 
-        // 4. Every wave curve must fly BEFORE impact (head_u < 1.0 mid-flight, head_u == 1.0 at impact)
+        // 4. Every wave/handoff curve must fly BEFORE impact (head_u < 1.0 mid-flight, head_u == 1.0 at impact)
         //    and HP/stats must NOT drop before impact_t!
         for sc in &self.curves {
-            if matches!(sc.style, CurveStyle::Missile | CurveStyle::Status) {
+            if matches!(
+                sc.style,
+                CurveStyle::Missile | CurveStyle::Status | CurveStyle::ChainHandoff
+            ) {
                 if sc.impact_t <= sc.launch_t {
                     errors.push(format!(
                         "Curve {:?} from {:?} to {:?} has zero flight time",
@@ -3035,7 +3092,7 @@ impl BattleTimeline {
             }
         }
 
-        // 6. Forward & backward seek symmetry check at 40 sample points (board AND changing identities).
+        // 6. Forward & backward seek symmetry check at 40 sample points (board, identities, unit poses, curves, texts).
         let steps = 40;
         let forward: Vec<Board> = (0..=steps)
             .map(|i| self.board_at(self.total * i as f32 / steps as f32).clone())
@@ -3053,6 +3110,20 @@ impl BattleTimeline {
                     .collect()
             })
             .collect();
+        let forward_units: Vec<Vec<UnitSample>> = (0..=steps)
+            .map(|i| {
+                let t = self.total * i as f32 / steps as f32;
+                (0..2)
+                    .flat_map(|s| (0..self.total_slots[s]).map(move |idx| self.sample_unit(s, idx, t)))
+                    .collect()
+            })
+            .collect();
+        let forward_curves: Vec<Vec<ActiveCurve>> = (0..=steps)
+            .map(|i| self.sample_curves(self.total * i as f32 / steps as f32))
+            .collect();
+        let forward_texts: Vec<Vec<ActiveText>> = (0..=steps)
+            .map(|i| self.sample_texts(self.total * i as f32 / steps as f32))
+            .collect();
         for i in (0..=steps).rev() {
             let t = self.total * i as f32 / steps as f32;
             if self.board_at(t) != &forward[i] {
@@ -3069,6 +3140,21 @@ impl BattleTimeline {
                 .collect();
             if back_ids != forward_ids[i] {
                 errors.push(format!("Unit identity mismatch on backward seek at {t:.3}s"));
+                break;
+            }
+            let back_units: Vec<UnitSample> = (0..2)
+                .flat_map(|s| (0..self.total_slots[s]).map(move |idx| self.sample_unit(s, idx, t)))
+                .collect();
+            if back_units != forward_units[i] {
+                errors.push(format!("UnitSample mismatch on backward seek at {t:.3}s"));
+                break;
+            }
+            if self.sample_curves(t) != forward_curves[i] {
+                errors.push(format!("ActiveCurve mismatch on backward seek at {t:.3}s"));
+                break;
+            }
+            if self.sample_texts(t) != forward_texts[i] {
+                errors.push(format!("ActiveText mismatch on backward seek at {t:.3}s"));
                 break;
             }
         }

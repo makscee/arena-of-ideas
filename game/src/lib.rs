@@ -1,5 +1,6 @@
 #[cfg(not(target_arch = "wasm32"))]
 pub use arena_core::bot;
+pub use arena_core::chains;
 pub use arena_core::director;
 pub use arena_core::duel;
 pub use arena_core::fusion;

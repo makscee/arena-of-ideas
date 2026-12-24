@@ -871,6 +871,10 @@ pub struct Status {
     pub plague: u16,
     /// Neutral-polarity timed status (`0`): counts down old charges at turn end; expiring at 1 kills bearer & summons a 10/10 Doomguard on the caster's front.
     pub doom: u16,
+    /// Ability Chains Feast prey mark: next opposing unit striking this bearer steals `feast` HP.
+    pub feast: u16,
+    /// Ability Chains armed Rebirth: returns once at `rebirth` HP on death.
+    pub rebirth: u16,
 }
 
 impl Status {
@@ -935,6 +939,26 @@ impl State {
             base_power: stats.power,
             base_health: stats.health,
             ..Self::default()
+        }
+    }
+
+    /// Construct a board snapshot state from an Ability Chains combat unit snapshot.
+    pub fn from_chain_snapshot(
+        base_power: u16,
+        base_health: u16,
+        current_health: u16,
+        status: Status,
+    ) -> Self {
+        let effective_base_hp = base_health.max(current_health);
+        Self {
+            status,
+            wounds: effective_base_hp.saturating_sub(current_health),
+            base_power,
+            base_health: effective_base_hp,
+            plague_old: status.plague,
+            doom_old: status.doom,
+            doom_side: None,
+            lvl: 1,
         }
     }
 
@@ -2623,6 +2647,8 @@ fn apply_pending(
                 siphoned_out: update_neg(old.siphoned_out, add.siphoned_out),
                 plague: new_plague,
                 doom: new_doom,
+                feast: old.feast,
+                rebirth: old.rebirth,
             };
             unit.plague_old = prev_plague_old
                 .saturating_sub(plague_removed)

@@ -1,4 +1,24 @@
-# Arena of Ideas · ten-round balance trial
+# Arena of Ideas · balance & bots
+
+## Ability Chains (active · `makscee/games#153`, `#162`)
+
+For the live **Ability Chains** 40-hero game (`crates/arena_core/src/chains/`), run the
+Rust-backed bot, opening-balance, and legal 10-floor Tower seeding runner directly from
+the repo root:
+
+```sh
+node balance/chains.mjs baseline --runs 240 --openings 400
+node balance/chains.mjs tune --runs 200 --openings 320
+node balance/chains.mjs seed --runs 320 --out game/assets/data/chains_seed_tower_10.json
+```
+
+See [CHAINS_BALANCE.md](CHAINS_BALANCE.md) for the opening milestone definitions
+(time to triple vs possible fusion vs chosen fusion), early copy-investment safety check,
+economy & roster tuning results, and 10-ability diversity report.
+
+---
+
+## Legacy ten-round card prototype trial (historical)
 
 **Next local playtest — Blood Pact costs 3 HP and deals 8. Keep Golden at 14.** Maks chose this trial on [games#63](https://github.com/makscee/games/issues/63). The approved roster still has 9. Everything here runs in isolation.
 

@@ -559,6 +559,8 @@ fn apply_battle_status_rings(
     let c_sou = vec3(srgb_channel(142.0 / 255.0), srgb_channel(20.0 / 255.0), srgb_channel(55.0 / 255.0));
     let c_plg = vec3(srgb_channel(139.0 / 255.0), srgb_channel(195.0 / 255.0), srgb_channel(74.0 / 255.0));
     let c_dom = vec3(srgb_channel(123.0 / 255.0), srgb_channel(31.0 / 255.0), srgb_channel(162.0 / 255.0));
+    let c_fst = vec3(srgb_channel(232.0 / 255.0), srgb_channel(84.0 / 255.0), srgb_channel(75.0 / 255.0));
+    let c_reb = vec3(srgb_channel(255.0 / 255.0), srgb_channel(178.0 / 255.0), srgb_channel(107.0 / 255.0));
 
     var out = base;
     var idx = 0.0;
@@ -616,6 +618,14 @@ fn apply_battle_status_rings(
     }
     if (mask & 8192u) != 0u {
         out = over_rgba(out, status_ring_2024(q, 1.18 + idx * 0.105, c_dom, ring_alpha));
+        idx += 1.0;
+    }
+    if (mask & 16384u) != 0u {
+        out = over_rgba(out, status_ring_2024(q, 1.18 + idx * 0.105, c_fst, ring_alpha));
+        idx += 1.0;
+    }
+    if (mask & 32768u) != 0u {
+        out = over_rgba(out, status_ring_2024(q, 1.18 + idx * 0.105, c_reb, ring_alpha));
         idx += 1.0;
     }
     return out;

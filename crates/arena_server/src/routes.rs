@@ -1,13 +1,17 @@
-//! Axum HTTP router, cookie session auth, CSRF protection, per-IP rate limiting,
-//! `BASE_PATH` prefix stripping, `/b/:id` OpenGraph replay HTML, and static asset serving.
+//! Axum HTTP router, cookie session auth, stale-cookie cleanup, CSRF protection, per-IP rate
+//! limiting, `BASE_PATH` prefix stripping, Ability Chains `/b/:id` (and `/c/:id`) OpenGraph replay
+//! HTML, and static asset serving.
 use crate::{
     AppState,
-    db::{BattleRecord, DbError, PlayerInfo, SESSION_TTL_SECS, TelegramPollState, now_unix},
+    db::{DbError, PlayerInfo, SESSION_TTL_SECS, TelegramPollState, now_unix},
     telegram::DEFAULT_BOT_USERNAME,
 };
 use arena_core::{
-    run::{Fight, ResultKind},
-    shop::ShopAction,
+    chains::{
+        shop::ChainShopAction,
+        tower::{ChainBattleRecord, ChainFight},
+    },
+    run::ResultKind,
 };
 use axum::{
     Extension, Json, Router,
@@ -36,6 +40,7 @@ pub struct ServerConfig {
     pub telegram_bot: String,
     pub telegram_enabled: bool,
     pub cookie_secure: bool,
+    pub allow_test_fixtures: bool,
     pub guest_limit_per_hour: usize,
     pub telegram_limit_per_hour: usize,
 }
@@ -71,6 +76,7 @@ impl Default for ServerConfig {
             telegram_bot: DEFAULT_BOT_USERNAME.into(),
             telegram_enabled: false,
             cookie_secure: false,
+            allow_test_fixtures: false,
             guest_limit_per_hour: 40,
             telegram_limit_per_hour: 25,
         }
@@ -94,7 +100,6 @@ const MAX_RATE_LIMIT_BUCKETS: usize = 10_000;
 impl RateLimiter {
     pub fn allow(&self, key: &str, max_per_hour: usize, now: i64) -> bool {
         let mut guard = self.buckets.lock().unwrap();
-        // Periodically prune expired buckets so memory stays bounded.
         if guard.len() > 256 {
             guard.retain(|_, q| {
                 while q.front().is_some_and(|&ts| now - ts >= 3600) {
@@ -156,8 +161,6 @@ fn is_trusted_proxy_ip(ip: IpAddr) -> bool {
 fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
     let trusted_proxy = peer.is_none_or(|addr| is_trusted_proxy_ip(addr.ip()));
     if trusted_proxy {
-        // Prefer rightmost valid IP from X-Forwarded-For (appended by trusted reverse proxy),
-        // then X-Real-IP only if it parses as a valid IP address.
         if let Some(val) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
             && let Some(ip) = val
                 .rsplit(',')
@@ -234,20 +237,39 @@ fn check_json_csrf(headers: &HeaderMap) -> Result<(), Response> {
     Ok(())
 }
 
-async fn resolve_authed(state: &AppState, headers: &HeaderMap) -> Result<Option<PlayerInfo>, DbError> {
+/// Resolve the current authenticated player and report whether the request carried a stale
+/// `arena_sid` cookie (e.g. from before a clean release reset) that should be cleared.
+async fn resolve_authed(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<(Option<PlayerInfo>, bool), DbError> {
     let Some(token) = extract_cookie(headers, SESSION_COOKIE) else {
-        return Ok(None);
+        return Ok((None, false));
     };
+    if token.is_empty() {
+        return Ok((None, true));
+    }
     let mut db = state.db.lock().await;
-    db.resolve_session(&token, now_unix())
+    let player = db.resolve_session(&token, now_unix())?;
+    let stale = player.is_none();
+    Ok((player, stale))
 }
 
 async fn require_authed(state: &AppState, headers: &HeaderMap) -> Result<PlayerInfo, Response> {
     match resolve_authed(state, headers).await {
-        Ok(Some(p)) => Ok(p),
-        Ok(None) => Err(err_response(DbError::Unauthorized(
-            "Choose a username or log in first.".into(),
-        ))),
+        Ok((Some(p), _)) => Ok(p),
+        Ok((None, stale)) => {
+            let mut resp = err_response(DbError::Unauthorized(
+                "Choose a username or log in first.".into(),
+            ));
+            if stale {
+                resp.headers_mut().append(
+                    header::SET_COOKIE,
+                    build_clear_cookie(is_secure_request(headers, &state.config)),
+                );
+            }
+            Err(resp)
+        }
         Err(e) => Err(err_response(e)),
     }
 }
@@ -271,7 +293,16 @@ pub fn build_router(state: AppState) -> Router {
         .route("/run/action", post(post_run_action))
         .route("/run/battle", post(post_run_battle))
         .route("/run/settle", post(post_run_settle))
-        .route("/battles/{id}", get(get_battle));
+        .route("/battles/{id}", get(get_battle))
+        // Aliases kept for the Walk & Wave 2 clients pointing at `/api/chains/*`.
+        .route("/chains/me", get(get_me))
+        .route("/chains/tower", get(get_tower))
+        .route("/chains/run", get(get_run))
+        .route("/chains/run/start", post(post_run_start))
+        .route("/chains/run/action", post(post_run_action))
+        .route("/chains/run/battle", post(post_run_battle))
+        .route("/chains/run/settle", post(post_run_settle))
+        .route("/chains/battles/{id}", get(get_battle));
 
     let base_prefix = state.config.normalized_base();
 
@@ -280,22 +311,27 @@ pub fn build_router(state: AppState) -> Router {
         .route("/", get(serve_index))
         .route("/index.html", get(serve_index))
         .route("/b/{id}", get(serve_battle_page))
+        .route("/c/{id}", get(serve_chains_battle_page))
         .nest_service(
             "/assets",
             tower::ServiceBuilder::new()
-                .layer(tower_http::set_header::SetResponseHeaderLayer::if_not_present(
-                    header::CACHE_CONTROL,
-                    HeaderValue::from_static("public, max-age=31536000, immutable"),
-                ))
+                .layer(
+                    tower_http::set_header::SetResponseHeaderLayer::if_not_present(
+                        header::CACHE_CONTROL,
+                        HeaderValue::from_static("public, max-age=31536000, immutable"),
+                    ),
+                )
                 .service(ServeDir::new(assets_dir)),
         )
         .nest_service(
             "/music",
             tower::ServiceBuilder::new()
-                .layer(tower_http::set_header::SetResponseHeaderLayer::if_not_present(
-                    header::CACHE_CONTROL,
-                    HeaderValue::from_static("public, max-age=604800"),
-                ))
+                .layer(
+                    tower_http::set_header::SetResponseHeaderLayer::if_not_present(
+                        header::CACHE_CONTROL,
+                        HeaderValue::from_static("public, max-age=604800"),
+                    ),
+                )
                 .service(ServeDir::new(music_dir)),
         )
         .fallback(get(serve_index))
@@ -304,48 +340,58 @@ pub fn build_router(state: AppState) -> Router {
     if base_prefix.is_empty() {
         app
     } else {
-        Router::new()
-            .nest(&base_prefix, app.clone())
-            .merge(app)
+        Router::new().nest(&base_prefix, app.clone()).merge(app)
     }
 }
 
 async fn health() -> impl IntoResponse {
-    Json(serde_json::json!({ "ok": true, "service": "arena-server" }))
+    Json(serde_json::json!({
+        "ok": true,
+        "service": "arena-server",
+        "mode": "ability_chains"
+    }))
 }
 
 async fn get_me(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let player = match resolve_authed(&state, &headers).await {
-        Ok(p) => p,
+    let (player, stale_cookie) = match resolve_authed(&state, &headers).await {
+        Ok(res) => res,
         Err(e) => return err_response(e),
     };
     let db = state.db.lock().await;
     let active_run = match &player {
-        Some(p) => match db.get_active_run(&p.id) {
+        Some(p) => match db.get_active_chain_run(&p.id) {
             Ok(r) => r,
             Err(e) => return err_response(e),
         },
         None => None,
     };
-    let tower = match db.tower_summary() {
+    let tower = match db.chain_tower_summary() {
         Ok(t) => t,
         Err(e) => return err_response(e),
     };
-    Json(serde_json::json!({
+    let mut resp = Json(serde_json::json!({
         "player": player,
         "activeRun": active_run,
         "tower": tower,
         "telegram": {
             "enabled": state.config.telegram_enabled,
             "bot": state.config.telegram_bot,
-        }
+        },
+        "allowTestFixtures": state.config.allow_test_fixtures,
     }))
-    .into_response()
+    .into_response();
+    if stale_cookie {
+        resp.headers_mut().append(
+            header::SET_COOKIE,
+            build_clear_cookie(is_secure_request(&headers, &state.config)),
+        );
+    }
+    resp
 }
 
 async fn get_tower(State(state): State<AppState>) -> Response {
     let db = state.db.lock().await;
-    match db.tower_summary() {
+    match db.chain_tower_summary() {
         Ok(tower) => Json(tower).into_response(),
         Err(e) => err_response(e),
     }
@@ -367,12 +413,12 @@ async fn post_guest(
     }
     // Never silently replace an existing authenticated guest/Telegram session.
     match resolve_authed(&state, &headers).await {
-        Ok(Some(_)) => {
+        Ok((Some(_), _)) => {
             return err_response(DbError::Conflict(
                 "Already signed in — log out first to create a new account.".into(),
             ));
         }
-        Ok(None) => {}
+        Ok((None, _)) => {}
         Err(e) => return err_response(e),
     }
     let now = now_unix();
@@ -472,7 +518,7 @@ async fn post_telegram_start(
         )
             .into_response();
     }
-    let current = match resolve_authed(&state, &headers).await {
+    let (current, _) = match resolve_authed(&state, &headers).await {
         Ok(p) => p,
         Err(e) => return err_response(e),
     };
@@ -515,7 +561,7 @@ async fn post_telegram_poll(
         )
             .into_response();
     }
-    let current = match resolve_authed(&state, &headers).await {
+    let (current, _) = match resolve_authed(&state, &headers).await {
         Ok(p) => p,
         Err(e) => return err_response(e),
     };
@@ -559,7 +605,7 @@ async fn post_telegram_cancel(
     if let Err(r) = check_json_csrf(&headers) {
         return r;
     }
-    let current = match resolve_authed(&state, &headers).await {
+    let (current, _) = match resolve_authed(&state, &headers).await {
         Ok(p) => p,
         Err(e) => return err_response(e),
     };
@@ -569,7 +615,9 @@ async fn post_telegram_cancel(
         &body.poll_secret,
         current.as_ref().map(|p| p.id.as_str()),
     ) {
-        Ok(cancelled) => Json(serde_json::json!({ "ok": true, "cancelled": cancelled })).into_response(),
+        Ok(cancelled) => {
+            Json(serde_json::json!({ "ok": true, "cancelled": cancelled })).into_response()
+        }
         Err(e) => err_response(e),
     }
 }
@@ -580,11 +628,11 @@ async fn get_run(State(state): State<AppState>, headers: HeaderMap) -> Response 
         Err(r) => return r,
     };
     let db = state.db.lock().await;
-    let run = match db.get_active_run(&player.id) {
+    let run = match db.get_active_chain_run(&player.id) {
         Ok(r) => r,
         Err(e) => return err_response(e),
     };
-    let tower = match db.tower_summary() {
+    let tower = match db.chain_tower_summary() {
         Ok(t) => t,
         Err(e) => return err_response(e),
     };
@@ -604,6 +652,8 @@ struct StartRunRequest {
     expected_run_id: Option<String>,
     #[serde(default)]
     expected_revision: Option<u64>,
+    #[serde(default)]
+    fixture: Option<String>,
 }
 
 async fn post_run_start(
@@ -618,15 +668,32 @@ async fn post_run_start(
         Ok(p) => p,
         Err(r) => return r,
     };
+    let walk_fixture = match body.fixture.as_deref() {
+        None | Some("") => false,
+        Some("walk") => {
+            if !state.config.allow_test_fixtures {
+                return err_response(DbError::BadRequest(
+                    "Verification fixtures are disabled on this server.".into(),
+                ));
+            }
+            true
+        }
+        Some(other) => {
+            return err_response(DbError::BadRequest(format!(
+                "Unknown verification fixture: {other}"
+            )));
+        }
+    };
     let mut db = state.db.lock().await;
-    match db.start_or_resume_run(
+    match db.start_or_resume_chain_run(
         &player.id,
         body.force_new,
         body.expected_run_id.as_deref(),
         body.expected_revision,
+        walk_fixture,
         now_unix(),
     ) {
-        Ok(run) => match db.tower_summary() {
+        Ok(run) => match db.chain_tower_summary() {
             Ok(tower) => Json(serde_json::json!({ "run": run, "tower": tower })).into_response(),
             Err(e) => err_response(e),
         },
@@ -639,7 +706,7 @@ async fn post_run_start(
 struct RunActionRequest {
     run_id: String,
     expected_revision: u64,
-    action: ShopAction,
+    action: ChainShopAction,
 }
 
 async fn post_run_action(
@@ -655,7 +722,7 @@ async fn post_run_action(
         Err(r) => return r,
     };
     let mut db = state.db.lock().await;
-    match db.apply_shop_action(
+    match db.apply_chain_shop_action(
         &player.id,
         &body.run_id,
         body.expected_revision,
@@ -672,7 +739,7 @@ async fn post_run_action(
 struct BattleRequest {
     run_id: String,
     expected_revision: u64,
-    kind: Fight,
+    kind: ChainFight,
 }
 
 async fn post_run_battle(
@@ -688,7 +755,7 @@ async fn post_run_battle(
         Err(r) => return r,
     };
     let mut db = state.db.lock().await;
-    match db.submit_battle(
+    match db.submit_chain_battle(
         &player,
         &body.run_id,
         body.expected_revision,
@@ -723,14 +790,16 @@ async fn post_run_settle(
         Err(r) => return r,
     };
     let mut db = state.db.lock().await;
-    match db.settle_battle(
+    match db.settle_chain_battle(
         &player,
         &body.run_id,
         body.expected_revision,
         &body.battle_id,
         now_unix(),
     ) {
-        Ok((run, tower)) => Json(serde_json::json!({ "run": run, "tower": tower })).into_response(),
+        Ok((run, tower)) => {
+            Json(serde_json::json!({ "run": run, "tower": tower })).into_response()
+        }
         Err(e) => err_response(e),
     }
 }
@@ -740,7 +809,7 @@ async fn get_battle(
     AxumPath(id): AxumPath<String>,
 ) -> Response {
     let db = state.db.lock().await;
-    match db.get_battle(&id) {
+    match db.get_chain_battle(&id) {
         Ok(Some(battle)) => Json(battle).into_response(),
         Ok(None) => err_response(DbError::NotFound("Battle replay not found.".into())),
         Err(e) => err_response(e),
@@ -784,13 +853,24 @@ async fn serve_battle_page(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
 ) -> Response {
+    serve_replay_html(&state, &id, "b").await
+}
+
+async fn serve_chains_battle_page(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    serve_replay_html(&state, &id, "c").await
+}
+
+async fn serve_replay_html(state: &AppState, id: &str, route_segment: &str) -> Response {
     let html = match read_index_html(&state.config) {
         Ok(h) => h,
         Err(r) => return r,
     };
     let battle = {
         let db = state.db.lock().await;
-        db.get_battle(&id).ok().flatten()
+        db.get_chain_battle(id).ok().flatten()
     };
     let patched = match battle {
         Some(ref b) => inject_battle_og(
@@ -798,6 +878,7 @@ async fn serve_battle_page(
             b,
             &state.config.public_origin,
             &state.config.normalized_public_base(),
+            route_segment,
         ),
         None => html,
     };
@@ -818,14 +899,15 @@ fn escape_html_attr(s: &str) -> String {
 
 fn inject_battle_og(
     html: &str,
-    b: &BattleRecord,
+    b: &ChainBattleRecord,
     public_origin: &str,
     public_base: &str,
+    route_segment: &str,
 ) -> String {
     let kind = match b.fight_kind {
-        Fight::Climb => "Climb",
-        Fight::Boss => "Boss Battle",
-        Fight::Champion => "Final Battle",
+        ChainFight::Climb => "Climb",
+        ChainFight::Boss => "Boss Battle",
+        ChainFight::Champion => "Final Battle",
     };
     let verdict = match b.outcome {
         ResultKind::Win => format!("{} won", b.left_name),
@@ -838,13 +920,15 @@ fn inject_battle_og(
         b.left_name, b.right_name, b.floor, kind
     ));
     let desc = escape_html_attr(&format!(
-        "{verdict} in {} turns — watch the full battle replay in your browser.",
-        b.turns
+        "{verdict} in {} turns ({} causal events) — watch the Ability Chains replay in your browser.",
+        b.turns,
+        b.causal_trace.len()
     ));
     let url = escape_html_attr(&format!(
-        "{}{}/b/{}",
+        "{}{}/{}/{}",
         public_origin.trim_end_matches('/'),
         public_base,
+        route_segment,
         b.id
     ));
     let tags = format!(

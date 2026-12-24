@@ -1,0 +1,238 @@
+{
+  "version": 1,
+  "kind": "walk_fixture",
+  "note": "Minimal verification-only test roster for the Ability Chains Walk and Slice 1-7 tests. Kept strictly separate from the approved 40-hero production roster authored in makscee/games#156.",
+  "heroes": [
+    {
+      "name": "Caster",
+      "portrait": "Caster",
+      "tier": 1,
+      "power": 4,
+      "health": 1,
+      "condition": {
+        "trigger": "AllyDeath",
+        "target": "Killer"
+      },
+      "ability": "MagicMissile",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "Retaliates with Magic Missile 2 against an ally's killer."
+    },
+    {
+      "name": "Vixen",
+      "portrait": "Vixen",
+      "tier": 1,
+      "power": 2,
+      "health": 3,
+      "condition": {
+        "trigger": "AfterStrike",
+        "target": "Opponent"
+      },
+      "ability": "Ricochet",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "After surviving a strike, bounces 2 one-damage Ricochet hits."
+    },
+    {
+      "name": "Famine",
+      "portrait": "Famine",
+      "tier": 1,
+      "power": 2,
+      "health": 4,
+      "condition": {
+        "trigger": "AfterStrike",
+        "target": "Opponent"
+      },
+      "ability": "Plague",
+      "strength": 1,
+      "upgrade": null,
+      "standalone_note": "Infects its struck opponent with Plague 1; marked death raises a friendly 1/4 Skeleton."
+    },
+    {
+      "name": "Apostate",
+      "portrait": "Apostate",
+      "tier": 1,
+      "power": 2,
+      "health": 2,
+      "condition": {
+        "trigger": "AfterStrike",
+        "target": "SelfUnit"
+      },
+      "ability": "Shield",
+      "strength": 1,
+      "upgrade": null,
+      "standalone_note": "Frontline vanguard that shields itself if it survives striking."
+    },
+    {
+      "name": "Deceptor",
+      "portrait": "Deceptor",
+      "tier": 1,
+      "power": 2,
+      "health": 4,
+      "condition": {
+        "trigger": "AllyDeath",
+        "target": "FrontEnemy"
+      },
+      "ability": "Betray",
+      "strength": 1,
+      "upgrade": null,
+      "standalone_note": "Forces the front enemy to strike its own neighbors when an ally falls."
+    },
+    {
+      "name": "Rot",
+      "portrait": "Rot",
+      "tier": 1,
+      "power": 2,
+      "health": 4,
+      "condition": {
+        "trigger": "AfterStrike",
+        "target": "Opponent"
+      },
+      "ability": "Swap",
+      "strength": 1,
+      "upgrade": null,
+      "standalone_note": "Displaces the struck enemy back one slot."
+    },
+    {
+      "name": "Addict",
+      "portrait": "Addict",
+      "tier": 1,
+      "power": 3,
+      "health": 3,
+      "condition": {
+        "trigger": "AllyDeath",
+        "target": "FrontEnemy"
+      },
+      "ability": "Feast",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "Marks the front enemy as prey so the next ally striking it steals 2 HP."
+    },
+    {
+      "name": "Spore",
+      "portrait": "Spore",
+      "tier": 1,
+      "power": 1,
+      "health": 4,
+      "condition": {
+        "trigger": "Death",
+        "target": "SelfUnit"
+      },
+      "ability": "Summon",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "On death, brings a 1/2 creature to the front."
+    },
+    {
+      "name": "Victim",
+      "portrait": "Victim",
+      "tier": 1,
+      "power": 2,
+      "health": 3,
+      "condition": {
+        "trigger": "AfterStrike",
+        "target": "SelfUnit"
+      },
+      "ability": "BoneCannon",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "Sacrifices its carrier to fire 2-damage shards per remaining HP at distinct enemies."
+    },
+    {
+      "name": "Protector",
+      "portrait": "Protector",
+      "tier": 1,
+      "power": 2,
+      "health": 3,
+      "condition": {
+        "trigger": "AllyDeath",
+        "target": "FallenAlly"
+      },
+      "ability": "Rebirth",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "Returns the fallen ally once at 2 HP."
+    },
+    {
+      "name": "Hypnotist",
+      "portrait": "Hypnotist",
+      "tier": 1,
+      "power": 2,
+      "health": 4,
+      "condition": {
+        "trigger": "AllyDeath",
+        "target": "FrontEnemy"
+      },
+      "ability": "Betray",
+      "strength": 1,
+      "upgrade": null,
+      "standalone_note": "2/4 test opponent that survives a 2-power opening blow with 2 HP."
+    },
+    {
+      "name": "Battle_Mage",
+      "portrait": "Battle_Mage",
+      "tier": 2,
+      "power": 3,
+      "health": 3,
+      "condition": {
+        "trigger": "AllyDeath",
+        "target": "Killer"
+      },
+      "ability": "MagicMissile",
+      "strength": 5,
+      "upgrade": null,
+      "standalone_note": "High-strength Magic Missile 5 unit for XP carry and fusion tests."
+    },
+    {
+      "name": "Plague_Doctor",
+      "portrait": "Plague_Doctor",
+      "tier": 2,
+      "power": 3,
+      "health": 4,
+      "condition": {
+        "trigger": "AfterStrike",
+        "target": "Opponent"
+      },
+      "ability": "Plague",
+      "strength": 2,
+      "upgrade": {
+        "id": "plague_doctor_bonus",
+        "ability": "Plague",
+        "title": "Virulent Strain",
+        "description": "All allied Plague casts gain +1 Plague strength (including inside chains).",
+        "bonus_strength": 1
+      },
+      "standalone_note": "Casts Plague 2 and upgrades allied Plague team-wide while fielded."
+    },
+    {
+      "name": "Crusader",
+      "portrait": "Crusader",
+      "tier": 3,
+      "power": 4,
+      "health": 5,
+      "condition": {
+        "trigger": "AfterStrike",
+        "target": "SelfUnit"
+      },
+      "ability": "Shield",
+      "strength": 3,
+      "upgrade": null,
+      "standalone_note": "Tier 3 heavy Shield body."
+    },
+    {
+      "name": "Commander",
+      "portrait": "Commander",
+      "tier": 4,
+      "power": 5,
+      "health": 5,
+      "condition": {
+        "trigger": "AllyDeath",
+        "target": "FrontEnemy"
+      },
+      "ability": "BoneCannon",
+      "strength": 3,
+      "upgrade": null,
+      "standalone_note": "Tier 4 Bone Cannon finisher."
+    }
+  ]
+}

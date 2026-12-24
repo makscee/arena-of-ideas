@@ -8,7 +8,7 @@ use crate::{
 };
 use arena::{
     director::srgb_to_linear,
-    timeline::ActiveCurve,
+    timeline::{ActiveCurve, CurveStyle},
 };
 use bevy::{
     asset::RenderAssetUsages,
@@ -103,6 +103,7 @@ fn setup_curve_pool(
 
 /// Build the 2024 cubic Bezier ribbon mesh (`[[0, (0, arch), delta+(0, arch), delta]]`)
 /// directly in Bevy Y-up world coordinates so the GPU fragment shader handles smoothstep AA.
+#[allow(clippy::too_many_arguments)]
 fn write_ribbon_mesh(
     mesh: &mut Mesh,
     from: Vec2,
@@ -112,6 +113,7 @@ fn write_ribbon_mesh(
     tail_u: f32,
     head_u: f32,
     width: f32,
+    is_handoff: bool,
 ) -> bool {
     let span = head_u - tail_u;
     if width <= 0.001 || span <= 0.002 {
@@ -148,8 +150,24 @@ fn write_ribbon_mesh(
             fallback_dir
         };
         let normal = Vec2::new(-dir.y, dir.x);
-        // 2024 dilation taper: 0 at tail -> full width near head, slight round-off at very tip.
-        let taper = k.powf(0.85);
+        // 2024 dilation taper for missiles/statuses; directional spearhead flare for causal handoffs.
+        let taper = if is_handoff {
+            let body = 0.25 + 0.65 * k.powf(0.75);
+            let flare = if k > 0.78 {
+                let f = ((k - 0.78) / 0.22).clamp(0.0, 1.0);
+                // Crisp directional chevron diamond near the leading tip.
+                if f < 0.45 {
+                    1.0 + 0.75 * (f / 0.45)
+                } else {
+                    1.75 * (1.0 - (f - 0.45) / 0.55).max(0.12)
+                }
+            } else {
+                1.0
+            };
+            body * flare
+        } else {
+            k.powf(0.85)
+        };
         let half_w = 0.05 * radius * width * taper;
         let p_lo = p - normal * half_w;
         let p_hi = p + normal * half_w;
@@ -259,6 +277,7 @@ fn sync_curves(
             curve.tail_u,
             curve.head_u,
             width,
+            curve.style == CurveStyle::ChainHandoff,
         ) {
             vis.set_if_neq(Visibility::Hidden);
             continue;

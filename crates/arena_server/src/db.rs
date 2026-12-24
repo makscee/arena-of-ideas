@@ -1,12 +1,6 @@
 //! SQLite store for Arena of Ideas online mode (accounts, sessions, Telegram
-//! deep-link auth, shared 10-floor seeded Tower, persistent Runs, Battles,
-//! and Recent Tower Activity).
-use arena_core::{
-    duel::Unit,
-    run::{Fight, ResultKind, Run, Tower},
-    shop::{PLAYTEST, ShopAction},
-    tier_one::simulate,
-};
+//! deep-link auth, Ability Chains schema guard, and clean reset).
+use arena_core::chains::tower::ChainTowerSeed;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use rand::{RngCore, rngs::OsRng};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -14,19 +8,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+pub const ABILITY_CHAINS_SCHEMA_KIND: &str = "ability_chains_v1";
 pub const SESSION_TTL_SECS: i64 = 30 * 24 * 3600;
 pub const TELEGRAM_CODE_TTL_SECS: i64 = 10 * 60;
-const MAX_CHALLENGERS_PER_FLOOR: i64 = 40;
-const BOT_NAMES: [&str; 8] = [
-    "bot-vanguard",
-    "bot-martyr",
-    "bot-swarm",
-    "bot-hexer",
-    "bot-affliction",
-    "bot-catalyst",
-    "bot-hyperfuse",
-    "bot-tempopivot",
-];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,17 +21,6 @@ pub struct PlayerInfo {
     pub telegram_linked: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tg_username: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CrownInfo {
-    pub floor: u32,
-    pub owner_name: String,
-    pub is_bot: bool,
-    pub defenses: u32,
-    pub claimed_at: Option<i64>,
-    pub team: Vec<Unit>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -66,49 +39,17 @@ pub struct ActivityItem {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TowerSummary {
-    pub height: u32,
-    pub crown: CrownInfo,
-    pub activity: Vec<ActivityItem>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BattleRecord {
-    pub id: String,
-    pub floor: u32,
-    pub fight_kind: Fight,
-    pub left_name: String,
-    pub right_name: String,
-    pub left_team: Vec<Unit>,
-    pub right_team: Vec<Unit>,
-    pub seed: u32,
-    pub outcome: ResultKind,
-    pub turns: u32,
-    pub created_at: i64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LastFightInfo {
-    pub kind: Fight,
-    pub outcome: ResultKind,
-    pub floor: u32,
-    pub battle_id: String,
-    pub opponent_name: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RunSnapshot {
-    pub id: String,
-    pub revision: u64,
-    pub over: bool,
-    pub run: Run,
+pub struct CleanResetReport {
+    pub db_path: String,
+    pub schema_kind: String,
+    pub seed_source: String,
     pub tower_height: u32,
-    pub has_boss: bool,
-    pub pending_battle: Option<BattleRecord>,
-    pub last_fight: Option<LastFightInfo>,
+    pub seeded_challengers: u64,
+    pub human_players: u64,
+    pub sessions: u64,
+    pub telegram_codes: u64,
+    pub runs: u64,
+    pub battles: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -123,6 +64,14 @@ pub struct TelegramCodeRow {
     pub declined: bool,
     pub created_at: i64,
     pub expires_at: i64,
+}
+
+#[derive(Debug)]
+pub enum TelegramPollState {
+    Waiting,
+    Declined,
+    Expired,
+    Ready(PlayerInfo, String),
 }
 
 #[derive(Debug)]
@@ -225,7 +174,11 @@ pub fn normalize_username(raw: &str) -> Result<String, DbError> {
     Ok(collapsed)
 }
 
-pub fn sanitize_telegram_name(first_name: &str, last_name: Option<&str>, username: Option<&str>) -> String {
+pub fn sanitize_telegram_name(
+    first_name: &str,
+    last_name: Option<&str>,
+    username: Option<&str>,
+) -> String {
     let clean = |s: &str| -> String {
         let filtered: String = s
             .chars()
@@ -254,18 +207,29 @@ pub fn sanitize_telegram_name(first_name: &str, last_name: Option<&str>, usernam
         candidate = "Player".into();
     }
     let lower = candidate.to_lowercase();
-    if lower.starts_with("bot-") || matches!(lower.as_str(), "bot" | "ghost" | "ghosts" | "admin" | "system") {
-        candidate = format!("Tg {candidate}").chars().take(20).collect::<String>().trim().to_owned();
+    if lower.starts_with("bot-")
+        || matches!(lower.as_str(), "bot" | "ghost" | "ghosts" | "admin" | "system")
+    {
+        candidate = format!("Tg {candidate}")
+            .chars()
+            .take(20)
+            .collect::<String>()
+            .trim()
+            .to_owned();
     }
     candidate
 }
 
 pub struct Db {
-    conn: Connection,
+    pub(crate) conn: Connection,
 }
 
 impl Db {
     pub fn open(path: &Path) -> Result<Self, DbError> {
+        Self::open_with_seed(path, None)
+    }
+
+    pub fn open_with_seed(path: &Path, seed: Option<&ChainTowerSeed>) -> Result<Self, DbError> {
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
@@ -274,22 +238,164 @@ impl Db {
         }
         let conn = Connection::open(path)?;
         let mut db = Self { conn };
-        db.init()?;
+        db.init(seed)?;
         Ok(db)
     }
 
     pub fn open_in_memory() -> Result<Self, DbError> {
+        Self::open_in_memory_with_seed(None)
+    }
+
+    pub fn open_in_memory_with_seed(seed: Option<&ChainTowerSeed>) -> Result<Self, DbError> {
         let conn = Connection::open_in_memory()?;
         let mut db = Self { conn };
-        db.init()?;
+        db.init(seed)?;
         Ok(db)
     }
 
-    fn init(&mut self) -> Result<(), DbError> {
+    /// Explicit one-time clean reset of a SQLite Arena database file (`makscee/games#153`, `#161`).
+    ///
+    /// Removes ONLY the target SQLite file and its `-wal`/`-shm` sidecars, creates a fresh
+    /// `ability_chains_v1` database, and seeds a fresh 10-floor legal bot-built Tower (no Ghosts).
+    /// Never touches deployment config, Telegram credentials, launchd plists, or unrelated files.
+    pub fn clean_reset_file(
+        path: &Path,
+        seed: Option<&ChainTowerSeed>,
+    ) -> Result<CleanResetReport, DbError> {
+        if path.as_os_str() == ":memory:" {
+            return Err(DbError::BadRequest(
+                "clean_reset_file requires a filesystem SQLite path, not :memory:.".into(),
+            ));
+        }
+        if path.is_dir() {
+            return Err(DbError::BadRequest(format!(
+                "refusing to reset directory path: {}",
+                path.display()
+            )));
+        }
+        if let Some(seed) = seed {
+            seed.validate_launch_10().map_err(DbError::BadRequest)?;
+        }
+
+        let sidecars = [
+            path.to_path_buf(),
+            Path::new(&format!("{}-wal", path.display())).to_path_buf(),
+            Path::new(&format!("{}-shm", path.display())).to_path_buf(),
+        ];
+        for file in &sidecars {
+            match std::fs::remove_file(file) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(DbError::Internal(format!(
+                        "remove {} during clean reset: {e}",
+                        file.display()
+                    )));
+                }
+            }
+        }
+
+        let db = Self::open_with_seed(path, seed)?;
+        db.clean_reset_report(path)
+    }
+
+    pub fn clean_reset_report(&self, path: &Path) -> Result<CleanResetReport, DbError> {
+        let schema_kind = self
+            .meta_value("schema_kind")?
+            .unwrap_or_else(|| ABILITY_CHAINS_SCHEMA_KIND.to_owned());
+        let seed_source = self
+            .meta_value("seed_source")?
+            .unwrap_or_else(|| "unknown".to_owned());
+        let tower_height = self.chain_tower_height()?;
+        let seeded_challengers: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM chain_tower_challengers",
+            [],
+            |r| r.get(0),
+        )?;
+        let human_players: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM players WHERE is_bot = 0",
+            [],
+            |r| r.get(0),
+        )?;
+        let sessions: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0))?;
+        let telegram_codes: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM telegram_codes", [], |r| r.get(0))?;
+        let runs: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM chain_runs", [], |r| r.get(0))?;
+        let battles: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM chain_battles", [], |r| r.get(0))?;
+        Ok(CleanResetReport {
+            db_path: path.display().to_string(),
+            schema_kind,
+            seed_source,
+            tower_height,
+            seeded_challengers: seeded_challengers.max(0) as u64,
+            human_players: human_players.max(0) as u64,
+            sessions: sessions.max(0) as u64,
+            telegram_codes: telegram_codes.max(0) as u64,
+            runs: runs.max(0) as u64,
+            battles: battles.max(0) as u64,
+        })
+    }
+
+    pub fn meta_value(&self, key: &str) -> Result<Option<String>, DbError> {
+        let has_meta: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'arena_meta'",
+            [],
+            |r| r.get(0),
+        )?;
+        if has_meta == 0 {
+            return Ok(None);
+        }
+        self.conn
+            .query_row(
+                "SELECT value FROM arena_meta WHERE key = ?1",
+                params![key],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(DbError::from)
+    }
+
+    fn reject_legacy_db_without_clean_reset(&self) -> Result<(), DbError> {
+        let legacy_tables: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master
+             WHERE type = 'table' AND name IN ('runs', 'tower_floors', 'tower_challengers', 'battles', 'tower_activity')",
+            [],
+            |r| r.get(0),
+        )?;
+        if legacy_tables == 0 {
+            return Ok(());
+        }
+        let schema_kind = self.meta_value("schema_kind")?;
+        if schema_kind.as_deref() == Some(ABILITY_CHAINS_SCHEMA_KIND) {
+            return Ok(());
+        }
+        Err(DbError::Internal(
+            "Legacy pre-Ability-Chains Arena database detected; refusing automatic wipe or migration. \
+             Run the explicit one-time clean reset procedure (scripts/clean-reset-arena-db.sh) before launching Ability Chains."
+                .into(),
+        ))
+    }
+
+    fn init(&mut self, seed: Option<&ChainTowerSeed>) -> Result<(), DbError> {
         self.conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA foreign_keys = ON;
-             PRAGMA busy_timeout = 5000;
+             PRAGMA busy_timeout = 5000;",
+        )?;
+        self.reject_legacy_db_without_clean_reset()?;
+
+        self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS arena_meta (
+               key TEXT PRIMARY KEY,
+               value TEXT NOT NULL
+             );
 
              CREATE TABLE IF NOT EXISTS players (
                id TEXT PRIMARY KEY,
@@ -322,136 +428,9 @@ impl Db {
                declined INTEGER NOT NULL DEFAULT 0,
                created_at INTEGER NOT NULL,
                expires_at INTEGER NOT NULL
-             );
-
-             CREATE TABLE IF NOT EXISTS tower_floors (
-               floor INTEGER PRIMARY KEY,
-               boss_team_json TEXT,
-               boss_player_id TEXT REFERENCES players(id),
-               boss_username TEXT,
-               boss_is_bot INTEGER NOT NULL DEFAULT 0,
-               boss_claimed_at INTEGER,
-               boss_defenses INTEGER NOT NULL DEFAULT 0
-             );
-
-             CREATE TABLE IF NOT EXISTS tower_challengers (
-               id INTEGER PRIMARY KEY AUTOINCREMENT,
-               floor INTEGER NOT NULL,
-               player_id TEXT REFERENCES players(id),
-               username TEXT NOT NULL,
-               is_bot INTEGER NOT NULL DEFAULT 0,
-               team_json TEXT NOT NULL,
-               created_at INTEGER NOT NULL
-             );
-             CREATE INDEX IF NOT EXISTS idx_challengers_floor ON tower_challengers(floor, id DESC);
-
-             CREATE TABLE IF NOT EXISTS battles (
-               id TEXT PRIMARY KEY,
-               floor INTEGER NOT NULL,
-               fight_kind TEXT NOT NULL,
-               left_player_id TEXT REFERENCES players(id),
-               left_name TEXT NOT NULL,
-               right_player_id TEXT REFERENCES players(id),
-               right_name TEXT NOT NULL,
-               left_team_json TEXT NOT NULL,
-               right_team_json TEXT NOT NULL,
-               seed INTEGER NOT NULL,
-               outcome TEXT NOT NULL,
-               turns INTEGER NOT NULL,
-               created_at INTEGER NOT NULL
-             );
-
-             CREATE TABLE IF NOT EXISTS tower_activity (
-               id INTEGER PRIMARY KEY AUTOINCREMENT,
-               kind TEXT NOT NULL,
-               floor INTEGER NOT NULL,
-               winner_id TEXT REFERENCES players(id),
-               winner_name TEXT NOT NULL,
-               loser_name TEXT,
-               battle_id TEXT REFERENCES battles(id),
-               created_at INTEGER NOT NULL
-             );
-
-             CREATE TABLE IF NOT EXISTS runs (
-               id TEXT PRIMARY KEY,
-               player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
-               status TEXT NOT NULL,
-               revision INTEGER NOT NULL DEFAULT 1,
-               state_json TEXT NOT NULL,
-               pending_battle_id TEXT REFERENCES battles(id),
-               last_fight_json TEXT,
-               created_at INTEGER NOT NULL,
-               updated_at INTEGER NOT NULL
-             );
-             CREATE INDEX IF NOT EXISTS idx_runs_player_status ON runs(player_id, status, updated_at DESC);",
+             );",
         )?;
-        self.seed_tower_if_empty()?;
-        Ok(())
-    }
-
-    fn seed_tower_if_empty(&mut self) -> Result<(), DbError> {
-        let count: i64 =
-            self.conn
-                .query_row("SELECT COUNT(*) FROM tower_floors", [], |r| r.get(0))?;
-        if count > 0 {
-            return Ok(());
-        }
-        let now = now_unix();
-        let seeded = Tower::seeded_10();
-        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut bot_ids = Vec::with_capacity(BOT_NAMES.len());
-        for (i, name) in BOT_NAMES.iter().enumerate() {
-            let id = format!("bot_{i}");
-            tx.execute(
-                "INSERT OR IGNORE INTO players (id, username, username_lower, is_bot, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, 1, ?4, ?4)",
-                params![id, name, name.to_lowercase(), now],
-            )?;
-            bot_ids.push((id, (*name).to_owned()));
-        }
-
-        let initial_len = seeded.initial_len() as usize;
-        for (idx, floor) in seeded.floors().iter().enumerate() {
-            let floor_num = (idx + 1) as u32;
-            if idx < initial_len {
-                tx.execute(
-                    "INSERT INTO tower_floors (floor, boss_team_json, boss_player_id, boss_username, boss_is_bot, boss_claimed_at, boss_defenses)
-                     VALUES (?1, NULL, NULL, NULL, 1, NULL, 0)",
-                    params![floor_num],
-                )?;
-                continue;
-            }
-            let (ref boss_id, ref boss_name) = bot_ids[(idx * 3 + 1) % bot_ids.len()];
-            let boss_json = floor
-                .boss
-                .as_ref()
-                .map(serde_json::to_string)
-                .transpose()?;
-            tx.execute(
-                "INSERT INTO tower_floors (floor, boss_team_json, boss_player_id, boss_username, boss_is_bot, boss_claimed_at, boss_defenses)
-                 VALUES (?1, ?2, ?3, ?4, 1, ?5, 0)",
-                params![floor_num, boss_json, boss_id, boss_name, now],
-            )?;
-            for (c_idx, team) in floor.challengers.iter().enumerate() {
-                let (ref c_id, ref c_name) = bot_ids[(idx + c_idx) % bot_ids.len()];
-                let team_json = serde_json::to_string(team)?;
-                tx.execute(
-                    "INSERT INTO tower_challengers (floor, player_id, username, is_bot, team_json, created_at)
-                     VALUES (?1, ?2, ?3, 1, ?4, ?5)",
-                    params![floor_num, c_id, c_name, team_json, now],
-                )?;
-            }
-        }
-
-        let top_floor = seeded.height();
-        let (ref champ_id, ref champ_name) =
-            bot_ids[((top_floor as usize - 1) * 3 + 1) % bot_ids.len()];
-        tx.execute(
-            "INSERT INTO tower_activity (kind, floor, winner_id, winner_name, loser_name, battle_id, created_at)
-             VALUES ('champion', ?1, ?2, ?3, NULL, NULL, ?4)",
-            params![top_floor, champ_id, champ_name, now],
-        )?;
-        tx.commit()?;
+        self.init_chains(seed)?;
         Ok(())
     }
 
@@ -495,7 +474,11 @@ impl Db {
             .map_err(DbError::from)
     }
 
-    pub fn username_taken(&self, username: &str, exclude_player_id: Option<&str>) -> Result<bool, DbError> {
+    pub fn username_taken(
+        &self,
+        username: &str,
+        exclude_player_id: Option<&str>,
+    ) -> Result<bool, DbError> {
         let lower = username.to_lowercase();
         let existing: Option<String> = self
             .conn
@@ -603,13 +586,13 @@ impl Db {
         if changed == 0 {
             return Err(DbError::NotFound("Player not found.".into()));
         }
-        // Keep floor boss / challenger display labels in sync with renamed player.
+        // Keep floor boss & challenger display labels in sync with renamed player.
         tx.execute(
-            "UPDATE tower_floors SET boss_username = ?1 WHERE boss_player_id = ?2",
+            "UPDATE chain_tower_floors SET boss_username = ?1 WHERE boss_player_id = ?2",
             params![username, player_id],
         )?;
         tx.execute(
-            "UPDATE tower_challengers SET username = ?1 WHERE player_id = ?2",
+            "UPDATE chain_tower_challengers SET username = ?1 WHERE player_id = ?2",
             params![username, player_id],
         )?;
         tx.commit()?;
@@ -628,7 +611,11 @@ impl Db {
         Ok(token)
     }
 
-    pub fn resolve_session(&mut self, raw_token: &str, now: i64) -> Result<Option<PlayerInfo>, DbError> {
+    pub fn resolve_session(
+        &mut self,
+        raw_token: &str,
+        now: i64,
+    ) -> Result<Option<PlayerInfo>, DbError> {
         if raw_token.is_empty() {
             return Ok(None);
         }
@@ -934,7 +921,6 @@ impl Db {
         let Some(row) = row else {
             return Ok(TelegramPollState::Expired);
         };
-        // Reject callers that do not hold the browser-only secret or the initiating guest session.
         if row.poll_secret_hash != secret_hash {
             return Err(DbError::Unauthorized("Invalid Telegram poll secret.".into()));
         }
@@ -964,7 +950,6 @@ impl Db {
         let Some(player_id) = row.ready_player_id else {
             return Ok(TelegramPollState::Waiting);
         };
-        // Single-use: delete the code inside the immediate transaction before minting a session.
         let deleted = tx.execute(
             "DELETE FROM telegram_codes WHERE code_hash = ?1",
             params![code_hash],
@@ -985,721 +970,9 @@ impl Db {
         };
         Ok(TelegramPollState::Ready(player, token))
     }
-
-    // --- Tower queries ---
-
-    pub fn tower_height(&self) -> Result<u32, DbError> {
-        let h: u32 = self
-            .conn
-            .query_row("SELECT COALESCE(MAX(floor), 3) FROM tower_floors", [], |r| {
-                r.get(0)
-            })?;
-        Ok(h.max(3))
-    }
-
-    pub fn floor_has_boss(&self, floor: u32) -> Result<bool, DbError> {
-        let has: Option<bool> = self
-            .conn
-            .query_row(
-                "SELECT boss_team_json IS NOT NULL FROM tower_floors WHERE floor = ?1",
-                params![floor],
-                |r| Ok(r.get::<_, i64>(0)? != 0),
-            )
-            .optional()?;
-        Ok(has.unwrap_or(false))
-    }
-
-    pub fn tower_summary(&self) -> Result<TowerSummary, DbError> {
-        let height = self.tower_height()?;
-        struct CrownRow {
-            team_json: Option<String>,
-            owner: Option<String>,
-            is_bot: i64,
-            claimed_at: Option<i64>,
-            defenses: u32,
-        }
-        let row = self
-            .conn
-            .query_row(
-                "SELECT boss_team_json, boss_username, boss_is_bot, boss_claimed_at, boss_defenses
-                 FROM tower_floors WHERE floor = ?1",
-                params![height],
-                |r| {
-                    Ok(CrownRow {
-                        team_json: r.get(0)?,
-                        owner: r.get(1)?,
-                        is_bot: r.get(2)?,
-                        claimed_at: r.get(3)?,
-                        defenses: r.get(4)?,
-                    })
-                },
-            )
-            .optional()?;
-
-        let crown = match row {
-            Some(CrownRow {
-                team_json: Some(team_json),
-                owner,
-                is_bot,
-                claimed_at,
-                defenses,
-            }) => {
-                let team = decode_units_with_stats(&team_json)?;
-                CrownInfo {
-                    floor: height,
-                    owner_name: owner.unwrap_or_else(|| "Unknown".into()),
-                    is_bot: is_bot != 0,
-                    defenses,
-                    claimed_at,
-                    team,
-                }
-            }
-            _ => {
-                let fallback = Tower::default();
-                CrownInfo {
-                    floor: height,
-                    owner_name: "Ghosts".into(),
-                    is_bot: true,
-                    defenses: 0,
-                    claimed_at: None,
-                    team: fallback.crown().to_vec(),
-                }
-            }
-        };
-
-        let mut stmt = self.conn.prepare(
-            "SELECT id, kind, floor, winner_name, loser_name, battle_id, created_at
-             FROM tower_activity
-             ORDER BY id DESC
-             LIMIT 20",
-        )?;
-        let activity = stmt
-            .query_map([], |r| {
-                Ok(ActivityItem {
-                    id: r.get(0)?,
-                    kind: r.get(1)?,
-                    floor: r.get(2)?,
-                    winner_name: r.get(3)?,
-                    loser_name: r.get(4)?,
-                    battle_id: r.get(5)?,
-                    created_at: r.get(6)?,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-
-        Ok(TowerSummary {
-            height,
-            crown,
-            activity,
-        })
-    }
-
-    // --- Runs & Battles ---
-
-    pub fn get_battle(&self, id: &str) -> Result<Option<BattleRecord>, DbError> {
-        struct RawBattle {
-            id: String,
-            floor: u32,
-            fight_kind: String,
-            left_name: String,
-            right_name: String,
-            left_json: String,
-            right_json: String,
-            seed: u32,
-            outcome: String,
-            turns: u32,
-            created_at: i64,
-        }
-        let row = self
-            .conn
-            .query_row(
-                "SELECT id, floor, fight_kind, left_name, right_name, left_team_json, right_team_json,
-                        seed, outcome, turns, created_at
-                 FROM battles WHERE id = ?1",
-                params![id],
-                |r| {
-                    Ok(RawBattle {
-                        id: r.get(0)?,
-                        floor: r.get(1)?,
-                        fight_kind: r.get(2)?,
-                        left_name: r.get(3)?,
-                        right_name: r.get(4)?,
-                        left_json: r.get(5)?,
-                        right_json: r.get(6)?,
-                        seed: r.get(7)?,
-                        outcome: r.get(8)?,
-                        turns: r.get(9)?,
-                        created_at: r.get(10)?,
-                    })
-                },
-            )
-            .optional()?;
-        let Some(raw) = row else {
-            return Ok(None);
-        };
-        Ok(Some(BattleRecord {
-            id: raw.id,
-            floor: raw.floor,
-            fight_kind: parse_fight(&raw.fight_kind)?,
-            left_name: raw.left_name,
-            right_name: raw.right_name,
-            left_team: decode_units_with_stats(&raw.left_json)?,
-            right_team: decode_units_with_stats(&raw.right_json)?,
-            seed: raw.seed,
-            outcome: parse_result(&raw.outcome)?,
-            turns: raw.turns,
-            created_at: raw.created_at,
-        }))
-    }
-
-    pub fn get_active_run(&self, player_id: &str) -> Result<Option<RunSnapshot>, DbError> {
-        struct RunRow {
-            id: String,
-            revision: u64,
-            state_json: String,
-            pending_battle_id: Option<String>,
-            last_fight_json: Option<String>,
-        }
-        let row = self
-            .conn
-            .query_row(
-                "SELECT id, revision, state_json, pending_battle_id, last_fight_json
-                 FROM runs
-                 WHERE player_id = ?1 AND status = 'active'
-                 ORDER BY updated_at DESC
-                 LIMIT 1",
-                params![player_id],
-                |r| {
-                    Ok(RunRow {
-                        id: r.get(0)?,
-                        revision: r.get(1)?,
-                        state_json: r.get(2)?,
-                        pending_battle_id: r.get(3)?,
-                        last_fight_json: r.get(4)?,
-                    })
-                },
-            )
-            .optional()?;
-        let Some(row) = row else {
-            return Ok(None);
-        };
-        let run: Run = serde_json::from_str(&row.state_json)?;
-        let over = run.over();
-        let tower_height = self.tower_height()?;
-        let has_boss = self.floor_has_boss(run.shop.floor)?;
-        let pending_battle = match row.pending_battle_id {
-            Some(bid) => self.get_battle(&bid)?,
-            None => None,
-        };
-        let last_fight = row
-            .last_fight_json
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()?;
-        Ok(Some(RunSnapshot {
-            id: row.id,
-            revision: row.revision,
-            over,
-            run: run.redacted_for_client(),
-            tower_height,
-            has_boss,
-            pending_battle,
-            last_fight,
-        }))
-    }
-
-    pub fn start_or_resume_run(
-        &mut self,
-        player_id: &str,
-        force_new: bool,
-        expected_run_id: Option<&str>,
-        expected_revision: Option<u64>,
-        now: i64,
-    ) -> Result<RunSnapshot, DbError> {
-        if !force_new
-            && let Some(existing) = self.get_active_run(player_id)?
-            && !existing.over
-        {
-            return Ok(existing);
-        }
-        let seed = OsRng.next_u64().max(1);
-        let run = Run::new(seed, PLAYTEST);
-        let run_id = format!("r_{}", random_short_id(10));
-        let state_json = serde_json::to_string(&run)?;
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if force_new
-            && let Some((cur_id, cur_rev)) = tx
-                .query_row(
-                    "SELECT id, revision FROM runs
-                     WHERE player_id = ?1 AND status = 'active'
-                     ORDER BY updated_at DESC LIMIT 1",
-                    params![player_id],
-                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, u64>(1)?)),
-                )
-                .optional()?
-        {
-            match (expected_run_id, expected_revision) {
-                (Some(exp_id), Some(exp_rev)) if exp_id == cur_id && exp_rev == cur_rev => {}
-                _ => {
-                    return Err(DbError::Conflict(
-                        "Run changed on another device — refreshed.".into(),
-                    ));
-                }
-            }
-        }
-        tx.execute(
-            "UPDATE runs SET status = 'finished', updated_at = ?1
-             WHERE player_id = ?2 AND status = 'active'",
-            params![now, player_id],
-        )?;
-        tx.execute(
-            "INSERT INTO runs (id, player_id, status, revision, state_json, pending_battle_id, last_fight_json, created_at, updated_at)
-             VALUES (?1, ?2, 'active', 1, ?3, NULL, NULL, ?4, ?4)",
-            params![run_id, player_id, state_json, now],
-        )?;
-        tx.commit()?;
-        self.get_active_run(player_id)?
-            .ok_or_else(|| DbError::Internal("newly created run missing".into()))
-    }
-
-    pub fn apply_shop_action(
-        &mut self,
-        player_id: &str,
-        expected_run_id: &str,
-        expected_revision: u64,
-        action: ShopAction,
-        now: i64,
-    ) -> Result<RunSnapshot, DbError> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let row: Option<(String, u64, String, Option<String>)> = tx
-            .query_row(
-                "SELECT id, revision, state_json, pending_battle_id
-                 FROM runs
-                 WHERE player_id = ?1 AND status = 'active'
-                 ORDER BY updated_at DESC
-                 LIMIT 1",
-                params![player_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )
-            .optional()?;
-        let Some((run_id, revision, state_json, pending_battle_id)) = row else {
-            return Err(DbError::NotFound("No active run.".into()));
-        };
-        if run_id != expected_run_id || revision != expected_revision {
-            return Err(DbError::Conflict(
-                "Run state changed on another device — refreshing.".into(),
-            ));
-        }
-        if pending_battle_id.is_some() {
-            return Err(DbError::Conflict(
-                "Finish the current battle before shopping.".into(),
-            ));
-        }
-        let mut run: Run = serde_json::from_str(&state_json)?;
-        if !run.is_shopping() {
-            return Err(DbError::Conflict("Run is not in shop phase.".into()));
-        }
-        run.shop
-            .apply_action(action)
-            .map_err(DbError::BadRequest)?;
-        let next_json = serde_json::to_string(&run)?;
-        tx.execute(
-            "UPDATE runs SET state_json = ?1, revision = revision + 1, updated_at = ?2 WHERE id = ?3",
-            params![next_json, now, run_id],
-        )?;
-        tx.commit()?;
-        self.get_active_run(player_id)?
-            .ok_or_else(|| DbError::Internal("updated run missing".into()))
-    }
-
-    pub fn submit_battle(
-        &mut self,
-        player: &PlayerInfo,
-        expected_run_id: &str,
-        expected_revision: u64,
-        requested_fight: Fight,
-        now: i64,
-    ) -> Result<(RunSnapshot, TowerSummary), DbError> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let row: Option<(String, u64, String, Option<String>)> = tx
-            .query_row(
-                "SELECT id, revision, state_json, pending_battle_id
-                 FROM runs
-                 WHERE player_id = ?1 AND status = 'active'
-                 ORDER BY updated_at DESC
-                 LIMIT 1",
-                params![player.id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )
-            .optional()?;
-        let Some((run_id, revision, state_json, pending_battle_id)) = row else {
-            return Err(DbError::NotFound("No active run.".into()));
-        };
-        if run_id != expected_run_id || revision != expected_revision {
-            return Err(DbError::Conflict(
-                "Run state changed on another device — refreshing.".into(),
-            ));
-        }
-        if pending_battle_id.is_some() {
-            return Err(DbError::Conflict("A battle is already in progress.".into()));
-        }
-
-        let mut run: Run = serde_json::from_str(&state_json)?;
-        if !run.is_shopping() {
-            return Err(DbError::Conflict("Run is not ready for battle.".into()));
-        }
-        if run.shop.team.is_empty() {
-            return Err(DbError::BadRequest(
-                "Recruit at least one hero before battle.".into(),
-            ));
-        }
-
-        let floor = run.shop.floor;
-        let height: u32 = tx
-            .query_row("SELECT COALESCE(MAX(floor), 3) FROM tower_floors", [], |r| {
-                r.get::<_, u32>(0)
-            })?
-            .max(3);
-        if floor > height {
-            return Err(DbError::Conflict("Floor exceeds current tower height.".into()));
-        }
-
-        let floor_boss: Option<(Option<String>, Option<String>, Option<String>)> = tx
-            .query_row(
-                "SELECT boss_team_json, boss_player_id, boss_username
-                 FROM tower_floors WHERE floor = ?1",
-                params![floor],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?;
-        let has_boss = floor_boss
-            .as_ref()
-            .is_some_and(|(team, _, _)| team.is_some());
-
-        let fight = match requested_fight {
-            Fight::Champion => {
-                if floor != height {
-                    return Err(DbError::Conflict(
-                        "Tower summit grew — refreshed.".into(),
-                    ));
-                }
-                Fight::Champion
-            }
-            Fight::Boss => {
-                if floor == height {
-                    return Err(DbError::Conflict(
-                        "This floor is now the summit Final Battle — refreshed.".into(),
-                    ));
-                }
-                if !has_boss {
-                    return Err(DbError::BadRequest(
-                        "Starter Ghost floors have no claimable Boss Battle.".into(),
-                    ));
-                }
-                Fight::Boss
-            }
-            Fight::Climb => {
-                if floor == height {
-                    return Err(DbError::Conflict(
-                        "You are at the summit — submit a Final Battle.".into(),
-                    ));
-                }
-                Fight::Climb
-            }
-        };
-
-        let (right_team, right_player_id, right_name): (Vec<Unit>, Option<String>, String) =
-            match fight {
-                Fight::Champion | Fight::Boss => match floor_boss {
-                    Some((Some(json), pid, uname)) => (
-                        decode_units_with_stats(&json)?,
-                        pid,
-                        uname.unwrap_or_else(|| "Champion".into()),
-                    ),
-                    _ => {
-                        let starter = Tower::default();
-                        (
-                            starter.crown().to_vec(),
-                            None,
-                            format!("Ghosts (Floor {floor})"),
-                        )
-                    }
-                },
-                Fight::Climb => {
-                    let starter = Tower::default();
-                    if let Some(ghosts) = starter.initial_enemy(floor) {
-                        (
-                            ghosts.to_vec(),
-                            None,
-                            if ghosts.len() == 1 {
-                                "Ghost".into()
-                            } else {
-                                format!("{} Ghosts", ghosts.len())
-                            },
-                        )
-                    } else {
-                        let mut stmt = tx.prepare(
-                            "SELECT player_id, username, is_bot, team_json
-                             FROM tower_challengers
-                             WHERE floor = ?1
-                             ORDER BY id DESC
-                             LIMIT 40",
-                        )?;
-                        let rows: Vec<(Option<String>, String, i64, String)> = stmt
-                            .query_map(params![floor], |r| {
-                                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-                            })?
-                            .collect::<Result<Vec<_>, _>>()?;
-                        drop(stmt);
-
-                        let pick = pick_challenger(&rows, &player.id);
-                        if let Some((pid, uname, team_json)) = pick {
-                            (decode_units_with_stats(&team_json)?, pid, uname)
-                        } else if let Some((Some(json), pid, uname)) = floor_boss {
-                            (
-                                decode_units_with_stats(&json)?,
-                                pid,
-                                uname.unwrap_or_else(|| "Floor Boss".into()),
-                            )
-                        } else {
-                            return Err(DbError::Internal(format!(
-                                "No opponent available on floor {floor}"
-                            )));
-                        }
-                    }
-                }
-            };
-
-        let Some((left_team, seed)) = run.begin_online_fight(fight) else {
-            return Err(DbError::Conflict("Could not start battle.".into()));
-        };
-
-        let teams = [left_team.clone(), right_team.clone()];
-        let counts = [left_team.len(), right_team.len()];
-        let rounds = simulate(&teams, counts, seed);
-        let outcome = rounds
-            .last()
-            .map(ResultKind::from_round)
-            .unwrap_or(ResultKind::Draw);
-        let turns = rounds.len() as u32;
-        let won = outcome == ResultKind::Win;
-
-        let battle_id = random_short_id(8);
-        let left_json = serde_json::to_string(&left_team)?;
-        let right_json = serde_json::to_string(&right_team)?;
-        tx.execute(
-            "INSERT INTO battles (id, floor, fight_kind, left_player_id, left_name, right_player_id, right_name,
-                                  left_team_json, right_team_json, seed, outcome, turns, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-            params![
-                battle_id,
-                floor,
-                fight_to_str(fight),
-                player.id,
-                player.username,
-                right_player_id,
-                right_name,
-                left_json,
-                right_json,
-                seed,
-                result_to_str(outcome),
-                turns,
-                now
-            ],
-        )?;
-
-        // Apply Tower consequences atomically with battle resolution so concurrent
-        // Boss / Champion fights always face the true live defender and never create
-        // duplicate floors or displace a winner who wasn't fought.
-        match fight {
-            Fight::Climb => {
-                if floor >= 4 {
-                    tx.execute(
-                        "INSERT INTO tower_challengers (floor, player_id, username, is_bot, team_json, created_at)
-                         VALUES (?1, ?2, ?3, 0, ?4, ?5)",
-                        params![floor, player.id, player.username, left_json, now],
-                    )?;
-                    tx.execute(
-                        "DELETE FROM tower_challengers
-                         WHERE floor = ?1 AND id NOT IN (
-                           SELECT id FROM tower_challengers WHERE floor = ?1 ORDER BY id DESC LIMIT ?2
-                         )",
-                        params![floor, MAX_CHALLENGERS_PER_FLOOR],
-                    )?;
-                }
-            }
-            Fight::Boss => {
-                if won {
-                    tx.execute(
-                        "UPDATE tower_floors
-                         SET boss_team_json = ?1, boss_player_id = ?2, boss_username = ?3,
-                             boss_is_bot = 0, boss_claimed_at = ?4, boss_defenses = 0
-                         WHERE floor = ?5",
-                        params![left_json, player.id, player.username, now, floor],
-                    )?;
-                    tx.execute(
-                        "INSERT INTO tower_activity (kind, floor, winner_id, winner_name, loser_name, battle_id, created_at)
-                         VALUES ('boss', ?1, ?2, ?3, ?4, ?5, ?6)",
-                        params![floor, player.id, player.username, right_name, battle_id, now],
-                    )?;
-                } else {
-                    tx.execute(
-                        "UPDATE tower_floors SET boss_defenses = boss_defenses + 1 WHERE floor = ?1",
-                        params![floor],
-                    )?;
-                }
-            }
-            Fight::Champion => {
-                if won {
-                    let new_floor = height + 1;
-                    tx.execute(
-                        "INSERT INTO tower_floors (floor, boss_team_json, boss_player_id, boss_username,
-                                                   boss_is_bot, boss_claimed_at, boss_defenses)
-                         VALUES (?1, ?2, ?3, ?4, 0, ?5, 0)",
-                        params![new_floor, left_json, player.id, player.username, now],
-                    )?;
-                    if floor >= 4 {
-                        tx.execute(
-                            "INSERT INTO tower_challengers (floor, player_id, username, is_bot, team_json, created_at)
-                             VALUES (?1, ?2, ?3, 0, ?4, ?5)",
-                            params![floor, player.id, player.username, left_json, now],
-                        )?;
-                    }
-                    tx.execute(
-                        "INSERT INTO tower_activity (kind, floor, winner_id, winner_name, loser_name, battle_id, created_at)
-                         VALUES ('champion', ?1, ?2, ?3, ?4, ?5, ?6)",
-                        params![new_floor, player.id, player.username, right_name, battle_id, now],
-                    )?;
-                } else {
-                    tx.execute(
-                        "UPDATE tower_floors SET boss_defenses = boss_defenses + 1 WHERE floor = ?1",
-                        params![floor],
-                    )?;
-                }
-            }
-        }
-
-        let next_json = serde_json::to_string(&run)?;
-        tx.execute(
-            "UPDATE runs SET state_json = ?1, pending_battle_id = ?2, revision = revision + 1, updated_at = ?3 WHERE id = ?4",
-            params![next_json, battle_id, now, run_id],
-        )?;
-        tx.commit()?;
-        let snap = self
-            .get_active_run(&player.id)?
-            .ok_or_else(|| DbError::Internal("run missing after submit".into()))?;
-        let tower = self.tower_summary()?;
-        Ok((snap, tower))
-    }
-
-    pub fn settle_battle(
-        &mut self,
-        player: &PlayerInfo,
-        expected_run_id: &str,
-        expected_revision: u64,
-        expected_battle_id: &str,
-        now: i64,
-    ) -> Result<(RunSnapshot, TowerSummary), DbError> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let row: Option<(String, u64, String, Option<String>)> = tx
-            .query_row(
-                "SELECT id, revision, state_json, pending_battle_id
-                 FROM runs
-                 WHERE player_id = ?1 AND status = 'active'
-                 ORDER BY updated_at DESC
-                 LIMIT 1",
-                params![player.id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )
-            .optional()?;
-        let Some((run_id, revision, state_json, pending_battle_id)) = row else {
-            return Err(DbError::NotFound("No active run.".into()));
-        };
-        if run_id != expected_run_id || revision != expected_revision {
-            return Err(DbError::Conflict(
-                "Run state changed on another device — refreshing.".into(),
-            ));
-        }
-        let Some(battle_id) = pending_battle_id else {
-            return Err(DbError::Conflict("No pending battle to settle.".into()));
-        };
-        if expected_battle_id.is_empty() || battle_id != expected_battle_id {
-            return Err(DbError::Conflict(
-                "Pending battle changed — refreshing.".into(),
-            ));
-        }
-
-        let (floor, fight_str, right_name, outcome_str): (u32, String, String, String) = tx
-            .query_row(
-                "SELECT floor, fight_kind, right_name, outcome FROM battles WHERE id = ?1",
-                params![battle_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )?;
-        let fight = parse_fight(&fight_str)?;
-        let outcome = parse_result(&outcome_str)?;
-
-        let mut run: Run = serde_json::from_str(&state_json)?;
-        let Some((settled_fight, _team, _won)) = run.settle_online(outcome) else {
-            return Err(DbError::Conflict("Run has no active fight to settle.".into()));
-        };
-        debug_assert_eq!(settled_fight, fight);
-
-        let last_fight = LastFightInfo {
-            kind: fight,
-            outcome,
-            floor,
-            battle_id,
-            opponent_name: right_name,
-        };
-        let last_fight_json = serde_json::to_string(&last_fight)?;
-        let next_json = serde_json::to_string(&run)?;
-        tx.execute(
-            "UPDATE runs
-             SET state_json = ?1, pending_battle_id = NULL, last_fight_json = ?2,
-                 revision = revision + 1, updated_at = ?3
-             WHERE id = ?4",
-            params![next_json, last_fight_json, now, run_id],
-        )?;
-        tx.commit()?;
-
-        let snap = self
-            .get_active_run(&player.id)?
-            .ok_or_else(|| DbError::Internal("run missing after settle".into()))?;
-        let tower = self.tower_summary()?;
-        Ok((snap, tower))
-    }
 }
 
-/// Decode serialized units while synchronizing `hero.pwr`/`hero.hp` from `Unit.stats`
-/// so legacy recipe entries without explicit stat overrides preserve exact stats.
-fn decode_units_with_stats(json: &str) -> Result<Vec<Unit>, DbError> {
-    let mut units: Vec<Unit> = serde_json::from_str(json)?;
-    for u in &mut units {
-        if let Some(ref mut hero) = u.hero {
-            hero.pwr = u.stats.power;
-            hero.hp = u.stats.health;
-        }
-    }
-    Ok(units)
-}
-
-#[derive(Debug)]
-pub enum TelegramPollState {
-    Waiting,
-    Declined,
-    Expired,
-    Ready(PlayerInfo, String),
-}
-
-fn pick_challenger(
+pub(crate) fn pick_challenger(
     rows: &[(Option<String>, String, i64, String)],
     self_player_id: &str,
 ) -> Option<(Option<String>, String, String)> {
@@ -1713,142 +986,23 @@ fn pick_challenger(
     let bots: Vec<&(Option<String>, String, i64, String)> =
         rows.iter().filter(|(_, _, is_bot, _)| *is_bot != 0).collect();
 
-    let pool: Vec<&(Option<String>, String, i64, String)> = if !humans.is_empty() && !bots.is_empty() {
-        // 75% human opponents once real players exist on this floor, 25% bots.
-        if (OsRng.next_u32() % 4) < 3 {
+    let pool: Vec<&(Option<String>, String, i64, String)> =
+        if !humans.is_empty() && !bots.is_empty() {
+            // 75% human opponents once real players exist on this floor, 25% bots.
+            if (OsRng.next_u32() % 4) < 3 {
+                humans
+            } else {
+                bots
+            }
+        } else if !humans.is_empty() {
             humans
-        } else {
+        } else if !bots.is_empty() {
             bots
-        }
-    } else if !humans.is_empty() {
-        humans
-    } else if !bots.is_empty() {
-        bots
-    } else {
-        rows.iter().collect()
-    };
+        } else {
+            rows.iter().collect()
+        };
 
     let idx = (OsRng.next_u64() as usize) % pool.len();
     let (pid, uname, _, json) = pool[idx];
     Some((pid.clone(), uname.clone(), json.clone()))
-}
-
-fn fight_to_str(f: Fight) -> &'static str {
-    match f {
-        Fight::Climb => "climb",
-        Fight::Boss => "boss",
-        Fight::Champion => "champion",
-    }
-}
-
-fn parse_fight(s: &str) -> Result<Fight, DbError> {
-    match s {
-        "climb" => Ok(Fight::Climb),
-        "boss" => Ok(Fight::Boss),
-        "champion" => Ok(Fight::Champion),
-        other => Err(DbError::Internal(format!("invalid fight kind {other}"))),
-    }
-}
-
-fn result_to_str(r: ResultKind) -> &'static str {
-    match r {
-        ResultKind::Win => "win",
-        ResultKind::Loss => "loss",
-        ResultKind::Draw => "draw",
-        ResultKind::Stalled => "stalled",
-    }
-}
-
-fn parse_result(s: &str) -> Result<ResultKind, DbError> {
-    match s {
-        "win" => Ok(ResultKind::Win),
-        "loss" => Ok(ResultKind::Loss),
-        "draw" => Ok(ResultKind::Draw),
-        "stalled" => Ok(ResultKind::Stalled),
-        other => Err(DbError::Internal(format!("invalid battle outcome {other}"))),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use arena_core::tier_one::hero;
-
-    fn set_run_floor_and_team(db: &mut Db, player_id: &str, floor: u32, lvl: u32) -> (String, u64) {
-        let snap = db.get_active_run(player_id).unwrap().unwrap();
-        let mut run = Run::new(42, PLAYTEST);
-        run.shop.floor = floor;
-        let mut unit = hero("Fighter").to_fused();
-        for _ in 1..lvl {
-            unit.add_lvl();
-        }
-        run.shop.team = vec![unit.clone(), unit.clone(), unit];
-        let json = serde_json::to_string(&run).unwrap();
-        db.conn
-            .execute(
-                "UPDATE runs SET state_json = ?1 WHERE id = ?2",
-                params![json, snap.id],
-            )
-            .unwrap();
-        (snap.id, snap.revision)
-    }
-
-    #[test]
-    fn concurrent_floor_4_boss_and_floor_10_champion_update_atomically_on_submit() {
-        let mut db = Db::open_in_memory().unwrap();
-        let now = now_unix();
-        let (p1, _) = db.create_guest_and_session("Alpha", now).unwrap();
-        let (p2, _) = db.create_guest_and_session("Beta", now).unwrap();
-        db.start_or_resume_run(&p1.id, false, None, None, now).unwrap();
-        db.start_or_resume_run(&p2.id, false, None, None, now).unwrap();
-
-        // Both challenge Floor 4 Boss before either calls settle:
-        // Alpha beats bot boss; Beta must face Alpha (not the displaced bot).
-        let (r1, rev1) = set_run_floor_and_team(&mut db, &p1.id, 4, 40);
-        let (r2, rev2) = set_run_floor_and_team(&mut db, &p2.id, 4, 15);
-
-        let (s1, _) = db.submit_battle(&p1, &r1, rev1, Fight::Boss, now).unwrap();
-        let b1 = s1.pending_battle.as_ref().unwrap();
-        assert_eq!(b1.outcome, ResultKind::Win);
-        assert!(b1.right_name.starts_with("bot-"));
-
-        // Before Alpha even clicks Finish, Beta submits Floor 4 Boss -> must face Alpha!
-        let (s2, _) = db.submit_battle(&p2, &r2, rev2, Fight::Boss, now).unwrap();
-        let b2 = s2.pending_battle.as_ref().unwrap();
-        assert_eq!(b2.right_name, "Alpha");
-        assert_eq!(b2.outcome, ResultKind::Loss);
-
-        // Alpha still holds Floor 4 boss with 1 defense after both settle.
-        db.settle_battle(&p1, &r1, s1.revision, &b1.id, now).unwrap();
-        db.settle_battle(&p2, &r2, s2.revision, &b2.id, now).unwrap();
-        let (boss_name, defenses): (String, u32) = db
-            .conn
-            .query_row(
-                "SELECT boss_username, boss_defenses FROM tower_floors WHERE floor = 4",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .unwrap();
-        assert_eq!(boss_name, "Alpha");
-        assert_eq!(defenses, 1);
-
-        // Concurrent Floor 10 summit: Alpha wins -> tower grows to 11 immediately;
-        // Beta's stale Final Battle (Fight::Champion) on Floor 10 is rejected with Conflict
-        // instead of silently becoming a Climb or creating phantom Floor 12!
-        let cur1 = db.get_active_run(&p1.id).unwrap().unwrap();
-        let cur2 = db.get_active_run(&p2.id).unwrap().unwrap();
-        db.start_or_resume_run(&p1.id, true, Some(&cur1.id), Some(cur1.revision), now).unwrap();
-        db.start_or_resume_run(&p2.id, true, Some(&cur2.id), Some(cur2.revision), now).unwrap();
-        let (r1, rev1) = set_run_floor_and_team(&mut db, &p1.id, 10, 50);
-        let (r2, rev2) = set_run_floor_and_team(&mut db, &p2.id, 10, 50);
-
-        let (s1, t1) = db.submit_battle(&p1, &r1, rev1, Fight::Champion, now).unwrap();
-        assert_eq!(s1.pending_battle.as_ref().unwrap().fight_kind, Fight::Champion);
-        assert_eq!(t1.height, 11);
-        assert_eq!(t1.crown.owner_name, "Alpha");
-
-        let stale_champ = db.submit_battle(&p2, &r2, rev2, Fight::Champion, now);
-        assert!(matches!(stale_champ, Err(DbError::Conflict(_))));
-        assert_eq!(db.tower_height().unwrap(), 11);
-    }
 }

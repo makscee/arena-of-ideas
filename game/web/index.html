@@ -200,6 +200,7 @@
       globalThis.arenaInspect = {
         loadPreset: i => mod.arena_inspect_load_preset(i),
         loadSummonDemo: () => mod.arena_inspect_load_summon_demo(),
+        loadChainPreset: slug => mod.arena_inspect_load_chain_preset(String(slug)),
         openFuse: on => mod.arena_inspect_open_fuse(Boolean(on)),
         seekTime: s => mod.arena_inspect_seek_time(s),
         seekFraction: f => mod.arena_inspect_seek_fraction(f),

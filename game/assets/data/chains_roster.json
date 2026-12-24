@@ -1,0 +1,630 @@
+{
+  "version": 1,
+  "kind": "production",
+  "heroes": [
+    {
+      "name": "Caster",
+      "portrait": "Caster",
+      "tier": 1,
+      "power": 4,
+      "health": 1,
+      "condition": {
+        "trigger": "AllyDeath",
+        "target": "Killer"
+      },
+      "ability": "MagicMissile",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "Finish the surviving killer from reserve."
+    },
+    {
+      "name": "Wizard",
+      "portrait": "Wizard",
+      "tier": 1,
+      "power": 2,
+      "health": 4,
+      "condition": {
+        "trigger": "EnemyDeath",
+        "target": "RandomEnemy"
+      },
+      "ability": "MagicMissile",
+      "strength": 1,
+      "upgrade": null,
+      "standalone_note": "Reach a sheltered support."
+    },
+    {
+      "name": "Vixen",
+      "portrait": "Vixen",
+      "tier": 1,
+      "power": 1,
+      "health": 4,
+      "condition": {
+        "trigger": "AfterStrike",
+        "target": "RandomEnemy"
+      },
+      "ability": "Ricochet",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "Break a thin shield and carry another ability on both hits."
+    },
+    {
+      "name": "Famine",
+      "portrait": "Famine",
+      "tier": 1,
+      "power": 2,
+      "health": 4,
+      "condition": {
+        "trigger": "AfterStrike",
+        "target": "Opponent"
+      },
+      "ability": "Plague",
+      "strength": 1,
+      "upgrade": null,
+      "standalone_note": "Infect a durable front and raise a Skeleton when it dies."
+    },
+    {
+      "name": "Zombie_Bat",
+      "portrait": "Zombie_Bat",
+      "tier": 1,
+      "power": 3,
+      "health": 3,
+      "condition": {
+        "trigger": "AllyDeath",
+        "target": "Killer"
+      },
+      "ability": "Plague",
+      "strength": 1,
+      "upgrade": null,
+      "standalone_note": "Punish the enemy that survived a trade."
+    },
+    {
+      "name": "Apostate",
+      "portrait": "Apostate",
+      "tier": 1,
+      "power": 3,
+      "health": 3,
+      "condition": {
+        "trigger": "AllyDeath",
+        "target": "FrontAlly"
+      },
+      "ability": "Shield",
+      "strength": 1,
+      "upgrade": null,
+      "standalone_note": "Protect the next fighter after a loss."
+    },
+    {
+      "name": "Keeper",
+      "portrait": "Keeper",
+      "tier": 1,
+      "power": 2,
+      "health": 4,
+      "condition": {
+        "trigger": "AfterStrike",
+        "target": "SelfUnit"
+      },
+      "ability": "Shield",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "Turn a narrow survival into another swing."
+    },
+    {
+      "name": "Deceptor",
+      "portrait": "Deceptor",
+      "tier": 1,
+      "power": 1,
+      "health": 5,
+      "condition": {
+        "trigger": "AfterStrike",
+        "target": "Opponent"
+      },
+      "ability": "Betray",
+      "strength": 1,
+      "upgrade": null,
+      "standalone_note": "Turn a powerful front against its support."
+    },
+    {
+      "name": "Trickster",
+      "portrait": "Trickster",
+      "tier": 1,
+      "power": 3,
+      "health": 5,
+      "condition": {
+        "trigger": "AfterStrike",
+        "target": "Opponent"
+      },
+      "ability": "Swap",
+      "strength": 1,
+      "upgrade": null,
+      "standalone_note": "Expose the second enemy when the front survives."
+    },
+    {
+      "name": "Bat",
+      "portrait": "Bat",
+      "tier": 1,
+      "power": 3,
+      "health": 3,
+      "condition": {
+        "trigger": "AllyDeath",
+        "target": "Killer"
+      },
+      "ability": "Feast",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "Set up a health steal against a surviving killer."
+    },
+    {
+      "name": "Spore",
+      "portrait": "Spore",
+      "tier": 1,
+      "power": 2,
+      "health": 3,
+      "condition": {
+        "trigger": "Death",
+        "target": "SelfUnit"
+      },
+      "ability": "Summon",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "Leave a blocker even after a mutual kill."
+    },
+    {
+      "name": "Planter",
+      "portrait": "Planter",
+      "tier": 1,
+      "power": 2,
+      "health": 4,
+      "condition": {
+        "trigger": "AfterStrike",
+        "target": "SelfUnit"
+      },
+      "ability": "Summon",
+      "strength": 1,
+      "upgrade": null,
+      "standalone_note": "Interpose a seedling before taking another blow."
+    },
+    {
+      "name": "Ritualist",
+      "portrait": "Ritualist",
+      "tier": 1,
+      "power": 3,
+      "health": 4,
+      "condition": {
+        "trigger": "AfterStrike",
+        "target": "SelfUnit"
+      },
+      "ability": "BoneCannon",
+      "strength": 1,
+      "upgrade": null,
+      "standalone_note": "Strike for 3, then spend any HP left on shards. Keep a reserve or risk losing the fight."
+    },
+    {
+      "name": "Victim",
+      "portrait": "Victim",
+      "tier": 1,
+      "power": 3,
+      "health": 2,
+      "condition": {
+        "trigger": "Death",
+        "target": "SelfUnit"
+      },
+      "ability": "Rebirth",
+      "strength": 1,
+      "upgrade": null,
+      "standalone_note": "Earn a second three-power strike."
+    },
+    {
+      "name": "Director",
+      "portrait": "Director",
+      "tier": 2,
+      "power": 2,
+      "health": 4,
+      "condition": {
+        "trigger": "AllySummon",
+        "target": "RandomEnemy"
+      },
+      "ability": "MagicMissile",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "Convert friendly arrivals into backline pressure."
+    },
+    {
+      "name": "Battle_Mage",
+      "portrait": "Battle_Mage",
+      "tier": 2,
+      "power": 1,
+      "health": 4,
+      "condition": {
+        "trigger": "AfterStrike",
+        "target": "LastEnemy"
+      },
+      "ability": "Ricochet",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "Threaten a protected support after surviving contact."
+    },
+    {
+      "name": "Injector",
+      "portrait": "Injector",
+      "tier": 2,
+      "power": 2,
+      "health": 4,
+      "condition": {
+        "trigger": "AfterStrike",
+        "target": "Opponent"
+      },
+      "ability": "Plague",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "Stack infection quickly in a prolonged duel."
+    },
+    {
+      "name": "Custodian",
+      "portrait": "Custodian",
+      "tier": 2,
+      "power": 3,
+      "health": 3,
+      "condition": {
+        "trigger": "AllySummon",
+        "target": "SummonedUnit"
+      },
+      "ability": "Shield",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "Make fragile tokens withstand a real blow."
+    },
+    {
+      "name": "Inciter",
+      "portrait": "Inciter",
+      "tier": 2,
+      "power": 3,
+      "health": 3,
+      "condition": {
+        "trigger": "AllyDeath",
+        "target": "Killer"
+      },
+      "ability": "Betray",
+      "strength": 1,
+      "upgrade": null,
+      "standalone_note": "Threaten reserves behind a lethal attacker."
+    },
+    {
+      "name": "Redirector",
+      "portrait": "Redirector",
+      "tier": 2,
+      "power": 3,
+      "health": 4,
+      "condition": {
+        "trigger": "EnemyDeath",
+        "target": "FrontEnemy"
+      },
+      "ability": "Swap",
+      "strength": 1,
+      "upgrade": null,
+      "standalone_note": "Expose the next reserve after a kill if another enemy remains."
+    },
+    {
+      "name": "Leech",
+      "portrait": "Leech",
+      "tier": 2,
+      "power": 2,
+      "health": 5,
+      "condition": {
+        "trigger": "AfterStrike",
+        "target": "Opponent"
+      },
+      "ability": "Feast",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "Set up a two-HP steal against a sturdy opponent."
+    },
+    {
+      "name": "Fruiter",
+      "portrait": "Fruiter",
+      "tier": 2,
+      "power": 2,
+      "health": 4,
+      "condition": {
+        "trigger": "EnemySummon",
+        "target": "SelfUnit"
+      },
+      "ability": "Summon",
+      "strength": 1,
+      "upgrade": {
+        "id": "fruiter_bonus",
+        "ability": "Summon",
+        "title": "Summon +1 HP",
+        "description": "All allied Summons arrive with 1 extra HP.",
+        "bonus_strength": 1
+      },
+      "standalone_note": "Answer an invading creature with a friendly blocker."
+    },
+    {
+      "name": "Pit",
+      "portrait": "Pit",
+      "tier": 2,
+      "power": 2,
+      "health": 4,
+      "condition": {
+        "trigger": "DamageReceived",
+        "target": "SelfUnit"
+      },
+      "ability": "BoneCannon",
+      "strength": 1,
+      "upgrade": null,
+      "standalone_note": "Punish small hits that leave several HP."
+    },
+    {
+      "name": "Pathologist",
+      "portrait": "Pathologist",
+      "tier": 2,
+      "power": 2,
+      "health": 3,
+      "condition": {
+        "trigger": "AllyDeath",
+        "target": "FallenAlly"
+      },
+      "ability": "Rebirth",
+      "strength": 1,
+      "upgrade": null,
+      "standalone_note": "Give a fallen heavy hitter another strike."
+    },
+    {
+      "name": "Gaffer",
+      "portrait": "Gaffer",
+      "tier": 3,
+      "power": 3,
+      "health": 4,
+      "condition": {
+        "trigger": "EnemySummon",
+        "target": "SummonedUnit"
+      },
+      "ability": "MagicMissile",
+      "strength": 3,
+      "upgrade": null,
+      "standalone_note": "Kill small incoming blockers and soften larger ones."
+    },
+    {
+      "name": "Enhancer",
+      "portrait": "Enhancer",
+      "tier": 3,
+      "power": 1,
+      "health": 4,
+      "condition": {
+        "trigger": "AllyDeath",
+        "target": "FrontEnemy"
+      },
+      "ability": "MagicMissile",
+      "strength": 1,
+      "upgrade": {
+        "id": "enhancer_bonus",
+        "ability": "MagicMissile",
+        "title": "Magic Missile +1 damage",
+        "description": "All allied Magic Missiles deal 1 extra damage.",
+        "bonus_strength": 1
+      },
+      "standalone_note": "Shoot the next living front even after a trade."
+    },
+    {
+      "name": "Virus",
+      "portrait": "Virus",
+      "tier": 3,
+      "power": 2,
+      "health": 5,
+      "condition": {
+        "trigger": "DamageReceived",
+        "target": "Attacker"
+      },
+      "ability": "Plague",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "Infect ranged attackers through the front line."
+    },
+    {
+      "name": "Guardian",
+      "portrait": "Guardian",
+      "tier": 3,
+      "power": 2,
+      "health": 4,
+      "condition": {
+        "trigger": "EnemyDeath",
+        "target": "RandomAlly"
+      },
+      "ability": "Shield",
+      "strength": 1,
+      "upgrade": null,
+      "standalone_note": "Protect a random survivor after a kill."
+    },
+    {
+      "name": "Mesmerist",
+      "portrait": "Mesmerist",
+      "tier": 3,
+      "power": 2,
+      "health": 3,
+      "condition": {
+        "trigger": "EnemyDeath",
+        "target": "RandomEnemy"
+      },
+      "ability": "Betray",
+      "strength": 1,
+      "upgrade": null,
+      "standalone_note": "Exploit a powerful middle unit during cleanup."
+    },
+    {
+      "name": "Hypnotist",
+      "portrait": "Hypnotist",
+      "tier": 3,
+      "power": 3,
+      "health": 5,
+      "condition": {
+        "trigger": "AfterStrike",
+        "target": "FrontEnemy"
+      },
+      "ability": "Swap",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "Move the next front even when the struck rival died."
+    },
+    {
+      "name": "Gnat",
+      "portrait": "Gnat",
+      "tier": 3,
+      "power": 3,
+      "health": 4,
+      "condition": {
+        "trigger": "AllyDeath",
+        "target": "RandomEnemy"
+      },
+      "ability": "Feast",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "Prepare a steal against a sheltered reserve."
+    },
+    {
+      "name": "Sexton",
+      "portrait": "Sexton",
+      "tier": 3,
+      "power": 3,
+      "health": 4,
+      "condition": {
+        "trigger": "AllyDeath",
+        "target": "FrontAlly"
+      },
+      "ability": "Rebirth",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "Let the next fighter return at 2 HP. A prior return uses up its chance."
+    },
+    {
+      "name": "Henchman",
+      "portrait": "Henchman",
+      "tier": 3,
+      "power": 2,
+      "health": 4,
+      "condition": {
+        "trigger": "EnemyDeath",
+        "target": "SelfUnit"
+      },
+      "ability": "BoneCannon",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "Turn an enemy loss into up to three hits. Keep an ally behind it."
+    },
+    {
+      "name": "Ganger",
+      "portrait": "Ganger",
+      "tier": 4,
+      "power": 3,
+      "health": 4,
+      "condition": {
+        "trigger": "EnemySummon",
+        "target": "LastEnemy"
+      },
+      "ability": "MagicMissile",
+      "strength": 3,
+      "upgrade": null,
+      "standalone_note": "Punish summoning teams by picking off their rearmost support."
+    },
+    {
+      "name": "Master",
+      "portrait": "Master",
+      "tier": 4,
+      "power": 1,
+      "health": 3,
+      "condition": {
+        "trigger": "AllyDeath",
+        "target": "Killer"
+      },
+      "ability": "Plague",
+      "strength": 1,
+      "upgrade": {
+        "id": "master_bonus",
+        "ability": "Plague",
+        "title": "Plague +1 strength",
+        "description": "Each allied Plague application adds 1 extra damage per tick.",
+        "bonus_strength": 1
+      },
+      "standalone_note": "Infect a surviving killer while strengthening allied Plague."
+    },
+    {
+      "name": "Fungoid",
+      "portrait": "Fungoid",
+      "tier": 4,
+      "power": 2,
+      "health": 6,
+      "condition": {
+        "trigger": "DamageReceived",
+        "target": "SelfUnit"
+      },
+      "ability": "Summon",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "Survive a small hit to put a blocker ahead of the team."
+    },
+    {
+      "name": "Bloodthinner",
+      "portrait": "Bloodthinner",
+      "tier": 4,
+      "power": 3,
+      "health": 5,
+      "condition": {
+        "trigger": "EnemyDeath",
+        "target": "FrontEnemy"
+      },
+      "ability": "Feast",
+      "strength": 2,
+      "upgrade": {
+        "id": "bloodthinner_bonus",
+        "ability": "Feast",
+        "title": "Feast +1 HP",
+        "description": "Each allied Feast mark lets the next striker steal 1 extra HP.",
+        "bonus_strength": 1
+      },
+      "standalone_note": "Set up a larger drain on the next front."
+    },
+    {
+      "name": "Balista",
+      "portrait": "Balista",
+      "tier": 4,
+      "power": 2,
+      "health": 4,
+      "condition": {
+        "trigger": "AllyDeath",
+        "target": "HighestPowerEnemy"
+      },
+      "ability": "Ricochet",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "Chip the main damage dealer from reserve."
+    },
+    {
+      "name": "Harvest",
+      "portrait": "Harvest",
+      "tier": 4,
+      "power": 2,
+      "health": 4,
+      "condition": {
+        "trigger": "Death",
+        "target": "SelfUnit"
+      },
+      "ability": "Summon",
+      "strength": 3,
+      "upgrade": null,
+      "standalone_note": "Leave a 1/3 screen after a trade."
+    },
+    {
+      "name": "Doctor",
+      "portrait": "Doctor",
+      "tier": 4,
+      "power": 2,
+      "health": 4,
+      "condition": {
+        "trigger": "EnemyDeath",
+        "target": "FrontAlly"
+      },
+      "ability": "Rebirth",
+      "strength": 2,
+      "upgrade": null,
+      "standalone_note": "Let the surviving front return once at 2 HP."
+    }
+  ]
+}

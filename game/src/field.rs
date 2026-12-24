@@ -700,11 +700,13 @@ fn draw_inspect_hud(
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn overlay(
     mut contexts: EguiContexts,
     mut lab: ResMut<crate::Lab>,
     mut sandbox: ResMut<Sandbox>,
     mut session: ResMut<crate::run_ui::Session>,
+    mut chains: ResMut<crate::chains_ui::ChainsSession>,
     mut lineup: ResMut<Lineup>,
     mut duel: ResMut<Duel>,
     mut tuning: ResMut<StrikeTuning>,
@@ -722,7 +724,11 @@ pub fn overlay(
         audio.unlock();
     }
 
-    if session.active() {
+    if chains.active() {
+        if chains.ui(ctx, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio) {
+            return Ok(());
+        }
+    } else if session.active() {
         if session.ui(ctx, &mut lab, &mut duel, &mut lineup, &mut tuning, &mut audio) {
             return Ok(());
         }
@@ -789,9 +795,9 @@ pub fn overlay(
     let mut status_occupied: Vec<egui::Rect> = Vec::new();
 
     // Velocity streaks behind front strikers during brisk heavy lunge acceleration.
-    for side in 0..2 {
+    for (side, &count) in counts.iter().enumerate() {
         let front_idx = duel.front(side);
-        if front_idx >= duel.slot_count(side, counts[side], &tuning) {
+        if front_idx >= duel.slot_count(side, count, &tuning) {
             continue;
         }
         let Some((pose, sample)) = field.slot_pose(Slot(side, front_idx), &duel, &tuning, false)
