@@ -30,6 +30,10 @@ pub const COLOR_DAMAGE: [u8; 3] = [0xFF, 0x3D, 0x00]; // #FF3D00
 pub const COLOR_HEAL: [u8; 3] = [0x64, 0xDD, 0x17]; // pleasure.vfx #64DD17
 pub const COLOR_SUMMON: [u8; 3] = [0x80, 0xDE, 0xEA]; // soft cyan summon cue
 pub const COLOR_FATIGUE: [u8; 3] = [0xE5, 0x39, 0x35]; // deep ember crimson fatigue cue
+pub const COLOR_FEAST: [u8; 3] = [0xE8, 0x54, 0x4B]; // Ability Chains Feast prey crimson
+pub const COLOR_REBIRTH: [u8; 3] = [0xFF, 0xB2, 0x6B]; // Ability Chains Rebirth warm amber
+pub const COLOR_SWAP: [u8; 3] = [0xB3, 0x8A, 0xFF]; // Ability Chains Swap violet
+pub const COLOR_BONE_CANNON: [u8; 3] = [0xE6, 0xD7, 0xB8]; // Ability Chains Bone Cannon ivory
 
 pub fn effect_srgb(effect: Effect) -> [u8; 3] {
     match effect {
@@ -87,6 +91,26 @@ pub fn text_srgb([r, g, b]: [u8; 3]) -> [u8; 3] {
     [lift(r), lift(g), lift(b)]
 }
 
+fn default_chain_link_step() -> f32 {
+    0.18
+}
+
+fn default_handoff_arch() -> f32 {
+    1.25
+}
+
+fn default_handoff_thickness() -> f32 {
+    1.75
+}
+
+fn default_handoff_core_ratio() -> f32 {
+    0.42
+}
+
+fn default_handoff_tail_wipe() -> f32 {
+    0.40
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WaveTiming {
@@ -96,6 +120,8 @@ pub struct WaveTiming {
     pub after_death_gap: f32,
     pub recoil_before_waves: f32,
     pub compaction: f32,
+    #[serde(default = "default_chain_link_step")]
+    pub chain_link_step: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -116,6 +142,14 @@ pub struct CurveLook {
     pub damage_arch: f32,
     pub damage_thickness: f32,
     pub damage_duration: f32,
+    #[serde(default = "default_handoff_arch")]
+    pub handoff_arch: f32,
+    #[serde(default = "default_handoff_thickness")]
+    pub handoff_thickness: f32,
+    #[serde(default = "default_handoff_core_ratio")]
+    pub handoff_core_ratio: f32,
+    #[serde(default = "default_handoff_tail_wipe")]
+    pub handoff_tail_wipe: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -175,6 +209,7 @@ impl BattleConfig {
         self.wave.after_death_gap = self.wave.after_death_gap.clamp(0.0, 0.6);
         self.wave.recoil_before_waves = self.wave.recoil_before_waves.clamp(0.04, 0.5);
         self.wave.compaction = self.wave.compaction.clamp(0.05, 0.6);
+        self.wave.chain_link_step = self.wave.chain_link_step.clamp(0.06, 0.45);
 
         self.curves.missile_arch = self.curves.missile_arch.clamp(0.1, 3.5);
         self.curves.missile_thickness = self.curves.missile_thickness.clamp(0.4, 4.0);
@@ -191,6 +226,10 @@ impl BattleConfig {
         self.curves.damage_arch = self.curves.damage_arch.clamp(0.2, 2.5);
         self.curves.damage_thickness = self.curves.damage_thickness.clamp(0.4, 4.0);
         self.curves.damage_duration = self.curves.damage_duration.clamp(0.1, 0.8);
+        self.curves.handoff_arch = self.curves.handoff_arch.clamp(0.2, 3.5);
+        self.curves.handoff_thickness = self.curves.handoff_thickness.clamp(0.4, 4.0);
+        self.curves.handoff_core_ratio = self.curves.handoff_core_ratio.clamp(0.0, 0.8);
+        self.curves.handoff_tail_wipe = self.curves.handoff_tail_wipe.clamp(0.08, 1.2);
 
         self.units.pain_duration = self.units.pain_duration.clamp(0.1, 0.8);
         self.units.pain_scale = self.units.pain_scale.clamp(0.0, 0.45);

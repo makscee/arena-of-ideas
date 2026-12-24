@@ -5,6 +5,7 @@
 //!   cargo run --locked -p arena --bin battle_inspect -- missiles
 //!   cargo run --locked -p arena --bin battle_inspect -- --2024 --json all-heroes
 use arena::{
+    chains::{CHAIN_PRESETS, build_chain_preset, check_chains_invariants, compile_chain_timeline, simulate_chains},
     director::{BattleConfig, BattlePreset, PRESETS},
     duel::{Creature, Teams, Unit},
     fusion::FusedUnit,
@@ -28,6 +29,8 @@ fn format_statuses(st: tier_one::Status) -> String {
         ("SOU", st.siphoned_out),
         ("PLG", st.plague),
         ("DOM", st.doom),
+        ("FST", st.feast),
+        ("REB", st.rebirth),
     ]
     .into_iter()
     .filter(|(_, n)| *n > 0)
@@ -562,6 +565,103 @@ fn check_fatigue(cfg: BattleConfig, mode_2024: bool) -> Result<(), Vec<String>> 
     }
 }
 
+fn inspect_chain_preset(
+    slug: &str,
+    cfg: BattleConfig,
+    mode_2024: bool,
+    as_json: bool,
+    check_only: bool,
+) -> Result<(), Vec<String>> {
+    let Some((teams, seed)) = build_chain_preset(slug) else {
+        return Err(vec![format!("Unknown Ability Chains preset '{slug}'")]);
+    };
+    let log = simulate_chains(&teams, seed);
+    let (render_teams, rounds, tl, report) =
+        compile_chain_timeline(&teams, &log, strike_spec(mode_2024), cfg);
+    let errors = check_chains_invariants(&tl, &rounds, &log);
+
+    if as_json {
+        let out = serde_json::json!({
+            "preset": format!("chain:{slug}"),
+            "mode": if mode_2024 { "2024" } else { "default" },
+            "counts": tl.counts,
+            "rounds": rounds.len(),
+            "total_seconds": tl.total,
+            "verdict": tl.verdict(),
+            "outcome": report.outcome,
+            "skeleton_summoned": report.skeleton_summoned,
+            "causal_events": report.causal_events,
+            "beats": tl.beats,
+            "curves": tl.curves,
+            "texts": tl.texts,
+            "errors": errors,
+        });
+        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+    } else if !check_only {
+        println!(
+            "=== chain:{slug} ({}, {}v{}, {:.2}s, {} rounds, {} beats, {} causal links) ===",
+            if mode_2024 { "2024 strike" } else { "default strike" },
+            tl.counts[0],
+            tl.counts[1],
+            tl.total,
+            rounds.len(),
+            tl.beats.len(),
+            log.causal_trace.len()
+        );
+        for beat in &tl.beats {
+            let curves = tl.sample_curves(beat.focus);
+            let texts = tl.sample_texts(beat.focus);
+            let mut units = Vec::new();
+            for side in 0..2 {
+                for slot in 0..tl.total_slots[side] {
+                    let s = tl.sample_unit(side, slot, beat.focus);
+                    let hero = tl
+                        .hero_at(Slot(side, slot), beat.focus)
+                        .map(FusedUnit::name)
+                        .or_else(|| {
+                            render_teams[side]
+                                .get(slot)
+                                .and_then(|u| u.hero.as_ref().map(FusedUnit::name))
+                        })
+                        .unwrap_or_else(|| "Summon".into());
+                    let st = s.state.stats();
+                    let status_str = format_statuses(s.state.status);
+                    let state_tag = if !s.visible {
+                        "gone".to_string()
+                    } else if s.dissolve > 0.01 {
+                        format!("dissolve:{:.0}%", s.dissolve * 100.0)
+                    } else if !s.alive {
+                        "dying".to_string()
+                    } else {
+                        format!("{}/{}{}", st.power, st.health, status_str)
+                    };
+                    units.push(format!("{}{}({hero}):{state_tag}", ["L", "R"][side], slot + 1));
+                }
+            }
+            println!(
+                "  [{:02}] {:>5.2}..{:>5.2}s (focus {:>5.2}s) {:<38} | fx={} txt={}",
+                beat.index, beat.start, beat.end, beat.focus, beat.label, curves.len(), texts.len()
+            );
+            println!("       {}", units.join("  "));
+        }
+        println!("  Verdict: {} (outcome={:?})", tl.verdict(), log.outcome);
+        println!(
+            "  Invariants: {}",
+            if errors.is_empty() {
+                "PASS".into()
+            } else {
+                format!("FAIL ({})", errors.len())
+            }
+        );
+    }
+
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut check_all = false;
@@ -583,8 +683,14 @@ fn main() {
             "--help" | "-h" => {
                 eprintln!(
                     "Usage: battle_inspect [--check] [--json] [--2024] [--config battle.json] [preset...]\n\
-                     Presets: {}",
-                    PRESETS.iter().map(|p| p.slug).collect::<Vec<_>>().join(", ")
+                     Presets: {}\n\
+                     Chains:  {}",
+                    PRESETS.iter().map(|p| p.slug).collect::<Vec<_>>().join(", "),
+                    CHAIN_PRESETS
+                        .iter()
+                        .map(|p| format!("chain:{}", p.slug))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 );
                 return;
             }
@@ -662,45 +768,77 @@ fn main() {
                     }
                 }
             }
+            for cp in CHAIN_PRESETS {
+                match inspect_chain_preset(cp.slug, cfg, m2024, false, true) {
+                    Ok(()) => println!("PASS  chain:{:<20} ({mode})", cp.slug),
+                    Err(errs) => {
+                        total_failures += errs.len();
+                        eprintln!("FAIL  chain:{:<20} ({mode}):", cp.slug);
+                        for e in errs {
+                            eprintln!("  - {e}");
+                        }
+                    }
+                }
+            }
         }
         if total_failures > 0 {
             eprintln!("Invariant check failed with {total_failures} error(s).");
             std::process::exit(1);
         }
         println!(
-            "All {} preset/mode timelines + 2 summon/multi-effect + 2 tier2-mechanics + 2 fatigue checks passed every choreography invariant.",
-            PRESETS.len() * 2
+            "All {} preset/mode timelines + {} Ability Chains timelines + 2 summon/multi-effect + 2 tier2-mechanics + 2 fatigue checks passed every choreography invariant.",
+            PRESETS.len() * 2,
+            CHAIN_PRESETS.len() * 2
         );
         return;
     }
 
-    let selected: Vec<BattlePreset> = if targets.is_empty() {
-        PRESETS.to_vec()
-    } else {
-        targets
-            .iter()
-            .map(|t| {
-                PRESETS
-                    .iter()
-                    .copied()
-                    .find(|p| p.slug == t || p.name.to_lowercase() == *t)
-                    .unwrap_or_else(|| {
-                        eprintln!(
-                            "Unknown preset '{t}'. Valid: {}",
-                            PRESETS.iter().map(|p| p.slug).collect::<Vec<_>>().join(", ")
-                        );
-                        std::process::exit(2);
-                    })
-            })
-            .collect()
-    };
-
     let mut failed = false;
-    for preset in selected {
-        if let Err(errs) = inspect_preset(preset, cfg, mode_2024, as_json, false) {
-            failed = true;
-            for e in errs {
-                eprintln!("INVARIANT ERROR ({}): {e}", preset.slug);
+    if targets.is_empty() {
+        for preset in PRESETS {
+            if let Err(errs) = inspect_preset(preset, cfg, mode_2024, as_json, false) {
+                failed = true;
+                for e in errs {
+                    eprintln!("INVARIANT ERROR ({}): {e}", preset.slug);
+                }
+            }
+        }
+        for cp in CHAIN_PRESETS {
+            if let Err(errs) = inspect_chain_preset(cp.slug, cfg, mode_2024, as_json, false) {
+                failed = true;
+                for e in errs {
+                    eprintln!("INVARIANT ERROR (chain:{}): {e}", cp.slug);
+                }
+            }
+        }
+    } else {
+        for t in &targets {
+            let chain_slug = t.strip_prefix("chain:").unwrap_or(t.as_str());
+            if CHAIN_PRESETS.iter().any(|p| p.slug == chain_slug) {
+                if let Err(errs) = inspect_chain_preset(chain_slug, cfg, mode_2024, as_json, false) {
+                    failed = true;
+                    for e in errs {
+                        eprintln!("INVARIANT ERROR (chain:{chain_slug}): {e}");
+                    }
+                }
+            } else if let Some(preset) = PRESETS
+                .iter()
+                .copied()
+                .find(|p| p.slug == t || p.name.to_lowercase() == *t)
+            {
+                if let Err(errs) = inspect_preset(preset, cfg, mode_2024, as_json, false) {
+                    failed = true;
+                    for e in errs {
+                        eprintln!("INVARIANT ERROR ({}): {e}", preset.slug);
+                    }
+                }
+            } else {
+                eprintln!(
+                    "Unknown preset '{t}'. Valid: {} or chain:{{{}}}",
+                    PRESETS.iter().map(|p| p.slug).collect::<Vec<_>>().join(", "),
+                    CHAIN_PRESETS.iter().map(|p| p.slug).collect::<Vec<_>>().join(", ")
+                );
+                std::process::exit(2);
             }
         }
     }

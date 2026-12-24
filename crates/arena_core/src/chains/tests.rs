@@ -121,6 +121,9 @@ fn walk_end_to_end_magic_missile_2_to_plague_raises_skeleton_and_replays() {
             crate::timeline::TextKind::UseAbility { name, .. } => {
                 name.contains("Magic Missile") || name.contains("Plague")
             }
+            crate::timeline::TextKind::ChainLink { cause, .. } => {
+                cause.contains("Magic Missile") || cause.contains("Plague")
+            }
             _ => false,
         }),
         "timeline must contain readable causal text badges"
@@ -1617,4 +1620,77 @@ fn causal_repeat_protection_bounded_reactions_and_fatigue_loop_termination() {
     let log_fat_draw = simulate_chains(&[vec![wall_eq.clone()], vec![wall_eq]], 1);
     assert_eq!(log_fat_draw.outcome, ResultKind::Draw);
     assert_eq!(log_fat_draw.rounds.len(), FATIGUE_START + 2);
+}
+
+#[test]
+fn all_ten_abilities_chain_timelines_pass_choreography_and_seek_invariants() {
+    use crate::{
+        chains::{CHAIN_PRESETS, simulate_and_check_preset},
+        timeline::{CurveStyle, Ease, TextKind},
+    };
+    let cfg = BattleConfig::default();
+    let strike_modes = [
+        StrikeSpec::default(),
+        StrikeSpec {
+            anticipation: 0.0,
+            lunge: 0.20,
+            lunge_ease: Ease::QuartOut,
+            advance: 0.20,
+            advance_ease: Ease::QuartOut,
+            ..StrikeSpec::default()
+        },
+    ];
+
+    let mut saw_abilities = std::collections::HashSet::new();
+    let mut saw_handoff = false;
+    let mut saw_absorbed_text = false;
+    let mut saw_skeleton = false;
+    let mut saw_revived = false;
+    let mut saw_swap = false;
+
+    for preset in CHAIN_PRESETS {
+        for spec in strike_modes {
+            let (log, tl, report) = simulate_and_check_preset(preset.slug, spec, cfg)
+                .unwrap_or_else(|errs| panic!("{} failed invariants: {errs:#?}", preset.slug));
+            assert!(tl.total > 0.0, "{} must have positive duration", preset.slug);
+            assert_eq!(tl.causal_event_times.len(), log.causal_trace.len());
+            for ev in &log.causal_trace {
+                saw_abilities.insert(ev.ability);
+            }
+            if tl.curves.iter().any(|c| c.style == CurveStyle::ChainHandoff) {
+                saw_handoff = true;
+            }
+            if tl
+                .texts
+                .iter()
+                .any(|t| matches!(t.kind, TextKind::Absorbed { .. }))
+            {
+                saw_absorbed_text = true;
+            }
+            if report.skeleton_summoned {
+                saw_skeleton = true;
+            }
+            if tl.texts.iter().any(|t| {
+                matches!(&t.kind, TextKind::ChainLink { badge: Some(b), .. } if b == "REVIVED")
+            }) {
+                saw_revived = true;
+            }
+            if tl.texts.iter().any(|t| {
+                matches!(&t.kind, TextKind::ChainLink { badge: Some(b), .. } if b == "SWAP")
+            }) {
+                saw_swap = true;
+            }
+        }
+    }
+
+    assert_eq!(
+        saw_abilities.len(),
+        AbilityColor::ALL.len(),
+        "Showcase presets must cover all 10 abilities; covered: {saw_abilities:?}"
+    );
+    assert!(saw_handoff, "expected causal ChainHandoff curves");
+    assert!(saw_absorbed_text, "expected explicit Absorbed shield badges");
+    assert!(saw_skeleton, "expected Plague lethal Skeleton raise");
+    assert!(saw_revived, "expected Rebirth REVIVED return badge");
+    assert!(saw_swap, "expected Swap SWAP exchange badge");
 }

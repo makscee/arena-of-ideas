@@ -9,7 +9,7 @@ use crate::{
     tag::{TAG_VALUE_INK, measure_tag, paint_tag_at, tag_fill_color},
 };
 use arena::{
-    director::{COLOR_AMNESIA, COLOR_DAMAGE, COLOR_FATIGUE, COLOR_HEAL, TextLook, text_srgb},
+    director::{COLOR_AMNESIA, COLOR_DAMAGE, COLOR_FATIGUE, COLOR_HEAL, COLOR_SHIELD, TextLook, text_srgb},
     tier_one::Slot,
     timeline::{ActiveText, TextKind},
 };
@@ -32,11 +32,12 @@ fn line_alpha(age: f32, kind: &TextKind, look: &TextLook, unit_visible: bool) ->
     if age < 0.0 || age >= look.lifetime {
         return 0.0;
     }
-    // Impact numbers snap in immediately on contact so hits read at full brightness.
+    // Impact numbers and absorbed indicators snap in immediately on contact so hits read at full brightness.
     let fade_in_dur = match kind {
-        TextKind::Damage { .. } | TextKind::Heal { .. } | TextKind::Fatigue { .. } => {
-            (look.fade_in * 0.30).min(0.05)
-        }
+        TextKind::Damage { .. }
+        | TextKind::Heal { .. }
+        | TextKind::Fatigue { .. }
+        | TextKind::Absorbed { .. } => (look.fade_in * 0.30).min(0.05),
         _ => look.fade_in,
     };
     let fade_in = smoothstep(0.0, fade_in_dur, age);
@@ -83,10 +84,11 @@ enum VisualEntry {
         font_size: f32,
         size: egui::Vec2,
     },
-    /// Quiet dark-backed cast label (`cast Magic Missile`) with left accent strip — zero solid color fill.
+    /// Quiet dark-backed cast/causal label (`cast Magic Missile` or `Ally Death -> Magic Missile 2 [LETHAL]`).
     CastBadge {
         galley: std::sync::Arc<egui::Galley>,
         accent: Color32,
+        chip: Option<(std::sync::Arc<egui::Galley>, Color32)>,
         size: egui::Vec2,
     },
 }
@@ -231,6 +233,60 @@ impl VisualEntry {
                 Self::CastBadge {
                     galley,
                     accent: tag_fill_color(*color),
+                    chip: None,
+                    size,
+                }
+            }
+            TextKind::ChainLink {
+                cause,
+                badge,
+                color,
+            } => {
+                let mut job = LayoutJob::default();
+                format_span(cause, font_bold(cast_size), rgb(text_srgb(*color)), alpha, &mut job);
+                let galley = painter.layout_job(job);
+                let accent = tag_fill_color(*color);
+                let chip = badge.as_ref().map(|b| {
+                    let chip_col = match b.as_str() {
+                        "LETHAL" | "SACRIFICE" => Color32::from_rgb(0xFF, 0x62, 0x7A),
+                        "SHIELDED" => Color32::from_rgb(0xF6, 0xC9, 0x4D),
+                        "SKELETON" => Color32::from_rgb(0x88, 0xD6, 0x4E),
+                        "REVIVED" => Color32::from_rgb(0xFF, 0xB2, 0x6B),
+                        "SWAP" => Color32::from_rgb(0xB3, 0x8A, 0xFF),
+                        "FEAST" => Color32::from_rgb(0xE8, 0x54, 0x4B),
+                        _ => accent,
+                    };
+                    let cg = painter.layout_no_wrap(
+                        b.clone(),
+                        font_bold((small_size * 0.92).clamp(8.5, 11.0)),
+                        with_alpha(Color32::from_rgb(0x0B, 0x0B, 0x0D), alpha),
+                    );
+                    (cg, chip_col)
+                });
+                let chip_w = chip.as_ref().map_or(0.0, |(cg, _)| cg.size().x + 12.0);
+                let h = galley
+                    .size()
+                    .y
+                    .max(chip.as_ref().map_or(0.0, |(cg, _)| cg.size().y + 2.0));
+                let size = vec2(galley.size().x + chip_w + 13.0, h + 5.0);
+                Self::CastBadge {
+                    galley,
+                    accent,
+                    chip,
+                    size,
+                }
+            }
+            TextKind::Absorbed { amount, direct } => {
+                let label = if *direct == 0 { "Shielded" } else { "Shield" };
+                let value = format!("-{amount}");
+                let fill = tag_fill_color(COLOR_SHIELD);
+                let size = measure_tag(painter, label, &value, tag_size);
+                Self::StatusTag {
+                    label: label.to_owned(),
+                    value,
+                    color: fill,
+                    value_color: TAG_VALUE_INK,
+                    font_size: tag_size,
                     size,
                 }
             }
@@ -243,6 +299,7 @@ impl VisualEntry {
                 Self::CastBadge {
                     galley,
                     accent: MUTED_TEXT,
+                    chip: None,
                     size,
                 }
             }
@@ -293,23 +350,45 @@ impl VisualEntry {
                     alpha,
                 );
             }
-            Self::CastBadge { galley, accent, .. } => {
+            Self::CastBadge {
+                galley,
+                accent,
+                chip,
+                ..
+            } => {
                 let r = CornerRadius::same(4);
                 painter.rect(
                     rect,
                     r,
-                    with_alpha(CAST_BG, (alpha * 0.88).min(1.0)),
-                    Stroke::new(1.0, with_alpha(CAST_BORDER, (alpha * 0.82).min(1.0))),
+                    with_alpha(CAST_BG, (alpha * 0.90).min(1.0)),
+                    Stroke::new(1.0, with_alpha(CAST_BORDER, (alpha * 0.84).min(1.0))),
                     StrokeKind::Inside,
                 );
-                // Crisp 2.5px left accent strip so cast still carries house color without looking like a filled status pill.
+                // Crisp 2.5px left accent strip so cast/causal badge carries ability color cleanly.
                 let bar = Rect::from_min_max(
                     pos2(rect.left() + 1.0, rect.top() + 2.0),
                     pos2(rect.left() + 3.5, rect.bottom() - 2.0),
                 );
-                painter.rect_filled(bar, CornerRadius::same(1), with_alpha(accent, alpha * 0.92));
+                painter.rect_filled(bar, CornerRadius::same(1), with_alpha(accent, alpha * 0.94));
                 let ty = rect.center().y - galley.size().y * 0.5;
+                let text_end_x = rect.left() + 7.5 + galley.size().x;
                 painter.galley(pos2(rect.left() + 7.5, ty), galley, Color32::WHITE);
+                if let Some((cg, chip_col)) = chip {
+                    let chip_rect = Rect::from_min_size(
+                        pos2(text_end_x + 5.0, rect.center().y - (cg.size().y + 2.0) * 0.5),
+                        vec2(cg.size().x + 6.0, cg.size().y + 2.0),
+                    );
+                    painter.rect_filled(
+                        chip_rect,
+                        CornerRadius::same(3),
+                        with_alpha(chip_col, alpha * 0.95),
+                    );
+                    painter.galley(
+                        pos2(chip_rect.left() + 3.0, chip_rect.center().y - cg.size().y * 0.5),
+                        cg,
+                        Color32::WHITE,
+                    );
+                }
             }
         }
     }
@@ -384,12 +463,15 @@ fn draw_columns(
     by_slot.sort_by(|a, b| a.2.x.total_cmp(&b.2.x));
     let kind_priority = |k: &TextKind| -> u8 {
         match k {
-            TextKind::Damage { .. } | TextKind::Fatigue { .. } | TextKind::Heal { .. } => 0,
+            TextKind::Damage { .. }
+            | TextKind::Fatigue { .. }
+            | TextKind::Heal { .. }
+            | TextKind::Absorbed { .. } => 0,
             TextKind::Summon { .. } => 1,
             TextKind::StatusDelta { .. }
             | TextKind::AmnesiaClear { .. }
             | TextKind::EffectNoop { .. } => 2,
-            TextKind::UseAbility { .. } => 3,
+            TextKind::ChainLink { .. } | TextKind::UseAbility { .. } => 3,
         }
     };
     for (_, _, _, _, items) in &mut by_slot {
