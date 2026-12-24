@@ -29,7 +29,7 @@ mod tests;
 
 pub use combat::{
     CausalEventRecord, ChainBattleLog, ChainRound, ChainWave, ContinuationEvent,
-    ContinuationKind, Participants, simulate_chains,
+    ContinuationKind, Participants, simulate_chains, simulate_chains_with_side_seeds,
 };
 pub use fusion::{
     AbilityLink, BodyChoice, ChainFusionChoice, ChainFusionPreview, ChainOrder, ChainUnit,
