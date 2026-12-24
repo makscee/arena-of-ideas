@@ -23,6 +23,8 @@ pub mod shop;
 pub mod timeline;
 pub mod tower;
 #[cfg(test)]
+mod fusion_shop_tests;
+#[cfg(test)]
 mod tests;
 
 pub use combat::{

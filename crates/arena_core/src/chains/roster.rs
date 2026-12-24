@@ -317,6 +317,25 @@ impl ChainRoster {
     pub fn by_tier(&self, tier: u8) -> impl Iterator<Item = &ChainHero> {
         self.heroes.iter().filter(move |h| h.tier == tier)
     }
+
+    /// Return a tuned copy of this roster with per-hero printed strength overrides.
+    /// Keeps individual hero strengths cleanly tunable without editing roster JSON.
+    pub fn with_strength_overrides(
+        &self,
+        overrides: &std::collections::BTreeMap<String, u16>,
+    ) -> Result<Self, String> {
+        let mut tuned = self.clone();
+        for (name, &strength) in overrides {
+            if strength == 0 {
+                return Err(format!("hero {name} must have strength >= 1"));
+            }
+            let Some(hero) = tuned.heroes.iter_mut().find(|h| h.name == *name) else {
+                return Err(format!("unknown hero {name} in strength overrides"));
+            };
+            hero.strength = strength;
+        }
+        Ok(tuned)
+    }
 }
 
 static WALK_FIXTURE: LazyLock<ChainRoster> = LazyLock::new(|| {
