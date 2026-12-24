@@ -37,7 +37,7 @@ pub use fusion::{
 };
 pub use roster::{
     AbilityColor, CastingCondition, ChainHero, ChainRoster, ConditionTarget, ConditionTrigger,
-    TIER_QUOTAS, TeamUpgrade, walk_fixture_roster,
+    TIER_QUOTAS, TeamUpgrade, production_roster, walk_fixture_roster,
 };
 pub use shop::{ChainEconomy, ChainOffer, ChainShop, ChainShopAction};
 pub use timeline::{ChainTimelineReport, compile_chain_timeline};

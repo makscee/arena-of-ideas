@@ -1,19 +1,19 @@
-# Ability Chains roster proposal
+# Ability Chains playtest roster
 
-[Review for games#156](https://github.com/makscee/games/issues/156) · Pending Maks’s approval.
+[Review for games#156](https://github.com/makscee/games/issues/156) · Maks approved all 40 for playtesting on `mission-153` on 2026-12-24.
 
 All 101 heroes and 17 houses come from [Arena 1.8.2](https://github.com/makscee/arena-of-ideas/tree/aaa319acf/assets/ron).
 The [historical audit](game/assets/data/audit_2024.json) preserves the raw triggers and effects.
 Each name refers to the same entry in the [original portrait catalog](game/assets/visuals/catalog.rs).
 Read the [Ability Chains rules](DESIGN.md#ability-chains--2026-12-24) for the ten handoffs.
-Proposed numbers are starting values for playtesting.
+The [approved roster data](game/assets/data/chains_roster.json) sets the starting values for playtesting.
 
 ## Reading the list
 
-- The original column shows the house, body and level-one action in 2024. The proposed PWR/HP travels with the trigger and target. After Strike requires survival.
+- The original column shows the house, body and level-one action in 2024. The new PWR/HP travels with the trigger and target. After Strike requires survival.
 - The ability name is the color and X is printed strength. A dash means no team upgrade. Each donor adds its bonus to all matching casts, including its own and links in fusions, while alive and fielded. Fusion preserves the donor even when the other body wins. Consuming a copy for a stack loses its bonus.
 - Each example uses the **first** hero's condition and body and follows the arrow for ability order. Either color can supply the triple. The two examples in a row are alternatives.
-- Swap, Bone Cannon and Rebirth have no direct equivalents in the old houses. Their proposed carriers keep a connection to disruption, sacrifice or a life saved. Every change of job is up for review.
+- Swap, Bone Cannon and Rebirth have no direct equivalents in the old houses. Their carriers keep a connection to disruption, sacrifice or a life saved.
 
 ## Two openings
 
@@ -128,7 +128,7 @@ These are purchase opportunities. They exclude losses and say nothing about whic
 
 ## Independent reviews and changes
 
-Neon and Opus independently checked the same 40 names, original actions, proposed bodies, conditions, strengths, upgrades and partners. The changes below are the reconciliation, pending Maks’s decision.
+Neon and Opus independently checked the same 40 names, original actions, proposed bodies, conditions, strengths, upgrades and partners. The approved list incorporates the changes below.
 
 - Both flagged high damage when the narrow condition is discarded. Reduced the printed missiles, spread shots, summons and sacrifices. Vixen keeps two hits so Ricochet differs from a missile, with 4 HP to expose it to Caster’s strike. Watch Vixen → Plague when testing drafted teams.
 - Neon flagged the dead summoner problem. Ganger now hits Last Enemy on an enemy summon. Gaffer hits the newcomer. The sacrifice on Ritualist now needs a surviving strike, so it cannot fire automatically from reserve. Swap has bodies that can hold the front. It can still save a wounded enemy.

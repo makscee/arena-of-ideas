@@ -2141,6 +2141,33 @@ fn fighter_offsets_match_the_original_unit_vectors() {
 }
 
 #[test]
+fn chains_roster_uses_original_visuals() {
+    let audit: serde_json::Value =
+        serde_json::from_str(include_str!("../../assets/data/audit_2024.json")).unwrap();
+    let originals = audit["heroes"].as_array().unwrap();
+    let roster = arena::chains::production_roster();
+    assert_eq!(roster.heroes.len(), 40);
+    for hero in &roster.heroes {
+        let original = originals
+            .iter()
+            .find(|h| h["name"] == hero.name)
+            .unwrap_or_else(|| panic!("{} is absent from the 2024 catalog", hero.name));
+        let visual = VISUALS[visual_index(&hero.portrait).expect("known portrait")];
+        assert_eq!(visual.name, hero.name);
+        assert_eq!(original["house"], visual.house);
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets/visuals")
+            .join(original["visual"].as_str().unwrap());
+        assert_eq!(
+            visual.source,
+            std::fs::read_to_string(path).unwrap(),
+            "{}",
+            hero.name
+        );
+    }
+}
+
+#[test]
 fn every_import_compiles_before_and_after_formatting() {
     assert_eq!(VISUALS.len(), 101);
     let mut editor = Editor::new();

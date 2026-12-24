@@ -1,8 +1,6 @@
 //! Ability Chains unit & roster schema (`makscee/games#153`, `#154`, `#156`).
 //!
-//! Verification fixtures (`chains_walk_fixture.json`) are strictly separated from the
-//! production 40-hero roster so Slice 2 (`#156`) can land the reviewed 40-hero pool
-//! cleanly without disturbing the Walk.
+//! Normal runs use the approved roster. The deterministic Walk has its own data.
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, sync::LazyLock};
 
@@ -94,13 +92,21 @@ impl AbilityColor {
         match self {
             Self::MagicMissile => "on hit (even lethal or shielded) -> next link hits that target",
             Self::Ricochet => "on each 1-dmg hit -> next link fires on each struck target",
-            Self::Plague => "delayed -> when marked enemy dies, raised Skeleton's strike carries next link",
-            Self::Shield => "delayed -> when Shield absorbs damage, bearer + attacker carry next link",
+            Self::Plague => {
+                "delayed -> when marked enemy dies, raised Skeleton's strike carries next link"
+            }
+            Self::Shield => {
+                "delayed -> when Shield absorbs damage, bearer + attacker carry next link"
+            }
             Self::Betray => "on each forced neighbor hit -> next link follows each struck neighbor",
             Self::Swap => "on each actual exchange -> next link follows the displaced pair",
-            Self::Feast => "delayed -> when an ally strikes prey and steals HP, that ally takes over",
+            Self::Feast => {
+                "delayed -> when an ally strikes prey and steals HP, that ally takes over"
+            }
             Self::Summon => "on summon arrival -> summoned 1/X creature takes over as carrier",
-            Self::BoneCannon => "sacrifices friendly carrier -> fires shards (each hit continues; Rebirth can catch sacrifice)",
+            Self::BoneCannon => {
+                "sacrifices friendly carrier -> fires shards (each hit continues; Rebirth can catch sacrifice)"
+            }
             Self::Rebirth => "on actual return at X HP (once) -> returned unit carries next link",
         }
     }
@@ -338,6 +344,21 @@ impl ChainRoster {
     }
 }
 
+/// Approved Ability Chains roster for normal shops, bots and battles.
+pub fn production_roster() -> &'static ChainRoster {
+    static ROSTER: LazyLock<ChainRoster> = LazyLock::new(|| {
+        let roster = ChainRoster::from_json(include_str!(
+            "../../../../game/assets/data/chains_roster.json"
+        ))
+        .expect("valid embedded chains_roster.json");
+        roster
+            .validate_production_40()
+            .expect("approved tier quotas and opening colors");
+        roster
+    });
+    &ROSTER
+}
+
 static WALK_FIXTURE: LazyLock<ChainRoster> = LazyLock::new(|| {
     ChainRoster::from_json(WALK_FIXTURE_JSON).expect("valid embedded chains_walk_fixture.json")
 });
@@ -345,4 +366,50 @@ static WALK_FIXTURE: LazyLock<ChainRoster> = LazyLock::new(|| {
 /// Verification-only minimal roster for the Walk and unit tests.
 pub fn walk_fixture_roster() -> &'static ChainRoster {
     &WALK_FIXTURE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chains::{ChainEconomy, ChainShop};
+
+    #[test]
+    fn production_pool_and_walk_have_separate_data() {
+        let roster = production_roster();
+        assert_eq!(roster.kind, "production");
+        assert_eq!(walk_fixture_roster().kind, "walk_fixture");
+        assert!(walk_fixture_roster().validate_production_40().is_err());
+        assert_eq!(roster.get("Apostate").unwrap().health, 3);
+        assert_eq!(walk_fixture_roster().get("Apostate").unwrap().health, 2);
+        let mut shop = ChainShop::new(42, ChainEconomy::default(), roster);
+        for size in [14, 14, 24, 24, 33, 33, 40] {
+            assert_eq!(shop.eligible(roster).len(), size);
+            assert!(!shop.is_walk_fixture);
+            shop.advance(roster);
+        }
+    }
+
+    #[test]
+    fn approved_donors_boost_their_own_color() {
+        use AbilityColor::*;
+        let roster = production_roster();
+        let mut donors = Vec::new();
+        for hero in &roster.heroes {
+            assert!(hero.health > 0 && hero.power > 0 && !hero.standalone_note.is_empty());
+            if let Some(upgrade) = &hero.upgrade {
+                assert_eq!(upgrade.bonus_strength, 1);
+                assert_eq!(upgrade.ability, hero.ability);
+                donors.push((hero.name.as_str(), hero.tier, hero.ability));
+            }
+        }
+        assert_eq!(
+            donors,
+            [
+                ("Fruiter", 2, Summon),
+                ("Enhancer", 3, MagicMissile),
+                ("Master", 4, Plague),
+                ("Bloodthinner", 4, Feast),
+            ]
+        );
+    }
 }

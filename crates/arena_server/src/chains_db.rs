@@ -5,15 +5,26 @@ use arena_core::{
     chains::{
         combat::simulate_chains,
         fusion::ChainUnit,
-        roster::walk_fixture_roster,
-        shop::{ChainEconomy, ChainShopAction},
-        tower::{ChainBattleRecord, ChainFight, ChainRun, ChainTower, FLOOR_BOSS_MIN},
+        roster::{ChainRoster, production_roster, walk_fixture_roster},
+        shop::{ChainEconomy, ChainShop, ChainShopAction},
+        tower::{
+            ChainBattleRecord, ChainFight, ChainFloor, ChainRun, ChainTower, FLOOR_BOSS_MIN,
+            active_lineup,
+        },
     },
     run::ResultKind,
 };
 use rand::{RngCore, rngs::OsRng};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
+
+fn roster_for_run(walk_fixture: bool) -> &'static ChainRoster {
+    if walk_fixture {
+        walk_fixture_roster()
+    } else {
+        production_roster()
+    }
+}
 
 const MAX_CHAIN_CHALLENGERS_PER_FLOOR: i64 = 40;
 const CHAIN_BOT_NAMES: [&str; 4] = [
@@ -131,8 +142,20 @@ impl Db {
             return Ok(());
         }
         let now = now_unix();
-        let roster = walk_fixture_roster();
-        let seeded = ChainTower::walk_fixture_seeded_10(roster);
+        // Seed fresh towers from normal shop openings, buying one recruit per floor.
+        let roster = production_roster();
+        let mut shop = ChainShop::new(153, ChainEconomy::default(), roster);
+        let mut floors = Vec::with_capacity(10);
+        for floor in 1..=10 {
+            shop.buy(0, None).map_err(DbError::Internal)?;
+            let team = active_lineup(&shop.team);
+            floors.push(ChainFloor {
+                boss: (floor >= FLOOR_BOSS_MIN).then(|| team.clone()),
+                challengers: vec![team],
+            });
+            shop.advance(roster);
+        }
+        let seeded = ChainTower::from_floors(floors).map_err(DbError::Internal)?;
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -369,10 +392,11 @@ impl Db {
         if !force_new
             && !walk_fixture
             && let Some(existing) = self.get_active_chain_run(player_id)?
+            && !existing.run.shop.is_walk_fixture
         {
             return Ok(existing);
         }
-        let roster = walk_fixture_roster();
+        let roster = roster_for_run(walk_fixture);
         let seed = if walk_fixture {
             42
         } else {
@@ -410,7 +434,6 @@ impl Db {
         action: ChainShopAction,
         now: i64,
     ) -> Result<ChainRunSnapshot, DbError> {
-        let roster = walk_fixture_roster();
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -440,6 +463,7 @@ impl Db {
         if !run.is_shopping() {
             return Err(DbError::BadRequest("Run is not in shop phase.".into()));
         }
+        let roster = roster_for_run(run.shop.is_walk_fixture);
         run.shop
             .apply_action(action, roster)
             .map_err(DbError::BadRequest)?;
@@ -636,7 +660,6 @@ impl Db {
         battle_id: &str,
         now: i64,
     ) -> Result<(ChainRunSnapshot, ChainTowerSummary), DbError> {
-        let roster = walk_fixture_roster();
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -667,6 +690,7 @@ impl Db {
         )?;
         let outcome: ResultKind = serde_json::from_str(&format!("\"{outcome_s}\""))?;
         let mut run: ChainRun = serde_json::from_str(&state_json)?;
+        let roster = roster_for_run(run.shop.is_walk_fixture);
         let Some((fight, team, won)) = run.settle_online(outcome, roster) else {
             return Err(DbError::Conflict("Run is not awaiting battle settlement.".into()));
         };
