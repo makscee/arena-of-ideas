@@ -322,6 +322,10 @@ async function run() {
       () => Boolean(window.arenaInspect?.state()?.chains?.replay) && Boolean(window.arenaInspect?.state()?.verdict),
       undefined, { timeout: 45000 }
     );
+    assert.ok(
+      (await buttons(replayPage, 'Back to Lobby')).length >= 1,
+      'Anonymous replay viewer must see Back to Lobby (not Back to Shop)'
+    );
     await shot(replayPage, '04-desktop-replay-after-restart.png');
     await anonCtx.close();
 
@@ -347,6 +351,18 @@ async function run() {
     await phonePage.waitForFunction(() => !document.getElementById('acct-tg-sheet').classList.contains('hidden'), undefined, { timeout: 5000 });
     const tgHref = await phonePage.getAttribute('#acct-tg-link', 'href');
     assert.ok(tgHref.startsWith('https://t.me/arenaofideas_bot?start='), `Unexpected TG deep link: ${tgHref}`);
+    // Unlinked guest logout must show warning confirmation instead of immediately locking out the name.
+    await phonePage.tap('#acct-tg-cancel');
+    await phonePage.tap('#acct-logout-btn');
+    await phonePage.waitForFunction(
+      () => !document.getElementById('acct-logout-confirm').classList.contains('hidden'),
+      undefined, { timeout: 5000 }
+    );
+    await phonePage.tap('#acct-logout-cancel');
+    await phonePage.waitForFunction(
+      () => document.getElementById('acct-logout-confirm').classList.contains('hidden'),
+      undefined, { timeout: 5000 }
+    );
     await shot(phonePage, '05-phone-account-tg.png');
 
     // 5b. Narrow phone (320x660) battle HUD regression (sol-loop S1):

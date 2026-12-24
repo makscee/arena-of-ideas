@@ -389,10 +389,10 @@ canvas#arena {
   background: linear-gradient(90deg, #4f9e30, var(--good));
 }
 
-/* Toast notification */
+/* Toast notification (positioned cleanly above the battle seekbar) */
 .toast {
   position: fixed;
-  bottom: 20px;
+  bottom: 84px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 50;
