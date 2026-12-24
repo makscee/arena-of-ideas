@@ -10,7 +10,8 @@ use crate::{
     run_ui::{font_bold, font_type, track_control},
 };
 use arena::{
-    chains::combat::ContinuationKind,
+    chains::{combat::ContinuationKind, tower::ChainFight},
+    run::ResultKind,
     timeline::BeatKind,
 };
 use bevy_egui::egui::{
@@ -24,12 +25,18 @@ const INK: Color32 = Color32::from_rgb(0xE4, 0xE4, 0xE2);
 const SUB: Color32 = Color32::from_rgb(0xAA, 0xA6, 0xA4);
 const GOLD: Color32 = Color32::from_rgb(0xFF, 0xB4, 0x2C);
 const MINT: Color32 = Color32::from_rgb(0x70, 0xE2, 0xCF);
+const GOOD: Color32 = Color32::from_rgb(0x7C, 0xDF, 0x8A);
+const DANGER: Color32 = Color32::from_rgb(0xFF, 0x7A, 0x7A);
 
 pub struct ChainsBattleHudMeta<'a> {
+    pub battle_id: &'a str,
     pub floor: u32,
+    pub fight_kind: ChainFight,
     pub left_name: &'a str,
     pub right_name: &'a str,
     pub is_replay: bool,
+    pub has_active_run: bool,
+    pub tower_height: u32,
     pub busy: bool,
 }
 
@@ -152,6 +159,9 @@ pub fn render(
     let (now, total) = duel.position(tuning);
     let current_beat = duel.current_beat(tuning);
     let trace_len = duel.causal_trace.len();
+    let settled_outcome = duel.result();
+    let is_ended = total > 0.0 && now >= total - 0.01 && settled_outcome.is_some();
+    let battle_key = meta.as_ref().map(|m| m.battle_id).unwrap_or("sandbox");
 
     // 1. Compact top bar: matchup header + playback/step controls + Finish / Back to Shop
     let topbar_bottom = egui::Area::new(Id::new("chains_battle_topbar"))
@@ -169,7 +179,15 @@ pub fn render(
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = vec2(5.0, 4.0);
                         if let Some(ref m) = meta {
-                            let mode_tag = if m.is_replay { "REPLAY" } else { "BATTLE" };
+                            let mode_tag = if m.is_replay {
+                                "REPLAY"
+                            } else {
+                                match m.fight_kind {
+                                    ChainFight::Boss => "BOSS",
+                                    ChainFight::Champion => "FINAL",
+                                    ChainFight::Climb => "BATTLE",
+                                }
+                            };
                             ui.label(
                                 RichText::new(format!(
                                     "{mode_tag} · F{} · {} vs {}",
@@ -179,9 +197,21 @@ pub fn render(
                                 .color(GOLD),
                             );
                         }
-                        let pause_lbl = if duel.paused { "Resume" } else { "Pause" };
-                        if hud_btn(ui, pause_lbl, BG_PANEL, INK, compact).clicked() {
-                            duel.paused = !duel.paused;
+                        let pause_lbl = if is_ended {
+                            "Ended"
+                        } else if duel.paused {
+                            "Resume"
+                        } else {
+                            "Pause"
+                        };
+                        if hud_btn(ui, pause_lbl, BG_PANEL, if is_ended { SUB } else { INK }, compact).clicked() {
+                            if is_ended {
+                                audio.stop_for_replay();
+                                duel.seek(0.0, tuning, lineup.0);
+                                duel.paused = false;
+                            } else {
+                                duel.paused = !duel.paused;
+                            }
                         }
                         if hud_btn(ui, "Replay", BG_PANEL, INK, compact).clicked() {
                             audio.stop_for_replay();
@@ -239,9 +269,14 @@ pub fn render(
                                 action = ChainsBattleHudAction::CopyLink;
                             }
                             if m.is_replay {
+                                let exit_lbl = if m.has_active_run {
+                                    "Back to Shop"
+                                } else {
+                                    "Back to Lobby"
+                                };
                                 if hud_btn(
                                     ui,
-                                    "Back to Shop",
+                                    exit_lbl,
                                     Color32::from_rgb(0x28, 0x21, 0x13),
                                     GOLD,
                                     compact,
@@ -250,7 +285,7 @@ pub fn render(
                                 {
                                     action = ChainsBattleHudAction::ExitReplay;
                                 }
-                            } else if duel.result().is_some()
+                            } else if settled_outcome.is_some()
                                 && hud_btn(
                                     ui,
                                     "Finish",
@@ -265,6 +300,82 @@ pub fn render(
                             }
                         }
                     });
+                    // Dedicated settled outcome + consequence banner inside top bar (never overlapped by log)
+                    if let (Some(outcome), Some(m)) = (settled_outcome, meta.as_ref()) {
+                        let (outcome_text, outcome_col) = if m.is_replay {
+                            match outcome {
+                                ResultKind::Win => (format!("Winner: {}", m.left_name), GOOD),
+                                ResultKind::Loss => (format!("Winner: {}", m.right_name), DANGER),
+                                ResultKind::Draw | ResultKind::Stalled => {
+                                    ("Draw · Both fall".to_owned(), GOLD)
+                                }
+                            }
+                        } else {
+                            match (m.fight_kind, outcome) {
+                                (ChainFight::Champion, ResultKind::Win) => (
+                                    format!(
+                                        "★ You won ({}) -> Claimed Crown on Floor {}!",
+                                        m.left_name, m.floor
+                                    ),
+                                    GOLD,
+                                ),
+                                (ChainFight::Boss, ResultKind::Win) => (
+                                    format!(
+                                        "★ You won ({}) -> Claimed Floor {} Boss! (Run ends)",
+                                        m.left_name, m.floor
+                                    ),
+                                    GOOD,
+                                ),
+                                (ChainFight::Boss | ChainFight::Champion, ResultKind::Loss) => (
+                                    format!(
+                                        "You lost ({} defended Floor {}) -> Run ends",
+                                        m.right_name, m.floor
+                                    ),
+                                    DANGER,
+                                ),
+                                (
+                                    ChainFight::Boss | ChainFight::Champion,
+                                    ResultKind::Draw | ResultKind::Stalled,
+                                ) => (
+                                    format!(
+                                        "Draw ({} holds Floor {}) -> Run ends",
+                                        m.right_name, m.floor
+                                    ),
+                                    DANGER,
+                                ),
+                                (ChainFight::Climb, ResultKind::Win) => {
+                                    let next_fl = (m.floor + 1).min(m.tower_height.max(m.floor + 1));
+                                    (
+                                        format!("You won ({}) -> Advance to Floor {next_fl}", m.left_name),
+                                        GOOD,
+                                    )
+                                }
+                                (ChainFight::Climb, ResultKind::Draw | ResultKind::Stalled) => {
+                                    let next_fl = (m.floor + 1).min(m.tower_height.max(m.floor + 1));
+                                    (
+                                        format!("Draw (counts as loss) -> -1 life, Floor {next_fl}"),
+                                        GOLD,
+                                    )
+                                }
+                                (ChainFight::Climb, ResultKind::Loss) => {
+                                    let next_fl = (m.floor + 1).min(m.tower_height.max(m.floor + 1));
+                                    (
+                                        format!(
+                                            "You lost ({} won) -> -1 life, Floor {next_fl}",
+                                            m.right_name
+                                        ),
+                                        DANGER,
+                                    )
+                                }
+                            }
+                        };
+                        ui.add_space(3.0);
+                        ui.label(
+                            RichText::new(outcome_text)
+                                .font(font_bold(if compact { 11.0 } else { 12.0 }))
+                                .color(outcome_col),
+                        );
+                    }
                 });
         })
         .response
@@ -278,13 +389,36 @@ pub fn render(
         let panel_w = (screen.width() - 20.0).min(if compact { 366.0 } else { 760.0 });
         let max_scroll_h = if compact { 82.0 } else { 74.0 };
         let y_pos = if compact {
-            // On phone, open below the measured top bar so wrapped controls stay clickable.
+            // On phone, open below the measured top bar (incl. outcome banner) so controls & verdict stay clear.
             topbar_bottom + 6.0
         } else {
             (screen.height() - max_scroll_h - 86.0).max(topbar_bottom + 6.0)
         };
         let mut seek_target: Option<f32> = None;
         let event_times = duel.causal_event_times(tuning);
+        let selected_id = Id::new(("chains_log_selected", battle_key));
+        let auto_id = Id::new(("chains_log_auto_idx", battle_key));
+        let mut selected_idx: Option<usize> = ctx.data(|d| d.get_temp(selected_id));
+        let last_auto_idx: Option<usize> = ctx.data(|d| d.get_temp(auto_id));
+        let mut jump_to_now = false;
+
+        // First active event at the current playback time (for auto-follow and `Now` jump).
+        let current_active_idx = duel.causal_trace.iter().enumerate().position(|(i, ev)| {
+            let ev_t = event_times.get(i).copied().unwrap_or(0.0);
+            (now - ev_t).abs() <= 0.35
+                || current_beat.as_ref().is_some_and(|b| {
+                    b.round == ev.round
+                        && matches!(
+                            b.kind,
+                            BeatKind::WaveCast { wave }
+                                | BeatKind::WaveFlight { wave }
+                                | BeatKind::WaveImpact { wave }
+                                if wave == ev.wave
+                        )
+                })
+        });
+        let should_auto_scroll =
+            !duel.paused && current_active_idx.is_some() && current_active_idx != last_auto_idx;
 
         egui::Area::new(Id::new("chains_causal_log"))
             .order(Order::Foreground)
@@ -308,58 +442,103 @@ pub fn render(
                                     .font(font_type(10.5))
                                     .color(SUB),
                             );
-                        });
-                        ScrollArea::vertical().max_height(max_scroll_h).show(ui, |ui| {
-                            for (i, ev) in duel.causal_trace.iter().enumerate() {
-                                let ev_t = event_times.get(i).copied().unwrap_or(0.0);
-                                let is_future = ev_t > now + 0.03;
-                                let is_active = (now - ev_t).abs() <= 0.35
-                                    || current_beat.as_ref().is_some_and(|b| {
-                                        b.round == ev.round
-                                            && matches!(
-                                                b.kind,
-                                                BeatKind::WaveCast { wave }
-                                                    | BeatKind::WaveFlight { wave }
-                                                    | BeatKind::WaveImpact { wave }
-                                                    if wave == ev.wave
-                                            )
-                                    });
-                                let badges = causal_badges(ev);
-                                let suffix = if badges.is_empty() {
-                                    String::new()
-                                } else {
-                                    format!(" {}", badges.join(" "))
-                                };
-                                let prefix = if is_active { ">" } else { " " };
-                                let base_col = rgb32(ev.ability.srgb());
-                                let col = if is_future {
-                                    with_alpha(base_col, 0.48)
-                                } else {
-                                    base_col
-                                };
-                                let text = format!(
-                                    "{prefix} {}. {}{}",
-                                    i + 1,
-                                    ev.cause_summary,
-                                    suffix
-                                );
-                                let resp = ui.selectable_label(
-                                    is_active,
-                                    RichText::new(text)
-                                        .font(if is_active {
-                                            font_bold(11.0)
-                                        } else {
-                                            font_type(11.0)
-                                        })
-                                        .color(col),
-                                );
-                                if resp.clicked() {
-                                    seek_target = Some(ev_t);
-                                }
+                            if current_active_idx.is_some()
+                                && ui
+                                    .small_button(RichText::new("Now").font(font_bold(10.0)).color(MINT))
+                                    .clicked()
+                            {
+                                jump_to_now = true;
+                                selected_idx = current_active_idx;
                             }
                         });
+                        ScrollArea::vertical()
+                            .id_salt(("chains_causal_log_scroll", battle_key))
+                            .max_height(max_scroll_h)
+                            .show(ui, |ui| {
+                                for (i, ev) in duel.causal_trace.iter().enumerate() {
+                                    let ev_t = event_times.get(i).copied().unwrap_or(0.0);
+                                    let is_future = ev_t > now + 0.03;
+                                    let is_active = (now - ev_t).abs() <= 0.35
+                                        || current_beat.as_ref().is_some_and(|b| {
+                                            b.round == ev.round
+                                                && matches!(
+                                                    b.kind,
+                                                    BeatKind::WaveCast { wave }
+                                                        | BeatKind::WaveFlight { wave }
+                                                        | BeatKind::WaveImpact { wave }
+                                                        if wave == ev.wave
+                                                )
+                                        });
+                                    let is_selected = selected_idx == Some(i);
+                                    let side_tag = match meta.as_ref() {
+                                        Some(m) if !m.is_replay => {
+                                            if ev.owner.0 == 0 { "[You]" } else { "[Foe]" }
+                                        }
+                                        _ => {
+                                            if ev.owner.0 == 0 { "[L]" } else { "[R]" }
+                                        }
+                                    };
+                                    let badges = causal_badges(ev);
+                                    let suffix = if badges.is_empty() {
+                                        String::new()
+                                    } else {
+                                        format!(" {}", badges.join(" "))
+                                    };
+                                    let prefix = if is_selected {
+                                        "▶"
+                                    } else if is_active {
+                                        ">"
+                                    } else {
+                                        " "
+                                    };
+                                    let base_col = rgb32(ev.ability.srgb());
+                                    let col = if is_selected {
+                                        GOLD
+                                    } else if is_future {
+                                        with_alpha(base_col, 0.48)
+                                    } else {
+                                        base_col
+                                    };
+                                    let text = format!(
+                                        "{prefix} {}. {side_tag} {}{}",
+                                        i + 1,
+                                        ev.cause_summary,
+                                        suffix
+                                    );
+                                    let resp = ui.selectable_label(
+                                        is_selected || is_active,
+                                        RichText::new(text)
+                                            .font(if is_selected || is_active {
+                                                font_bold(11.0)
+                                            } else {
+                                                font_type(11.0)
+                                            })
+                                            .color(col),
+                                    );
+                                    if (should_auto_scroll || jump_to_now)
+                                        && current_active_idx == Some(i)
+                                    {
+                                        resp.scroll_to_me(Some(egui::Align::Center));
+                                    }
+                                    if resp.clicked() {
+                                        selected_idx = Some(i);
+                                        seek_target = Some(ev_t);
+                                    }
+                                }
+                            });
                     });
             });
+
+        ctx.data_mut(|d| {
+            if let Some(sel) = selected_idx {
+                d.insert_temp(selected_id, sel);
+            }
+            if should_auto_scroll
+                && let Some(idx) = current_active_idx
+            {
+                d.insert_temp(auto_id, idx);
+            }
+        });
 
         if let Some(t) = seek_target {
             audio.stop_all();

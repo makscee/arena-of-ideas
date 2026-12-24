@@ -44,7 +44,7 @@
     </div>
 
     <!-- Guest entry (requires username) OR Returning player -->
-    <div class="card-box">
+    <div id="auth-card" class="card-box">
       <div id="guest-panel">
         <div class="section-label"><span>Play</span></div>
         <form id="guest-form" autocomplete="off">
@@ -84,6 +84,14 @@
         <button id="authed-link-tg-btn" class="btn btn-tg btn-full hidden" type="button">
           Link Telegram to sync devices
         </button>
+        <div id="lobby-logout-confirm" class="tg-box hidden" style="border-color:var(--danger);margin-top:8px">
+          <p style="margin:0 0 8px;color:var(--ink);font-size:12px"><strong>Guest sign-out warning:</strong> your username stays reserved and cannot be reclaimed by name alone. Link Telegram first to keep this account.</p>
+          <div class="btn-row">
+            <button id="lobby-logout-link-tg" class="btn btn-tg" style="flex:1" type="button">Link Telegram</button>
+            <button id="lobby-logout-cancel" class="btn btn-ghost" type="button">Cancel</button>
+            <button id="lobby-logout-force" class="btn btn-ghost" style="color:var(--danger);border-color:#5a282e" type="button">Sign out</button>
+          </div>
+        </div>
       </div>
 
       <!-- Telegram deep-link confirmation sheet -->
@@ -102,9 +110,9 @@
     <div class="card-box" style="margin-bottom:0">
       <div class="section-label"><span>How to Play</span></div>
       <ul class="how-list">
-        <li><strong>1. Build &amp; Fuse:</strong> Buy units (3g), collect 3 copies of an ability color for a triple, and fuse — pick one body &amp; casting condition and choose your chain order.</li>
-        <li><strong>2. Climb from Floor 1:</strong> Face player-built teams from Floor 1 (climb-only on Floors 1–2). Losses cost 1 life; every 5th floor banks a recovery.</li>
-        <li><strong>3. Claim the Crown:</strong> <strong>Boss Battles</strong> open on Floor 3 to claim a floor, and winning the summit’s <strong>Final Battle</strong> raises the Tower.</li>
+        <li><strong>1. Strikes &amp; Chains:</strong> Front units strike simultaneously, triggering automatic ability chains. Stack 3 copies of an ability color to fuse — keep one body &amp; condition and pick your chain order.</li>
+        <li><strong>2. Climb from Floor 1:</strong> Face player-built teams from Floor 1 (climb-only on Floors 1–2). Losses and draws cost 1 life and still advance you to the next floor; every 5th floor banks a recovery.</li>
+        <li><strong>3. Claim the Crown:</strong> <strong>Boss Battles</strong> open on Floor 3 (ends run, win to claim the floor). Winning the summit’s <strong>Final Battle</strong> raises the Tower.</li>
       </ul>
     </div>
 
@@ -161,6 +169,15 @@
     </div>
 
     <div id="acct-error" class="error-msg" role="alert"></div>
+
+    <div id="acct-logout-confirm" class="tg-box hidden" style="border-color:var(--danger);margin-top:10px">
+      <p style="margin:0 0 8px;color:var(--ink);font-size:12px"><strong>Guest sign-out warning:</strong> your username stays reserved and cannot be reclaimed by name alone. Link Telegram first to keep this account.</p>
+      <div class="btn-row">
+        <button id="acct-logout-link-tg" class="btn btn-tg" style="flex:1" type="button">Link Telegram</button>
+        <button id="acct-logout-cancel" class="btn btn-ghost" type="button">Cancel</button>
+        <button id="acct-logout-force" class="btn btn-ghost" style="color:var(--danger);border-color:#5a282e" type="button">Sign out</button>
+      </div>
+    </div>
 
     <div class="btn-row" style="margin-top:12px;justify-content:space-between">
       <button id="acct-lobby-btn" class="btn btn-ghost" type="button">Open Lobby</button>

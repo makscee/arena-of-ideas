@@ -287,7 +287,7 @@ function renderCrownPreview() {
   if (!tower) return;
   el('tower-height-pill').textContent = `Tower · Floor ${tower.height}`;
   const crown = tower.crown;
-  el('crown-floor-label').textContent = `Current Crown · Floor ${crown.floor}`;
+  el('crown-floor-label').textContent = `Current Crown · Floor ${crown.floor} (Pwr / HP)`;
   el('crown-owner').textContent = crown.ownerName;
   const botBadge = el('crown-bot-badge');
   botBadge.classList.toggle('hidden', !crown.isBot);
@@ -310,12 +310,16 @@ function renderCrownPreview() {
 }
 
 function renderLobbyAuth() {
+  const authCard = el('auth-card');
   const guestForm = el('guest-panel');
   const authedPanel = el('authed-panel');
   const p = state.player;
   const tgEnabled = Boolean(state.telegram?.enabled);
+  const loadingReplay = Boolean((state.initialReplayId || state.replayActive) && !state.wasmReady);
+  if (authCard) authCard.classList.toggle('hidden', loadingReplay);
   el('lobby-tg-btn').classList.toggle('hidden', !tgEnabled);
   el('lobby-tg-divider').classList.toggle('hidden', !tgEnabled);
+  el('lobby-logout-confirm')?.classList.add('hidden');
 
   if (!p) {
     guestForm.classList.remove('hidden');
@@ -367,6 +371,7 @@ function renderAccountModal() {
     el('acct-tg-handle').textContent = 'Connected';
   }
   el('acct-error').textContent = '';
+  el('acct-logout-confirm')?.classList.add('hidden');
 }
 
 async function stopTelegramPoll(notifyServer = false, bumpFlow = true) {
@@ -621,6 +626,7 @@ async function openReplayById(battleId, pushUrl = true) {
       el('replay-banner').textContent = `Loading replay · Floor ${battle.floor} · ${battle.leftName} vs ${battle.rightName}…`;
       el('replay-banner').classList.remove('hidden');
       state.pendingReplay = battle;
+      renderLobbyAuth();
       return;
     }
     el('lobby-overlay').classList.add('hidden');
@@ -658,6 +664,17 @@ function handleOnlineDispatch(rawJson) {
   if (ev.type === 'open_account') {
     renderAccountModal();
     el('account-overlay').classList.remove('hidden');
+    return;
+  }
+  if (ev.type === 'refresh_tower') {
+    apiJson('GET', '/api/tower')
+      .then(tower => {
+        if (!tower || state.loggingOut) return;
+        state.tower = tower;
+        renderCrownPreview();
+        pushOnlineSyncToWasm();
+      })
+      .catch(() => {});
     return;
   }
   if (ev.type === 'copy_replay' && ev.battleId) {
@@ -912,7 +929,11 @@ el('guest-form').addEventListener('submit', async e => {
     await enterGame(false);
   } catch (err) {
     if (state.authEpoch === epoch) {
-      el('lobby-error').textContent = err.message;
+      if (err.status === 409) {
+        el('lobby-error').textContent = 'That username is already taken. Returning players must log in with Telegram (guest names cannot be reclaimed after sign-out), or choose a new name.';
+      } else {
+        el('lobby-error').textContent = err.message;
+      }
     }
   } finally {
     state.guestSubmitting = false;
@@ -934,9 +955,10 @@ el('authed-fresh-btn').addEventListener('click', () => {
 el('lobby-tg-btn').addEventListener('click', () => startTelegramFlow('lobby'));
 el('authed-link-tg-btn').addEventListener('click', () => startTelegramFlow('lobby'));
 el('lobby-tg-cancel').addEventListener('click', () => stopTelegramPoll(true));
-el('lobby-logout-btn').addEventListener('click', async () => {
+async function performLobbyLogout() {
   if (state.loggingOut) return;
   el('lobby-error').textContent = '';
+  el('lobby-logout-confirm')?.classList.add('hidden');
   // Synchronously block entry/refreshes, cancel queued entry, and invalidate in-flight transitions.
   state.loggingOut = true;
   state.wantEnter = null;
@@ -959,7 +981,25 @@ el('lobby-logout-btn').addEventListener('click', async () => {
     el('authed-play-btn').disabled = false;
     el('authed-fresh-btn').disabled = false;
   }
+}
+
+el('lobby-logout-btn').addEventListener('click', () => {
+  if (state.loggingOut) return;
+  if (state.player && !state.player.telegramLinked) {
+    el('lobby-logout-link-tg').classList.toggle('hidden', !state.telegram?.enabled);
+    el('lobby-logout-confirm').classList.remove('hidden');
+    return;
+  }
+  performLobbyLogout();
 });
+el('lobby-logout-cancel').addEventListener('click', () => {
+  el('lobby-logout-confirm').classList.add('hidden');
+});
+el('lobby-logout-link-tg').addEventListener('click', () => {
+  el('lobby-logout-confirm').classList.add('hidden');
+  startTelegramFlow('lobby');
+});
+el('lobby-logout-force').addEventListener('click', () => performLobbyLogout());
 
 // Account modal events
 el('acct-close-btn').addEventListener('click', () => {
@@ -995,9 +1035,10 @@ el('acct-rename-form').addEventListener('submit', async e => {
 });
 el('acct-link-tg-btn').addEventListener('click', () => startTelegramFlow('acct'));
 el('acct-tg-cancel').addEventListener('click', () => stopTelegramPoll(true));
-el('acct-logout-btn').addEventListener('click', async () => {
+async function performAccountLogout() {
   if (state.loggingOut) return;
   el('acct-error').textContent = '';
+  el('acct-logout-confirm')?.classList.add('hidden');
   state.loggingOut = true;
   state.wantEnter = null;
   state.authEpoch += 1;
@@ -1024,7 +1065,25 @@ el('acct-logout-btn').addEventListener('click', async () => {
     el('authed-fresh-btn').disabled = false;
     el('acct-lobby-btn').disabled = false;
   }
+}
+
+el('acct-logout-btn').addEventListener('click', () => {
+  if (state.loggingOut) return;
+  if (state.player && !state.player.telegramLinked) {
+    el('acct-logout-link-tg').classList.toggle('hidden', !state.telegram?.enabled);
+    el('acct-logout-confirm').classList.remove('hidden');
+    return;
+  }
+  performAccountLogout();
 });
+el('acct-logout-cancel').addEventListener('click', () => {
+  el('acct-logout-confirm').classList.add('hidden');
+});
+el('acct-logout-link-tg').addEventListener('click', () => {
+  el('acct-logout-confirm').classList.add('hidden');
+  startTelegramFlow('acct');
+});
+el('acct-logout-force').addEventListener('click', () => performAccountLogout());
 
 window.addEventListener('popstate', () => {
   const rid = detectInitialReplayId();

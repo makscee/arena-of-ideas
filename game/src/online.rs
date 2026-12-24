@@ -156,6 +156,10 @@ pub fn emit_open_account() {
     js_bridge::emit(r#"{"type":"open_account"}"#);
 }
 
+pub fn emit_refresh_tower() {
+    js_bridge::emit(r#"{"type":"refresh_tower"}"#);
+}
+
 pub fn emit_copy_replay(battle_id: &str) {
     let payload = serde_json::json!({
         "type": "copy_replay",

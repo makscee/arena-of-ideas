@@ -132,10 +132,11 @@ pub struct ChainsSession {
     pick_mode: Option<PickMode>,
     inspect: Option<InspectTarget>,
     crown_open: bool,
+    boss_confirm_open: bool,
     fusion_modal: Option<FusionModalState>,
     drag: Option<DragState>,
     hover: Option<HoverState>,
-    offers_scroll_key: Option<(u32, usize, u8)>,
+    offers_scroll_key: Option<(u32, u32, usize, u8)>,
     offers_scroll_init: u8,
     team_scroll_key: Option<(u32, usize, u8)>,
     team_scroll_init: u8,
@@ -268,15 +269,38 @@ pub(crate) struct XpCarryPreview {
 
 impl XpCarryPreview {
     pub fn compact_label(self) -> String {
-        format!(
-            "+{} XP → {} {}/{} → {}/{}",
-            self.gain_xp,
-            self.ability.short_tag(),
-            self.before_level,
-            self.before_xp,
-            self.after_level,
-            self.after_xp
-        )
+        if self.after_level > self.before_level {
+            if self.after_xp == 0 {
+                format!(
+                    "+{} XP → {} L{} → L{}",
+                    self.gain_xp,
+                    self.ability.short_tag(),
+                    self.before_level,
+                    self.after_level
+                )
+            } else {
+                format!(
+                    "+{} XP → {} L{} → L{} ({}/{})",
+                    self.gain_xp,
+                    self.ability.short_tag(),
+                    self.before_level,
+                    self.after_level,
+                    self.after_xp,
+                    self.after_level
+                )
+            }
+        } else {
+            format!(
+                "+{} XP → {} L{} (XP {}/{}→{}/{})",
+                self.gain_xp,
+                self.ability.short_tag(),
+                self.before_level,
+                self.before_xp,
+                self.before_level,
+                self.after_xp,
+                self.after_level
+            )
+        }
     }
 
     pub fn detail_label(self) -> String {
@@ -1058,6 +1082,7 @@ impl ChainsSession {
         self.fusion_modal = None;
         self.inspect = None;
         self.crown_open = false;
+        self.boss_confirm_open = false;
         self.pick_mode = None;
         self.drag = None;
         self.hover = None;
@@ -1175,15 +1200,26 @@ impl ChainsSession {
         audio: &mut AudioEngine,
     ) {
         let is_replay = self.replay_battle.is_some();
+        let has_active_run = self.snapshot.is_some();
+        let tower_height = self
+            .snapshot
+            .as_ref()
+            .map(|s| s.tower_height)
+            .or_else(|| self.tower.as_ref().map(|t| t.height))
+            .unwrap_or(10);
         let battle = self
             .replay_battle
             .as_ref()
             .or_else(|| self.snapshot.as_ref().and_then(|s| s.pending_battle.as_ref()));
         let meta = battle.map(|b| crate::chains_battle_hud::ChainsBattleHudMeta {
+            battle_id: &b.id,
             floor: b.floor,
+            fight_kind: b.fight_kind,
             left_name: &b.left_name,
             right_name: &b.right_name,
             is_replay,
+            has_active_run,
+            tower_height,
             busy: self.busy,
         });
         let action = crate::chains_battle_hud::render(
@@ -1235,7 +1271,9 @@ impl ChainsSession {
         let now = ctx.input(|i| i.time);
 
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            if self.fusion_modal.is_some() {
+            if self.boss_confirm_open {
+                self.boss_confirm_open = false;
+            } else if self.fusion_modal.is_some() {
                 self.fusion_modal = None;
             } else if self.inspect.is_some() {
                 self.inspect = None;
@@ -1249,7 +1287,10 @@ impl ChainsSession {
         let run = &snap.run;
         let shop = &run.shop;
         let over = run.over();
-        let modal_open = self.fusion_modal.is_some() || self.inspect.is_some() || self.crown_open;
+        let modal_open = self.boss_confirm_open
+            || self.fusion_modal.is_some()
+            || self.inspect.is_some()
+            || self.crown_open;
         if modal_open {
             self.drag = None;
             self.hover = None;
@@ -1577,7 +1618,9 @@ impl ChainsSession {
                     );
                 });
 
-            let dialog_rect = if self.fusion_modal.is_some() {
+            let dialog_rect = if self.boss_confirm_open {
+                self.render_boss_confirm_modal(ctx, screen, shop.floor, &mut pending_battle, &mut sfx_queue)
+            } else if self.fusion_modal.is_some() {
                 self.render_fusion_modal(
                     ctx,
                     tiles,
@@ -1758,7 +1801,7 @@ impl ChainsSession {
                     sfx.push(Cue::Click);
                 }
                 ui.label(
-                    RichText::new("Boss ends run, win or lose.")
+                    RichText::new(format!("Ends run (win = claim Floor {}).", shop.floor))
                         .font(font_type(9.5))
                         .color(DANGER),
                 );
@@ -1799,6 +1842,7 @@ impl ChainsSession {
                     .clicked()
                 {
                     self.crown_open = true;
+                    online::emit_refresh_tower();
                     sfx.push(Cue::Click);
                 }
                 let acct_job = plain_job("Account", font_bold(11.5), INK);
@@ -1814,6 +1858,7 @@ impl ChainsSession {
             if ui_btn(ui, "Crown", BtnTone::Crown, interactive, w, btn_h - 4.0, crown_job).clicked()
             {
                 self.crown_open = true;
+                online::emit_refresh_tower();
                 sfx.push(Cue::Click);
             }
         }
@@ -1951,9 +1996,9 @@ impl ChainsSession {
         h_divider(ui, w, LINE);
         ui.add_space(4.0);
 
-        // Row 2: Action buttons (>= 28px tall for clean touch targets)
+        // Row 2: Action buttons (>= 32px tall for clean touch targets)
         let gap = 4.0;
-        let btn_h = 28.0;
+        let btn_h = 32.0;
         let summit = shop.floor == snap.tower_height;
         let show_boss =
             !over && self.pick_mode.is_none() && !summit && snap.has_boss && shop.floor >= FLOOR_BOSS_MIN;
@@ -2013,7 +2058,8 @@ impl ChainsSession {
                     if ui_btn(ui, "Boss Battle", BtnTone::Danger, ready, each_w, btn_h, b_job)
                         .clicked()
                     {
-                        *pending_battle = Some(ChainFight::Boss);
+                        self.boss_confirm_open = true;
+                        sfx.push(Cue::Click);
                     }
                 }
             }
@@ -2055,6 +2101,7 @@ impl ChainsSession {
             let c_job = plain_job("Crown", font_bold(btn_f), GOLD_CROWN);
             if ui_btn(ui, "Crown", BtnTone::Crown, interactive, each_w, btn_h, c_job).clicked() {
                 self.crown_open = true;
+                online::emit_refresh_tower();
                 sfx.push(Cue::Click);
             }
             if has_account {
@@ -2139,7 +2186,7 @@ impl ChainsSession {
             screen,
             layout,
             avail_w,
-            shop,
+            snap,
             upgrades,
             triple_pairs,
             over,
@@ -2180,7 +2227,11 @@ impl ChainsSession {
             ui.spacing_mut().item_spacing.x = 6.0;
             ui.label(RichText::new("Shop").font(font_bold(14.0)).color(INK));
             if layout.phone && needs_scroll {
-                ui.label(RichText::new("Swipe →").font(font_type(9.5)).color(SUB));
+                ui.label(
+                    RichText::new(format!("Swipe ({offer_count} offers) →"))
+                        .font(font_type(9.5))
+                        .color(SUB),
+                );
             }
             ui.add_space(8.0);
             let reroll_price = shop.reroll_price();
@@ -2195,10 +2246,10 @@ impl ChainsSession {
                 sfx.push(Cue::Reroll);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !layout.narrow_phone {
+                if !layout.phone {
                     ui.label(
                         RichText::new("Uniform · tap card for details")
-                            .font(font_type(if layout.phone { 9.5 } else { 10.5 }))
+                            .font(font_type(10.5))
                             .color(SUB),
                     );
                 }
@@ -2216,7 +2267,7 @@ impl ChainsSession {
             + if has_offer_match { 18.0 } else { 0.0 };
 
         let bucket = if layout.narrow_phone { 0 } else if layout.phone { 1 } else { 2 };
-        let skey = (shop.floor, offer_count, bucket);
+        let skey = (shop.floor, shop.reroll_price(), offer_count, bucket);
         if self.offers_scroll_key != Some(skey) {
             self.offers_scroll_key = Some(skey);
             self.offers_scroll_init = 2;
@@ -2419,10 +2470,8 @@ impl ChainsSession {
                                                 ui.add(
                                                     egui::Label::new(
                                                         RichText::new(format!(
-                                                            "✦ {}: +{} {} team",
-                                                            up.title,
-                                                            up.bonus_strength,
-                                                            up.ability.short_tag()
+                                                            "✦ {} (while fielded)",
+                                                            up.title
                                                         ))
                                                         .font(font_bold((layout.body_font - 1.0).max(9.0)))
                                                         .color(GOLD),
@@ -2449,7 +2498,7 @@ impl ChainsSession {
                                                     }
                                                 };
                                                 let hint_col = if h.upgrade.is_some() { AMBER } else { GOOD };
-                                                let suffix = if h.upgrade.is_some() { " (no ✦)" } else { "" };
+                                                let suffix = if h.upgrade.is_some() { " (won't transfer ✦)" } else { "" };
                                                 ui.add(
                                                     egui::Label::new(
                                                         RichText::new(format!("{hint}{suffix}"))
@@ -2600,7 +2649,7 @@ impl ChainsSession {
         screen: Vec2,
         layout: ChainsLayout,
         avail_w: f32,
-        shop: &ChainShop,
+        snap: &ChainsRunSnapshot,
         upgrades: &FieldedUpgrades,
         triple_pairs: &[(usize, usize)],
         over: bool,
@@ -2610,8 +2659,49 @@ impl ChainsSession {
         team_slot_rects: &mut Vec<(usize, Rect)>,
         sfx: &mut Vec<Cue>,
     ) {
+        let shop = &snap.run.shop;
         let slots = shop.team.len().max(5);
         let gap = layout.team_gap;
+
+        if over {
+            let (banner_title, banner_sub, banner_col, banner_bg) = match snap.last_fight.as_ref() {
+                Some(lf) if lf.kind == ChainFight::Champion && lf.outcome == arena::run::ResultKind::Win => (
+                    format!("★ CROWN CLAIMED ON FLOOR {}!", lf.floor),
+                    format!("You defeated {} and raised the shared Tower!", lf.opponent_name),
+                    GOLD_CROWN,
+                    Color32::from_rgb(0x28, 0x20, 0x10),
+                ),
+                Some(lf) if lf.kind == ChainFight::Boss && lf.outcome == arena::run::ResultKind::Win => (
+                    format!("★ FLOOR {} CLAIMED!", lf.floor),
+                    format!("You defeated {} — your team now defends Floor {} on the Tower!", lf.opponent_name, lf.floor),
+                    GOOD,
+                    Color32::from_rgb(0x13, 0x24, 0x18),
+                ),
+                Some(lf) if matches!(lf.kind, ChainFight::Boss | ChainFight::Champion) => (
+                    format!("Floor {} Boss Run Ended", lf.floor),
+                    format!("{} held Floor {}. Start a New Run or inspect/replay your final fight.", lf.opponent_name, lf.floor),
+                    DANGER,
+                    Color32::from_rgb(0x26, 0x14, 0x16),
+                ),
+                _ => (
+                    format!("Run Ended on Floor {}", shop.floor),
+                    "Out of lives. Start a New Run or replay your last battle.".to_owned(),
+                    DANGER,
+                    Color32::from_rgb(0x26, 0x14, 0x16),
+                ),
+            };
+            egui::Frame::NONE
+                .fill(banner_bg)
+                .stroke(Stroke::new(1.5, banner_col))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(egui::Margin::symmetric(12, 8))
+                .show(ui, |ui| {
+                    ui.set_width((avail_w - 24.0).max(180.0));
+                    ui.label(RichText::new(banner_title).font(font_bold(14.0)).color(banner_col));
+                    ui.label(RichText::new(banner_sub).font(font_type(11.0)).color(INK));
+                });
+            ui.add_space(6.0);
+        }
 
         ui.add_space(layout.section_gap);
         h_divider(ui, avail_w, LINE_TEAM);
@@ -2929,15 +3019,17 @@ impl ChainsSession {
                             }
                             ui.add(egui::Label::new(meta_job).truncate());
 
-                            // Compact bound casting condition line
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(condition_display(u.condition))
-                                        .font(font_type(9.0))
-                                        .color(SUB),
-                                )
-                                .truncate(),
+                            // Compact bound casting condition line (wrap cleanly on phone so conditions never clip)
+                            let cond_lbl = egui::Label::new(
+                                RichText::new(condition_display(u.condition))
+                                    .font(font_type(if layout.phone { 9.5 } else { 9.0 }))
+                                    .color(SUB),
                             );
+                            if layout.phone {
+                                ui.add(cond_lbl.wrap());
+                            } else {
+                                ui.add(cond_lbl.truncate());
+                            }
 
                             // Fielded team-wide upgrade badge
                             if let Some(up) = u.upgrades.first() {
@@ -3026,7 +3118,14 @@ impl ChainsSession {
                                         let preview_lbl = if let Some(xp) =
                                             preview_xp_carry(u, offer.hero.ability, offer.hero.strength)
                                         {
-                                            format!("+{} XP → {}/{}", xp.gain_xp, xp.after_level, xp.after_xp)
+                                            if xp.after_xp == 0 {
+                                                format!("+{} XP → L{}", xp.gain_xp, xp.after_level)
+                                            } else {
+                                                format!(
+                                                    "+{} XP → L{} ({}/{})",
+                                                    xp.gain_xp, xp.after_level, xp.after_xp, xp.after_level
+                                                )
+                                            }
                                         } else {
                                             format!("→ {}/3", (u.copies + 1).min(3))
                                         };
@@ -3064,7 +3163,14 @@ impl ChainsSession {
                                         let lbl = if let Some(col) = src.single_color()
                                             && let Some(xp) = preview_xp_carry(u, col, src.printed_strength)
                                         {
-                                            format!("+{} XP → {}/{}", xp.gain_xp, xp.after_level, xp.after_xp)
+                                            if xp.after_xp == 0 {
+                                                format!("+{} XP → L{}", xp.gain_xp, xp.after_level)
+                                            } else {
+                                                format!(
+                                                    "+{} XP → L{} ({}/{})",
+                                                    xp.gain_xp, xp.after_level, xp.after_xp, xp.after_level
+                                                )
+                                            }
                                         } else {
                                             format!("→ {}/3", (u.copies + 1).min(3))
                                         };
@@ -4075,8 +4181,8 @@ impl ChainsSession {
                                                                 .color(INK),
                                                             );
                                                             if let Some(ref bid) = item.battle_id {
-                                                                let w_job = plain_job("Watch", font_bold(10.5), GOLD);
-                                                                if ui_btn(ui, "Watch", BtnTone::Default, true, 56.0, 22.0, w_job).clicked() {
+                                                                let w_job = plain_job("Watch", font_bold(11.0), GOLD);
+                                                                if ui_btn(ui, "Watch", BtnTone::Default, true, 64.0, 30.0, w_job).clicked() {
                                                                     close = true;
                                                                     emit_open_replay(bid);
                                                                 }
@@ -4098,6 +4204,77 @@ impl ChainsSession {
 
         if close {
             self.crown_open = false;
+            sfx.push(Cue::Click);
+        }
+        Some(inner_rect)
+    }
+
+    fn render_boss_confirm_modal(
+        &mut self,
+        ctx: &egui::Context,
+        screen: Vec2,
+        floor: u32,
+        pending_battle: &mut Option<ChainFight>,
+        sfx: &mut Vec<Cue>,
+    ) -> Option<Rect> {
+        let dialog_w = (screen.x - 28.0).min(360.0);
+        let mut inner_rect = Rect::NOTHING;
+        let mut cancel = false;
+        let mut confirm = false;
+
+        egui::Area::new(Id::new("chains_boss_confirm_modal"))
+            .order(Order::Foreground)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                let frame = egui::Frame::NONE
+                    .fill(BG_DIALOG)
+                    .stroke(Stroke::new(1.5, DANGER))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(egui::Margin::same(16))
+                    .show(ui, |ui| {
+                        ui.set_width((dialog_w - 32.0).max(220.0));
+                        ui.label(
+                            RichText::new(format!("Fight Floor {floor} Boss?"))
+                                .font(font_merri(16.0))
+                                .color(DANGER),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new(format!(
+                                "Win to claim Floor {floor} on the shared Tower.\nBoss Battle ends your run immediately, win or lose."
+                            ))
+                            .font(font_type(11.5))
+                            .color(INK),
+                        );
+                        ui.add_space(12.0);
+                        let gap = 8.0;
+                        let half = (((dialog_w - 32.0) - gap) * 0.5).max(96.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(gap, 0.0);
+                            let c_job = plain_job("Cancel", font_bold(12.0), INK);
+                            if ui_btn(ui, "Cancel", BtnTone::Default, true, half, 36.0, c_job)
+                                .clicked()
+                            {
+                                cancel = true;
+                            }
+                            let f_lbl = format!("Fight F{floor} Boss");
+                            let f_job = plain_job(&f_lbl, font_bold(12.0), DANGER);
+                            if ui_btn(ui, "Confirm Boss Battle", BtnTone::Danger, true, half, 36.0, f_job)
+                                .clicked()
+                            {
+                                confirm = true;
+                            }
+                        });
+                    });
+                inner_rect = frame.response.rect;
+            });
+
+        if cancel {
+            self.boss_confirm_open = false;
+            sfx.push(Cue::Click);
+        } else if confirm {
+            self.boss_confirm_open = false;
+            *pending_battle = Some(ChainFight::Boss);
             sfx.push(Cue::Click);
         }
         Some(inner_rect)
@@ -4275,7 +4452,9 @@ mod tests {
         assert_eq!(prev.after_level, 4);
         assert_eq!(prev.after_xp, 0);
         assert!(prev.compact_label().contains("+5 XP"));
-        assert!(prev.compact_label().contains("2/0 → 4/0"));
+        assert!(prev.compact_label().contains("L2 → L4"));
+        let partial = preview_xp_carry(&fused, AbilityColor::MagicMissile, 1).unwrap();
+        assert!(partial.compact_label().contains("L2 (XP 0/2→1/2)"));
 
         // Non-matching color returns None; unfused unit returns None
         assert!(preview_xp_carry(&fused, AbilityColor::Shield, 3).is_none());

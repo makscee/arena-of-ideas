@@ -1077,9 +1077,10 @@ pub fn overlay(
         );
     }
 
-    // Centered single-line verdict banner once settled in Sandbox.
+    // Centered single-line verdict banner once settled in Sandbox (Ability Chains renders its
+    // own personal outcome banner inside `chains_battle_hud` so it never collides with the log).
     let title = duel.title(&tuning);
-    if !title.is_empty() {
+    if !chains.active() && !title.is_empty() {
         let width = title.chars().count().max(1) as f32;
         let size = (stage.x / 26.)
             .clamp(14., 20.)
