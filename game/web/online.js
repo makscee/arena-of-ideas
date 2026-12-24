@@ -559,8 +559,9 @@ async function enterGame(forceNew, expected = null) {
     let res;
     if (chainsMode) {
       const payload = { forceNew: Boolean(forceNew) };
-      // Only seed the verification walk fixture when starting a fresh run (never clobbering a resumed run on reload!).
-      if (walkFixtureParam && (forceNew || !state.activeRun || state.activeRun.over)) {
+      // A Walk reload must request the same roster. Preserve an active normal run on Continue.
+      const resumingWalk = state.activeRun?.run?.shop?.is_walk_fixture;
+      if (walkFixtureParam && (forceNew || !state.activeRun || state.activeRun.over || resumingWalk)) {
         payload.fixture = walkFixtureParam;
       }
       res = await apiJson('POST', '/api/chains/run/start', payload);

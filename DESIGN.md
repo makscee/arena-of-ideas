@@ -1131,13 +1131,13 @@ ability color (applying to standalone casts and inside chains).
      onto `Caster (4/1, Magic Missile 2)` moves copies from `1/3 -> 2/3 -> 3/3`
      (`triple_ready = true`). Stats stay `4/1`, level stays `2/0`, and any
      team upgrade on the consumed copies is discarded.
-   - Fusing that triple with `Famine (2/4, Plague 1, Donor Upgrade)` lets the
+   - Fusing that triple with `Famine (2/4, Plague 1)` lets the
      player independently pick body/condition (`4/1 · Ally Death -> Killer` OR
      `2/4 · After Strike -> Opponent`) and chain order (`Magic Missile 2 ->
-     Plague 1` OR `Plague 1 -> Magic Missile 2`). `Famine`'s fielded team
-     upgrade stays active on the fused unit even when `Caster`'s condition and
-     body are kept.
-   - Feeding a printed `Magic Missile 5` single into the fused unit gives
+     Plague 1` OR `Plague 1 -> Magic Missile 2`). To keep the Plague upgrade,
+     fuse the triple with `Master` instead. Its bonus remains active on the
+     field even when the player keeps `Caster`'s condition and body.
+   - Feeding a hypothetical printed `Magic Missile 5` single into the fused unit gives
      `+5 XP` to `Magic Missile 2/0` -> spends 2 (`3/3`) -> spends 3 (`4/0`).
      Using `Magic Missile 5` as a fresh fusion ingredient instead starts the
      link at `5/0`.
@@ -1147,6 +1147,26 @@ ability color (applying to standalone casts and inside chains).
      the player's lineup is recorded into that floor's challenger pool.
    - Starting on floor 3, `Boss Battle` becomes eligible alongside `Climb`
      (with `Final Battle` on the summit floor).
+
+### Approved playtest roster · 2026-12-24
+
+Maks approved [all 40 heroes](CHAINS_ROSTER.md) for playtesting on
+`mission-153` only ([games#156](https://github.com/makscee/games/issues/156)).
+The roster keeps their original 2024 names and portraits. Floors 1, 3, 5 and 7
+unlock 14, 10, 9 and 7 heroes respectively. All ten colors appear on floor 1
+so a player can start collecting any triple immediately.
+
+Four heroes improve matching links while alive and fielded. Fruiter gives
+Summons +1 HP from floor 3. Enhancer adds 1 Magic Missile damage from floor 5.
+Master and Bloodthinner arrive on floor 7 and add 1 to Plague strength and
+Feast HP theft respectively. Moving the first two upgrades earlier lets
+players build around them before the last tier. Master carries the Plague
+upgrade illustrated on Famine in the earlier example.
+
+Keep Spore’s Death → Self. Spore → Ritualist summons a 1/2, then sacrifices
+it for up to two one-damage shards. With Fruiter alive, the 1/3 can fuel
+three shards. Reversing the links with the same condition leaves Bone Cannon
+without a living carrier, so the Summon never fires.
 
 ### Which older rules change (Dec 16–23 -> Ability Chains)
 
