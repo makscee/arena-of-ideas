@@ -11,7 +11,10 @@ use crate::{
         },
         shop::{ChainEconomy, ChainShop, ChainShopAction},
         timeline::compile_chain_timeline,
-        tower::{ChainFight, ChainFloor, ChainRun, ChainTower, FLOOR_BOSS_MIN},
+        tower::{
+            ChainFight, ChainFloor, ChainRun, ChainTower, ChainTowerSeed, FLOOR_BOSS_MIN,
+            validate_chain_team,
+        },
     },
     director::BattleConfig,
     run::ResultKind,
@@ -1693,4 +1696,65 @@ fn all_ten_abilities_chain_timelines_pass_choreography_and_seek_invariants() {
     assert!(saw_skeleton, "expected Plague lethal Skeleton raise");
     assert!(saw_revived, "expected Rebirth REVIVED return badge");
     assert!(saw_swap, "expected Swap SWAP exchange badge");
+}
+
+#[test]
+fn legal_bot_run_tower_seed_10_floors_no_ghosts_and_json_roundtrip() {
+    let roster = walk_fixture_roster();
+    let seed = ChainTowerSeed::default_bot_seeded_10(roster);
+    assert_eq!(seed.floors.len(), 10);
+    seed.validate().expect("default 10-floor seed must validate");
+
+    // Floors 1-2 must be climb-only (no boss) with legal non-Ghost challengers.
+    for f in &seed.floors[..2] {
+        assert!(f.boss.is_none(), "floor {} must not have a boss", f.floor);
+        assert!(
+            !f.challengers.is_empty(),
+            "floor {} must have legal bot challengers",
+            f.floor
+        );
+    }
+    // Floors 3-10 must have both legal bosses and legal challengers.
+    for f in &seed.floors[2..] {
+        assert!(f.boss.is_some(), "floor {} must have a boss", f.floor);
+        assert!(
+            !f.challengers.is_empty(),
+            "floor {} must have legal challengers",
+            f.floor
+        );
+    }
+    // Zero Ghosts anywhere in bot names or unit bases.
+    for f in &seed.floors {
+        if let Some(ref b) = f.boss {
+            assert!(!b.bot_name.to_lowercase().contains("ghost"));
+            validate_chain_team(&b.team, "seed boss").unwrap();
+        }
+        for c in &f.challengers {
+            assert!(!c.bot_name.to_lowercase().contains("ghost"));
+            validate_chain_team(&c.team, "seed challenger").unwrap();
+        }
+    }
+
+    // JSON round-trip and ChainTower::from_seed.
+    let json = seed.to_json().expect("serialize seed");
+    let parsed = ChainTowerSeed::from_json(&json).expect("deserialize seed");
+    assert_eq!(parsed, seed);
+    let tower = ChainTower::from_seed(&parsed).expect("build tower from seed");
+    assert_eq!(tower.height(), 10);
+    assert!(!tower.has_boss(1));
+    assert!(!tower.has_boss(2));
+    assert!(tower.has_boss(3));
+    assert!(tower.has_boss(10));
+
+    // Reject Ghost bases or floor 1 boss in tampered seeds.
+    let mut ghost_seed = seed.clone();
+    ghost_seed.floors[0].challengers[0].team[0].bases = vec!["Ghost".into()];
+    assert!(ghost_seed.validate().is_err(), "Ghost unit must be rejected");
+
+    let mut early_boss_seed = seed;
+    early_boss_seed.floors[1].boss = Some(early_boss_seed.floors[1].challengers[0].clone());
+    assert!(
+        early_boss_seed.validate().is_err(),
+        "Floor 2 boss must be rejected"
+    );
 }

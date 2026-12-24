@@ -9,7 +9,10 @@ use crate::{
     audio::{AudioEngine, Cue},
     field::Lineup,
     lab::{Lab, gallery::VisibleTile},
-    online::OnlinePlayer,
+    online::{
+        self, ChainsOnlineCrown, ChainsOnlineLastFight, ChainsOnlineRunSnapshot,
+        ChainsOnlineSyncPayload, ChainsOnlineTower, OnlinePlayer,
+    },
     playback::{Duel, StrikeTuning},
     run_ui::{
         clear_controls, font_bold, font_merri, font_type, hero_color, paint_dashed_rect,
@@ -23,16 +26,14 @@ use arena::{
         fusion::{AbilityLink, BodyChoice, ChainFusionChoice, ChainOrder, ChainUnit},
         roster::{AbilityColor, CastingCondition, ChainHero, ConditionTarget, ConditionTrigger, TeamUpgrade},
         shop::{ChainShop, ChainShopAction},
-        tower::{ChainBattleRecord, ChainFight, ChainRun},
+        tower::{ChainBattleRecord, ChainFight, FLOOR_BOSS_MIN},
     },
-    run::ResultKind,
 };
 use bevy::prelude::{Resource, Vec2};
 use bevy_egui::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, FontId, Id, LayerId, Order, Pos2, Rect,
     RichText, ScrollArea, Sense, Stroke, StrokeKind, TextFormat, Ui, pos2, text::LayoutJob, vec2,
 };
-use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, time::Duration};
 
 // Approved 2024/2025 Arena palette
@@ -79,63 +80,11 @@ const BTN_STACK_BG: Color32 = Color32::from_rgb(0x1B, 0x29, 0x1B);
 const BTN_STACK_BORDER: Color32 = Color32::from_rgb(0x4C, 0x7A, 0x38);
 const BTN_DANGER_BG: Color32 = Color32::from_rgb(0x2E, 0x18, 0x1A);
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChainsCrownInfo {
-    pub floor: u32,
-    pub owner_name: String,
-    #[serde(default)]
-    pub is_bot: bool,
-    #[serde(default)]
-    pub defenses: u32,
-    #[serde(default)]
-    pub team: Vec<ChainUnit>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChainsTowerSummary {
-    pub height: u32,
-    pub crown: ChainsCrownInfo,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChainsLastFightInfo {
-    pub kind: ChainFight,
-    pub outcome: ResultKind,
-    pub floor: u32,
-    pub battle_id: String,
-    pub opponent_name: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChainsRunSnapshot {
-    pub id: String,
-    #[serde(default)]
-    pub revision: u64,
-    #[serde(default)]
-    pub over: bool,
-    pub run: ChainRun,
-    pub tower_height: u32,
-    pub has_boss: bool,
-    #[serde(default)]
-    pub pending_battle: Option<ChainBattleRecord>,
-    #[serde(default)]
-    pub last_fight: Option<ChainsLastFightInfo>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChainsSyncPayload {
-    #[serde(default)]
-    pub player: Option<OnlinePlayer>,
-    #[serde(default)]
-    pub run: Option<ChainsRunSnapshot>,
-    #[serde(default)]
-    pub tower: Option<ChainsTowerSummary>,
-}
+pub type ChainsCrownInfo = ChainsOnlineCrown;
+pub type ChainsTowerSummary = ChainsOnlineTower;
+pub type ChainsLastFightInfo = ChainsOnlineLastFight;
+pub type ChainsRunSnapshot = ChainsOnlineRunSnapshot;
+pub type ChainsSyncPayload = ChainsOnlineSyncPayload;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FusionModalState {
@@ -197,48 +146,32 @@ pub struct ChainsSession {
     error: Option<String>,
 }
 
-#[cfg(target_arch = "wasm32")]
-mod js_bridge {
-    use wasm_bindgen::prelude::*;
-
-    #[wasm_bindgen]
-    extern "C" {
-        #[wasm_bindgen(js_name = arenaChainsDispatch)]
-        fn arena_chains_dispatch(json: &str);
-    }
-
-    pub fn emit(json: &str) {
-        arena_chains_dispatch(json);
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-mod js_bridge {
-    pub fn emit(_json: &str) {}
-}
-
 fn emit_action(action: &ChainShopAction) {
-    js_bridge::emit(&serde_json::json!({ "type": "shop_action", "action": action }).to_string());
+    online::emit_chains_shop_action(action);
 }
 
 fn emit_battle(kind: ChainFight) {
-    js_bridge::emit(&serde_json::json!({ "type": "battle", "kind": kind }).to_string());
+    online::emit_chains_battle(kind);
 }
 
 fn emit_settle() {
-    js_bridge::emit(r#"{"type":"settle"}"#);
+    online::emit_settle();
 }
 
 fn emit_open_replay(battle_id: &str) {
-    js_bridge::emit(&serde_json::json!({ "type": "open_replay", "battleId": battle_id }).to_string());
+    online::emit_open_replay(battle_id);
 }
 
 fn emit_exit_replay() {
-    js_bridge::emit(r#"{"type":"exit_replay"}"#);
+    online::emit_exit_replay();
 }
 
 fn emit_new_run() {
-    js_bridge::emit(r#"{"type":"new_run"}"#);
+    online::emit_new_run();
+}
+
+fn emit_open_account() {
+    online::emit_open_account();
 }
 
 fn rgb32(rgb: [u8; 3]) -> Color32 {
@@ -1032,6 +965,19 @@ impl ChainsSession {
             .is_some_and(|s| s.pending_battle.is_none() && s.run.is_shopping())
     }
 
+    pub fn is_run_over(&self) -> bool {
+        if !self.active || self.replay_battle.is_some() {
+            return false;
+        }
+        self.snapshot
+            .as_ref()
+            .is_some_and(|s| s.pending_battle.is_none() && s.run.over())
+    }
+
+    pub fn hides_battlefield(&self) -> bool {
+        self.in_shop() || self.is_run_over()
+    }
+
     pub fn clear_busy(&mut self, msg: Option<String>) {
         self.busy = false;
         self.error = msg;
@@ -1145,6 +1091,8 @@ impl ChainsSession {
         serde_json::json!({
             "active": self.active,
             "in_shop": self.in_shop(),
+            "over": snap.map(|s| s.over),
+            "activity_count": self.tower.as_ref().map(|t| t.activity.len()).unwrap_or(0),
             "shop_content_h": self.last_shop_content_h,
             "shop_viewport_h": self.last_shop_viewport_h,
             "vertical_overflow": self.last_shop_viewport_h > 0.0
@@ -1209,7 +1157,7 @@ impl ChainsSession {
         clear_controls();
         lab.gallery_state.visible_tiles.clear();
 
-        if !self.in_shop() {
+        if !self.hides_battlefield() {
             self.render_battle_hud(ctx, duel, lineup, tuning, audio);
             return false;
         }
@@ -1790,7 +1738,7 @@ impl ChainsSession {
                 });
                 sfx.push(Cue::Click);
             }
-            if snap.has_boss && !summit {
+            if snap.has_boss && shop.floor >= FLOOR_BOSS_MIN && !summit {
                 ui.add_space(4.0);
                 let boss_job = plain_job("Boss Battle", font_bold(12.0), DANGER);
                 if ui_btn(ui, "Boss Battle", BtnTone::Danger, ready, w, btn_h, boss_job).clicked() {
@@ -1817,10 +1765,32 @@ impl ChainsSession {
         }
 
         ui.add_space(4.0);
-        let crown_job = plain_job("Crown", font_bold(11.5), GOLD_CROWN);
-        if ui_btn(ui, "Crown", BtnTone::Crown, interactive, w, btn_h - 4.0, crown_job).clicked() {
-            self.crown_open = true;
-            sfx.push(Cue::Click);
+        if self.player.is_some() {
+            let half_w = ((w - 4.0) * 0.5).max(52.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
+                let crown_job = plain_job("Crown", font_bold(11.5), GOLD_CROWN);
+                if ui_btn(ui, "Crown", BtnTone::Crown, interactive, half_w, btn_h - 4.0, crown_job)
+                    .clicked()
+                {
+                    self.crown_open = true;
+                    sfx.push(Cue::Click);
+                }
+                let acct_job = plain_job("Account", font_bold(11.5), INK);
+                if ui_btn(ui, "Account", BtnTone::Default, interactive, half_w, btn_h - 4.0, acct_job)
+                    .clicked()
+                {
+                    emit_open_account();
+                    sfx.push(Cue::Click);
+                }
+            });
+        } else {
+            let crown_job = plain_job("Crown", font_bold(11.5), GOLD_CROWN);
+            if ui_btn(ui, "Crown", BtnTone::Crown, interactive, w, btn_h - 4.0, crown_job).clicked()
+            {
+                self.crown_open = true;
+                sfx.push(Cue::Click);
+            }
         }
 
         // Fielded team-wide upgrades callout
@@ -1961,8 +1931,10 @@ impl ChainsSession {
         let btn_h = 28.0;
         let btn_f = if layout.narrow_phone { 10.0 } else { 11.0 };
         let summit = shop.floor == snap.tower_height;
-        let show_boss = !over && self.pick_mode.is_none() && !summit && snap.has_boss;
+        let show_boss =
+            !over && self.pick_mode.is_none() && !summit && snap.has_boss && shop.floor >= FLOOR_BOSS_MIN;
         let has_replay = snap.last_fight.is_some();
+        let has_account = self.player.is_some();
 
         let mut btn_count = 2usize; // Battle/NewRun/Cancel + Crown
         if show_boss {
@@ -1971,7 +1943,10 @@ impl ChainsSession {
         if has_replay {
             btn_count += 1;
         }
-        let each_w = ((w - gap * (btn_count - 1) as f32) / btn_count as f32).max(60.0);
+        if has_account {
+            btn_count += 1;
+        }
+        let each_w = ((w - gap * (btn_count - 1) as f32) / btn_count as f32).max(52.0);
 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = vec2(gap, 0.0);
@@ -2036,6 +2011,20 @@ impl ChainsSession {
             if ui_btn(ui, "Crown", BtnTone::Crown, interactive, each_w, btn_h, c_job).clicked() {
                 self.crown_open = true;
                 sfx.push(Cue::Click);
+            }
+            if has_account {
+                let a_vis = if layout.narrow_phone && btn_count >= 4 {
+                    "Acct"
+                } else {
+                    "Account"
+                };
+                let a_job = plain_job(a_vis, font_bold(btn_f), INK);
+                if ui_btn(ui, "Account", BtnTone::Default, interactive, each_w, btn_h, a_job)
+                    .clicked()
+                {
+                    emit_open_account();
+                    sfx.push(Cue::Click);
+                }
             }
         });
 
@@ -4008,6 +3997,46 @@ impl ChainsSession {
                                                                 });
                                                             });
                                                         ui.add_space(4.0);
+                                                    }
+                                                }
+                                                if !tower.activity.is_empty() {
+                                                    ui.add_space(8.0);
+                                                    h_divider(ui, w, LINE);
+                                                    ui.add_space(6.0);
+                                                    ui.label(
+                                                        RichText::new("Recent Tower Activity")
+                                                            .font(font_bold(12.0))
+                                                            .color(GOLD),
+                                                    );
+                                                    ui.add_space(4.0);
+                                                    for item in &tower.activity {
+                                                        ui.horizontal_wrapped(|ui| {
+                                                            let verb = if item.kind == "champion" {
+                                                                "claimed Summit"
+                                                            } else {
+                                                                "claimed Boss"
+                                                            };
+                                                            let vs = item
+                                                                .loser_name
+                                                                .as_deref()
+                                                                .map(|l| format!(" over {l}"))
+                                                                .unwrap_or_default();
+                                                            ui.label(
+                                                                RichText::new(format!(
+                                                                    "F{} · {} {}{}",
+                                                                    item.floor, item.winner_name, verb, vs
+                                                                ))
+                                                                .font(font_type(11.0))
+                                                                .color(INK),
+                                                            );
+                                                            if let Some(ref bid) = item.battle_id {
+                                                                let w_job = plain_job("Watch", font_bold(10.5), GOLD);
+                                                                if ui_btn(ui, "Watch", BtnTone::Default, true, 56.0, 22.0, w_job).clicked() {
+                                                                    close = true;
+                                                                    emit_open_replay(bid);
+                                                                }
+                                                            }
+                                                        });
                                                     }
                                                 }
                                             } else {

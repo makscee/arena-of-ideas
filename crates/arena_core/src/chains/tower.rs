@@ -1,5 +1,5 @@
-//! Ability Chains Tower floor rules, run persistence, and battle replay schema
-//! (`makscee/games#153`, `#154`, `#161`).
+//! Ability Chains Tower floor rules, run persistence, legal bot-run seeding, and battle replay
+//! schema (`makscee/games#153`, `#154`, `#161`).
 //!
 //! Floor contract:
 //! - Face submitted player/bot teams starting from **floor 1**. **No Ghosts** anywhere.
@@ -9,18 +9,33 @@
 use crate::{
     chains::{
         combat::{CausalEventRecord, simulate_chains},
-        fusion::ChainUnit,
+        fusion::{BodyChoice, ChainFusionChoice, ChainOrder, ChainUnit},
         roster::ChainRoster,
-        shop::{ChainEconomy, ChainShop},
+        shop::{ChainEconomy, ChainShop, ChainShopAction},
     },
     duel::CAPACITY,
     rng::Rng,
     run::ResultKind,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 /// First floor on which Boss challenges are eligible (`DESIGN.md`: climb-only on floors 1–2).
 pub const FLOOR_BOSS_MIN: u32 = 3;
+
+/// Default launch Tower height seeded with legal bot-built teams (no Ghosts).
+pub const DEFAULT_SEED_HEIGHT: u32 = 10;
+
+const SEED_BOT_NAMES: [&str; 8] = [
+    "bot-chains-1",
+    "bot-chains-2",
+    "bot-chains-3",
+    "bot-chains-4",
+    "bot-chains-5",
+    "bot-chains-6",
+    "bot-chains-7",
+    "bot-chains-8",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -36,6 +51,434 @@ pub struct ChainFloor {
     pub boss: Option<Vec<ChainUnit>>,
     /// Submitted player/bot lineups encountered on Climb (present from floor 1, never Ghosts).
     pub challengers: Vec<Vec<ChainUnit>>,
+}
+
+/// One bot-built legal team entry in a [`ChainTowerSeed`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainSeedEntry {
+    pub bot_name: String,
+    pub team: Vec<ChainUnit>,
+}
+
+/// One floor in a serializable [`ChainTowerSeed`] fed into `arena_server` on clean start.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainSeedFloor {
+    pub floor: u32,
+    /// Always `None` on floors 1–2 (climb-only); `Some(...)` from floor 3 upward.
+    pub boss: Option<ChainSeedEntry>,
+    /// Legal bot-built challenger teams for Climb (non-empty from floor 1; never Ghosts).
+    pub challengers: Vec<ChainSeedEntry>,
+}
+
+/// Clean seeding contract between Slice 8 (`#162` bots/balance) and `arena_server` (`#161`).
+///
+/// Slice 8 can construct this via [`ChainTowerSeed::from_legal_runs`] or emit JSON matching
+/// this schema and pass it via `ARENA_TOWER_SEED` or `Db::open_with_seed`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainTowerSeed {
+    pub version: u32,
+    pub source: String,
+    pub floors: Vec<ChainSeedFloor>,
+}
+
+/// Validate a single Ability Chains lineup: 1..=5 units, no Ghosts, unique ability colors per chain.
+pub fn validate_chain_team(team: &[ChainUnit], context: &str) -> Result<(), String> {
+    if team.is_empty() {
+        return Err(format!("{context}: team must contain at least one unit"));
+    }
+    if team.len() > CAPACITY {
+        return Err(format!(
+            "{context}: team has {} units (max {CAPACITY})",
+            team.len()
+        ));
+    }
+    for (u_idx, unit) in team.iter().enumerate() {
+        if unit.bases.is_empty() {
+            return Err(format!("{context}: unit {u_idx} has no base hero"));
+        }
+        if unit
+            .bases
+            .iter()
+            .any(|b| b.eq_ignore_ascii_case("ghost") || b.eq_ignore_ascii_case("ghosts"))
+        {
+            return Err(format!(
+                "{context}: unit {u_idx} contains forbidden Ghost base"
+            ));
+        }
+        if unit.health == 0 {
+            return Err(format!("{context}: unit {u_idx} has 0 health"));
+        }
+        if unit.chain.is_empty() {
+            return Err(format!("{context}: unit {u_idx} has empty ability chain"));
+        }
+        let mut seen = HashSet::with_capacity(unit.chain.len());
+        for link in &unit.chain {
+            if link.level == 0 {
+                return Err(format!(
+                    "{context}: unit {u_idx} link {:?} has level 0",
+                    link.ability
+                ));
+            }
+            if !seen.insert(link.ability) {
+                return Err(format!(
+                    "{context}: unit {u_idx} repeats ability color {:?}",
+                    link.ability
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+impl ChainTowerSeed {
+    pub const CURRENT_VERSION: u32 = 1;
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.floors.len() < FLOOR_BOSS_MIN as usize {
+            return Err(format!(
+                "ChainTowerSeed must contain at least {FLOOR_BOSS_MIN} floors so the summit has a champion (found {})",
+                self.floors.len()
+            ));
+        }
+        for (idx, floor) in self.floors.iter().enumerate() {
+            let expected = (idx + 1) as u32;
+            if floor.floor != expected {
+                return Err(format!(
+                    "ChainTowerSeed floor index {idx} has floor {} (expected {expected})",
+                    floor.floor
+                ));
+            }
+            if expected < FLOOR_BOSS_MIN && floor.boss.is_some() {
+                return Err(format!(
+                    "floor {expected} is climb-only (bosses start on floor {FLOOR_BOSS_MIN})"
+                ));
+            }
+            if expected >= FLOOR_BOSS_MIN && floor.boss.is_none() {
+                return Err(format!(
+                    "floor {expected} must have a seeded boss team (floor >= {FLOOR_BOSS_MIN})"
+                ));
+            }
+            if floor.challengers.is_empty() {
+                return Err(format!(
+                    "floor {expected} must have at least one legal challenger team (no Ghosts allowed)"
+                ));
+            }
+            if let Some(ref boss) = floor.boss {
+                validate_seed_bot_name(&boss.bot_name, &format!("floor {expected} boss"))?;
+                validate_chain_team(&boss.team, &format!("floor {expected} boss"))?;
+            }
+            for (c_idx, entry) in floor.challengers.iter().enumerate() {
+                let ctx = format!("floor {expected} challenger {c_idx}");
+                validate_seed_bot_name(&entry.bot_name, &ctx)?;
+                validate_chain_team(&entry.team, &ctx)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Strict validator for a fresh launch Tower seed (`DEFAULT_SEED_HEIGHT == 10` floors).
+    pub fn validate_launch_10(&self) -> Result<(), String> {
+        if self.floors.len() != DEFAULT_SEED_HEIGHT as usize {
+            return Err(format!(
+                "launch ChainTowerSeed must contain exactly {DEFAULT_SEED_HEIGHT} floors (found {})",
+                self.floors.len()
+            ));
+        }
+        self.validate()
+    }
+
+    pub fn from_json(json: &str) -> Result<Self, String> {
+        let parsed: Self =
+            serde_json::from_str(json).map_err(|e| format!("parse ChainTowerSeed: {e}"))?;
+        parsed.validate()?;
+        Ok(parsed)
+    }
+
+    pub fn to_json(&self) -> Result<String, String> {
+        self.validate()?;
+        serde_json::to_string_pretty(self).map_err(|e| format!("serialize ChainTowerSeed: {e}"))
+    }
+
+    /// Build a legal `height`-floor Tower strictly by playing real [`ChainRun`] shop & combat
+    /// runs against the active `roster` and `economy` (zero Ghosts, zero hand-crafted boards).
+    ///
+    /// Floors 1–2 record legal challengers only (`boss = None`); floors `3..=height` record legal
+    /// challengers and crown a legal run winner as each floor's boss.
+    pub fn from_legal_runs(
+        roster: &ChainRoster,
+        economy: ChainEconomy,
+        seed: u64,
+        height: u32,
+        runs: usize,
+    ) -> Self {
+        let height = height.max(FLOOR_BOSS_MIN);
+        let target_runs = runs.max(16);
+        let max_runs = target_runs.saturating_mul(4).max(64);
+        let max_challengers_per_floor = 6usize;
+
+        let mut master_rng = Rng::new(seed.max(1));
+        let mut floor_challengers: Vec<Vec<ChainSeedEntry>> = vec![Vec::new(); height as usize];
+        let mut floor_bosses: Vec<Option<ChainSeedEntry>> = vec![None; height as usize];
+
+        let mut run_idx = 0usize;
+        while run_idx < max_runs {
+            let all_covered = floor_challengers
+                .iter()
+                .enumerate()
+                .all(|(i, c)| {
+                    !c.is_empty()
+                        && (((i + 1) as u32) < FLOOR_BOSS_MIN || floor_bosses[i].is_some())
+                });
+            if run_idx >= target_runs && all_covered {
+                break;
+            }
+            let bot_name = SEED_BOT_NAMES[run_idx % SEED_BOT_NAMES.len()].to_owned();
+            let run_seed = master_rng.next_u64().max(1);
+            let mut run = ChainRun::new(run_seed, economy, roster);
+            let mut bot_rng = Rng::derive(run_seed, 7, run_idx as u64);
+
+            while !run.over() && run.shop.floor <= height {
+                let floor = run.shop.floor;
+                let f_idx = (floor - 1) as usize;
+                play_legal_bot_shop(&mut run.shop, roster, &mut bot_rng, run_idx);
+                if run.shop.team.is_empty() {
+                    break;
+                }
+
+                let lineup = active_lineup(&run.shop.team);
+                let entry = ChainSeedEntry {
+                    bot_name: bot_name.clone(),
+                    team: lineup.clone(),
+                };
+
+                // Pick a real legal opponent from teams already recorded on this floor (or a mirror
+                // for the very first run on a newly reached floor) — NEVER Ghosts.
+                let opponent = if !floor_challengers[f_idx].is_empty() {
+                    let pick = bot_rng.gen_range(floor_challengers[f_idx].len());
+                    floor_challengers[f_idx][pick].team.clone()
+                } else {
+                    lineup.clone()
+                };
+
+                let (left_team, battle_seed) = run
+                    .begin_online_fight(ChainFight::Climb)
+                    .expect("legal bot run submits Climb");
+                let log = simulate_chains(&[left_team, opponent], battle_seed);
+
+                if floor_challengers[f_idx].len() < max_challengers_per_floor {
+                    floor_challengers[f_idx].push(entry.clone());
+                } else {
+                    let slot = bot_rng.gen_range(max_challengers_per_floor);
+                    floor_challengers[f_idx][slot] = entry.clone();
+                }
+
+                // For floors >= 3, challenge the incumbent floor boss (if any) using real combat
+                // to crown a strong legal bot boss on that floor.
+                if floor >= FLOOR_BOSS_MIN {
+                    let claim_boss = match floor_bosses[f_idx] {
+                        None => true,
+                        Some(ref incumbent) => {
+                            let boss_seed = bot_rng.next_u32();
+                            simulate_chains(&[entry.team.clone(), incumbent.team.clone()], boss_seed)
+                                .outcome
+                                == ResultKind::Win
+                        }
+                    };
+                    if claim_boss {
+                        floor_bosses[f_idx] = Some(entry);
+                    }
+                }
+
+                if floor == height {
+                    break;
+                }
+                run.settle_online(log.outcome, roster);
+            }
+            run_idx += 1;
+        }
+
+        let mut floors = Vec::with_capacity(height as usize);
+        for idx in 0..(height as usize) {
+            let floor_num = (idx + 1) as u32;
+            let challengers = std::mem::take(&mut floor_challengers[idx]);
+            let boss = if floor_num < FLOOR_BOSS_MIN {
+                None
+            } else {
+                floor_bosses[idx].take().or_else(|| challengers.first().cloned())
+            };
+            floors.push(ChainSeedFloor {
+                floor: floor_num,
+                boss,
+                challengers,
+            });
+        }
+
+        let built = Self {
+            version: Self::CURRENT_VERSION,
+            source: format!("legal-bot-runs:{}:{height}f", roster.kind),
+            floors,
+        };
+        built.validate().expect("generated legal ChainTowerSeed must be valid");
+        built
+    }
+
+    /// Default 10-floor bot-built Tower seed for clean starts until Slice 8 feeds an approved-roster seed.
+    pub fn default_bot_seeded_10(roster: &ChainRoster) -> Self {
+        Self::from_legal_runs(roster, ChainEconomy::default(), 0xA11_C4A1_0010, DEFAULT_SEED_HEIGHT, 48)
+    }
+}
+
+fn validate_seed_bot_name(name: &str, context: &str) -> Result<(), String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{context}: bot_name must not be empty"));
+    }
+    if trimmed.eq_ignore_ascii_case("ghost") || trimmed.eq_ignore_ascii_case("ghosts") {
+        return Err(format!("{context}: bot_name must not be Ghost"));
+    }
+    Ok(())
+}
+
+/// Simple legal shop policy for initial 10-floor Tower seeding (Slice 8 `#162` replaces/tunes this
+/// with full archetype bots over the approved 40-hero roster).
+fn play_legal_bot_shop(shop: &mut ChainShop, roster: &ChainRoster, rng: &mut Rng, style: usize) {
+    let prefer_stack = style.is_multiple_of(2);
+    for _ in 0..16 {
+        // 1. Fuse any ready triple with a compatible partner (alternating body & chain order).
+        let fusion_pair = shop.team.iter().enumerate().find_map(|(i, left)| {
+            if !left.triple_ready {
+                return None;
+            }
+            shop.team
+                .iter()
+                .enumerate()
+                .find(|&(j, right)| j != i && ChainUnit::can_fuse(left, right))
+                .map(|(j, _)| (i, j))
+        });
+        if let Some((left, right)) = fusion_pair {
+            let keep_body = if (style + rng.gen_range(2)).is_multiple_of(2) {
+                BodyChoice::Left
+            } else {
+                BodyChoice::Right
+            };
+            let chain_order = if (style / 2 + rng.gen_range(2)).is_multiple_of(2) {
+                ChainOrder::LeftThenRight
+            } else {
+                ChainOrder::RightThenLeft
+            };
+            let _ = shop.apply_action(
+                ChainShopAction::Fuse {
+                    left,
+                    right,
+                    choice: ChainFusionChoice {
+                        keep_body,
+                        chain_order,
+                    },
+                },
+                roster,
+            );
+            continue;
+        }
+
+        // 2. Stack matching offers onto existing team units (toward triples or post-fusion XP).
+        let stack_move = if prefer_stack || shop.team.len() >= CAPACITY {
+            shop.offers.iter().enumerate().find_map(|(o_idx, slot)| {
+                let offer = slot.as_ref()?;
+                if shop.gold < shop.economy.stack_price(offer.hero.tier) {
+                    return None;
+                }
+                shop.team
+                    .iter()
+                    .position(|u| u.can_accept_single_stack(&offer.hero))
+                    .map(|t_idx| (o_idx, t_idx))
+            })
+        } else {
+            None
+        };
+        if let Some((offer, target)) = stack_move
+            && shop
+                .apply_action(
+                    ChainShopAction::Buy {
+                        offer,
+                        stack: Some(target),
+                    },
+                    roster,
+                )
+                .is_ok()
+        {
+            continue;
+        }
+
+        // 3. Recruit new units up to CAPACITY (prefer higher tier / higher total stats).
+        if shop.team.len() < CAPACITY {
+            let buy_pick = shop
+                .offers
+                .iter()
+                .enumerate()
+                .filter_map(|(o_idx, slot)| {
+                    let offer = slot.as_ref()?;
+                    if shop.gold < shop.economy.buy_price(offer.hero.tier) {
+                        return None;
+                    }
+                    let score = u32::from(offer.hero.tier) * 4
+                        + u32::from(offer.hero.power)
+                        + u32::from(offer.hero.health)
+                        + u32::from(offer.hero.strength);
+                    Some((score, o_idx))
+                })
+                .max_by_key(|&(score, _)| score)
+                .map(|(_, o_idx)| o_idx);
+            if let Some(offer) = buy_pick
+                && shop
+                    .apply_action(
+                        ChainShopAction::Buy {
+                            offer,
+                            stack: None,
+                        },
+                        roster,
+                    )
+                    .is_ok()
+            {
+                continue;
+            }
+        }
+
+        // 4. Even if we didn't prefer stack above, stack if we can't buy more units.
+        let fallback_stack = shop.offers.iter().enumerate().find_map(|(o_idx, slot)| {
+            let offer = slot.as_ref()?;
+            if shop.gold < shop.economy.stack_price(offer.hero.tier) {
+                return None;
+            }
+            shop.team
+                .iter()
+                .position(|u| u.can_accept_single_stack(&offer.hero))
+                .map(|t_idx| (o_idx, t_idx))
+        });
+        if let Some((offer, target)) = fallback_stack
+            && shop
+                .apply_action(
+                    ChainShopAction::Buy {
+                        offer,
+                        stack: Some(target),
+                    },
+                    roster,
+                )
+                .is_ok()
+        {
+            continue;
+        }
+
+        // 5. Paid reroll if enough gold remains to still buy or stack after rerolling.
+        if shop.gold >= shop.reroll_price() + 2
+            && shop.apply_action(ChainShopAction::Reroll, roster).is_ok()
+        {
+            continue;
+        }
+        break;
+    }
 }
 
 /// Shared Tower for Ability Chains (no Ghosts in normal play, seeding, or fallback).
@@ -63,14 +506,28 @@ impl ChainTower {
                     "floor {floor_num} must have at least one legal team (no Ghosts allowed)"
                 ));
             }
-            if floor.challengers.iter().any(Vec::is_empty) {
-                return Err(format!("floor {floor_num} has an empty challenger lineup"));
+            for (c_idx, team) in floor.challengers.iter().enumerate() {
+                validate_chain_team(team, &format!("floor {floor_num} challenger {c_idx}"))?;
             }
-            if floor.boss.as_ref().is_some_and(Vec::is_empty) {
-                return Err(format!("floor {floor_num} has an empty boss lineup"));
+            if let Some(ref boss) = floor.boss {
+                validate_chain_team(boss, &format!("floor {floor_num} boss"))?;
             }
         }
         Ok(Self { floors })
+    }
+
+    /// Construct a [`ChainTower`] from a validated [`ChainTowerSeed`].
+    pub fn from_seed(seed: &ChainTowerSeed) -> Result<Self, String> {
+        seed.validate()?;
+        let floors = seed
+            .floors
+            .iter()
+            .map(|f| ChainFloor {
+                boss: f.boss.as_ref().map(|b| b.team.clone()),
+                challengers: f.challengers.iter().map(|c| c.team.clone()).collect(),
+            })
+            .collect();
+        Self::from_floors(floors)
     }
 
     /// Minimal 10-floor bot-seeded verification Tower using the Walk fixture roster (zero Ghosts).

@@ -8,8 +8,6 @@ use crate::{
     playback::{Duel, StrikeTuning},
     unit_visual::{fused_tier, mix_color, tier_color32, tier_roman, tier_text_color, with_alpha},
 };
-#[cfg(target_arch = "wasm32")]
-use crate::online::OnlineSyncPayload;
 use arena::{
     fusion::{FusedUnit, FusionChoice},
     run::{Fight, ResultKind, Run, Tower},
@@ -533,126 +531,6 @@ impl Session {
         self.run
             .as_ref()
             .is_some_and(|r| self.tower.has_boss(r.shop.floor))
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub fn clear_online_busy(&mut self) {
-        if let Some(ref mut online) = self.online {
-            online.busy = false;
-            online.pending_inspect_team = None;
-        }
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub fn apply_online_sync(
-        &mut self,
-        payload: OnlineSyncPayload,
-        duel: &mut Duel,
-        lineup: &mut Lineup,
-        tuning: &mut StrikeTuning,
-        audio: &mut AudioEngine,
-    ) {
-        if !self.active() {
-            self.enter(duel, lineup, tuning);
-        }
-        let ctx = self.online.get_or_insert_with(OnlineContext::default);
-        let prev_pending_id = ctx.pending_battle.as_ref().map(|b| b.id.clone());
-        let was_replay = ctx.replay_battle.is_some();
-        let pending_inspect = ctx.pending_inspect_team.take();
-        ctx.busy = false;
-        ctx.replay_battle = None;
-        ctx.dev_mode = payload.dev_mode;
-        if payload.player.is_some() {
-            ctx.player = payload.player;
-        }
-        if payload.tower.is_some() {
-            ctx.tower = payload.tower;
-        }
-        if let Some(snap) = payload.run {
-            let team_len = snap.run.shop.team.len();
-            if let Some(idx) = pending_inspect
-                && matches!(self.selection, Selection::Inspect(InspectTarget::Team(_)))
-                && idx < team_len
-            {
-                self.selection = Selection::Inspect(InspectTarget::Team(idx));
-            }
-            ctx.has_boss = snap.has_boss;
-            if let Some(ref lf) = snap.last_fight {
-                self.last = Some((lf.kind, lf.outcome, lf.floor));
-                ctx.last_battle_id = Some(lf.battle_id.clone());
-                ctx.last_opponent = Some(lf.opponent_name.clone());
-            } else {
-                self.last = None;
-                ctx.last_battle_id = None;
-                ctx.last_opponent = None;
-            }
-            let new_pending = snap.pending_battle.clone();
-            ctx.pending_battle = snap.pending_battle;
-            self.run = Some(snap.run);
-
-            if let Some(battle) = new_pending {
-                if prev_pending_id.as_deref() != Some(battle.id.as_str()) || was_replay {
-                    self.selection = Selection::None;
-                    self.drag = None;
-                    self.hover = None;
-                    let teams = [battle.left_team, battle.right_team];
-                    lineup.0 = teams.each_ref().map(Vec::len);
-                    duel.teams = teams;
-                    duel.seed = battle.seed;
-                    audio.stop_all();
-                    audio.play(
-                        crate::audio::Cue::BattleStart,
-                        tuning.weight,
-                        tuning.muted,
-                        tuning.volume,
-                    );
-                    if let Some(cue) = duel.replay_with_tuning(lineup.0, tuning) {
-                        audio.play(cue, tuning.weight, tuning.muted, tuning.volume);
-                    }
-                }
-            } else if prev_pending_id.is_some() || was_replay {
-                self.selection = Selection::None;
-                self.drag = None;
-                self.hover = None;
-                audio.stop_all();
-                duel.reset_preview();
-            }
-        }
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub fn open_online_replay(
-        &mut self,
-        battle: OnlineBattle,
-        duel: &mut Duel,
-        lineup: &mut Lineup,
-        tuning: &mut StrikeTuning,
-        audio: &mut AudioEngine,
-    ) {
-        if !self.active() {
-            self.enter(duel, lineup, tuning);
-        }
-        let ctx = self.online.get_or_insert_with(OnlineContext::default);
-        ctx.busy = false;
-        let teams = [battle.left_team.clone(), battle.right_team.clone()];
-        let seed = battle.seed;
-        ctx.replay_battle = Some(battle);
-        self.selection = Selection::None;
-        self.drag = None;
-        self.hover = None;
-        lineup.0 = teams.each_ref().map(Vec::len);
-        duel.teams = teams;
-        duel.seed = seed;
-        audio.stop_all();
-        audio.play(
-            crate::audio::Cue::BattleStart,
-            tuning.weight,
-            tuning.muted,
-            tuning.volume,
-        );
-        if let Some(cue) = duel.replay_with_tuning(lineup.0, tuning) {
-            audio.play(cue, tuning.weight, tuning.muted, tuning.volume);
-        }
     }
 
     pub fn enter(&mut self, duel: &mut Duel, lineup: &mut Lineup, tuning: &mut StrikeTuning) {
