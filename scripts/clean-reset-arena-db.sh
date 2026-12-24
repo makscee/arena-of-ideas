@@ -80,8 +80,10 @@ if [[ "$MODE" == "local" ]]; then
     echo "Usage: $0 --local <db-path> --yes-wipe-arena-db [--server-bin <bin>] [--seed <seed.json>]" >&2
     exit 2
   fi
-  if [[ "$LOCAL_DB" == *"/arena-online/data/arena.db"* ]]; then
-    echo "Refusing --local against live production path ($LOCAL_DB); use --live only at release." >&2
+  RESOLVED_DB="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$LOCAL_DB")"
+  RESOLVED_PROD_DIR="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "/Users/admin/arena-online/data")"
+  if [[ "$RESOLVED_DB" == "$RESOLVED_PROD_DIR"/* || "$RESOLVED_DB" == *"/arena-online/data/arena.db"* ]]; then
+    echo "Refusing --local against live production path ($LOCAL_DB -> $RESOLVED_DB); use --live only at release." >&2
     exit 2
   fi
   if [[ -z "$SERVER_BIN" ]]; then
@@ -129,7 +131,7 @@ if [[ "$MODE" == "live" ]]; then
   REMOTE_SEED=""
 
   echo "[1/5] Verifying preserved config & credentials on m1..."
-  ssh -o ConnectTimeout=10 m1 "
+  ssh -o ConnectTimeout=10 m1 "set -euo pipefail
     test -x '$REMOTE_DIR/bin/arena_server' || { echo 'Missing $REMOTE_DIR/bin/arena_server (deploy binary first)' >&2; exit 1; }
     test -f '$TG_ENV' || { echo 'Missing Telegram credentials at $TG_ENV' >&2; exit 1; }
     test -f $PLIST_PATH || { echo 'Missing launchd plist at $PLIST_PATH' >&2; exit 1; }
@@ -145,7 +147,7 @@ if [[ "$MODE" == "live" ]]; then
   fi
 
   echo "[3/5] Stopping $PLIST_LABEL cleanly on m1 before resetting $DB_PATH..."
-  ssh -o ConnectTimeout=10 m1 "
+  ssh -o ConnectTimeout=10 m1 "set -euo pipefail
     UID_NOW=\$(id -u)
     launchctl bootout \"gui/\$UID_NOW/${PLIST_LABEL}\" 2>/dev/null || true
     for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -159,7 +161,7 @@ if [[ "$MODE" == "live" ]]; then
   "
 
   echo "[4/5] Running explicit one-time DB wipe + fresh legal 10-floor Tower seed..."
-  ssh -o ConnectTimeout=10 m1 "
+  ssh -o ConnectTimeout=10 m1 "set -euo pipefail
     ARENA_DB='$DB_PATH' ARENA_TOWER_SEED='$REMOTE_SEED' \
       '$REMOTE_DIR/bin/arena_server' --clean-reset-db --yes-wipe-all-arena-data
     test -f '$TG_ENV' || { echo 'Telegram env missing after reset!' >&2; exit 1; }
@@ -167,7 +169,7 @@ if [[ "$MODE" == "live" ]]; then
   "
 
   echo "[5/5] Restarting $PLIST_LABEL and verifying clean Ability Chains live health..."
-  ssh -o ConnectTimeout=10 m1 "
+  ssh -o ConnectTimeout=10 m1 "set -euo pipefail
     UID_NOW=\$(id -u)
     launchctl bootstrap \"gui/\$UID_NOW\" $PLIST_PATH
     launchctl kickstart -k \"gui/\$UID_NOW/${PLIST_LABEL}\"
@@ -177,7 +179,7 @@ if [[ "$MODE" == "live" ]]; then
       fi
       sleep 0.5
     done
-    curl -fsS http://127.0.0.1:${PORT}${BASE_PATH}/api/health | grep '\"ability_chains\"'
+    curl -fsS http://127.0.0.1:${PORT}${BASE_PATH}/api/health | grep -q '\"ability_chains\"'
     curl -fsS http://127.0.0.1:${PORT}${BASE_PATH}/api/me | grep -q '\"enabled\":true'
     curl -fsS http://127.0.0.1:${PORT}${BASE_PATH}/api/tower | grep -q '\"height\":10'
   "

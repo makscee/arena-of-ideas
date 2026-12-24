@@ -151,7 +151,7 @@ impl Db {
         let owned_default;
         let seed = match custom_seed {
             Some(s) => {
-                s.validate().map_err(DbError::BadRequest)?;
+                s.validate_launch_10().map_err(DbError::BadRequest)?;
                 s
             }
             None => {

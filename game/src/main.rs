@@ -750,7 +750,7 @@ fn draw(
     mut bodies: Query<(&Body, &mut Transform, &mut Visibility)>,
 ) {
     let size = window.size();
-    if session.in_shop() || chains.in_shop() || (lab.open && lab.gallery) {
+    if session.in_shop() || chains.hides_battlefield() || (lab.open && lab.gallery) {
         camera.translation.y = 0.0;
         for (_, _, mut visibility) in &mut bodies {
             visibility.set_if_neq(Visibility::Hidden);

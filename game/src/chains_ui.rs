@@ -128,6 +128,19 @@ impl ChainsSession {
             .is_some_and(|s| s.pending_battle.is_none() && s.run.is_shopping())
     }
 
+    pub fn is_run_over(&self) -> bool {
+        if !self.active || self.replay_battle.is_some() {
+            return false;
+        }
+        self.snapshot
+            .as_ref()
+            .is_some_and(|s| s.pending_battle.is_none() && s.run.over())
+    }
+
+    pub fn hides_battlefield(&self) -> bool {
+        self.in_shop() || self.is_run_over()
+    }
+
     pub fn clear_busy(&mut self, msg: Option<String>) {
         self.busy = false;
         self.error = msg;
@@ -210,6 +223,7 @@ impl ChainsSession {
         serde_json::json!({
             "active": self.active,
             "in_shop": self.in_shop(),
+            "over": snap.map(|s| s.over),
             "player_name": self.player.as_ref().map(|p| p.username.clone()),
             "tower_height": self.tower.as_ref().map(|t| t.height).or_else(|| snap.map(|s| s.tower_height)),
             "crown_open": self.crown_open,
@@ -268,7 +282,7 @@ impl ChainsSession {
         lab.gallery_state.visible_tiles.clear();
 
         // Active battle or standalone replay: keep WebGL2 battlefield visible and render Causality HUD + controls!
-        if !self.in_shop() {
+        if !self.hides_battlefield() {
             self.render_battle_hud(ctx, duel, lineup, tuning, audio);
             return false;
         }
@@ -440,7 +454,37 @@ impl ChainsSession {
 
                     ui.add_space(12.0);
 
+                    if run.over() {
+                        egui::Frame::NONE
+                            .fill(Color32::from_rgb(0x21, 0x1A, 0x12))
+                            .stroke(Stroke::new(1.5, GOLD))
+                            .corner_radius(CornerRadius::same(8))
+                            .inner_margin(12.0)
+                            .show(ui, |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    let summary = match snap.last_fight.as_ref() {
+                                        Some(lf) => format!(
+                                            "Run Complete · Floor {} ({:?} vs {})",
+                                            lf.floor, lf.outcome, lf.opponent_name
+                                        ),
+                                        None => format!("Run Complete · Floor {}", shop.floor),
+                                    };
+                                    ui.label(RichText::new(summary).font(font_bold(14.0)).color(GOLD));
+                                    ui.add_space(8.0);
+                                    ui.label(
+                                        RichText::new(
+                                            "Start a New Run above, check the Crown, or replay your last battle.",
+                                        )
+                                        .font(font_type(12.0))
+                                        .color(SUB),
+                                    );
+                                });
+                            });
+                        ui.add_space(12.0);
+                    }
+
                     // Offers section
+                    if !run.over() {
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new("Shop Offers (uniform draws, no free rerolls)")
@@ -560,6 +604,7 @@ impl ChainsSession {
                                 });
                         }
                     });
+                    }
 
                     ui.add_space(16.0);
 
@@ -620,6 +665,7 @@ impl ChainsSession {
                                                 .color(GOLD),
                                         );
                                     }
+                                    if !run.over() {
                                     ui.add_space(6.0);
                                     ui.horizontal(|ui| {
                                         // Find any legal fusion partner on team
@@ -662,6 +708,7 @@ impl ChainsSession {
                                             emit_action(&ChainShopAction::Sell { unit: idx });
                                         }
                                     });
+                                    }
                                     });
                                 });
                         }

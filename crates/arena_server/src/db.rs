@@ -274,7 +274,7 @@ impl Db {
             )));
         }
         if let Some(seed) = seed {
-            seed.validate().map_err(DbError::BadRequest)?;
+            seed.validate_launch_10().map_err(DbError::BadRequest)?;
         }
 
         let sidecars = [

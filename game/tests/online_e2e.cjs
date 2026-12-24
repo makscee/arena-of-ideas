@@ -132,6 +132,7 @@ async function run() {
     }]);
     await ctx.addInitScript(() => {
       window.localStorage.setItem('arena_legacy_run', '{"floor":9}');
+      window.localStorage.setItem('unrelated_staging_key', 'keep-me');
       window.sessionStorage.setItem('arena_legacy_tab', '1');
     });
 
@@ -154,6 +155,8 @@ async function run() {
     assert.equal(remainingCookies.length, 0, 'Stale arena_sid cookie must be cleared on /api/me');
     const staleLs = await page.evaluate(() => window.localStorage.getItem('arena_legacy_run'));
     assert.equal(staleLs, null, 'Stale arena_* localStorage must be cleared on unauthenticated boot');
+    const unrelatedLs = await page.evaluate(() => window.localStorage.getItem('unrelated_staging_key'));
+    assert.equal(unrelatedLs, 'keep-me', 'Unrelated origin storage keys must be preserved');
 
     const champText = await page.textContent('#crown-units');
     assert.ok(!champText.includes('undefined'), `Champion chips had undefined stats: ${champText}`);
@@ -232,6 +235,49 @@ async function run() {
     await page.waitForFunction(
       () => arenaInspect.state().chains.in_shop === true && arenaInspect.state().chains.floor === 2,
       undefined, { timeout: 15000 }
+    );
+    await settle(page);
+
+    // 3b. Climb Floor 2 -> reach Floor 3 -> Boss Battle becomes eligible -> finish Boss Battle
+    // -> finished-run screen renders with New Run button -> start a fresh Floor 1 run without reloading!
+    await press(page, 'Start Battle');
+    await page.waitForFunction(() => arenaInspect.state().chains.in_shop === false, undefined, { timeout: 10000 });
+    await page.waitForFunction(
+      () => (arenaInspect.runControls() || []).some(([t]) => t === 'Finish'),
+      undefined, { timeout: 25000 }
+    );
+    await settle(page);
+    await press(page, 'Finish');
+    await page.waitForFunction(
+      () => arenaInspect.state().chains.in_shop === true && arenaInspect.state().chains.floor === 3,
+      undefined, { timeout: 10000 }
+    );
+    await settle(page);
+    assert.equal(await page.evaluate(() => arenaInspect.state().chains.has_boss), true, 'Floor 3 must enable Boss Battle');
+    assert.ok((await buttons(page, 'Boss Battle')).length >= 1, 'Boss Battle button must appear on Floor 3');
+
+    await press(page, 'Boss Battle');
+    await page.waitForFunction(() => arenaInspect.state().chains.in_shop === false, undefined, { timeout: 10000 });
+    await page.waitForFunction(
+      () => (arenaInspect.runControls() || []).some(([t]) => t === 'Finish'),
+      undefined, { timeout: 25000 }
+    );
+    await settle(page);
+    await press(page, 'Finish');
+    await page.waitForFunction(
+      () => arenaInspect.state().chains.over === true &&
+            (arenaInspect.runControls() || []).some(([t]) => t === 'New Run'),
+      undefined, { timeout: 10000 }
+    );
+    await settle(page);
+
+    // Click New Run without reloading -> fresh Floor 1 shop immediately!
+    await press(page, 'New Run');
+    await page.waitForFunction(
+      () => arenaInspect.state().chains.in_shop === true &&
+            arenaInspect.state().chains.over === false &&
+            arenaInspect.state().chains.floor === 1,
+      undefined, { timeout: 10000 }
     );
     await settle(page);
 

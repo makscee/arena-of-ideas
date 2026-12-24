@@ -137,8 +137,11 @@ impl ChainTowerSeed {
     pub const CURRENT_VERSION: u32 = 1;
 
     pub fn validate(&self) -> Result<(), String> {
-        if self.floors.is_empty() {
-            return Err("ChainTowerSeed must contain at least one floor".into());
+        if self.floors.len() < FLOOR_BOSS_MIN as usize {
+            return Err(format!(
+                "ChainTowerSeed must contain at least {FLOOR_BOSS_MIN} floors so the summit has a champion (found {})",
+                self.floors.len()
+            ));
         }
         for (idx, floor) in self.floors.iter().enumerate() {
             let expected = (idx + 1) as u32;
@@ -174,6 +177,17 @@ impl ChainTowerSeed {
             }
         }
         Ok(())
+    }
+
+    /// Strict validator for a fresh launch Tower seed (`DEFAULT_SEED_HEIGHT == 10` floors).
+    pub fn validate_launch_10(&self) -> Result<(), String> {
+        if self.floors.len() != DEFAULT_SEED_HEIGHT as usize {
+            return Err(format!(
+                "launch ChainTowerSeed must contain exactly {DEFAULT_SEED_HEIGHT} floors (found {})",
+                self.floors.len()
+            ));
+        }
+        self.validate()
     }
 
     pub fn from_json(json: &str) -> Result<Self, String> {

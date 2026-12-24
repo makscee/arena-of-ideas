@@ -33,7 +33,7 @@ function clearStaleClientStorage() {
       const toRemove = [];
       for (let i = 0; i < store.length; i++) {
         const k = store.key(i);
-        if (k && /^arena[_-]?/i.test(k)) {
+        if (k && /^arena_(?:legacy|run|session|online|chains|tower|shop|battle|audio|prefs|state)/i.test(k)) {
           toRemove.push(k);
         }
       }

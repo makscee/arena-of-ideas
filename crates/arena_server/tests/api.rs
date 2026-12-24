@@ -825,12 +825,35 @@ async fn clean_reset_legacy_guard_stale_cookie_recovery_and_restart_persistence(
         assert_eq!(replay["leftName"], "RestartHero");
     }
 
-    // 6. Custom ChainTowerSeed injection (Slice 8 seeding contract) works cleanly on reset.
-    let custom_seed =
+    // 6. Rejected short seed (e.g. 2 floors or 9 floors) MUST fail BEFORE deleting/modifying DB!
+    let full_seed =
         ChainTowerSeed::from_legal_runs(walk_fixture_roster(), ChainEconomy::default(), 777, 10, 24);
-    let custom_report = Db::clean_reset_file(&db_path, Some(&custom_seed)).expect("custom seed reset");
+    let mut two_floor_seed = full_seed.clone();
+    two_floor_seed.floors.truncate(2);
+    assert!(
+        Db::clean_reset_file(&db_path, Some(&two_floor_seed)).is_err(),
+        "2-floor seed must be rejected before deleting existing DB"
+    );
+    let mut nine_floor_seed = full_seed.clone();
+    nine_floor_seed.floors.truncate(9);
+    assert!(
+        Db::clean_reset_file(&db_path, Some(&nine_floor_seed)).is_err(),
+        "9-floor seed must be rejected before deleting existing DB"
+    );
+    // Existing RestartHero progress must still be intact after rejected seed resets!
+    {
+        let db = Db::open(&db_path).expect("db preserved after rejected seeds");
+        let existing_battle = db.get_chain_battle(&new_battle_id).unwrap();
+        assert!(
+            existing_battle.is_some(),
+            "Previous DB contents must be preserved when clean_reset_file rejects an invalid seed"
+        );
+    }
+
+    // 7. Valid 10-floor custom ChainTowerSeed injection (Slice 8 seeding contract) works cleanly on reset.
+    let custom_report = Db::clean_reset_file(&db_path, Some(&full_seed)).expect("custom seed reset");
     assert_eq!(custom_report.tower_height, 10);
-    assert_eq!(custom_report.seed_source, custom_seed.source);
+    assert_eq!(custom_report.seed_source, full_seed.source);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
