@@ -6,7 +6,9 @@
     "after_death_gap": 0.12,
     "recoil_before_waves": 0.16,
     "compaction": 0.22,
-    "chain_link_step": 0.18
+    "chain_link_step": 0.18,
+    "intro_pause": 0.90,
+    "intro_zoom": 1.34
   },
   "curves": {
     "missile_arch": 0.65,

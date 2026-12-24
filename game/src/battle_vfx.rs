@@ -218,7 +218,7 @@ fn sync_curves(
     let size = window.size();
     let stage = Field::stage_size(size, tuning.open || sandbox.edit);
     let display = Lineup(duel.display_counts(lineup.0, &tuning));
-    let field = Field::new(stage, &display);
+    let field = Field::new(stage, &display).with_zoom(duel.camera_zoom(&tuning));
     let active: Vec<ActiveCurve> = duel.active_curves(&tuning);
 
     if active.is_empty() {

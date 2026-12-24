@@ -47,7 +47,7 @@ impl Default for ChainEconomy {
             prices: [3, 3, 3, 3],
             stack_prices: [2, 2, 2, 2],
             tier_floors: [1, 3, 5, 7],
-            starting_gold: 6,
+            starting_gold: 4,
             base_income: 6,
             max_income: 7,
             base_offers: 4,

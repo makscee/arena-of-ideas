@@ -95,6 +95,14 @@ fn default_chain_link_step() -> f32 {
     0.18
 }
 
+fn default_intro_pause() -> f32 {
+    0.90
+}
+
+fn default_intro_zoom() -> f32 {
+    1.34
+}
+
 fn default_handoff_arch() -> f32 {
     1.25
 }
@@ -122,6 +130,10 @@ pub struct WaveTiming {
     pub compaction: f32,
     #[serde(default = "default_chain_link_step")]
     pub chain_link_step: f32,
+    #[serde(default = "default_intro_pause")]
+    pub intro_pause: f32,
+    #[serde(default = "default_intro_zoom")]
+    pub intro_zoom: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

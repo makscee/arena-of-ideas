@@ -177,19 +177,19 @@ async function run() {
     await page.waitForFunction(() => window.arenaInspect?.state()?.chains?.in_shop === true, undefined, { timeout: 15000 });
     await settle(page);
 
-    // Floor 1 is climb-only (no Boss Battle button), opening economy is 6g with 4 offers.
+    // Floor 1 is climb-only (no Boss Battle button), opening economy is 4g with 4 offers.
     const f1State = await page.evaluate(() => arenaInspect.state().chains);
     assert.equal(f1State.floor, 1);
     assert.equal(f1State.has_boss, false);
-    assert.equal(f1State.gold, 6, `Expected 6g opening gold, got ${f1State.gold}`);
+    assert.equal(f1State.gold, 4, `Expected 4g opening gold, got ${f1State.gold}`);
     assert.equal(f1State.offers.length, 4, `Expected 4 opening offers, got ${f1State.offers.length}`);
     assert.equal((await buttons(page, 'Boss Battle')).length, 0, 'Floor 1 must not show Boss Battle');
     await shot(page, '02-desktop-chains-shop.png');
 
-    // Buy a unit -> gold drops 6 -> 3, team len == 1.
+    // Buy a unit -> gold drops 4 -> 1, team len == 1.
     await press(page, 'Buy 3g');
     await page.waitForFunction(
-      () => arenaInspect.state().chains.gold === 3 && arenaInspect.state().chains.team.length === 1,
+      () => arenaInspect.state().chains.gold === 1 && arenaInspect.state().chains.team.length === 1,
       undefined, { timeout: 10000 }
     );
     await settle(page);
@@ -372,10 +372,10 @@ async function run() {
     await phonePage.setViewportSize({ width: 320, height: 660 });
     await settle(phonePage);
     await press(phonePage, 'Buy 3g', { touch: true });
-    await phonePage.waitForFunction(() => arenaInspect.state().chains.team.length === 1, undefined, { timeout: 10000 });
-    await settle(phonePage);
-    await press(phonePage, 'Buy 3g', { touch: true });
-    await phonePage.waitForFunction(() => arenaInspect.state().chains.team.length === 2, undefined, { timeout: 10000 });
+    await phonePage.waitForFunction(
+      () => arenaInspect.state().chains.team.length === 1 && arenaInspect.state().chains.gold === 1,
+      undefined, { timeout: 10000 }
+    );
     await settle(phonePage);
     await press(phonePage, 'Start Battle', { touch: true });
     await phonePage.waitForFunction(

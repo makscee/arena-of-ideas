@@ -565,7 +565,80 @@ impl Duel {
         self.settled = self.rounds.is_empty();
         self.wait = 0.0;
         self.paused = false;
-        Some(Cue::Windup)
+        (self.config.wave.intro_pause <= 0.001).then_some(Cue::Windup)
+    }
+
+    pub fn is_chains_battle(&self) -> bool {
+        self.chain_battle.is_some()
+    }
+
+    /// Deterministic battle-start camera zoom factor (starts zoomed in on center and eases
+    /// smoothly back to `1.0` over `config.wave.intro_pause`).
+    pub fn camera_zoom(&self, tuning: &StrikeTuning) -> f32 {
+        if self.timeline.is_none() || self.chain_battle.is_none() {
+            return 1.0;
+        }
+        let intro = self.config.wave.intro_pause;
+        let start_zoom = self.config.wave.intro_zoom.clamp(1.0, 2.0);
+        if intro <= 0.001 || start_zoom <= 1.001 {
+            return 1.0;
+        }
+        let (now, _) = self.position(tuning);
+        let u = (now / intro).clamp(0.0, 1.0);
+        let eased = Ease::CubicOut.sample(u);
+        1.0 + (start_zoom - 1.0) * (1.0 - eased)
+    }
+
+    pub fn chain_unit_at(&self, slot: Slot) -> Option<&arena::chains::ChainUnit> {
+        let (teams, _) = self.chain_battle.as_ref()?;
+        teams.get(slot.0)?.get(slot.1)
+    }
+
+    pub fn chain_unit_tier_at(&self, slot: Slot) -> Option<u8> {
+        self.chain_unit_at(slot).map(|u| u.tier)
+    }
+
+    pub fn chain_summon_at(
+        &self,
+        slot: Slot,
+    ) -> Option<&arena::chains::combat::ChainSummonRecord> {
+        let (_, log) = self.chain_battle.as_ref()?;
+        for r in &log.rounds {
+            for w in &r.waves {
+                if let Some(sum) = w.summons.iter().find(|s| s.slot == slot) {
+                    return Some(sum);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn chain_side_upgrades(
+        &self,
+        side: usize,
+        tuning: &StrikeTuning,
+    ) -> Vec<(String, arena::chains::TeamUpgrade)> {
+        let Some((teams, _)) = self.chain_battle.as_ref() else {
+            return Vec::new();
+        };
+        let tl_opt = self.effective_timeline(tuning);
+        let board = tl_opt.as_ref().map(|tl| {
+            let t = self.effective_time(tuning, tl);
+            tl.board_at(t)
+        });
+        let mut out = Vec::new();
+        for (idx, u) in teams[side].iter().enumerate() {
+            let alive = board
+                .as_ref()
+                .and_then(|b| b[side].get(idx))
+                .is_none_or(|st| st.stats().health > 0);
+            if alive {
+                for up in &u.upgrades {
+                    out.push((u.display_name(), up.clone()));
+                }
+            }
+        }
+        out
     }
 
     /// Load a canonical Ability Chains showcase preset by slug for headless/filmstrip inspection.
@@ -600,7 +673,7 @@ impl Duel {
             self.settled = self.rounds.is_empty();
             self.wait = 0.0;
             self.paused = false;
-            return Some(Cue::Windup);
+            return (self.config.wave.intro_pause <= 0.001).then_some(Cue::Windup);
         }
         self.prepare(counts, tuning);
         self.paused = false;

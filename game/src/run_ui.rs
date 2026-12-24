@@ -84,16 +84,35 @@ const GHOST: lab::Visual = lab::Visual {
     pwr: 0,
     rarity: 0,
 };
+const TREANT: lab::Visual = lab::Visual {
+    name: "Treant",
+    house: "Druids",
+    source: include_str!("../assets/visuals/treant.expr"),
+    srgb: [0x58, 0xD4, 0x9C],
+    hp: 1,
+    pwr: 1,
+    rarity: 0,
+};
+const SKELETON: lab::Visual = lab::Visual {
+    name: "Skeleton",
+    house: "Death Knights",
+    source: include_str!("../assets/visuals/skeleton.expr"),
+    srgb: [0x88, 0xD6, 0x4E],
+    hp: 4,
+    pwr: 1,
+    rarity: 0,
+};
 const FONT_MERRI_BYTES: &[u8] = include_bytes!("../assets/fonts/Merriweather_24pt-Medium.ttf");
 const FONT_TYPE_BYTES: &[u8] = include_bytes!("../assets/fonts/SometypeMono-Regular.ttf");
 const FONT_TYPE_BOLD_BYTES: &[u8] = include_bytes!("../assets/fonts/SometypeMono-Bold.ttf");
 const FONT_SYMBOLS_BYTES: &[u8] = include_bytes!("../../assets/fonts/DejaVuSans-Bold.ttf");
 
 pub fn visual_index_opt(name: &str) -> Option<usize> {
-    if name == "Ghost" {
-        Some(lab::VISUALS.len())
-    } else {
-        lab::visual_index(name)
+    match name {
+        "Ghost" => Some(lab::VISUALS.len()),
+        "Treant" => Some(lab::VISUALS.len() + 1),
+        "Skeleton" => Some(lab::VISUALS.len() + 2),
+        _ => lab::visual_index(name),
     }
 }
 
@@ -101,8 +120,13 @@ pub fn visual_index(name: &str) -> usize {
     visual_index_opt(name).expect("hero visual in catalog")
 }
 pub fn visual(i: usize) -> lab::Visual {
-    if i == lab::VISUALS.len() {
+    let base = lab::VISUALS.len();
+    if i == base {
         GHOST
+    } else if i == base + 1 {
+        TREANT
+    } else if i == base + 2 {
+        SKELETON
     } else {
         lab::VISUALS[i]
     }

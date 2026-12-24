@@ -739,17 +739,13 @@ fn shop_economy_buying_selling_freezing_rerolling_reordering_and_tuning_variable
     let roster = synthetic_40_roster();
     let econ = ChainEconomy::default();
 
-    // 1. No free rerolls even on floor 1 opening; income & offer count curves across floors 1..=10.
+    // 1. No free rerolls even on floor 1 opening; starting gold = 4g (buy 1 unit + optional 1g reroll/save).
     let mut shop = ChainShop::new(101, econ, &roster);
     assert_eq!(shop.floor, 1);
-    assert_eq!(shop.gold, 6);
+    assert_eq!(shop.gold, 4);
     assert_eq!(shop.offers.len(), 4);
     assert_eq!(shop.reroll_price(), 1);
     assert!(shop.can_reroll(&roster));
-    assert!(shop.reroll(&roster));
-    assert_eq!(shop.gold, 5);
-    assert!(shop.reroll(&roster));
-    assert_eq!(shop.gold, 4);
     assert!(shop.reroll(&roster));
     assert_eq!(shop.gold, 3);
     // At 3g with empty team, cannot reroll below min_recruit_price (3g).
