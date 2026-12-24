@@ -73,10 +73,11 @@ async function run() {
   // Seed garbage bytes at dbPath first to verify clean-reset wipes and replaces it cleanly.
   fs.writeFileSync(dbPath, 'dirty-pre-release-placeholder');
 
-  // 1. Rehearse explicit one-time clean reset script against disposable temp DB.
+  // 1. Rehearse explicit one-time clean reset script against disposable temp DB with validated 10-floor seed.
+  const seedPath = path.join(repoRoot, 'game/assets/data/chains_seed_tower_10.json');
   const resetOut = execFileSync(
     path.join(repoRoot, 'scripts/clean-reset-arena-db.sh'),
-    ['--local', dbPath, '--yes-wipe-arena-db', '--server-bin', serverBin],
+    ['--local', dbPath, '--yes-wipe-arena-db', '--server-bin', serverBin, '--seed', seedPath],
     { encoding: 'utf8' }
   );
   assert.ok(resetOut.includes('"towerHeight": 10'), `Expected 10-floor reset report: ${resetOut}`);
@@ -176,17 +177,19 @@ async function run() {
     await page.waitForFunction(() => window.arenaInspect?.state()?.chains?.in_shop === true, undefined, { timeout: 15000 });
     await settle(page);
 
-    // Floor 1 is climb-only (no Boss Battle button).
+    // Floor 1 is climb-only (no Boss Battle button), opening economy is 6g with 4 offers.
     const f1State = await page.evaluate(() => arenaInspect.state().chains);
     assert.equal(f1State.floor, 1);
     assert.equal(f1State.has_boss, false);
+    assert.equal(f1State.gold, 6, `Expected 6g opening gold, got ${f1State.gold}`);
+    assert.equal(f1State.offers.length, 4, `Expected 4 opening offers, got ${f1State.offers.length}`);
     assert.equal((await buttons(page, 'Boss Battle')).length, 0, 'Floor 1 must not show Boss Battle');
     await shot(page, '02-desktop-chains-shop.png');
 
-    // Buy a unit -> gold drops 5 -> 2, team len == 1.
+    // Buy a unit -> gold drops 6 -> 3, team len == 1.
     await press(page, 'Buy 3g');
     await page.waitForFunction(
-      () => arenaInspect.state().chains.gold === 2 && arenaInspect.state().chains.team.length === 1,
+      () => arenaInspect.state().chains.gold === 3 && arenaInspect.state().chains.team.length === 1,
       undefined, { timeout: 10000 }
     );
     await settle(page);
@@ -201,10 +204,14 @@ async function run() {
 
     // Start Floor 1 Battle -> faces non-Ghost team -> finishes -> settle to Floor 2!
     await press(page, 'Start Battle');
-    await page.waitForFunction(() => arenaInspect.state().chains.in_shop === false, undefined, { timeout: 10000 });
+    await page.waitForFunction(
+      () => arenaInspect.state().chains.in_shop === false && Boolean(arenaInspect.state().chains.pending_battle_id),
+      undefined, { timeout: 10000 }
+    );
+    await page.evaluate(() => arenaInspect.seekFraction(1));
     await page.waitForFunction(
       () => (arenaInspect.runControls() || []).some(([t]) => t === 'Finish'),
-      undefined, { timeout: 25000 }
+      undefined, { timeout: 15000 }
     );
     await settle(page);
     const battleId = await page.evaluate(() => arenaInspect.state().chains.pending_battle_id);
@@ -217,6 +224,19 @@ async function run() {
     );
     await settle(page);
     assert.equal(await page.evaluate(() => arenaInspect.state().chains.has_boss), false, 'Floor 2 must still be climb-only');
+
+    // Explicit Copy Link button alongside Replay Last Fight copies /b/<battleId> and shows toast.
+    await page.evaluate(() => {
+      window.__copiedReplayUrl = null;
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async text => { window.__copiedReplayUrl = text; } },
+      });
+    });
+    await press(page, 'Copy Link');
+    await page.waitForFunction(() => Boolean(window.__copiedReplayUrl), undefined, { timeout: 5000 });
+    const copiedUrl = await page.evaluate(() => window.__copiedReplayUrl);
+    assert.equal(copiedUrl, `${origin}/b/${battleId}`, `Copy Link copied wrong URL: ${copiedUrl}`);
 
     // 3. ACTUAL SERVER RESTART against the same disposable SQLite DB -> verify all progress persists!
     await stopServer(proc.srv);
@@ -241,10 +261,14 @@ async function run() {
     // 3b. Climb Floor 2 -> reach Floor 3 -> Boss Battle becomes eligible -> finish Boss Battle
     // -> finished-run screen renders with New Run button -> start a fresh Floor 1 run without reloading!
     await press(page, 'Start Battle');
-    await page.waitForFunction(() => arenaInspect.state().chains.in_shop === false, undefined, { timeout: 10000 });
+    await page.waitForFunction(
+      () => arenaInspect.state().chains.in_shop === false && Boolean(arenaInspect.state().chains.pending_battle_id),
+      undefined, { timeout: 10000 }
+    );
+    await page.evaluate(() => arenaInspect.seekFraction(1));
     await page.waitForFunction(
       () => (arenaInspect.runControls() || []).some(([t]) => t === 'Finish'),
-      undefined, { timeout: 25000 }
+      undefined, { timeout: 15000 }
     );
     await settle(page);
     await press(page, 'Finish');
@@ -257,10 +281,14 @@ async function run() {
     assert.ok((await buttons(page, 'Boss Battle')).length >= 1, 'Boss Battle button must appear on Floor 3');
 
     await press(page, 'Boss Battle');
-    await page.waitForFunction(() => arenaInspect.state().chains.in_shop === false, undefined, { timeout: 10000 });
+    await page.waitForFunction(
+      () => arenaInspect.state().chains.in_shop === false && Boolean(arenaInspect.state().chains.pending_battle_id),
+      undefined, { timeout: 10000 }
+    );
+    await page.evaluate(() => arenaInspect.seekFraction(1));
     await page.waitForFunction(
       () => (arenaInspect.runControls() || []).some(([t]) => t === 'Finish'),
-      undefined, { timeout: 25000 }
+      undefined, { timeout: 15000 }
     );
     await settle(page);
     await press(page, 'Finish');
@@ -320,6 +348,62 @@ async function run() {
     const tgHref = await phonePage.getAttribute('#acct-tg-link', 'href');
     assert.ok(tgHref.startsWith('https://t.me/arenaofideas_bot?start='), `Unexpected TG deep link: ${tgHref}`);
     await shot(phonePage, '05-phone-account-tg.png');
+
+    // 5b. Narrow phone (320x660) battle HUD regression (sol-loop S1):
+    // Opening the Causal Chain Log must never cover wrapped Copy Link or Finish buttons.
+    await phonePage.tap('#acct-close-btn');
+    await phonePage.waitForFunction(() => document.getElementById('account-overlay').classList.contains('hidden'), undefined, { timeout: 5000 });
+    await phonePage.setViewportSize({ width: 320, height: 660 });
+    await settle(phonePage);
+    await press(phonePage, 'Buy 3g', { touch: true });
+    await phonePage.waitForFunction(() => arenaInspect.state().chains.team.length === 1, undefined, { timeout: 10000 });
+    await settle(phonePage);
+    await press(phonePage, 'Buy 3g', { touch: true });
+    await phonePage.waitForFunction(() => arenaInspect.state().chains.team.length === 2, undefined, { timeout: 10000 });
+    await settle(phonePage);
+    await press(phonePage, 'Start Battle', { touch: true });
+    await phonePage.waitForFunction(
+      () => arenaInspect.state().chains.in_shop === false && Boolean(arenaInspect.state().chains.pending_battle_id),
+      undefined, { timeout: 10000 }
+    );
+    await phonePage.evaluate(() => arenaInspect.seekFraction(1));
+    await phonePage.waitForFunction(
+      () => (arenaInspect.runControls() || []).some(([t]) => t === 'Finish'),
+      undefined, { timeout: 15000 }
+    );
+    await settle(phonePage);
+    const phoneBattleId = await phonePage.evaluate(() => arenaInspect.state().chains.pending_battle_id);
+    if ((await buttons(phonePage, 'Log (')).length > 0) {
+      await press(phonePage, 'Log (', { touch: true });
+      await phonePage.waitForFunction(
+        () => (arenaInspect.runControls() || []).some(([t]) => t.startsWith('Hide Log (')),
+        undefined, { timeout: 5000 }
+      );
+      await settle(phonePage);
+    }
+    await shot(phonePage, '06-phone-320-battle-log-open.png');
+    await phonePage.evaluate(() => {
+      window.__phoneCopiedUrl = null;
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async text => { window.__phoneCopiedUrl = text; } },
+      });
+    });
+    await press(phonePage, 'Copy Link', { touch: true });
+    await phonePage.waitForFunction(() => Boolean(window.__phoneCopiedUrl), undefined, { timeout: 5000 });
+    assert.equal(await phonePage.evaluate(() => window.__phoneCopiedUrl), `${origin}/b/${phoneBattleId}`);
+    await press(phonePage, 'Finish', { touch: true });
+    await phonePage.waitForFunction(
+      () => arenaInspect.state().chains.in_shop === true && arenaInspect.state().chains.floor === 2,
+      undefined, { timeout: 10000 }
+    );
+    await settle(phonePage);
+    await shot(phonePage, '07-phone-320-after-battle.png');
+
+    // Capture 390x844 Floor 2 (5-button bar with Copy Link) for S2 visual verification.
+    await phonePage.setViewportSize({ width: 390, height: 844 });
+    await settle(phonePage);
+    await shot(phonePage, '08-phone-390-floor2-five-btns.png');
 
     await phoneCtx.close();
     await ctx.close();

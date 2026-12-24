@@ -222,7 +222,31 @@ async function run() {
     );
     await shot(page, '05-walk-battle-causality.png');
 
-    // 5. Reach next shop (Floor 2)
+    // 4b. Deterministic 320x660 battle HUD regression (sol-loop S1/S5):
+    // With the 3-event Causal Chain Log open on narrow phone, Copy Link and Finish must both remain clickable.
+    await page.setViewportSize({ width: 320, height: 660 });
+    await settle(page);
+    if ((await buttons(page, 'Hide Log (3)')).length === 0) {
+      await press(page, 'Log (3)');
+    }
+    await page.waitForFunction(
+      () => (window.arenaInspect?.runControls() || []).some(([t]) => t === 'Hide Log (3)'),
+      undefined,
+      { timeout: 5000 }
+    );
+    await settle(page);
+    await page.evaluate(() => {
+      window.__walkCopiedUrl = null;
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async text => { window.__walkCopiedUrl = text; } },
+      });
+    });
+    await press(page, 'Copy Link');
+    await page.waitForFunction(() => Boolean(window.__walkCopiedUrl), undefined, { timeout: 5000 });
+    assert.equal(await page.evaluate(() => window.__walkCopiedUrl), `${origin}/b/${battleId}`);
+
+    // 5. Reach next shop (Floor 2) by clicking Finish while the 320x660 log is open
     await press(page, 'Finish');
     await page.waitForFunction(
       () => window.arenaInspect?.state()?.chains?.in_shop === true &&
@@ -230,6 +254,7 @@ async function run() {
       undefined,
       { timeout: 10000 }
     );
+    await page.setViewportSize({ width: 1280, height: 800 });
     await settle(page);
     const floor2Shop = await page.evaluate(() => arenaInspect.state().chains);
     assert.equal(floor2Shop.floor, 2);

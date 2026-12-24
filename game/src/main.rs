@@ -684,6 +684,7 @@ fn setup(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn input(
     mut duel: ResMut<Duel>,
     tuning: Res<StrikeTuning>,

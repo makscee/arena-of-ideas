@@ -43,7 +43,7 @@ fn normal_shop_freeze_income_family_and_tiers() {
     s.reorder(0, 1);
     s.sell(0);
     assert_eq!(s.gold, 4);
-    for f in 3..=12 {
+    for f in 3u8..=12 {
         let before = s.gold;
         s.advance();
         assert_eq!(
@@ -65,7 +65,7 @@ fn normal_shop_freeze_income_family_and_tiers() {
         );
         assert_eq!(
             s.eligible(false).map(|(h, _)| h.tier).max(),
-            Some(((f + 1) / 2).min(5))
+            Some(f.div_ceil(2).min(5))
         );
     }
 }

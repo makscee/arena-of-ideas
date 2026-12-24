@@ -36,6 +36,7 @@ pub struct ChainsBattleHudMeta<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChainsBattleHudAction {
     None,
+    CopyLink,
     ExitReplay,
     Finish,
 }
@@ -153,7 +154,7 @@ pub fn render(
     let trace_len = duel.causal_trace.len();
 
     // 1. Compact top bar: matchup header + playback/step controls + Finish / Back to Shop
-    egui::Area::new(Id::new("chains_battle_topbar"))
+    let topbar_bottom = egui::Area::new(Id::new("chains_battle_topbar"))
         .order(Order::Foreground)
         .fixed_pos(pos2(8.0, 8.0))
         .show(ctx, |ui| {
@@ -234,6 +235,9 @@ pub fn render(
                             }
                         }
                         if let Some(ref m) = meta {
+                            if hud_btn(ui, "Copy Link", BG_PANEL, GOLD, compact).clicked() {
+                                action = ChainsBattleHudAction::CopyLink;
+                            }
                             if m.is_replay {
                                 if hud_btn(
                                     ui,
@@ -262,7 +266,10 @@ pub fn render(
                         }
                     });
                 });
-        });
+        })
+        .response
+        .rect
+        .bottom();
 
     // 2. Time-synced clickable Causal Chain Log (tucked cleanly above bottom seekbar,
     //    default-collapsed on phone so it never covers stacked units unless opened).
@@ -271,10 +278,10 @@ pub fn render(
         let panel_w = (screen.width() - 20.0).min(if compact { 366.0 } else { 760.0 });
         let max_scroll_h = if compact { 82.0 } else { 74.0 };
         let y_pos = if compact {
-            // On phone, open just below the top bar so bottom units + seekbar stay clear.
-            76.0
+            // On phone, open below the measured top bar so wrapped controls stay clickable.
+            topbar_bottom + 6.0
         } else {
-            (screen.height() - max_scroll_h - 86.0).max(56.0)
+            (screen.height() - max_scroll_h - 86.0).max(topbar_bottom + 6.0)
         };
         let mut seek_target: Option<f32> = None;
         let event_times = duel.causal_event_times(tuning);
