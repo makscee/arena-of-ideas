@@ -1378,13 +1378,16 @@ fn deploy_script_never_runs_background_db_reset() {
         "deploy script must validate plist before bootstrap"
     );
 
-    // S5 regression: clean-reset-arena-db.sh --local must refuse mixed-case and symlinked live DB paths.
+    // S5/S9 regression: clean-reset-arena-db.sh --local must refuse mixed-case live DB paths;
+    // pass --server-bin /usr/bin/false so a guard regression can never touch production data.
     let reset_script = manifest_dir.join("../../scripts/clean-reset-arena-db.sh");
     let mixed = std::process::Command::new(&reset_script)
         .args([
             "--local",
             "/Users/Admin/Arena-Online/Data/Arena.db",
             "--yes-wipe-arena-db",
+            "--server-bin",
+            "/usr/bin/false",
         ])
         .output()
         .expect("run clean-reset-arena-db.sh mixed-case check");
