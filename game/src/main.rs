@@ -326,7 +326,12 @@ fn sync_shader(
                 .map(|h| hero_battle_visuals(&mut shaders, h))
                 .unwrap_or_default();
             material.hero = visuals.first().copied();
-            let ring = if let Some(hero) = hero {
+            let ring = if duel.is_chains_battle() {
+                slot_idx
+                    .and_then(|i| duel.chain_unit_tier_at(Slot(body.side, i)))
+                    .map(unit_visual::tier_linear)
+                    .unwrap_or(common_ring)
+            } else if let Some(hero) = hero {
                 unit_visual::fused_tier(&hero)
                     .map(unit_visual::tier_linear)
                     .unwrap_or(common_ring)
@@ -764,6 +769,7 @@ fn draw(
             Field::stage_size(size, tuning.open || sandbox.edit),
             &display,
         )
+        .with_zoom(duel.camera_zoom(&tuning))
     } else if size.x >= lab::WIDE {
         Field::lab(Vec2::new(size.x - lab::PANEL, size.y))
     } else {

@@ -565,6 +565,25 @@ pub fn compile_chain_timeline(
     ];
 
     let mut cursor = 0.0_f32;
+    let intro_pause = cfg.wave.intro_pause.max(0.0);
+    if intro_pause > 0.001 && !log.rounds.is_empty() {
+        boards.push(BoardTransition {
+            t: 0.0,
+            round: 0,
+            wave: None,
+            board: initial_board.clone(),
+        });
+        push_beat(
+            &mut beats,
+            0,
+            BeatKind::Interval,
+            "Battle Start".to_owned(),
+            0.0,
+            intro_pause,
+            0.0,
+        );
+        cursor = intro_pause;
+    }
 
     for (r_idx, round) in log.rounds.iter().enumerate() {
         let before_board = snapshot_to_board(&round.before);

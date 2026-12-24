@@ -90,24 +90,22 @@ impl AbilityColor {
     /// Concise human-readable continuation rule for fusion previews and tooltips.
     pub const fn continuation_summary(self) -> &'static str {
         match self {
-            Self::MagicMissile => "on hit (even lethal or shielded) -> next link hits that target",
-            Self::Ricochet => "on each 1-dmg hit -> next link fires on each struck target",
+            Self::MagicMissile => "on hit -> next link follows the struck target",
+            Self::Ricochet => "on each hit -> next link follows every struck target",
             Self::Plague => {
-                "delayed -> when marked enemy dies, raised Skeleton's strike carries next link"
+                "delayed -> when the raised Skeleton strikes, it carries the next link"
             }
             Self::Shield => {
-                "delayed -> when Shield absorbs damage, bearer + attacker carry next link"
+                "delayed -> when damage is absorbed, bearer and attacker carry the next link"
             }
-            Self::Betray => "on each forced neighbor hit -> next link follows each struck neighbor",
-            Self::Swap => "on each actual exchange -> next link follows the displaced pair",
+            Self::Betray => "on each forced hit -> next link follows each struck neighbor",
+            Self::Swap => "on each swap -> next link follows the swapped pair",
             Self::Feast => {
-                "delayed -> when an ally strikes prey and steals HP, that ally takes over"
+                "delayed -> when an ally steals HP from prey, that ally carries the next link"
             }
-            Self::Summon => "on summon arrival -> summoned 1/X creature takes over as carrier",
-            Self::BoneCannon => {
-                "sacrifices friendly carrier -> fires shards (each hit continues; Rebirth can catch sacrifice)"
-            }
-            Self::Rebirth => "on actual return at X HP (once) -> returned unit carries next link",
+            Self::Summon => "on arrival -> the summoned Treant carries the next link",
+            Self::BoneCannon => "sacrifices carrier -> fires shards; next link follows each hit",
+            Self::Rebirth => "on return -> the revived unit carries the next link",
         }
     }
 }

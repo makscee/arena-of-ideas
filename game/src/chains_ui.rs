@@ -16,7 +16,7 @@ use crate::{
     playback::{Duel, StrikeTuning},
     run_ui::{
         clear_controls, font_bold, font_merri, font_type, hero_color, paint_dashed_rect,
-        paint_drag_arrow, paint_orb, tint_color, track_control, visual_index_opt,
+        paint_orb, tint_color, track_control, visual_index_opt,
     },
     tag::{self, TagSpec},
     unit_visual::{mix_color, tier_color32, tier_roman, tier_text_color, with_alpha},
@@ -28,11 +28,13 @@ use arena::{
         shop::{ChainShop, ChainShopAction},
         tower::{ChainBattleRecord, ChainFight, FLOOR_BOSS_MIN},
     },
+    tier_one::Slot,
 };
 use bevy::prelude::{Resource, Vec2};
 use bevy_egui::egui::{
-    self, Align2, Color32, CornerRadius, CursorIcon, FontId, Id, LayerId, Order, Pos2, Rect,
-    RichText, ScrollArea, Sense, Stroke, StrokeKind, TextFormat, Ui, pos2, text::LayoutJob, vec2,
+    self, Align2, Color32, CornerRadius, CursorIcon, FontId, Id, Order, Pos2, Rect,
+    RichText, ScrollArea, Sense, Stroke, StrokeKind, TextFormat, Ui, pos2,
+    scroll_area::ScrollBarVisibility, text::LayoutJob, vec2,
 };
 use std::{collections::HashMap, time::Duration};
 
@@ -62,6 +64,8 @@ const GOLD_CROWN: Color32 = Color32::from_rgb(0xFF, 0xC0, 0x46);
 const GOOD: Color32 = Color32::from_rgb(0x88, 0xD6, 0x4E);
 const DANGER: Color32 = Color32::from_rgb(0xFF, 0x69, 0x78);
 const AMBER: Color32 = Color32::from_rgb(0xF7, 0xCA, 0x55);
+const TARGET_SKY: Color32 = Color32::from_rgb(0x8A, 0xD6, 0xFF);
+const NUM_WHITE: Color32 = Color32::from_rgb(0xFF, 0xF4, 0xDA);
 const RESERVE_BORDER: Color32 = Color32::from_rgb(0xA7, 0x25, 0x25);
 const RESERVE_TEXT: Color32 = Color32::from_rgb(0xFF, 0x88, 0x88);
 
@@ -111,6 +115,7 @@ enum PickMode {
 #[derive(Clone, Copy)]
 struct DragState {
     from: usize,
+    hover_to: usize,
     origin: Pos2,
     active: bool,
 }
@@ -179,81 +184,250 @@ fn rgb32(rgb: [u8; 3]) -> Color32 {
     Color32::from_rgb(rgb[0], rgb[1], rgb[2])
 }
 
-/// Concise 1-line standalone action for every Ability Chains ability (clear at a glance on cards).
+/// Concise 1-line standalone action for every Ability Chains ability (human-readable, no cross-ability mentions).
 pub(crate) fn ability_action_short(ability: AbilityColor, level: u16) -> String {
     match ability {
-        AbilityColor::MagicMissile => format!("Deal {level} dmg (1 hit)"),
-        AbilityColor::Ricochet => format!("{level}× 1-dmg hits"),
-        AbilityColor::Plague => format!("{level}/turn; death → 1/4 Skeleton"),
-        AbilityColor::Shield => format!("Absorb up to {level} dmg"),
+        AbilityColor::MagicMissile => format!("Deal {level} damage"),
+        AbilityColor::Ricochet => format!("{level} bouncing 1-dmg hits"),
+        AbilityColor::Plague => format!("{level} dmg/turn · raises 1/4 Skeleton"),
+        AbilityColor::Shield => format!("Block up to {level} damage"),
         AbilityColor::Betray => {
             if level <= 1 {
-                "Enemy strikes its neighbors".into()
+                "Target strikes its neighbors".into()
             } else {
-                format!("Enemy strikes neighbors ({level}×)")
+                format!("Target strikes neighbors {level}×")
             }
         }
-        AbilityColor::Swap => format!("Displace target {level} slot{}", if level == 1 { "" } else { "s" }),
+        AbilityColor::Swap => format!(
+            "Push back {level} slot{}",
+            if level == 1 { "" } else { "s" }
+        ),
         AbilityColor::Feast => format!("Next ally hit steals {level} HP"),
-        AbilityColor::Summon => format!("Summon 1/{level} at front"),
-        AbilityColor::BoneCannon => format!("Sacrifice carrier; {level} dmg/HP"),
-        AbilityColor::Rebirth => format!("Return once at {level} HP"),
+        AbilityColor::Summon => format!("Summon a 1/{level} Treant"),
+        AbilityColor::BoneCannon => format!("Sacrifice unit · {level} dmg per HP"),
+        AbilityColor::Rebirth => format!("Return once with {level} HP"),
     }
 }
 
-/// Concrete handoff summary explaining HOW control passes to the next link in a chain.
+/// Concise chain flow note for fused chains & fusion previews (never references other abilities).
 pub(crate) fn ability_handoff_short(ability: AbilityColor) -> &'static str {
     match ability {
-        AbilityColor::MagicMissile => "On landed hit (even lethal or shielded) → passes target",
-        AbilityColor::Ricochet => "On each 1-dmg hit → continues on every struck target",
-        AbilityColor::Plague => "Delayed → waits for marked death & raised Skeleton's strike",
-        AbilityColor::Shield => "Delayed → fires when Shield absorbs dmg (bearer + attacker)",
-        AbilityColor::Betray => "On each forced neighbor hit → passes struck neighbor",
-        AbilityColor::Swap => "On each actual swap → passes displaced pair",
-        AbilityColor::Feast => "Delayed → waits for ally strike on prey (ally takes over)",
-        AbilityColor::Summon => "On summon arrival → summoned 1/X becomes carrier",
-        AbilityColor::BoneCannon => "On sacrifice / each shard hit → Rebirth catches sacrifice; others follow hits",
-        AbilityColor::Rebirth => "On actual return (once) → returned unit carries next link",
+        AbilityColor::MagicMissile => "On hit → continues on that target",
+        AbilityColor::Ricochet => "On each hit → continues on each target",
+        AbilityColor::Plague => "When Skeleton strikes → it casts next link",
+        AbilityColor::Shield => "When damage is blocked → next link fires",
+        AbilityColor::Betray => "On each neighbor hit → continues on them",
+        AbilityColor::Swap => "On swap → continues on swapped units",
+        AbilityColor::Feast => "When an ally steals HP → it casts next link",
+        AbilityColor::Summon => "The summoned Treant carries the next link",
+        AbilityColor::BoneCannon => "Continues on each shard hit",
+        AbilityColor::Rebirth => "The revived unit carries the next link",
     }
 }
 
-/// Human-readable casting condition (`Trigger → Target`) using crisp Unicode arrow via DejaVuSans-Bold.
-pub(crate) fn condition_display(cond: CastingCondition) -> String {
-    format!("{} → {}", cond.trigger.name(), cond.target.name())
-}
-
-/// Concise explanation of when a bound casting condition fires and whom it selects.
-pub(crate) fn condition_explain(cond: CastingCondition) -> String {
-    let when = match cond.trigger {
-        ConditionTrigger::AfterStrike => "After surviving its front strike",
-        ConditionTrigger::Death => "When this unit dies",
+/// Human-readable casting condition parts: `(trigger_clause, optional_target_phrase)`.
+/// Omits redundant `Self` targets (e.g. `Death + Self` reads simply `"On death"`).
+fn condition_human_parts(cond: CastingCondition) -> (&'static str, Option<&'static str>) {
+    let trig = match cond.trigger {
+        ConditionTrigger::AfterStrike => match cond.target {
+            ConditionTarget::SelfUnit => "After surviving a strike",
+            ConditionTarget::Opponent => return ("After striking", Some("opponent")),
+            _ => "After strike",
+        },
+        ConditionTrigger::Death => "On death",
         ConditionTrigger::AllyDeath => "When an ally dies",
         ConditionTrigger::EnemyDeath => "When an enemy dies",
         ConditionTrigger::AllySummon => "When an ally is summoned",
         ConditionTrigger::EnemySummon => "When an enemy is summoned",
-        ConditionTrigger::DamageReceived => "When this unit takes damage",
-        ConditionTrigger::DamageDealt => "When this unit deals damage",
+        ConditionTrigger::DamageReceived => "When damaged",
+        ConditionTrigger::DamageDealt => "When dealing damage",
     };
-    let who = match cond.target {
-        ConditionTarget::SelfUnit => "targets itself",
-        ConditionTarget::Opponent => "targets the struck opponent",
-        ConditionTarget::Killer => "targets the killer",
-        ConditionTarget::FallenAlly => "targets the fallen ally",
-        ConditionTarget::FallenEnemy => "targets the fallen enemy",
-        ConditionTarget::FrontAlly => "targets the front living ally",
-        ConditionTarget::FrontEnemy => "targets the front living enemy",
-        ConditionTarget::LastAlly => "targets the back living ally",
-        ConditionTarget::LastEnemy => "targets the back living enemy",
-        ConditionTarget::RandomEnemy => "targets a random living enemy",
-        ConditionTarget::RandomAlly => "targets a random living ally",
-        ConditionTarget::SummonedUnit => "targets the summoned unit",
-        ConditionTarget::Summoner => "targets the summoner",
-        ConditionTarget::Attacker => "targets the attacker",
-        ConditionTarget::Victim => "targets the damaged target",
-        ConditionTarget::HighestHpEnemy => "targets the highest-HP enemy",
-        ConditionTarget::HighestPowerEnemy => "targets the highest-PWR enemy",
+    let target = match cond.target {
+        ConditionTarget::SelfUnit => None,
+        ConditionTarget::Opponent => Some("opponent"),
+        ConditionTarget::Killer => Some("the killer"),
+        ConditionTarget::FallenAlly => Some("fallen ally"),
+        ConditionTarget::FallenEnemy => Some("fallen enemy"),
+        ConditionTarget::FrontAlly => Some("front ally"),
+        ConditionTarget::FrontEnemy => Some("front enemy"),
+        ConditionTarget::LastAlly => Some("back ally"),
+        ConditionTarget::LastEnemy => Some("back enemy"),
+        ConditionTarget::RandomEnemy => Some("random enemy"),
+        ConditionTarget::RandomAlly => Some("random ally"),
+        ConditionTarget::SummonedUnit => Some("summoned unit"),
+        ConditionTarget::Summoner => Some("the summoner"),
+        ConditionTarget::Attacker => Some("the attacker"),
+        ConditionTarget::Victim => Some("damaged target"),
+        ConditionTarget::HighestHpEnemy => Some("highest-HP enemy"),
+        ConditionTarget::HighestPowerEnemy => Some("strongest enemy"),
     };
-    format!("{when}, {who}.")
+    (trig, target)
+}
+
+/// Plain human-readable casting condition string (used where plain text is needed).
+pub(crate) fn condition_display(cond: CastingCondition) -> String {
+    match condition_human_parts(cond) {
+        (trig, None) => trig.to_owned(),
+        (trig, Some(target)) => format!("{trig} → {target}"),
+    }
+}
+
+/// Color-hierarchical casting condition: warm amber trigger, crisp sky target.
+fn condition_rich_job(cond: CastingCondition, size: f32, wrap_width: f32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = wrap_width;
+    let (trig, target) = condition_human_parts(cond);
+    job.append(trig, 0.0, TextFormat::simple(font_bold(size), AMBER));
+    if let Some(t) = target {
+        job.append(" → ", 0.0, TextFormat::simple(font_type(size), SUB));
+        job.append(t, 0.0, TextFormat::simple(font_bold(size), TARGET_SKY));
+    }
+    job
+}
+
+/// Color-hierarchical ability description: bright text with highlighted numeric values.
+fn ability_action_rich_job(
+    ability: AbilityColor,
+    level: u16,
+    size: f32,
+    wrap_width: f32,
+) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = wrap_width;
+    let num = |j: &mut LayoutJob, s: &str| {
+        j.append(s, 0.0, TextFormat::simple(font_bold(size), NUM_WHITE));
+    };
+    let txt = |j: &mut LayoutJob, s: &str| {
+        j.append(s, 0.0, TextFormat::simple(font_type(size), INK));
+    };
+    let key = |j: &mut LayoutJob, s: &str, col: Color32| {
+        j.append(s, 0.0, TextFormat::simple(font_bold(size), col));
+    };
+    let n = level.to_string();
+    match ability {
+        AbilityColor::MagicMissile => {
+            txt(&mut job, "Deal ");
+            num(&mut job, &n);
+            txt(&mut job, " damage.");
+        }
+        AbilityColor::Ricochet => {
+            txt(&mut job, "Fire ");
+            num(&mut job, &n);
+            txt(&mut job, " bouncing ");
+            num(&mut job, "1");
+            txt(&mut job, "-damage shots.");
+        }
+        AbilityColor::Plague => {
+            txt(&mut job, "Deal ");
+            num(&mut job, &n);
+            txt(&mut job, " damage each turn. On death, raise a ");
+            key(&mut job, "1/4 Skeleton", rgb32(AbilityColor::Plague.srgb()));
+            txt(&mut job, ".");
+        }
+        AbilityColor::Shield => {
+            txt(&mut job, "Block up to ");
+            num(&mut job, &n);
+            txt(&mut job, " incoming damage.");
+        }
+        AbilityColor::Betray => {
+            txt(&mut job, "Force target to strike its neighbors");
+            if level > 1 {
+                txt(&mut job, " ");
+                num(&mut job, &format!("{level}×"));
+            }
+            txt(&mut job, ".");
+        }
+        AbilityColor::Swap => {
+            txt(&mut job, "Push target back ");
+            num(&mut job, &n);
+            txt(&mut job, if level == 1 { " slot." } else { " slots." });
+        }
+        AbilityColor::Feast => {
+            txt(&mut job, "Next ally strike steals ");
+            num(&mut job, &n);
+            txt(&mut job, " HP.");
+        }
+        AbilityColor::Summon => {
+            txt(&mut job, "Summon a ");
+            key(
+                &mut job,
+                &format!("1/{level} Treant"),
+                rgb32(AbilityColor::Summon.srgb()),
+            );
+            txt(&mut job, " at the front.");
+        }
+        AbilityColor::BoneCannon => {
+            txt(&mut job, "Sacrifice this unit to fire ");
+            num(&mut job, &n);
+            txt(&mut job, "-damage shards per HP.");
+        }
+        AbilityColor::Rebirth => {
+            txt(&mut job, "Return once after death with ");
+            num(&mut job, &n);
+            txt(&mut job, " HP.");
+        }
+    }
+    job
+}
+
+/// Token side-card specification shown beside hovered units that summon a token (`Treant`, `Skeleton`).
+#[derive(Clone, Debug)]
+struct TokenCardSpec {
+    name: &'static str,
+    portrait: &'static str,
+    power: u16,
+    health: u16,
+    accent: Color32,
+    summary: &'static str,
+}
+
+fn summon_tokens_for_unit(
+    unit: &ChainUnit,
+    upgrades: &FieldedUpgrades,
+    is_reserve: bool,
+) -> Vec<TokenCardSpec> {
+    let mut out = Vec::new();
+    let len = unit.chain.len();
+    for (idx, link) in unit.chain.iter().enumerate() {
+        let has_next = idx + 1 < len;
+        let bonus = if is_reserve {
+            0
+        } else {
+            upgrades.bonus_for(link.ability)
+        };
+        match link.ability {
+            AbilityColor::Summon => {
+                out.push(TokenCardSpec {
+                    name: "Treant",
+                    portrait: "Treant",
+                    power: 1,
+                    health: link.level.saturating_add(bonus).max(1),
+                    accent: rgb32(AbilityColor::Summon.srgb()),
+                    summary: if has_next {
+                        "Summoned at your front. Carries the rest of this chain."
+                    } else {
+                        "Summoned at the front of your line."
+                    },
+                });
+            }
+            AbilityColor::Plague => {
+                out.push(TokenCardSpec {
+                    name: "Skeleton",
+                    portrait: "Skeleton",
+                    power: 1,
+                    health: 4,
+                    accent: rgb32(AbilityColor::Plague.srgb()),
+                    summary: if has_next {
+                        "Raised on infected death. Its strikes cast the next link."
+                    } else {
+                        "Raised at your front when an infected enemy dies."
+                    },
+                });
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// Exact simulated XP carry preview when feeding a matching single of strength `gain` into a fused unit.
@@ -721,7 +895,7 @@ impl ChainsLayout {
             let visible = if avail_w <= 460.0 { 2.0 } else { 3.0 };
             ((avail_w - gap * (visible - 1.0)) / visible).floor().max(146.0)
         } else {
-            let fit = ((avail_w - gap * offer_count.saturating_sub(1) as f32)
+            let fit = ((avail_w - 2.0 - gap * offer_count.saturating_sub(1) as f32)
                 / offer_count.max(1) as f32)
                 .floor();
             fit.clamp(152.0, 290.0)
@@ -1517,7 +1691,7 @@ impl ChainsSession {
                 self.last_shop_content_h = scroll_out.content_size.y;
             });
 
-        // Desktop team insertion drag with gold arrow
+        // Desktop team live drag-and-drop reorder (shifts neighbors live in place + floating preview)
         if let Some(mut drag) = self.drag {
             let pointer_pos = ctx.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()));
             let down = ctx.input(|i| i.pointer.primary_down());
@@ -1526,35 +1700,79 @@ impl ChainsSession {
                     drag.active = true;
                     self.hover = None;
                 }
-                if drag.active {
-                    let over_slot = team_slot_rects
+                if drag.active && drag.from < shop.team.len() {
+                    // Pick live destination index by nearest occupied team slot center X
+                    // (works smoothly even when dragging slightly above/below or past row edges).
+                    if let Some((nearest, _)) = team_slot_rects
                         .iter()
-                        .find(|(_, rect)| rect.contains(pos))
-                        .copied();
-                    let fg = ctx.layer_painter(LayerId::new(
-                        Order::Foreground,
-                        Id::new("chains_drag_arrow"),
-                    ));
-                    if let Some((_, rect)) = over_slot {
-                        fg.rect_stroke(
-                            rect,
-                            CornerRadius::same(4),
-                            Stroke::new(2.0, GOLD),
-                            StrokeKind::Outside,
-                        );
+                        .filter(|(slot_pos, _)| *slot_pos < shop.team.len())
+                        .min_by(|(_, a), (_, b)| {
+                            (a.center().x - pos.x)
+                                .abs()
+                                .total_cmp(&(b.center().x - pos.x).abs())
+                        })
+                        .copied()
+                    {
+                        drag.hover_to = nearest;
                     }
-                    paint_drag_arrow(&fg, drag.origin, pos);
+
+                    // Floating dragged unit preview centered on cursor
+                    let dragged_u = &shop.team[drag.from];
+                    let ghost_s = (layout.team_port * 0.92).clamp(62.0, 96.0);
+                    let ghost_rect = Rect::from_center_size(pos, vec2(ghost_s + 14.0, ghost_s + 26.0));
+                    let ghost_resp = egui::Area::new(Id::new("chains_drag_ghost"))
+                        .order(Order::Tooltip)
+                        .interactable(false)
+                        .fixed_pos(ghost_rect.min)
+                        .show(ctx, |ui| {
+                            egui::Frame::NONE
+                                .fill(with_alpha(BG_PANEL, 0.94))
+                                .stroke(Stroke::new(1.8, GOLD))
+                                .corner_radius(CornerRadius::same(7))
+                                .inner_margin(6.0)
+                                .show(ui, |ui| {
+                                    ui.set_width(ghost_s + 2.0);
+                                    ui.vertical_centered(|ui| {
+                                        ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+                                        let (tl_txt, tl_ring, tl_ink) = team_top_left_orb(dragged_u);
+                                        paint_chain_portrait(
+                                            ui,
+                                            tiles,
+                                            screen,
+                                            &dragged_u.portraits,
+                                            dragged_u.tier,
+                                            dragged_u.power,
+                                            dragged_u.health,
+                                            &tl_txt,
+                                            tl_ring,
+                                            tl_ink,
+                                            ghost_s,
+                                        );
+                                        let nj = unit_name_job(
+                                            dragged_u,
+                                            font_bold(10.5),
+                                            ghost_s + 2.0,
+                                        );
+                                        ui.add(egui::Label::new(nj).truncate());
+                                    });
+                                });
+                        });
+                    let occl = ghost_resp.response.rect;
+                    let ghost_tile_start = tiles.len().saturating_sub(dragged_u.portraits.len());
+                    for tile in &mut tiles[..ghost_tile_start] {
+                        tile.occlude = Some(occl);
+                    }
+
                     if !down {
-                        if let Some((to, _)) = over_slot
-                            && to != drag.from
-                            && to < shop.team.len()
+                        if drag.hover_to != drag.from
+                            && drag.hover_to < shop.team.len()
                             && drag.from < shop.team.len()
                         {
                             pending_action = Some(ChainShopAction::Reorder {
                                 from: drag.from,
-                                to,
+                                to: drag.hover_to,
                             });
-                            sfx_queue.push(if to > drag.from {
+                            sfx_queue.push(if drag.hover_to > drag.from {
                                 Cue::MoveLeft
                             } else {
                                 Cue::MoveRight
@@ -1586,16 +1804,21 @@ impl ChainsSession {
                 if elapsed < 0.34 {
                     ctx.request_repaint_after(Duration::from_millis(50));
                 } else {
-                    let peek_rect = self.render_hover_peek(
+                    let peek_rects = self.render_hover_peek(
                         ctx,
+                        tiles,
+                        screen,
                         &snap,
                         &fielded_upgrades,
                         target,
                         anchor,
                     );
-                    if let Some(pr) = peek_rect {
+                    if let Some(union_rect) = peek_rects
+                        .into_iter()
+                        .reduce(|acc, r| acc.union(r))
+                    {
                         for tile in &mut tiles[..bg_tile_end] {
-                            tile.occlude = Some(pr);
+                            tile.occlude = Some(union_rect);
                         }
                     }
                 }
@@ -2292,7 +2515,12 @@ impl ChainsSession {
         let mut scroll = ScrollArea::horizontal()
             .id_salt("chains_offers_row")
             .auto_shrink([false, true])
-            .scroll_source(if interactive && self.drag.is_none() {
+            .scroll_bar_visibility(if needs_scroll {
+                ScrollBarVisibility::VisibleWhenNeeded
+            } else {
+                ScrollBarVisibility::AlwaysHidden
+            })
+            .scroll_source(if needs_scroll && interactive && self.drag.is_none() {
                 egui::scroll_area::ScrollSource::ALL
             } else {
                 egui::scroll_area::ScrollSource::NONE
@@ -2343,17 +2571,17 @@ impl ChainsSession {
                             let shell_id = ui.make_persistent_id(("chains_offer", offer_idx));
                             let was_hovered = interactive
                                 && ui.ctx().data(|d| d.get_temp::<bool>(shell_id).unwrap_or(false));
-                            let border_col = if was_hovered {
-                                GOLD
-                            } else if offer.frozen {
+                            let border_col = if offer.frozen {
                                 BTN_ICE_BORDER
                             } else {
                                 mix_color(ab_col, LINE, 0.45)
                             };
 
+                            // Keep stroke width constant (1.0) so hovering NEVER changes card layout size
+                            // or triggers a horizontal scrollbar; paint hover highlight inside the rect.
                             let shell = egui::Frame::NONE
                                 .fill(BG_PANEL)
-                                .stroke(Stroke::new(if offer.frozen || was_hovered { 1.5 } else { 1.0 }, border_col))
+                                .stroke(Stroke::new(1.0, if was_hovered { GOLD } else { border_col }))
                                 .corner_radius(CornerRadius::same(7))
                                 .show(ui, |ui| {
                                     ui.set_width((card_w - 2.0).max(80.0));
@@ -2435,16 +2663,14 @@ impl ChainsSession {
                                             ui.set_min_height(min_ab_h);
                                             ui.spacing_mut().item_spacing = vec2(0.0, 3.0);
 
-                                            // 1. Casting Condition (Trigger → Target)
+                                            // 1. Human-readable Casting Condition (Amber trigger → Sky target)
                                             paint_accent_row(ui, AMBER, inner_w, |ui| {
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        RichText::new(condition_display(h.condition))
-                                                            .font(font_type(layout.body_font))
-                                                            .color(INK),
-                                                    )
-                                                    .truncate(),
+                                                let cond_job = condition_rich_job(
+                                                    h.condition,
+                                                    layout.body_font,
+                                                    inner_w - 8.0,
                                                 );
+                                                ui.add(egui::Label::new(cond_job).truncate());
                                             });
 
                                             // 2. Standalone Ability + Action
@@ -2471,7 +2697,7 @@ impl ChainsSession {
                                                             h.strength.saturating_add(bonus),
                                                         ))
                                                         .font(font_type((layout.body_font - 1.0).max(9.0)))
-                                                        .color(SUB),
+                                                        .color(INK),
                                                     )
                                                     .truncate(),
                                                 );
@@ -2542,6 +2768,14 @@ impl ChainsSession {
                                 })
                                 .response;
 
+                            if was_hovered || offer.frozen {
+                                ui.painter().rect_stroke(
+                                    shell.rect,
+                                    CornerRadius::same(7),
+                                    Stroke::new(1.5, if was_hovered { GOLD } else { BTN_ICE_BORDER }),
+                                    StrokeKind::Inside,
+                                );
+                            }
                             let click_resp = ui.interact(
                                 shell.rect,
                                 shell_id.with("click"),
@@ -2851,7 +3085,12 @@ impl ChainsSession {
         let mut scroll = ScrollArea::horizontal()
             .id_salt("chains_team_row")
             .auto_shrink([false, true])
-            .scroll_source(if interactive && self.drag.is_none() {
+            .scroll_bar_visibility(if needs_scroll {
+                ScrollBarVisibility::VisibleWhenNeeded
+            } else {
+                ScrollBarVisibility::AlwaysHidden
+            })
+            .scroll_source(if needs_scroll && interactive && self.drag.is_none() {
                 egui::scroll_area::ScrollSource::ALL
             } else {
                 egui::scroll_area::ScrollSource::NONE
@@ -2860,11 +3099,23 @@ impl ChainsSession {
             scroll = scroll.horizontal_scroll_offset((total_w - avail_w).max(0.0));
         }
 
+        // Live preview team order while dragging: shift neighbors immediately so the player
+        // sees the exact resulting placement before releasing!
+        let active_drag = self
+            .drag
+            .filter(|d| d.active && d.from < shop.team.len());
+        let mut display_order: Vec<usize> = (0..shop.team.len()).collect();
+        if let Some(drag) = active_drag {
+            let dst = drag.hover_to.min(shop.team.len().saturating_sub(1));
+            let moved = display_order.remove(drag.from);
+            display_order.insert(dst, moved);
+        }
+
         scroll.show(ui, |ui| {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing = vec2(gap, 0.0);
-                // Right-to-left: Front (slot 0) sits on the right
-                for idx in (0..slots).rev() {
+                // Right-to-left: Front (visual slot 0) sits on the right
+                for visual_pos in (0..slots).rev() {
                     ui.allocate_ui_with_layout(
                         vec2(slot_w, 0.0),
                         egui::Layout::top_down(egui::Align::Center),
@@ -2872,16 +3123,16 @@ impl ChainsSession {
                             ui.set_width(slot_w);
                             ui.spacing_mut().item_spacing = vec2(0.0, 2.5);
 
-                            let slot_lbl = if idx == 0 {
+                            let slot_lbl = if visual_pos == 0 {
                                 "Front".to_owned()
-                            } else if idx >= 5 {
+                            } else if visual_pos >= 5 {
                                 "Reserve".to_owned()
                             } else {
-                                format!("#{}", idx + 1)
+                                format!("#{}", visual_pos + 1)
                             };
-                            let slot_lbl_col = if idx == 0 {
+                            let slot_lbl_col = if visual_pos == 0 {
                                 GOLD
-                            } else if idx >= 5 {
+                            } else if visual_pos >= 5 {
                                 RESERVE_TEXT
                             } else {
                                 MUTED
@@ -2889,7 +3140,7 @@ impl ChainsSession {
                             ui.label(RichText::new(slot_lbl).font(font_bold(9.5)).color(slot_lbl_col));
 
                             let port_box = slot_w.min(layout.team_port);
-                            let Some(u) = shop.team.get(idx) else {
+                            let Some(&idx) = display_order.get(visual_pos) else {
                                 let (empty_rect, _) = ui.allocate_exact_size(
                                     vec2(port_box, port_box),
                                     Sense::hover(),
@@ -2898,10 +3149,45 @@ impl ChainsSession {
                                 paint_dashed_rect(ui.painter(), empty_rect, 1.0, LINE_TEAM, 5.0, 4.0);
                                 return;
                             };
+                            let Some(u) = shop.team.get(idx) else {
+                                return;
+                            };
 
-                            let reserve = idx >= 5;
+                            // Live drop-zone placeholder for the unit currently being dragged
+                            if active_drag.is_some_and(|d| d.from == idx) {
+                                let (slot_rect, _) = ui.allocate_exact_size(
+                                    vec2(port_box, port_box),
+                                    Sense::hover(),
+                                );
+                                team_slot_rects.push((visual_pos, slot_rect));
+                                ui.painter().rect_filled(
+                                    slot_rect,
+                                    CornerRadius::same(4),
+                                    Color32::from_rgb(0x22, 0x1D, 0x10),
+                                );
+                                paint_dashed_rect(ui.painter(), slot_rect, 1.8, GOLD, 5.0, 4.0);
+                                ui.painter().text(
+                                    slot_rect.center(),
+                                    Align2::CENTER_CENTER,
+                                    "Drop",
+                                    font_bold(11.0),
+                                    GOLD,
+                                );
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(u.display_name())
+                                            .font(font_bold(layout.body_font + 0.5))
+                                            .color(with_alpha(GOLD, 0.72)),
+                                    )
+                                    .truncate(),
+                                );
+                                return;
+                            }
+
+                            let reserve = visual_pos >= 5;
                             let slot_id = ui.make_persistent_id(("chains_team_slot", idx));
                             let was_hovered = interactive
+                                && active_drag.is_none()
                                 && ui.ctx().data(|d| d.get_temp::<bool>(slot_id).unwrap_or(false));
                             let (slot_rect, resp) = ui.allocate_exact_size(
                                 vec2(port_box, port_box),
@@ -2913,7 +3199,7 @@ impl ChainsSession {
                                     Sense::hover()
                                 },
                             );
-                            team_slot_rects.push((idx, slot_rect));
+                            team_slot_rects.push((visual_pos, slot_rect));
 
                             ui.painter().rect_filled(slot_rect, CornerRadius::same(4), BG_ABILITY);
                             let border_col = if was_hovered || u.triple_ready {
@@ -2979,6 +3265,7 @@ impl ChainsSession {
                             {
                                 self.drag = Some(DragState {
                                     from: idx,
+                                    hover_to: idx,
                                     origin: slot_rect.center(),
                                     active: false,
                                 });
@@ -3041,12 +3328,13 @@ impl ChainsSession {
                             }
                             ui.add(egui::Label::new(meta_job).truncate());
 
-                            // Compact bound casting condition line (wrap cleanly on phone so conditions never clip)
-                            let cond_lbl = egui::Label::new(
-                                RichText::new(condition_display(u.condition))
-                                    .font(font_type(if layout.phone { 9.5 } else { 9.0 }))
-                                    .color(SUB),
-                            );
+                            // Compact color-coded casting condition line (wrap cleanly on phone)
+                            let cond_sz = if layout.phone { 9.5 } else { 9.0 };
+                            let cond_lbl = egui::Label::new(condition_rich_job(
+                                u.condition,
+                                cond_sz,
+                                slot_w,
+                            ));
                             if layout.phone {
                                 ui.add(cond_lbl.wrap());
                             } else {
@@ -3258,43 +3546,70 @@ impl ChainsSession {
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_hover_peek(
         &self,
         ctx: &egui::Context,
+        tiles: &mut Vec<VisibleTile>,
+        screen: Vec2,
         snap: &ChainsRunSnapshot,
         upgrades: &FieldedUpgrades,
         target: InspectTarget,
         anchor: Rect,
-    ) -> Option<Rect> {
+    ) -> Vec<Rect> {
         let shop = &snap.run.shop;
-        let screen = ctx.content_rect();
-        let unit = match target {
-            InspectTarget::Offer(i) => ChainUnit::from_hero(&shop.offers.get(i)?.as_ref()?.hero),
-            InspectTarget::Team(i) => shop.team.get(i)?.clone(),
-            InspectTarget::Crown(i) => self.tower.as_ref()?.crown.team.get(i)?.clone(),
-        };
-        let standalone_note = match target {
+        let screen_rect = ctx.content_rect();
+        let Some(unit) = (match target {
             InspectTarget::Offer(i) => shop
                 .offers
                 .get(i)
                 .and_then(|o| o.as_ref())
-                .map(|o| o.hero.standalone_note.as_str())
-                .unwrap_or(""),
-            _ => "",
+                .map(|o| ChainUnit::from_hero(&o.hero)),
+            InspectTarget::Team(i) => shop.team.get(i).cloned(),
+            InspectTarget::Crown(i) => self
+                .tower
+                .as_ref()
+                .and_then(|t| t.crown.team.get(i).cloned()),
+        }) else {
+            return Vec::new();
         };
+        let is_reserve = matches!(target, InspectTarget::Team(i) if i >= 5);
+        let tokens = summon_tokens_for_unit(&unit, upgrades, is_reserve);
 
-        let peek_w = 290.0_f32.min(screen.width() - 24.0);
-        let x = if anchor.right() + 10.0 + peek_w <= screen.right() - 8.0 {
-            anchor.right() + 10.0
+        let peek_w = 276.0_f32.min(screen_rect.width() - 24.0);
+        let side_w = 178.0_f32;
+        let gap = 8.0_f32;
+        let has_side = !tokens.is_empty();
+        let total_w = if has_side {
+            peek_w + gap + side_w
         } else {
-            (anchor.left() - 10.0 - peek_w).max(8.0)
+            peek_w
         };
-        let y = anchor.top().clamp(8.0, (screen.bottom() - 260.0).max(8.0));
+        let fits_right = anchor.right() + 10.0 + total_w <= screen_rect.right() - 8.0;
+        let fits_left = anchor.left() - 10.0 - total_w >= screen_rect.left() + 8.0;
+        let (main_x, side_x) = if fits_right {
+            (anchor.right() + 10.0, anchor.right() + 10.0 + peek_w + gap)
+        } else if fits_left {
+            let mx = anchor.left() - 10.0 - peek_w;
+            (mx, mx - gap - side_w)
+        } else if anchor.right() + 10.0 + peek_w <= screen_rect.right() - 8.0 {
+            let mx = anchor.right() + 10.0;
+            let sx = (mx - gap - side_w).max(8.0);
+            (mx, sx)
+        } else {
+            let mx = (anchor.left() - 10.0 - peek_w).max(8.0);
+            let sx = (mx + peek_w + gap).min(screen_rect.right() - side_w - 8.0);
+            (mx, sx)
+        };
+        let y = anchor
+            .top()
+            .clamp(8.0, (screen_rect.bottom() - 260.0).max(8.0));
 
+        let mut rects = Vec::new();
         let resp = egui::Area::new(Id::new("chains_hover_peek"))
             .order(Order::Tooltip)
             .interactable(false)
-            .fixed_pos(pos2(x, y))
+            .fixed_pos(pos2(main_x, y))
             .show(ctx, |ui| {
                 egui::Frame::NONE
                     .fill(BG_DETAIL)
@@ -3306,14 +3621,30 @@ impl ChainsSession {
                         paint_unit_detail_body(
                             ui,
                             &unit,
-                            standalone_note,
                             upgrades,
-                            matches!(target, InspectTarget::Team(i) if i >= 5),
+                            is_reserve,
                             11.5,
                         );
                     });
             });
-        Some(resp.response.rect)
+        rects.push(resp.response.rect);
+
+        if has_side {
+            let side_resp = egui::Area::new(Id::new("chains_hover_token_side"))
+                .order(Order::Tooltip)
+                .interactable(false)
+                .fixed_pos(pos2(side_x, y))
+                .show(ctx, |ui| {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(0.0, 6.0);
+                        for tok in &tokens {
+                            paint_token_side_card(ui, tiles, screen, tok, side_w, 10.5);
+                        }
+                    });
+                });
+            rects.push(side_resp.response.rect);
+        }
+        rects
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3329,14 +3660,13 @@ impl ChainsSession {
         sfx: &mut Vec<Cue>,
     ) -> Option<Rect> {
         let shop = &snap.run.shop;
-        let (unit, standalone_note) = match target {
-            InspectTarget::Offer(i) => {
-                let o = shop.offers.get(i)?.as_ref()?;
-                (ChainUnit::from_hero(&o.hero), o.hero.standalone_note.clone())
-            }
-            InspectTarget::Team(i) => (shop.team.get(i)?.clone(), String::new()),
-            InspectTarget::Crown(i) => (self.tower.as_ref()?.crown.team.get(i)?.clone(), String::new()),
+        let unit = match target {
+            InspectTarget::Offer(i) => ChainUnit::from_hero(&shop.offers.get(i)?.as_ref()?.hero),
+            InspectTarget::Team(i) => shop.team.get(i)?.clone(),
+            InspectTarget::Crown(i) => self.tower.as_ref()?.crown.team.get(i)?.clone(),
         };
+        let is_reserve = matches!(target, InspectTarget::Team(i) if i >= 5);
+        let tokens = summon_tokens_for_unit(&unit, upgrades, is_reserve);
 
         let phone = screen.x <= 680.0;
         let screen_rect = ctx.content_rect();
@@ -3427,13 +3757,31 @@ impl ChainsSession {
                                         paint_unit_detail_body(
                                             ui,
                                             &unit,
-                                            &standalone_note,
                                             upgrades,
-                                            matches!(target, InspectTarget::Team(i) if i >= 5),
+                                            is_reserve,
                                             if phone { 11.0 } else { 12.0 },
                                         );
                                     });
                                 });
+
+                                if !tokens.is_empty() {
+                                    ui.add_space(8.0);
+                                    h_divider(ui, w, LINE);
+                                    ui.add_space(6.0);
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+                                        for tok in &tokens {
+                                            paint_token_side_card(
+                                                ui,
+                                                tiles,
+                                                screen,
+                                                tok,
+                                                w.min(220.0),
+                                                if phone { 10.0 } else { 10.5 },
+                                            );
+                                        }
+                                    });
+                                }
 
                                 // Position reorder & quick actions for owned team units
                                 if let InspectTarget::Team(idx) = target
@@ -4303,10 +4651,453 @@ impl ChainsSession {
     }
 }
 
+/// Compact unit card for a summoned token (`Treant` or `Skeleton`) shown beside hovered units.
+fn paint_token_side_card(
+    ui: &mut Ui,
+    tiles: &mut Vec<VisibleTile>,
+    screen: Vec2,
+    tok: &TokenCardSpec,
+    card_w: f32,
+    font_sz: f32,
+) {
+    let inner = (card_w - 18.0).max(120.0);
+    egui::Frame::NONE
+        .fill(BG_DETAIL)
+        .stroke(Stroke::new(1.2, tok.accent))
+        .corner_radius(CornerRadius::same(7))
+        .inner_margin(9.0)
+        .show(ui, |ui| {
+            ui.allocate_ui_with_layout(
+                vec2(inner, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(inner);
+                    ui.spacing_mut().item_spacing = vec2(0.0, 5.0);
+
+                    ui.horizontal(|ui| {
+                        ui.set_width(inner);
+                        ui.label(
+                            RichText::new(tok.name)
+                                .font(font_merri(font_sz + 2.5))
+                                .color(tok.accent),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                RichText::new("Token")
+                                    .font(font_bold((font_sz - 1.5).max(8.5)))
+                                    .color(SUB),
+                            );
+                        });
+                    });
+
+                    // Live 2024 animated token portrait with PWR / HP orbs (no tier/copy orbs)
+                    let port_s = (inner * 0.56).clamp(62.0, 88.0);
+                    ui.horizontal(|ui| {
+                        let pad = ((inner - port_s) * 0.5).max(0.0);
+                        ui.add_space(pad);
+                        let (rect, _) = ui.allocate_exact_size(vec2(port_s, port_s), Sense::empty());
+                        let clip = ui.clip_rect().intersect(rect);
+                        if clip.is_positive() {
+                            let painter = ui.painter().with_clip_rect(ui.clip_rect());
+                            let center = rect.center();
+                            let disc_r = port_s * 0.442;
+                            let ring_w = (port_s * 0.022).max(1.5);
+                            painter.circle_filled(center, disc_r, BG_ARENA);
+                            painter.circle_stroke(
+                                center,
+                                disc_r,
+                                Stroke::new(ring_w * 2.2, with_alpha(tok.accent, 0.22)),
+                            );
+                            painter.circle_stroke(center, disc_r, Stroke::new(ring_w, tok.accent));
+                            if let Some(hero_index) = visual_index_opt(tok.portrait) {
+                                tiles.push(VisibleTile {
+                                    hero_index,
+                                    center: Vec2::new(center.x, center.y),
+                                    radius: port_s * 0.412,
+                                    clip,
+                                    occlude: None,
+                                    screen,
+                                    art_only: true,
+                                    overlay: true,
+                                    alpha: 1.0,
+                                });
+                            }
+                            paint_orb(
+                                &painter,
+                                pos2(rect.left() + port_s * 0.14, rect.top() + port_s * 0.86),
+                                port_s * 0.14,
+                                ORB_PWR,
+                                &tok.power.to_string(),
+                                font_bold((port_s * 0.18).clamp(8.5, 16.0)),
+                                ORB_PWR_TEXT,
+                                true,
+                            );
+                            paint_orb(
+                                &painter,
+                                pos2(rect.left() + port_s * 0.86, rect.top() + port_s * 0.86),
+                                port_s * 0.14,
+                                ORB_HP,
+                                &tok.health.to_string(),
+                                font_bold((port_s * 0.18).clamp(8.5, 16.0)),
+                                Color32::WHITE,
+                                false,
+                            );
+                        }
+                    });
+
+                    let tags = [
+                        TagSpec::new("Pwr", tok.power.to_string(), ORB_PWR),
+                        TagSpec::new("Hp", tok.health.to_string(), ORB_HP),
+                    ];
+                    paint_stat_pills_row(ui, &tags, (font_sz - 0.5).max(9.0));
+
+                    ui.label(
+                        RichText::new(tok.summary)
+                            .font(font_type((font_sz - 0.5).max(9.0)))
+                            .color(INK),
+                    );
+                },
+            );
+        });
+}
+
+/// Full Ability Chains unit inspection card for live battle & replay hover (with live stats,
+/// active statuses, human-readable abilities, and side summon token card).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_chains_battle_hover_card(
+    ctx: &egui::Context,
+    tiles: &mut Vec<VisibleTile>,
+    screen: Vec2,
+    duel: &Duel,
+    tuning: &StrikeTuning,
+    slot: Slot,
+    battle: &crate::run_ui::BattleCardInfo,
+    anchor_center: Pos2,
+    anchor_radius: f32,
+    stage: Vec2,
+    header: f32,
+    seek_top: f32,
+) {
+    let compact = stage.x < 560.0;
+    let font_sz: f32 = if compact { 10.5 } else { 11.5 };
+    let card_w = (stage.x * if compact { 0.72 } else { 0.34 })
+        .clamp(232.0, 308.0)
+        .min((stage.x - 12.0).max(180.0));
+
+    let side_upgrades_vec = duel.chain_side_upgrades(slot.0, tuning);
+    let mut upgrades = FieldedUpgrades::default();
+    for (donor, up) in side_upgrades_vec {
+        *upgrades.bonus_by_ability.entry(up.ability).or_insert(0) += up.bonus_strength;
+        upgrades.active.push((donor, up));
+    }
+
+    let unit_opt = duel.chain_unit_at(slot);
+    let summon_opt = duel.chain_summon_at(slot);
+    let tokens = unit_opt
+        .map(|u| summon_tokens_for_unit(u, &upgrades, false))
+        .unwrap_or_default();
+    let has_side = !compact && !tokens.is_empty();
+    let side_w = 176.0_f32;
+    let side_gap = 8.0_f32;
+
+    let gap = anchor_radius * 1.25 + 14.0;
+    let right_x = anchor_center.x + gap;
+    let left_x = anchor_center.x - gap - card_w;
+    let px = if right_x + card_w <= stage.x - 6.0 {
+        right_x
+    } else if left_x >= 6.0 {
+        left_x
+    } else if anchor_center.x > stage.x * 0.5 {
+        6.0
+    } else {
+        (stage.x - card_w - 6.0).max(6.0)
+    };
+    let py = (anchor_center.y - 96.0).clamp(header + 6.0, (seek_top - 180.0).max(header + 6.0));
+    let bounds = Rect::from_min_max(
+        pos2(4.0, header + 4.0),
+        pos2(
+            (stage.x - 4.0).max(card_w + 8.0),
+            (seek_top - 4.0).max(header + 60.0),
+        ),
+    );
+
+    let main_resp = egui::Area::new(Id::new("chains_battle_hover_card"))
+        .order(Order::Tooltip)
+        .interactable(false)
+        .movable(false)
+        .default_width(card_w)
+        .fixed_pos(pos2(px, py))
+        .constrain_to(bounds)
+        .show(ctx, |ui| {
+            let border = unit_opt
+                .map(|u| tier_color32(u.tier))
+                .or_else(|| {
+                    summon_opt.map(|s| {
+                        rgb32(if s.is_skeleton {
+                            AbilityColor::Plague.srgb()
+                        } else {
+                            AbilityColor::Summon.srgb()
+                        })
+                    })
+                })
+                .unwrap_or(LINE_DIALOG);
+            egui::Frame::NONE
+                .fill(BG_DETAIL)
+                .stroke(Stroke::new(1.3, border))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(10.0)
+                .show(ui, |ui| {
+                    let w = (card_w - 20.0).max(150.0);
+                    ui.set_width(w);
+                    ui.spacing_mut().item_spacing = vec2(0.0, 4.0);
+
+                    ui.label(
+                        RichText::new(&battle.slot_label)
+                            .font(font_type((font_sz - 1.5).max(9.0)))
+                            .color(SUB),
+                    );
+
+                    if let Some(u) = unit_opt {
+                        ui.label(unit_name_job(u, font_merri(font_sz + 3.0), w));
+
+                        // Live battle stat pills
+                        let pwr_val_col = if battle.power > u.power {
+                            GOOD
+                        } else if battle.power < u.power {
+                            DANGER
+                        } else {
+                            tag::TAG_VALUE_INK
+                        };
+                        let damaged = battle.health < battle.max_hp;
+                        let hp_text = if damaged {
+                            format!("{}/{}", battle.health, battle.max_hp)
+                        } else {
+                            battle.health.to_string()
+                        };
+                        let hp_val_col = if damaged {
+                            DANGER
+                        } else if battle.health > u.health {
+                            GOOD
+                        } else {
+                            tag::TAG_VALUE_INK
+                        };
+                        let mut tags = vec![
+                            TagSpec::new("Pwr", battle.power.to_string(), ORB_PWR)
+                                .with_value_color(pwr_val_col),
+                            TagSpec::new("Hp", hp_text, ORB_HP).with_value_color(hp_val_col),
+                            TagSpec::new("Tier", tier_roman(u.tier), tier_color32(u.tier)),
+                        ];
+                        if u.is_fused() {
+                            tags.push(TagSpec::new("Links", u.chain.len().to_string(), GOLD));
+                        }
+                        paint_stat_pills_row(ui, &tags, (font_sz - 1.0).max(9.0));
+
+                        // Active battle statuses (full names so hover explains 2-letter battle pills)
+                        let active_st = tag::active_statuses(battle.status);
+                        if !active_st.is_empty() {
+                            let st_tags: Vec<TagSpec> = active_st
+                                .iter()
+                                .map(|st| TagSpec::new(st.name, st.count.to_string(), st.fill_color()))
+                                .collect();
+                            paint_stat_pills_row(ui, &st_tags, (font_sz - 1.5).max(8.5));
+                        }
+
+                        ui.add_space(3.0);
+                        paint_unit_ability_sections(ui, u, &upgrades, false, font_sz, w);
+                    } else if let Some(sum) = summon_opt {
+                        let accent = rgb32(if sum.is_skeleton {
+                            AbilityColor::Plague.srgb()
+                        } else {
+                            AbilityColor::Summon.srgb()
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(&sum.name)
+                                    .font(font_merri(font_sz + 3.0))
+                                    .color(accent),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(
+                                    RichText::new("Token")
+                                        .font(font_bold((font_sz - 1.0).max(9.0)))
+                                        .color(SUB),
+                                );
+                            });
+                        });
+                        let damaged = battle.health < battle.max_hp;
+                        let hp_text = if damaged {
+                            format!("{}/{}", battle.health, battle.max_hp)
+                        } else {
+                            battle.health.to_string()
+                        };
+                        let tags = [
+                            TagSpec::new("Pwr", battle.power.to_string(), ORB_PWR),
+                            TagSpec::new("Hp", hp_text, ORB_HP).with_value_color(if damaged {
+                                DANGER
+                            } else {
+                                tag::TAG_VALUE_INK
+                            }),
+                        ];
+                        paint_stat_pills_row(ui, &tags, (font_sz - 1.0).max(9.0));
+                        let active_st = tag::active_statuses(battle.status);
+                        if !active_st.is_empty() {
+                            let st_tags: Vec<TagSpec> = active_st
+                                .iter()
+                                .map(|st| TagSpec::new(st.name, st.count.to_string(), st.fill_color()))
+                                .collect();
+                            paint_stat_pills_row(ui, &st_tags, (font_sz - 1.5).max(8.5));
+                        }
+                        let tok_desc = if sum.is_skeleton {
+                            "Raised from an infected enemy."
+                        } else {
+                            "Summoned token."
+                        };
+                        ui.label(
+                            RichText::new(tok_desc)
+                                .font(font_type((font_sz - 0.5).max(9.5)))
+                                .color(INK),
+                        );
+                    }
+
+                    if let Some(reactions) = battle.reactions.as_deref() {
+                        ui.add_space(4.0);
+                        h_divider(ui, w, LINE);
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("This Wave")
+                                .font(font_bold((font_sz - 1.0).max(9.0)))
+                                .color(GOLD),
+                        );
+                        ui.label(
+                            RichText::new(reactions)
+                                .font(font_type((font_sz - 1.0).max(9.0)))
+                                .color(INK),
+                        );
+                    }
+                });
+        });
+
+    if has_side {
+        let main_rect = main_resp.response.rect;
+        let side_x = if main_rect.right() + side_gap + side_w <= stage.x - 6.0 {
+            main_rect.right() + side_gap
+        } else {
+            (main_rect.left() - side_gap - side_w).max(6.0)
+        };
+        let side_y = main_rect.top().clamp(header + 6.0, (seek_top - 160.0).max(header + 6.0));
+        egui::Area::new(Id::new("chains_battle_hover_token_side"))
+            .order(Order::Tooltip)
+            .interactable(false)
+            .movable(false)
+            .fixed_pos(pos2(side_x, side_y))
+            .constrain_to(bounds)
+            .show(ctx, |ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(0.0, 6.0);
+                    for tok in &tokens {
+                        paint_token_side_card(ui, tiles, screen, tok, side_w, 10.0);
+                    }
+                });
+            });
+    }
+}
+
+/// Shared human-readable, color-hierarchical Casting Condition + Ability Chain + Team Upgrade sections.
+fn paint_unit_ability_sections(
+    ui: &mut Ui,
+    unit: &ChainUnit,
+    upgrades: &FieldedUpgrades,
+    is_reserve: bool,
+    font_sz: f32,
+    w: f32,
+) {
+    // Casting Condition (natural human phrasing with amber trigger & sky target)
+    paint_accent_row(ui, AMBER, w, |ui| {
+        ui.label(condition_rich_job(unit.condition, font_sz, (w - 8.0).max(60.0)));
+    });
+    ui.add_space(5.0);
+
+    // Ability Chain Links (signature ability color + bright prose with bold numbers)
+    let is_multi = unit.chain.len() > 1;
+    for (i, link) in unit.chain.iter().enumerate() {
+        let col = rgb32(link.ability.srgb());
+        let bonus = if is_reserve { 0 } else { upgrades.bonus_for(link.ability) };
+        let eff_lvl = link.level.saturating_add(bonus);
+        paint_accent_row(ui, col, w, |ui| {
+            let mut title = LayoutJob::default();
+            title.wrap.max_width = (w - 8.0).max(60.0);
+            if unit.is_fused() {
+                title.append(
+                    &format!("{} {}", link.ability.name(), link_lxp_short(link)),
+                    0.0,
+                    TextFormat::simple(font_bold(font_sz), col),
+                );
+            } else {
+                title.append(
+                    &format!("{} {}", link.ability.name(), link.level),
+                    0.0,
+                    TextFormat::simple(font_bold(font_sz), col),
+                );
+            }
+            if bonus > 0 {
+                title.append(
+                    &format!(" (+{bonus}✦)"),
+                    0.0,
+                    TextFormat::simple(font_bold((font_sz - 0.5).max(9.5)), GOLD),
+                );
+            }
+            ui.label(title);
+            ui.label(ability_action_rich_job(
+                link.ability,
+                eff_lvl,
+                (font_sz - 0.5).max(9.5),
+                (w - 8.0).max(60.0),
+            ));
+        });
+        if is_multi && i + 1 < unit.chain.len() {
+            ui.label(
+                RichText::new(format!("  ↓ {}", ability_handoff_short(link.ability)))
+                    .font(font_type((font_sz - 1.5).max(9.0)))
+                    .color(SUB),
+            );
+        }
+    }
+
+    if !unit.upgrades.is_empty() {
+        ui.add_space(6.0);
+        for up in &unit.upgrades {
+            egui::Frame::NONE
+                .fill(Color32::from_rgb(0x1E, 0x1A, 0x10))
+                .stroke(Stroke::new(1.0, BTN_FUSE_BORDER))
+                .corner_radius(CornerRadius::same(5))
+                .inner_margin(6.0)
+                .show(ui, |ui| {
+                    ui.set_width((w - 12.0).max(120.0));
+                    ui.label(
+                        RichText::new(format!("✦ {}", up.title))
+                            .font(font_bold(font_sz - 0.5))
+                            .color(GOLD),
+                    );
+                    ui.label(
+                        RichText::new(&up.description)
+                            .font(font_type((font_sz - 1.0).max(9.5)))
+                            .color(INK),
+                    );
+                    if is_reserve {
+                        ui.label(
+                            RichText::new("Inactive while in Reserve.")
+                                .font(font_type((font_sz - 1.5).max(9.0)))
+                                .color(SUB),
+                        );
+                    }
+                });
+        }
+    }
+}
+
 fn paint_unit_detail_body(
     ui: &mut Ui,
     unit: &ChainUnit,
-    standalone_note: &str,
     upgrades: &FieldedUpgrades,
     is_reserve: bool,
     font_sz: f32,
@@ -4343,101 +5134,7 @@ fn paint_unit_detail_body(
     paint_stat_pills_row(ui, &tags, (font_sz - 1.0).max(9.5));
     ui.add_space(6.0);
 
-    // Casting Condition
-    paint_accent_row(ui, AMBER, w, |ui| {
-        ui.label(
-            RichText::new(condition_display(unit.condition))
-                .font(font_bold(font_sz))
-                .color(AMBER),
-        );
-        ui.label(
-            RichText::new(condition_explain(unit.condition))
-                .font(font_type((font_sz - 1.0).max(9.5)))
-                .color(SUB),
-        );
-    });
-    ui.add_space(5.0);
-
-    // Ability Chain Links with L/XP progress + continuation handoff
-    for (i, link) in unit.chain.iter().enumerate() {
-        let col = rgb32(link.ability.srgb());
-        let bonus = if is_reserve { 0 } else { upgrades.bonus_for(link.ability) };
-        paint_accent_row(ui, col, w, |ui| {
-            let mut title = LayoutJob::default();
-            title.append(
-                &format!("{} {}", link.ability.name(), link_lxp_short(link)),
-                0.0,
-                TextFormat::simple(font_bold(font_sz), col),
-            );
-            if bonus > 0 {
-                title.append(
-                    &format!(" (+{bonus}✦ fielded)"),
-                    0.0,
-                    TextFormat::simple(font_bold((font_sz - 0.5).max(9.5)), GOLD),
-                );
-            }
-            ui.label(title);
-            ui.label(
-                RichText::new(ability_action_short(
-                    link.ability,
-                    link.level.saturating_add(bonus),
-                ))
-                .font(font_type((font_sz - 0.5).max(9.5)))
-                .color(INK),
-            );
-            ui.label(
-                RichText::new(format!("Chain handoff: {}", ability_handoff_short(link.ability)))
-                    .font(font_type((font_sz - 1.5).max(9.0)))
-                    .color(SUB),
-            );
-        });
-        if i + 1 < unit.chain.len() {
-            ui.label(RichText::new("  ↓").font(font_bold(10.0)).color(SUB));
-        }
-    }
-
-    if !standalone_note.is_empty() {
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(standalone_note)
-                .font(font_type((font_sz - 1.0).max(9.5)))
-                .color(SUB),
-        );
-    }
-
-    if !unit.upgrades.is_empty() {
-        ui.add_space(6.0);
-        for up in &unit.upgrades {
-            egui::Frame::NONE
-                .fill(Color32::from_rgb(0x1E, 0x1A, 0x10))
-                .stroke(Stroke::new(1.0, BTN_FUSE_BORDER))
-                .corner_radius(CornerRadius::same(5))
-                .inner_margin(6.0)
-                .show(ui, |ui| {
-                    ui.set_width((w - 12.0).max(120.0));
-                    ui.label(
-                        RichText::new(format!("✦ Team Upgrade: {}", up.title))
-                            .font(font_bold(font_sz - 0.5))
-                            .color(GOLD),
-                    );
-                    ui.label(
-                        RichText::new(&up.description)
-                            .font(font_type((font_sz - 1.0).max(9.5)))
-                            .color(INK),
-                    );
-                    let status = if is_reserve {
-                        "Inactive while in Reserve · survives fusion · never transfers on stack."
-                    } else {
-                        "Active while fielded · survives fusion even if other body wins · never transfers on stack."
-                    };
-                    ui.label(
-                        RichText::new(status)
-                            .font(font_type((font_sz - 1.5).max(9.0)))
-                            .color(SUB),
-                    );
-                });
-        }
-    }
+    paint_unit_ability_sections(ui, unit, upgrades, is_reserve, font_sz, w);
 }
 
 #[cfg(test)]
@@ -4544,7 +5241,7 @@ mod tests {
 
         assert_eq!(ltr.len(), 2);
         assert_eq!(ltr[0].ability, AbilityColor::MagicMissile);
-        assert!(ltr[0].handoff_to_next.unwrap().contains("lethal"));
+        assert!(ltr[0].handoff_to_next.unwrap().contains("hit"));
         assert_eq!(ltr[1].ability, AbilityColor::Plague);
         assert!(ltr[1].handoff_to_next.is_none());
 
@@ -4553,6 +5250,26 @@ mod tests {
         assert!(rtl[0].handoff_to_next.unwrap().contains("Skeleton"));
         assert_eq!(rtl[1].ability, AbilityColor::MagicMissile);
         assert!(rtl[1].handoff_to_next.is_none());
+
+        // No ability description or handoff may reference another ability by name
+        for ab in AbilityColor::ALL {
+            let act = ability_action_short(ab, 2);
+            let ho = ability_handoff_short(ab);
+            let core_ho = ab.continuation_summary();
+            for other in AbilityColor::ALL {
+                if other == ab {
+                    continue;
+                }
+                assert!(
+                    !act.contains(other.name())
+                        && !ho.contains(other.name())
+                        && !core_ho.contains(other.name()),
+                    "{:?} must not reference {:?}: act='{act}' ho='{ho}' core='{core_ho}'",
+                    ab,
+                    other
+                );
+            }
+        }
     }
 
     #[test]
@@ -4570,5 +5287,60 @@ mod tests {
             assert!(l.offer_port >= 54.0, "offer portrait collapsed at {w}x{h}");
             assert!(l.team_port >= 54.0, "team portrait collapsed at {w}x{h}");
         }
+    }
+
+    #[test]
+    fn token_visuals_compile_and_playtest_fixes_hold() {
+        use crate::run_ui::{visual, visual_index_opt};
+        use arena::chains::production_roster;
+
+        // 1. Both 2024 summon token visuals exist and compile cleanly to WGSL
+        for name in ["Treant", "Skeleton"] {
+            let idx = visual_index_opt(name).expect("token visual registered");
+            let v = visual(idx);
+            crate::lab::compile_hero_form(v, None)
+                .unwrap_or_else(|e| panic!("{name} battle shader failed: {e}"));
+            crate::lab::compile_gallery_wgsl(v, None)
+                .unwrap_or_else(|e| panic!("{name} gallery shader failed: {e}"));
+        }
+
+        // 2. Human-readable conditions omit redundant `-> Self`
+        assert_eq!(
+            condition_display(CastingCondition::new(
+                ConditionTrigger::Death,
+                ConditionTarget::SelfUnit
+            )),
+            "On death"
+        );
+
+        // 3. Summon & Plague expose side token specs (with Fruiter bonus applied)
+        let roster = production_roster();
+        let spore = ChainUnit::from_hero(roster.get("Spore").unwrap());
+        let fruiter = ChainUnit::from_hero(roster.get("Fruiter").unwrap());
+        let fielded = collect_fielded_upgrades(&[spore.clone(), fruiter]);
+        let spore_tokens = summon_tokens_for_unit(&spore, &fielded, false);
+        assert_eq!(spore_tokens.len(), 1);
+        assert_eq!(spore_tokens[0].name, "Treant");
+        assert_eq!(spore_tokens[0].portrait, "Treant");
+        assert_eq!(spore_tokens[0].power, 1);
+        assert_eq!(spore_tokens[0].health, 3); // Spore 2 + Fruiter +1
+
+        let famine = ChainUnit::from_hero(roster.get("Famine").unwrap());
+        let famine_tokens = summon_tokens_for_unit(&famine, &FieldedUpgrades::default(), false);
+        assert_eq!(famine_tokens.len(), 1);
+        assert_eq!(famine_tokens[0].name, "Skeleton");
+        assert_eq!(famine_tokens[0].portrait, "Skeleton");
+        assert_eq!(famine_tokens[0].health, 4);
+
+        // 4. Ability Chains battle reports Ability Chains tier (Trickster = Tier 1, not legacy Tier 4)
+        //    and smoothly zooms out from center across intro_pause
+        let trickster = ChainUnit::from_hero(roster.get("Trickster").unwrap());
+        let mut duel = Duel::default();
+        let tuning = StrikeTuning::default();
+        duel.play_chains_battle(&[vec![spore], vec![trickster]], 7, &tuning);
+        assert_eq!(duel.chain_unit_tier_at(Slot(1, 0)), Some(1));
+        assert!(duel.camera_zoom(&tuning) > 1.25);
+        duel.seek_time(duel.config.wave.intro_pause, &tuning, [1, 1]);
+        assert!((duel.camera_zoom(&tuning) - 1.0).abs() < 1e-3);
     }
 }

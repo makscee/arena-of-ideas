@@ -74,6 +74,19 @@ impl Field {
         self.stacked
     }
 
+    /// Uniformly zoom the battlefield around `self.center` (keeps GPU unit shaders,
+    /// egui stat badges, hover hitboxes, and VFX curves pixel-locked together).
+    pub fn with_zoom(mut self, zoom: f32) -> Self {
+        let z = zoom.clamp(0.5, 2.5);
+        if (z - 1.0).abs() > 1e-4 {
+            self.radius *= z;
+            for f in &mut self.fronts {
+                *f = self.center + (*f - self.center) * z;
+            }
+        }
+        self
+    }
+
     pub fn stage_size(window: Vec2, tuning_open: bool) -> Vec2 {
         if !tuning_open {
             window
@@ -781,18 +794,23 @@ pub fn overlay(
 
     let stage = Field::stage_size(window_size, tuning.open || sandbox.edit);
     let display = Lineup(duel.display_counts(lineup.0, &tuning));
-    let field = Field::new(stage, &display);
+    let field = Field::new(stage, &display).with_zoom(duel.camera_zoom(&tuning));
     let painter = ctx.layer_painter(egui::LayerId::background());
     let pointer = ctx.input(|i| i.pointer.hover_pos().map(|p| Vec2::new(p.x, p.y)));
     let controls = Controls::new(stage);
     let header = controls.header_bottom();
     let mut hovered_card: Option<(
+        Slot,
         arena::fusion::FusedUnit,
         crate::run_ui::BattleCardInfo,
         egui::Pos2,
         f32,
     )> = None;
     let mut status_occupied: Vec<egui::Rect> = Vec::new();
+    // Clear gallery tiles on battle frames so hover token side cards can render fresh live portraits.
+    if duel.is_chains_battle() {
+        lab.gallery_state.visible_tiles.clear();
+    }
 
     // Velocity streaks behind front strikers during brisk heavy lunge acceleration.
     for (side, &count) in counts.iter().enumerate() {
@@ -991,7 +1009,7 @@ pub fn overlay(
                     || status_rect.is_some_and(|r| r.expand(2.0).contains(pos2(point.x, point.y)))
             });
             if over_unit {
-                let team = if session.active() {
+                let team = if session.active() || chains.active() {
                     if side == 0 { "You" } else { "Enemy" }
                 } else if field.is_stacked() {
                     ["Top", "Bottom"][side]
@@ -1033,6 +1051,7 @@ pub fn overlay(
                         .flatten(),
                 };
                 hovered_card = Some((
+                    slot,
                     card_unit,
                     info,
                     pos2(pose.center.x, pose.center.y),
@@ -1063,18 +1082,35 @@ pub fn overlay(
         draw_inspect_hud(ctx, &mut duel, &tuning, counts, header, stage, &mut audio);
     }
 
-    // Full unit inspection card on battle hover (replaces the old top-left placeholder text).
-    if let Some((unit, info, anchor_center, anchor_radius)) = hovered_card {
-        crate::run_ui::paint_battle_hover_card(
-            ctx,
-            &unit,
-            &info,
-            anchor_center,
-            anchor_radius,
-            stage,
-            header,
-            controls.seek_top,
-        );
+    // Full unit inspection card on battle hover (dedicated Ability Chains card when in chains battle).
+    if let Some((slot, unit, info, anchor_center, anchor_radius)) = hovered_card {
+        if duel.is_chains_battle() {
+            crate::chains_ui::paint_chains_battle_hover_card(
+                ctx,
+                &mut lab.gallery_state.visible_tiles,
+                window_size,
+                &duel,
+                &tuning,
+                slot,
+                &info,
+                anchor_center,
+                anchor_radius,
+                stage,
+                header,
+                controls.seek_top,
+            );
+        } else {
+            crate::run_ui::paint_battle_hover_card(
+                ctx,
+                &unit,
+                &info,
+                anchor_center,
+                anchor_radius,
+                stage,
+                header,
+                controls.seek_top,
+            );
+        }
     }
 
     // Centered single-line verdict banner once settled in Sandbox (Ability Chains renders its

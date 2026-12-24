@@ -368,8 +368,8 @@ impl LiveUnit {
         Self {
             slot,
             name: "Skeleton".into(),
-            portrait: "Famine".into(),
-            portraits: vec!["Famine".into()],
+            portrait: "Skeleton".into(),
+            portraits: vec!["Skeleton".into()],
             base_power: 1,
             base_health: 4,
             power: 1,
@@ -394,9 +394,9 @@ impl LiveUnit {
     fn summoned_token(slot: Slot, hp: u16) -> Self {
         Self {
             slot,
-            name: "Summon".into(),
-            portrait: "Spore".into(),
-            portraits: vec!["Spore".into()],
+            name: "Treant".into(),
+            portrait: "Treant".into(),
+            portraits: vec!["Treant".into()],
             base_power: 1,
             base_health: hp.max(1),
             power: 1,
@@ -604,7 +604,7 @@ impl BattleState {
         wave_summons.push(ChainSummonRecord {
             slot,
             name: "Skeleton".into(),
-            portrait: "Famine".into(),
+            portrait: "Skeleton".into(),
             power: 1,
             health: 4,
             summoner,
@@ -954,8 +954,8 @@ impl SideOverlay {
         self.overlay_order[self.side].insert(0, id);
         self.summon_records.push(ChainSummonRecord {
             slot,
-            name: "Summon".into(),
-            portrait: "Spore".into(),
+            name: "Treant".into(),
+            portrait: "Treant".into(),
             power: 1,
             health: hp.max(1),
             summoner,
