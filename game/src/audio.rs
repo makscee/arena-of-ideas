@@ -543,17 +543,15 @@ impl OggStreamingSource {
                     if pkt.is_empty() || pkt[0].is_empty() {
                         continue;
                     }
-                    let frames = pkt[0].len();
                     if self.channels == 1 || pkt.len() == 1 {
-                        for i in 0..frames {
-                            let s = pkt[0][i];
+                        for &s in &pkt[0] {
                             self.buf.push_back(s);
                             self.buf.push_back(s);
                         }
                     } else {
-                        for i in 0..frames {
-                            self.buf.push_back(pkt[0][i]);
-                            self.buf.push_back(pkt[1][i]);
+                        for (&l, &r) in pkt[0].iter().zip(&pkt[1]) {
+                            self.buf.push_back(l);
+                            self.buf.push_back(r);
                         }
                     }
                 }

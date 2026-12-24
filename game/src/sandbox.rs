@@ -1450,8 +1450,10 @@ mod tests {
         let counts = [5, 5];
         let mut d = Duel::default();
         d.teams = PRESETS[0].teams();
-        let mut t = StrikeTuning::default();
-        t.loop_replay = false;
+        let t = StrikeTuning {
+            loop_replay: false,
+            ..Default::default()
+        };
         d.replay_with_tuning(counts, &t);
         let total = d.position(&t).1;
         let cues = d.advance(t.contact_time() + 0.01, &t, counts);

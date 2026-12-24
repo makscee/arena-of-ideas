@@ -1186,7 +1186,7 @@ impl ChainsSession {
             is_replay,
             busy: self.busy,
         });
-        match crate::chains_battle_hud::render(
+        let action = crate::chains_battle_hud::render(
             ctx,
             duel,
             lineup,
@@ -1194,8 +1194,20 @@ impl ChainsSession {
             audio,
             meta,
             &mut self.battle_log_open,
-        ) {
+        );
+        match action {
             crate::chains_battle_hud::ChainsBattleHudAction::None => {}
+            crate::chains_battle_hud::ChainsBattleHudAction::CopyLink => {
+                if let Some(bid) = self
+                    .replay_battle
+                    .as_ref()
+                    .or_else(|| self.snapshot.as_ref().and_then(|s| s.pending_battle.as_ref()))
+                    .map(|b| b.id.as_str())
+                {
+                    online::emit_copy_replay(bid);
+                    audio.play(Cue::Click, tuning.weight, tuning.muted, tuning.volume);
+                }
+            }
             crate::chains_battle_hud::ChainsBattleHudAction::ExitReplay => {
                 emit_exit_replay();
             }
@@ -1755,13 +1767,26 @@ impl ChainsSession {
 
         if let Some(ref lf) = snap.last_fight {
             ui.add_space(4.0);
-            let job = plain_job("Replay Last Fight", font_bold(11.5), GOLD);
-            if ui_btn(ui, "Replay Last Fight", BtnTone::Default, interactive, w, btn_h - 2.0, job)
-                .clicked()
-            {
-                *pending_replay = Some(lf.battle_id.clone());
-                sfx.push(Cue::Click);
-            }
+            let gap = 4.0;
+            let replay_w = ((w - gap) * 0.58).max(76.0);
+            let copy_w = (w - gap - replay_w).max(58.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = vec2(gap, 0.0);
+                let job = plain_job("Replay Fight", font_bold(11.0), GOLD);
+                if ui_btn(ui, "Replay Last Fight", BtnTone::Default, interactive, replay_w, btn_h - 2.0, job)
+                    .clicked()
+                {
+                    *pending_replay = Some(lf.battle_id.clone());
+                    sfx.push(Cue::Click);
+                }
+                let copy_job = plain_job("Copy Link", font_bold(10.5), INK);
+                if ui_btn(ui, "Copy Link", BtnTone::Default, interactive, copy_w, btn_h - 2.0, copy_job)
+                    .clicked()
+                {
+                    online::emit_copy_replay(&lf.battle_id);
+                    sfx.push(Cue::Click);
+                }
+            });
         }
 
         ui.add_space(4.0);
@@ -1929,7 +1954,6 @@ impl ChainsSession {
         // Row 2: Action buttons (>= 28px tall for clean touch targets)
         let gap = 4.0;
         let btn_h = 28.0;
-        let btn_f = if layout.narrow_phone { 10.0 } else { 11.0 };
         let summit = shop.floor == snap.tower_height;
         let show_boss =
             !over && self.pick_mode.is_none() && !summit && snap.has_boss && shop.floor >= FLOOR_BOSS_MIN;
@@ -1941,12 +1965,14 @@ impl ChainsSession {
             btn_count += 1;
         }
         if has_replay {
-            btn_count += 1;
+            btn_count += 2; // Replay + Copy Link
         }
         if has_account {
             btn_count += 1;
         }
-        let each_w = ((w - gap * (btn_count - 1) as f32) / btn_count as f32).max(52.0);
+        let tight_bar = layout.narrow_phone && btn_count >= 5;
+        let btn_f = if tight_bar { 9.5 } else if layout.narrow_phone { 10.0 } else { 11.0 };
+        let each_w = ((w - gap * (btn_count - 1) as f32) / btn_count as f32).max(44.0);
 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = vec2(gap, 0.0);
@@ -1964,7 +1990,7 @@ impl ChainsSession {
             } else {
                 let ready = interactive && !shop.team.is_empty();
                 let track_lbl = if summit { "Final Battle" } else { "Start Battle" };
-                let vis_lbl = if layout.narrow_phone && btn_count >= 4 {
+                let vis_lbl = if btn_count >= 5 || (layout.narrow_phone && btn_count >= 4) {
                     if summit { "Final" } else { "Battle" }
                 } else {
                     track_lbl
@@ -1978,7 +2004,7 @@ impl ChainsSession {
                     });
                 }
                 if show_boss {
-                    let boss_vis = if layout.narrow_phone && btn_count >= 4 {
+                    let boss_vis = if btn_count >= 5 || (layout.narrow_phone && btn_count >= 4) {
                         "Boss"
                     } else {
                         "Boss Battle"
@@ -2006,6 +2032,25 @@ impl ChainsSession {
                 {
                     *pending_replay = Some(lf.battle_id.clone());
                 }
+                let copy_job = if each_w >= 66.0 {
+                    plain_job("Copy Link", font_bold(btn_f), INK)
+                } else {
+                    plain_job("Copy\nLink", font_bold(8.5), INK)
+                };
+                if ui_btn(
+                    ui,
+                    "Copy Link",
+                    BtnTone::Default,
+                    interactive,
+                    each_w,
+                    btn_h,
+                    copy_job,
+                )
+                .clicked()
+                {
+                    online::emit_copy_replay(&lf.battle_id);
+                    sfx.push(Cue::Click);
+                }
             }
             let c_job = plain_job("Crown", font_bold(btn_f), GOLD_CROWN);
             if ui_btn(ui, "Crown", BtnTone::Crown, interactive, each_w, btn_h, c_job).clicked() {
@@ -2013,7 +2058,7 @@ impl ChainsSession {
                 sfx.push(Cue::Click);
             }
             if has_account {
-                let a_vis = if layout.narrow_phone && btn_count >= 4 {
+                let a_vis = if btn_count >= 5 || (layout.narrow_phone && btn_count >= 4) {
                     "Acct"
                 } else {
                     "Account"

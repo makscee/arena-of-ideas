@@ -795,9 +795,9 @@ pub fn overlay(
     let mut status_occupied: Vec<egui::Rect> = Vec::new();
 
     // Velocity streaks behind front strikers during brisk heavy lunge acceleration.
-    for side in 0..2 {
+    for (side, &count) in counts.iter().enumerate() {
         let front_idx = duel.front(side);
-        if front_idx >= duel.slot_count(side, counts[side], &tuning) {
+        if front_idx >= duel.slot_count(side, count, &tuning) {
             continue;
         }
         let Some((pose, sample)) = field.slot_pose(Slot(side, front_idx), &duel, &tuning, false)

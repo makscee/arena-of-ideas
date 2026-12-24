@@ -116,7 +116,7 @@ fi
 if [[ "$NO_START" == "1" ]]; then
   echo "[4/4] Staged binary, web assets, and plist without starting (DB untouched)."
   if [[ "$MODE" == "--live" ]]; then
-    echo "Next (for one-time clean start): ./scripts/clean-reset-arena-db.sh --live --yes-wipe-live-arena-db"
+    echo "Next (for one-time clean start): ./scripts/clean-reset-arena-db.sh --live --yes-wipe-live-arena-db --seed game/assets/data/chains_seed_tower_10.json"
   else
     echo "Next: run ./scripts/deploy-arena-online.sh --staging when ready to start staging."
   fi
