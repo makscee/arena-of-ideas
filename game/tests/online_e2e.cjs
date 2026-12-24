@@ -197,7 +197,7 @@ async function run() {
     await settle(page);
     assert.ok(await page.evaluate(() => arenaInspect.state().chains.activity_count >= 1), 'Crown must show Tower activity');
     await shot(page, '03-desktop-crown-modal.png');
-    await press(page, 'Back');
+    await press(page, 'Close');
 
     // Start Floor 1 Battle -> faces non-Ghost team -> finishes -> settle to Floor 2!
     await press(page, 'Start Battle');

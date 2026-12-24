@@ -582,8 +582,9 @@ async function enterGame(forceNew, expected = null) {
       payload.expectedRunId = expRunId;
       payload.expectedRevision = expRev;
     }
-    // Only seed the verification walk fixture when starting a fresh run (never clobbering a resumed run on reload!).
-    if (walkFixtureParam && (forceNew || !state.activeRun || state.activeRun.over)) {
+    // A Walk reload must request the same roster. Preserve an active normal run on Continue.
+    const resumingWalk = state.activeRun?.run?.shop?.is_walk_fixture;
+    if (walkFixtureParam && (forceNew || !state.activeRun || state.activeRun.over || resumingWalk)) {
       payload.fixture = walkFixtureParam;
     }
     const res = await apiJson('POST', '/api/run/start', payload);
@@ -837,6 +838,7 @@ async function bootWasm() {
       runControls: () => JSON.parse(mod.arena_run_controls()),
       enterRun: () => mod.arena_inspect_enter_run(),
       runScenario: name => mod.arena_inspect_run_scenario(String(name)),
+      chainsSync: payload => mod.arena_chains_sync(typeof payload === 'string' ? payload : JSON.stringify(payload)),
       state: () => {
         const raw = mod.arena_inspect_state();
         return raw ? JSON.parse(raw) : null;
