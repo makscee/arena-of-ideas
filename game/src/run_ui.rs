@@ -89,6 +89,7 @@ const GHOST: lab::Visual = lab::Visual {
 const FONT_MERRI_BYTES: &[u8] = include_bytes!("../assets/fonts/Merriweather_24pt-Medium.ttf");
 const FONT_TYPE_BYTES: &[u8] = include_bytes!("../assets/fonts/SometypeMono-Regular.ttf");
 const FONT_TYPE_BOLD_BYTES: &[u8] = include_bytes!("../assets/fonts/SometypeMono-Bold.ttf");
+const FONT_SYMBOLS_BYTES: &[u8] = include_bytes!("../../assets/fonts/DejaVuSans-Bold.ttf");
 
 pub fn visual_index_opt(name: &str) -> Option<usize> {
     if name == "Ghost" {
@@ -168,24 +169,34 @@ pub(crate) fn sync_shop_fonts(ctx: &egui::Context) {
         "arena_type_bold".into(),
         Arc::new(FontData::from_static(FONT_TYPE_BOLD_BYTES)),
     );
+    defs.font_data.insert(
+        "arena_symbols".into(),
+        Arc::new(FontData::from_static(FONT_SYMBOLS_BYTES)),
+    );
 
-    let mut merri = vec!["arena_merri".to_owned()];
+    let mut merri = vec!["arena_merri".to_owned(), "arena_symbols".to_owned()];
     merri.extend(fallback.iter().cloned());
-    let mut regular = vec!["arena_type".to_owned()];
+    let mut regular = vec!["arena_type".to_owned(), "arena_symbols".to_owned()];
     regular.extend(fallback.iter().cloned());
-    let mut bold = vec!["arena_type_bold".to_owned()];
-    bold.extend(fallback);
+    let mut bold = vec!["arena_type_bold".to_owned(), "arena_symbols".to_owned()];
+    bold.extend(fallback.iter().cloned());
 
     defs.families.insert(FontFamily::Name("merri".into()), merri);
     defs.families.insert(FontFamily::Name("type".into()), regular);
     defs.families.insert(FontFamily::Name("type_bold".into()), bold);
+    if let Some(prop) = defs.families.get_mut(&FontFamily::Proportional) {
+        prop.insert(1.min(prop.len()), "arena_symbols".to_owned());
+    }
+    if let Some(mono) = defs.families.get_mut(&FontFamily::Monospace) {
+        mono.insert(1.min(mono.len()), "arena_symbols".to_owned());
+    }
 
     ctx.set_fonts(defs);
     ctx.data_mut(|d| d.insert_temp(key, true));
     ctx.request_repaint();
 }
 
-fn hero_color(name: &str) -> Color32 {
+pub(crate) fn hero_color(name: &str) -> Color32 {
     if let Some(idx) = visual_index_opt(name) {
         let [r, g, b] = visual(idx).srgb;
         return Color32::from_rgb(r, g, b);
@@ -200,7 +211,7 @@ fn hero_color(name: &str) -> Color32 {
     Color32::from_rgb(srgb[0], srgb[1], srgb[2])
 }
 
-fn tint_color(c: Color32) -> Color32 {
+pub(crate) fn tint_color(c: Color32) -> Color32 {
     mix_color(c, Color32::WHITE, 0.17)
 }
 
@@ -4637,7 +4648,7 @@ fn paint_portrait_in_rect(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn paint_orb(
+pub(crate) fn paint_orb(
     painter: &egui::Painter,
     center: Pos2,
     radius: f32,
@@ -4673,7 +4684,7 @@ fn paint_orb(
     }
 }
 
-fn paint_dashed_rect(
+pub(crate) fn paint_dashed_rect(
     painter: &egui::Painter,
     rect: Rect,
     width: f32,
@@ -4704,7 +4715,7 @@ fn paint_dashed_rect(
     }
 }
 
-fn paint_drag_arrow(painter: &egui::Painter, from: Pos2, to: Pos2) {
+pub(crate) fn paint_drag_arrow(painter: &egui::Painter, from: Pos2, to: Pos2) {
     let delta = to - from;
     let len = delta.length();
     if len < 4.0 {

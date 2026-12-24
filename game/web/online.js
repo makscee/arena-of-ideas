@@ -927,6 +927,7 @@ async function bootWasm() {
       runControls: () => JSON.parse(mod.arena_run_controls()),
       enterRun: () => mod.arena_inspect_enter_run(),
       runScenario: name => mod.arena_inspect_run_scenario(String(name)),
+      chainsSync: payload => mod.arena_chains_sync(typeof payload === 'string' ? payload : JSON.stringify(payload)),
       state: () => {
         const raw = mod.arena_inspect_state();
         return raw ? JSON.parse(raw) : null;
