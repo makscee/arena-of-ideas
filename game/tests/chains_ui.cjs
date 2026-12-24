@@ -301,6 +301,7 @@ async function run() {
       assert.equal(full[1].chain, 'Magic Missile 5 -> Plague 2');
       assert.deepEqual(full[1].links.map(l => l.copies), [4, 2]);
       assert.equal(full[1].triple_ready, false);
+      await capture('05-plague');
       await revealLeft();
       await spend('Buy 3g', 2);
       await capture('06-reserve');
