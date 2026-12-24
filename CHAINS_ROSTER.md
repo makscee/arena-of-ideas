@@ -137,6 +137,25 @@ Neon and Opus independently checked the same 40 names, original actions, propose
 - The example orders and their reverses describe the Slice 1 reference combat. A retained condition still selects its original target. No new automatic retargeting rule is proposed. All 80 listed examples reached a second link in at least one test fight. Two rows can recommend the same pairing.
 
 
+## Slice 8 opening balance pass · 2026-12-24 (`makscee/games#162`)
+
+Zero names, portraits, tiers, triggers, targets, ability colors, or fielded upgrades changed.
+After 8-archetype Tower seeding and matched-seed opening experiments (`balance/chains.mjs`),
+ten underperforming numerical outliers in `game/assets/data/chains_roster.json` received
+targeted stat/strength adjustments to lift `Swap`, `Feast`, `Shield`, `Betray`, `Rebirth`,
+`Bone Cannon`, and Tier-4 survivability:
+
+- `Keeper` (T1 Shield): `Shield 1 -> 2` (kept `2/4`)
+- `Trickster` (T1 Swap): `2/5 -> 3/5` (kept `Swap 1`)
+- `Leech` (T2 Feast): `2/4 -> 2/5` (kept `Feast 2`)
+- `Mesmerist` (T3 Betray): `1/2 -> 2/3` (kept `Betray 1`)
+- `Hypnotist` (T3 Swap): `2/5 Swap 1 -> 3/5 Swap 2`
+- `Sexton` (T3 Rebirth): `2/4 -> 3/4` (kept `Rebirth 2`)
+- `Henchman` (T3 Bone Cannon): `2/3 Bone Cannon 1 -> 2/4 Bone Cannon 2`
+- `Ganger` (T4 Magic Missile): `3/3 -> 3/4` (kept `Magic Missile 3`)
+- `Fungoid` (T4 Summon): `1/4 -> 2/6` (kept `Summon 2`)
+- `Bloodthinner` (T4 Feast): `2/4 Feast 1 -> 3/5 Feast 2` (own cast steals `3` with `+1` donor upgrade)
+
 ## Reverse orders in the reference combat
 
 Keep the body named in each row. Change only the chain order. These outcomes can depend on who survives.

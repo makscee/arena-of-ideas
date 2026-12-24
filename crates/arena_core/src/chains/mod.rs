@@ -16,6 +16,8 @@
 //! - [`timeline`]: compiles `ChainBattleLog` into `BattleTimeline` with explicit causal beats
 //!   and traces for WebGL2 playback and automated verification.
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod bot;
 pub mod combat;
 pub mod fusion;
 pub mod roster;
@@ -26,6 +28,12 @@ pub mod tower;
 mod fusion_shop_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use bot::{
+    ChainSeedConfig, ChainSeedReport, ChainStrategy, ChainStrategyStats, OpeningPolicy,
+    OpeningPolicySummary, OpeningRunRecord, PolicyHeadToHead, analyze_openings, seed_chains_tower,
+};
 
 pub use combat::{
     CausalEventRecord, ChainBattleLog, ChainRound, ChainWave, ContinuationEvent,

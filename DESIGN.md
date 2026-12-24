@@ -1168,6 +1168,30 @@ it for up to two one-damage shards. With Fruiter alive, the 1/3 can fuel
 three shards. Reversing the links with the same condition leaves Bone Cannon
 without a living carrier, so the Summon never fires.
 
+### Opening balance and legal 10-floor seeding · 2026-12-24 (`makscee/games#162`)
+
+Simulation across eight full-strength legal Ability Chains bot archetypes and
+matched-seed ordinary openings (uniform draws with replacement, no guaranteed
+triples, no family slot, no free rerolls) exposed a Floor 2–3 cliff under the
+initial `5g` / `3–6` offer economy: investing `2g` in zero-immediate-power
+copies left players 1–2 bodies short against a pure tempo opener (`40.4%` early
+head-to-head, `33.0%` on Floor 3, `20.3%` dead before Floor 5).
+
+Raising opening gold/income from `5g` to `6g` (keeping `max_income = 7g`,
+`prices = 3g`, `stack = 2g`, `reroll = 1g`, `tier_floors = [1, 3, 5, 7]`) and
+starting offers from `3` to `4` (scaling `4 / 5 / 6` on floors `1 / 4 / 7`,
+reaching 6 offers when Tier 4 unlocks) eliminated the early copy-investment
+penalty (`CopyInvestor vs TempoWide`: `51.7%` early H2H; `CombatEV vs
+TempoWide`: `51.3%` early and `51.3%` late; `Die < F5` down to `10.2–12.4%`)
+while putting visible fused build paths right on rounds 4–5 (mean triple `3.69`,
+mean chosen fusion `3.87–4.02`, `98.8–99.2%` fused by Floor 5). Ten numerical
+stat/strength buffs on underperforming outliers (`Keeper`, `Trickster`, `Leech`,
+`Mesmerist`, `Hypnotist`, `Sexton`, `Henchman`, `Ganger`, `Fungoid`,
+`Bloodthinner`) brought all 8 archetypes and all 10 abilities into Floor-10
+winning runs (`40.5%–91.9%` presence across 37 F10 clears, `40/40` heroes in the
+10-floor launch Tower `game/assets/data/chains_seed_tower_10.json`, zero Ghosts).
+Reproduce with `node balance/chains.mjs baseline --runs 320 --openings 500`.
+
 ### Which older rules change (Dec 16–23 -> Ability Chains)
 
 | Area | Earlier rule (Dec 16–23) | Ability Chains rule (Dec 24, 2026) |
