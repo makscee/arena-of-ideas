@@ -478,26 +478,25 @@ impl Db {
         force_new: bool,
         expected_run_id: Option<&str>,
         expected_revision: Option<u64>,
-        walk_fixture: bool,
+        fixture: Option<&str>,
         now: i64,
     ) -> Result<ChainRunSnapshot, DbError> {
+        let walk_fixture = fixture == Some("walk");
+        let stack_fixture = fixture == Some("stack");
         if !force_new
             && let Some(existing) = self.get_active_chain_run(player_id)?
             && !existing.over
             && existing.run.shop.is_walk_fixture == walk_fixture
+            && existing.run.shop.is_stack_fixture == stack_fixture
         {
             return Ok(existing);
         }
-        let roster = roster_for_run(walk_fixture);
-        let seed = if walk_fixture {
-            42
-        } else {
-            OsRng.next_u64().max(1)
-        };
         let run = if walk_fixture {
-            ChainRun::walk_fixture(seed, ChainEconomy::default(), roster)
+            ChainRun::walk_fixture(42, ChainEconomy::default(), walk_fixture_roster())
+        } else if stack_fixture {
+            ChainRun::stack_fixture()
         } else {
-            ChainRun::new(seed, ChainEconomy::default(), roster)
+            ChainRun::new(OsRng.next_u64().max(1), ChainEconomy::default(), production_roster())
         };
         let state_json = serde_json::to_string(&run)?;
         let run_id = format!("cr_{}", random_token(10));
@@ -789,8 +788,8 @@ impl Db {
             ],
         )?;
 
-        // Apply Tower consequences atomically with battle resolution (never for synthetic walk fixtures).
-        if !run.shop.is_walk_fixture {
+        // Apply Tower consequences atomically with battle resolution (never for verification fixtures).
+        if !run.shop.is_walk_fixture && !run.shop.is_stack_fixture {
             match effective_kind {
                 ChainFight::Climb => {
                     // Record player lineups on ALL floors including floors 1 and 2!

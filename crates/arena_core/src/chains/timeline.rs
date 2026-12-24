@@ -61,12 +61,12 @@ pub struct ChainShowcasePreset {
 pub const CHAIN_PRESETS: [ChainShowcasePreset; 5] = [
     ChainShowcasePreset {
         slug: "walk-lethal-plague",
-        name: "Walk · MM2 -> Plague Skeleton",
+        name: "Walk · MM4 -> Plague Skeleton",
         seed: 42,
     },
     ChainShowcasePreset {
         slug: "reverse-plague-mm",
-        name: "Reverse · Plague -> MM2 Skeleton Strike",
+        name: "Reverse · Plague -> MM4 Skeleton Strike",
         seed: 7,
     },
     ChainShowcasePreset {
@@ -132,7 +132,9 @@ pub fn build_chain_preset(slug: &str) -> Option<([Vec<ChainUnit>; 2], u32)> {
             Some(([vec![apostate, reversed], vec![hyp, vixen]], 7))
         }
         "shield-absorb-chain" => {
-            let spore = ChainUnit::from_hero(h("Spore"));
+            // Give the fixture one extra HP so Spore dies after Crusader has raised Shield.
+            let mut spore = ChainUnit::from_hero(h("Spore"));
+            spore.health = 5;
             let caster_t = make_triple(h("Caster"));
             let famine = ChainUnit::from_hero(h("Famine"));
             let fused_mm_plague = ChainUnit::fuse(

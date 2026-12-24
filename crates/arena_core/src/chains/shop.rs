@@ -7,6 +7,7 @@ use crate::{
         fusion::{ChainFusionChoice, ChainUnit},
         roster::{ChainHero, ChainRoster},
     },
+    duel::CAPACITY,
     rng::Rng,
 };
 use serde::{Deserialize, Serialize};
@@ -114,7 +115,8 @@ pub struct ChainOffer {
 pub enum ChainShopAction {
     Buy {
         offer: usize,
-        #[serde(default)]
+        // Old clients may assert a target. It can never override the shop.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         stack: Option<usize>,
     },
     Reroll,
@@ -128,15 +130,19 @@ pub enum ChainShopAction {
         from: usize,
         to: usize,
     },
-    StackTeam {
-        from: usize,
-        to: usize,
-    },
     Fuse {
         left: usize,
         right: usize,
         choice: ChainFusionChoice,
     },
+}
+
+/// One authoritative action per nonempty offer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Purchase {
+    pub price: u32,
+    pub target: Option<usize>,
+    pub unlocks_fusion: bool,
 }
 
 /// Shop state for one Ability Chains run.
@@ -150,6 +156,8 @@ pub struct ChainShop {
     /// True ONLY when constructed via [`ChainShop::walk_fixture`] for verification.
     #[serde(default)]
     pub is_walk_fixture: bool,
+    #[serde(default)]
+    pub is_stack_fixture: bool,
     seed: u64,
     roll: u64,
 }
@@ -165,6 +173,7 @@ impl ChainShop {
             gold: economy.starting_gold,
             offers: vec![],
             team: vec![],
+            is_stack_fixture: false,
             is_walk_fixture: false,
             seed,
             roll: 0,
@@ -176,7 +185,7 @@ impl ChainShop {
     /// Reproducible verification-only Walk shop (`makscee/games#153`, `#154`):
     /// - Team:
     ///   - Slot 0 (Front): `Apostate` (`2/2`, vanguard that dies to enemy `2/4` leaving enemy at 2 HP)
-    ///   - Slot 1: `Caster` (`4/1`, `Ally Death -> Killer`, `Magic Missile 2`, `copies = 2/3` — a pair!)
+    ///   - Slot 1: `Caster` (`4/1`, `Ally Death -> Killer`, `Magic Missile 3`, `copies = 2/3` — a pair!)
     ///   - Slot 2: `Famine` (`2/4`, `After Strike -> Opponent`, `Plague 1`, `copies = 1/3` — compatible partner!)
     /// - Offers:
     ///   - Offer 0: `Caster` (`Magic Missile 2` — third copy to complete the triple!)
@@ -219,6 +228,7 @@ impl ChainShop {
                 caster_pair,
                 ChainUnit::from_hero(famine),
             ],
+            is_stack_fixture: false,
             is_walk_fixture: true,
             seed,
             roll: 1,
@@ -308,68 +318,43 @@ impl ChainShop {
         true
     }
 
-    pub fn offer_price(&self, offer: usize, stack: Option<usize>) -> Option<u32> {
-        let o = self.offers.get(offer)?.as_ref()?;
-        Some(if stack.is_some() {
-            self.economy.stack_price(o.hero.tier)
-        } else {
-            self.economy.buy_price(o.hero.tier)
+    /// Legacy runs can have duplicate bodies. Keep them intact and consistently
+    /// credit the first matching donor in formation order (including reserves).
+    pub fn purchase(&self, offer: usize) -> Option<Purchase> {
+        let hero = &self.offers.get(offer)?.as_ref()?.hero;
+        Some(match self.team.iter().enumerate().find_map(|(i, unit)| {
+            unit.donor(hero).map(|link| (i, link))
+        }) {
+            Some((index, link)) => Purchase {
+                price: self.economy.stack_price(hero.tier),
+                target: Some(index),
+                unlocks_fusion: link.copies == 2 && !self.team[index].triple_ready,
+            },
+            None => Purchase {
+                price: self.economy.buy_price(hero.tier),
+                target: None,
+                unlocks_fusion: false,
+            },
         })
     }
 
-    pub fn can_buy(&self, offer: usize, stack: Option<usize>) -> bool {
-        let Some(Some(o)) = self.offers.get(offer) else {
-            return false;
-        };
-        let Some(cost) = self.offer_price(offer, stack) else {
-            return false;
-        };
-        if self.gold < cost {
-            return false;
-        }
-        match stack {
-            Some(target_idx) => self
-                .team
-                .get(target_idx)
-                .is_some_and(|u| u.can_accept_single_stack(&o.hero)),
-            None => true,
-        }
-    }
-
-    pub fn stack_targets_for_offer(&self, offer: usize) -> Vec<usize> {
-        let Some(Some(o)) = self.offers.get(offer) else {
-            return Vec::new();
-        };
-        self.team
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, u)| u.can_accept_single_stack(&o.hero).then_some(idx))
-            .collect()
-    }
-
     pub fn buy(&mut self, offer: usize, stack: Option<usize>) -> Result<(), String> {
-        let Some(Some(o)) = self.offers.get(offer) else {
-            return Err("Offer slot is empty".into());
-        };
-        let hero = o.hero.clone();
-        let cost = if stack.is_some() {
-            self.economy.stack_price(hero.tier)
-        } else {
-            self.economy.buy_price(hero.tier)
-        };
-        if self.gold < cost {
+        let purchase = self.purchase(offer).ok_or("Offer slot is empty")?;
+        if stack.is_some() && stack != purchase.target {
+            return Err("Invalid stack target".into());
+        }
+        if self.gold < purchase.price {
             return Err("Not enough gold".into());
         }
-        if let Some(target_idx) = stack {
-            let Some(unit) = self.team.get_mut(target_idx) else {
-                return Err("Target unit index out of range".into());
-            };
-            unit.apply_single_stack(&hero)?;
+        let hero = &self.offers[offer].as_ref().unwrap().hero;
+        if let Some(target) = purchase.target {
+            self.team[target].apply_single_stack(hero)?;
         } else {
-            self.team.insert(0, ChainUnit::from_hero(&hero));
+            let at = if self.team.len() < CAPACITY { 0 } else { self.team.len() };
+            self.team.insert(at, ChainUnit::from_hero(hero));
         }
         self.offers[offer] = None;
-        self.gold -= cost;
+        self.gold -= purchase.price;
         Ok(())
     }
 
@@ -410,23 +395,6 @@ impl ChainShop {
             let u = self.team.remove(from);
             self.team.insert(to, u);
         }
-        Ok(())
-    }
-
-    pub fn can_stack_team(&self, from: usize, to: usize) -> bool {
-        from != to
-            && from < self.team.len()
-            && to < self.team.len()
-            && self.team[to].can_accept_team_stack(&self.team[from])
-    }
-
-    pub fn stack_team(&mut self, from: usize, to: usize) -> Result<(), String> {
-        if from == to || from >= self.team.len() || to >= self.team.len() {
-            return Err("Invalid stack indices".into());
-        }
-        let source = self.team[from].clone();
-        self.team[to].apply_team_stack(&source)?;
-        self.team.remove(from);
         Ok(())
     }
 
@@ -488,7 +456,6 @@ impl ChainShop {
             }
             ChainShopAction::Sell { unit } => self.sell(unit, roster),
             ChainShopAction::Reorder { from, to } => self.reorder(from, to),
-            ChainShopAction::StackTeam { from, to } => self.stack_team(from, to),
             ChainShopAction::Fuse {
                 left,
                 right,

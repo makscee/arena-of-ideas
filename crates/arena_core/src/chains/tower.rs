@@ -443,95 +443,27 @@ fn play_legal_bot_shop(shop: &mut ChainShop, roster: &ChainRoster, rng: &mut Rng
             continue;
         }
 
-        // 2. Stack matching offers onto existing team units (toward triples or post-fusion XP).
-        let stack_move = if prefer_stack || shop.team.len() >= CAPACITY {
-            shop.offers.iter().enumerate().find_map(|(o_idx, slot)| {
-                let offer = slot.as_ref()?;
-                if shop.gold < shop.economy.stack_price(offer.hero.tier) {
-                    return None;
-                }
-                shop.team
-                    .iter()
-                    .position(|u| u.can_accept_single_stack(&offer.hero))
-                    .map(|t_idx| (o_idx, t_idx))
-            })
-        } else {
-            None
-        };
-        if let Some((offer, target)) = stack_move
-            && shop
-                .apply_action(
-                    ChainShopAction::Buy {
-                        offer,
-                        stack: Some(target),
-                    },
-                    roster,
-                )
-                .is_ok()
-        {
-            continue;
-        }
-
-        // 3. Recruit new units up to CAPACITY (prefer higher tier / higher total stats).
-        if shop.team.len() < CAPACITY {
-            let buy_pick = shop
-                .offers
-                .iter()
-                .enumerate()
-                .filter_map(|(o_idx, slot)| {
-                    let offer = slot.as_ref()?;
-                    if shop.gold < shop.economy.buy_price(offer.hero.tier) {
-                        return None;
-                    }
-                    let score = u32::from(offer.hero.tier) * 4
-                        + u32::from(offer.hero.power)
-                        + u32::from(offer.hero.health)
-                        + u32::from(offer.hero.strength);
-                    Some((score, o_idx))
-                })
-                .max_by_key(|&(score, _)| score)
-                .map(|(_, o_idx)| o_idx);
-            if let Some(offer) = buy_pick
-                && shop
-                    .apply_action(
-                        ChainShopAction::Buy {
-                            offer,
-                            stack: None,
-                        },
-                        roster,
-                    )
-                    .is_ok()
-            {
-                continue;
-            }
-        }
-
-        // 4. Even if we didn't prefer stack above, stack if we can't buy more units.
-        let fallback_stack = shop.offers.iter().enumerate().find_map(|(o_idx, slot)| {
-            let offer = slot.as_ref()?;
-            if shop.gold < shop.economy.stack_price(offer.hero.tier) {
+        // Rank only affordable actions, using the same single offer price as the player.
+        let pick = shop.offers.iter().enumerate().filter_map(|(i, slot)| {
+            let hero = &slot.as_ref()?.hero;
+            let purchase = shop.purchase(i)?;
+            let stack = purchase.target.is_some();
+            if purchase.price > shop.gold || (!stack && shop.team.len() >= CAPACITY) {
                 return None;
             }
-            shop.team
-                .iter()
-                .position(|u| u.can_accept_single_stack(&offer.hero))
-                .map(|t_idx| (o_idx, t_idx))
-        });
-        if let Some((offer, target)) = fallback_stack
-            && shop
-                .apply_action(
-                    ChainShopAction::Buy {
-                        offer,
-                        stack: Some(target),
-                    },
-                    roster,
-                )
-                .is_ok()
+            let score = if stack { 0 } else {
+                u32::from(hero.tier) * 4 + u32::from(hero.power)
+                    + u32::from(hero.health) + u32::from(hero.strength)
+            };
+            Some((stack == prefer_stack, score, i))
+        }).max();
+        if let Some((_, _, offer)) = pick
+            && shop.buy(offer, None).is_ok()
         {
             continue;
         }
 
-        // 5. Paid reroll if enough gold remains to still buy or stack after rerolling.
+        // Paid reroll if enough gold remains to still buy or stack after rerolling.
         if shop.gold >= shop.reroll_price() + 2
             && shop.apply_action(ChainShopAction::Reroll, roster).is_ok()
         {
@@ -714,6 +646,26 @@ impl ChainRun {
             phase: ChainRunPhase::Shopping,
             rng: Rng::derive(seed, 1, 1),
         }
+    }
+
+    /// Verification only. Seed 193 draws Caster, Famine and two Tricksters on reroll.
+    pub fn stack_fixture() -> Self {
+        let roster = crate::chains::production_roster();
+        let mut run = Self::new(193, ChainEconomy::default(), roster);
+        let hero = |name| roster.get(name).expect("stack fixture hero");
+        run.shop.is_stack_fixture = true;
+        run.shop.gold = 20;
+        run.shop.team = ["Famine", "Apostate", "Spore", "Vixen"]
+            .map(|name| ChainUnit::from_hero(hero(name)))
+            .to_vec();
+        run.shop.offers = ["Caster", "Caster", "Caster", "Wizard"]
+            .into_iter()
+            .map(|name| Some(crate::chains::ChainOffer {
+                hero: hero(name).clone(),
+                frozen: false,
+            }))
+            .collect();
+        run
     }
 
     pub fn walk_fixture(seed: u64, economy: ChainEconomy, roster: &ChainRoster) -> Self {

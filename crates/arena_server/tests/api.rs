@@ -1181,19 +1181,17 @@ async fn chains_walk_api_fixture_guard_floor_rules_and_replay() {
     assert_eq!(st, StatusCode::OK);
     let cookie = cookie.unwrap();
 
-    let (st, _, _) = send_json(
-        &app_default,
-        "POST",
-        "/api/chains/run/start",
-        Some(&cookie),
-        Some(json!({ "fixture": "walk" })),
-    )
-    .await;
-    assert_eq!(
-        st,
-        StatusCode::BAD_REQUEST,
-        "Walk fixture must be rejected unless allow_test_fixtures is enabled"
-    );
+    for fixture in ["walk", "stack"] {
+        let (st, _, _) = send_json(
+            &app_default,
+            "POST",
+            "/api/chains/run/start",
+            Some(&cookie),
+            Some(json!({ "fixture": fixture })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+    }
 
     // Normal run starts with empty team (no guaranteed triple) and no boss on floor 1.
     let (st, _, normal_run) = send_json(
@@ -1287,7 +1285,24 @@ async fn chains_walk_api_fixture_guard_floor_rules_and_replay() {
     .await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
 
-    // Buy third copy of Caster onto index 1 -> unlocks triple (3/3).
+    // A forged target cannot redirect the discount. The failure must not spend
+    // gold, sell the offer, or advance the revision.
+    let (st, _, _) = send_json(
+        &app,
+        "POST",
+        "/api/chains/run/action",
+        Some(&wcookie),
+        Some(json!({
+            "runId": run_id, "expectedRevision": rev1,
+            "action": { "type": "buy", "offer": 0, "stack": 0 }
+        })),
+    ).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert!(serde_json::from_value::<arena_core::chains::ChainShopAction>(
+        json!({"type": "stack_team", "from": 1, "to": 2})
+    ).is_err());
+
+    // Even without a target the server must stack instead of creating a body.
     let (st, _, stacked) = send_json(
         &app,
         "POST",
@@ -1296,7 +1311,7 @@ async fn chains_walk_api_fixture_guard_floor_rules_and_replay() {
         Some(json!({
             "runId": run_id,
             "expectedRevision": rev1,
-            "action": { "type": "buy", "offer": 0, "stack": 1 }
+            "action": { "type": "buy", "offer": 0 }
         })),
     )
     .await;
@@ -1304,7 +1319,13 @@ async fn chains_walk_api_fixture_guard_floor_rules_and_replay() {
     let rev2 = stacked["run"]["revision"].as_u64().unwrap();
     assert_eq!(stacked["run"]["run"]["shop"]["team"][1]["triple_ready"], true);
 
-    // Fuse Magic Missile 2 -> Plague 1 retaining Caster's body/condition (left).
+    let shop = &stacked["run"]["run"]["shop"];
+    assert_eq!(shop["gold"], 2);
+    assert_eq!(shop["team"].as_array().unwrap().len(), 3);
+    assert_eq!(shop["team"][1]["chain"][0]["copies"], 3);
+    assert_eq!(shop["team"][1]["chain"][0]["level"], 4);
+
+    // Fuse Magic Missile 4 -> Plague 1 retaining Caster's body/condition (left).
     let (st, _, fused) = send_json(
         &app,
         "POST",
@@ -1326,7 +1347,7 @@ async fn chains_walk_api_fixture_guard_floor_rules_and_replay() {
     let rev3 = fused["run"]["revision"].as_u64().unwrap();
     assert_eq!(fused["run"]["run"]["shop"]["team"].as_array().unwrap().len(), 2);
 
-    // Battle on Floor 1: Magic Missile 2 lethal hit -> Plague infects on impact -> raises Skeleton!
+    // Battle on Floor 1: Magic Missile 4 lethal hit -> Plague infects on impact -> raises Skeleton!
     let (st, _, fought) = send_json(
         &app,
         "POST",
@@ -1343,7 +1364,7 @@ async fn chains_walk_api_fixture_guard_floor_rules_and_replay() {
     assert_ne!(battle["rightName"], "Ghost");
     let trace = battle["causalTrace"].as_array().unwrap();
     assert!(
-        trace.iter().any(|e| e["ability"] == "MagicMissile" && e["lethal_contact"] == true),
+        trace.iter().any(|e| e["ability"] == "MagicMissile" && e["strength"] == 4 && e["lethal_contact"] == true),
         "expected lethal MagicMissile in trace: {trace:?}"
     );
     assert!(

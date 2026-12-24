@@ -5,8 +5,8 @@
 //! (`#156`–`#161`) can build in parallel on stable types:
 //! - [`roster`]: 4-tier (`14/10/9/7`) unit schema, 10 abilities, casting conditions,
 //!   fielded upgrades, and strict separation of verification fixtures vs production roster.
-//! - [`fusion`]: color-independent stacking, triple eligibility, independent body/condition
-//!   and chain-order fusion, fielded upgrade retention, and `+X XP` carry.
+//! - [`fusion`]: exact hero stacking, triple eligibility, independent body/condition
+//!   and chain-order fusion, fielded upgrade retention, and per-donor copy counts.
 //! - [`shop`]: uniform draw with replacement (no weighting, family slot, or free rerolls),
 //!   tunable economy, and verification-only Walk fixture constructor.
 //! - [`combat`]: causal continuation events (participants on both sides, lethal & absorbed
