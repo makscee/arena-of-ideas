@@ -6,12 +6,17 @@
 //! - Record and use player lineups on **floors 1 and 2** as well as higher floors.
 //! - **Climb only on floors 1–2; Boss challenges first eligible on floor 3.**
 //! - Growing summit, lives (4), and recoveries (floors 5, 10, 15, …) preserved.
+#[cfg(target_arch = "wasm32")]
+use crate::chains::{
+    fusion::{BodyChoice, ChainFusionChoice, ChainOrder},
+    shop::ChainShopAction,
+};
 use crate::{
     chains::{
         combat::{CausalEventRecord, simulate_chains},
-        fusion::{BodyChoice, ChainFusionChoice, ChainOrder, ChainUnit},
+        fusion::ChainUnit,
         roster::ChainRoster,
-        shop::{ChainEconomy, ChainShop, ChainShopAction},
+        shop::{ChainEconomy, ChainShop},
     },
     duel::CAPACITY,
     rng::Rng,
@@ -26,6 +31,11 @@ pub const FLOOR_BOSS_MIN: u32 = 3;
 /// Default launch Tower height seeded with legal bot-built teams (no Ghosts).
 pub const DEFAULT_SEED_HEIGHT: u32 = 10;
 
+#[cfg(not(target_arch = "wasm32"))]
+const PRODUCTION_SEED_TOWER_10_JSON: &str =
+    include_str!("../../../../game/assets/data/chains_seed_tower_10.json");
+
+#[cfg(target_arch = "wasm32")]
 const SEED_BOT_NAMES: [&str; 8] = [
     "bot-chains-1",
     "bot-chains-2",
@@ -214,6 +224,37 @@ impl ChainTowerSeed {
         height: u32,
         runs: usize,
     ) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let target_runs = runs.max(16);
+            let cfg = crate::chains::bot::ChainSeedConfig {
+                height: height.max(FLOOR_BOSS_MIN),
+                min_runs: target_runs,
+                max_runs: target_runs.saturating_mul(2).max(64),
+                wave_size: 8,
+                max_challengers_per_floor: 8,
+                seed: seed.max(1),
+                economy,
+                threads: 1,
+                rollout_samples: 2,
+            };
+            crate::chains::bot::seed_chains_tower(roster, &cfg).0
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            Self::from_legal_runs_wasm(roster, economy, seed, height, runs)
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn from_legal_runs_wasm(
+        roster: &ChainRoster,
+        economy: ChainEconomy,
+        seed: u64,
+        height: u32,
+        runs: usize,
+    ) -> Self {
         let height = height.max(FLOOR_BOSS_MIN);
         let target_runs = runs.max(16);
         let max_runs = target_runs.saturating_mul(4).max(64);
@@ -325,9 +366,28 @@ impl ChainTowerSeed {
         built
     }
 
-    /// Default 10-floor bot-built Tower seed for clean starts until Slice 8 feeds an approved-roster seed.
+    /// Default 10-floor bot-built Tower seed for clean starts.
+    ///
+    /// For the approved 40-hero `production` roster on native hosts (`arena_server`), loads the
+    /// pre-generated, validated 320-run 8-archetype legal Tower embedded from
+    /// `game/assets/data/chains_seed_tower_10.json` (zero Ghosts, 10/10 abilities, 40/40 heroes).
+    /// For other rosters (such as `walk_fixture`), runs [`Self::from_legal_runs`] directly.
     pub fn default_bot_seeded_10(roster: &ChainRoster) -> Self {
-        Self::from_legal_runs(roster, ChainEconomy::default(), 0xA11_C4A1_0010, DEFAULT_SEED_HEIGHT, 48)
+        #[cfg(not(target_arch = "wasm32"))]
+        if roster.kind == "production" {
+            let seed = Self::from_json(PRODUCTION_SEED_TOWER_10_JSON)
+                .expect("valid embedded game/assets/data/chains_seed_tower_10.json");
+            seed.validate_launch_10()
+                .expect("embedded launch 10-floor ChainTowerSeed must pass validate_launch_10");
+            return seed;
+        }
+        Self::from_legal_runs(
+            roster,
+            ChainEconomy::default(),
+            0xA11_C4A1_0010,
+            DEFAULT_SEED_HEIGHT,
+            48,
+        )
     }
 }
 
@@ -342,8 +402,8 @@ fn validate_seed_bot_name(name: &str, context: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Simple legal shop policy for initial 10-floor Tower seeding (Slice 8 `#162` replaces/tunes this
-/// with full archetype bots over the approved 40-hero roster).
+/// Lightweight wasm32 fallback shop policy (native uses full archetype bots in `chains::bot`).
+#[cfg(target_arch = "wasm32")]
 fn play_legal_bot_shop(shop: &mut ChainShop, roster: &ChainRoster, rng: &mut Rng, style: usize) {
     let prefer_stack = style.is_multiple_of(2);
     for _ in 0..16 {

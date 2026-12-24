@@ -455,19 +455,22 @@ fn normal_shop_uniform_no_free_reroll_and_tier_unlocks_1_3_5_7() {
     for o in shop.offers.iter().flatten() {
         assert_eq!(o.hero.tier, 1);
     }
-    // Paying 1g to reroll works on floor 1 (5g -> 4g, still reserves 3g for recruiting).
+    // Paying 1g to reroll works on floor 1 (6g -> 5g, still reserves 3g for recruiting).
     assert!(shop.reroll(roster));
-    assert_eq!(shop.gold, 4);
+    assert_eq!(shop.gold, econ.starting_gold - econ.reroll_cost);
 
     // Across 40 fresh seeds, normal opening shops must NOT guarantee a triple.
     let triples = (1..=40u64)
         .filter(|&seed| {
             let s = ChainShop::new(seed, econ, roster);
-            let colors: Vec<_> = s.offers.iter().flatten().map(|o| o.hero.ability).collect();
-            colors.len() == 3 && colors[0] == colors[1] && colors[1] == colors[2]
+            let mut counts = std::collections::HashMap::new();
+            for o in s.offers.iter().flatten() {
+                *counts.entry(o.hero.ability).or_insert(0usize) += 1;
+            }
+            counts.values().any(|&c| c >= 3)
         })
         .count();
-    assert!(triples < 5, "normal shops must draw uniformly with no guaranteed triple (saw {triples}/40)");
+    assert!(triples < 6, "normal shops must draw uniformly with no guaranteed triple (saw {triples}/40)");
 }
 
 #[test]

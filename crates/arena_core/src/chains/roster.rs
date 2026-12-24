@@ -13,7 +13,7 @@ pub const WALK_FIXTURE_JSON: &str =
 
 /// The ten Ability Chains prototype abilities / colors.
 /// Each ability color stacks independently toward triples and cannot repeat in a chain.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
 pub enum AbilityColor {
     MagicMissile,
     Ricochet,

@@ -226,7 +226,10 @@ async fn seeded_10_floor_tower_guest_run_revision_battle_and_mounted_replay_og()
     let rev2 = bought["run"]["revision"].as_u64().unwrap();
     assert_eq!(rev2, rev1 + 1);
     assert_eq!(bought["run"]["run"]["shop"]["team"].as_array().unwrap().len(), 1);
-    assert_eq!(bought["run"]["run"]["shop"]["gold"], 2);
+    assert_eq!(
+        bought["run"]["run"]["shop"]["gold"],
+        ChainEconomy::default().starting_gold - ChainEconomy::default().buy_price(1)
+    );
 
     // Replaying rev1 after rev2 committed is rejected.
     let (st, _, _) = send_json(

@@ -661,6 +661,7 @@ fn roster_40_validation_tier_unlocks_and_uniform_draws_with_no_family_slot() {
     u_shop.team.push(ChainUnit::from_hero(mm_t1));
     u_shop.gold = 100_000;
 
+    let f1_offers = econ.offer_count_for_floor(1);
     for _ in 0..total_rolls {
         assert!(u_shop.reroll(&roster));
         let names: Vec<&str> = u_shop
@@ -669,8 +670,9 @@ fn roster_40_validation_tier_unlocks_and_uniform_draws_with_no_family_slot() {
             .flatten()
             .map(|o| o.hero.name.as_str())
             .collect();
-        assert_eq!(names.len(), 3);
-        if names[0] == names[1] || names[1] == names[2] || names[0] == names[2] {
+        assert_eq!(names.len(), f1_offers);
+        let has_dup = (0..names.len()).any(|i| ((i + 1)..names.len()).any(|j| names[i] == names[j]));
+        if has_dup {
             rolls_with_duplicate_hero += 1;
         }
         *slot0_counts.entry(names[0].to_owned()).or_default() += 1;
@@ -679,10 +681,10 @@ fn roster_40_validation_tier_unlocks_and_uniform_draws_with_no_family_slot() {
         }
     }
 
-    // With replacement on 14 units across 3 slots: P(duplicate in roll) = 1 - (13/14)*(12/14) ~= 20.4%.
+    // With replacement on 14 units across 4 slots: P(duplicate in roll) = 1 - (13/14)*(12/14)*(11/14) ~= 37.4%.
     assert!(
-        rolls_with_duplicate_hero > 1_100 && rolls_with_duplicate_hero < 1_800,
-        "expected ~20.4% rolls with duplicate hero (with replacement), saw {rolls_with_duplicate_hero}/{total_rolls}"
+        rolls_with_duplicate_hero > 2_200 && rolls_with_duplicate_hero < 3_050,
+        "expected ~37.4% rolls with duplicate hero (with replacement), saw {rolls_with_duplicate_hero}/{total_rolls}"
     );
 
     // Every Tier-1 hero in slot 0 must appear near 7000/14 = 500 (no family slot bias!).
@@ -694,8 +696,8 @@ fn roster_40_validation_tier_unlocks_and_uniform_draws_with_no_family_slot() {
         );
     }
 
-    // Across all 21,000 draws, chi-square for uniform(14) (df=13, mean=1500) must be reasonable (< 40).
-    let expected = (total_rolls * 3) as f64 / 14.0;
+    // Across all 28,000 draws, chi-square for uniform(14) (df=13, mean=2000) must be reasonable (< 45).
+    let expected = (total_rolls * f1_offers) as f64 / 14.0;
     let chi2: f64 = all_counts
         .values()
         .map(|&c| {
@@ -711,9 +713,10 @@ fn roster_40_validation_tier_unlocks_and_uniform_draws_with_no_family_slot() {
         f7_shop.advance(&roster);
     }
     assert_eq!(f7_shop.floor, 7);
+    let f7_offers = econ.offer_count_for_floor(7);
     f7_shop.gold = 200_000;
     let mut f7_counts: HashMap<String, usize> = HashMap::new();
-    let f7_rolls = 4_000usize; // 4000 * 5 offers = 20,000 draws (expected 500 per hero)
+    let f7_rolls = 4_000usize; // 4000 * 6 offers = 24,000 draws (expected 600 per hero)
     for _ in 0..f7_rolls {
         assert!(f7_shop.reroll(&roster));
         for o in f7_shop.offers.iter().flatten() {
@@ -721,10 +724,12 @@ fn roster_40_validation_tier_unlocks_and_uniform_draws_with_no_family_slot() {
         }
     }
     assert_eq!(f7_counts.len(), 40);
+    let f7_expected = (f7_rolls * f7_offers) / 40;
     for (name, &c) in &f7_counts {
         assert!(
-            (400..=600).contains(&c),
-            "Floor 7 must draw uniformly across all 40 unlocked heroes; {name} appeared {c}/20000 (expected ~500)"
+            ((f7_expected * 4 / 5)..=(f7_expected * 6 / 5)).contains(&c),
+            "Floor 7 must draw uniformly across all 40 unlocked heroes; {name} appeared {c}/{} (expected ~{f7_expected})",
+            f7_rolls * f7_offers
         );
     }
 }
@@ -737,10 +742,12 @@ fn shop_economy_buying_selling_freezing_rerolling_reordering_and_tuning_variable
     // 1. No free rerolls even on floor 1 opening; income & offer count curves across floors 1..=10.
     let mut shop = ChainShop::new(101, econ, &roster);
     assert_eq!(shop.floor, 1);
-    assert_eq!(shop.gold, 5);
-    assert_eq!(shop.offers.len(), 3);
+    assert_eq!(shop.gold, 6);
+    assert_eq!(shop.offers.len(), 4);
     assert_eq!(shop.reroll_price(), 1);
     assert!(shop.can_reroll(&roster));
+    assert!(shop.reroll(&roster));
+    assert_eq!(shop.gold, 5);
     assert!(shop.reroll(&roster));
     assert_eq!(shop.gold, 4);
     assert!(shop.reroll(&roster));
@@ -757,13 +764,13 @@ fn shop_economy_buying_selling_freezing_rerolling_reordering_and_tuning_variable
     assert!(!shop.can_sell(0, &roster));
     assert!(shop.sell(0, &roster).is_err());
 
-    // Freeze offer 1, advance to floor 2: frozen offer stays preserved, unspent gold + income (5g) added.
+    // Freeze offer 1, advance to floor 2: frozen offer stays preserved, unspent gold + income (6g) added.
     let frozen_hero = shop.offers[1].as_ref().unwrap().hero.clone();
     assert!(shop.freeze(1));
     assert!(shop.offers[1].as_ref().unwrap().frozen);
     shop.advance(&roster);
     assert_eq!(shop.floor, 2);
-    assert_eq!(shop.gold, 5);
+    assert_eq!(shop.gold, 6);
     assert_eq!(shop.offers[1].as_ref().unwrap().hero, frozen_hero);
     assert!(shop.offers[1].as_ref().unwrap().frozen);
     assert!(shop.offers[0].is_some(), "sold slot refills on advance");
@@ -771,21 +778,22 @@ fn shop_economy_buying_selling_freezing_rerolling_reordering_and_tuning_variable
     // Freezing ALL offers blocks reroll (never wastes 1g on a no-op reroll).
     assert!(shop.freeze(0));
     assert!(shop.freeze(2));
+    assert!(shop.freeze(3));
     assert!(!shop.can_reroll(&roster));
     assert!(!shop.reroll(&roster));
-    assert_eq!(shop.gold, 5);
+    assert_eq!(shop.gold, 6);
     // Unfreezing one offer restores rerollability while keeping the others frozen!
     assert!(shop.freeze(2)); // toggle off
     assert!(shop.can_reroll(&roster));
     assert!(shop.reroll(&roster));
-    assert_eq!(shop.gold, 4);
+    assert_eq!(shop.gold, 5);
     assert_eq!(shop.offers[1].as_ref().unwrap().hero, frozen_hero);
 
     // Selling last unit IS allowed when gold + sell_refund >= an offer price.
     assert!(shop.can_sell(0, &roster));
     assert_eq!(shop.sell_price(0), Some(1));
-    shop.sell(0, &roster).expect("sell last unit with 4g -> 5g");
-    assert_eq!(shop.gold, 5);
+    shop.sell(0, &roster).expect("sell last unit with 5g -> 6g");
+    assert_eq!(shop.gold, 6);
     assert!(shop.team.is_empty());
 
     // Reordering & bench (> CAPACITY = 5 units allowed in shop; active_lineup takes front 5).
@@ -803,17 +811,17 @@ fn shop_economy_buying_selling_freezing_rerolling_reordering_and_tuning_variable
     assert_eq!(shop.team[1].display_name(), front_before);
     assert_eq!(active_lineup(&shop.team)[0].display_name(), back_before);
 
-    // Verify income and offer count curves over floors 1..=10.
+    // Verify income and offer count curves over floors 1..=10 (tuned in #162: 6g->7g, 4->6 offers).
     let expected_curve = [
-        (1u32, 5u32, 3usize),
-        (2, 5, 3),
-        (3, 5, 3),
-        (4, 6, 4),
-        (5, 6, 4),
-        (6, 6, 4),
-        (7, 7, 5),
-        (8, 7, 5),
-        (9, 7, 5),
+        (1u32, 6u32, 4usize),
+        (2, 6, 4),
+        (3, 6, 4),
+        (4, 7, 5),
+        (5, 7, 5),
+        (6, 7, 5),
+        (7, 7, 6),
+        (8, 7, 6),
+        (9, 7, 6),
         (10, 7, 6),
     ];
     for (floor, inc, offers) in expected_curve {

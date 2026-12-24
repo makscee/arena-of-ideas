@@ -103,7 +103,7 @@
         "target": "SelfUnit"
       },
       "ability": "Shield",
-      "strength": 1,
+      "strength": 2,
       "upgrade": null,
       "standalone_note": "Turn a narrow survival into another swing."
     },
@@ -126,7 +126,7 @@
       "name": "Trickster",
       "portrait": "Trickster",
       "tier": 1,
-      "power": 2,
+      "power": 3,
       "health": 5,
       "condition": {
         "trigger": "AfterStrike",
@@ -307,7 +307,7 @@
       "portrait": "Leech",
       "tier": 2,
       "power": 2,
-      "health": 4,
+      "health": 5,
       "condition": {
         "trigger": "AfterStrike",
         "target": "Opponent"
@@ -438,8 +438,8 @@
       "name": "Mesmerist",
       "portrait": "Mesmerist",
       "tier": 3,
-      "power": 1,
-      "health": 2,
+      "power": 2,
+      "health": 3,
       "condition": {
         "trigger": "EnemyDeath",
         "target": "RandomEnemy"
@@ -453,14 +453,14 @@
       "name": "Hypnotist",
       "portrait": "Hypnotist",
       "tier": 3,
-      "power": 2,
+      "power": 3,
       "health": 5,
       "condition": {
         "trigger": "AfterStrike",
         "target": "FrontEnemy"
       },
       "ability": "Swap",
-      "strength": 1,
+      "strength": 2,
       "upgrade": null,
       "standalone_note": "Move the next front even when the struck rival died."
     },
@@ -483,7 +483,7 @@
       "name": "Sexton",
       "portrait": "Sexton",
       "tier": 3,
-      "power": 2,
+      "power": 3,
       "health": 4,
       "condition": {
         "trigger": "AllyDeath",
@@ -499,13 +499,13 @@
       "portrait": "Henchman",
       "tier": 3,
       "power": 2,
-      "health": 3,
+      "health": 4,
       "condition": {
         "trigger": "EnemyDeath",
         "target": "SelfUnit"
       },
       "ability": "BoneCannon",
-      "strength": 1,
+      "strength": 2,
       "upgrade": null,
       "standalone_note": "Turn an enemy loss into up to three hits. Keep an ally behind it."
     },
@@ -514,7 +514,7 @@
       "portrait": "Ganger",
       "tier": 4,
       "power": 3,
-      "health": 3,
+      "health": 4,
       "condition": {
         "trigger": "EnemySummon",
         "target": "LastEnemy"
@@ -549,8 +549,8 @@
       "name": "Fungoid",
       "portrait": "Fungoid",
       "tier": 4,
-      "power": 1,
-      "health": 4,
+      "power": 2,
+      "health": 6,
       "condition": {
         "trigger": "DamageReceived",
         "target": "SelfUnit"
@@ -564,14 +564,14 @@
       "name": "Bloodthinner",
       "portrait": "Bloodthinner",
       "tier": 4,
-      "power": 2,
-      "health": 4,
+      "power": 3,
+      "health": 5,
       "condition": {
         "trigger": "EnemyDeath",
         "target": "FrontEnemy"
       },
       "ability": "Feast",
-      "strength": 1,
+      "strength": 2,
       "upgrade": {
         "id": "bloodthinner_bonus",
         "ability": "Feast",
