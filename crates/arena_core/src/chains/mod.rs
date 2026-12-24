@@ -23,11 +23,13 @@ pub mod shop;
 pub mod timeline;
 pub mod tower;
 #[cfg(test)]
+mod fusion_shop_tests;
+#[cfg(test)]
 mod tests;
 
 pub use combat::{
     CausalEventRecord, ChainBattleLog, ChainRound, ChainWave, ContinuationEvent,
-    ContinuationKind, Participants, simulate_chains,
+    ContinuationKind, Participants, simulate_chains, simulate_chains_with_side_seeds,
 };
 pub use fusion::{
     AbilityLink, BodyChoice, ChainFusionChoice, ChainFusionPreview, ChainOrder, ChainUnit,
@@ -35,10 +37,13 @@ pub use fusion::{
 };
 pub use roster::{
     AbilityColor, CastingCondition, ChainHero, ChainRoster, ConditionTarget, ConditionTrigger,
-    TIER_QUOTAS, TeamUpgrade, walk_fixture_roster,
+    TIER_QUOTAS, TeamUpgrade, production_roster, walk_fixture_roster,
 };
 pub use shop::{ChainEconomy, ChainOffer, ChainShop, ChainShopAction};
-pub use timeline::{ChainTimelineReport, compile_chain_timeline};
+pub use timeline::{
+    CHAIN_PRESETS, ChainShowcasePreset, ChainTimelineReport, build_chain_preset,
+    check_chains_invariants, compile_chain_timeline, simulate_and_check_preset,
+};
 pub use tower::{
     ChainBattleRecord, ChainFight, ChainFloor, ChainRun, ChainTower, FLOOR_BOSS_MIN,
 };

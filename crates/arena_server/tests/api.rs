@@ -626,6 +626,34 @@ async fn chains_walk_api_fixture_guard_floor_rules_and_replay() {
     );
     assert_eq!(normal_run["run"]["hasBoss"], false);
 
+    fn check_opening(shop: &Value) {
+        let roster = arena_core::chains::production_roster();
+        assert_eq!(shop["is_walk_fixture"], false);
+        let offers = shop["offers"].as_array().unwrap();
+        assert!(!offers.is_empty());
+        for offer in offers {
+            let hero = &offer["hero"];
+            let approved = roster.get(hero["name"].as_str().unwrap()).unwrap();
+            assert_eq!(approved.tier, 1);
+            assert_eq!(hero, &json!(approved));
+        }
+    }
+    check_opening(&normal_run["run"]["run"]["shop"]);
+    let (st, _, rerolled) = send_json(
+        &app_default,
+        "POST",
+        "/api/chains/run/action",
+        Some(&cookie),
+        Some(json!({
+            "runId": normal_run["run"]["id"],
+            "expectedRevision": normal_run["run"]["revision"],
+            "action": { "type": "reroll" }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    check_opening(&rerolled["run"]["run"]["shop"]);
+
     // 2. Test-fixture-enabled server executes the full Walk end-to-end.
     let db = Db::open_in_memory().expect("in-memory db");
     let state = AppState {
@@ -768,4 +796,29 @@ async fn chains_walk_api_fixture_guard_floor_rules_and_replay() {
     assert_eq!(replay["id"], battle_id);
     assert_eq!(replay["outcome"], "win");
     assert_eq!(replay["causalTrace"], battle["causalTrace"]);
+
+    // Continuing a Walk after reload keeps its original run, floor and roster.
+    let (st, _, resumed) = send_json(
+        &app,
+        "POST",
+        "/api/chains/run/start",
+        Some(&wcookie),
+        Some(json!({ "fixture": "walk" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(resumed["run"], me["activeRun"]);
+
+    // Starting normally after a Walk must not resume the verification shop.
+    let (st, _, fresh) = send_json(
+        &app,
+        "POST",
+        "/api/chains/run/start",
+        Some(&wcookie),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_ne!(fresh["run"]["id"], run_id);
+    check_opening(&fresh["run"]["run"]["shop"]);
 }

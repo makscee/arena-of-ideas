@@ -192,6 +192,7 @@ pub struct ChainsSession {
     team_scroll_init: u8,
     last_shop_content_h: f32,
     last_shop_viewport_h: f32,
+    battle_log_open: Option<bool>,
     busy: bool,
     error: Option<String>,
 }
@@ -1225,113 +1226,37 @@ impl ChainsSession {
         tuning: &mut StrikeTuning,
         audio: &mut AudioEngine,
     ) {
-        let screen = ctx.content_rect();
         let is_replay = self.replay_battle.is_some();
         let battle = self
             .replay_battle
             .as_ref()
             .or_else(|| self.snapshot.as_ref().and_then(|s| s.pending_battle.as_ref()));
-
-        egui::Area::new(Id::new("chains_battle_topbar"))
-            .order(Order::Foreground)
-            .fixed_pos(egui::pos2(12.0, 10.0))
-            .show(ctx, |ui| {
-                egui::Frame::NONE
-                    .fill(Color32::from_rgba_unmultiplied(0x11, 0x11, 0x11, 232))
-                    .stroke(Stroke::new(1.0, LINE))
-                    .corner_radius(CornerRadius::same(6))
-                    .inner_margin(8.0)
-                    .show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            if let Some(b) = battle {
-                                let mode_tag = if is_replay { "REPLAY" } else { "BATTLE" };
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{mode_tag} · Floor {} · {} vs {}",
-                                        b.floor, b.left_name, b.right_name
-                                    ))
-                                    .font(font_bold(13.0))
-                                    .color(GOLD),
-                                );
-                            }
-                            ui.add_space(8.0);
-                            let pause_lbl = if duel.paused { "Resume" } else { "Pause" };
-                            if tracked_btn(ui, pause_lbl, BG_PANEL, INK).clicked() {
-                                duel.paused = !duel.paused;
-                            }
-                            if tracked_btn(ui, "Replay", BG_PANEL, INK).clicked() {
-                                audio.stop_for_replay();
-                                duel.seek(0.0, tuning, lineup.0);
-                                duel.paused = false;
-                            }
-                            if is_replay {
-                                if tracked_btn(ui, "Back to Shop", BTN_FUSE_BG, GOLD).clicked() {
-                                    emit_exit_replay();
-                                }
-                            } else if duel.result().is_some()
-                                && tracked_btn(ui, "Finish", BTN_FUSE_BG, GOLD).clicked()
-                                && !self.busy
-                            {
-                                self.busy = true;
-                                emit_settle();
-                            }
-                        });
-                    });
-            });
-
-        let trace = &duel.causal_trace;
-        if !trace.is_empty() {
-            let panel_w = (screen.width() - 24.0).min(820.0);
-            egui::Area::new(Id::new("chains_causal_log"))
-                .order(Order::Foreground)
-                .fixed_pos(egui::pos2(
-                    (screen.width() - panel_w) * 0.5,
-                    (screen.height() - 132.0).max(64.0),
-                ))
-                .show(ctx, |ui| {
-                    egui::Frame::NONE
-                        .fill(Color32::from_rgba_unmultiplied(0x10, 0x10, 0x10, 232))
-                        .stroke(Stroke::new(1.0, LINE))
-                        .corner_radius(CornerRadius::same(6))
-                        .inner_margin(8.0)
-                        .show(ui, |ui| {
-                            ui.set_width(panel_w - 16.0);
-                            ui.label(
-                                RichText::new("Causal Chain Log")
-                                    .font(font_bold(12.0))
-                                    .color(GOLD),
-                            );
-                            ScrollArea::vertical().max_height(88.0).show(ui, |ui| {
-                                for (i, ev) in trace.iter().enumerate() {
-                                    let mut badges = Vec::new();
-                                    if ev.lethal_contact {
-                                        badges.push("[LETHAL]");
-                                    }
-                                    if ev.absorbed_contact {
-                                        badges.push("[ABSORBED]");
-                                    }
-                                    if ev.raised_skeleton.is_some() {
-                                        badges.push("[SKELETON 1/4]");
-                                    }
-                                    let suffix = if badges.is_empty() {
-                                        String::new()
-                                    } else {
-                                        format!(" {}", badges.join(" "))
-                                    };
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{}. {}{}",
-                                            i + 1,
-                                            ev.cause_summary,
-                                            suffix
-                                        ))
-                                        .font(font_type(11.5))
-                                        .color(rgb32(ev.ability.srgb())),
-                                    );
-                                }
-                            });
-                        });
-                });
+        let meta = battle.map(|b| crate::chains_battle_hud::ChainsBattleHudMeta {
+            floor: b.floor,
+            left_name: &b.left_name,
+            right_name: &b.right_name,
+            is_replay,
+            busy: self.busy,
+        });
+        match crate::chains_battle_hud::render(
+            ctx,
+            duel,
+            lineup,
+            tuning,
+            audio,
+            meta,
+            &mut self.battle_log_open,
+        ) {
+            crate::chains_battle_hud::ChainsBattleHudAction::None => {}
+            crate::chains_battle_hud::ChainsBattleHudAction::ExitReplay => {
+                emit_exit_replay();
+            }
+            crate::chains_battle_hud::ChainsBattleHudAction::Finish => {
+                if !self.busy {
+                    self.busy = true;
+                    emit_settle();
+                }
+            }
         }
     }
 

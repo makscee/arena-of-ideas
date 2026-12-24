@@ -54,10 +54,19 @@ const PRESETS = [
   'copy-ritual',
 ];
 
+const CHAIN_PRESETS = [
+  'walk-lethal-plague',
+  'reverse-plague-mm',
+  'shield-absorb-chain',
+  'bone-cannon-rebirth',
+  'swap-feast-betray',
+];
+
 function parseArgs(argv) {
   const opts = {
     presets: [],
     all: false,
+    chains: false,
     tuning: 'default',
     viewport: '960x600',
     out: '.scratch/battle-filmstrip',
@@ -72,6 +81,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--preset' || a === '-p') opts.presets.push(argv[++i]);
     else if (a === '--all') opts.all = true;
+    else if (a === '--chains') opts.chains = true;
     else if (a === '--tuning') opts.tuning = argv[++i];
     else if (a === '--viewport') opts.viewport = argv[++i];
     else if (a === '--out' || a === '-o') opts.out = argv[++i];
@@ -83,8 +93,9 @@ function parseArgs(argv) {
     else if (a === '--fps') opts.fps = Number(argv[++i]);
     else if (a === '--help' || a === '-h') {
       console.log(`Usage: node scripts/battle_filmstrip.mjs [options]
-  --preset <slug|0-5>   Preset to capture (${PRESETS.join(', ')})
-  --all                 Capture all 6 presets
+  --preset <slug|0-11>  Preset to capture (${PRESETS.join(', ')}; or chain:<slug>: ${CHAIN_PRESETS.join(', ')})
+  --all                 Capture all legacy presets
+  --chains              Capture all Ability Chains showcase presets
   --tuning <name>       default | 2024 | crisp | heavy | snappy
   --viewport <WxH>      Viewport size (default 960x600; e.g. 390x720)
   --out <dir>           Output directory (default .scratch/battle-filmstrip)
@@ -96,8 +107,14 @@ function parseArgs(argv) {
       process.exit(0);
     }
   }
-  if (opts.all || opts.presets.length === 0) {
-    opts.presets = opts.all ? [...PRESETS] : ['missiles'];
+  if (opts.chains) {
+    opts.presets.push(...CHAIN_PRESETS.map(slug => `chain:${slug}`));
+  }
+  if (opts.all) {
+    opts.presets.push(...PRESETS);
+  }
+  if (opts.presets.length === 0) {
+    opts.presets = ['missiles'];
   }
   const [w, h] = opts.viewport.split('x').map(Number);
   if (!w || !h) {
@@ -110,16 +127,23 @@ function parseArgs(argv) {
 }
 
 function resolvePresetToken(token) {
-  if (token.toLowerCase() === 'summon-7v5') {
+  const lower = token.toLowerCase();
+  if (lower === 'summon-7v5') {
     return { kind: 'summon-7v5', slug: 'summon-7v5' };
+  }
+  const chainSlug = lower.startsWith('chain:') ? lower.slice(6) : lower;
+  if (CHAIN_PRESETS.includes(chainSlug)) {
+    return { kind: 'chain', slug: chainSlug };
   }
   if (/^\d+$/.test(token)) {
     const idx = Number(token);
     if (idx >= 0 && idx < PRESETS.length) return { kind: 'preset', index: idx, slug: PRESETS[idx] };
   }
-  const idx = PRESETS.indexOf(token.toLowerCase());
+  const idx = PRESETS.indexOf(lower);
   if (idx >= 0) return { kind: 'preset', index: idx, slug: PRESETS[idx] };
-  console.error(`Unknown preset "${token}". Valid: ${PRESETS.join(', ')}, summon-7v5`);
+  console.error(
+    `Unknown preset "${token}". Valid: ${PRESETS.join(', ')}, summon-7v5, or chain:{${CHAIN_PRESETS.join(', ')}}`
+  );
   process.exit(2);
 }
 
@@ -250,7 +274,9 @@ function writeHtmlReport(outDir, presetSlug, opts, frames, total) {
   const baseOut = path.resolve(opts.out);
   fs.mkdirSync(baseOut, { recursive: true });
 
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({
+    args: ['--use-gl=angle', '--use-angle=swiftshader-webgl', '--enable-webgl', '--ignore-gpu-blocklist'],
+  });
   const page = await browser.newPage({
     viewport: { width: opts.width, height: opts.height },
   });
@@ -304,6 +330,8 @@ function writeHtmlReport(outDir, presetSlug, opts, frames, total) {
 
     if (resolved.kind === 'summon-7v5') {
       await page.evaluate(() => globalThis.arenaInspect.loadSummonDemo());
+    } else if (resolved.kind === 'chain') {
+      await page.evaluate(s => globalThis.arenaInspect.loadChainPreset(s), resolved.slug);
     } else {
       await page.evaluate(i => globalThis.arenaInspect.loadPreset(i), resolved.index);
     }

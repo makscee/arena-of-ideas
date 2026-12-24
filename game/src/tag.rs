@@ -3,9 +3,9 @@
 use crate::{run_ui, unit_visual::with_alpha};
 use arena::{
     director::{
-        COLOR_BLESSING, COLOR_DECAY, COLOR_DOOM, COLOR_EXPOSE, COLOR_GROWTH, COLOR_PETRIFY,
-        COLOR_PLAGUE, COLOR_SHIELD, COLOR_SIPHON, COLOR_SIPHONED_OUT, COLOR_STRENGTH, COLOR_THORNS,
-        COLOR_VITALITY, COLOR_WEAKNESS,
+        COLOR_BLESSING, COLOR_DECAY, COLOR_DOOM, COLOR_EXPOSE, COLOR_FEAST, COLOR_GROWTH,
+        COLOR_PETRIFY, COLOR_PLAGUE, COLOR_REBIRTH, COLOR_SHIELD, COLOR_SIPHON, COLOR_SIPHONED_OUT,
+        COLOR_STRENGTH, COLOR_THORNS, COLOR_VITALITY, COLOR_WEAKNESS,
     },
     tier_one::Status,
 };
@@ -54,7 +54,7 @@ impl StatusTagInfo {
 /// Active battle statuses in canonical display order with unique 2-letter codes
 /// matching 2025 `status.name().cut_start(2)` (`So` for `Siphoned Out` avoids colliding with `Si`).
 pub fn active_statuses(st: Status) -> Vec<StatusTagInfo> {
-    let entries: [(&str, &str, [u8; 3], &str, u16); 14] = [
+    let entries: [(&str, &str, [u8; 3], &str, u16); 16] = [
         (
             "St",
             "Strength",
@@ -152,6 +152,20 @@ pub fn active_statuses(st: Status) -> Vec<StatusTagInfo> {
             COLOR_DOOM,
             "Ticks down at end of turn; expiring at 1 kills the bearer and summons a 10/10 Doomguard at caster's front.",
             st.doom,
+        ),
+        (
+            "Fe",
+            "Feast",
+            COLOR_FEAST,
+            "Prey mark: the next opposing ally striking this unit steals this much HP and carries the chain.",
+            st.feast,
+        ),
+        (
+            "Rb",
+            "Rebirth",
+            COLOR_REBIRTH,
+            "Armed return: returns once at this HP upon death and carries the chain.",
+            st.rebirth,
         ),
     ];
     entries
@@ -416,9 +430,11 @@ mod tests {
             siphoned_out: 12,
             plague: 13,
             doom: 14,
+            feast: 15,
+            rebirth: 16,
         };
         let list = active_statuses(all);
-        assert_eq!(list.len(), 14);
+        assert_eq!(list.len(), 16);
         let mut codes = HashSet::new();
         for item in &list {
             assert_eq!(item.code.chars().count(), 2, "{} code not 2 letters", item.name);

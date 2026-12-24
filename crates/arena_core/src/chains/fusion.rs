@@ -32,10 +32,15 @@ impl AbilityLink {
     /// Example: `Magic Missile 2/0` + `5 XP` spends 2 (`3/3`), then spends 3 (`4/0`).
     pub fn add_xp(&mut self, gain: u32) {
         self.xp = self.xp.saturating_add(gain);
-        while self.level > 0 && self.xp >= u32::from(self.level) {
+        while self.level > 0 && self.level < u16::MAX && self.xp >= u32::from(self.level) {
             self.xp -= u32::from(self.level);
             self.level = self.level.saturating_add(1);
         }
+    }
+
+    /// Remaining XP needed to reach the next ability level.
+    pub fn xp_to_next_level(&self) -> u32 {
+        u32::from(self.level).saturating_sub(self.xp)
     }
 
     pub fn format_short(&self) -> String {
@@ -134,9 +139,11 @@ pub struct ChainUnit {
     /// Ordered intact ability chain (unique [`AbilityColor`] per link).
     pub chain: Vec<AbilityLink>,
     /// For unfused singles: number of copies stacked toward a triple (`1`, `2`, or `3`).
-    /// For fused units: `0` (triples are formed on unfused singles and consumed on fusion).
+    /// For fused units: `0` (triples are formed on unfused singles; each fusion consumes one).
     pub copies: u8,
-    /// True when an unfused unit has collected 3 copies of its color and has a fresh triple ready.
+    /// True when this unit holds a fresh triple eligibility ready to pay for one fusion
+    /// (set at 3 copies on an unfused single; preserved only if two fresh triples fuse together,
+    /// consuming one eligibility and retaining the second).
     pub triple_ready: bool,
     /// Printed strength of this unit if unfused (used when feeding it as `+X XP` into an existing fusion).
     pub printed_strength: u16,
@@ -186,6 +193,15 @@ impl ChainUnit {
 
     pub fn has_color(&self, color: AbilityColor) -> bool {
         self.chain.iter().any(|l| l.ability == color)
+    }
+
+    /// Copies still needed to complete a triple (`0` once triple-ready or already fused).
+    pub fn copies_needed_for_triple(&self) -> u8 {
+        if self.is_fused() || self.triple_ready {
+            0
+        } else {
+            3u8.saturating_sub(self.copies)
+        }
     }
 
     pub fn chain_label(&self) -> String {
@@ -240,7 +256,7 @@ impl ChainUnit {
     /// Check whether `self` can accept an owned team single `source_unit` as a stack.
     /// Consuming a team single never transfers its upgrade or copies beyond 1 (single-copy rule).
     pub fn can_accept_team_stack(&self, source_unit: &ChainUnit) -> bool {
-        if source_unit.is_fused() || source_unit.copies != 1 {
+        if source_unit.is_fused() || source_unit.copies != 1 || source_unit.triple_ready {
             return false;
         }
         let Some(color) = source_unit.single_color() else {
@@ -280,26 +296,38 @@ impl ChainUnit {
     }
 
     /// True if `a` and `b` can fuse:
-    /// 1. At least one parent has a fresh triple (`triple_ready`).
-    /// 2. Their ability chains share zero overlapping [`AbilityColor`]s.
+    /// 1. Both units have non-empty chains.
+    /// 2. At least one parent holds a fresh triple eligibility (`triple_ready`).
+    /// 3. All ability colors across both chains are strictly unique (no overlap or repeat).
     pub fn can_fuse(a: &Self, b: &Self) -> bool {
-        if !(a.triple_ready || b.triple_ready) {
+        if a.chain.is_empty() || b.chain.is_empty() || !(a.triple_ready || b.triple_ready) {
             return false;
         }
-        let colors_a: HashSet<AbilityColor> = a.chain.iter().map(|l| l.ability).collect();
-        !b.chain.iter().any(|l| colors_a.contains(&l.ability))
+        let mut seen = HashSet::with_capacity(a.chain.len() + b.chain.len());
+        a.chain
+            .iter()
+            .chain(b.chain.iter())
+            .all(|l| seen.insert(l.ability))
     }
 
     /// Fuse two units with an explicit body/condition choice and chain order choice.
-    /// Consumes the fresh triple eligibility, retains exact PWR/HP and condition of the
+    /// Consumes the eligibility of one fresh triple, retains exact PWR/HP and condition of the
     /// chosen body, preserves both intact chains and link XP, and keeps all fielded upgrades.
     pub fn fuse(a: &Self, b: &Self, choice: ChainFusionChoice) -> Result<Self, String> {
+        if a.chain.is_empty() || b.chain.is_empty() {
+            return Err("Cannot fuse a unit with an empty ability chain".into());
+        }
         if !(a.triple_ready || b.triple_ready) {
             return Err("Fusion requires a fresh triple (3 copies of one color)".into());
         }
-        let colors_a: HashSet<AbilityColor> = a.chain.iter().map(|l| l.ability).collect();
-        if b.chain.iter().any(|l| colors_a.contains(&l.ability)) {
-            return Err("Cannot fuse units with an overlapping ability color".into());
+        let mut seen = HashSet::with_capacity(a.chain.len() + b.chain.len());
+        if !a
+            .chain
+            .iter()
+            .chain(b.chain.iter())
+            .all(|l| seen.insert(l.ability))
+        {
+            return Err("Cannot fuse units with an overlapping or repeated ability color".into());
         }
 
         let body_parent = match choice.keep_body {
@@ -338,10 +366,20 @@ impl ChainUnit {
             condition: body_parent.condition,
             chain,
             copies: 0,
-            triple_ready: false,
+            // Each fusion consumes ONE fresh triple eligibility (if both parents were triples,
+            // one is spent and the second eligibility remains banked for a further non-overlapping join).
+            triple_ready: a.triple_ready && b.triple_ready,
             printed_strength: 0,
             upgrades,
         })
+    }
+
+    /// Preview all four independent `(body, chain_order)` alternatives as `[LeftBody, RightBody]`.
+    pub fn preview_both_bodies(a: &Self, b: &Self) -> Result<[ChainFusionPreview; 2], String> {
+        Ok([
+            Self::preview_fusion(a, b, BodyChoice::Left)?,
+            Self::preview_fusion(a, b, BodyChoice::Right)?,
+        ])
     }
 
     /// Preview both chain orderings for a given body/condition retention choice.
