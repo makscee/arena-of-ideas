@@ -132,7 +132,7 @@ async function run() {
     }]);
     await ctx.addInitScript(() => {
       window.localStorage.setItem('arena_legacy_run', '{"floor":9}');
-      window.localStorage.setItem('unrelated_staging_key', 'keep-me');
+      window.localStorage.setItem('arena_editor_draft', 'keep-me');
       window.sessionStorage.setItem('arena_legacy_tab', '1');
     });
 
@@ -155,8 +155,8 @@ async function run() {
     assert.equal(remainingCookies.length, 0, 'Stale arena_sid cookie must be cleared on /api/me');
     const staleLs = await page.evaluate(() => window.localStorage.getItem('arena_legacy_run'));
     assert.equal(staleLs, null, 'Stale arena_* localStorage must be cleared on unauthenticated boot');
-    const unrelatedLs = await page.evaluate(() => window.localStorage.getItem('unrelated_staging_key'));
-    assert.equal(unrelatedLs, 'keep-me', 'Unrelated origin storage keys must be preserved');
+    const unrelatedLs = await page.evaluate(() => window.localStorage.getItem('arena_editor_draft'));
+    assert.equal(unrelatedLs, 'keep-me', 'Unrelated arena_* origin storage keys must be preserved');
 
     const champText = await page.textContent('#crown-units');
     assert.ok(!champText.includes('undefined'), `Champion chips had undefined stats: ${champText}`);

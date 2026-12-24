@@ -1377,4 +1377,21 @@ fn deploy_script_never_runs_background_db_reset() {
         deploy.contains("plutil -lint"),
         "deploy script must validate plist before bootstrap"
     );
+
+    // S5 regression: clean-reset-arena-db.sh --local must refuse mixed-case and symlinked live DB paths.
+    let reset_script = manifest_dir.join("../../scripts/clean-reset-arena-db.sh");
+    let mixed = std::process::Command::new(&reset_script)
+        .args([
+            "--local",
+            "/Users/Admin/Arena-Online/Data/Arena.db",
+            "--yes-wipe-arena-db",
+        ])
+        .output()
+        .expect("run clean-reset-arena-db.sh mixed-case check");
+    assert_eq!(mixed.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&mixed.stderr).contains("Refusing --local"),
+        "mixed-case live path should be refused: {}",
+        String::from_utf8_lossy(&mixed.stderr)
+    );
 }

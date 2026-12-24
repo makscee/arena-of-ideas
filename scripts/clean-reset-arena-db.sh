@@ -80,10 +80,36 @@ if [[ "$MODE" == "local" ]]; then
     echo "Usage: $0 --local <db-path> --yes-wipe-arena-db [--server-bin <bin>] [--seed <seed.json>]" >&2
     exit 2
   fi
-  RESOLVED_DB="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$LOCAL_DB")"
-  RESOLVED_PROD_DIR="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "/Users/admin/arena-online/data")"
-  if [[ "$RESOLVED_DB" == "$RESOLVED_PROD_DIR"/* || "$RESOLVED_DB" == *"/arena-online/data/arena.db"* ]]; then
-    echo "Refusing --local against live production path ($LOCAL_DB -> $RESOLVED_DB); use --live only at release." >&2
+  if ! python3 - "$LOCAL_DB" "/Users/admin/arena-online/data" <<'PY'
+import os, sys
+
+target = sys.argv[1]
+prod_dir = sys.argv[2]
+resolved_target = os.path.realpath(target)
+resolved_prod_dir = os.path.realpath(prod_dir)
+resolved_prod_db = os.path.realpath(os.path.join(prod_dir, "arena.db"))
+
+target_lower = resolved_target.lower()
+prod_dir_lower = resolved_prod_dir.lower().rstrip(os.sep) + os.sep
+same_live = False
+if os.path.exists(resolved_target) and os.path.exists(resolved_prod_db):
+    try:
+        same_live = os.path.samefile(resolved_target, resolved_prod_db)
+    except OSError:
+        same_live = False
+
+if (
+    same_live
+    or target_lower.startswith(prod_dir_lower)
+    or "/arena-online/data/arena.db" in target_lower
+):
+    print(
+        f"Refusing --local against live production path ({target} -> {resolved_target}); use --live only at release.",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+PY
+  then
     exit 2
   fi
   if [[ -z "$SERVER_BIN" ]]; then
