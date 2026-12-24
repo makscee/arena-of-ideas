@@ -23,7 +23,7 @@ use crate::{
 };
 
 #[test]
-fn walk_end_to_end_magic_missile_2_to_plague_raises_skeleton_and_replays() {
+fn walk_end_to_end_magic_missile_4_to_plague_raises_skeleton_and_replays() {
     let roster = walk_fixture_roster();
     let mut tower = ChainTower::walk_fixture_seeded_10(roster);
     let mut run = ChainRun::walk_fixture(42, ChainEconomy::default(), roster);
@@ -31,19 +31,18 @@ fn walk_end_to_end_magic_missile_2_to_plague_raises_skeleton_and_replays() {
     // Reproducible test shop: pair (Caster 2/3) + compatible partner (Famine 1/3) + 3rd Caster in offer 0.
     assert!(run.shop.is_walk_fixture);
     assert_eq!(run.shop.team.len(), 3);
-    assert_eq!(run.shop.team[1].copies, 2);
+    assert_eq!(run.shop.team[1].chain[0].copies, 2);
     assert!(!run.shop.team[1].triple_ready);
 
-    // 1. Buy third copy of Caster onto the Caster pair -> becomes a fresh triple (3/3, same 4/1 stats, 0 XP).
+    // 1. Buy third copy of Caster onto the Caster pair -> becomes a fresh triple (3/3, same 4/1 stats).
     run.shop
         .apply_action(ChainShopAction::Buy { offer: 0, stack: Some(1) }, roster)
         .expect("buy 3rd copy");
     let caster = &run.shop.team[1];
-    assert_eq!(caster.copies, 3);
+    assert_eq!(caster.chain[0].copies, 3);
     assert!(caster.triple_ready);
     assert_eq!((caster.power, caster.health), (4, 1));
-    assert_eq!(caster.chain[0].level, 2);
-    assert_eq!(caster.chain[0].xp, 0);
+    assert_eq!(caster.chain[0].level, 4);
 
     // 2. Preview BOTH orders and retaining Caster's casting condition + exact body.
     let preview = ChainUnit::preview_fusion(&run.shop.team[1], &run.shop.team[2], BodyChoice::Left)
@@ -51,8 +50,8 @@ fn walk_end_to_end_magic_missile_2_to_plague_raises_skeleton_and_replays() {
     assert_eq!(preview.retained_power, 4);
     assert_eq!(preview.retained_health, 1);
     assert_eq!(preview.retained_condition, run.shop.team[1].condition);
-    assert_eq!(preview.left_then_right.chain_label, "Magic Missile 2 -> Plague 1");
-    assert_eq!(preview.right_then_left.chain_label, "Plague 1 -> Magic Missile 2");
+    assert_eq!(preview.left_then_right.chain_label, "Magic Missile 4 -> Plague 1");
+    assert_eq!(preview.right_then_left.chain_label, "Plague 1 -> Magic Missile 4");
     assert!(preview.left_then_right.explanation.contains("on hit"));
     assert!(preview.right_then_left.explanation.contains("Skeleton"));
 
@@ -63,7 +62,7 @@ fn walk_end_to_end_magic_missile_2_to_plague_raises_skeleton_and_replays() {
     assert_eq!((preview_right_body.retained_power, preview_right_body.retained_health), (2, 4));
     assert_eq!(preview_right_body.retained_condition, run.shop.team[2].condition);
 
-    // 3. Fuse Magic Missile 2 -> Plague 1 retaining Caster's condition & 4/1 body.
+    // 3. Fuse Magic Missile 4 -> Plague 1 retaining Caster's condition & 4/1 body.
     run.shop
         .apply_action(
             ChainShopAction::Fuse {
@@ -76,11 +75,11 @@ fn walk_end_to_end_magic_missile_2_to_plague_raises_skeleton_and_replays() {
             },
             roster,
         )
-        .expect("fuse Magic Missile 2 -> Plague 1");
+        .expect("fuse Magic Missile 4 -> Plague 1");
     assert_eq!(run.shop.team.len(), 2);
     let fused = &run.shop.team[1];
     assert_eq!((fused.power, fused.health), (4, 1));
-    assert_eq!(fused.chain_label(), "Magic Missile 2 -> Plague 1");
+    assert_eq!(fused.chain_label(), "Magic Missile 4 -> Plague 1");
     assert!(!fused.triple_ready);
 
     // 4. Submit Floor 1 battle (enemy is Hypnotist 2/4; Apostate 2/2 dies leaving Hypnotist at 2 HP).
@@ -88,16 +87,16 @@ fn walk_end_to_end_magic_missile_2_to_plague_raises_skeleton_and_replays() {
     let log = simulate_chains(&teams, seed);
     assert_eq!(log.outcome, ResultKind::Win);
 
-    // Verify causal chain: Magic Missile 2 lethal hit -> Plague 1 on lethal impact -> friendly Skeleton 1/4!
+    // Verify causal chain: Magic Missile 4 lethal hit -> Plague 1 on lethal impact -> friendly Skeleton 1/4!
     let missile_ev = log
         .causal_trace
         .iter()
         .find(|e| e.ability == AbilityColor::MagicMissile)
         .expect("Magic Missile event");
-    assert!(missile_ev.lethal_contact, "Magic Missile 2 must deal lethal damage to 2-HP enemy");
+    assert!(missile_ev.lethal_contact, "Magic Missile 4 must deal lethal damage to 2-HP enemy");
     assert!(matches!(
         missile_ev.continuation,
-        Some(ContinuationKind::Hit { damage_dealt: 2, absorbed: 0, lethal: true })
+        Some(ContinuationKind::Hit { damage_dealt: 4, absorbed: 0, lethal: true })
     ));
 
     let plague_ev = log
@@ -158,7 +157,7 @@ fn reverse_order_plague_to_magic_missile_waits_for_skeleton_strike() {
     caster.apply_single_stack(roster.get("Caster").unwrap()).unwrap();
     let famine = ChainUnit::from_hero(roster.get("Famine").unwrap());
 
-    // Fuse in REVERSE order: Plague 1 -> Magic Missile 2 (keeping Caster's Ally Death -> Killer).
+    // Fuse in REVERSE order: Plague 1 -> Magic Missile 4 (keeping Caster's Ally Death -> Killer).
     let reversed = ChainUnit::fuse(
         &caster,
         &famine,
@@ -168,9 +167,9 @@ fn reverse_order_plague_to_magic_missile_waits_for_skeleton_strike() {
         },
     )
     .expect("reverse fusion");
-    assert_eq!(reversed.chain_label(), "Plague 1 -> Magic Missile 2");
+    assert_eq!(reversed.chain_label(), "Plague 1 -> Magic Missile 4");
 
-    // Left: [Apostate 2/2, Caster+Famine 4/1 (Plague 1 -> Magic Missile 2)]
+    // Left: [Apostate 2/2, Caster+Famine 4/1 (Plague 1 -> Magic Missile 4)]
     // Right: [Hypnotist 2/4, Vixen 2/3]
     let hyp = ChainUnit::from_hero(roster.get("Hypnotist").unwrap());
     let vixen = ChainUnit::from_hero(roster.get("Vixen").unwrap());
@@ -187,7 +186,7 @@ fn reverse_order_plague_to_magic_missile_waits_for_skeleton_strike() {
         "Plague -> Magic Missile must NOT fire Magic Missile on initial infection"
     );
 
-    // Round 1: Caster+Famine kills Hypnotist -> Plague raises a friendly Skeleton carrying delayed Magic Missile 2.
+    // Round 1: Caster+Famine kills Hypnotist -> Plague raises a friendly Skeleton carrying delayed Magic Missile 4.
     let skel_ev = log
         .causal_trace
         .iter()
@@ -195,12 +194,12 @@ fn reverse_order_plague_to_magic_missile_waits_for_skeleton_strike() {
         .expect("Plague-marked Hypnotist death must raise Skeleton");
     let skel_slot = skel_ev.raised_skeleton.unwrap();
 
-    // Round 2: Skeleton strikes Vixen -> Skeleton's strike launches Magic Missile 2 as a fresh chain!
+    // Round 2: Skeleton strikes Vixen -> Skeleton's strike launches Magic Missile 4 as a fresh chain!
     let delayed_missile = log
         .causal_trace
         .iter()
         .find(|e| e.ability == AbilityColor::MagicMissile)
-        .expect("Skeleton strike must fire the delayed Magic Missile 2");
+        .expect("Skeleton strike must fire the delayed Magic Missile 4");
     assert_eq!(delayed_missile.source, skel_slot);
     assert!(delayed_missile.round > skel_ev.round);
     assert!(delayed_missile.cause_summary.contains("Skeleton strike"));
@@ -223,24 +222,23 @@ fn absorbed_contact_continues_while_no_hit_stops() {
     )
     .unwrap();
 
-    // Enemy Crusader (4/5, After Strike -> Self -> Shield 3) fights a 1/2 ally?
-    // Wait: let Crusader (2/5) survive against Apostate (2/2) after pre-existing Shield via a 2-unit setup:
-    // Better: Left has [Spore (1/4, Death->Self->Summon 2), Apostate (2/2), fused_mm_plague] vs Crusader (4/5 AfterStrike Shield 3).
-    // Round 0: Spore (1/4) dies to Crusader (4/5 -> 4/4). Crusader survives and gains Shield 3 in Wave 0!
-    // Simultaneously Caster+Famine triggers? Wait: in Round 0 Crusader had 0 Shield at strike time.
-    // On Round 1: Summon (1/2) dies to Crusader (4/4, Shield 3). Now Crusader HAS Shield 3 when Caster+Famine fires Magic Missile 2 -> Plague 1!
-    let spore = ChainUnit::from_hero(roster.get("Spore").unwrap());
-    let crusader = ChainUnit::from_hero(roster.get("Crusader").unwrap());
+    // Give the fixture one extra HP so Spore dies after Crusader has raised Shield.
+    let mut spore = ChainUnit::from_hero(roster.get("Spore").unwrap());
+    spore.health = 5;
+    let hero = roster.get("Crusader").unwrap();
+    let mut crusader = ChainUnit::from_hero(hero);
+    crusader.apply_single_stack(hero).unwrap();
+    crusader.apply_single_stack(hero).unwrap(); // Shield 5, minus Spore’s second strike.
     let log = simulate_chains(&[vec![spore, fused_mm_plague], vec![crusader]], 11);
 
     let absorbed_missile = log
         .causal_trace
         .iter()
         .find(|e| e.ability == AbilityColor::MagicMissile && e.absorbed_contact)
-        .expect("Magic Missile 2 must be fully absorbed by Crusader's Shield 3 on Round 1");
+        .expect("Magic Missile 4 must be fully absorbed by Crusader's Shield 4 on Round 1");
     assert!(matches!(
         absorbed_missile.continuation,
-        Some(ContinuationKind::Hit { damage_dealt: 0, absorbed: 2, lethal: false })
+        Some(ContinuationKind::Hit { damage_dealt: 0, absorbed: 4, lethal: false })
     ));
     let follow_plague = log
         .causal_trace
@@ -251,21 +249,19 @@ fn absorbed_contact_continues_while_no_hit_stops() {
 }
 
 #[test]
-fn stacking_triples_no_overlap_copy_minimums_and_xp_carry() {
+fn stacking_triples_no_overlap_and_post_fusion_levels() {
     let roster = walk_fixture_roster();
     let caster = roster.get("Caster").unwrap(); // MagicMissile 2
     let bm = roster.get("Battle_Mage").unwrap(); // MagicMissile 5
     let famine = roster.get("Famine").unwrap(); // Plague 1
     let vixen = roster.get("Vixen").unwrap(); // Ricochet 2
 
-    // Color-independent stacking: mixing Caster (MM 2) and Battle_Mage (MM 5) counts once per unit,
-    // keeps Caster's level 2, 0 XP, 4/1 stats, and unlocks triple on 3rd copy.
     let mut u = ChainUnit::from_hero(caster);
-    u.apply_single_stack(bm).expect("2nd MM copy (different name/strength)");
-    assert_eq!((u.copies, u.triple_ready, u.chain[0].level, u.chain[0].xp), (2, false, 2, 0));
-    assert_eq!((u.power, u.health), (4, 1));
-    u.apply_single_stack(caster).expect("3rd MM copy unlocks triple");
-    assert_eq!((u.copies, u.triple_ready, u.chain[0].level, u.chain[0].xp), (3, true, 2, 0));
+    assert!(u.apply_single_stack(bm).is_err());
+    u.apply_single_stack(caster).unwrap();
+    assert_eq!((u.chain[0].copies, u.triple_ready, u.chain[0].level), (2, false, 3));
+    u.apply_single_stack(caster).unwrap();
+    assert_eq!((u.chain[0].copies, u.triple_ready, u.chain[0].level), (3, true, 4));
 
     // Cannot fuse with overlapping color (another MagicMissile).
     let another_mm = ChainUnit::from_hero(bm);
@@ -293,14 +289,11 @@ fn stacking_triples_no_overlap_copy_minimums_and_xp_carry() {
     assert_eq!(fused2.chain.len(), 2);
     assert!(!fused2.triple_ready);
 
-    // XP carry after fusion: Missile 5 into Missile 2/0 -> spends 2 (3/3), spends 3 -> 4/0!
-    fused2
-        .apply_single_stack(bm)
-        .expect("feed Battle_Mage (MM 5) as +5 XP");
-    assert_eq!((fused2.chain[0].level, fused2.chain[0].xp), (4, 0));
-    assert_eq!((fused2.power, fused2.health), (4, 1), "XP feeding never alters body stats");
+    assert!(fused2.apply_single_stack(bm).is_err());
+    fused2.apply_single_stack(caster).unwrap();
+    assert_eq!(fused2.chain_label(), "Magic Missile 5 -> Plague 1");
+    assert_eq!((fused2.power, fused2.health), (4, 1));
 
-    // Using Missile 5 as a fresh fusion ingredient starts it at 5/0!
     let mut vixen_triple = ChainUnit::from_hero(vixen);
     vixen_triple.apply_single_stack(vixen).unwrap();
     vixen_triple.apply_single_stack(vixen).unwrap();
@@ -318,7 +311,8 @@ fn stacking_triples_no_overlap_copy_minimums_and_xp_carry() {
         AbilityLink {
             ability: AbilityColor::MagicMissile,
             level: 5,
-            xp: 0,
+            copies: 1,
+            legacy_xp: None,
             donor_name: "Battle_Mage".into(),
         }
     );
@@ -347,7 +341,7 @@ fn fielded_upgrade_survives_fusion_but_never_transfers_on_stack() {
 
     // Stacking Plague_Doctor onto Famine NEVER transfers its upgrade.
     let mut fam = ChainUnit::from_hero(famine);
-    fam.apply_single_stack(pd).unwrap();
+    assert!(fam.apply_single_stack(pd).is_err());
     assert!(fam.upgrades.is_empty(), "stack consumption must never transfer upgrades");
 
     // Fusing Plague_Doctor with Caster triple KEEPS Plague_Doctor's upgrade even when Caster's body/condition wins!
@@ -547,13 +541,12 @@ fn custom_unit(
             .map(|&(ability, level)| AbilityLink {
                 ability,
                 level,
-                xp: 0,
+                copies: 1,
+                legacy_xp: None,
                 donor_name: name.to_owned(),
             })
             .collect(),
-        copies: 1,
         triple_ready: false,
-        printed_strength: chain.first().map_or(1, |&(_, l)| l),
         upgrades: Vec::new(),
     }
 }

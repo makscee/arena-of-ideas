@@ -1,7 +1,7 @@
 use crate::{
     chains::{
         fusion::{
-            AbilityLink, BodyChoice, ChainFusionChoice, ChainOrder, ChainUnit,
+            BodyChoice, ChainFusionChoice, ChainOrder, ChainUnit,
         },
         roster::{
             AbilityColor, CastingCondition, ChainHero, ChainRoster, ConditionTarget,
@@ -75,132 +75,72 @@ fn make_triple(hero: &ChainHero) -> ChainUnit {
     u.apply_single_stack(hero).expect("2nd copy");
     u.apply_single_stack(hero).expect("3rd copy");
     assert!(u.triple_ready);
-    assert_eq!(u.copies, 3);
+    assert_eq!(u.chain[0].copies, 3);
     u
 }
 
 #[test]
-fn all_ten_colors_stack_independently_without_xp_or_stat_changes() {
-    let roster = walk_fixture_roster();
-    let by_color: HashMap<AbilityColor, &ChainHero> = AbilityColor::ALL
-        .iter()
-        .map(|&c| {
-            let hero = roster
-                .heroes
-                .iter()
-                .find(|h| h.ability == c)
-                .unwrap_or_else(|| panic!("fixture missing color {c:?}"));
-            (c, hero)
-        })
-        .collect();
-
-    for &color in &AbilityColor::ALL {
-        let hero = by_color[&color];
+fn every_hero_levels_once_per_copy_even_when_fusion_waits() {
+    let roster = crate::chains::production_roster();
+    for hero in &roster.heroes {
         let mut unit = ChainUnit::from_hero(hero);
-        assert_eq!(unit.copies, 1);
-        assert_eq!(unit.copies_needed_for_triple(), 2);
-        assert!(!unit.triple_ready);
-
-        // No other ability color can stack onto this unit.
-        for &other in &AbilityColor::ALL {
-            if other != color {
-                assert!(!unit.can_accept_single_stack(by_color[&other]));
-                assert!(unit.apply_single_stack(by_color[&other]).is_err());
+        for other in &roster.heroes {
+            if other.name != hero.name {
+                assert!(unit.apply_single_stack(other).is_err());
             }
         }
-
-        // Buying two more copies of the same color reaches 3/3 with unchanged stats, condition, level, and 0 XP.
-        unit.apply_single_stack(hero).expect("2nd copy");
-        assert_eq!(unit.copies, 2);
-        assert_eq!(unit.copies_needed_for_triple(), 1);
-        assert!(!unit.triple_ready);
-        assert_eq!((unit.power, unit.health), (hero.power, hero.health));
-        assert_eq!(unit.condition, hero.condition);
-        assert_eq!((unit.chain[0].level, unit.chain[0].xp), (hero.strength, 0));
-
-        unit.apply_single_stack(hero).expect("3rd copy");
-        assert_eq!(unit.copies, 3);
-        assert_eq!(unit.copies_needed_for_triple(), 0);
-        assert!(unit.triple_ready);
-        assert_eq!((unit.power, unit.health), (hero.power, hero.health));
-        assert_eq!(unit.condition, hero.condition);
-        assert_eq!((unit.chain[0].level, unit.chain[0].xp), (hero.strength, 0));
-
-        // Unfused triples do not accept a 4th copy (XP feeding happens only after fusion).
-        assert!(!unit.can_accept_single_stack(hero));
-        assert!(unit.apply_single_stack(hero).is_err());
+        let original = unit.clone();
+        for n in 2..=6 {
+            unit.apply_single_stack(hero).unwrap();
+            assert_eq!(unit.chain[0].copies, n);
+            assert_eq!(unit.chain[0].level, hero.strength + n - 1);
+            assert_eq!(unit.triple_ready, n >= 3);
+            assert_eq!((unit.power, unit.health), (hero.power, hero.health));
+            assert_eq!(unit.condition, hero.condition);
+            assert_eq!(unit.upgrades, original.upgrades);
+        }
     }
 }
 
 #[test]
-fn pre_fusion_stack_counts_once_regardless_of_name_or_strength_and_keeps_original() {
-    let roster = walk_fixture_roster();
-    let caster = roster.get("Caster").unwrap(); // 4/1, AllyDeath->Killer, MM 2
-    let bm = roster.get("Battle_Mage").unwrap(); // 3/3, AllyDeath->Killer, MM 5
-
-    // Direction A: stack high-strength Battle_Mage (5) onto Caster (2) -> keeps Caster (4/1, MM 2/0).
-    let mut u_caster = ChainUnit::from_hero(caster);
-    u_caster.apply_single_stack(bm).unwrap();
-    u_caster.apply_single_stack(bm).unwrap();
-    assert!(u_caster.triple_ready);
-    assert_eq!(u_caster.copies, 3);
-    assert_eq!((u_caster.power, u_caster.health), (4, 1));
-    assert_eq!(u_caster.condition, caster.condition);
-    assert_eq!(u_caster.chain[0].level, 2);
-    assert_eq!(u_caster.chain[0].xp, 0);
-
-    // Direction B: stack low-strength Caster (2) onto Battle_Mage (5) -> keeps Battle_Mage (3/3, MM 5/0).
-    let mut u_bm = ChainUnit::from_hero(bm);
-    u_bm.apply_single_stack(caster).unwrap();
-    u_bm.apply_single_stack(caster).unwrap();
-    assert!(u_bm.triple_ready);
-    assert_eq!(u_bm.copies, 3);
-    assert_eq!((u_bm.power, u_bm.health), (3, 3));
-    assert_eq!(u_bm.condition, bm.condition);
-    assert_eq!(u_bm.chain[0].level, 5);
-    assert_eq!(u_bm.chain[0].xp, 0);
-}
-
-#[test]
-fn team_stack_only_consumes_unstacked_singles_and_rejects_pairs_triples_or_fusions() {
-    let roster = walk_fixture_roster();
-    let caster = roster.get("Caster").unwrap();
-    let bm = roster.get("Battle_Mage").unwrap();
-    let famine = roster.get("Famine").unwrap();
-
-    // Unstacked single (copies == 1) can stack onto a matching single or pair.
-    let mut target = ChainUnit::from_hero(caster);
-    let single_bm = ChainUnit::from_hero(bm);
-    assert!(target.can_accept_team_stack(&single_bm));
-    target.apply_team_stack(&single_bm).unwrap();
-    assert_eq!(target.copies, 2);
-
-    // A pair (copies == 2) CANNOT be consumed as a team stack onto a fresh single.
-    let fresh_bm = ChainUnit::from_hero(bm);
-    assert!(!fresh_bm.can_accept_team_stack(&target));
-
-    // A triple (copies == 3) CANNOT be consumed as a team stack.
-    let triple_caster = make_triple(caster);
-    assert!(!fresh_bm.can_accept_team_stack(&triple_caster));
-
-    // A fused unit CANNOT be consumed as a team stack onto another unit.
-    let fused = ChainUnit::fuse(
-        &triple_caster,
-        &ChainUnit::from_hero(famine),
-        ChainFusionChoice {
-            keep_body: BodyChoice::Left,
-            chain_order: ChainOrder::LeftThenRight,
-        },
-    )
-    .unwrap();
-    assert!(!fresh_bm.can_accept_team_stack(&fused));
-
-    // Conversely, a fused unit CAN accept an unstacked single of a matching color for +X XP!
-    let mut fused_for_xp = fused;
-    assert!(fused_for_xp.can_accept_team_stack(&fresh_bm));
-    fused_for_xp.apply_team_stack(&fresh_bm).unwrap();
-    assert_eq!((fused_for_xp.chain[0].level, fused_for_xp.chain[0].xp), (4, 0));
-    assert_eq!((fused_for_xp.power, fused_for_xp.health), (4, 1));
+fn one_purchase_per_offer_including_frozen_reserve_and_fusion() {
+    let roster = crate::chains::production_roster();
+    let mut shop = ChainRun::stack_fixture().shop;
+    shop.freeze(2);
+    assert_eq!(shop.purchase(1).unwrap().price, 3);
+    shop.buy(0, None).unwrap();
+    assert_eq!(shop.purchase(1).unwrap().price, 2);
+    assert_eq!(shop.purchase(3).unwrap().price, 3);
+    assert!(!shop.purchase(1).unwrap().unlocks_fusion);
+    shop.buy(1, None).unwrap();
+    assert!(shop.purchase(2).unwrap().unlocks_fusion);
+    let before = shop.clone();
+    assert!(shop.buy(2, Some(1)).is_err());
+    assert!(shop.buy(3, Some(0)).is_err());
+    assert_eq!(shop, before);
+    shop.buy(2, None).unwrap();
+    assert_eq!(shop.gold, 13);
+    assert!(shop.can_fuse(0, 1));
+    shop.fuse(0, 1, ChainFusionChoice::ALL[3]).unwrap();
+    shop.buy(3, None).unwrap();
+    assert_eq!(shop.team.len(), CAPACITY);
+    assert!(shop.reroll(roster));
+    shop.buy(0, None).unwrap();
+    assert_eq!(shop.team[1].chain_label(), "Plague 1 -> Magic Missile 5");
+    shop.buy(1, None).unwrap();
+    assert_eq!(shop.team[1].chain_label(), "Plague 2 -> Magic Missile 5");
+    assert!(!shop.team[1].triple_ready);
+    let active = active_lineup(&shop.team);
+    shop.buy(2, None).unwrap();
+    assert_eq!(shop.purchase(3).unwrap().target, Some(5));
+    shop.buy(3, None).unwrap();
+    assert_eq!(shop.team.len(), 6);
+    assert_eq!(shop.team[5].chain[0].copies, 2);
+    assert_eq!(active, active_lineup(&shop.team));
+    assert_eq!(shop.gold, 0);
+    shop.reorder(5, 0).unwrap();
+    assert_eq!(shop.team[0].display_name(), "Trickster");
+    assert_eq!(serde_json::from_str::<ChainShop>(&serde_json::to_string(&shop).unwrap()).unwrap(), shop);
 }
 
 #[test]
@@ -264,11 +204,11 @@ fn copy_minimums_4_7_10_double_triple_conservation_and_no_overlap() {
         fused_from_two_triples.triple_ready,
         "fusing two fresh triples consumes one triple and preserves the second eligibility"
     );
-    // Still accepts +X XP stacking on its existing colors without disturbing triple_ready!
+    // A fourth Caster preserves the other unspent triple.
     fused_from_two_triples
-        .apply_single_stack(roster.get("Battle_Mage").unwrap())
+        .apply_single_stack(caster)
         .unwrap();
-    assert_eq!(fused_from_two_triples.chain[0].level, 4);
+    assert_eq!(fused_from_two_triples.chain[0].level, 5);
     assert!(fused_from_two_triples.triple_ready);
     // Joining Single Vixen (1 copy) consumes the remaining triple -> 3 abilities in 7 copies!
     let fused3_alt = ChainUnit::fuse(&fused_from_two_triples, &single_v, choice)
@@ -345,10 +285,10 @@ fn independent_body_condition_and_chain_order_regardless_of_which_parent_is_trip
             }
             match choice.chain_order {
                 ChainOrder::LeftThenRight => {
-                    assert_eq!(fused.chain_label(), "Magic Missile 2 -> Plague 1");
+                    assert_eq!(fused.chain, [left.chain[0].clone(), right.chain[0].clone()]);
                 }
                 ChainOrder::RightThenLeft => {
-                    assert_eq!(fused.chain_label(), "Plague 1 -> Magic Missile 2");
+                    assert_eq!(fused.chain, [right.chain[0].clone(), left.chain[0].clone()]);
                 }
             }
             // Preview matches committed unit identically.
@@ -389,7 +329,7 @@ fn independent_body_condition_and_chain_order_regardless_of_which_parent_is_trip
         },
     )
     .unwrap();
-    assert_eq!(abc.chain_label(), "Magic Missile 2 -> Plague 1 -> Ricochet 2");
+    assert_eq!(abc.chain_label(), "Magic Missile 4 -> Plague 1 -> Ricochet 4");
     assert_eq!((abc.power, abc.health), (2, 3));
     assert_eq!(abc.condition, vixen.condition);
 
@@ -402,108 +342,61 @@ fn independent_body_condition_and_chain_order_regardless_of_which_parent_is_trip
         },
     )
     .unwrap();
-    assert_eq!(cab.chain_label(), "Ricochet 2 -> Magic Missile 2 -> Plague 1");
+    assert_eq!(cab.chain_label(), "Ricochet 4 -> Magic Missile 4 -> Plague 1");
     assert_eq!((cab.power, cab.health), (4, 1));
     assert_eq!(cab.condition, caster.condition);
 }
 
 #[test]
-fn xp_carry_and_progress_retention_through_subsequent_fusions() {
-    // Pure AbilityLink carry arithmetic checks.
-    let mut link = AbilityLink {
-        ability: AbilityColor::MagicMissile,
-        level: 2,
-        xp: 0,
-        donor_name: "Caster".into(),
-    };
-    assert_eq!(link.xp_to_next_level(), 2);
-    // Missile 5 into Missile 2/0 -> spends 2 (3/3), spends 3 -> 4/0.
-    link.add_xp(5);
-    assert_eq!((link.level, link.xp), (4, 0));
-    assert_eq!(link.xp_to_next_level(), 4);
-
-    // Partial progress carry: 2/1 + 5 -> total 6 -> spends 2 (3/4), spends 3 -> 4/1.
-    let mut partial = AbilityLink {
-        ability: AbilityColor::MagicMissile,
-        level: 2,
-        xp: 1,
-        donor_name: "Caster".into(),
-    };
-    partial.add_xp(5);
-    assert_eq!((partial.level, partial.xp), (4, 1));
-    assert_eq!(partial.xp_to_next_level(), 3);
-
-    // Multi-level burst from 1/0: +10 XP spends 1 + 2 + 3 + 4 = 10 -> 5/0.
-    let mut burst = AbilityLink {
-        ability: AbilityColor::Plague,
-        level: 1,
-        xp: 0,
-        donor_name: "Famine".into(),
-    };
-    burst.add_xp(10);
-    assert_eq!((burst.level, burst.xp), (5, 0));
-
-    // Partial XP progress inside a fused unit is preserved verbatim across another fusion!
+fn legacy_saves_keep_levels_formation_and_existing_progress() {
     let roster = walk_fixture_roster();
-    let caster = roster.get("Caster").unwrap(); // MM 2
-    let famine = roster.get("Famine").unwrap(); // Plague 1
-    let vixen = roster.get("Vixen").unwrap(); // Ricochet 2
-    let bm = roster.get("Battle_Mage").unwrap(); // MM 5
+    let caster = roster.get("Caster").unwrap();
+    let mut old = serde_json::to_value(ChainUnit::from_hero(caster)).unwrap();
+    old["copies"] = 2.into();
+    old["printed_strength"] = 2.into();
+    old["chain"][0].as_object_mut().unwrap().remove("copies");
+    old["chain"][0]["xp"] = 0.into();
+    let pair: ChainUnit = serde_json::from_value(old).unwrap();
+    assert_eq!((pair.chain[0].copies, pair.chain[0].level), (2, 2));
+    let mut shop = ChainShop::walk_fixture(42, ChainEconomy::default(), roster);
+    shop.team = vec![pair, ChainUnit::from_hero(caster)];
+    shop.buy(0, None).unwrap();
+    assert!(shop.team[0].triple_ready);
+    assert_eq!(shop.team[0].chain[0].level, 3);
+    assert_eq!(shop.team[1], ChainUnit::from_hero(caster));
 
-    let mut fused2 = ChainUnit::fuse(
-        &make_triple(caster),
-        &ChainUnit::from_hero(famine),
-        ChainFusionChoice {
-            keep_body: BodyChoice::Left,
-            chain_order: ChainOrder::LeftThenRight,
-        },
-    )
-    .unwrap();
-    // Feed Caster (MM 2) -> MM 2/0 becomes 3/0, then feed Caster (MM 2) again -> MM 3/2 (partial XP!).
-    fused2.apply_single_stack(caster).unwrap();
-    fused2.apply_single_stack(caster).unwrap();
-    assert_eq!((fused2.chain[0].level, fused2.chain[0].xp), (3, 2));
-    assert_eq!((fused2.chain[1].level, fused2.chain[1].xp), (1, 0));
+    let mut old = serde_json::to_value(ChainUnit::fuse(
+        &make_triple(caster), &make_triple(roster.get("Famine").unwrap()),
+        ChainFusionChoice::ALL[0],
+    ).unwrap()).unwrap();
+    old["copies"] = 0.into();
+    for link in old["chain"].as_array_mut().unwrap() {
+        link.as_object_mut().unwrap().remove("copies");
+        link["xp"] = 1.into();
+    }
+    let fused: ChainUnit = serde_json::from_value(old).unwrap();
+    assert!(fused.triple_ready);
+    assert_eq!(fused.chain_label(), "Magic Missile 4 -> Plague 3");
+    assert!(fused.chain.iter().all(|l| l.copies == 1));
+    assert_eq!(serde_json::to_value(&fused).unwrap()["chain"][0]["xp"], 1);
+}
 
-    // Now fuse with Vixen triple: MM 3/2 must remain 3/2!
-    let fused3 = ChainUnit::fuse(
-        &fused2,
-        &make_triple(vixen),
-        ChainFusionChoice {
-            keep_body: BodyChoice::Right,
-            chain_order: ChainOrder::RightThenLeft,
-        },
-    )
-    .unwrap();
-    assert_eq!(fused3.chain[0].ability, AbilityColor::Ricochet);
-    assert_eq!((fused3.chain[0].level, fused3.chain[0].xp), (2, 0));
-    assert_eq!(fused3.chain[1].ability, AbilityColor::MagicMissile);
-    assert_eq!((fused3.chain[1].level, fused3.chain[1].xp), (3, 2));
-    assert_eq!(fused3.chain[2].ability, AbilityColor::Plague);
-    assert_eq!((fused3.chain[2].level, fused3.chain[2].xp), (1, 0));
-
-    // Using Battle_Mage (MM 5) as a fresh fusion ingredient starts it at 5/0 whether triple or non-triple.
-    let bm_as_partner = ChainUnit::fuse(
-        &make_triple(vixen),
-        &ChainUnit::from_hero(bm),
-        ChainFusionChoice {
-            keep_body: BodyChoice::Left,
-            chain_order: ChainOrder::LeftThenRight,
-        },
-    )
-    .unwrap();
-    assert_eq!((bm_as_partner.chain[1].level, bm_as_partner.chain[1].xp), (5, 0));
-
-    let bm_as_triple = ChainUnit::fuse(
-        &make_triple(bm),
-        &ChainUnit::from_hero(famine),
-        ChainFusionChoice {
-            keep_body: BodyChoice::Right,
-            chain_order: ChainOrder::LeftThenRight,
-        },
-    )
-    .unwrap();
-    assert_eq!((bm_as_triple.chain[0].level, bm_as_triple.chain[0].xp), (5, 0));
+#[test]
+fn a_pair_keeps_its_progress_inside_a_fusion_and_unlocks_once() {
+    let roster = walk_fixture_roster();
+    let caster = roster.get("Caster").unwrap();
+    let famine = roster.get("Famine").unwrap();
+    let mut pair = ChainUnit::from_hero(famine);
+    pair.apply_single_stack(famine).unwrap();
+    let mut fused = ChainUnit::fuse(&make_triple(caster), &pair, ChainFusionChoice::ALL[1]).unwrap();
+    assert!(!fused.triple_ready);
+    fused.apply_single_stack(famine).unwrap();
+    assert!(fused.triple_ready);
+    let mut extended = ChainUnit::fuse(&fused, &ChainUnit::from_hero(roster.get("Spore").unwrap()),
+        ChainFusionChoice::ALL[0]).unwrap();
+    extended.apply_single_stack(famine).unwrap();
+    assert!(!extended.triple_ready);
+    assert_eq!(extended.chain_label(), "Plague 4 -> Magic Missile 4 -> Summon 2");
 }
 
 #[test]
@@ -536,18 +429,7 @@ fn fielded_upgrades_survive_multi_fusions_and_never_transfer_via_any_stack_path(
         .find(|h| h.tier == 1 && h.ability == AbilityColor::Summon && h.upgrade.is_none())
         .unwrap();
 
-    // 1. Pre-fusion shop stack of donor onto non-donor NEVER transfers upgrade.
-    let mut plain_mm = ChainUnit::from_hero(t1_mm);
-    plain_mm.apply_single_stack(mm_donor).unwrap();
-    assert!(plain_mm.upgrades.is_empty());
-
-    // 2. Pre-fusion team stack of donor onto non-donor NEVER transfers upgrade.
-    let donor_unit = ChainUnit::from_hero(mm_donor);
-    plain_mm.apply_team_stack(&donor_unit).unwrap();
-    assert!(plain_mm.upgrades.is_empty());
-    assert!(plain_mm.triple_ready);
-
-    // 3. Post-fusion shop stack AND team stack of donor onto fused unit give +X XP ONLY, never upgrade.
+    let plain_mm = make_triple(t1_mm);
     let mut plain_fused = ChainUnit::fuse(
         &plain_mm,
         &ChainUnit::from_hero(t1_plague),
@@ -558,13 +440,10 @@ fn fielded_upgrades_survive_multi_fusions_and_never_transfer_via_any_stack_path(
     )
     .unwrap();
     assert!(plain_fused.upgrades.is_empty());
-    plain_fused.apply_single_stack(mm_donor).unwrap();
-    assert!(plain_fused.upgrades.is_empty());
-    plain_fused.apply_team_stack(&donor_unit).unwrap();
+    assert!(plain_fused.apply_single_stack(mm_donor).is_err());
+    plain_fused.apply_single_stack(t1_mm).unwrap();
     assert!(plain_fused.upgrades.is_empty());
 
-    // 4. Fusing donor into another unit KEEPS donor's upgrade even when the OTHER condition/body wins,
-    //    and fusing AGAIN with a 2nd donor (keeping a 3rd body) preserves BOTH upgrades!
     let fused_with_up1 = ChainUnit::fuse(
         &make_triple(t1_plague),
         &ChainUnit::from_hero(mm_donor),
@@ -794,7 +673,8 @@ fn shop_economy_buying_selling_freezing_rerolling_reordering_and_tuning_variable
 
     // Reordering & bench (> CAPACITY = 5 units allowed in shop; active_lineup takes front 5).
     shop.gold = 30;
-    for _ in 0..6 {
+    for hero in &roster.heroes[..6] {
+        shop.offers[0].as_mut().unwrap().hero = hero.clone();
         shop.buy(0, None).unwrap();
         shop.reroll(&roster);
     }
@@ -844,12 +724,13 @@ fn shop_economy_buying_selling_freezing_rerolling_reordering_and_tuning_variable
     assert_eq!(custom_econ.income_for_floor(3), 7);
     assert_eq!(custom_econ.unlocked_tier_max(2), 2);
     assert_eq!(custom_econ.unlocked_tier_max(6), 4);
-    let custom_shop = ChainShop::new(55, custom_econ, &roster);
+    let mut custom_shop = ChainShop::new(55, custom_econ, &roster);
     assert_eq!(custom_shop.gold, 8);
     assert_eq!(custom_shop.offers.len(), 4);
     assert_eq!(custom_shop.reroll_price(), 2);
-    assert_eq!(custom_shop.offer_price(0, None), Some(2));
-    assert_eq!(custom_shop.offer_price(0, Some(0)), Some(1));
+    assert_eq!(custom_shop.purchase(0).unwrap().price, 2);
+    custom_shop.team.push(ChainUnit::from_hero(&custom_shop.offers[0].as_ref().unwrap().hero));
+    assert_eq!(custom_shop.purchase(0).unwrap().price, 1);
 
     // Individual strength tuning via ChainRoster::with_strength_overrides.
     let wf = walk_fixture_roster();
@@ -860,7 +741,7 @@ fn shop_economy_buying_selling_freezing_rerolling_reordering_and_tuning_variable
         .expect("override Caster strength");
     assert_eq!(tuned_roster.get("Caster").unwrap().strength, 7);
     assert_eq!(wf.get("Caster").unwrap().strength, 2, "base roster unchanged");
-    // Feeding tuned Caster (strength 7) into a fused MM 2/0 spends 2 (3/5), 3 (4/2) -> 4/2!
+    // A retuned copy still adds exactly one level.
     let mut fused = ChainUnit::fuse(
         &make_triple(wf.get("Caster").unwrap()),
         &ChainUnit::from_hero(wf.get("Famine").unwrap()),
@@ -873,7 +754,7 @@ fn shop_economy_buying_selling_freezing_rerolling_reordering_and_tuning_variable
     fused
         .apply_single_stack(tuned_roster.get("Caster").unwrap())
         .unwrap();
-    assert_eq!((fused.chain[0].level, fused.chain[0].xp), (4, 2));
+    assert_eq!(fused.chain[0].level, 5);
 
     // Invalid overrides rejected.
     let mut bad_zero = BTreeMap::new();
@@ -888,62 +769,10 @@ fn shop_economy_buying_selling_freezing_rerolling_reordering_and_tuning_variable
 fn meaningful_shop_alternatives_and_unrelated_run_rules() {
     let roster = walk_fixture_roster();
     let caster = roster.get("Caster").unwrap(); // 4/1, MM 2
-    let bm = roster.get("Battle_Mage").unwrap(); // 3/3, MM 5
-    let famine = roster.get("Famine").unwrap(); // 2/4, Plague 1
-    let pd = roster.get("Plague_Doctor").unwrap(); // 3/4, Plague 2, upgrade Virulent Strain
-    let vixen = roster.get("Vixen").unwrap(); // 2/3, Ricochet 2
+    let famine = roster.get("Famine").unwrap();
+    let vixen = roster.get("Vixen").unwrap();
 
-    // Alternative 1: Stack high-strength Battle_Mage onto Caster (2g -> keeps 4/1, MM 2, 2/3)
-    //             vs Buy Battle_Mage to board (3g) + StackTeam Caster into Battle_Mage (keeps 3/3, MM 5, 2/3)!
-    let mut base_shop = ChainShop::new(1, ChainEconomy::default(), roster);
-    base_shop.gold = 5;
-    base_shop.team = vec![ChainUnit::from_hero(caster)];
-    base_shop.offers[0] = Some(crate::chains::shop::ChainOffer {
-        hero: bm.clone(),
-        frozen: false,
-    });
-    assert_eq!(base_shop.stack_targets_for_offer(0), vec![0]);
-
-    let mut path_cheap_stack = base_shop.clone();
-    path_cheap_stack.buy(0, Some(0)).unwrap();
-    assert_eq!(path_cheap_stack.gold, 3);
-    assert_eq!(path_cheap_stack.team[0].copies, 2);
-    assert_eq!(path_cheap_stack.team[0].chain[0].level, 2);
-    assert_eq!((path_cheap_stack.team[0].power, path_cheap_stack.team[0].health), (4, 1));
-
-    let mut path_upgrade_base = base_shop.clone();
-    path_upgrade_base.buy(0, None).unwrap(); // BM inserted at 0, Caster shifted to 1
-    assert_eq!(path_upgrade_base.gold, 2);
-    assert!(path_upgrade_base.can_stack_team(1, 0));
-    path_upgrade_base.stack_team(1, 0).unwrap();
-    assert_eq!(path_upgrade_base.team.len(), 1);
-    assert_eq!(path_upgrade_base.team[0].copies, 2);
-    assert_eq!(path_upgrade_base.team[0].chain[0].level, 5);
-    assert_eq!((path_upgrade_base.team[0].power, path_upgrade_base.team[0].health), (3, 3));
-
-    // Alternative 2: Stack Plague_Doctor onto Famine pair (2g -> immediate triple, LOSES Virulent Strain)
-    //             vs Buy Plague_Doctor (3g -> keeps Virulent Strain fielded & fusible)!
-    let mut fam_pair = ChainUnit::from_hero(famine);
-    fam_pair.apply_single_stack(famine).unwrap();
-    let mut up_shop = ChainShop::new(2, ChainEconomy::default(), roster);
-    up_shop.gold = 5;
-    up_shop.team = vec![fam_pair];
-    up_shop.offers[0] = Some(crate::chains::shop::ChainOffer {
-        hero: pd.clone(),
-        frozen: false,
-    });
-
-    let mut fast_triple = up_shop.clone();
-    fast_triple.buy(0, Some(0)).unwrap();
-    assert!(fast_triple.team[0].triple_ready);
-    assert!(fast_triple.team[0].upgrades.is_empty());
-
-    let mut keep_donor = up_shop.clone();
-    keep_donor.buy(0, None).unwrap();
-    assert_eq!(keep_donor.team[0].upgrades.len(), 1);
-    assert_eq!(keep_donor.team[0].upgrades[0].id, "plague_doctor_bonus");
-
-    // Alternative 3: Triple Vixen has TWO compatible partners on team — extend existing 2-ability engine
+    // Triple Vixen has TWO compatible partners on team — extend existing 2-ability engine
     //                to 3 abilities OR start a second 2-ability engine alongside it!
     let fused_mm_plague = ChainUnit::fuse(
         &make_triple(caster),

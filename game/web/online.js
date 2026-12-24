@@ -15,7 +15,7 @@ function appUrl(path) {
 
 const urlParams = new URLSearchParams(window.location.search);
 const devMode = urlParams.get('dev') === '1' || urlParams.get('mode') === 'sandbox';
-const walkFixtureParam = urlParams.get('fixture') || null;
+const fixtureParam = urlParams.get('fixture') || null;
 
 function detectInitialReplayId() {
   const rel = BASE_PREFIX && window.location.pathname.startsWith(BASE_PREFIX)
@@ -587,10 +587,11 @@ async function enterGame(forceNew, expected = null) {
       payload.expectedRunId = expRunId;
       payload.expectedRevision = expRev;
     }
-    // A Walk reload must request the same roster. Preserve an active normal run on Continue.
-    const resumingWalk = state.activeRun?.run?.shop?.is_walk_fixture;
-    if (walkFixtureParam && (forceNew || !state.activeRun || state.activeRun.over || resumingWalk)) {
-      payload.fixture = walkFixtureParam;
+    // A fixture reload must request the same roster. Preserve an active normal run on Continue.
+    const shop = state.activeRun?.run?.shop;
+    const resumingFixture = shop?.is_walk_fixture || shop?.is_stack_fixture;
+    if (fixtureParam && (forceNew || !state.activeRun || state.activeRun.over || resumingFixture)) {
+      payload.fixture = fixtureParam;
     }
     const res = await apiJson('POST', '/api/run/start', payload);
     if (state.authEpoch !== authEpoch || state.player?.id !== playerId || state.loggingOut) {
@@ -695,7 +696,7 @@ function handleOnlineDispatch(rawJson) {
   if (ev.type === 'exit_replay') {
     state.initialReplayId = null;
     state.replayActive = false;
-    const qs = walkFixtureParam ? `?fixture=${encodeURIComponent(walkFixtureParam)}` : '';
+    const qs = fixtureParam ? `?fixture=${encodeURIComponent(fixtureParam)}` : '';
     window.history.pushState({}, '', appUrl(`/${qs}`));
     if (state.inGame && state.player && state.activeRun) {
       pushOnlineSyncToWasm();

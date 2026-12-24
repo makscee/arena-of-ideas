@@ -957,7 +957,7 @@ step by step and want to try another build after losing.
 
 **The Walk (verification baseline).** Open a reproducible test shop with a pair
 and a compatible partner. Buy the third copy, preview both orders and retain a
-casting condition with its body. Fuse `Magic Missile 2 -> Plague`. In battle an
+casting condition with its body. Fuse `Magic Missile 4 -> Plague`. In battle an
 ally dies to an enemy left with 2 HP. The missile hits that enemy, Plague takes
 hold on impact and its lethal hit raises a friendly Skeleton. See the cause in
 playback, reach the next shop, reload and replay the same fight. The fixture is
@@ -1008,34 +1008,42 @@ Keep 2024 hero identities and original portraits.
 | **Bone Cannon X** | Sacrifices the friendly carrier of this branch (prioritizing the summon when it took over); fires one `X`-damage shard per remaining HP at distinct enemies. Never sacrifices an enemy or substitutes an unrelated ally when no carrier exists. | Each landed shard hit (plus sacrifice event for `Rebirth` to catch). | Sacrificed carrier + each struck enemy target. |
 | **Rebirth X** | Returns its recipient once at `X` HP. Can catch the carrier just sacrificed earlier in the same chain. | Actual return to the battlefield (at most once per life). | Returned unit (carrier) + killer/source context. |
 
-### Stacking, triples, fusion, and XP carry
+### Exact hero stacks and fusion · 2026-12-24
 
-- **Color-independent stacking toward a triple.** Each of the 10 ability colors
-  stacks independently. Before fusion, buying two more units of the same color
-  makes **three copies** including the original. Each unit counts once
-  irrespective of printed strength or hero name. Keep the original unit's
-  ability level, casting condition, and exact PWR/HP. Stacking toward a triple
-  grants **no XP** and **never transfers** the consumed copy's team-wide
-  upgrade.
-- **Triple eligibility and chain legality.** Each fusion consumes the
-  eligibility of a fresh triple, which may join either an unfused single or an
-  existing fusion with **no overlapping ability color**:
-  - Minimum total copies: **4** for 2 abilities (`3 + 1`), **7** for 3
-    abilities (`3 + 1 + 3`), **10** for 4 abilities (`3 + 1 + 3 + 3`).
-  - No repeated ability color anywhere in a chain.
-- **Exact stat retention and post-fusion XP carry.**
-  - Fusion keeps the exact PWR and HP of the unit whose casting condition you
-    retain. No automatic `+1/+1` growth on level-up and no `max(parent)` stat
-    inheritance.
-  - Each ability link retains its exact level and XP progress through fusion.
-    Using a printed `Magic Missile 5` single as a fresh fusion ingredient
-    starts that link at `5/0` (level 5, 0 XP).
-  - After fusion, feeding a matching single of printed strength `X` into an
-    existing fusion gives **only `+X XP`** to that matching color (never
-    changing stats or transferring upgrades). Each level costs its current
-    level in XP and excess XP carries across multiple levels:
-    - Example: feeding `Magic Missile 5` into a fused unit's `Magic Missile
-      2/0` spends `2` XP to reach `3/3`, then spends `3` XP to reach **`4/0`**.
+**Maks** ([games#165](https://github.com/makscee/games/issues/165)) wants
+fewer shop decisions, a reason to look for one particular hero, and an
+immediate payoff even when the player waits to fuse. This replaces color
+matching and post-fusion XP in the first Ability Chains playtest.
+
+- Each offer has **Buy 3g** or **Stack 2g**, plus Freeze. Buying a new hero
+  changes every other copy in the shop to Stack immediately, even before a
+  battle. Match the hero by name anywhere in the formation, including a
+  reserve or a link whose original body was given up in fusion. One tap
+  upgrades that link directly. There is no team stack or target picker.
+- Every copy after the first grants exactly one ability level. Track each
+  donor’s count through both chain orders. Keep the chosen body’s exact
+  power, health and casting condition. Stacking leaves team upgrades alone.
+- The gold **★ Unlock fusion** preview marks a purchase that takes this hero
+  from two copies to three. It upgrades the ability and leaves a gold star
+  on the unit. The player chooses when to fuse. A fourth or later copy still
+  adds a level. It cannot earn another triple for that hero.
+- Fusion spends one ready triple. Two ready parents keep one unspent triple.
+  A second hero reaching three inside a chain can make it ready again.
+  Keep colors unique across both chains. Choose the body with its condition
+  independently of chain order. Two, three and four links still need at least
+  four, seven and ten total copies.
+- The first five slots fight. A new recruit goes to the front until those
+  slots fill. Further recruits append to reserve without moving anyone.
+  Show only occupied reserve slots. Reordering across the boundary changes
+  who fights. A duplicate never needs a slot. A sixth active slot stays open
+  for a future decision.
+
+**Existing runs and replays.** Preserve saved levels, unspent readiness,
+lineup order and single-unit copy counts. Older fusions recorded no counts
+per donor, so each recorded link starts with one known copy. Old partial XP
+round-trips without affecting levels. If an old lineup has multiple bodies
+for a hero, the first in formation order receives the next stack. The
+one-time launch reset does not apply. The new bot seed is for empty towers.
 
 ### Fielded team-wide upgrades
 
@@ -1045,8 +1053,7 @@ ability color (applying to standalone casts and inside chains).
 - The upgrade stays active as long as its donor unit is fielded on the active
   team, including after fusion **even when the other parent's casting
   condition and body win**.
-- Consuming a copy by stacking (either toward a triple or for post-fusion XP)
-  **never** transfers its upgrade.
+- Stacking a donor raises its ability level. Its team upgrade still applies once.
 - Concrete upgrade effects and what changes for each donor are reviewed in
   [games#156](https://github.com/makscee/games/issues/156).
 
@@ -1079,45 +1086,45 @@ ability color (applying to standalone casts and inside chains).
 
 ### Worked turns
 
-1. **`Magic Missile 2 -> Plague 1` (the Walk · lethal contact):**
-   - Left fields `Vanguard (2/2)` ahead of fused `Caster+Famine (4/1, Ally
-     Death -> Killer, Magic Missile 2 -> Plague 1)`. Right fields `Hypnotist
+1. **`Magic Missile 4 -> Plague 1` (the Walk · lethal contact):**
+   - Left fields `Apostate (2/2)` ahead of fused `Caster+Famine (4/1, Ally
+     Death -> Killer, Magic Missile 4 -> Plague 1)`. Right fields `Hypnotist
      (2/4)`.
-   - **Strike:** `Vanguard (2/2)` and `Hypnotist (2/4)` strike simultaneously.
-     `Vanguard` falls (`0 HP`); `Hypnotist` survives at `2 HP` as the killer.
+   - **Strike:** `Apostate (2/2)` and `Hypnotist (2/4)` strike simultaneously.
+     `Apostate` falls (`0 HP`); `Hypnotist` survives at `2 HP` as the killer.
    - **Wave 1:** `Caster+Famine`'s `Ally Death -> Killer` fires `Magic Missile
-     2` at `Hypnotist (2 HP)`. The hit deals `2` lethal damage (`2 -> 0 HP`).
+     4` at `Hypnotist (2 HP)`. The hit deals `4` lethal damage (`2 -> 0 HP`).
      Because every landed hit continues—even a lethal one—and `Plague` resolves
      on lethal contact in time for death, `Plague 1` infects `Hypnotist` before
      death processing completes.
    - **Death & Skeleton:** `Hypnotist` dies while marked with `Plague`, raising
      a friendly `1/4 Skeleton` at the front of Left's line. Playback labels the
-     causal chain (`Ally died -> Magic Missile 2 -> Plague 1 on lethal impact
+     causal chain (`Ally died -> Magic Missile 4 -> Plague 1 on lethal impact
      -> Skeleton 1/4`), and Left wins.
-2. **Reverse orientation `Plague 1 -> Magic Missile 2` (delayed Skeleton
+2. **Reverse orientation `Plague 1 -> Magic Missile 4` (delayed Skeleton
    strike):**
-   - Same board, except the fused chain order is reversed: `Plague 1 -> Magic
-     Missile 2`.
-   - **Strike & Wave 1:** `Vanguard` dies to `Hypnotist (2 HP)`.
+   - Place Vixen behind Hypnotist and reverse the chain to
+     `Plague 1 -> Magic Missile 4`.
+   - **Strike & Wave 1:** `Apostate` dies to `Hypnotist (2 HP)`.
      `Caster+Famine` fires `Plague 1` at `Hypnotist`, marking it with `Plague
-     1` and attaching the remaining link (`Magic Missile 2`) as a delayed
+     1` and attaching the remaining link (`Magic Missile 4`) as a delayed
      continuation. **No missile fires in Wave 1** because `Plague`'s
      continuation event is the resulting Skeleton's strike, not initial
      application.
    - **Later death & strike:** When `Hypnotist` later dies (from Plague tick or
-     combat), it raises a friendly `1/4 Skeleton` carrying `Magic Missile 2`.
+     combat), it raises a friendly `1/4 Skeleton` carrying `Magic Missile 4`.
      When that `Skeleton` subsequently strikes a surviving opponent, its strike
-     starts a fresh chain continuation and fires `Magic Missile 2` at the
+     starts a fresh chain continuation and fires `Magic Missile 4` at the
      opponent it struck.
 3. **Absorbed contact vs no hit:**
-   - If `Hypnotist` has `Shield 3` when `Magic Missile 2 -> Plague 1` hits it,
-     `Shield` absorbs all `2` damage (`0` HP lost). Because the hit still
-     landed, **both** continuations fire cleanly: `Magic Missile 2` passes
+   - If `Hypnotist` has `Shield 5` when `Magic Missile 4 -> Plague 1` hits it,
+     `Shield` absorbs all `4` damage (`0` HP lost). Because the hit still
+     landed, **both** continuations fire cleanly: `Magic Missile 4` passes
      control to `Plague 1` (infecting `Hypnotist`), and `Hypnotist`'s `Shield`
      continuation fires on absorption with `Hypnotist` (bearer) and
      `Caster+Famine` (attacker).
    - Conversely, if no enemy exists when `Ally Death -> Front Enemy` triggers
-     `Magic Missile 2 -> Plague 1`, no hit lands, so `Plague 1` never triggers.
+     `Magic Missile 4 -> Plague 1`, no hit lands, so `Plague 1` never triggers.
 4. **Multi-hit and sacrifice/return (`Bone Cannon -> Rebirth` vs `Bone Cannon
    -> Summon`):**
    - `Bone Cannon 2 -> Rebirth 3` sacrifices its 3-HP friendly carrier, firing
@@ -1126,21 +1133,17 @@ ability color (applying to standalone casts and inside chains).
      once** at 3 HP.
    - `Bone Cannon 2 -> Summon 2` instead fires three shards and continues on
      each landed hit, summoning a `1/2` creature per landed shard hit.
-5. **Stacking, fusion, XP carry, and fielded upgrades:**
-   - Buying 2 more Magic Missile units (regardless of name or printed strength)
-     onto `Caster (4/1, Magic Missile 2)` moves copies from `1/3 -> 2/3 -> 3/3`
-     (`triple_ready = true`). Stats stay `4/1`, level stays `2/0`, and any
-     team upgrade on the consumed copies is discarded.
-   - Fusing that triple with `Famine (2/4, Plague 1)` lets the
-     player independently pick body/condition (`4/1 · Ally Death -> Killer` OR
-     `2/4 · After Strike -> Opponent`) and chain order (`Magic Missile 2 ->
-     Plague 1` OR `Plague 1 -> Magic Missile 2`). To keep the Plague upgrade,
-     fuse the triple with `Master` instead. Its bonus remains active on the
-     field even when the player keeps `Caster`'s condition and body.
-   - Feeding a hypothetical printed `Magic Missile 5` single into the fused unit gives
-     `+5 XP` to `Magic Missile 2/0` -> spends 2 (`3/3`) -> spends 3 (`4/0`).
-     Using `Magic Missile 5` as a fresh fusion ingredient instead starts the
-     link at `5/0`.
+5. **Exact copies in the verification shop (`?fixture=stack`).**
+   Start with 20g and four heroes including Famine. Buy Caster for 3g.
+   The other two Casters immediately show Stack 2g. Wizard also casts Magic
+   Missile but stays Buy 3g. Stack once to raise Missile from 2 to 3. The last
+   Caster now shows the gold star. Stack again to reach Missile 4 and unlock
+   fusion. Caster remains 4/1 until the player chooses a body.
+   Fuse with Famine, keeping Caster and ordering Missile before Plague.
+   Buy Wizard to fill the fifth slot. Reroll once. Stack Caster to get
+   **Missile 5 → Plague 1**, then Famine for **Missile 5 → Plague 2**.
+   Buy Trickster into reserve and stack its duplicate. All five active
+   heroes stay in order and the shop ends at 0g.
 6. **Tower floors 1–3:**
    - On floors 1 and 2, only `Start Battle` (Climb) is available; opponents are
      drawn from submitted player/bot teams on that floor (never Ghosts), and
@@ -1154,7 +1157,7 @@ Maks approved [all 40 heroes](CHAINS_ROSTER.md) for playtesting on
 `mission-153` only ([games#156](https://github.com/makscee/games/issues/156)).
 The roster keeps their original 2024 names and portraits. Floors 1, 3, 5 and 7
 unlock 14, 10, 9 and 7 heroes respectively. All ten colors appear on floor 1
-so a player can start collecting any triple immediately.
+so a player can start collecting a triple in any color immediately.
 
 Four heroes improve matching links while alive and fielded. Fruiter gives
 Summons +1 HP from floor 3. Enhancer adds 1 Magic Missile damage from floor 5.
@@ -1198,7 +1201,7 @@ Reproduce with `node balance/chains.mjs baseline --runs 320 --openings 500`.
 |---|---|---|
 | **Unit anatomy & fusion** | Separate Trigger, Target, Effect with 6-choice fusion (`-1/0/+1` permutations) allowing duplicate components. | One bound **Casting Condition** (trigger + target) and one ability per unfused unit. Fusion independently picks **one body+condition** and **one chain order** (`A -> B` or `B -> A`); no repeated ability color in a chain. |
 | **Stat inheritance & leveling** | `max(power)/max(health)` on fusion; `+1/+1` per level-up from XP stacks. | Retain **exact power and HP** of the chosen body; no `+1/+1` growth on stack/level and no `max(parent)` stats. |
-| **Stacking & triple** | Shop stacks cost 2g and grant +1 XP; fuse when both parents have `lvl > bases.len()`. | Stack 2 more units of the same color (3 total, any name/strength) with **no XP** to unlock a fresh triple. One fresh triple fuses with a single or existing fusion (min 4/7/10 copies for 2/3/4 abilities). Post-fusion matching singles give `+X XP` (printed strength `X`) with excess carry. |
+| **Stacking & triple** | Shop stacks granted XP and players could combine team units. | An exact duplicate always stacks for 2g. Each adds one ability level to its own link. Copy three unlocks fusion. |
 | **Pool & tiers** | 93 heroes across 5 tiers (`1/3/5/7/9`) with Family Slot on offer 0 and 2+ free rerolls. | **40 new units across 4 tiers (`14/10/9/7`)** unlocking on `1/3/5/7`, all 10 abilities in Tier 1. Uniform draw with replacement; **no color weighting, no family slot, no free rerolls**. |
 | **Team upgrades** | Held out (`Enhancer`, `Fruiter`, `Master`, `Bloodthinner`). | Supported as **fielded team-wide upgrades** that survive fusion (even if the other condition wins) and never transfer on stack consumption. |
 | **Tower & Ghosts** | Starter Ghost warmups on floors 1–3 (climb-only); bosses start on floor 4; player teams recorded from floor 4+. | **No Ghosts** anywhere. Submitted player/bot teams from **floor 1**; record player teams on floors 1–2 too; climb-only on floors **1–2**; **Boss challenges first eligible on floor 3**. |

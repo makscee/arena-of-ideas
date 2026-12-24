@@ -1,7 +1,7 @@
 // Automated Desktop + Phone UI verification for Ability Chains (`makscee/games#159`):
 // Captures and verifies all required states across desktop (1280x800, 1280x720),
 // phone (390x844), and narrow phone (320x660): standalone actions & casting conditions,
-// copy counts & triple strip, exact +X XP carry preview (2/0 + 5 -> 4/0), fielded
+// copy counts & triple strip, exact donor upgrades, fielded
 // team-wide upgrade badge (surviving fusion vs not transferring on stack), side-by-side
 // fusion chain orders & retained body, inspect modal, crown modal, and zero unwanted
 // vertical scroll.
@@ -43,10 +43,8 @@ function buildDenseSyncPayload(baseSnapshot) {
     power: h.power,
     health: h.health,
     condition: h.condition,
-    chain: [{ ability: h.ability, level: h.strength, xp: 0, donor_name: h.name }],
-    copies: 1,
+    chain: [{ ability: h.ability, level: h.strength, copies: 1, donor_name: h.name }],
     triple_ready: false,
-    printed_strength: h.strength,
     upgrades: h.upgrade ? [h.upgrade] : [],
     ...overrides,
   });
@@ -70,30 +68,30 @@ function buildDenseSyncPayload(baseSnapshot) {
     health: caster.health,
     condition: caster.condition,
     chain: [
-      { ability: 'MagicMissile', level: 2, xp: 0, donor_name: 'Caster' },
-      { ability: 'Plague', level: 2, xp: 1, donor_name: 'Plague_Doctor' },
+      { ability: 'MagicMissile', level: 4, copies: 3, donor_name: 'Caster' },
+      { ability: 'Plague', level: 2, copies: 1, donor_name: 'Plague_Doctor' },
     ],
-    copies: 0,
     triple_ready: false,
-    printed_strength: 0,
     upgrades: [doctor.upgrade],
   };
 
   // Second triple-ready unit (Vixen 3/3) so the Triple Ready fusion strip is ALSO visible
-  const vixenTriple = mkUnit(vixen, { copies: 3, triple_ready: true });
+  const vixenTriple = mkUnit(vixen, { triple_ready: true });
+  vixenTriple.chain[0].copies = 3;
+  vixenTriple.chain[0].level += 2;
 
   const team = [
     mkUnit(crusader),
     fusedWithUpgrade,
     vixenTriple,
-    mkUnit(doctor),
+    mkUnit(byName.Famine),
     mkUnit(spore),
     mkUnit(apostate), // 6th unit = Reserve
   ];
 
   const offers = [
-    { hero: battleMage, frozen: false }, // Magic Missile 5 -> exact +5 XP (2/0 -> 4/0) preview!
-    { hero: doctor, frozen: true },      // Plague_Doctor with Virulent Strain -> upgrade badge + (no ✦) stack note!
+    { hero: battleMage, frozen: false }, // Same color, different hero: Buy.
+    { hero: doctor, frozen: true },      // Plague_Doctor with Virulent Strain -> upgrade badge and stack preview.
     { hero: commander, frozen: false },
     { hero: crusader, frozen: false },
     { hero: vixen, frozen: false },
@@ -227,7 +225,110 @@ async function run() {
   try {
     await waitForHealth(`${origin}/api/health`);
 
-    // 1. Desktop 1280x800: Walk flow (pair -> triple -> side-by-side fusion -> dense XP/upgrade -> inspect -> crown)
+    // The same server-backed purchases at desktop and touch widths. Offers run right to left.
+    for (const [device, width, height] of [['desktop', 1280, 800], ['phone', 390, 844]]) {
+      const touch = device === 'phone';
+      const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: touch });
+      const page = await ctx.newPage();
+      page.on('pageerror', e => errors.push(`${device}: ${e.message}`));
+      const state = () => page.evaluate(() => arenaInspect.state().chains);
+      const click = async (label, rightmost = false) => {
+        await page.waitForFunction(t => arenaInspect.runControls().some(([s]) => s === t),
+          label, { timeout: 15000 });
+        const controls = (await buttons(page, label)).sort((a, b) => a[1] - b[1]);
+        const [, x, y] = controls.at(rightmost ? -1 : 0);
+        if (touch) await page.touchscreen.tap(x, y);
+        else await page.mouse.click(x, y, { delay: 75 });
+        await settle(page);
+      };
+      const spend = async (label, gold) => {
+        await click(label, true);
+        await page.waitForFunction(g => arenaInspect.state().chains.gold === g, gold, { timeout: 15000 });
+        await settle(page);
+      };
+      const revealLeft = async () => {
+        if (!touch) return;
+        await page.mouse.move(width / 2, 200);
+        await page.mouse.wheel(-900, 0);
+        await settle(page);
+      };
+      const capture = async step => {
+        await assertNoVerticalScroll(page, `${device}-${step}`);
+        await shot(page, `${device}-stack-${step}.png`);
+      };
+      await page.goto(`${origin}/?fixture=stack`, { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => document.getElementById('engine-progress-pct')?.textContent === '100%',
+        undefined, { timeout: 45000 });
+      await page.fill('#guest-username-input', `Stack${device}`);
+      await page.click('#guest-enter-btn');
+      await page.waitForFunction(() => window.arenaInspect?.state()?.chains?.in_shop, undefined, { timeout: 15000 });
+      await settle(page);
+      assert.deepEqual((await state()).offers.map(o => o.name), ['Caster', 'Caster', 'Caster', 'Wizard']);
+      await capture('01-buy');
+      await spend('Buy 3g', 17);
+      assert.equal((await state()).team[0].chain, 'Magic Missile 2');
+      assert.equal((await buttons(page, 'Stack 2g')).length, touch ? 1 : 2);
+      assert.equal((await buttons(page, 'Buy 3g')).length, touch ? 0 : 1);
+      await capture('02-pair');
+      await spend('Stack 2g', 15);
+      const pair = await state();
+      assert.equal(pair.team[0].chain, 'Magic Missile 3');
+      assert.equal(pair.team[0].triple_ready, false);
+      assert.equal(pair.offers[2].unlocks_fusion, true);
+      assert.equal(pair.offers[3].unlocks_fusion, false);
+      await revealLeft();
+      assert.equal((await buttons(page, 'Buy 3g')).length, 1);
+      assert.equal((await buttons(page, 'Stack 2g')).length, 1);
+      await capture('03-unlock');
+      await spend('Stack 2g', 13);
+      const ready = await state();
+      assert.equal(ready.team[0].chain, 'Magic Missile 4');
+      assert.equal(ready.team[0].triple_ready, true);
+      assert.equal(ready.team.length, 5);
+      assert.equal(ready.fusion_modal, null);
+      await capture('04-ready');
+      await click('Fuse with Famine');
+      await click('Accept Fusion');
+      await page.waitForFunction(() => arenaInspect.state().chains.team.length === 4);
+      await spend('Buy 3g', 10); // Wizard remains a separate recruit.
+      await spend('Reroll 1g', 9);
+      assert.deepEqual((await state()).offers.map(o => o.name), ['Caster', 'Famine', 'Trickster', 'Trickster']);
+      await spend('Stack 2g', 7);
+      assert.equal((await state()).team[1].chain, 'Magic Missile 5 -> Plague 1');
+      await capture('05-missile');
+      await spend('Stack 2g', 5);
+      const full = (await state()).team;
+      assert.equal(full[1].chain, 'Magic Missile 5 -> Plague 2');
+      assert.deepEqual(full[1].links.map(l => l.copies), [4, 2]);
+      assert.equal(full[1].triple_ready, false);
+      await capture('05-plague');
+      await revealLeft();
+      await spend('Buy 3g', 2);
+      await capture('06-reserve');
+      await spend('Stack 2g', 0);
+      const team = (await state()).team;
+      assert.deepEqual(team.slice(0, 5), full);
+      assert.equal(team.length, 6);
+      assert.equal(team[5].name, 'Trickster');
+      assert.equal(team[5].copies, 2);
+      await capture('07-stacked');
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => document.getElementById('engine-progress-pct')?.textContent === '100%',
+        undefined, { timeout: 45000 });
+      await page.click('#authed-play-btn');
+      await page.waitForFunction(() => window.arenaInspect?.state()?.chains?.in_shop);
+      assert.deepEqual((await state()).team, team);
+      await settle(page);
+      await click('Inspect reserve');
+      await click('Front →');
+      await page.waitForFunction(() => arenaInspect.state().chains.team[4].name === 'Trickster');
+      await click('← Back');
+      await page.waitForFunction(() => arenaInspect.state().chains.team[5].name === 'Trickster');
+      assert.deepEqual((await state()).team, team);
+      await ctx.close();
+    }
+
+    // 1. Desktop 1280x800: Walk flow (pair -> triple -> side-by-side fusion -> dense stack/upgrade -> inspect -> crown)
     {
       const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
       const page = await ctx.newPage();
@@ -268,20 +369,20 @@ async function run() {
 
       // Switch to reverse order & right body to verify live preview update
       await press(page, 'Keep Famine');
-      await press(page, 'Order: Plague 1 -> Magic Missile 2');
+      await press(page, 'Order: Plague 1 -> Magic Missile 4');
       await shot(page, 'desktop-04-fusion-alt-order.png');
       await press(page, 'Cancel Fusion');
 
-      // Load dense Floor 7 state (6 offers, 6 team units incl. Reserve, fused Caster+Plague_Doctor with Virulent Strain, Battle_Mage +5 XP carry)
+      // Load dense Floor 7 state (6 offers, 6 team units incl. Reserve, fused Caster+Plague_Doctor with Virulent Strain, Battle_Mage as a separate buy)
       const dense = buildDenseSyncPayload();
       await page.evaluate(p => arenaInspect.chainsSync(p), dense);
       await settle(page);
-      const denseState = await assertNoVerticalScroll(page, 'desktop-1280-dense-xp-upgrade');
+      const denseState = await assertNoVerticalScroll(page, 'desktop-1280-dense-stack-upgrade');
       assert.ok(denseState.active_upgrades.includes('Virulent Strain'), 'Virulent Strain must be active');
-      await shot(page, 'desktop-05-dense-xp-upgrade.png');
+      await shot(page, 'desktop-05-dense-stack-upgrade.png');
 
       // Open fusion modal with Plague_Doctor (fielded upgrade survives even when Vixen's body wins!)
-      await press(page, 'Fuse with Plague_Doctor');
+      await press(page, 'Fuse with Caster+Plague_Doctor');
       await page.waitForFunction(() => Boolean(window.arenaInspect?.state()?.chains?.fusion_modal), undefined, { timeout: 8000 });
       await settle(page);
       await shot(page, 'desktop-06-fusion-keeps-upgrade.png');
@@ -312,7 +413,7 @@ async function run() {
       await ctx.close();
     }
 
-    // 2. Phone 390x844: Walk pair + Fusion modal + Dense XP/Upgrade
+    // 2. Phone 390x844: Walk pair + Fusion modal + Dense stack/Upgrade
     {
       const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
       const page = await ctx.newPage();
@@ -354,7 +455,7 @@ async function run() {
       await page.evaluate(p => arenaInspect.chainsSync(p), dense);
       await settle(page);
       await assertNoVerticalScroll(page, 'phone-390x844-dense');
-      await shot(page, 'phone-04-dense-xp-upgrade.png');
+      await shot(page, 'phone-04-dense-stack-upgrade.png');
 
       // 3. Narrow phone 320x660 reflow check (skills/ui-verification)
       await page.setViewportSize({ width: 320, height: 660 });

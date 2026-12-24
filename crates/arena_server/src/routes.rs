@@ -668,15 +668,15 @@ async fn post_run_start(
         Ok(p) => p,
         Err(r) => return r,
     };
-    let walk_fixture = match body.fixture.as_deref() {
-        None | Some("") => false,
-        Some("walk") => {
+    let fixture = match body.fixture.as_deref() {
+        None | Some("") => None,
+        Some(name @ ("walk" | "stack")) => {
             if !state.config.allow_test_fixtures {
                 return err_response(DbError::BadRequest(
                     "Verification fixtures are disabled on this server.".into(),
                 ));
             }
-            true
+            Some(name)
         }
         Some(other) => {
             return err_response(DbError::BadRequest(format!(
@@ -690,7 +690,7 @@ async fn post_run_start(
         body.force_new,
         body.expected_run_id.as_deref(),
         body.expected_revision,
-        walk_fixture,
+        fixture,
         now_unix(),
     ) {
         Ok(run) => match db.chain_tower_summary() {

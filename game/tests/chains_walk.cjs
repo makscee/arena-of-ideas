@@ -1,6 +1,6 @@
 // End-to-end automated Ability Chains Walk verification (`makscee/games#153`, `#154`):
 // Reproducible test shop (pair + compatible partner) -> buy 3rd copy -> preview both orders
-// & retain casting condition with exact body -> fuse Magic Missile 2 -> Plague -> battle
+// & retain casting condition with exact body -> fuse Magic Missile 4 -> Plague -> battle
 // where ally dies to 2-HP enemy -> Magic Missile lethal hit -> Plague infects on impact ->
 // friendly Skeleton raised -> see cause in playback -> reach Floor 2 shop -> reload ->
 // replay the exact same fight (plus verify normal shops have no guaranteed triple).
@@ -154,14 +154,14 @@ async function run() {
     );
     await settle(page);
     const modal1 = await page.evaluate(() => arenaInspect.state().chains.fusion_modal);
-    assert.equal(modal1.preview.left_then_right.chain_label, 'Magic Missile 2 -> Plague 1');
-    assert.equal(modal1.preview.right_then_left.chain_label, 'Plague 1 -> Magic Missile 2');
+    assert.equal(modal1.preview.left_then_right.chain_label, 'Magic Missile 4 -> Plague 1');
+    assert.equal(modal1.preview.right_then_left.chain_label, 'Plague 1 -> Magic Missile 4');
     assert.equal(modal1.preview.retained_power, 4);
     assert.equal(modal1.preview.retained_health, 1);
     await shot(page, '03-walk-fusion-preview-mm-plague.png');
 
-    // Preview reverse order (Plague 1 -> Magic Missile 2) and alternative body (Famine 2/4)
-    await press(page, 'Order: Plague 1 -> Magic Missile 2');
+    // Preview reverse order (Plague 1 -> Magic Missile 4) and alternative body (Famine 2/4)
+    await press(page, 'Order: Plague 1 -> Magic Missile 4');
     await press(page, 'Keep Famine');
     await settle(page);
     const modalAlt = await page.evaluate(() => arenaInspect.state().chains.fusion_modal);
@@ -170,9 +170,9 @@ async function run() {
     assert.equal(modalAlt.preview.retained_power, 2);
     assert.equal(modalAlt.preview.retained_health, 4);
 
-    // Switch back to Magic Missile 2 -> Plague 1 keeping Caster's 4/1 body & Ally Death -> Killer
+    // Switch back to Magic Missile 4 -> Plague 1 keeping Caster's 4/1 body & Ally Death -> Killer
     await press(page, 'Keep Caster');
-    await press(page, 'Order: Magic Missile 2 -> Plague 1');
+    await press(page, 'Order: Magic Missile 4 -> Plague 1');
     await settle(page);
 
     // Commit fusion!
@@ -184,13 +184,13 @@ async function run() {
     );
     await settle(page);
     const afterFuse = await page.evaluate(() => arenaInspect.state().chains);
-    assert.equal(afterFuse.team[1].chain, 'Magic Missile 2 -> Plague 1');
+    assert.equal(afterFuse.team[1].chain, 'Magic Missile 4 -> Plague 1');
     assert.equal(afterFuse.team[1].power, 4);
     assert.equal(afterFuse.team[1].health, 1);
     assert.equal(afterFuse.team[1].condition, 'Ally Death -> Killer');
     await shot(page, '04-walk-fused-team.png');
 
-    // 4. Start Battle -> watch Magic Missile 2 lethal hit -> Plague on impact -> friendly Skeleton raised!
+    // 4. Start Battle -> watch Magic Missile 4 lethal hit -> Plague on impact -> friendly Skeleton raised!
     await press(page, 'Start Battle');
     await page.waitForFunction(
       () => window.arenaInspect?.state()?.chains?.in_shop === false,
@@ -327,7 +327,7 @@ async function run() {
 
     await ctx.close();
     assert.deepEqual(errors, [], `Browser page errors: ${errors.join('; ')}`);
-    console.log('ABILITY CHAINS WALK PASSED (normal-shop guard + pair -> 3rd copy -> preview both orders & body -> fuse MM2->Plague -> lethal hit + Plague + Skeleton + causal playback -> Floor 2 -> reload -> replay + /c/<id>)');
+    console.log('ABILITY CHAINS WALK PASSED (normal-shop guard + pair -> 3rd copy -> preview both orders & body -> fuse MM4->Plague -> lethal hit + Plague + Skeleton + causal playback -> Floor 2 -> reload -> replay + /c/<id>)');
   } catch (err) {
     console.error('Server logs:\n', srvLogs);
     throw err;

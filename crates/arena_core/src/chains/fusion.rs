@@ -1,19 +1,25 @@
-//! Ability Chains stacking, triple eligibility, fusion, and XP carry (`makscee/games#153`, `#154`, `#158`).
+//! Ability Chains stacking, triple eligibility, fusion, and donor levels (`makscee/games#153`, `#154`, `#158`).
 use crate::chains::roster::{AbilityColor, CastingCondition, ChainHero, TeamUpgrade};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 /// One ability link inside a unit's chain.
-/// Retains exact level and XP progress through fusion.
+/// Copies follow the donor, even when chain order or the retained body changes.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AbilityLink {
     pub ability: AbilityColor,
-    /// Current ability strength/level (e.g. `Magic Missile 2` starts at `level = 2, xp = 0`).
     pub level: u16,
-    /// Progress toward the next level (`level + 1` costs `level` XP; excess carries).
-    pub xp: u32,
+    #[serde(default = "one_copy")]
+    pub copies: u16,
+    /// Round-trip partial progress in older saves without applying XP to new purchases.
+    #[serde(default, rename = "xp", skip_serializing_if = "Option::is_none")]
+    pub legacy_xp: Option<u32>,
     /// Donor hero name that contributed this link.
     pub donor_name: String,
+}
+
+fn one_copy() -> u16 {
+    1
 }
 
 impl AbilityLink {
@@ -21,34 +27,14 @@ impl AbilityLink {
         Self {
             ability: hero.ability,
             level: hero.strength,
-            xp: 0,
+            copies: 1,
+            legacy_xp: None,
             donor_name: hero.name.clone(),
         }
     }
 
-    /// Add XP from a matching single of printed strength `gain`.
-    /// Each level costs its current level in XP and excess carries cleanly.
-    ///
-    /// Example: `Magic Missile 2/0` + `5 XP` spends 2 (`3/3`), then spends 3 (`4/0`).
-    pub fn add_xp(&mut self, gain: u32) {
-        self.xp = self.xp.saturating_add(gain);
-        while self.level > 0 && self.level < u16::MAX && self.xp >= u32::from(self.level) {
-            self.xp -= u32::from(self.level);
-            self.level = self.level.saturating_add(1);
-        }
-    }
-
-    /// Remaining XP needed to reach the next ability level.
-    pub fn xp_to_next_level(&self) -> u32 {
-        u32::from(self.level).saturating_sub(self.xp)
-    }
-
     pub fn format_short(&self) -> String {
-        if self.xp > 0 {
-            format!("{} {} ({}/{})", self.ability.name(), self.level, self.xp, self.level)
-        } else {
-            format!("{} {}", self.ability.name(), self.level)
-        }
+        format!("{} {}", self.ability.name(), self.level)
     }
 }
 
@@ -123,6 +109,7 @@ pub struct ChainFusionPreview {
 
 /// A unit on the shop team or battlefield under Ability Chains rules.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(from = "SavedUnit")]
 pub struct ChainUnit {
     /// Original donor hero names (also used for composed 2024 portraits).
     pub bases: Vec<String>,
@@ -138,19 +125,49 @@ pub struct ChainUnit {
     pub condition: CastingCondition,
     /// Ordered intact ability chain (unique [`AbilityColor`] per link).
     pub chain: Vec<AbilityLink>,
-    /// For unfused singles: number of copies stacked toward a triple (`1`, `2`, or `3`).
-    /// For fused units: `0` (triples are formed on unfused singles; each fusion consumes one).
-    pub copies: u8,
-    /// True when this unit holds a fresh triple eligibility ready to pay for one fusion
-    /// (set at 3 copies on an unfused single; preserved only if two fresh triples fuse together,
-    /// consuming one eligibility and retaining the second).
+    /// One unspent triple. A fusion spends one, retaining the other if both were ready.
     pub triple_ready: bool,
-    /// Printed strength of this unit if unfused (used when feeding it as `+X XP` into an existing fusion).
-    pub printed_strength: u16,
     /// Fielded team-wide upgrades contributed by donors in this unit.
     /// Survive fusion even when the other parent's body/condition wins; never transferred on stack.
     #[serde(default)]
     pub upgrades: Vec<TeamUpgrade>,
+}
+
+// Earlier saves only recorded copies on singles. Keep their progress and the exact
+// historical battle strength. Fused saves retain readiness but lack donor counts.
+#[derive(Deserialize)]
+struct SavedUnit {
+    bases: Vec<String>,
+    portraits: Vec<String>,
+    tier: u8,
+    power: u16,
+    health: u16,
+    condition: CastingCondition,
+    chain: Vec<AbilityLink>,
+    #[serde(default)]
+    copies: u16,
+    triple_ready: bool,
+    #[serde(default)]
+    upgrades: Vec<TeamUpgrade>,
+}
+
+impl From<SavedUnit> for ChainUnit {
+    fn from(mut saved: SavedUnit) -> Self {
+        if let [link] = saved.chain.as_mut_slice() {
+            link.copies = link.copies.max(saved.copies);
+        }
+        Self {
+            bases: saved.bases,
+            portraits: saved.portraits,
+            tier: saved.tier,
+            power: saved.power,
+            health: saved.health,
+            condition: saved.condition,
+            chain: saved.chain,
+            triple_ready: saved.triple_ready,
+            upgrades: saved.upgrades,
+        }
+    }
 }
 
 impl ChainUnit {
@@ -163,9 +180,7 @@ impl ChainUnit {
             health: hero.health,
             condition: hero.condition,
             chain: vec![AbilityLink::from_hero(hero)],
-            copies: 1,
             triple_ready: false,
-            printed_strength: hero.strength,
             upgrades: hero.upgrade.clone().into_iter().collect(),
         }
     }
@@ -195,15 +210,6 @@ impl ChainUnit {
         self.chain.iter().any(|l| l.ability == color)
     }
 
-    /// Copies still needed to complete a triple (`0` once triple-ready or already fused).
-    pub fn copies_needed_for_triple(&self) -> u8 {
-        if self.is_fused() || self.triple_ready {
-            0
-        } else {
-            3u8.saturating_sub(self.copies)
-        }
-    }
-
     pub fn chain_label(&self) -> String {
         self.chain
             .iter()
@@ -212,86 +218,18 @@ impl ChainUnit {
             .join(" -> ")
     }
 
-    /// Whether a single hero of `source` can stack onto `self`:
-    /// - Before fusion (`!self.is_fused()`): same ability color, `self.copies < 3`.
-    ///   Each copy counts once irrespective of strength or name; NO XP, NO stat change, NO upgrade transfer.
-    /// - After fusion (`self.is_fused()`): matching ability color inside `self.chain`.
-    ///   Grants `+source.strength` XP to that color ONLY (no stat change, no upgrade transfer).
-    pub fn can_accept_single_stack(&self, source: &ChainHero) -> bool {
-        if self.is_fused() {
-            self.has_color(source.ability)
-        } else {
-            self.single_color() == Some(source.ability) && self.copies < 3
-        }
+    pub fn donor(&self, hero: &ChainHero) -> Option<&AbilityLink> {
+        self.chain.iter().find(|link| link.donor_name == hero.name)
     }
 
-    /// Stack an unfused copy (`source`) onto `self`.
-    /// Never modifies PWR/HP, casting condition, or transfers `source.upgrade`.
-    pub fn apply_single_stack(&mut self, source: &ChainHero) -> Result<(), String> {
-        if !self.can_accept_single_stack(source) {
-            return Err(format!(
-                "Cannot stack {} ({}) onto {}",
-                source.name,
-                source.ability.name(),
-                self.display_name()
-            ));
-        }
-        if self.is_fused() {
-            let link = self
-                .chain
-                .iter_mut()
-                .find(|l| l.ability == source.ability)
-                .expect("checked has_color");
-            link.add_xp(u32::from(source.strength));
-        } else {
-            self.copies += 1;
-            if self.copies >= 3 {
-                self.copies = 3;
-                self.triple_ready = true;
-            }
-        }
-        Ok(())
-    }
-
-    /// Check whether `self` can accept an owned team single `source_unit` as a stack.
-    /// Consuming a team single never transfers its upgrade or copies beyond 1 (single-copy rule).
-    pub fn can_accept_team_stack(&self, source_unit: &ChainUnit) -> bool {
-        if source_unit.is_fused() || source_unit.copies != 1 || source_unit.triple_ready {
-            return false;
-        }
-        let Some(color) = source_unit.single_color() else {
-            return false;
-        };
-        if self.is_fused() {
-            self.has_color(color)
-        } else {
-            self.single_color() == Some(color) && self.copies < 3
-        }
-    }
-
-    pub fn apply_team_stack(&mut self, source_unit: &ChainUnit) -> Result<(), String> {
-        if !self.can_accept_team_stack(source_unit) {
-            return Err(format!(
-                "Cannot stack {} onto {}",
-                source_unit.display_name(),
-                self.display_name()
-            ));
-        }
-        let color = source_unit.single_color().expect("unfused source");
-        if self.is_fused() {
-            let link = self
-                .chain
-                .iter_mut()
-                .find(|l| l.ability == color)
-                .expect("checked has_color");
-            link.add_xp(u32::from(source_unit.printed_strength));
-        } else {
-            self.copies += 1;
-            if self.copies >= 3 {
-                self.copies = 3;
-                self.triple_ready = true;
-            }
-        }
+    pub fn apply_single_stack(&mut self, hero: &ChainHero) -> Result<(), String> {
+        let link = self.chain.iter_mut().find(|link| link.donor_name == hero.name)
+            .ok_or_else(|| format!("No matching donor for {}", hero.name))?;
+        let copies = link.copies.checked_add(1).ok_or("Copy limit reached")?;
+        link.level = link.level.checked_add(1).ok_or("Level limit reached")?;
+        link.copies = copies;
+        // Only crossing 2 -> 3 grants eligibility. Later copies cannot restore a spent triple.
+        self.triple_ready |= copies == 3;
         Ok(())
     }
 
@@ -312,13 +250,13 @@ impl ChainUnit {
 
     /// Fuse two units with an explicit body/condition choice and chain order choice.
     /// Consumes the eligibility of one fresh triple, retains exact PWR/HP and condition of the
-    /// chosen body, preserves both intact chains and link XP, and keeps all fielded upgrades.
+    /// chosen body, preserves both intact chains and donor progress, and keeps all fielded upgrades.
     pub fn fuse(a: &Self, b: &Self, choice: ChainFusionChoice) -> Result<Self, String> {
         if a.chain.is_empty() || b.chain.is_empty() {
             return Err("Cannot fuse a unit with an empty ability chain".into());
         }
         if !(a.triple_ready || b.triple_ready) {
-            return Err("Fusion requires a fresh triple (3 copies of one color)".into());
+            return Err("Fusion requires a fresh triple (3 copies of the same hero)".into());
         }
         let mut seen = HashSet::with_capacity(a.chain.len() + b.chain.len());
         if !a
@@ -365,11 +303,9 @@ impl ChainUnit {
             health: body_parent.health,
             condition: body_parent.condition,
             chain,
-            copies: 0,
             // Each fusion consumes ONE fresh triple eligibility (if both parents were triples,
             // one is spent and the second eligibility remains banked for a further non-overlapping join).
             triple_ready: a.triple_ready && b.triple_ready,
-            printed_strength: 0,
             upgrades,
         })
     }

@@ -23,7 +23,7 @@ use crate::{
 };
 use arena::{
     chains::{
-        fusion::{AbilityLink, BodyChoice, ChainFusionChoice, ChainOrder, ChainUnit},
+        fusion::{BodyChoice, ChainFusionChoice, ChainOrder, ChainUnit},
         roster::{AbilityColor, CastingCondition, ChainHero, ConditionTarget, ConditionTrigger, TeamUpgrade},
         shop::{ChainShop, ChainShopAction},
         tower::{ChainBattleRecord, ChainFight, FLOOR_BOSS_MIN},
@@ -105,13 +105,6 @@ enum InspectTarget {
     Crown(usize),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PickMode {
-    StackOffer(usize),
-    StackTeam(usize),
-    FusePartner(usize),
-}
-
 #[derive(Clone, Copy)]
 struct DragState {
     from: usize,
@@ -134,7 +127,6 @@ pub struct ChainsSession {
     snapshot: Option<ChainsRunSnapshot>,
     replay_battle: Option<ChainBattleRecord>,
     active_battle_id: Option<String>,
-    pick_mode: Option<PickMode>,
     inspect: Option<InspectTarget>,
     crown_open: bool,
     boss_confirm_open: bool,
@@ -430,89 +422,6 @@ fn summon_tokens_for_unit(
     out
 }
 
-/// Exact simulated XP carry preview when feeding a matching single of strength `gain` into a fused unit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct XpCarryPreview {
-    pub ability: AbilityColor,
-    pub gain_xp: u32,
-    pub before_level: u16,
-    pub before_xp: u32,
-    pub after_level: u16,
-    pub after_xp: u32,
-}
-
-impl XpCarryPreview {
-    pub fn compact_label(self) -> String {
-        if self.after_level > self.before_level {
-            if self.after_xp == 0 {
-                format!(
-                    "+{} XP → {} L{} → L{}",
-                    self.gain_xp,
-                    self.ability.short_tag(),
-                    self.before_level,
-                    self.after_level
-                )
-            } else {
-                format!(
-                    "+{} XP → {} L{} → L{} ({}/{})",
-                    self.gain_xp,
-                    self.ability.short_tag(),
-                    self.before_level,
-                    self.after_level,
-                    self.after_xp,
-                    self.after_level
-                )
-            }
-        } else {
-            format!(
-                "+{} XP → {} L{} (XP {}/{}→{}/{})",
-                self.gain_xp,
-                self.ability.short_tag(),
-                self.before_level,
-                self.before_xp,
-                self.before_level,
-                self.after_xp,
-                self.after_level
-            )
-        }
-    }
-
-    pub fn detail_label(self) -> String {
-        format!(
-            "+{} XP to {}: L{} ({}/{}) → L{} ({}/{})",
-            self.gain_xp,
-            self.ability.name(),
-            self.before_level,
-            self.before_xp,
-            self.before_level,
-            self.after_level,
-            self.after_xp,
-            self.after_level
-        )
-    }
-}
-
-pub(crate) fn preview_xp_carry(
-    unit: &ChainUnit,
-    ability: AbilityColor,
-    gain: u16,
-) -> Option<XpCarryPreview> {
-    if !unit.is_fused() {
-        return None;
-    }
-    let link = unit.chain.iter().find(|l| l.ability == ability)?;
-    let mut after = link.clone();
-    after.add_xp(u32::from(gain));
-    Some(XpCarryPreview {
-        ability,
-        gain_xp: u32::from(gain),
-        before_level: link.level,
-        before_xp: link.xp,
-        after_level: after.level,
-        after_xp: after.xp,
-    })
-}
-
 /// Active fielded team-wide upgrades from slots `0..5` (reserves at `>= 5` do not contribute).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FieldedUpgrades {
@@ -544,7 +453,6 @@ pub(crate) struct ChainStepPreview {
     pub index: usize,
     pub ability: AbilityColor,
     pub level: u16,
-    pub xp: u32,
     pub upgrade_bonus: u16,
     pub action_line: String,
     pub handoff_to_next: Option<&'static str>,
@@ -565,7 +473,6 @@ pub(crate) fn chain_order_steps(
                 index: i + 1,
                 ability: link.ability,
                 level: link.level,
-                xp: link.xp,
                 upgrade_bonus: bonus,
                 action_line: ability_action_short(link.ability, effective),
                 handoff_to_next: if i + 1 < len {
@@ -576,10 +483,6 @@ pub(crate) fn chain_order_steps(
             }
         })
         .collect()
-}
-
-fn link_lxp_short(link: &AbilityLink) -> String {
-    format!("L{} ({}/{})", link.level, link.xp, link.level)
 }
 
 fn chain_display_arrows(chain_label: &str) -> String {
@@ -1064,14 +967,34 @@ fn paint_chain_portrait(
     rect
 }
 
+// Hover and inspection show the same result as the priced action, including a fused recipient.
+fn offer_preview(shop: &ChainShop, i: usize) -> Option<ChainUnit> {
+    let hero = &shop.offers.get(i)?.as_ref()?.hero;
+    if let Some(target) = shop.purchase(i)?.target {
+        let mut unit = shop.team[target].clone();
+        unit.apply_single_stack(hero).ok()?;
+        Some(unit)
+    } else {
+        Some(ChainUnit::from_hero(hero))
+    }
+}
+
+fn in_reserve(shop: &ChainShop, target: InspectTarget) -> bool {
+    match target {
+        InspectTarget::Team(i) => i >= 5,
+        InspectTarget::Offer(i) => shop.purchase(i).is_some_and(|p| p.target.unwrap_or(shop.team.len()) >= 5),
+        InspectTarget::Crown(_) => false,
+    }
+}
+
 fn team_top_left_orb(u: &ChainUnit) -> (String, Color32, Color32) {
-    if u.is_fused() {
-        (format!("{}×", u.chain.len()), GOLD, GOLD)
-    } else if u.triple_ready {
+    if u.triple_ready {
         ("★".to_owned(), GOLD, GOLD)
+    } else if u.is_fused() {
+        (format!("{}×", u.chain.len()), GOLD, GOLD)
     } else {
         let ab_col = rgb32(u.chain[0].ability.srgb());
-        (format!("{}/3", u.copies), ab_col, Color32::WHITE)
+        (format!("{}/3", u.chain[0].copies), ab_col, Color32::WHITE)
     }
 }
 
@@ -1193,7 +1116,6 @@ impl ChainsSession {
         self.busy = false;
         self.error = None;
         self.replay_battle = None;
-        self.pick_mode = None;
         tuning.loop_replay = false;
         if payload.player.is_some() {
             self.player = payload.player;
@@ -1257,7 +1179,6 @@ impl ChainsSession {
         self.inspect = None;
         self.crown_open = false;
         self.boss_confirm_open = false;
-        self.pick_mode = None;
         self.drag = None;
         self.hover = None;
         let teams = [battle.left_team.clone(), battle.right_team.clone()];
@@ -1306,10 +1227,6 @@ impl ChainsSession {
                 && self.last_shop_content_h > self.last_shop_viewport_h + 1.5,
             "inspect_open": self.inspect.is_some(),
             "crown_open": self.crown_open,
-            "stack_pick_offer": match self.pick_mode {
-                Some(PickMode::StackOffer(i)) => Some(i),
-                _ => None,
-            },
             "active_upgrades": active_upgrades,
             "replay": self.replay_battle.as_ref().map(|b| serde_json::json!({
                 "id": b.id,
@@ -1325,7 +1242,8 @@ impl ChainsSession {
             "lives": snap.map(|s| s.run.lives),
             "has_boss": snap.map(|s| s.has_boss),
             "is_walk_fixture": snap.map(|s| s.run.shop.is_walk_fixture),
-            "offers": snap.map(|s| s.run.shop.offers.iter().map(|o| o.as_ref().map(|o| serde_json::json!({
+            "offers": snap.map(|s| s.run.shop.offers.iter().enumerate().map(|(i, o)| o.as_ref().map(|o| serde_json::json!({
+                "unlocks_fusion": s.run.shop.purchase(i).is_some_and(|p| p.unlocks_fusion),
                 "name": o.hero.name,
                 "ability": o.hero.ability.name(),
                 "strength": o.hero.strength,
@@ -1337,7 +1255,8 @@ impl ChainsSession {
                 "health": u.health,
                 "condition": u.condition.label(),
                 "chain": u.chain_label(),
-                "copies": u.copies,
+                "copies": u.chain[0].copies,
+                "links": u.chain,
                 "triple_ready": u.triple_ready,
                 "upgrades": u.upgrades.iter().map(|up| up.title.clone()).collect::<Vec<_>>(),
             })).collect::<Vec<_>>()),
@@ -1456,8 +1375,6 @@ impl ChainsSession {
                 self.inspect = None;
             } else if self.crown_open {
                 self.crown_open = false;
-            } else if self.pick_mode.is_some() {
-                self.pick_mode = None;
             }
         }
 
@@ -1481,16 +1398,9 @@ impl ChainsSession {
             .iter()
             .flatten()
             .any(|o| o.hero.upgrade.is_some());
-        let has_offer_match = shop.offers.iter().flatten().any(|o| {
-            shop.team.iter().any(|u| u.can_accept_single_stack(&o.hero))
-        });
-        let offer_btn_rows = if over {
-            0
-        } else if has_offer_match {
-            2
-        } else {
-            1
-        };
+        let has_offer_match = (0..shop.offers.len())
+            .any(|i| shop.purchase(i).is_some_and(|p| p.target.is_some()));
+        let offer_btn_rows = usize::from(!over);
         let triple_pairs: Vec<(usize, usize)> = if over {
             Vec::new()
         } else {
@@ -1506,23 +1416,9 @@ impl ChainsSession {
             }
             pairs
         };
-        let has_triple_strip = !triple_pairs.is_empty() && self.pick_mode.is_none();
+        let has_triple_strip = !triple_pairs.is_empty();
         let has_team_upgrade = shop.team.iter().any(|u| !u.upgrades.is_empty());
-        let any_team_can_stack = shop.team.iter().enumerate().any(|(i, src)| {
-            shop.team
-                .iter()
-                .enumerate()
-                .any(|(j, dst)| i != j && dst.can_accept_team_stack(src))
-        });
-        let team_btn_rows = if over || shop.team.is_empty() {
-            0
-        } else if self.pick_mode.is_some() {
-            1
-        } else if any_team_can_stack {
-            2
-        } else {
-            1
-        };
+        let team_btn_rows = usize::from(!over && !shop.team.is_empty());
 
         let layout = ChainsLayout::for_shop(
             screen.x,
@@ -1794,7 +1690,7 @@ impl ChainsSession {
 
         // Desktop hover peek after 340ms (never on phone or while dragging/picking/modal open)
         let bg_tile_end = tiles.len();
-        if !modal_open && !layout.phone && self.pick_mode.is_none() && self.drag.is_none() {
+        if !modal_open && !layout.phone && self.drag.is_none() {
             if let Some((target, anchor)) = hovered_this_frame {
                 match self.hover {
                     Some(prev) if prev.target == target => {}
@@ -1889,7 +1785,6 @@ impl ChainsSession {
         if let Some(act) = pending_action {
             if !self.busy {
                 self.busy = true;
-                self.pick_mode = None;
                 emit_action(&act);
             }
         } else if let Some(kind) = pending_battle {
@@ -1935,8 +1830,9 @@ impl ChainsSession {
 
         ui.horizontal(|ui| {
             ui.label(RichText::new("Ability Chains").font(font_merri(14.5)).color(GOLD));
-            if shop.is_walk_fixture {
-                ui.label(RichText::new("★ Walk").font(font_bold(10.0)).color(GOOD));
+            if shop.is_walk_fixture || shop.is_stack_fixture {
+                let label = if shop.is_stack_fixture { "★ Stack" } else { "★ Walk" };
+                ui.label(RichText::new(label).font(font_bold(10.0)).color(GOOD));
             }
         });
         ui.add_space(sp);
@@ -2227,7 +2123,7 @@ impl ChainsSession {
         let btn_h = 32.0;
         let summit = shop.floor == snap.tower_height;
         let show_boss =
-            !over && self.pick_mode.is_none() && !summit && snap.has_boss && shop.floor >= FLOOR_BOSS_MIN;
+            !over && !summit && snap.has_boss && shop.floor >= FLOOR_BOSS_MIN;
         let has_replay = snap.last_fight.is_some();
         let has_account = self.player.is_some();
 
@@ -2251,12 +2147,6 @@ impl ChainsSession {
                 let job = plain_job("New Run", font_bold(btn_f), GOLD);
                 if ui_btn(ui, "New Run", BtnTone::Fuse, interactive, each_w, btn_h, job).clicked() {
                     *pending_new_run = true;
-                }
-            } else if self.pick_mode.is_some() {
-                let job = plain_job("Cancel", font_bold(btn_f), DANGER);
-                if ui_btn(ui, "Cancel", BtnTone::Danger, interactive, each_w, btn_h, job).clicked() {
-                    self.pick_mode = None;
-                    sfx.push(Cue::Click);
                 }
             } else {
                 let ready = interactive && !shop.team.is_empty();
@@ -2463,7 +2353,7 @@ impl ChainsSession {
             let reroll_price = shop.reroll_price();
             let reroll_key = format!("Reroll {reroll_price}g");
             let reroll_job = priced_job("Reroll ", &format!("{reroll_price}g"), layout.btn_font, INK);
-            let can_reroll = interactive && self.pick_mode.is_none() && shop.gold >= reroll_price;
+            let can_reroll = interactive && shop.gold >= reroll_price;
             let reroll_w = if layout.narrow_phone { 94.0 } else { 114.0 };
             if ui_btn(ui, &reroll_key, BtnTone::Default, can_reroll, reroll_w, 26.0, reroll_job)
                 .clicked()
@@ -2561,17 +2451,15 @@ impl ChainsSession {
 
                             let h = &offer.hero;
                             let ab_col = rgb32(h.ability.srgb());
-                            let matching_targets: Vec<usize> = shop
-                                .team
-                                .iter()
-                                .enumerate()
-                                .filter(|(_, u)| u.can_accept_single_stack(h))
-                                .map(|(idx, _)| idx)
-                                .collect();
+                            let purchase = shop.purchase(offer_idx).expect("occupied offer");
+                            let donor = purchase.target.and_then(|idx| shop.team[idx].donor(h));
+                            let strength = donor.map_or(h.strength, |link| link.level.saturating_add(1));
                             let shell_id = ui.make_persistent_id(("chains_offer", offer_idx));
                             let was_hovered = interactive
                                 && ui.ctx().data(|d| d.get_temp::<bool>(shell_id).unwrap_or(false));
-                            let border_col = if offer.frozen {
+                            let border_col = if purchase.unlocks_fusion {
+                                GOLD
+                            } else if offer.frozen {
                                 BTN_ICE_BORDER
                             } else {
                                 mix_color(ab_col, LINE, 0.45)
@@ -2634,7 +2522,7 @@ impl ChainsSession {
                                             h.tier,
                                             h.power,
                                             h.health,
-                                            &h.strength.to_string(),
+                                            &strength.to_string(),
                                             ab_col,
                                             ab_col,
                                             port_side,
@@ -2674,11 +2562,15 @@ impl ChainsSession {
                                             });
 
                                             // 2. Standalone Ability + Action
-                                            let bonus = upgrades.bonus_for(h.ability);
+                                            let bonus = if purchase.target.unwrap_or(shop.team.len()) >= 5 {
+                                                0
+                                            } else {
+                                                upgrades.bonus_for(h.ability)
+                                            };
                                             paint_accent_row(ui, ab_col, inner_w, |ui| {
                                                 let mut ab_job = LayoutJob::default();
                                                 ab_job.append(
-                                                    &format!("{} {}", h.ability.name(), h.strength),
+                                                    &format!("{} {}", h.ability.name(), strength),
                                                     0.0,
                                                     TextFormat::simple(font_bold(layout.body_font), ab_col),
                                                 );
@@ -2694,7 +2586,7 @@ impl ChainsSession {
                                                     egui::Label::new(
                                                         RichText::new(ability_action_short(
                                                             h.ability,
-                                                            h.strength.saturating_add(bonus),
+                                                            strength.saturating_add(bonus),
                                                         ))
                                                         .font(font_type((layout.body_font - 1.0).max(9.0)))
                                                         .color(INK),
@@ -2722,39 +2614,15 @@ impl ChainsSession {
                                                 }
                                             }
 
-                                            // Exact Stack / +X XP carry preview when matching a team unit
-                                            if let Some(&first_idx) = matching_targets.first() {
-                                                let hint = if matching_targets.len() > 1 {
-                                                    format!("Matches {} team units", matching_targets.len())
+                                            if let Some(link) = donor {
+                                                let (hint, ink) = if purchase.unlocks_fusion {
+                                                    (format!("★ Unlock fusion · {} → {strength}", link.level), GOLD)
                                                 } else {
-                                                    let dst = &shop.team[first_idx];
-                                                    if let Some(xp_prev) = preview_xp_carry(dst, h.ability, h.strength) {
-                                                        xp_prev.compact_label()
-                                                    } else {
-                                                        let next = (dst.copies + 1).min(3);
-                                                        if next == 3 {
-                                                            format!("→ {} {}/3→3/3 ★", dst.display_name(), dst.copies)
-                                                        } else {
-                                                            format!("→ {} {}/3→{}/3", dst.display_name(), dst.copies, next)
-                                                        }
-                                                    }
+                                                    (format!("Level {} → {strength}", link.level), GOOD)
                                                 };
-                                                let hint_col = if h.upgrade.is_some() { AMBER } else { GOOD };
-                                                let suffix = if h.upgrade.is_some() {
-                                                    if layout.phone { " · no ✦ bonus" } else { " (won't transfer ✦)" }
-                                                } else {
-                                                    ""
-                                                };
-                                                let hint_lbl = egui::Label::new(
-                                                    RichText::new(format!("{hint}{suffix}"))
-                                                        .font(font_bold((layout.body_font - 1.2).max(8.5)))
-                                                        .color(hint_col),
-                                                );
-                                                if layout.phone {
-                                                    ui.add(hint_lbl.wrap());
-                                                } else {
-                                                    ui.add(hint_lbl.truncate());
-                                                }
+                                                ui.label(RichText::new(hint)
+                                                    .font(font_bold((layout.body_font - 1.0).max(9.0)))
+                                                    .color(ink));
                                             }
                                         })
                                         .response;
@@ -2787,18 +2655,22 @@ impl ChainsSession {
                                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                                 *hovered_out = Some((InspectTarget::Offer(offer_idx), shell.rect));
                             }
-                            if interactive && click_resp.clicked() && self.pick_mode.is_none() {
+                            if interactive && click_resp.clicked() {
                                 self.inspect = Some(InspectTarget::Offer(offer_idx));
                                 sfx.push(Cue::Click);
                             }
 
-                            // Row 1: Buy + Freeze side-by-side (saves a full row on phone & eliminates gaps)
-                            let buy_cost = shop.economy.buy_price(h.tier);
-                            let buy_key = format!("Buy {buy_cost}g");
-                            let buy_job = priced_job("Buy ", &format!("{buy_cost}g"), layout.btn_font, INK);
-                            let can_buy = interactive
-                                && self.pick_mode.is_none()
-                                && shop.gold >= buy_cost;
+                            let (verb, tone, ink) = if purchase.unlocks_fusion {
+                                ("Stack", BtnTone::Fuse, GOLD)
+                            } else if donor.is_some() {
+                                ("Stack", BtnTone::Stack, GOOD)
+                            } else {
+                                ("Buy", BtnTone::Default, INK)
+                            };
+                            let price = format!("{}g", purchase.price);
+                            let buy_key = format!("{verb} {price}");
+                            let buy_job = priced_job(&format!("{verb} "), &price, layout.btn_font, ink);
+                            let can_buy = interactive && shop.gold >= purchase.price;
                             let freeze_lbl = if offer.frozen { "Unfreeze" } else { "Freeze" };
                             let frz_job = plain_job(
                                 freeze_lbl,
@@ -2810,7 +2682,7 @@ impl ChainsSession {
                             let frz_w = (card_w - btn_gap_x - buy_w).max(52.0);
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing = vec2(btn_gap_x, 0.0);
-                                if ui_btn(ui, &buy_key, BtnTone::Default, can_buy, buy_w, layout.btn_h, buy_job)
+                                if ui_btn(ui, &buy_key, tone, can_buy, buy_w, layout.btn_h, buy_job)
                                     .clicked()
                                 {
                                     *pending_action = Some(ChainShopAction::Buy {
@@ -2823,7 +2695,7 @@ impl ChainsSession {
                                     ui,
                                     freeze_lbl,
                                     if offer.frozen { BtnTone::Ice } else { BtnTone::Flat },
-                                    interactive && self.pick_mode.is_none(),
+                                    interactive,
                                     frz_w,
                                     layout.btn_h,
                                     frz_job,
@@ -2835,61 +2707,6 @@ impl ChainsSession {
                                 }
                             });
 
-                            // Row 2: Stack / +X XP carry button when matching team unit(s) exist
-                            if !matching_targets.is_empty() {
-                                let stack_cost = shop.economy.stack_price(h.tier);
-                                let is_picking_this = self.pick_mode == Some(PickMode::StackOffer(offer_idx));
-                                if is_picking_this {
-                                    let job = plain_job("Cancel", font_bold(layout.btn_font), DANGER);
-                                    if ui_btn(ui, "Cancel", BtnTone::Danger, interactive, card_w, layout.btn_h, job)
-                                        .clicked()
-                                    {
-                                        self.pick_mode = None;
-                                        sfx.push(Cue::Click);
-                                    }
-                                } else {
-                                    let first_target = &shop.team[matching_targets[0]];
-                                    let all_fused = matching_targets.iter().all(|&t| shop.team[t].is_fused());
-                                    let (track_key, btn_prefix) = if matching_targets.len() == 1 && first_target.is_fused()
-                                        || all_fused
-                                    {
-                                        (
-                                            format!("+{} XP {}g", h.strength, stack_cost),
-                                            format!("+{} XP ", h.strength),
-                                        )
-                                    } else {
-                                        (format!("Stack {stack_cost}g"), "Stack ".to_owned())
-                                    };
-                                    let job = priced_job(&btn_prefix, &format!("{stack_cost}g"), layout.btn_font, GOOD);
-                                    let can_stack = interactive
-                                        && self.pick_mode.is_none()
-                                        && shop.gold >= stack_cost;
-                                    if ui_btn(
-                                        ui,
-                                        &track_key,
-                                        BtnTone::Stack,
-                                        can_stack,
-                                        card_w,
-                                        layout.btn_h,
-                                        job,
-                                    )
-                                    .clicked()
-                                    {
-                                        if matching_targets.len() == 1 {
-                                            *pending_action = Some(ChainShopAction::Buy {
-                                                offer: offer_idx,
-                                                stack: Some(matching_targets[0]),
-                                            });
-                                            sfx.push(Cue::Merge);
-                                        } else {
-                                            self.pick_mode = Some(PickMode::StackOffer(offer_idx));
-                                            sfx.push(Cue::Click);
-                                        }
-                                    }
-                                }
-                            } else if offer_btn_rows >= 2 {
-                                ui.add_space(layout.btn_h);
-                            }
                         },
                     );
                 }
@@ -2968,55 +2785,34 @@ impl ChainsSession {
             ui.spacing_mut().item_spacing.x = 6.0;
             ui.label(RichText::new("Team").font(font_bold(14.0)).color(INK));
             let hint_sz = if layout.phone { 9.5 } else { 11.0 };
-            let hint = match self.pick_mode {
-                Some(PickMode::StackOffer(oi)) => {
-                    let has_up = shop
-                        .offers
-                        .get(oi)
-                        .and_then(|o| o.as_ref())
-                        .is_some_and(|o| o.hero.upgrade.is_some());
-                    if has_up {
-                        "Pick stack target (upgrade will NOT transfer)"
-                    } else {
-                        "Pick stack target (keeps target stats)"
-                    }
-                }
-                Some(PickMode::StackTeam(_)) => "Pick target unit to receive copy (upgrade not transferred)",
-                Some(PickMode::FusePartner(_)) => "Pick a color-disjoint partner to preview fusion",
-                None if over => "Final lineup",
-                None if shop.team.is_empty() => "Buy a hero above to start",
-                None if layout.phone => "Tap unit to inspect / reorder",
-                None => "Drag to reorder · click to inspect",
+            let hint = if over {
+                "Final lineup"
+            } else if shop.team.is_empty() {
+                "Buy a hero above to start"
+            } else if layout.phone {
+                "Tap unit to inspect / reorder"
+            } else {
+                "Drag to reorder · click to inspect"
             };
-            if !layout.narrow_phone || self.pick_mode.is_some() || shop.team.is_empty() {
-                let col = if self.pick_mode.is_some() { GOLD } else { SUB };
-                ui.label(RichText::new(hint).font(font_type(hint_sz)).color(col));
-            }
-            if self.pick_mode.is_some() {
-                let job = plain_job("Cancel", font_bold(10.5), DANGER);
-                if ui_btn(ui, "Cancel", BtnTone::Danger, interactive, 60.0, 24.0, job).clicked() {
-                    self.pick_mode = None;
-                    sfx.push(Cue::Click);
-                }
+            if !layout.narrow_phone || shop.team.is_empty() {
+                ui.label(RichText::new(hint).font(font_type(hint_sz)).color(SUB));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !(layout.phone && self.pick_mode.is_some()) {
-                    let right_text = if shop.team.len() > 5 {
-                        "First 5 fight · Front →"
-                    } else {
-                        "Front →"
-                    };
-                    ui.label(
-                        RichText::new(right_text)
-                            .font(font_type(hint_sz))
-                            .color(if shop.team.len() > 5 { GOLD } else { SUB }),
-                    );
-                }
+                let right_text = if shop.team.len() > 5 {
+                    "First 5 fight · Front →"
+                } else {
+                    "Front →"
+                };
+                ui.label(
+                    RichText::new(right_text)
+                        .font(font_type(hint_sz))
+                        .color(if shop.team.len() > 5 { GOLD } else { SUB }),
+                );
             });
         });
 
         // Dedicated 1-line Triple Ready Fusion Strip (1-click access to every legal partner, zero card bloat)
-        if !triple_pairs.is_empty() && self.pick_mode.is_none() {
+        if !triple_pairs.is_empty() {
             ui.add_space(4.0);
             egui::Frame::NONE
                 .fill(Color32::from_rgb(0x21, 0x1B, 0x10))
@@ -3077,7 +2873,7 @@ impl ChainsSession {
             self.team_scroll_key = Some(skey);
             self.team_scroll_init = 2;
         }
-        let init_right = self.team_scroll_init > 0;
+        let init_team = self.team_scroll_init > 0;
         if self.team_scroll_init > 0 {
             self.team_scroll_init -= 1;
         }
@@ -3095,8 +2891,10 @@ impl ChainsSession {
             } else {
                 egui::scroll_area::ScrollSource::NONE
             });
-        if needs_scroll && init_right {
-            scroll = scroll.horizontal_scroll_offset((total_w - avail_w).max(0.0));
+        if needs_scroll && init_team {
+            // Overflow is appended at the left. Reveal the new reserve on narrow screens.
+            let offset = if slots > 5 { 0.0 } else { (total_w - avail_w).max(0.0) };
+            scroll = scroll.horizontal_scroll_offset(offset);
         }
 
         // Live preview team order while dragging: shift neighbors immediately so the player
@@ -3199,6 +2997,9 @@ impl ChainsSession {
                                     Sense::hover()
                                 },
                             );
+                            if interactive && reserve {
+                                track_control("Inspect reserve", resp.clone());
+                            }
                             team_slot_rects.push((visual_pos, slot_rect));
 
                             ui.painter().rect_filled(slot_rect, CornerRadius::same(4), BG_ABILITY);
@@ -3247,7 +3048,7 @@ impl ChainsSession {
                             let hovered_now = interactive && (resp.hovered() || pointer_in);
                             ui.ctx().data_mut(|d| d.insert_temp(slot_id, hovered_now));
                             if hovered_now {
-                                ui.ctx().set_cursor_icon(if self.pick_mode.is_none() && !layout.phone {
+                                ui.ctx().set_cursor_icon(if !layout.phone {
                                     if self.drag.is_some() {
                                         CursorIcon::Grabbing
                                     } else {
@@ -3258,11 +3059,7 @@ impl ChainsSession {
                                 });
                                 *hovered_out = Some((InspectTarget::Team(idx), slot_rect));
                             }
-                            if interactive
-                                && !over
-                                && self.pick_mode.is_none()
-                                && resp.drag_started()
-                            {
+                            if interactive && !over && resp.drag_started() {
                                 self.drag = Some(DragState {
                                     from: idx,
                                     hover_to: idx,
@@ -3272,7 +3069,6 @@ impl ChainsSession {
                             }
                             if interactive
                                 && resp.clicked()
-                                && self.pick_mode.is_none()
                                 && self.drag.is_none_or(|d| !d.active)
                             {
                                 self.inspect = Some(InspectTarget::Team(idx));
@@ -3283,7 +3079,7 @@ impl ChainsSession {
                             let name_job = unit_name_job(u, font_bold(layout.body_font + 0.5), slot_w);
                             ui.add(egui::Label::new(name_job).truncate());
 
-                            // Copy count pips OR Fused L/XP chain summary
+                            // Copy count pips OR fused level chain summary
                             let mut meta_job = LayoutJob::default();
                             if u.is_fused() {
                                 for (li, link) in u.chain.iter().enumerate() {
@@ -3291,9 +3087,7 @@ impl ChainsSession {
                                         meta_job.append("→", 0.0, TextFormat::simple(font_bold(9.5), SUB));
                                     }
                                     let bonus = if reserve { 0 } else { upgrades.bonus_for(link.ability) };
-                                    let txt = if link.xp > 0 {
-                                        format!("{} {}({}/{})", link.ability.short_tag(), link.level, link.xp, link.level)
-                                    } else if bonus > 0 {
+                                    let txt = if bonus > 0 {
                                         format!("{} {}+{}", link.ability.short_tag(), link.level, bonus)
                                     } else {
                                         format!("{} {}", link.ability.short_tag(), link.level)
@@ -3307,8 +3101,8 @@ impl ChainsSession {
                             } else {
                                 let link = &u.chain[0];
                                 let col = rgb32(link.ability.srgb());
-                                let pips = match u.copies {
-                                    3 => "★★★",
+                                let pips = match link.copies {
+                                    3.. => "★★★",
                                     2 => "●●○",
                                     _ => "●○○",
                                 };
@@ -3363,181 +3157,27 @@ impl ChainsSession {
                             }
 
                             // Team card buttons
-                            match self.pick_mode {
-                                None => {
-                                    let sell_lbl = format!("Sell +{}g", shop.economy.sell_refund);
-                                    let sell_job = priced_job(
-                                        "Sell ",
-                                        &format!("+{}g", shop.economy.sell_refund),
-                                        layout.btn_font - 0.5,
-                                        INK,
-                                    );
-                                    let can_sell = interactive && shop.team.len() > 1;
-                                    if ui_btn(
-                                        ui,
-                                        &sell_lbl,
-                                        BtnTone::Flat,
-                                        can_sell,
-                                        slot_w,
-                                        layout.btn_h - 2.0,
-                                        sell_job,
-                                    )
-                                    .clicked()
-                                    {
-                                        *pending_action = Some(ChainShopAction::Sell { unit: idx });
-                                        sfx.push(Cue::Sell);
-                                    }
-
-                                    let stack_targets: Vec<usize> = shop
-                                        .team
-                                        .iter()
-                                        .enumerate()
-                                        .filter(|&(j, dst)| j != idx && dst.can_accept_team_stack(u))
-                                        .map(|(j, _)| j)
-                                        .collect();
-                                    if !stack_targets.is_empty() {
-                                        let st_job = plain_job("Stack", font_bold(layout.btn_font - 0.5), GOOD);
-                                        if ui_btn(
-                                            ui,
-                                            "Stack",
-                                            BtnTone::Stack,
-                                            interactive,
-                                            slot_w,
-                                            layout.btn_h - 2.0,
-                                            st_job,
-                                        )
-                                        .clicked()
-                                        {
-                                            if stack_targets.len() == 1 {
-                                                *pending_action = Some(ChainShopAction::StackTeam {
-                                                    from: idx,
-                                                    to: stack_targets[0],
-                                                });
-                                                sfx.push(Cue::Merge);
-                                            } else {
-                                                self.pick_mode = Some(PickMode::StackTeam(idx));
-                                                sfx.push(Cue::Click);
-                                            }
-                                        }
-                                    }
-                                }
-                                Some(PickMode::StackOffer(offer_idx)) => {
-                                    if let Some(Some(offer)) = shop.offers.get(offer_idx)
-                                        && u.can_accept_single_stack(&offer.hero)
-                                    {
-                                        let preview_lbl = if let Some(xp) =
-                                            preview_xp_carry(u, offer.hero.ability, offer.hero.strength)
-                                        {
-                                            if xp.after_xp == 0 {
-                                                format!("+{} XP → L{}", xp.gain_xp, xp.after_level)
-                                            } else {
-                                                format!(
-                                                    "+{} XP → L{} ({}/{})",
-                                                    xp.gain_xp, xp.after_level, xp.after_xp, xp.after_level
-                                                )
-                                            }
-                                        } else {
-                                            format!("→ {}/3", (u.copies + 1).min(3))
-                                        };
-                                        let job = plain_job(&preview_lbl, font_bold(10.0), GOOD);
-                                        if ui_btn(
-                                            ui,
-                                            &format!("Stack onto {}", u.display_name()),
-                                            BtnTone::Stack,
-                                            interactive,
-                                            slot_w,
-                                            layout.btn_h,
-                                            job,
-                                        )
-                                        .clicked()
-                                        {
-                                            *pending_action = Some(ChainShopAction::Buy {
-                                                offer: offer_idx,
-                                                stack: Some(idx),
-                                            });
-                                            sfx.push(Cue::Merge);
-                                        }
-                                    }
-                                }
-                                Some(PickMode::StackTeam(from_idx)) => {
-                                    if from_idx == idx {
-                                        let job = plain_job("Cancel", font_bold(10.5), DANGER);
-                                        if ui_btn(ui, "Cancel", BtnTone::Danger, interactive, slot_w, layout.btn_h, job)
-                                            .clicked()
-                                        {
-                                            self.pick_mode = None;
-                                        }
-                                    } else if let Some(src) = shop.team.get(from_idx)
-                                        && u.can_accept_team_stack(src)
-                                    {
-                                        let lbl = if let Some(col) = src.single_color()
-                                            && let Some(xp) = preview_xp_carry(u, col, src.printed_strength)
-                                        {
-                                            if xp.after_xp == 0 {
-                                                format!("+{} XP → L{}", xp.gain_xp, xp.after_level)
-                                            } else {
-                                                format!(
-                                                    "+{} XP → L{} ({}/{})",
-                                                    xp.gain_xp, xp.after_level, xp.after_xp, xp.after_level
-                                                )
-                                            }
-                                        } else {
-                                            format!("→ {}/3", (u.copies + 1).min(3))
-                                        };
-                                        let job = plain_job(&lbl, font_bold(10.0), GOOD);
-                                        if ui_btn(
-                                            ui,
-                                            &format!("Stack onto {}", u.display_name()),
-                                            BtnTone::Stack,
-                                            interactive,
-                                            slot_w,
-                                            layout.btn_h,
-                                            job,
-                                        )
-                                        .clicked()
-                                        {
-                                            *pending_action = Some(ChainShopAction::StackTeam {
-                                                from: from_idx,
-                                                to: idx,
-                                            });
-                                            sfx.push(Cue::Merge);
-                                        }
-                                    }
-                                }
-                                Some(PickMode::FusePartner(first_idx)) => {
-                                    if first_idx == idx {
-                                        let job = plain_job("Cancel", font_bold(10.5), DANGER);
-                                        if ui_btn(ui, "Cancel", BtnTone::Danger, interactive, slot_w, layout.btn_h, job)
-                                            .clicked()
-                                        {
-                                            self.pick_mode = None;
-                                        }
-                                    } else if let Some(first_u) = shop.team.get(first_idx)
-                                        && ChainUnit::can_fuse(first_u, u)
-                                    {
-                                        let job = plain_job("Choose", font_bold(10.5), GOLD_FUSE);
-                                        if ui_btn(
-                                            ui,
-                                            &format!("Fuse with {}", u.display_name()),
-                                            BtnTone::Fuse,
-                                            interactive,
-                                            slot_w,
-                                            layout.btn_h,
-                                            job,
-                                        )
-                                        .clicked()
-                                        {
-                                            self.pick_mode = None;
-                                            self.fusion_modal = Some(FusionModalState {
-                                                left: first_idx,
-                                                right: idx,
-                                                keep_body: BodyChoice::Left,
-                                                chain_order: ChainOrder::LeftThenRight,
-                                            });
-                                            sfx.push(Cue::Click);
-                                        }
-                                    }
-                                }
+                            let sell_lbl = format!("Sell +{}g", shop.economy.sell_refund);
+                            let sell_job = priced_job(
+                                "Sell ",
+                                &format!("+{}g", shop.economy.sell_refund),
+                                layout.btn_font - 0.5,
+                                INK,
+                            );
+                            let can_sell = interactive && shop.team.len() > 1;
+                            if ui_btn(
+                                ui,
+                                &sell_lbl,
+                                BtnTone::Flat,
+                                can_sell,
+                                slot_w,
+                                layout.btn_h - 2.0,
+                                sell_job,
+                            )
+                            .clicked()
+                            {
+                                *pending_action = Some(ChainShopAction::Sell { unit: idx });
+                                sfx.push(Cue::Sell);
                             }
                         },
                     );
@@ -3560,11 +3200,7 @@ impl ChainsSession {
         let shop = &snap.run.shop;
         let screen_rect = ctx.content_rect();
         let Some(unit) = (match target {
-            InspectTarget::Offer(i) => shop
-                .offers
-                .get(i)
-                .and_then(|o| o.as_ref())
-                .map(|o| ChainUnit::from_hero(&o.hero)),
+            InspectTarget::Offer(i) => offer_preview(shop, i),
             InspectTarget::Team(i) => shop.team.get(i).cloned(),
             InspectTarget::Crown(i) => self
                 .tower
@@ -3573,7 +3209,7 @@ impl ChainsSession {
         }) else {
             return Vec::new();
         };
-        let is_reserve = matches!(target, InspectTarget::Team(i) if i >= 5);
+        let is_reserve = in_reserve(shop, target);
         let tokens = summon_tokens_for_unit(&unit, upgrades, is_reserve);
 
         let peek_w = 276.0_f32.min(screen_rect.width() - 24.0);
@@ -3661,11 +3297,11 @@ impl ChainsSession {
     ) -> Option<Rect> {
         let shop = &snap.run.shop;
         let unit = match target {
-            InspectTarget::Offer(i) => ChainUnit::from_hero(&shop.offers.get(i)?.as_ref()?.hero),
+            InspectTarget::Offer(i) => offer_preview(shop, i)?,
             InspectTarget::Team(i) => shop.team.get(i)?.clone(),
             InspectTarget::Crown(i) => self.tower.as_ref()?.crown.team.get(i)?.clone(),
         };
-        let is_reserve = matches!(target, InspectTarget::Team(i) if i >= 5);
+        let is_reserve = in_reserve(shop, target);
         let tokens = summon_tokens_for_unit(&unit, upgrades, is_reserve);
 
         let phone = screen.x <= 680.0;
@@ -3731,7 +3367,7 @@ impl ChainsSession {
                                 // Portrait + unit detail side-by-side (or stacked on narrow phone)
                                 let port_s = if phone { 86.0 } else { 108.0 };
                                 let (tl_txt, tl_ring, tl_ink) = match target {
-                                    InspectTarget::Offer(_) => {
+                                    InspectTarget::Offer(_) if !unit.is_fused() => {
                                         let ab_col = rgb32(unit.chain[0].ability.srgb());
                                         (unit.chain[0].level.to_string(), ab_col, ab_col)
                                     }
@@ -4181,12 +3817,10 @@ impl ChainsSession {
                                                             head.wrap.max_width = inner - 8.0;
                                                             head.append(
                                                                 &format!(
-                                                                    "{}. {} {} ({}/{})",
+                                                                    "{}. {} {}",
                                                                     step.index,
                                                                     step.ability.name(),
                                                                     step.level,
-                                                                    step.xp,
-                                                                    step.level
                                                                 ),
                                                                 0.0,
                                                                 TextFormat::simple(
@@ -5028,7 +4662,7 @@ fn paint_unit_ability_sections(
             title.wrap.max_width = (w - 8.0).max(60.0);
             if unit.is_fused() {
                 title.append(
-                    &format!("{} {}", link.ability.name(), link_lxp_short(link)),
+                    &format!("{} {} · {} ×{}", link.ability.name(), link.level, link.donor_name, link.copies),
                     0.0,
                     TextFormat::simple(font_bold(font_sz), col),
                 );
@@ -5117,9 +4751,9 @@ fn paint_unit_detail_body(
     } else {
         let lbl = if unit.triple_ready { "Triple" } else { "Copies" };
         let val = if unit.triple_ready {
-            "3/3 ★".to_owned()
+            format!("{} ★", unit.chain[0].copies)
         } else {
-            format!("{}/3", unit.copies)
+            format!("{}/3", unit.chain[0].copies)
         };
         tags.push(TagSpec::new(
             lbl,
@@ -5141,44 +4775,6 @@ fn paint_unit_detail_body(
 mod tests {
     use super::*;
     use arena::chains::roster::walk_fixture_roster;
-
-    #[test]
-    fn xp_carry_preview_matches_design_worked_example() {
-        let roster = walk_fixture_roster();
-        let caster = roster.get("Caster").unwrap();
-        let famine = roster.get("Famine").unwrap();
-        let battle_mage = roster.get("Battle_Mage").unwrap();
-
-        let mut triple = ChainUnit::from_hero(caster);
-        triple.apply_single_stack(caster).unwrap();
-        triple.apply_single_stack(caster).unwrap();
-
-        let fused = ChainUnit::fuse(
-            &triple,
-            &ChainUnit::from_hero(famine),
-            ChainFusionChoice {
-                keep_body: BodyChoice::Left,
-                chain_order: ChainOrder::LeftThenRight,
-            },
-        )
-        .unwrap();
-
-        // DESIGN.md worked example: Magic Missile 2/0 + Battle_Mage (strength 5) -> 4/0
-        let prev = preview_xp_carry(&fused, battle_mage.ability, battle_mage.strength).unwrap();
-        assert_eq!(prev.before_level, 2);
-        assert_eq!(prev.before_xp, 0);
-        assert_eq!(prev.gain_xp, 5);
-        assert_eq!(prev.after_level, 4);
-        assert_eq!(prev.after_xp, 0);
-        assert!(prev.compact_label().contains("+5 XP"));
-        assert!(prev.compact_label().contains("L2 → L4"));
-        let partial = preview_xp_carry(&fused, AbilityColor::MagicMissile, 1).unwrap();
-        assert!(partial.compact_label().contains("L2 (XP 0/2→1/2)"));
-
-        // Non-matching color returns None; unfused unit returns None
-        assert!(preview_xp_carry(&fused, AbilityColor::Shield, 3).is_none());
-        assert!(preview_xp_carry(&triple, AbilityColor::MagicMissile, 5).is_none());
-    }
 
     #[test]
     fn fielded_upgrades_exclude_reserves_and_survive_fusion() {

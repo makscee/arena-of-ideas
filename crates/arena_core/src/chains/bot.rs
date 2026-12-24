@@ -96,7 +96,7 @@ impl ChainStrategy {
         }
     }
 
-    /// How strongly this strategy values stacking copies (even with zero immediate combat gain)
+    /// How strongly this strategy values stacking copies
     /// toward an early triple on floors 1–5.
     pub const fn copy_invest_weight(self) -> f64 {
         match self {
@@ -113,7 +113,7 @@ pub enum OpeningPolicy {
     /// Fill bodies first for maximum immediate board stats; only stack with leftover gold
     /// that cannot buy a new body.
     TempoWide,
-    /// Actively invest in matching color copies (zero immediate power) from floor 1 to reach
+    /// Actively invest in exact duplicates from floor 1 to reach
     /// triples and fuse early, while still keeping a playable board.
     CopyInvestor,
     /// Aggressively force the earliest triple by stacking and freezing copies even with 1–2 bodies.
@@ -225,7 +225,7 @@ pub struct ChainSeedReport {
 pub struct OpeningRunRecord {
     pub seed: u64,
     pub policy: OpeningPolicy,
-    /// First floor where 3 copies of any one ability color were *seen* in offers.
+    /// First floor where 3 copies of the same hero were *seen* in offers.
     pub first_seen_triple_floor: Option<u32>,
     /// First floor where the player actually held a `triple_ready` unit (3/3 copies).
     pub first_acquired_triple_floor: Option<u32>,
@@ -932,7 +932,7 @@ fn run_opening_policy_run(
 ) -> OpeningRunRecord {
     let mut run = ChainRun::new(run_seed, economy, roster);
     let mut bot_rng = Rng::derive(run_seed, 0x09E4, policy as u64 + 1);
-    let mut seen_color_counts: [usize; 10] = [0; 10];
+    let mut seen = BTreeMap::<String, usize>::new();
     let mut first_seen_triple_floor = None;
     let mut first_acquired_triple_floor = None;
     let mut first_possible_fusion_floor = None;
@@ -957,13 +957,13 @@ fn run_opening_policy_run(
             lives_entering_f5 = Some(run.lives);
         }
 
-        // Count colors visible in the initial floor offers (non-frozen newly rolled slots).
+        // Count heroes visible in the initial floor offers (non-frozen newly rolled slots).
         for offer in run.shop.offers.iter().flatten() {
             if !offer.frozen {
-                seen_color_counts[color_idx(offer.hero.ability)] += 1;
+                *seen.entry(offer.hero.name.clone()).or_default() += 1;
             }
         }
-        if first_seen_triple_floor.is_none() && seen_color_counts.iter().any(|&c| c >= 3) {
+        if first_seen_triple_floor.is_none() && seen.values().any(|&c| c >= 3) {
             first_seen_triple_floor = Some(floor);
         }
 
@@ -978,11 +978,11 @@ fn run_opening_policy_run(
             &mut bot_rng,
             3,
         );
-        // Also count any colors seen from rerolls during the turn.
-        for c in step.extra_seen_colors {
-            seen_color_counts[color_idx(c)] += 1;
+        // Also count any heroes seen from rerolls during the turn.
+        for c in step.extra_seen_heroes {
+            *seen.entry(c).or_default() += 1;
         }
-        if first_seen_triple_floor.is_none() && seen_color_counts.iter().any(|&c| c >= 3) {
+        if first_seen_triple_floor.is_none() && seen.values().any(|&c| c >= 3) {
             first_seen_triple_floor = Some(floor);
         }
 
@@ -1283,7 +1283,7 @@ struct ShopTurnSummary {
     had_possible_fusion: bool,
     fusions_committed: usize,
     stacks_bought: usize,
-    extra_seen_colors: Vec<AbilityColor>,
+    extra_seen_heroes: Vec<String>,
 }
 
 fn has_possible_fusion(shop: &ChainShop) -> bool {
@@ -1311,7 +1311,7 @@ fn play_chain_shop_turn(
         had_possible_fusion: has_possible_fusion(shop),
         fusions_committed: 0,
         stacks_bought: 0,
-        extra_seen_colors: Vec::new(),
+        extra_seen_heroes: Vec::new(),
     };
 
     // Unfreeze stale offers at the start of the floor so we re-evaluate cleanly after spending.
@@ -1343,23 +1343,7 @@ fn play_chain_shop_turn(
             continue;
         }
 
-        // 2. Check if an owned team single should stack onto another team unit (only when at capacity
-        //    or when it immediately finishes a triple!).
-        if let Some((from, to)) = pick_best_team_stack(shop, brain)
-            && shop
-                .apply_action(ChainShopAction::StackTeam { from, to }, roster)
-                .is_ok()
-        {
-            if has_triple_ready(shop) {
-                summary.had_triple_ready = true;
-            }
-            if has_possible_fusion(shop) {
-                summary.had_possible_fusion = true;
-            }
-            continue;
-        }
-
-        // 3. Evaluate all legal Buy (recruit or stack) actions and pick the highest EV move.
+        // 2. Evaluate all legal Buy (recruit or stack) actions and pick the highest EV move.
         if let Some((offer, stack)) =
             pick_best_buy_or_stack(shop, roster, &sample_opps, brain, rng)
             && shop
@@ -1378,7 +1362,7 @@ fn play_chain_shop_turn(
             continue;
         }
 
-        // 4. If team is full (5 units), consider selling the weakest unfused non-triple unit to
+        // 3. If team is full (5 units), consider selling the weakest unfused non-triple unit to
         //    buy a much stronger higher-tier unit or upgrade donor on offer.
         if shop.team.len() >= CAPACITY
             && let Some(sell_idx) = pick_upgrade_pivot_sell(shop, roster, brain)
@@ -1389,12 +1373,12 @@ fn play_chain_shop_turn(
             continue;
         }
 
-        // 5. Consider a paid reroll if we still have gold to buy/stack after paying reroll cost.
+        // 4. Consider a paid reroll if we still have gold to buy/stack after paying reroll cost.
         if should_reroll(shop, roster, brain)
             && shop.apply_action(ChainShopAction::Reroll, roster).is_ok()
         {
             for o in shop.offers.iter().flatten() {
-                summary.extra_seen_colors.push(o.hero.ability);
+                summary.extra_seen_heroes.push(o.hero.name.clone());
             }
             continue;
         }
@@ -1402,11 +1386,11 @@ fn play_chain_shop_turn(
         break;
     }
 
-    // 6. Freeze high-value unaffordable offers (completes a triple, advances a pair, or XP/upgrade)
+    // 5. Freeze high-value unaffordable offers (completes a triple, advances a pair, or upgrade)
     //    for the next floor!
     freeze_best_offers(shop, brain);
 
-    // 7. Optimize battle order (front-to-back) via heuristic + combat rollouts.
+    // 6. Optimize battle order (front-to-back) via heuristic + combat rollouts.
     optimize_team_order(shop, &sample_opps, rng);
 
     if has_triple_ready(shop) {
@@ -1758,11 +1742,9 @@ fn pick_best_fusion(
 ) -> Option<(usize, usize, ChainFusionChoice)> {
     // Don't fuse down from 2 bodies to 1 body on Floor 1–2 unless we have gold to immediately
     // buy another body — losing a body when you only have 2 is often a trap on early floors!
-    let can_replace_body = shop
-        .offers
-        .iter()
-        .flatten()
-        .any(|o| shop.gold >= shop.economy.buy_price(o.hero.tier));
+    let can_replace_body = (0..shop.offers.len()).any(|i| {
+        shop.purchase(i).is_some_and(|p| p.target.is_none() && shop.gold >= p.price)
+    });
     if shop.team.len() <= 2
         && shop.floor <= 2
         && !can_replace_body
@@ -1844,40 +1826,6 @@ fn pick_best_fusion(
     best.map(|(_, i, j, c)| (i, j, c))
 }
 
-fn pick_best_team_stack(shop: &ChainShop, brain: BotBrain) -> Option<(usize, usize)> {
-    let mut best: Option<(f64, usize, usize)> = None;
-    for from in 0..shop.team.len() {
-        for to in 0..shop.team.len() {
-            if !shop.can_stack_team(from, to) {
-                continue;
-            }
-            let target = &shop.team[to];
-            let source = &shop.team[from];
-            // Never sacrifice a unit carrying a fielded team upgrade via team-stack!
-            if !source.upgrades.is_empty() {
-                continue;
-            }
-            // Only team-stack if it completes a triple immediately, OR we have >= CAPACITY units
-            // and want to free a slot while gaining XP/copy progress.
-            let completes_triple = !target.is_fused() && target.copies == 2;
-            let worth_it = if completes_triple {
-                shop.team.len() >= 3 || matches!(brain, BotBrain::Opening(OpeningPolicy::GreedyTriple))
-            } else {
-                shop.team.len() > CAPACITY
-            };
-            if !worth_it {
-                continue;
-            }
-            let score = if completes_triple { 20.0 } else { 5.0 }
-                - f64::from(source.power + source.health);
-            if best.is_none_or(|(bs, _, _)| score > bs) {
-                best = Some((score, from, to));
-            }
-        }
-    }
-    best.map(|(_, f, t)| (f, t))
-}
-
 fn hero_standalone_score(hero: &ChainHero, shop: &ChainShop, brain: BotBrain) -> f64 {
     let unit = ChainUnit::from_hero(hero);
     let mut score = chain_coherence_score(&unit) + f64::from(hero.tier) * 2.2;
@@ -1911,14 +1859,14 @@ fn hero_standalone_score(hero: &ChainHero, shop: &ChainShop, brain: BotBrain) ->
         _ => {}
     }
 
-    // Count how many copies of this color are currently visible in the shop (pair/triple opportunity!).
-    let visible_same_color = shop
+    // Count how many copies of this hero are currently visible in the shop (pair/triple opportunity!).
+    let visible_same_hero = shop
         .offers
         .iter()
         .flatten()
-        .filter(|o| o.hero.ability == hero.ability)
+        .filter(|o| o.hero.name == hero.name)
         .count();
-    if visible_same_color >= 2 {
+    if visible_same_hero >= 2 {
         let invest_w = match brain {
             BotBrain::Strategy(s) => s.copy_invest_weight(),
             BotBrain::Opening(OpeningPolicy::TempoWide) => 0.15,
@@ -1926,7 +1874,7 @@ fn hero_standalone_score(hero: &ChainHero, shop: &ChainShop, brain: BotBrain) ->
             BotBrain::Opening(OpeningPolicy::GreedyTriple) => 1.8,
             BotBrain::Opening(OpeningPolicy::CombatEv) => 0.85,
         };
-        score += (visible_same_color - 1) as f64 * 3.5 * invest_w;
+        score += (visible_same_hero - 1) as f64 * 3.5 * invest_w;
     }
 
     score
@@ -1953,8 +1901,11 @@ fn pick_best_buy_or_stack(
         let Some(offer) = slot else { continue };
         let hero = &offer.hero;
 
-        // Option A: Buy as a new body on the team (if under CAPACITY).
-        if team_len < CAPACITY && shop.can_buy(o_idx, None) {
+        let purchase = shop.purchase(o_idx)?;
+        if purchase.price > shop.gold {
+            continue;
+        }
+        if team_len < CAPACITY && purchase.target.is_none() {
             let mut score = hero_standalone_score(hero, shop, brain);
 
             // Board-filling urgency: having 1 unit on floor 2 or <3 units on floor 3 is very dangerous.
@@ -2021,50 +1972,21 @@ fn pick_best_buy_or_stack(
                 score += r_delta;
             }
 
-            let cost = shop.economy.buy_price(hero.tier).max(1) as f64;
+            let cost = f64::from(purchase.price);
             let eff = score - cost * 1.1;
             if best.is_none_or(|(bs, _, _)| eff > bs) {
                 best = Some((eff, o_idx, None));
             }
         }
 
-        // Option B: Buy as a stack onto a matching team unit (toward a triple OR post-fusion +X XP).
-        for (t_idx, unit) in shop.team.iter().enumerate() {
-            if !shop.can_buy(o_idx, Some(t_idx)) {
-                continue;
-            }
-            let cost = shop.economy.stack_price(hero.tier).max(1) as f64;
-            let mut score = if unit.is_fused() {
-                // Post-fusion +X XP feeding: check if this levels up the link immediately!
-                let link = unit
-                    .chain
-                    .iter()
-                    .find(|l| l.ability == hero.ability)
-                    .unwrap();
-                let gain = u32::from(hero.strength);
-                let mut sim_link = link.clone();
-                sim_link.add_xp(gain);
-                let levels_gained = sim_link.level.saturating_sub(link.level);
-                let mut s = 6.5
-                    + f64::from(levels_gained) * 10.5
-                    + (gain as f64 / f64::from(link.level.max(1))) * 5.0
-                    + strategy_color_bonus(brain, hero.ability) * 0.6;
-                if !sample_opps.is_empty() && levels_gained > 0 {
-                    let mut cand = shop.team.clone();
-                    let _ = cand[t_idx].apply_single_stack(hero);
-                    heuristic_team_order(&mut cand);
-                    s += (rollout_team_score(&cand, sample_opps, rng) - base_rollout) * 18.0;
-                }
-                s
-            } else {
-                // Pre-fusion stacking toward a triple (0 immediate combat power!).
-                let completes_triple = unit.copies == 2;
+        if let Some(t_idx) = purchase.target {
+            let cost = f64::from(purchase.price);
+            let unit = &shop.team[t_idx];
+            let completes_triple = purchase.unlocks_fusion;
+            let mut score = {
                 let base_copy_val = if completes_triple { 26.0 } else { 14.5 };
                 let invest_mult = match brain {
                     BotBrain::Opening(OpeningPolicy::TempoWide) => {
-                        // True tempo control: NEVER pays for a 0-immediate-power stack while
-                        // still below full board (saves leftover gold to recruit more bodies
-                        // next floor instead). Once board is full (5 units), stacking is fine.
                         if team_len < CAPACITY {
                             0.0
                         } else {
@@ -2086,20 +2008,19 @@ fn pick_best_buy_or_stack(
                     .team
                     .iter()
                     .enumerate()
-                    .any(|(k, other)| k != t_idx && !other.has_color(hero.ability));
+                    .any(|(k, other)| k != t_idx && unit.chain.iter().all(|l| !other.has_color(l.ability)));
                 let partner_bonus = if has_partner { 4.0 } else { 0.0 };
-
-                // Don't waste a team-upgrade donor on a stack if we can recruit it instead!
-                let donor_penalty = if hero.upgrade.is_some() && team_len < CAPACITY {
-                    -10.0
-                } else {
-                    0.0
-                };
 
                 (base_copy_val + partner_bonus + strategy_color_bonus(brain, hero.ability) * 1.1)
                     * invest_mult
-                    + donor_penalty
             };
+            // Every copy now has immediate combat value, even before fusion.
+            if !sample_opps.is_empty() {
+                let mut cand = shop.team.clone();
+                cand[t_idx].apply_single_stack(hero).ok()?;
+                heuristic_team_order(&mut cand);
+                score += (rollout_team_score(&cand, sample_opps, rng) - base_rollout) * 18.0;
+            }
 
             // On floor 1 with only 1 unit and leftover 2g, stacking costs 2g (zero opportunity cost
             // this turn, vs saving 2g for floor 2). TempoWide deliberately saves gold instead.
@@ -2108,14 +2029,6 @@ fn pick_best_buy_or_stack(
                 && shop.gold < shop.economy.buy_price(1)
             {
                 score += 4.0;
-            }
-
-            // TempoWide strictly skips pre-fusion 0-power stacks until the board is full.
-            if matches!(brain, BotBrain::Opening(OpeningPolicy::TempoWide))
-                && !unit.is_fused()
-                && team_len < CAPACITY
-            {
-                continue;
             }
 
             let eff = score - cost * 1.1;
@@ -2150,7 +2063,8 @@ fn pick_upgrade_pivot_sell(
         .iter()
         .flatten()
         .filter(|o| {
-            shop.gold + shop.economy.sell_refund >= shop.economy.buy_price(o.hero.tier)
+            !shop.team.iter().any(|u| u.donor(&o.hero).is_some())
+                && shop.gold + shop.economy.sell_refund >= shop.economy.buy_price(o.hero.tier)
                 && (o.hero.tier >= 3 || o.hero.upgrade.is_some())
         })
         .map(|o| hero_standalone_score(&o.hero, shop, brain))
@@ -2167,7 +2081,7 @@ fn pick_upgrade_pivot_sell(
         .filter(|&(idx, u)| {
             !u.is_fused()
                 && !u.triple_ready
-                && u.copies <= 1
+                && u.chain[0].copies == 1
                 && u.upgrades.is_empty()
                 && shop.can_sell(idx, roster)
         })
@@ -2222,14 +2136,10 @@ fn freeze_best_offers(shop: &mut ChainShop, brain: BotBrain) {
         let hero = &offer.hero;
         // Freeze if it completes a triple (copies == 2), or advances a pair when copy-investing,
         // or is a fielded team upgrade donor matching our team!
-        let completes_triple = shop
-            .team
-            .iter()
-            .any(|u| !u.is_fused() && u.single_color() == Some(hero.ability) && u.copies == 2);
-        let advances_pair = shop
-            .team
-            .iter()
-            .any(|u| !u.is_fused() && u.single_color() == Some(hero.ability) && u.copies == 1);
+        let purchase = shop.purchase(i).expect("occupied offer");
+        let completes_triple = purchase.unlocks_fusion;
+        let advances_pair = purchase.target.and_then(|idx| shop.team[idx].donor(hero))
+            .is_some_and(|link| link.copies == 1);
         let useful_donor = hero
             .upgrade
             .as_ref()
@@ -2383,21 +2293,6 @@ fn trim_chain_floor_pool(
     chosen_idx.into_iter().map(|i| unique[i].clone()).collect()
 }
 
-fn color_idx(c: AbilityColor) -> usize {
-    match c {
-        AbilityColor::MagicMissile => 0,
-        AbilityColor::Ricochet => 1,
-        AbilityColor::Plague => 2,
-        AbilityColor::Shield => 3,
-        AbilityColor::Betray => 4,
-        AbilityColor::Swap => 5,
-        AbilityColor::Feast => 6,
-        AbilityColor::Summon => 7,
-        AbilityColor::BoneCannon => 8,
-        AbilityColor::Rebirth => 9,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2417,24 +2312,21 @@ mod tests {
             if fl.floor < FLOOR_BOSS_MIN {
                 assert!(fl.boss.is_none());
             } else {
-                let boss = fl.boss.as_ref().expect("boss on floor >= 3");
-                for u in &boss.team {
-                    for l in &u.chain {
-                        seen_abilities.insert(l.ability);
-                    }
-                    for b in &u.bases {
-                        assert!(!b.eq_ignore_ascii_case("ghost"));
-                        seen_heroes.insert(b.clone());
-                    }
-                }
+                assert!(fl.boss.is_some());
             }
             assert!(
                 !fl.challengers.is_empty(),
                 "floor {} must have legal challengers",
                 fl.floor
             );
-            for c in &fl.challengers {
+            for c in fl.challengers.iter().chain(fl.boss.iter()) {
+                let mut donors = BTreeSet::new();
                 for u in &c.team {
+                    for link in &u.chain {
+                        assert!(donors.insert(&link.donor_name));
+                        let hero = roster.get(&link.donor_name).unwrap();
+                        assert_eq!(link.level, hero.strength + link.copies - 1);
+                    }
                     for l in &u.chain {
                         seen_abilities.insert(l.ability);
                     }
