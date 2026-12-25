@@ -73,10 +73,12 @@ async function check(browser,width){
       await press('#end');
       assert.ok((await read('score')).includes(h));
     }
-    for(let i=1;i<=5;i++){
+    for(let i=1;i<=7;i++){
       await page.selectOption('#example',{index:i});
+      assert.ok(await page.locator('#fight').isVisible(),await read('about'));
       await press('#end');
-      console.log(i,await read('score'));
+      console.log(i,await read('score'),await read('count'));
+      if(i>=6)assert.equal(await page.inputValue('#seed'),i===6?'234':'296');
       assert.match(await read('score'),/first payoff [1-9]/);
     }
   }

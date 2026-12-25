@@ -27,10 +27,20 @@ Use the tier sheet for the exact body, role, direction, 2024 identity, adaptatio
 
 ## Changes to try
 
-- In Tier sheet, choose Try on any portrait name. Each opens a seeded fight with an actual payoff. Contrast its chance of paying off in Results. Backline Hypnotist needs a living summoner to try again, so a good showcase is rare in the random sample. Balista and Gardener now appear alongside their enablers. Gnat appears with spell damage.
-- Test both positions. Syren and Vixen deal less strike damage so their marks can matter. Cursed is easier to kill without trading away the target. Several specialists lost an HP or power. Virus now answers personal injuries, closer to its original role. Compare Pit, Spore, Virus against Planter, Wizard, Virus on seed 234.
+- In Tier sheet, choose Try beside any name. Each opens a seeded fight with an actual payoff. Contrast its chance of paying off in Results. Backline Hypnotist needs a living summoner to try again, so a good showcase is rare in the random sample. Balista and Gardener now appear alongside their enablers. Gnat appears with spell damage.
+- Test both positions. Syren and Vixen deal less strike damage so their marks can matter. Cursed is easier to kill without trading away the target. Several specialists lost an HP or power. Virus now answers personal injuries, closer to its original role. Run the Virus mirror at 234 and Treant against Bomb at 296. These presets use the current candidates.
 - Sexton and Redirector now wait until floor 7. A fragile rescuer can still return multiple allies. Redirector has more HP to survive swapping to the front. Putting Treant on Displaced, Ally Death or Ally Hurt can still feed repeated summons. These are balance risks. Ally Hurt can answer lethal hits even if a healing branch has no living target.
 - Check every Identity decision in Tier sheet. In particular, Spore and Planter no longer grow thorny trees by default. Nurse and Physician use Heal in place of Vitality. Feast marks for later theft. Redirector moves a body instead of erasing an effect.
+
+## Virus pacing controls
+
+The 2024 audit lists AfterDamageTaken, Caster and Plague 1 on Virus. The proposal restores personal retaliation, subject to surviving the wound. Hurt goes from five templates to six. Ally Hurt goes from five to four. All 12 triggers remain available. The only prohibited Virus pairing remains Injector (duplicate Plague). All 30 other pairs can use either body.
+
+Results compares three original lineups with only the back Virus changed. Read across each HP pair before comparing bodies. The old 1/2 is often dead before Hurt fires. Giving the new host 4 HP restores a chance to act. These are pacing tests, all losses for the 1/4 candidate. The single-body comparisons differ from the current presets.
+
+- 178 · Detective, Sexton, Virus with a Spore triple vs Injector, Deceptor, Planter. Right to Treant 4 then up to Plague 1. Right changes target between roots.
+- 208 · Pit (2), Physician (3), triple Virus (1) with Spore (4) vs Rose (10), Balista (11), Wizard (12). Up to Treant 2 then up to Plague 3. Keep the 177-beat Ally Hurt case for replay checks. On the same body Hurt produces 8 beats, then 11 at 1/4.
+- 234 · Pit, Spore, Virus vs Planter, Wizard, Virus. Keep the opposing original Virus fixed.
 
 ## Reading the evidence
 

@@ -62,7 +62,7 @@ article p{font-size:14px}
 </header>
 <div id="loading" role="status">Preparing seed 177…</div>
 <section id="duel" hidden>
-<div class="row"><select id="example" aria-label="Worked example" style="flex:1"><option>Missile against the attacker</option><option>Heal and Recovery</option><option>Shield and Shatter</option><option>Treant and Bone Cannon</option><option>Treant repeat</option><option>Shield after a kill</option><option>Custom matchup</option></select><button id="reset">Reset</button></div>
+<div class="row"><select id="example" aria-label="Worked example" style="flex:1"><option>Missile against the attacker</option><option>Heal and Recovery</option><option>Shield and Shatter</option><option>Treant and Bone Cannon</option><option>Treant repeat</option><option>Shield after a kill</option><option>Virus mirror · 234</option><option>Treant against Bomb · 296</option><option>Custom matchup</option></select><button id="reset">Reset</button></div>
 <div class="split">
 <div class="panel stack">
 <div class="row"><span class="tag">Test lineup</span><small>Front first</small></div>
@@ -118,7 +118,9 @@ const scenarios=[
  ['Balista',['Physician','Protector'],['Vixen','Passer'],false,false,false],
  ['Pit',['Spore','Planter'],['Bat','Cursed','Trickster'],false,false,false],
  ['Caster',['Victim'],['Digger','Bat','Spore'],false,false,true],
- ['Guardian',['Digger'],['Cursed','Rose'],false,false,false]
+ ['Guardian',['Digger'],['Cursed','Rose'],false,false,false],
+ ['Virus',['Pit','Spore'],['Planter','Wizard','Virus'],false,false,false,234],
+ ['Caster',['Bat','Virus'],['Gardener','Detective','Henchman'],false,false,true,296]
 ];
 const selects=['hero','ally1','ally2','enemy1','enemy2','enemy3'];
 function stop(){clearInterval(timer);timer=null;$('play').textContent='Play'}
@@ -128,7 +130,7 @@ function tab(name){
  for(const b of document.querySelectorAll('nav button'))b.setAttribute('aria-pressed',b.dataset.tab===name);
  window.scrollTo(0,0);
 }
-function load({hero,allies,enemy,front,equal:eq,fused:fu,seed},index=6){
+function load({hero,allies,enemy,front,equal:eq,fused:fu,seed},index=scenarios.length){
  $('example').selectedIndex=index;
  const names=[hero,allies[0],allies[1],...enemy];
  selects.forEach((id,i)=>$(id).value=names[i]||'');
@@ -138,8 +140,8 @@ function load({hero,allies,enemy,front,equal:eq,fused:fu,seed},index=6){
 }
 function preset(i){
  if(!scenarios[i])return;
- const [hero,allies,enemy,front,equal,fused]=scenarios[i];
- load({hero,allies,enemy,front,equal,fused,seed:177},i);
+ const [hero,allies,enemy,front,equal,fused,seed=177]=scenarios[i];
+ load({hero,allies,enemy,front,equal,fused,seed},i);
 }
 const signed=n=>n>0?'+'+n:String(n);
 function show(index){
@@ -206,7 +208,7 @@ function run(){
  $('progress').max=fight.report.replay.beats.length;show(0);
 }
 
-const conflict=new Set(['Physician','Spore','Planter','Bat','Gnat','Nurse','Passer','Wizard','Trickster','Victim','Cursed','Ritualist','Syren','Redirector','Sexton','Henchman','Pit','Vixen','Hypnotist','Balista']);
+const conflict=new Set(['Virus','Physician','Spore','Planter','Bat','Gnat','Nurse','Passer','Wizard','Trickster','Victim','Cursed','Ritualist','Syren','Redirector','Sexton','Henchman','Pit','Vixen','Hypnotist','Balista']);
 function table(headers,rows){
  return `<div class="scroll" tabindex="0"><table><thead><tr>${headers.map(h=>'<th>'+h+'</th>').join('')}</tr></thead><tbody>${rows.map(row=>'<tr>'+row.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`;
 }
@@ -254,6 +256,11 @@ function render(){
  <details><summary>Fusion limits · ${data.fusions.total} pairs</summary>
  <p>${data.fusions.duplicates} pairs share an ability. Every other pair has a solution. In ${data.fusions.blocked.length} pairs only one trigger fits. Ritualist’s Bone Cannon points down into the trigger, leaving no room there for Revive.</p>
  ${table(['First','Second','Blocked body'],data.fusions.blocked)}</details></div>
+ <div class="panel stack"><h3>Virus · fixed back slot</h3>
+ <p>The 2024 Virus infected its own attacker. The first draft watched a teammate instead. Compare the same lineups from that draft, changing only your Virus. Each cell shows beats / casts / outcome.</p>
+ ${table(['Seed','Ally Hurt 1/2','Hurt 1/2','Ally Hurt 1/4','Hurt 1/4'],data.virus.map(row=>[row.seed,...row.results.map(r=>r.beats+' / '+r.casts+' / '+(r.winner===null?'draw':r.winner?'loss':'win'))]))}
+ <small>208 uses Treant on self. 234 keeps the old opposing Virus. 178 puts Treant on the right, which changes the target from an injured teammate to an attacker. The playable mirror uses the new bodies on both teams.</small>
+ <p>Hurt goes from five bodies to six. Ally Hurt drops from five to four. All twelve triggers remain. Each Virus pairing still fits on either root except for Injector, which already carries Plague.</p></div>
  <div class="panel stack"><h3>Shop access · first seven floors</h3>
  <p>${data.n} tower runs per strategy with the same seeds. Buy copies first, then new bodies. Take the first complete fusion. A draw costs a life. Triple and fusion counts include only runs reaching the floor.</p>
  <b>Skip Shield</b>${shops(data.shops)}
@@ -278,7 +285,7 @@ for(const id of selects){
  $(id).innerHTML=(['hero','enemy1'].includes(id)?'':'<option value="">None</option>')+heroes.map(h=>`<option value="${h}">${h} · T${book[h].entry.tier}</option>`).join('');
 }
 for(const id of [...selects,'seed','position'])$(id).onchange=()=>{
- $('example').selectedIndex=6;
+ $('example').selectedIndex=scenarios.length;
  if(id==='hero'){equal=false;fused=false}
  run();
 };

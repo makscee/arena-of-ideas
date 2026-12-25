@@ -1,6 +1,8 @@
 //! Reproducible matchup and access report. JSON is embedded in the offline lab.
 #[path = "roster/contrasts.rs"]
 mod contrasts;
+#[path = "roster/virus.rs"]
+mod virus;
 use arena_core::{
     constellation::run::{Action, Edit, Fight, Phase, Pool, Record, Run},
     constellation::{
@@ -322,7 +324,7 @@ fn main() {
     println!(
         "{}",
         json!({"sheet":sheet,"tiers":tiers,"shops":shops(true),"open":shops(false),
-    "contrasts":contrasts::contrasts(),"fusions":pair_audit(),"n":N,"seed":SEED})
+    "virus":virus::compare(), "contrasts":contrasts::contrasts(),"fusions":pair_audit(),"n":N,"seed":SEED})
     );
 }
 
