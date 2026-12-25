@@ -1,7 +1,7 @@
 //! Scale study screen:
 //! - Top full-size graph (3 or 5 columns) invariant to Words and Colour switches.
 //! - True 132, 96, and 66 px square compact wells with separate circle-size captions
-//!   and "too small to read" below 14 px circles.
+//!   and "too small to read" below the 15 px minimum circle.
 //! - Compact "Smallest readable size" strip showing connected (Expose -> Missile)
 //!   at exact 30, 22, 18, and 15 px circle diameters.
 //! - Status fragments (Shield 1 live, Thorns 1 live, Expose 1 spent) using State Language B.
@@ -260,7 +260,7 @@ fn paint_wells(
         spec.fill_well = true;
         let layout = graph::paint_graph(ui, probe, &mut s.assets, well.shrink(2.0), &spec);
         let diam = (layout.radius * 2.0).round() as i32;
-        if diam < 14 {
+        if diam < graph::MIN_CIRCLE_PX as i32 {
             too_small_widths.push(w as i32);
         }
         if show_words {

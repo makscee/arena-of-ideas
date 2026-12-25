@@ -231,6 +231,9 @@ fn label_clear_for(radius: f32) -> f32 {
     }
 }
 
+/// Smallest circle a graph may show in full. Below it, use a summary that opens.
+pub const MIN_CIRCLE_PX: f32 = 15.0;
+
 /// Compute graph layout geometry without painting, so interactive overlays
 /// (such as Fusion open pills) can be placed and passed in `spec.avoid_rects`.
 /// Geometry is strictly invariant to `spec.show_words` and `spec.use_colour`.
@@ -318,7 +321,17 @@ pub fn layout_graph(area: Rect, spec: &GraphSpec<'_>) -> GraphLayout {
             if has_v_edge && st.y - r * 2.0 < min_mark_gap {
                 r = r.min(((st.y - min_mark_gap) * 0.5).max(2.2));
             }
-            (st, r, 0.0)
+            // Hold the smallest approved circle whenever this space can carry it.
+            let min_r = MIN_CIRCLE_PX * 0.5;
+            let min_step = MIN_CIRCLE_PX + min_mark_gap;
+            if r < min_r
+                && cols * min_step + MIN_CIRCLE_PX + 3.0 <= area.width()
+                && rows * min_step + MIN_CIRCLE_PX + 3.0 <= area.height()
+            {
+                (vec2(min_step, min_step), min_r, 0.0)
+            } else {
+                (st, r, 0.0)
+            }
         }
     } else {
         let has_extra = !spec.extra_cells.is_empty();

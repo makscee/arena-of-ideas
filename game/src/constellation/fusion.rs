@@ -1895,7 +1895,7 @@ pub fn show_ready(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
         let msg = if can_fight {
             "All five abilities placed. Triple spent."
         } else {
-            "This study recorded only the guided counter."
+            "Only one build has a recorded fight so far."
         };
         probe.push_panel(right);
         theme::paint_wrapped(
@@ -1927,29 +1927,31 @@ pub fn show_ready(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
         } else {
             let half = (right.width() - 8.0) * 0.5;
             let edit_r = Rect::from_min_size(pos2(right.left(), btn_y), vec2(half, 48.0));
-            let fight_r = Rect::from_min_size(pos2(edit_r.right() + 8.0, btn_y), vec2(half, 48.0));
+            let use_r = Rect::from_min_size(pos2(edit_r.right() + 8.0, btn_y), vec2(half, 48.0));
             if theme::button(
                 ui,
                 probe,
                 edit_r,
                 "edit-again",
                 "Edit again",
-                theme::HEAL,
+                theme::TEXT,
                 true,
-                true,
+                false,
             ) {
                 s.run.edit_again();
             }
-            let _ = theme::button(
+            if theme::button(
                 ui,
                 probe,
-                fight_r,
-                "fight",
-                "Fight",
-                theme::TEXT,
-                false,
-                false,
-            );
+                use_r,
+                "use-recorded",
+                "Use that build",
+                theme::GOLD,
+                true,
+                true,
+            ) {
+                s.run.use_recorded_build(&s.f);
+            }
         }
     } else {
         let tight = bounds.height() < 540.0;
@@ -2000,7 +2002,7 @@ pub fn show_ready(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
         let msg = if can_fight {
             "All five placed. Triple spent."
         } else {
-            "This study recorded only the guided counter."
+            "Only one build has a recorded fight so far."
         };
         probe.push_panel(bounds);
         theme::paint_text(
@@ -2021,7 +2023,7 @@ pub fn show_ready(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
         } else {
             let half = (btn_r.width() - 8.0) * 0.5;
             let edit_r = Rect::from_min_size(btn_r.min, vec2(half, btn_r.height()));
-            let fight_r = Rect::from_min_size(
+            let use_r = Rect::from_min_size(
                 pos2(edit_r.right() + 8.0, btn_r.top()),
                 vec2(half, btn_r.height()),
             );
@@ -2031,22 +2033,24 @@ pub fn show_ready(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
                 edit_r,
                 "edit-again",
                 "Edit again",
-                theme::HEAL,
+                theme::TEXT,
                 true,
-                true,
+                false,
             ) {
                 s.run.edit_again();
             }
-            let _ = theme::button(
+            if theme::button(
                 ui,
                 probe,
-                fight_r,
-                "fight",
-                "Fight",
-                theme::TEXT,
-                false,
-                false,
-            );
+                use_r,
+                "use-recorded",
+                "Use that build",
+                theme::GOLD,
+                true,
+                true,
+            ) {
+                s.run.use_recorded_build(&s.f);
+            }
         }
     }
 }

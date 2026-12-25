@@ -935,7 +935,7 @@ async function walk(origin, cfg) {
       await h.waitPlaced(['expose', 'heal', 'shield', 'thorn'], 'Escape cancelled drag');
     }
 
-    // 10. Different legal build can fuse & see result, but Fight is disabled + edit-again works
+    // 10. A different legal build has no recorded fight, but never dead-ends: edit again, or use the recorded build
     if (fullSuite) {
       await h.press('item-shot');
       await h.waitPicked('shot', 'picked Missile for alternate build');
@@ -948,6 +948,17 @@ async function walk(origin, cfg) {
       assert.equal(await h.contains('fight'), false, 'Fight disabled for alternate build');
       assert.ok(await h.contains('edit-again'), 'edit-again button shown');
       await h.check('ready-alt-build');
+      await h.shot('ready-other-build');
+      const otherBuild = page.url();
+      await h.press('use-recorded');
+      await h.waitState(() => window.arenaReview?.can_fight === true, null, 'recorded build loaded');
+      assert.deepEqual((await h.state()).graph, fixture.build);
+      await h.press('fight');
+      await h.ready('Battle');
+      // Return to the other build through its own link, as a player reopening it would.
+      await page.goto('about:blank');
+      await page.goto(otherBuild);
+      await h.ready('Ready');
       await h.press('edit-again');
       await h.ready('Fusion');
       // Tap-to-inspect placed circle (does NOT return on first tap!) then press Return

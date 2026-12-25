@@ -249,6 +249,14 @@ impl Run {
         }
     }
 
+    /// Swap a valid but unrecorded build for the one whose fight was recorded.
+    pub fn use_recorded_build(&mut self, f: &Fixture) {
+        if self.screen == Screen::Ready {
+            self.ally = true;
+            self.draft_wound = Draft::from_graph(&f.build);
+        }
+    }
+
     pub fn complete(&self) -> bool {
         self.current_draft().remaining(&STUDY_ABILITIES).is_empty()
     }
