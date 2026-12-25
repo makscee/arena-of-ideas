@@ -1571,7 +1571,10 @@ damage once, together. Repeat for further arrivals. Ordinary survivors have
 already taken their hit. A return starts a new life even on the same unit.
 Each follow-up hit continues the path of its summon or return and has no
 attacker. An independent observer can respond. The same summoner cannot
-repeat on that path.
+repeat on that path. This includes delayed summons. On seed 178,
+Protector’s earlier Shield absorbs fatigue and creates a Treant. The
+Treant’s fatigue hit cannot trigger that Protector’s Ally Hurt again.
+Another observer can answer it. A later strike starts fresh.
 
 On seed 177, Guardian with Planter kills Deceptor and keeps replacing
 fallen enemy Treants. On turn 21 fatigue kills a 1 HP tree. Guardian

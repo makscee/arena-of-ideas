@@ -429,11 +429,13 @@ impl Arena {
                         if let Some(event) = origin.arrival.take()
                             && self.field.alive(target)
                         {
+                            // A Shield or Plague from an earlier resolution
+                            // can summon on a path missing its original caster.
+                            let mut link = Link::new(target).after(event);
+                            link.path.clone_from(&origin.path);
+                            link.path.extend(self.report.details[&event].actor);
                             work.push(Work {
-                                link: Link {
-                                    path: origin.path.clone(),
-                                    ..Link::new(target).after(event)
-                                },
+                                link,
                                 target,
                                 action: Action::Hit(Kind::Fatigue, None, damage),
                             });
