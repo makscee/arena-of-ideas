@@ -1627,3 +1627,33 @@ Other observers can respond. Keep separate paths for separate marks and
 keep the strike independent. The replay identifies both the strike and
 the mark. With Virus, Nurse and Gnat on both sides, the two lines now
 draw on turn 27.
+
+### Accepted constellation playtest roster · 2026-12-26
+
+(Maks, via T3) Adopt the 32 heroes and all flagged adaptations from
+[`ae6894f8b`](https://github.com/makscee/arena-of-ideas/commit/ae6894f8b639162835612d62e8a369f2ee4ffad3)
+for the isolated `mission-177` playtest ([games#186](https://github.com/makscee/games/issues/186)).
+See the [tier sheet and comparisons](game/fixtures/constellation/ROSTER.md).
+Keep the original names and portrait keys. The earlier 40-hero approval
+applies only to Ability Chains.
+
+| Tier | First floor | Heroes |
+|---|---|---|
+| 1 | 1 | Passer, Spore, Deceptor, Digger, Victim, Rose, Trickster, Bat, Cursed, Physician |
+| 2 | 3 | Caster, Guardian, Planter, Ritualist, Syren, Injector, Morbid, Gnat |
+| 3 | 5 | Protector, Nurse, Henchman, Pit, Vixen, Hypnotist, Balista, Gardener |
+| 4 | 7 | Redirector, Sexton, Wizard, Detective, Virus, Mesmerist |
+
+Ten starters give early copies a chance before Shield enters the shop.
+Guardian needs a kill. Repeat protection arrives with counters on floor 5.
+Keep Sexton’s rescues, Redirector’s swaps and Wizard’s reserve fire until
+floor 7. At seed 177, Rose takes the wound and Passer behind her stays
+quiet. Wizard can respond from the same spot. With Digger’s Expose 3,
+Missile 1 hits Physician for 2.
+
+Keep Bone Cannon at **2 damage per shard**, **4 at triple** for Ritualist
+and Pit. In 128 fights against unfused teams, lowering just the triple
+on Protector from 4 to 3 cut Ritualist’s turn-one wins from 63 to 22.
+Against Physician ×3 on Digger it won only 28 at 4 and 20 at 3. That
+comparison left both single-copy heroes unchanged. Keep their tested
+strength and compare equal-cost opposition during playtesting.
