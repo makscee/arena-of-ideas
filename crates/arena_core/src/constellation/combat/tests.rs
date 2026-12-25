@@ -1358,7 +1358,7 @@ fn three_thorns_hits_on_one_hp_keep_contact() {
         both(
             [
                 vec![
-                    unit(1, 0, 5, "falls R0summon:3 R1thorn"),
+                    unit(1, 0, 5, "falls R0summon:3 R1thorn U0thorn"),
                     unit(2, 0, 5, "wound U0shield"),
                     unit(3, 0, 5, if heal { "blood L0heal" } else { "falls" }),
                 ],
@@ -1374,6 +1374,7 @@ fn three_thorns_hits_on_one_hp_keep_contact() {
                 )
                 .unwrap();
                 let tree = Id(6);
+                a.drain("arm", vec![cast(1, 3, 6)]).unwrap();
                 a.field.bodies.get_mut(&tree).unwrap().hp = 1;
                 // The tree hits the bearer. Resolve the three earned replies
                 // together with an optional Heal later in that same wave.
@@ -1400,6 +1401,13 @@ fn three_thorns_hits_on_one_hp_keep_contact() {
                     };
                     assert_eq!(caused(2), i < wounds);
                     assert_eq!(caused(5), i < wounds);
+                    // The Treant's own Thorns retaliate only for real wounds.
+                    assert_eq!(
+                        events(r).any(|e| e.cause == Some(h.id)
+                            && e.source == Id(1)
+                            && e.node == Some(NodeId(3))),
+                        i < wounds
+                    );
                     // Each impact infects even if the previous hit was lethal.
                     assert!(events(r).any(|e| e.cause == Some(h.id)
                         && e.source == Id(4)
@@ -1414,4 +1422,65 @@ fn three_thorns_hits_on_one_hp_keep_contact() {
             },
         );
     }
+}
+
+#[test]
+fn overkill_does_not_repeat_plague_or_curse_wound_branches() {
+    for (spec, kind) in [
+        ("falls R0plague U1summon", Kind::Plague),
+        ("falls R0curse D1summon", Kind::Hit),
+    ] {
+        both(
+            [vec![unit(1, 0, 5, spec)], vec![unit(2, 0, 1, "strike")]],
+            |a| {
+                a.drain("grant", vec![cast(1, 1, 2), cast(1, 1, 2)])
+                    .unwrap();
+                if kind == Kind::Plague {
+                    a.turn += 1;
+                    a.drain("plague", a.ticks()).unwrap();
+                } else {
+                    strike(a);
+                }
+                let r = &a.report;
+                let hits: Vec<_> = events(r)
+                    .filter(|e| r.details[&e.id].kind == kind)
+                    .collect();
+                assert_eq!(hits.len(), 2);
+                assert_eq!(r.details[&hits[0].id].hp_lost, 1);
+                assert_eq!(r.details[&hits[1].id].hp_lost, 0);
+                let summons: Vec<_> = events(r)
+                    .filter(|e| r.details[&e.id].kind == Kind::Treant)
+                    .map(|e| e.cause)
+                    .collect();
+                assert_eq!(summons, [Some(hits[0].id)]);
+            },
+        );
+    }
+}
+
+#[test]
+fn overkill_feast_reports_post_strike_loss_per_application() {
+    both(
+        [
+            vec![unit(1, 1, 4, "falls R0feast:3")],
+            vec![unit(2, 1, 3, "falls R0feast")],
+        ],
+        |a| {
+            a.drain("grant", vec![cast(1, 1, 2), cast(1, 1, 2), cast(2, 1, 1)])
+                .unwrap();
+            strike(a);
+            let r = &a.report;
+            let losses: Vec<_> = events(r)
+                .filter(|e| r.details[&e.id].kind == Kind::Steal && e.hp_delta < 0)
+                .map(|e| (e.target, e.hp_delta, r.details[&e.id].hp_lost))
+                .collect();
+            // The simultaneous theft restores 1 to unit 2's remaining 2 HP.
+            assert_eq!(losses, [(Id(2), -3, 3), (Id(2), -3, 0), (Id(1), -1, 1)]);
+            assert!(
+                events(r)
+                    .filter(|e| e.hp_delta > 0)
+                    .all(|e| r.details[&e.id].hp_lost == 0)
+            );
+        },
+    );
 }
