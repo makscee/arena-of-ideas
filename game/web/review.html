@@ -14,7 +14,7 @@ p{position:absolute;top:44%;width:100%;text-align:center;font:16px system-ui}
 <script type="module">
   // A checkpoint belongs to this tab's URL. Opening the original link always
   // starts fresh, even in a sandbox without access to origin storage.
-  const prefix = '#arena-review-v1=';
+  const prefix = '#arena-review-v2=';
   globalThis.arenaReviewScenario = () => 'REVIEW_START';
   globalThis.arenaReviewLoad = () => {
     try { return location.hash.startsWith(prefix) ? decodeURIComponent(location.hash.slice(prefix.length)) : ''; }
@@ -36,6 +36,7 @@ p{position:absolute;top:44%;width:100%;text-align:center;font:16px system-ui}
     const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
     await mod.default({module_or_path: await new Response(stream).arrayBuffer()});
     loading.remove();
+    document.querySelector('#arena')?.focus();
   } catch (error) {
     loading.textContent = 'Arena needs WebGL2. Reload to try again.';
     console.error(error);

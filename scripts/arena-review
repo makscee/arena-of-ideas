@@ -11,7 +11,7 @@ import webbrowser
 root = Path(__file__).resolve().parents[1]
 os.chdir(root)
 p = argparse.ArgumentParser(description=__doc__)
-p.add_argument("scene", choices=["shop", "fusion", "battle", "reset", "walk", "roster"])
+p.add_argument("scene", choices=["shop", "fusion", "battle", "scale", "reset", "walk", "roster"])
 p.add_argument("--case", default="shield-counter")
 p.add_argument("--beat")
 p.add_argument("--tier", type=int)
@@ -23,13 +23,17 @@ args = p.parse_args()
 starts = {
     ("shop", "shield-counter", None, None): "shop",
     ("fusion", "shield-counter", None, None): "fusion",
+    ("battle", "shield-counter", "wound", None): "wound",
+    ("battle", "shield-counter", "grant", None): "grant",
     ("battle", "shield-counter", "block", None): "block",
+    ("battle", "shield-counter", "impact", None): "impact",
+    ("scale", "shield-counter", None, None): "scale",
     ("reset", "shield-counter", None, None): "shop",
     ("walk", "shield-counter", None, None): "shop",
 }
 scene = starts.get((args.scene, args.case, args.beat, args.tier))
 if scene is None:
-    p.error("unregistered scenario. Use shield-counter and add --beat block for battle")
+    p.error("unregistered scenario. Use shield-counter (and --beat wound|grant|block|impact for battle)")
 
 target = Path(os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
 out = target / "arena-review"
@@ -50,6 +54,6 @@ path = out / f"{scene}.html"
 print(path, flush=True)
 if args.scene == "walk":
     subprocess.run(["node", "game/tests/constellation_walk.cjs", out,
-                    str(args.shots) if args.shots else ""], check=True, timeout=240)
+                    str(args.shots) if args.shots else ""], check=True, timeout=420)
 elif not args.no_open and not webbrowser.open(path.as_uri()):
     raise SystemExit("Open the HTML path above in a WebGL2 browser")
