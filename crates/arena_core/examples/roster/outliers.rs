@@ -534,3 +534,63 @@ fn enemy_death_treant_with_revive_finishes_against_a_lone_foe() {
         }
     }
 }
+
+#[test]
+fn delayed_treant_cannot_restart_its_summoner_on_fatigue() {
+    let delayed = build(
+        "Spore",
+        "Protector",
+        Single,
+        Back,
+        Single,
+        Right,
+        Chain(Down),
+    )
+    .unit(1);
+    let direct = build("Spore", "Protector", Single, Back, Triple, Right, Fork(Up)).unit(12);
+    let left = [entry("Passer").unit(2), entry("Injector").unit(3), delayed];
+    let right = [
+        entry("Ritualist").unit(10),
+        entry("Digger").unit(11),
+        direct,
+    ];
+    for sides in [[&left[..], &right[..]], [&right[..], &left[..]]] {
+        let r = fight(sides, 178).unwrap();
+        use combat::Kind::{Activate, Fatigue, Treant};
+        let events: BTreeMap<_, _> = r
+            .replay
+            .beats
+            .iter()
+            .flat_map(|b| b.waves.iter().flatten())
+            .map(|e| (e.id, e))
+            .collect();
+        let kind = |id| r.details[&id].kind;
+        let mut delayed_hit = false;
+        let mut independent = false;
+        for hit in events.values().filter(|e| kind(e.id) == Fatigue) {
+            let activates = |owner| {
+                events
+                    .values()
+                    .any(|e| e.cause == Some(hit.id) && e.source == owner && kind(e.id) == Activate)
+            };
+            if hit.cause.is_none() {
+                independent |= activates(SourceId(12));
+                continue;
+            }
+            let arrival = events[&hit.cause.unwrap()];
+            if kind(arrival.id) == Treant
+                && arrival.source == SourceId(1)
+                && r.details[&hit.id].hp_lost > 0
+            {
+                delayed_hit = true;
+                assert_eq!(hit.target, arrival.target);
+                assert!(
+                    !activates(arrival.source),
+                    "summoner repeated on fatigue hit {:?}",
+                    hit.id
+                );
+            }
+        }
+        assert!(delayed_hit && independent);
+    }
+}

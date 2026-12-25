@@ -575,6 +575,27 @@ mod tests {
     }
 
     #[test]
+    fn swapping_recorded_teams_preserves_the_winning_lineup() {
+        let pool = Pool::new(templates(), FLOORS).unwrap();
+        let a = vec![entry("Passer").unit(2), entry("Deceptor").unit(3)];
+        let b = vec![entry("Ritualist").unit(10), entry("Caster").unit(11)];
+        // Recreate the record from the original units in EACH orientation.
+        // Simply swapping the simulated sides preserves the old owner IDs.
+        let play = |teams| {
+            let record = Record::play(&pool, 5, Fight::Climb, ReplayId(186), 178, teams).unwrap();
+            let loaded = Record::load(&pool, &record.save()).unwrap();
+            assert_eq!(loaded, record);
+            loaded
+                .report()
+                .winner
+                .map(|side| loaded.teams()[side][0].body.hero.clone())
+        };
+        let forward = play([a.clone(), b.clone()]);
+        let reversed = play([b, a]);
+        assert_eq!(forward, reversed);
+    }
+
+    #[test]
     fn fusion_and_late_choices_exist_even_without_shield() {
         let audit = pair_audit();
         assert_eq!(audit["total"], 496);
