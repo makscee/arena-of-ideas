@@ -44,6 +44,12 @@ Use the tier sheet for the exact body, role, direction, 2024 identity, adaptatio
 - In Results, compare the two 10g fusions on each host. Each row keeps the same front body and layout, with Heal or Shield above the trigger. Switch the triple from the support to the host. Compare both against the same random teams, then against a front Passer triple with Digger. That 10g counter uses Hurt → Expose 1 ↑ Missile 3. A surviving wound can earn a hit for 6. The random opponents have no fusions. A high win rate against them alone does not establish a need for a cap.
 - The roster excludes unfused After Strike self-Shield. Fused self-Shield and self-Heal remain legal. Check the counters before deciding if this should change.
 
+## Reserve Guardian and the comparison opponents
+
+Keep Guardian’s own body in back. For each of its 17 possible partners on floor 3, take the first legal graph with Enemy Death ↑ Shield 4. Use the same ally and opponent shuffle as the outlier trials with seeds 80000–80127. Sixteen partners win 110–124 of 128 against unfused teams. Ritualist wins 18 and draws 90. No pair beats a front Ritualist triple on Trickster. A back Physician triple on Digger allows at most four wins.
+
+In a separate access check on seeds 177–304, prioritize Guardian, recruit up to four other bodies, reroll from floor 3 with at least 4g when no qualifying purchase remains and take the first compatible donor. Keep the fusion in back. Through floor 9, 76 runs make it and win 278 of 321 fights from fusion onward. The initial tower shops never fuse. Compare equal-cost opposition separately. Passer with Digger is one benchmark. The twelve-seed reply counts are sensitive to the sample.
+
 ## Reading the first turns
 
 - Opening duels pairs each of the ten starters with every starter once at seed 177. Deceptor and Cursed each draw three and lose seven. Their disruption needs other units. Across the 128 actual opening shops, ten draws pair identical heroes. The other 44 pair different heroes. All 54 draws cost a life.
@@ -64,6 +70,8 @@ Results compares three original lineups with only the back Virus changed. Read a
 At floor 7, seed 9358 puts Virus, Nurse and Gnat on both sides. The report compares singles with three Nurses, three Gnats or both upgrades on each team. Upgrading only Gnat cuts the replay from 30,774 events to 890. Upgrading both raises it to 36,478 over 179 beats. All four draw. The largest replay reaches 5,397 HP on one unit and 892 concurrent statuses across the board. These are separate peaks at beat boundaries. The test measures replay size on a fixed lineup, independent of shop access.
 
 For the shielded variant, buy Guardian ×3 on Nurse with Ally Hurt ↑ Shield 4 and → Heal. On shop seed 1, seven combinations of Nurse and Gnat copies reach floor 7 and reload with Virus in front. The 3/2 and 4/1 variants each have three lives and 4g left. The regression pairs separately purchased teams in both orientations at battle seed 177, with mirrors at 177 and 9358. The unequal teams finish on turn 73 after 105,817 events with the same winner in both seats. The tower need not supply that opponent. Saved recordings store inputs. Replaying a recording builds the much larger combat report.
+
+Two additional synthetic 5v5 mirrors remain unresolved. Both lead with Virus, Nurse and Gnat. Seed 1452 adds Redirector and Sexton, with Treant on Gnat. Seed 3550 adds Injector and Sexton, with Shield on Nurse and Curse on Gnat. Both return a combat limit without a winner. Neither was reproduced through ordinary shop purchases. These cases are separate from the completed sweeps.
 
 ## Reading the evidence
 

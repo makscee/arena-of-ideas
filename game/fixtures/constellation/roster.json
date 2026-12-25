@@ -25,7 +25,7 @@
   "Pit":["Ritual on a hostile debuff","Spend an allied summon for shards.","Convert a token into burst","Return the sacrifice","Deny summons or run a narrow line","Turns a Skeleton into four shots"],
   "Vixen":["Weaken two random enemies after a strike","Curse one attacker on injury.","Punish casters hitting repeatedly","Shoot when Curse resolves","Use an idle attacker","Needs a caster that lives to activate"],
   "Hypnotist":["Erase effects on the struck enemy","Silence an enemy wounded outside a strike instead.","Stop repeat casters after spell hits. Try Deceptor in front","Mark on Silence application","Deny spell damage","Needs a spell engine and a surviving victim"],
-  "Balista":["Periodically hit all shielded enemies","Fire at the breaker of allied Shield.","Convert a broken Shield to burst","Infect the breaker on impact","Avoid breaking small Shields separately","Opens with repeating Shield support"],
+  "Balista":["Hit all shielded enemies at the end of each turn","Fire at the breaker of allied Shield.","Convert a broken Shield to burst","Infect the breaker on impact","Avoid breaking small Shields separately","Opens with repeating Shield support"],
   "Gardener":["Give the front Thorns each turn","Wait for genuine healing.","Punish attacks on a repaired ally","Fire on retaliation","Burst through Heal or deny it","Opens alongside reserve Heal"],
 
   "Redirector":["Erase effects on an ally’s killer","Movement replaces erasure.","Rotate after a gap closes. Try Ritualist then Sexton ahead of Redirector","Protect the exchange partner","Leave it alone in line","Repeated gap closures can feed a fused Treant"],
