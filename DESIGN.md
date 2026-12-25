@@ -1269,3 +1269,43 @@ Fighter has no bearing on the spell.
 **Open.** The other directions across the library, repeat
 limits and adoption of the graph in combat remain open. The live Ability
 Chains rules above still govern play.
+
+### Trigger shortlist · 2026-12-25
+
+**Maks’s picks for the constellation study** ([games#169](https://github.com/makscee/games/issues/169)).
+Keep four additions to the eight starting triggers. A player should be
+able to see what happened and build a team that makes it happen again.
+Use a short name where it helps recognition. Plain events such as Ally
+Death can name themselves. Exact labels and House assignments remain open
+except that Recovery belongs outside Vampires.
+
+| Working name | Event to test |
+|---|---|
+| Displaced | This unit changes slots. Keep this as the only movement trigger from this round. |
+| Shatter | An ally loses its last point of Shield. |
+| Bloodletting | An enemy loses HP outside a strike. |
+| Recovery | An ally regains HP. |
+
+**Displaced proposal from Maks.** Follow the previous occupant of the
+destination slot. With A, B, C from the front, swapping A and B pairs B
+with A and A with B. C stays put. If A dies instead and the gap closes,
+B moves into A’s slot and C into B’s. Both moved. B’s partner is dead A.
+C’s partner is living B. Which edge carries a dead partner, how to handle
+several moves in a wave and what happens after a gap closes remain open.
+
+**Shatter example.** Shield 2 absorbs two separate hits for 1. Its own
+absorption branches react twice. Shatter observes only the second hit.
+One hit for 3 also breaks Shield 2, even though 1 damage gets through.
+
+**Cuts from this pass.** Offering is covered by Ally Death. Outnumbered can
+go a whole battle without firing. Drop the proposed Witches theme of
+combining statuses and the Robots triggers that require interpreting chain
+execution. The former needs too much setup and the latter is hard to read.
+Avoid pure stat changes such as Strength in this library. Rob remains
+uncertain because its value depends on the opponent bringing a status to steal.
+
+**Open experiments.** Test doubling the next damage taken and blocking
+one entire hit. Consider whether a second application should have any effect
+while one is active and which application’s branches survive. A full block
+would change the Shield rule above. Keep the existing point-based Shield
+for now. No change to live combat, the roster or fusion follows from this list.
