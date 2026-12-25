@@ -1540,3 +1540,25 @@ HP and the second kills. Apply this to Treant, Ally Hurt, Bloodletting,
 Thorns, Plague and Curse. For example, on turn 4 of seed 203 the first
 Thorns hit kills the Treant. Its two remaining hits cannot give Planter
 two more Thorns through the Treant’s wound branch.
+
+**Feast after strikes** ([Maks’s ruling](https://github.com/makscee/games/issues/177#issuecomment-8073355158)).
+Resolve both strikes first. A surviving striker takes only HP still on
+the marked prey. Spend eligible marks in application order. Only HP taken
+increases the striker’s HP and maximum HP. A spent mark that takes nothing
+causes no wound, gain or continuation. Feast never triggers Recovery.
+
+- Seed 191, turn 6. Bat kills Hypnotist and survives at 1 HP. All three
+  Feast 2 marks take zero. Bat stays at 1 HP and the strike earns the kill.
+- With 3 HP left on the prey, those marks take 2, 1 and 0. Only the first
+  two fire their branches.
+- In a mutual exchange the fronts have 3 and 2 HP after striking. The
+  first takes 2 then 0 with two Feast 3 marks. The second takes 1 with
+  Feast 1. Neither can steal a gain from this wave. They finish at 4 and 1.
+
+**A returned Treant · seed 182** ([reaction loops](#reactions-and-pacing)).
+Sexton has Ally Death ↓ Treant ↓ Revive. On turn 5 a strike kills a
+Treant and its Bomb kills a different ally. Sexton can answer both deaths.
+The first Treant returns once, then Balista kills it again in the same
+resolution. This second death depends on Sexton’s rescue, so it cannot
+earn Sexton another summon. Other eligible observers can still respond.
+A later strike or fatigue starts a fresh path.
