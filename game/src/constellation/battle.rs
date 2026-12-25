@@ -5,7 +5,7 @@ use super::graph::{self, GraphSpec};
 use super::read;
 use super::rules;
 use super::theme::{self, Probe};
-use arena_core::constellation::{Beat, Event, Graph, NodeId, SourceId, Status};
+use arena_core::constellation::{Beat, Event, Graph, NodeId, SourceId, Status, StatusId};
 use bevy_egui::egui::{
     Align2, Color32, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2,
     vec2,
@@ -63,8 +63,10 @@ struct BeatView {
     statuses: Vec<Status>,
     /// Statuses consumed down to zero charges and gone after the visible wave(s).
     spent_statuses: Vec<Status>,
-    /// Nodes firing in the visible wave(s) (solid fill + halo).
+    /// Nodes firing in the visible wave (solid fill + halo).
     active: Vec<NodeId>,
+    /// Statuses whose branches fire in the visible wave because an earlier wave spent them.
+    causes: Vec<StatusId>,
     /// Live armed status roots on units (double-ring outline, never filled).
     armed: Vec<NodeId>,
     /// Roots of spent statuses (dimmed/desaturated + diagonal slash).
@@ -157,19 +159,18 @@ fn build_beat_view(s: &Session) -> BeatView {
         let spent_statuses = spent_statuses_for(prev, beat.waves.iter().flatten(), &statuses);
         let spent: Vec<NodeId> = spent_statuses.iter().map(|st| st.root).collect();
 
-        let mut active: Vec<NodeId> = beat.waves.iter().flatten().filter_map(|e| e.node).collect();
+        // Only the wave on screen fires. A root from the wave before returns to live.
+        let shown = &beat.waves[wave_index];
+        let causes = causing_statuses(beat, shown);
+        let mut active: Vec<NodeId> = shown.iter().filter_map(|e| e.node).collect();
         // If a beat has a direct non-node wound event that wasn't absorbed, the Support trigger fires.
-        if beat
-            .waves
-            .iter()
-            .flatten()
-            .any(|e| e.node.is_none() && e.hp_delta < 0)
+        if shown.iter().any(|e| e.node.is_none() && e.hp_delta < 0)
             && !active.contains(&graph.nodes[0].id)
         {
             active.push(graph.nodes[0].id);
         }
         // Light consumed status roots ONLY if the status is still live (not spent).
-        for ev in beat.waves.iter().flatten() {
+        for ev in shown {
             for c in &ev.consumed {
                 if let Some(root) = status_root_by_id(prev, beat, c.status)
                     && !spent.contains(&root)
@@ -180,10 +181,7 @@ fn build_beat_view(s: &Session) -> BeatView {
             }
         }
         let armed = armed_nodes(&statuses);
-        let arrows = beat
-            .waves
-            .last()
-            .map_or_else(Vec::new, |w| wave_arrows(w, &s.f));
+        let arrows = wave_arrows(shown, &s.f);
         let (numbers, blocked) = combat_readouts(beat.waves.iter().flatten(), &s.f);
         return BeatView {
             wave_index,
@@ -192,6 +190,7 @@ fn build_beat_view(s: &Session) -> BeatView {
             statuses,
             spent_statuses,
             active,
+            causes,
             armed,
             spent,
             arrows,
@@ -249,6 +248,7 @@ fn build_beat_view(s: &Session) -> BeatView {
         statuses,
         spent_statuses,
         active,
+        causes: Vec::new(),
         armed,
         spent,
         arrows,
@@ -276,11 +276,17 @@ pub fn probe_snapshot(s: &Session) -> serde_json::Value {
     })
 }
 
-fn status_root_by_id(
-    prev: Option<&Beat>,
-    cur: &Beat,
-    sid: arena_core::constellation::StatusId,
-) -> Option<NodeId> {
+/// Statuses spent in this beat by the direct cause of an event in `shown`.
+fn causing_statuses(beat: &Beat, shown: &[Event]) -> Vec<StatusId> {
+    beat.waves
+        .iter()
+        .flatten()
+        .filter(|cause| shown.iter().any(|e| e.cause == Some(cause.id)))
+        .flat_map(|cause| cause.consumed.iter().map(|c| c.status))
+        .collect()
+}
+
+fn status_root_by_id(prev: Option<&Beat>, cur: &Beat, sid: StatusId) -> Option<NodeId> {
     prev.and_then(|b| b.statuses.iter().find(|s| s.id == sid))
         .or_else(|| cur.statuses.iter().find(|s| s.id == sid))
         .map(|s| s.root)
@@ -643,11 +649,12 @@ fn paint_field(
             let selected = s.focus == Some(status.id);
             let caption = format!("{} {}", rules::display_name(&node.key), status.charges);
             let cap_col = theme::key_color(&node.key);
-            let frag_active: &[NodeId] = if view.active.contains(&status.root) {
-                &view.active
-            } else {
-                &[]
-            };
+            let frag_active: &[NodeId] =
+                if view.active.contains(&status.root) || view.causes.contains(&status.id) {
+                    &view.active
+                } else {
+                    &[]
+                };
             paint_fragment_box(
                 ui,
                 probe,
@@ -1234,7 +1241,7 @@ fn inspected_target(s: &Session, view: &BeatView) -> Inspected {
             first.amount = st.charges;
         }
         let is_firing = view.active.contains(&st.root);
-        let frag_active = if is_firing {
+        let frag_active = if is_firing || view.causes.contains(&st.id) {
             view.active.clone()
         } else {
             Vec::new()
@@ -1557,6 +1564,16 @@ mod tests {
         assert_eq!(paused_w0.statuses, playing_w0.statuses);
         assert_eq!(paused_w0.active, playing_w0.active);
         assert_eq!(paused_w0.narration, playing_w0.narration);
+
+        // Each wave fills only what fires in it. Shield returns to live while its branches fire.
+        assert_eq!(paused_w0.active, vec![NodeId(1)]);
+        s.elapsed = WAVE0_SECONDS;
+        let block_w1 = build_beat_view(&s);
+        assert_eq!(block_w1.active, vec![NodeId(3), NodeId(4)]);
+        assert_eq!(block_w1.causes, vec![StatusId(11)]);
+        assert!(block_w1.armed.contains(&NodeId(1)));
+        s.select_beat(1);
+        assert_eq!(build_beat_view(&s).active, vec![NodeId(2)]);
 
         // Beat 3 (Hit): Expose (status 13, root 4) is derived as spent, NOT active,
         // while Missile (node 5) is active and Shield 1 + Thorns 1 remain armed.

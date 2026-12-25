@@ -458,6 +458,7 @@ async function runPauseWaveProof(origin) {
     await h.press('pause'); // Freeze mid-Grant wave 0
     const grantSnap0 = (await h.state()).battle_view;
     assert.equal(grantSnap0.wave_index, 0, 'Pause kept Grant in wave 0');
+    assert.deepEqual(grantSnap0.active, [1], 'Grant wave 0 fires Shield only');
     assert.ok(
       !grantSnap0.narration.includes('Thorns'),
       `Grant wave 0 narration must not mention Thorns yet: "${grantSnap0.narration}"`,
@@ -483,6 +484,7 @@ async function runPauseWaveProof(origin) {
       10000,
     );
     const grantSettled = (await h.state()).battle_view;
+    assert.deepEqual(grantSettled.active, [2], 'Grant wave 1 fires Thorns only');
     assert.ok(grantSettled.narration.includes('Thorns 1'), 'Grant wave 1 mentions Thorns 1');
 
     // Continue into Block wave 0 -> Pause -> verify identical -> Resume -> Block wave 1
@@ -495,6 +497,7 @@ async function runPauseWaveProof(origin) {
     await h.press('pause'); // Freeze mid-Block wave 0
     const blockSnap0 = (await h.state()).battle_view;
     assert.equal(blockSnap0.wave_index, 0, 'Pause kept Block in wave 0');
+    assert.deepEqual(blockSnap0.active, [1], 'Block wave 0 fires Shield only');
     assert.ok(
       !blockSnap0.narration.includes('Heal') && !blockSnap0.narration.includes('Expose'),
       `Block wave 0 narration must not mention Heal/Expose yet: "${blockSnap0.narration}"`,
@@ -518,6 +521,11 @@ async function runPauseWaveProof(origin) {
       10000,
     );
     const blockSettled = (await h.state()).battle_view;
+    assert.deepEqual(blockSettled.active, [3, 4], 'Block wave 1 fires Heal and Expose, not Shield');
+    assert.ok(
+      (await h.state()).graphs.some((g) => g.nodes === 4 && JSON.stringify(g.filled_nodes) === '[3,4]'),
+      'The Shield that blocked fills Heal and Expose in its own graph',
+    );
     assert.ok(
       blockSettled.narration.includes('Heal') && blockSettled.narration.includes('Expose'),
       'Block wave 1 mentions Heal and Expose',
@@ -1045,7 +1053,6 @@ async function walk(origin, cfg) {
     await h.shot('placed');
 
     if (!phone) {
-      assert.equal(await h.contains('read-build'), false, 'Desktop Fusion omits Read button');
       const placedTexts = (await h.state()).text_rects.map((r) => r[0]).join('\n');
       assert.ok(
         placedTexts.includes('All five placed. Tap a circle to inspect or return, or Fuse.'),
@@ -1056,11 +1063,20 @@ async function walk(origin, cfg) {
           placedTexts.includes('Missile 2 at the exposed unit'),
         'Desktop Fusion shows live read.rs text in message panel',
       );
-    } else if (fullSuite) {
-      await h.press('read-build');
-      await h.check('fusion-read');
-      await h.press('close-read');
     }
+    // Read states the rules a player needs before the fight, at every size.
+    await h.press('read-build');
+    await h.check('fusion-read');
+    const readText = (await h.state()).text_rects.map((r) => r[0]).join(' ').replace(/\s+/g, ' ');
+    for (const rule of [
+      'Doubles the next hit, then leaves.',
+      'only when the bearer loses HP.',
+      'block branches fire again while charges remain.',
+    ]) {
+      assert.ok(readText.includes(rule), `${device}/fusion-read is missing the rule "${rule}" in: ${readText}`);
+    }
+    await h.shot('read');
+    await h.press('close-read');
 
     await h.press('confirm');
     await h.ready('Ready');

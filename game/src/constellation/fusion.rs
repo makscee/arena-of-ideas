@@ -997,7 +997,7 @@ fn paint_fusion_parts(
     );
 
     // 9. Action bar + primary Confirm button
-    paint_action_bars(ui, s, probe, act_r, conf_r, &stock, wide);
+    paint_action_bars(ui, s, probe, act_r, conf_r, &stock);
 
     // 10. Handle drag release and paint drag ghost (snapped to chosen pill when targeted).
     let _ = blocked_slots;
@@ -1650,11 +1650,9 @@ fn paint_action_bars(
     act_r: Rect,
     conf_r: Rect,
     stock: &[&str],
-    wide: bool,
 ) {
     let gap = 6.0;
-    let count = if wide { 3 } else { 4 };
-    let bw = (act_r.width() - gap * (count - 1) as f32) / count as f32;
+    let bw = (act_r.width() - gap * 3.0) / 4.0;
     let btn = |i: usize| {
         Rect::from_min_size(
             pos2(act_r.left() + i as f32 * (bw + gap), act_r.top()),
@@ -1705,18 +1703,16 @@ fn paint_action_bars(
         *s.run.current_draft_mut() = Draft::empty(&trigger);
         s.clear_fusion_ephemeral();
     }
-    if !wide
-        && theme::button(
-            ui,
-            probe,
-            btn(3),
-            "read-build",
-            "Read",
-            theme::TEXT,
-            true,
-            false,
-        )
-    {
+    if theme::button(
+        ui,
+        probe,
+        btn(3),
+        "read-build",
+        "Read",
+        theme::TEXT,
+        true,
+        false,
+    ) {
         s.read_open = true;
     }
 
