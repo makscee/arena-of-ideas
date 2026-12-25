@@ -1256,6 +1256,16 @@ Two separate hits for 1 each give two ↓ reactions on that ally and one
 reaction on each branch. The first point absorbed can trigger both
 branches while the Shield is still intact.
 
+**← Source chosen by Maks** ([games#168](https://github.com/makscee/games/issues/168)).
+Where a node offers ←, follow the unit that caused that event. This keeps
+the connection meaningful when the formation changes. A summon points
+back to the summoner and a successful revival points back to the rescuer.
+
+**Worked example.** Fighter, Archer and Priest stand in that order. Fighter
+dies. Priest has Ally Death ↓ Revive ← Shield. When Fighter returns to the
+front, Shield goes to Priest, who cast Revive. Archer’s position behind
+Fighter has no bearing on the spell.
+
 **Open.** The other directions across the library, repeat
 limits and adoption of the graph in combat remain open. The live Ability
 Chains rules above still govern play.
