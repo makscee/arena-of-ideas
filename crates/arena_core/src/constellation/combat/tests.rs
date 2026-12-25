@@ -1705,3 +1705,57 @@ fn sexton_can_answer_a_fresh_strike_after_a_return() {
         },
     );
 }
+
+fn complete_and_reload(input: Battle) -> Report {
+    let report = complete_both(input);
+    let saved = serde_json::to_vec(&report).unwrap();
+    assert_eq!(serde_json::from_slice::<Report>(&saved).unwrap(), report);
+    report
+}
+
+fn guardian_vs_protector(treant_hp: u16) -> Battle {
+    Battle {
+        seed: 9015,
+        ..battle([
+            vec![
+                unit(2, 3, 3, "join R0bone:2"),
+                unit(3, 3, 3, "shatter L0shot:3"),
+                unit(1, 2, 3, &format!("slain U0shield:4 D0summon:{treant_hp}")),
+            ],
+            vec![
+                unit(101, 3, 3, "arrive R0bomb:4"),
+                unit(102, 1, 4, "hurt U0thorn"),
+                unit(100, 2, 3, "wound R0summon:4 U0shield"),
+            ],
+        ])
+    }
+}
+
+#[test]
+fn fatigue_seed_9015_guardian_planter_vs_protector() {
+    complete_and_reload(guardian_vs_protector(1));
+}
+
+#[test]
+fn fatigue_seed_9015_guardian_spore_vs_protector() {
+    complete_and_reload(guardian_vs_protector(2));
+}
+
+fn guardian_vs_deceptor(graph: &str) -> Battle {
+    battle([
+        vec![unit(1, 2, 3, graph)],
+        vec![unit(200, 1, 4, "strike R0betray")],
+    ])
+}
+
+#[test]
+fn fatigue_seed_177_guardian_planter_victim() {
+    complete_and_reload(guardian_vs_deceptor("slain D0summon U0shield:4 D1revive:3"));
+}
+
+#[test]
+fn fatigue_seed_177_guardian_planter_without_revive() {
+    let r = complete_and_reload(guardian_vs_deceptor("slain U0shield:4 D0summon"));
+    assert_eq!(r.winner, None);
+    assert_eq!(r.frames.last().unwrap().turn, 27);
+}
