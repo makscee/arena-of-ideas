@@ -1447,3 +1447,27 @@ After Strike is gone.
 when switching triggers, how to return an entire branch and how to
 signal placements that leave no room for a remaining ability. The live
 Ability Chains build still uses its existing fusion rules.
+
+### Reading constellations · 2026-12-25
+
+**Maks’s direction for the study** ([games#176](https://github.com/makscee/games/issues/176)).
+Name open outputs directly on their + signs. Players should be able
+to see where an ability would go without hovering over each destination.
+Show the inventory preview at the hovered circle itself. Support dragging
+a circle to an output. Keep editor polish secondary to testing whether
+players can read the finished build at battle size.
+
+List statuses under the unit carrying them. Each shows the part of its
+constellation that can still fire. Test this alongside the complete
+constellation so the player can recognize the same branch in both places.
+
+**Worked example.** Ally Hurt grants Shield 2 to the wounded ally. Shield
+has ↑ Thorns, ↓ Heal and → Expose ↑ Missile. Thorns fires on grant and
+becomes a separate status under the ally. The Shield there still shows
+↓ Heal and → Expose ↑ Missile. A hit for 1 leaves Shield 1 with both
+responses available again. The ally lost no HP to that hit, so Thorns
+does not retaliate. The support unit keeps its complete build.
+
+**Open.** How much can fit under a unit, how to expand dense branches
+and how to distinguish several applications. The study sets no new
+limits on graph width or status count.
