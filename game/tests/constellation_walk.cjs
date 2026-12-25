@@ -25,6 +25,11 @@ function checkGeometry(snap, context) {
   const tol = 1.5;
   const texts = snap.text_rects || [];
   const circles = snap.node_circles || [];
+  const rects = snap.control_rects || [];
+  const selectedKey = snap.selected_node || null;
+  const hasExplicitRing = selectedKey
+    ? circles.some(([k]) => k === `${selectedKey}-ring`)
+    : false;
   for (const row of texts) {
     const [text, x0, y0, x1, y1, px0, py0, px1, py1] = row;
     assert.ok(
@@ -42,12 +47,28 @@ function checkGeometry(snap, context) {
       );
     }
     for (const [key, cx, cy, r] of circles) {
+      const effR = !hasExplicitRing && selectedKey && key === selectedKey ? r + 4.0 : r;
       const nx = Math.max(x0, Math.min(cx, x1));
       const ny = Math.max(y0, Math.min(cy, y1));
       const dist = Math.hypot(cx - nx, cy - ny);
       assert.ok(
-        dist >= r - 1.0,
-        `Text overlaps circle "${key}" in ${context}: "${text}" [${x0.toFixed(1)},${y0.toFixed(1)},${x1.toFixed(1)},${y1.toFixed(1)}] vs (${cx.toFixed(1)},${cy.toFixed(1)},r=${r.toFixed(1)}) dist=${dist.toFixed(1)}`,
+        dist >= effR - 1.0,
+        `Text overlaps circle "${key}" in ${context}: "${text}" [${x0.toFixed(1)},${y0.toFixed(1)},${x1.toFixed(1)},${y1.toFixed(1)}] vs (${cx.toFixed(1)},${cy.toFixed(1)},r=${effR.toFixed(1)}) dist=${dist.toFixed(1)}`,
+      );
+    }
+    for (const [cid, cx0, cy0, cx1, cy1] of rects) {
+      const ownsText =
+        px0 !== undefined &&
+        Math.abs(px0 - cx0) <= 2.5 &&
+        Math.abs(py0 - cy0) <= 2.5 &&
+        Math.abs(px1 - cx1) <= 2.5 &&
+        Math.abs(py1 - cy1) <= 2.5;
+      if (ownsText) continue;
+      const overlap =
+        x0 < cx1 - 0.5 && cx0 < x1 - 0.5 && y0 < cy1 - 0.5 && cy0 < y1 - 0.5;
+      assert.ok(
+        !overlap,
+        `Text overlaps foreign control "${cid}" in ${context}: "${text}" [${x0.toFixed(1)},${y0.toFixed(1)},${x1.toFixed(1)},${y1.toFixed(1)}] vs [${cx0.toFixed(1)},${cy0.toFixed(1)},${cx1.toFixed(1)},${cy1.toFixed(1)}]`,
       );
     }
   }
@@ -63,7 +84,6 @@ function checkGeometry(snap, context) {
       );
     }
   }
-  const rects = snap.control_rects || [];
   for (let i = 0; i < rects.length; i++) {
     const [aId, ax0, ay0, ax1, ay1] = rects[i];
     for (let j = i + 1; j < rects.length; j++) {
@@ -80,38 +100,191 @@ function checkGeometry(snap, context) {
 
 async function createHelpers(page, origin, device, phone) {
   const state = () => page.evaluate(() => window.arenaReview);
-  const settle = () =>
-    page.evaluate(
-      () =>
-        new Promise((resolve) => {
-          let count = 4;
-          const frame = () => (--count ? requestAnimationFrame(frame) : resolve());
-          requestAnimationFrame(frame);
-        }),
+  let lastAction = 'init';
+  const maxInputWait = { step: 'none', ms: 0 };
+  const recordWait = (step, startMs) => {
+    const ms = Date.now() - startMs;
+    if (
+      !step.startsWith('ready:') &&
+      !step.includes('replay playback reached final beat') &&
+      ms > maxInputWait.ms
+    ) {
+      maxInputWait.step = step;
+      maxInputWait.ms = ms;
+    }
+  };
+
+  const waitNextAppFrame = async (afterFrame, label, timeout = 10000) => {
+    const t0 = Date.now();
+    try {
+      await page.waitForFunction(
+        (f) => (window.arenaReview?.app_frames ?? 0) > f,
+        afterFrame,
+        { timeout },
+      );
+      recordWait(`frame:${label}`, t0);
+    } catch {
+      const cur = await state();
+      throw new Error(
+        `input never reached the app (no follow-up frame): ${label} on ${device} (prev=${lastAction}, pointer_releases=${cur?.pointer_releases}, key_presses=${cur?.key_presses}, app_frames before=${afterFrame} after=${cur?.app_frames})`,
+      );
+    }
+  };
+
+  const waitPointerRelease = async (id, beforeRel, beforeFrames, timeout = 10000) => {
+    const t0 = Date.now();
+    try {
+      await page.waitForFunction(
+        (rel) => (window.arenaReview?.pointer_releases ?? 0) > rel,
+        beforeRel,
+        { timeout },
+      );
+      recordWait(`release:${id}`, t0);
+    } catch {
+      const cur = await state();
+      throw new Error(
+        `input never reached the app: ${id} on ${device} (prev=${lastAction}, pointer_releases before=${beforeRel} after=${cur?.pointer_releases}, app_frames before=${beforeFrames} after=${cur?.app_frames})`,
+      );
+    }
+    const seenFrame = (await state()).app_frames ?? 0;
+    await waitNextAppFrame(seenFrame, id, timeout);
+  };
+
+  const waitKeyProcessed = async (key, contextId, beforeKeys, beforeFrames, timeout = 10000) => {
+    const t0 = Date.now();
+    try {
+      await page.waitForFunction(
+        (k) => (window.arenaReview?.key_presses ?? 0) > k,
+        beforeKeys,
+        { timeout },
+      );
+      recordWait(`key:${key}:${contextId}`, t0);
+    } catch {
+      const cur = await state();
+      throw new Error(
+        `input never reached the app: key ${key} (${contextId}) on ${device} (prev=${lastAction}, key_presses before=${beforeKeys} after=${cur?.key_presses}, app_frames before=${beforeFrames} after=${cur?.app_frames})`,
+      );
+    }
+    const seenFrame = (await state()).app_frames ?? 0;
+    await waitNextAppFrame(seenFrame, `key ${key} (${contextId})`, timeout);
+  };
+
+  const waitState = async (fn, arg, desc, timeout = 5000) => {
+    const t0 = Date.now();
+    try {
+      await page.waitForFunction(fn, arg, { timeout });
+      recordWait(`state:${desc}`, t0);
+    } catch {
+      const cur = await state();
+      throw new Error(
+        `action did not take effect after input reached the app: ${desc} on ${device} (prev=${lastAction}, pointer_releases=${cur?.pointer_releases}, key_presses=${cur?.key_presses}, app_frames=${cur?.app_frames}, screen=${cur?.state?.screen}, bought=${cur?.state?.bought}, amount=${cur?.graph?.nodes?.[2]?.amount}, ally=${cur?.state?.ally}, placed=${JSON.stringify(cur?.placed)}, picked=${JSON.stringify(cur?.picked)})`,
+      );
+    }
+  };
+
+  const waitDraft = async (expectedAlly, expectedPlaced, desc) => {
+    const target = expectedPlaced.slice().sort();
+    await waitState(
+      ([ally, exp]) => {
+        const s = window.arenaReview;
+        if (!s || s.state?.ally !== ally || !Array.isArray(s.placed)) return false;
+        const cur = s.placed.slice().sort();
+        return cur.length === exp.length && cur.every((v, i) => v === exp[i]);
+      },
+      [expectedAlly, target],
+      desc,
     );
+    const snap = await state();
+    assert.equal(snap.state.ally, expectedAlly, desc);
+    assert.deepEqual(snap.placed.slice().sort(), target, desc);
+  };
+
+  const waitPlaced = async (expectedPlaced, desc) => {
+    const target = expectedPlaced.slice().sort();
+    await waitState(
+      (exp) => {
+        const s = window.arenaReview;
+        if (!s || !Array.isArray(s.placed)) return false;
+        const cur = s.placed.slice().sort();
+        return cur.length === exp.length && cur.every((v, i) => v === exp[i]);
+      },
+      target,
+      desc,
+    );
+    assert.deepEqual((await state()).placed.slice().sort(), target, desc);
+  };
+
+  const waitPicked = async (expectedKey, desc) => {
+    await waitState(
+      (k) => window.arenaReview?.picked === k,
+      expectedKey,
+      desc,
+    );
+    assert.equal((await state()).picked, expectedKey, desc);
+  };
+
+  const waitSelected = async (expectedKey, desc) => {
+    await waitState(
+      (k) => window.arenaReview?.selected_node === k,
+      expectedKey,
+      desc,
+    );
+    assert.equal((await state()).selected_node, expectedKey, desc);
+  };
+
   const ready = async (screen) => {
+    const t0 = Date.now();
     await page.waitForFunction(
-      (s) => window.arenaReview?.state.screen === s,
+      (s) => window.arenaReview?.state.screen === s && (window.arenaReview?.app_frames ?? 0) > 0,
       screen,
       { timeout: 25000 },
     );
-    await settle();
+    recordWait(`ready:${screen}`, t0);
+    const curFrame = (await state()).app_frames ?? 0;
+    await waitNextAppFrame(curFrame, `ready(${screen})`);
   };
+
   async function open(scene, screen) {
+    lastAction = `open(${scene})`;
     await page.goto(origin + '/' + scene + '.html');
     await ready(screen);
   }
-  async function at(id) {
+  async function at(id, timeout = 5000) {
+    const t0 = Date.now();
+    try {
+      await page.waitForFunction(
+        (target) => window.arenaReview?.controls?.some(([name]) => name === target),
+        id,
+        { timeout },
+      );
+      recordWait(`at:${id}`, t0);
+    } catch {
+      const cur = await state();
+      throw new Error(
+        `Missing ${id} on ${device} after prev=${lastAction} (pointer_releases=${cur?.pointer_releases}, key_presses=${cur?.key_presses}, app_frames=${cur?.app_frames}, screen=${cur?.state?.screen}, placed=${JSON.stringify(cur?.placed)}, picked=${JSON.stringify(cur?.picked)}, controls=${JSON.stringify((cur?.controls || []).map((c) => c[0]))})`,
+      );
+    }
     const { controls } = await state();
     const found = controls.find(([name]) => name === id);
-    assert.ok(found, `Missing ${id} on ${device} in ${JSON.stringify(controls.map((c) => c[0]))}`);
     return found.slice(1);
   }
   async function press(id) {
     const [x, y] = await at(id);
+    const before = await state();
+    const beforeRel = before?.pointer_releases ?? 0;
+    const beforeFrames = before?.app_frames ?? 0;
+    lastAction = `press(${id})`;
     if (phone) await page.touchscreen.tap(x, y);
     else await page.mouse.click(x, y, { delay: 60 });
-    await settle();
+    await waitPointerRelease(id, beforeRel, beforeFrames);
+  }
+  async function pressKey(key, contextId) {
+    const before = await state();
+    const beforeKeys = before?.key_presses ?? 0;
+    const beforeFrames = before?.app_frames ?? 0;
+    lastAction = `key(${key}:${contextId})`;
+    await page.keyboard.press(key);
+    await waitKeyProcessed(key, contextId, beforeKeys, beforeFrames);
   }
   async function shot(key) {
     if (shots) await page.screenshot({ path: path.join(shots, `${device}-${key}.png`) });
@@ -120,7 +293,26 @@ async function createHelpers(page, origin, device, phone) {
     checkGeometry(await state(), `${device}/${label}`);
   }
   const contains = async (id) => (await state()).controls.some(([name]) => name === id);
-  return { state, settle, ready, open, at, press, shot, check, contains };
+  const longestWait = () => `${maxInputWait.step}=${maxInputWait.ms}ms`;
+  return {
+    state,
+    waitNextAppFrame,
+    waitPointerRelease,
+    waitState,
+    waitDraft,
+    waitPlaced,
+    waitPicked,
+    waitSelected,
+    ready,
+    open,
+    at,
+    press,
+    pressKey,
+    shot,
+    check,
+    contains,
+    longestWait,
+  };
 }
 
 async function runKeyboardFusion(origin) {
@@ -132,18 +324,17 @@ async function runKeyboardFusion(origin) {
   try {
     await h.open('fusion', 'Fusion');
     // Focus the canvas purely via DOM .focus() (no mouse/touch clicks!)
+    const f0 = (await h.state()).app_frames ?? 0;
     await page.evaluate(() => document.querySelector('#arena').focus());
-    await h.settle();
+    await h.waitNextAppFrame(f0, 'canvas-focus');
 
     const focusAndEnter = async (targetId) => {
       for (let k = 0; k < 50; k++) {
         if ((await h.state()).focused === targetId) {
-          await page.keyboard.press('Enter');
-          await h.settle();
+          await h.pressKey('Enter', targetId);
           return;
         }
-        await page.keyboard.press('Tab');
-        await h.settle();
+        await h.pressKey('Tab', `seek-${targetId}`);
       }
       const snap = await h.state();
       throw new Error(
@@ -152,31 +343,30 @@ async function runKeyboardFusion(origin) {
     };
 
     await focusAndEnter('wound');
-    assert.equal((await h.state()).state.ally, true, 'kbd switched to Ally Hurt');
+    await h.waitDraft(true, ['heal', 'shield', 'thorn'], 'kbd switched to Ally Hurt');
 
     // Test Escape clears selection via keyboard
     await focusAndEnter('item-expose');
-    assert.equal((await h.state()).picked, 'expose', 'kbd selected Expose');
-    await page.keyboard.press('Escape');
-    await h.settle();
-    assert.equal((await h.state()).picked, null, 'Escape cleared Expose selection');
+    await h.waitPicked('expose', 'kbd selected Expose');
+    await h.pressKey('Escape', 'clear-selection');
+    await h.waitPicked(null, 'Escape cleared Expose selection');
 
     // Re-focus canvas cleanly and complete the full guided fusion via keyboard only
     await focusAndEnter('item-expose');
-    assert.equal((await h.state()).picked, 'expose');
+    await h.waitPicked('expose', 'kbd re-selected Expose');
     await focusAndEnter('slot-shield-R');
-    assert.ok((await h.state()).placed.includes('expose'), 'kbd placed Expose on Shield R');
+    await h.waitPlaced(['expose', 'heal', 'shield', 'thorn'], 'kbd placed Expose on Shield R');
 
     await focusAndEnter('item-shot');
-    assert.equal((await h.state()).picked, 'shot');
+    await h.waitPicked('shot', 'kbd selected Missile');
     await focusAndEnter('slot-expose-U');
-    assert.ok((await h.state()).placed.includes('shot'), 'kbd placed Missile on Expose U');
+    await h.waitPlaced(['expose', 'heal', 'shield', 'shot', 'thorn'], 'kbd placed Missile on Expose U');
 
     await focusAndEnter('confirm');
     await h.ready('Ready');
     assert.deepEqual((await h.state()).graph, fixture.build, 'kbd fusion produced exact guided build');
     assert.deepEqual(errors, []);
-    console.log('keyboard-only fusion (Tab/Enter/Escape) OK');
+    console.log(`keyboard-only fusion (Tab/Enter/Escape) OK [longestWait ${h.longestWait()}]`);
   } finally {
     await page.close();
     await browser.close();
@@ -212,6 +402,13 @@ async function walk(origin, cfg) {
       assert.equal(vh, size.height, `Expected viewport height ${size.height} on ${device}, got ${vh}`);
     }
     await h.check('scale');
+    const scaleTexts = (await h.state()).text_rects.map((r) => r[0]);
+    for (const expectedLbl of ['Shield 2', 'Thorns 1', 'Heal 1', 'Expose 1', 'Missile 2']) {
+      assert.ok(
+        scaleTexts.includes(expectedLbl),
+        `${device}/scale should show full-size node label "${expectedLbl}"`,
+      );
+    }
     await h.shot('scale');
     await h.press('words');
     await h.press('colour');
@@ -251,9 +448,25 @@ async function walk(origin, cfg) {
     assert.equal(await h.contains('fuse'), false);
     assert.equal((await h.state()).graph.nodes[2].amount, 1);
     await h.check('shop');
+    const shopTexts = (await h.state()).text_rects.map((r) => r[0]);
+    for (const expectedCap of ['opponent', 'on apply', 'hurt ally', 'on grant', 'on block']) {
+      assert.ok(
+        shopTexts.includes(expectedCap),
+        `${device}/shop should render edge caption "${expectedCap}", got: ${JSON.stringify(shopTexts)}`,
+      );
+    }
     await h.shot('shop');
     await h.press('buy');
+    await h.waitState(
+      () =>
+        window.arenaReview?.state.bought === true &&
+        window.arenaReview?.graph?.nodes?.[2]?.amount === 2 &&
+        window.arenaReview?.controls?.some(([name]) => name === 'fuse'),
+      null,
+      'buy purchase state (bought=true, amount=2, fuse available)',
+    );
     assert.equal((await h.state()).graph.nodes[2].amount, 2);
+    assert.equal(await h.contains('fuse'), true, 'fuse button available after buy');
     await h.check('shop-bought');
     await h.press('fuse');
     await h.ready('Fusion');
@@ -262,26 +475,39 @@ async function walk(origin, cfg) {
 
     // 5. Switch triggers mid-edit and back preserves BOTH drafts (+ undo covers switch)
     await h.press('item-heal');
+    await h.waitPicked('heal', 'picked Heal on After Strike');
     await h.press('slot-strike-U');
-    assert.ok((await h.state()).placed.includes('heal'), 'Heal placed on After Strike');
+    await h.waitPlaced(['expose', 'heal', 'shot'], 'Heal placed on After Strike');
     await h.press('wound');
-    assert.equal((await h.state()).state.ally, true);
-    assert.deepEqual((await h.state()).placed.slice().sort(), ['heal', 'shield', 'thorn']);
+    await h.waitDraft(true, ['heal', 'shield', 'thorn'], 'switched to Ally Hurt');
     await h.press('strike');
-    assert.ok((await h.state()).placed.includes('heal'), 'After Strike draft preserved after switch');
+    await h.waitDraft(false, ['expose', 'heal', 'shot'], 'After Strike draft preserved after switch');
 
     // 6. Dead-end refusal on After Strike (keeps selection & explains why)
     if (fullSuite) {
       await h.press('clear');
+      await h.waitPlaced([], 'clear After Strike draft');
       await h.press('item-expose');
+      await h.waitPicked('expose', 'pick Expose for dead-end test');
       await h.press('slot-strike-R');
+      await h.waitPlaced(['expose'], 'place Expose on strike R');
       await h.press('item-heal');
+      await h.waitPicked('heal', 'pick Heal for dead-end test');
       await h.press('slot-expose-U');
+      await h.waitPlaced(['expose', 'heal'], 'place Heal on expose U');
       await h.press('item-shot');
+      await h.waitPicked('shot', 'pick Missile for dead-end test');
       await h.press('slot-expose-D');
+      await h.waitPlaced(['expose', 'heal', 'shot'], 'place Missile on expose D');
       // Now placing Thorns on strike U leaves 0 outputs while Shield is still unplaced -> dead end!
       await h.press('item-thorn');
+      await h.waitPicked('thorn', 'pick Thorns for dead-end test');
       await h.press('slot-strike-U');
+      await h.waitState(
+        () => window.arenaReview?.picked === 'thorn' && window.arenaReview?.message?.includes('Shield'),
+        null,
+        'dead-end refusal message naming Shield',
+      );
       const deadSnap = await h.state();
       assert.equal(deadSnap.picked, 'thorn', 'dead-end refusal keeps selection');
       assert.ok(
@@ -294,24 +520,32 @@ async function walk(origin, cfg) {
 
     // Switch to Ally Hurt (preserved intact!)
     await h.press('wound');
-    assert.equal((await h.state()).state.ally, true);
+    await h.waitDraft(true, ['heal', 'shield', 'thorn'], 'switched back to Ally Hurt');
     await h.check('fusion-wound');
 
-    // Inspect placed Shield & pick Expose (verifies defects #1 and #3 on all sizes)
+    // Inspect placed Shield at 3 of 5, then hold Expose & Missile, and test Missile placed on Self
     await h.press('node-shield');
-    assert.equal((await h.state()).selected_node, 'shield');
+    await h.waitSelected('shield', 'tapped Shield at 3 of 5');
     assert.ok(await h.contains('return'), 'Return button visible when Shield selected');
     await h.check('fusion-tap-shield');
     if (phone) await h.shot('tap-shield');
 
     await h.press('item-expose');
-    assert.equal((await h.state()).picked, 'expose');
-    await h.check('fusion-pick-expose');
-    if (phone) await h.shot('pick-expose');
+    await h.waitPicked('expose', 'picked Expose at 3 of 5');
+    await h.check('fusion-3of5-hold-expose');
+    await h.shot('pick-expose');
 
-    // 7. Invalid tap/drop keeps selection and explains
+    // 7. Hold Missile at 3 of 5, test invalid drop on occupied node, then place Missile on Self
     await h.press('item-shot');
+    await h.waitPicked('shot', 'picked Missile at 3 of 5');
+    await h.check('fusion-3of5-hold-shot');
+
     await h.press('node-thorn');
+    await h.waitState(
+      () => window.arenaReview?.picked === 'shot' && window.arenaReview?.message?.includes('Thorns'),
+      null,
+      'invalid drop refusal naming Thorns',
+    );
     const invSnap = await h.state();
     assert.equal(invSnap.picked, 'shot', 'invalid drop keeps selection');
     assert.ok(
@@ -320,16 +554,24 @@ async function walk(origin, cfg) {
     );
     await h.check('fusion-invalid-drop');
 
+    // Place Missile on Self (Wound ↑), verify geometry, then Undo back to 3 of 5
+    await h.press('slot-wound-U');
+    await h.waitPlaced(['heal', 'shield', 'shot', 'thorn'], 'Missile placed on Self');
+    await h.check('fusion-shot-on-self');
+    await h.press('undo');
+    await h.waitPlaced(['heal', 'shield', 'thorn'], 'Undo reverted Missile on Self');
+
     // Clear + Undo restores Ally Hurt draft
     await h.press('clear');
-    assert.deepEqual((await h.state()).placed, []);
+    await h.waitPlaced([], 'Clear emptied Ally Hurt draft');
     await h.press('undo');
-    assert.deepEqual((await h.state()).placed.slice().sort(), ['heal', 'shield', 'thorn']);
+    await h.waitPlaced(['heal', 'shield', 'thorn'], 'Undo restored Ally Hurt draft');
     await h.shot('fusion');
 
-    // 8. Place Expose (drag on desktop, tap on phone)
+    // 8. Place Expose on Shield → (4 of 5), check geometry, tap Shield, Return, then Undo back to 4 of 5
     if (phone) {
       await h.press('item-expose');
+      await h.waitPicked('expose', 'picked Expose for Shield R');
       await h.press('slot-shield-R');
     } else {
       const [x, y] = await h.at('item-expose');
@@ -337,11 +579,30 @@ async function walk(origin, cfg) {
       await page.mouse.move(x, y);
       await page.mouse.down();
       await page.mouse.move(u, v, { steps: 14 });
-      await h.settle();
+      await h.waitNextAppFrame((await h.state()).app_frames ?? 0, 'drag-hover-expose');
+      const beforeUp = await h.state();
       await page.mouse.up();
-      await h.settle();
+      await h.waitPointerRelease(
+        'drag-slot-shield-R',
+        beforeUp.pointer_releases ?? 0,
+        beforeUp.app_frames ?? 0,
+      );
     }
+    await h.waitPlaced(['expose', 'heal', 'shield', 'thorn'], 'Expose placed on Shield R (4 of 5)');
     assert.equal(await h.contains('confirm'), false);
+    await h.check('fusion-4of5');
+
+    await h.press('node-shield');
+    await h.waitSelected('shield', 'Shield tapped at 4 of 5');
+    assert.ok(await h.contains('return'), 'Return visible when Shield tapped at 4 of 5');
+    await h.check('fusion-4of5-shield-tapped');
+    await h.shot('4of5-shield');
+
+    await h.press('return');
+    await h.waitPlaced([], 'Return on Shield clears its whole subtree');
+    await h.check('fusion-after-return');
+    await h.press('undo');
+    await h.waitPlaced(['expose', 'heal', 'shield', 'thorn'], 'Undo restored 4 of 5 after Return');
 
     // 9. Drag cancel with Escape (desktop)
     if (!phone && fullSuite) {
@@ -350,18 +611,24 @@ async function walk(origin, cfg) {
       await page.mouse.move(x, y);
       await page.mouse.down();
       await page.mouse.move(u, v, { steps: 10 });
-      await h.settle();
-      await page.keyboard.press('Escape');
-      await h.settle();
+      await h.waitNextAppFrame((await h.state()).app_frames ?? 0, 'drag-hover-shot');
+      await h.pressKey('Escape', 'drag-cancel');
+      const beforeUp = await h.state();
       await page.mouse.up();
-      await h.settle();
-      assert.ok(!(await h.state()).placed.includes('shot'), 'Escape cancelled drag');
+      await h.waitPointerRelease(
+        'drag-cancel-up',
+        beforeUp.pointer_releases ?? 0,
+        beforeUp.app_frames ?? 0,
+      );
+      await h.waitPlaced(['expose', 'heal', 'shield', 'thorn'], 'Escape cancelled drag');
     }
 
     // 10. Different legal build can fuse & see result, but Fight is disabled + edit-again works
     if (fullSuite) {
       await h.press('item-shot');
+      await h.waitPicked('shot', 'picked Missile for alternate build');
       await h.press('slot-expose-D');
+      await h.waitPlaced(['expose', 'heal', 'shield', 'shot', 'thorn'], 'placed Missile on Expose D');
       await h.press('confirm');
       await h.ready('Ready');
       const altSnap = await h.state();
@@ -373,28 +640,38 @@ async function walk(origin, cfg) {
       await h.ready('Fusion');
       // Tap-to-inspect placed circle (does NOT return on first tap!) then press Return
       await h.press('node-shot');
+      await h.waitSelected('shot', 'first tap inspects shot without returning');
       assert.ok((await h.state()).placed.includes('shot'), 'first tap inspects, does not return');
-      assert.equal((await h.state()).selected_node, 'shot');
       assert.ok(await h.contains('return'), 'Return button visible when placed node selected');
       await h.press('return');
-      assert.ok(!(await h.state()).placed.includes('shot'), 'Return button returned shot');
+      await h.waitPlaced(['expose', 'heal', 'shield', 'thorn'], 'Return button returned shot');
     }
 
     // 11. Place Missile on Expose ↑ -> tap-to-inspect & Return -> re-place -> Read build -> Confirm
     await h.press('item-shot');
+    await h.waitPicked('shot', 'picked Missile for Expose U');
     await h.press('slot-expose-U');
+    await h.waitPlaced(['expose', 'heal', 'shield', 'shot', 'thorn'], 'placed Missile on Expose U');
     await h.press('node-shot');
+    await h.waitSelected('shot', 'tap inspects shot without returning');
     assert.ok((await h.state()).placed.includes('shot'), 'tap inspects without returning');
     await h.press('return');
+    await h.waitPlaced(['expose', 'heal', 'shield', 'thorn'], 'returned shot before re-place');
     assert.equal(await h.contains('confirm'), false);
     await h.press('item-shot');
+    await h.waitPicked('shot', 're-picked Missile');
     await h.press('slot-expose-U');
+    await h.waitPlaced(['expose', 'heal', 'shield', 'shot', 'thorn'], 're-placed Missile on Expose U');
     await h.check('fusion-placed');
     await h.shot('placed');
 
     if (!phone) {
       assert.equal(await h.contains('read-build'), false, 'Desktop Fusion omits Read button');
       const placedTexts = (await h.state()).text_rects.map((r) => r[0]).join('\n');
+      assert.ok(
+        placedTexts.includes('All five placed. Tap a circle to inspect or return, or Fuse.'),
+        'Desktop Fusion shows All five placed message once complete',
+      );
       assert.ok(
         placedTexts.includes('When another ally loses HP') &&
           placedTexts.includes('Missile 2 at the exposed unit'),
@@ -414,15 +691,14 @@ async function walk(origin, cfg) {
     await h.shot('ready');
 
     // 12. Battle: Wound -> Grant -> Block -> inspect Shield & Thorns -> Impact -> Replay -> Next -> Reload
-    const [fx, fy] = await h.at('fight');
-    if (phone) await page.touchscreen.tap(fx, fy);
-    else await page.mouse.click(fx, fy, { delay: 40 });
-    await page.waitForFunction(
+    await h.press('fight');
+    await h.waitState(
       () =>
         window.arenaReview?.state.screen === 'Battle' &&
         window.arenaReview.controls.some(([id]) => id === 'pause'),
       null,
-      { timeout: 25000 },
+      'battle start with pause control',
+      25000,
     );
     await h.press('pause');
     assert.equal((await h.state()).playing, false);
@@ -500,10 +776,13 @@ async function walk(origin, cfg) {
     if (fullSuite) {
       await h.press('replay');
       assert.equal((await h.state()).state.beat, 0);
-      await page.waitForFunction(() => window.arenaReview.state.beat === 3, null, {
-        timeout: 30000,
-      });
-      await h.settle();
+      await h.waitState(
+        () => window.arenaReview?.state.beat === 3,
+        null,
+        'replay playback reached final beat 3',
+        30000,
+      );
+      await h.waitNextAppFrame((await h.state()).app_frames ?? 0, 'replay-beat-3');
       assert.deepEqual((await h.state()).replay, result.replay);
     }
 
@@ -516,17 +795,23 @@ async function walk(origin, cfg) {
     await h.shot('reload');
 
     await h.press('stack-next');
+    await h.waitState(
+      () => window.arenaReview?.graph?.nodes?.[5]?.amount === 3,
+      null,
+      'stack-next upgraded Missile to 3',
+    );
     assert.equal((await h.state()).graph.nodes[5].amount, 3);
     assert.deepEqual((await h.state()).replay, result.replay);
     await h.press('replay');
-    await page.waitForFunction(
+    await h.waitState(
       () =>
         window.arenaReview?.state.screen === 'Battle' &&
         window.arenaReview.controls.some(([id]) => id === 'impact'),
       null,
-      { timeout: 25000 },
+      'replay last fight entered Battle with hit control',
+      25000,
     );
-    await h.settle();
+    await h.waitNextAppFrame((await h.state()).app_frames ?? 0, 'replay-last-fight');
     await h.press('impact');
     assert.equal((await h.state()).state.beat, 3);
     assert.deepEqual((await h.state()).replay, result.replay);
@@ -540,7 +825,7 @@ async function walk(origin, cfg) {
     assert.deepEqual(errors, []);
     console.log(
       device,
-      `(${size.width}x${size.height}${dpr2 ? '@2x' : ''}) seed 177: scale -> shop -> fusion -> battle -> replay -> reload -> reset OK`,
+      `(${size.width}x${size.height}${dpr2 ? '@2x' : ''}) seed 177: scale -> shop -> fusion -> battle -> replay -> reload -> reset OK [longestWait ${h.longestWait()}]`,
     );
   } catch (e) {
     await h.shot('failure');

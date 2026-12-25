@@ -33,6 +33,13 @@ pub struct DragState {
     pub is_touch: bool,
 }
 
+#[derive(Resource, Default)]
+pub struct ReviewCounters {
+    pub app_frames: u64,
+    pub pointer_releases: u64,
+    pub key_presses: u64,
+}
+
 #[derive(Resource)]
 pub struct Session {
     pub f: Fixture,
@@ -128,6 +135,7 @@ fn main() {
     let (scenario, save) = (std::env::args().nth(1).unwrap_or_default(), String::new());
     App::new()
         .insert_resource(Session::new(&scenario, &save))
+        .init_resource::<ReviewCounters>()
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
@@ -150,9 +158,42 @@ fn main() {
         .run();
 }
 
-fn draw(mut contexts: EguiContexts, mut session: ResMut<Session>, time: Res<Time>) -> Result {
+fn draw(
+    mut contexts: EguiContexts,
+    mut session: ResMut<Session>,
+    mut counters: ResMut<ReviewCounters>,
+    time: Res<Time>,
+) -> Result {
     let ctx = contexts.ctx_mut()?;
     theme::ensure_fonts(ctx);
+    counters.app_frames += 1;
+    let (saw_release, saw_key) = ctx.input(|i| {
+        let rel = i.pointer.any_released()
+            || i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    bevy_egui::egui::Event::PointerButton { pressed: false, .. }
+                        | bevy_egui::egui::Event::Touch {
+                            phase: bevy_egui::egui::TouchPhase::End,
+                            ..
+                        }
+                )
+            });
+        let key = i
+            .events
+            .iter()
+            .any(|e| matches!(e, bevy_egui::egui::Event::Key { pressed: true, .. }));
+        (rel, key)
+    });
+    if saw_release {
+        counters.pointer_releases += 1;
+    }
+    if saw_key {
+        counters.key_presses += 1;
+    }
+    if saw_release || saw_key {
+        ctx.request_repaint();
+    }
     let s = &mut *session;
     let mut probe = Probe::default();
 
@@ -309,6 +350,9 @@ fn draw(mut contexts: EguiContexts, mut session: ResMut<Session>, time: Res<Time
             .collect();
         let frame = serde_json::json!({
             "state": s.run,
+            "app_frames": counters.app_frames,
+            "pointer_releases": counters.pointer_releases,
+            "key_presses": counters.key_presses,
             "controls": probe.controls,
             "control_rects": probe.control_rects,
             "text_rects": probe.text_rects,
