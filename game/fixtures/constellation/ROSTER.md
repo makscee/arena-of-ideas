@@ -27,10 +27,16 @@ Use the tier sheet for the exact body, role, direction, 2024 identity, adaptatio
 
 ## Changes to try
 
-- In Tier sheet, choose Try beside any name. Each opens a seeded fight with an actual payoff. Contrast its chance of paying off in Results. Backline Hypnotist needs a living summoner to try again, so a good showcase is rare in the random sample. Balista and Gardener now appear alongside their enablers. Gnat appears with spell damage.
-- Test both positions. Syren and Vixen deal less strike damage so their marks can matter. Cursed is easier to kill without trading away the target. Several specialists lost an HP or power. Virus now answers personal injuries, closer to its original role. Run the Virus mirror at 234 and Treant against Bomb at 296. These presets use the current candidates.
+- In Tier sheet, choose Try beside any name. Each opens a seeded fight with an actual payoff. Contrast its chance of paying off in Results. Hypnotist now silences a surviving enemy after non-strike damage. This still needs an ally to supply that damage. Balista and Gardener now appear alongside their enablers. Gnat appears with spell damage.
+- Test both positions. Syren and Vixen deal less strike damage so their marks can matter. Guardian and Injector lose one HP. Wizard gets 2/3 and Detective gets 2/4 so they can justify a reserve slot. Cursed is easier to kill without trading away the target. Several specialists lost an HP or power. Virus now answers personal injuries, closer to its original role. Run the Virus mirror at 234 and Treant against Bomb at 296. These presets use the current candidates.
 - Sexton and Redirector now wait until floor 7. A fragile rescuer can still return multiple allies. Redirector has more HP to survive swapping to the front. Putting Treant on Displaced, Ally Death or Ally Hurt can still feed repeated summons. These are balance risks. Ally Hurt can answer lethal hits even if a healing branch has no living target.
 - Check every Identity decision in Tier sheet. In particular, Spore and Planter no longer grow thorny trees by default. Nurse and Physician use Heal in place of Vitality. Feast marks for later theft. Redirector moves a body instead of erasing an effect.
+
+## Targeting and fusion risks
+
+- Play Pit counts as the killer. When Pit sacrifices its own Treant, Caster shoots its teammate Pit and the opposing Guardian shields Pit. Play Betray turns a Missile. Physician hits Passer under compulsion, so Passer retaliates against Physician. Both use the actual actor, including an ally.
+- In Results, compare the two 10g fusions on each host. Each row keeps the same front body and layout, with Heal or Shield above the trigger. Switch the triple from the support to the host. Compare both against the same random teams, then against a front Passer triple with Digger. That 10g counter uses Hurt → Expose 1 ↑ Missile 3. A surviving wound can earn a hit for 6. The random opponents have no fusions. A high win rate against them alone does not establish a need for a cap.
+- The roster excludes unfused After Strike self-Shield. Fused self-Shield and self-Heal remain legal. Check the counters before deciding if this should change.
 
 ## Virus pacing controls
 
@@ -48,6 +54,7 @@ Results compares three original lineups with only the back Virus changed. Read a
 cargo run --locked -p arena_core --example roster > roster-report.json
 cargo test --locked -p arena_core --lib constellation::roster
 cargo test --locked -p arena_core --example roster
+cargo run --locked -p arena_core --example roster -- sweep
 page=$(./scripts/arena-review roster --tier 2 --case same-effect --no-open)
 node game/tests/roster.cjs "$page" /tmp/roster-shots
 ./scripts/arena-review walk
@@ -58,6 +65,8 @@ At each unlock floor, every 3v3 row gets the same 128 seeds (177–304) twice, o
 - Same effect compares Missile 1 aimed at the attacker. The legal combo keeps the shooter and uses a triple Digger for Expose 3 ↑ Missile 1. Matched 2/4 isolates trigger value. Printed bodies test the price of safe repeats.
 - Controls use the same 2/4 with Treant 1 on self, including fallen self for Death. These synthetic probes never enter a shop. A witness key A>B records one seed where A activated and B never did. Missing directions are review findings. Combat limits yield neither witnesses nor results.
 - The 512 additional 5v5 setups ask which trigger can fire first. Each contrast records a seed and beat. Six focused exchanges test individual waves after an earlier hit. Sacrifice, arrival on either team, healing and a full block can trigger responses without another wound. These cases distinguish events. They do not prove equal strength.
-- Each cast is one root event. Misses include dead targets and spent Revive attempts. First payoff counts an effect or a used status. Spending Curse on a dead caster without a hit does not count. Damage includes overkill and excludes normal strikes. A later Thorns hit counts for its donor. Only Heal enables Recovery.
+- Each cast is one root event. Misses include dead targets and spent Revive attempts. First payoff counts an effect or a used status. Spending Curse on a dead caster without a hit does not count. Damage includes overkill and excludes normal strikes. A later Thorns hit counts for its donor. Peak buttons include HP removed and the outcome. Repeat requires two casts reaching targets. Only Heal enables Recovery.
+- Body wins and draws remove the focus ability, leaving its trigger intact. A low difference calls for checking setup and payoff, especially for Gardener, Balista and Hypnotist.
 - Shopping uses actual runs on the same seeds, with and without Shield offers skipped. Buy the cheapest affordable copy first, then new heroes. Take the first complete two-parent fusion, trying both roots. No further fusions, rerolls, freezes, sales or manual rearrangements. Carry gold. Draws cost a life. Only survivors reach later floors. At each opportunity replay against the same opponent and seed with the first Tier 1 body replaced by the first higher-tier reserve. Compare wins exclusive to each choice. This tests that swap, not an optimal policy.
 - Fusion checks every unordered pair as a triple and a single. Two identical abilities are illegal. Among the others, some require switching roots. For example, Bone Cannon above After Strike cannot point down to Revive through the occupied root.
+- The sweep tests all legal two-parent placements with either triple at unlock, carrying Treant and Plague into the floor 5 and 7 pools too. It alternates front and back over seeds 177–208 and prints each unfinished lineup. It does not cover larger graphs or every possible team.

@@ -39,11 +39,11 @@ pub const POOL: &[Entry] = roster! {
     1 "Physician"  2/3 "hurt"   Up    "heal"    1;
 
     2 "Caster"     3/2 "falls"  Right "shot"    2;
-    2 "Guardian"   2/4 "slain"  Right "shield"  2;
+    2 "Guardian"   2/3 "slain"  Right "shield"  2;
     2 "Planter"    2/4 "strike" Up    "summon"  1;
     2 "Ritualist"  2/3 "strike" Up    "bone"    2;
-    2 "Syren"      1/5 "strike" Right "silence" 1;
-    2 "Injector"   2/4 "strike" Right "plague"  1;
+    2 "Syren"      1/6 "strike" Right "silence" 1;
+    2 "Injector"   2/3 "strike" Right "plague"  1;
     2 "Morbid"     2/4 "falls"  Right "curse"   2;
     2 "Gnat"       2/4 "blood"  Right "feast"   2;
 
@@ -52,14 +52,14 @@ pub const POOL: &[Entry] = roster! {
     3 "Henchman"   3/3 "arrive" Right "bomb"    4;
     3 "Pit"        3/3 "join"   Right "bone"    2;
     3 "Vixen"      1/5 "hurt"   Right "curse"   2;
-    3 "Hypnotist"  2/4 "arrive" Left  "silence" 2;
+    3 "Hypnotist"  2/4 "blood"  Right "silence" 2;
     3 "Balista"    3/3 "shatter" Left "shot"    3;
     3 "Gardener"   2/4 "recovery" Right "thorn" 3;
 
     4 "Redirector" 2/5 "move"   Up    "swap"    1;
     4 "Sexton"     1/2 "falls"  Down  "revive"  1;
-    4 "Wizard"     1/2 "wound"  Left  "shot"    1;
-    4 "Detective"  2/3 "wound"  Left  "expose"  1;
+    4 "Wizard"     2/3 "wound"  Left  "shot"    1;
+    4 "Detective"  2/4 "wound"  Left  "expose"  1;
     4 "Virus"      1/4 "hurt"   Right "plague"  1;
     4 "Mesmerist"  3/3 "arrive" Left "betray"   2;
 };

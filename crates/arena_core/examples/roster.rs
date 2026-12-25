@@ -1,6 +1,8 @@
 //! Reproducible matchup and access report. JSON is embedded in the offline lab.
 #[path = "roster/contrasts.rs"]
 mod contrasts;
+#[path = "roster/sustain.rs"]
+mod sustain;
 #[path = "roster/sweep.rs"]
 mod sweep;
 #[path = "roster/virus.rs"]
@@ -26,6 +28,7 @@ fn field(tier: u8) -> Vec<&'static Entry> {
 
 fn matchups(tier: u8, front: bool) -> Value {
     let mut regular = BTreeMap::new();
+    let mut blank = BTreeMap::new();
     let mut pairs = BTreeMap::new();
     let mut controls = BTreeMap::new();
     let mut limits = vec![];
@@ -67,6 +70,14 @@ fn matchups(tier: u8, front: bool) -> Value {
             let peak = stats.peak;
             let useful = stats.useful;
             probe(e.unit(1), partner, stats).unwrap();
+            let mut body = e.unit(1);
+            body.graph.nodes.truncate(1);
+            probe(
+                body,
+                partner,
+                blank.entry(e.hero).or_insert_with(Stats::default),
+            )
+            .unwrap();
             let setup = || {
                 json!({
                     "hero":e.hero,"allies":partner.map(|p|p.hero),
@@ -122,7 +133,7 @@ fn matchups(tier: u8, front: bool) -> Value {
             }
         }
     }
-    json!({"demos":demos,"units":regular,"missiles":pairs,"treant":controls,"witnesses":witnesses,"spikes":spikes,"limits":limits})
+    json!({"demos":demos,"blank":blank,"units":regular,"missiles":pairs,"treant":controls,"witnesses":witnesses,"spikes":spikes,"limits":limits})
 }
 
 // Search all two-ability layouts, including reversed ability order and both parents.
@@ -171,6 +182,9 @@ struct Floor {
     replacements: u32,
     keep_better: u32,
     promote_better: u32,
+    shield_foes: u32,
+    shield_wins: u32,
+    shield_draws: u32,
 }
 
 // No look-ahead. Buy exact copies first, then new bodies. Keep the first
@@ -273,6 +287,14 @@ fn shops(avoid_shield: bool) -> Vec<Floor> {
             let winner = run.last().unwrap().report().winner;
             row.wins += u32::from(winner == Some(0));
             row.draws += u32::from(winner.is_none());
+            if run.last().unwrap().teams()[1]
+                .iter()
+                .any(|u| u.graph.nodes.iter().any(|n| n.key == "shield"))
+            {
+                row.shield_foes += 1;
+                row.shield_wins += u32::from(winner == Some(0));
+                row.shield_draws += u32::from(winner.is_none());
+            }
             replacement(row, &run, &pool);
             run.apply(Action::Settle).unwrap();
         }
@@ -338,7 +360,7 @@ fn main() {
     println!(
         "{}",
         json!({"sheet":sheet,"tiers":tiers,"shops":shops(true),"open":shops(false),
-    "virus":virus::compare(), "contrasts":contrasts::contrasts(),"fusions":pair_audit(),"n":N,"seed":SEED})
+    "sustain":sustain::compare(), "virus":virus::compare(), "contrasts":contrasts::contrasts(),"fusions":pair_audit(),"n":N,"seed":SEED})
     );
 }
 

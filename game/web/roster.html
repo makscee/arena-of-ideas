@@ -62,7 +62,7 @@ article p{font-size:14px}
 </header>
 <div id="loading" role="status">Preparing seed 177…</div>
 <section id="duel" hidden>
-<div class="row"><select id="example" aria-label="Worked example" style="flex:1"><option>Missile against the attacker</option><option>Heal and Recovery</option><option>Shield and Shatter</option><option>Treant and Bone Cannon</option><option>Treant repeat</option><option>Shield after a kill</option><option>Virus mirror · 234</option><option>Treant against Bomb · 296</option><option>Custom matchup</option></select><button id="reset">Reset</button></div>
+<div class="row"><select id="example" aria-label="Worked example" style="flex:1"><option>Missile against the attacker</option><option>Heal and Recovery</option><option>Shield and Shatter</option><option>Treant and Bone Cannon</option><option>Treant repeat</option><option>Shield after a kill</option><option>Virus mirror · 234</option><option>Treant against Bomb · 296</option><option>Pit counts as the killer</option><option>Betray turns a Missile</option><option>Custom matchup</option></select><button id="reset">Reset</button></div>
 <div class="split">
 <div class="panel stack">
 <div class="row"><span class="tag">Test lineup</span><small>Front first</small></div>
@@ -92,7 +92,8 @@ article p{font-size:14px}
 <section id="sheet" hidden>
 <div class="panel stack"><h2>32 candidates · 10 Houses</h2>
 <p>Ten starters, then eight, eight and six more. Shield requires a kill at first. Reliable reserve support waits until floor 5. Keep triggers shared.</p>
-<p>Changes since the first test · Gnat joins the first spell counters. Gardener and Balista now unlock beside Heal and Shield support. Sexton and Redirector wait until floor 7 because they can repeat from reserve. Virus must take a wound itself.</p>
+<p>Changes since the first test · Gnat joins the first spell counters. Gardener and Balista now unlock beside Heal and Shield support. Sexton and Redirector wait until floor 7 because they can repeat from reserve. Virus must take a wound itself. Wizard now has 2/3 and Detective 2/4. Hypnotist silences enemies hurt by abilities.</p>
+<p>Pit counts as the killer of its own sacrifice. Its allied Caster can shoot it and an opposing Guardian can shield it. Betray can turn Passer’s Missile against a teammate. Try both in Matchup.</p>
 <small>Every adaptation is provisional. Changes of House or signature effect are marked for a decision. A hero keeps its 2024 name and portrait key.</small></div>
 <div class="row tiers"></div><div class="cards" id="cards"></div>
 </section>
@@ -120,7 +121,9 @@ const scenarios=[
  ['Caster',['Victim'],['Digger','Bat','Spore'],false,false,true],
  ['Guardian',['Digger'],['Cursed','Rose'],false,false,false],
  ['Virus',['Pit','Spore'],['Planter','Wizard','Virus'],false,false,false,234],
- ['Caster',['Bat','Virus'],['Gardener','Detective','Henchman'],false,false,true,296]
+ ['Caster',['Bat','Virus'],['Gardener','Detective','Henchman'],false,false,true,296],
+ ['Caster',['Spore','Pit'],['Trickster','Guardian','Rose'],false,false,false],
+ ['Passer',['Physician'],['Deceptor'],false,false,false]
 ];
 const selects=['hero','ally1','ally2','enemy1','enemy2','enemy3'];
 function stop(){clearInterval(timer);timer=null;$('play').textContent='Play'}
@@ -168,17 +171,18 @@ function show(index){
  });
  const last=index===replay.beats.length;
  $('count').textContent=`Beat ${index} / ${replay.beats.length}`;
- $('turn').textContent=b?`Turn ${frame.turn} · ${label(b.key)}`:'Opening formation';
+ $('turn').textContent=b?`Turn ${frame.turn} · ${b.key==='strike'?'Strike':label(b.key)}`:'Opening formation';
  $('progress').value=index;
  $('back').disabled=!index;$('step').disabled=$('end').disabled=last;
  $('result').textContent=last?(report.winner===null?'Draw':report.winner===0?'Win':'Loss'):'';
  $('events').innerHTML=b?b.waves.flat().map(e=>{
    const d=details[e.id],part=node(e.source,e.node);
+   if(d.kind==='Displaced')return `<div><em>${names[e.target]}</em> changed slots</div>`;
    const from=d.actor&&d.actor!==e.source?' via '+names[d.actor]:'';
    const spent=(e.consumed||[]).map(c=>` · spent ${c.charges} #${c.status}${c.absorbed?' · blocked '+c.absorbed:''}`).join('');
    return `<div><em>${names[e.source]}</em> ${part?label(part.key)+' · ':''}${d.kind}${from} → ${names[e.target]} <b>${e.hp_delta?signed(e.hp_delta):''}</b>${spent}</div>`;
  }).join(''):'Step through the first clash. A wound must cost HP. Hurt requires survival. Ally Hurt can answer a lethal wound to a teammate.';
- $('score').innerHTML=last?`<b>${names[1]}</b> · ${stats.casts} casts · ${stats.misses} missed · ${stats.stopped} stopped · first payoff ${stats.first_sum||'—'} · ${stats.damage} ability damage`:'';
+ $('score').innerHTML=last?`<b>${names[1]}</b> · ${stats.casts} casts · ${stats.misses} missed · ${stats.stopped} stopped · first payoff ${stats.first_sum||'—'} · ${stats.damage} ability damage · ${stats.peak_hp} HP removed`:'';
  if(last){stop();$('play').textContent='Replay'}
 }
 function run(){
@@ -212,9 +216,9 @@ const conflict=new Set(['Virus','Physician','Spore','Planter','Bat','Gnat','Nurs
 function table(headers,rows){
  return `<div class="scroll" tabindex="0"><table><thead><tr>${headers.map(h=>'<th>'+h+'</th>').join('')}</tr></thead><tbody>${rows.map(row=>'<tr>'+row.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`;
 }
-const statsTable=rows=>table(['Focus','Fights','Wins','Draws','Alive','Casts','No cast','Stopped','Miss','Target %','Payoff','First turn','Repeat','Damage','Peak'],Object.entries(rows).map(([k,s])=>[label(k),s.fights,s.wins,s.draws,s.alive,s.casts,s.silent,s.stopped,s.misses,s.casts?Math.round(100*(1-s.misses/s.casts)):'—',s.useful,s.useful?(s.first_sum/s.useful).toFixed(2):'—',s.repeats,s.damage,s.peak]));
+const statsTable=(rows,blank)=>table(['Focus','Fights','Wins','Draws',...(blank?['Body wins','Body draws']:[]),'Alive','Casts','No cast','Stopped','Miss','Target %','Payoff','First turn','Repeat','Damage','Peak'],Object.entries(rows).map(([k,s])=>[label(k),s.fights,s.wins,s.draws,...(blank?[blank[k].wins,blank[k].draws]:[]),s.alive,s.casts,s.silent,s.stopped,s.misses,s.casts?Math.round(100*(1-s.misses/s.casts)):'—',s.useful,s.useful?(s.first_sum/s.useful).toFixed(2):'—',s.repeats,s.damage,s.peak]));
 function shops(rows){
- return table(['Floor','Reached','Triple','Fused','Wins','Draws','Bench tests','Keep wins','Swap wins'],rows.map((s,i)=>[i+1,s.reached,s.triples,s.fused,s.wins,s.draws,s.replacements,s.keep_better,s.promote_better]));
+ return table(['Floor','Reached','Triple','Fused','Wins','Draws','Vs Shield W/L/D','Bench tests','Keep wins','Swap wins'],rows.map((s,i)=>[i+1,s.reached,s.triples,s.fused,s.wins,s.draws,[s.shield_wins,s.shield_foes-s.shield_wins-s.shield_draws,s.shield_draws].join("/"),s.replacements,s.keep_better,s.promote_better]));
 }
 function render(){
  const floor=data.tiers[tier-1], t=floor[slot];
@@ -236,15 +240,16 @@ function render(){
  <h2>Floor ${floor.floor} · ${Object.keys(t.units).length} unlocked</h2>
  <p>${data.n} matched 3v3 trials per row. Seeds ${data.seed}–${data.seed+data.n-1}. Each position uses the same opposing line and partners. Opponents and teammates come from the unlocked pool. Controlled probes can borrow later triggers.</p>
  <div class="row"><button data-slot="front" aria-pressed="${slot==='front'}">Front</button><button data-slot="back" aria-pressed="${slot==='back'}">Back</button></div>
- <div class="row">${peaks.map(([hero,s])=>`<button data-peak="${hero}">${hero} · ${s.peak} damage</button>`).join('')}</div>
- <small>Replay a peak ability damage result above. Damage uses ordered hit amounts after absorption, including overkill. Excludes strikes. Check teammates and deaths before judging a unit.</small>
+ <div class="row">${peaks.map(([hero,s])=>`<button data-peak="${hero}">${hero} · ${s.peak} damage · ${s.peak_hp} HP · ${s.peak_result}</button>`).join('')}</div>
+ <small>Replay a peak ability damage result above. Damage uses ordered hit amounts after absorption, including overkill. HP removed caps each hit by remaining HP at the start of the wave, in event order. Both exclude normal strikes, including those by summons.</small>
  <h3>Same attacker · Missile 1</h3>
- <p>Passer needs a surviving wound. Wizard can fire on each injured teammate, including a lethal hit. The combo spends a Digger triple for Expose 3 ↑ Missile 1. Printed stats include Wizard’s fragile body.</p>
+ <p>Passer needs a surviving wound. Wizard can fire on each injured teammate, including a lethal hit. The combo spends a Digger triple for Expose 3 ↑ Missile 1. Passer already has 2/4. Printed stats change only Wizard to 2/3.</p>
  ${statsTable(t.missiles)}
  <details open><summary>How to read the counts</summary>
  <p>Casts count roots. No cast, payoff, survival and repeat count fights. Stopped counts Silence. Miss counts casts with no immediate effect event. Target % is the share that reached a target. A grant can reach its target without paying off. Revive still casts on a second death. That spent return counts as a miss.</p>
- <p>First turn averages the first actual effect over fights with payoff. A status needs consumption or a downstream effect. Damage follows the source even after death. Repeat means two or more casts, including misses.</p></details></div>
- <div class="panel stack"><h3>All unlocked units · printed bodies</h3>${statsTable(t.units)}</div>
+ <p>First turn averages the first actual effect over fights with payoff. A status needs consumption or a downstream effect. Damage follows the source even after death. Repeat requires two casts that reached a target.</p></details></div>
+ <div class="panel stack"><h3>All unlocked units · printed bodies</h3>
+ <p>Body wins and draws replay the same fights with only the focus ability removed. Its trigger stays. A rare payoff can leave a unit close to its body alone.</p>${statsTable(t.units,t.blank)}</div>
  <div class="panel stack"><h3>Same self target · Treant 1</h3>
  <p>Controlled 2/4 bodies. Death uses fallen self. Watch for Ally Hurt, Ally Death and Displaced feeding on fresh blockers. Shatter needs another ally’s Shield to break. Recovery needs Heal.</p>
  ${statsTable(t.treant)}
@@ -256,6 +261,10 @@ function render(){
  <details><summary>Fusion limits · ${data.fusions.total} pairs</summary>
  <p>${data.fusions.duplicates} pairs share an ability. Every other pair has a solution. In ${data.fusions.blocked.length} pairs only one trigger fits. Ritualist’s Bone Cannon points down into the trigger, leaving no room there for Revive.</p>
  ${table(['First','Second','Blocked body'],data.fusions.blocked)}</details></div>
+ <div class="panel stack"><h3>Self-Shield and Heal · 10g each</h3>
+ <p>Each pair keeps the same front body and both abilities. Shield or Heal goes above the trigger. Switch which donor gets three copies. Each row uses 128 seeds at unlock, independent of the selected slot.</p>
+ ${table(['Floor','Host','Support','Triple','Random W/L/D','Burst W/L/D'],data.sustain.map(r=>[r.floor,r.host,r.support,r.triple,...[r.random,r.counter].map(s=>[s.wins,s.fights-s.wins-s.draws,s.draws].join('/'))]))}
+ <small>Random teams have no fusions. Burst leads with a 10g Passer triple and Digger. Hurt applies Expose before Missile 3. This tests one counter, not a limit on legal fusions.</small></div>
  <div class="panel stack"><h3>Virus · fixed back slot</h3>
  <p>The 2024 Virus infected its own attacker. The first draft watched a teammate instead. Compare the same lineups from that draft, changing only your Virus. Each cell shows beats / casts / outcome.</p>
  ${table(['Seed','Ally Hurt 1/2','Hurt 1/2','Ally Hurt 1/4','Hurt 1/4'],data.virus.map(row=>[row.seed,...row.results.map(r=>r.beats+' / '+r.casts+' / '+(r.winner===null?'draw':r.winner?'loss':'win'))]))}
@@ -265,6 +274,7 @@ function render(){
  <p>${data.n} tower runs per strategy with the same seeds. Buy copies first, then new bodies. Take the first complete fusion. A draw costs a life. Triple and fusion counts include only runs reaching the floor.</p>
  <b>Skip Shield</b>${shops(data.shops)}
  <b>Allow every offer</b>${shops(data.open)}
+ <small>Vs Shield counts teams with a Shield node, even if it never fired. W/L/D means wins, losses and draws.</small>
  <small>Bench tests replay the same opponent, replacing the first Tier 1 body with the first higher-tier reserve. Keep and swap wins count fights won only by that choice. Unchanged outcomes count for neither.</small>
  <small>4g opening, 3g buy, 2g stack. First fusion costs at least 10g. No rerolls or freezes.</small></div>`;
 }

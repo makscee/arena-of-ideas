@@ -31,7 +31,9 @@ async function check(browser,width){
   await press('#combo');
   await press('#body');
   assert.match(await read('about'),/Wizard.*Ally Hurt.*Expose 3.*Missile 1/);
-  await press('#step');await press('#step');await press('#step');
+  await press('#step');
+  assert.match(await read('turn'),/Turn 1 · Strike$/);
+  await press('#step');await press('#step');
   await shot('combo');
   await press('#end');
   const end=await read('score');
@@ -62,9 +64,12 @@ async function check(browser,width){
     assert.equal(await page.locator('#numbers table').first().locator('tbody tr').count(),8);
     assert.match(await read('numbers'),/0 unfinished trials/);
   }
+  const peak=await page.locator('[data-peak]').first().innerText();
   await press('[data-peak]');
   await press('#end');
-  assert.match(await read('score'),/ability damage/);
+  const [,amount,hp,result]=peak.match(/(\d+) damage · (\d+) HP · (win|loss|draw)/);
+  assert.ok((await read('score')).endsWith(amount+' ability damage · '+hp+' HP removed'));
+  assert.equal((await read('result')).toLowerCase(),result);
   if(width===960){
     for(const h of all){
       await page.selectOption('#ally1','');
@@ -73,12 +78,12 @@ async function check(browser,width){
       await press('#end');
       assert.ok((await read('score')).includes(h));
     }
-    for(let i=1;i<=7;i++){
+    for(let i=1;i<=9;i++){
       await page.selectOption('#example',{index:i});
       assert.ok(await page.locator('#fight').isVisible(),await read('about'));
       await press('#end');
       console.log(i,await read('score'),await read('count'));
-      if(i>=6)assert.equal(await page.inputValue('#seed'),i===6?'234':'296');
+      if(i===6||i===7)assert.equal(await page.inputValue('#seed'),i===6?'234':'296');
       assert.match(await read('score'),/first payoff [1-9]/);
     }
   }

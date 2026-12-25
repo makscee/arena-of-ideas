@@ -128,6 +128,7 @@ mod tests {
             focus.graph.nodes[1].key = "thorn".into();
             let mut foe = entry("Wizard").unit(10);
             foe.body.health = 6;
+            foe.body.power = 1;
             let r = fight(
                 [
                     &[focus, entry("Protector").unit(3)],

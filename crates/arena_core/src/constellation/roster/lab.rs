@@ -26,6 +26,8 @@ pub struct Stats {
     pub first_sum: u32,
     pub damage: u32,
     pub peak: u32,
+    pub peak_hp: u32,
+    pub peak_result: &'static str,
     pub silent: u32,
 }
 
@@ -50,8 +52,20 @@ impl Stats {
         let mut applications = BTreeSet::new();
         let mut first = None;
         let mut damage = 0;
+        let mut removed = 0;
+        let mut previous: &[(SourceId, u16)] = &[];
         for (frame, beat) in r.frames.iter().zip(beats) {
+            // Attribute simultaneous damage in event order, capped by the
+            // previous snapshot. The opening beat has normal strikes only.
+            let mut available = previous.to_vec();
             for e in beat.waves.iter().flatten() {
+                let mut lost = 0;
+                if e.hp_delta < 0
+                    && let Some((_, hp)) = available.iter_mut().find(|(id, _)| *id == e.target)
+                {
+                    lost = (*hp).min(e.hp_delta.unsigned_abs());
+                    *hp -= lost;
+                }
                 let d = &r.details[&e.id];
                 // A dying caster can spend Curse on Death without taking damage.
                 // Count its actual Hit, never the consumption on Activate.
@@ -86,15 +100,25 @@ impl Stats {
                 }
                 if matches!(d.kind, Kind::Hit | Kind::Plague | Kind::Steal) && e.hp_delta < 0 {
                     damage += u32::from(e.hp_delta.unsigned_abs());
+                    removed += u32::from(lost);
                 }
             }
+            previous = &beat.hp;
         }
         self.damage += damage;
-        self.peak = self.peak.max(damage);
+        if damage > self.peak {
+            self.peak = damage;
+            self.peak_hp = removed;
+            self.peak_result = match r.winner {
+                Some(0) => "win",
+                None => "draw",
+                _ => "loss",
+            };
+        }
         self.casts += roots.len() as u32;
         self.misses += (roots.len() - reached.len()) as u32;
         self.silent += u32::from(roots.is_empty());
-        self.repeats += u32::from(roots.len() > 1);
+        self.repeats += u32::from(reached.len() > 1);
         if let Some(turn) = first {
             self.useful += 1;
             self.first_sum += u32::from(turn);
@@ -219,6 +243,39 @@ pub fn play(s: Setup) -> Result<serde_json::Value, String> {
 mod tests {
     use super::*;
     use crate::constellation::Direction::*;
+
+    #[test]
+    fn sacrifice_and_betray_use_the_actual_actor() {
+        let run = |team: &[&str], foes: &[&str]| {
+            let line = |names: &[&str], start: u16| {
+                names
+                    .iter()
+                    .enumerate()
+                    .map(|(i, h)| entry(h).unit(start + i as u16))
+                    .collect::<Vec<_>>()
+            };
+            fight([&line(team, 1), &line(foes, 10)], 177).unwrap()
+        };
+        let observed = |r: &Report, source, target, kind| {
+            r.replay
+                .beats
+                .iter()
+                .flat_map(|b| b.waves.iter().flatten())
+                .any(|e| {
+                    e.source == SourceId(source)
+                        && e.target == SourceId(target)
+                        && r.details[&e.id].kind == kind
+                })
+        };
+        let sacrifice = run(
+            &["Spore", "Pit", "Caster"],
+            &["Trickster", "Guardian", "Rose"],
+        );
+        assert!(observed(&sacrifice, 3, 2, Kind::Hit));
+        assert!(observed(&sacrifice, 11, 2, Kind::Grant));
+        let betrayal = run(&["Physician", "Passer"], &["Deceptor"]);
+        assert!(observed(&betrayal, 2, 1, Kind::Hit));
+    }
 
     #[test]
     fn exact_triple_on_either_body() {
