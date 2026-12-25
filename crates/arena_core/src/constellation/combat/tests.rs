@@ -847,7 +847,7 @@ fn no_second_death_from_curse_on_death_trigger() {
 
 #[test]
 fn bat_treant_bomb_seed_286() {
-    let mut input = Battle {
+    let input = Battle {
         id: ReplayId(186),
         seed: 286,
         teams: [
@@ -863,6 +863,58 @@ fn bat_treant_bomb_seed_286() {
             ],
         ],
     };
+    for remap in [false, true] {
+        let mut b = input.clone();
+        if remap {
+            for (i, u) in b.teams.iter_mut().flatten().enumerate() {
+                u.graph.owner = Id(100 - i as u32);
+                for n in &mut u.graph.nodes {
+                    let offset = 50 * i as u32 + 10;
+                    n.id.0 += offset;
+                    if let Some((parent, _)) = &mut n.parent {
+                        parent.0 += offset;
+                    }
+                }
+            }
+        }
+        let bat = b.teams[0][2].graph.owner;
+        let r = complete_both(b);
+        let turn5: Vec<_> = r
+            .frames
+            .iter()
+            .zip(&r.replay.beats)
+            .filter(|(f, _)| f.turn == 5)
+            .flat_map(|(_, b)| b.waves.iter().flatten())
+            .collect();
+        let old: Vec<_> = events(&r)
+            .take_while(|e| e.id != turn5[0].id)
+            .filter(|e| r.details[&e.id].kind == Kind::Treant)
+            .map(|e| e.target)
+            .collect();
+        assert_eq!(old.len(), 3);
+        let death_targets: Vec<_> = turn5
+            .iter()
+            .filter(|e| r.details[&e.id].kind == Kind::Death)
+            .map(|e| e.target)
+            .collect();
+        let mut answered = vec![];
+        for e in &turn5 {
+            if e.source == bat && r.details[&e.id].kind == Kind::Activate {
+                let death = turn5.iter().find(|d| Some(d.id) == e.cause).unwrap();
+                assert_eq!(r.details[&death.id].kind, Kind::Death);
+                answered.push(death.target);
+            }
+        }
+        assert_eq!(answered, old);
+        assert!(
+            death_targets
+                .iter()
+                .any(|id| !old.contains(id) && *id != bat)
+        );
+    }
+}
+
+fn complete_both(mut input: Battle) -> Report {
     let report = simulate(input.clone()).unwrap();
     assert_eq!(simulate(input.clone()).unwrap(), report);
     input.teams.swap(0, 1);
@@ -872,4 +924,105 @@ fn bat_treant_bomb_seed_286() {
         f.lines.swap(0, 1);
     }
     assert_eq!(mirror, report);
+    report
+}
+
+// Independent inputs from the controlled Treant comparison. No roster or
+// shop dependency. Each pair of helpers stands ahead of the same 2/4 body.
+#[test]
+fn treant_bomb_controls() {
+    let mut failed = vec![];
+    for (seed, helpers, enemies) in [
+        (
+            266,
+            [
+                unit(2, 2, 3, "falls D0revive"),
+                unit(3, 2, 3, "wound R0heal"),
+            ],
+            [
+                unit(10, 2, 4, "hurt R0expose"),
+                unit(11, 2, 5, "hurt R0curse:2"),
+                unit(12, 3, 4, "arrive R0bomb:4"),
+            ],
+        ),
+        (
+            276,
+            [
+                unit(2, 2, 4, "strike R0silence"),
+                unit(3, 3, 2, "death R0bomb:3"),
+            ],
+            [
+                unit(10, 3, 3, "falls R0curse:2"),
+                unit(11, 2, 3, "wound R0heal"),
+                unit(12, 3, 4, "arrive R0bomb:4"),
+            ],
+        ),
+        (
+            202,
+            [
+                unit(2, 2, 3, "hurt U0heal"),
+                unit(3, 3, 4, "arrive L0betray:2"),
+            ],
+            [
+                unit(10, 2, 3, "wound R0shield"),
+                unit(11, 3, 2, "death R0bomb:3"),
+                unit(12, 3, 4, "arrive R0bomb:4"),
+            ],
+        ),
+        (
+            212,
+            [
+                unit(2, 3, 4, "shatter L0shot:3"),
+                unit(3, 2, 4, "strike R0swap"),
+            ],
+            [
+                unit(10, 3, 4, "strike U0bone:2"),
+                unit(11, 3, 3, "falls R0feast:2"),
+                unit(12, 3, 4, "arrive R0bomb:4"),
+            ],
+        ),
+        (
+            286,
+            [
+                unit(2, 2, 4, "strike R0plague"),
+                unit(3, 2, 4, "strike R0silence"),
+            ],
+            [
+                unit(10, 3, 4, "shatter L0shot:3"),
+                unit(11, 3, 4, "arrive R0bomb:4"),
+                unit(12, 2, 4, "hurt R0expose"),
+            ],
+        ),
+        (
+            296,
+            [
+                unit(2, 3, 3, "falls R0feast:2"),
+                unit(3, 1, 2, "wound L0plague"),
+            ],
+            [
+                unit(10, 3, 4, "recovery R0thorn:3"),
+                unit(11, 2, 3, "wound L0expose"),
+                unit(12, 3, 4, "arrive R0bomb:4"),
+            ],
+        ),
+    ] {
+        for trigger in ["wound", "falls"] {
+            if trigger == "falls" && !matches!(seed, 286 | 296) {
+                continue;
+            }
+            let mut team = helpers.to_vec();
+            team.push(unit(1, 2, 4, &format!("{trigger} U0summon")));
+            let input = Battle {
+                id: ReplayId(186),
+                seed,
+                teams: [team, enemies.to_vec()],
+            };
+            if simulate(input.clone()).is_err() {
+                failed.push((seed, trigger));
+            } else {
+                complete_both(input);
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
 }
