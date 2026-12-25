@@ -4,10 +4,23 @@
 pub(crate) const CREDITS_JSON: &str =
     include_str!("../assets/icons/constellation/credits.json");
 
-pub(crate) const LARGE_MASK_SIZE: usize = 48;
-pub(crate) const SMALL_MASK_SIZE: usize = 20;
+pub(crate) const LARGE_MASK_SIZE: usize = 128;
+pub(crate) const SMALL_MASK_SIZE: usize = 48;
 
 pub(crate) fn large_alpha_bytes(key: &str) -> Option<&'static [u8]> {
+    match key {
+        "strike" => Some(include_bytes!("../assets/icons/constellation/alpha/128/strike.alpha")),
+        "wound" => Some(include_bytes!("../assets/icons/constellation/alpha/128/wound.alpha")),
+        "shield" => Some(include_bytes!("../assets/icons/constellation/alpha/128/shield.alpha")),
+        "thorn" => Some(include_bytes!("../assets/icons/constellation/alpha/128/thorn.alpha")),
+        "heal" => Some(include_bytes!("../assets/icons/constellation/alpha/128/heal.alpha")),
+        "expose" => Some(include_bytes!("../assets/icons/constellation/alpha/128/expose.alpha")),
+        "shot" => Some(include_bytes!("../assets/icons/constellation/alpha/128/shot.alpha")),
+        _ => None,
+    }
+}
+
+pub(crate) fn small_alpha_bytes(key: &str) -> Option<&'static [u8]> {
     match key {
         "strike" => Some(include_bytes!("../assets/icons/constellation/alpha/48/strike.alpha")),
         "wound" => Some(include_bytes!("../assets/icons/constellation/alpha/48/wound.alpha")),
@@ -16,19 +29,6 @@ pub(crate) fn large_alpha_bytes(key: &str) -> Option<&'static [u8]> {
         "heal" => Some(include_bytes!("../assets/icons/constellation/alpha/48/heal.alpha")),
         "expose" => Some(include_bytes!("../assets/icons/constellation/alpha/48/expose.alpha")),
         "shot" => Some(include_bytes!("../assets/icons/constellation/alpha/48/shot.alpha")),
-        _ => None,
-    }
-}
-
-pub(crate) fn small_alpha_bytes(key: &str) -> Option<&'static [u8]> {
-    match key {
-        "strike" => Some(include_bytes!("../assets/icons/constellation/alpha/20/strike.alpha")),
-        "wound" => Some(include_bytes!("../assets/icons/constellation/alpha/20/wound.alpha")),
-        "shield" => Some(include_bytes!("../assets/icons/constellation/alpha/20/shield.alpha")),
-        "thorn" => Some(include_bytes!("../assets/icons/constellation/alpha/20/thorn.alpha")),
-        "heal" => Some(include_bytes!("../assets/icons/constellation/alpha/20/heal.alpha")),
-        "expose" => Some(include_bytes!("../assets/icons/constellation/alpha/20/expose.alpha")),
-        "shot" => Some(include_bytes!("../assets/icons/constellation/alpha/20/shot.alpha")),
         _ => None,
     }
 }

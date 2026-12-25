@@ -1,8 +1,9 @@
 //! Licensed Game-icons.net constellation icon assets and in-game attribution data.
 //!
 //! Consumers (`arena-review` prototype in #179, shared renderer in #183) import both
-//! the alpha masks (for tintable Bevy/egui textures without extra image crates) and
-//! the exact CC BY 3.0 / CC0 credits from the same checked-in `credits.json` source.
+//! the alpha masks (128x128 regular and 48x48 small-size variant for crisp 3x phone
+//! rendering without extra image crates) and the exact CC BY 3.0 / CC0 credits from
+//! the same checked-in `credits.json` source.
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
@@ -21,11 +22,12 @@ pub struct IconAssets {
     pub raw_svg: String,
     pub svg: String,
     pub small_svg: String,
-    pub png_64: String,
+    pub png_128: String,
+    pub png_48: String,
     pub png_24: String,
     pub png_16: String,
+    pub alpha_128: String,
     pub alpha_48: String,
-    pub alpha_20: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -93,8 +95,9 @@ pub fn credits_for_keys(keys: &[&str]) -> Vec<&'static IconCredit> {
         .collect()
 }
 
-/// Returns the regular (`48x48`) or small-size variant (`20x20`, recommended at `<= 22px`)
-/// alpha mask derived from the licensed Game-icons.net SVG for `key`.
+/// Returns the regular (`128x128`, ~8% padding) or small-size variant (`48x48`, tight
+/// crop for compact/status glyphs at `<= 22pt`) alpha mask derived from the licensed
+/// Game-icons.net SVG for `key`.
 pub fn icon_mask(key: &str, small: bool) -> Option<AlphaMask> {
     if small {
         data::small_alpha_bytes(key).map(|alpha| AlphaMask {
@@ -141,6 +144,7 @@ pub fn format_in_game_credits(keys: Option<&[&str]>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     const WALK_KEYS: [&str; 7] = [
         "strike", "wound", "shield", "thorn", "heal", "expose", "shot",
@@ -165,15 +169,44 @@ mod tests {
             );
             assert!(!entry.changes.is_empty(), "{key} missing changes");
 
-            for small in [false, true] {
+            for (small, expected_size) in [(false, 128), (true, 48)] {
                 let mask = icon_mask(key, small)
                     .unwrap_or_else(|| panic!("missing mask for {key} small={small}"));
-                assert_eq!(mask.alpha.len(), mask.size * mask.size);
+                assert_eq!(mask.size, expected_size);
+                assert_eq!(mask.alpha.len(), expected_size * expected_size);
                 let lit = mask.alpha.iter().filter(|&&a| a >= 128).count();
                 let coverage = lit as f32 / mask.alpha.len() as f32;
                 assert!(
                     (0.05..=0.88).contains(&coverage),
                     "{key} small={small} coverage out of bounds: {coverage:.3}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn all_manifest_asset_paths_exist_on_disk() {
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("workspace root");
+        for icon in all_credits() {
+            for rel in [
+                &icon.assets.raw_svg,
+                &icon.assets.svg,
+                &icon.assets.small_svg,
+                &icon.assets.png_128,
+                &icon.assets.png_48,
+                &icon.assets.png_24,
+                &icon.assets.png_16,
+                &icon.assets.alpha_128,
+                &icon.assets.alpha_48,
+            ] {
+                let path = repo_root.join(rel);
+                assert!(
+                    path.is_file(),
+                    "manifest asset missing on disk for {}: {}",
+                    icon.key,
+                    rel
                 );
             }
         }
