@@ -32,10 +32,9 @@ impl Arena {
                 // rescuer need not be on the path of today's killing hit.
                 let mut returned = l.after(e);
                 returned.path.insert(owner);
-                self.body_origins
-                    .entry(t)
-                    .or_default()
-                    .extend(&returned.path);
+                let origin = self.body_origins.entry(t).or_default();
+                origin.path.extend(&returned.path);
+                origin.arrival = Some(e);
                 self.branch(&returned, &[(Left, owner)]);
             }
         } else if key == "summon" {
@@ -45,7 +44,9 @@ impl Arena {
                 "shot" => self.hit(start, &l, t, Kind::Hit, Some(owner), x),
                 "heal" => {
                     let b = &start.bodies[&t];
-                    let n = x.min(b.max - b.hp);
+                    let missing = self.wave.missing_hp.entry(t).or_insert(b.max - b.hp);
+                    let n = x.min(*missing);
+                    *missing -= n;
                     if n > 0 {
                         let e = self.record(&l, Kind::Heal, Some(owner), t, n.into());
                         self.trigger("recovery", &l.after(e), t, Some(owner));
@@ -131,6 +132,7 @@ impl Arena {
         self.field.bodies.insert(
             id,
             Body {
+                birth: self.field.bodies.len(),
                 side,
                 hp,
                 max: hp,
@@ -139,8 +141,14 @@ impl Arena {
             },
         );
         self.field.lines[side].insert(pos, id);
-        self.body_origins.insert(id, l.path.clone());
         let event = self.record(l, kind, Some(l.owner), id, 0);
+        self.body_origins.insert(
+            id,
+            BodyOrigin {
+                path: l.path.clone(),
+                arrival: Some(event),
+            },
+        );
         let arrival = l.after(event);
         self.wave.movement[side].push(arrival.clone());
         if skeleton {
@@ -225,10 +233,14 @@ impl Arena {
             charges: root.amount,
             remaining,
         };
-        let tick = (!skeleton && root.key == "plague").then(|| l.through(&view));
+        let delayed = match root.key.as_str() {
+            "plague" if !skeleton => Some(Delayed::Plague(l.through(&view))),
+            "feast" => Some(Delayed::Feast(l.through(&view))),
+            _ => None,
+        };
         self.next_status = id.0;
         self.field.marks.push(Mark {
-            tick,
+            delayed,
             view,
             turn: self.turn,
             skeleton,
@@ -287,8 +299,11 @@ impl Arena {
             .iter()
             .filter(|m| m.turn < self.turn)
             .filter_map(|m| {
+                let Delayed::Plague(tick) = m.delayed.as_ref()? else {
+                    return None;
+                };
                 Some(Work {
-                    link: m.tick.clone()?,
+                    link: tick.clone(),
                     target: m.view.bearer,
                     action: Action::Hit(Kind::Plague, None, m.view.charges),
                 })

@@ -197,16 +197,22 @@ impl Arena {
             // Spend only the HP left by the strike. Gains from the opposite
             // strike stay in changes until both fronts have finished.
             let mut remaining = self.field.bodies[&prey].hp;
-            for s in self.active(start, prey, "feast") {
-                if start.side(s.source) != start.side(thief) {
+            for mark in &start.marks {
+                let Some(Delayed::Feast(grant)) = &mark.delayed else {
+                    continue;
+                };
+                let s = &mark.view;
+                if s.bearer != prey || start.side(s.source) != start.side(thief) {
                     continue;
                 }
-                let link = Link::new(thief).after(event).through(&s);
+                // The strike spends the mark. Its wound and continuations
+                // still belong to that specific grant's reaction path.
+                let link = grant.after(event);
                 let taken = remaining.min(s.charges);
                 remaining -= taken;
                 let e = self.record(&link, Kind::Steal, Some(thief), prey, -i32::from(taken));
                 // The mark is spent even if the strike left nothing to steal.
-                self.consume(e, &s, s.charges, 0);
+                self.consume(e, s, s.charges, 0);
                 if taken == 0 {
                     continue;
                 }
