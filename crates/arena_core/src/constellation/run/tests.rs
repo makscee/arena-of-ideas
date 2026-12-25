@@ -567,24 +567,50 @@ fn explicit_opt_in_only_reads_the_playtest_slot() {
     assert_eq!(store[REPLAY_KEY], "recording");
 }
 
-// Both fronts finish the strike alive. Passer's Missile and Ritualist's
-// sacrifice now compete for Ritualist's last HP. Record remaps the away
-// lineup, so simply switching two fixed-ID combat graphs misses this case.
+// Record reassigns the away IDs. Also reverse the home IDs in place
+// without changing the order of the fighters or the nodes on their graphs.
+fn mirrored_records(p: &Pool, seed: u64, a: &str, b: &str) -> Option<usize> {
+    let play = |left, right, renumber| {
+        let mut teams = [line(p, left), line(p, right)];
+        if renumber {
+            let mut next = 30;
+            for u in teams[0].iter_mut().rev() {
+                assign_ids(u, &mut next).unwrap();
+            }
+        }
+        let r = Record::play(p, 9, Fight::Climb, ReplayId(186), seed, teams).unwrap();
+        assert_eq!(Record::load(p, &r.save()).unwrap(), r);
+        let report = r.report();
+        (report.winner, report.frames.len(), report.details.len())
+    };
+    let result = play(a, b, false);
+    assert_eq!(play(a, b, true), result, "renumbered seed {seed}");
+    let (winner, beats, events) = play(b, a, false);
+    assert_eq!(
+        (winner.map(|side| 1 - side), beats, events),
+        result,
+        "swapped seed {seed}"
+    );
+    result.0
+}
+
 #[test]
-fn seed_178_equal_rank_kill_survives_opponent_id_remap() {
+fn equal_rank_kill_survives_opponent_id_remap() {
+    // Both fronts survive. Passer's Missile and Ritualist's sacrifice
+    // compete for Ritualist's last HP. Both actions still fire.
     let p = pool(vec![
         single("P", 2, 4, "hurt", Right, "shot", 1),
         single("D", 1, 4, "strike", Right, "betray", 1),
         single("R", 2, 3, "strike", Up, "bone", 2),
         single("C", 3, 2, "falls", Right, "shot", 2),
     ]);
-    let play = |left, right| {
-        let teams = [line(&p, left), line(&p, right)];
-        let r = Record::play(&p, 5, Fight::Climb, ReplayId(186), 178, teams).unwrap();
-        assert_eq!(Record::load(&p, &r.save()).unwrap(), r);
-        r.report().winner
-    };
-    assert_eq!(play("PD", "RC"), play("RC", "PD").map(|side| 1 - side));
+    let mut won = [false; 2];
+    for seed in 177..=304 {
+        if let Some(side) = mirrored_records(&p, seed, "PD", "RC") {
+            won[side] = true;
+        }
+    }
+    assert_eq!(won, [true, true]);
 }
 
 #[test]
@@ -595,11 +621,62 @@ fn seed_10308_summon_and_swap_survive_opponent_id_remap() {
         single("P", 2, 4, "hurt", Right, "shot", 1),
         single("S", 2, 4, "strike", Up, "summon", 1),
     ]);
-    let play = |left, right| {
-        let teams = [line(&p, left), line(&p, right)];
-        let r = Record::play(&p, 9, Fight::Climb, ReplayId(186), 10308, teams).unwrap();
+    for seed in 10300..=10320 {
+        mirrored_records(&p, seed, "TM", "PS");
+    }
+}
+
+#[test]
+fn feast_seed_9358_virus_gnat_nurse_and_variants_finish() {
+    let p = pool(vec![
+        single("V", 1, 4, "hurt", Right, "plague", 1),
+        single("N", 2, 3, "wound", Right, "heal", 1),
+        single("G", 2, 4, "blood", Right, "feast", 2),
+        single("R", 2, 3, "strike", Up, "bone", 2),
+        single("W", 2, 3, "wound", Left, "shot", 1),
+        single("M", 3, 3, "arrive", Left, "betray", 2),
+        single("B", 3, 3, "falls", Right, "feast", 2),
+        single("P", 3, 3, "join", Right, "bone", 2),
+        single("C", 2, 2, "death", Right, "bomb", 3),
+        single("F", 2, 4, "falls", Right, "curse", 2),
+    ]);
+    for (seed, team) in [
+        (9358, "VNG"),
+        (9358, "VGN"),
+        (12818, "WVGMN"),
+        (24566, "BPVGN"),
+        (26924, "VNGCF"),
+    ] {
+        mirrored_records(&p, seed, team, team);
+    }
+    mirrored_records(&p, 9358, "VNG", "VNGR");
+}
+
+#[test]
+fn identical_pit_teams_have_no_fixed_seat_priority() {
+    let p = pool(vec![
+        single("S", 3, 1, "death", Down, "summon", 2),
+        single("P", 3, 3, "join", Right, "bone", 2),
+        single("H", 2, 3, "hurt", Up, "heal", 1),
+        single("C", 3, 2, "falls", Right, "shot", 2),
+        single("M", 2, 4, "hurt", Right, "shot", 1),
+    ]);
+    let team = line(&p, "SPHCM");
+    let mut won = [false; 2];
+    for seed in 1600..1728 {
+        let r = Record::play(
+            &p,
+            7,
+            Fight::Climb,
+            ReplayId(186),
+            seed,
+            [team.clone(), team.clone()],
+        )
+        .unwrap();
         assert_eq!(Record::load(&p, &r.save()).unwrap(), r);
-        r.report().winner
-    };
-    assert_eq!(play("TM", "PS"), play("PS", "TM").map(|side| 1 - side));
+        if let Some(side) = r.report().winner {
+            won[side] = true;
+        }
+    }
+    assert_eq!(won, [true, true]);
 }

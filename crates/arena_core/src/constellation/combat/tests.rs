@@ -2072,3 +2072,51 @@ fn fatigue_seed_178_protectors_shield_summons_on_absorption() {
     assert!(delayed > 0);
     assert!(events(&r).any(|e| e.source == Id(12) && r.details[&e.id].kind == Kind::Activate));
 }
+
+#[test]
+fn feast_wound_keeps_each_grant_path_and_strike() {
+    both(
+        [
+            vec![
+                unit(1, 1, 8, "falls"),
+                unit(2, 1, 8, "blood R0feast U1shot"),
+                unit(3, 1, 8, "blood R0feast"),
+            ],
+            vec![unit(4, 1, 20, "falls")],
+        ],
+        |a| {
+            a.drain("impact", vec![hit(1, 4, 1)]).unwrap();
+            strike(a);
+            let r = &a.report;
+            let blows: Vec<_> = events(r)
+                .filter(|e| r.details[&e.id].kind == Kind::Steal && e.target == Id(4))
+                .collect();
+            assert_eq!(blows.len(), 2);
+            let strike = events(r)
+                .find(|e| e.source == Id(1) && r.details[&e.id].kind == Kind::Strike)
+                .unwrap();
+            for steal in blows {
+                assert_eq!(steal.cause, Some(strike.id));
+                assert_eq!(
+                    r.details[&steal.id].application,
+                    Some(steal.consumed[0].status)
+                );
+                let observers: Vec<_> = events(r)
+                    .filter(|e| {
+                        e.cause == Some(steal.id) && r.details[&e.id].kind == Kind::Activate
+                    })
+                    .map(|e| e.source)
+                    .collect();
+                assert_eq!(
+                    observers,
+                    [if steal.source == Id(2) { Id(3) } else { Id(2) }]
+                );
+            }
+            let shot = events(r)
+                .find(|e| e.source == Id(2) && r.details[&e.id].kind == Kind::Hit)
+                .unwrap();
+            assert!(!events(r).any(|e| e.source == Id(2) && e.cause == Some(shot.id)));
+            assert!(events(r).any(|e| e.source == Id(3) && e.cause == Some(shot.id)));
+        },
+    );
+}
