@@ -111,10 +111,13 @@ impl Arena {
             (Kind::Skeleton, 4, 1 - self.field.side(target), 0)
         } else {
             let s = self.field.side(target);
-            let i = self.field.lines[s]
-                .iter()
-                .position(|&v| v == target)
-                .unwrap();
+            let Some(i) = self.field.lines[s].iter().position(|&v| v == target) else {
+                // A delayed source output may point at a long-gone caster.
+                return Ok(());
+            };
+            if !self.field.alive(target) {
+                self.wave.replacements.insert(target);
+            }
             (Kind::Treant, self.node(l).amount, s, i)
         };
         self.field.bodies.insert(

@@ -102,6 +102,10 @@ impl Arena {
         let activated = link.after(event);
         for s in self.active(start, id, "curse") {
             self.consume(event, &s, s.charges, 0);
+            if !start.alive(id) {
+                // Death is a real trigger, but its caster has no HP left to lose.
+                continue;
+            }
             self.hit(
                 start,
                 &activated.through(&s),
@@ -153,6 +157,15 @@ impl Arena {
             self.observe_wounds(target, links);
             if !self.field.alive(target) {
                 self.death(start, target, links);
+            }
+        }
+        // A Treant taking a vacant slot never pushes the reserves away
+        // and back. Keep the original as well if a rescuer returned it.
+        for &id in &self.wave.replacements {
+            if !self.field.alive(id) {
+                self.fallen.remove(&id);
+                let side = self.field.side(id);
+                self.field.lines[side].retain(|&v| v != id);
             }
         }
         for side in self.side_order() {

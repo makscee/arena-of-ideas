@@ -1501,7 +1501,7 @@ questions above.
   A Swap by B cannot make either react again down this path. An independent
   event can still move them and earn new reactions.
 
-**Hit and healing examples from Maks** ([games#177](https://github.com/makscee/games/issues/177)).
+**Hit and healing examples from Maks** ([games#177](https://github.com/makscee/games/issues/177#issuecomment-8071043414)).
 
 - Expose doubles **before** Shield. Hit 1 becomes 2. Shield 1 absorbs
   one point, the bearer loses 1 HP and both applications are spent.

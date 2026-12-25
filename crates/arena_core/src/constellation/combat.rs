@@ -197,6 +197,7 @@ struct Wave {
     damage: BTreeMap<EventId, i64>,
     wounds: BTreeMap<Id, Vec<Link>>,
     sacrifices: BTreeSet<Id>,
+    replacements: BTreeSet<Id>,
     // One move event per changed slot, comparing the two formations.
     movement: [Vec<Link>; 2],
 }
@@ -224,13 +225,7 @@ pub fn simulate(input: Battle) -> Result<Report, Error> {
         if arena.finished() {
             return Ok(arena.report);
         }
-        let [a, b] = arena.field.lines.each_ref().map(|line| line[0]);
-        let strikes = [(a, b), (b, a)].map(|(actor, target)| Work {
-            link: Link::new(actor),
-            target,
-            action: Action::Hit(Kind::Strike, Some(actor), arena.field.bodies[&actor].power),
-        });
-        arena.drain("strike", strikes.into())?;
+        arena.strike()?;
         let ticks = arena.ticks();
         arena.drain("plague", ticks)?;
         if turn > 20 && !arena.finished() {
@@ -303,6 +298,16 @@ impl Arena {
             rng: [Rng::new(seed); 2],
             fallen: BTreeMap::new(),
         })
+    }
+
+    fn strike(&mut self) -> Result<(), Error> {
+        let [a, b] = self.field.lines.each_ref().map(|line| line[0]);
+        let strikes = [(a, b), (b, a)].map(|(actor, target)| Work {
+            link: Link::new(actor),
+            target,
+            action: Action::Hit(Kind::Strike, Some(actor), self.field.bodies[&actor].power),
+        });
+        self.drain("strike", strikes.into())
     }
 
     fn finished(&mut self) -> bool {

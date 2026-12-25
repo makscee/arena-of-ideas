@@ -90,18 +90,7 @@ fn events(r: &Report) -> impl Iterator<Item = &Event> {
 }
 
 fn strike(a: &mut Arena) {
-    let [x, y] = a.field.lines.each_ref().map(|l| l[0]);
-    a.drain(
-        "strike",
-        [(x, y), (y, x)]
-            .map(|(actor, target)| Work {
-                link: Link::new(actor),
-                target,
-                action: Action::Hit(Kind::Strike, Some(actor), a.field.bodies[&actor].power),
-            })
-            .into(),
-    )
-    .unwrap();
+    a.strike().unwrap();
     a.turn += 1;
 }
 
@@ -789,5 +778,69 @@ fn full_battles_and_replay() {
         events(&draw)
             .filter(|e| draw.details[&e.id].kind == Kind::Fatigue)
             .all(|e| draw.details[&e.id].actor.is_none())
+    );
+}
+
+#[test]
+fn replacement_keeps_the_slot_and_does_not_move_reserves() {
+    both(
+        [
+            vec![
+                unit(1, 1, 1, "death D0summon:2"),
+                unit(2, 0, 4, "move U0shield"),
+            ],
+            vec![unit(3, 1, 4, "falls")],
+        ],
+        |a| {
+            strike(a);
+            assert_eq!(a.field.lines[a.field.side(Id(1))], [Id(4), Id(2)]);
+            assert!(!events(&a.report).any(|e| a.report.details[&e.id].kind == Kind::Displaced));
+        },
+    );
+}
+
+#[test]
+fn delayed_branch_outlives_caster() {
+    both(
+        [
+            vec![
+                unit(1, 0, 1, "death R0expose D1shot:2"),
+                unit(2, 1, 3, "falls"),
+            ],
+            vec![unit(3, 1, 6, "falls")],
+        ],
+        |a| {
+            strike(a);
+            assert!(!a.field.alive(Id(1)));
+            let old = a.field.marks[0].view.id;
+            strike(a);
+            let shot = events(&a.report)
+                .find(|e| e.node == Some(NodeId(2)))
+                .unwrap();
+            assert_eq!(shot.source, Id(1));
+            assert_eq!(a.report.details[&shot.id].application, Some(old));
+            assert_eq!(a.field.bodies[&Id(3)].hp, 2);
+        },
+    );
+}
+
+#[test]
+fn no_second_death_from_curse_on_death_trigger() {
+    both(
+        [
+            vec![unit(1, 0, 1, "death R0shot")],
+            vec![unit(2, 1, 6, "falls R0curse")],
+        ],
+        |a| {
+            a.drain("mark", vec![cast(2, 1, 1)]).unwrap();
+            strike(a);
+            assert_eq!(
+                events(&a.report)
+                    .filter(|e| a.report.details[&e.id].kind == Kind::Death)
+                    .count(),
+                1
+            );
+            assert_eq!(a.field.bodies[&Id(2)].hp, 5);
+        },
     );
 }
