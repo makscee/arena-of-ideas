@@ -71,13 +71,17 @@ pub(super) fn report() -> Vec<Value> {
         .collect();
     let mut rows = vec![];
     for (focus, response) in cases() {
-        let mut counts = [0; 2];
-        let mut first = [None; 2];
-        let mut at_unlock = [0; 2];
-        let mut reached = [[0; 3]; 2];
-        let mut eliminated_after_buy = [0; 2];
+        let builds: Vec<_> = [focus, response]
+            .into_iter()
+            .chain(alternate_build(focus))
+            .collect();
+        let mut counts = vec![0; builds.len()];
+        let mut first = vec![None; builds.len()];
+        let mut at_unlock = vec![0; builds.len()];
+        let mut reached = vec![[0; 3]; builds.len()];
+        let mut eliminated_after_buy = vec![0; builds.len()];
         for &(seed, ref run) in &starts {
-            for (i, build) in [focus, response].into_iter().enumerate() {
+            for (i, build) in builds.iter().copied().enumerate() {
                 let (made, last) = pursuit(run.clone(), build);
                 for (n, floor) in reached[i].iter_mut().zip([3, 5, 7]) {
                     *n += u32::from(last >= floor);

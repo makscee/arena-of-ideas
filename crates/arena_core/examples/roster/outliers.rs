@@ -109,8 +109,8 @@ impl Build {
 
 // Keep the reserve host, allies, opponent selection and seed stream from
 // the main table. Test a second response without a Shield or Treant donor.
-fn alternate(focus: Build, unit: &Unit, tier: u8) -> Option<Value> {
-    let answer = match (focus.triple, focus.single) {
+fn alternate_build(focus: Build) -> Option<Build> {
+    Some(match (focus.triple, focus.single) {
         ("Guardian", "Nurse") => build(
             "Gnat",
             "Trickster",
@@ -125,7 +125,11 @@ fn alternate(focus: Build, unit: &Unit, tier: u8) -> Option<Value> {
         }
         ("Guardian", "Wizard") => build("Vixen", "Digger", Single, Front, Triple, Right, Chain(Up)),
         _ => return None,
-    };
+    })
+}
+
+fn alternate(focus: Build, unit: &Unit, tier: u8) -> Option<Value> {
+    let answer = alternate_build(focus)?;
     assert!(entry(answer.single).tier.max(entry(answer.triple).tier) <= tier);
     let enemy = answer.unit(10);
     let samples = [SEED, 5000].map(|start| {
@@ -503,8 +507,17 @@ fn opposing_treant_fusions_finish_after_fatigue() {
     for tree in ["Planter", "Spore"] {
         let guardian = build("Guardian", tree, Triple, Back, Triple, Up, Fork(Down)).unit(1);
         let team = [entry("Pit").unit(2), entry("Balista").unit(3), guardian];
-        for sides in [[&team[..], &enemy[..]], [&enemy[..], &team[..]]] {
-            fight(sides, 9015).unwrap();
+        for (seat, sides) in [[&team[..], &enemy[..]], [&enemy[..], &team[..]]]
+            .into_iter()
+            .enumerate()
+        {
+            // The seeded tie can end the fight early or take it into fatigue.
+            // Either way the same lineup must win in both seats.
+            for (seed, winner, turn) in [(9015, 1 - seat, 11), (9002, seat, 27)] {
+                let report = fight(sides, seed).unwrap();
+                assert_eq!(report.winner, Some(winner));
+                assert_eq!(report.frames.last().unwrap().turn, turn);
+            }
         }
     }
 }
@@ -528,8 +541,13 @@ fn enemy_death_treant_with_revive_finishes_against_a_lone_foe() {
                 .unwrap();
             let team = [fusion.confirm().unwrap()];
             let enemy = [entry("Deceptor").unit(10)];
-            for sides in [[&team[..], &enemy[..]], [&enemy[..], &team[..]]] {
-                fight(sides, 177).unwrap();
+            for (seat, sides) in [[&team[..], &enemy[..]], [&enemy[..], &team[..]]]
+                .into_iter()
+                .enumerate()
+            {
+                let report = fight(sides, 177).unwrap();
+                assert_eq!(report.winner, Some(seat));
+                assert_eq!(report.frames.last().unwrap().turn, 22);
             }
         }
     }

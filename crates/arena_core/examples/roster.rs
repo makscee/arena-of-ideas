@@ -455,8 +455,13 @@ fn main() {
         .collect();
     println!(
         "{}",
-        json!({"sheet":sheet,"tiers":tiers,"shops":shops(true),"open":shops(false),
-    "rivals":outliers::rivals::snapshot(),"access":outliers::access(),"orders":redirector_order(),"outliers":outliers::compare(), "sustain":sustain::compare(), "virus":virus::compare(), "contrasts":contrasts::contrasts(),"fusions":pair_audit(),"n":N,"seed":SEED})
+        json!({
+            "sheet": sheet, "tiers": tiers, "shops": shops(true), "open": shops(false),
+            "rivals": outliers::rivals::snapshot(), "access": outliers::access(),
+            "orders": redirector_order(), "outliers": outliers::compare(),
+            "sustain": sustain::compare(), "virus": virus::compare(), "mirror": virus::mirror(),
+            "contrasts": contrasts::contrasts(), "fusions": pair_audit(), "n": N, "seed": SEED
+        })
     );
 }
 

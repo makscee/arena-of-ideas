@@ -88,24 +88,27 @@ async function check(browser,width){
     assert.match(await pairs.innerText(),/Balista\s+Protector/);
     const answers=page.locator('#numbers table').filter({hasText:'Shield host'});
     assert.equal(await answers.locator('tbody tr').count(),3);
-    for(const result of await answers.locator('td:nth-child(n+3)').allInnerTexts()){
+    for(const result of await answers.locator('td:nth-child(3),td:nth-child(4)').allInnerTexts()){
       const [wins,losses,draws]=result.split('/').map(Number);
       assert.equal(wins+losses+draws,128);
       assert.ok(losses>wins);
     }
+    assert.equal(await answers.locator('td:nth-child(5)').filter({hasText:'Bought then out'}).count(),3);
+    assert.match(await read('numbers'),/208\s+179 \/ 46 \/ draw/);
+    const mirrors=page.locator('#numbers table').filter({hasText:'Nurse copies'});
+    assert.equal(await mirrors.locator('tbody tr').count(),4);
+    assert.deepEqual(await mirrors.locator('tbody tr').last().locator('td').allInnerTexts(),
+      ['3','3','5397','892','36478','179','37','draw']);
     const outliers=page.locator('#numbers table').filter({hasText:'Vs response'});
     assert.equal(await outliers.locator('tbody tr').count(),13);
-    let unfinished=0;
+    const nurse=outliers.locator('tbody tr').filter({hasText:'Guardian ×3 + Nurse'});
+    assert.equal(await nurse.locator('td:nth-child(5)').innerText(),'93/19/16');
     for(const text of await outliers.locator('td:nth-child(6)').allInnerTexts()){
-      if(/^\d+ unfinished$/.test(text)){
-        unfinished+=parseInt(text,10);
-        continue;
-      }
       const [,wins,total,pct]=text.match(/^(\d+) \/ (\d+)\s+([0-9.]+)%$/);
       assert.ok(+wins<=+total && +total>0);
       assert.equal(pct,(100*wins/total).toFixed(2));
     }
-    assert.ok((await read('numbers')).includes('additional fights between fusions · '+unfinished+' unfinished'));
+    assert.ok((await read('numbers')).includes('2,957,568 additional fights between fusions · 0 unfinished'));
     const bone=page.locator('#numbers table').filter({hasText:'By turn 2'});
     assert.equal(await bone.locator('tbody tr').count(),5);
     for(const row of await bone.locator('tbody tr').all()){

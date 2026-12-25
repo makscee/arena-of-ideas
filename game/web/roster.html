@@ -299,7 +299,7 @@ function render(){
  <details><summary>${missing.length} missing directions out of 132</summary>${missing.join(' · ')}<p>These are gaps in this sample. A witness requires one trigger to activate and the other to stay silent in the same setup.</p></details></div>
  <div class="panel stack"><h3>Trigger and fusion checks</h3>
  <p>Across 512 matched five-unit setups, ${Object.keys(data.contrasts.first).length} of 132 directions have an earlier activation. ${data.contrasts.limits} unfinished trials excluded. Six focused exchanges check individual waves.</p>
- <p>A sacrifice earns Ally Death. A new Treant can activate observers on either team. A Heal earns Recovery. A full block can earn Shatter and After Strike. None of those events alone earns a wound reaction. Earlier injuries can still set them up.</p>
+ <p>A sacrifice earns Ally Death. A new Treant can activate observers on either team. Only HP restored by Heal earns Recovery. Heals share the HP missing at wave start in queue order. A hit in that wave cannot make room for more healing. A full block can earn Shatter and After Strike. None of those events alone earns a wound reaction. Earlier injuries can still set them up.</p>
  <details><summary>Fusion limits · ${data.fusions.total} pairs</summary>
  <p>${data.fusions.duplicates} pairs share an ability. Every other pair has a solution. In ${data.fusions.blocked.length} pairs only one trigger fits. In 36 pairs Revive lacks a fallen target. In two others, Ritualist’s Bone Cannon points down into the occupied trigger, blocking Revive. In the last two, Cursed cannot give Bone Cannon a living ally.</p>
  ${table(['First','Second','Blocked body'],data.fusions.blocked)}</details></div>
@@ -307,7 +307,7 @@ function render(){
  <p>These ${data.outliers.length} builds stood out in earlier trials. Each row shows the first team’s wins, losses and draws in 128 fights using the unlock pool. You start with 4g. A 10g build needs at least floor 2. Keep the same two allies. Try random unfused enemies, a front Passer triple with Digger, then the named response. A repeated trigger means two branches.</p>
  <p class="${rivalLimits?'danger':''}">${rivalFights.toLocaleString('en-US')} additional fights between fusions · ${rivalLimits} unfinished. Scroll right for the share of winning replies.</p>
  ${table(['Focus','Random','Burst','Response','Vs response','Majority replies'],data.outliers.map((r,i)=>[`F${r.floor} pool<br>${recipe(r.focus)}`,outcomes(r.totals[0]),outcomes(r.totals[1]),recipe(r.response),outcomes(r.totals[2]),majority(data.rivals[i])]))}
- <small>Each response also costs 10g. Its partners come from the same shuffle, skipping its donors. The sample shows one answer to each layout. Back-row Shield can beat the burst that defeats a front-row healer.</small>
+ <small>Each response also costs 10g. Its partners come from the same shuffle, skipping its donors. A named response can still lose. Against Nurse, Spore ×3 on Protector won only 19 of 128 fights with the revised rules. See the second set of replies below. Back-row Shield can beat the burst that defeats a front-row healer.</small>
  <small>Majority replies counts how many distinct 10g layouts beat the focus in at least 7 of 12 fights on seeds 9000–9011. Count front and back separately. This short sample estimates how rare a counter is among layouts. Shop access is measured below. Any unfinished fight hides the estimate for that row.</small>
  <h3>Bone Cannon ×3 · early wins</h3>
  <p>Each row gives wins out of 128 against unfused teams. By turn 2 counts early 3v3 wins. Host alone keeps the same 3v3 allies and slot, replacing the fusion with the printed host. Compare the equal-cost responses above.</p>
@@ -319,7 +319,7 @@ function render(){
  <small>Buy the triple first when offered, then the single. Recruit up to three other bodies. Once both donors unlock, reroll with at least 4g left if there is no qualifying buy. After fusion, buy copies first, then new bodies, with no more rerolls or fusions. The allies and enemies can differ from the matchups above.</small>
  <h3>Reserve Shield · other responses</h3>
  <p>These 10g responses use no Shield or Treant in the fusion. The numbers are still wins, losses and draws for the Shield team. Compare the original seeds with 128 new ones.</p>
- ${table(['Shield host','Response','177–304','5000–5127'],data.outliers.filter(r=>r.alternate).map(r=>[r.focus.host,recipe(r.alternate.build),...r.alternate.samples.map(outcomes)]))}
+ ${table(['Shield host','Response','177–304','5000–5127','Reply buys'],data.outliers.flatMap((r,i)=>r.alternate?[[r.focus.host,recipe(r.alternate.build),...r.alternate.samples.map(outcomes),availability(data.access[i],2)]]:[]))}
  <small>Ally Hurt points up to shield the host. Nurse heals the wounded ally on the right branch. Detective exposes the attacker and Wizard shoots it on the left branch.</small></div>
  <div class="panel stack"><h3>Self-Shield and Heal · 10g each</h3>
  <p>Each pair keeps the same front body and both abilities. Shield or Heal goes above the trigger. Switch which donor gets three copies. Each row uses 128 seeds at unlock, independent of the selected slot.</p>
@@ -328,8 +328,13 @@ function render(){
  <div class="panel stack"><h3>Virus · fixed back slot</h3>
  <p>The 2024 Virus infected its own attacker. The first draft watched a teammate instead. Compare the same lineups from that draft, changing only your Virus. Each cell shows beats / casts / outcome.</p>
  ${table(['Seed','Ally Hurt 1/2','Hurt 1/2','Ally Hurt 1/4','Hurt 1/4'],data.virus.map(row=>[row.seed,...row.results.map(r=>r.beats+' / '+r.casts+' / '+(r.winner===null?'draw':r.winner?'loss':'win'))]))}
+ <p>After fatigue reactions settle, each surviving summon or revived unit takes that turn’s fatigue once. The same summoner cannot repeat on that path. The historical Ally Hurt replay at seed 208 now lasts 179 beats. In that fight, two new Treants take fatigue on turn 21 and one Skeleton on turn 22. Both teams fall.</p>
  <small>208 uses Treant on self. 234 keeps the old opposing Virus. 178 puts Treant on the right, which changes the target from an injured teammate to an attacker. The playable mirror uses the new bodies on both teams.</small>
  <p>Hurt goes from five bodies to six. Ally Hurt drops from five to four. All twelve triggers remain. Each Virus pairing still fits on either root except for Injector, which already carries Plague.</p></div>
+ <div class="panel stack"><h3>Virus · identical teams at seed 9358</h3>
+ <p>Both sides start floor 7 with one Virus, then Nurse and Gnat. Upgrade the same units on both sides. A successful Feast carries its mark’s history, so Gnat cannot trigger itself again along that path. Independent marks still work.</p>
+ ${table(['Nurse copies','Gnat copies','Peak HP','Peak statuses','Events','Beats','Last turn','Result'],data.mirror.map(r=>[r.nurse,r.gnat,r.peak_hp,r.statuses,r.events,r.beats,r.turn,r.winner===null?'draw':r.winner?'right wins':'left wins']))}
+ <small>Peak HP is the most on one unit after a beat. Peak statuses counts all active marks on the board at once. This stress test measures replay size. It does not estimate how often a shop produces these teams.</small></div>
  <div class="panel stack"><h3>Shop access · first seven floors</h3>
  <p>${data.n} tower runs per strategy with the same seeds. Buy copies first, then new bodies. Take the first complete fusion. A draw costs a life. Triple and fusion counts include only runs reaching the floor.</p>
  <p>With every offer allowed, the first floor produced ${data.open[0].wins} wins, ${data.open[0].reached-data.open[0].wins-data.open[0].draws} losses and ${data.open[0].draws} draws. That cost a life in ${data.open[0].reached-data.open[0].wins} of ${data.open[0].reached} openings.</p>

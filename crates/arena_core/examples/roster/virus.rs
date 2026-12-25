@@ -70,7 +70,14 @@ fn stress(seed: u64, ally: bool, hp: u16) -> Value {
     let report = fight([&team, &foe], seed).unwrap();
     let mut stats = Stats::default();
     stats.record(&report, SourceId(1));
-    json!({"beats":report.frames.len(),"turn":report.frames.last().unwrap().turn,
+    let arrival_hits = report
+        .replay
+        .beats
+        .iter()
+        .flat_map(|b| b.waves.iter().flatten())
+        .filter(|e| e.cause.is_some() && report.details[&e.id].kind == combat::Kind::Fatigue)
+        .count();
+    json!({"arrival_hits":arrival_hits,"beats":report.frames.len(),"turn":report.frames.last().unwrap().turn,
         "casts":stats.casts,"winner":report.winner})
 }
 
@@ -81,10 +88,56 @@ pub(super) fn compare() -> Vec<Value> {
     })).to_vec()
 }
 
+// Exact copies may be rare in a tower. Keep the two upgrades separate so
+// the effect of stacking Heal or Feast can be inspected on the same seed.
+pub(super) fn mirror() -> Vec<Value> {
+    let pool = Pool::new(templates(), FLOORS).unwrap();
+    let mut rows = vec![];
+    for (nurse, gnat) in [(1, 1), (3, 1), (1, 3), (3, 3)] {
+        let mut team = vec![
+            entry("Virus").unit(1),
+            entry("Nurse").unit(2),
+            entry("Gnat").unit(3),
+        ];
+        for (index, hero, copies) in [(1, "Nurse", nurse), (2, "Gnat", gnat)] {
+            for _ in 1..copies {
+                team[index].stack(hero).unwrap();
+            }
+        }
+        let record = Record::play(
+            &pool,
+            7,
+            Fight::Climb,
+            ReplayId(186),
+            9358,
+            [team.clone(), team],
+        )
+        .unwrap();
+        let report = record.report();
+        let beats = &report.replay.beats;
+        let hp = beats
+            .iter()
+            .flat_map(|b| b.hp.iter().map(|&(_, hp)| hp))
+            .max()
+            .unwrap();
+        let marks = beats.iter().map(|b| b.statuses.len()).max().unwrap();
+        rows.push(json!({"nurse":nurse,"gnat":gnat,"peak_hp":hp,"statuses":marks,
+            "events":report.details.len(),"beats":beats.len(),"turn":report.frames.last().unwrap().turn,
+            "winner":report.winner}));
+    }
+    rows
+}
+
 #[test]
 fn keep_the_long_replay_reproducible() {
     let rows = compare();
-    assert_eq!(rows[1]["results"][0]["beats"], 177);
-    assert_eq!(rows[1]["results"][0]["winner"], 1);
-    assert_eq!(rows[2]["results"][0]["beats"], 94);
+    // The old Ally Hurt controls now end in a fatigue draw. At 208,
+    // two Treants take fatigue on turn 21 and a Skeleton on turn 22.
+    for (row, beats, arrivals) in [(0, 121, 56), (1, 179, 3), (2, 94, 0)] {
+        let control = &rows[row]["results"][0];
+        assert_eq!(control["beats"], beats);
+        assert_eq!(control["arrival_hits"], arrivals);
+        assert_eq!(control["turn"], 22);
+        assert!(control["winner"].is_null());
+    }
 }
