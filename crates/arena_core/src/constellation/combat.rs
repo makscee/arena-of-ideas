@@ -21,15 +21,31 @@ pub struct Battle {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Kind {
-    Strike, Activate, Prevent, Grant, Hit, Heal, Steal, Death, Sacrifice,
-    Treant, Skeleton, Revive, Swap, Displaced, Plague, Fatigue,
+    Strike,
+    Activate,
+    Prevent,
+    Grant,
+    Hit,
+    Heal,
+    Steal,
+    Death,
+    Sacrifice,
+    Treant,
+    Skeleton,
+    Revive,
+    Swap,
+    Displaced,
+    Plague,
+    Fatigue,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Detail {
     pub kind: Kind,
     pub actor: Option<SourceId>,
-    /// Granted application or application firing this branch.
+    /// Applications created by this event (including transferred token branches).
+    pub granted: Vec<StatusId>,
+    /// Application firing this branch, even when it creates a new application.
     pub application: Option<StatusId>,
     /// A shared death has a single event and can have several causes.
     pub contributors: Vec<EventId>,
@@ -56,4 +72,400 @@ pub enum Error {
     InvalidFighter(SourceId),
     DuplicateOwner(SourceId),
     LimitExceeded,
+}
+
+mod damage;
+mod effects;
+mod reactions;
+#[cfg(test)]
+mod tests;
+
+use crate::rng::Rng;
+use Direction::*;
+use SourceId as Id;
+
+#[derive(Clone)]
+struct Body {
+    side: usize,
+    hp: u16,
+    max: u16,
+    power: u16,
+    returned: bool,
+}
+
+#[derive(Clone)]
+struct Mark {
+    view: Status,
+    turn: u16,
+    // A Plague application carried by a Skeleton only retains strike/death.
+    skeleton: bool,
+}
+
+#[derive(Clone, Default)]
+struct Field {
+    bodies: BTreeMap<Id, Body>,
+    lines: [Vec<Id>; 2],
+    marks: Vec<Mark>,
+}
+
+impl Field {
+    fn alive(&self, id: Id) -> bool {
+        self.bodies[&id].hp > 0
+    }
+    fn side(&self, id: Id) -> usize {
+        self.bodies[&id].side
+    }
+    fn living(&self, side: usize) -> Vec<Id> {
+        self.lines[side]
+            .iter()
+            .copied()
+            .filter(|&id| self.alive(id))
+            .collect()
+    }
+    fn neighbors(&self, target: Id) -> Vec<Id> {
+        let line = &self.lines[self.side(target)];
+        let i = line.iter().position(|&id| id == target).unwrap();
+        line[..i]
+            .iter()
+            .rev()
+            .find(|&&id| self.alive(id))
+            .into_iter()
+            .chain(line[i + 1..].iter().find(|&&id| self.alive(id)))
+            .copied()
+            .collect()
+    }
+}
+
+type Path = BTreeSet<Id>;
+
+#[derive(Clone)]
+struct Link {
+    owner: Id,
+    node: Option<NodeId>,
+    cause: Option<EventId>,
+    via: Option<StatusId>,
+    path: Path,
+}
+
+impl Link {
+    fn new(owner: Id) -> Self {
+        Self {
+            owner,
+            node: None,
+            cause: None,
+            via: None,
+            path: Path::new(),
+        }
+    }
+    fn after(&self, event: EventId) -> Self {
+        Self {
+            cause: Some(event),
+            ..self.clone()
+        }
+    }
+    fn through(&self, s: &Status) -> Self {
+        Self {
+            owner: s.source,
+            node: Some(s.root),
+            via: Some(s.id),
+            ..self.clone()
+        }
+    }
+}
+
+#[derive(Clone)]
+enum Action {
+    Trigger(Vec<(Direction, Id)>),
+    Cast,
+    Hit(Kind, Option<Id>, u16),
+    Raise(Vec<Status>),
+}
+
+#[derive(Clone)]
+struct Work {
+    link: Link,
+    target: Id,
+    action: Action,
+}
+
+#[derive(Default)]
+struct Wave {
+    events: Vec<Event>,
+    next: Vec<Work>,
+    // Damage and healing are combined before clamping or testing survival.
+    delta: BTreeMap<Id, i64>,
+    damage: BTreeMap<EventId, i64>,
+    wounds: BTreeMap<Id, Vec<Link>>,
+    sacrifices: BTreeSet<Id>,
+    // One move event per changed slot, comparing the two formations.
+    movement: [Vec<Link>; 2],
+}
+
+struct Arena {
+    field: Field,
+    report: Report,
+    wave: Wave,
+    turn: u16,
+    next_unit: u32,
+    next_status: u32,
+    rng: [Rng; 2],
+    // Kept until gap closure, even across intervening reaction waves.
+    fallen: BTreeMap<Id, Link>,
+}
+
+const MAX_WAVES: usize = 256;
+const MAX_EVENTS: usize = 100_000;
+
+/// Run an isolated match. No opening casts. Limits report failure, never a winner.
+pub fn simulate(input: Battle) -> Result<Report, Error> {
+    let mut arena = Arena::new(input)?;
+    for turn in 1..=256 {
+        arena.turn = turn;
+        if arena.finished() {
+            return Ok(arena.report);
+        }
+        let [a, b] = arena.field.lines.each_ref().map(|line| line[0]);
+        let strikes = [(a, b), (b, a)].map(|(actor, target)| Work {
+            link: Link::new(actor),
+            target,
+            action: Action::Hit(Kind::Strike, Some(actor), arena.field.bodies[&actor].power),
+        });
+        arena.drain("strike", strikes.into())?;
+        let ticks = arena.ticks();
+        arena.drain("plague", ticks)?;
+        if turn > 20 && !arena.finished() {
+            let hits = arena
+                .field
+                .lines
+                .iter()
+                .flatten()
+                .map(|&target| Work {
+                    link: Link::new(target),
+                    target,
+                    action: Action::Hit(Kind::Fatigue, None, (turn - 20).pow(2)),
+                })
+                .collect();
+            arena.drain("fatigue", hits)?;
+        }
+    }
+    if arena.finished() {
+        Ok(arena.report)
+    } else {
+        Err(Error::LimitExceeded)
+    }
+}
+
+impl Arena {
+    fn new(input: Battle) -> Result<Self, Error> {
+        let Battle { id, seed, teams } = input;
+        let mut field = Field::default();
+        let mut graphs = vec![];
+        for (side, team) in teams.into_iter().enumerate() {
+            for Fighter { graph, power, hp } in team {
+                let owner = graph.owner;
+                if hp == 0 || !valid(&graph) {
+                    return Err(Error::InvalidFighter(owner));
+                }
+                let unit = Body {
+                    side,
+                    hp,
+                    max: hp,
+                    power,
+                    returned: false,
+                };
+                if field.bodies.insert(owner, unit).is_some() {
+                    return Err(Error::DuplicateOwner(owner));
+                }
+                field.lines[side].push(owner);
+                graphs.push(graph);
+            }
+        }
+        graphs.sort_by_key(|g| g.owner);
+        let next_unit = graphs.last().map_or(0, |g| g.owner.0);
+        let replay = Replay {
+            id,
+            seed,
+            graphs,
+            beats: vec![],
+        };
+        Ok(Self {
+            field,
+            report: Report {
+                replay,
+                frames: vec![],
+                details: BTreeMap::new(),
+                winner: None,
+            },
+            turn: 0,
+            wave: Wave::default(),
+            next_unit,
+            next_status: 0,
+            rng: [Rng::new(seed); 2],
+            fallen: BTreeMap::new(),
+        })
+    }
+
+    fn finished(&mut self) -> bool {
+        let [a, b] = self.field.lines.each_ref().map(Vec::is_empty);
+        self.report.winner = match (a, b) {
+            (false, true) => Some(0),
+            (true, false) => Some(1),
+            _ => None,
+        };
+        a || b
+    }
+
+    fn graph(&self, id: Id) -> Option<&Graph> {
+        self.report.replay.graphs.iter().find(|g| g.owner == id)
+    }
+    fn node(&self, link: &Link) -> &Node {
+        self.graph(link.owner)
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|n| Some(n.id) == link.node)
+            .unwrap()
+    }
+    fn key(&self, s: &Status) -> &str {
+        &self.node(&Link::new(s.source).through(s)).key
+    }
+
+    fn record(
+        &mut self,
+        link: &Link,
+        kind: Kind,
+        actor: Option<Id>,
+        target: Id,
+        delta: i32,
+    ) -> EventId {
+        let id = EventId(self.report.details.len() as u32 + 1);
+        self.report.details.insert(
+            id,
+            Detail {
+                kind,
+                actor,
+                granted: vec![],
+                application: link.via,
+                contributors: vec![],
+            },
+        );
+        self.wave.events.push(Event {
+            id,
+            cause: link.cause,
+            source: link.owner,
+            target,
+            node: link.node,
+            hp_delta: delta.clamp(i16::MIN.into(), i16::MAX.into()) as i16,
+            consumed: vec![],
+        });
+        if delta < 0 {
+            self.wave.damage.insert(id, -i64::from(delta));
+        }
+        *self.wave.delta.entry(target).or_default() += i64::from(delta);
+        id
+    }
+
+    fn snapshot(&mut self, key: &str) {
+        if self.wave.events.is_empty() {
+            return;
+        }
+        self.report.replay.beats.push(Beat {
+            key: key.into(),
+            waves: vec![std::mem::take(&mut self.wave.events)],
+            hp: self
+                .field
+                .bodies
+                .iter()
+                .map(|(&id, b)| (id, b.hp))
+                .collect(),
+            statuses: self.field.marks.iter().map(|m| m.view.clone()).collect(),
+        });
+        self.report.frames.push(Frame {
+            turn: self.turn,
+            lines: self.field.lines.clone(),
+        });
+    }
+
+    fn drain(&mut self, mut phase: &str, mut work: Vec<Work>) -> Result<(), Error> {
+        for _ in 0..MAX_WAVES {
+            if work.is_empty() {
+                if self.fallen.is_empty() {
+                    return Ok(());
+                }
+                self.close_gaps();
+                phase = "close";
+            } else {
+                // Both sides use exactly the same pre-wave liveness, power and
+                // position. The mutable field tracks ordered charge consumption.
+                let start = self.field.clone();
+                let rank = |id| {
+                    let line = &start.lines[start.side(id)];
+                    (line.iter().position(|&x| x == id).unwrap_or(usize::MAX), id)
+                };
+                work.sort_by_key(|w| rank(w.link.owner));
+                for w in work.drain(..) {
+                    if self.report.details.len() >= MAX_EVENTS {
+                        return Err(Error::LimitExceeded);
+                    }
+                    self.resolve(&start, w)?;
+                }
+                self.settle(&start);
+            }
+            self.snapshot(phase);
+            work = std::mem::take(&mut self.wave).next;
+            phase = "reaction";
+        }
+        Err(Error::LimitExceeded)
+    }
+}
+
+// Geometry and selector validation belong to graph. Check the execution
+// contract here so malformed input cannot alias a parent or recurse forever.
+fn valid(g: &Graph) -> bool {
+    let Some((root, rest)) = g.nodes.split_first() else {
+        return false;
+    };
+    if root.parent.is_some()
+        || !matches!(
+            root.key.as_str(),
+            "strike"
+                | "hurt"
+                | "wound"
+                | "falls"
+                | "death"
+                | "slain"
+                | "join"
+                | "arrive"
+                | "move"
+                | "shatter"
+                | "blood"
+                | "recovery"
+        )
+    {
+        return false;
+    }
+    let mut seen = BTreeSet::from([root.id]);
+    rest.iter().all(|n| {
+        n.amount > 0
+            && n.parent.is_some_and(|(p, _)| seen.contains(&p))
+            && seen.insert(n.id)
+            && matches!(
+                n.key.as_str(),
+                "shot"
+                    | "heal"
+                    | "shield"
+                    | "thorn"
+                    | "expose"
+                    | "silence"
+                    | "curse"
+                    | "bomb"
+                    | "betray"
+                    | "feast"
+                    | "swap"
+                    | "bone"
+                    | "summon"
+                    | "revive"
+                    | "plague"
+            )
+    })
 }

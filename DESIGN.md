@@ -1500,3 +1500,15 @@ questions above.
   react together. B has no living previous occupant, C can target B.
   A Swap by B cannot make either react again down this path. An independent
   event can still move them and earn new reactions.
+
+**Hit and healing examples from Maks** ([games#177](https://github.com/makscee/games/issues/177)).
+
+- Expose doubles **before** Shield. Hit 1 becomes 2. Shield 1 absorbs
+  one point, the bearer loses 1 HP and both applications are spent.
+- Only Heal earns Recovery. Heal from 2 HP to 3 earns it. Stealing the
+  same point through Feast leaves the thief on 3 without Recovery.
+- A lethal Missile earns Ally Hurt and Bloodletting for surviving
+  observers alongside the death reactions. The fallen unit cannot use
+  Hurt. A branch needing that unit alive can miss.
+- Hits of 1 then 2 kill a unit on 3 HP. Death → Missile goes to the second
+  attacker. Both hits still contribute to repeat protection on that death.

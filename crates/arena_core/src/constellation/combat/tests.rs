@@ -1,0 +1,793 @@
+use super::*;
+
+// Library 04 notation, with optional :amount. Each run starts from fresh
+// graphs, no stored battle or UI state.
+fn unit(id: u32, power: u16, hp: u16, spec: &str) -> Fighter {
+    let nodes = spec
+        .split_whitespace()
+        .enumerate()
+        .map(|(i, token)| {
+            let (word, amount) = token
+                .split_once(':')
+                .map_or((token, 1), |(k, x)| (k, x.parse().unwrap()));
+            let (key, parent) = if i == 0 {
+                (word, None)
+            } else {
+                let d = match &word[..1] {
+                    "U" => Up,
+                    "R" => Right,
+                    "D" => Down,
+                    "L" => Left,
+                    _ => panic!(),
+                };
+                let end = word[1..].find(|c: char| !c.is_ascii_digit()).unwrap() + 1;
+                (
+                    &word[end..],
+                    Some((NodeId(word[1..end].parse().unwrap()), d)),
+                )
+            };
+            Node {
+                id: NodeId(i as u32),
+                key: key.into(),
+                parent,
+                amount,
+            }
+        })
+        .collect();
+    Fighter {
+        graph: Graph {
+            owner: Id(id),
+            nodes,
+        },
+        power,
+        hp,
+    }
+}
+
+fn battle(teams: [Vec<Fighter>; 2]) -> Battle {
+    Battle {
+        id: ReplayId(17702),
+        seed: 177,
+        teams,
+    }
+}
+
+fn both(teams: [Vec<Fighter>; 2], run: impl Fn(&mut Arena)) {
+    let mut previous = None;
+    for reverse in [false, true] {
+        let mut input = battle(teams.clone());
+        if reverse {
+            input.teams.swap(0, 1);
+        }
+        let mut a = Arena::new(input).unwrap();
+        a.turn = 1;
+        run(&mut a);
+        let mut r = a.report;
+        assert_eq!(r.frames.len(), r.replay.beats.len());
+        let json = serde_json::to_string(&r).unwrap();
+        assert_eq!(serde_json::from_str::<Report>(&json).unwrap(), r);
+        for e in events(&r) {
+            assert!(
+                e.cause
+                    .is_none_or(|cause| cause < e.id && r.details.contains_key(&cause))
+            );
+            assert!(r.details.contains_key(&e.id));
+        }
+        if reverse {
+            for frame in &mut r.frames {
+                frame.lines.swap(0, 1);
+            }
+        }
+        if let Some(first) = previous {
+            assert_eq!(first, r);
+        }
+        previous = Some(r);
+    }
+}
+
+fn events(r: &Report) -> impl Iterator<Item = &Event> {
+    r.replay.beats.iter().flat_map(|b| b.waves.iter().flatten())
+}
+
+fn strike(a: &mut Arena) {
+    let [x, y] = a.field.lines.each_ref().map(|l| l[0]);
+    a.drain(
+        "strike",
+        [(x, y), (y, x)]
+            .map(|(actor, target)| Work {
+                link: Link::new(actor),
+                target,
+                action: Action::Hit(Kind::Strike, Some(actor), a.field.bodies[&actor].power),
+            })
+            .into(),
+    )
+    .unwrap();
+    a.turn += 1;
+}
+
+fn cast(owner: u32, node: u32, target: u32) -> Work {
+    Work {
+        link: Link {
+            node: Some(NodeId(node)),
+            ..Link::new(Id(owner))
+        },
+        target: Id(target),
+        action: Action::Cast,
+    }
+}
+
+fn hit(source: u32, target: u32, n: u16) -> Work {
+    Work {
+        link: Link::new(Id(source)),
+        target: Id(target),
+        action: Action::Hit(Kind::Hit, Some(Id(source)), n),
+    }
+}
+
+#[test]
+fn shield_counter() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../game/fixtures/constellation/shield-counter.json"
+    ))
+    .unwrap();
+    let graph: Graph = serde_json::from_value(fixture["build"].clone()).unwrap();
+    let expected: Vec<Beat> = serde_json::from_value(fixture["beats"].clone()).unwrap();
+    both(
+        [
+            vec![
+                unit(2, 0, 3, "falls"),
+                Fighter {
+                    graph,
+                    power: 0,
+                    hp: 1,
+                },
+            ],
+            vec![unit(3, 1, 6, "falls")],
+        ],
+        |a| {
+            strike(a);
+            strike(a);
+            let beats = &a.report.replay.beats;
+            for (i, &j) in [0, 2, 4, 5].iter().enumerate() {
+                assert_eq!(beats[j].hp, expected[i].hp);
+                let mut statuses = expected[i].statuses.clone();
+                for s in &mut statuses {
+                    s.id.0 -= 10;
+                }
+                assert_eq!(beats[j].statuses, statuses);
+            }
+            let spells: Vec<_> = events(&a.report)
+                .filter(|e| e.source == Id(1) && e.node.is_some() && e.node != Some(NodeId(0)))
+                .collect();
+            assert_eq!(
+                spells.iter().map(|e| e.node.unwrap().0).collect::<Vec<_>>(),
+                [1, 2, 3, 4, 5]
+            );
+            let block = beats[3].waves[0]
+                .iter()
+                .find(|e| e.target == Id(2))
+                .unwrap();
+            assert_eq!(
+                block.consumed,
+                [Consumption {
+                    status: StatusId(1),
+                    charges: 1,
+                    absorbed: 1
+                }]
+            );
+            assert_eq!(spells[2].cause, Some(block.id));
+            assert_eq!(spells[3].cause, Some(block.id));
+            assert_eq!(spells[4].cause, Some(spells[3].id));
+            assert_eq!(spells[4].consumed[0].status, StatusId(3));
+            assert_eq!(spells[4].hp_delta, -4);
+        },
+    );
+}
+
+#[test]
+fn shield_applications() {
+    for repeat in [false, true] {
+        for amount in [1, 2, 3] {
+            both(
+                [
+                    vec![
+                        unit(1, 0, 8, "falls"),
+                        unit(2, 0, 5, "wound R0shield D1heal"),
+                        unit(3, 0, 5, "wound R0shield R1shot"),
+                        unit(4, 0, 3, "shatter L0shot"),
+                    ],
+                    vec![unit(5, 1, 10, "falls")],
+                ],
+                |a| {
+                    a.field.bodies.get_mut(&Id(1)).unwrap().hp = 4;
+                    a.drain(
+                        "grant",
+                        vec![cast(2, 1, 1), cast(if repeat { 2 } else { 3 }, 1, 1)],
+                    )
+                    .unwrap();
+                    a.drain("block", vec![hit(5, 1, amount)]).unwrap();
+                    let block = &a.report.replay.beats[1].waves[0][0];
+                    assert_eq!(block.consumed.len(), amount.min(2) as usize);
+                    for (i, c) in block.consumed.iter().enumerate() {
+                        assert_eq!((c.status, c.absorbed), (StatusId(i as u32 + 1), 1));
+                    }
+                    let fired: Vec<_> = events(&a.report)
+                        .filter(|e| e.cause == Some(block.id) && e.node == Some(NodeId(2)))
+                        .map(|e| (e.source, a.report.details[&e.id].application))
+                        .collect();
+                    assert_eq!(fired[0], (Id(2), Some(StatusId(1))));
+                    assert_eq!(fired.len(), amount.min(2) as usize);
+                    if amount > 1 {
+                        assert_eq!(
+                            fired[1],
+                            (Id(if repeat { 2 } else { 3 }), Some(StatusId(2)))
+                        );
+                    }
+                    assert_eq!(
+                        events(&a.report)
+                            .filter(|e| e.source == Id(4) && e.node == Some(NodeId(1)))
+                            .count(),
+                        usize::from(amount > 1)
+                    );
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn grant_once_block_twice() {
+    for hits in [vec![1, 1], vec![2]] {
+        both(
+            [
+                vec![
+                    unit(1, 0, 5, "falls"),
+                    unit(2, 0, 5, "wound R0shield:2 U1thorn R1shot D1heal"),
+                ],
+                vec![unit(3, 1, 10, "falls")],
+            ],
+            |a| {
+                a.field.bodies.get_mut(&Id(1)).unwrap().hp = 2;
+                a.drain("grant", vec![cast(2, 1, 1)]).unwrap();
+                for &n in &hits {
+                    a.drain("hit", vec![hit(3, 1, n)]).unwrap();
+                }
+                let count = |node| {
+                    events(&a.report)
+                        .filter(|e| e.node == Some(NodeId(node)))
+                        .count()
+                };
+                assert_eq!((count(2), count(3), count(4)), (1, hits.len(), hits.len()));
+                assert_eq!(a.field.marks.len(), 1);
+                assert_eq!(a.field.marks[0].view.root, NodeId(2));
+            },
+        );
+    }
+}
+
+#[test]
+fn ordered_missiles() {
+    for reverse in [false, true] {
+        let mut line = vec![
+            unit(1, 0, 8, "falls"),
+            unit(3, 0, 5, "wound L0shot"),
+            unit(2, 0, 5, "wound L0shot:3"),
+            unit(4, 0, 5, "strike R0expose"),
+        ];
+        if reverse {
+            line.swap(1, 2);
+        }
+        both([line, vec![unit(5, 1, 10, "falls")]], |a| {
+            a.drain("grant", vec![cast(4, 1, 5)]).unwrap();
+            strike(a);
+            let wave = &a.report.replay.beats[2].waves[0];
+            let hits: Vec<_> = wave.iter().filter(|e| e.hp_delta < 0).collect();
+            assert_eq!(hits.len(), 2);
+            assert_eq!(
+                [hits[0].hp_delta, hits[1].hp_delta],
+                if reverse { [-6, -1] } else { [-2, -3] }
+            );
+            assert_eq!(
+                hits[0].consumed,
+                [Consumption {
+                    status: StatusId(1),
+                    charges: 1,
+                    absorbed: 0
+                }]
+            );
+            assert!(hits[1].consumed.is_empty());
+            assert_eq!(a.field.bodies[&Id(5)].hp, if reverse { 3 } else { 5 });
+        });
+    }
+}
+
+#[test]
+fn expose_sources() {
+    both(
+        [
+            vec![
+                unit(1, 0, 1, "strike R0expose"),
+                unit(2, 0, 1, "strike R0expose"),
+            ],
+            vec![unit(3, 0, 20, "falls")],
+        ],
+        |a| {
+            a.drain("grant", vec![cast(1, 1, 3), cast(1, 1, 3), cast(2, 1, 3)])
+                .unwrap();
+            a.drain("hits", vec![hit(1, 3, 2); 3]).unwrap();
+            let hits = &a.report.replay.beats[1].waves[0];
+            assert_eq!(
+                hits.iter().map(|e| e.hp_delta).collect::<Vec<_>>(),
+                [-8, -4, -2]
+            );
+            assert_eq!(hits[0].consumed[1].status, StatusId(3));
+            assert_eq!(hits[1].consumed[0].status, StatusId(2));
+        },
+    );
+}
+
+#[test]
+fn silence_stops_root_but_not_status() {
+    both(
+        [
+            vec![
+                unit(1, 1, 10, "strike U0heal R0shot"),
+                unit(2, 0, 1, "join R0shield R1shot"),
+            ],
+            vec![
+                unit(3, 1, 20, "falls R0silence D1shot"),
+                unit(4, 0, 1, "strike R0curse:2 D1shot"),
+            ],
+        ],
+        |a| {
+            a.drain("setup", vec![cast(2, 1, 1), cast(3, 1, 1), cast(4, 1, 1)])
+                .unwrap();
+            let silence = a
+                .field
+                .marks
+                .iter()
+                .find(|m| m.view.source == Id(3))
+                .unwrap()
+                .view
+                .id;
+            strike(a);
+            let prevention = events(&a.report)
+                .find(|e| a.report.details[&e.id].kind == Kind::Prevent)
+                .unwrap();
+            assert_eq!(prevention.consumed[0].status, silence);
+            assert!(
+                !events(&a.report)
+                    .any(|e| e.source == Id(1) && e.node.is_some() && e.node != Some(NodeId(0)))
+            );
+            assert_eq!(a.field.bodies[&Id(3)].hp, 18);
+            assert_eq!(a.field.bodies[&Id(1)].hp, 9);
+            assert_eq!(a.field.marks[0].view.id, StatusId(3));
+            strike(a);
+            let success = events(&a.report)
+                .find(|e| e.source == Id(1) && a.report.details[&e.id].kind == Kind::Activate)
+                .unwrap();
+            assert_eq!(success.consumed[0].status, StatusId(3));
+            assert_eq!(
+                events(&a.report)
+                    .filter(|e| e.cause == Some(success.id) && e.source == Id(1))
+                    .count(),
+                2
+            );
+            assert!(
+                events(&a.report)
+                    .any(|e| e.source == Id(4) && e.node == Some(NodeId(2)) && e.hp_delta == -1)
+            );
+        },
+    );
+}
+
+#[test]
+fn simultaneous_heal_and_damage() {
+    both(
+        [
+            vec![unit(1, 1, 4, "hurt U0heal:3")],
+            vec![unit(2, 1, 4, "hurt R0shot:2")],
+        ],
+        |a| {
+            a.field.bodies.get_mut(&Id(1)).unwrap().hp = 1;
+            a.drain("reaction", vec![cast(2, 1, 1), cast(1, 1, 1)])
+                .unwrap();
+            assert_eq!(a.field.bodies[&Id(1)].hp, 4);
+            assert_eq!(a.report.replay.beats[0].hp[0], (Id(1), 2));
+        },
+    );
+}
+
+#[test]
+fn thorns_repeat_protection_is_path_local() {
+    both(
+        [
+            vec![unit(1, 1, 10, "falls U0thorn")],
+            vec![unit(2, 1, 10, "falls U0thorn")],
+        ],
+        |a| {
+            a.drain("grant", vec![cast(1, 1, 1), cast(2, 1, 2)])
+                .unwrap();
+            a.drain("hit", vec![hit(2, 1, 1), hit(2, 1, 1)]).unwrap();
+            let hits: Vec<_> = events(&a.report)
+                .filter(|e| e.hp_delta < 0)
+                .map(|e| e.source)
+                .collect();
+            assert_eq!(hits, [Id(2), Id(2), Id(1), Id(1), Id(2), Id(2)]);
+        },
+    );
+}
+
+#[test]
+fn expose_before_shield() {
+    both(
+        [
+            vec![unit(1, 0, 3, "strike U0shield")],
+            vec![unit(2, 1, 3, "strike R0expose")],
+        ],
+        |a| {
+            a.drain("grant", vec![cast(1, 1, 1), cast(2, 1, 1)])
+                .unwrap();
+            a.drain("impact", vec![hit(2, 1, 1)]).unwrap();
+            let e = &a.report.replay.beats[1].waves[0][0];
+            assert_eq!(e.hp_delta, -1);
+            assert!(a.field.marks.is_empty());
+            assert_eq!(
+                e.consumed,
+                [
+                    Consumption {
+                        status: StatusId(2),
+                        charges: 1,
+                        absorbed: 0
+                    },
+                    Consumption {
+                        status: StatusId(1),
+                        charges: 1,
+                        absorbed: 1
+                    }
+                ]
+            );
+        },
+    );
+}
+
+#[test]
+fn recovery_only_on_heal() {
+    for heal in [true, false] {
+        both(
+            [
+                vec![
+                    unit(1, 0, 3, "falls R0feast"),
+                    unit(2, 0, 1, "recovery R0shield"),
+                    unit(3, 0, 1, "wound R0heal"),
+                ],
+                vec![unit(4, 0, 5, "falls")],
+            ],
+            |a| {
+                a.field.bodies.get_mut(&Id(1)).unwrap().hp = 2;
+                if heal {
+                    a.drain("heal", vec![cast(3, 1, 1)]).unwrap();
+                } else {
+                    a.drain("mark", vec![cast(1, 1, 4)]).unwrap();
+                    strike(a);
+                }
+                assert_eq!(a.field.bodies[&Id(1)].hp, 3);
+                assert_eq!(a.field.marks.iter().any(|m| m.view.source == Id(2)), heal);
+                assert_eq!(a.field.bodies[&Id(4)].hp, if heal { 5 } else { 4 });
+            },
+        );
+    }
+}
+
+#[test]
+fn lethal_observers_and_killer() {
+    both(
+        [
+            vec![
+                unit(1, 0, 3, "death R0shot"),
+                unit(2, 0, 4, "wound R0shield L0shot"),
+                unit(3, 0, 4, "falls U0shield"),
+            ],
+            vec![
+                unit(4, 0, 6, "strike R0shot"),
+                unit(5, 0, 6, "strike R0shot:2"),
+                unit(6, 0, 4, "blood U0shield"),
+            ],
+        ],
+        |a| {
+            a.drain("impact", vec![cast(5, 1, 1), cast(4, 1, 1)])
+                .unwrap();
+            let death = events(&a.report)
+                .find(|e| a.report.details[&e.id].kind == Kind::Death)
+                .unwrap();
+            let detail = &a.report.details[&death.id];
+            assert_eq!(detail.actor, Some(Id(5)));
+            assert_eq!(detail.contributors, [EventId(1), EventId(2)]);
+            assert_eq!(death.cause, Some(EventId(2)));
+            let reactions = &a.report.replay.beats[1].waves[0];
+            assert!(
+                reactions
+                    .iter()
+                    .any(|e| e.source == Id(1) && e.target == Id(5) && e.hp_delta == -1)
+            );
+            for id in [2, 3, 6] {
+                assert!(
+                    reactions
+                        .iter()
+                        .any(|e| e.source == Id(id) && e.node == Some(NodeId(0)))
+                );
+            }
+            assert!(
+                !events(&a.report)
+                    .any(|e| e.target == Id(1) && a.report.details[&e.id].kind == Kind::Grant)
+            );
+        },
+    );
+    both(
+        [
+            vec![unit(1, 1, 1, "hurt R0shot")],
+            vec![unit(2, 1, 5, "falls")],
+        ],
+        |a| {
+            strike(a);
+            assert!(!events(&a.report).any(|e| e.node.is_some()));
+        },
+    );
+}
+
+#[test]
+fn trade_and_shared_paths() {
+    both(
+        [
+            vec![
+                unit(1, 1, 1, "strike U0heal"),
+                unit(2, 0, 4, "falls U0shield"),
+            ],
+            vec![
+                unit(3, 1, 1, "strike U0heal"),
+                unit(4, 0, 4, "falls U0shield"),
+            ],
+        ],
+        |a| {
+            strike(a);
+            let first = &a.report.replay.beats[0].waves[0];
+            assert_eq!(
+                first
+                    .iter()
+                    .map(|e| a.report.details[&e.id].kind)
+                    .collect::<Vec<_>>(),
+                [Kind::Strike, Kind::Strike, Kind::Death, Kind::Death]
+            );
+            assert!(
+                !events(&a.report).any(|e| e.node.is_some() && [Id(1), Id(3)].contains(&e.source))
+            );
+            assert_eq!(a.field.marks.len(), 2);
+        },
+    );
+    both(
+        [
+            vec![
+                unit(1, 1, 3, "falls"),
+                unit(2, 0, 5, "falls U0shield"),
+                unit(3, 0, 5, "falls U0shield"),
+            ],
+            vec![unit(4, 0, 6, "falls")],
+        ],
+        |a| {
+            let mut x = hit(4, 1, 1);
+            x.link.path.insert(Id(2));
+            let mut y = hit(4, 1, 2);
+            y.link.path.insert(Id(3));
+            a.drain("shared", vec![x, y]).unwrap();
+            assert!(a.field.marks.is_empty());
+        },
+    );
+}
+
+#[test]
+fn gap_then_swap() {
+    both(
+        [
+            vec![
+                unit(1, 0, 1, "falls"),
+                unit(2, 0, 3, "move U0swap"),
+                unit(3, 0, 3, "move R0shield"),
+            ],
+            vec![unit(4, 1, 6, "falls")],
+        ],
+        |a| {
+            strike(a);
+            let side = a.field.side(Id(1));
+            assert_eq!(a.field.lines[side], [Id(3), Id(2)]);
+            let activations: Vec<_> = events(&a.report)
+                .filter(|e| a.report.details[&e.id].kind == Kind::Activate)
+                .map(|e| e.source)
+                .collect();
+            assert_eq!(activations, [Id(2), Id(3)]);
+            assert_eq!(a.field.marks[0].view.bearer, Id(2));
+            a.drain("independent", vec![cast(2, 1, 2)]).unwrap();
+            assert_eq!(
+                events(&a.report)
+                    .filter(|e| a.report.details[&e.id].kind == Kind::Activate)
+                    .count(),
+                4
+            );
+        },
+    );
+}
+
+#[test]
+fn lethal_and_absorbed_contact() {
+    for protected in [false, true] {
+        both(
+            [
+                vec![unit(1, 0, 6, "strike R0shot:4 U1plague R2shot D2revive")],
+                vec![unit(2, 0, 2, "falls U0shield:5"), unit(3, 1, 8, "falls")],
+            ],
+            |a| {
+                if protected {
+                    a.drain("shield", vec![cast(2, 1, 2)]).unwrap();
+                }
+                a.drain("impact", vec![cast(1, 1, 2)]).unwrap();
+                let impact = events(&a.report)
+                    .find(|e| e.node == Some(NodeId(1)) && e.source == Id(1))
+                    .unwrap();
+                let infection = events(&a.report)
+                    .find(|e| e.node == Some(NodeId(2)))
+                    .unwrap();
+                assert_eq!(infection.cause, Some(impact.id));
+                if protected {
+                    assert_eq!(impact.hp_delta, 0);
+                    assert_eq!(a.field.marks[0].view.charges, 1);
+                    assert_eq!(a.field.marks[1].view.bearer, Id(2));
+                    assert!(a.ticks().is_empty());
+                    a.turn += 1;
+                    a.drain("tick", a.ticks()).unwrap();
+                    assert_eq!(a.field.bodies[&Id(2)].hp, 2);
+                } else {
+                    let raised = events(&a.report)
+                        .find(|e| a.report.details[&e.id].kind == Kind::Skeleton)
+                        .unwrap()
+                        .target;
+                    assert_eq!(a.field.lines[a.field.side(Id(1))][0], raised);
+                    assert_eq!(a.field.bodies[&raised].hp, 4);
+                    assert_eq!(a.field.marks[0].view.remaining, [NodeId(3), NodeId(4)]);
+                    strike(a);
+                    assert_eq!(a.field.bodies[&Id(3)].hp, 6);
+                    a.drain("kill", vec![hit(3, raised.0, 4)]).unwrap();
+                    assert_eq!(a.field.bodies[&raised].hp, 1);
+                    assert!(!a.field.alive(Id(2)));
+                }
+            },
+        );
+    }
+}
+
+#[test]
+fn sacrifice_and_return() {
+    both(
+        [
+            vec![
+                unit(1, 0, 5, "join R0bone D1revive:2 L2shield R1shot"),
+                unit(2, 0, 3, "falls"),
+            ],
+            vec![
+                unit(3, 1, 5, "falls"),
+                unit(4, 1, 5, "falls"),
+                unit(5, 1, 5, "falls"),
+            ],
+        ],
+        |a| {
+            a.drain("bone", vec![cast(1, 1, 2)]).unwrap();
+            assert_eq!(a.field.bodies[&Id(2)].hp, 2);
+            assert_eq!(a.field.marks[0].view.bearer, Id(1));
+            for id in 3..=5 {
+                assert_eq!(a.field.bodies[&Id(id)].hp, 3);
+            }
+            a.drain("bone", vec![cast(1, 1, 2)]).unwrap();
+            assert!(!a.field.alive(Id(2)));
+            assert_eq!(
+                events(&a.report)
+                    .filter(|e| a.report.details[&e.id].kind == Kind::Revive)
+                    .count(),
+                1
+            );
+        },
+    );
+}
+
+#[test]
+fn treant_arrival_and_death() {
+    both(
+        [
+            vec![
+                unit(1, 1, 1, "death D0summon:2 R1shot D1revive"),
+                unit(2, 0, 3, "join R0shield"),
+            ],
+            vec![unit(3, 1, 6, "arrive R0bomb")],
+        ],
+        |a| {
+            strike(a);
+            let side = a.field.side(Id(1));
+            assert_eq!(a.field.lines[side], [Id(4), Id(2)]);
+            assert_eq!(a.field.bodies[&Id(4)].hp, 2);
+            assert!(a.field.marks.iter().all(|m| m.view.bearer == Id(4)));
+            assert_eq!(a.field.marks.len(), 3);
+            a.drain("impact", vec![hit(3, 4, 3)]).unwrap();
+            assert_eq!(a.field.bodies[&Id(4)].hp, 1);
+            assert_eq!(a.field.bodies[&Id(2)].hp, 2);
+            assert_eq!(a.field.bodies[&Id(3)].hp, 4);
+            assert_eq!(
+                events(&a.report)
+                    .filter(|e| a.report.details[&e.id].kind == Kind::Treant)
+                    .count(),
+                1
+            );
+        },
+    );
+}
+
+#[test]
+fn betray_contacts_both_neighbors() {
+    both(
+        [
+            vec![unit(1, 0, 3, "strike R0betray R1plague")],
+            vec![
+                unit(2, 0, 5, "falls"),
+                unit(3, 2, 5, "falls"),
+                unit(4, 0, 5, "falls"),
+            ],
+        ],
+        |a| {
+            a.drain("betray", vec![cast(1, 1, 3)]).unwrap();
+            let hits: Vec<_> = events(&a.report)
+                .filter(|e| e.hp_delta < 0)
+                .map(|e| (e.target, a.report.details[&e.id].actor, e.hp_delta))
+                .collect();
+            assert_eq!(hits, [(Id(2), Some(Id(3)), -2), (Id(4), Some(Id(3)), -2)]);
+            assert_eq!(a.field.marks.len(), 2);
+        },
+    );
+}
+
+#[test]
+fn full_battles_and_replay() {
+    let study: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../game/fixtures/constellation/study.json"
+    ))
+    .unwrap();
+    for spec in ["examples", "pairs", "scale"]
+        .into_iter()
+        .flat_map(|key| study[key].as_array().unwrap())
+    {
+        let s = spec.as_str().unwrap();
+        let mut b = battle([
+            vec![unit(1, 1, 4, s), unit(2, 1, 3, "falls R0shot")],
+            vec![
+                unit(3, 1, 5, "hurt U0thorn"),
+                unit(4, 2, 4, "death D0summon"),
+            ],
+        ]);
+        let r = simulate(b.clone()).unwrap_or_else(|e| panic!("{s}: {e:?}"));
+        assert_eq!(simulate(b.clone()).unwrap(), r, "{s}");
+        b.teams.swap(0, 1);
+        let mut mirror = simulate(b).unwrap();
+        mirror.winner = mirror.winner.map(|side| 1 - side);
+        for f in &mut mirror.frames {
+            f.lines.swap(0, 1);
+        }
+        assert_eq!(mirror, r, "{s}");
+    }
+    let draw = simulate(battle([
+        vec![unit(1, 0, 2, "falls")],
+        vec![unit(2, 0, 2, "falls")],
+    ]))
+    .unwrap();
+    assert_eq!(draw.winner, None);
+    assert_eq!(draw.frames.last().unwrap().turn, 22);
+    assert!(
+        events(&draw)
+            .filter(|e| draw.details[&e.id].kind == Kind::Fatigue)
+            .all(|e| draw.details[&e.id].actor.is_none())
+    );
+}
