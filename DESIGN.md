@@ -1562,3 +1562,34 @@ The first Treant returns once, then Balista kills it again in the same
 resolution. This second death depends on Sexton’s rescue, so it cannot
 earn Sexton another summon. Other eligible observers can still respond.
 A later strike or fatigue starts a fresh path.
+
+**Fatigue on arrivals** ([Maks’s ruling](https://github.com/makscee/games/issues/177#issuecomment-8074699335)).
+For the constellation playtest, the first fatigue hit of the turn starts
+a fresh path. Let reactions and movement settle. Each surviving summon or
+revived unit that arrived during that resolution now takes the same fatigue
+damage once, together. Repeat for further arrivals. Ordinary survivors have
+already taken their hit. A return starts a new life even on the same unit.
+Each follow-up hit continues the path of its summon or return and has no
+attacker. An independent observer can respond. The same summoner cannot
+repeat on that path.
+
+On seed 177, Guardian with Planter kills Deceptor and keeps replacing
+fallen enemy Treants. On turn 21 fatigue kills a 1 HP tree. Guardian
+gains Shield 4 and replaces it. The replacement takes 1 from fatigue
+and dies on Guardian’s path. Guardian wins on turn 21. Previously each
+replacement escaped fatigue for the turn and the battle drew on turn 27.
+With Victim’s Revive 3, the returned tree also takes 1, leaving 2 HP.
+That fight ends on turn 22.
+
+**Overlapping Heals** ([Maks’s ruling](https://github.com/makscee/games/issues/177#issuecomment-8074711513)).
+Heals share the HP missing on each target at wave start, in queue order.
+A hit in the same wave cannot increase that amount. Each Heal that restores
+HP earns Recovery, including a partial Heal. Apply the combined healing
+and damage before checking survival.
+
+A Treant on 1/2 gets two Heal 1s and a hit for 1. Only the first Heal
+restores HP and earns Recovery. The Treant ends on 1/2 whichever comes
+first, the hit or the Heals. At 2/2 neither Heal works and it ends on 1/2.
+At 1/4, Heal 1 then Heal 3 restore 1 and 2. Both earn Recovery. This keeps
+Gardener’s Thorns and Nurse from earning two grants on seed 9000 for the
+same missing point.

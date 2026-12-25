@@ -1750,7 +1750,9 @@ fn guardian_vs_deceptor(graph: &str) -> Battle {
 
 #[test]
 fn fatigue_seed_177_guardian_planter_victim() {
-    complete_and_reload(guardian_vs_deceptor("slain D0summon U0shield:4 D1revive:3"));
+    let r = complete_and_reload(guardian_vs_deceptor("slain D0summon U0shield:4 D1revive:3"));
+    assert_eq!(r.winner, Some(0));
+    assert_eq!(r.frames.last().unwrap().turn, 22);
 }
 
 #[test]
@@ -1843,10 +1845,10 @@ fn recovery_keeps_independent_heals_and_ignores_full_hp() {
 #[test]
 fn recovery_shares_only_the_initial_gap_in_queue_order() {
     for hit_first in [true, false] {
-        for (hp, max, heals, end) in [
-            (1, 2, vec![(Id(2), 1)], 1),
-            (2, 2, vec![], 1),
-            (1, 4, vec![(Id(2), 1), (Id(3), 2)], 3),
+        for (hp, max, second, heals, end) in [
+            (1, 2, "falls U0heal", vec![(Id(2), 1)], 1),
+            (2, 2, "falls U0heal", vec![], 1),
+            (1, 4, "falls U0heal:3", vec![(Id(2), 1), (Id(3), 2)], 3),
         ] {
             let attacker = if hit_first { 5 } else { 7 };
             both(
@@ -1854,7 +1856,7 @@ fn recovery_shares_only_the_initial_gap_in_queue_order() {
                     vec![
                         unit(1, 1, max, "falls"),
                         unit(2, 1, 4, "falls U0heal"),
-                        unit(3, 1, 4, "falls U0heal:3"),
+                        unit(3, 1, 4, second),
                         unit(4, 1, 4, "recovery R0shield"),
                     ],
                     vec![
@@ -1897,15 +1899,7 @@ fn fatigue_keeps_independent_arrivals_on_their_own_paths() {
             ],
         ],
         |a| {
-            a.turn = 21;
-            let hits = (1..=4)
-                .map(|id| Work {
-                    link: Link::new(Id(id)),
-                    target: Id(id),
-                    action: Action::Hit(Kind::Fatigue, None, 1),
-                })
-                .collect();
-            a.drain("fatigue", hits).unwrap();
+            fatigue_one(a);
             let r = &a.report;
             let by_id: BTreeMap<_, _> = events(r).map(|e| (e.id, e)).collect();
             let waves: Vec<_> = r
@@ -1921,7 +1915,7 @@ fn fatigue_keeps_independent_arrivals_on_their_own_paths() {
                 })
                 .collect();
             // Two deaths each earn two summons. Each summoner can answer
-            // the other's tree once. The third generation has spent both.
+            // the other's tree once. The next trees have spent both.
             assert_eq!(waves, [4, 4, 4]);
             let mut seen = BTreeSet::new();
             for e in events(r).filter(|e| r.details[&e.id].kind == Kind::Fatigue) {
@@ -1935,6 +1929,58 @@ fn fatigue_keeps_independent_arrivals_on_their_own_paths() {
             }
             assert_eq!(a.field.bodies[&Id(1)].hp, 7);
             assert_eq!(a.field.bodies[&Id(4)].hp, 7);
+        },
+    );
+}
+
+fn fatigue_one(a: &mut Arena) {
+    a.turn = 21;
+    let hits = a
+        .field
+        .lines
+        .iter()
+        .flatten()
+        .map(|&target| Work {
+            link: Link::new(target),
+            target,
+            action: Action::Hit(Kind::Fatigue, None, 1),
+        })
+        .collect();
+    a.drain("fatigue", hits).unwrap();
+}
+
+#[test]
+fn fatigue_waits_for_shield_and_follows_a_return_and_a_skeleton_once() {
+    both(
+        [
+            vec![
+                unit(1, 1, 1, "death D0summon U1shield"),
+                unit(2, 1, 1, "death D0revive:2"),
+            ],
+            vec![unit(3, 1, 5, "strike R0plague")],
+        ],
+        |a| {
+            a.drain("grant", vec![cast(3, 1, 2)]).unwrap();
+            fatigue_one(a);
+            let r = &a.report;
+            for (kind, hp, loss) in [
+                (Kind::Treant, 1, 0),
+                (Kind::Revive, 1, 1),
+                (Kind::Skeleton, 3, 1),
+            ] {
+                let arrival = events(r).find(|e| r.details[&e.id].kind == kind).unwrap();
+                let mut hits = events(r).filter(|e| {
+                    e.cause == Some(arrival.id) && r.details[&e.id].kind == Kind::Fatigue
+                });
+                let hit = hits.next().unwrap();
+                assert!(hits.next().is_none());
+                assert_eq!(hit.target, arrival.target);
+                assert_eq!(r.details[&hit.id].hp_lost, loss);
+                assert_eq!(a.field.bodies[&hit.target].hp, hp);
+                if kind == Kind::Treant {
+                    assert_eq!(hit.consumed[0].absorbed, 1);
+                }
+            }
         },
     );
 }
