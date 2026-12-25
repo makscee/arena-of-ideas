@@ -1984,3 +1984,91 @@ fn fatigue_waits_for_shield_and_follows_a_return_and_a_skeleton_once() {
         },
     );
 }
+
+#[test]
+fn fatigue_remembers_delayed_summoners_only_for_the_arrival_hit() {
+    for (spec, kind) in [
+        ("wound R0shield D1summon:2", Kind::Treant),
+        ("wound L0plague", Kind::Skeleton),
+    ] {
+        both(
+            [
+                vec![
+                    unit(1, 1, 6, "falls"),
+                    unit(2, 1, 5, spec),
+                    unit(4, 1, 6, "wound U0shield"),
+                ],
+                vec![unit(3, 1, 2, "falls"), unit(5, 1, 9, "falls")],
+            ],
+            |a| {
+                a.turn = 21;
+                a.strike().unwrap();
+                // The strike grants Shield on the ally or Plague on the foe.
+                // Its status fires on the first fatigue hit, a fresh path.
+                fatigue_one(a);
+                let r = &a.report;
+                let arrival = events(r).find(|e| r.details[&e.id].kind == kind).unwrap();
+                let target = arrival.target;
+                assert_eq!(arrival.source, Id(2));
+                let follow_up = events(r)
+                    .find(|e| e.cause == Some(arrival.id) && r.details[&e.id].kind == Kind::Fatigue)
+                    .unwrap()
+                    .id;
+                let observers = |r: &Report, cause| {
+                    events(r)
+                        .filter(|e| {
+                            e.cause == Some(cause) && r.details[&e.id].kind == Kind::Activate
+                        })
+                        .map(|e| e.source)
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(observers(r, follow_up), [Id(4)], "{kind:?}");
+                a.turn += 1;
+                a.drain("impact", vec![hit(5, target.0, 1)]).unwrap();
+                let r = &a.report;
+                let fresh = events(r)
+                    .find(|e| e.target == target && r.details[&e.id].kind == Kind::Hit)
+                    .unwrap();
+                assert_eq!(observers(r, fresh.id), [Id(2), Id(4)], "{kind:?}");
+            },
+        );
+    }
+}
+
+#[test]
+fn fatigue_seed_178_protectors_shield_summons_on_absorption() {
+    let r = complete_and_reload(Battle {
+        seed: 178,
+        ..battle([
+            vec![
+                unit(2, 2, 4, "hurt R0shot"),
+                unit(3, 2, 3, "strike R0plague"),
+                unit(1, 2, 3, "wound R0shield D1summon:4"),
+            ],
+            vec![
+                unit(10, 2, 3, "strike U0bone:2"),
+                unit(11, 1, 5, "hurt R0expose"),
+                unit(12, 2, 3, "wound R0summon:4 U0shield"),
+            ],
+        ])
+    });
+    let by_id: BTreeMap<_, _> = events(&r).map(|e| (e.id, e)).collect();
+    let mut delayed = 0;
+    for hit in events(&r).filter(|e| r.details[&e.id].kind == Kind::Fatigue) {
+        let Some(arrival) = hit.cause.map(|id| by_id[&id]) else {
+            continue;
+        };
+        if arrival.source == Id(1) && r.details[&arrival.id].kind == Kind::Treant {
+            delayed += 1;
+            assert!(
+                !events(&r).any(|e| e.cause == Some(hit.id)
+                    && e.source == Id(1)
+                    && r.details[&e.id].kind == Kind::Activate),
+                "hit {:?}",
+                hit.id
+            );
+        }
+    }
+    assert!(delayed > 0);
+    assert!(events(&r).any(|e| e.source == Id(12) && r.details[&e.id].kind == Kind::Activate));
+}
