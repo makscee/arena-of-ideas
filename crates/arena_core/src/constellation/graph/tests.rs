@@ -417,7 +417,7 @@ fn shield_counter_reader_distinguishes_owner_from_remaining_branches() {
     let owner = describe(&w.build).unwrap();
     assert_eq!(
         owner,
-        "When another ally loses HP
+        "When this unit survives and another ally loses HP, even on a lethal hit
   → Shield · give the hurt ally 2 Shield
     on application
       ↑ Thorns · give the shield bearer Thorns 1 (return damage on HP loss)
@@ -570,18 +570,36 @@ fn invalid_membership_overlaps_and_overflow_are_atomic() {
 }
 
 #[test]
-fn neither_trigger_can_fit_a_geometry_loss_even_after_clearing() {
-    // Here a ready Bone Cannon can only sacrifice self, blocking its corpse.
+fn reader_explains_survival_and_heal_only_recovery() {
+    assert!(
+        describe(&graph("hurt U0heal"))
+            .unwrap()
+            .contains("loses HP and survives")
+    );
+    for case in ["wound L0shot", "blood R0feast"] {
+        let text = describe(&graph(case)).unwrap();
+        assert!(text.contains("this unit survives"));
+        assert!(text.contains("even on a lethal hit"));
+    }
+    let text = describe(&graph("recovery R0thorn")).unwrap();
+    assert!(text.contains("Heal restores HP to another ally"));
+    assert!(text.contains("Feast does not trigger Recovery"));
+}
+
+#[test]
+fn impossible_strike_recovers_on_the_rescuer_after_switching() {
     let a = unit(graph("strike U0bone"), &[3]);
     let b = partner("death D0revive", 1);
     let mut draft = Fusion::new(&a, &b).unwrap();
-    // Death has no living ally for Bone Cannon, Strike has no free corpse.
-    for _ in 0..2 {
-        assert_eq!(draft.confirm(), Err(Error::Impossible));
-        draft.clear();
-        assert_eq!(draft.completion(), Completion::Impossible);
-        draft.switch();
-    }
+    // Self-sacrifice on Up blocks the corpse below Bone Cannon.
+    assert_eq!(draft.confirm(), Err(Error::Impossible));
+    draft.clear();
+    assert_eq!(draft.completion(), Completion::Impossible);
+    draft.switch();
+    // The rescuer on Revive's Left is a friendly recipient.
+    assert_eq!(draft.completion(), Completion::Incomplete);
+    draft.place(NodeId(1), NodeId(11), Left).unwrap();
+    assert!(!draft.confirm().unwrap().triple_ready());
     assert!(a.triple_ready());
     assert_eq!(a.graph, graph("strike U0bone"));
 }

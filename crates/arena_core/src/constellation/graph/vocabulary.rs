@@ -143,7 +143,7 @@ pub(super) fn part(key: &str) -> Option<Part> {
     Some(match key {
         "strike" => part!(Trigger, "After surviving a strike", "",
             Up Triggered Owner Same Live, Right Triggered Opponent Foe Live),
-        "hurt" => part!(Trigger, "When this unit loses HP", "",
+        "hurt" => part!(Trigger, "When this unit loses HP and survives", "",
             Up Triggered Owner Same Live, Right Triggered Attacker Foe Live),
         "falls" => part!(Trigger, "When another ally dies", "",
             Up Triggered Owner Same Live, Right Triggered Killer Foe Live, Down Triggered FallenAlly Same Dead),
@@ -151,8 +151,10 @@ pub(super) fn part(key: &str) -> Option<Part> {
             Right Triggered Killer Foe Live, Down Triggered FallenSelf Same Dead),
         "arrive" => part!(Trigger, "When an enemy is summoned", "",
             Up Triggered Owner Same Live, Right Triggered NewEnemy Foe Live, Left Triggered Summoner Foe Live),
-        "wound" => part!(Trigger, "When another ally loses HP", "",
-            Up Triggered Owner Same Live, Right Triggered HurtAlly Ally Live, Left Triggered AllyAttacker Foe Live),
+        "wound" => {
+            part!(Trigger, "When this unit survives and another ally loses HP, even on a lethal hit", "",
+            Up Triggered Owner Same Live, Right Triggered HurtAlly Ally Live, Left Triggered AllyAttacker Foe Live)
+        }
         "join" => part!(Trigger, "When another ally is summoned", "",
             Up Triggered Owner Same Live, Right Triggered NewAlly Ally Live, Left Triggered Summoner Ally Live),
         "slain" => part!(Trigger, "When an enemy dies", "",
@@ -161,10 +163,14 @@ pub(super) fn part(key: &str) -> Option<Part> {
             Up Triggered Owner Same Live, Right Triggered Previous Ally Live),
         "shatter" => part!(Trigger, "When another ally loses its last Shield point", "",
             Up Triggered Owner Same Live, Right Triggered Unshielded Ally Live, Left Triggered Breaker Foe Live),
-        "blood" => part!(Trigger, "When an enemy loses HP outside a strike", "",
-            Up Triggered Owner Same Live, Right Triggered WoundedEnemy Foe Live, Left Triggered DamageSource Ally Live),
-        "recovery" => part!(Trigger, "When another ally regains HP", "",
-            Up Triggered Owner Same Live, Right Triggered Healed Ally Live, Left Triggered Healer Ally Live),
+        "blood" => {
+            part!(Trigger, "When this unit survives and an enemy loses HP outside a strike, even on a lethal hit", "",
+            Up Triggered Owner Same Live, Right Triggered WoundedEnemy Foe Live, Left Triggered DamageSource Ally Live)
+        }
+        "recovery" => {
+            part!(Trigger, "When Heal restores HP to another ally (Feast does not trigger Recovery)", "",
+            Up Triggered Owner Same Live, Right Triggered Healed Ally Live, Left Triggered Healer Ally Live)
+        }
         "shot" => part!(Live, "Missile", "hit @ for {X}",
             Up Impact Hit Same Contact),
         "shield" => part!(Live, "Shield", "give @ {X} Shield",
