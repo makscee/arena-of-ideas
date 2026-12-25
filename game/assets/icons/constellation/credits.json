@@ -15,16 +15,17 @@
       "license": "CC BY 3.0",
       "license_url": "https://creativecommons.org/licenses/by/3.0/",
       "small_stroke": 4,
-      "changes": "Removed solid 512x512 background path; recolored foreground to currentColor (white alpha mask for in-game tinting); small-size variant tightly cropped to ink bounds with 3% padding and +4u stroke reinforcement on the 512-unit canvas.",
+      "changes": "Removed solid 512x512 background path; recolored foreground to currentColor (white alpha mask for in-game tinting); regular variant optically centered with 8% padding (128px); small-size variant tightly cropped to ink bounds with 3% padding and +4u stroke reinforcement on the 512-unit canvas (48px mask).",
       "assets": {
         "raw_svg": "game/assets/icons/constellation/raw/strike.svg",
         "svg": "game/assets/icons/constellation/svg/strike.svg",
         "small_svg": "game/assets/icons/constellation/small/strike.svg",
-        "png_64": "game/assets/icons/constellation/png/64/strike.png",
+        "png_128": "game/assets/icons/constellation/png/128/strike.png",
+        "png_48": "game/assets/icons/constellation/png/48/strike.png",
         "png_24": "game/assets/icons/constellation/png/24/strike.png",
         "png_16": "game/assets/icons/constellation/png/16/strike.png",
-        "alpha_48": "game/assets/icons/constellation/alpha/48/strike.alpha",
-        "alpha_20": "game/assets/icons/constellation/alpha/20/strike.alpha"
+        "alpha_128": "game/assets/icons/constellation/alpha/128/strike.alpha",
+        "alpha_48": "game/assets/icons/constellation/alpha/48/strike.alpha"
       }
     },
     {
@@ -38,16 +39,17 @@
       "license": "CC BY 3.0",
       "license_url": "https://creativecommons.org/licenses/by/3.0/",
       "small_stroke": 0,
-      "changes": "Removed solid 512x512 background path; recolored foreground to currentColor (white alpha mask for in-game tinting); small-size variant tightly cropped to ink bounds with 3% padding to preserve the center split at 13-22px.",
+      "changes": "Removed solid 512x512 background path; recolored foreground to currentColor (white alpha mask for in-game tinting); regular variant optically centered with 8% padding (128px); small-size variant tightly cropped to ink bounds with 3% padding to preserve the center split at 14-18px (48px mask).",
       "assets": {
         "raw_svg": "game/assets/icons/constellation/raw/wound.svg",
         "svg": "game/assets/icons/constellation/svg/wound.svg",
         "small_svg": "game/assets/icons/constellation/small/wound.svg",
-        "png_64": "game/assets/icons/constellation/png/64/wound.png",
+        "png_128": "game/assets/icons/constellation/png/128/wound.png",
+        "png_48": "game/assets/icons/constellation/png/48/wound.png",
         "png_24": "game/assets/icons/constellation/png/24/wound.png",
         "png_16": "game/assets/icons/constellation/png/16/wound.png",
-        "alpha_48": "game/assets/icons/constellation/alpha/48/wound.alpha",
-        "alpha_20": "game/assets/icons/constellation/alpha/20/wound.alpha"
+        "alpha_128": "game/assets/icons/constellation/alpha/128/wound.alpha",
+        "alpha_48": "game/assets/icons/constellation/alpha/48/wound.alpha"
       }
     },
     {
@@ -61,16 +63,17 @@
       "license": "CC BY 3.0",
       "license_url": "https://creativecommons.org/licenses/by/3.0/",
       "small_stroke": 0,
-      "changes": "Removed solid 512x512 background path; recolored foreground to currentColor (white alpha mask for in-game tinting); small-size variant tightly cropped to ink bounds with 3% padding.",
+      "changes": "Removed solid 512x512 background path; recolored foreground to currentColor (white alpha mask for in-game tinting); regular variant optically centered with 8% padding (128px); small-size variant tightly cropped to ink bounds with 3% padding (48px mask).",
       "assets": {
         "raw_svg": "game/assets/icons/constellation/raw/shield.svg",
         "svg": "game/assets/icons/constellation/svg/shield.svg",
         "small_svg": "game/assets/icons/constellation/small/shield.svg",
-        "png_64": "game/assets/icons/constellation/png/64/shield.png",
+        "png_128": "game/assets/icons/constellation/png/128/shield.png",
+        "png_48": "game/assets/icons/constellation/png/48/shield.png",
         "png_24": "game/assets/icons/constellation/png/24/shield.png",
         "png_16": "game/assets/icons/constellation/png/16/shield.png",
-        "alpha_48": "game/assets/icons/constellation/alpha/48/shield.alpha",
-        "alpha_20": "game/assets/icons/constellation/alpha/20/shield.alpha"
+        "alpha_128": "game/assets/icons/constellation/alpha/128/shield.alpha",
+        "alpha_48": "game/assets/icons/constellation/alpha/48/shield.alpha"
       }
     },
     {
@@ -78,22 +81,23 @@
       "kind": "ability",
       "name": "Thorns",
       "walk_subset": true,
-      "title": "Spikes full",
+      "title": "Spikes",
       "creator": "sbed",
-      "source_url": "https://game-icons.net/1x1/sbed/spikes-full.html",
+      "source_url": "https://game-icons.net/1x1/sbed/spikes.html",
       "license": "CC BY 3.0",
       "license_url": "https://creativecommons.org/licenses/by/3.0/",
-      "small_stroke": 4,
-      "changes": "Removed solid 512x512 background path; recolored foreground to currentColor (white alpha mask for in-game tinting); small-size variant tightly cropped to ink bounds with 3% padding and +4u stroke reinforcement on the 512-unit canvas.",
+      "small_stroke": 0,
+      "changes": "Removed solid 512x512 background path; recolored foreground to currentColor (white alpha mask for in-game tinting); regular variant optically centered with 8% padding (128px); small-size variant tightly cropped to ink bounds with 3% padding (48px mask). Replaced earlier candidate Spikes full (thin outer rays blurred at 16px).",
       "assets": {
         "raw_svg": "game/assets/icons/constellation/raw/thorn.svg",
         "svg": "game/assets/icons/constellation/svg/thorn.svg",
         "small_svg": "game/assets/icons/constellation/small/thorn.svg",
-        "png_64": "game/assets/icons/constellation/png/64/thorn.png",
+        "png_128": "game/assets/icons/constellation/png/128/thorn.png",
+        "png_48": "game/assets/icons/constellation/png/48/thorn.png",
         "png_24": "game/assets/icons/constellation/png/24/thorn.png",
         "png_16": "game/assets/icons/constellation/png/16/thorn.png",
-        "alpha_48": "game/assets/icons/constellation/alpha/48/thorn.alpha",
-        "alpha_20": "game/assets/icons/constellation/alpha/20/thorn.alpha"
+        "alpha_128": "game/assets/icons/constellation/alpha/128/thorn.alpha",
+        "alpha_48": "game/assets/icons/constellation/alpha/48/thorn.alpha"
       }
     },
     {
@@ -107,16 +111,17 @@
       "license": "CC BY 3.0",
       "license_url": "https://creativecommons.org/licenses/by/3.0/",
       "small_stroke": 0,
-      "changes": "Removed solid 512x512 background path; recolored foreground to currentColor (white alpha mask for in-game tinting); small-size variant tightly cropped to ink bounds with 3% padding.",
+      "changes": "Removed solid 512x512 background path; recolored foreground to currentColor (white alpha mask for in-game tinting); regular variant optically centered with 8% padding (128px); small-size variant tightly cropped to ink bounds with 3% padding (48px mask).",
       "assets": {
         "raw_svg": "game/assets/icons/constellation/raw/heal.svg",
         "svg": "game/assets/icons/constellation/svg/heal.svg",
         "small_svg": "game/assets/icons/constellation/small/heal.svg",
-        "png_64": "game/assets/icons/constellation/png/64/heal.png",
+        "png_128": "game/assets/icons/constellation/png/128/heal.png",
+        "png_48": "game/assets/icons/constellation/png/48/heal.png",
         "png_24": "game/assets/icons/constellation/png/24/heal.png",
         "png_16": "game/assets/icons/constellation/png/16/heal.png",
-        "alpha_48": "game/assets/icons/constellation/alpha/48/heal.alpha",
-        "alpha_20": "game/assets/icons/constellation/alpha/20/heal.alpha"
+        "alpha_128": "game/assets/icons/constellation/alpha/128/heal.alpha",
+        "alpha_48": "game/assets/icons/constellation/alpha/48/heal.alpha"
       }
     },
     {
@@ -130,16 +135,17 @@
       "license": "CC BY 3.0",
       "license_url": "https://creativecommons.org/licenses/by/3.0/",
       "small_stroke": 0,
-      "changes": "Removed solid 512x512 background path; recolored foreground to currentColor (white alpha mask for in-game tinting); small-size variant tightly cropped to ink bounds with 3% padding to keep the iris reticle legible at 13-22px.",
+      "changes": "Removed solid 512x512 background path; recolored foreground to currentColor (white alpha mask for in-game tinting); regular variant optically centered with 8% padding (128px); small-size variant tightly cropped to ink bounds with 3% padding to keep the iris reticle legible at 14-18px (48px mask).",
       "assets": {
         "raw_svg": "game/assets/icons/constellation/raw/expose.svg",
         "svg": "game/assets/icons/constellation/svg/expose.svg",
         "small_svg": "game/assets/icons/constellation/small/expose.svg",
-        "png_64": "game/assets/icons/constellation/png/64/expose.png",
+        "png_128": "game/assets/icons/constellation/png/128/expose.png",
+        "png_48": "game/assets/icons/constellation/png/48/expose.png",
         "png_24": "game/assets/icons/constellation/png/24/expose.png",
         "png_16": "game/assets/icons/constellation/png/16/expose.png",
-        "alpha_48": "game/assets/icons/constellation/alpha/48/expose.alpha",
-        "alpha_20": "game/assets/icons/constellation/alpha/20/expose.alpha"
+        "alpha_128": "game/assets/icons/constellation/alpha/128/expose.alpha",
+        "alpha_48": "game/assets/icons/constellation/alpha/48/expose.alpha"
       }
     },
     {
@@ -147,23 +153,40 @@
       "kind": "ability",
       "name": "Missile",
       "walk_subset": true,
-      "title": "Flaming arrow",
+      "title": "Rocket",
       "creator": "Lorc",
-      "source_url": "https://game-icons.net/1x1/lorc/flaming-arrow.html",
+      "source_url": "https://game-icons.net/1x1/lorc/rocket.html",
       "license": "CC BY 3.0",
       "license_url": "https://creativecommons.org/licenses/by/3.0/",
-      "small_stroke": 4,
-      "changes": "Removed solid 512x512 background path; recolored foreground to currentColor (white alpha mask for in-game tinting); small-size variant tightly cropped to ink bounds with 3% padding and +4u stroke reinforcement on the 512-unit canvas.",
+      "small_stroke": 0,
+      "changes": "Removed solid 512x512 background path; recolored foreground to currentColor (white alpha mask for in-game tinting); regular variant optically centered with 8% padding (128px); small-size variant tightly cropped to ink bounds with 3% padding (48px mask). Replaced earlier candidate Flaming arrow (read as a feather/claw at 16px).",
       "assets": {
         "raw_svg": "game/assets/icons/constellation/raw/shot.svg",
         "svg": "game/assets/icons/constellation/svg/shot.svg",
         "small_svg": "game/assets/icons/constellation/small/shot.svg",
-        "png_64": "game/assets/icons/constellation/png/64/shot.png",
+        "png_128": "game/assets/icons/constellation/png/128/shot.png",
+        "png_48": "game/assets/icons/constellation/png/48/shot.png",
         "png_24": "game/assets/icons/constellation/png/24/shot.png",
         "png_16": "game/assets/icons/constellation/png/16/shot.png",
-        "alpha_48": "game/assets/icons/constellation/alpha/48/shot.alpha",
-        "alpha_20": "game/assets/icons/constellation/alpha/20/shot.alpha"
+        "alpha_128": "game/assets/icons/constellation/alpha/128/shot.alpha",
+        "alpha_48": "game/assets/icons/constellation/alpha/48/shot.alpha"
       }
+    }
+  ],
+  "replaced_candidates": [
+    {
+      "key": "thorn",
+      "rejected_title": "Spikes full",
+      "rejected_creator": "sbed",
+      "rejected_source_url": "https://game-icons.net/1x1/sbed/spikes-full.html",
+      "reason": "Twelve thin outer rays blurred into grey fuzz at 16px inside a 22px circle. Replaced with sbed/spikes (8 thick triangular spikes, cleanly distinct from Expose in shared red)."
+    },
+    {
+      "key": "shot",
+      "rejected_title": "Flaming arrow",
+      "rejected_creator": "Lorc",
+      "rejected_source_url": "https://game-icons.net/1x1/lorc/flaming-arrow.html",
+      "reason": "Flame streaks behind the shaft read as a feather or claw at 16px. Replaced with lorc/rocket (plain, bold rocket/missile silhouette)."
     }
   ]
 }

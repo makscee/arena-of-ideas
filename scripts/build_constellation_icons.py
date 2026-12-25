@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Build clean SVGs, tight-cropped small-size variants, PNGs, raw alpha masks,
-distribution CREDITS.md, and Rust asset bindings from local Game-icons.net SVGs."""
+"""Build optically centered SVGs, tight-cropped small-size variants, PNGs, raw alpha
+masks (128px large + 48px small for 3x Retina phone crispness), distribution CREDITS.md,
+and Rust asset bindings from local Game-icons.net SVGs."""
 from __future__ import annotations
 
 import json
@@ -16,11 +17,12 @@ ASSET_DIR = ROOT / "game/assets/icons/constellation"
 RAW_DIR = ASSET_DIR / "raw"
 SVG_DIR = ASSET_DIR / "svg"
 SMALL_DIR = ASSET_DIR / "small"
-PNG64_DIR = ASSET_DIR / "png/64"
+PNG128_DIR = ASSET_DIR / "png/128"
+PNG48_DIR = ASSET_DIR / "png/48"
 PNG24_DIR = ASSET_DIR / "png/24"
 PNG16_DIR = ASSET_DIR / "png/16"
+ALPHA128_DIR = ASSET_DIR / "alpha/128"
 ALPHA48_DIR = ASSET_DIR / "alpha/48"
-ALPHA20_DIR = ASSET_DIR / "alpha/20"
 CREDITS_JSON = ASSET_DIR / "credits.json"
 CREDITS_MD = ASSET_DIR / "CREDITS.md"
 RUST_DATA = ROOT / "game/src/constellation_icons_data.rs"
@@ -29,20 +31,12 @@ RUST_DATA = ROOT / "game/src/constellation_icons_data.rs"
 def strip_background_and_recolor(raw_svg: str, fill_value: str) -> str:
     """Remove Game-icons solid 512x512 canvas background and apply monochrome fill."""
     text = raw_svg.strip()
-    # Strip the full-canvas background path or rect used by Game-icons.net
     text = re.sub(r'<path[^>]*\bd="M0 0h512v512H0z"[^>]*/?>', "", text)
     text = re.sub(
         r'<rect[^>]*\bwidth="512"[^>]*\bheight="512"[^>]*/?>', "", text
     )
-    # Recolor white foreground paths to fill_value (keep fill="none" untouched)
     text = re.sub(r'fill="#(?:fff|ffffff|FFF|FFFFFF)"', f'fill="{fill_value}"', text)
-    # If a path has no fill attribute at all (rare), ensure svg root sets fill
-    text = re.sub(
-        r"<svg\b",
-        f'<svg fill="{fill_value}"',
-        text,
-        count=1,
-    )
+    text = re.sub(r"<svg\b", f'<svg fill="{fill_value}"', text, count=1)
     return text
 
 
@@ -65,8 +59,10 @@ def render_svg_to_image(svg_text: str, size: int) -> Image.Image:
                 os.unlink(p)
 
 
-def make_small_variant_svg(clean_svg: str, small_stroke: float, fill_value: str) -> str:
-    """Derive a tightly cropped small-size variant directly from the same source SVG."""
+def optical_center_and_crop(
+    clean_svg: str, pad_ratio: float, small_stroke: float, fill_value: str
+) -> str:
+    """Crop viewBox around ink bounds with given padding ratio and optional stroke."""
     probe_svg = clean_svg.replace("currentColor", "#ffffff")
     im = render_svg_to_image(probe_svg, 512)
     alpha = im.getchannel("A")
@@ -77,9 +73,9 @@ def make_small_variant_svg(clean_svg: str, small_stroke: float, fill_value: str)
     w = x1 - x0
     h = y1 - y0
     side = max(w, h)
-    # 3% margin on each side + room for any stroke reinforcement
-    pad = max(side * 0.035, small_stroke * 0.75 + 4.0)
-    box = side + 2.0 * pad
+    # pad_ratio is fraction of total box on each side: box = side / (1 - 2 * pad_ratio)
+    extra_stroke = small_stroke * 0.75 if small_stroke > 0 else 0.0
+    box = (side + 2.0 * extra_stroke) / (1.0 - 2.0 * pad_ratio)
     cx = (x0 + x1) * 0.5
     cy = (y0 + y1) * 0.5
     vx = cx - box * 0.5
@@ -116,9 +112,9 @@ def generate_credits_md(manifest: dict) -> str:
         manifest["license_notice"],
         "",
         "Each icon below is sourced individually from [Game-icons.net](https://game-icons.net/about.html).",
-        "Original unmodified SVGs are stored in `raw/`; derived monochrome SVGs in `svg/`;",
-        "small-size variants derived from the same sources in `small/`; and rasterized",
-        "white-on-transparent PNGs / alpha masks in `png/` and `alpha/`.",
+        "Original unmodified SVGs are stored in `raw/`; optically centered monochrome SVGs (8% padding) in `svg/`;",
+        "small-size variants derived from the same sources (3% tight crop) in `small/`; and rasterized",
+        "white-on-transparent PNGs (`128`, `48`, `24`, `16`) and raw alpha masks (`128`, `48`) in `png/` and `alpha/`.",
         "",
         "## Triggers and Abilities",
         "",
@@ -132,19 +128,21 @@ def generate_credits_md(manifest: dict) -> str:
             f"| `{icon['key']}` | {icon['kind']} | {icon['name']} | "
             f"{icon['title']} | {icon['creator']} | {lic} | {src} | {icon['changes']} |"
         )
-    lines.extend(
-        [
-            "",
-            "## Attribution Summary (CC BY 3.0)",
-            "",
-        ]
-    )
+    lines.extend(["", "## Attribution Summary (CC BY 3.0)", ""])
     for icon in manifest["icons"]:
         lines.append(
             f"- **{icon['name']}** (`{icon['key']}`): *{icon['title']}* by **{icon['creator']}** — "
             f"{icon['source_url']} — licensed under {icon['license']} ({icon['license_url']}). "
             f"Changes: {icon['changes']}"
         )
+    replaced = manifest.get("replaced_candidates", [])
+    if replaced:
+        lines.extend(["", "## Tested and Replaced Candidates", ""])
+        for item in replaced:
+            lines.append(
+                f"- `{item['key']}`: rejected *{item['rejected_title']}* by {item['rejected_creator']} "
+                f"({item['rejected_source_url']}) — {item['reason']}"
+            )
     lines.append("")
     return "\n".join(lines)
 
@@ -157,8 +155,8 @@ def generate_rust_data(manifest: dict) -> str:
         "pub(crate) const CREDITS_JSON: &str =",
         '    include_str!("../assets/icons/constellation/credits.json");',
         "",
-        "pub(crate) const LARGE_MASK_SIZE: usize = 48;",
-        "pub(crate) const SMALL_MASK_SIZE: usize = 20;",
+        "pub(crate) const LARGE_MASK_SIZE: usize = 128;",
+        "pub(crate) const SMALL_MASK_SIZE: usize = 48;",
         "",
         "pub(crate) fn large_alpha_bytes(key: &str) -> Option<&'static [u8]> {",
         "    match key {",
@@ -166,7 +164,7 @@ def generate_rust_data(manifest: dict) -> str:
     for icon in manifest["icons"]:
         k = icon["key"]
         lines.append(
-            f'        "{k}" => Some(include_bytes!("../assets/icons/constellation/alpha/48/{k}.alpha")),'
+            f'        "{k}" => Some(include_bytes!("../assets/icons/constellation/alpha/128/{k}.alpha")),'
         )
     lines.extend(
         [
@@ -181,21 +179,23 @@ def generate_rust_data(manifest: dict) -> str:
     for icon in manifest["icons"]:
         k = icon["key"]
         lines.append(
-            f'        "{k}" => Some(include_bytes!("../assets/icons/constellation/alpha/20/{k}.alpha")),'
+            f'        "{k}" => Some(include_bytes!("../assets/icons/constellation/alpha/48/{k}.alpha")),'
         )
-    lines.extend(
-        [
-            "        _ => None,",
-            "    }",
-            "}",
-            "",
-        ]
-    )
+    lines.extend(["        _ => None,", "    }", "}", ""])
     return "\n".join(lines)
 
 
 def main() -> None:
-    for d in (SVG_DIR, SMALL_DIR, PNG64_DIR, PNG24_DIR, PNG16_DIR, ALPHA48_DIR, ALPHA20_DIR):
+    for d in (
+        SVG_DIR,
+        SMALL_DIR,
+        PNG128_DIR,
+        PNG48_DIR,
+        PNG24_DIR,
+        PNG16_DIR,
+        ALPHA128_DIR,
+        ALPHA48_DIR,
+    ):
         d.mkdir(parents=True, exist_ok=True)
 
     manifest = json.loads(CREDITS_JSON.read_text(encoding="utf-8"))
@@ -206,37 +206,41 @@ def main() -> None:
             raise FileNotFoundError(f"Missing raw SVG: {raw_path}")
         raw_svg = raw_path.read_text(encoding="utf-8")
 
-        clean_svg = strip_background_and_recolor(raw_svg, "currentColor")
+        base_svg = strip_background_and_recolor(raw_svg, "currentColor")
+        # Regular SVG: optically centered with ~8% padding
+        clean_svg = optical_center_and_crop(base_svg, 0.08, 0.0, "currentColor")
         (SVG_DIR / f"{k}.svg").write_text(clean_svg + "\n", encoding="utf-8")
 
+        # Small-size variant SVG: tightly cropped with ~3% padding + optional stroke
         stroke = float(icon.get("small_stroke", 0))
-        small_svg = make_small_variant_svg(clean_svg, stroke, "currentColor")
+        small_svg = optical_center_and_crop(base_svg, 0.03, stroke, "currentColor")
         (SMALL_DIR / f"{k}.svg").write_text(small_svg + "\n", encoding="utf-8")
 
         white_clean = clean_svg.replace("currentColor", "#ffffff")
         white_small = small_svg.replace("currentColor", "#ffffff")
 
-        im64 = render_svg_to_image(white_clean, 64)
-        im48 = render_svg_to_image(white_clean, 48)
+        im128 = render_svg_to_image(white_clean, 128)
+        im48 = render_svg_to_image(white_small, 48)
         im24 = render_svg_to_image(white_small, 24)
-        im20 = render_svg_to_image(white_small, 20)
         im16 = render_svg_to_image(white_small, 16)
 
-        save_white_png(im64, PNG64_DIR / f"{k}.png")
+        save_white_png(im128, PNG128_DIR / f"{k}.png")
+        save_white_png(im48, PNG48_DIR / f"{k}.png")
         save_white_png(im24, PNG24_DIR / f"{k}.png")
         save_white_png(im16, PNG16_DIR / f"{k}.png")
+        save_alpha_raw(im128, ALPHA128_DIR / f"{k}.alpha")
         save_alpha_raw(im48, ALPHA48_DIR / f"{k}.alpha")
-        save_alpha_raw(im20, ALPHA20_DIR / f"{k}.alpha")
 
         icon["assets"] = {
             "raw_svg": f"game/assets/icons/constellation/raw/{k}.svg",
             "svg": f"game/assets/icons/constellation/svg/{k}.svg",
             "small_svg": f"game/assets/icons/constellation/small/{k}.svg",
-            "png_64": f"game/assets/icons/constellation/png/64/{k}.png",
+            "png_128": f"game/assets/icons/constellation/png/128/{k}.png",
+            "png_48": f"game/assets/icons/constellation/png/48/{k}.png",
             "png_24": f"game/assets/icons/constellation/png/24/{k}.png",
             "png_16": f"game/assets/icons/constellation/png/16/{k}.png",
+            "alpha_128": f"game/assets/icons/constellation/alpha/128/{k}.alpha",
             "alpha_48": f"game/assets/icons/constellation/alpha/48/{k}.alpha",
-            "alpha_20": f"game/assets/icons/constellation/alpha/20/{k}.alpha",
         }
 
     CREDITS_JSON.write_text(
@@ -244,7 +248,7 @@ def main() -> None:
     )
     CREDITS_MD.write_text(generate_credits_md(manifest), encoding="utf-8")
     RUST_DATA.write_text(generate_rust_data(manifest), encoding="utf-8")
-    print(f"Built {len(manifest['icons'])} constellation icons, credits, and Rust bindings.")
+    print(f"Built {len(manifest['icons'])} constellation icons (128px large + 48px small), credits, and Rust bindings.")
 
 
 if __name__ == "__main__":
