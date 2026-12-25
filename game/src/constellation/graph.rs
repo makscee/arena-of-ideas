@@ -456,9 +456,9 @@ pub fn paint_graph_with_layout(
     let painter = ui.painter();
 
     // Show both stacked lines ("on block" / "attacker", "on block" / "bearer") whenever column
-    // and row spacing allow (desktop, 390, 375, and 2-column shop cards); keep event word only
-    // on tight 320px 3-column layouts (target remains in the Read/inspect text below).
-    let event_only_captions = step.x < 84.0 || step.y < 68.0;
+    // and row spacing allow (including expanded 320px 5/5 Fusion); keep event word only
+    // when space is too tight for a second line (target remains in the Read/inspect text below).
+    let event_only_captions = step.x < 80.0 || step.y < 68.0;
     let label_font_size = if radius < 17.0 {
         11.0
     } else if radius < 19.5 {
@@ -779,7 +779,7 @@ pub fn paint_graph_with_layout(
                         let left_room = (mid.x - 10.0) - area.left();
                         let right_free = !right_node && !right_extra && right_room >= est_w + 2.0;
                         let left_free = !left_node && !left_extra && left_room >= est_w + 2.0;
-                        let side_pad = if step.y < 68.0 {
+                        let side_pad: f32 = if step.y < 68.0 {
                             12.0
                         } else if dir == Direction::Down {
                             10.0
@@ -820,92 +820,128 @@ pub fn paint_graph_with_layout(
                             start.y - clear_r - 1.5
                         };
                         let avail_v = max_bot - min_top;
-                        let can_l2 = !l2.is_empty() && avail_v >= s1.y + s2.y + 2.0;
 
-                        let pick_spot = |total_h: f32, box_w: f32| -> Option<(bool, f32)> {
-                            let pref_top = if dir == Direction::Up && area.width() < 340.0 {
-                                min_top
-                            } else {
-                                mid.y - total_h * 0.5
-                            }
-                            .max(min_top)
-                            .min((max_bot - total_h).max(min_top));
-                            let alt_top = min_top;
-                            let alt_bot = (max_bot - total_h).max(min_top);
-                            let sides = [pref_right, !pref_right];
-                            let ys = [pref_top, alt_top, alt_bot];
-                            for &side in &sides {
-                                for &ty in &ys {
-                                    let b = if side {
-                                        Rect::from_min_size(
-                                            pos2(mid.x + side_pad, ty),
-                                            vec2(box_w, total_h),
-                                        )
-                                    } else {
-                                        Rect::from_min_size(
-                                            pos2(mid.x - side_pad - box_w, ty),
-                                            vec2(box_w, total_h),
-                                        )
-                                    };
-                                    if rect_clear(b, &placed_captions) {
-                                        return Some((side, ty));
+                        let pick_spot =
+                            |total_h: f32, box_w: f32, pad: f32| -> Option<(bool, f32)> {
+                                let pref_top = if dir == Direction::Up && area.width() < 340.0 {
+                                    min_top
+                                } else {
+                                    mid.y - total_h * 0.5
+                                }
+                                .max(min_top)
+                                .min((max_bot - total_h).max(min_top));
+                                let alt_top = min_top;
+                                let alt_bot = (max_bot - total_h).max(min_top);
+                                let sides = [pref_right, !pref_right];
+                                let ys = [pref_top, alt_top, alt_bot];
+                                for &side in &sides {
+                                    for &ty in &ys {
+                                        let b = if side {
+                                            Rect::from_min_size(
+                                                pos2(mid.x + pad, ty),
+                                                vec2(box_w, total_h),
+                                            )
+                                        } else {
+                                            Rect::from_min_size(
+                                                pos2(mid.x - pad - box_w, ty),
+                                                vec2(box_w, total_h),
+                                            )
+                                        };
+                                        if rect_clear(b, &placed_captions) {
+                                            return Some((side, ty));
+                                        }
+                                    }
+                                }
+                                None
+                            };
+
+                        let mut v_font = font.clone();
+                        let mut v_s1 = s1;
+                        let mut v_s2 = s2;
+                        let mut used_pad = side_pad;
+                        let mut skip_caption = false;
+                        let try_sizes = [
+                            cap_font_size,
+                            (cap_font_size - 1.2).max(8.5),
+                            (cap_font_size - 2.4).max(8.2),
+                            8.0,
+                        ];
+                        let try_pads = [side_pad, side_pad.min(6.0)];
+                        let mut picked: Option<(bool, bool, f32)> = None;
+
+                        // First try two stacked lines (event + target) when space permits.
+                        if !l2.is_empty() {
+                            'two: for &sz in &try_sizes {
+                                let f = theme::font_regular(sz);
+                                let m1 = ui
+                                    .fonts_mut(|fm| {
+                                        fm.layout_no_wrap(l1.into(), f.clone(), cap_col)
+                                    })
+                                    .size();
+                                let m2 = ui
+                                    .fonts_mut(|fm| {
+                                        fm.layout_no_wrap(l2.into(), f.clone(), cap_col)
+                                    })
+                                    .size();
+                                let th = m1.y + m2.y + 1.5;
+                                if avail_v < th + 0.5 {
+                                    continue;
+                                }
+                                let bw = m1.x.max(m2.x);
+                                for &pad in &try_pads {
+                                    if let Some((side, ty)) = pick_spot(th, bw, pad) {
+                                        v_font = f;
+                                        v_s1 = m1;
+                                        v_s2 = m2;
+                                        used_pad = pad;
+                                        picked = Some((true, side, ty));
+                                        break 'two;
                                     }
                                 }
                             }
-                            None
-                        };
+                        }
 
-                        let two_h = s1.y + s2.y + 1.5;
-                        let mut v_font = font.clone();
-                        let mut v_s1 = s1;
-                        let v_s2 = s2;
-                        let mut skip_caption = false;
-                        let (show_l2, put_right, top) = if can_l2 {
-                            if let Some((side, ty)) = pick_spot(two_h, est_w) {
-                                (true, side, ty)
-                            } else if let Some((side, ty)) = pick_spot(s1.y, s1.x) {
-                                (false, side, ty)
-                            } else {
-                                let fallback_top = (mid.y - two_h * 0.5)
-                                    .max(min_top)
-                                    .min((max_bot - two_h).max(min_top));
-                                (true, pref_right, fallback_top)
+                        // Otherwise try single event line, stepping font size & side pad down to clear neighbors.
+                        if picked.is_none() {
+                            'one: for &sz in &try_sizes {
+                                let f = theme::font_regular(sz);
+                                let m1 = ui
+                                    .fonts_mut(|fm| {
+                                        fm.layout_no_wrap(l1.into(), f.clone(), cap_col)
+                                    })
+                                    .size();
+                                for &pad in &try_pads {
+                                    if let Some((side, ty)) = pick_spot(m1.y, m1.x, pad) {
+                                        v_font = f;
+                                        v_s1 = m1;
+                                        used_pad = pad;
+                                        picked = Some((false, side, ty));
+                                        break 'one;
+                                    }
+                                }
                             }
-                        } else if let Some((side, ty)) = pick_spot(s1.y, s1.x) {
-                            (false, side, ty)
+                        }
+
+                        let (show_l2, put_right, top) = if let Some(found) = picked {
+                            found
+                        } else if avail_v < 9.0 && radius <= 15.0 {
+                            skip_caption = true;
+                            (false, pref_right, min_top)
                         } else {
-                            let small_sz = (cap_font_size - 1.5).max(8.2);
-                            let small_font = theme::font_regular(small_sz);
-                            let sm1 = ui
-                                .fonts_mut(|f| {
-                                    f.layout_no_wrap(l1.into(), small_font.clone(), cap_col)
-                                })
-                                .size();
-                            if let Some((side, ty)) = pick_spot(sm1.y, sm1.x) {
-                                v_font = small_font;
-                                v_s1 = sm1;
-                                (false, side, ty)
-                            } else if avail_v < sm1.y - 1.0 && radius <= 15.0 {
-                                // 320px 5/5 with an open Up pill above Missile: keep arrows clear
-                                // rather than crashing captions into adjacent node labels/rings.
-                                skip_caption = true;
-                                (false, pref_right, min_top)
+                            let pref_y = if dir == Direction::Up && area.width() < 340.0 {
+                                min_top
                             } else {
-                                let pref_y = if dir == Direction::Up && area.width() < 340.0 {
-                                    min_top
-                                } else {
-                                    mid.y - s1.y * 0.5
-                                };
-                                let fallback_top =
-                                    pref_y.max(min_top).min((max_bot - s1.y).max(min_top));
-                                (false, pref_right, fallback_top)
-                            }
+                                mid.y - v_s1.y * 0.5
+                            };
+                            let fallback_top =
+                                pref_y.max(min_top).min((max_bot - v_s1.y).max(min_top));
+                            (false, pref_right, fallback_top)
                         };
 
                         let (align, anchor_x) = if put_right {
-                            (Align2::LEFT_CENTER, mid.x + side_pad)
+                            (Align2::LEFT_CENTER, mid.x + used_pad)
                         } else {
-                            (Align2::RIGHT_CENTER, mid.x - side_pad)
+                            (Align2::RIGHT_CENTER, mid.x - used_pad)
                         };
                         if skip_caption {
                             // Vertical arrow is still drawn above; full reading stays in Read/Ready.

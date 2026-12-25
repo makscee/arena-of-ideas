@@ -648,10 +648,16 @@ async function walk(origin, cfg) {
     }
 
     // 11. Place Missile on Expose ↑ -> tap-to-inspect & Return -> re-place -> Read build -> Confirm
+    const cancelBefore = await h.at('cancel');
+    const woundBefore = await h.at('wound');
     await h.press('item-shot');
     await h.waitPicked('shot', 'picked Missile for Expose U');
     await h.press('slot-expose-U');
     await h.waitPlaced(['expose', 'heal', 'shield', 'shot', 'thorn'], 'placed Missile on Expose U');
+    const cancelAfter = await h.at('cancel');
+    const woundAfter = await h.at('wound');
+    assert.deepEqual(cancelAfter, cancelBefore, `${device}: Cancel button moved when inventory collapsed`);
+    assert.deepEqual(woundAfter, woundBefore, `${device}: Trigger buttons moved when inventory collapsed`);
     await h.press('node-shot');
     await h.waitSelected('shot', 'tap inspects shot without returning');
     assert.ok((await h.state()).placed.includes('shot'), 'tap inspects without returning');
@@ -663,6 +669,65 @@ async function walk(origin, cfg) {
     await h.press('slot-expose-U');
     await h.waitPlaced(['expose', 'heal', 'shield', 'shot', 'thorn'], 're-placed Missile on Expose U');
     await h.check('fusion-placed');
+    const placedSnap = await h.state();
+    const placedCaps = placedSnap.text_rects.map((r) => r[0]);
+    for (const cap of ['hurt ally', 'on grant', 'on apply']) {
+      assert.ok(
+        placedCaps.includes(cap),
+        `${device}/fusion-placed missing edge caption "${cap}" in ${JSON.stringify(placedCaps)}`,
+      );
+    }
+    const onBlockCount = placedCaps.filter((t) => t === 'on block').length;
+    assert.equal(
+      onBlockCount,
+      2,
+      `${device}/fusion-placed should show "on block" twice, got ${onBlockCount} in ${JSON.stringify(placedCaps)}`,
+    );
+    if (!phone) {
+      // Desktop 5/5 Fusion: whole drawing (nodes, labels, pills) stays centered with >= 12px margin on every side.
+      const rootRow = placedSnap.text_rects.find((r) => r[0] === 'Shield 2');
+      assert.ok(rootRow, 'desktop/fusion-placed missing Shield 2 label');
+      const [, , , , , bx0, by0, bx1, by1] = rootRow;
+      let minX = Infinity,
+        maxX = -Infinity,
+        minY = Infinity,
+        maxY = -Infinity;
+      for (const [text, x0, y0, x1, y1, px0, py0, px1, py1] of placedSnap.text_rects) {
+        if (
+          Math.abs(px0 - bx0) <= 1.5 &&
+          Math.abs(py0 - by0) <= 1.5 &&
+          Math.abs(px1 - bx1) <= 1.5 &&
+          Math.abs(py1 - by1) <= 1.5
+        ) {
+          assert.ok(
+            x0 >= bx0 + 11.5 && x1 <= bx1 - 11.5 && y0 >= by0 + 11.5 && y1 <= by1 - 11.5,
+            `desktop/fusion-placed text "${text}" within 12px of board edge: [${x0.toFixed(1)},${y0.toFixed(1)},${x1.toFixed(1)},${y1.toFixed(1)}] board [${bx0.toFixed(1)},${by0.toFixed(1)},${bx1.toFixed(1)},${by1.toFixed(1)}]`,
+          );
+          minX = Math.min(minX, x0);
+          maxX = Math.max(maxX, x1);
+          minY = Math.min(minY, y0);
+          maxY = Math.max(maxY, y1);
+        }
+      }
+      for (const [cid, cx0, cy0, cx1, cy1] of placedSnap.control_rects) {
+        if (cid.startsWith('slot-') || cid.startsWith('node-')) {
+          assert.ok(
+            cx0 >= bx0 + 11.5 && cx1 <= bx1 - 11.5 && cy0 >= by0 + 11.5 && cy1 <= by1 - 11.5,
+            `desktop/fusion-placed control ${cid} within 12px of board edge: [${cx0.toFixed(1)},${cy0.toFixed(1)},${cx1.toFixed(1)},${cy1.toFixed(1)}] board [${bx0.toFixed(1)},${by0.toFixed(1)},${bx1.toFixed(1)},${by1.toFixed(1)}]`,
+          );
+          minX = Math.min(minX, cx0);
+          maxX = Math.max(maxX, cx1);
+          minY = Math.min(minY, cy0);
+          maxY = Math.max(maxY, cy1);
+        }
+      }
+      const leftMargin = minX - bx0;
+      const rightMargin = bx1 - maxX;
+      assert.ok(
+        Math.abs(leftMargin - rightMargin) <= 10.0,
+        `desktop/fusion-placed drawing not centered horizontally: left=${leftMargin.toFixed(1)} right=${rightMargin.toFixed(1)}`,
+      );
+    }
     await h.shot('placed');
 
     if (!phone) {

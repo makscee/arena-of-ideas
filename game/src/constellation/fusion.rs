@@ -31,35 +31,48 @@ pub fn show_fusion(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect
         paint_fusion_desktop(ui, s, probe, board_r, side_r);
     } else {
         let tight = bounds.height() < 540.0;
+        let dragging_from_board = s
+            .drag
+            .as_ref()
+            .is_some_and(|d| d.active && d.from_board_idx.is_some());
+        let inv_collapsed =
+            s.run.current_draft().remaining(&STUDY_ABILITIES).is_empty() && !dragging_from_board;
         let trig_h = if tight { 44.0 } else { 50.0 };
         let msg_h = if tight { 62.0 } else { 74.0 };
-        let inv_h = if tight { 80.0 } else { 100.0 };
+        let inv_h = if inv_collapsed {
+            24.0
+        } else if tight {
+            80.0
+        } else {
+            100.0
+        };
         let act_h = 44.0;
         let conf_h = 44.0;
         let gaps = if tight { 3.0 } else { 6.0 };
-        let fixed_h = trig_h + msg_h + inv_h + act_h + conf_h + gaps * 5.0;
-        let board_h = (bounds.height() - fixed_h).max(198.0);
-
+        // Keep top triggers and bottom action/confirm buttons fixed; collapsed inventory gives its height to board.
         let trig_r = Rect::from_min_size(bounds.min, vec2(bounds.width(), trig_h));
-        let board_r = Rect::from_min_size(
-            pos2(bounds.left(), trig_r.bottom() + gaps),
-            vec2(bounds.width(), board_h),
-        );
-        let msg_r = Rect::from_min_size(
-            pos2(bounds.left(), board_r.bottom() + gaps),
-            vec2(bounds.width(), msg_h),
-        );
-        let inv_r = Rect::from_min_size(
-            pos2(bounds.left(), msg_r.bottom() + gaps),
-            vec2(bounds.width(), inv_h),
+        let conf_r = Rect::from_min_size(
+            pos2(bounds.left(), bounds.bottom() - conf_h),
+            vec2(bounds.width(), conf_h),
         );
         let act_r = Rect::from_min_size(
-            pos2(bounds.left(), inv_r.bottom() + gaps),
+            pos2(bounds.left(), conf_r.top() - gaps - act_h),
             vec2(bounds.width(), act_h),
         );
-        let conf_r = Rect::from_min_size(
-            pos2(bounds.left(), act_r.bottom() + gaps),
-            vec2(bounds.width(), conf_h),
+        let inv_r = Rect::from_min_size(
+            pos2(bounds.left(), act_r.top() - gaps - inv_h),
+            vec2(bounds.width(), inv_h),
+        );
+        let msg_r = Rect::from_min_size(
+            pos2(bounds.left(), inv_r.top() - gaps - msg_h),
+            vec2(bounds.width(), msg_h),
+        );
+        let board_r = Rect::from_min_max(
+            pos2(bounds.left(), trig_r.bottom() + gaps),
+            pos2(
+                bounds.right(),
+                (msg_r.top() - gaps).max(trig_r.bottom() + gaps + 198.0),
+            ),
         );
         paint_fusion_parts(
             ui, s, probe, trig_r, board_r, msg_r, inv_r, act_r, conf_r, false,
@@ -157,7 +170,12 @@ fn paint_fusion_parts(
             p.x as f32
         };
         let ey = if dy < 0 {
-            p.y as f32 - if tiny_board { 0.78 } else { 0.62 }
+            p.y as f32
+                - if tiny_board && board_r.height() < 260.0 {
+                    0.78
+                } else {
+                    0.62
+                }
         } else if dy > 0 {
             p.y as f32 + 0.68
         } else {
@@ -169,9 +187,15 @@ fn paint_fusion_parts(
     spec.edge_captions = true;
     spec.extra_cells = extra_cells;
     spec.room_for_ring = true;
-    let board_pad = if board_r.height() < 230.0 { 2.0 } else { 6.0 };
+    let board_pad = if wide {
+        12.0
+    } else if board_r.height() < 230.0 {
+        2.0
+    } else {
+        6.0
+    };
     let board_area = board_r.shrink(board_pad);
-    let layout = graph::layout_graph(board_area, &spec);
+    let mut layout = graph::layout_graph(board_area, &spec);
 
     // Currently active ability being placed (dragged or picked)
     let active_key: Option<String> = s
@@ -278,18 +302,19 @@ fn paint_fusion_parts(
             }
             y
         };
+        let pill_margin = if wide { 12.0 } else { 2.0 };
         let mut r = Rect::from_center_size(pos2(cx, cy), vec2(pill_w, pill_h));
-        if r.left() < board_r.left() + 2.0 {
-            r = r.translate(vec2(board_r.left() + 2.0 - r.left(), 0.0));
+        if r.left() < board_r.left() + pill_margin {
+            r = r.translate(vec2(board_r.left() + pill_margin - r.left(), 0.0));
         }
-        if r.right() > board_r.right() - 2.0 {
-            r = r.translate(vec2(board_r.right() - 2.0 - r.right(), 0.0));
+        if r.right() > board_r.right() - pill_margin {
+            r = r.translate(vec2(board_r.right() - pill_margin - r.right(), 0.0));
         }
-        if r.top() < board_r.top() + 2.0 {
-            r = r.translate(vec2(0.0, board_r.top() + 2.0 - r.top()));
+        if r.top() < board_r.top() + pill_margin {
+            r = r.translate(vec2(0.0, board_r.top() + pill_margin - r.top()));
         }
-        if r.bottom() > board_r.bottom() - 2.0 {
-            r = r.translate(vec2(0.0, board_r.bottom() - 2.0 - r.bottom()));
+        if r.bottom() > board_r.bottom() - pill_margin {
+            r = r.translate(vec2(0.0, board_r.bottom() - pill_margin - r.bottom()));
         }
         // If clamping against the top edge pushed a Left/Right pill down into its parent's label row
         // (e.g. top-row Thorns on 320px), shift it horizontally past the parent's label width.
@@ -433,6 +458,51 @@ fn paint_fusion_parts(
         }
         if !moved {
             break;
+        }
+    }
+
+    // On desktop Fusion, center the entire drawing (nodes, labels, and open pills together)
+    // inside `board_r` with at least 12px margin on every side.
+    if wide {
+        let mut content = Rect::NOTHING;
+        let lbl_char_w = if layout.radius >= 24.0 { 9.0 } else { 8.0 };
+        let bot_ext = layout.radius + if layout.radius >= 24.0 { 27.5 } else { 24.5 };
+        for (idx, p_node) in placed_nodes.iter().enumerate() {
+            let p_pos = layout.grid_to_screen(p_node.x as f32, p_node.y as f32);
+            let top_ext = layout.radius + if idx == 0 { 5.5 } else { 4.5 };
+            let amt = s.f.amount_for_key(&p_node.key, s.run.bought, false);
+            let label_chars = rules::display_name(&p_node.key).len() + if amt > 0 { 2 } else { 0 };
+            let half_w = (label_chars as f32 * lbl_char_w * 0.5).max(top_ext);
+            content = content.union(Rect::from_min_max(
+                pos2(p_pos.x - half_w, p_pos.y - top_ext),
+                pos2(p_pos.x + half_w, p_pos.y + bot_ext),
+            ));
+        }
+        for pill in &pills {
+            content = content.union(pill.rect);
+        }
+        if content.is_positive() {
+            let min_margin = 12.0;
+            let safe = board_r.shrink(min_margin);
+            let dx = if content.width() <= safe.width() {
+                (board_r.center().x - content.center().x)
+                    .clamp(safe.left() - content.left(), safe.right() - content.right())
+            } else {
+                0.0
+            };
+            let dy = if content.height() <= safe.height() {
+                (board_r.center().y - content.center().y)
+                    .clamp(safe.top() - content.top(), safe.bottom() - content.bottom())
+            } else {
+                0.0
+            };
+            if dx.abs() > 0.1 || dy.abs() > 0.1 {
+                let delta = vec2(dx, dy);
+                layout.origin += delta;
+                for pill in &mut pills {
+                    pill.rect = pill.rect.translate(delta);
+                }
+            }
         }
     }
 
@@ -956,6 +1026,30 @@ fn paint_inventory(
     );
     probe.push_panel(inv_r);
     let placed_count = STUDY_ABILITIES.len() - stock.len();
+    // Collapsed phone bar when all five abilities are placed: single compact line so the graph gets the height.
+    if stock.is_empty() && inv_r.height() < 36.0 {
+        theme::paint_text(
+            ui,
+            probe,
+            pos2(inv_r.left() + 10.0, inv_r.center().y),
+            Align2::LEFT_CENTER,
+            "Inventory",
+            theme::font_bold(11.0),
+            theme::MUTED,
+        );
+        theme::paint_text(
+            ui,
+            probe,
+            pos2(inv_r.right() - 10.0, inv_r.center().y),
+            Align2::RIGHT_CENTER,
+            format!("{placed_count} / {} placed", STUDY_ABILITIES.len()),
+            theme::font_bold(11.0),
+            theme::HEAL,
+        );
+        probe.pop_panel();
+        return None;
+    }
+
     let inv_hdr_y = inv_r.top() + if inv_r.height() < 84.0 { 8.0 } else { 10.0 };
     theme::paint_text(
         ui,
