@@ -92,7 +92,7 @@ def build_sheet() -> None:
   --mono:#e6edf8; --ink-dark:#08101d; --node-bg:#0f1826;
 }}
 body{{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,sans-serif;color-scheme:dark}}
-main{{max-width:980px;margin:0 auto;padding:12px}}
+main{{max-width:1040px;margin:0 auto;padding:12px}}
 header{{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-bottom:12px}}
 h1{{margin:0 0 4px;font-size:18px;color:var(--gold);font-weight:650}}
 .sub{{margin:0;color:var(--muted);font-size:12.5px}}
@@ -107,52 +107,54 @@ button[aria-pressed=true]{{background:#2e2a23;border-color:var(--gold);color:#ff
 .section-head{{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:14px 2px 8px;flex-wrap:wrap}}
 .section-head h2{{margin:0;font-size:14px;letter-spacing:.7px;text-transform:uppercase;color:var(--gold)}}
 .section-head span{{font-size:12px;color:var(--muted)}}
-.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(286px,1fr));gap:8px}}
+.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(308px,1fr));gap:8px}}
 .card{{
   background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:10px 11px;
   display:flex;flex-direction:column;gap:8px
 }}
 .card.walk{{border-color:#536a86}}
-.card-top{{display:flex;align-items:center;justify-content:space-between;gap:6px}}
+.card-top{{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:20px}}
 .card-title{{font-weight:650;font-size:14px}}
 .badge{{font-size:10.5px;padding:2px 6px;border-radius:99px;border:1px solid #3c4d69;color:var(--muted);white-space:nowrap}}
 .badge.walk{{border-color:#68e1bc88;color:var(--mint)}}
 .meta{{font-size:11.5px;color:var(--muted)}}
 .meta a{{color:#9bc5f2;text-decoration:none}}
 .meta a:hover{{text-decoration:underline}}
-.samples{{display:flex;align-items:center;gap:8px;flex-wrap:wrap}}
-.sample{{display:flex;flex-direction:column;align-items:center;gap:3px}}
+.samples{{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}}
+.sample{{display:flex;flex-direction:column;align-items:center;gap:4px}}
 .sample small{{font-size:10px;color:var(--muted)}}
 .frame{{
   display:grid;place-items:center;position:relative;flex-shrink:0;
   border:1.5px solid var(--c);background:var(--node-bg);color:var(--c)
 }}
 .frame.circle{{border-radius:50%}}
-.frame.diamond{{border-radius:4px;transform:rotate(45deg);margin:3px 4px}}
+.frame.diamond{{border-radius:4px;transform:rotate(45deg)}}
 .frame.diamond > svg{{transform:rotate(-45deg)}}
 .frame.inv{{background:var(--c);color:var(--ink-dark);border-color:var(--c)}}
 .frame svg{{display:block;width:var(--g);height:var(--g)}}
 body.hide-labels .hideable{{visibility:hidden}}
-body.hide-labels .card-title{{color:var(--muted)}}
 .panel{{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:12px}}
-.shared-grid{{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}}
-.shared-group{{background:var(--card);border:1px solid var(--border);border-radius:9px;padding:8px 10px;flex:1 1 200px}}
-.shared-group h3{{margin:0 0 6px;font-size:12px;color:var(--muted);font-weight:600}}
-.shared-row{{display:flex;flex-wrap:wrap;gap:8px;align-items:center}}
-.shared-item{{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:44px}}
+.shared-grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin-top:8px}}
+.shared-group{{background:var(--card);border:1px solid var(--border);border-radius:9px;padding:8px 10px}}
+.shared-group h3{{margin:0 0 8px;font-size:12px;color:var(--muted);font-weight:600}}
+.shared-row{{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}}
+.shared-item{{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:52px}}
 .shared-item span{{font-size:10.5px;color:var(--muted)}}
-.scale-wells{{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-around;margin-top:12px;align-items:flex-start}}
+.scale-wells{{display:flex;flex-wrap:wrap;gap:14px;justify-content:space-around;margin-top:12px;align-items:flex-start}}
 .well-wrap{{text-align:center}}
 .well-wrap b{{display:block;margin-bottom:5px;font-size:12.5px}}
+.well-wrap .stress-warn{{display:block;font-size:10.5px;color:#ff9088;margin-top:2px}}
 .well{{
-  background:#0a101a;border:1px dotted #4f657c;border-radius:8px;padding:6px 2px;
+  background:#0a101a;border:1px dotted #4f657c;border-radius:8px;padding:4px 2px;
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;margin:0 auto
 }}
-.well svg{{display:block;max-width:100%;height:auto;overflow:visible}}
+.well > svg{{display:block;max-width:100%;height:auto;overflow:visible}}
+.scale-wells .well > svg{{width:100%;height:auto}}
 .status-strip{{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:10px}}
 .unit-col{{background:#0a101a;border:1px solid var(--border);border-radius:10px;padding:8px;min-width:92px;max-width:128px;flex:1 1 92px;text-align:center}}
 .unit-col h4{{margin:0 0 6px;font-size:12px;color:var(--gold)}}
 .status-chip{{background:#121b2c;border:1px solid #30415c;border-radius:8px;padding:5px 4px;margin-top:6px;display:flex;flex-direction:column;align-items:center;gap:3px}}
+.status-chip > svg{{max-width:100%;height:auto}}
 .status-chip small{{font-size:10.5px;color:#c9d6ea}}
 table{{width:100%;border-collapse:collapse;font-size:12px}}
 th,td{{border-bottom:1px solid var(--border);padding:7px 6px;text-align:left;vertical-align:top}}
@@ -171,6 +173,7 @@ pre.credits-box{{
   header{{padding:10px}}
   h1{{font-size:16px}}
   .grid{{grid-template-columns:1fr}}
+  .shared-grid{{grid-template-columns:1fr}}
   button{{padding:5px 8px;font-size:12px}}
 }}
 </style>
@@ -179,7 +182,7 @@ pre.credits-box{{
 <main>
   <header>
     <h1>Arena of Ideas · Constellation Icon Library (27)</h1>
-    <p class="sub">12 triggers + 15 abilities · Individually selected Game-icons.net SVGs (CC BY 3.0) · No generated icons · Small-size variants from the same sources</p>
+    <p class="sub">12 triggers + 15 abilities · Individually selected Game-icons.net SVGs (CC BY 3.0 / CC0) · No generated icons · Small-size variants from the same sources</p>
     <div class="bar" role="toolbar" aria-label="Sheet views and test modes">
       <button id="tab-all" aria-pressed="true">All 27</button>
       <button id="tab-scale" aria-pressed="false">Walk &amp; Scale</button>
@@ -187,7 +190,7 @@ pre.credits-box{{
       <button id="tab-credits" aria-pressed="false">Credits</button>
       <span class="sep"></span>
       <button id="toggle-hue" aria-pressed="true" title="Test silhouettes strictly without hue">No hue</button>
-      <button id="toggle-labels" aria-pressed="false" title="Hide names for blind silhouette identification">Hide labels</button>
+      <button id="toggle-labels" aria-pressed="false" title="Hide all names, keys, titles, and hover tooltips for blind silhouette testing">Hide labels</button>
       <button id="toggle-variant" aria-pressed="true" title="Toggle between tight-cropped small variant and regular 8%-padded SVG at small sizes">Small variant</button>
     </div>
   </header>
@@ -195,7 +198,7 @@ pre.credits-box{{
   <section id="view-all">
     <div class="panel">
       <div class="section-head" style="margin-top:0">
-        <h2>Shared-Hue &amp; Monochrome Separation Check (16 px glyph in 22 px badge)</h2>
+        <h2>Shared-Hue &amp; Monochrome Separation Check (True 16 px Glyph)</h2>
         <span>Verify shape alone separates siblings in identical hue and monochrome, dark &amp; inverted</span>
       </div>
       <div class="shared-grid" id="shared-checks"></div>
@@ -203,13 +206,13 @@ pre.credits-box{{
 
     <div class="section-head">
       <h2>12 Triggers (Diamond Frame)</h2>
-      <span>32 px large · 18 px compact · 16 px dark &amp; inverted · 14 px stress dark &amp; inverted</span>
+      <span>True glyph sizes: 30 px large · 18 px compact · 16 px dark &amp; inv · 14 px stress dark &amp; inv</span>
     </div>
     <div class="grid" id="grid-triggers"></div>
 
     <div class="section-head">
       <h2>15 Abilities (Circle Frame)</h2>
-      <span>32 px large · 18 px compact · 16 px dark &amp; inverted · 14 px stress dark &amp; inverted</span>
+      <span>True glyph sizes: 30 px large · 18 px compact · 16 px dark &amp; inv · 14 px stress dark &amp; inv</span>
     </div>
     <div class="grid" id="grid-abilities"></div>
   </section>
@@ -247,7 +250,7 @@ pre.credits-box{{
   <section id="view-credits" hidden>
     <div class="panel">
       <div class="section-head" style="margin-top:0">
-        <h2>Attribution Table (CC BY 3.0)</h2>
+        <h2>Attribution Table (CC BY 3.0 / CC0)</h2>
         <span id="credits-count"></span>
       </div>
       <p class="sub" style="margin-bottom:10px" id="credits-notice"></p>
@@ -281,25 +284,32 @@ let wideScale = false;
 const colorFor = (ic) => noHue ? '#e6edf8' : ic.hue;
 const svgFor = (ic, small) => (small && useSmallVariant) ? ic.small_svg : ic.svg;
 
-function frameHtml(ic, boxPx, glyphPx, inverted, small) {{
-  const shape = ic.kind === 'trigger' ? 'diamond' : 'circle';
-  // Diamond inner square fits inside the rotated frame with clean edge breathing room
-  const outer = shape === 'diamond' ? Math.round(boxPx * 0.88) : boxPx;
-  const g = shape === 'diamond' ? Math.round(glyphPx * 0.74) : glyphPx;
+// Render true glyphPx for BOTH triggers and abilities; size the rotated diamond frame
+// so the glyph never shrinks below its advertised pixel size.
+function frameHtml(ic, circleBoxPx, glyphPx, inverted, small) {{
+  const isTrigger = ic.kind === 'trigger';
+  const shape = isTrigger ? 'diamond' : 'circle';
+  const outer = isTrigger ? Math.round(glyphPx * 1.38) : circleBoxPx;
+  const margin = isTrigger ? Math.max(4, Math.round(outer * 0.22)) : 0;
   const c = colorFor(ic);
-  return `<div class="frame ${{shape}}${{inverted ? ' inv' : ''}}" style="width:${{outer}}px;height:${{outer}}px;--g:${{g}}px;--c:${{c}}" title="${{ic.name}}">${{svgFor(ic, small)}}</div>`;
+  const titleAttr = hideLabels ? '' : ` title="${{ic.name}} (${{glyphPx}}px glyph)"`;
+  const marginStyle = isTrigger ? `margin:${{margin}}px;` : '';
+  return `<div class="frame ${{shape}}${{inverted ? ' inv' : ''}}" style="width:${{outer}}px;height:${{outer}}px;${{marginStyle}}--g:${{glyphPx}}px;--c:${{c}}"${{titleAttr}}>${{svgFor(ic, small)}}</div>`;
 }}
 
 function renderSharedChecks() {{
   const groups = [
-    {{ label: 'Shared Red (Thorns vs Expose vs Bomb vs Betray)', keys: ['thorn', 'expose', 'bomb', 'betray'] }},
-    {{ label: 'Walk Subset (7 icons, 16px dark + inverted)', keys: ['strike', 'wound', 'shield', 'thorn', 'heal', 'expose', 'shot'] }},
-    {{ label: 'Death & Damage Triggers (same gold frame)', keys: ['strike', 'hurt', 'wound', 'death', 'falls', 'slain', 'shatter', 'blood'] }},
-    {{ label: 'Summon, Move & Support Triggers', keys: ['join', 'arrive', 'move', 'recovery'] }},
+    {{ label: 'Shared Red (Thorns · Expose · Bomb · Betray)', blind: 'Shared Red (4)', keys: ['thorn', 'expose', 'bomb', 'betray'] }},
+    {{ label: 'Walk Subset (7 icons)', blind: 'Walk Subset (7)', keys: ['strike', 'wound', 'shield', 'thorn', 'heal', 'expose', 'shot'] }},
+    {{ label: 'Shared Mint (Heal · Revive)', blind: 'Shared Mint (2)', keys: ['heal', 'revive'] }},
+    {{ label: 'Shared Violet (Silence · Curse · Swap)', blind: 'Shared Violet (3)', keys: ['silence', 'curse', 'swap'] }},
+    {{ label: 'Shared Orange (Bone Cannon · Feast)', blind: 'Shared Orange (2)', keys: ['bone', 'feast'] }},
+    {{ label: 'Gold Triggers A (Combat & Death)', blind: 'Triggers Group A (8)', keys: ['strike', 'hurt', 'wound', 'death', 'falls', 'slain', 'shatter', 'blood'] }},
+    {{ label: 'Gold Triggers B (Summon, Move & Support)', blind: 'Triggers Group B (4)', keys: ['join', 'arrive', 'move', 'recovery'] }},
   ];
   document.getElementById('shared-checks').innerHTML = groups.map(g => `
     <div class="shared-group">
-      <h3>${{g.label}}</h3>
+      <h3>${{hideLabels ? g.blind : g.label}}</h3>
       <div class="shared-row">
         ${{g.keys.map(k => {{
           const ic = BY_KEY[k];
@@ -318,11 +328,11 @@ function renderSharedChecks() {{
 
 function renderCards(kind, targetId) {{
   const items = DATA.icons.filter(i => i.kind === kind);
-  document.getElementById(targetId).innerHTML = items.map(ic => `
-    <article class="card${{ic.walk_subset ? ' walk' : ''}}" data-key="${{ic.key}}">
+  document.getElementById(targetId).innerHTML = items.map((ic, idx) => `
+    <article class="card${{ic.walk_subset ? ' walk' : ''}}" data-index="${{idx + 1}}">
       <div class="card-top">
-        <span class="card-title"><span class="hideable">${{ic.name}}</span></span>
-        <span class="badge${{ic.walk_subset ? ' walk' : ''}}">${{ic.walk_subset ? 'Walk · ' : ''}}${{ic.key}}</span>
+        <span class="card-title">${{hideLabels ? `#${{idx + 1}}` : ic.name}}</span>
+        <span class="badge${{ic.walk_subset ? ' walk' : ''}} hideable">${{ic.walk_subset ? 'Walk · ' : ''}}${{ic.key}}</span>
       </div>
       <div class="samples">
         <div class="sample">${{frameHtml(ic, 44, 30, false, false)}}<small>30px</small></div>
@@ -347,7 +357,7 @@ function extractInnerSvg(svgText) {{
   return {{ vb, stroke, inner }};
 }}
 
-function constellationSvg(nodes, large, statusRoot, activeKeys) {{
+function constellationSvg(nodes, large, statusRoot, activeKeys, fluid=false) {{
   const xs = nodes.map(n => n.x), ys = nodes.map(n => n.y);
   const minX = Math.min(...xs), maxX = Math.max(...xs);
   const minY = Math.min(...ys), maxY = Math.max(...ys);
@@ -358,6 +368,7 @@ function constellationSvg(nodes, large, statusRoot, activeKeys) {{
   const X = n => (n.x - minX) * sx + wx / 2;
   const Y = n => (n.y - minY) * sy + wy / 2 - (large ? 7 : 0);
   const r = large ? 20 : 11;
+  const glyphSize = large ? 26 : 15;
   let body = '';
   for (let i = 1; i < nodes.length; i++) {{
     const n = nodes[i], a = nodes[n.p];
@@ -375,10 +386,10 @@ function constellationSvg(nodes, large, statusRoot, activeKeys) {{
     const lit = activeKeys.includes(n.k);
     const isTrigger = !i && !statusRoot;
     const inv = (!i && statusRoot) || lit;
+    const dr = r + 3;
     const framePath = isTrigger
-      ? `M0 -${{r + 2.5}}L${{r + 2.5}} 0L0 ${{r + 2.5}}L-${{r + 2.5}} 0Z`
+      ? `M0 -${{dr}}L${{dr}} 0L0 ${{dr}}L-${{dr}} 0Z`
       : `M-${{r}} 0a${{r}} ${{r}} 0 1 0 ${{r * 2}} 0a${{r}} ${{r}} 0 1 0 -${{r * 2}} 0`;
-    const glyphSize = large ? 26 : (isTrigger ? 14 : 15);
     const parsed = extractInnerSvg(svgFor(ic, !large));
     const fg = inv ? '#08101d' : c;
     const strokeAttr = parsed.stroke ? ` stroke="${{fg}}" stroke-width="${{parsed.stroke}}" stroke-linejoin="round" stroke-linecap="round" paint-order="stroke fill"` : '';
@@ -392,7 +403,11 @@ function constellationSvg(nodes, large, statusRoot, activeKeys) {{
     }}
     body += `</g>`;
   }});
-  return `<svg role="img" aria-label="Constellation graph" viewBox="0 0 ${{W}} ${{H}}" width="${{W}}" height="${{H}}">${{body}}</svg>`;
+  const dims = fluid ? '' : ` width="${{W}}" height="${{H}}"`;
+  return {{
+    svg: `<svg role="img" aria-label="Constellation graph" viewBox="0 0 ${{W}} ${{H}}"${{dims}}>${{body}}</svg>`,
+    W, H, nodeDia: r * 2, glyphSize
+  }};
 }}
 
 function renderScale() {{
@@ -414,15 +429,22 @@ function renderScale() {{
   ];
   const nodes = wideScale ? stress5 : walk3;
   document.getElementById('scale-caption').textContent = wideScale
-    ? 'Five columns (wound L0shot U1expose R0shield R3thorn R4heal). At 96 px the icons shrink to ~13 px.'
-    : 'Three columns (Shield counter walk: wound R0shield U1thorn D1heal R1expose U4shot). At 96 px the icons are ~22 px.';
-  document.getElementById('scale-large').innerHTML = constellationSvg(nodes, true, false, ['heal', 'expose']);
+    ? 'Five columns (wound L0shot U1expose R0shield R3thorn R4heal). Captions report actual rendered node diameter and inner glyph px.'
+    : 'Three columns (Shield counter walk: wound R0shield U1thorn D1heal R1expose U4shot). Captions report actual rendered node diameter and inner glyph px.';
+  document.getElementById('scale-large').innerHTML = constellationSvg(nodes, true, false, ['heal', 'expose']).svg;
   document.getElementById('scale-wells').innerHTML = [66, 96, 132].map(w => {{
-    const iconPx = Math.round((wideScale ? 13 : 22) * w / 96);
+    const built = constellationSvg(nodes, false, false, ['heal', 'expose'], true);
+    // Container border (2px) + horizontal padding (4px) = 6px chrome
+    const innerW = w - 6;
+    const scale = innerW / built.W;
+    const renderedNode = (built.nodeDia * scale).toFixed(1);
+    const renderedGlyph = (built.glyphSize * scale).toFixed(1);
+    const belowMin = Number(renderedGlyph) < 10.0;
     return `<div class="well-wrap">
       <b>${{w}} px container</b>
-      <div class="well" style="width:${{w}}px">${{constellationSvg(nodes, false, false, ['heal', 'expose'])}}</div>
-      <small style="color:var(--muted)">~${{iconPx}} px glyphs</small>
+      <div class="well" style="width:${{w}}px">${{built.svg}}</div>
+      <small style="color:var(--muted)">node ${{renderedNode}} px · glyph ${{renderedGlyph}} px</small>
+      ${{belowMin ? '<span class="stress-warn">Below 10 px glyph floor (stress limit)</span>' : ''}}
     </div>`;
   }}).join('');
 
@@ -438,16 +460,16 @@ function renderScale() {{
   document.getElementById('battle-strip').innerHTML = `
     <div class="unit-col">
       <h4>Support</h4>
-      <div class="status-chip">${{constellationSvg(walk3, false, false, ['heal','expose'])}}<small class="hideable">Ally Hurt</small></div>
+      <div class="status-chip">${{constellationSvg(walk3, false, false, ['heal','expose'], false).svg}}<small class="hideable">Ally Hurt</small></div>
     </div>
     <div class="unit-col">
       <h4>Front ally</h4>
-      <div class="status-chip">${{constellationSvg(shieldRem, false, true, ['heal','expose'])}}<small class="hideable">Shield 1</small></div>
-      <div class="status-chip">${{constellationSvg(thornRem, false, true, [])}}<small class="hideable">Thorns 1</small></div>
+      <div class="status-chip">${{constellationSvg(shieldRem, false, true, ['heal','expose'], false).svg}}<small class="hideable">Shield 1</small></div>
+      <div class="status-chip">${{constellationSvg(thornRem, false, true, [], false).svg}}<small class="hideable">Thorns 1</small></div>
     </div>
     <div class="unit-col">
       <h4>Attacker</h4>
-      <div class="status-chip">${{constellationSvg(exposeRem, false, true, ['expose'])}}<small class="hideable">Expose 1</small></div>
+      <div class="status-chip">${{constellationSvg(exposeRem, false, true, ['expose'], false).svg}}<small class="hideable">Expose 1</small></div>
     </div>
   `;
 }}
@@ -534,7 +556,6 @@ document.getElementById('scale-5col').onclick = () => {{
   renderScale();
 }};
 
-// Allow hash-based view selection for reproducible screenshots/links
 const hash = new URLSearchParams(location.hash.replace(/^#/, ''));
 if (hash.get('tab') && tabs.includes(hash.get('tab'))) selectTab(hash.get('tab'));
 if (hash.get('hue') === '1') {{ noHue = false; document.getElementById('toggle-hue').setAttribute('aria-pressed', 'false'); }}
