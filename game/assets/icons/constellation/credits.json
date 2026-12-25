@@ -1,0 +1,169 @@
+{
+  "schema": 1,
+  "library": "Arena of Ideas — Constellation Icon Library",
+  "source": "Game-icons.net",
+  "license_notice": "Icons sourced individually from Game-icons.net and used under their respective licenses (CC BY 3.0 unless noted). See individual entries for title, creator, source URL, license link, and modifications.",
+  "icons": [
+    {
+      "key": "strike",
+      "kind": "trigger",
+      "name": "After Strike",
+      "walk_subset": true,
+      "title": "Crossed swords",
+      "creator": "Lorc",
+      "source_url": "https://game-icons.net/1x1/lorc/crossed-swords.html",
+      "license": "CC BY 3.0",
+      "license_url": "https://creativecommons.org/licenses/by/3.0/",
+      "small_stroke": 4,
+      "changes": "Removed solid 512x512 background path; recolored foreground to currentColor (white alpha mask for in-game tinting); small-size variant tightly cropped to ink bounds with 3% padding and +4u stroke reinforcement on the 512-unit canvas.",
+      "assets": {
+        "raw_svg": "game/assets/icons/constellation/raw/strike.svg",
+        "svg": "game/assets/icons/constellation/svg/strike.svg",
+        "small_svg": "game/assets/icons/constellation/small/strike.svg",
+        "png_64": "game/assets/icons/constellation/png/64/strike.png",
+        "png_24": "game/assets/icons/constellation/png/24/strike.png",
+        "png_16": "game/assets/icons/constellation/png/16/strike.png",
+        "alpha_48": "game/assets/icons/constellation/alpha/48/strike.alpha",
+        "alpha_20": "game/assets/icons/constellation/alpha/20/strike.alpha"
+      }
+    },
+    {
+      "key": "wound",
+      "kind": "trigger",
+      "name": "Ally Hurt",
+      "walk_subset": true,
+      "title": "Broken Heart",
+      "creator": "Lorc",
+      "source_url": "https://game-icons.net/1x1/lorc/broken-heart.html",
+      "license": "CC BY 3.0",
+      "license_url": "https://creativecommons.org/licenses/by/3.0/",
+      "small_stroke": 0,
+      "changes": "Removed solid 512x512 background path; recolored foreground to currentColor (white alpha mask for in-game tinting); small-size variant tightly cropped to ink bounds with 3% padding to preserve the center split at 13-22px.",
+      "assets": {
+        "raw_svg": "game/assets/icons/constellation/raw/wound.svg",
+        "svg": "game/assets/icons/constellation/svg/wound.svg",
+        "small_svg": "game/assets/icons/constellation/small/wound.svg",
+        "png_64": "game/assets/icons/constellation/png/64/wound.png",
+        "png_24": "game/assets/icons/constellation/png/24/wound.png",
+        "png_16": "game/assets/icons/constellation/png/16/wound.png",
+        "alpha_48": "game/assets/icons/constellation/alpha/48/wound.alpha",
+        "alpha_20": "game/assets/icons/constellation/alpha/20/wound.alpha"
+      }
+    },
+    {
+      "key": "shield",
+      "kind": "ability",
+      "name": "Shield",
+      "walk_subset": true,
+      "title": "Shield",
+      "creator": "sbed",
+      "source_url": "https://game-icons.net/1x1/sbed/shield.html",
+      "license": "CC BY 3.0",
+      "license_url": "https://creativecommons.org/licenses/by/3.0/",
+      "small_stroke": 0,
+      "changes": "Removed solid 512x512 background path; recolored foreground to currentColor (white alpha mask for in-game tinting); small-size variant tightly cropped to ink bounds with 3% padding.",
+      "assets": {
+        "raw_svg": "game/assets/icons/constellation/raw/shield.svg",
+        "svg": "game/assets/icons/constellation/svg/shield.svg",
+        "small_svg": "game/assets/icons/constellation/small/shield.svg",
+        "png_64": "game/assets/icons/constellation/png/64/shield.png",
+        "png_24": "game/assets/icons/constellation/png/24/shield.png",
+        "png_16": "game/assets/icons/constellation/png/16/shield.png",
+        "alpha_48": "game/assets/icons/constellation/alpha/48/shield.alpha",
+        "alpha_20": "game/assets/icons/constellation/alpha/20/shield.alpha"
+      }
+    },
+    {
+      "key": "thorn",
+      "kind": "ability",
+      "name": "Thorns",
+      "walk_subset": true,
+      "title": "Spikes full",
+      "creator": "sbed",
+      "source_url": "https://game-icons.net/1x1/sbed/spikes-full.html",
+      "license": "CC BY 3.0",
+      "license_url": "https://creativecommons.org/licenses/by/3.0/",
+      "small_stroke": 4,
+      "changes": "Removed solid 512x512 background path; recolored foreground to currentColor (white alpha mask for in-game tinting); small-size variant tightly cropped to ink bounds with 3% padding and +4u stroke reinforcement on the 512-unit canvas.",
+      "assets": {
+        "raw_svg": "game/assets/icons/constellation/raw/thorn.svg",
+        "svg": "game/assets/icons/constellation/svg/thorn.svg",
+        "small_svg": "game/assets/icons/constellation/small/thorn.svg",
+        "png_64": "game/assets/icons/constellation/png/64/thorn.png",
+        "png_24": "game/assets/icons/constellation/png/24/thorn.png",
+        "png_16": "game/assets/icons/constellation/png/16/thorn.png",
+        "alpha_48": "game/assets/icons/constellation/alpha/48/thorn.alpha",
+        "alpha_20": "game/assets/icons/constellation/alpha/20/thorn.alpha"
+      }
+    },
+    {
+      "key": "heal",
+      "kind": "ability",
+      "name": "Heal",
+      "walk_subset": true,
+      "title": "Health normal",
+      "creator": "sbed",
+      "source_url": "https://game-icons.net/1x1/sbed/health-normal.html",
+      "license": "CC BY 3.0",
+      "license_url": "https://creativecommons.org/licenses/by/3.0/",
+      "small_stroke": 0,
+      "changes": "Removed solid 512x512 background path; recolored foreground to currentColor (white alpha mask for in-game tinting); small-size variant tightly cropped to ink bounds with 3% padding.",
+      "assets": {
+        "raw_svg": "game/assets/icons/constellation/raw/heal.svg",
+        "svg": "game/assets/icons/constellation/svg/heal.svg",
+        "small_svg": "game/assets/icons/constellation/small/heal.svg",
+        "png_64": "game/assets/icons/constellation/png/64/heal.png",
+        "png_24": "game/assets/icons/constellation/png/24/heal.png",
+        "png_16": "game/assets/icons/constellation/png/16/heal.png",
+        "alpha_48": "game/assets/icons/constellation/alpha/48/heal.alpha",
+        "alpha_20": "game/assets/icons/constellation/alpha/20/heal.alpha"
+      }
+    },
+    {
+      "key": "expose",
+      "kind": "ability",
+      "name": "Expose",
+      "walk_subset": true,
+      "title": "Eye target",
+      "creator": "Delapouite",
+      "source_url": "https://game-icons.net/1x1/delapouite/eye-target.html",
+      "license": "CC BY 3.0",
+      "license_url": "https://creativecommons.org/licenses/by/3.0/",
+      "small_stroke": 0,
+      "changes": "Removed solid 512x512 background path; recolored foreground to currentColor (white alpha mask for in-game tinting); small-size variant tightly cropped to ink bounds with 3% padding to keep the iris reticle legible at 13-22px.",
+      "assets": {
+        "raw_svg": "game/assets/icons/constellation/raw/expose.svg",
+        "svg": "game/assets/icons/constellation/svg/expose.svg",
+        "small_svg": "game/assets/icons/constellation/small/expose.svg",
+        "png_64": "game/assets/icons/constellation/png/64/expose.png",
+        "png_24": "game/assets/icons/constellation/png/24/expose.png",
+        "png_16": "game/assets/icons/constellation/png/16/expose.png",
+        "alpha_48": "game/assets/icons/constellation/alpha/48/expose.alpha",
+        "alpha_20": "game/assets/icons/constellation/alpha/20/expose.alpha"
+      }
+    },
+    {
+      "key": "shot",
+      "kind": "ability",
+      "name": "Missile",
+      "walk_subset": true,
+      "title": "Flaming arrow",
+      "creator": "Lorc",
+      "source_url": "https://game-icons.net/1x1/lorc/flaming-arrow.html",
+      "license": "CC BY 3.0",
+      "license_url": "https://creativecommons.org/licenses/by/3.0/",
+      "small_stroke": 4,
+      "changes": "Removed solid 512x512 background path; recolored foreground to currentColor (white alpha mask for in-game tinting); small-size variant tightly cropped to ink bounds with 3% padding and +4u stroke reinforcement on the 512-unit canvas.",
+      "assets": {
+        "raw_svg": "game/assets/icons/constellation/raw/shot.svg",
+        "svg": "game/assets/icons/constellation/svg/shot.svg",
+        "small_svg": "game/assets/icons/constellation/small/shot.svg",
+        "png_64": "game/assets/icons/constellation/png/64/shot.png",
+        "png_24": "game/assets/icons/constellation/png/24/shot.png",
+        "png_16": "game/assets/icons/constellation/png/16/shot.png",
+        "alpha_48": "game/assets/icons/constellation/alpha/48/shot.alpha",
+        "alpha_20": "game/assets/icons/constellation/alpha/20/shot.alpha"
+      }
+    }
+  ]
+}
