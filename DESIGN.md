@@ -1512,3 +1512,11 @@ questions above.
   Hurt. A branch needing that unit alive can miss.
 - Hits of 1 then 2 kill a unit on 3 HP. Death → Missile goes to the second
   attacker. Both hits still contribute to repeat protection on that death.
+
+**Worked example · seed 178** ([reaction loops](#reactions-and-pacing)).
+Virus answers Ally Hurt by putting a Treant in front of the wounded ally
+and applying Plague to the Treant. On the next turn that Plague still
+damages the Treant. The tick continues the application that Virus caused,
+so Virus cannot summon another Treant from its own tick. Another eligible
+observer can answer it. A different caster’s Plague on that same Treant
+keeps its own path. A new strike or fatigue can also earn Virus a response.
