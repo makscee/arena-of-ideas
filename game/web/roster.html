@@ -178,7 +178,7 @@ function show(index){
  $('events').innerHTML=b?b.waves.flat().map(e=>{
    const d=details[e.id],part=node(e.source,e.node);
    if(d.kind==='Displaced')return `<div><em>${names[e.target]}</em> changed slots</div>`;
-   const actual=e.hp_delta<0&&d.hp_lost!==-e.hp_delta?' · '+d.hp_lost+' HP removed':'';
+   const actual=d.kind==='Steal'&&e.hp_delta===0?' · 0 HP transferred':e.hp_delta<0&&d.hp_lost!==-e.hp_delta?' · '+d.hp_lost+' HP removed':'';
    const from=d.actor&&d.actor!==e.source?' via '+names[d.actor]:'';
    const spent=(e.consumed||[]).map(c=>` · spent ${c.charges} #${c.status}${c.absorbed?' · blocked '+c.absorbed:''}`).join('');
    return `<div><em>${names[e.source]}</em> ${part?label(part.key)+' · ':''}${d.kind}${from} → ${names[e.target]} <b>${e.hp_delta?signed(e.hp_delta):''}</b>${actual}${spent}</div>`;
@@ -218,13 +218,13 @@ function run(){
  $('progress').max=fight.report.replay.beats.length;show(0);
 }
 
-const effectChanges=new Set(['Spore','Victim','Trickster','Bat','Cursed','Physician','Planter','Ritualist','Syren','Morbid','Gnat','Nurse','Henchman','Pit','Vixen','Hypnotist','Redirector','Sexton']);
+const effectChanges=new Set(['Spore','Victim','Trickster','Bat','Cursed','Physician','Planter','Ritualist','Syren','Morbid','Gnat','Nurse','Henchman','Pit','Vixen','Hypnotist','Balista','Redirector','Sexton']);
 const triggerChanges=new Set(['Passer','Spore','Digger','Victim','Rose','Trickster','Cursed','Physician','Guardian','Planter','Ritualist','Syren','Injector','Gnat','Protector','Nurse','Henchman','Pit','Vixen','Hypnotist','Balista','Gardener','Redirector','Sexton','Wizard','Detective','Mesmerist']);
 let peakMode='hp';
 function table(headers,rows){
  return `<div class="scroll" tabindex="0"><table><thead><tr>${headers.map(h=>'<th>'+h+'</th>').join('')}</tr></thead><tbody>${rows.map(row=>'<tr>'+row.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`;
 }
-const statsTable=(rows,blank)=>table(['Focus','Fights','Wins','Draws',...(blank?['Body wins','Body draws']:[]),'Alive','Casts','No cast','Stopped','Miss','Target %','Payoff','First turn','Repeat','HP removed','Raw damage','Raw peak'],Object.entries(rows).map(([k,s])=>[label(k),s.fights,s.wins,s.draws,...(blank?[blank[k].wins,blank[k].draws]:[]),s.alive,s.casts,s.silent,s.stopped,s.misses,s.casts?Math.round(100*(1-s.misses/s.casts)):'—',s.useful,s.useful?(s.first_sum/s.useful).toFixed(2):'—',s.repeats,s.removed,s.raw_damage,s.peak]));
+const statsTable=(rows,blank)=>table(['Focus','Fights','Wins','Draws',...(blank?['Body wins','Body draws','Ability only','Body only']:[]),'Alive','Casts','No cast','Stopped','Miss','Target %','Payoff','First turn','Repeat','HP removed','Raw damage','Raw peak'],Object.entries(rows).map(([k,s])=>[label(k),s.fights,s.wins,s.draws,...(blank?[blank[k].wins,blank[k].draws,blank[k].ability_only,blank[k].body_only]:[]),s.alive,s.casts,s.silent,s.stopped,s.misses,s.casts?Math.round(100*(1-s.misses/s.casts)):'—',s.useful,s.useful?(s.first_sum/s.useful).toFixed(2):'—',s.repeats,s.removed,s.raw_damage,s.peak]));
 function shops(rows){
  return table(['Floor','Reached','Triple','Fused','Wins','Draws','Vs Shield W/L/D','Bench tests','Keep wins','Swap wins'],rows.map((s,i)=>[i+1,s.reached,s.triples,s.fused,s.wins,s.draws,[s.shield_wins,s.shield_foes-s.shield_wins-s.shield_draws,s.shield_draws].join("/"),s.replacements,s.keep_better,s.promote_better]));
 }
@@ -260,7 +260,10 @@ function render(){
  <p>Casts count roots. No cast, payoff, survival and repeat count fights. Stopped counts Silence. Miss counts casts with no immediate effect event. Target % is the share that reached a target. A grant can reach its target without paying off. Revive still casts on a second death. That spent return counts as a miss.</p>
  <p>First turn averages the first actual effect over fights with payoff. A status needs consumption or a downstream effect. Damage follows the source even after death. Repeat requires two casts that reached a target.</p></details></div>
  <div class="panel stack"><h3>All unlocked units · printed bodies</h3>
- <p>Body wins and draws replay the same fights with only the focus ability removed. Its trigger stays. A rare payoff can leave a unit close to its body alone.</p>${statsTable(t.units,t.blank)}</div>
+ <p>Body wins and draws replay the same fights with only the focus ability removed. Its trigger stays. Ability only counts wins lost when removing the ability. Body only counts wins gained by removing it. Similar win totals can hide both.</p>${statsTable(t.units,t.blank)}
+ <h3>With a chosen teammate</h3>
+ <p>Keep the same 128 opposing teams and focus position. Put the named partner first among allies, then fill the other slot from the same shuffle. Compare the number of fights with a payoff and wins that depend on the ability.</p>
+ ${table(['Focus','Partner','Payoff','With partner','Wins','Body wins','Ability only','Body only'],Object.entries(t.partners).map(([hero,[friend,s,b]])=>[hero,friend,t.units[hero].useful,s.useful,s.wins,b.wins,b.ability_only,b.body_only]))}</div>
  <div class="panel stack"><h3>Same self target · Treant 1</h3>
  <p>Controlled 2/4 bodies. Death uses fallen self. Watch for Ally Hurt, Ally Death and Displaced feeding on fresh blockers. Shatter needs another ally’s Shield to break. Recovery needs Heal.</p>
  ${statsTable(t.treant)}

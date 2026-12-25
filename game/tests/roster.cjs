@@ -68,6 +68,9 @@ async function check(browser,width){
     assert.equal(await page.locator('[data-slot="'+slot+'"]').getAttribute('aria-pressed'),'true');
     assert.equal(await page.locator('#numbers table').first().locator('tbody tr').count(),8);
     assert.match(await read('numbers'),/0 unfinished trials/);
+    const pairs=page.locator('#numbers table').filter({hasText:'Partner'});
+    assert.equal(await pairs.locator('tbody tr').count(),6);
+    assert.match(await pairs.innerText(),/Hypnotist\s+Deceptor/);
   }
   for(const mode of ['hp','raw']){
     await press('[data-rank="'+mode+'"]');

@@ -26,9 +26,25 @@ fn field(tier: u8) -> Vec<&'static Entry> {
     POOL.iter().filter(|e| e.tier <= tier).collect()
 }
 
+#[derive(Default, serde::Serialize)]
+struct BodyControl {
+    #[serde(flatten)]
+    stats: Stats,
+    ability_only: u32,
+    body_only: u32,
+}
+
+impl BodyControl {
+    fn record(&mut self, with: bool, without: bool) {
+        self.ability_only += u32::from(with && !without);
+        self.body_only += u32::from(without && !with);
+    }
+}
+
 fn matchups(tier: u8, front: bool) -> Value {
     let mut regular = BTreeMap::new();
     let mut blank = BTreeMap::new();
+    let mut partners_test = BTreeMap::new();
     let mut pairs = BTreeMap::new();
     let mut controls = BTreeMap::new();
     let mut limits = vec![];
@@ -70,15 +86,30 @@ fn matchups(tier: u8, front: bool) -> Value {
             let partner = partners(&[e.hero]);
             let stats = regular.entry(e.hero).or_insert(Stats::default());
             let before = *stats;
-            probe(e.unit(1), partner, stats).unwrap();
-            let mut body = e.unit(1);
-            body.graph.nodes.truncate(1);
-            probe(
-                body,
-                partner,
-                blank.entry(e.hero).or_insert_with(Stats::default),
-            )
-            .unwrap();
+            let compare = |team: [&Entry; 2], full: &mut Stats, control: &mut BodyControl| {
+                let (wins, body_wins) = (full.wins, control.stats.wins);
+                probe(e.unit(1), team, full).unwrap();
+                let mut body = e.unit(1);
+                body.graph.nodes.truncate(1);
+                probe(body, team, &mut control.stats).unwrap();
+                control.record(full.wins > wins, control.stats.wins > body_wins);
+            };
+            compare(partner, stats, blank.entry(e.hero).or_default());
+            // Same enemies and seed. Replace one random partner with a known setup.
+            let paired = match e.hero {
+                "Digger" => Some("Cursed"),
+                "Hypnotist" | "Gnat" => Some("Deceptor"),
+                "Redirector" => Some("Ritualist"),
+                "Balista" => Some("Guardian"),
+                "Gardener" => Some("Physician"),
+                _ => None,
+            };
+            if let Some(friend) = paired {
+                let (ally, full, control) = partners_test
+                    .entry(e.hero)
+                    .or_insert_with(|| (friend, Stats::default(), BodyControl::default()));
+                compare([entry(ally), partners(&[e.hero, friend])[0]], full, control);
+            }
             let setup = || {
                 json!({
                     "hero":e.hero,"allies":partner.map(|p|p.hero),
@@ -149,7 +180,7 @@ fn matchups(tier: u8, front: bool) -> Value {
             }
         }
     }
-    json!({"demos":demos,"blank":blank,"units":regular,"missiles":pairs,"treant":controls,"witnesses":witnesses,"spikes":spikes,"impacts":impacts,"limits":limits})
+    json!({"partners":partners_test,"demos":demos,"blank":blank,"units":regular,"missiles":pairs,"treant":controls,"witnesses":witnesses,"spikes":spikes,"impacts":impacts,"limits":limits})
 }
 
 // Search all two-ability layouts, including reversed ability order and both parents.
@@ -392,6 +423,21 @@ mod tests {
                 let report = matchups(tier, front);
                 assert_eq!(report["limits"], json!([]));
                 assert_eq!(report["units"]["Victim"]["repeats"], 0);
+                for (hero, full) in report["units"].as_object().unwrap() {
+                    let check = |real: &Value, body: &Value| {
+                        assert_eq!(body["fights"], N);
+                        assert_eq!(
+                            real["wins"].as_u64().unwrap() + body["body_only"].as_u64().unwrap(),
+                            body["wins"].as_u64().unwrap() + body["ability_only"].as_u64().unwrap(),
+                            "{hero}"
+                        );
+                    };
+                    check(full, &report["blank"][hero]);
+                    if let Some(pair) = report["partners"][hero].as_array() {
+                        assert!(entry(pair[0].as_str().unwrap()).tier <= tier);
+                        check(&pair[1], &pair[2]);
+                    }
+                }
                 for (hero, setup) in report["spikes"].as_object().unwrap() {
                     let result = play(serde_json::from_value(setup.clone()).unwrap()).unwrap();
                     let stats = &result["stats"];
