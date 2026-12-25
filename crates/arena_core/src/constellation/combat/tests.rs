@@ -1759,3 +1759,77 @@ fn fatigue_seed_177_guardian_planter_without_revive() {
     assert_eq!(r.winner, None);
     assert_eq!(r.frames.last().unwrap().turn, 27);
 }
+
+// Seed 9000 from the fused opponent comparison. Trickster brings Spore
+// forward. Its Treant takes hits from Protector's growing line of Treants.
+fn protector_vs_rival(rival: Fighter) -> Battle {
+    Battle {
+        seed: 9000,
+        ..battle([
+            vec![
+                unit(2, 1, 6, "strike R0swap"),
+                unit(3, 3, 3, "shatter L0shot:3"),
+                unit(1, 2, 3, "wound R0summon:4 U0shield"),
+            ],
+            vec![
+                rival,
+                unit(11, 3, 1, "death D0summon:2"),
+                unit(12, 2, 3, "wound R0heal"),
+            ],
+        ])
+    }
+}
+
+#[test]
+fn fatigue_seed_9000_guardian_revives_protectors_allies() {
+    complete_and_reload(protector_vs_rival(unit(
+        10,
+        2,
+        3,
+        "slain D0revive:3 U0shield:2",
+    )));
+}
+
+#[test]
+fn recovery_seed_9000_gardener_thorns_and_nurse_heal() {
+    complete_and_reload(protector_vs_rival(unit(
+        10,
+        2,
+        4,
+        "recovery R0thorn:3 D1heal:3",
+    )));
+}
+
+#[test]
+fn recovery_keeps_independent_heals_and_ignores_full_hp() {
+    both(
+        [
+            vec![
+                unit(1, 1, 3, "falls"),
+                unit(2, 1, 3, "wound R0heal"),
+                unit(3, 1, 3, "wound R0heal"),
+                unit(4, 1, 3, "recovery R0shield"),
+            ],
+            vec![unit(5, 1, 3, "falls")],
+        ],
+        |a| {
+            let heals = || vec![cast(2, 1, 1), cast(3, 1, 1)];
+            a.drain("reaction", heals()).unwrap();
+            assert!(a.report.details.is_empty());
+            a.field.bodies.get_mut(&Id(1)).unwrap().hp = 1;
+            a.drain("reaction", heals()).unwrap();
+            assert_eq!(a.field.bodies[&Id(1)].hp, 3);
+            let r = &a.report;
+            let sources: Vec<_> = events(r)
+                .filter(|e| r.details[&e.id].kind == Kind::Heal)
+                .map(|e| (e.source, e.id))
+                .collect();
+            let causes: Vec<_> = events(r)
+                .filter(|e| e.source == Id(4) && r.details[&e.id].kind == Kind::Activate)
+                .map(|e| e.cause.unwrap())
+                .collect();
+            assert_eq!(causes.len(), 2);
+            assert_eq!(sources, [(Id(2), causes[0]), (Id(3), causes[1])]);
+        },
+    );
+}
