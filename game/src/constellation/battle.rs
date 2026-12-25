@@ -93,6 +93,8 @@ pub struct BattleMoment {
     pub statuses: Vec<Status>,
     pub spent_statuses: Vec<Status>,
     pub active: Vec<NodeId>,
+    /// The blocking status. It fires without its trigger, so its arrow stays quiet.
+    pub blocking: Vec<NodeId>,
     pub armed: Vec<NodeId>,
     pub spent: Vec<NodeId>,
     /// Units involved in the currently firing wave. Empty at rest -> all units at full brightness.
@@ -508,6 +510,11 @@ impl BattleEngine {
             (vec![5], vec![1, 3], vec![1, 3, 4])
         };
         let active = active.into_iter().map(NodeId).collect();
+        let blocking = if t >= self.r1_contact_t && t < self.r1_w0_flight_t {
+            vec![NodeId(1)]
+        } else {
+            vec![]
+        };
         let active_units = active_units.into_iter().map(SourceId).collect();
         let fired = fired.into_iter().map(NodeId).collect();
         let mut armed = Vec::new();
@@ -526,6 +533,7 @@ impl BattleEngine {
             statuses,
             spent_statuses,
             active,
+            blocking,
             armed,
             spent,
             active_units,
@@ -896,6 +904,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                 spec.allow_tiny = true;
                 spec.global_alpha = fade_alpha;
                 spec.active = &moment.active;
+                spec.quiet_edges = &moment.blocking;
                 spec.armed = &moment.armed;
                 spec.spent = &moment.spent;
                 spec.dim_inactive = !moment.active.is_empty();
@@ -1690,6 +1699,12 @@ mod tests {
             windup.active.is_empty() && windup.fired.is_empty(),
             "strip must clear when next strike starts"
         );
+
+        // Contact: Shield blocks by itself. Its Ally Hurt arrow did not fire.
+        let contact = eng.moment_at(eng.r1_contact_t + 0.02);
+        assert_eq!(contact.active, vec![NodeId(1)]);
+        assert_eq!(contact.blocking, vec![NodeId(1)]);
+        assert!(mg.blocking.is_empty(), "a grant lights its trigger arrow");
 
         // Mid-Block (Heal +1 & Expose 1 in flight): Front ally HP is STILL 2, Shield is 1!
         let mb = eng.moment_at(eng.mid_block_time());

@@ -109,6 +109,7 @@ pub(super) fn paint_exchange(
     let graph = &s.f.build;
     let mut spec = GraphSpec::full(graph);
     spec.active = &m.active;
+    spec.quiet_edges = &m.blocking;
     spec.history = Some((&m.fired, ink(&cfg.waiting)));
     spec.show_words = false;
     spec.edge_captions = false;
@@ -150,6 +151,7 @@ pub(super) fn paint_exchange(
         theme::paint_text(ui, probe, pos, align, name, font.clone(), color);
         if let Some((parent, dir)) = n.parent
             && m.active.contains(&n.id)
+            && !m.blocking.contains(&n.id)
         {
             let i = graph.nodes.iter().position(|p| p.id == parent).unwrap();
             let (_, px, py, _) = probe.exchange[i];

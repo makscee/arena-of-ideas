@@ -254,6 +254,7 @@ impl Card<'_> {
             } else {
                 let mut spec = GraphSpec::full(g);
                 spec.active = &self.moment.active;
+                spec.quiet_edges = &self.moment.blocking;
                 spec.spent = &self.moment.spent;
                 spec.armed = &self.moment.armed;
                 spec.edge_captions = false;

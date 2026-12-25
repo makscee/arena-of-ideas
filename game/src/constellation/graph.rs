@@ -22,6 +22,8 @@ pub struct GraphSpec<'a> {
     pub history: Option<(&'a [NodeId], Color32)>,
     /// Nodes firing in the visible wave (solid fill + halo). Nothing else is ever filled.
     pub active: &'a [NodeId],
+    /// Firing nodes whose incoming arrow did not cause it, such as a Shield that blocks.
+    pub quiet_edges: &'a [NodeId],
     /// Live armed status roots on units (double-ring outline, never filled).
     pub armed: &'a [NodeId],
     /// Spent status roots (dimmed/desaturated + diagonal slash).
@@ -59,6 +61,7 @@ impl<'a> GraphSpec<'a> {
             name_space: None,
             history: None,
             active: &[],
+            quiet_edges: &[],
             armed: &[],
             spent: &[],
             fired_muted: &[],
@@ -85,6 +88,7 @@ impl<'a> GraphSpec<'a> {
             name_space: None,
             history: None,
             active: &[],
+            quiet_edges: &[],
             armed: &[],
             spent: &[],
             fired_muted: &[],
@@ -549,7 +553,7 @@ pub fn paint_graph_with_layout(
         let b = end - u * gap_end;
         let avail_len = (b - a).length();
 
-        let lit = spec.active.contains(&n.id);
+        let lit = spec.active.contains(&n.id) && !spec.quiet_edges.contains(&n.id);
         let from_spent = spec.spent.contains(&pid) || spec.fired_muted.contains(&n.id);
         let edge_alpha = if from_spent {
             t::SPENT_EDGE_ALPHA * g_alpha
