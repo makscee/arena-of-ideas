@@ -151,7 +151,7 @@ body.hide-labels .hideable{{visibility:hidden}}
 .well > svg{{display:block;max-width:100%;height:auto;overflow:visible}}
 .scale-wells .well > svg{{width:100%;height:auto}}
 .status-strip{{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:10px}}
-.unit-col{{background:#0a101a;border:1px solid var(--border);border-radius:10px;padding:8px;min-width:92px;max-width:128px;flex:1 1 92px;text-align:center}}
+.unit-col{{background:#0a101a;border:1px solid var(--border);border-radius:10px;padding:8px 6px;min-width:118px;max-width:136px;flex:1 1 118px;text-align:center}}
 .unit-col h4{{margin:0 0 6px;font-size:12px;color:var(--gold)}}
 .status-chip{{background:#121b2c;border:1px solid #30415c;border-radius:8px;padding:5px 4px;margin-top:6px;display:flex;flex-direction:column;align-items:center;gap:3px}}
 .status-chip > svg{{max-width:100%;height:auto}}
@@ -231,7 +231,7 @@ pre.credits-box{{
     <div class="panel">
       <div class="section-head" style="margin-top:0">
         <h2>Battle Block Beat · Under-Unit Remaining Statuses (320–390 px phone stress)</h2>
-        <span>Full owner build on Support, separate Shield 1 &amp; Thorns 1 on Ally, Expose 1 on Attacker</span>
+        <span id="battle-subtitle">Full owner build on Support, separate Shield 1 &amp; Thorns 1 on Ally, Expose 1 on Attacker</span>
       </div>
       <div class="status-strip" id="battle-strip"></div>
     </div>
@@ -428,9 +428,17 @@ function renderScale() {{
     {{k:'heal', p:4, x:3, y:0, amt:1}},
   ];
   const nodes = wideScale ? stress5 : walk3;
-  document.getElementById('scale-caption').textContent = wideScale
-    ? 'Five columns (wound L0shot U1expose R0shield R3thorn R4heal). Captions report actual rendered node diameter and inner glyph px.'
-    : 'Three columns (Shield counter walk: wound R0shield U1thorn D1heal R1expose U4shot). Captions report actual rendered node diameter and inner glyph px.';
+  document.getElementById('scale-3col').textContent = hideLabels ? '3 columns (Walk layout)' : '3 columns (Shield counter walk)';
+  document.getElementById('battle-subtitle').textContent = hideLabels
+    ? 'Full owner build on Support; separate remaining statuses on Ally and Attacker'
+    : 'Full owner build on Support, separate Shield 1 & Thorns 1 on Ally, Expose 1 on Attacker';
+  document.getElementById('scale-caption').textContent = hideLabels
+    ? (wideScale
+      ? 'Five-column stress layout. Captions report actual rendered node diameter and inner glyph px.'
+      : 'Three-column walk layout. Captions report actual rendered node diameter and inner glyph px.')
+    : (wideScale
+      ? 'Five columns (wound L0shot U1expose R0shield R3thorn R4heal). Captions report actual rendered node diameter and inner glyph px.'
+      : 'Three columns (Shield counter walk: wound R0shield U1thorn D1heal R1expose U4shot). Captions report actual rendered node diameter and inner glyph px.');
   document.getElementById('scale-large').innerHTML = constellationSvg(nodes, true, false, ['heal', 'expose']).svg;
   document.getElementById('scale-wells').innerHTML = [66, 96, 132].map(w => {{
     const built = constellationSvg(nodes, false, false, ['heal', 'expose'], true);
@@ -481,7 +489,7 @@ function renderReplaced() {{
     return `<div class="rep-card">
       <b>${{cur.name}} (<code>${{r.key}}</code>)</b>:
       Rejected <a href="${{r.rejected_source_url}}" target="_blank" rel="noopener" style="color:#ff9088">${{r.rejected_title}}</a> by ${{r.rejected_creator}}
-      &rarr; Replaced with <a href="${{cur.source_url}}" target="_blank" rel="noopener" style="color:var(--mint)">${{cur.title}}</a> by ${{cur.creator}}.
+      &rarr; Current: <a href="${{cur.source_url}}" target="_blank" rel="noopener" style="color:var(--mint)">${{cur.title}}</a> by ${{cur.creator}}.
       <div class="meta" style="margin-top:4px">${{r.reason}}</div>
     </div>`;
   }}).join('');
