@@ -24,7 +24,8 @@ pub struct Stats {
     pub repeats: u32,
     pub useful: u32,
     pub first_sum: u32,
-    pub damage: u32,
+    pub raw_damage: u32,
+    pub removed: u32,
     pub peak: u32,
     pub peak_hp: u32,
     pub peak_result: &'static str,
@@ -53,19 +54,8 @@ impl Stats {
         let mut first = None;
         let mut damage = 0;
         let mut removed = 0;
-        let mut previous: &[(SourceId, u16)] = &[];
         for (frame, beat) in r.frames.iter().zip(beats) {
-            // Attribute simultaneous damage in event order, capped by the
-            // previous snapshot. The opening beat has normal strikes only.
-            let mut available = previous.to_vec();
             for e in beat.waves.iter().flatten() {
-                let mut lost = 0;
-                if e.hp_delta < 0
-                    && let Some((_, hp)) = available.iter_mut().find(|(id, _)| *id == e.target)
-                {
-                    lost = (*hp).min(e.hp_delta.unsigned_abs());
-                    *hp -= lost;
-                }
                 let d = &r.details[&e.id];
                 // A dying caster can spend Curse on Death without taking damage.
                 // Count its actual Hit, never the consumption on Activate.
@@ -94,18 +84,20 @@ impl Stats {
                 }
                 applications.extend(d.granted.iter().copied());
                 if !matches!(d.kind, Kind::Grant | Kind::Sacrifice)
-                    && (d.kind != Kind::Hit || e.hp_delta < 0 || !e.consumed.is_empty())
+                    && (!matches!(d.kind, Kind::Hit | Kind::Plague)
+                        || d.hp_lost > 0
+                        || !e.consumed.is_empty())
                 {
                     first.get_or_insert(frame.turn);
                 }
                 if matches!(d.kind, Kind::Hit | Kind::Plague | Kind::Steal) && e.hp_delta < 0 {
                     damage += u32::from(e.hp_delta.unsigned_abs());
-                    removed += u32::from(lost);
+                    removed += u32::from(d.hp_lost);
                 }
             }
-            previous = &beat.hp;
         }
-        self.damage += damage;
+        self.raw_damage += damage;
+        self.removed += removed;
         if damage > self.peak {
             self.peak = damage;
             self.peak_hp = removed;

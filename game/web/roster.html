@@ -178,11 +178,12 @@ function show(index){
  $('events').innerHTML=b?b.waves.flat().map(e=>{
    const d=details[e.id],part=node(e.source,e.node);
    if(d.kind==='Displaced')return `<div><em>${names[e.target]}</em> changed slots</div>`;
+   const actual=e.hp_delta<0&&d.hp_lost!==-e.hp_delta?' · '+d.hp_lost+' HP removed':'';
    const from=d.actor&&d.actor!==e.source?' via '+names[d.actor]:'';
    const spent=(e.consumed||[]).map(c=>` · spent ${c.charges} #${c.status}${c.absorbed?' · blocked '+c.absorbed:''}`).join('');
-   return `<div><em>${names[e.source]}</em> ${part?label(part.key)+' · ':''}${d.kind}${from} → ${names[e.target]} <b>${e.hp_delta?signed(e.hp_delta):''}</b>${spent}</div>`;
+   return `<div><em>${names[e.source]}</em> ${part?label(part.key)+' · ':''}${d.kind}${from} → ${names[e.target]} <b>${e.hp_delta?signed(e.hp_delta):''}</b>${actual}${spent}</div>`;
  }).join(''):'Step through the first clash. A wound must cost HP. Hurt requires survival. Ally Hurt can answer a lethal wound to a teammate.';
- $('score').innerHTML=last?`<b>${names[1]}</b> · ${stats.casts} casts · ${stats.misses} missed · ${stats.stopped} stopped · first payoff ${stats.first_sum||'—'} · ${stats.damage} ability damage · ${stats.peak_hp} HP removed`:'';
+ $('score').innerHTML=last?`<b>${names[1]}</b> · ${stats.casts} casts · ${stats.misses} missed · ${stats.stopped} stopped · first payoff ${stats.first_sum||'—'} · ${stats.raw_damage} raw damage · ${stats.removed} HP removed`:'';
  if(last){stop();$('play').textContent='Replay'}
 }
 function run(){
@@ -216,7 +217,7 @@ const conflict=new Set(['Virus','Physician','Spore','Planter','Bat','Gnat','Nurs
 function table(headers,rows){
  return `<div class="scroll" tabindex="0"><table><thead><tr>${headers.map(h=>'<th>'+h+'</th>').join('')}</tr></thead><tbody>${rows.map(row=>'<tr>'+row.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`;
 }
-const statsTable=(rows,blank)=>table(['Focus','Fights','Wins','Draws',...(blank?['Body wins','Body draws']:[]),'Alive','Casts','No cast','Stopped','Miss','Target %','Payoff','First turn','Repeat','Damage','Peak'],Object.entries(rows).map(([k,s])=>[label(k),s.fights,s.wins,s.draws,...(blank?[blank[k].wins,blank[k].draws]:[]),s.alive,s.casts,s.silent,s.stopped,s.misses,s.casts?Math.round(100*(1-s.misses/s.casts)):'—',s.useful,s.useful?(s.first_sum/s.useful).toFixed(2):'—',s.repeats,s.damage,s.peak]));
+const statsTable=(rows,blank)=>table(['Focus','Fights','Wins','Draws',...(blank?['Body wins','Body draws']:[]),'Alive','Casts','No cast','Stopped','Miss','Target %','Payoff','First turn','Repeat','HP removed','Raw damage','Raw peak'],Object.entries(rows).map(([k,s])=>[label(k),s.fights,s.wins,s.draws,...(blank?[blank[k].wins,blank[k].draws]:[]),s.alive,s.casts,s.silent,s.stopped,s.misses,s.casts?Math.round(100*(1-s.misses/s.casts)):'—',s.useful,s.useful?(s.first_sum/s.useful).toFixed(2):'—',s.repeats,s.removed,s.raw_damage,s.peak]));
 function shops(rows){
  return table(['Floor','Reached','Triple','Fused','Wins','Draws','Vs Shield W/L/D','Bench tests','Keep wins','Swap wins'],rows.map((s,i)=>[i+1,s.reached,s.triples,s.fused,s.wins,s.draws,[s.shield_wins,s.shield_foes-s.shield_wins-s.shield_draws,s.shield_draws].join("/"),s.replacements,s.keep_better,s.promote_better]));
 }
@@ -240,8 +241,8 @@ function render(){
  <h2>Floor ${floor.floor} · ${Object.keys(t.units).length} unlocked</h2>
  <p>${data.n} matched 3v3 trials per row. Seeds ${data.seed}–${data.seed+data.n-1}. Each position uses the same opposing line and partners. Opponents and teammates come from the unlocked pool. Controlled probes can borrow later triggers.</p>
  <div class="row"><button data-slot="front" aria-pressed="${slot==='front'}">Front</button><button data-slot="back" aria-pressed="${slot==='back'}">Back</button></div>
- <div class="row">${peaks.map(([hero,s])=>`<button data-peak="${hero}">${hero} · ${s.peak} damage · ${s.peak_hp} HP · ${s.peak_result}</button>`).join('')}</div>
- <small>Replay a peak ability damage result above. Damage uses ordered hit amounts after absorption, including overkill. HP removed caps each hit by remaining HP at the start of the wave, in event order. Both exclude normal strikes, including those by summons.</small>
+ <div class="row">${peaks.map(([hero,s])=>`<button data-peak="${hero}">${hero} · ${s.peak} raw · ${s.peak_hp} HP · ${s.peak_result}</button>`).join('')}</div>
+ <small>Replay a peak ability damage result above. Raw damage includes overkill after absorption. HP removed counts only HP actually taken, including HP restored in the same wave. Both exclude normal strikes, including those by summons.</small>
  <h3>Same attacker · Missile 1</h3>
  <p>Passer needs a surviving wound. Wizard can fire on each injured teammate, including a lethal hit. The combo spends a Digger triple for Expose 3 ↑ Missile 1. Passer already has 2/4. Printed stats change only Wizard to 2/3.</p>
  ${statsTable(t.missiles)}

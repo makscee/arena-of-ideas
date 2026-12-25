@@ -67,8 +67,8 @@ async function check(browser,width){
   const peak=await page.locator('[data-peak]').first().innerText();
   await press('[data-peak]');
   await press('#end');
-  const [,amount,hp,result]=peak.match(/(\d+) damage · (\d+) HP · (win|loss|draw)/);
-  assert.ok((await read('score')).endsWith(amount+' ability damage · '+hp+' HP removed'));
+  const [,amount,hp,result]=peak.match(/(\d+) raw · (\d+) HP · (win|loss|draw)/);
+  assert.ok((await read('score')).endsWith(amount+' raw damage · '+hp+' HP removed'));
   assert.equal((await read('result')).toLowerCase(),result);
   if(width===960){
     for(const h of all){

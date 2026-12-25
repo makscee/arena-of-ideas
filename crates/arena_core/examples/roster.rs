@@ -375,6 +375,15 @@ mod tests {
             for front in [true, false] {
                 let report = matchups(tier, front);
                 assert_eq!(report["limits"], json!([]));
+                assert_eq!(report["units"]["Victim"]["repeats"], 0);
+                for (hero, setup) in report["spikes"].as_object().unwrap() {
+                    let result = play(serde_json::from_value(setup.clone()).unwrap()).unwrap();
+                    let stats = &result["stats"];
+                    let row = &report["units"][hero];
+                    assert_eq!(stats["raw_damage"], row["peak"], "{hero}");
+                    assert_eq!(stats["removed"], row["peak_hp"], "{hero}");
+                    assert_eq!(stats["peak_result"], row["peak_result"], "{hero}");
+                }
                 for (hero, setup) in report["demos"].as_object().unwrap() {
                     let result = play(serde_json::from_value(setup.clone()).unwrap()).unwrap();
                     assert_eq!(result["stats"]["useful"], 1, "{hero}");
@@ -383,6 +392,32 @@ mod tests {
             }
         }
         assert_eq!(demonstrated.len(), POOL.len());
+    }
+
+    #[test]
+    fn sweep_reaches_both_thorns_placements_after_treant() {
+        let mut planter = entry("Planter").unit(1);
+        for _ in 0..2 {
+            planter.stack("Planter").unwrap();
+        }
+        let rose = entry("Rose").unit(20);
+        let mut hosts = BTreeSet::new();
+        visit_fusions(&planter, &rose, |unit| {
+            let [root, tree, thorns] = unit.graph.nodes.as_slice() else {
+                unreachable!()
+            };
+            if tree.key == "summon"
+                && tree.parent == Some((root.id, Direction::Right))
+                && thorns.parent == Some((tree.id, Direction::Right))
+            {
+                hosts.insert(unit.body.hero.clone());
+            }
+            false
+        });
+        assert_eq!(
+            hosts,
+            BTreeSet::from(["Planter".to_string(), "Rose".to_string()])
+        );
     }
 
     #[test]
