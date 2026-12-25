@@ -90,6 +90,8 @@ use SourceId as Id;
 
 #[derive(Clone)]
 struct Body {
+    // Relative order for delayed effects of casters no longer in the line.
+    birth: usize,
     side: usize,
     hp: u16,
     max: u16,
@@ -226,6 +228,7 @@ struct Arena {
     next_unit: u32,
     next_status: u32,
     rng: [Rng; 2],
+    sides: [usize; 2],
     // Kept until gap closure, even across intervening reaction waves.
     fallen: BTreeMap<Id, Link>,
     // A blast and its victim can come from different branches of one
@@ -270,9 +273,49 @@ pub fn simulate(input: Battle) -> Result<Report, Error> {
     }
 }
 
+// Identify the same lineup in either seat, even after Record reassigns
+// every owner and node ID. A parent is its position in the ordered graph.
+fn side_order(teams: &[Vec<Fighter>; 2]) -> [usize; 2] {
+    let [a, b] = teams;
+    let mut order = a.len().cmp(&b.len());
+    for (x, y) in a.iter().zip(b) {
+        order = order.then_with(|| (x.power, x.hp).cmp(&(y.power, y.hp)));
+        if !order.is_eq() {
+            break;
+        }
+        fn nodes(g: &Graph) -> impl Iterator<Item = impl Ord + '_> {
+            g.nodes.iter().map(|n| {
+                let parent = n
+                    .parent
+                    .map(|(id, d)| (g.nodes.iter().position(|p| p.id == id), d as u8));
+                (n.key.as_str(), n.amount, parent)
+            })
+        }
+        order = nodes(&x.graph).cmp(nodes(&y.graph));
+        if !order.is_eq() {
+            break;
+        }
+    }
+    // Exact mirrors have no distinct team identity. Keep their event
+    // presentation stable when a fixed-ID battle is viewed from the back.
+    if order
+        .then_with(|| {
+            a.first()
+                .map(|u| u.graph.owner)
+                .cmp(&b.first().map(|u| u.graph.owner))
+        })
+        .is_gt()
+    {
+        [1, 0]
+    } else {
+        [0, 1]
+    }
+}
+
 impl Arena {
     fn new(input: Battle) -> Result<Self, Error> {
         let Battle { id, seed, teams } = input;
+        let sides = side_order(&teams);
         let mut field = Field::default();
         let mut graphs = vec![];
         for (side, team) in teams.into_iter().enumerate() {
@@ -282,6 +325,7 @@ impl Arena {
                     return Err(Error::InvalidFighter(owner));
                 }
                 let unit = Body {
+                    birth: field.lines[side].len(),
                     side,
                     hp,
                     max: hp,
@@ -316,6 +360,7 @@ impl Arena {
             next_unit,
             next_status: 0,
             rng: [Rng::new(seed); 2],
+            sides,
             fallen: BTreeMap::new(),
             body_origins: BTreeMap::new(),
             bombs: BTreeMap::new(),
@@ -454,11 +499,18 @@ impl Arena {
                 // Both sides use exactly the same pre-wave liveness, power and
                 // position. The mutable field tracks ordered charge consumption.
                 let start = self.field.clone();
-                let rank = |id| {
-                    let line = &start.lines[start.side(id)];
-                    (line.iter().position(|&x| x == id).unwrap_or(usize::MAX), id)
-                };
-                work.sort_by_key(|w| rank(w.link.owner));
+                // One seeded choice per wave and rank. Sorting must never
+                // draw from either side's targeting stream or break a
+                // caster's queued effects apart.
+                let wave = self.report.replay.beats.len() as u64;
+                work.sort_by_key(|w| {
+                    let id = w.link.owner;
+                    let caster = &start.bodies[&id];
+                    let pos = start.lines[caster.side].iter().position(|&x| x == id);
+                    let rank = pos.map_or(u64::MAX, |p| p as u64);
+                    let first = Rng::derive(self.report.replay.seed, wave + 1, rank).gen_range(2);
+                    (rank, caster.side != self.sides[first], caster.birth)
+                });
                 for w in work.drain(..) {
                     if self.report.details.len() >= MAX_EVENTS {
                         return Err(Error::LimitExceeded);

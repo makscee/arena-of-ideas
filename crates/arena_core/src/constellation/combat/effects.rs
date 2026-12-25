@@ -132,6 +132,7 @@ impl Arena {
         self.field.bodies.insert(
             id,
             Body {
+                birth: self.field.bodies.len(),
                 side,
                 hp,
                 max: hp,
