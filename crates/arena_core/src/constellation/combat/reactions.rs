@@ -153,7 +153,14 @@ impl Arena {
                 }
             }
         }
-        for (&target, links) in &std::mem::take(&mut self.wave.wounds) {
+        for (&target, links) in &mut std::mem::take(&mut self.wave.wounds) {
+            // A summon cannot trigger its own summoner again just because
+            // the killing hit came from a neighboring unit's Bomb.
+            if let Some(origin) = self.summons.get(&target) {
+                for link in links.iter_mut() {
+                    link.path.extend(origin);
+                }
+            }
             self.observe_wounds(target, links);
             if !self.field.alive(target) {
                 self.death(start, target, links);
@@ -209,6 +216,9 @@ impl Arena {
                 "plague" if !m.skeleton => infections.push(s),
                 "summon" | "plague" => self.branch(&l, &[(Down, id)]),
                 "bomb" => {
+                    if let Some(origin) = self.bombs.get(&s.id) {
+                        l.path.extend(origin);
+                    }
                     l.path.insert(id);
                     self.branch(&l, &[(Down, id)]);
                     for target in start.neighbors(id) {

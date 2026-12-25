@@ -131,6 +131,7 @@ impl Arena {
             },
         );
         self.field.lines[side].insert(pos, id);
+        self.summons.insert(id, l.path.clone());
         let event = self.record(l, kind, Some(l.owner), id, 0);
         let arrival = l.after(event);
         self.wave.movement[side].push(arrival.clone());
@@ -168,6 +169,9 @@ impl Arena {
 
     fn grant(&mut self, l: &Link, target: Id) {
         let via = self.arm(l, target, false);
+        if self.node(l).key == "bomb" {
+            self.bombs.insert(via, l.path.clone());
+        }
         let grant = Link {
             via: Some(via),
             ..l.clone()

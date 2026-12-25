@@ -906,16 +906,17 @@ fn bat_treant_bomb_seed_286() {
             }
         }
         assert_eq!(answered, old);
-        assert!(
-            death_targets
-                .iter()
-                .any(|id| !old.contains(id) && *id != bat)
-        );
+        let first_new = turn5
+            .iter()
+            .find(|e| r.details[&e.id].kind == Kind::Treant)
+            .unwrap()
+            .target;
+        assert!(death_targets.contains(&first_new));
     }
 }
 
 fn complete_both(mut input: Battle) -> Report {
-    let report = simulate(input.clone()).unwrap();
+    let report = simulate(input.clone()).unwrap_or_else(|e| panic!("seed {}: {e:?}", input.seed));
     assert_eq!(simulate(input.clone()).unwrap(), report);
     input.teams.swap(0, 1);
     let mut mirror = simulate(input).unwrap();
@@ -931,7 +932,6 @@ fn complete_both(mut input: Battle) -> Report {
 // shop dependency. Each pair of helpers stands ahead of the same 2/4 body.
 #[test]
 fn treant_bomb_controls() {
-    let mut failed = vec![];
     for (seed, helpers, enemies) in [
         (
             266,
@@ -1017,12 +1017,53 @@ fn treant_bomb_controls() {
                 seed,
                 teams: [team, enemies.to_vec()],
             };
-            if simulate(input.clone()).is_err() {
-                failed.push((seed, trigger));
-            } else {
-                complete_both(input);
-            }
+            complete_both(input);
         }
     }
-    assert!(failed.is_empty(), "{failed:?}");
+}
+
+#[test]
+fn later_strike_can_call_the_summoner_again() {
+    both(
+        [
+            vec![unit(1, 1, 1, "falls"), unit(2, 2, 4, "falls U0summon")],
+            vec![unit(3, 1, 5, "falls")],
+        ],
+        |a| {
+            strike(a);
+            let treant = a.field.lines[a.field.side(Id(2))][0];
+            strike(a);
+            let activations: Vec<_> = events(&a.report)
+                .filter(|e| e.source == Id(2) && a.report.details[&e.id].kind == Kind::Activate)
+                .map(|e| {
+                    events(&a.report)
+                        .find(|d| Some(d.id) == e.cause)
+                        .unwrap()
+                        .target
+                })
+                .collect();
+            assert_eq!(activations, [Id(1), treant]);
+        },
+    );
+}
+
+#[test]
+fn bomb_keeps_its_grant_path_when_another_branch_kills_the_bearer() {
+    // Hurt fires a lethal self-hit while Bloodletting arms the same victim.
+    // The blast lands, but cannot call its own Bloodletting again.
+    both(
+        [
+            vec![unit(1, 1, 4, "blood R0bomb")],
+            vec![unit(2, 1, 2, "hurt U0shot"), unit(3, 1, 3, "falls")],
+        ],
+        |a| {
+            a.drain("impact", vec![hit(1, 2, 1)]).unwrap();
+            assert_eq!(a.field.bodies[&Id(3)].hp, 2);
+            let blast = events(&a.report)
+                .find(|e| e.target == Id(3) && e.hp_delta < 0)
+                .unwrap();
+            assert_eq!(a.report.details[&blast.id].application, Some(StatusId(1)));
+            assert!(!events(&a.report).any(|e| e.source == Id(1) && e.cause == Some(blast.id)));
+        },
+    );
 }
