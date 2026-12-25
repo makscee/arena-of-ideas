@@ -1351,3 +1351,66 @@ fn actual_attacker_betray_turns_passers_missile_against_physician() {
         },
     );
 }
+
+#[test]
+fn three_thorns_hits_on_one_hp_keep_contact() {
+    for heal in [false, true] {
+        both(
+            [
+                vec![
+                    unit(1, 0, 5, "falls R0summon:3 R1thorn"),
+                    unit(2, 0, 5, "wound U0shield"),
+                    unit(3, 0, 5, if heal { "blood L0heal" } else { "falls" }),
+                ],
+                vec![
+                    unit(4, 0, 8, "falls U0thorn R1plague"),
+                    unit(5, 0, 5, "blood U0shield"),
+                ],
+            ],
+            |a| {
+                a.drain(
+                    "setup",
+                    vec![cast(1, 1, 1), cast(4, 1, 4), cast(4, 1, 4), cast(4, 1, 4)],
+                )
+                .unwrap();
+                let tree = Id(6);
+                a.field.bodies.get_mut(&tree).unwrap().hp = 1;
+                // The tree hits the bearer. Resolve the three earned replies
+                // together with an optional Heal later in that same wave.
+                a.drain("hit", vec![hit(6, 4, 1)]).unwrap();
+                let r = &a.report;
+                let hits: Vec<_> = events(r)
+                    .filter(|e| e.target == tree && r.details[&e.id].kind == Kind::Hit)
+                    .collect();
+                assert_eq!(hits.len(), 3);
+                let wounds = if heal { 2 } else { 1 };
+                let death = events(r)
+                    .find(|e| e.target == tree && r.details[&e.id].kind == Kind::Death)
+                    .unwrap();
+                assert_eq!(death.cause, Some(hits[wounds - 1].id));
+                for (i, h) in hits.iter().enumerate() {
+                    assert_eq!(h.hp_delta, -1);
+                    let caused = |id| {
+                        events(r).any(|e| {
+                            e.cause == Some(h.id)
+                                && e.source == Id(id)
+                                && r.details[&e.id].kind == Kind::Activate
+                        })
+                    };
+                    assert_eq!(caused(2), i < wounds);
+                    assert_eq!(caused(5), i < wounds);
+                    // Each impact infects even if the previous hit was lethal.
+                    assert!(events(r).any(|e| e.cause == Some(h.id)
+                        && e.source == Id(4)
+                        && e.node == Some(NodeId(2))));
+                    assert_eq!(
+                        events(r).any(|e| e.cause == Some(h.id)
+                            && e.source == Id(1)
+                            && e.node == Some(NodeId(2))),
+                        i < wounds
+                    );
+                }
+            },
+        );
+    }
+}
