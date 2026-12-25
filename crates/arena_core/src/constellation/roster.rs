@@ -1,8 +1,9 @@
-//! Candidate pool for the isolated constellation playtest. No fixture, save or shop state.
+//! Accepted playtest roster for mission-177. See games#186 and DESIGN.md.
 use super::{
     Direction::{self, *},
     Graph, Node, NodeId, SourceId,
     graph::{Body, Donor, Unit},
+    run,
 };
 use serde::Serialize;
 
@@ -117,14 +118,32 @@ impl Entry {
     }
 }
 
-pub fn templates() -> Vec<(u8, Unit)> {
-    POOL.iter().map(|e| (e.tier, e.unit(1))).collect()
+/// Supply this same ordered pool to Run::start, Run::load and Record::load.
+pub fn pool() -> Result<run::Pool, run::Error> {
+    let templates = POOL.iter().map(|e| (e.tier, e.unit(1))).collect();
+    run::Pool::new(templates, FLOORS)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
+
+    #[test]
+    fn accepted_shop_reloads_and_bone_cannon_scales_per_copy() {
+        let run = run::Run::start(pool().unwrap(), 177, "en").unwrap();
+        let restored = run::Run::load(pool().unwrap(), &run.save()).unwrap();
+        assert_eq!(run.shop(), restored.shop());
+        for hero in ["Ritualist", "Pit"] {
+            let mut unit = POOL.iter().find(|e| e.hero == hero).unwrap().unit(1);
+            assert_eq!(unit.graph.nodes[1].key, "bone");
+            assert_eq!(unit.graph.nodes[1].amount, 2);
+            unit.stack(hero).unwrap();
+            unit.stack(hero).unwrap();
+            assert!(unit.triple_ready());
+            assert_eq!(unit.graph.nodes[1].amount, 4);
+        }
+    }
 
     #[test]
     fn catalog_and_library() {
@@ -145,7 +164,11 @@ mod tests {
             abilities.entry(e.ability).or_default().insert(e.trigger);
             triggers.insert(e.trigger);
         }
-        assert!((30..=40).contains(&heroes.len()));
+        assert_eq!(FLOORS, [1, 3, 5, 7]);
+        assert_eq!(
+            [1, 2, 3, 4].map(|tier| POOL.iter().filter(|e| e.tier == tier).count()),
+            [10, 8, 8, 6]
+        );
         assert_eq!(
             (houses.len(), triggers.len(), abilities.len()),
             (10, 12, 15)

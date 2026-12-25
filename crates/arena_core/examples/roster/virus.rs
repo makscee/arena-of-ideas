@@ -91,7 +91,7 @@ pub(super) fn compare() -> Vec<Value> {
 // Exact copies may be rare in a tower. Keep the two upgrades separate so
 // the effect of stacking Heal or Feast can be inspected on the same seed.
 pub(super) fn mirror() -> Vec<Value> {
-    let pool = Pool::new(templates(), FLOORS).unwrap();
+    let pool = roster::pool().unwrap();
     let mut rows = vec![];
     for (nurse, gnat) in [(1, 1), (3, 1), (1, 3), (3, 3)] {
         let mut team = vec![

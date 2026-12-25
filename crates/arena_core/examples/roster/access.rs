@@ -65,7 +65,7 @@ fn pursuit(mut run: Run, build: Build) -> (Option<u32>, u32) {
 }
 
 pub(super) fn report() -> Vec<Value> {
-    let pool = Pool::new(templates(), FLOORS).unwrap();
+    let pool = roster::pool().unwrap();
     let starts: Vec<_> = (SEED..SEED + N)
         .map(|seed| (seed, Run::start(pool.clone(), seed, "en").unwrap()))
         .collect();

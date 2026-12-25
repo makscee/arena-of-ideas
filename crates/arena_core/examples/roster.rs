@@ -330,7 +330,7 @@ fn replacement(row: &mut Floor, run: &Run, pool: &Pool) {
 }
 
 fn shops(avoid_shield: bool) -> Vec<Floor> {
-    let pool = Pool::new(templates(), FLOORS).unwrap();
+    let pool = roster::pool().unwrap();
     let mut rows: Vec<Floor> = (0..7).map(|_| Floor::default()).collect();
     for seed in SEED..SEED + N {
         let mut run = Run::start(pool.clone(), seed, "en").unwrap();
@@ -387,7 +387,7 @@ fn openings() -> Value {
         scores.insert(hero.hero, wins);
         duels.push(json!({"hero":hero.hero,"wins":wins,"draws":draws,"fights":heroes.len()}));
     }
-    let pool = Pool::new(templates(), FLOORS).unwrap();
+    let pool = roster::pool().unwrap();
     let batches = [SEED, 5000].map(|start| {
         let (mut changed, mut winnable, mut all_draw, mut draw_to_win) = (0, 0, 0, 0);
         let mut totals = [[0u32; 3]; 2];
@@ -671,7 +671,7 @@ mod tests {
 
     #[test]
     fn virus_nurse_gnat_mirror_finishes_and_reloads() {
-        let pool = Pool::new(templates(), FLOORS).unwrap();
+        let pool = roster::pool().unwrap();
         for names in [["Virus", "Nurse", "Gnat"], ["Virus", "Gnat", "Nurse"]] {
             recorded_mirror(&pool, &names, 9358);
         }
@@ -681,7 +681,7 @@ mod tests {
     fn identical_recorded_lineups_can_win_from_either_seat() {
         // After remapping these teams have no distinguishing identity.
         // The seed can pick either side. Each replay must remain stable.
-        let pool = Pool::new(templates(), FLOORS).unwrap();
+        let pool = roster::pool().unwrap();
         let team = ["Spore", "Pit", "Physician", "Caster", "Passer"];
         let mut winners = BTreeSet::new();
         for seed in 1676..1676 + N {
@@ -694,7 +694,7 @@ mod tests {
 
     #[test]
     fn printed_matchups_survive_opponent_id_remapping() {
-        let pool = Pool::new(templates(), FLOORS).unwrap();
+        let pool = roster::pool().unwrap();
         let mut mismatches = 0;
         for (i, floor) in FLOORS.into_iter().enumerate() {
             for seed in SEED..SEED + N {
@@ -729,7 +729,7 @@ mod tests {
 
     #[test]
     fn swapping_recorded_teams_preserves_the_winning_lineup() {
-        let pool = Pool::new(templates(), FLOORS).unwrap();
+        let pool = roster::pool().unwrap();
         let a = vec![entry("Passer").unit(2), entry("Deceptor").unit(3)];
         let b = vec![entry("Ritualist").unit(10), entry("Caster").unit(11)];
         // Recreate each recording so the opponent receives new owner IDs.

@@ -1,6 +1,9 @@
 # Tier review · seed 177
 
-This is a candidate for the isolated playtest. Nothing in this lab opts a shop into the pool.
+Maks accepted [this roster and its adaptations](../../../DESIGN.md#accepted-constellation-playtest-roster--2026-12-26) at `ae6894f8b` for the isolated playtest.
+Use `constellation::roster::pool()?` for ordinary playtest shops, tower seeding and reloads.
+The lab uses that same pool for purchase trials. Synthetic comparison units stay outside shops.
+Ritualist and Pit keep Bone Cannon at 2 damage per shard, 4 at triple.
 Use the [walk prerequisites](README.md) with Node and Playwright installed.
 
 ```sh
@@ -16,19 +19,19 @@ The tier selects the initial sheet and comparison pool. Matchup allows later uni
 
 ## Compact sheet
 
-| Tier | Floor | Candidates | Why here |
+| Tier | Floor | Heroes | Why here |
 |---|---|---|---|
 | 1 | 1 | Passer, Spore, Deceptor, Digger, Victim, Rose, Trickster, Bat, Cursed, Physician | Ten exact-copy paths. Trades, disruption, sustain and delayed damage before Shield. |
 | 2 | 3 | Caster, Guardian, Planter, Ritualist, Syren, Injector, Morbid, Gnat | First Shield needs a kill. Add repeat blockers, infection and sacrifice once openings exist. |
 | 3 | 5 | Protector, Nurse, Henchman, Pit, Vixen, Hypnotist, Balista, Gardener | Repeated healing and protection unlock with their counters. Punish summons. |
 | 4 | 7 | Redirector, Sexton, Wizard, Detective, Virus, Mesmerist | Reserve offense, repeated rescue, displacement and high-payoff infections and betrayals. |
 
-Use the tier sheet for the exact body, role, direction, 2024 identity, adaptation, conflicts, counter and pairing. Every entry is provisional. The printed name is the original portrait key. House changes group two abilities at most. Keep common triggers shared and test the four new triggers without enforcing exclusivity. No inherited field bonuses.
+Use the tier sheet for the exact body, role, direction, 2024 identity, adaptation, conflicts, counter and pairing. The printed name is the original portrait key. House changes group two abilities at most. Keep common triggers shared and test the four new triggers without enforcing exclusivity. No inherited field bonuses.
 
 ## Changes to try
 
 - In Tier sheet, choose Try beside any name. Each opens a seeded fight with an actual payoff. Contrast its chance of paying off in Results. Hypnotist now silences a surviving enemy after non-strike damage. This still needs an ally to supply that damage. Balista and Gardener now appear alongside their enablers. Gnat appears with spell damage.
-- Test both positions. Deceptor moves from 1/5 to 1/4 to reduce repeated Betray. Digger goes from 3/3 to 1/5 so Expose can affect the next strike before the target dies. Syren and Vixen deal less strike damage so their marks can matter. Guardian and Injector lose one HP. Wizard gets 2/3 and Detective gets 2/4 so they can justify a reserve slot. Cursed is easier to kill without trading away the target. Several specialists lost an HP or power. Virus now answers personal injuries, closer to its original role. Run the Virus mirror at 234 and Treant against Bomb at 296. These presets use the current candidates.
+- Test both positions. Deceptor moves from 1/5 to 1/4 to reduce repeated Betray. Digger goes from 3/3 to 1/5 so Expose can affect the next strike before the target dies. Syren and Vixen deal less strike damage so their marks can matter. Guardian and Injector lose one HP. Wizard gets 2/3 and Detective gets 2/4 so they can justify a reserve slot. Cursed is easier to kill without trading away the target. Several specialists lost an HP or power. Virus now answers personal injuries, closer to its original role. Run the Virus mirror at 234 and Treant against Bomb at 296. These presets use the accepted heroes.
 - Sexton and Redirector now wait until floor 7. A fragile rescuer can still return multiple allies. Redirector has more HP to survive swapping to the front. Putting Treant on Displaced, Ally Death or Ally Hurt can still feed repeated summons. These are balance risks. Ally Hurt can answer lethal hits even if a healing branch has no living target.
 - Review each flagged House, trigger and effect change in Tier sheet. Caster, Deceptor and Virus keep their original roles under the current survival rules. In particular, Spore and Planter no longer grow thorny trees by default. Nurse and Physician use Heal in place of Vitality. Feast marks for later theft. Redirector moves a body instead of erasing an effect.
 
@@ -59,9 +62,9 @@ In a separate access check on seeds 177–304, prioritize Guardian, recruit up t
 
 ## Virus pacing controls
 
-The 2024 audit lists AfterDamageTaken, Caster and Plague 1 on Virus. The proposal restores personal retaliation, subject to surviving the wound. Hurt goes from five templates to six. Ally Hurt goes from five to four. All 12 triggers remain available. The only prohibited Virus pairing remains Injector (duplicate Plague). All 30 other pairs can use either body.
+The 2024 audit lists AfterDamageTaken, Caster and Plague 1 on Virus. The accepted roster restores personal retaliation, subject to surviving the wound. Hurt goes from five templates to six. Ally Hurt goes from five to four. All 12 triggers remain available. The only prohibited Virus pairing remains Injector (duplicate Plague). All 30 other pairs can use either body.
 
-Results compares three original lineups with only the back Virus changed. Read across each HP pair before comparing bodies. The old 1/2 is often dead before Hurt fires. Giving the new host 4 HP restores a chance to act. These are pacing tests, all losses for the 1/4 candidate. The single-body comparisons differ from the current presets.
+Results compares three original lineups with only the back Virus changed. Read across each HP pair before comparing bodies. The old 1/2 is often dead before Hurt fires. Giving the new host 4 HP restores a chance to act. These are pacing tests, all losses for the 1/4 Virus. The single-body comparisons differ from the current presets.
 
 - 178 · Detective, Sexton, Virus with a Spore triple vs Injector, Deceptor, Planter. Right to Treant 4 then up to Plague 1. Right changes target between roots.
 - 208 · Pit (2), Physician (3), triple Virus (1) with Spore (4) vs Rose (10), Balista (11), Wizard (12). Up to Treant 2 then up to Plague 3. The Ally Hurt replay grew from 177 to 179 beats. On turn 21, the two arriving Treants each take 1 fatigue after reactions settle. On turn 22 a new Skeleton takes 4. Both sides fall. Each surviving arrival, including a revived unit, takes that turn’s fatigue once and keeps its causal path. On the same body Hurt produces 8 beats, then 11 at 1/4.

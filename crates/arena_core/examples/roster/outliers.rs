@@ -492,7 +492,7 @@ fn buy_sexton_and_a_treant_triple_then_reload() {
         &[3, 4, 0],
         &[3, 2, 4],
     ];
-    let pool = Pool::new(templates(), FLOORS).unwrap();
+    let pool = roster::pool().unwrap();
     for (seed, buys, tree) in [(184, spore, "Spore"), (180, planter, "Planter")] {
         let mut run = Run::start(pool.clone(), seed, "en").unwrap();
         for (i, slots) in buys.iter().enumerate() {
@@ -703,7 +703,7 @@ fn shielded_lineup(pool: &Pool, nurse: u16, gnat: u16) -> Vec<Unit> {
 
 #[test]
 fn buy_shielded_nurse_mirror_variants_and_reload() {
-    let pool = Pool::new(templates(), FLOORS).unwrap();
+    let pool = roster::pool().unwrap();
     for (nurse, gnat) in [(1, 1), (2, 1), (3, 1), (3, 2), (4, 1), (4, 2), (3, 3)] {
         shielded_lineup(&pool, nurse, gnat);
     }
@@ -711,7 +711,7 @@ fn buy_shielded_nurse_mirror_variants_and_reload() {
 
 #[test]
 fn shielded_nurse_in_virus_mirrors_finishes() {
-    let pool = Pool::new(templates(), FLOORS).unwrap();
+    let pool = roster::pool().unwrap();
     let a = shielded_lineup(&pool, 3, 2);
     let b = shielded_lineup(&pool, 4, 1);
     let mut failures = Vec::new();

@@ -65,7 +65,7 @@ article p{font-size:14px}
 </style>
 <main>
 <header>
-<div><div class="tag">Arena of Ideas · Draft</div><h1>Roster lab</h1></div>
+<div><div class="tag">Arena of Ideas · Playtest</div><h1>Roster lab</h1></div>
 <nav><button data-tab="duel">Matchup</button><button data-tab="sheet">Tier sheet</button><button data-tab="results">Results</button></nav>
 </header>
 <div id="loading" role="status">Preparing seed 177…</div>
@@ -98,11 +98,11 @@ article p{font-size:14px}
 </div>
 </section>
 <section id="sheet" hidden>
-<div class="panel stack"><h2>32 candidates · 10 Houses</h2>
+<div class="panel stack"><h2>32 heroes · 10 Houses</h2>
 <p>Ten starters, then eight, eight and six more. Shield requires a kill at first. Reliable reserve support waits until floor 5. Keep triggers shared.</p>
 <p>Changes since the first test · Deceptor drops to 1/4. Digger moves to 1/5 so Expose can set up a second hit. Gnat joins the first spell counters. Gardener and Balista now unlock beside Heal and Shield support. Sexton and Redirector wait until floor 7 because they can repeat from reserve. Virus must take a wound itself. Wizard now has 2/3 and Detective 2/4. Hypnotist silences enemies hurt by abilities.</p>
 <p>Pit counts as the killer of its own sacrifice. Its allied Caster can shoot it and an opposing Guardian can shield it. Betray can turn Passer’s Missile against a teammate. Try both in Matchup.</p>
-<small>Every adaptation is provisional. The sheet flags changes to House, signature effect or trigger. Role kept means all three carry over under the new combat rules. A hero keeps its 2024 name and portrait key.</small></div>
+<small>Accepted for the isolated playtest. The sheet flags changes to House, signature effect or trigger. Role kept means all three carry over under the new combat rules. A hero keeps its 2024 name and portrait key.</small></div>
 <div class="row tiers"></div><div class="cards" id="cards"></div>
 </section>
 <section id="results" hidden>
@@ -333,7 +333,7 @@ function render(){
  }
  $('cards').innerHTML=data.sheet.filter(r=>r.entry.tier===tier).map(({entry:e,notes:n,house,original,text,target})=>{
    const changes=[original!==house&&'House',effectChanges.has(e.hero)&&'effect',triggerChanges.has(e.hero)&&'trigger'].filter(Boolean);
-   return `<article><div class="row"><span class="tag">${house}</span><small>${changes.length?'<span class="danger">Review '+changes.join(' · ')+'</span>':'Role kept'}</small></div>
+   return `<article><div class="row"><span class="tag">${house}</span><small>${changes.length?'<span class="danger">Adapted · '+changes.join(' · ')+'</span>':'Role kept'}</small></div>
     <div class="row"><h2>${e.hero} · ${e.power}/${e.health}</h2><button data-hero="${e.hero}">Try</button></div>
     <div><em>${label(e.trigger)} ${arrow[e.direction]} ${effectText(e.ability,e.strength)}</em> · ${target}</div>
     <p>${text}</p><p><b>2024 · ${original}</b> ${n[0]}. ${n[1]}</p>
