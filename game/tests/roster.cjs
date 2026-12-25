@@ -120,6 +120,8 @@ async function check(browser,width){
       assert.ok(+early<=+total && +total<=128);
       const [,three,five,seven]=text.match(/Reached (\d+) · (\d+) · (\d+)/);
       assert.ok(+three===128 && +three>=+five && +five>=+seven);
+      const [,lost]=text.match(/Bought then out · (\d+)/);
+      assert.ok(+lost<=+total && +lost<=128-seven && total-lost<=+seven);
       if(+total)assert.match(text,/F[2-7] · seed \d+/);
     }
     if(slot==='back'){

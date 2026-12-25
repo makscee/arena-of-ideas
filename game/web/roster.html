@@ -244,7 +244,7 @@ function recipe(r){
 }
 function availability(r,i){
  const first=r.first[i];
- return r.at_unlock[i]+' / '+r.counts[i]+'<br><small>Reached '+r.reached[i].join(' · ')+'</small>'+(first?'<br><small>F'+first[0]+' · seed '+first[1]+'</small>':'');
+ return r.at_unlock[i]+' / '+r.counts[i]+'<br><small>Reached '+r.reached[i].join(' · ')+'</small><br><small>Bought then out · '+r.eliminated_after_buy[i]+'</small>'+(first?'<br><small>F'+first[0]+' · seed '+first[1]+'</small>':'');
 }
 const pairName=r=>`<div class="pair">${r.triple} ×3 + ${r.single}</div>`;
 function majority(r){
@@ -313,9 +313,10 @@ function render(){
  <p>Each row gives wins out of 128 against unfused teams. By turn 2 counts early 3v3 wins. Host alone keeps the same 3v3 allies and slot, replacing the fusion with the printed host. Compare the equal-cost responses above.</p>
  ${table(['Triple + donor','3v3 wins','By turn 2','5v5 wins','Host alone'],data.outliers.filter(r=>['Ritualist','Pit'].includes(r.focus.triple)).map(r=>[pairName(r.focus),r.totals[0].wins,r.quick,r.five,r.host_wins]))}
  <h3>Can you buy the pair?</h3>
- <p>For each recipe, try 128 separate climbs. Each cell shows buys on the recipe’s unlock floor / by floor 7, both out of 128 starts. Reached shows arrivals at floors 3 · 5 · 7 out of the same 128. The example gives the earliest purchase. Donors can unlock before the team can afford them.</p>
+ <p>Each recipe gets 128 separate climbs. The first line counts purchases on the unlock floor / by floor 7. Both counts use all 128 starts. The example gives the earliest purchase.</p>
+ <p><b>By floor 7 includes purchases in runs eliminated before floor 7.</b> Bought then out counts those runs. Reached counts everyone who arrived at floors 3 · 5 · 7, including players who never bought the pair.</p>
  ${table(['Focus','Focus buys','Response','Reply buys'],data.outliers.map((r,i)=>[pairName(r.focus),availability(data.access[i],0),pairName(r.response),availability(data.access[i],1)]))}
- <small>Buy the triple first when offered, then the single. Recruit up to three other bodies. Once both donors unlock, reroll with at least 4g left if there is no qualifying buy. After fusion, buy copies first, then new bodies, with no more rerolls or fusions. A purchase still counts if the run ends early. The allies and enemies can differ from the matchups above.</small>
+ <small>Buy the triple first when offered, then the single. Recruit up to three other bodies. Once both donors unlock, reroll with at least 4g left if there is no qualifying buy. After fusion, buy copies first, then new bodies, with no more rerolls or fusions. The allies and enemies can differ from the matchups above.</small>
  <h3>Reserve Shield · other responses</h3>
  <p>These 10g responses use no Shield or Treant in the fusion. The numbers are still wins, losses and draws for the Shield team. Compare the original seeds with 128 new ones.</p>
  ${table(['Shield host','Response','177–304','5000–5127'],data.outliers.filter(r=>r.alternate).map(r=>[r.focus.host,recipe(r.alternate.build),...r.alternate.samples.map(outcomes)]))}

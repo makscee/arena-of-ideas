@@ -75,6 +75,7 @@ pub(super) fn report() -> Vec<Value> {
         let mut first = [None; 2];
         let mut at_unlock = [0; 2];
         let mut reached = [[0; 3]; 2];
+        let mut eliminated_after_buy = [0; 2];
         for &(seed, ref run) in &starts {
             for (i, build) in [focus, response].into_iter().enumerate() {
                 let (made, last) = pursuit(run.clone(), build);
@@ -83,6 +84,7 @@ pub(super) fn report() -> Vec<Value> {
                 }
                 if let Some(floor) = made {
                     counts[i] += 1;
+                    eliminated_after_buy[i] += u32::from(last < 7);
                     let tier = entry(build.triple).tier.max(entry(build.single).tier);
                     at_unlock[i] += u32::from(floor == FLOORS[usize::from(tier - 1)]);
                     first[i] = Some(first[i].unwrap_or((floor, seed)).min((floor, seed)));
@@ -90,7 +92,8 @@ pub(super) fn report() -> Vec<Value> {
             }
         }
         rows.push(
-            json!({"counts":counts, "first":first, "at_unlock":at_unlock, "reached":reached}),
+            json!({"counts":counts, "first":first, "at_unlock":at_unlock, "reached":reached,
+                   "eliminated_after_buy":eliminated_after_buy}),
         );
     }
     rows
