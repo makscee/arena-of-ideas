@@ -1382,6 +1382,22 @@ tries to cast Heal and Silence stops it. If the target never tries to
 cast, only the ↑ placement delivers a hit. What counts as one activation
 in a branching graph remains open.
 
+**Expose and Curse timing chosen by Maks** ([games#174](https://github.com/makscee/games/issues/174)).
+Both follow Silence’s pattern. ↑ fires once on application. ↓ fires after
+an amplified hit spends an Expose charge or after Curse deals its damage.
+Both branches target the affected unit. Placement lets the player choose
+which hit to amplify or whether to wait for a cast.
+
+**Expose example.** An unshielded enemy survives both hits. With Expose 1
+↑ Missile 1, the Missile spends the charge and deals 2. A later strike
+for 3 brings the total to 5. With Missile on ↓, the strike deals 6 and
+the Missile follows for 1, totaling 7. Reverse the hit sizes and ↑ wins
+7 to 5. In the draft layout, ↓ also leaves Missile’s only exit ↑ occupied.
+
+**Curse example.** Curse ↑ Missile hits on application even if the enemy
+never casts. Curse ↓ Missile waits for the enemy to activate an ability
+and take Curse damage. How Silence affects that activation remains open.
+
 ### First constellation playtest vocabulary · 2026-12-25
 
 **Maks agreed to freeze the working vocabulary** ([games#173](https://github.com/makscee/games/issues/173)).
