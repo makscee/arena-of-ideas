@@ -1219,3 +1219,27 @@ Reproduce with `node balance/chains.mjs baseline --runs 320 --openings 500`.
   - *Worked timing:* At `t = 0.00s`, units stand at home while the camera starts at `1.34×` centered on the clash point. Over `0.00..0.90s`, zoom eases smoothly out to `1.00×`. At `t = 0.90s`, Round 1's `StrikeWindup` and windup audio begin; scrubbing back to `0.00s` reproduces the exact zoom-out deterministically.
 - **Accurate Ability Chains tiers & full hover cards in battle.** Battle unit rings and hover cards use Ability Chains tiers (I–IV) and render full Ability Chains descriptions (condition, ability chain, upgrades, active statuses, paused wave reactions, and side summon token cards) instead of legacy 93-hero pool tiers or empty `FusedUnit` cards.
 - **Shop polish: no hover scrollbar & live drag-and-drop reorder.** Hovering shop cards keeps layout geometry constant (no horizontal scrollbar appearing on hover), and dragging a team unit shifts neighboring slots live in place with a drop placeholder and floating unit preview instead of drawing a static arrow.
+
+## Constellation study · 2026-12-25
+
+**Decided for the study by Maks** ([games#166](https://github.com/makscee/games/issues/166)).
+Right points to the other participant. An ability placed to the right of its
+parent has its left side occupied. Putting Plague's death branch there
+prevented a direct infection from leading to a Skeleton revival. Keep all
+three Plague branches available on an otherwise empty rightward placement.
+
+| From Plague | When | Recipient |
+|---|---|---|
+| ↑ | Plague deals damage | The infected unit |
+| → | The resulting Skeleton strikes | The opponent it strikes |
+| ↓ | That Skeleton dies | The fallen Skeleton |
+
+**Worked example.** A lethal hit applies Plague in time for the marked
+enemy's death to raise a friendly Skeleton. The hit itself deals no Plague
+damage. The enemy's death raises the Skeleton and leaves ↓ waiting. A later
+Skeleton strike can trigger →. With Revive on ↓, the Skeleton's own death
+brings that Skeleton back. The marked enemy stays dead.
+
+**Open.** Shield timing, the other directions across the library, repeat
+limits and adoption of the graph in combat remain open. The live Ability
+Chains rules above still govern play.
