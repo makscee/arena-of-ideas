@@ -743,6 +743,11 @@ fn shielded_nurse_replays_every_application_at_floor_seven() {
         assert_eq!(play((3, 2), (3, 2), seed), (None, 73, 332, 106088, 17938));
         assert_eq!(play((4, 1), (4, 1), seed), (None, 74, 340, 105786, 17938));
     }
+    // Scale on either side of the old cut-off. Each tuple pins the
+    // ending and history against the unoptimized simulation.
+    assert_eq!(play((3, 1), (3, 1), 177), (None, 72, 320, 98404, 17906));
+    assert_eq!(play((3, 3), (3, 3), 177), (None, 74, 342, 111970, 17934));
+    assert_eq!(play((4, 2), (4, 2), 177), (None, 75, 352, 112752, 17938));
     for (a, b) in [
         ((3, 2), (4, 1)),
         ((3, 2), (3, 1)),
@@ -750,6 +755,12 @@ fn shielded_nurse_replays_every_application_at_floor_seven() {
         ((4, 2), (2, 1)),
     ] {
         let (winner, turn, beats, events, marks) = play(a, b, 177);
+        if (a, b) == ((3, 2), (4, 1)) {
+            assert_eq!(
+                (winner, turn, beats, events, marks),
+                (Some(1), 73, 361, 105817, 17936)
+            );
+        }
         assert_eq!(
             play(b, a, 177),
             (winner.map(|s| 1 - s), turn, beats, events, marks)
