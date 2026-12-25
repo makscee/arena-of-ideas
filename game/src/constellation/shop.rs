@@ -22,10 +22,10 @@ pub fn show_shop(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
         paint_offer_column(ui, s, probe, left, cost, copies, bought);
         paint_prepared_units(ui, s, probe, right, bought, true);
     } else {
-        let tight = bounds.height() < 540.0;
-        let pad = if tight { 5.0 } else { 8.0 };
-        let cta_h = 46.0;
-        let offer_h = if tight { 94.0 } else { 108.0 };
+        let tiny = bounds.width() < 340.0 || bounds.height() < 540.0;
+        let pad = if tiny { 4.0 } else { 8.0 };
+        let cta_h = if tiny { 44.0 } else { 46.0 };
+        let offer_h = if tiny { 74.0 } else { 108.0 };
         let offer_r = Rect::from_min_size(bounds.min, vec2(bounds.width(), offer_h));
         paint_offer_card(ui, s, probe, offer_r, cost, copies, bought);
 
@@ -140,62 +140,116 @@ fn paint_offer_card(
     theme::panel(ui, r, theme::PANEL, theme::BORDER, 10.0);
     probe.push_panel(r);
     let cx = r.center().x;
+    let ultra = r.height() < 86.0;
     let tight = r.height() < 120.0;
     theme::paint_text(
         ui,
         probe,
-        pos2(r.left() + 12.0, r.top() + if tight { 14.0 } else { 18.0 }),
+        pos2(
+            r.left() + 12.0,
+            r.top()
+                + if ultra {
+                    13.0
+                } else if tight {
+                    14.0
+                } else {
+                    18.0
+                },
+        ),
         Align2::LEFT_CENTER,
         "Shop · 01",
-        theme::font_bold(13.0),
+        theme::font_bold(if ultra { 12.0 } else { 13.0 }),
         theme::GOLD,
     );
     theme::paint_text(
         ui,
         probe,
-        pos2(r.right() - 12.0, r.top() + if tight { 14.0 } else { 18.0 }),
+        pos2(
+            r.right() - 12.0,
+            r.top()
+                + if ultra {
+                    13.0
+                } else if tight {
+                    14.0
+                } else {
+                    18.0
+                },
+        ),
         Align2::RIGHT_CENTER,
         format!("{} gold", if bought { 0 } else { cost }),
-        theme::font_bold(13.0),
+        theme::font_bold(if ultra { 12.0 } else { 13.0 }),
         if bought { theme::MUTED } else { theme::GOLD },
     );
     theme::paint_text(
         ui,
         probe,
-        pos2(cx, r.top() + if tight { 38.0 } else { 52.0 }),
+        pos2(
+            cx,
+            r.top()
+                + if ultra {
+                    35.0
+                } else if tight {
+                    38.0
+                } else {
+                    52.0
+                },
+        ),
         Align2::CENTER_CENTER,
         if bought {
             "Fusion unlocked"
         } else {
             "Third copy · Missile"
         },
-        theme::font_bold(if tight { 15.5 } else { 17.5 }),
+        theme::font_bold(if ultra {
+            14.5
+        } else if tight {
+            15.5
+        } else {
+            17.5
+        }),
         if bought { theme::HEAL } else { theme::TEXT },
     );
     let total = copies + u8::from(bought);
     let missile_amt = s.f.donor(bought).nodes[2].amount;
-    theme::paint_text(
-        ui,
-        probe,
-        pos2(cx, r.top() + if tight { 60.0 } else { 82.0 }),
-        Align2::CENTER_CENTER,
-        format!("{total}/3 copies · Lv {total} · Missile {missile_amt}"),
-        theme::font_regular(12.5),
-        theme::TEXT,
-    );
-    theme::paint_text(
-        ui,
-        probe,
-        pos2(cx, r.top() + if tight { 80.0 } else { 110.0 }),
-        Align2::CENTER_CENTER,
-        if bought {
-            "One ready triple"
+    if ultra {
+        let sub = if bought {
+            format!("{total}/3 copies · Missile {missile_amt} · ready")
         } else {
-            "Stack to upgrade Missile to 2"
-        },
-        theme::font_regular(12.0),
-        theme::MUTED,
-    );
+            format!("{total}/3 copies · Missile {missile_amt} → 2")
+        };
+        theme::paint_text(
+            ui,
+            probe,
+            pos2(cx, r.top() + 57.0),
+            Align2::CENTER_CENTER,
+            sub,
+            theme::font_regular(11.5),
+            theme::MUTED,
+        );
+    } else {
+        theme::paint_text(
+            ui,
+            probe,
+            pos2(cx, r.top() + if tight { 60.0 } else { 82.0 }),
+            Align2::CENTER_CENTER,
+            format!("{total}/3 copies · Lv {total} · Missile {missile_amt}"),
+            theme::font_regular(12.5),
+            theme::TEXT,
+        );
+        theme::paint_text(
+            ui,
+            probe,
+            pos2(cx, r.top() + if tight { 80.0 } else { 110.0 }),
+            Align2::CENTER_CENTER,
+            if bought {
+                "One ready triple"
+            } else {
+                "Stack to upgrade Missile to 2"
+            },
+            theme::font_regular(12.0),
+            theme::MUTED,
+        );
+    }
     probe.pop_panel();
 }
 
@@ -207,19 +261,24 @@ fn paint_prepared_units(
     bought: bool,
     wide: bool,
 ) {
-    probe.push_panel(area);
-    theme::paint_text(
-        ui,
-        probe,
-        pos2(area.left() + 2.0, area.top() + 9.0),
-        Align2::LEFT_CENTER,
-        "Prepared units",
-        theme::font_bold(13.0),
-        theme::MUTED,
-    );
-    probe.pop_panel();
-
-    let cards_area = Rect::from_min_max(pos2(area.left(), area.top() + 22.0), area.max);
+    // Drop "Prepared units" heading at 320px so the 3-row Ally Hurt card has room for all arrows.
+    let tiny = !wide && area.width() < 340.0;
+    let cards_area = if tiny {
+        area
+    } else {
+        probe.push_panel(area);
+        theme::paint_text(
+            ui,
+            probe,
+            pos2(area.left() + 2.0, area.top() + 9.0),
+            Align2::LEFT_CENTER,
+            "Prepared units",
+            theme::font_bold(13.0),
+            theme::MUTED,
+        );
+        probe.pop_panel();
+        Rect::from_min_max(pos2(area.left(), area.top() + 22.0), area.max)
+    };
     let pair = [
         (s.f.donor(bought), "Expose + Missile"),
         (s.f.support(), "Shield + Thorns + Heal"),
@@ -239,9 +298,11 @@ fn paint_prepared_units(
             paint_prepared_card(ui, s, probe, card, g, sub);
         }
     } else {
-        // Stack vertically on phone widths so both prepared units render full-size with captions even at 320px.
-        let gap = 6.0;
-        let h0 = ((cards_area.height() - gap) * 0.41).round();
+        // Uneven split: 2-row After Strike gets ~40%, 3-row Ally Hurt gets ~60% so every arrow
+        // and caption on both cards renders cleanly even at 320x568.
+        let gap = if tiny { 4.0 } else { 6.0 };
+        let ratio = if tiny { 0.40 } else { 0.41 };
+        let h0 = ((cards_area.height() - gap) * ratio).round();
         let c0 = Rect::from_min_size(cards_area.min, vec2(cards_area.width(), h0));
         let c1 = Rect::from_min_max(pos2(cards_area.left(), c0.bottom() + gap), cards_area.max);
         paint_prepared_card(ui, s, probe, c0, &pair[0].0, pair[0].1);
@@ -259,7 +320,7 @@ fn paint_prepared_card(
 ) {
     theme::panel(ui, card, theme::FIELD_BG, theme::BORDER, 10.0);
     probe.push_panel(card);
-    let tight = card.height() < 200.0;
+    let tight = card.height() < 245.0;
     if !tight {
         theme::paint_text(
             ui,

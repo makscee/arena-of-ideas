@@ -401,9 +401,10 @@ fn paint_field(
             meta.ring,
         );
 
-        // Bold 20–22px damage/heal number on the unit itself (same right side for EVERY unit),
-        // with short source ("strike", "Heal", "Missile 2 ×2"), clamped cleanly inside col_r.
-        if let Some(num) = view.numbers.iter().find(|n| n.target == unit) {
+        // Big bold damage/heal number with dark outline over upper-right of portrait (no box);
+        // source shares the small line under the portrait with "Blocked 1" when both apply.
+        let combat_num = view.numbers.iter().find(|n| n.target == unit);
+        if let Some(num) = combat_num {
             paint_combat_number(ui, probe, col_r, p_center, portrait_d * 0.5, num, wide);
         }
 
@@ -412,22 +413,37 @@ fn paint_field(
             .iter()
             .find(|(u, _)| *u == unit)
             .map(|(_, a)| *a);
-        if let Some(amt) = blocked_amt {
+        let subline: Option<(String, Color32)> = match (blocked_amt, combat_num) {
+            (Some(amt), Some(num)) => {
+                Some((format!("Blocked {amt} · {}", num.source), theme::SHIELD))
+            }
+            (Some(amt), None) => Some((format!("Blocked {amt}"), theme::SHIELD)),
+            (None, Some(num)) => Some((num.source.to_string(), theme::TEXT)),
+            (None, None) => None,
+        };
+        if let Some((text, col)) = &subline {
+            let sub_font = if tiny {
+                theme::font_regular(10.0)
+            } else if wide {
+                theme::font_bold(12.0)
+            } else {
+                theme::font_regular(11.5)
+            };
             theme::paint_text(
                 ui,
                 probe,
                 pos2(cx, p_center.y + portrait_d * 0.5 + 15.0),
                 Align2::CENTER_CENTER,
-                format!("Blocked {amt}"),
-                theme::font_bold(12.0),
-                theme::SHIELD,
+                text,
+                sub_font,
+                *col,
             );
         }
 
         let under_top = p_center.y
             + portrait_d * 0.5
-            + if blocked_amt.is_some() {
-                26.0
+            + if subline.is_some() {
+                27.0
             } else if wide {
                 16.0
             } else {
@@ -580,8 +596,8 @@ fn paint_field(
     }
 }
 
-/// Paint bold 20–22px damage/heal readout on the upper-right of the unit portrait (same side
-/// for every unit), with a short source label underneath, clamped cleanly inside `col_r`.
+/// Paint bold 20–22px damage/heal number over the upper-right of the unit portrait
+/// with a crisp dark outline (no box hiding the portrait), clamped cleanly inside `col_r`.
 fn paint_combat_number(
     ui: &Ui,
     probe: &mut Probe,
@@ -598,57 +614,48 @@ fn paint_combat_number(
     } else {
         20.0
     });
-    let src_font = theme::font_regular(if col_r.width() < 110.0 { 10.0 } else { 11.5 });
     let num_sz = ui
         .fonts_mut(|f| f.layout_no_wrap(num.value.clone(), num_font.clone(), num.color))
         .size();
-    let src_sz = ui
-        .fonts_mut(|f| f.layout_no_wrap(num.source.into(), src_font.clone(), theme::TEXT))
-        .size();
-    let pad_y = 3.0;
-    let gap_y = 1.5;
-    let pill_w = num_sz.x.max(src_sz.x) + 12.0;
-    let pill_h = pad_y * 2.0 + num_sz.y + gap_y + src_sz.y;
 
-    // Anchor on the right side of the portrait (same side for every unit), clamped inside col_r
-    // and below the role title while clearing the lower-right HP badge.
-    let ideal_left = p_center.x + p_radius * 0.40;
-    let left = ideal_left
-        .min(col_r.right() - pill_w - 3.0)
-        .max(col_r.left() + 3.0);
-    let top = (p_center.y - p_radius - 6.0).max(col_r.top() + 21.0);
-    let pill_r = Rect::from_min_size(pos2(left, top), vec2(pill_w, pill_h));
+    // Anchor on the upper-right rim of the portrait so portrait, PWR and HP badges stay visible.
+    let anchor_x = (p_center.x + p_radius * 0.92)
+        .min(col_r.right() - num_sz.x * 0.5 - 3.0)
+        .max(col_r.left() + num_sz.x * 0.5 + 3.0);
+    let anchor_y = (p_center.y - p_radius * 0.72)
+        .max(col_r.top() + 21.0 + num_sz.y * 0.5)
+        .min(p_center.y + p_radius * 0.15);
+    let center = pos2(anchor_x, anchor_y);
 
-    ui.painter().rect(
-        pill_r,
-        CornerRadius::same(7),
-        Color32::from_rgba_unmultiplied(9, 14, 24, 232),
-        Stroke::new(1.0, theme::with_alpha(num.color, 0.55)),
-        StrokeKind::Inside,
-    );
-    probe.push_panel(pill_r);
+    // Dark outline behind the number for legibility against the portrait rim.
+    let outline = theme::BG;
+    for (ox, oy) in [
+        (-1.6, 0.0),
+        (1.6, 0.0),
+        (0.0, -1.6),
+        (0.0, 1.6),
+        (-1.2, -1.2),
+        (1.2, -1.2),
+        (-1.2, 1.2),
+        (1.2, 1.2),
+    ] {
+        ui.painter().text(
+            center + vec2(ox, oy),
+            Align2::CENTER_CENTER,
+            &num.value,
+            num_font.clone(),
+            outline,
+        );
+    }
     theme::paint_text(
         ui,
         probe,
-        pos2(pill_r.center().x, pill_r.top() + pad_y + num_sz.y * 0.5),
+        center,
         Align2::CENTER_CENTER,
         num.value.clone(),
         num_font,
         num.color,
     );
-    theme::paint_text(
-        ui,
-        probe,
-        pos2(
-            pill_r.center().x,
-            pill_r.top() + pad_y + num_sz.y + gap_y + src_sz.y * 0.5,
-        ),
-        Align2::CENTER_CENTER,
-        num.source,
-        src_font,
-        theme::TEXT,
-    );
-    probe.pop_panel();
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -80,14 +80,15 @@ pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
         s.run.scale_colour = !s.run.scale_colour;
     }
 
-    let body_top = bounds.top() + ctrl_h + 10.0;
+    let tiny = !wide && bounds.height() < 540.0;
+    let body_top = bounds.top() + ctrl_h + if tiny { 6.0 } else { 10.0 };
     let body_h = (bounds.bottom() - body_top).max(160.0);
 
-    // Top panel: Full build large
+    // Top panel: Full build large (always full-size for 3-column graphs, even at 320px).
     let full_h = if wide {
         (body_h * 0.59).clamp(260.0, 300.0)
-    } else if bounds.height() < 540.0 {
-        (body_h * 0.36).clamp(150.0, 190.0)
+    } else if tiny {
+        (body_h * 0.48).clamp(212.0, 226.0)
     } else {
         (body_h * 0.44).clamp(210.0, 260.0)
     };
@@ -96,9 +97,10 @@ pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
     theme::panel(ui, full_panel, theme::FIELD_BG, theme::BORDER, 10.0);
     probe.push_panel(full_panel);
 
-    let full_inner = full_panel.shrink(8.0);
-    let mut full_spec = if full_inner.width() >= graph::full_min_width(&full_graph)
-        && full_inner.height() >= 150.0
+    let full_inner = full_panel.shrink(if tiny { 4.0 } else { 8.0 });
+    let mut full_spec = if !s.run.scale_wide
+        || (full_inner.width() >= graph::full_min_width(&full_graph)
+            && full_inner.height() >= 150.0)
     {
         GraphSpec::full(&full_graph)
     } else {
@@ -113,7 +115,7 @@ pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
     probe.pop_panel();
 
     // Lower section: Compact wells (132, 96, 66 px) + Status fragments (Shield, Thorns, Expose)
-    let lower_top = full_panel.bottom() + 10.0;
+    let lower_top = full_panel.bottom() + if tiny { 6.0 } else { 10.0 };
     let lower_r = Rect::from_min_max(pos2(bounds.left(), lower_top), bounds.max);
 
     if wide {
@@ -123,9 +125,19 @@ pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
         paint_wells(ui, s, probe, wells_r, &full_graph, show_words, use_colour);
         paint_fragments(ui, s, probe, frags_r, show_words, use_colour);
     } else {
-        let wells_h = (lower_r.height() * 0.55).clamp(132.0, 174.0);
+        let wells_h = if tiny {
+            (lower_r.height() * 0.54).clamp(118.0, 130.0)
+        } else {
+            (lower_r.height() * 0.55).clamp(132.0, 174.0)
+        };
         let wells_r = Rect::from_min_size(lower_r.min, vec2(lower_r.width(), wells_h));
-        let frags_r = Rect::from_min_max(pos2(lower_r.left(), wells_r.bottom() + 8.0), lower_r.max);
+        let frags_r = Rect::from_min_max(
+            pos2(
+                lower_r.left(),
+                wells_r.bottom() + if tiny { 5.0 } else { 8.0 },
+            ),
+            lower_r.max,
+        );
         paint_wells(ui, s, probe, wells_r, &full_graph, show_words, use_colour);
         paint_fragments(ui, s, probe, frags_r, show_words, use_colour);
     }
@@ -149,10 +161,18 @@ fn paint_wells(
     let avail = (area.width() - pad_x * 2.0).max(total_w);
     let scale_gap = ((avail - total_w) / 4.0).max(4.0);
     let mut x = area.left() + ((area.width() - (total_w + scale_gap * 2.0)) * 0.5).max(4.0);
-    let header_h = if show_words { 24.0 } else { 8.0 };
-    let footer_h = if show_words { 22.0 } else { 8.0 };
-    let well_h = (area.height() - header_h - footer_h - 10.0).clamp(74.0, 134.0);
-    let well_top = area.top() + header_h + 4.0;
+    let header_h = if show_words {
+        if area.height() < 130.0 { 19.0 } else { 24.0 }
+    } else {
+        8.0
+    };
+    let footer_h = if show_words {
+        if area.height() < 130.0 { 17.0 } else { 22.0 }
+    } else {
+        8.0
+    };
+    let well_h = (area.height() - header_h - footer_h - 6.0).clamp(68.0, 134.0);
+    let well_top = area.top() + header_h + 2.0;
 
     for w in widths {
         let well = Rect::from_min_size(pos2(x, well_top), vec2(w, well_h));
@@ -160,10 +180,13 @@ fn paint_wells(
             theme::paint_text(
                 ui,
                 probe,
-                pos2(well.center().x, area.top() + 14.0),
+                pos2(
+                    well.center().x,
+                    area.top() + if area.height() < 130.0 { 11.0 } else { 14.0 },
+                ),
                 Align2::CENTER_CENTER,
                 format!("{} px", w as i32),
-                theme::font_bold(12.5),
+                theme::font_bold(if area.height() < 130.0 { 11.5 } else { 12.5 }),
                 theme::TEXT,
             );
         }
@@ -206,15 +229,22 @@ fn paint_fragments(
 ) {
     theme::panel(ui, area, theme::PANEL, theme::BORDER, 10.0);
     probe.push_panel(area);
-    let title_h = if show_words { 24.0 } else { 6.0 };
+    let title_h = if show_words {
+        if area.height() < 115.0 { 20.0 } else { 24.0 }
+    } else {
+        6.0
+    };
     if show_words {
         theme::paint_text(
             ui,
             probe,
-            pos2(area.left() + 10.0, area.top() + 14.0),
+            pos2(
+                area.left() + 10.0,
+                area.top() + if area.height() < 115.0 { 11.0 } else { 14.0 },
+            ),
             Align2::LEFT_CENTER,
             "Status fragments (compact)",
-            theme::font_bold(12.5),
+            theme::font_bold(if area.height() < 115.0 { 11.5 } else { 12.5 }),
             theme::MUTED,
         );
     }
