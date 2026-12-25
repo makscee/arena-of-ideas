@@ -20,7 +20,7 @@ use bevy_egui::egui::{
     Id, LayerId, Order, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextFormat,
     Ui, pos2, text::LayoutJob, vec2,
 };
-use std::{cell::Cell, collections::HashSet, sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 // Exact approved palette from Arena-shop.html
 const BG_ARENA: Color32 = Color32::from_rgb(0x09, 0x09, 0x09);
@@ -132,12 +132,8 @@ pub fn visual(i: usize) -> lab::Visual {
     }
 }
 
-thread_local! {
-    static SHOP_FONTS_READY: Cell<bool> = const { Cell::new(false) };
-}
-
 pub(crate) fn font_merri(size: f32) -> FontId {
-    if SHOP_FONTS_READY.with(Cell::get) {
+    if arena::ui_fonts::fonts_ready() {
         FontId::new(size, FontFamily::Name("merri".into()))
     } else {
         FontId::proportional(size)
@@ -145,25 +141,17 @@ pub(crate) fn font_merri(size: f32) -> FontId {
 }
 
 pub(crate) fn font_type(size: f32) -> FontId {
-    if SHOP_FONTS_READY.with(Cell::get) {
-        FontId::new(size, FontFamily::Name("type".into()))
-    } else {
-        FontId::monospace(size)
-    }
+    arena::ui_fonts::font_type(size)
 }
 
 pub(crate) fn font_bold(size: f32) -> FontId {
-    if SHOP_FONTS_READY.with(Cell::get) {
-        FontId::new(size, FontFamily::Name("type_bold".into()))
-    } else {
-        FontId::monospace(size)
-    }
+    arena::ui_fonts::font_bold(size)
 }
 
 pub(crate) fn sync_shop_fonts(ctx: &egui::Context) {
     let target = FontFamily::Name("type_bold".into());
     let ready = ctx.fonts_mut(|f| f.families().contains(&target));
-    SHOP_FONTS_READY.with(|cell| cell.set(ready));
+    arena::ui_fonts::set_fonts_ready(ready);
     if ready {
         return;
     }

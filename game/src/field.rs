@@ -2,13 +2,8 @@
 mod battle_fx;
 use crate::{
     audio::AudioEngine,
-    playback::{
-        ADVANCE_EASES, Duel, Ease, HOME, LUNGE_EASES, RECOIL_EASES, StrikePreset, StrikeTuning,
-    },
-    unit_visual::{
-        self, BADGE_OFFSET, BADGE_RADIUS, HP_FULL_COLOR, HP_RING_COLOR, UnitPose, mix_color,
-        with_alpha,
-    },
+    playback::{ADVANCE_EASES, Duel, Ease, LUNGE_EASES, RECOIL_EASES, StrikePreset, StrikeTuning},
+    unit_visual::{self, BADGE_OFFSET, BADGE_RADIUS, UnitPose, with_alpha},
 };
 use arena::{
     director::BattleConfig,
@@ -18,29 +13,20 @@ use arena::{
 use bevy::prelude::*;
 use bevy_egui::{
     EguiContexts,
-    egui::{self, Align2, Color32, FontId, RichText, Stroke, pos2},
+    egui::{self, Align2, Color32, RichText, Stroke, pos2},
 };
 
 pub use crate::duel::CAPACITY;
 use crate::sandbox::{Controls, Sandbox};
-pub const TUNE_PANEL: f32 = 286.;
-pub const TUNE_WIDE: f32 = 760.;
-pub const TUNE_BOTTOM: f32 = 0.44;
+#[cfg(test)]
+pub use arena::field_layout::MARGIN;
+pub use arena::field_layout::{Lineup, TUNE_PANEL, TUNE_WIDE};
 
 const INK: Color32 = Color32::from_rgb(19, 23, 29);
 const GOLD: Color32 = Color32::from_rgb(255, 209, 127);
 const MINT: Color32 = Color32::from_rgb(112, 226, 207);
 const QUIET: Color32 = Color32::from_rgb(170, 186, 202);
 const CORAL: Color32 = Color32::from_rgb(255, 118, 96);
-
-#[derive(Resource)]
-pub struct Lineup(pub [usize; 2]);
-
-impl Default for Lineup {
-    fn default() -> Self {
-        Self([1, 1])
-    }
-}
 
 #[derive(Component, Clone, Copy)]
 pub struct Body {
@@ -50,117 +36,30 @@ pub struct Body {
 
 pub const MAX_RENDER_SLOTS: usize = CAPACITY + 12;
 
-const PITCH: f32 = 3.55;
-const MARGIN: f32 = 1.7;
+pub struct Field(pub arena::field_layout::Field);
 
-pub struct Field {
-    center: Vec2,
-    fronts: [Vec2; 2],
-    radius: f32,
-    pub(crate) counts: [usize; 2],
-    stacked: bool,
+impl std::ops::Deref for Field {
+    type Target = arena::field_layout::Field;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 impl Field {
-    pub fn radius(&self) -> f32 {
-        self.radius
-    }
-
-    pub fn center(&self) -> Vec2 {
-        self.center
-    }
-
-    pub fn is_stacked(&self) -> bool {
-        self.stacked
-    }
-
-    /// Uniformly zoom the battlefield around `self.center` (keeps GPU unit shaders,
-    /// egui stat badges, hover hitboxes, and VFX curves pixel-locked together).
-    pub fn with_zoom(mut self, zoom: f32) -> Self {
-        let z = zoom.clamp(0.5, 2.5);
-        if (z - 1.0).abs() > 1e-4 {
-            self.radius *= z;
-            for f in &mut self.fronts {
-                *f = self.center + (*f - self.center) * z;
-            }
-        }
-        self
+    pub fn with_zoom(self, zoom: f32) -> Self {
+        Self(self.0.with_zoom(zoom))
     }
 
     pub fn stage_size(window: Vec2, tuning_open: bool) -> Vec2 {
-        if !tuning_open {
-            window
-        } else if window.x >= TUNE_WIDE {
-            Vec2::new((window.x - TUNE_PANEL).max(200.), window.y)
-        } else {
-            Vec2::new(
-                window.x,
-                (window.y * (1. - TUNE_BOTTOM))
-                    .max(252.)
-                    .min((window.y - 96.).max(160.)),
-            )
-        }
+        arena::field_layout::Field::stage_size(window, tuning_open)
     }
 
     pub fn new(size: Vec2, lineup: &Lineup) -> Self {
-        let [left, right] = [lineup.0[0].max(1), lineup.0[1].max(1)];
-        let width = size.x * 0.96;
-        let controls = Controls::new(size);
-        let space = controls.clearance(size.y * 0.5);
-        let row_limit = ((space - 4.) / (MARGIN * 1.08)).max(1.);
-        let stacked_limit = ((space - 20.) / 9.2).max(1.);
-        let longest = left.max(right) as f32;
-        let rows_radius = (width / (2. * MARGIN + PITCH * (longest - 1.))).min(stacked_limit);
-        let span = 2. * (HOME + MARGIN + PITCH * (longest - 1.));
-        let radius = (width / span).min(row_limit).min(size.y * 0.165);
-        if radius < 18. && rows_radius > radius * 1.2 {
-            let fronts = [left, right].map(|count| (count - 1) as f32 * PITCH * 0.5 * rows_radius);
-            let center = size * 0.5;
-            let rise = 6. * rows_radius;
-            return Self {
-                center,
-                fronts: [
-                    center + Vec2::new(fronts[0], -rise),
-                    center + Vec2::new(-fronts[1], rise),
-                ],
-                radius: rows_radius,
-                counts: [left, right],
-                stacked: true,
-            };
-        }
-        Self::row(size * 0.5, radius, [left, right])
+        Self(arena::field_layout::Field::new(size, lineup))
     }
 
     pub fn lab(size: Vec2) -> Self {
-        Self::row(
-            size * Vec2::new(0.5, 0.445),
-            (size.x / 7.4).min(size.y * 0.165),
-            [1, 1],
-        )
-    }
-
-    fn row(center: Vec2, radius: f32, counts: [usize; 2]) -> Self {
-        let offset = Vec2::X * (HOME * radius);
-        Self {
-            center,
-            fronts: [center - offset, center + offset],
-            radius,
-            counts,
-            stacked: false,
-        }
-    }
-
-    fn side_direction(side: usize) -> f32 {
-        if side == 0 { -1. } else { 1. }
-    }
-
-    fn contact_side(&self, side: usize) -> f32 {
-        let dir = Self::side_direction(side);
-        if self.stacked { -dir } else { dir }
-    }
-
-    pub(crate) fn rank_pos(&self, side: usize, rank: f32) -> Vec2 {
-        self.fronts[side] + Vec2::X * (Self::side_direction(side) * self.radius * PITCH * rank)
+        Self(arena::field_layout::Field::lab(size))
     }
 
     #[cfg(test)]
@@ -168,42 +67,11 @@ impl Field {
         self.rank_pos(body.side, body.rank as f32)
     }
 
-    fn front_position(&self, side: usize, raw_distance: f32) -> Vec2 {
-        let home = self.fronts[side];
-        let contact = self.center + Vec2::X * (self.contact_side(side) * self.radius);
-        let distance = if !self.stacked && raw_distance > HOME {
-            let max_pull = if self.counts[side] > 1 {
-                (PITCH - 2. * (BADGE_OFFSET + BADGE_RADIUS) - 0.1).clamp(0.15, 0.78)
-            } else {
-                0.78
-            };
-            raw_distance.min(HOME + max_pull)
-        } else {
-            raw_distance
-        };
-        let progress = (HOME - distance) / (HOME - 1.);
-        if self.stacked {
-            if progress >= 0.0 {
-                let across = progress.powi(3);
-                home + (contact - home) * Vec2::new(across, progress)
-            } else {
-                let pull_y = progress * (contact.y - home.y) * 0.22;
-                home + Vec2::new(0., pull_y)
-            }
-        } else {
-            home + (contact - home) * Vec2::new(progress, progress)
-        }
-    }
-
     /// Logical screen-space center of any unit slot (without hitstop jitter),
     /// kept valid even after death so fading text columns stay anchored cleanly.
     pub fn slot_anchor(&self, Slot(side, slot_idx): Slot, duel: &Duel, tuning: &StrikeTuning) -> Vec2 {
         let sample = duel.unit_sample(side, slot_idx, self.counts, tuning);
-        if let Some(d) = sample.front_distance {
-            self.front_position(side, d)
-        } else {
-            self.rank_pos(side, sample.rank)
-        }
+        self.0.anchor_for_sample(side, &sample)
     }
 
     /// Full visual pose + animation sample for any battle unit slot (front OR reserve).
@@ -225,19 +93,7 @@ impl Field {
             ));
         }
         let sample = duel.unit_sample(side, slot_idx, self.counts, tuning);
-        if !sample.visible {
-            return None;
-        }
-        let mut center = self.slot_anchor(Slot(side, slot_idx), duel, tuning);
-        let w = tuning.weight.clamp(0.3, 2.2);
-        center.y += sample.jitter_y * self.radius;
-        center.y -= sample.hop * self.radius * (0.10 + 0.04 * w.min(1.8));
-        let pose = UnitPose {
-            center,
-            radius: self.radius * sample.scale,
-            stretch: Vec2::new(sample.stretch[0], sample.stretch[1]),
-            rotation: sample.rotation,
-        };
+        let pose = self.0.pose_for_sample(side, &sample, tuning.weight)?;
         Some((pose, sample))
     }
 
@@ -933,42 +789,13 @@ pub fn overlay(
             };
             let stats = sample.state.stats();
             let max_hp = sample.state.max_hp();
-            let damaged = stats.health < max_hp;
             let is_summon = slot_idx >= lineup.0[side];
             let active_hero = duel.unit_hero_at(slot, &tuning);
 
             let mut status_rect: Option<egui::Rect> = None;
             if sample.stat_alpha > 0.01 {
                 let badge_alpha = sample.stat_alpha * sample.alpha.clamp(0.55, 1.0);
-                let base = if damaged {
-                    HP_RING_COLOR
-                } else {
-                    HP_FULL_COLOR
-                };
-                let punched =
-                    mix_color(base, Color32::from_rgb(255, 235, 224), sample.hp_punch * 0.65);
-                let final_col = if sample.survive_pulse > 0.01 {
-                    mix_color(
-                        punched,
-                        Color32::from_rgb(255, 220, 110),
-                        sample.survive_pulse * 0.55,
-                    )
-                } else {
-                    punched
-                };
-                let hp_scale = 1.0 + 0.36 * sample.hp_punch + 0.16 * sample.survive_pulse;
-                let pwr_scale = 1.0 + 0.30 * sample.pwr_punch;
-                unit_visual::paint_stats(
-                    &painter,
-                    pose,
-                    stats.power as i32,
-                    stats.health as i32,
-                    damaged,
-                    badge_alpha,
-                    pwr_scale,
-                    hp_scale,
-                    Some(final_col),
-                );
+                unit_visual::paint_battle_stats(&painter, pose, &sample, badge_alpha);
 
                 // 2025-style 2-letter status bar directly below the unit's stat badges.
                 let active_st = crate::tag::active_statuses(sample.state.status);

@@ -2,7 +2,6 @@ mod audio;
 mod battle_vfx;
 mod chains_battle_hud;
 mod chains_ui;
-mod expression;
 mod field;
 mod keyboard;
 mod lab;
@@ -10,13 +9,14 @@ mod online;
 mod playback;
 mod run_ui;
 mod sandbox;
-mod tag;
-mod unit_visual;
 
 use arena::{
     director::srgb_to_linear,
-    duel,
+    duel, expression,
+    spirit_render::{SHADER, Spirit, battle_shader_handle, gallery_shader_handle},
+    tag,
     tier_one::Slot,
+    unit_visual,
 };
 use audio::AudioEngine;
 use bevy::{
@@ -38,17 +38,6 @@ use playback::{Duel, StrikeTuning};
 use sandbox::Sandbox;
 use std::collections::BTreeSet;
 use unit_visual::rarity_linear;
-
-const SHADER: Handle<Shader> = bevy::asset::uuid_handle!("bf8b197e-55e2-4893-9eb3-cc80b7253db6");
-
-fn gallery_shader_handle(index: u16) -> Handle<Shader> {
-    Handle::Uuid(
-        bevy::asset::uuid::Uuid::from_u128(
-            0x4152_454E_415F_4845_524F_0000_0000_0000 | (index as u128),
-        ),
-        std::marker::PhantomData,
-    )
-}
 
 fn main() {
     let mut app = App::new();
@@ -102,66 +91,6 @@ fn main() {
     app.add_systems(Update, web_inspect::sync_web_inspect.before(input));
 
     app.run();
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-struct SpiritKey(Option<u16>);
-
-impl From<&Spirit> for SpiritKey {
-    fn from(material: &Spirit) -> Self {
-        Self(material.hero)
-    }
-}
-
-// Separate from gallery pipelines, which have different uniforms.
-fn battle_shader_handle(index: u16) -> Handle<Shader> {
-    gallery_shader_handle(0x8000 | index)
-}
-
-#[derive(Asset, TypePath, AsBindGroup, Clone)]
-#[bind_group_data(SpiritKey)]
-struct Spirit {
-    hero: Option<u16>,
-    #[uniform(0)]
-    tint_and_facing: Vec4,
-    #[uniform(2)]
-    focus: Vec4,
-    #[uniform(3)]
-    strike: Vec4,
-    #[uniform(4)]
-    frame_color: Vec4,
-    #[uniform(5)]
-    status_a: Vec4,
-    #[uniform(6)]
-    status_b: Vec4,
-    #[uniform(7)]
-    accent: Vec4,
-    #[uniform(1)]
-    knobs: [Vec4; expression::SLOTS / 4],
-}
-
-impl Material2d for Spirit {
-    fn fragment_shader() -> ShaderRef {
-        SHADER.into()
-    }
-
-    fn specialize(
-        descriptor: &mut RenderPipelineDescriptor,
-        _layout: &MeshVertexBufferLayoutRef,
-        key: Material2dKey<Self>,
-    ) -> Result<(), SpecializedMeshPipelineError> {
-        if let Some(idx) = key.bind_group_data.0
-            && let Some(fragment) = descriptor.fragment.as_mut()
-        {
-            fragment.shader = battle_shader_handle(idx);
-            fragment.shader_defs.push("BATTLE_HERO".into());
-        }
-        Ok(())
-    }
-
-    fn alpha_mode(&self) -> AlphaMode2d {
-        AlphaMode2d::Blend
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

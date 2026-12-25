@@ -12,6 +12,10 @@ if (shots) fs.mkdirSync(shots, { recursive: true });
 
 const BANNED_TEXT = /\b(application|absorption|amplified|impact)\b|hit\(s\)|\b[0-9]+g\b|4\s*\/\s*1/i;
 
+function windowArgs({ width = 960, height = 600 } = {}, dpr = 1) {
+  return [...gpuArgs(), `--force-device-scale-factor=${dpr}`, `--window-size=${width},${height}`];
+}
+
 function gpuArgs() {
   if (process.platform === 'darwin') {
     return ['--use-gl=angle', '--use-angle=metal', '--enable-gpu'];
@@ -96,8 +100,9 @@ function checkGeometry(snap, context) {
       );
     }
   }
-  for (let gi = 0; gi < (snap.graphs || []).length; gi++) {
-    const g = snap.graphs[gi];
+  const resting = snap.resting_graphs || [];
+  const graphs = [...snap.graphs, ...resting];
+  for (const [gi, g] of graphs.entries()) {
     assert.equal(
       g.painted_edges,
       Math.max(0, g.nodes - 1),
@@ -108,6 +113,26 @@ function checkGeometry(snap, context) {
       g.active_nodes,
       `Filled nodes do not equal visible active nodes in ${context} graph#${gi}: filled=${JSON.stringify(g.filled_nodes)} active=${JSON.stringify(g.active_nodes)}`,
     );
+  }
+  if (!snap.battle_view) return;
+  for (const g of snap.graphs) assert.ok(g.circle_d >= 15, `Small expanded node in ${context}`);
+  for (const [key, x, y, r] of circles) {
+    assert.ok(x - r >= 0 && x + r <= vw && y - r >= 0 && y + r <= vh, `${key} clipped in ${context}`);
+    if (snap.battle_view.inspect_open) assert.ok(r * 2 >= 15, `Small ${key} in ${context}`);
+    else if (y < vh / 2) assert.ok(r * 2 >= 24, `Small chain node ${key} in ${context}`);
+  }
+  if (snap.battle_view.inspect_open) return;
+  const bv = snap.battle_view;
+  assert.equal(resting.length, 1 + bv.status_ids.length + bv.spent_status_ids.length,
+    `Missing ability or application in ${context}`);
+  assert.deepEqual(resting[0].filled_nodes, bv.active, `Wrong ability lit in ${context}`);
+  for (const [i, g] of resting.entries()) {
+    const [x0, y0, x1, y1] = g.bounds;
+    assert.ok(x0 >= 0 && y0 >= 0 && x1 <= vw && y1 <= vh, `Graph #${i} outside ${context}`);
+    for (const other of resting.slice(i + 1)) {
+      const [l, t, r, b] = other.bounds;
+      assert.ok(x1 <= l || r <= x0 || y1 <= t || b <= y0, `Neighbouring graphs overlap in ${context}`);
+    }
   }
 }
 
@@ -361,8 +386,8 @@ async function createHelpers(page, origin, device, phone) {
 }
 
 async function runKeyboardFusion(origin) {
-  const browser = await chromium.launch({ args: gpuArgs() });
-  const page = await browser.newPage({ viewport: { width: 960, height: 600 } });
+  const browser = await chromium.launch({ args: windowArgs() });
+  const page = await browser.newPage({ viewport: null });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message.slice(0, 180)));
   const h = await createHelpers(page, origin, 'desktop-kbd', false);
@@ -439,99 +464,217 @@ async function runKeyboardFusion(origin) {
   }
 }
 
+async function runWideBattle(origin) {
+  const size = { width: 1280, height: 760 };
+  const browser = await chromium.launch({ args: windowArgs(size) });
+  const page = await browser.newPage({ viewport: null, reducedMotion: 'reduce' });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const h = await createHelpers(page, origin, 'wide', false);
+  try {
+    await h.open('wound', 'Battle');
+    assert.deepEqual((await h.state()).viewport, [size.width, size.height]);
+    for (const [i, name] of ['wound', 'grant', 'block', 'impact'].entries()) {
+      if (i) await h.press('next-beat');
+      const bv = (await h.state()).battle_view;
+      assert.equal(bv.reduced_motion, true);
+      assert.equal(bv.beat, i);
+      assert.deepEqual(bv.hp, fixture.beats[i].hp);
+      await h.check(name);
+      await h.shot(name);
+      if (name === 'block') {
+        for (const id of ['unit-1', 'status-11']) {
+          await h.press(id);
+          assert.equal((await h.state()).battle_view.inspect_open, true);
+          await h.check(id);
+          await h.press('close-inspect');
+        }
+      }
+    }
+    assert.deepEqual(errors, []);
+    console.log('wide (1280x760) reduced motion battle + cards OK');
+  } finally {
+    await browser.close();
+  }
+}
+
 async function runPauseWaveProof(origin) {
-  const browser = await chromium.launch({ args: gpuArgs() });
-  const page = await browser.newPage({ viewport: { width: 960, height: 600 } });
+  const browser = await chromium.launch({ args: windowArgs() });
+  const page = await browser.newPage({ viewport: null });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message.slice(0, 180)));
   const h = await createHelpers(page, origin, 'pause-wave', false);
   try {
     await h.open('wound', 'Battle');
-    // Start playback from Wound -> Grant wave 0
+    // Speed up to 2x (still 0.70x of game default) and start playback from Wound -> Grant wave 0
+    await h.press('speed');
     await h.press('pause');
     await h.waitState(
-      () => window.arenaReview?.battle_view?.beat === 1 && window.arenaReview?.battle_view?.wave_index === 0,
+      () =>
+        window.arenaReview?.battle_view?.beat === 1 &&
+        window.arenaReview?.battle_view?.wave_index === 0 &&
+        window.arenaReview?.battle_view?.active?.includes(1),
       null,
-      'entered Grant wave 0',
-      15000,
+      'entered Grant wave 0 (Shield firing)',
+      20000,
     );
     await h.press('pause'); // Freeze mid-Grant wave 0
     const grantSnap0 = (await h.state()).battle_view;
     assert.equal(grantSnap0.wave_index, 0, 'Pause kept Grant in wave 0');
     assert.deepEqual(grantSnap0.active, [1], 'Grant wave 0 fires Shield only');
-    assert.ok(
-      !grantSnap0.narration.includes('Thorns'),
-      `Grant wave 0 narration must not mention Thorns yet: "${grantSnap0.narration}"`,
-    );
     assert.equal(
       grantSnap0.status_ids.some(([, , root]) => root === 2),
       false,
       'Grant wave 0 must not show Thorns status yet',
     );
+    assert.equal(
+      grantSnap0.active_units.includes(3),
+      false,
+      'Attacker must be dimmed during Grant wave 0',
+    );
+    assert.deepEqual(grantSnap0.strip_nodes.map((n) => n.label), ['Ally Hurt', 'Shield 2']);
     await h.check('battle-grant-wave0-paused');
-    // Hold paused for 450ms and confirm frame state stays identical
+    // Hold paused for 450ms and confirm frame state stays 100% identical
     await page.waitForTimeout(450);
     await h.waitNextAppFrame((await h.state()).app_frames ?? 0, 'grant-paused-hold');
     const grantSnap1 = (await h.state()).battle_view;
     assert.deepEqual(grantSnap1, grantSnap0, 'Grant wave 0 state changed while paused');
 
-    // Resume and verify it reaches settled Grant wave 1 in order
+    // Resume and verify it reaches Grant wave 1 (Thorns firing) in order
     await h.press('pause');
     await h.waitState(
-      () => window.arenaReview?.battle_view?.beat === 1 && window.arenaReview?.battle_view?.wave_index === 1,
+      () =>
+        window.arenaReview?.battle_view?.beat === 1 &&
+        window.arenaReview?.battle_view?.wave_index === 1 &&
+        window.arenaReview?.battle_view?.active?.includes(2),
       null,
-      'Resume reached Grant wave 1',
-      10000,
-    );
-    const grantSettled = (await h.state()).battle_view;
-    assert.deepEqual(grantSettled.active, [2], 'Grant wave 1 fires Thorns only');
-    assert.ok(grantSettled.narration.includes('Thorns 1'), 'Grant wave 1 mentions Thorns 1');
-
-    // Continue into Block wave 0 -> Pause -> verify identical -> Resume -> Block wave 1
-    await h.waitState(
-      () => window.arenaReview?.battle_view?.beat === 2 && window.arenaReview?.battle_view?.wave_index === 0,
-      null,
-      'entered Block wave 0',
+      'Resume reached Grant wave 1 (Thorns firing)',
       15000,
+    );
+
+    const grantWave1 = (await h.state()).battle_view;
+    assert.deepEqual(grantWave1.active, [2]);
+    assert.deepEqual(grantWave1.strip_nodes.filter((n) => n.firing).map((n) => n.label), ['Thorns 1']);
+
+    // Continue into Block wave 0 (Shield blocks 1, Front ally HP still 2, Expose not landed) -> Pause
+    await h.waitState(
+      () =>
+        window.arenaReview?.battle_view?.beat === 2 &&
+        window.arenaReview?.battle_view?.wave_index === 0 &&
+        window.arenaReview?.battle_view?.active?.includes(1),
+      null,
+      'entered Block wave 0 (Shield blocking)',
+      20000,
     );
     await h.press('pause'); // Freeze mid-Block wave 0
     const blockSnap0 = (await h.state()).battle_view;
     assert.equal(blockSnap0.wave_index, 0, 'Pause kept Block in wave 0');
     assert.deepEqual(blockSnap0.active, [1], 'Block wave 0 fires Shield only');
-    assert.ok(
-      !blockSnap0.narration.includes('Heal') && !blockSnap0.narration.includes('Expose'),
-      `Block wave 0 narration must not mention Heal/Expose yet: "${blockSnap0.narration}"`,
+    assert.deepEqual(
+      blockSnap0.hp,
+      [
+        [1, 1],
+        [2, 2],
+        [3, 6],
+      ],
+      'Block wave 0 Front ally HP must remain 2 before Heal lands',
     );
     assert.equal(
       blockSnap0.status_ids.some(([, , root]) => root === 4),
       false,
       'Block wave 0 must not show Expose status yet',
     );
+    assert.deepEqual(blockSnap0.strip_nodes.map((n) => n.label), ['Block']);
     await h.check('battle-block-wave0-paused');
     await page.waitForTimeout(450);
     await h.waitNextAppFrame((await h.state()).app_frames ?? 0, 'block-paused-hold');
     const blockSnap1 = (await h.state()).battle_view;
     assert.deepEqual(blockSnap1, blockSnap0, 'Block wave 0 state changed while paused');
 
-    await h.press('pause'); // Resume
-    await h.waitState(
-      () => window.arenaReview?.battle_view?.beat === 2 && window.arenaReview?.battle_view?.wave_index === 1,
-      null,
-      'Resume reached Block wave 1',
-      10000,
-    );
-    const blockSettled = (await h.state()).battle_view;
+    // Resume and assert Front ally HP never rewinds (no 2 -> 3 -> 2 regression)
+    await h.press('pause');
+    let maxAllyHp = 2;
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      const bv = (await h.state()).battle_view;
+      const allyHp = bv.hp.find(([u]) => u === 2)[1];
+      assert.ok(
+        allyHp >= maxAllyHp,
+        `Front ally HP went backwards on resume: saw ${allyHp} after ${maxAllyHp}`,
+      );
+      maxAllyHp = Math.max(maxAllyHp, allyHp);
+      if (bv.beat === 2 && bv.wave_index === 1 && allyHp === 3) break;
+      await page.waitForTimeout(30);
+    }
+    assert.equal(maxAllyHp, 3, 'Resume reached Block wave 1 with Front ally HP 3');
+    const landed = await h.state();
+    const blockSettled = landed.battle_view;
+    assert.deepEqual(landed.resting_graphs[1].filled_nodes, [3, 4], 'Both Shield branches lit');
     assert.deepEqual(blockSettled.active, [3, 4], 'Block wave 1 fires Heal and Expose, not Shield');
     assert.ok(
-      (await h.state()).graphs.some((g) => g.nodes === 4 && JSON.stringify(g.filled_nodes) === '[3,4]'),
-      'The Shield that blocked fills Heal and Expose in its own graph',
+      blockSettled.strip_nodes.some((n) => n.label === 'Heal +1' && n.firing) &&
+        blockSettled.strip_nodes.some((n) => n.label === 'Expose 1' && n.firing),
+      'Block wave 1 center strip shows Heal +1 and Expose 1 firing together',
     );
-    assert.ok(
-      blockSettled.narration.includes('Heal') && blockSettled.narration.includes('Expose'),
-      'Block wave 1 mentions Heal and Expose',
-    );
+
+    // Scrubbing seek bar deterministically jumps and stays paused
+    const seekRect = (await h.state()).control_rects.find(([id]) => id === 'seek');
+    assert.ok(seekRect, 'Missing seek control rect');
+    const [, sx0, sy0, sx1, sy1] = seekRect;
+    const beforeRel = (await h.state()).pointer_releases ?? 0;
+    const beforeFrames = (await h.state()).app_frames ?? 0;
+    await page.mouse.click(sx0 + (sx1 - sx0) * 0.05, (sy0 + sy1) * 0.5, { delay: 40 });
+    await h.waitPointerRelease('seek-start', beforeRel, beforeFrames);
+    const seekedStart = await h.state();
+    assert.equal(seekedStart.playing, false, 'Scrubbing seek pauses playback');
+    assert.equal(seekedStart.battle_view.beat, 0, 'Scrubbing near start jumps to beat 0');
+    assert.equal(seekedStart.battle_view.strip_nodes.length, 0, 'Rest state at start has no firing strip');
+
+    // Seek back and forth during actual flights, rather than just stepping to focus frames.
+    const seekFlight = async (index) => {
+      const before = await h.state();
+      const bv = before.battle_view;
+      const t = bv.mid_flight[index];
+      const x = sx0 + (sx1 - sx0) * t / bv.total;
+      const y = (sy0 + sy1) / 2;
+      if (index === 0) {
+        await page.mouse.down();
+        await page.mouse.move(x, y, { steps: 12 });
+        await h.waitNextAppFrame((await h.state()).app_frames, 'drag to Grant');
+        await page.mouse.up();
+      } else {
+        await page.mouse.click(x, y, { delay: 40 });
+      }
+      await h.waitPointerRelease('seek-flight', before.pointer_releases, before.app_frames);
+      const snap = await h.state();
+      assert.equal(snap.playing, false);
+      assert.ok(Math.abs(snap.battle_view.time - t) < 0.02);
+      assert.deepEqual(snap.battle_view.active, index ? [3, 4] : [1]);
+      assert.deepEqual(snap.battle_view.hp, fixture.beats[0].hp);
+      assert.deepEqual(snap.battle_view.status_ids, index ? [[11, 2, 1, 1], [12, 2, 2, 1]] : []);
+      await h.check(index ? 'block-flight' : 'grant-flight');
+      await h.waitNextAppFrame(snap.app_frames, 'seek holds');
+      assert.deepEqual((await h.state()).battle_view, snap.battle_view);
+      return snap.battle_view;
+    };
+    const flight = await seekFlight(1);
+    await seekFlight(0);
+    assert.deepEqual(await seekFlight(1), flight);
+    // Hover alone pauses, leaving resumes. No click is required on desktop.
+    await h.press('pause');
+    await page.mouse.move(...await h.at('status-11'));
+    await h.waitState(() => window.arenaReview?.battle_view?.inspect_open, null, 'status hover');
+    assert.equal((await h.state()).playing, false);
+    await page.mouse.move(2, 2);
+    await h.waitState(() => window.arenaReview?.playing, null, 'hover leave resumes');
+    await h.waitState(() => window.arenaReview?.battle_view?.hp[1][1] === 3, null, 'heal after seek');
+    await h.press('pause');
+    await page.reload();
+    await h.ready('Battle');
+    assert.equal((await h.state()).playing, false);
+    assert.deepEqual((await h.state()).battle_view.hp, fixture.beats[2].hp);
     assert.deepEqual(errors, []);
-    console.log(`pause mid-wave (Grant wave0 + Block wave0) OK [longestWait ${h.longestWait()}]`);
+    console.log(`pause mid-wave + seek (Grant wave0 + Block wave0) OK [longestWait ${h.longestWait()}]`);
   } finally {
     await page.close();
     await browser.close();
@@ -540,15 +683,9 @@ async function runPauseWaveProof(origin) {
 
 async function walk(origin, cfg) {
   const { device, size, phone, fullSuite, dpr2 } = cfg;
-  const launchArgs = dpr2
-    ? [...gpuArgs(), '--force-device-scale-factor=2', `--window-size=${size.width},${size.height}`]
-    : gpuArgs();
-  const browser = await chromium.launch({ args: launchArgs });
+  const browser = await chromium.launch({ args: windowArgs(size, dpr2 ? 2 : 1) });
   const recordVideo = device === 'phone' && shots ? { dir: shots, size } : undefined;
-  const pageOpts = dpr2
-    ? { viewport: null, hasTouch: phone }
-    : { viewport: size, hasTouch: phone, isMobile: phone, recordVideo };
-  const page = await browser.newPage(pageOpts);
+  const page = await browser.newPage({ viewport: null, hasTouch: phone, recordVideo });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message.slice(0, 180)));
   page.on('console', (m) => {
@@ -1100,7 +1237,7 @@ async function walk(origin, cfg) {
     await h.check('ready-guided');
     await h.shot('ready');
 
-    // 12. Battle: Wound -> Grant -> Block -> inspect Shield & Thorns -> Impact -> Replay -> Next -> Reload
+    // 12. Battle: real game field + tiny status rows + live interaction strip + inspect overlay
     await h.press('fight');
     await h.waitState(
       () =>
@@ -1112,87 +1249,178 @@ async function walk(origin, cfg) {
     );
     await h.press('pause');
     assert.equal((await h.state()).playing, false);
-    if ((await h.state()).state.beat !== 0) {
-      await h.press('wound');
-    }
-    assert.equal((await h.state()).state.beat, 0);
-    await h.check('battle-wound');
-    const woundTextList = (await h.state()).text_rects.map((r) => r[0]);
+    // Rewind to initial rest and step forward to the Wound focus.
+    await h.press('prev-beat');
+    assert.equal((await h.state()).battle_view.time, 0);
+    await h.press('next-beat');
+    await h.waitState(() => window.arenaReview?.battle_view?.beat === 0, null, 'beat 0 wound');
+    const woundSnap = await h.state();
+    assert.equal(woundSnap.battle_view.beat, 0);
+    assert.deepEqual(woundSnap.battle_view.hp, [
+      [1, 1],
+      [2, 2],
+      [3, 6],
+    ]);
+    assert.deepEqual(woundSnap.battle_view.active, [0], 'Wound fires Ally Hurt');
     assert.ok(
-      woundTextList.includes('ATK 4') && woundTextList.includes('HP 2'),
-      `${device}/battle-wound should label unit badges "ATK 4" and "HP 2"`,
+      woundSnap.battle_view.strip_nodes.some((n) => n.label === 'Ally Hurt' && n.firing),
+      `${device}/battle-wound center strip shows Ally Hurt firing`,
     );
-    if (device === 'phone' || device === 'se' || device === 'phone2x') {
-      assert.ok(await h.contains('open-inspect'), `${device} battle keeps Open button`);
-      const woundTexts = (await h.state()).text_rects.map((r) => r[0]).join('\n');
-      assert.ok(
-        woundTexts.includes('When another ally loses HP'),
-        `${device} battle inspect panel shows generated read text`,
-      );
-    }
+    await h.check('battle-wound');
     await h.shot('wound');
 
-    await h.press('step');
+    // Step to Beat 1 (Grant)
+    await h.press('next-beat');
+    await h.waitState(() => window.arenaReview?.battle_view?.beat === 1, null, 'beat 1 grant');
+    const grantSnap = await h.state();
+    assert.deepEqual(grantSnap.battle_view.hp, [
+      [1, 1],
+      [2, 2],
+      [3, 6],
+    ]);
+    assert.deepEqual(grantSnap.battle_view.active, [2], 'Grant fires Thorns 1');
+    assert.equal(
+      grantSnap.battle_view.active_units.includes(3),
+      false,
+      `${device}/battle-grant dims uninvolved Attacker`,
+    );
+    assert.deepEqual(grantSnap.battle_view.status_ids, [[11, 2, 1, 2], [12, 2, 2, 1]]);
     await h.check('battle-grant');
     await h.shot('grant');
 
-    await h.press('step');
-    await h.press('inspect-shield');
-    if (await h.contains('close-inspect')) {
-      await h.check('battle-block-sheet');
-      await h.shot('block-sheet');
-      await h.press('close-inspect');
-    }
+    // Step to Beat 2 (Block)
+    await h.press('next-beat');
+    await h.waitState(() => window.arenaReview?.battle_view?.beat === 2, null, 'beat 2 block');
     const block = await h.state();
-    assert.equal(block.focus, 11);
     assert.deepEqual(block.replay, expected);
-    assert.equal(block.state.beat, 2);
+    assert.equal(block.battle_view.beat, 2);
+    assert.deepEqual(block.battle_view.hp, [
+      [1, 1],
+      [2, 3],
+      [3, 6],
+    ]);
+    assert.deepEqual(block.battle_view.active, [3, 4], 'Block fires Heal & Expose together');
+    assert.deepEqual(
+      block.battle_view.status_ids,
+      [
+        [11, 2, 1, 1],
+        [12, 2, 2, 1],
+        [13, 3, 4, 1],
+      ],
+      'Block shows Shield 1, Thorns 1 on Front ally and Expose 1 on Attacker',
+    );
+    const blockTexts = block.text_rects.map((r) => r[0]);
+    for (const stName of ['Shield 1', 'Thorns 1', 'Expose 1']) {
+      assert.ok(
+        blockTexts.includes(stName),
+        `${device}/battle-block missing resting status name "${stName}" in ${JSON.stringify(blockTexts)}`,
+      );
+    }
+    assert.ok(
+      block.battle_view.strip_nodes.some((n) => n.label === 'Heal +1' && n.firing) &&
+        block.battle_view.strip_nodes.some((n) => n.label === 'Expose 1' && n.firing),
+      `${device}/battle-block center strip shows Heal +1 and Expose 1 firing`,
+    );
     const beat = block.replay.beats[2];
-    assert.deepEqual(
-      beat.statuses.map((s) => [s.root, s.charges, s.bearer, s.remaining]),
-      [
-        [1, 1, 2, [3, 4, 5]],
-        [2, 1, 2, []],
-        [4, 1, 3, []],
-      ],
-    );
-    assert.deepEqual(
-      beat.waves[1].map((e) => [e.node, e.hp_delta]),
-      [
-        [3, 1],
-        [4, 0],
-      ],
-    );
+    assert.deepEqual(beat.statuses.map((st) => [st.root, st.charges, st.bearer, st.remaining]), [
+      [1, 1, 2, [3, 4, 5]],
+      [2, 1, 2, []],
+      [4, 1, 3, []],
+    ]);
+    assert.deepEqual(beat.waves[1].map((e) => [e.node, e.hp_delta]), [[3, 1], [4, 0]]);
+    assert.deepEqual(beat.waves[0][0].consumed, [{ status: 11, charges: 1, absorbed: 1 }]);
+    assert.deepEqual(block.resting_graphs.map(g => g.nodes), [6, 4, 1, 1]);
+    assert.deepEqual(block.resting_graphs[1].filled_nodes, [3, 4]);
     await h.check('battle-block');
     await h.shot('block');
-    assert.deepEqual(beat.waves[0][0].consumed, [{ status: 11, charges: 1, absorbed: 1 }]);
 
-    await h.press('inspect-thorn');
-    if (await h.contains('close-inspect')) {
-      await h.press('close-inspect');
-    }
-    assert.equal((await h.state()).focus, 12);
+    // Tap/click unit (Support) while paused -> opens expanded card/sheet (>= 15px circles), closing stays paused
+    await h.press('unit-1');
+    await h.waitState(() => window.arenaReview?.battle_view?.inspect_open === true, null, 'unit-1 inspect open');
+    const unitInsp = await h.state();
+    assert.equal(unitInsp.playing, false, 'inspect pauses playback');
+    assert.ok(unitInsp.graphs.length >= 1 && unitInsp.graphs[0].circle_d >= 15.0, 'expanded unit graph >= 15px');
+    assert.ok(unitInsp.text_rects.some(([text]) => text === 'When another ally loses HP'));
+    await h.check('battle-block-unit-inspect');
+    await h.shot('block-unit-inspect');
+    await h.press('close-inspect');
+    await h.waitState(() => window.arenaReview?.battle_view?.inspect_open === false, null, 'unit-1 inspect closed');
+    assert.equal((await h.state()).playing, false, 'closing inspect stays paused when it was paused before');
 
-    await h.press('step');
+    await h.press('status-12');
+    await h.waitState(() => window.arenaReview?.battle_view?.inspect_open, null, 'Thorns inspect');
+    await h.check('battle-thorns');
+    assert.ok((await h.state()).text_rects.some(([text]) => text.includes('Thorns 1')));
+    await h.press('close-inspect');
+    // Start playing, tap/click status Shield 1 -> pauses & opens expanded card/sheet, closing RESUMES!
+    await h.press('pause');
+    await h.waitState(() => window.arenaReview?.playing === true, null, 'battle resumed before status inspect');
+    await h.press('status-11');
+    await h.waitState(
+      () => window.arenaReview?.battle_view?.inspect_open === true && window.arenaReview?.playing === false,
+      null,
+      'status-11 inspect paused playback',
+    );
+    const stInsp = await h.state();
+    assert.ok(stInsp.graphs.length >= 1 && stInsp.graphs[0].circle_d >= 15.0, 'expanded status graph >= 15px');
+    await h.check('battle-block-status-inspect');
+    await h.shot('block-status-inspect');
+    await h.press('close-inspect');
+    await h.waitState(
+      () => window.arenaReview?.battle_view?.inspect_open === false && window.arenaReview?.playing === true,
+      null,
+      'closing status-11 inspect resumed playback',
+    );
+    await h.press('pause');
+    assert.equal((await h.state()).playing, false);
+
+    // Step to Beat 3 (Impact / Hit)
+    await h.press('next-beat');
+    await h.waitState(() => window.arenaReview?.battle_view?.beat === 3, null, 'beat 3 impact');
     const result = await h.state();
-    assert.equal(result.state.beat, 3);
-    assert.deepEqual(result.replay.beats[3].hp, [
+    assert.equal(result.battle_view.beat, 3);
+    assert.deepEqual(result.replay.beats[3].hp, result.battle_view.hp);
+    assert.deepEqual(result.battle_view.hp, [
       [1, 1],
       [2, 3],
       [3, 2],
     ]);
+    assert.deepEqual(result.battle_view.active, [5], 'Hit fires Missile 2');
+    assert.deepEqual(result.battle_view.spent, [4], 'Hit spends Expose');
+    assert.equal(
+      result.battle_view.active_units.includes(2),
+      false,
+      `${device}/battle-impact dims uninvolved Front ally`,
+    );
     assert.equal(result.replay.beats[3].waves[0][0].hp_delta, -4);
     assert.deepEqual(result.replay.beats[3].waves[0][0].consumed, [
       { status: 13, charges: 1, absorbed: 0 },
     ]);
+    assert.deepEqual(result.battle_view.status_ids, [[11, 2, 1, 1], [12, 2, 2, 1]]);
     await h.check('battle-impact');
     await h.shot('impact');
 
+    // Inspect spent Expose row -> shows slashed Expose + muted Missile with >= 15px circles
+    await h.press('spent-13');
+    await h.waitState(() => window.arenaReview?.battle_view?.inspect_open === true, null, 'spent-13 inspect open');
+    await h.check('battle-impact-spent-inspect');
+    await h.press('close-inspect');
+    await h.waitState(() => window.arenaReview?.battle_view?.inspect_open === false, null, 'spent-13 inspect closed');
+    await h.press('next-beat');
+    const rest = (await h.state()).battle_view;
+    assert.equal(rest.time, rest.total);
+    assert.deepEqual(rest.strip_nodes, []);
+    assert.deepEqual(rest.active, []);
+    await h.check('battle-settled');
+    await h.shot('settled');
+
     if (fullSuite) {
+      // Replay at 2x speed reaches final beat cleanly
+      await h.press('speed');
       await h.press('replay');
-      assert.equal((await h.state()).state.beat, 0);
+      await h.waitState(() => window.arenaReview?.battle_view?.beat === 0, null, 'replay started at beat 0');
       await h.waitState(
-        () => window.arenaReview?.state.beat === 3,
+        () => window.arenaReview?.battle_view?.hp[2][1] === 2,
         null,
         'replay playback reached final beat 3',
         30000,
@@ -1201,6 +1429,7 @@ async function walk(origin, cfg) {
       assert.deepEqual((await h.state()).replay, result.replay);
     }
 
+    await h.waitState(() => window.arenaReview?.controls.some(([id]) => id === 'next'), null, 'Next shop available after damage');
     await h.press('next');
     await h.ready('Next');
     await page.reload();
@@ -1221,14 +1450,17 @@ async function walk(origin, cfg) {
     await h.waitState(
       () =>
         window.arenaReview?.state.screen === 'Battle' &&
-        window.arenaReview.controls.some(([id]) => id === 'impact'),
+        window.arenaReview.controls.some(([id]) => id === 'next-beat'),
       null,
-      'replay last fight entered Battle with hit control',
+      'replay last fight entered Battle',
       25000,
     );
-    await h.waitNextAppFrame((await h.state()).app_frames ?? 0, 'replay-last-fight');
-    await h.press('impact');
-    assert.equal((await h.state()).state.beat, 3);
+    await h.press('pause');
+    for (let s = 0; s < 4; s++) {
+      if ((await h.state()).battle_view?.beat === 3) break;
+      await h.press('next-beat');
+    }
+    assert.equal((await h.state()).battle_view.beat, 3);
     assert.deepEqual((await h.state()).replay, result.replay);
     assert.equal(
       await page.evaluate(() => localStorage.getItem('ordinary-save-probe')),
@@ -1280,6 +1512,7 @@ async function main() {
       ...viewports.map((vp) => walk(origin, vp)),
       runKeyboardFusion(origin),
       runPauseWaveProof(origin),
+      runWideBattle(origin),
     ]);
     const failures = results.filter((r) => r.status === 'rejected');
     if (failures.length) {

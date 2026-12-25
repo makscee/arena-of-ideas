@@ -1,7 +1,7 @@
 //! Faithful 2024 unit frame geometry (`assets/ron/unit.rep.ron` at `aaa319acf`).
 //! Main circle at radius 1.0 (rarity color), PWR circle at (-0.9, -0.9) (#FBC02D),
 //! HP circle at (+0.9, -0.9) (#FF3D00), with digits centered inside each badge.
-use arena::{fusion::FusedUnit, tier_one::HeroPool};
+use arena_core::{fusion::FusedUnit, tier_one::HeroPool};
 use bevy::prelude::*;
 use bevy_egui::egui::{Align2, Color32, Painter, pos2};
 
@@ -146,19 +146,66 @@ pub fn paint_stats(
     }
     let [power_pos, health_pos] = pose.badge_centers();
     let font = badge_font(pose.radius);
-    let hp_color = hp_override.unwrap_or(if damaged { HP_RING_COLOR } else { HP_FULL_COLOR });
+    let hp_color = hp_override.unwrap_or(if damaged {
+        HP_RING_COLOR
+    } else {
+        HP_FULL_COLOR
+    });
     painter.text(
         pos2(power_pos.x, power_pos.y),
         Align2::CENTER_CENTER,
         pwr.to_string(),
-        crate::run_ui::font_bold(font * pwr_scale),
+        crate::ui_fonts::font_bold(font * pwr_scale),
         with_alpha(PWR_COLOR, alpha),
     );
     painter.text(
         pos2(health_pos.x, health_pos.y),
         Align2::CENTER_CENTER,
         hp.to_string(),
-        crate::run_ui::font_bold(font * hp_scale),
+        crate::ui_fonts::font_bold(font * hp_scale),
         with_alpha(hp_color, alpha),
+    );
+}
+
+/// Apply the battle's HP punch and survival pulse to the current badges.
+pub fn paint_battle_stats(
+    painter: &Painter,
+    pose: UnitPose,
+    sample: &arena_core::timeline::UnitSample,
+    badge_alpha: f32,
+) {
+    let stats = sample.state.stats();
+    let damaged = stats.health < sample.state.max_hp();
+    let base = if damaged {
+        HP_RING_COLOR
+    } else {
+        HP_FULL_COLOR
+    };
+    let punched = mix_color(
+        base,
+        Color32::from_rgb(255, 235, 224),
+        sample.hp_punch * 0.65,
+    );
+    let final_col = if sample.survive_pulse > 0.01 {
+        mix_color(
+            punched,
+            Color32::from_rgb(255, 220, 110),
+            sample.survive_pulse * 0.55,
+        )
+    } else {
+        punched
+    };
+    let hp_scale = 1.0 + 0.36 * sample.hp_punch + 0.16 * sample.survive_pulse;
+    let pwr_scale = 1.0 + 0.30 * sample.pwr_punch;
+    paint_stats(
+        painter,
+        pose,
+        stats.power as i32,
+        stats.health as i32,
+        damaged,
+        badge_alpha,
+        pwr_scale,
+        hp_scale,
+        Some(final_col),
     );
 }

@@ -7,6 +7,9 @@ use crate::{
     audio::Cue,
     duel::{Creature, Teams, opening},
 };
+pub use arena::timeline::Ease;
+#[cfg(test)]
+pub use arena::timeline::{HOME, ROUND_INTERVAL as INTERVAL};
 use arena::{
     director::BattleConfig,
     tier_one::{self, Round, Slot, Wave},
@@ -15,9 +18,6 @@ use arena::{
         TimelineCue, UnitSample,
     },
 };
-pub use arena::timeline::{Ease, HOME};
-#[cfg(test)]
-pub use arena::timeline::ROUND_INTERVAL as INTERVAL;
 use bevy::prelude::*;
 
 const LOOP_PAUSE: f32 = 1.6;

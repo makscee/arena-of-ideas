@@ -13,34 +13,482 @@ use std::sync::Arc;
 
 // Palette tuned to near-black navy field, thin circles, colour per ability, calm.
 // Every text colour below exceeds 4.5:1 contrast against BG, FIELD_BG, BOARD_BG and PANEL.
-pub const BG: Color32 = Color32::from_rgb(8, 12, 20); // #080c14
-pub const FIELD_BG: Color32 = Color32::from_rgb(9, 14, 24); // #090e18
-pub const BOARD_BG: Color32 = Color32::from_rgb(11, 15, 24); // #0b0f18
-pub const PANEL: Color32 = Color32::from_rgb(17, 22, 33); // #111621
-pub const SURFACE: Color32 = Color32::from_rgb(26, 34, 49); // #1a2231
-pub const HOVER_BG: Color32 = Color32::from_rgb(36, 48, 68); // #243044
-pub const BORDER: Color32 = Color32::from_rgb(52, 65, 86); // #344156
-pub const DIVIDER: Color32 = Color32::from_rgb(41, 49, 66); // #293142
-pub const LINE: Color32 = Color32::from_rgb(142, 158, 185); // #8e9eb9
 
-pub const GOLD: Color32 = Color32::from_rgb(245, 210, 142); // #f5d28e trigger
-pub const SHIELD: Color32 = Color32::from_rgb(255, 226, 148); // #ffe294
-pub const HEAL: Color32 = Color32::from_rgb(104, 225, 188); // #68e1bc
-pub const THORNS: Color32 = Color32::from_rgb(255, 144, 136); // #ff9088
-pub const EXPOSE: Color32 = Color32::from_rgb(255, 147, 136); // #ff9388
-pub const MISSILE: Color32 = Color32::from_rgb(119, 206, 255); // #77ceff
+/// Central design tokens for battle, graphs, live interaction strip, and inspect cards.
+/// Every size, colour, spacing, opacity, and pacing constant lives here so tuning happens in one place.
+pub mod tokens {
+    use bevy_egui::egui::{Color32, Vec2, vec2};
+    pub const BG: Color32 = Color32::from_rgb(8, 12, 20); // #080c14
+    pub const FIELD_BG: Color32 = Color32::from_rgb(9, 14, 24); // #090e18
+    pub const BOARD_BG: Color32 = Color32::from_rgb(11, 15, 24); // #0b0f18
+    pub const PANEL: Color32 = Color32::from_rgb(17, 22, 33); // #111621
+    pub const SURFACE: Color32 = Color32::from_rgb(26, 34, 49); // #1a2231
+    pub const HOVER_BG: Color32 = Color32::from_rgb(36, 48, 68); // #243044
+    pub const BORDER: Color32 = Color32::from_rgb(52, 65, 86); // #344156
+    pub const DIVIDER: Color32 = Color32::from_rgb(41, 49, 66); // #293142
+    pub const LINE: Color32 = Color32::from_rgb(142, 158, 185); // #8e9eb9
 
-pub const TEXT: Color32 = Color32::from_rgb(238, 243, 251); // #eef3fb
-pub const MUTED: Color32 = Color32::from_rgb(174, 188, 210); // #aebcd2
-pub const DIM_TEXT: Color32 = Color32::from_rgb(148, 163, 187); // #94a3bb (>=6.5:1 on PANEL)
-pub const DARK_GLYPH: Color32 = Color32::from_rgb(8, 16, 29); // #08101d
-pub const FOCUS_RING: Color32 = Color32::WHITE;
+    pub const GOLD: Color32 = Color32::from_rgb(245, 210, 142); // #f5d28e trigger
+    pub const SHIELD: Color32 = Color32::from_rgb(255, 226, 148); // #ffe294
+    pub const HEAL: Color32 = Color32::from_rgb(104, 225, 188); // #68e1bc
+    pub const THORNS: Color32 = Color32::from_rgb(255, 144, 136); // #ff9088
+    pub const EXPOSE: Color32 = Color32::from_rgb(255, 147, 136); // #ff9388
+    pub const MISSILE: Color32 = Color32::from_rgb(119, 206, 255); // #77ceff
 
-pub const PWR_GOLD: Color32 = Color32::from_rgb(255, 212, 131); // #ffd483
-pub const HP_RED: Color32 = Color32::from_rgb(255, 158, 151); // #ff9e97
-pub const SUPPORT_RING: Color32 = Color32::from_rgb(176, 197, 211); // #b0c5d3
-pub const ALLY_RING: Color32 = Color32::from_rgb(133, 221, 255); // #85ddff
-pub const FOE_RING: Color32 = Color32::from_rgb(237, 152, 153); // #ed9899
+    pub const TEXT: Color32 = Color32::from_rgb(238, 243, 251); // #eef3fb
+    pub const MUTED: Color32 = Color32::from_rgb(174, 188, 210); // #aebcd2
+    pub const DIM_TEXT: Color32 = Color32::from_rgb(148, 163, 187); // #94a3bb (>=6.5:1 on PANEL)
+    pub const DARK_GLYPH: Color32 = Color32::from_rgb(8, 16, 29); // #08101d
+    pub const FOCUS_RING: Color32 = Color32::WHITE;
+
+    const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
+        Color32::from_rgba_premultiplied(
+            ((r as u16 * a as u16 + 127) / 255) as u8,
+            ((g as u16 * a as u16 + 127) / 255) as u8,
+            ((b as u16 * a as u16 + 127) / 255) as u8,
+            a,
+        )
+    }
+
+    // --- Battlefield & chrome colours ---
+    pub const BATTLE_BAR_BG: Color32 = rgba(16, 16, 18, 234);
+    pub const BATTLE_BAR_BORDER: Color32 = Color32::from_rgb(54, 54, 54);
+    pub const BATTLE_BTN_BG: Color32 = Color32::from_gray(38);
+    pub const BATTLE_INK: Color32 = Color32::from_rgb(228, 228, 226);
+    pub const BATTLE_SUB: Color32 = Color32::from_rgb(170, 166, 164);
+    pub const BATTLE_MINT: Color32 = Color32::from_rgb(112, 226, 207);
+    pub const BATTLE_GOLD: Color32 = Color32::from_rgb(255, 209, 127);
+
+    pub const WIDE_LAYOUT: f32 = 640.;
+    pub const TINY_LAYOUT: f32 = 360.;
+    pub const BEAT_STEP_TOLERANCE: f32 = 0.03;
+    pub const MAX_FRAME_SECONDS: f32 = 0.05;
+    pub const HUD_GAP: f32 = 6.;
+    pub const RESET_WIDTH: f32 = 58.;
+    pub const PLAYBACK_WIDTH: f32 = 74.;
+    pub const SPEED_WIDTH: f32 = 48.;
+    pub const STEP_WIDTH: f32 = 72.;
+    pub const NEXT_WIDTH: f32 = 98.;
+    pub const HUD_RADIUS: f32 = 6.;
+    pub const BAR_HEIGHT: f32 = 52.;
+    pub const SEEK_FONT: f32 = 12.;
+    pub const SEEK_INSET: f32 = 14.;
+    // --- Graph & node colours ---
+    pub const MONO_INK: Color32 = Color32::WHITE;
+    pub const CAPTION_INSET: f32 = 0.5;
+    pub const CAPTION_X_PAD: f32 = 3.5;
+    pub const CAPTION_GAP: f32 = 1.5;
+    pub const CAPTION_ALPHA: f32 = 0.78;
+    pub const CAPTION_CHORD_GAP: f32 = 1.2;
+    pub const CAPTION_LABEL_GAP: f32 = 3.;
+    pub const CAPTION_PAIR_GAP: f32 = 2.5;
+    pub const CAPTION_SIDE: f32 = 6.;
+    pub const CAPTION_EM: f32 = 0.65;
+    pub const CAPTION_CLEARANCE: f32 = 1.;
+    pub const RULE_DEPTH: f32 = 14.;
+    pub const RULE_HANG: f32 = 12.;
+    pub const RULE_MIN_WIDTH: f32 = 60.;
+    pub const RULE_ROW_GAP: f32 = 3.;
+    pub const RULE_WRAP_PAD: f32 = 4.;
+    pub fn caption_sizes(radius: f32) -> [f32; 4] {
+        let first = if radius >= 24.5 {
+            12.5
+        } else if radius >= 22.5 {
+            12.
+        } else {
+            11.5
+        };
+        [first, 11.5, 11., 10.5]
+    }
+    pub fn caption_offsets(radius: f32, single: bool) -> (f32, f32) {
+        if radius >= 24. {
+            (11.5, 12.)
+        } else {
+            (if single { 8.5 } else { 9.5 }, 10.)
+        }
+    }
+    pub fn caption_pads(clear: f32) -> [f32; 6] {
+        [
+            9.5,
+            CAPTION_SIDE,
+            4.5,
+            clear + 2.5,
+            clear + 12.,
+            clear + 20.,
+        ]
+    }
+    pub const NODE_FILL_IDLE: Color32 = Color32::from_rgb(15, 24, 38);
+    pub const NODE_HALO_ALPHA: f32 = 0.22;
+    pub const SPENT_NODE_ALPHA: f32 = 0.55;
+    pub const FIRED_MUTED_ALPHA: f32 = 0.70;
+    pub const ARMED_NODE_ALPHA: f32 = 0.96;
+    pub const DIM_INACTIVE_NODE_ALPHA: f32 = 0.74;
+
+    pub const EMPTY_GRAPH: f32 = 28.;
+    pub const GRAPH_BOTTOM_GAP: f32 = 2.5;
+    pub const GRAPH_SIDE_GAP: f32 = 2.;
+    pub const LABEL_EM: f32 = 0.62;
+    pub const NODE_PAD: f32 = 4.;
+    pub const MIN_ROW_PITCH: f32 = 46.;
+    pub const RING_CLEAR: f32 = 4.2;
+    pub const NODE_CLEAR: f32 = 1.4;
+    pub const MIN_ARROW_MARK: f32 = 5.2;
+    pub const SHAFT_THRESHOLD: f32 = 0.4;
+    pub const SPENT_EDGE_ALPHA: f32 = 0.62;
+    pub const SPENT_EDGE_DESATURATION: f32 = 0.5;
+    pub const SPENT_GRAPH_DESATURATION: f32 = 0.45;
+    pub const COMPACT_PITCH: Vec2 = vec2(32., 31.);
+    pub const COMPACT_MARK_GAP: f32 = 6.8;
+    pub const COMPACT_PAD: f32 = 3.;
+    pub const MIN_COMPACT_RADIUS: f32 = 2.2;
+    pub const THREE_COL_WIDTH: f32 = 95.5;
+    pub const FIXED_GAP: f32 = 10.;
+    pub const FIXED_MIN_STEP: f32 = 22.;
+    pub const FULL_MARK_GAP: f32 = 8.;
+    pub const MIN_FULL_RADIUS: f32 = 12.;
+
+    pub fn compact_size(cols: f32, rows: f32) -> Vec2 {
+        vec2(cols, rows) * COMPACT_PITCH + vec2(30., 29.)
+    }
+    pub fn label_bias(r: f32) -> f32 {
+        if r >= 24.0 { -11.0 } else { -9.0 }
+    }
+    pub fn edge_gap(compact: bool, trigger: bool, radius: f32) -> f32 {
+        if compact {
+            if trigger { 2. } else { 1.2 }
+        } else if trigger {
+            if radius <= 15.0 { 4.0 } else { 5.5 }
+        } else if radius <= 15.0 {
+            2.5
+        } else {
+            3.5
+        }
+    }
+    pub fn node_padding(radius: f32, top_slot: bool, bottom_slot: bool) -> (f32, f32) {
+        let top = radius + if top_slot { 44. + 5. } else { NODE_PAD };
+        let label = if radius < 17.0 {
+            22.0
+        } else if radius >= 24.0 {
+            27.5
+        } else {
+            25.0
+        };
+        (top, radius + label + if bottom_slot { 46.0 } else { 0.0 })
+    }
+    pub fn fitted_radius(fitted: f32, mut r: f32, has_top_extra: bool, width: f32) -> f32 {
+        if fitted < 60.0 && has_top_extra && width < 340.0 {
+            r = r.min(14.5);
+        } else if fitted < 64.0 {
+            r = r.min(15.5);
+        } else if fitted < 76.0 {
+            r = r.min(18.0);
+        }
+        r
+    }
+    /// Horizontal and vertical pitch and node radius at the available size.
+    pub fn full_grid(
+        size: Vec2,
+        cols: f32,
+        rows: f32,
+        node_cols: f32,
+        has_extra: bool,
+        has_top_extra: bool,
+    ) -> (f32, f32, f32) {
+        let spacious = size.x >= 450.0 && size.y >= 360.0;
+        let very_wide_graph = node_cols >= 2.8 || cols >= 3.8;
+        let pad_x = if very_wide_graph && size.x < 420.0 {
+            60.0
+        } else if size.x < 340.0 {
+            if has_extra { 52.0 } else { 78.0 }
+        } else if spacious {
+            if has_extra { 76.0 } else { 90.0 }
+        } else if has_extra {
+            80.0
+        } else {
+            98.0
+        };
+        // Always reserve word padding in full mode so toggling Words NEVER moves or resizes the graph.
+        let pad_y = if has_extra {
+            if size.y < 230.0 {
+                44.0
+            } else if size.y < 360.0 {
+                58.0
+            } else {
+                60.0
+            }
+        } else if size.y < 185.0 {
+            58.0
+        } else if size.y < 220.0 {
+            54.0
+        } else if size.y < 235.0 {
+            66.0
+        } else if spacious {
+            78.0
+        } else {
+            86.0
+        };
+        let avail_x = (size.x - pad_x).max(0.0);
+        let avail_y = (size.y - pad_y).max(0.0);
+        let min_sx = if very_wide_graph && size.x < 420.0 {
+            46.0
+        } else if size.x < 340.0 {
+            66.0
+        } else {
+            76.0
+        };
+        let min_sy = if size.y < 185.0 {
+            48.0
+        } else if size.y < 235.0 {
+            54.0
+        } else if has_extra && size.y < 280.0 {
+            60.0
+        } else {
+            76.0
+        };
+        let max_sx = if size.x < 340.0 && has_extra && cols >= 2.0 {
+            82.0
+        } else if spacious {
+            162.0
+        } else {
+            134.0
+        };
+        let max_sy = if spacious { 132.0 } else { 108.0 };
+        let mut step_x = if cols > 0.01 {
+            (avail_x / cols).clamp(min_sx, max_sx)
+        } else if spacious {
+            136.0
+        } else {
+            110.0
+        };
+        // Ensure wide graphs never overflow area width even when `avail_x / cols < min_sx`.
+        if cols > 0.01 && cols * step_x > size.x - 42.0 {
+            step_x = ((size.x - 42.0) / cols).max(38.0);
+        }
+        let step_y = if rows > 0.01 {
+            (avail_y / rows).clamp(min_sy, max_sy)
+        } else if spacious {
+            112.0
+        } else {
+            88.0
+        };
+        let step_min_raw = step_x.min(step_y);
+        let r = if step_x < 64.0 {
+            // Keep >= 28px diameter (r >= 14.0) on wide Fusion / Scale graphs!
+            14.0
+        } else if step_y < 60.0 && has_top_extra && size.x < 340.0 {
+            14.5
+        } else if step_y < 64.0 || step_x < 74.0 || (size.x < 340.0 && has_extra) {
+            15.5
+        } else if step_y < 76.0 || step_x < 84.0 {
+            18.0
+        } else if step_x < 94.0 || step_y < 84.0 {
+            20.0
+        } else if spacious && step_min_raw >= 116.0 {
+            26.0
+        } else if spacious && step_min_raw >= 104.0 {
+            24.0
+        } else if spacious && step_min_raw >= 94.0 {
+            22.0
+        } else {
+            21.0
+        };
+        (step_x, step_y, r)
+    }
+    pub fn label_font_for(radius: f32, step_x: f32) -> f32 {
+        if step_x < 64.0 {
+            9.5
+        } else if step_x < 74.0 || radius < 16.5 {
+            10.5
+        } else if radius < 19.5 {
+            12.0
+        } else if radius < 22.5 {
+            13.0
+        } else if radius < 24.5 {
+            13.5
+        } else {
+            14.5
+        }
+    }
+
+    pub fn label_offset_for(radius: f32, is_trigger: bool) -> f32 {
+        if is_trigger {
+            if radius < 16.5 {
+                11.5
+            } else if radius >= 24.0 {
+                16.5
+            } else {
+                14.5
+            }
+        } else if radius < 16.5 {
+            10.5
+        } else if radius >= 24.0 {
+            15.5
+        } else {
+            13.5
+        }
+    }
+
+    pub fn label_clear_for(radius: f32) -> f32 {
+        if radius <= 15.0 {
+            15.5
+        } else if radius < 17.0 {
+            19.0
+        } else if radius >= 24.0 {
+            25.5
+        } else {
+            22.0
+        }
+    }
+
+    pub fn node_stroke(compact: bool, filled: bool, radius: f32) -> f32 {
+        if compact {
+            (if filled { 1.8 } else { 1.35 } * (radius / 11.0)).clamp(1.0, 2.1)
+        } else if filled {
+            if radius >= 24.0 { 2.4 } else { 2.1 }
+        } else if radius >= 24.0 {
+            1.8
+        } else {
+            1.5
+        }
+    }
+    pub fn edge_style(compact: bool, lit: bool, radius: f32, avail_len: f32) -> (f32, f32, f32) {
+        let head_len = if compact {
+            (4.6 * (radius / 11.0))
+                .clamp(3.2, 6.2)
+                .min(avail_len.max(3.2))
+        } else if radius >= 24.0 {
+            8.0
+        } else {
+            6.8
+        };
+        let head_w = if compact {
+            (2.8 * (radius / 11.0)).clamp(2.0, 3.8)
+        } else if radius >= 24.0 {
+            4.8
+        } else {
+            4.0
+        };
+        let stroke_w = if compact {
+            (1.5 * (radius / 11.0)).clamp(1.0, 2.0)
+        } else if lit {
+            if radius >= 24.0 { 2.6 } else { 2.2 }
+        } else if radius >= 24.0 {
+            2.0
+        } else {
+            1.7
+        };
+
+        (head_len, head_w, stroke_w)
+    }
+    pub const HEAD_OVERLAP: f32 = 0.8;
+    pub const LANE_MARGIN: f32 = 4.;
+    pub const LANE_GAP: f32 = 2.;
+    pub const MIN_RESTING_RADIUS: f32 = 3.6;
+    pub const STACKED_LABEL_GAP: f32 = 2.;
+    pub const ROW_STROKE: f32 = 1.;
+    pub const UNIT_BORDER_ALPHA: f32 = 0.75;
+    pub const HOVER_BORDER_ALPHA: f32 = 0.55;
+    pub const SPENT_LABEL_ALPHA: f32 = 0.85;
+    pub const COMPACT_RADIUS: f32 = 11.;
+    pub const COMPACT_HALO: f32 = 3.4;
+    pub const MIN_HALO: f32 = 2.2;
+    pub const TRIGGER_HALO: f32 = 2.;
+    pub const TRIGGER_EXTRA: f32 = 3.5;
+    pub const COMPACT_TRIGGER_EXTRA: f32 = 2.5;
+    pub const SLASH_EXTENT: f32 = 0.78;
+    pub const SLASH_ALPHA: f32 = 0.78;
+    pub const SLASH_WIDTH: f32 = 2.2;
+    pub const COMPACT_SLASH_WIDTH: f32 = 1.6;
+    pub const IDLE_FILL_ALPHA: f32 = 0.85;
+    pub const GLYPH_SCALE: f32 = 1.24;
+    pub const COMPACT_GLYPH_SCALE: f32 = 1.44;
+    pub const ARM_GAP: f32 = 3.4;
+    pub const ARM_WIDTH: f32 = 1.35;
+    pub const COMPACT_ARM_WIDTH: f32 = 1.1;
+    pub const COMPACT_ARM_GAP: f32 = 2.3;
+    pub const ARM_GAP_RANGE: (f32, f32) = (1.6, 3.);
+    pub const TINY_GRAPH_PAD: f32 = 5.;
+
+    // --- Battle pacing & highlighting ---
+    /// 0.35x of the ordinary game's default speed is 1x in constellation battle.
+    pub const BATTLE_BASE_PACE: f32 = 0.35;
+    pub const BATTLE_END_SETTLE_SECS: f32 = 0.45;
+    pub const SPEED_PRESETS: [f32; 3] = [0.5, 1.0, 2.0];
+    /// Opacity of units (spirits, orbs, under-unit graphs) not involved in the firing wave.
+    pub const MIN_BADGE_ALPHA: f32 = 0.55;
+    pub const BADGE_CUTOFF: f32 = 0.01;
+    pub const GRAPH_CUTOFF: f32 = 0.02;
+    pub const FALLBACK_UNIT_TINT: [u8; 3] = [200, 220, 240];
+    pub const INACTIVE_UNIT_ALPHA: f32 = 0.42;
+    /// Subtle glow boost applied to the GPU spirit ring when a unit is actively participating.
+    pub const ACTIVE_UNIT_CAST_GLOW: f32 = 0.07;
+
+    // --- Graph & resting under-unit status row sizes ---
+    pub const MIN_FULL_CIRCLE_PX: f32 = 15.0;
+    pub const RESTING_UNIT_NODE_RADIUS_DESKTOP: f32 = 8.0;
+    pub const RESTING_UNIT_NODE_RADIUS_PHONE: f32 = 5.0;
+    pub const RESTING_STATUS_NODE_RADIUS_DESKTOP: f32 = 8.0;
+    pub const RESTING_STATUS_NODE_RADIUS_PHONE: f32 = 4.8;
+    pub const RESTING_STATUS_NAME_FONT_DESKTOP: f32 = 13.0;
+    pub const RESTING_STATUS_NAME_FONT_PHONE: f32 = 11.0;
+    pub const RESTING_STATUS_TOP_GAP_DESKTOP: f32 = 14.0;
+    pub const RESTING_STATUS_TOP_GAP_PHONE: f32 = 12.0;
+    pub const RESTING_STATUS_ROW_GAP: f32 = 4.0;
+    pub const RESTING_STATUS_ROW_PAD_X: f32 = 2.0;
+    pub const RESTING_STATUS_ROW_PAD_Y: f32 = 2.5;
+    pub const RESTING_STATUS_ICON_TEXT_GAP: f32 = 5.0;
+    pub const RESTING_ROW_CORNER_RADIUS: f32 = 6.0;
+    pub const RESTING_ROW_HOVER_BG: Color32 = rgba(28, 36, 50, 165);
+
+    // Interaction chain: node radius, column pitch, half the branch height, font.
+    pub const CHAIN_DESKTOP: (f32, f32, f32, f32) = (18., 120., 42., 13.);
+    pub const CHAIN_PHONE: (f32, f32, f32, f32) = (16., 90., 36., 12.);
+    pub const CHAIN_TINY: (f32, f32, f32, f32) = (14., 78., 30., 11.);
+    pub const CHAIN_ROOT_SCALE: f32 = 1.22;
+    pub const CHAIN_BASELINE: f32 = 0.43;
+    pub const CHAIN_HIT_PITCH_SCALE: f32 = 0.90;
+    pub const CHAIN_HIT_HEIGHT_SCALE: f32 = 0.78;
+    pub const CHAIN_HIT_OFFSET: f32 = 24.;
+    pub const CHAIN_HIT_LIFT: f32 = 8.;
+    pub const CHAIN_CLEARANCE: f32 = 1.18;
+    pub const CHAIN_SETTLED_ALPHA: f32 = 0.82;
+    pub const CHAIN_LABEL_GAP: f32 = 10.;
+    pub const CHAIN_LINE: Color32 = Color32::from_gray(138);
+    pub const CHAIN_EDGE_INSET: f32 = 6.;
+    pub const CHAIN_STROKE: f32 = 1.6;
+    pub const CHAIN_HEAD_LENGTH: f32 = 9.;
+    pub const CHAIN_HEAD_WIDTH: f32 = 5.;
+    pub const ACTIVE_HALO_SCALE: f32 = 1.48;
+    pub const SPENT_DESATURATION: f32 = 0.72;
+    pub const TINY_GAP_RATIO: f32 = 0.8;
+    pub const TINY_MIN_GAP: f32 = 5.5;
+
+    // --- Expanded inspect card (desktop hover/click) & bottom sheet (phone tap) ---
+    pub const TOUCH_SIZE: f32 = 40.;
+    pub const CLOSE_WIDTH: f32 = 60.;
+    pub const RESTING_NAME_OPACITY: f32 = 0.88;
+    pub const INSPECT_SCRIM: Color32 = rgba(0, 0, 0, 165);
+    pub const INSPECT_HEADER: f32 = TOUCH_SIZE + HUD_GAP * 2.;
+    pub const INSPECT_ANCHOR_GAP: f32 = 18.;
+    pub const INSPECT_CARD_BG: Color32 = Color32::from_gray(16);
+    pub const INSPECT_CARD_BORDER: Color32 = Color32::from_gray(65);
+    pub const INSPECT_CARD_WIDTH_DESKTOP: f32 = 388.0;
+    pub const INSPECT_CARD_PAD: f32 = 12.0;
+    pub const INSPECT_CARD_RADIUS: f32 = 10.0;
+    pub const INSPECT_TITLE_FONT: f32 = 13.0;
+    pub const INSPECT_RULE_FONT: f32 = 11.5;
+    pub const INSPECT_GRAPH_H_DESKTOP: f32 = 170.0;
+    pub const INSPECT_GRAPH_H_PHONE: f32 = 156.0;
+
+    // --- Battle HUD layout ---
+    pub const BATTLE_TOP_PAD: f32 = 10.0;
+    pub const BATTLE_BTN_H_DESKTOP: f32 = 30.0;
+    pub const BATTLE_BTN_H_PHONE: f32 = 40.0;
+    pub const BATTLE_SEEK_H: f32 = 22.0;
+    pub const BATTLE_SEEK_MARGIN: f32 = 10.0;
+}
+
+pub use tokens::*;
 
 pub const WALK_ICON_KEYS: [&str; 7] = [
     "strike", "wound", "shield", "thorn", "heal", "expose", "shot",
@@ -108,6 +556,7 @@ pub fn ensure_fonts(ctx: &Context) {
     let target = FontFamily::Name("type_bold".into());
     let ready = ctx.fonts_mut(|f| f.families().contains(&target));
     FONTS_READY.with(|cell| cell.set(ready));
+    arena::ui_fonts::set_fonts_ready(ready);
     if ready {
         return;
     }
@@ -143,7 +592,9 @@ pub fn ensure_fonts(ctx: &Context) {
 
     defs.families
         .insert(FontFamily::Proportional, regular.clone());
-    defs.families.insert(FontFamily::Monospace, regular);
+    defs.families.insert(FontFamily::Monospace, regular.clone());
+    defs.families
+        .insert(FontFamily::Name("type".into()), regular);
     defs.families
         .insert(FontFamily::Name("type_bold".into()), bold);
 
@@ -275,6 +726,7 @@ pub struct Probe {
     /// `(label, cx, cy, radius)` for graph and inventory circles
     pub node_circles: Vec<(String, f32, f32, f32)>,
     pub graphs: Vec<GraphMetric>,
+    pub resting_graphs: Vec<GraphMetric>,
     /// Exact square well rects on Scale screen (`[x0, y0, x1, y1]`).
     pub scale_wells: Vec<[f32; 4]>,
     /// `(circle_diameter, painted_edges)` for the 4 pairs in Scale's smallest-readable-size strip.
@@ -407,8 +859,8 @@ pub fn paint_wrapped(
 pub fn measure_read_lines(ui: &Ui, max_width: f32, lines: &[ReadLine], font: &FontId) -> f32 {
     let mut y = 0.0f32;
     for (idx, line) in lines.iter().enumerate() {
-        let base_indent = line.depth as f32 * 14.0;
-        let first_w = (max_width - base_indent).max(60.0);
+        let base_indent = line.depth as f32 * RULE_DEPTH;
+        let first_w = (max_width - base_indent).max(RULE_MIN_WIDTH);
         let galley = ui.fonts_mut(|f| f.layout(line.text.clone(), font.clone(), TEXT, first_w));
         let rows = galley.rows.len();
         if rows <= 1 {
@@ -425,13 +877,13 @@ pub fn measure_read_lines(ui: &Ui, max_width: f32, lines: &[ReadLine], font: &Fo
             let rest = line.text[split_byte..].trim_start();
             y += line_h;
             if !rest.is_empty() {
-                let cont_w = (max_width - base_indent - 12.0).max(60.0);
+                let cont_w = (max_width - base_indent - RULE_HANG).max(RULE_MIN_WIDTH);
                 let g2 = ui.fonts_mut(|f| f.layout(rest.to_string(), font.clone(), TEXT, cont_w));
                 y += g2.size().y;
             }
         }
         if idx + 1 < lines.len() {
-            y += 3.0;
+            y += RULE_ROW_GAP;
         }
     }
     y
@@ -449,9 +901,9 @@ pub fn paint_read_lines(
 ) -> f32 {
     let mut y = top_left.y;
     for (idx, line) in lines.iter().enumerate() {
-        let base_indent = line.depth as f32 * 14.0;
+        let base_indent = line.depth as f32 * RULE_DEPTH;
         let first_x = top_left.x + base_indent;
-        let first_w = (max_width - base_indent).max(60.0);
+        let first_w = (max_width - base_indent).max(RULE_MIN_WIDTH);
         let galley = ui.fonts_mut(|f| f.layout(line.text.clone(), font.clone(), color, first_w));
         if galley.rows.len() <= 1 {
             let r = Rect::from_min_size(pos2(first_x, y), galley.size());
@@ -468,16 +920,22 @@ pub fn paint_read_lines(
             let head = line.text[..split_byte].trim_end();
             let rest = line.text[split_byte..].trim_start();
 
-            let g_head =
-                ui.fonts_mut(|f| f.layout(head.to_string(), font.clone(), color, first_w + 4.0));
+            let g_head = ui.fonts_mut(|f| {
+                f.layout(
+                    head.to_string(),
+                    font.clone(),
+                    color,
+                    first_w + RULE_WRAP_PAD,
+                )
+            });
             let r_head = Rect::from_min_size(pos2(first_x, y), g_head.size());
             ui.painter().galley(pos2(first_x, y), g_head, color);
             probe.record_text(head, r_head);
             y = r_head.bottom();
 
             if !rest.is_empty() {
-                let cont_x = first_x + 12.0;
-                let cont_w = (max_width - base_indent - 12.0).max(60.0);
+                let cont_x = first_x + RULE_HANG;
+                let cont_w = (max_width - base_indent - RULE_HANG).max(RULE_MIN_WIDTH);
                 let g_rest =
                     ui.fonts_mut(|f| f.layout(rest.to_string(), font.clone(), color, cont_w));
                 let r_rest = Rect::from_min_size(pos2(cont_x, y), g_rest.size());
@@ -487,7 +945,7 @@ pub fn paint_read_lines(
             }
         }
         if idx + 1 < lines.len() {
-            y += 3.0;
+            y += RULE_ROW_GAP;
         }
     }
     y
@@ -747,6 +1205,30 @@ pub fn show_credits_modal(ui: &mut Ui, probe: &mut Probe, screen: Rect, open: &m
         y = r2.bottom() + if narrow { 4.5 } else { 7.0 };
     }
     probe.pop_panel();
+}
+
+pub fn hud_button(
+    ui: &mut Ui,
+    probe: &mut Probe,
+    rect: Rect,
+    id: &str,
+    label: &str,
+    ink: Color32,
+    compact: bool,
+) -> bool {
+    let resp = ui
+        .push_id(id, |ui| {
+            ui.put(
+                rect,
+                arena::battle_hud::button(label, tokens::BATTLE_BTN_BG, ink, compact),
+            )
+        })
+        .inner;
+    probe.record_control(id, resp.rect);
+    probe.push_panel(resp.rect);
+    probe.record_text(label, resp.rect);
+    probe.pop_panel();
+    resp.clicked()
 }
 
 #[cfg(test)]

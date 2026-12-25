@@ -1,4 +1,5 @@
 mod battle;
+mod card;
 mod fusion;
 mod graph;
 mod model;
@@ -8,12 +9,18 @@ mod scale;
 mod shop;
 mod theme;
 
-use arena_core::constellation::StatusId;
-use bevy::prelude::*;
+use arena::{
+    battle_curves::{BattleCurveMaterial, CurveSlot, setup_curve_pool, sync_ribbons},
+    expression,
+    hero_visual::visual_linear,
+    spirit_render::{Spirit, ensure_battle_hero_shader, ensure_fallback_spirit_shader},
+};
+use arena_core::{constellation::SourceId, director::srgb_to_linear, tier_one::Slot};
+use bevy::{prelude::*, sprite_render::Material2dPlugin};
 use bevy_egui::egui::{Align2, CentralPanel, Frame, Key, Pos2, Rect, pos2, vec2};
 use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 use model::{Fixture, Run, Screen};
-use theme::{AssetCache, Probe};
+use theme::{AssetCache, Probe, tokens};
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
@@ -41,23 +48,36 @@ pub struct ReviewCounters {
     pub key_presses: u64,
 }
 
+#[derive(Component)]
+struct MainCamera;
+
+#[derive(Component, Clone, Copy)]
+struct BattleSpirit {
+    slot: Slot,
+    source_id: SourceId,
+    hero_name: &'static str,
+}
+
 #[derive(Resource)]
 pub struct Session {
     pub f: Fixture,
     pub run: Run,
+    pub battle: battle::BattleEngine,
+    pub battle_time: f32,
+    pub battle_speed: f32,
+    pub battle_inspect: Option<battle::InspectTarget>,
+    pub battle_inspect_pinned: bool,
+    pub battle_was_playing_before_inspect: bool,
+    pub battle_inspect_rect: Option<Rect>,
     pub picked: Option<String>,
     pub selected_node: Option<String>,
     pub drag: Option<DragState>,
     pub undo: Vec<Run>,
-    pub focus: Option<StatusId>,
-    pub inspect_spent_expose: bool,
-    pub inspect_sheet: bool,
     pub read_open: bool,
     pub credits_open: bool,
     pub scale_sizes_tab: bool,
     pub reduced_motion: bool,
     pub playing: bool,
-    pub elapsed: f32,
     pub message: Option<(String, bool)>,
     pub pending_focus: Option<String>,
     pub assets: AssetCache,
@@ -67,34 +87,39 @@ impl Session {
     pub fn new(scenario: &str, save: &str) -> Self {
         let f = Fixture::load();
         let run = Run::restore(&f, scenario, save);
+        let battle = battle::BattleEngine::compile(&f);
+        let battle_time = if run.screen == Screen::Battle {
+            battle.beat_focus_time(run.beat)
+        } else {
+            0.0
+        };
         #[cfg(target_arch = "wasm32")]
         let reduced_motion = arenaReviewReducedMotion();
         #[cfg(not(target_arch = "wasm32"))]
         let reduced_motion = false;
-        let mut s = Self {
+        Self {
             f,
             run,
+            battle,
+            battle_time,
+            battle_speed: 1.0,
+            battle_inspect: None,
+            battle_inspect_pinned: false,
+            battle_was_playing_before_inspect: false,
+            battle_inspect_rect: None,
             picked: None,
             selected_node: None,
             drag: None,
             undo: Vec::new(),
-            focus: None,
-            inspect_spent_expose: false,
-            inspect_sheet: false,
             read_open: false,
             credits_open: false,
             scale_sizes_tab: false,
             reduced_motion,
             playing: false,
-            elapsed: battle::SETTLED_ELAPSED,
             message: None,
             pending_focus: None,
             assets: AssetCache::default(),
-        };
-        if s.run.screen == Screen::Battle {
-            s.apply_default_beat_focus();
         }
-        s
     }
 
     pub fn clear_fusion_ephemeral(&mut self) {
@@ -107,34 +132,12 @@ impl Session {
 
     pub fn play(&mut self, replay: bool) {
         self.run.fight(replay);
+        self.battle_time = 0.0;
+        self.battle_inspect = None;
+        self.battle_inspect_pinned = false;
+        self.battle_was_playing_before_inspect = false;
+        self.battle_inspect_rect = None;
         self.playing = true;
-        self.elapsed = 0.0;
-        self.inspect_sheet = false;
-        self.apply_default_beat_focus();
-    }
-
-    pub fn select_beat(&mut self, idx: usize) {
-        self.run.beat = idx;
-        self.playing = false;
-        self.elapsed = battle::SETTLED_ELAPSED;
-        self.apply_default_beat_focus();
-    }
-
-    pub fn apply_default_beat_focus(&mut self) {
-        let prev = self.run.beat.checked_sub(1).map(|i| &self.f.beats[i]);
-        let beat = &self.f.beats[self.run.beat];
-        let spent =
-            battle::spent_statuses_for(prev, beat.waves.iter().flatten(), &beat.statuses.to_vec());
-        if !spent.is_empty() {
-            self.focus = None;
-            self.inspect_spent_expose = true;
-        } else if let Some(primary) = beat.statuses.iter().next() {
-            self.focus = Some(primary.id);
-            self.inspect_spent_expose = false;
-        } else {
-            self.focus = None;
-            self.inspect_spent_expose = false;
-        }
     }
 }
 
@@ -147,6 +150,7 @@ fn main() {
         return;
     }
     App::new()
+        .insert_resource(ClearColor(Color::BLACK))
         .insert_resource(Session::new(&scenario, &save))
         .init_resource::<ReviewCounters>()
         .add_plugins((
@@ -159,16 +163,192 @@ fn main() {
                 }),
                 ..default()
             }),
+            Material2dPlugin::<Spirit>::default(),
+            Material2dPlugin::<BattleCurveMaterial>::default(),
             EguiPlugin {
                 bindless_mode_array_size: None,
                 ..default()
             },
         ))
-        .add_systems(Startup, |mut commands: Commands| {
-            commands.spawn(Camera2d);
-        })
-        .add_systems(EguiPrimaryContextPass, draw)
+        .add_systems(Startup, (setup_battle_scene, setup_curve_pool))
+        .add_systems(
+            EguiPrimaryContextPass,
+            (draw, (sync_battle_spirits, sync_battle_curves)).chain(),
+        )
         .run();
+}
+
+fn setup_battle_scene(
+    mut commands: Commands,
+    mut shaders: ResMut<Assets<Shader>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut spirit_materials: ResMut<Assets<Spirit>>,
+) {
+    commands.spawn((MainCamera, Camera2d, Msaa::Off));
+
+    ensure_fallback_spirit_shader(&mut shaders);
+
+    let quad = meshes.add(Rectangle::new(1.0, 1.0));
+    for info in battle::BATTLE_UNITS {
+        let hero_idx = ensure_battle_hero_shader(&mut shaders, info.hero_name);
+        let [r, g, b] = visual_linear(battle::unit_visual_srgb(info.slot));
+        let facing = if info.slot.0 == 0 { 1.0 } else { -1.0 };
+        let ring = battle::unit_ring_linear(info.slot);
+        commands.spawn((
+            BattleSpirit {
+                slot: info.slot,
+                source_id: info.source_id,
+                hero_name: info.hero_name,
+            },
+            Mesh2d(quad.clone()),
+            MeshMaterial2d(spirit_materials.add(Spirit {
+                hero: hero_idx,
+                tint_and_facing: Vec4::new(r, g, b, facing),
+                focus: Vec4::new(0.0, 1.0, -1.0, 0.0),
+                strike: Vec4::new(0.0, 0.0, 0.0, 1.0),
+                frame_color: Vec4::new(ring[0], ring[1], ring[2], 1.0),
+                status_a: Vec4::ZERO,
+                status_b: Vec4::ZERO,
+                accent: Vec4::ZERO,
+                knobs: [Vec4::ZERO; expression::SLOTS / 4],
+            })),
+            Transform::default(),
+            Visibility::Hidden,
+        ));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sync_battle_spirits(
+    session: Res<Session>,
+    window: Single<&Window>,
+    mut shaders: ResMut<Assets<Shader>>,
+    mut materials: ResMut<Assets<Spirit>>,
+    mut camera: Single<&mut Transform, (With<MainCamera>, Without<BattleSpirit>)>,
+    mut spirits: Query<(
+        &BattleSpirit,
+        &MeshMaterial2d<Spirit>,
+        &mut Transform,
+        &mut Visibility,
+    )>,
+) {
+    let show = session.run.screen == Screen::Battle && !session.credits_open;
+    if !show {
+        camera.translation.y = 0.0;
+        for (_, _, _, mut vis) in &mut spirits {
+            vis.set_if_neq(Visibility::Hidden);
+        }
+        return;
+    }
+
+    let size = window.size();
+    let field = battle::battle_field(size);
+    camera.translation.y = session
+        .battle
+        .impact_shake_y(session.battle_time, session.reduced_motion);
+
+    let moment = session.battle.moment_at(session.battle_time);
+    let spirit_clock = if session.reduced_motion {
+        1.0
+    } else {
+        1.0 + session.battle_time
+    };
+
+    for (unit, mat_handle, mut tf, mut vis) in &mut spirits {
+        let sample =
+            session
+                .battle
+                .pose_sample(unit.slot, session.battle_time, session.reduced_motion);
+        let Some(pose) = field.pose_for_sample(unit.slot.0, &sample, session.battle.spec.weight)
+        else {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+
+        vis.set_if_neq(Visibility::Visible);
+        tf.translation = ((pose.center - size * 0.5) * Vec2::new(1.0, -1.0)).extend(0.0);
+        tf.rotation = Quat::from_rotation_z(pose.rotation);
+        tf.scale = Vec3::new(
+            4.0 * pose.radius * pose.stretch.x,
+            4.0 * pose.radius * pose.stretch.y,
+            1.0,
+        );
+
+        if let Some(mat) = materials.get_mut(&mat_handle.0) {
+            if mat.hero.is_none() {
+                mat.hero = ensure_battle_hero_shader(&mut shaders, unit.hero_name);
+            }
+            let dim = moment.unit_dim_alpha(unit.source_id);
+            let firing = moment.unit_is_firing(unit.source_id);
+            let ring = battle::unit_ring_linear(unit.slot);
+            let rgb = srgb_to_linear(sample.accent_color);
+
+            mat.focus.x = 0.0;
+            mat.focus.y = spirit_clock;
+            mat.focus.z = -1.0;
+            // Frame enabled (`w = 1.0`), concentric shader status rings disabled (`status_a = 0`)
+            // because statuses are rendered by our under-unit constellation graphs.
+            mat.frame_color = Vec4::new(ring[0], ring[1], ring[2], 1.0);
+            mat.status_a = Vec4::ZERO;
+            // Keep the white frame crisp. Only the participating units get a
+            // rim light. A queued cast must not light the following wave early.
+            let glow = if firing {
+                tokens::ACTIVE_UNIT_CAST_GLOW
+            } else {
+                0.0
+            };
+            mat.status_b = Vec4::new(0.0, 0.0, glow, sample.pain_flash);
+            mat.accent = Vec4::new(rgb[0], rgb[1], rgb[2], sample.buff_ring);
+            mat.strike = Vec4::new(
+                sample.flash,
+                sample.dissolve,
+                sample.survive_pulse,
+                sample.alpha * dim,
+            );
+        }
+    }
+}
+
+fn sync_battle_curves(
+    session: Res<Session>,
+    window: Single<&Window>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<BattleCurveMaterial>>,
+    mut query: Query<(
+        &CurveSlot,
+        &Mesh2d,
+        &MeshMaterial2d<BattleCurveMaterial>,
+        &mut Visibility,
+    )>,
+) {
+    let show = session.run.screen == Screen::Battle && !session.credits_open;
+    if !show {
+        for (_, _, _, mut vis) in &mut query {
+            vis.set_if_neq(Visibility::Hidden);
+        }
+        return;
+    }
+
+    let active = if session.reduced_motion {
+        Vec::new()
+    } else {
+        session.battle.active_curves(session.battle_time)
+    };
+    let size = window.size();
+    let field = battle::battle_field(size);
+
+    sync_ribbons(
+        size,
+        &field,
+        &active,
+        |slot| {
+            let sample = session.battle.sample_unit(slot, session.battle_time);
+            field.anchor_for_sample(slot.0, &sample)
+        },
+        &mut meshes,
+        &mut materials,
+        &mut query,
+    );
 }
 
 fn draw(
@@ -211,17 +391,15 @@ fn draw(
     let mut probe = Probe::default();
     probe.pending_focus = s.pending_focus.take();
 
-    if s.playing {
-        s.elapsed += time.delta_secs();
-        if s.elapsed >= battle::BEAT_SECONDS {
-            s.elapsed = 0.0;
-            if s.run.beat + 1 < s.f.beats.len() {
-                s.run.beat += 1;
-                s.apply_default_beat_focus();
-                s.playing = s.run.beat + 1 < s.f.beats.len();
-            } else {
-                s.playing = false;
-            }
+    if s.run.screen == Screen::Battle && s.playing && !s.credits_open {
+        let step = time.delta_secs().min(tokens::MAX_FRAME_SECONDS)
+            * tokens::BATTLE_BASE_PACE
+            * s.battle_speed;
+        s.battle_time = (s.battle_time + step).min(s.battle.total_duration);
+        let m = s.battle.moment_at(s.battle_time);
+        s.run.beat = m.beat_index;
+        if s.battle_time >= s.battle.total_duration {
+            s.playing = false;
         }
         ctx.request_repaint();
     }
@@ -231,8 +409,8 @@ fn draw(
             s.credits_open = false;
         } else if s.read_open {
             s.read_open = false;
-        } else if s.inspect_sheet {
-            s.inspect_sheet = false;
+        } else if s.battle_inspect.is_some() {
+            battle::close_inspect(s);
         } else if s.drag.is_some() {
             s.drag = None;
             s.picked = None;
@@ -243,118 +421,130 @@ fn draw(
     }
 
     let mut viewport = [0.0f32, 0.0f32];
-    CentralPanel::default()
-        .frame(Frame::NONE.fill(theme::BG))
-        .show(ctx, |ui| {
-            let screen = ui.max_rect();
-            viewport = [screen.width(), screen.height()];
-            probe.push_panel(screen);
+    let frame = if s.run.screen == Screen::Battle && !s.credits_open {
+        // Transparent over ClearColor(Color::BLACK) so live GPU spirits & curves show directly.
+        Frame::NONE
+    } else {
+        Frame::NONE.fill(theme::BG)
+    };
 
-            if s.credits_open {
-                theme::show_credits_modal(ui, &mut probe, screen, &mut s.credits_open);
-                probe.pop_panel();
-                return;
-            }
+    CentralPanel::default().frame(frame).show(ctx, |ui| {
+        let screen = ui.max_rect();
+        viewport = [screen.width(), screen.height()];
+        probe.push_panel(screen);
 
-            let pad = if screen.width() < 360.0 { 6.0 } else { 12.0 };
-            let outer = screen.shrink(pad);
-            let header_h = 44.0;
-            let header_r = Rect::from_min_size(outer.min, vec2(outer.width(), header_h));
-            let body_r = Rect::from_min_max(
-                pos2(
-                    outer.left(),
-                    header_r.bottom() + if screen.width() < 360.0 { 4.0 } else { 6.0 },
-                ),
-                outer.max,
-            );
-
-            // Header bar: both Credits and Reset use the same quiet style.
-            let title = match s.run.screen {
-                Screen::Shop | Screen::Next => "SHOP",
-                Screen::Ready => "TEAM",
-                Screen::Fusion => "FUSION",
-                Screen::Battle if s.run.replaying => "REPLAY",
-                Screen::Battle => "BATTLE",
-                Screen::Scale => "SCALE",
-            };
-            probe.push_panel(header_r);
-            theme::paint_text(
-                ui,
-                &mut probe,
-                pos2(header_r.left() + 4.0, header_r.center().y),
-                Align2::LEFT_CENTER,
-                title,
-                theme::font_bold(if screen.width() < 360.0 { 16.0 } else { 18.0 }),
-                theme::GOLD,
-            );
-
-            let reset_w = 68.0;
-            let credits_w = 78.0;
-            let btn_h = 44.0;
-            let btn_y = header_r.center().y - btn_h * 0.5;
-            let reset_r = Rect::from_min_size(
-                pos2(header_r.right() - reset_w, btn_y),
-                vec2(reset_w, btn_h),
-            );
-            let credits_r = Rect::from_min_size(
-                pos2(reset_r.left() - 6.0 - credits_w, btn_y),
-                vec2(credits_w, btn_h),
-            );
-            if screen.width() >= 360.0 {
-                let mid_x = (header_r.left() + 86.0 + credits_r.left()) * 0.5;
-                theme::paint_text(
-                    ui,
-                    &mut probe,
-                    pos2(mid_x, header_r.center().y),
-                    Align2::CENTER_CENTER,
-                    format!("Study · {}", s.f.seed),
-                    theme::font_regular(13.0),
-                    theme::MUTED,
-                );
-            }
-
-            if theme::button(
-                ui,
-                &mut probe,
-                credits_r,
-                "credits",
-                "Credits",
-                theme::TEXT,
-                true,
-                false,
-            ) {
-                s.credits_open = true;
-            }
-            if theme::button(
-                ui,
-                &mut probe,
-                reset_r,
-                "reset",
-                "Reset",
-                theme::TEXT,
-                true,
-                false,
-            ) {
-                *s = Session::new("shop", "");
-                probe.pop_panel();
-                probe.pop_panel();
-                return;
-            }
+        if s.credits_open {
+            theme::show_credits_modal(ui, &mut probe, screen, &mut s.credits_open);
             probe.pop_panel();
+            return;
+        }
 
-            match s.run.screen {
-                Screen::Shop => shop::show_shop(ui, s, &mut probe, body_r),
-                Screen::Fusion => fusion::show_fusion(ui, s, &mut probe, body_r),
-                Screen::Ready => fusion::show_ready(ui, s, &mut probe, body_r),
-                Screen::Battle => battle::show_battle(ui, s, &mut probe, body_r),
-                Screen::Next => shop::show_next(ui, s, &mut probe, body_r),
-                Screen::Scale => scale::show_scale(ui, s, &mut probe, body_r),
-            }
+        if s.run.screen == Screen::Battle {
+            battle::show_battle(ui, s, &mut probe, screen);
             if s.pending_focus.is_some() {
                 ctx.request_repaint();
             }
             probe.pop_panel();
-        });
+            return;
+        }
+
+        let pad = if screen.width() < 360.0 { 6.0 } else { 12.0 };
+        let outer = screen.shrink(pad);
+        let header_h = 44.0;
+        let header_r = Rect::from_min_size(outer.min, vec2(outer.width(), header_h));
+        let body_r = Rect::from_min_max(
+            pos2(
+                outer.left(),
+                header_r.bottom() + if screen.width() < 360.0 { 4.0 } else { 6.0 },
+            ),
+            outer.max,
+        );
+
+        let title = match s.run.screen {
+            Screen::Shop | Screen::Next => "SHOP",
+            Screen::Ready => "TEAM",
+            Screen::Fusion => "FUSION",
+            Screen::Battle => "BATTLE",
+            Screen::Scale => "SCALE",
+        };
+        probe.push_panel(header_r);
+        theme::paint_text(
+            ui,
+            &mut probe,
+            pos2(header_r.left() + 4.0, header_r.center().y),
+            Align2::LEFT_CENTER,
+            title,
+            theme::font_bold(if screen.width() < 360.0 { 16.0 } else { 18.0 }),
+            theme::GOLD,
+        );
+
+        let reset_w = 68.0;
+        let credits_w = 78.0;
+        let btn_h = 44.0;
+        let btn_y = header_r.center().y - btn_h * 0.5;
+        let reset_r = Rect::from_min_size(
+            pos2(header_r.right() - reset_w, btn_y),
+            vec2(reset_w, btn_h),
+        );
+        let credits_r = Rect::from_min_size(
+            pos2(reset_r.left() - 6.0 - credits_w, btn_y),
+            vec2(credits_w, btn_h),
+        );
+        if screen.width() >= 360.0 {
+            let mid_x = (header_r.left() + 86.0 + credits_r.left()) * 0.5;
+            theme::paint_text(
+                ui,
+                &mut probe,
+                pos2(mid_x, header_r.center().y),
+                Align2::CENTER_CENTER,
+                format!("Study · {}", s.f.seed),
+                theme::font_regular(13.0),
+                theme::MUTED,
+            );
+        }
+
+        if theme::button(
+            ui,
+            &mut probe,
+            credits_r,
+            "credits",
+            "Credits",
+            theme::TEXT,
+            true,
+            false,
+        ) {
+            s.credits_open = true;
+        }
+        if theme::button(
+            ui,
+            &mut probe,
+            reset_r,
+            "reset",
+            "Reset",
+            theme::TEXT,
+            true,
+            false,
+        ) {
+            *s = Session::new("shop", "");
+            probe.pop_panel();
+            probe.pop_panel();
+            return;
+        }
+        probe.pop_panel();
+
+        match s.run.screen {
+            Screen::Shop => shop::show_shop(ui, s, &mut probe, body_r),
+            Screen::Fusion => fusion::show_fusion(ui, s, &mut probe, body_r),
+            Screen::Ready => fusion::show_ready(ui, s, &mut probe, body_r),
+            Screen::Battle => {}
+            Screen::Next => shop::show_next(ui, s, &mut probe, body_r),
+            Screen::Scale => scale::show_scale(ui, s, &mut probe, body_r),
+        }
+        if s.pending_focus.is_some() {
+            ctx.request_repaint();
+        }
+        probe.pop_panel();
+    });
 
     #[cfg(target_arch = "wasm32")]
     {
@@ -376,15 +566,14 @@ fn draw(
             "text_rects": probe.text_rects,
             "node_circles": probe.node_circles,
             "graphs": probe.graphs,
+            "resting_graphs": probe.resting_graphs,
             "scale_wells": probe.scale_wells,
             "scale_size_strip": probe.scale_size_strip,
             "focused": probe.focused,
             "viewport": viewport,
             "playing": s.playing,
-            "elapsed": s.elapsed,
+            "battle_time": (s.battle_time * 1000.0).round() / 1000.0,
             "battle_view": battle_view,
-            "focus": s.focus,
-            "inspect_spent_expose": s.inspect_spent_expose,
             "picked": s.picked,
             "selected_node": s.selected_node,
             "placed": placed_keys,
