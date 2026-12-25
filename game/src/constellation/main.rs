@@ -1,10 +1,19 @@
+mod battle;
+mod fusion;
+mod graph;
 mod model;
-mod view;
-use arena_core::constellation::*;
+mod read;
+mod rules;
+mod scale;
+mod shop;
+mod theme;
+
+use arena_core::constellation::StatusId;
 use bevy::prelude::*;
+use bevy_egui::egui::{Align2, CentralPanel, Frame, Key, Pos2, Rect, pos2, vec2};
 use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass};
-use model::*;
-use serde::Serialize;
+use model::{Fixture, Run, Screen};
+use theme::{AssetCache, Probe};
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
@@ -14,40 +23,104 @@ unsafe extern "C" {
     fn arenaReviewFrame(frame: &str, save: &str);
 }
 
+#[derive(Clone, Debug)]
+pub struct DragState {
+    pub key: String,
+    pub from_board_idx: Option<usize>,
+    pub start_pos: Pos2,
+    pub current_pos: Pos2,
+    pub active: bool,
+    pub is_touch: bool,
+}
+
 #[derive(Resource)]
-struct Session {
-    f: Fixture,
-    run: Run,
-    picked: Option<NodeId>,
-    undo: Vec<Run>,
-    focus: Option<StatusId>,
-    playing: bool,
-    elapsed: f32,
-    invalid: bool,
+pub struct Session {
+    pub f: Fixture,
+    pub run: Run,
+    pub picked: Option<String>,
+    pub selected_node: Option<String>,
+    pub drag: Option<DragState>,
+    pub undo: Vec<Run>,
+    pub focus: Option<StatusId>,
+    pub inspect_spent_expose: bool,
+    pub inspect_sheet: bool,
+    pub read_open: bool,
+    pub credits_open: bool,
+    pub playing: bool,
+    pub elapsed: f32,
+    pub message: Option<(String, bool)>,
+    pub assets: AssetCache,
 }
 
 impl Session {
-    fn new(scenario: &str, save: &str) -> Self {
+    pub fn new(scenario: &str, save: &str) -> Self {
         let f = Fixture::load();
         let run = Run::restore(&f, scenario, save);
-        Self {
+        let mut s = Self {
             f,
             run,
             picked: None,
-            undo: vec![],
+            selected_node: None,
+            drag: None,
+            undo: Vec::new(),
             focus: None,
+            inspect_spent_expose: false,
+            inspect_sheet: false,
+            read_open: false,
+            credits_open: false,
             playing: false,
-            elapsed: 0.,
-            invalid: false,
+            elapsed: 0.0,
+            message: None,
+            assets: AssetCache::default(),
+        };
+        if s.run.screen == Screen::Battle {
+            s.apply_default_beat_focus();
         }
+        s
     }
-    fn play(&mut self, replay: bool) {
+
+    pub fn clear_fusion_ephemeral(&mut self) {
+        self.picked = None;
+        self.selected_node = None;
+        self.drag = None;
+        self.message = None;
+        self.read_open = false;
+    }
+
+    pub fn play(&mut self, replay: bool) {
         self.run.fight(replay);
         self.playing = true;
-        self.focus = None;
-        self.elapsed = 0.;
+        self.elapsed = 0.0;
+        self.inspect_sheet = false;
+        self.apply_default_beat_focus();
+    }
+
+    pub fn select_beat(&mut self, idx: usize) {
+        self.run.beat = idx;
+        self.playing = false;
+        self.elapsed = 0.0;
+        self.apply_default_beat_focus();
+    }
+
+    pub fn apply_default_beat_focus(&mut self) {
+        let key = self.f.beats[self.run.beat].key.as_str();
+        match key {
+            "grant" | "block" => {
+                self.focus = Some(StatusId(11));
+                self.inspect_spent_expose = false;
+            }
+            "impact" => {
+                self.focus = None;
+                self.inspect_spent_expose = true;
+            }
+            _ => {
+                self.focus = None;
+                self.inspect_spent_expose = false;
+            }
+        }
     }
 }
+
 fn main() {
     #[cfg(target_arch = "wasm32")]
     let (scenario, save) = (arenaReviewScenario(), arenaReviewLoad());
@@ -77,32 +150,170 @@ fn main() {
         .run();
 }
 
-#[derive(Serialize, Default)]
-struct Controls(Vec<(String, f32, f32)>);
-
 fn draw(mut contexts: EguiContexts, mut session: ResMut<Session>, time: Res<Time>) -> Result {
     let ctx = contexts.ctx_mut()?;
+    theme::ensure_fonts(ctx);
     let s = &mut *session;
-    let mut controls = Controls::default();
+    let mut probe = Probe::default();
+
     if s.playing {
         s.elapsed += time.delta_secs();
-        if s.elapsed >= 2.9 {
-            s.elapsed = 0.;
-            s.run.beat += 1;
-            s.playing = s.run.beat + 1 < s.f.beats.len();
+        if s.elapsed >= battle::BEAT_SECONDS {
+            s.elapsed = 0.0;
+            if s.run.beat + 1 < s.f.beats.len() {
+                s.run.beat += 1;
+                s.apply_default_beat_focus();
+                s.playing = s.run.beat + 1 < s.f.beats.len();
+            } else {
+                s.playing = false;
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    if ctx.input(|i| i.key_pressed(Key::Escape)) {
+        if s.credits_open {
+            s.credits_open = false;
+        } else if s.read_open {
+            s.read_open = false;
+        } else if s.inspect_sheet {
+            s.inspect_sheet = false;
+        } else if s.drag.is_some() {
+            s.drag = None;
+            s.picked = None;
+        } else {
+            s.picked = None;
+            s.selected_node = None;
         }
     }
-    if ctx.input(|i| i.key_pressed(bevy_egui::egui::Key::Escape)) {
-        s.picked = None;
-    }
-    view::show(ctx, s, &mut controls);
+
+    let mut viewport = [0.0f32, 0.0f32];
+    CentralPanel::default()
+        .frame(Frame::NONE.fill(theme::BG))
+        .show(ctx, |ui| {
+            let screen = ui.max_rect();
+            viewport = [screen.width(), screen.height()];
+
+            if s.credits_open {
+                theme::show_credits_modal(ui, &mut probe, screen, &mut s.credits_open);
+                return;
+            }
+
+            let pad = if screen.width() < 360.0 { 6.0 } else { 12.0 };
+            let outer = screen.shrink(pad);
+            let header_h = 46.0;
+            let header_r = Rect::from_min_size(outer.min, vec2(outer.width(), header_h));
+            let body_r = Rect::from_min_max(pos2(outer.left(), header_r.bottom() + 6.0), outer.max);
+
+            // Header bar (title, study seed, Credits button, Reset button)
+            let title = match s.run.screen {
+                Screen::Shop | Screen::Next => "SHOP",
+                Screen::Ready => "TEAM",
+                Screen::Fusion => "FUSION",
+                Screen::Battle if s.run.replaying => "REPLAY",
+                Screen::Battle => "BATTLE",
+                Screen::Scale => "SCALE",
+            };
+            theme::paint_text(
+                ui,
+                &mut probe,
+                pos2(header_r.left() + 4.0, header_r.center().y),
+                Align2::LEFT_CENTER,
+                title,
+                theme::font_bold(if screen.width() < 360.0 { 16.0 } else { 18.0 }),
+                theme::GOLD,
+            );
+
+            let reset_w = 68.0;
+            let credits_w = 78.0;
+            let btn_h = 44.0;
+            let btn_y = header_r.center().y - btn_h * 0.5;
+            let reset_r = Rect::from_min_size(
+                pos2(header_r.right() - reset_w, btn_y),
+                vec2(reset_w, btn_h),
+            );
+            let credits_r = Rect::from_min_size(
+                pos2(reset_r.left() - 6.0 - credits_w, btn_y),
+                vec2(credits_w, btn_h),
+            );
+            if screen.width() >= 360.0 {
+                let mid_x = (header_r.left() + 86.0 + credits_r.left()) * 0.5;
+                theme::paint_text(
+                    ui,
+                    &mut probe,
+                    pos2(mid_x, header_r.center().y),
+                    Align2::CENTER_CENTER,
+                    format!("Study · {}", s.f.seed),
+                    theme::font_regular(13.0),
+                    theme::MUTED,
+                );
+            }
+
+            if theme::button(
+                ui,
+                &mut probe,
+                credits_r,
+                "credits",
+                "Credits",
+                theme::MUTED,
+                true,
+                false,
+            ) {
+                s.credits_open = true;
+            }
+            if theme::button(
+                ui,
+                &mut probe,
+                reset_r,
+                "reset",
+                "Reset",
+                theme::TEXT,
+                true,
+                false,
+            ) {
+                *s = Session::new("shop", "");
+                return;
+            }
+
+            match s.run.screen {
+                Screen::Shop => shop::show_shop(ui, s, &mut probe, body_r),
+                Screen::Fusion => fusion::show_fusion(ui, s, &mut probe, body_r),
+                Screen::Ready => fusion::show_ready(ui, s, &mut probe, body_r),
+                Screen::Battle => battle::show_battle(ui, s, &mut probe, body_r),
+                Screen::Next => shop::show_next(ui, s, &mut probe, body_r),
+                Screen::Scale => scale::show_scale(ui, s, &mut probe, body_r),
+            }
+        });
+
     #[cfg(target_arch = "wasm32")]
     {
+        let placed_keys: Vec<&str> = s
+            .run
+            .current_draft()
+            .edges
+            .iter()
+            .map(|(_, _, k)| k.as_str())
+            .collect();
         let frame = serde_json::json!({
-            "state": s.run, "controls": controls, "playing": s.playing, "focus": s.focus,
-            "graph": s.run.graph(&s.f), "replay": s.run.recording(&s.f)
+            "state": s.run,
+            "controls": probe.controls,
+            "control_rects": probe.control_rects,
+            "text_rects": probe.text_rects,
+            "focused": probe.focused,
+            "viewport": viewport,
+            "playing": s.playing,
+            "focus": s.focus,
+            "inspect_spent_expose": s.inspect_spent_expose,
+            "picked": s.picked,
+            "selected_node": s.selected_node,
+            "placed": placed_keys,
+            "message": s.message.as_ref().map(|(m, _)| m),
+            "can_fight": s.run.matches_recorded(&s.f),
+            "graph": s.run.graph(&s.f),
+            "replay": s.run.recording(&s.f),
         });
         arenaReviewFrame(&frame.to_string(), &s.run.save(&s.f));
     }
+    let _ = viewport;
     Ok(())
 }
