@@ -586,3 +586,20 @@ fn seed_178_equal_rank_kill_survives_opponent_id_remap() {
     };
     assert_eq!(play("PD", "RC"), play("RC", "PD").map(|side| 1 - side));
 }
+
+#[test]
+fn seed_10308_summon_and_swap_survive_opponent_id_remap() {
+    let p = pool(vec![
+        single("T", 1, 6, "strike", Right, "swap", 1),
+        single("M", 3, 3, "arrive", Left, "betray", 2),
+        single("P", 2, 4, "hurt", Right, "shot", 1),
+        single("S", 2, 4, "strike", Up, "summon", 1),
+    ]);
+    let play = |left, right| {
+        let teams = [line(&p, left), line(&p, right)];
+        let r = Record::play(&p, 9, Fight::Climb, ReplayId(186), 10308, teams).unwrap();
+        assert_eq!(Record::load(&p, &r.save()).unwrap(), r);
+        r.report().winner
+    };
+    assert_eq!(play("TM", "PS"), play("PS", "TM").map(|side| 1 - side));
+}
