@@ -43,6 +43,10 @@ pub enum Kind {
 pub struct Detail {
     pub kind: Kind,
     pub actor: Option<SourceId>,
+    /// HP actually removed in hit order, excluding overkill. Event.hp_delta
+    /// keeps the full post-Shield damage for contact and replay.
+    #[serde(default)]
+    pub hp_lost: u16,
     /// Applications created by this event (including transferred token branches).
     pub granted: Vec<StatusId>,
     /// Application firing this branch, even when it creates a new application.
@@ -196,7 +200,8 @@ struct Wave {
     next: Vec<Work>,
     // Damage and healing are combined before clamping or testing survival.
     delta: BTreeMap<Id, i64>,
-    damage: BTreeMap<EventId, i64>,
+    // Only these queued outputs require HP loss. Contact is unconditional.
+    loss_required: BTreeMap<usize, EventId>,
     wounds: BTreeMap<Id, Vec<Link>>,
     sacrifices: BTreeSet<Id>,
     replacements: BTreeSet<Id>,
@@ -357,6 +362,7 @@ impl Arena {
             Detail {
                 kind,
                 actor,
+                hp_lost: (-delta).clamp(0, u16::MAX.into()) as u16,
                 granted: vec![],
                 application: link.via,
                 contributors: vec![],
@@ -371,9 +377,6 @@ impl Arena {
             hp_delta: delta.clamp(i16::MIN.into(), i16::MAX.into()) as i16,
             consumed: vec![],
         });
-        if delta < 0 {
-            self.wave.damage.insert(id, -i64::from(delta));
-        }
         *self.wave.delta.entry(target).or_default() += i64::from(delta);
         id
     }

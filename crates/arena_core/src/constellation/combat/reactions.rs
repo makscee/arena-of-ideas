@@ -137,6 +137,7 @@ impl Arena {
             .map(|e| (e.source, e.target, e.id))
             .collect();
         self.feast(start, &strikes);
+        self.settle_losses(start);
         // Events earned during resolution (e.g. Shatter) must also see
         // survival after the whole wave, before new death triggers are added.
         self.wave
@@ -193,7 +194,7 @@ impl Arena {
     }
 
     fn death(&mut self, start: &Field, id: Id, links: &[Link]) {
-        let (cause, killer) = self.killing_blow(start, id, links);
+        let (cause, killer) = self.killing_blow(links);
         let event = self.record(&cause, Kind::Death, killer, id, 0);
         self.report.details.get_mut(&event).unwrap().contributors =
             links.iter().filter_map(|l| l.cause).collect();

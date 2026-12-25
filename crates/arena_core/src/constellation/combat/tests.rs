@@ -1390,6 +1390,7 @@ fn three_thorns_hits_on_one_hp_keep_contact() {
                 assert_eq!(death.cause, Some(hits[wounds - 1].id));
                 for (i, h) in hits.iter().enumerate() {
                     assert_eq!(h.hp_delta, -1);
+                    assert_eq!(r.details[&h.id].hp_lost, u16::from(i < wounds));
                     let caused = |id| {
                         events(r).any(|e| {
                             e.cause == Some(h.id)

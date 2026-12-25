@@ -1531,3 +1531,12 @@ the unit that actually hit the target separate.
 - Deceptor forces Physician to hit its own ally Passer. Deceptor owns
   Betray. Physician delivered the blow, so the surviving Passer fires
   its Missile at Physician.
+
+**Three Thorns hits on a Treant** ([Maks’s HP-loss decision](https://github.com/makscee/games/issues/177#issuecomment-8072716021)).
+A Treant with 1 HP left takes three ordered hits of 1 in a single wave.
+All three land and fire contact effects. Only the first removes HP and
+earns a wound. If Heal restores 1 in that wave, the first two hits remove
+HP and the second kills. Apply this to Treant, Ally Hurt, Bloodletting,
+Thorns, Plague and Curse. For example, on turn 4 of seed 203 the first
+Thorns hit kills the Treant. Its two remaining hits cannot give Planter
+two more Thorns through the Treant’s wound branch.
