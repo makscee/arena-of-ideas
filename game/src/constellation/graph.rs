@@ -1,5 +1,5 @@
 //! The one constellation graph painter used at every size: full, compact,
-//! battle fragments, fusion board, and scale wells.
+//! battle fragments, fusion board, shop cards, and scale wells.
 use super::rules;
 use super::theme::{self, AssetCache, Probe};
 use arena_core::constellation::{Direction, Graph, NodeId};
@@ -9,7 +9,12 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug)]
 pub struct GraphSpec<'a> {
     pub graph: &'a Graph,
+    /// Cause and effect nodes lit in the current beat (filled + halo, 100% opacity).
     pub active: &'a [NodeId],
+    /// Still-armed status nodes that did not fire this beat (stay fully readable).
+    pub armed: &'a [NodeId],
+    /// Spent nodes/branches (strongly dimmed).
+    pub spent: &'a [NodeId],
     pub dim_inactive: bool,
     pub status_root: bool,
     pub compact: bool,
@@ -18,6 +23,8 @@ pub struct GraphSpec<'a> {
     pub edge_captions: bool,
     /// When true (Scale wells), scale the compact graph up or down to fill the well width.
     pub fill_well: bool,
+    /// Upper cap on compact scale factor (1.0 on phone, up to ~1.38 on spacious desktop battle).
+    pub max_compact_scale: f32,
     /// Optional extra grid coordinates (e.g. open Fusion slots) included in bounds calculation.
     pub extra_cells: Vec<(f32, f32)>,
 }
@@ -27,6 +34,8 @@ impl<'a> GraphSpec<'a> {
         Self {
             graph,
             active: &[],
+            armed: &[],
+            spent: &[],
             dim_inactive: false,
             status_root: false,
             compact: false,
@@ -34,6 +43,7 @@ impl<'a> GraphSpec<'a> {
             use_colour: true,
             edge_captions: true,
             fill_well: false,
+            max_compact_scale: 1.0,
             extra_cells: Vec::new(),
         }
     }
@@ -42,6 +52,8 @@ impl<'a> GraphSpec<'a> {
         Self {
             graph,
             active: &[],
+            armed: &[],
+            spent: &[],
             dim_inactive: false,
             status_root: false,
             compact: true,
@@ -49,6 +61,7 @@ impl<'a> GraphSpec<'a> {
             use_colour: true,
             edge_captions: false,
             fill_well: false,
+            max_compact_scale: 1.0,
             extra_cells: Vec::new(),
         }
     }
@@ -60,6 +73,8 @@ pub struct GraphLayout {
     pub min_grid: Vec2,
     pub step: Vec2,
     pub radius: f32,
+    /// Exact screen-space bounding box of rendered nodes (and node labels when full).
+    pub visual_bounds: Rect,
 }
 
 impl GraphLayout {
@@ -118,7 +133,7 @@ pub fn full_min_width(graph: &Graph) -> f32 {
     if !min_x.is_finite() {
         return 100.0;
     }
-    (max_x - min_x) * 78.0 + 104.0
+    (max_x - min_x) * 78.0 + 96.0
 }
 
 /// Minimum height required to render `graph` at full size (step_y >= 78).
@@ -132,10 +147,10 @@ pub fn full_min_height(graph: &Graph) -> f32 {
     if !min_y.is_finite() {
         return 84.0;
     }
-    (max_y - min_y) * 78.0 + 86.0
+    (max_y - min_y) * 78.0 + 82.0
 }
 
-/// Paint any constellation graph (full or compact) and return node positions for interaction.
+/// Paint any constellation graph (full or compact) and return geometry for interaction/captions.
 pub fn paint_graph(
     ui: &Ui,
     probe: &mut Probe,
@@ -177,71 +192,91 @@ pub fn paint_graph(
         let scale = if spec.fill_well {
             sx.min(sy)
         } else {
-            // Never shrink below 1.0 (step 32x31, radius 11) for a 3-column graph when area >= 96px wide.
-            let raw = sx.min(sy).min(1.0);
+            let cap = spec.max_compact_scale.max(1.0);
+            let raw = sx.min(sy).min(cap);
+            // Never shrink below 1.0 (22px circle) for a 3-column graph when >= 96px wide.
             if cols <= 2.01 && area.width() >= 95.5 && area.height() >= nat_h - 1.0 {
-                1.0
+                raw.max(1.0)
             } else {
                 raw
             }
         };
         (vec2(32.0 * scale, 31.0 * scale), 11.0 * scale, 0.0)
     } else {
-        let pad_x = if spec.extra_cells.is_empty() {
-            96.0
-        } else if area.width() < 340.0 {
-            64.0
-        } else {
+        let has_extra = !spec.extra_cells.is_empty();
+        let pad_x = if area.width() < 340.0 {
+            if has_extra { 58.0 } else { 78.0 }
+        } else if has_extra {
             84.0
+        } else {
+            98.0
         };
         let pad_y = if spec.show_words {
-            if !spec.extra_cells.is_empty() && area.height() < 260.0 {
+            if area.height() < 185.0 {
+                60.0
+            } else if area.height() < 220.0 {
                 56.0
+            } else if area.height() < 235.0 {
+                68.0
+            } else if has_extra && area.height() < 280.0 {
+                72.0
             } else {
                 86.0
             }
         } else {
-            62.0
+            58.0
         };
         let avail_x = (area.width() - pad_x).max(0.0);
         let avail_y = (area.height() - pad_y).max(0.0);
-        let min_sx = if !spec.extra_cells.is_empty() && area.width() < 340.0 {
-            66.0
+        let min_sx = if area.width() < 340.0 { 70.0 } else { 78.0 };
+        let min_sy = if area.height() < 185.0 {
+            48.0
+        } else if area.height() < 235.0 {
+            54.0
+        } else if has_extra && area.height() < 280.0 {
+            60.0
         } else {
-            78.0
-        };
-        let min_sy = if !spec.extra_cells.is_empty() && area.height() < 260.0 {
-            58.0
-        } else {
-            78.0
+            76.0
         };
         let step_x = if cols > 0.01 {
-            (avail_x / cols).clamp(min_sx, 128.0)
+            (avail_x / cols).clamp(min_sx, 134.0)
         } else {
             110.0
         };
         let step_y = if rows > 0.01 {
-            (avail_y / rows).clamp(min_sy, 100.0)
+            (avail_y / rows).clamp(min_sy, 102.0)
         } else {
             88.0
         };
-        let r = if step_y < 68.0 || step_x < 74.0 {
-            17.5
-        } else if step_x < 92.0 || step_y < 82.0 {
+        let r = if step_y < 64.0 || step_x < 74.0 || (area.width() < 340.0 && has_extra) {
+            15.5
+        } else if step_y < 76.0 || step_x < 84.0 {
+            18.0
+        } else if step_x < 94.0 || step_y < 84.0 {
             20.0
         } else {
             21.0
         };
-        let y_shift = if spec.show_words { -8.0 } else { 0.0 };
+        let y_shift = if spec.show_words { -9.0 } else { 0.0 };
         (vec2(step_x, step_y), r, y_shift)
     };
 
     let span_w = cols * step.x;
     let span_h = rows * step.y;
-    let origin = pos2(
+    let mut origin = pos2(
         area.center().x - span_w * 0.5,
         area.center().y - span_h * 0.5 + y_bias,
     );
+    // Keep bottom node labels inside `area` on compact heights (e.g. phone shop cards / 320 Ready).
+    if !spec.compact && spec.show_words {
+        let bottom_label_ext = radius + if radius < 17.0 { 16.5 } else { 19.0 };
+        let lowest_node_y = origin.y + span_h + bottom_label_ext;
+        if lowest_node_y > area.bottom() - 2.0 {
+            let shift = lowest_node_y - (area.bottom() - 2.0);
+            let max_shift = (origin.y - (area.top() + radius + 3.0)).max(0.0);
+            origin.y -= shift.min(max_shift);
+        }
+    }
     let min_grid = vec2(min_x, min_y);
 
     let mut positions = BTreeMap::new();
@@ -254,8 +289,15 @@ pub fn paint_graph(
 
     let has_active = !spec.active.is_empty();
     let opacity_for = |id: NodeId| -> f32 {
-        if spec.dim_inactive && has_active && !spec.active.contains(&id) {
-            0.64
+        if spec.spent.contains(&id) {
+            0.50
+        } else if spec.active.contains(&id) {
+            1.0
+        } else if spec.armed.contains(&id) {
+            0.96
+        } else if spec.dim_inactive && has_active {
+            // Waiting / not-yet-fired branches sit cleanly between armed and spent.
+            0.74
         } else {
             1.0
         }
@@ -275,7 +317,26 @@ pub fn paint_graph(
 
     let painter = ui.painter();
 
-    // 1. Edges + fixed-size filled triangle arrowheads + full-size captions
+    // Show both stacked lines ("on block" / "attacker", "on block" / "bearer") whenever column
+    // and row spacing allow (desktop, 390, 375, and 2-column shop cards); keep event word only
+    // on tight 320px 3-column layouts (target remains in the Read/inspect text below).
+    let event_only_captions = step.x < 84.0 || step.y < 68.0;
+    let label_font_size = if radius < 17.0 {
+        11.0
+    } else if radius < 19.5 {
+        12.0
+    } else {
+        13.0
+    };
+    let cap_font_size = if step.y < 68.0 {
+        9.0
+    } else if event_only_captions {
+        10.5
+    } else {
+        11.5
+    };
+
+    // 1. Edges + fixed-size filled triangle arrowheads + filled-line captions
     for n in &spec.graph.nodes {
         let Some((pid, dir)) = n.parent else {
             continue;
@@ -299,12 +360,13 @@ pub fn paint_graph(
         let u = delta / dist;
         let perp = vec2(-u.y, u.x);
 
+        let label_clear = if radius < 17.0 { 16.0 } else { 20.0 };
         let gap_start = if spec.compact {
             radius + if parent_is_trigger { 2.5 } else { 1.5 }
         } else {
-            let base = radius + if parent_is_trigger { 6.0 } else { 4.0 };
+            let base = radius + if parent_is_trigger { 5.5 } else { 3.5 };
             if dir == Direction::Down && spec.show_words {
-                base + 21.0
+                base + label_clear
             } else {
                 base
             }
@@ -312,14 +374,14 @@ pub fn paint_graph(
         let gap_end = if spec.compact {
             radius + 1.5
         } else {
-            let base = radius + 4.0;
+            let base = radius + 3.5;
             if dir == Direction::Up && spec.show_words {
-                base + 18.0
+                base + label_clear
             } else {
                 base
             }
         };
-        if dist <= gap_start + gap_end + 4.0 {
+        if dist <= gap_start + gap_end + 3.0 {
             continue;
         }
         let a = start + u * gap_start;
@@ -331,22 +393,22 @@ pub fn paint_graph(
             theme::with_alpha(if lit { color_for(&n.key) } else { line_base }, edge_alpha);
 
         let head_len = if spec.compact {
-            (4.5 * (radius / 11.0)).clamp(3.0, 6.0)
+            (4.5 * (radius / 11.0)).clamp(3.0, 6.2)
         } else {
-            7.0
+            6.8
         };
         let head_w = if spec.compact {
             (2.8 * (radius / 11.0)).clamp(1.9, 3.8)
         } else {
-            4.2
+            4.0
         };
         let shaft_end = b - u * (head_len * 0.85);
         let stroke_w = if spec.compact {
             (1.5 * (radius / 11.0)).clamp(1.0, 2.0)
         } else if lit {
-            2.3
+            2.2
         } else {
-            1.8
+            1.7
         };
 
         painter.line_segment([a, shaft_end], Stroke::new(stroke_w, edge_col));
@@ -357,94 +419,226 @@ pub fn paint_graph(
         ];
         painter.add(Shape::convex_polygon(tri, edge_col, Stroke::NONE));
 
-        // Edge captions on Full-size graphs only (when words enabled and edge_captions enabled)
+        // Edge captions on Full-size graphs (Fusion, Ready, Shop, Battle, Scale)
         if !spec.compact && spec.show_words && spec.edge_captions {
-            let cap = rules::edge_caption(parent_key, dir);
-            if !cap.is_empty() {
+            let (l1, l2_raw) = rules::edge_caption_lines(parent_key, dir);
+            let l2 = if event_only_captions { "" } else { l2_raw };
+            if !l1.is_empty() {
                 let cap_col = theme::with_alpha(
                     if spec.use_colour {
                         theme::MUTED
                     } else {
                         Color32::WHITE
                     },
-                    edge_alpha.max(0.75),
+                    edge_alpha.max(0.78),
                 );
                 let mid = a.lerp(b, 0.5);
-                let font = theme::font_regular(12.0);
+                let font = theme::font_regular(cap_font_size);
                 match dir {
                     Direction::Right | Direction::Left => {
-                        if let Some((first, second)) = cap.split_once(" · ") {
-                            theme::paint_text(
-                                ui,
-                                probe,
-                                pos2(mid.x, mid.y - 10.0),
-                                Align2::CENTER_CENTER,
-                                first,
-                                font.clone(),
-                                cap_col,
-                            );
-                            theme::paint_text(
-                                ui,
-                                probe,
-                                pos2(mid.x, mid.y + 11.0),
-                                Align2::CENTER_CENTER,
-                                format!("· {second}"),
-                                font,
-                                cap_col,
-                            );
+                        let half_dx = (end.x - start.x).abs() * 0.5;
+                        // Pick a font size that fits cleanly between the two circles without
+                        // forcing captions out into adjacent node labels.
+                        let mut h_font_sz = cap_font_size;
+                        let max_chord_w = (half_dx - radius + 1.0).max(12.0) * 2.0;
+                        let mut h_font = theme::font_regular(h_font_sz);
+                        let mut s1 = ui
+                            .fonts_mut(|f| f.layout_no_wrap(l1.into(), h_font.clone(), cap_col))
+                            .size();
+                        let mut s2 = if l2.is_empty() {
+                            Vec2::ZERO
                         } else {
+                            ui.fonts_mut(|f| f.layout_no_wrap(l2.into(), h_font.clone(), cap_col))
+                                .size()
+                        };
+                        if s1.x.max(s2.x) > max_chord_w && h_font_sz > 8.5 {
+                            h_font_sz = if step.x < 84.0 { 8.5 } else { 9.8 };
+                            h_font = theme::font_regular(h_font_sz);
+                            s1 = ui
+                                .fonts_mut(|f| f.layout_no_wrap(l1.into(), h_font.clone(), cap_col))
+                                .size();
+                            s2 = if l2.is_empty() {
+                                Vec2::ZERO
+                            } else {
+                                ui.fonts_mut(|f| {
+                                    f.layout_no_wrap(l2.into(), h_font.clone(), cap_col)
+                                })
+                                .size()
+                            };
+                        }
+                        let clear_y = |w: f32, h: f32, base: f32| -> f32 {
+                            let dx_to_node = (half_dx - w * 0.5 - 2.0).max(0.0);
+                            if dx_to_node >= radius {
+                                base
+                            } else {
+                                let chord_y =
+                                    (radius * radius - dx_to_node * dx_to_node).max(0.0).sqrt();
+                                base.max(chord_y + h * 0.5 + 1.5)
+                            }
+                        };
+                        let max_dy1 = if rows > 0.01 {
+                            (step.y
+                                - radius
+                                - if radius < 17.0 { 16.5 } else { 20.0 }
+                                - s1.y * 0.5
+                                - 2.0)
+                                .max(9.5)
+                        } else {
+                            99.0
+                        };
+                        let dy1 = clear_y(s1.x, s1.y, 9.5).min(max_dy1);
+                        // On tight vertical steps (320px placed fusion), place single-line
+                        // horizontal captions below the arrow so Up captions above have clear air.
+                        let y1 = if l2.is_empty() && step.y < 68.0 {
+                            let max_below = (radius + 1.0 - s1.y * 0.5).max(9.5);
+                            mid.y + dy1.min(max_below)
+                        } else {
+                            mid.y - dy1
+                        };
+                        theme::paint_text(
+                            ui,
+                            probe,
+                            pos2(mid.x, y1),
+                            Align2::CENTER_CENTER,
+                            l1,
+                            h_font.clone(),
+                            cap_col,
+                        );
+                        if !l2.is_empty() {
+                            // Keep the lower stacked caption strictly above the node label row.
+                            let max_dy2 = (radius + 1.0 - s2.y * 0.5).max(9.5);
+                            let dy2 = clear_y(s2.x, s2.y, 10.0).min(max_dy2);
                             theme::paint_text(
                                 ui,
                                 probe,
-                                pos2(mid.x, mid.y - 11.0),
+                                pos2(mid.x, mid.y + dy2),
                                 Align2::CENTER_CENTER,
-                                cap,
-                                font,
+                                l2,
+                                h_font,
                                 cap_col,
                             );
                         }
                     }
                     Direction::Up | Direction::Down => {
-                        // Place vertical edge caption beside the arrow in open space.
+                        // Place vertical edge caption beside the arrow in open space,
+                        // avoiding sibling vertical captions and open Fusion pills.
                         let gx = coords[&n.id].x;
                         let gy = (coords[&pid].y + coords[&n.id].y) * 0.5;
-                        let right_free = !coords
+                        let right_node = coords
                             .values()
-                            .any(|c| (c.x - (gx + 1.0)).abs() < 0.1 && (c.y - gy).abs() < 0.7)
-                            && mid.x + 88.0 <= area.right();
-                        let side_pad = if dir == Direction::Down { 14.0 } else { 8.0 };
-                        let (align, anchor_x) = if right_free {
+                            .any(|c| (c.x - (gx + 1.0)).abs() < 0.1 && (c.y - gy).abs() < 0.45);
+                        let right_extra = spec.extra_cells.iter().any(|&(ex, ey)| {
+                            (ex - (gx + 0.7)).abs() < 0.65 && (ey - gy).abs() < 0.45
+                        });
+                        let left_node = coords
+                            .values()
+                            .any(|c| (c.x - (gx - 1.0)).abs() < 0.1 && (c.y - gy).abs() < 0.45);
+                        let left_extra = spec.extra_cells.iter().any(|&(ex, ey)| {
+                            (ex - (gx - 1.0)).abs() < 0.35 && (ey - gy).abs() < 0.25
+                        });
+                        let has_right_sibling = coords.values().any(|c| c.x > gx + 0.5)
+                            || spec.extra_cells.iter().any(|&(ex, _)| ex > gx + 0.4);
+                        let s1 = ui
+                            .fonts_mut(|f| f.layout_no_wrap(l1.into(), font.clone(), cap_col))
+                            .size();
+                        let s2 = if l2.is_empty() {
+                            Vec2::ZERO
+                        } else {
+                            ui.fonts_mut(|f| f.layout_no_wrap(l2.into(), font.clone(), cap_col))
+                                .size()
+                        };
+                        let est_w = s1.x.max(s2.x);
+                        let right_room = area.right() - (mid.x + 10.0);
+                        let left_room = (mid.x - 10.0) - area.left();
+                        let right_free = !right_node && !right_extra && right_room >= est_w + 2.0;
+                        let left_free = !left_node && !left_extra && left_room >= est_w + 2.0;
+                        let side_pad = if step.y < 68.0 {
+                            12.0
+                        } else if dir == Direction::Down {
+                            10.0
+                        } else {
+                            8.0
+                        };
+                        let has_right_down_sibling = dir == Direction::Down
+                            && coords
+                                .values()
+                                .any(|c| c.x > gx + 0.5 && (c.y - coords[&n.id].y).abs() < 0.2);
+                        // For Up edges with nodes/slots to the right (e.g. Shield ↑ Thorns), or
+                        // Down edges with a sibling Down branch to the right (e.g. Expose ↓ Missile),
+                        // prefer the open left sky so parallel vertical captions never collide.
+                        // Never place on the right if it does not fit inside `area`.
+                        let put_right = if ((dir == Direction::Up && has_right_sibling)
+                            || has_right_down_sibling)
+                            && left_free
+                        {
+                            false
+                        } else if right_free {
+                            true
+                        } else if left_free {
+                            false
+                        } else {
+                            right_room >= left_room
+                        };
+                        let (align, anchor_x) = if put_right {
                             (Align2::LEFT_CENTER, mid.x + side_pad)
                         } else {
                             (Align2::RIGHT_CENTER, mid.x - side_pad)
                         };
-                        let y_nudge = 0.0;
-                        if let Some((first, second)) = cap.split_once(" · ") {
+
+                        // Guarantee vertical captions clear the upper node's label and lower node's circle.
+                        let min_top = if dir == Direction::Down {
+                            start.y + radius + if radius < 17.0 { 18.5 } else { 21.0 }
+                        } else {
+                            end.y + radius + if radius < 17.0 { 16.5 } else { 20.0 }
+                        };
+                        let max_bot = if dir == Direction::Down {
+                            end.y - radius - 2.0
+                        } else {
+                            start.y - radius - 2.0
+                        };
+                        let avail_v = max_bot - min_top;
+                        let show_l2 = !l2.is_empty() && avail_v >= s1.y + s2.y + 2.0;
+
+                        if show_l2 {
+                            let total_h = s1.y + s2.y + 1.5;
+                            let top = (mid.y - total_h * 0.5)
+                                .max(min_top)
+                                .min((max_bot - total_h).max(min_top));
                             theme::paint_text(
                                 ui,
                                 probe,
-                                pos2(anchor_x, mid.y - 6.0 + y_nudge),
+                                pos2(anchor_x, top + s1.y * 0.5),
                                 align,
-                                first,
+                                l1,
                                 font.clone(),
                                 cap_col,
                             );
                             theme::paint_text(
                                 ui,
                                 probe,
-                                pos2(anchor_x, mid.y + 7.5 + y_nudge),
+                                pos2(anchor_x, top + s1.y + 1.5 + s2.y * 0.5),
                                 align,
-                                format!("· {second}"),
+                                l2,
                                 font,
                                 cap_col,
                             );
                         } else {
+                            // For Up edges on tight heights, bias slightly upward so horizontal
+                            // edge captions below have generous headroom.
+                            let pref_y = if dir == Direction::Up && area.width() < 340.0 {
+                                min_top + s1.y * 0.5
+                            } else {
+                                mid.y
+                            };
+                            let cy = pref_y
+                                .max(min_top + s1.y * 0.5)
+                                .min((max_bot - s1.y * 0.5).max(min_top + s1.y * 0.5));
                             theme::paint_text(
                                 ui,
                                 probe,
-                                pos2(anchor_x, mid.y + y_nudge),
+                                pos2(anchor_x, cy),
                                 align,
-                                cap,
+                                l1,
                                 font,
                                 cap_col,
                             );
@@ -456,6 +650,7 @@ pub fn paint_graph(
     }
 
     // 2. Nodes (trigger diamond, ability circle, status-root fill, lit halo + fill, icons)
+    let mut visual_bounds = Rect::NOTHING;
     for (i, n) in spec.graph.nodes.iter().enumerate() {
         let p = positions[&n.id];
         let base_col = color_for(&n.key);
@@ -470,7 +665,7 @@ pub fn paint_graph(
             let halo_r = if spec.compact {
                 radius + 3.5 * (radius / 11.0)
             } else {
-                radius + 6.0
+                radius + 5.5
             };
             let halo_col = theme::with_alpha(base_col, 0.25);
             if is_trigger {
@@ -493,18 +688,24 @@ pub fn paint_graph(
             1.5
         };
 
-        if is_trigger {
+        let outer_extent = if is_trigger {
             let d = radius
                 + if spec.compact {
                     2.5 * (radius / 11.0)
                 } else {
-                    4.0
+                    3.5
                 };
             paint_diamond(ui, p, d, fill_col, Stroke::new(stroke_w, c));
+            probe.record_circle(&n.key, p, radius);
+            d
         } else {
             ui.painter()
                 .circle(p, radius, fill_col, Stroke::new(stroke_w, c));
-        }
+            probe.record_circle(&n.key, p, radius);
+            radius
+        };
+        visual_bounds =
+            visual_bounds.union(Rect::from_center_size(p, Vec2::splat(outer_extent * 2.0)));
 
         let glyph_tint = if filled {
             theme::with_alpha(theme::DARK_GLYPH, alpha)
@@ -512,9 +713,9 @@ pub fn paint_graph(
             c
         };
         let icon_size = if spec.compact {
-            radius * 1.46 // ~16px inside 22px circle
+            radius * 1.46
         } else {
-            radius * 1.24 // ~26px inside 42px circle
+            radius * 1.24
         };
         theme::paint_icon(ui, assets, p, icon_size, &n.key, spec.compact, glyph_tint);
 
@@ -524,17 +725,30 @@ pub fn paint_graph(
             } else {
                 rules::display_name(&n.key).into()
             };
-            let label_y = p.y + radius + if is_trigger { 14.0 } else { 12.0 };
-            theme::paint_text(
+            let label_y = p.y
+                + radius
+                + if is_trigger {
+                    if radius < 17.0 { 11.5 } else { 13.5 }
+                } else if radius < 17.0 {
+                    9.5
+                } else {
+                    11.5
+                };
+            let lr = theme::paint_text(
                 ui,
                 probe,
                 pos2(p.x, label_y),
                 Align2::CENTER_CENTER,
                 text,
-                theme::font_bold(13.0),
+                theme::font_bold(label_font_size),
                 c,
             );
+            visual_bounds = visual_bounds.union(lr);
         }
+    }
+
+    if !visual_bounds.is_positive() {
+        visual_bounds = Rect::from_center_size(area.center(), vec2(24.0, 24.0));
     }
 
     GraphLayout {
@@ -542,6 +756,7 @@ pub fn paint_graph(
         min_grid,
         step,
         radius,
+        visual_bounds,
     }
 }
 

@@ -193,19 +193,27 @@ fn draw(mut contexts: EguiContexts, mut session: ResMut<Session>, time: Res<Time
         .show(ctx, |ui| {
             let screen = ui.max_rect();
             viewport = [screen.width(), screen.height()];
+            probe.push_panel(screen);
 
             if s.credits_open {
                 theme::show_credits_modal(ui, &mut probe, screen, &mut s.credits_open);
+                probe.pop_panel();
                 return;
             }
 
             let pad = if screen.width() < 360.0 { 6.0 } else { 12.0 };
             let outer = screen.shrink(pad);
-            let header_h = 46.0;
+            let header_h = 44.0;
             let header_r = Rect::from_min_size(outer.min, vec2(outer.width(), header_h));
-            let body_r = Rect::from_min_max(pos2(outer.left(), header_r.bottom() + 6.0), outer.max);
+            let body_r = Rect::from_min_max(
+                pos2(
+                    outer.left(),
+                    header_r.bottom() + if screen.width() < 360.0 { 4.0 } else { 6.0 },
+                ),
+                outer.max,
+            );
 
-            // Header bar (title, study seed, Credits button, Reset button)
+            // Header bar: both Credits and Reset use the same quiet style.
             let title = match s.run.screen {
                 Screen::Shop | Screen::Next => "SHOP",
                 Screen::Ready => "TEAM",
@@ -214,6 +222,7 @@ fn draw(mut contexts: EguiContexts, mut session: ResMut<Session>, time: Res<Time
                 Screen::Battle => "BATTLE",
                 Screen::Scale => "SCALE",
             };
+            probe.push_panel(header_r);
             theme::paint_text(
                 ui,
                 &mut probe,
@@ -255,7 +264,7 @@ fn draw(mut contexts: EguiContexts, mut session: ResMut<Session>, time: Res<Time
                 credits_r,
                 "credits",
                 "Credits",
-                theme::MUTED,
+                theme::TEXT,
                 true,
                 false,
             ) {
@@ -272,8 +281,11 @@ fn draw(mut contexts: EguiContexts, mut session: ResMut<Session>, time: Res<Time
                 false,
             ) {
                 *s = Session::new("shop", "");
+                probe.pop_panel();
+                probe.pop_panel();
                 return;
             }
+            probe.pop_panel();
 
             match s.run.screen {
                 Screen::Shop => shop::show_shop(ui, s, &mut probe, body_r),
@@ -283,6 +295,7 @@ fn draw(mut contexts: EguiContexts, mut session: ResMut<Session>, time: Res<Time
                 Screen::Next => shop::show_next(ui, s, &mut probe, body_r),
                 Screen::Scale => scale::show_scale(ui, s, &mut probe, body_r),
             }
+            probe.pop_panel();
         });
 
     #[cfg(target_arch = "wasm32")]
@@ -299,6 +312,7 @@ fn draw(mut contexts: EguiContexts, mut session: ResMut<Session>, time: Res<Time
             "controls": probe.controls,
             "control_rects": probe.control_rects,
             "text_rects": probe.text_rects,
+            "node_circles": probe.node_circles,
             "focused": probe.focused,
             "viewport": viewport,
             "playing": s.playing,

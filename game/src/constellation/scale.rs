@@ -1,5 +1,6 @@
 //! Scale study screen: full build on top, compact wells (132 / 96 / 66 px),
-//! status fragments at compact size, and `words` + `colour` silhouette toggles.
+//! status fragments at compact size with captions directly under their graphs,
+//! and `words` + `colour` silhouette toggles.
 use super::Session;
 use super::graph::{self, GraphSpec};
 use super::rules::{self, Draft};
@@ -84,20 +85,21 @@ pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
 
     // Top panel: Full build large
     let full_h = if wide {
-        (body_h * 0.54).clamp(230.0, 295.0)
+        (body_h * 0.59).clamp(260.0, 300.0)
     } else if bounds.height() < 540.0 {
-        (body_h * 0.34).clamp(140.0, 185.0)
+        (body_h * 0.36).clamp(150.0, 190.0)
     } else {
         (body_h * 0.44).clamp(210.0, 260.0)
     };
     let full_panel =
         Rect::from_min_size(pos2(bounds.left(), body_top), vec2(bounds.width(), full_h));
     theme::panel(ui, full_panel, theme::FIELD_BG, theme::BORDER, 10.0);
+    probe.push_panel(full_panel);
 
-    let full_inner = full_panel.shrink(10.0);
-    let can_fit_full = full_inner.width() >= graph::full_min_width(&full_graph)
-        && full_inner.height() >= graph::full_min_height(&full_graph) - 18.0;
-    let mut full_spec = if can_fit_full {
+    let full_inner = full_panel.shrink(8.0);
+    let mut full_spec = if full_inner.width() >= graph::full_min_width(&full_graph)
+        && full_inner.height() >= 150.0
+    {
         GraphSpec::full(&full_graph)
     } else {
         let mut c = GraphSpec::compact(&full_graph);
@@ -106,8 +108,9 @@ pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
     };
     full_spec.show_words = show_words;
     full_spec.use_colour = use_colour;
-    full_spec.edge_captions = show_words && can_fit_full && !s.run.scale_wide;
+    full_spec.edge_captions = show_words && !s.run.scale_wide;
     graph::paint_graph(ui, probe, &mut s.assets, full_inner, &full_spec);
+    probe.pop_panel();
 
     // Lower section: Compact wells (132, 96, 66 px) + Status fragments (Shield, Thorns, Expose)
     let lower_top = full_panel.bottom() + 10.0;
@@ -120,7 +123,7 @@ pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
         paint_wells(ui, s, probe, wells_r, &full_graph, show_words, use_colour);
         paint_fragments(ui, s, probe, frags_r, show_words, use_colour);
     } else {
-        let wells_h = (lower_r.height() * 0.56).clamp(132.0, 178.0);
+        let wells_h = (lower_r.height() * 0.55).clamp(132.0, 174.0);
         let wells_r = Rect::from_min_size(lower_r.min, vec2(lower_r.width(), wells_h));
         let frags_r = Rect::from_min_max(pos2(lower_r.left(), wells_r.bottom() + 8.0), lower_r.max);
         paint_wells(ui, s, probe, wells_r, &full_graph, show_words, use_colour);
@@ -138,13 +141,13 @@ fn paint_wells(
     use_colour: bool,
 ) {
     theme::panel(ui, area, theme::PANEL, theme::BORDER, 10.0);
+    probe.push_panel(area);
     let mut widths: Vec<f32> = rules::study().widths.iter().map(|&w| w as f32).collect();
     widths.sort_by(|a, b| b.total_cmp(a)); // 132, 96, 66
     let total_w: f32 = widths.iter().sum();
     let pad_x = 8.0;
     let avail = (area.width() - pad_x * 2.0).max(total_w);
     let scale_gap = ((avail - total_w) / 4.0).max(4.0);
-    // Keep true 132/96/66 widths unless canvas is 320px where 132+96+66=294 fits inside 304!
     let mut x = area.left() + ((area.width() - (total_w + scale_gap * 2.0)) * 0.5).max(4.0);
     let header_h = if show_words { 24.0 } else { 8.0 };
     let footer_h = if show_words { 22.0 } else { 8.0 };
@@ -190,6 +193,7 @@ fn paint_wells(
         }
         x += w + scale_gap;
     }
+    probe.pop_panel();
 }
 
 fn paint_fragments(
@@ -201,6 +205,7 @@ fn paint_fragments(
     use_colour: bool,
 ) {
     theme::panel(ui, area, theme::PANEL, theme::BORDER, 10.0);
+    probe.push_panel(area);
     let title_h = if show_words { 24.0 } else { 6.0 };
     if show_words {
         theme::paint_text(
@@ -234,25 +239,30 @@ fn paint_fragments(
             vec2(col_w, inner.height()),
         );
         theme::panel(ui, box_r, theme::FIELD_BG, theme::BORDER, 8.0);
+        probe.push_panel(box_r);
         let cap_h = if show_words { 20.0 } else { 4.0 };
         let g_area = Rect::from_min_max(
-            pos2(box_r.left() + 2.0, box_r.top() + 2.0),
+            pos2(box_r.left() + 2.0, box_r.top() + 4.0),
             pos2(box_r.right() - 2.0, box_r.bottom() - cap_h),
         );
         let mut spec = GraphSpec::compact(frag);
         spec.status_root = true;
         spec.use_colour = use_colour;
-        graph::paint_graph(ui, probe, &mut s.assets, g_area, &spec);
+        let layout = graph::paint_graph(ui, probe, &mut s.assets, g_area, &spec);
         if show_words {
+            // Caption directly under its rendered graph!
+            let cap_y = (layout.visual_bounds.bottom() + 11.0).min(box_r.bottom() - 10.0);
             theme::paint_text(
                 ui,
                 probe,
-                pos2(box_r.center().x, box_r.bottom() - 10.0),
+                pos2(box_r.center().x, cap_y),
                 Align2::CENTER_CENTER,
                 *caption,
                 theme::font_regular(12.0),
                 if use_colour { *col } else { Color32::WHITE },
             );
         }
+        probe.pop_panel();
     }
+    probe.pop_panel();
 }

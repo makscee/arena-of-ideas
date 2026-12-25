@@ -1,8 +1,15 @@
 //! Plain-text reading of any constellation graph or status fragment, generated
-//! directly from the graph and `study.json` outputs.
+//! directly from the graph and `study.json` outputs using one shared vocabulary:
+//! grant, block, apply, hit.
 use super::rules::{self, DIRS};
-use arena_core::constellation::{Direction, Graph, Node, NodeId};
-use std::collections::BTreeMap;
+use arena_core::constellation::{Graph, NodeId};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReadLine {
+    /// Visual nesting depth (0, 1, 2, ...). Rendered with hanging indent on wrap.
+    pub depth: usize,
+    pub text: String,
+}
 
 fn trigger_sentence(key: &str) -> &'static str {
     match key {
@@ -22,65 +29,113 @@ fn trigger_sentence(key: &str) -> &'static str {
     }
 }
 
-fn ability_sentence(key: &str, recipient: &str, amount: u16) -> String {
-    let x = amount.max(1);
-    match key {
-        "shield" => format!("give {recipient} Shield {x}"),
-        "thorn" => format!("give {recipient} Thorns {x} (return damage on HP loss)"),
-        "heal" => format!("restore {x} HP to {recipient}"),
-        "expose" => format!("double damage on the next {x} hit(s) against {recipient}"),
-        "shot" => format!("hit {recipient} for {x}"),
-        "swap" => format!("exchange {recipient} with a neighbor"),
-        "summon" => format!("summon a 1/{x} Treant on the side of {recipient}"),
-        "plague" => format!("infect {recipient} for {x} per turn"),
-        "revive" => format!("revive {recipient} once with {x} HP"),
-        "bone" => format!("sacrifice {recipient} and fire {x}-damage shards"),
-        "feast" => format!("mark {recipient} to steal {x} HP"),
-        "betray" => format!("force {recipient} to attack its neighbors"),
-        "bomb" => format!("arm {recipient} to deal {x} damage on death"),
-        "silence" => format!("prevent the next {x} activation(s) by {recipient}"),
-        "curse" => format!("deal {x} damage to {recipient} on its next activation"),
-        _ => format!("{} {x} on {recipient}", rules::display_name(key)),
+/// Normalize `study.json` event wording into the player-facing vocabulary
+/// (grant, block, apply, hit).
+fn moment_label(parent_key: &str, raw_moment: &str) -> String {
+    match (parent_key, raw_moment) {
+        ("shield", "on application") => "on grant".into(),
+        (_, "on application") => "on apply".into(),
+        (_, "on each absorption") => "on block".into(),
+        (_, "on impact") => "on hit".into(),
+        (_, "after each amplified hit") => "after hit".into(),
+        (_, "when Thorns hits") => "Thorns hits".into(),
+        (_, "when the bearer loses HP") => "on HP loss".into(),
+        (_, other) => other.to_string(),
     }
 }
 
-/// Produce indented event lines with directional arrows from a graph.
-/// Works for full builds, incomplete drafts, and status fragments.
-pub fn describe_graph(g: &Graph, status_root: bool) -> String {
+fn recipient_label(raw_recipient: &str) -> &str {
+    match raw_recipient {
+        "the shield bearer" => "the bearer",
+        "the opponent just struck" => "the opponent",
+        "the attacker who hurt the ally" => "the attacker",
+        other => other,
+    }
+}
+
+fn short_recipient(raw_recipient: &str) -> &str {
+    match recipient_label(raw_recipient) {
+        "the bearer" => "bearer",
+        "the attacker" => "attacker",
+        "the exposed unit" => "exposed",
+        "the hurt ally" => "hurt ally",
+        "the opponent" => "opponent",
+        "the unit hit" => "unit hit",
+        other => other.trim_start_matches("the "),
+    }
+}
+
+fn target_phrase(child_key: &str, raw_recipient: &str) -> String {
+    let who = recipient_label(raw_recipient);
+    if child_key == "shot" {
+        format!("at {who}")
+    } else {
+        format!("on {who}")
+    }
+}
+
+/// Structured lines for hanging-indent rendering, generated directly from `g`.
+pub fn describe_lines(g: &Graph, status_root: bool) -> Vec<ReadLine> {
     let Some(root) = g.nodes.first() else {
-        return String::new();
+        return Vec::new();
     };
-    let mut rows = Vec::new();
+    let mut lines = Vec::new();
     if status_root {
         let amt = if root.amount > 0 {
             format!(" {}", root.amount)
         } else {
             String::new()
         };
-        rows.push(format!("{}{amt}", rules::display_name(&root.key)));
+        lines.push(ReadLine {
+            depth: 0,
+            text: format!("{}{amt}", rules::display_name(&root.key)),
+        });
     } else {
-        rows.push(trigger_sentence(&root.key).to_string());
+        lines.push(ReadLine {
+            depth: 0,
+            text: trigger_sentence(&root.key).to_string(),
+        });
     }
+
     if g.nodes.len() == 1 {
-        if status_root {
-            rows.push(format!("  {}", leaf_status_line(&root.key, root.amount)));
-        } else {
-            rows.push("  (no abilities placed yet)".into());
-        }
-        return rows.join("\n");
+        lines.push(ReadLine {
+            depth: 1,
+            text: if status_root {
+                leaf_status_line(&root.key, root.amount)
+            } else {
+                "(no abilities placed yet)".into()
+            },
+        });
+        return lines;
     }
-    visit_children(g, root.id, &root.key, "  ", &mut rows);
-    rows.join("\n")
+
+    let first_depth = usize::from(status_root);
+    visit_children(g, root.id, &root.key, first_depth, &mut lines);
+    lines
+}
+
+/// Plain indented string representation (2 spaces per depth level).
+#[cfg(test)]
+pub fn describe_graph(g: &Graph, status_root: bool) -> String {
+    describe_lines(g, status_root)
+        .into_iter()
+        .map(|l| format!("{}{}", "  ".repeat(l.depth), l.text))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn leaf_status_line(key: &str, amount: u16) -> String {
     let x = amount.max(1);
     match key {
-        "thorn" => format!("Returns {x} damage when the bearer loses HP. No further branches."),
+        "thorn" => format!("Returns {x} damage on HP loss. No further branches."),
         "expose" => {
-            format!("Doubles the next {x} hit(s) on this unit. No further branch waiting.")
+            if x == 1 {
+                "Doubles the next hit on this unit. No further branch waiting.".into()
+            } else {
+                format!("Doubles the next {x} hits on this unit. No further branch waiting.")
+            }
         }
-        "shield" => format!("Absorbs up to {x} damage. No further branches attached."),
+        "shield" => format!("Blocks up to {x} damage. No further branches attached."),
         _ => "No further branches.".into(),
     }
 }
@@ -89,107 +144,74 @@ fn visit_children(
     g: &Graph,
     parent_id: NodeId,
     parent_key: &str,
-    pad: &str,
-    rows: &mut Vec<String>,
+    depth: usize,
+    lines: &mut Vec<ReadLine>,
 ) {
-    // Group children by port moment while preserving U, R, D, L order.
-    let mut moment_order: Vec<String> = Vec::new();
-    let mut groups: BTreeMap<String, Vec<(Direction, &Node)>> = BTreeMap::new();
     for dir in DIRS {
         if let Some(child) = g.nodes.iter().find(|n| n.parent == Some((parent_id, dir))) {
-            let moment = rules::port_spec(parent_key, dir)
-                .map(|p| p.moment.clone())
+            let port = rules::port_spec(parent_key, dir);
+            let moment = port
+                .map(|p| moment_label(parent_key, &p.moment))
                 .unwrap_or_default();
-            if !groups.contains_key(&moment) {
-                moment_order.push(moment.clone());
-            }
-            groups.entry(moment).or_default().push((dir, child));
-        }
-    }
-    for moment in moment_order {
-        let children = &groups[&moment];
-        let indent = if moment.is_empty() {
-            pad.to_string()
-        } else {
-            rows.push(format!("{pad}{moment}"));
-            format!("{pad}  ")
-        };
-        for &(dir, child) in children {
-            let recipient = rules::port_spec(parent_key, dir)
-                .map(|p| p.recipient.as_str())
-                .unwrap_or("target");
-            let text = ability_sentence(&child.key, recipient, child.amount);
+            let raw_rec = port.map_or("target", |p| p.recipient.as_str());
+            let target = target_phrase(&child.key, raw_rec);
             let amt = if child.amount > 0 {
                 format!(" {}", child.amount)
             } else {
                 String::new()
             };
-            rows.push(format!(
-                "{indent}{} {}{amt} · {text}",
-                rules::dir_arrow(dir),
-                rules::display_name(&child.key),
-            ));
-            visit_children(g, child.id, &child.key, &format!("{indent}  "), rows);
-        }
-    }
-}
-
-/// Concise inspection prose for battle fragments (including spent Expose on impact).
-pub fn inspect_summary(g: &Graph, status_key: Option<&str>, spent: bool) -> String {
-    if spent && status_key == Some("expose") {
-        return "Spent. Missile fired on application and consumed the only Expose charge, so Expose left the attacker.".into();
-    }
-    describe_graph(g, status_key.is_some())
-}
-
-/// Compact 2-3 line summary generated from `g` for narrow inline panels before pressing Open.
-pub fn compact_summary(g: &Graph, status_key: Option<&str>, spent: bool) -> String {
-    if spent && status_key == Some("expose") {
-        return "Spent. Missile fired on application and consumed the only Expose charge.".into();
-    }
-    let Some(root) = g.nodes.first() else {
-        return String::new();
-    };
-    if g.nodes.len() == 1 {
-        return leaf_status_line(&root.key, root.amount);
-    }
-    let head = if status_key.is_some() {
-        format!("{} {}", rules::display_name(&root.key), root.amount.max(1))
-    } else {
-        trigger_sentence(&root.key).to_string()
-    };
-    let mut parts = Vec::new();
-    for n in g.nodes.iter().skip(1) {
-        if let Some((_, dir)) = n.parent {
-            let amt = if n.amount > 0 {
-                format!(" {}", n.amount)
-            } else {
+            let prefix = if moment.is_empty() {
                 String::new()
+            } else {
+                format!("{moment} ")
             };
-            parts.push(format!(
-                "{} {}{amt}",
-                rules::dir_arrow(dir),
-                rules::display_name(&n.key)
-            ));
+            lines.push(ReadLine {
+                depth,
+                text: format!(
+                    "{prefix}{} {}{amt} {target}",
+                    rules::dir_arrow(dir),
+                    rules::display_name(&child.key),
+                ),
+            });
+            visit_children(g, child.id, &child.key, depth + 1, lines);
         }
     }
-    format!("{head}: {}. Tap Open for full graph.", parts.join(", "))
 }
 
-/// List a single node's outputs as short lines for the Fusion preview band.
+/// Structured lines for battle inspection (including spent Expose on Beat 4 Hit).
+pub fn inspect_lines(g: &Graph, status_key: Option<&str>, spent: bool) -> Vec<ReadLine> {
+    if spent && status_key == Some("expose") {
+        return vec![
+            ReadLine {
+                depth: 0,
+                text: "Spent.".into(),
+            },
+            ReadLine {
+                depth: 0,
+                text:
+                    "Missile fired on apply and spent the only charge, so Expose left the attacker."
+                        .into(),
+            },
+        ];
+    }
+    describe_lines(g, status_key.is_some())
+}
+
+/// Short single-node output list for the Fusion message/preview band.
 pub fn output_lines(key: &str) -> Vec<String> {
     let ports = rules::outputs_of(key);
     if ports.is_empty() {
-        return vec!["No further outputs".into()];
+        return vec!["No outputs".into()];
     }
     ports
         .iter()
         .map(|p| {
-            let role = p.recipient.trim_start_matches("the ");
-            if p.moment.is_empty() {
-                format!("{} {role}", rules::dir_arrow(p.dir))
+            let m = moment_label(key, &p.moment);
+            let who = short_recipient(&p.recipient);
+            if m.is_empty() {
+                format!("{} {who}", rules::dir_arrow(p.dir))
             } else {
-                format!("{} {} · {role}", rules::dir_arrow(p.dir), p.moment)
+                format!("{} {m} · {who}", rules::dir_arrow(p.dir))
             }
         })
         .collect()
@@ -202,7 +224,7 @@ mod tests {
     use arena_core::constellation::SourceId;
 
     #[test]
-    fn describes_complete_and_incomplete_graphs() {
+    fn guided_counter_reads_with_exact_short_lines_and_vocabulary() {
         let d = Draft::parse_code("wound R0shield U1thorn D1heal R1expose U4shot").unwrap();
         let g = d.to_graph(
             SourceId(1),
@@ -217,12 +239,21 @@ mod tests {
             },
             |k| if k == "shield" || k == "shot" { 2 } else { 1 },
         );
-        let text = describe_graph(&g, false);
-        assert!(text.contains("When another ally loses HP"));
-        assert!(text.contains("→ Shield 2"));
-        assert!(text.contains("on application"));
-        assert!(text.contains("on each absorption"));
-        assert!(text.contains("↑ Missile 2"));
+        let expected = "\
+When another ally loses HP
+→ Shield 2 on the hurt ally
+  on grant ↑ Thorns 1 on the bearer
+  on block → Expose 1 on the attacker
+    on apply ↑ Missile 2 at the exposed unit
+  on block ↓ Heal 1 on the bearer";
+        assert_eq!(describe_graph(&g, false), expected);
+
+        for banned in ["application", "absorption", "amplified", "impact", "hit(s)"] {
+            assert!(
+                !expected.to_lowercase().contains(banned),
+                "banned word {banned}"
+            );
+        }
 
         let empty = Draft::empty("strike").to_graph(SourceId(4), |_| NodeId(7), |_| 0);
         assert!(describe_graph(&empty, false).contains("no abilities placed yet"));

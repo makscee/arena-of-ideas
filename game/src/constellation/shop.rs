@@ -1,4 +1,6 @@
 //! Shop 01 and Next Shop 02 screens.
+//! Full-size captioned graphs are used at every size (including 320px),
+//! with one primary accent per screen and no empty filler boxes.
 use super::Session;
 use super::graph::{self, GraphSpec};
 use super::rules;
@@ -13,20 +15,17 @@ pub fn show_shop(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
 
     if wide {
         let gap = 14.0;
-        let left_w = (bounds.width() * 0.42).clamp(320.0, 410.0);
+        let left_w = (bounds.width() * 0.36).clamp(290.0, 360.0);
         let left = Rect::from_min_size(bounds.min, vec2(left_w, bounds.height()));
         let right = Rect::from_min_max(pos2(left.right() + gap, bounds.top()), bounds.max);
 
         paint_offer_column(ui, s, probe, left, cost, copies, bought);
         paint_prepared_units(ui, s, probe, right, bought, true);
     } else {
-        let pad = 8.0;
-        let cta_h = 48.0;
-        let offer_h = if bounds.height() < 540.0 {
-            104.0
-        } else {
-            118.0
-        };
+        let tight = bounds.height() < 540.0;
+        let pad = if tight { 5.0 } else { 8.0 };
+        let cta_h = 46.0;
+        let offer_h = if tight { 94.0 } else { 108.0 };
         let offer_r = Rect::from_min_size(bounds.min, vec2(bounds.width(), offer_h));
         paint_offer_card(ui, s, probe, offer_r, cost, copies, bought);
 
@@ -78,33 +77,29 @@ fn paint_offer_column(
     copies: u8,
     bought: bool,
 ) {
-    let offer_r = Rect::from_min_size(area.min, vec2(area.width(), 158.0));
+    let offer_r = Rect::from_min_size(area.min, vec2(area.width(), 146.0));
     paint_offer_card(ui, s, probe, offer_r, cost, copies, bought);
 
-    let note_r = Rect::from_min_max(
-        pos2(area.left(), offer_r.bottom() + 12.0),
-        pos2(area.right(), area.bottom() - 62.0),
-    );
-    theme::panel(ui, note_r, theme::FIELD_BG, theme::BORDER, 10.0);
+    // Keep the guide text directly below the offer card without an empty filler box.
     let guide = if bought {
         "Triple unlocked. Fuse After Strike and Ally Hurt into one constellation, keeping one trigger and placing all five abilities."
     } else {
         "Buy the third Missile copy to upgrade Missile from 1 to 2 and unlock fusion for your two prepared units."
     };
-    theme::paint_wrapped(
+    probe.push_panel(area);
+    let text_r = theme::paint_wrapped(
         ui,
         probe,
-        note_r.min + vec2(14.0, 14.0),
-        note_r.width() - 28.0,
+        pos2(area.left() + 4.0, offer_r.bottom() + 14.0),
+        area.width() - 8.0,
         guide,
         theme::font_regular(13.5),
         theme::MUTED,
     );
+    probe.pop_panel();
 
-    let cta_r = Rect::from_min_size(
-        pos2(area.left(), area.bottom() - 50.0),
-        vec2(area.width(), 50.0),
-    );
+    let cta_y = (text_r.bottom() + 18.0).min(area.bottom() - 50.0);
+    let cta_r = Rect::from_min_size(pos2(area.left(), cta_y), vec2(area.width(), 50.0));
     if bought {
         if theme::button(
             ui,
@@ -142,44 +137,39 @@ fn paint_offer_card(
     copies: u8,
     bought: bool,
 ) {
-    theme::panel(
-        ui,
-        r,
-        theme::PANEL,
-        if bought { theme::HEAL } else { theme::GOLD },
-        10.0,
-    );
+    theme::panel(ui, r, theme::PANEL, theme::BORDER, 10.0);
+    probe.push_panel(r);
     let cx = r.center().x;
-    let tight = r.height() < 134.0;
+    let tight = r.height() < 120.0;
     theme::paint_text(
         ui,
         probe,
-        pos2(r.left() + 12.0, r.top() + if tight { 16.0 } else { 20.0 }),
+        pos2(r.left() + 12.0, r.top() + if tight { 14.0 } else { 18.0 }),
         Align2::LEFT_CENTER,
         "Shop · 01",
-        theme::font_bold(13.5),
+        theme::font_bold(13.0),
         theme::GOLD,
     );
     theme::paint_text(
         ui,
         probe,
-        pos2(r.right() - 12.0, r.top() + if tight { 16.0 } else { 20.0 }),
+        pos2(r.right() - 12.0, r.top() + if tight { 14.0 } else { 18.0 }),
         Align2::RIGHT_CENTER,
         format!("{} gold", if bought { 0 } else { cost }),
-        theme::font_bold(13.5),
+        theme::font_bold(13.0),
         if bought { theme::MUTED } else { theme::GOLD },
     );
     theme::paint_text(
         ui,
         probe,
-        pos2(cx, r.top() + if tight { 44.0 } else { 56.0 }),
+        pos2(cx, r.top() + if tight { 38.0 } else { 52.0 }),
         Align2::CENTER_CENTER,
         if bought {
             "Fusion unlocked"
         } else {
             "Third copy · Missile"
         },
-        theme::font_bold(if tight { 16.0 } else { 18.0 }),
+        theme::font_bold(if tight { 15.5 } else { 17.5 }),
         if bought { theme::HEAL } else { theme::TEXT },
     );
     let total = copies + u8::from(bought);
@@ -187,25 +177,26 @@ fn paint_offer_card(
     theme::paint_text(
         ui,
         probe,
-        pos2(cx, r.top() + if tight { 70.0 } else { 88.0 }),
+        pos2(cx, r.top() + if tight { 60.0 } else { 82.0 }),
         Align2::CENTER_CENTER,
         format!("{total}/3 copies · Lv {total} · Missile {missile_amt}"),
-        theme::font_regular(13.0),
+        theme::font_regular(12.5),
         theme::TEXT,
     );
     theme::paint_text(
         ui,
         probe,
-        pos2(cx, r.top() + if tight { 94.0 } else { 116.0 }),
+        pos2(cx, r.top() + if tight { 80.0 } else { 110.0 }),
         Align2::CENTER_CENTER,
         if bought {
             "One ready triple"
         } else {
             "Stack to upgrade Missile to 2"
         },
-        theme::font_regular(12.5),
+        theme::font_regular(12.0),
         theme::MUTED,
     );
+    probe.pop_panel();
 }
 
 fn paint_prepared_units(
@@ -216,64 +207,87 @@ fn paint_prepared_units(
     bought: bool,
     wide: bool,
 ) {
+    probe.push_panel(area);
     theme::paint_text(
         ui,
         probe,
-        pos2(area.left() + 2.0, area.top() + 10.0),
+        pos2(area.left() + 2.0, area.top() + 9.0),
         Align2::LEFT_CENTER,
         "Prepared units",
-        theme::font_bold(13.5),
+        theme::font_bold(13.0),
         theme::MUTED,
     );
-    let cards_area = Rect::from_min_max(pos2(area.left(), area.top() + 24.0), area.max);
-    let gap = 8.0;
-    let card_w = (cards_area.width() - gap) * 0.5;
+    probe.pop_panel();
+
+    let cards_area = Rect::from_min_max(pos2(area.left(), area.top() + 22.0), area.max);
     let pair = [
         (s.f.donor(bought), "Expose + Missile"),
         (s.f.support(), "Shield + Thorns + Heal"),
     ];
-    for (i, (g, sub)) in pair.iter().enumerate() {
-        let card = Rect::from_min_size(
-            pos2(
-                cards_area.left() + i as f32 * (card_w + gap),
-                cards_area.top(),
-            ),
-            vec2(card_w, cards_area.height()),
-        );
-        theme::panel(ui, card, theme::FIELD_BG, theme::BORDER, 10.0);
+
+    if wide {
+        let gap = 10.0;
+        let card_w = (cards_area.width() - gap) * 0.5;
+        for (i, (g, sub)) in pair.iter().enumerate() {
+            let card = Rect::from_min_size(
+                pos2(
+                    cards_area.left() + i as f32 * (card_w + gap),
+                    cards_area.top(),
+                ),
+                vec2(card_w, cards_area.height()),
+            );
+            paint_prepared_card(ui, s, probe, card, g, sub);
+        }
+    } else {
+        // Stack vertically on phone widths so both prepared units render full-size with captions even at 320px.
+        let gap = 6.0;
+        let h0 = ((cards_area.height() - gap) * 0.41).round();
+        let c0 = Rect::from_min_size(cards_area.min, vec2(cards_area.width(), h0));
+        let c1 = Rect::from_min_max(pos2(cards_area.left(), c0.bottom() + gap), cards_area.max);
+        paint_prepared_card(ui, s, probe, c0, &pair[0].0, pair[0].1);
+        paint_prepared_card(ui, s, probe, c1, &pair[1].0, pair[1].1);
+    }
+}
+
+fn paint_prepared_card(
+    ui: &mut Ui,
+    s: &mut Session,
+    probe: &mut Probe,
+    card: Rect,
+    g: &arena_core::constellation::Graph,
+    sub: &str,
+) {
+    theme::panel(ui, card, theme::FIELD_BG, theme::BORDER, 10.0);
+    probe.push_panel(card);
+    let tight = card.height() < 200.0;
+    if !tight {
         theme::paint_text(
             ui,
             probe,
-            pos2(card.center().x, card.top() + 20.0),
-            Align2::CENTER_CENTER,
+            pos2(card.left() + 10.0, card.top() + 14.0),
+            Align2::LEFT_CENTER,
             rules::display_name(&g.nodes[0].key),
-            theme::font_bold(14.0),
+            theme::font_bold(13.0),
             theme::GOLD,
         );
-        let graph_area = Rect::from_min_max(
-            pos2(card.left() + 6.0, card.top() + 34.0),
-            pos2(card.right() - 6.0, card.bottom() - 28.0),
-        );
-        let mut spec = if wide
-            && graph_area.width() >= graph::full_min_width(g)
-            && graph_area.height() >= 240.0
-        {
-            GraphSpec::full(g)
-        } else {
-            GraphSpec::compact(g)
-        };
-        spec.edge_captions = false;
-        graph::paint_graph(ui, probe, &mut s.assets, graph_area, &spec);
         theme::paint_text(
             ui,
             probe,
-            pos2(card.center().x, card.bottom() - 14.0),
-            Align2::CENTER_CENTER,
-            *sub,
-            theme::font_regular(if card.width() < 165.0 { 10.5 } else { 12.0 }),
+            pos2(card.right() - 10.0, card.top() + 14.0),
+            Align2::RIGHT_CENTER,
+            sub,
+            theme::font_regular(11.5),
             theme::MUTED,
         );
     }
+    let top_off = if tight { 4.0 } else { 26.0 };
+    let graph_area = Rect::from_min_max(
+        pos2(card.left() + 6.0, card.top() + top_off),
+        pos2(card.right() - 6.0, card.bottom() - 4.0),
+    );
+    let spec = GraphSpec::full(g);
+    graph::paint_graph(ui, probe, &mut s.assets, graph_area, &spec);
+    probe.pop_panel();
 }
 
 pub fn show_next(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) {
@@ -282,11 +296,12 @@ pub fn show_next(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
 
     if wide {
         let gap = 14.0;
-        let left_w = bounds.width() * 0.58;
+        let left_w = bounds.width() * 0.60;
         let left = Rect::from_min_size(bounds.min, vec2(left_w, bounds.height()));
         let right = Rect::from_min_max(pos2(left.right() + gap, bounds.top()), bounds.max);
 
         theme::panel(ui, left, theme::FIELD_BG, theme::BORDER, 10.0);
+        probe.push_panel(left);
         theme::paint_text(
             ui,
             probe,
@@ -311,19 +326,11 @@ pub fn show_next(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
         );
         let spec = GraphSpec::full(&g);
         graph::paint_graph(ui, probe, &mut s.assets, graph_area, &spec);
+        probe.pop_panel();
 
         let stack_card = Rect::from_min_size(right.min, vec2(right.width(), 156.0));
-        theme::panel(
-            ui,
-            stack_card,
-            theme::PANEL,
-            if s.run.fourth_copy {
-                theme::HEAL
-            } else {
-                theme::GOLD
-            },
-            10.0,
-        );
+        theme::panel(ui, stack_card, theme::PANEL, theme::BORDER, 10.0);
+        probe.push_panel(stack_card);
         theme::paint_text(
             ui,
             probe,
@@ -364,20 +371,28 @@ pub fn show_next(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
             } else {
                 "Stack Missile to 3 · 2g"
             },
-            theme::HEAL,
+            if s.run.fourth_copy {
+                theme::TEXT
+            } else {
+                theme::HEAL
+            },
             !s.run.fourth_copy,
             !s.run.fourth_copy,
         ) {
             s.run.fourth_copy = true;
         }
+        probe.pop_panel();
 
-        let replay_card =
-            Rect::from_min_max(pos2(right.left(), stack_card.bottom() + 12.0), right.max);
+        let replay_card = Rect::from_min_size(
+            pos2(right.left(), stack_card.bottom() + 14.0),
+            vec2(right.width(), 144.0),
+        );
         theme::panel(ui, replay_card, theme::PANEL, theme::BORDER, 10.0);
+        probe.push_panel(replay_card);
         theme::paint_text(
             ui,
             probe,
-            pos2(replay_card.left() + 14.0, replay_card.top() + 24.0),
+            pos2(replay_card.left() + 14.0, replay_card.top() + 22.0),
             Align2::LEFT_CENTER,
             "Last fight · Seed 177",
             theme::font_bold(15.0),
@@ -386,72 +401,72 @@ pub fn show_next(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
         theme::paint_wrapped(
             ui,
             probe,
-            pos2(replay_card.left() + 14.0, replay_card.top() + 48.0),
+            pos2(replay_card.left() + 14.0, replay_card.top() + 44.0),
             replay_card.width() - 28.0,
             "Missile 2 spent Expose 1 for 4 damage. Attacker left at 2 HP.",
-            theme::font_regular(13.5),
+            theme::font_regular(13.0),
             theme::TEXT,
         );
         let replay_btn = Rect::from_min_size(
-            pos2(replay_card.left() + 14.0, replay_card.bottom() - 62.0),
-            vec2(replay_card.width() - 28.0, 48.0),
+            pos2(replay_card.left() + 14.0, replay_card.bottom() - 56.0),
+            vec2(replay_card.width() - 28.0, 46.0),
         );
+        // One accent per screen: Replay takes primary accent once fourth copy is stacked.
         if theme::button(
             ui,
             probe,
             replay_btn,
             "replay",
             "Replay last fight",
-            theme::GOLD,
+            if s.run.fourth_copy {
+                theme::GOLD
+            } else {
+                theme::TEXT
+            },
             true,
-            true,
+            s.run.fourth_copy,
         ) {
             s.play(true);
         }
+        probe.pop_panel();
     } else {
-        let tight = bounds.height() < 540.0;
+        probe.push_panel(bounds);
         theme::paint_text(
             ui,
             probe,
             pos2(bounds.center().x, bounds.top() + 14.0),
             Align2::CENTER_CENTER,
             "Next shop · 02",
-            theme::font_bold(17.0),
+            theme::font_bold(16.0),
             theme::GOLD,
         );
         theme::paint_text(
             ui,
             probe,
-            pos2(bounds.center().x, bounds.top() + 36.0),
+            pos2(bounds.center().x, bounds.top() + 34.0),
             Align2::CENTER_CENTER,
             "Ally Hurt · Support · 4 / 1",
-            theme::font_regular(13.0),
+            theme::font_regular(12.5),
             theme::TEXT,
         );
         let replay_r = Rect::from_min_size(
-            pos2(bounds.left(), bounds.bottom() - 48.0),
-            vec2(bounds.width(), 48.0),
+            pos2(bounds.left(), bounds.bottom() - 46.0),
+            vec2(bounds.width(), 46.0),
         );
-        let summary_y = replay_r.top() - 18.0;
+        let summary_y = replay_r.top() - 16.0;
         let stack_r = Rect::from_min_size(
             pos2(bounds.left(), summary_y - 16.0 - 44.0),
             vec2(bounds.width(), 44.0),
         );
         let graph_panel = Rect::from_min_max(
-            pos2(bounds.left(), bounds.top() + 52.0),
-            pos2(bounds.right(), stack_r.top() - 10.0),
+            pos2(bounds.left(), bounds.top() + 48.0),
+            pos2(bounds.right(), stack_r.top() - 8.0),
         );
         theme::panel(ui, graph_panel, theme::FIELD_BG, theme::BORDER, 10.0);
-        let inner = graph_panel.shrink(8.0);
-        let use_full =
-            !tight && inner.width() >= graph::full_min_width(&g) && inner.height() >= 220.0;
-        let mut spec = if use_full {
-            GraphSpec::full(&g)
-        } else {
-            GraphSpec::compact(&g)
-        };
-        spec.edge_captions = false;
-        graph::paint_graph(ui, probe, &mut s.assets, inner, &spec);
+        probe.push_panel(graph_panel);
+        let spec = GraphSpec::full(&g);
+        graph::paint_graph(ui, probe, &mut s.assets, graph_panel.shrink(6.0), &spec);
+        probe.pop_panel();
 
         if theme::button(
             ui,
@@ -463,7 +478,11 @@ pub fn show_next(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
             } else {
                 "Stack Missile to 3 · 2g"
             },
-            theme::HEAL,
+            if s.run.fourth_copy {
+                theme::TEXT
+            } else {
+                theme::HEAL
+            },
             !s.run.fourth_copy,
             !s.run.fourth_copy,
         ) {
@@ -475,7 +494,7 @@ pub fn show_next(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
             pos2(bounds.center().x, summary_y),
             Align2::CENTER_CENTER,
             "Last fight · Missile dealt 4 · 2 HP left",
-            theme::font_regular(12.5),
+            theme::font_regular(12.0),
             theme::MUTED,
         );
         if theme::button(
@@ -484,11 +503,16 @@ pub fn show_next(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
             replay_r,
             "replay",
             "Replay last fight",
-            theme::GOLD,
+            if s.run.fourth_copy {
+                theme::GOLD
+            } else {
+                theme::TEXT
+            },
             true,
-            true,
+            s.run.fourth_copy,
         ) {
             s.play(true);
         }
+        probe.pop_panel();
     }
 }

@@ -234,33 +234,24 @@ pub fn display_name(key: &str) -> &'static str {
     }
 }
 
-/// Short caption rendered on connecting edges of full-size graphs.
-pub fn edge_caption(parent_key: &str, dir: Direction) -> String {
+/// Short two-line caption rendered on filled edges of full-size graphs.
+/// Returns `(event_or_target, optional_second_line)` with no dangling separator dot.
+pub fn edge_caption_lines(parent_key: &str, dir: Direction) -> (&'static str, &'static str) {
     match (parent_key, dir) {
-        ("wound", Direction::Up) => "self".into(),
-        ("wound", Direction::Right) => "hurt ally".into(),
-        ("wound", Direction::Left) => "attacker".into(),
-        ("strike", Direction::Up) => "self".into(),
-        ("strike", Direction::Right) => "opponent".into(),
-        ("shield", Direction::Up) => "on grant".into(),
-        ("shield", Direction::Right) => "on block · attacker".into(),
-        ("shield", Direction::Down) => "on block · bearer".into(),
-        ("expose", Direction::Up) => "on apply".into(),
-        ("expose", Direction::Down) => "after hit".into(),
-        ("shot", Direction::Up) => "on hit".into(),
-        ("thorn", Direction::Right) => "on thorns · attacker".into(),
-        ("thorn", Direction::Down) => "on HP loss · bearer".into(),
-        _ => {
-            if let Some(p) = port_spec(parent_key, dir) {
-                if p.moment.is_empty() {
-                    p.recipient.trim_start_matches("the ").into()
-                } else {
-                    p.moment.clone()
-                }
-            } else {
-                String::new()
-            }
-        }
+        ("wound", Direction::Up) => ("self", ""),
+        ("wound", Direction::Right) => ("hurt ally", ""),
+        ("wound", Direction::Left) => ("attacker", ""),
+        ("strike", Direction::Up) => ("self", ""),
+        ("strike", Direction::Right) => ("opponent", ""),
+        ("shield", Direction::Up) => ("on grant", ""),
+        ("shield", Direction::Right) => ("on block", "attacker"),
+        ("shield", Direction::Down) => ("on block", "bearer"),
+        ("expose", Direction::Up) => ("on apply", ""),
+        ("expose", Direction::Down) => ("after hit", ""),
+        ("shot", Direction::Up) => ("on hit", ""),
+        ("thorn", Direction::Right) => ("Thorns hits", "attacker"),
+        ("thorn", Direction::Down) => ("on HP loss", "bearer"),
+        _ => ("", ""),
     }
 }
 
@@ -278,7 +269,7 @@ pub fn pill_caption(parent_key: &str, dir: Direction) -> (&'static str, &'static
         ("expose", Direction::Up) => ("On apply", ""),
         ("expose", Direction::Down) => ("After hit", ""),
         ("shot", Direction::Up) => ("On hit", ""),
-        ("thorn", Direction::Right) => ("On thorns", "attacker"),
+        ("thorn", Direction::Right) => ("Thorns hits", "attacker"),
         ("thorn", Direction::Down) => ("On HP loss", "bearer"),
         _ => ("Open", ""),
     }
