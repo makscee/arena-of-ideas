@@ -1213,3 +1213,43 @@ fn fresh_strike_and_fatigue_still_trigger_virus_on_its_treant() {
         );
     }
 }
+
+#[test]
+fn planter_treant_thorns_seed_203() {
+    complete_both(Battle {
+        id: ReplayId(186),
+        seed: 203,
+        teams: [
+            vec![
+                unit(1, 2, 4, "strike R0summon:3 R1thorn"),
+                unit(2, 3, 3, "hurt R0expose"),
+                unit(3, 2, 3, "wound R0heal"),
+            ],
+            vec![
+                unit(10, 1, 5, "strike R0betray"),
+                unit(11, 1, 5, "strike R0silence"),
+                unit(12, 3, 1, "death D0summon:2"),
+            ],
+        ],
+    });
+}
+
+#[test]
+fn rose_treant_thorns_seed_185() {
+    complete_both(Battle {
+        id: ReplayId(186),
+        seed: 185,
+        teams: [
+            vec![
+                unit(1, 1, 4, "hurt R0summon:4 R1thorn"),
+                unit(2, 3, 3, "join R0bone:2"),
+                unit(3, 2, 3, "wound R0heal"),
+            ],
+            vec![
+                unit(10, 2, 4, "slain R0shield:2"),
+                unit(11, 2, 4, "strike R0plague"),
+                unit(12, 1, 2, "falls D0revive"),
+            ],
+        ],
+    });
+}
