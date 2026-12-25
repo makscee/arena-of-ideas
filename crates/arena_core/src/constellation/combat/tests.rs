@@ -844,3 +844,32 @@ fn no_second_death_from_curse_on_death_trigger() {
         },
     );
 }
+
+#[test]
+fn bat_treant_bomb_seed_286() {
+    let mut input = Battle {
+        id: ReplayId(186),
+        seed: 286,
+        teams: [
+            vec![
+                unit(2, 2, 4, "strike R0plague"),
+                unit(3, 2, 4, "strike R0silence"),
+                unit(1, 3, 3, "falls R0feast:4 U0summon"),
+            ],
+            vec![
+                unit(10, 3, 4, "shatter L0shot:3"),
+                unit(11, 3, 4, "arrive R0bomb:4"),
+                unit(12, 2, 4, "hurt R0expose"),
+            ],
+        ],
+    };
+    let report = simulate(input.clone()).unwrap();
+    assert_eq!(simulate(input.clone()).unwrap(), report);
+    input.teams.swap(0, 1);
+    let mut mirror = simulate(input).unwrap();
+    mirror.winner = mirror.winner.map(|side| 1 - side);
+    for f in &mut mirror.frames {
+        f.lines.swap(0, 1);
+    }
+    assert_eq!(mirror, report);
+}
