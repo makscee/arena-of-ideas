@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Build a self-contained, fresh constellation review session, never the hosted game."""
+import argparse
+import base64
+import gzip
+import os
+from pathlib import Path
+import subprocess
+import webbrowser
+
+root = Path(__file__).resolve().parents[1]
+os.chdir(root)
+p = argparse.ArgumentParser(description=__doc__)
+p.add_argument("scene", choices=["shop", "fusion", "battle", "reset", "walk", "roster"])
+p.add_argument("--case", default="shield-counter")
+p.add_argument("--beat")
+p.add_argument("--tier", type=int)
+p.add_argument("--no-open", action="store_true", help="build only and print the HTML path")
+p.add_argument("--shots", type=Path, help="walk screenshot directory")
+args = p.parse_args()
+# Register a roster case as ("roster", case, None, tier): "roster-slug".
+# The slug is passed to the game's scenario adapter and names its standalone page.
+starts = {
+    ("shop", "shield-counter", None, None): "shop",
+    ("fusion", "shield-counter", None, None): "fusion",
+    ("battle", "shield-counter", "block", None): "block",
+    ("reset", "shield-counter", None, None): "shop",
+    ("walk", "shield-counter", None, None): "shop",
+}
+scene = starts.get((args.scene, args.case, args.beat, args.tier))
+if scene is None:
+    p.error("unregistered scenario. Use shield-counter and add --beat block for battle")
+
+target = Path(os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
+out = target / "arena-review"
+out.mkdir(parents=True, exist_ok=True)
+wasm = target / "wasm32-unknown-unknown/web/arena-review.wasm"
+build = ["cargo", "build", "--locked", "-p", "arena", "--features", "arena-review",
+         "--bin", "arena-review", "--profile", "web", "--target", "wasm32-unknown-unknown"]
+subprocess.run(build, check=True)
+subprocess.run(["wasm-bindgen", "--target", "web", "--no-typescript", "--out-name", "review",
+                "--out-dir", out, wasm], check=True)
+template = (root / "game/web/review.html").read_text()
+js = base64.b64encode((out / "review.js").read_bytes()).decode()
+data = base64.b64encode(gzip.compress((out / "review_bg.wasm").read_bytes(), mtime=0)).decode()
+page = template.replace("BINDGEN_JS", js).replace("GZIP_WASM", data)
+for start in sorted(set(starts.values()) if args.scene == "walk" else {scene}):
+    (out / f"{start}.html").write_text(page.replace("REVIEW_START", start))
+path = out / f"{scene}.html"
+print(path, flush=True)
+if args.scene == "walk":
+    subprocess.run(["node", "game/tests/constellation_walk.cjs", out,
+                    str(args.shots) if args.shots else ""], check=True, timeout=240)
+elif not args.no_open and not webbrowser.open(path.as_uri()):
+    raise SystemExit("Open the HTML path above in a WebGL2 browser")

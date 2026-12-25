@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arena of Ideas · Shield counter</title>
+<style>
+html,body{height:100%;margin:0;overflow:hidden;background:#080e18;color:#ffe4a3}
+canvas{display:block;touch-action:none;outline:none}
+p{position:absolute;top:44%;width:100%;text-align:center;font:16px system-ui}
+</style>
+<body>
+<canvas id="arena" tabindex="0" aria-label="Arena of Ideas · Shield counter"></canvas>
+<p id="loading" role="status">Loading Arena…</p>
+<script type="module">
+  // A checkpoint belongs to this tab's URL. Opening the original link always
+  // starts fresh, even in a sandbox without access to origin storage.
+  const prefix = '#arena-review-v1=';
+  globalThis.arenaReviewScenario = () => 'REVIEW_START';
+  globalThis.arenaReviewLoad = () => {
+    try { return location.hash.startsWith(prefix) ? decodeURIComponent(location.hash.slice(prefix.length)) : ''; }
+    catch { return ''; }
+  };
+  let previous = '';
+  globalThis.arenaReviewFrame = (frame, save) => {
+    globalThis.arenaReview = JSON.parse(frame);
+    if (save === previous) return;
+    previous = save;
+    const hash = prefix + encodeURIComponent(save);
+    try { history.replaceState(null, '', hash); }
+    catch { location.hash = hash; }
+  };
+  const loading = document.querySelector('#loading');
+  try {
+    const mod = await import('data:text/javascript;base64,BINDGEN_JS');
+    const bytes = Uint8Array.from(atob('GZIP_WASM'), c => c.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    await mod.default({module_or_path: await new Response(stream).arrayBuffer()});
+    loading.remove();
+  } catch (error) {
+    loading.textContent = 'Arena needs WebGL2. Reload to try again.';
+    console.error(error);
+  }
+</script>
+</body>
+</html>
