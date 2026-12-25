@@ -2,7 +2,9 @@
 //! of combat and roster eligibility. Node IDs survive every rearrangement.
 use super::{Direction, Graph, Node, NodeId, Status};
 
+mod fusion;
 mod vocabulary;
+pub use fusion::*;
 use vocabulary::part;
 pub use vocabulary::*;
 
@@ -18,6 +20,13 @@ pub enum Error {
     Occupied(NodeId),
     WrongRecipient,
     InvalidStatus,
+    InvalidDonor,
+    MissingTriple,
+    Overflow,
+    NotInInventory,
+    NotPlaced,
+    Impossible,
+    Incomplete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
