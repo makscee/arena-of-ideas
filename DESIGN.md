@@ -1417,3 +1417,33 @@ Work through the remaining outputs, fusion choices, status ownership,
 repeat protection and readable symbols before testing a roster of roughly
 30–40 units. This sets the scope of the study. Individual units, balance
 and adoption in the live game remain open.
+
+### Constellation fusion · 2026-12-25
+
+**Maks’s decision for the study** ([games#175](https://github.com/makscee/games/issues/175)).
+Fusion combines two units into one constellation. Keep exactly one
+starting trigger. The player can switch between the two parents’ triggers
+while editing. Only the chosen trigger appears on the board. Confirmation
+discards the other one. At the next fusion the choice is between the
+surviving trigger and the new partner’s trigger.
+
+Allow full reconstruction. Players can take apart either parent’s
+branches and place ability circles one at a time. Show all unplaced
+abilities in the inventory below the board. Clearing a circle returns
+it to that inventory. Show a circle’s possible outputs on hover in the
+inventory and keep them visible while it is on the board. Finish requires
+one trigger and every ability from both units placed exactly once.
+
+**Worked example.** Start with After Strike → Expose ↑ Missile and
+Ally Hurt → Shield ↓ Heal. Choose Ally Hurt. Keep Shield and Heal,
+then place Expose on Shield’s → and Missile on Expose’s ↑. A block
+heals the bearer and exposes the attacker for the Missile. Clearing
+Missile leaves three abilities placed and one in inventory, so the
+player cannot finish yet. Replace it and confirm. Fusing this unit
+with an Ally Death unit now offers Ally Hurt or Ally Death.
+After Strike is gone.
+
+**Open for interaction tests.** What happens to a partial arrangement
+when switching triggers, how to return an entire branch and how to
+signal placements that leave no room for a remaining ability. The live
+Ability Chains build still uses its existing fusion rules.
