@@ -53,7 +53,11 @@ impl Stats {
         for (frame, beat) in r.frames.iter().zip(beats) {
             for e in beat.waves.iter().flatten() {
                 let d = &r.details[&e.id];
-                if e.consumed.iter().any(|c| applications.contains(&c.status)) {
+                // A dying caster can spend Curse on Death without taking damage.
+                // Count its actual Hit, never the consumption on Activate.
+                if d.kind != Kind::Activate
+                    && e.consumed.iter().any(|c| applications.contains(&c.status))
+                {
                     first.get_or_insert(frame.turn);
                 }
                 if e.source != owner {
@@ -251,15 +255,43 @@ mod tests {
                 entry("Henchman").unit(11),
                 entry("Digger").unit(12),
             ];
-            let result = fight([&team, &enemy], 286);
-            match result {
-                Err(combat::Error::LimitExceeded) if hero == "Bat" => {
-                    eprintln!("Bat reached the combat limit")
-                }
-                other => assert_eq!(other.unwrap(), fight([&team, &enemy], 286).unwrap()),
-            }
+            let result = fight([&team, &enemy], 286).unwrap();
+            assert_eq!(result, fight([&team, &enemy], 286).unwrap());
         }
     }
+
+    #[test]
+    fn repeat_summons_on_printed_bodies() {
+        let run = |hero: &str, allies: [&str; 2], enemy: [&str; 3], seed, fused| {
+            play(Setup {
+                hero: hero.into(),
+                allies: allies.map(String::from).to_vec(),
+                enemy: enemy.map(String::from).to_vec(),
+                front: false,
+                equal: false,
+                fused,
+                seed,
+            })
+            .unwrap()
+        };
+        let caster = run(
+            "Caster",
+            ["Bat", "Virus"],
+            ["Gardener", "Detective", "Henchman"],
+            296,
+            true,
+        );
+        assert!(caster["stats"]["casts"].as_u64().unwrap() > 0);
+        let mirror = run(
+            "Virus",
+            ["Pit", "Spore"],
+            ["Planter", "Wizard", "Virus"],
+            234,
+            false,
+        );
+        assert!(mirror["report"]["frames"].as_array().unwrap().len() < 94);
+    }
+
     #[test]
     fn one_attacker_two_recipients() {
         for fused in [false, true] {

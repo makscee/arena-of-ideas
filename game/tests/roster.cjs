@@ -20,6 +20,13 @@ async function check(browser,width){
   await page.waitForSelector('#duel:visible',{timeout:20000});
   assert.match(await read('about'),/Passer.*Hurt.*Missile 1/);
   await shot('opening');
+  for(const seed of ['-1','','1.5','4294967296']){
+    await page.fill('#seed',seed);
+    await page.locator('#seed').blur();
+    assert.match(await read('about'),/whole seed/);
+    assert.ok(await page.locator('#fight').isHidden());
+  }
+  await press('#reset');
   await press('#swap');
   await press('#combo');
   await press('#body');
@@ -36,14 +43,25 @@ async function check(browser,width){
   const all=[];
   for(let tier=1;tier<=4;tier++){
     await press('#sheet [data-tier="'+tier+'"]');
-    all.push(...await page.locator('#cards button').evaluateAll(bs=>bs.map(b=>b.dataset.hero)));
+    const names=await page.locator('#cards button').evaluateAll(bs=>bs.map(b=>b.dataset.hero));
+    all.push(...names);
+    for(const h of width===960?names:names.slice(0,1)){
+      await press('[data-hero="'+h+'"]');
+      await press('#end');
+      assert.match(await read('score'),new RegExp(h+' · [1-9].*first payoff [1-9]'));
+      await press('[data-tab="sheet"]');
+    }
   }
   assert.equal(new Set(all).size,32);
-  await press('[data-hero="Gardener"]');
-  await press('#end');
-  assert.match(await read('score'),/Gardener · [1-9]/);
+
   await press('[data-tab="results"]');
   await shot('results');
+  for(const slot of ['front','back']){
+    await press('[data-slot="'+slot+'"]');
+    assert.equal(await page.locator('[data-slot="'+slot+'"]').getAttribute('aria-pressed'),'true');
+    assert.equal(await page.locator('#numbers table').first().locator('tbody tr').count(),8);
+    assert.match(await read('numbers'),/0 unfinished trials/);
+  }
   await press('[data-peak]');
   await press('#end');
   assert.match(await read('score'),/ability damage/);
@@ -59,6 +77,7 @@ async function check(browser,width){
       await page.selectOption('#example',{index:i});
       await press('#end');
       console.log(i,await read('score'));
+      assert.match(await read('score'),/first payoff [1-9]/);
     }
   }
   await press('#reset');

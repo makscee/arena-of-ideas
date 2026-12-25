@@ -1,6 +1,8 @@
 //! Reproducible matchup and access report. JSON is embedded in the offline lab.
+#[path = "roster/contrasts.rs"]
+mod contrasts;
 use arena_core::{
-    chains::ChainEconomy,
+    constellation::run::{Action, Edit, Fight, Phase, Pool, Record, Run},
     constellation::{
         graph::{self, Fusion, Unit},
         roster::{lab::*, *},
@@ -18,13 +20,14 @@ fn field(tier: u8) -> Vec<&'static Entry> {
     POOL.iter().filter(|e| e.tier <= tier).collect()
 }
 
-fn matchups(tier: u8) -> Value {
+fn matchups(tier: u8, front: bool) -> Value {
     let mut regular = BTreeMap::new();
     let mut pairs = BTreeMap::new();
     let mut controls = BTreeMap::new();
     let mut limits = vec![];
     let mut witnesses = BTreeMap::new();
     let mut spikes = BTreeMap::new();
+    let mut demos = BTreeMap::new();
     let triggers: BTreeSet<_> = POOL.iter().map(|e| e.trigger).collect();
     for i in 0..N {
         let seed = SEED + i;
@@ -44,7 +47,7 @@ fn matchups(tier: u8) -> Value {
             [candidates.next().unwrap(), candidates.next().unwrap()]
         };
         let ally = partners(&["Digger", "Passer", "Wizard", "Planter"]);
-        let front = i % 2 == 0;
+
         let probe = |unit: Unit, partner: [&Entry; 2], stats: &mut Stats| {
             let mut line = [unit, partner[0].unit(2), partner[1].unit(3)];
             if !front {
@@ -58,9 +61,20 @@ fn matchups(tier: u8) -> Value {
             let partner = partners(&[e.hero]);
             let stats = regular.entry(e.hero).or_insert(Stats::default());
             let peak = stats.peak;
+            let useful = stats.useful;
             probe(e.unit(1), partner, stats).unwrap();
+            let setup = || {
+                json!({
+                    "hero":e.hero,"allies":partner.map(|p|p.hero),
+                    "enemy":enemy.iter().map(|u|&u.body.hero).collect::<Vec<_>>(),
+                    "seed":seed,"front":front,"fused":false,"equal":false
+                })
+            };
             if stats.peak > peak {
-                spikes.insert(e.hero,json!({"hero":e.hero,"allies":partner.map(|p|p.hero),"enemy":enemy.iter().map(|u|&u.body.hero).collect::<Vec<_>>(),"seed":seed,"front":front,"fused":false,"equal":false}));
+                spikes.insert(e.hero, setup());
+            }
+            if stats.useful > useful {
+                demos.entry(e.hero).or_insert_with(setup);
             }
         }
         for hero in ["Passer", "Wizard"] {
@@ -85,13 +99,7 @@ fn matchups(tier: u8) -> Value {
         let mut active = vec![];
         let mut inactive = vec![];
         for &key in &triggers {
-            let mut unit = entry("Planter").unit(1);
-            let nodes = &mut unit.graph.nodes;
-            nodes[0].key = key.into();
-            if key == "death" {
-                nodes[1].parent = Some((nodes[0].id, Direction::Down));
-            }
-            unit.validate().unwrap();
+            let unit = contrasts::control(key, 1);
             let stats = controls.entry(key).or_insert(Stats::default());
             let before = stats.casts;
             if let Err(err) = probe(unit, ally, stats) {
@@ -110,7 +118,7 @@ fn matchups(tier: u8) -> Value {
             }
         }
     }
-    json!({"tier":tier,"floor":FLOORS[usize::from(tier-1)],"units":regular,"missiles":pairs,"treant":controls,"witnesses":witnesses,"spikes":spikes,"limits":limits})
+    json!({"demos":demos,"units":regular,"missiles":pairs,"treant":controls,"witnesses":witnesses,"spikes":spikes,"limits":limits})
 }
 
 // Search all two-ability layouts, including reversed ability order and both parents.
@@ -142,106 +150,156 @@ fn fusion(a: &Unit, b: &Unit) -> Option<Unit> {
 
 #[derive(Default, serde::Serialize)]
 struct Floor {
+    reached: u32,
     triples: u32,
     fused: u32,
-    non_shield_wins: u32,
-    non_shield_draws: u32,
-    non_shield_fights: u32,
-    early_kept: u32,
+    wins: u32,
+    draws: u32,
+    replacements: u32,
+    keep_better: u32,
+    promote_better: u32,
 }
 
-// Advance shops independently of battle outcomes to keep every floor sample paired.
-// Buy copies first, then new heroes. Carry gold. No rerolls or freezes.
-fn shops() -> Vec<Floor> {
-    let economy = ChainEconomy {
-        tier_floors: FLOORS,
-        ..Default::default()
+// No look-ahead. Buy exact copies first, then new bodies. Keep the first
+// complete two-parent fusion, trying both roots. All costs come from the run.
+fn buy(run: &mut Run, avoid_shield: bool) {
+    loop {
+        let shop = run.shop();
+        let best = shop
+            .offers
+            .iter()
+            .enumerate()
+            .filter_map(|(i, offer)| {
+                if avoid_shield && offer.as_ref()?.unit.graph.nodes[1].key == "shield" {
+                    return None;
+                }
+                let p = shop.purchase(i)?;
+                (p.price <= shop.gold).then_some((p.price, i))
+            })
+            .min();
+        let Some((_, i)) = best else {
+            break;
+        };
+        run.apply(Action::Shop(Edit::Buy(i))).unwrap();
+    }
+}
+
+fn first_fusion(run: &mut Run) -> bool {
+    let line = &run.shop().team;
+    for left in 0..line.len() {
+        for right in left + 1..line.len() {
+            if let Some(unit) = fusion(&line[left], &line[right]) {
+                run.apply(Action::Shop(Edit::Fuse {
+                    left,
+                    right,
+                    graph: unit.graph,
+                }))
+                .unwrap();
+                return true;
+            }
+        }
+    }
+    false
+}
+
+// Replay the identical opponent and random stream with one real bench swap.
+// A counterfactual never changes the run. A draw, like a loss, costs a life.
+fn replacement(row: &mut Floor, run: &Run, pool: &Pool) {
+    let Some(slot) = run
+        .shop()
+        .active()
+        .iter()
+        .position(|u| entry(&u.body.hero).tier == 1)
+    else {
+        return;
     };
+    let Some(reserve) = run
+        .shop()
+        .reserve()
+        .iter()
+        .find(|u| entry(&u.body.hero).tier > 1)
+    else {
+        return;
+    };
+    let record = run.last().unwrap();
+    let mut teams = record.teams().clone();
+    teams[0][slot] = reserve.clone();
+    let replay = &record.report().replay;
+    let alternate = Record::play(
+        pool,
+        record.floor(),
+        Fight::Climb,
+        replay.id,
+        replay.seed,
+        teams,
+    )
+    .unwrap();
+    let kept = record.report().winner == Some(0);
+    let promoted = alternate.report().winner == Some(0);
+    row.replacements += 1;
+    row.keep_better += u32::from(kept && !promoted);
+    row.promote_better += u32::from(promoted && !kept);
+}
+
+fn shops(avoid_shield: bool) -> Vec<Floor> {
+    let pool = Pool::new(templates(), FLOORS).unwrap();
     let mut rows: Vec<Floor> = (0..7).map(|_| Floor::default()).collect();
     for seed in SEED..SEED + N {
-        let mut sides = [vec![], vec![]];
-        let mut gold = [economy.starting_gold; 2];
+        let mut run = Run::start(pool.clone(), seed, "en").unwrap();
         let mut fused = false;
-        for (i, row) in rows.iter_mut().enumerate() {
-            let floor = i as u32 + 1;
-            let unlocked = field(economy.unlocked_tier_max(floor));
-            for (side, line) in sides.iter_mut().enumerate() {
-                if floor > 1 {
-                    gold[side] += economy.income_for_floor(floor);
-                }
-                let mut rng = Rng::derive(seed + side as u64 * N, floor.into(), 0);
-                let mut offers: Vec<_> = (0..economy.offer_count_for_floor(floor))
-                    .map(|_| unlocked[rng.gen_range(unlocked.len())])
-                    .collect();
-                loop {
-                    let Some((index, buyer, price)) = offers
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(j, e)| {
-                            if side == 0 && e.ability == "shield" {
-                                return None;
-                            }
-                            let buyer = line.iter().position(|u: &Unit| u.donor(e.hero).is_some());
-                            let prices = if buyer.is_some() {
-                                economy.stack_prices
-                            } else {
-                                economy.prices
-                            };
-                            let price = prices[e.tier as usize - 1];
-                            (price <= gold[side]).then_some((j, buyer, price))
-                        })
-                        .min_by_key(|(_, _, p)| *p)
-                    else {
-                        break;
-                    };
-                    let e = offers.remove(index);
-                    gold[side] -= price;
-                    if let Some(k) = buyer {
-                        line[k].stack(e.hero).unwrap();
-                    } else {
-                        let u = e.unit((side * 100 + floor as usize * 10 + offers.len()) as u16);
-                        if line.len() < 5 {
-                            line.insert(0, u);
-                        } else {
-                            line.push(u);
-                        }
-                    }
-                }
-                if side == 0 {
-                    row.triples += u32::from(fused || line.iter().any(Unit::triple_ready));
-                }
-                if !line.iter().any(|u| u.donors.len() > 1) {
-                    'search: for a in 0..line.len() {
-                        for b in a + 1..line.len() {
-                            if let Some(u) = fusion(&line[a], &line[b]) {
-                                line[a] = u;
-                                line.remove(b);
-                                if side == 0 {
-                                    fused = true;
-                                }
-                                break 'search;
-                            }
-                        }
-                    }
-                }
+        for row in &mut rows {
+            if run.phase() == Phase::Over {
+                break;
             }
+            row.reached += 1;
+            buy(&mut run, avoid_shield);
+            row.triples += u32::from(fused || run.shop().team.iter().any(Unit::triple_ready));
+            fused = fused || first_fusion(&mut run);
             row.fused += u32::from(fused);
-            let lines = sides.each_ref().map(|l| &l[..l.len().min(5)]);
-            row.early_kept += u32::from(
-                lines[0]
-                    .iter()
-                    .any(|u| u.donors.iter().any(|d| entry(&d.hero).tier == 1)),
-            );
-            if lines.iter().any(|l| l.is_empty()) {
-                continue;
-            }
-            let result = fight(lines, seed).unwrap();
-            row.non_shield_fights += 1;
-            row.non_shield_wins += u32::from(result.winner == Some(0));
-            row.non_shield_draws += u32::from(result.winner.is_none());
+            run.apply(Action::Fight(Fight::Climb)).unwrap();
+            let winner = run.last().unwrap().report().winner;
+            row.wins += u32::from(winner == Some(0));
+            row.draws += u32::from(winner.is_none());
+            replacement(row, &run, &pool);
+            run.apply(Action::Settle).unwrap();
         }
     }
     rows
+}
+
+fn pair_audit() -> Value {
+    let mut blocked = vec![];
+    let mut duplicates = 0;
+    for (i, e) in POOL.iter().enumerate() {
+        let mut a = e.unit(1);
+        for _ in 0..2 {
+            a.stack(e.hero).unwrap();
+        }
+        for partner in &POOL[i + 1..] {
+            let b = partner.unit(2);
+            if e.ability == partner.ability {
+                assert!(matches!(
+                    Fusion::new(&a, &b),
+                    Err(graph::Error::DuplicateAbility)
+                ));
+                duplicates += 1;
+                continue;
+            }
+            let mut f = Fusion::new(&a, &b).unwrap();
+            for _ in 0..2 {
+                f.clear();
+                if f.completion() == graph::Completion::Impossible {
+                    blocked.push(json!([e.hero, partner.hero, f.body().hero]));
+                }
+                f.switch();
+            }
+            fusion(&a, &b)
+                .expect("at least one root must fit both abilities")
+                .validate()
+                .unwrap();
+        }
+    }
+    json!({"blocked":blocked,"duplicates":duplicates,"total":POOL.len()*(POOL.len()-1)/2})
 }
 
 fn main() {
@@ -253,9 +311,48 @@ fn main() {
             "target":graph::layout(&graph).unwrap()[1].incoming.unwrap().role.label()})
         })
         .collect();
-    let tiers: Vec<_> = (1..=4).map(matchups).collect();
+    let tiers: Vec<_> = (1..=4)
+        .map(|tier| {
+            json!({
+                "floor":FLOORS[tier as usize-1],"tier":tier,
+                "front":matchups(tier,true),"back":matchups(tier,false)
+            })
+        })
+        .collect();
     println!(
         "{}",
-        json!({"sheet":sheet,"tiers":tiers,"shops":shops(),"n":N,"seed":SEED})
+        json!({"sheet":sheet,"tiers":tiers,"shops":shops(true),"open":shops(false),
+    "contrasts":contrasts::contrasts(),"fusions":pair_audit(),"n":N,"seed":SEED})
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_hero_has_a_real_payoff_and_no_match_is_dropped() {
+        let mut demonstrated = BTreeSet::new();
+        for tier in 1..=4 {
+            for front in [true, false] {
+                let report = matchups(tier, front);
+                assert_eq!(report["limits"], json!([]));
+                for (hero, setup) in report["demos"].as_object().unwrap() {
+                    let result = play(serde_json::from_value(setup.clone()).unwrap()).unwrap();
+                    assert_eq!(result["stats"]["useful"], 1, "{hero}");
+                    demonstrated.insert(hero.clone());
+                }
+            }
+        }
+        assert_eq!(demonstrated.len(), POOL.len());
+    }
+
+    #[test]
+    fn fusion_and_late_choices_exist_even_without_shield() {
+        let audit = pair_audit();
+        assert_eq!(audit["total"], 496);
+        let rows = shops(true);
+        assert!(rows[1].fused > 0 && rows[2].fused > rows[1].fused);
+        assert!(rows[6].keep_better > 0 && rows[6].promote_better > 0);
+    }
 }

@@ -28,40 +28,40 @@ macro_rules! roster {
 
 pub const POOL: &[Entry] = roster! {
     1 "Passer"     2/4 "hurt"   Right "shot"    1;
-    1 "Spore"      2/2 "death"  Down  "summon"  2;
-    1 "Deceptor"   2/4 "strike" Right "betray"  1;
-    1 "Digger"     2/4 "hurt"   Right "expose"  1;
-    1 "Victim"     3/1 "death"  Down  "revive"  1;
-    1 "Rose"       2/4 "hurt"   Up    "thorn"   1;
-    1 "Trickster"  2/4 "strike" Right "swap"    1;
+    1 "Spore"      3/1 "death"  Down  "summon"  2;
+    1 "Deceptor"   1/5 "strike" Right "betray"  1;
+    1 "Digger"     3/3 "hurt"   Right "expose"  1;
+    1 "Victim"     2/1 "death"  Down  "revive"  1;
+    1 "Rose"       1/4 "hurt"   Up    "thorn"   1;
+    1 "Trickster"  1/6 "strike" Right "swap"    1;
     1 "Bat"        3/3 "falls"  Right "feast"   2;
-    1 "Cursed"     3/2 "death"  Right "bomb"    3;
+    1 "Cursed"     2/2 "death"  Right "bomb"    3;
     1 "Physician"  2/3 "hurt"   Up    "heal"    1;
 
     2 "Caster"     3/2 "falls"  Right "shot"    2;
     2 "Guardian"   2/4 "slain"  Right "shield"  2;
     2 "Planter"    2/4 "strike" Up    "summon"  1;
-    2 "Ritualist"  3/4 "strike" Up    "bone"    2;
-    2 "Syren"      2/4 "strike" Right "silence" 1;
-    2 "Redirector" 3/3 "move"   Up    "swap"    1;
+    2 "Ritualist"  2/3 "strike" Up    "bone"    2;
+    2 "Syren"      1/5 "strike" Right "silence" 1;
     2 "Injector"   2/4 "strike" Right "plague"  1;
-    2 "Morbid"     3/3 "falls"  Right "curse"   2;
+    2 "Morbid"     2/4 "falls"  Right "curse"   2;
+    2 "Gnat"       2/4 "blood"  Right "feast"   2;
 
     3 "Protector"  2/3 "wound"  Right "shield"  1;
     3 "Nurse"      2/3 "wound"  Right "heal"    1;
-    3 "Sexton"     2/3 "falls"  Down  "revive"  1;
-    3 "Henchman"   3/4 "arrive" Right "bomb"    4;
+    3 "Henchman"   3/3 "arrive" Right "bomb"    4;
     3 "Pit"        3/3 "join"   Right "bone"    2;
-    3 "Vixen"      2/5 "hurt"   Right "curse"   2;
-    3 "Hypnotist"  3/4 "arrive" Left  "silence" 2;
-    3 "Gnat"       2/4 "blood"  Right "feast"   2;
+    3 "Vixen"      1/5 "hurt"   Right "curse"   2;
+    3 "Hypnotist"  2/4 "arrive" Left  "silence" 2;
+    3 "Balista"    3/3 "shatter" Left "shot"    3;
+    3 "Gardener"   2/4 "recovery" Right "thorn" 3;
 
+    4 "Redirector" 2/5 "move"   Up    "swap"    1;
+    4 "Sexton"     1/2 "falls"  Down  "revive"  1;
     4 "Wizard"     1/2 "wound"  Left  "shot"    1;
     4 "Detective"  2/3 "wound"  Left  "expose"  1;
-    4 "Virus"      1/2 "wound"  Left  "plague"  1;
-    4 "Balista"    3/4 "shatter" Left "shot"    3;
-    4 "Gardener"   3/4 "recovery" Right "thorn" 3;
-    4 "Mesmerist"  3/4 "arrive" Left "betray"   2;
+    4 "Virus"      1/4 "hurt"   Right "plague"  1;
+    4 "Mesmerist"  3/3 "arrive" Left "betray"   2;
 };
 
 impl Entry {
