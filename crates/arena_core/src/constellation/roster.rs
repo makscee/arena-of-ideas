@@ -156,3 +156,4 @@ mod tests {
         assert!(houses["Medics"].contains("heal"));
     }
 }
+pub mod lab;

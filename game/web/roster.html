@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Arena of Ideas · Roster lab</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--dim:#a9bdd1;--gold:#ffda8b;--line:#304256;--ice:#83dfdd;--red:#ffa59a}
+body{margin:0;background:#080e18;color:#e5edf5;font:15px/1.5 system-ui,sans-serif}
+main{max-width:1050px;margin:auto;padding:clamp(10px,2vw,24px)}
+header,.row,nav{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+header{justify-content:space-between;margin-bottom:16px}
+h1,h2,h3,p{margin:0}
+h1{font:600 27px Georgia;color:var(--gold)}
+h2{font-size:19px}h3{font-size:16px}
+small,.tag,label{color:var(--dim);font-size:13px}
+.tag{text-transform:uppercase;letter-spacing:.13em;font-weight:650;font-size:11px}
+button,input,select{background:#152338;color:inherit;border:1px solid #405672;border-radius:7px;padding:8px 11px;font:inherit;min-height:42px;max-width:100%}
+button,select,summary{cursor:pointer}
+button:hover,select:hover{border-color:var(--ice)}
+button:disabled{opacity:.5;cursor:default}
+button[aria-pressed=true],.primary{background:var(--gold);color:#161825;border-color:transparent;font-weight:650}
+:focus-visible{outline:3px solid var(--ice);outline-offset:3px}
+nav{flex-wrap:nowrap}
+nav button{flex:1;white-space:nowrap;font-size:14px}
+section,.stack{display:grid;gap:12px}
+[hidden]{display:none!important}
+.panel,article{background:#0e1929;border:1px solid var(--line);border-radius:12px;padding:14px;min-width:0}
+.split,.cards,.sides,.fields{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+.split{grid-template-columns:minmax(0,2fr) minmax(0,3fr)}
+label{display:grid;gap:3px}
+select,input{font-size:16px;width:100%;color:#e5edf5}
+.fields{gap:7px}
+.sides{gap:8px}
+.unit{background:#15253a;border-radius:6px;border-left:3px solid var(--ice);padding:7px 9px;margin-top:6px;font-size:14px;overflow-wrap:anywhere}
+.enemy .unit{border-color:var(--red)}
+.focus{box-shadow:inset 0 0 0 1px var(--gold)}
+.unit strong{float:right;padding-left:4px}
+.unit small{display:block}
+b,.gold,summary{color:var(--gold)}
+em{color:var(--ice);font-style:normal}
+.danger{color:var(--red)}
+.log{border-top:1px solid var(--line);padding-top:9px;min-height:95px;overflow-wrap:anywhere}
+details{padding:6px 0}
+summary{padding:8px 0}
+table{width:100%;font-size:13px;white-space:nowrap;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td,th{text-align:right;border-bottom:1px solid var(--line);padding:8px}
+th:first-child,td:first-child{position:sticky;left:0;text-align:left;background:#101e31;color:var(--ice)}
+.scroll{overflow:auto}
+article{display:grid;gap:8px}
+article .row{justify-content:space-between}
+article p{font-size:14px}
+#progress{accent-color:var(--gold);padding:0;min-height:26px;margin:0}
+#beat{display:flex;justify-content:space-between;align-items:center}
+#result{color:var(--ice)}
+@media(max-width:700px){.split,.cards{grid-template-columns:minmax(0,1fr)}header{gap:12px}nav{width:100%}.panel,article{padding:10px}.unit{font-size:13px;padding:6px}button{padding:7px 9px;font-size:14px}#stage{order:-1}nav button{padding:6px}.row{gap:6px}}
+</style>
+<main>
+<header>
+<div><div class="tag">Arena of Ideas · Draft</div><h1>Roster lab</h1></div>
+<nav><button data-tab="duel">Matchup</button><button data-tab="sheet">Tier sheet</button><button data-tab="results">Results</button></nav>
+</header>
+<div id="loading" role="status">Preparing seed 177…</div>
+<section id="duel" hidden>
+<div class="row"><select id="example" aria-label="Worked example" style="flex:1"><option>Missile against the attacker</option><option>Heal and Recovery</option><option>Shield and Shatter</option><option>Treant and Bone Cannon</option><option>Treant repeat</option><option>Shield after a kill</option><option>Custom matchup</option></select><button id="reset">Reset</button></div>
+<div class="split">
+<div class="panel stack">
+<div class="row"><span class="tag">Test lineup</span><small>Front first</small></div>
+<div class="fields">
+<label>Focus<select id="hero"></select></label><label>Position<select id="position"><option>Front</option><option>Back</option></select></label>
+<label>Ally 1<select id="ally1"></select></label><label>Ally 2<select id="ally2"></select></label>
+<label>Opponent 1<select id="enemy1"></select></label><label>Opponent 2<select id="enemy2"></select></label>
+<label>Opponent 3<select id="enemy3"></select></label><label>Seed<input id="seed" type="number" min="0" max="4294967295" value="177"></label>
+</div>
+<small>Change any pick to replay immediately. All tiers are available for experiments. Reload or reset to clear.</small>
+<div id="read"></div>
+</div>
+<div id="stage" class="panel stack">
+<div id="switches" class="row"><button id="swap"></button><button id="body"></button><button id="combo"></button></div>
+<div id="about"></div>
+<div id="fight" class="stack">
+<div class="sides"><div><div class="tag">Your line</div><div id="team"></div></div><div class="enemy"><div class="tag">Opponent</div><div id="foes"></div></div></div>
+<div id="beat"><b id="turn"></b><small id="count"></small></div>
+<input type="range" id="progress" min="0" value="0" aria-label="Battle beat">
+<div class="row"><button id="play" class="primary">Play</button><button id="back">Back</button><button id="step">Step</button><button id="end">End</button><span id="result"></span></div>
+<div class="log" id="events" aria-live="polite"></div>
+<div id="score"></div>
+</div>
+</div>
+</div>
+</section>
+<section id="sheet" hidden>
+<div class="panel stack"><h2>32 candidates · 10 Houses</h2>
+<p>Keep floors 1, 3, 5 and 7. Start with ten choices for exact copies. Add Shield after the opening, then repeating support and specialist counters. Keep triggers shared for this test.</p>
+<small>Every adaptation is provisional. Changes of House or signature effect are marked for a decision. A hero keeps its 2024 name and portrait key.</small></div>
+<div class="row tiers"></div><div class="cards" id="cards"></div>
+</section>
+<section id="results" hidden>
+<div class="row tiers"></div>
+<div id="numbers" class="stack"></div>
+</section>
+</main>
+<script type="module">
+const data=ROSTER_DATA;
+const $=id=>document.getElementById(id);
+const labels={strike:'After Strike',hurt:'Hurt',wound:'Ally Hurt',death:'Death',falls:'Ally Death',slain:'Enemy Death',join:'Ally Summoned',arrive:'Enemy Summoned',blood:'Bloodletting',shatter:'Shatter',recovery:'Recovery',move:'Displaced',shot:'Missile',summon:'Treant',bone:'Bone Cannon',thorn:'Thorns'};
+const label=k=>labels[k]||k[0].toUpperCase()+k.slice(1);
+const arrow={Up:'↑',Down:'↓',Left:'←',Right:'→'};
+const book=Object.fromEntries(data.sheet.map(r=>[r.entry.hero,r]));
+const heroes=Object.keys(book);
+const scenario='REVIEW_START';
+let tier=Number(scenario.at(-1)),fight,beat=0,timer,mod;
+let equal=true,fused=false;
+const scenarios=[
+ ['Passer',['Rose'],['Physician','Spore'],false,true,false],
+ ['Gardener',['Physician','Nurse'],['Vixen','Bat'],false,false,false],
+ ['Balista',['Physician','Protector'],['Vixen','Passer'],false,false,false],
+ ['Pit',['Spore','Planter'],['Bat','Cursed','Trickster'],false,false,false],
+ ['Caster',['Victim'],['Digger','Bat','Spore'],false,false,true],
+ ['Guardian',['Digger'],['Cursed','Rose'],false,false,false]
+];
+const selects=['hero','ally1','ally2','enemy1','enemy2','enemy3'];
+function stop(){clearInterval(timer);timer=null;$('play').textContent='Play'}
+function tab(name){
+ stop();
+ for(const s of document.querySelectorAll('section'))s.hidden=s.id!==name;
+ for(const b of document.querySelectorAll('nav button'))b.setAttribute('aria-pressed',b.dataset.tab===name);
+ window.scrollTo(0,0);
+}
+function load({hero,allies,enemy,front,equal:eq,fused:fu,seed},index=6){
+ $('example').selectedIndex=index;
+ const names=[hero,allies[0],allies[1],...enemy];
+ selects.forEach((id,i)=>$(id).value=names[i]||'');
+ $('seed').value=seed;
+ $('position').selectedIndex=front?0:1;
+ equal=eq;fused=fu;tab('duel');run();
+}
+function preset(i){
+ if(!scenarios[i])return;
+ const [hero,allies,enemy,front,equal,fused]=scenarios[i];
+ load({hero,allies,enemy,front,equal,fused,seed:177},i);
+}
+const signed=n=>n>0?'+'+n:String(n);
+function show(index){
+ beat=index;
+ const {report,lines,stats}=fight;
+ const {replay,frames,details}=report;
+ const b=replay.beats[index-1],frame=frames[index-1];
+ const units=Object.fromEntries(lines.flat().map(u=>[u.graph.owner,u]));
+ const names=Object.fromEntries(Object.entries(units).map(([id,u])=>[id,u.body.hero]));
+ for(const prior of replay.beats.slice(0,index))for(const e of prior.waves.flat()){
+   const kind=details[e.id].kind;
+   if(['Treant','Skeleton'].includes(kind))names[e.target]=kind+' '+e.target;
+ }
+ const hp=b?Object.fromEntries(b.hp):{};
+ const node=(source,id)=>units[source]?.graph.nodes.find(n=>n.id===id);
+ const formations=frame?.lines||lines.map(line=>line.map(u=>u.graph.owner));
+ formations.forEach((line,i)=>{
+   $(i?'foes':'team').innerHTML=line.map(id=>{
+     const u=units[id],health=hp[id]??u?.body.health;
+     const marks=(b?.statuses||[]).filter(s=>s.bearer===id).map(s=>`<small>${label(node(s.source,s.root).key)} ${s.charges} · ${names[s.source]}</small>`).join('');
+     const changes=(b?.waves.flat()||[]).filter(e=>e.target===id&&e.hp_delta).map(e=>signed(e.hp_delta)).join(' ');
+     return `<div class="unit ${id===1?'focus':''}"><strong>${u?.body.power??1}/${health}</strong>${names[id]}<small>${u?label(u.graph.nodes[0].key):'Summon'} <b>${changes}</b></small>${marks}</div>`;
+   }).join('')||'<small>Empty</small>';
+ });
+ const last=index===replay.beats.length;
+ $('count').textContent=`Beat ${index} / ${replay.beats.length}`;
+ $('turn').textContent=b?`Turn ${frame.turn} · ${label(b.key)}`:'Opening formation';
+ $('progress').value=index;
+ $('back').disabled=!index;$('step').disabled=$('end').disabled=last;
+ $('result').textContent=last?(report.winner===null?'Draw':report.winner===0?'Win':'Loss'):'';
+ $('events').innerHTML=b?b.waves.flat().map(e=>{
+   const d=details[e.id],part=node(e.source,e.node);
+   const from=d.actor&&d.actor!==e.source?' via '+names[d.actor]:'';
+   const spent=(e.consumed||[]).map(c=>` · spent ${c.charges} #${c.status}${c.absorbed?' · blocked '+c.absorbed:''}`).join('');
+   return `<div><em>${names[e.source]}</em> ${part?label(part.key)+' · ':''}${d.kind}${from} → ${names[e.target]} <b>${e.hp_delta?signed(e.hp_delta):''}</b>${spent}</div>`;
+ }).join(''):'Step through the first clash. A wound must cost HP. Hurt requires survival. Ally Hurt can answer a lethal wound to a teammate.';
+ $('score').innerHTML=last?`<b>${names[1]}</b> · ${stats.casts} casts · ${stats.misses} missed · ${stats.stopped} stopped · first payoff ${stats.first_sum||'—'} · ${stats.damage} ability damage`:'';
+ if(last){stop();$('play').textContent='Replay'}
+}
+function run(){
+ stop();
+ const [hero,a,b,c,d,e]=selects.map(id=>$(id).value);
+ const missile=['Passer','Wizard'].includes(hero);
+ $('swap').hidden=$('body').hidden=!missile;
+ $('combo').hidden=!missile&&hero!=='Caster';
+ $('switches').hidden=$('combo').hidden;
+ $('swap').textContent=hero==='Passer'?'Try Ally Hurt':'Try Hurt';
+ $('body').textContent=equal?'Use printed stats':'Match at 2/4';
+ $('combo').textContent=fused?'Unfuse':missile?'Fuse Digger':'Fuse Planter';
+ $('read').textContent=book[hero].text;
+ const request={hero,allies:[a,b].filter(Boolean),enemy:[c,d,e].filter(Boolean),front:!$('position').selectedIndex,seed:Number($('seed').value),equal:equal&&missile,fused:fused&&!$('combo').hidden};
+ fight=JSON.parse(mod.roster_fight(JSON.stringify(request)));
+ $('fight').hidden=!!fight.error;
+ if(fight.error){$('about').textContent=fight.error==='LimitExceeded'?'Combat reached its limit. No result. Change the lineup.':fight.error;return;}
+ const u=fight.lines[0].find(u=>u.graph.owner===1);
+ $('read').textContent=fight.description;
+ const recipe=u.graph.nodes.map((n,i)=>i?arrow[n.parent[1]]+' '+label(n.key)+' '+n.amount:label(n.key)).join(' ');
+ $('about').innerHTML=`<h2>${hero} · ${recipe}</h2><small>${request.equal?'Controlled 2/4 body':'Printed body'}${request.fused?' · '+(missile?'Digger ×3':'Caster ×3')+' · 10g before rerolls':''} · Seed ${request.seed}</small>`;
+ $('progress').max=fight.report.replay.beats.length;show(0);
+}
+
+const conflict=new Set(['Trickster','Victim','Cursed','Ritualist','Syren','Redirector','Sexton','Henchman','Pit','Vixen','Hypnotist','Balista']);
+function table(headers,rows){
+ return `<div class="scroll" tabindex="0"><table><thead><tr>${headers.map(h=>'<th>'+h+'</th>').join('')}</tr></thead><tbody>${rows.map(row=>'<tr>'+row.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`;
+}
+const statsTable=rows=>table(['Focus','Wins','Draws','Alive','Casts','No cast','Stopped','Miss','Target %','Payoff','First turn','Repeat','Damage','Peak'],Object.entries(rows).map(([k,s])=>[label(k),s.wins,s.draws,s.alive,s.casts,s.silent,s.stopped,s.misses,s.casts?Math.round(100*(1-s.misses/s.casts)):'—',s.useful,s.useful?(s.first_sum/s.useful).toFixed(2):'—',s.repeats,s.damage,s.peak]));
+function render(){
+ const t=data.tiers[tier-1];
+ for(const row of document.querySelectorAll('.tiers')){
+   row.innerHTML=data.tiers.map(x=>`<button aria-pressed="${x.tier===tier}" data-tier="${x.tier}">T${x.tier} · F${x.floor}</button>`).join('');
+ }
+ $('cards').innerHTML=data.sheet.filter(r=>r.entry.tier===tier).map(({entry:e,notes:n,house,original,text,target})=>{
+   const flag=original!==house||conflict.has(e.hero);
+   return `<article><div class="row"><span class="tag">${house}</span><small>${flag?'<span class="danger">Identity decision</span>':'Adaptation'}</small></div>
+    <div class="row"><h2>${e.hero} · ${e.power}/${e.health}</h2><button data-hero="${e.hero}">Try</button></div>
+    <div><em>${label(e.trigger)} ${arrow[e.direction]} ${label(e.ability)} ${e.strength}</em> · ${target}</div>
+    <p>${text}</p><p><b>2024 · ${original}</b> ${n[0]}. ${n[1]}</p>
+    <p><b>Job</b> ${n[2]}. <b>Fuse</b> ${n[3]}.</p>
+    <p><b>Counter</b> ${n[4]}. <b>Tier ${tier}</b> · ${n[5]}.</p></article>`;
+ }).join('');
+ const peaks=Object.entries(t.units).filter(([k,s])=>s.peak).sort((a,b)=>b[1].peak-a[1].peak).slice(0,4);
+ const missing=Object.keys(t.treant).flatMap(a=>Object.keys(t.treant).filter(b=>a!==b&&!t.witnesses[a+'>'+b]).map(b=>label(a)+' without '+label(b)));
+ $('numbers').innerHTML=`<div class="panel stack">
+ <h2>Floor ${t.floor} · ${Object.keys(t.units).length} unlocked</h2>
+ <p>${data.n} matched 3v3 trials per row. Seeds ${data.seed}–${data.seed+data.n-1}. Focus alternates front and back. Opponents and teammates come from the unlocked pool. Controlled probes can borrow later triggers.</p>
+ <div class="row">${peaks.map(([hero,s])=>`<button data-peak="${hero}">${hero} · ${s.peak} damage</button>`).join('')}</div>
+ <small>Replay a peak ability damage result above. Damage uses ordered hit amounts after absorption, including overkill. Excludes strikes. Check teammates and deaths before judging a unit.</small>
+ <h3>Same attacker · Missile 1</h3>
+ <p>Passer needs a surviving wound. Wizard can fire on each injured teammate, including a lethal hit. The combo spends a Digger triple for Expose 3 ↑ Missile 1. Printed stats include Wizard’s fragile body.</p>
+ ${statsTable(t.missiles)}
+ <details open><summary>How to read the counts</summary>
+ <p>Casts count roots. No cast, payoff, survival and repeat count fights. Stopped counts Silence. Miss counts casts with no immediate effect event. Target % is the share that reached a target. A grant can reach its target without paying off.</p>
+ <p>First turn averages the first actual effect over fights with payoff. A status needs consumption or a downstream effect. Damage follows the source even after death. Repeat means two or more casts.</p></details></div>
+ <div class="panel stack"><h3>All unlocked units · printed bodies</h3>${statsTable(t.units)}</div>
+ <div class="panel stack"><h3>Same self target · Treant 1</h3>
+ <p>Controlled 2/4 bodies. Death uses fallen self. Watch for Ally Hurt, Ally Death and Displaced feeding on fresh blockers. Shatter needs another ally’s Shield to break. Recovery needs Heal.</p>
+ ${statsTable(t.treant)}
+ <p>${t.limits.length} unfinished trials excluded. ${t.limits.map(l=>label(l.trigger)+' '+l.seed).join(', ')}</p>
+ <details><summary>${missing.length} missing directions out of 132</summary>${missing.join(' · ')}<p>These are gaps in this sample. A witness requires one trigger to activate and the other to stay silent in the same setup.</p></details></div>
+ <div class="panel stack"><h3>Shop access · first seven floors</h3>
+ <p>Left skips Shield. Both sides buy copies first, then new bodies, and take their first legal fusion. No freezes or rerolls. Carry gold and advance regardless of outcome. This tests access across the same shops even after losses.</p>
+ ${table(['Floor','Triple by','Fused by','T1 fielded','Battles','Wins','Draws'],data.shops.map((s,i)=>[i+1,s.triples,s.fused,s.early_kept,s.non_shield_fights,s.non_shield_wins,s.non_shield_draws]))}
+ <small>${data.n} paired shopping paths. T1 fielded includes retained donors. 4g opening, 3g buy, 2g stack. First fusion costs at least 10g.</small></div>`;
+}
+document.addEventListener('click',event=>{
+ const d=event.target.dataset;
+ if(d.tab)tab(d.tab);
+ if(d.tier){tier=Number(d.tier);render()}
+ if(d.peak)load(data.tiers[tier-1].spikes[d.peak]);
+ if(d.hero){
+   const h=d.hero;
+   const supports={Gardener:['Physician','Nurse'],Balista:['Deceptor','Protector'],Pit:['Spore','Planter'],Gnat:['Passer','Caster'],Redirector:['Bat','Spore']};
+   load({hero:h,allies:supports[h]||['Rose','Spore','Passer'].filter(a=>a!==h).slice(0,2),enemy:['Planter','Physician','Bat'],front:['hurt','death','strike'].includes(book[h].entry.trigger),equal:false,fused:false,seed:177});
+ }
+});
+for(const id of selects){
+ $(id).innerHTML=(['hero','enemy1'].includes(id)?'':'<option value="">None</option>')+heroes.map(h=>`<option value="${h}">${h} · T${book[h].entry.tier}</option>`).join('');
+}
+for(const id of [...selects,'seed','position'])$(id).onchange=()=>{
+ $('example').selectedIndex=6;
+ if(id==='hero'){equal=false;fused=false}
+ run();
+};
+$('example').onchange=e=>preset(e.target.selectedIndex);
+$('reset').onclick=()=>preset(0);
+$('swap').onclick=()=>{$('hero').value=$('hero').value==='Passer'?'Wizard':'Passer';run()};
+$('body').onclick=()=>{equal=!equal;run()};
+$('combo').onclick=()=>{fused=!fused;run()};
+$('step').onclick=()=>{stop();show(beat+1)};
+$('back').onclick=()=>{stop();show(beat-1)};
+$('end').onclick=()=>{stop();show(Number($('progress').max))};
+$('progress').oninput=e=>{stop();show(Number(e.target.value))};
+$('play').onclick=()=>{
+ if(timer)return stop();
+ if(beat===Number($('progress').max))show(0);
+ $('play').textContent='Pause';
+ timer=setInterval(()=>show(beat+1),2900);
+};
+globalThis.arenaReviewScenario=()=>scenario;
+globalThis.arenaReviewLoad=()=>'';
+try{
+ mod=await import('data:text/javascript;base64,BINDGEN_JS');
+ const bytes=Uint8Array.from(atob('GZIP_WASM'),c=>c.charCodeAt(0));
+ const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+ await mod.default({module_or_path:await new Response(stream).arrayBuffer()});
+ render();preset(0);$('loading').hidden=true;
+}catch(e){$('loading').textContent='Could not load the roster. Reload to try again.';console.error(e)}
+</script>
+</html>

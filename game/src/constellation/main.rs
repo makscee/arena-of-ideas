@@ -53,6 +53,9 @@ fn main() {
     let (scenario, save) = (arenaReviewScenario(), arenaReviewLoad());
     #[cfg(not(target_arch = "wasm32"))]
     let (scenario, save) = (std::env::args().nth(1).unwrap_or_default(), String::new());
+    if scenario.starts_with("roster-") {
+        return;
+    }
     App::new()
         .insert_resource(Session::new(&scenario, &save))
         .add_plugins((
@@ -105,4 +108,14 @@ fn draw(mut contexts: EguiContexts, mut session: ResMut<Session>, time: Res<Time
         arenaReviewFrame(&frame.to_string(), &s.run.save(&s.f));
     }
     Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn roster_fight(input: &str) -> String {
+    serde_json::from_str(input)
+        .map_err(|e| e.to_string())
+        .and_then(roster::lab::play)
+        .unwrap_or_else(|error| serde_json::json!({"error":error}))
+        .to_string()
 }
