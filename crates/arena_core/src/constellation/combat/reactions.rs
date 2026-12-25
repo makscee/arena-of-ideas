@@ -159,7 +159,7 @@ impl Arena {
             // that made this particular body available to hit.
             if let Some(origin) = self.body_origins.get(&target) {
                 for link in links.iter_mut() {
-                    link.path.extend(origin);
+                    link.path.extend(&origin.path);
                 }
             }
             self.observe_wounds(target, links);

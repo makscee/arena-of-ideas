@@ -200,6 +200,8 @@ struct Wave {
     next: Vec<Work>,
     // Damage and healing are combined before clamping or testing survival.
     delta: BTreeMap<Id, i64>,
+    // Same-wave damage cannot open up more room for healing.
+    missing_hp: BTreeMap<Id, u16>,
     // Only these queued outputs require HP loss. Contact is unconditional.
     loss_required: BTreeMap<usize, EventId>,
     wounds: BTreeMap<Id, Vec<Link>>,
@@ -207,6 +209,13 @@ struct Wave {
     replacements: BTreeSet<Id>,
     // One move event per changed slot, comparing the two formations.
     movement: [Vec<Link>; 2],
+}
+
+#[derive(Default)]
+struct BodyOrigin {
+    path: Path,
+    // Each new life can receive a follow-up fatigue hit once.
+    arrival: Option<EventId>,
 }
 
 struct Arena {
@@ -221,7 +230,7 @@ struct Arena {
     fallen: BTreeMap<Id, Link>,
     // A blast and its victim can come from different branches of one
     // resolution. Keep both origins per instance, never per caster.
-    body_origins: BTreeMap<Id, Path>,
+    body_origins: BTreeMap<Id, BodyOrigin>,
     bombs: BTreeMap<StatusId, Path>,
 }
 
@@ -407,11 +416,36 @@ impl Arena {
         // strike or fatigue starts fresh. Plague supplies its own tick link.
         self.body_origins.clear();
         self.bombs.clear();
+        let fatigue = match work.first().map(|w| &w.action) {
+            Some(Action::Hit(Kind::Fatigue, None, damage)) => Some(*damage),
+            _ => None,
+        };
         for _ in 0..MAX_WAVES {
-            if work.is_empty() {
-                if self.fallen.is_empty() {
+            if work.is_empty() && self.fallen.is_empty() {
+                // All reactions, including gap closure, have settled. A return
+                // replaces any earlier pending arrival of that same body.
+                if let Some(damage) = fatigue {
+                    for (&target, origin) in &mut self.body_origins {
+                        if let Some(event) = origin.arrival.take()
+                            && self.field.alive(target)
+                        {
+                            work.push(Work {
+                                link: Link {
+                                    path: origin.path.clone(),
+                                    ..Link::new(target).after(event)
+                                },
+                                target,
+                                action: Action::Hit(Kind::Fatigue, None, damage),
+                            });
+                        }
+                    }
+                    phase = "fatigue";
+                }
+                if work.is_empty() {
                     return Ok(());
                 }
+            }
+            if work.is_empty() {
                 self.close_gaps();
                 phase = "close";
             } else {
