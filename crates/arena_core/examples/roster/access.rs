@@ -2,9 +2,10 @@
 //! need not reproduce the allies or the positioning in a synthetic matchup.
 use super::*;
 
-fn pursuit(mut run: Run, build: Build) -> Option<u32> {
+fn pursuit(mut run: Run, build: Build) -> (Option<u32>, u32) {
     let tier = entry(build.triple).tier.max(entry(build.single).tier);
     let unlock = FLOORS[usize::from(tier - 1)];
+    let mut made = None;
     while run.phase() == Phase::Shop && run.shop().floor <= 7 {
         let shop = run.shop();
         let find = |name| shop.team.iter().position(|u| u.body.hero == name);
@@ -15,7 +16,8 @@ fn pursuit(mut run: Run, build: Build) -> Option<u32> {
             let graph = build.assemble(&shop.team[left], &shop.team[right]).graph;
             run.apply(Action::Shop(Edit::Fuse { left, right, graph }))
                 .unwrap();
-            return Some(run.shop().floor);
+            made = Some(run.shop().floor);
+            break;
         }
         let extras =
             shop.team.len() - usize::from(triple.is_some()) - usize::from(single.is_some());
@@ -45,12 +47,21 @@ fn pursuit(mut run: Run, build: Build) -> Option<u32> {
             run.apply(Action::Shop(Edit::Buy(slot))).unwrap();
         } else if shop.floor >= unlock && shop.gold >= 4 && shop.can_reroll() {
             run.apply(Action::Shop(Edit::Reroll)).unwrap();
+        } else if shop.floor == 7 {
+            break;
         } else {
             run.apply(Action::Fight(Fight::Climb)).unwrap();
             run.apply(Action::Settle).unwrap();
         }
     }
-    None
+    // Keep playing after success to count actual arrivals, even for
+    // recipes made early. No more targeted rerolls or fusions.
+    while run.phase() == Phase::Shop && run.shop().floor < 7 {
+        buy(&mut run, false);
+        run.apply(Action::Fight(Fight::Climb)).unwrap();
+        run.apply(Action::Settle).unwrap();
+    }
+    (made, run.shop().floor)
 }
 
 pub(super) fn report() -> Vec<Value> {
@@ -63,9 +74,14 @@ pub(super) fn report() -> Vec<Value> {
         let mut counts = [0; 2];
         let mut first = [None; 2];
         let mut at_unlock = [0; 2];
+        let mut reached = [[0; 3]; 2];
         for &(seed, ref run) in &starts {
             for (i, build) in [focus, response].into_iter().enumerate() {
-                if let Some(floor) = pursuit(run.clone(), build) {
+                let (made, last) = pursuit(run.clone(), build);
+                for (n, floor) in reached[i].iter_mut().zip([3, 5, 7]) {
+                    *n += u32::from(last >= floor);
+                }
+                if let Some(floor) = made {
                     counts[i] += 1;
                     let tier = entry(build.triple).tier.max(entry(build.single).tier);
                     at_unlock[i] += u32::from(floor == FLOORS[usize::from(tier - 1)]);
@@ -73,7 +89,9 @@ pub(super) fn report() -> Vec<Value> {
                 }
             }
         }
-        rows.push(json!({"counts":counts, "first":first, "at_unlock":at_unlock}));
+        rows.push(
+            json!({"counts":counts, "first":first, "at_unlock":at_unlock, "reached":reached}),
+        );
     }
     rows
 }

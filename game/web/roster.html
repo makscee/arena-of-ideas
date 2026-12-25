@@ -48,6 +48,7 @@ td,th{text-align:right;border-bottom:1px solid var(--line);padding:8px}
 th:first-child,td:first-child{position:sticky;left:0;text-align:left;background:#101e31;color:var(--ice)}
 .scroll{overflow:auto}
 .recipe{width:clamp(110px,35vw,230px);white-space:normal;text-align:left;line-height:1.45}
+.pair{width:clamp(98px,31vw,170px);white-space:normal;text-align:left}
 article{display:grid;gap:8px}
 article .row{justify-content:space-between}
 article p{font-size:14px}
@@ -242,8 +243,9 @@ function recipe(r){
 }
 function availability(r,i){
  const first=r.first[i];
- return r.at_unlock[i]+' / '+r.counts[i]+(first?'<br><small>F'+first[0]+' · seed '+first[1]+'</small>':'');
+ return r.at_unlock[i]+' / '+r.counts[i]+'<br><small>Reached '+r.reached[i].join(' · ')+'</small>'+(first?'<br><small>F'+first[0]+' · seed '+first[1]+'</small>':'');
 }
+const pairName=r=>`<div class="pair">${r.triple} ×3 + ${r.single}</div>`;
 const outcomes=s=>[s.wins,s.fights-s.wins-s.draws,s.draws].join('/');
 function render(){
  const floor=data.tiers[tier-1], t=floor[slot];
@@ -283,7 +285,7 @@ function render(){
  ${table(['Focus','Partner','Payoff','With partner','Wins','Body wins','Ability only','Body only'],Object.entries(t.partners).map(([hero,[friend,s,b]])=>[hero,friend,t.units[hero].useful,s.useful,s.wins,b.wins,b.ability_only,b.body_only]))}</div>
  <div class="panel stack"><h3>Floor 7 · Redirector and Sexton</h3>
  <p>Keep Ritualist first. Swap the other two heroes and replay the same 128 fights with Redirector’s ability removed. Read wins, losses and draws from Ritualist’s side.</p>
- ${table(['Front to back','With Redirector','Body only'],data.orders.map(r=>[r.order.join(' · '),...r.totals.map(outcomes)]))}</div>
+ ${table(['Front to back','With Redirector','Body only'],data.orders.map(r=>['<div class="recipe">'+r.order.join(' · ')+'</div>',...r.totals.map(outcomes)]))}</div>
  <div class="panel stack"><h3>Same self target · Treant 1</h3>
  <p>Controlled 2/4 bodies. Death uses fallen self. Watch for Ally Hurt, Ally Death and Displaced feeding on fresh blockers. Shatter needs another ally’s Shield to break. Recovery needs Heal.</p>
  ${statsTable(t.treant)}
@@ -301,11 +303,11 @@ function render(){
  <small>Each response also costs 10g. Its partners come from the same shuffle, skipping its donors. The sample shows one answer to each layout. Back-row Shield can beat the burst that defeats a front-row healer.</small>
  <h3>Bone Cannon ×3 · early wins</h3>
  <p>Each row gives wins out of 128 against unfused teams. By turn 2 counts early 3v3 wins. Host alone keeps the same 3v3 allies and slot, replacing the fusion with the printed host. Compare the equal-cost responses above.</p>
- ${table(['Triple + donor','3v3 wins','By turn 2','5v5 wins','Host alone'],data.outliers.filter(r=>['Ritualist','Pit'].includes(r.focus.triple)).map(r=>[r.focus.triple+' ×3 + '+r.focus.single,r.totals[0].wins,r.quick,r.five,r.host_wins]))}
+ ${table(['Triple + donor','3v3 wins','By turn 2','5v5 wins','Host alone'],data.outliers.filter(r=>['Ritualist','Pit'].includes(r.focus.triple)).map(r=>[pairName(r.focus),r.totals[0].wins,r.quick,r.five,r.host_wins]))}
  <h3>Can you buy the pair?</h3>
- <p>For each recipe, try 128 separate climbs. Cells count runs that made the fusion on its unlock floor / by floor 7. The example below each count gives the earliest purchase. Donors can unlock before the team can afford them.</p>
- ${table(['Focus','Focus buys','Response','Reply buys'],data.outliers.map((r,i)=>[r.focus.triple+' ×3 + '+r.focus.single,availability(data.access[i],0),r.response.triple+' ×3 + '+r.response.single,availability(data.access[i],1)]))}
- <small>Buy the triple first when offered, then the single. Recruit up to three other bodies. Once both donors unlock, reroll with at least 4g left. Each climb targets one recipe. The allies and enemies can differ from the matchups above.</small>
+ <p>For each recipe, try 128 separate climbs. Each cell shows buys on the recipe’s unlock floor / by floor 7, both out of 128 starts. Reached shows arrivals at floors 3 · 5 · 7 out of the same 128. The example gives the earliest purchase. Donors can unlock before the team can afford them.</p>
+ ${table(['Focus','Focus buys','Response','Reply buys'],data.outliers.map((r,i)=>[pairName(r.focus),availability(data.access[i],0),pairName(r.response),availability(data.access[i],1)]))}
+ <small>Buy the triple first when offered, then the single. Recruit up to three other bodies. Once both donors unlock, reroll with at least 4g left if there is no qualifying buy. After fusion, buy copies first, then new bodies, with no more rerolls or fusions. A purchase still counts if the run ends early. The allies and enemies can differ from the matchups above.</small>
  <h3>Reserve Shield · other responses</h3>
  <p>These 10g responses use no Shield or Treant in the fusion. The numbers are still wins, losses and draws for the Shield team. Compare the original seeds with 128 new ones.</p>
  ${table(['Shield host','Response','177–304','5000–5127'],data.outliers.filter(r=>r.alternate).map(r=>[r.focus.host,recipe(r.alternate.build),...r.alternate.samples.map(outcomes)]))}

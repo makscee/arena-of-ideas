@@ -89,10 +89,19 @@ async function check(browser,width){
     }
     const access=page.locator('#numbers table').filter({hasText:'Focus buys'});
     assert.equal(await access.locator('tbody tr').count(),13);
+    assert.ok(await access.evaluate(t=>t.rows[1].cells[0].offsetWidth+t.rows[1].cells[1].offsetWidth<=t.parentElement.clientWidth));
     for(const text of await access.locator('td:nth-child(even)').allInnerTexts()){
       const [,early,total]=text.match(/^(\d+) \/ (\d+)/);
       assert.ok(+early<=+total && +total<=128);
+      const [,three,five,seven]=text.match(/Reached (\d+) · (\d+) · (\d+)/);
+      assert.ok(+three===128 && +three>=+five && +five>=+seven);
       if(+total)assert.match(text,/F[2-7] · seed \d+/);
+    }
+    if(slot==='back'){
+      await access.evaluate(t=>t.scrollIntoView({block:'start'}));
+      await shot('access');
+      await bone.evaluate(t=>t.scrollIntoView({block:'start'}));
+      await shot('bone');
     }
     const orders=page.locator('#numbers table').filter({hasText:'With Redirector'});
     assert.equal(await orders.locator('tbody tr').count(),2);
