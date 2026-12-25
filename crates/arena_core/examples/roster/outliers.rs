@@ -58,7 +58,14 @@ impl Build {
             a.stack(self.triple).unwrap();
         }
         let b = entry(self.single).unit(slot + 30);
-        let mut f = Fusion::new(&a, &b).unwrap();
+        let mut u = self.assemble(&a, &b);
+        u.graph.owner = SourceId(slot.into());
+        u.validate().unwrap();
+        u
+    }
+
+    fn assemble(self, a: &Unit, b: &Unit) -> Unit {
+        let mut f = Fusion::new(a, b).unwrap();
         if matches!(self.host, Single) {
             f.switch();
         }
@@ -74,10 +81,7 @@ impl Build {
             Fork(d) => (root, d),
         };
         f.place(ids[1], parent, direction).unwrap();
-        let mut u = f.confirm().unwrap();
-        u.graph.owner = SourceId(slot.into());
-        u.validate().unwrap();
-        u
+        f.confirm().unwrap()
     }
 
     fn team(self, unit: &Unit, pool: &[&Entry]) -> Vec<Unit> {
@@ -138,12 +142,32 @@ fn alternate(focus: Build, unit: &Unit, tier: u8) -> Option<Value> {
     Some(json!({"build":answer.description(&enemy),"samples":samples}))
 }
 
-pub(super) fn compare() -> Vec<Value> {
-    let burst = build("Passer", "Digger", Triple, Front, Single, Right, Chain(Up));
-    let pass = burst.unit(10);
+#[path = "access.rs"]
+mod access;
+#[path = "rivals.rs"]
+pub(super) mod rivals;
+
+fn cases() -> [(Build, Build); 13] {
     let screen = build("Spore", "Protector", Single, Back, Triple, Right, Fork(Up));
-    let mut rows = vec![];
-    for (focus, response) in [
+    let plague = build(
+        "Ritualist",
+        "Injector",
+        Single,
+        Front,
+        Triple,
+        Up,
+        Chain(Right),
+    );
+    let heal = build(
+        "Physician",
+        "Digger",
+        Single,
+        Front,
+        Triple,
+        Up,
+        Fork(Right),
+    );
+    [
         (
             build("Spore", "Bat", Single, Back, Triple, Up, Fork(Right)),
             build(
@@ -224,12 +248,78 @@ pub(super) fn compare() -> Vec<Value> {
                 Fork(Right),
             ),
         ),
-    ] {
+        (
+            build(
+                "Ritualist",
+                "Syren",
+                Single,
+                Front,
+                Triple,
+                Up,
+                Chain(Right),
+            ),
+            plague,
+        ),
+        (
+            build(
+                "Ritualist",
+                "Trickster",
+                Single,
+                Front,
+                Triple,
+                Up,
+                Fork(Right),
+            ),
+            heal,
+        ),
+        (
+            build(
+                "Ritualist",
+                "Digger",
+                Single,
+                Front,
+                Triple,
+                Up,
+                Chain(Right),
+            ),
+            plague,
+        ),
+        (
+            build("Pit", "Syren", Single, Front, Triple, Up, Chain(Right)),
+            plague,
+        ),
+        (
+            build(
+                "Ritualist",
+                "Protector",
+                Single,
+                Back,
+                Triple,
+                Up,
+                Fork(Right),
+            ),
+            build("Physician", "Digger", Single, Back, Triple, Up, Fork(Right)),
+        ),
+    ]
+}
+
+pub(super) fn access() -> Vec<Value> {
+    access::report()
+}
+
+pub(super) fn compare() -> Vec<Value> {
+    let burst = build("Passer", "Digger", Triple, Front, Single, Right, Chain(Up));
+    let pass = burst.unit(10);
+    let mut rows = vec![];
+    for (focus, response) in cases() {
         let tier = entry(focus.single).tier.max(entry(focus.triple).tier);
         assert!(entry(response.single).tier.max(entry(response.triple).tier) <= tier);
         let unit = focus.unit(1);
         let counter = response.unit(10);
         let mut totals = [Stats::default(); 3];
+        let mut quick_wins = 0;
+        let mut full_wins = 0;
+        let mut host_wins = 0;
         for seed in SEED..SEED + N {
             let mut pool = field(tier);
             Rng::derive(seed, 186, tier.into()).shuffle(&mut pool);
@@ -239,13 +329,45 @@ pub(super) fn compare() -> Vec<Value> {
                 burst.team(&pass, &pool),
                 response.team(&counter, &pool),
             ];
-            for (foe, stats) in opposition.iter().zip(&mut totals) {
-                stats.record(&fight([&team, foe], seed).unwrap(), SourceId(1));
+            for (i, foe) in opposition.iter().enumerate() {
+                let report = fight([&team, foe], seed).unwrap();
+                totals[i].record(&report, SourceId(1));
+                if i == 0 && report.winner == Some(0) && report.frames.last().unwrap().turn <= 2 {
+                    quick_wins += 1;
+                }
+            }
+            if focus.triple == "Ritualist" || focus.triple == "Pit" {
+                let mut host = team.clone();
+                let index = host
+                    .iter()
+                    .position(|u| u.graph.owner == SourceId(1))
+                    .unwrap();
+                host[index] = entry(&unit.body.hero).unit(1);
+                host_wins +=
+                    u32::from(fight([&host, &opposition[0]], seed).unwrap().winner == Some(0));
+                let mut five = vec![unit.clone()];
+                five.extend(
+                    pool[5..]
+                        .iter()
+                        .filter(|e| ![focus.single, focus.triple].contains(&e.hero))
+                        .take(4)
+                        .enumerate()
+                        .map(|(i, e)| e.unit(i as u16 + 2)),
+                );
+                if matches!(focus.slot, Back) {
+                    five.rotate_left(1);
+                }
+                let foes: Vec<_> = pool[..5]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, e)| e.unit(10 + i as u16))
+                    .collect();
+                full_wins += u32::from(fight([&five, &foes], seed).unwrap().winner == Some(0));
             }
         }
         rows.push(
             json!({"floor":FLOORS[usize::from(tier-1)],"focus":focus.description(&unit),
-                         "response":response.description(&counter),"totals":totals, "alternate":alternate(focus,&unit,tier)}),
+                         "quick":quick_wins, "five":full_wins, "host_wins":host_wins,"response":response.description(&counter),"totals":totals, "alternate":alternate(focus,&unit,tier)}),
         );
     }
     rows
@@ -367,5 +489,48 @@ fn buy_sexton_and_a_treant_triple_then_reload() {
         run.apply(Action::Shop(Edit::Fuse { left, right, graph }))
             .unwrap();
         assert_eq!(Run::load(pool.clone(), &run.save()).unwrap(), run);
+    }
+}
+
+#[test]
+fn opposing_treant_fusions_finish_after_fatigue() {
+    let protector = build("Spore", "Protector", Single, Back, Triple, Right, Fork(Up)).unit(10);
+    let enemy = [
+        entry("Henchman").unit(11),
+        entry("Rose").unit(12),
+        protector,
+    ];
+    for tree in ["Planter", "Spore"] {
+        let guardian = build("Guardian", tree, Triple, Back, Triple, Up, Fork(Down)).unit(1);
+        let team = [entry("Pit").unit(2), entry("Balista").unit(3), guardian];
+        for sides in [[&team[..], &enemy[..]], [&enemy[..], &team[..]]] {
+            fight(sides, 9015).unwrap();
+        }
+    }
+}
+
+#[test]
+fn enemy_death_treant_with_revive_finishes_against_a_lone_foe() {
+    for tree in ["Planter", "Spore"] {
+        for edge in [Fork(Up), Chain(Left)] {
+            let guardian = build("Guardian", tree, Triple, Back, Single, Down, edge).unit(1);
+            let mut victim = entry("Victim").unit(50);
+            for _ in 0..2 {
+                victim.stack("Victim").unwrap();
+            }
+            let mut fusion = Fusion::new(&guardian, &victim).unwrap();
+            fusion
+                .place(
+                    victim.donors[0].node,
+                    guardian.donor(tree).unwrap().node,
+                    Down,
+                )
+                .unwrap();
+            let team = [fusion.confirm().unwrap()];
+            let enemy = [entry("Deceptor").unit(10)];
+            for sides in [[&team[..], &enemy[..]], [&enemy[..], &team[..]]] {
+                fight(sides, 177).unwrap();
+            }
+        }
     }
 }

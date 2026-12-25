@@ -80,7 +80,24 @@ async function check(browser,width){
       assert.ok(losses>wins);
     }
     const outliers=page.locator('#numbers table').filter({hasText:'Vs response'});
-    assert.equal(await outliers.locator('tbody tr').count(),8);
+    assert.equal(await outliers.locator('tbody tr').count(),13);
+    const bone=page.locator('#numbers table').filter({hasText:'By turn 2'});
+    assert.equal(await bone.locator('tbody tr').count(),5);
+    for(const row of await bone.locator('tbody tr').all()){
+      const [,wins,early,five,host]=(await row.locator('td').allInnerTexts()).map(Number);
+      assert.ok(early>0 && early<=wins && wins<=128 && five>0 && five<=128 && host>=0 && host<=128);
+    }
+    const access=page.locator('#numbers table').filter({hasText:'Focus buys'});
+    assert.equal(await access.locator('tbody tr').count(),13);
+    for(const text of await access.locator('td:nth-child(even)').allInnerTexts()){
+      const [,early,total]=text.match(/^(\d+) \/ (\d+)/);
+      assert.ok(+early<=+total && +total<=128);
+      if(+total)assert.match(text,/F[2-7] · seed \d+/);
+    }
+    const orders=page.locator('#numbers table').filter({hasText:'With Redirector'});
+    assert.equal(await orders.locator('tbody tr').count(),2);
+    assert.match(await orders.innerText(),/Ritualist · Sexton · Redirector/);
+    assert.match(await orders.innerText(),/Ritualist · Redirector · Sexton/);
     assert.ok(await outliers.evaluate(t=>t.rows[1].cells[0].offsetWidth+100<=t.parentElement.clientWidth));
     if(slot==='back'){
       await outliers.evaluate(t=>t.scrollIntoView({block:'start'}));
@@ -115,6 +132,10 @@ async function check(browser,width){
     for(let i=1;i<=9;i++){
       await page.selectOption('#example',{index:i});
       assert.ok(await page.locator('#fight').isVisible(),await read('about'));
+      if(i===6){
+        assert.match(await read('foes'),/Virus \(foe\)/);
+        assert.doesNotMatch(await read('team'),/\(foe\)/);
+      }
       await press('#end');
       console.log(i,await read('score'),await read('count'));
       if(i===6||i===7)assert.equal(await page.inputValue('#seed'),i===6?'234':'296');

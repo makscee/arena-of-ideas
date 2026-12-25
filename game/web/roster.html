@@ -156,6 +156,9 @@ function show(index){
  const b=replay.beats[index-1],frame=frames[index-1];
  const units=Object.fromEntries(lines.flat().map(u=>[u.graph.owner,u]));
  const names=Object.fromEntries(Object.entries(units).map(([id,u])=>[id,u.body.hero]));
+ for(const u of lines[1]){
+   if(lines[0].some(ally=>ally.body.hero===u.body.hero))names[u.graph.owner]+=' (foe)';
+ }
  for(const prior of replay.beats.slice(0,index))for(const e of prior.waves.flat()){
    const kind=details[e.id].kind;
    if(['Treant','Skeleton'].includes(kind))names[e.target]=kind+' '+e.target;
@@ -237,6 +240,10 @@ function recipe(r){
  const split=b.parent[0]===root.id?' · '+label(root.key):'';
  return `<div class="recipe"><b>${r.triple} ×3 + ${r.single}</b><br>${r.front?'Front':'Back'} · ${r.host}<br>${label(root.key)} ${edge(a)}${split} ${edge(b)}</div>`;
 }
+function availability(r,i){
+ const first=r.first[i];
+ return r.at_unlock[i]+' / '+r.counts[i]+(first?'<br><small>F'+first[0]+' · seed '+first[1]+'</small>':'');
+}
 const outcomes=s=>[s.wins,s.fights-s.wins-s.draws,s.draws].join('/');
 function render(){
  const floor=data.tiers[tier-1], t=floor[slot];
@@ -274,6 +281,9 @@ function render(){
  <h3>With a chosen teammate</h3>
  <p>Keep the same 128 opposing teams and focus position. Put the named partner first among allies, except for Protector. Place Protector second so a front ally can earn Shield. Fill the other slot from the same shuffle. Compare the number of fights with a payoff and wins that depend on the ability.</p>
  ${table(['Focus','Partner','Payoff','With partner','Wins','Body wins','Ability only','Body only'],Object.entries(t.partners).map(([hero,[friend,s,b]])=>[hero,friend,t.units[hero].useful,s.useful,s.wins,b.wins,b.ability_only,b.body_only]))}</div>
+ <div class="panel stack"><h3>Floor 7 · Redirector and Sexton</h3>
+ <p>Keep Ritualist first. Swap the other two heroes and replay the same 128 fights with Redirector’s ability removed. Read wins, losses and draws from Ritualist’s side.</p>
+ ${table(['Front to back','With Redirector','Body only'],data.orders.map(r=>[r.order.join(' · '),...r.totals.map(outcomes)]))}</div>
  <div class="panel stack"><h3>Same self target · Treant 1</h3>
  <p>Controlled 2/4 bodies. Death uses fallen self. Watch for Ally Hurt, Ally Death and Displaced feeding on fresh blockers. Shatter needs another ally’s Shield to break. Recovery needs Heal.</p>
  ${statsTable(t.treant)}
@@ -286,9 +296,16 @@ function render(){
  <p>${data.fusions.duplicates} pairs share an ability. Every other pair has a solution. In ${data.fusions.blocked.length} pairs only one trigger fits. In 36 pairs Revive lacks a fallen target. In two others, Ritualist’s Bone Cannon points down into the occupied trigger, blocking Revive. In the last two, Cursed cannot give Bone Cannon a living ally.</p>
  ${table(['First','Second','Blocked body'],data.fusions.blocked)}</details></div>
  <div class="panel stack"><h3>Fusion outliers · 10g each</h3>
- <p>These eight builds stood out in earlier trials. Each row shows the first team’s wins, losses and draws in 128 fights using the unlock pool. You start with 4g. A 10g build needs at least floor 2. Keep the same two allies. Try random unfused enemies, a front Passer triple with Digger, then the named response. A repeated trigger means two branches.</p>
+ <p>These ${data.outliers.length} builds stood out in earlier trials. Each row shows the first team’s wins, losses and draws in 128 fights using the unlock pool. You start with 4g. A 10g build needs at least floor 2. Keep the same two allies. Try random unfused enemies, a front Passer triple with Digger, then the named response. A repeated trigger means two branches.</p>
  ${table(['Focus','Random','Burst','Response','Vs response'],data.outliers.map(r=>[`F${r.floor} pool<br>${recipe(r.focus)}`,outcomes(r.totals[0]),outcomes(r.totals[1]),recipe(r.response),outcomes(r.totals[2])]))}
  <small>Each response also costs 10g. Its partners come from the same shuffle, skipping its donors. The sample shows one answer to each layout. Back-row Shield can beat the burst that defeats a front-row healer.</small>
+ <h3>Bone Cannon ×3 · early wins</h3>
+ <p>Each row gives wins out of 128 against unfused teams. By turn 2 counts early 3v3 wins. Host alone keeps the same 3v3 allies and slot, replacing the fusion with the printed host. Compare the equal-cost responses above.</p>
+ ${table(['Triple + donor','3v3 wins','By turn 2','5v5 wins','Host alone'],data.outliers.filter(r=>['Ritualist','Pit'].includes(r.focus.triple)).map(r=>[r.focus.triple+' ×3 + '+r.focus.single,r.totals[0].wins,r.quick,r.five,r.host_wins]))}
+ <h3>Can you buy the pair?</h3>
+ <p>For each recipe, try 128 separate climbs. Cells count runs that made the fusion on its unlock floor / by floor 7. The example below each count gives the earliest purchase. Donors can unlock before the team can afford them.</p>
+ ${table(['Focus','Focus buys','Response','Reply buys'],data.outliers.map((r,i)=>[r.focus.triple+' ×3 + '+r.focus.single,availability(data.access[i],0),r.response.triple+' ×3 + '+r.response.single,availability(data.access[i],1)]))}
+ <small>Buy the triple first when offered, then the single. Recruit up to three other bodies. Once both donors unlock, reroll with at least 4g left. Each climb targets one recipe. The allies and enemies can differ from the matchups above.</small>
  <h3>Reserve Shield · other responses</h3>
  <p>These 10g responses use no Shield or Treant in the fusion. The numbers are still wins, losses and draws for the Shield team. Compare the original seeds with 128 new ones.</p>
  ${table(['Shield host','Response','177–304','5000–5127'],data.outliers.filter(r=>r.alternate).map(r=>[r.focus.host,recipe(r.alternate.build),...r.alternate.samples.map(outcomes)]))}

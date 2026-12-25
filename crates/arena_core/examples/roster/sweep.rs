@@ -78,3 +78,73 @@ pub(super) fn run(size: usize) {
     println!("{size}v{size}: {layouts} layouts, {fights} fights, {failed} unfinished");
     assert_eq!(failed, 0);
 }
+
+// Grow a 3v3 lineup without reusing any donor on the same side. Each new
+// triple pays for its own fusion. Try another donor if no port accepts it.
+fn extended_team(rng: &mut Rng, base: u16, count: usize) -> Option<Vec<Unit>> {
+    let mut pool = field(4);
+    rng.shuffle(&mut pool);
+    let mut available = pool
+        .into_iter()
+        .enumerate()
+        .map(|(i, e)| e.unit(base + i as u16));
+    let mut line = vec![];
+    for _ in 0..3 {
+        let mut unit = available.next()?;
+        for mut donor in available.by_ref() {
+            let hero = donor.body.hero.clone();
+            for _ in 0..2 {
+                donor.stack(&hero).unwrap();
+            }
+            let Ok(mut f) = Fusion::new(&unit, &donor) else {
+                continue;
+            };
+            let mut ports = vec![];
+            for node in &unit.graph.nodes {
+                for output in graph::outputs(&node.key).unwrap() {
+                    ports.push((node.id, output.direction));
+                }
+            }
+            rng.shuffle(&mut ports);
+            if ports
+                .into_iter()
+                .any(|(id, d)| f.place(donor.donors[0].node, id, d).is_ok())
+            {
+                unit = f.confirm().unwrap();
+                if unit.donors.len() == count {
+                    break;
+                }
+            }
+        }
+        if unit.donors.len() != count {
+            return None;
+        }
+        line.push(unit);
+    }
+    Some(line)
+}
+
+pub(super) fn extended() {
+    let mut failed = 0;
+    for seed in 0..30_000 {
+        let mut rng = Rng::derive(seed, 186, 9);
+        let count = 3 + (seed % 2) as usize;
+        // A full graph can have no compatible port left. Redraw the team.
+        let mut draw = |base| {
+            (0..100)
+                .find_map(|_| extended_team(&mut rng, base, count))
+                .unwrap()
+        };
+        let team = draw(1);
+        let enemy = draw(101);
+        if let Err(e) = fight([&team, &enemy], seed) {
+            failed += 1;
+            eprintln!(
+                "{e:?} seed {seed} {count} donors: {:?} vs {:?}",
+                team, enemy
+            );
+        }
+    }
+    println!("30,000 three- and four-donor fights, {failed} unfinished");
+    assert_eq!(failed, 0);
+}

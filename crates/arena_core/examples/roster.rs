@@ -391,8 +391,42 @@ fn pair_audit() -> Value {
     json!({"blocked":blocked,"duplicates":duplicates,"total":POOL.len()*(POOL.len()-1)/2})
 }
 
+// Keep source IDs and opponents fixed when swapping the two reserves.
+fn redirector_order() -> [Value; 2] {
+    [false, true].map(|middle| {
+        let mut line = [
+            entry("Ritualist").unit(2),
+            entry("Sexton").unit(3),
+            entry("Redirector").unit(1),
+        ];
+        if middle {
+            line.swap(1, 2);
+        }
+        let mut control = line.clone();
+        control
+            .iter_mut()
+            .find(|u| u.graph.owner == SourceId(1))
+            .unwrap()
+            .graph
+            .nodes
+            .truncate(1);
+        let mut stats = [Stats::default(); 2];
+        for seed in SEED..SEED + N {
+            let mut pool = field(4);
+            Rng::derive(seed, 186, 4).shuffle(&mut pool);
+            let enemy = [pool[0].unit(10), pool[1].unit(11), pool[2].unit(12)];
+            for (s, team) in stats.iter_mut().zip([&line, &control]) {
+                s.record(&fight([team, &enemy], seed).unwrap(), SourceId(1));
+            }
+        }
+        json!({"order":line.map(|u| u.body.hero), "totals":stats})
+    })
+}
+
 fn main() {
     match std::env::args().nth(1).as_deref() {
+        Some("rivals") => return outliers::rivals::run(),
+        Some("extended") => return sweep::extended(),
         Some("sweep") => return sweep::run(3),
         Some("sweep5") => return sweep::run(5),
         _ => {}
@@ -416,7 +450,7 @@ fn main() {
     println!(
         "{}",
         json!({"sheet":sheet,"tiers":tiers,"shops":shops(true),"open":shops(false),
-    "outliers":outliers::compare(), "sustain":sustain::compare(), "virus":virus::compare(), "contrasts":contrasts::contrasts(),"fusions":pair_audit(),"n":N,"seed":SEED})
+    "access":outliers::access(),"orders":redirector_order(),"outliers":outliers::compare(), "sustain":sustain::compare(), "virus":virus::compare(), "contrasts":contrasts::contrasts(),"fusions":pair_audit(),"n":N,"seed":SEED})
     );
 }
 
