@@ -13,7 +13,7 @@ choose one command. Each opens a fresh self-contained HTML page.
 | `./scripts/arena-review battle --case shield-counter --beat grant` | Paused with Shield 2 and Thorns 1 on the front ally |
 | `./scripts/arena-review battle --case shield-counter --beat block` | Paused after Shield blocks 1, before Missile |
 | `./scripts/arena-review battle --case shield-counter --beat impact` | Paused after Missile hits for 4, shown as Hit |
-| `./scripts/arena-review scale --case shield-counter` | Full build and status fragments at 132, 96 and 66 px, with words and colour switches |
+| `./scripts/arena-review scale --case shield-counter` | Full build, square 132, 96 and 66 px wells, 30/22/18/15 px size strip and status fragments, with words and colour switches |
 | `./scripts/arena-review reset` | Fresh first shop, also available via Reset in every screen |
 
 Use `--no-open` to print the page path without opening a browser. Reload the current
@@ -30,11 +30,13 @@ and inspect Shield and Thorns. After the hit, replay, visit the next shop, reloa
 the front ally has 3 HP, Shield 1 and Thorns 1. No kill or win is implied.
 
 With Node and Playwright Chromium available, `./scripts/arena-review walk` runs the
-desktop (960×600), phone (390×720 at 1× and 2×, 375×667, 320×568) and
-keyboard-only checks in parallel through real input. Each press is sent once, and
+desktop (960×600), phone (390×720 at 1× and 2×, 375×667, 320×568),
+keyboard-only and mid-wave pause checks in parallel through real mouse, touch
+and keyboard input. Each press is sent once, and
 the walk waits for the review build's input and frame counters before it asserts
 the exact state. It fails on text that leaves its panel or meets other text, a
-circle or a control. Add `--shots DIR` for PNGs and a phone WebM. For a 2× check
+circle or a control, on dropped graph connections, or on filled circles that do
+not match the visible wave. Add `--shots DIR` for PNGs and a phone WebM. For a 2× check
 use the browser's `--force-device-scale-factor`. Emulated density reports the
 wrong canvas size. The temporary server binds only to loopback and exits with the test.
 To add a roster case, register a tier/case in `scripts/arena-review` and handle its

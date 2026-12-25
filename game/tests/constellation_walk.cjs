@@ -10,7 +10,7 @@ const [, , directory, shots] = process.argv;
 const expected = { id: 17701, seed: 177, graphs: [fixture.build], beats: fixture.beats };
 if (shots) fs.mkdirSync(shots, { recursive: true });
 
-const BANNED_TEXT = /\b(application|absorption|amplified|impact)\b|hit\(s\)/i;
+const BANNED_TEXT = /\b(application|absorption|amplified|impact)\b|hit\(s\)|\b[0-9]+g\b|4\s*\/\s*1/i;
 
 function gpuArgs() {
   if (process.platform === 'darwin') {
@@ -95,6 +95,19 @@ function checkGeometry(snap, context) {
         `Interactive rects overlap in ${context}: ${aId} [${ax0.toFixed(1)},${ay0.toFixed(1)},${ax1.toFixed(1)},${ay1.toFixed(1)}] vs ${bId} [${bx0.toFixed(1)},${by0.toFixed(1)},${bx1.toFixed(1)},${by1.toFixed(1)}]`,
       );
     }
+  }
+  for (let gi = 0; gi < (snap.graphs || []).length; gi++) {
+    const g = snap.graphs[gi];
+    assert.equal(
+      g.painted_edges,
+      Math.max(0, g.nodes - 1),
+      `Dropped graph connection in ${context} graph#${gi}: nodes=${g.nodes} painted_edges=${g.painted_edges}`,
+    );
+    assert.deepEqual(
+      g.filled_nodes,
+      g.active_nodes,
+      `Filled nodes do not equal visible active nodes in ${context} graph#${gi}: filled=${JSON.stringify(g.filled_nodes)} active=${JSON.stringify(g.active_nodes)}`,
+    );
   }
 }
 
@@ -286,6 +299,37 @@ async function createHelpers(page, origin, device, phone) {
     await page.keyboard.press(key);
     await waitKeyProcessed(key, contextId, beforeKeys, beforeFrames);
   }
+  let cdpSession = null;
+  async function touchDrag(fromId, toId) {
+    if (!cdpSession) cdpSession = await page.context().newCDPSession(page);
+    const [x0, y0] = await at(fromId);
+    const [x1, y1] = await at(toId);
+    lastAction = `touchDrag(${fromId}->${toId})`;
+    await cdpSession.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: x0, y: y0, id: 1 }],
+    });
+    const steps = 14;
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      await cdpSession.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: x0 + (x1 - x0) * t, y: y0 + (y1 - y0) * t, id: 1 }],
+      });
+    }
+    const beforeEnd = await state();
+    await waitNextAppFrame(beforeEnd?.app_frames ?? 0, `touch-hover-${toId}`);
+    const beforeUp = await state();
+    await cdpSession.send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [],
+    });
+    await waitPointerRelease(
+      `touchDrag(${fromId}->${toId})`,
+      beforeUp?.pointer_releases ?? 0,
+      beforeUp?.app_frames ?? 0,
+    );
+  }
   async function shot(key) {
     if (shots) await page.screenshot({ path: path.join(shots, `${device}-${key}.png`) });
   }
@@ -308,6 +352,7 @@ async function createHelpers(page, origin, device, phone) {
     at,
     press,
     pressKey,
+    touchDrag,
     shot,
     check,
     contains,
@@ -351,22 +396,134 @@ async function runKeyboardFusion(origin) {
     await h.pressKey('Escape', 'clear-selection');
     await h.waitPicked(null, 'Escape cleared Expose selection');
 
-    // Re-focus canvas cleanly and complete the full guided fusion via keyboard only
+    // Re-focus canvas cleanly and complete the full guided fusion via keyboard only,
+    // verifying automatic focus advance (pick -> first legal output; place -> next item or confirm).
     await focusAndEnter('item-expose');
     await h.waitPicked('expose', 'kbd re-selected Expose');
+    await h.waitState(
+      () => (window.arenaReview?.focused ?? '').startsWith('slot-'),
+      null,
+      'picking by keyboard focused first legal output',
+    );
     await focusAndEnter('slot-shield-R');
     await h.waitPlaced(['expose', 'heal', 'shield', 'thorn'], 'kbd placed Expose on Shield R');
+    await h.waitState(
+      () => window.arenaReview?.focused === 'item-shot',
+      null,
+      'placing Expose by keyboard focused next inventory item (item-shot)',
+    );
 
-    await focusAndEnter('item-shot');
-    await h.waitPicked('shot', 'kbd selected Missile');
+    await h.pressKey('Enter', 'auto-focused-item-shot');
+    await h.waitPicked('shot', 'kbd selected Missile without extra Tab');
+    await h.waitState(
+      () => (window.arenaReview?.focused ?? '').startsWith('slot-'),
+      null,
+      'picking Missile by keyboard focused first legal output',
+    );
     await focusAndEnter('slot-expose-U');
     await h.waitPlaced(['expose', 'heal', 'shield', 'shot', 'thorn'], 'kbd placed Missile on Expose U');
+    await h.waitState(
+      () => window.arenaReview?.focused === 'confirm',
+      null,
+      'placing last ability by keyboard focused confirm',
+    );
 
-    await focusAndEnter('confirm');
+    await h.pressKey('Enter', 'auto-focused-confirm');
     await h.ready('Ready');
     assert.deepEqual((await h.state()).graph, fixture.build, 'kbd fusion produced exact guided build');
     assert.deepEqual(errors, []);
-    console.log(`keyboard-only fusion (Tab/Enter/Escape) OK [longestWait ${h.longestWait()}]`);
+    console.log(`keyboard-only fusion (Tab/Enter/Escape + auto-focus) OK [longestWait ${h.longestWait()}]`);
+  } finally {
+    await page.close();
+    await browser.close();
+  }
+}
+
+async function runPauseWaveProof(origin) {
+  const browser = await chromium.launch({ args: gpuArgs() });
+  const page = await browser.newPage({ viewport: { width: 960, height: 600 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message.slice(0, 180)));
+  const h = await createHelpers(page, origin, 'pause-wave', false);
+  try {
+    await h.open('wound', 'Battle');
+    // Start playback from Wound -> Grant wave 0
+    await h.press('pause');
+    await h.waitState(
+      () => window.arenaReview?.battle_view?.beat === 1 && window.arenaReview?.battle_view?.wave_index === 0,
+      null,
+      'entered Grant wave 0',
+      15000,
+    );
+    await h.press('pause'); // Freeze mid-Grant wave 0
+    const grantSnap0 = (await h.state()).battle_view;
+    assert.equal(grantSnap0.wave_index, 0, 'Pause kept Grant in wave 0');
+    assert.ok(
+      !grantSnap0.narration.includes('Thorns'),
+      `Grant wave 0 narration must not mention Thorns yet: "${grantSnap0.narration}"`,
+    );
+    assert.equal(
+      grantSnap0.status_ids.some(([, , root]) => root === 2),
+      false,
+      'Grant wave 0 must not show Thorns status yet',
+    );
+    await h.check('battle-grant-wave0-paused');
+    // Hold paused for 450ms and confirm frame state stays identical
+    await page.waitForTimeout(450);
+    await h.waitNextAppFrame((await h.state()).app_frames ?? 0, 'grant-paused-hold');
+    const grantSnap1 = (await h.state()).battle_view;
+    assert.deepEqual(grantSnap1, grantSnap0, 'Grant wave 0 state changed while paused');
+
+    // Resume and verify it reaches settled Grant wave 1 in order
+    await h.press('pause');
+    await h.waitState(
+      () => window.arenaReview?.battle_view?.beat === 1 && window.arenaReview?.battle_view?.wave_index === 1,
+      null,
+      'Resume reached Grant wave 1',
+      10000,
+    );
+    const grantSettled = (await h.state()).battle_view;
+    assert.ok(grantSettled.narration.includes('Thorns 1'), 'Grant wave 1 mentions Thorns 1');
+
+    // Continue into Block wave 0 -> Pause -> verify identical -> Resume -> Block wave 1
+    await h.waitState(
+      () => window.arenaReview?.battle_view?.beat === 2 && window.arenaReview?.battle_view?.wave_index === 0,
+      null,
+      'entered Block wave 0',
+      15000,
+    );
+    await h.press('pause'); // Freeze mid-Block wave 0
+    const blockSnap0 = (await h.state()).battle_view;
+    assert.equal(blockSnap0.wave_index, 0, 'Pause kept Block in wave 0');
+    assert.ok(
+      !blockSnap0.narration.includes('Heal') && !blockSnap0.narration.includes('Expose'),
+      `Block wave 0 narration must not mention Heal/Expose yet: "${blockSnap0.narration}"`,
+    );
+    assert.equal(
+      blockSnap0.status_ids.some(([, , root]) => root === 4),
+      false,
+      'Block wave 0 must not show Expose status yet',
+    );
+    await h.check('battle-block-wave0-paused');
+    await page.waitForTimeout(450);
+    await h.waitNextAppFrame((await h.state()).app_frames ?? 0, 'block-paused-hold');
+    const blockSnap1 = (await h.state()).battle_view;
+    assert.deepEqual(blockSnap1, blockSnap0, 'Block wave 0 state changed while paused');
+
+    await h.press('pause'); // Resume
+    await h.waitState(
+      () => window.arenaReview?.battle_view?.beat === 2 && window.arenaReview?.battle_view?.wave_index === 1,
+      null,
+      'Resume reached Block wave 1',
+      10000,
+    );
+    const blockSettled = (await h.state()).battle_view;
+    assert.ok(
+      blockSettled.narration.includes('Heal') && blockSettled.narration.includes('Expose'),
+      'Block wave 1 mentions Heal and Expose',
+    );
+    assert.deepEqual(errors, []);
+    console.log(`pause mid-wave (Grant wave0 + Block wave0) OK [longestWait ${h.longestWait()}]`);
   } finally {
     await page.close();
     await browser.close();
@@ -392,7 +549,7 @@ async function walk(origin, cfg) {
   const h = await createHelpers(page, origin, device, phone);
 
   try {
-    // 1. Scale screen + words/colour toggles + Credits modal
+    // 1. Scale screen: true 132/96/66 square wells, Words invariance, 30/22/18/15 strip, 5-col names, Colour off
     await h.open('scale', 'Scale');
     if (dpr2) {
       const dpr = await page.evaluate(() => window.devicePixelRatio);
@@ -402,21 +559,95 @@ async function walk(origin, cfg) {
       assert.equal(vh, size.height, `Expected viewport height ${size.height} on ${device}, got ${vh}`);
     }
     await h.check('scale');
-    const scaleTexts = (await h.state()).text_rects.map((r) => r[0]);
+    const scaleBefore = await h.state();
+    const scaleTexts = scaleBefore.text_rects.map((r) => r[0]);
     for (const expectedLbl of ['Shield 2', 'Thorns 1', 'Heal 1', 'Expose 1', 'Missile 2']) {
       assert.ok(
         scaleTexts.includes(expectedLbl),
         `${device}/scale should show full-size node label "${expectedLbl}"`,
       );
     }
+    // Assert true 132, 96, 66 square wells!
+    assert.equal(scaleBefore.scale_wells.length, 3, `${device}/scale should have 3 square wells`);
+    const expectedWellSizes = [132, 96, 66];
+    for (let wi = 0; wi < 3; wi++) {
+      const [x0, y0, x1, y1] = scaleBefore.scale_wells[wi];
+      const w = x1 - x0;
+      const ht = y1 - y0;
+      assert.ok(
+        Math.abs(w - expectedWellSizes[wi]) <= 0.6 && Math.abs(ht - expectedWellSizes[wi]) <= 0.6,
+        `${device}/scale well#${wi} expected ${expectedWellSizes[wi]}x${expectedWellSizes[wi]}, got ${w.toFixed(1)}x${ht.toFixed(1)}`,
+      );
+    }
     await h.shot('scale');
+
+    // Toggle Words OFF and assert graph bounds are identical (no jump or resize!).
+    await h.press('words');
+    await h.check('scale-no-words');
+    const scaleNoWords = await h.state();
+    assert.equal(
+      scaleNoWords.graphs.length,
+      scaleBefore.graphs.length,
+      `${device}/scale graph count changed on Words toggle`,
+    );
+    for (let gi = 0; gi < scaleBefore.graphs.length; gi++) {
+      for (let bi = 0; bi < 4; bi++) {
+        assert.ok(
+          Math.abs(scaleNoWords.graphs[gi].bounds[bi] - scaleBefore.graphs[gi].bounds[bi]) <= 0.6,
+          `${device}/scale graph#${gi} moved on Words toggle: before=${JSON.stringify(scaleBefore.graphs[gi].bounds)} after=${JSON.stringify(scaleNoWords.graphs[gi].bounds)}`,
+        );
+      }
+    }
+    // Toggle Words back ON, Colour OFF -> capture Colour-off 3-col shot (with strip on desktop)
     await h.press('words');
     await h.press('colour');
-    await h.check('scale-silhouette');
+    await h.check('scale-3-mono');
+    await h.shot('scale-3-mono');
+
+    // Assert exact 30/22/18/15 smallest-readable-size strip + arrows (behind switch on phones)
+    const verifySizeStrip = async () => {
+      const snap = await h.state();
+      assert.equal(
+        snap.scale_size_strip.length,
+        4,
+        `${device}/scale should have 4 smallest-readable-size pairs`,
+      );
+      const wantDiams = [30, 22, 18, 15];
+      for (let si = 0; si < 4; si++) {
+        const [d, edges] = snap.scale_size_strip[si];
+        assert.ok(
+          Math.abs(d - wantDiams[si]) <= 0.2,
+          `${device}/scale size strip #${si} expected ${wantDiams[si]}px, got ${d}px`,
+        );
+        assert.equal(edges, 1, `${device}/scale size strip #${si} (${d}px) lost its arrow`);
+      }
+    };
+    if (phone) {
+      await h.press('scale-tab-sizes');
+      await h.check('scale-sizes-mono');
+      await verifySizeStrip();
+      await h.shot('scale-sizes-mono');
+      await h.press('scale-tab-wells');
+    } else {
+      await verifySizeStrip();
+    }
+
+    // Switch to 5 columns (Colour off) -> assert all ability names appear with Words on, capture shot
+    await h.press('scale-5');
+    await h.check('scale-5-mono');
+    const scale5Texts = (await h.state()).text_rects.map((r) => r[0]);
+    for (const expectedLbl of ['Shield 2', 'Thorns 1', 'Heal 1', 'Expose 1', 'Missile 2']) {
+      assert.ok(
+        scale5Texts.includes(expectedLbl),
+        `${device}/scale-5 should show ability name "${expectedLbl}" with Words on`,
+      );
+    }
+    await h.shot('scale-5-mono');
+
+    // Restore Colour ON and 3 columns
+    await h.press('colour');
+    await h.press('scale-3');
     if (fullSuite) {
-      await h.shot('scale-silhouette');
-      await h.press('words');
-      await h.press('colour');
       await h.press('credits');
       await h.check('credits-modal');
       await h.shot('credits');
@@ -480,8 +711,18 @@ async function walk(origin, cfg) {
     await h.waitPlaced(['expose', 'heal', 'shot'], 'Heal placed on After Strike');
     await h.press('wound');
     await h.waitDraft(true, ['heal', 'shield', 'thorn'], 'switched to Ally Hurt');
+    assert.equal(
+      (await h.state()).message,
+      'After Strike draft kept',
+      `${device}: switching from non-empty After Strike should show draft kept message`,
+    );
     await h.press('strike');
     await h.waitDraft(false, ['expose', 'heal', 'shot'], 'After Strike draft preserved after switch');
+    assert.equal(
+      (await h.state()).message,
+      'Ally Hurt draft kept',
+      `${device}: switching from non-empty Ally Hurt should show draft kept message`,
+    );
 
     // 6. Dead-end refusal on After Strike (keeps selection & explains why)
     if (fullSuite) {
@@ -523,10 +764,14 @@ async function walk(origin, cfg) {
     await h.waitDraft(true, ['heal', 'shield', 'thorn'], 'switched back to Ally Hurt');
     await h.check('fusion-wound');
 
-    // Inspect placed Shield at 3 of 5, then hold Expose & Missile, and test Missile placed on Self
+    // Inspect placed Shield at 3 of 5 ("Return branch · 3"), then hold Expose & Missile, and test Missile on Self
     await h.press('node-shield');
     await h.waitSelected('shield', 'tapped Shield at 3 of 5');
     assert.ok(await h.contains('return'), 'Return button visible when Shield selected');
+    assert.ok(
+      (await h.state()).text_rects.some((r) => r[0] === 'Return branch · 3'),
+      `${device}: Shield at 3/5 should label Return button "Return branch · 3"`,
+    );
     await h.check('fusion-tap-shield');
     if (phone) await h.shot('tap-shield');
 
@@ -564,12 +809,67 @@ async function walk(origin, cfg) {
     // Clear + Undo restores Ally Hurt draft
     await h.press('clear');
     await h.waitPlaced([], 'Clear emptied Ally Hurt draft');
+
+    // Widest legal graph check at 320 and 375: 5-column split (expose <- wound -> shield -> thorn -> shot + heal)
+    if (device === 'tiny' || device === 'se') {
+      await h.press('item-shield');
+      await h.waitPicked('shield', 'wide: pick Shield');
+      await h.press('slot-wound-R');
+      await h.waitPlaced(['shield'], 'wide: Shield on wound R');
+      await h.press('item-thorn');
+      await h.waitPicked('thorn', 'wide: pick Thorns');
+      await h.press('slot-shield-R');
+      await h.waitPlaced(['shield', 'thorn'], 'wide: Thorns on shield R');
+      await h.press('item-shot');
+      await h.waitPicked('shot', 'wide: pick Missile');
+      await h.press('slot-thorn-R');
+      await h.waitPlaced(['shield', 'shot', 'thorn'], 'wide: Missile on thorn R');
+      await h.press('item-expose');
+      await h.waitPicked('expose', 'wide: pick Expose');
+      await h.press('slot-wound-L');
+      await h.waitPlaced(['expose', 'shield', 'shot', 'thorn'], 'wide: Expose on wound L (4/5)');
+      await h.check('fusion-wide-mid');
+      const wideMidSnap = await h.state();
+      assert.ok(
+        wideMidSnap.graphs[0].circle_d >= 27.5,
+        `${device}/wide-mid circle diameter must be >= 28px, got ${wideMidSnap.graphs[0].circle_d}`,
+      );
+      await h.shot('wide-mid');
+
+      await h.press('item-heal');
+      await h.waitPicked('heal', 'wide: pick Heal');
+      await h.press('slot-expose-D');
+      await h.waitPlaced(['expose', 'heal', 'shield', 'shot', 'thorn'], 'wide: Heal on expose D (5/5)');
+      await h.check('fusion-wide-full');
+      const wideFullSnap = await h.state();
+      assert.ok(
+        wideFullSnap.graphs[0].circle_d >= 27.5,
+        `${device}/wide-full circle diameter must be >= 28px, got ${wideFullSnap.graphs[0].circle_d}`,
+      );
+      await h.shot('wide-full');
+
+      // Undo back to emptied draft, then Undo Clear to restore Ally Hurt draft
+      for (let u = 0; u < 5; u++) await h.press('undo');
+      await h.waitPlaced([], 'wide: undone back to empty draft');
+    }
+
     await h.press('undo');
     await h.waitPlaced(['heal', 'shield', 'thorn'], 'Undo restored Ally Hurt draft');
     await h.shot('fusion');
 
-    // 8. Place Expose on Shield → (4 of 5), check geometry, tap Shield, Return, then Undo back to 4 of 5
-    if (phone) {
+    // 8. Place Expose on Shield → (4 of 5) via real touch drag on 390/375 or mouse drag on desktop
+    if (device === 'phone' || device === 'se') {
+      // Touch drag onto an occupied circle (Shield) must be refused with "already sits there"
+      await h.touchDrag('item-expose', 'node-shield');
+      await h.waitState(
+        () =>
+          window.arenaReview?.picked === 'expose' &&
+          window.arenaReview?.message?.includes('already sits there'),
+        null,
+        'touch drag onto occupied Shield refused',
+      );
+      await h.touchDrag('item-expose', 'slot-shield-R');
+    } else if (phone) {
       await h.press('item-expose');
       await h.waitPicked('expose', 'picked Expose for Shield R');
       await h.press('slot-shield-R');
@@ -595,6 +895,10 @@ async function walk(origin, cfg) {
     await h.press('node-shield');
     await h.waitSelected('shield', 'Shield tapped at 4 of 5');
     assert.ok(await h.contains('return'), 'Return visible when Shield tapped at 4 of 5');
+    assert.ok(
+      (await h.state()).text_rects.some((r) => r[0] === 'Return branch · 4'),
+      `${device}: Shield at 4/5 should label Return button "Return branch · 4"`,
+    );
     await h.check('fusion-4of5-shield-tapped');
     await h.shot('4of5-shield');
 
@@ -647,13 +951,23 @@ async function walk(origin, cfg) {
       await h.waitPlaced(['expose', 'heal', 'shield', 'thorn'], 'Return button returned shot');
     }
 
-    // 11. Place Missile on Expose ↑ -> tap-to-inspect & Return -> re-place -> Read build -> Confirm
+    // 11. Place Missile on Expose ↑ (via real touch drag on 390 and 375!) -> tap-to-inspect & Return -> re-place -> Confirm
     const cancelBefore = await h.at('cancel');
     const woundBefore = await h.at('wound');
-    await h.press('item-shot');
-    await h.waitPicked('shot', 'picked Missile for Expose U');
-    await h.press('slot-expose-U');
+    if (device === 'phone' || device === 'se') {
+      await h.touchDrag('item-shot', 'slot-expose-U');
+    } else {
+      await h.press('item-shot');
+      await h.waitPicked('shot', 'picked Missile for Expose U');
+      await h.press('slot-expose-U');
+    }
     await h.waitPlaced(['expose', 'heal', 'shield', 'shot', 'thorn'], 'placed Missile on Expose U');
+    // Confirm Missile actually landed on Expose Up (not Thorns Right!)
+    assert.equal(
+      (await h.state()).can_fight,
+      true,
+      `${device}: dragging Missile to slot-expose-U must produce the exact guided build`,
+    );
     const cancelAfter = await h.at('cancel');
     const woundAfter = await h.at('wound');
     assert.deepEqual(cancelAfter, cancelBefore, `${device}: Cancel button moved when inventory collapsed`);
@@ -752,6 +1066,10 @@ async function walk(origin, cfg) {
     await h.ready('Ready');
     assert.deepEqual((await h.state()).graph, fixture.build);
     assert.equal((await h.state()).can_fight, true);
+    assert.ok(
+      (await h.state()).text_rects.some((r) => r[0] === 'Grants on Ally Hurt'),
+      `${device}/ready should caption front ally fragments "Grants on Ally Hurt"`,
+    );
     await h.check('ready-guided');
     await h.shot('ready');
 
@@ -772,6 +1090,11 @@ async function walk(origin, cfg) {
     }
     assert.equal((await h.state()).state.beat, 0);
     await h.check('battle-wound');
+    const woundTextList = (await h.state()).text_rects.map((r) => r[0]);
+    assert.ok(
+      woundTextList.includes('ATK 4') && woundTextList.includes('HP 2'),
+      `${device}/battle-wound should label unit badges "ATK 4" and "HP 2"`,
+    );
     if (device === 'phone' || device === 'se' || device === 'phone2x') {
       assert.ok(await h.contains('open-inspect'), `${device} battle keeps Open button`);
       const woundTexts = (await h.state()).text_rects.map((r) => r[0]).join('\n');
@@ -926,10 +1249,16 @@ async function main() {
       { device: 'se', size: { width: 375, height: 667 }, phone: true, fullSuite: false },
       { device: 'tiny', size: { width: 320, height: 568 }, phone: true, fullSuite: false },
     ];
-    await Promise.all([
+    const results = await Promise.allSettled([
       ...viewports.map((vp) => walk(origin, vp)),
       runKeyboardFusion(origin),
+      runPauseWaveProof(origin),
     ]);
+    const failures = results.filter((r) => r.status === 'rejected');
+    if (failures.length) {
+      for (const f of failures) console.error(f.reason);
+      throw failures[0].reason;
+    }
   } finally {
     server.close();
   }
