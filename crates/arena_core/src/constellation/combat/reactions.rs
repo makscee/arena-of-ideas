@@ -92,7 +92,7 @@ impl Arena {
         roles: &[(Direction, Id)],
     ) -> Result<(), Error> {
         let id = link.owner;
-        if let Some(s) = self.active(start, id, "silence").first() {
+        if let Some(s) = self.active(start, id, "silence", 1).first() {
             let event = self.record(link, Kind::Prevent, Some(id), id, 0);
             self.consume(event, s, 1, 0);
             self.branch(&link.after(event).through(s), &[(Down, id)]);
@@ -100,7 +100,7 @@ impl Arena {
         }
         let event = self.record(link, Kind::Activate, Some(id), id, 0);
         let activated = link.after(event);
-        for s in self.active(start, id, "curse") {
+        for s in self.active(start, id, "curse", usize::MAX) {
             self.consume(event, &s, s.charges, 0);
             if !start.alive(id) {
                 // Death is a real trigger, but its caster has no HP left to lose.
@@ -193,7 +193,10 @@ impl Arena {
                     && (self.field.alive(m.view.bearer)
                         || self.wave.next.iter().any(|w| {
                             w.target == m.view.bearer && matches!(w.action, Action::Trigger(_))
-                        }) && matches!(self.key(&m.view), "silence" | "curse"))
+                        }) && matches!(
+                            self.report.replay.status_key(&m.view),
+                            "silence" | "curse"
+                        ))
             })
             .collect();
     }
@@ -218,7 +221,7 @@ impl Arena {
         {
             let s = m.view;
             let mut l = death.through(&s);
-            match self.key(&s) {
+            match self.report.replay.status_key(&s) {
                 "plague" if !m.skeleton => infections.push(s),
                 "summon" | "plague" => self.branch(&l, &[(Down, id)]),
                 "bomb" => {

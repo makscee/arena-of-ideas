@@ -248,25 +248,52 @@ impl Arena {
         id
     }
 
-    pub(super) fn active(&self, start: &Field, id: Id, key: &str) -> Vec<Status> {
-        let last = start.marks.last().map(|m| m.view.id);
-        self.field
-            .marks
+    pub(super) fn active(
+        &mut self,
+        start: &Field,
+        id: Id,
+        key: &'static str,
+        limit: usize,
+    ) -> Vec<Status> {
+        let eligible = &self.field.marks[..start.marks.len()];
+        let matches =
+            |s: &Status| s.bearer == id && s.charges > 0 && self.report.replay.status_key(s) == key;
+        // A short list is cheaper to scan than to index.
+        if eligible.len() < 32 {
+            return eligible
+                .iter()
+                .map(|m| &m.view)
+                .filter(|s| matches(s))
+                .take(limit)
+                .cloned()
+                .collect();
+        }
+        let positions = self.wave.active.entry((id, key)).or_insert_with(|| {
+            eligible
+                .iter()
+                .enumerate()
+                .filter_map(|(i, m)| matches(&m.view).then_some(i))
+                .collect()
+        });
+        while positions
+            .front()
+            .is_some_and(|&i| eligible[i].view.charges == 0)
+        {
+            positions.pop_front();
+        }
+        positions
             .iter()
-            .map(|m| &m.view)
-            .filter(|s| Some(s.id) <= last && s.bearer == id && s.charges > 0 && self.key(s) == key)
+            .map(|&i| &eligible[i].view)
+            .filter(|s| s.charges > 0)
+            .take(limit)
             .cloned()
             .collect()
     }
 
     pub(super) fn consume(&mut self, event: EventId, s: &Status, n: u16, absorbed: u16) {
-        let mark = self
-            .field
-            .marks
-            .iter_mut()
-            .find(|m| m.view.id == s.id)
-            .unwrap();
-        mark.view.charges -= n;
+        let marks = &mut self.field.marks;
+        let index = marks.binary_search_by_key(&s.id, |m| m.view.id).unwrap();
+        marks[index].view.charges -= n;
         let e = self
             .wave
             .events

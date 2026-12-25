@@ -175,8 +175,10 @@ pub(super) fn part(key: &str) -> Option<Part> {
             Up Impact Hit Same Contact),
         "shield" => part!(Live, "Shield", "give @ {X} Shield",
             Up Apply ShieldBearer Same Live, Right Absorb Attacker Opposite Live, Down Absorb ShieldBearer Same Live),
-        "swap" => part!(Live, "Swap", "exchange @ with a neighbor",
-            Up Exchange Original Same Live, Right Exchange Neighbor Same Live),
+        "swap" => {
+            part!(Live, "Swap", "move @ one slot per swap, up to {X} in total, stopping at the edge",
+            Up Exchange Original Same Live, Right Exchange Neighbor Same Live)
+        }
         "thorn" => part!(Live, "Thorns", "give @ Thorns {X} (return damage on HP loss)",
             Right Retaliate Attacker Opposite Contact, Down Wounded Bearer Same Live),
         "summon" => part!(Either, "Treant", "summon a 1/{X} Treant on the side of @",
@@ -197,8 +199,10 @@ pub(super) fn part(key: &str) -> Option<Part> {
             part!(Live, "Feast", "mark @ so the next surviving ally striking it steals up to {X} HP left after strikes",
             Up Theft Prey Same Live, Right Theft Thief Ally Live)
         }
-        "betray" => part!(Live, "Betray", "force @ to attack its neighbors",
-            Up ForcedHit ForcedAttacker Same Live, Right ForcedHit NeighborHit Same Contact),
+        "betray" => {
+            part!(Live, "Betray", "force @ to hit each adjacent ally once for {X}× the forced attacker’s power",
+            Up ForcedHit ForcedAttacker Same Live, Right ForcedHit NeighborHit Same Contact)
+        }
         "bomb" => {
             part!(Live, "Bomb", "arm @ to explode for {X} damage against its neighbors on death",
             Right Blast NeighborHit Same Contact, Down Death FallenBearer Same Dead)

@@ -687,3 +687,83 @@ fn identical_pit_teams_have_no_fixed_seat_priority() {
     }
     assert_eq!(won, [true, true]);
 }
+
+#[test]
+fn shielded_nurse_replays_every_application_at_floor_seven() {
+    let p = pool(vec![
+        single("V", 1, 4, "hurt", Right, "plague", 1),
+        single("N", 2, 3, "wound", Right, "heal", 1),
+        single("S", 2, 3, "slain", Right, "shield", 2),
+        single("G", 2, 4, "blood", Right, "feast", 2),
+    ]);
+    let team = |(nurse, gnat)| {
+        let [virus, mut guardian, healer, mut observer]: [Unit; 4] =
+            line(&p, "VSNG").try_into().unwrap();
+        for _ in 1..3 {
+            guardian.stack("S").unwrap();
+        }
+        let mut f = Fusion::new(&guardian, &healer).unwrap();
+        f.switch();
+        f.clear();
+        let root = f.graph().nodes[0].id;
+        f.place(guardian.donors[0].node, root, Up).unwrap();
+        f.place(healer.donors[0].node, root, Right).unwrap();
+        let mut unit = f.confirm().unwrap();
+        for _ in 1..nurse {
+            unit.stack("N").unwrap();
+        }
+        for _ in 1..gnat {
+            observer.stack("G").unwrap();
+        }
+        vec![virus, unit, observer]
+    };
+    let play = |a, b, seed| {
+        let r = Record::play(&p, 7, Fight::Climb, ReplayId(186), seed, [team(a), team(b)]).unwrap();
+        let report = r.report();
+        let reload = Record::load(&p, &r.save()).unwrap();
+        for i in (0..report.frames.len()).rev() {
+            assert!(r.at(i).unwrap() == reload.at(i).unwrap());
+        }
+        assert!(r == reload);
+        (
+            report.winner,
+            report.frames.last().unwrap().turn,
+            report.frames.len(),
+            report.details.len(),
+            report
+                .replay
+                .beats
+                .iter()
+                .map(|b| b.statuses.len())
+                .max()
+                .unwrap(),
+        )
+    };
+    for seed in [177, 9358] {
+        assert_eq!(play((3, 2), (3, 2), seed), (None, 73, 332, 106088, 17938));
+        assert_eq!(play((4, 1), (4, 1), seed), (None, 74, 340, 105786, 17938));
+    }
+    // Scale on either side of the old cut-off. Each tuple pins the
+    // ending and history against the unoptimized simulation.
+    assert_eq!(play((3, 1), (3, 1), 177), (None, 72, 320, 98404, 17906));
+    assert_eq!(play((3, 3), (3, 3), 177), (None, 74, 342, 111970, 17934));
+    assert_eq!(play((4, 2), (4, 2), 177), (None, 75, 352, 112752, 17938));
+    for (a, b) in [
+        ((3, 2), (4, 1)),
+        ((3, 2), (3, 1)),
+        ((4, 1), (3, 1)),
+        ((4, 2), (2, 1)),
+    ] {
+        let (winner, turn, beats, events, marks) = play(a, b, 177);
+        if (a, b) == ((3, 2), (4, 1)) {
+            assert_eq!(
+                (winner, turn, beats, events, marks),
+                (Some(1), 73, 361, 105817, 17936)
+            );
+        }
+        assert_eq!(
+            play(b, a, 177),
+            (winner.map(|s| 1 - s), turn, beats, events, marks)
+        );
+    }
+}

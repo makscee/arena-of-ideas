@@ -139,11 +139,11 @@ fn shield_counter() {
             let beats = &a.report.replay.beats;
             for (i, &j) in [0, 2, 4, 5].iter().enumerate() {
                 assert_eq!(beats[j].hp, expected[i].hp);
-                let mut statuses = expected[i].statuses.clone();
+                let mut statuses = expected[i].statuses.to_vec();
                 for s in &mut statuses {
                     s.id.0 -= 10;
                 }
-                assert_eq!(beats[j].statuses, statuses);
+                assert_eq!(beats[j].statuses.to_vec(), statuses);
             }
             let spells: Vec<_> = events(&a.report)
                 .filter(|e| e.source == Id(1) && e.node.is_some() && e.node != Some(NodeId(0)))
@@ -2137,4 +2137,58 @@ fn identical_pit_lineups_keep_the_winner_with_fixed_ids() {
         ..battle([line(1), line(12)])
     });
     assert!(r.winner.is_some());
+}
+
+#[test]
+fn indexed_shields_keep_application_order_and_shatter_only_at_the_end() {
+    both(
+        [
+            vec![
+                unit(1, 0, 5, "falls"),
+                unit(2, 0, 5, "wound R0shield:2"),
+                unit(3, 0, 5, "shatter L0shot"),
+            ],
+            vec![unit(4, 1, 10, "falls")],
+        ],
+        |a| {
+            a.drain("grant", vec![cast(2, 1, 1); 144]).unwrap();
+            // The grant in this wave is ineligible for every hit in it.
+            let mut work = vec![cast(2, 1, 1)];
+            work.extend(vec![hit(4, 1, 1); 289]);
+            a.drain("block", work).unwrap();
+            let beats = &a.report.replay.beats;
+            assert_eq!(beats[0].statuses.len(), 144);
+            assert_eq!(beats[0].statuses[128].charges, 2);
+            let hits: Vec<_> = beats[1].waves[0]
+                .iter()
+                .filter(|e| e.source == Id(4))
+                .collect();
+            for (i, h) in hits[..288].iter().enumerate() {
+                assert_eq!(h.consumed.len(), 1);
+                assert_eq!(h.consumed[0].status, StatusId((i / 2 + 1) as u32));
+            }
+            assert_eq!(hits[288].hp_delta, -1);
+            assert_eq!(beats[1].statuses.len(), 1);
+            assert_eq!(beats[1].statuses[0].id, StatusId(145));
+            let shatters: Vec<_> = events(&a.report)
+                .filter(|e| e.source == Id(3) && a.report.details[&e.id].kind == Kind::Activate)
+                .collect();
+            assert_eq!(shatters.len(), 1);
+            assert_eq!(shatters[0].cause, Some(hits[287].id));
+        },
+    );
+}
+
+#[test]
+fn over_budget_wave_returns_an_error_without_a_partial_beat() {
+    let mut a = Arena::new(battle([
+        vec![unit(1, 1, 1, "falls")],
+        vec![unit(2, 1, 1, "falls")],
+    ]))
+    .unwrap();
+    a.replay_bytes = REPLAY_BUDGET;
+    assert_eq!(a.strike(), Err(Error::LimitExceeded));
+    assert!(a.report.replay.beats.is_empty());
+    assert!(a.report.frames.is_empty());
+    assert_eq!(a.report.winner, None);
 }
