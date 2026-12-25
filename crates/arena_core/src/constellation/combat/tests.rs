@@ -1760,44 +1760,49 @@ fn fatigue_seed_177_guardian_planter_without_revive() {
     assert_eq!(r.frames.last().unwrap().turn, 27);
 }
 
-// Seed 9000 from the fused opponent comparison. Trickster brings Spore
-// forward. Its Treant takes hits from Protector's growing line of Treants.
-fn protector_vs_rival(rival: Fighter) -> Battle {
+// The helpers and rival positions come from the equal-cost fusion sweep.
+fn protector_vs_rival(seed: u64, rival: Fighter, front: bool) -> Battle {
+    let (a, b, helper) = match seed {
+        9000 => (
+            unit(2, 1, 6, "strike R0swap"),
+            unit(3, 3, 3, "shatter L0shot:3"),
+            unit(11, 3, 1, "death D0summon:2"),
+        ),
+        9009 => (
+            unit(2, 2, 3, "hurt U0heal"),
+            unit(3, 1, 6, "strike R0swap"),
+            unit(11, 1, 6, "strike R0silence"),
+        ),
+        9011 => (
+            unit(2, 2, 3, "strike U0bone:2"),
+            unit(3, 2, 4, "recovery R0thorn:3"),
+            unit(11, 2, 4, "blood R0feast:2"),
+        ),
+        _ => unreachable!(),
+    };
+    let mut foes = vec![helper, unit(12, 2, 3, "wound R0heal")];
+    foes.insert(if front { 0 } else { 2 }, rival);
     Battle {
-        seed: 9000,
-        ..battle([
-            vec![
-                unit(2, 1, 6, "strike R0swap"),
-                unit(3, 3, 3, "shatter L0shot:3"),
-                unit(1, 2, 3, "wound R0summon:4 U0shield"),
-            ],
-            vec![
-                rival,
-                unit(11, 3, 1, "death D0summon:2"),
-                unit(12, 2, 3, "wound R0heal"),
-            ],
-        ])
+        seed,
+        ..battle([vec![a, b, unit(1, 2, 3, "wound R0summon:4 U0shield")], foes])
     }
 }
 
 #[test]
 fn fatigue_seed_9000_guardian_revives_protectors_allies() {
-    complete_and_reload(protector_vs_rival(unit(
-        10,
-        2,
-        3,
-        "slain D0revive:3 U0shield:2",
-    )));
+    let guardian = unit(10, 2, 3, "slain D0revive:3 U0shield:2");
+    complete_and_reload(protector_vs_rival(9000, guardian, true));
 }
 
 #[test]
 fn recovery_seed_9000_gardener_thorns_and_nurse_heal() {
-    complete_and_reload(protector_vs_rival(unit(
-        10,
-        2,
-        4,
-        "recovery R0thorn:3 D1heal:3",
-    )));
+    // Triple Physician gives Heal 3. Triple Gardener gives Thorns 5.
+    for spec in ["recovery R0thorn:3 D1heal:3", "recovery R0thorn:5 D1heal"] {
+        for (seed, front) in [(9000, true), (9000, false), (9009, false), (9011, false)] {
+            let gardener = unit(10, 2, 4, spec);
+            complete_and_reload(protector_vs_rival(seed, gardener, front));
+        }
+    }
 }
 
 #[test]
