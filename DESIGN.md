@@ -1471,3 +1471,44 @@ does not retaliate. The support unit keeps its complete build.
 **Open.** How much can fit under a unit, how to expand dense branches
 and how to distinguish several applications. The study sets no new
 limits on graph width or status count.
+
+### Constellation combat · 2026-12-25
+
+[Maks’s status and movement decisions](https://github.com/makscee/games/issues/177#issuecomment-8070759158)
+and [hit order](https://github.com/makscee/games/issues/177#issuecomment-8070788123)
+apply to the isolated playtest. These settle the corresponding open study
+questions above.
+
+- **Strike first.** Both fronts earn their blow before either lands. Two
+  1/1 fighters trade, then deaths can trigger reactions. Neither gets After
+  Strike. A surviving striker can react even if Shield absorbed the blow.
+- **One wave, ordered hits.** Collect eligible reactions on the same board.
+  Allies answering one wound hit front to back. Resolve each hit in order
+  so a charge has one identifiable consumer. Combine healing and damage
+  before checking deaths. A survivor on 1/4 receiving Heal 3 and taking 2
+  in that wave ends on 2/4 on either side.
+- **Expose on first hit.** With Expose 1 and no Shield, Missile 1 ahead of
+  Missile 3 deals 2 + 3. Swap those allies and the same wave deals 6 + 1.
+- **Oldest Shield first.** Apply Shield 1 with Heal, then Shield 1 with
+  Missile. A hit for 1 triggers only Heal. A hit for 2 triggers both.
+  Shatter waits for the last point across all applications. Keep the
+  applications distinct even if the same unit granted both.
+- **One activation per trigger.** Silence stops both branches together.
+  Curse waits for the next successful trigger. An earlier Shield still
+  answers a block while its caster is silenced.
+- **Movement shares its cause.** When A falls and the gap closes, B and C
+  react together. B has no living previous occupant, C can target B.
+  A Swap by B cannot make either react again down this path. An independent
+  event can still move them and earn new reactions.
+
+**Hit and healing examples from Maks** ([games#177](https://github.com/makscee/games/issues/177#issuecomment-8071043414)).
+
+- Expose doubles **before** Shield. Hit 1 becomes 2. Shield 1 absorbs
+  one point, the bearer loses 1 HP and both applications are spent.
+- Only Heal earns Recovery. Heal from 2 HP to 3 earns it. Stealing the
+  same point through Feast leaves the thief on 3 without Recovery.
+- A lethal Missile earns Ally Hurt and Bloodletting for surviving
+  observers alongside the death reactions. The fallen unit cannot use
+  Hurt. A branch needing that unit alive can miss.
+- Hits of 1 then 2 kill a unit on 3 HP. Death → Missile goes to the second
+  attacker. Both hits still contribute to repeat protection on that death.

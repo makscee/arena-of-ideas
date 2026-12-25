@@ -89,3 +89,5 @@ pub struct Replay {
     pub graphs: Vec<Graph>,
     pub beats: Vec<Beat>,
 }
+
+pub mod combat;
