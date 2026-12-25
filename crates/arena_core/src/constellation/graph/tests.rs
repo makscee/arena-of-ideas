@@ -516,18 +516,44 @@ fn dead_end_preview_does_not_spend_or_change_the_draft() {
     let mut f = Fusion::new(&a, &b).unwrap();
     f.clear();
     assert_eq!(f.completion(), Completion::Incomplete);
+    let empty = f.graph().clone();
     assert_eq!(
         f.preview(NodeId(11), NodeId(0), Right),
         Ok(Completion::Impossible)
     );
+    assert_eq!(f.graph(), &empty);
+    assert_eq!(f.inventory().len(), 3);
     assert_eq!(
         f.place(NodeId(11), NodeId(0), Right),
-        Err(Error::Impossible)
+        Ok(Completion::Impossible)
     );
+    let stranded = f.graph().clone();
+    assert_eq!(stranded.nodes[1].id, NodeId(11));
+    assert_eq!(f.inventory().len(), 2);
+    for (node, parent, error) in [
+        (11, 0, Error::NotInInventory),
+        (1, 0, Error::Occupied(NodeId(11))),
+        (1, 11, Error::MissingOutput),
+        (1, 99, Error::UnknownParent),
+    ] {
+        assert_eq!(f.place(NodeId(node), NodeId(parent), Right), Err(error));
+        assert_eq!(f.graph(), &stranded);
+        assert_eq!(f.inventory().len(), 2);
+    }
+    assert_eq!(f.confirm(), Err(Error::Impossible));
+    assert!(a.triple_ready());
+    f.switch();
+    assert_eq!(f.graph(), &b.graph);
+    f.switch();
+    assert_eq!(f.graph(), &stranded);
+    assert_eq!(f.completion(), Completion::Impossible);
+    f.remove(NodeId(11)).unwrap();
+    assert_eq!(f.graph(), &empty);
     assert_eq!(
         f.place(NodeId(2), NodeId(0), Right),
         Err(Error::WrongRecipient)
     );
+    assert_eq!(f.graph(), &empty);
     assert_eq!(f.inventory().len(), 3);
     assert_eq!(f.remove(NodeId(0)), Err(Error::NotPlaced));
     assert_eq!(f.confirm(), Err(Error::Incomplete));

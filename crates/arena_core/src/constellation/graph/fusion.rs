@@ -183,6 +183,9 @@ impl Fusion {
         Ok(self.candidate(node, parent, direction)?.1)
     }
 
+    /// Commit a locally legal drop to this draft, even if it strands another
+    /// circle. Use the returned completion to warn the player. Only a complete
+    /// draft can pass `confirm`. Local placement errors leave the draft intact.
     pub fn place(
         &mut self,
         node: NodeId,
@@ -190,9 +193,6 @@ impl Fusion {
         direction: Direction,
     ) -> Result<Completion, Error> {
         let (graph, state) = self.candidate(node, parent, direction)?;
-        if state == Completion::Impossible {
-            return Err(Error::Impossible);
-        }
         self.drafts[0] = graph;
         Ok(state)
     }
