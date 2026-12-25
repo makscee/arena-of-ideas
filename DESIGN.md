@@ -1240,6 +1240,22 @@ damage. The enemy's death raises the Skeleton and leaves ↓ waiting. A later
 Skeleton strike can trigger →. With Revive on ↓, the Skeleton's own death
 brings that Skeleton back. The marked enemy stays dead.
 
-**Open.** Shield timing, the other directions across the library, repeat
+**Shield timing chosen by Maks** ([games#167](https://github.com/makscee/games/issues/167)).
+One absorption can protect the bearer and punish the attacker. Keep these
+two reactions together in the same wave.
+
+| From Shield | When | Recipient |
+|---|---|---|
+| ↑ | Once on application | Shield bearer |
+| → | Each time this Shield absorbs damage | Attacker |
+| ↓ | Each time this Shield absorbs damage | Shield bearer |
+
+**Worked example.** Grant an ally Shield 2. The ↑ branch fires once.
+Two separate hits for 1 each give two ↓ reactions on that ally and one
+→ reaction per hit against its attacker. A single hit for 2 gives one
+reaction on each branch. The first point absorbed can trigger both
+branches while the Shield is still intact.
+
+**Open.** The other directions across the library, repeat
 limits and adoption of the graph in combat remain open. The live Ability
 Chains rules above still govern play.
