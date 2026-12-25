@@ -1367,8 +1367,17 @@ Shared triggers still let units from the same House play differently.
 Expose belongs to Assassins. Heal goes to a separate support House.
 Which support House gets Heal and the remaining assignments are open.
 
-**Open timing example.** A unit receives Silence with Missile attached.
-Later it tries to cast Heal. Silence stops Heal. If Missile follows
-application, it hits the unit when Silence lands. If it follows spending
-a charge, it hits the unit when Heal is stopped. In the second version,
-a unit that never tries to cast never takes the Missile.
+**Silence timing chosen by Maks** ([games#172](https://github.com/makscee/games/issues/172)).
+Offer both branches on the silenced unit, following Shield’s distinction
+between granting a status and spending it.
+
+| From Silence | When | Recipient |
+|---|---|---|
+| ↑ | Once on application | Silenced unit |
+| ↓ | Each time a charge prevents an activation | Silenced unit |
+
+**Worked example.** With Missile on ↑, the target takes the hit when
+Silence lands. With Missile on ↓ instead, the hit waits until the target
+tries to cast Heal and Silence stops it. If the target never tries to
+cast, only the ↑ placement delivers a hit. What counts as one activation
+in a branching graph remains open.
