@@ -137,6 +137,7 @@ impl Arena {
             .map(|e| (e.source, e.target, e.id))
             .collect();
         self.feast(start, &strikes);
+        self.settle_losses(start);
         // Events earned during resolution (e.g. Shatter) must also see
         // survival after the whole wave, before new death triggers are added.
         self.wave
@@ -153,7 +154,14 @@ impl Arena {
                 }
             }
         }
-        for (&target, links) in &std::mem::take(&mut self.wave.wounds) {
+        for (&target, links) in &mut std::mem::take(&mut self.wave.wounds) {
+            // A summon cannot trigger its own summoner again just because
+            // the killing hit came from a neighboring unit's Bomb.
+            if let Some(origin) = self.summons.get(&target) {
+                for link in links.iter_mut() {
+                    link.path.extend(origin);
+                }
+            }
             self.observe_wounds(target, links);
             if !self.field.alive(target) {
                 self.death(start, target, links);
@@ -186,7 +194,7 @@ impl Arena {
     }
 
     fn death(&mut self, start: &Field, id: Id, links: &[Link]) {
-        let (cause, killer) = self.killing_blow(start, id, links);
+        let (cause, killer) = self.killing_blow(links);
         let event = self.record(&cause, Kind::Death, killer, id, 0);
         self.report.details.get_mut(&event).unwrap().contributors =
             links.iter().filter_map(|l| l.cause).collect();
@@ -209,6 +217,9 @@ impl Arena {
                 "plague" if !m.skeleton => infections.push(s),
                 "summon" | "plague" => self.branch(&l, &[(Down, id)]),
                 "bomb" => {
+                    if let Some(origin) = self.bombs.get(&s.id) {
+                        l.path.extend(origin);
+                    }
                     l.path.insert(id);
                     self.branch(&l, &[(Down, id)]);
                     for target in start.neighbors(id) {

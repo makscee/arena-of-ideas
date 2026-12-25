@@ -844,3 +844,643 @@ fn no_second_death_from_curse_on_death_trigger() {
         },
     );
 }
+
+#[test]
+fn bat_treant_bomb_seed_286() {
+    let input = Battle {
+        id: ReplayId(186),
+        seed: 286,
+        teams: [
+            vec![
+                unit(2, 2, 4, "strike R0plague"),
+                unit(3, 2, 4, "strike R0silence"),
+                unit(1, 3, 3, "falls R0feast:4 U0summon"),
+            ],
+            vec![
+                unit(10, 3, 4, "shatter L0shot:3"),
+                unit(11, 3, 4, "arrive R0bomb:4"),
+                unit(12, 2, 4, "hurt R0expose"),
+            ],
+        ],
+    };
+    for remap in [false, true] {
+        let mut b = input.clone();
+        if remap {
+            for (i, u) in b.teams.iter_mut().flatten().enumerate() {
+                u.graph.owner = Id(100 - i as u32);
+                for n in &mut u.graph.nodes {
+                    let offset = 50 * i as u32 + 10;
+                    n.id.0 += offset;
+                    if let Some((parent, _)) = &mut n.parent {
+                        parent.0 += offset;
+                    }
+                }
+            }
+        }
+        let bat = b.teams[0][2].graph.owner;
+        let r = complete_both(b);
+        let turn5: Vec<_> = r
+            .frames
+            .iter()
+            .zip(&r.replay.beats)
+            .filter(|(f, _)| f.turn == 5)
+            .flat_map(|(_, b)| b.waves.iter().flatten())
+            .collect();
+        let old: Vec<_> = events(&r)
+            .take_while(|e| e.id != turn5[0].id)
+            .filter(|e| r.details[&e.id].kind == Kind::Treant)
+            .map(|e| e.target)
+            .collect();
+        assert_eq!(old.len(), 3);
+        let death_targets: Vec<_> = turn5
+            .iter()
+            .filter(|e| r.details[&e.id].kind == Kind::Death)
+            .map(|e| e.target)
+            .collect();
+        let mut answered = vec![];
+        for e in &turn5 {
+            if e.source == bat && r.details[&e.id].kind == Kind::Activate {
+                let death = turn5.iter().find(|d| Some(d.id) == e.cause).unwrap();
+                assert_eq!(r.details[&death.id].kind, Kind::Death);
+                answered.push(death.target);
+            }
+        }
+        assert_eq!(answered, old);
+        let first_new = turn5
+            .iter()
+            .find(|e| r.details[&e.id].kind == Kind::Treant)
+            .unwrap()
+            .target;
+        assert!(death_targets.contains(&first_new));
+    }
+}
+
+fn complete_both(mut input: Battle) -> Report {
+    let report = simulate(input.clone()).unwrap_or_else(|e| panic!("seed {}: {e:?}", input.seed));
+    assert_eq!(simulate(input.clone()).unwrap(), report);
+    input.teams.swap(0, 1);
+    let mut mirror = simulate(input).unwrap();
+    mirror.winner = mirror.winner.map(|side| 1 - side);
+    for f in &mut mirror.frames {
+        f.lines.swap(0, 1);
+    }
+    assert_eq!(mirror, report);
+    report
+}
+
+// Independent inputs from the controlled Treant comparison. No roster or
+// shop dependency. Each pair of helpers stands ahead of the same 2/4 body.
+#[test]
+fn treant_bomb_controls() {
+    for (seed, helpers, enemies) in [
+        (
+            266,
+            [
+                unit(2, 2, 3, "falls D0revive"),
+                unit(3, 2, 3, "wound R0heal"),
+            ],
+            [
+                unit(10, 2, 4, "hurt R0expose"),
+                unit(11, 2, 5, "hurt R0curse:2"),
+                unit(12, 3, 4, "arrive R0bomb:4"),
+            ],
+        ),
+        (
+            276,
+            [
+                unit(2, 2, 4, "strike R0silence"),
+                unit(3, 3, 2, "death R0bomb:3"),
+            ],
+            [
+                unit(10, 3, 3, "falls R0curse:2"),
+                unit(11, 2, 3, "wound R0heal"),
+                unit(12, 3, 4, "arrive R0bomb:4"),
+            ],
+        ),
+        (
+            202,
+            [
+                unit(2, 2, 3, "hurt U0heal"),
+                unit(3, 3, 4, "arrive L0betray:2"),
+            ],
+            [
+                unit(10, 2, 3, "wound R0shield"),
+                unit(11, 3, 2, "death R0bomb:3"),
+                unit(12, 3, 4, "arrive R0bomb:4"),
+            ],
+        ),
+        (
+            212,
+            [
+                unit(2, 3, 4, "shatter L0shot:3"),
+                unit(3, 2, 4, "strike R0swap"),
+            ],
+            [
+                unit(10, 3, 4, "strike U0bone:2"),
+                unit(11, 3, 3, "falls R0feast:2"),
+                unit(12, 3, 4, "arrive R0bomb:4"),
+            ],
+        ),
+        (
+            286,
+            [
+                unit(2, 2, 4, "strike R0plague"),
+                unit(3, 2, 4, "strike R0silence"),
+            ],
+            [
+                unit(10, 3, 4, "shatter L0shot:3"),
+                unit(11, 3, 4, "arrive R0bomb:4"),
+                unit(12, 2, 4, "hurt R0expose"),
+            ],
+        ),
+        (
+            296,
+            [
+                unit(2, 3, 3, "falls R0feast:2"),
+                unit(3, 1, 2, "wound L0plague"),
+            ],
+            [
+                unit(10, 3, 4, "recovery R0thorn:3"),
+                unit(11, 2, 3, "wound L0expose"),
+                unit(12, 3, 4, "arrive R0bomb:4"),
+            ],
+        ),
+    ] {
+        for trigger in ["wound", "falls"] {
+            if trigger == "falls" && !matches!(seed, 286 | 296) {
+                continue;
+            }
+            let mut team = helpers.to_vec();
+            team.push(unit(1, 2, 4, &format!("{trigger} U0summon")));
+            let input = Battle {
+                id: ReplayId(186),
+                seed,
+                teams: [team, enemies.to_vec()],
+            };
+            complete_both(input);
+        }
+    }
+}
+
+#[test]
+fn later_strike_can_call_the_summoner_again() {
+    both(
+        [
+            vec![unit(1, 1, 1, "falls"), unit(2, 2, 4, "falls U0summon")],
+            vec![unit(3, 1, 5, "falls")],
+        ],
+        |a| {
+            strike(a);
+            let treant = a.field.lines[a.field.side(Id(2))][0];
+            strike(a);
+            let activations: Vec<_> = events(&a.report)
+                .filter(|e| e.source == Id(2) && a.report.details[&e.id].kind == Kind::Activate)
+                .map(|e| {
+                    events(&a.report)
+                        .find(|d| Some(d.id) == e.cause)
+                        .unwrap()
+                        .target
+                })
+                .collect();
+            assert_eq!(activations, [Id(1), treant]);
+        },
+    );
+}
+
+#[test]
+fn bomb_keeps_its_grant_path_when_another_branch_kills_the_bearer() {
+    // Hurt fires a lethal self-hit while Bloodletting arms the same victim.
+    // The blast lands, but cannot call its own Bloodletting again.
+    both(
+        [
+            vec![unit(1, 1, 4, "blood R0bomb")],
+            vec![unit(2, 1, 2, "hurt U0shot"), unit(3, 1, 3, "falls")],
+        ],
+        |a| {
+            a.drain("impact", vec![hit(1, 2, 1)]).unwrap();
+            assert_eq!(a.field.bodies[&Id(3)].hp, 2);
+            let blast = events(&a.report)
+                .find(|e| e.target == Id(3) && e.hp_delta < 0)
+                .unwrap();
+            assert_eq!(a.report.details[&blast.id].application, Some(StatusId(1)));
+            assert!(!events(&a.report).any(|e| e.source == Id(1) && e.cause == Some(blast.id)));
+        },
+    );
+}
+
+#[test]
+fn virus_treant_plague_seed_178() {
+    complete_both(Battle {
+        id: ReplayId(186),
+        seed: 178,
+        teams: [
+            vec![
+                unit(2, 2, 3, "wound L0expose"),
+                unit(3, 2, 3, "falls D0revive"),
+                unit(1, 1, 2, "wound R0summon:4 U1plague"),
+            ],
+            vec![
+                unit(10, 2, 4, "strike R0plague"),
+                unit(11, 2, 4, "strike R0betray"),
+                unit(12, 2, 4, "strike U0summon"),
+            ],
+        ],
+    });
+}
+
+#[test]
+fn guardian_and_caster_treants() {
+    for strength in [1, 2] {
+        complete_both(Battle {
+            id: ReplayId(186),
+            seed: 180,
+            teams: [
+                vec![
+                    unit(2, 2, 4, "strike R0swap"),
+                    unit(3, 3, 4, "arrive R0bomb:4"),
+                    unit(1, 2, 4, &format!("slain R0shield:4 D1summon:{strength}")),
+                ],
+                vec![
+                    unit(10, 3, 2, "death R0bomb:3"),
+                    unit(11, 2, 3, "wound R0heal"),
+                    unit(12, 2, 4, "strike U0summon"),
+                ],
+            ],
+        });
+    }
+    complete_both(Battle {
+        id: ReplayId(186),
+        seed: 296,
+        teams: [
+            vec![
+                unit(2, 3, 3, "falls R0feast:2"),
+                unit(3, 1, 2, "wound L0plague"),
+                unit(1, 3, 2, "falls U0summon R1shot:4"),
+            ],
+            vec![
+                unit(10, 3, 4, "recovery R0thorn:3"),
+                unit(11, 2, 3, "wound L0expose"),
+                unit(12, 3, 4, "arrive R0bomb:4"),
+            ],
+        ],
+    });
+}
+
+#[test]
+fn plague_paths_are_per_application() {
+    both(
+        [
+            vec![
+                unit(1, 1, 6, "falls"),
+                unit(2, 1, 2, "wound R0summon:4 U1plague"),
+                unit(3, 1, 4, "wound U0heal"),
+            ],
+            vec![unit(4, 1, 8, "strike R0plague")],
+        ],
+        |a| {
+            // A wound calls Virus, who summons and infects Treant 5.
+            a.drain("impact", vec![hit(4, 1, 1)]).unwrap();
+            let treant = Id(5);
+            a.drain("other", vec![cast(4, 1, 5)]).unwrap();
+            assert!(a.ticks().is_empty());
+            a.turn += 1;
+            a.drain("plague", a.ticks()).unwrap();
+            assert_eq!(a.field.bodies[&treant].hp, 2);
+            let ticks: Vec<_> = events(&a.report)
+                .filter(|e| a.report.details[&e.id].kind == Kind::Plague)
+                .collect();
+            assert_eq!(ticks.len(), 2);
+            for tick in ticks {
+                let grant = events(&a.report)
+                    .find(|e| Some(e.id) == tick.cause)
+                    .unwrap();
+                assert_eq!(
+                    a.report.details[&grant.id].granted,
+                    [a.report.details[&tick.id].application.unwrap()]
+                );
+                let answers: Vec<_> = events(&a.report)
+                    .filter(|e| {
+                        e.cause == Some(tick.id) && a.report.details[&e.id].kind == Kind::Activate
+                    })
+                    .map(|e| e.source)
+                    .collect();
+                if tick.source == Id(2) {
+                    assert_eq!(answers, [Id(3)]);
+                } else {
+                    assert_eq!(answers, [Id(2), Id(3)]);
+                }
+            }
+        },
+    );
+}
+
+#[test]
+fn fresh_strike_and_fatigue_still_trigger_virus_on_its_treant() {
+    for fatigue in [false, true] {
+        both(
+            [
+                vec![
+                    unit(1, 1, 6, "falls"),
+                    unit(2, 1, 2, "wound R0summon:4 U1plague"),
+                ],
+                vec![unit(3, 1, 8, "falls")],
+            ],
+            |a| {
+                a.drain("impact", vec![hit(3, 1, 1)]).unwrap();
+                let treant = Id(4);
+                a.turn = if fatigue { 21 } else { 2 };
+                if fatigue {
+                    a.drain(
+                        "fatigue",
+                        vec![Work {
+                            link: Link::new(treant),
+                            target: treant,
+                            action: Action::Hit(Kind::Fatigue, None, 1),
+                        }],
+                    )
+                    .unwrap();
+                } else {
+                    a.strike().unwrap();
+                }
+                assert_eq!(a.field.bodies[&treant].hp, 3);
+                let fresh = events(&a.report)
+                    .find(|e| e.target == treant && e.hp_delta < 0)
+                    .unwrap();
+                assert!(events(&a.report).any(|e| e.cause == Some(fresh.id)
+                    && e.source == Id(2)
+                    && a.report.details[&e.id].kind == Kind::Activate));
+            },
+        );
+    }
+}
+
+// The six Planter cases use both front fighters and either Thorns donor.
+// The last two use Rose with each possible triple (Spore or Rose).
+fn planter_fusions() -> [Fighter; 3] {
+    [
+        unit(1, 2, 4, "strike R0summon:3 R1thorn"),
+        unit(1, 1, 4, "hurt R0summon:3 R1thorn"),
+        unit(1, 2, 4, "strike R0summon:3 R1thorn:3"),
+    ]
+}
+
+#[test]
+fn treant_thorns_seed_203() {
+    for front in planter_fusions() {
+        complete_both(Battle {
+            id: ReplayId(186),
+            seed: 203,
+            teams: [
+                vec![
+                    front,
+                    unit(2, 3, 3, "hurt R0expose"),
+                    unit(3, 2, 3, "wound R0heal"),
+                ],
+                vec![
+                    unit(10, 1, 5, "strike R0betray"),
+                    unit(11, 1, 5, "strike R0silence"),
+                    unit(12, 3, 1, "death D0summon:2"),
+                ],
+            ],
+        });
+    }
+}
+
+#[test]
+fn treant_thorns_seed_185() {
+    for front in planter_fusions().into_iter().chain([
+        unit(1, 1, 4, "hurt R0summon:4 R1thorn"),
+        unit(1, 1, 4, "hurt R0summon:2 R1thorn:3"),
+    ]) {
+        complete_both(Battle {
+            id: ReplayId(186),
+            seed: 185,
+            teams: [
+                vec![
+                    front,
+                    unit(2, 3, 3, "join R0bone:2"),
+                    unit(3, 2, 3, "wound R0heal"),
+                ],
+                vec![
+                    unit(10, 2, 4, "slain R0shield:2"),
+                    unit(11, 2, 4, "strike R0plague"),
+                    unit(12, 1, 2, "falls D0revive"),
+                ],
+            ],
+        });
+    }
+}
+
+#[test]
+fn actual_attacker_pit_kills_its_own_treant() {
+    both(
+        [
+            vec![
+                unit(1, 3, 1, "death D0summon:2"),
+                unit(2, 3, 3, "join R0bone:2"),
+                unit(3, 3, 2, "falls R0shot:2"),
+            ],
+            vec![
+                unit(10, 1, 6, "strike R0swap"),
+                unit(11, 2, 4, "slain R0shield:2"),
+                unit(12, 1, 4, "hurt U0thorn"),
+            ],
+        ],
+        |a| {
+            strike(a);
+            let r = &a.report;
+            let sacrifice = events(r)
+                .find(|e| r.details[&e.id].kind == Kind::Sacrifice)
+                .unwrap();
+            assert_eq!((sacrifice.source, sacrifice.target), (Id(2), Id(13)));
+            let death = events(r)
+                .find(|e| e.cause == Some(sacrifice.id) && r.details[&e.id].kind == Kind::Death)
+                .unwrap();
+            assert_eq!(r.details[&death.id].actor, Some(Id(2)));
+            for (owner, kind) in [(Id(3), Kind::Hit), (Id(11), Kind::Grant)] {
+                let trigger = events(r)
+                    .find(|e| e.cause == Some(death.id) && e.source == owner)
+                    .unwrap();
+                let effect = events(r)
+                    .find(|e| e.cause == Some(trigger.id) && r.details[&e.id].kind == kind)
+                    .unwrap();
+                assert_eq!(effect.target, Id(2));
+                if kind == Kind::Hit {
+                    assert_eq!(effect.hp_delta, -2);
+                } else {
+                    assert!(
+                        a.field
+                            .marks
+                            .iter()
+                            .any(|m| r.details[&effect.id].granted.contains(&m.view.id)
+                                && m.view.charges == 2)
+                    );
+                }
+            }
+        },
+    );
+}
+
+#[test]
+fn actual_attacker_betray_turns_passers_missile_against_physician() {
+    both(
+        [
+            vec![unit(1, 2, 3, "hurt U0heal"), unit(2, 2, 4, "hurt R0shot")],
+            vec![unit(10, 1, 5, "strike R0betray")],
+        ],
+        |a| {
+            strike(a);
+            let r = &a.report;
+            let forced = events(r)
+                .find(|e| e.target == Id(2) && r.details[&e.id].kind == Kind::Hit)
+                .unwrap();
+            assert_eq!(
+                (forced.source, r.details[&forced.id].actor),
+                (Id(10), Some(Id(1)))
+            );
+            let reply = events(r)
+                .find(|e| e.cause == Some(forced.id) && e.source == Id(2))
+                .unwrap();
+            let missile = events(r)
+                .find(|e| e.cause == Some(reply.id) && r.details[&e.id].kind == Kind::Hit)
+                .unwrap();
+            assert_eq!(
+                (missile.source, missile.target, missile.hp_delta),
+                (Id(2), Id(1), -1)
+            );
+        },
+    );
+}
+
+#[test]
+fn three_thorns_hits_on_one_hp_keep_contact() {
+    for heal in [false, true] {
+        both(
+            [
+                vec![
+                    unit(1, 0, 5, "falls R0summon:3 R1thorn U0thorn"),
+                    unit(2, 0, 5, "wound U0shield"),
+                    unit(3, 0, 5, if heal { "blood L0heal" } else { "falls" }),
+                ],
+                vec![
+                    unit(4, 0, 8, "falls U0thorn R1plague"),
+                    unit(5, 0, 5, "blood U0shield"),
+                ],
+            ],
+            |a| {
+                a.drain(
+                    "setup",
+                    vec![cast(1, 1, 1), cast(4, 1, 4), cast(4, 1, 4), cast(4, 1, 4)],
+                )
+                .unwrap();
+                let tree = Id(6);
+                a.drain("arm", vec![cast(1, 3, 6)]).unwrap();
+                a.field.bodies.get_mut(&tree).unwrap().hp = 1;
+                // The tree hits the bearer. Resolve the three earned replies
+                // together with an optional Heal later in that same wave.
+                a.drain("hit", vec![hit(6, 4, 1)]).unwrap();
+                let r = &a.report;
+                let hits: Vec<_> = events(r)
+                    .filter(|e| e.target == tree && r.details[&e.id].kind == Kind::Hit)
+                    .collect();
+                assert_eq!(hits.len(), 3);
+                let wounds = if heal { 2 } else { 1 };
+                let death = events(r)
+                    .find(|e| e.target == tree && r.details[&e.id].kind == Kind::Death)
+                    .unwrap();
+                assert_eq!(death.cause, Some(hits[wounds - 1].id));
+                for (i, h) in hits.iter().enumerate() {
+                    assert_eq!(h.hp_delta, -1);
+                    assert_eq!(r.details[&h.id].hp_lost, u16::from(i < wounds));
+                    let caused = |id| {
+                        events(r).any(|e| {
+                            e.cause == Some(h.id)
+                                && e.source == Id(id)
+                                && r.details[&e.id].kind == Kind::Activate
+                        })
+                    };
+                    assert_eq!(caused(2), i < wounds);
+                    assert_eq!(caused(5), i < wounds);
+                    // The Treant's own Thorns retaliate only for real wounds.
+                    assert_eq!(
+                        events(r).any(|e| e.cause == Some(h.id)
+                            && e.source == Id(1)
+                            && e.node == Some(NodeId(3))),
+                        i < wounds
+                    );
+                    // Each impact infects even if the previous hit was lethal.
+                    assert!(events(r).any(|e| e.cause == Some(h.id)
+                        && e.source == Id(4)
+                        && e.node == Some(NodeId(2))));
+                    assert_eq!(
+                        events(r).any(|e| e.cause == Some(h.id)
+                            && e.source == Id(1)
+                            && e.node == Some(NodeId(2))),
+                        i < wounds
+                    );
+                }
+            },
+        );
+    }
+}
+
+#[test]
+fn overkill_does_not_repeat_plague_or_curse_wound_branches() {
+    for (spec, kind) in [
+        ("falls R0plague U1summon", Kind::Plague),
+        ("falls R0curse D1summon", Kind::Hit),
+    ] {
+        both(
+            [vec![unit(1, 0, 5, spec)], vec![unit(2, 0, 1, "strike")]],
+            |a| {
+                a.drain("grant", vec![cast(1, 1, 2), cast(1, 1, 2)])
+                    .unwrap();
+                if kind == Kind::Plague {
+                    a.turn += 1;
+                    a.drain("plague", a.ticks()).unwrap();
+                } else {
+                    strike(a);
+                }
+                let r = &a.report;
+                let hits: Vec<_> = events(r)
+                    .filter(|e| r.details[&e.id].kind == kind)
+                    .collect();
+                assert_eq!(hits.len(), 2);
+                assert_eq!(r.details[&hits[0].id].hp_lost, 1);
+                assert_eq!(r.details[&hits[1].id].hp_lost, 0);
+                let summons: Vec<_> = events(r)
+                    .filter(|e| r.details[&e.id].kind == Kind::Treant)
+                    .map(|e| e.cause)
+                    .collect();
+                assert_eq!(summons, [Some(hits[0].id)]);
+            },
+        );
+    }
+}
+
+#[test]
+fn overkill_feast_reports_post_strike_loss_per_application() {
+    both(
+        [
+            vec![unit(1, 1, 4, "falls R0feast:3")],
+            vec![unit(2, 1, 3, "falls R0feast")],
+        ],
+        |a| {
+            a.drain("grant", vec![cast(1, 1, 2), cast(1, 1, 2), cast(2, 1, 1)])
+                .unwrap();
+            strike(a);
+            let r = &a.report;
+            let losses: Vec<_> = events(r)
+                .filter(|e| r.details[&e.id].kind == Kind::Steal && e.hp_delta < 0)
+                .map(|e| (e.target, e.hp_delta, r.details[&e.id].hp_lost))
+                .collect();
+            // The simultaneous theft restores 1 to unit 2's remaining 2 HP.
+            assert_eq!(losses, [(Id(2), -3, 3), (Id(2), -3, 0), (Id(1), -1, 1)]);
+            assert!(
+                events(r)
+                    .filter(|e| e.hp_delta > 0)
+                    .all(|e| r.details[&e.id].hp_lost == 0)
+            );
+        },
+    );
+}

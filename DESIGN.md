@@ -1512,3 +1512,31 @@ questions above.
   Hurt. A branch needing that unit alive can miss.
 - Hits of 1 then 2 kill a unit on 3 HP. Death → Missile goes to the second
   attacker. Both hits still contribute to repeat protection on that death.
+
+**Worked example · seed 178** ([reaction loops](#reactions-and-pacing)).
+Virus answers Ally Hurt by putting a Treant in front of the wounded ally
+and applying Plague to the Treant. On the next turn that Plague still
+damages the Treant. The tick continues the application that Virus caused,
+so Virus cannot summon another Treant from its own tick. Another eligible
+observer can answer it. A different caster’s Plague on that same Treant
+keeps its own path. A new strike or fatigue can also earn Virus a response.
+
+**Who delivered the hit · seed 177** ([Maks’s sacrifice and Betray decisions](https://github.com/makscee/games/issues/177#issuecomment-8072663471)).
+A killer or attacker can be on either side. Keep the ability’s source and
+the unit that actually hit the target separate.
+
+- Spore dies and leaves a Treant. Pit sacrifices it with Bone Cannon.
+  Pit is the killer, so its ally Caster fires a Missile at Pit for 2 and
+  the opposing Guardian grants Pit Shield 2.
+- Deceptor forces Physician to hit its own ally Passer. Deceptor owns
+  Betray. Physician delivered the blow, so the surviving Passer fires
+  its Missile at Physician.
+
+**Three Thorns hits on a Treant** ([Maks’s HP-loss decision](https://github.com/makscee/games/issues/177#issuecomment-8072716021)).
+A Treant with 1 HP left takes three ordered hits of 1 in a single wave.
+All three land and fire contact effects. Only the first removes HP and
+earns a wound. If Heal restores 1 in that wave, the first two hits remove
+HP and the second kills. Apply this to Treant, Ally Hurt, Bloodletting,
+Thorns, Plague and Curse. For example, on turn 4 of seed 203 the first
+Thorns hit kills the Treant. Its two remaining hits cannot give Planter
+two more Thorns through the Treant’s wound branch.

@@ -43,6 +43,10 @@ pub enum Kind {
 pub struct Detail {
     pub kind: Kind,
     pub actor: Option<SourceId>,
+    /// HP actually removed in hit order, excluding overkill. Event.hp_delta
+    /// keeps the full post-Shield damage for contact and replay.
+    #[serde(default)]
+    pub hp_lost: u16,
     /// Applications created by this event (including transferred token branches).
     pub granted: Vec<StatusId>,
     /// Application firing this branch, even when it creates a new application.
@@ -97,6 +101,8 @@ struct Body {
 struct Mark {
     view: Status,
     turn: u16,
+    // A tick continues its grant across turns, including that grant's reaction path.
+    tick: Option<Link>,
     // A Plague application carried by a Skeleton only retains strike/death.
     skeleton: bool,
 }
@@ -194,7 +200,8 @@ struct Wave {
     next: Vec<Work>,
     // Damage and healing are combined before clamping or testing survival.
     delta: BTreeMap<Id, i64>,
-    damage: BTreeMap<EventId, i64>,
+    // Only these queued outputs require HP loss. Contact is unconditional.
+    loss_required: BTreeMap<usize, EventId>,
     wounds: BTreeMap<Id, Vec<Link>>,
     sacrifices: BTreeSet<Id>,
     replacements: BTreeSet<Id>,
@@ -212,6 +219,10 @@ struct Arena {
     rng: [Rng; 2],
     // Kept until gap closure, even across intervening reaction waves.
     fallen: BTreeMap<Id, Link>,
+    // A blast and its victim can come from different branches of one
+    // resolution. Keep both origins per instance, never per caster.
+    summons: BTreeMap<Id, Path>,
+    bombs: BTreeMap<StatusId, Path>,
 }
 
 const MAX_WAVES: usize = 256;
@@ -297,6 +308,8 @@ impl Arena {
             next_status: 0,
             rng: [Rng::new(seed); 2],
             fallen: BTreeMap::new(),
+            summons: BTreeMap::new(),
+            bombs: BTreeMap::new(),
         })
     }
 
@@ -349,6 +362,7 @@ impl Arena {
             Detail {
                 kind,
                 actor,
+                hp_lost: (-delta).clamp(0, u16::MAX.into()) as u16,
                 granted: vec![],
                 application: link.via,
                 contributors: vec![],
@@ -363,9 +377,6 @@ impl Arena {
             hp_delta: delta.clamp(i16::MIN.into(), i16::MAX.into()) as i16,
             consumed: vec![],
         });
-        if delta < 0 {
-            self.wave.damage.insert(id, -i64::from(delta));
-        }
         *self.wave.delta.entry(target).or_default() += i64::from(delta);
         id
     }
@@ -392,6 +403,10 @@ impl Arena {
     }
 
     fn drain(&mut self, mut phase: &str, mut work: Vec<Work>) -> Result<(), Error> {
+        // Summon and blast origins apply within one resolution. A later
+        // strike or fatigue starts fresh. Plague supplies its own tick link.
+        self.summons.clear();
+        self.bombs.clear();
         for _ in 0..MAX_WAVES {
             if work.is_empty() {
                 if self.fallen.is_empty() {
