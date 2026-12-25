@@ -566,3 +566,23 @@ fn explicit_opt_in_only_reads_the_playtest_slot() {
     assert_eq!(store["chains"], "old run");
     assert_eq!(store[REPLAY_KEY], "recording");
 }
+
+// Both fronts finish the strike alive. Passer's Missile and Ritualist's
+// sacrifice now compete for Ritualist's last HP. Record remaps the away
+// lineup, so simply switching two fixed-ID combat graphs misses this case.
+#[test]
+fn seed_178_equal_rank_kill_survives_opponent_id_remap() {
+    let p = pool(vec![
+        single("P", 2, 4, "hurt", Right, "shot", 1),
+        single("D", 1, 4, "strike", Right, "betray", 1),
+        single("R", 2, 3, "strike", Up, "bone", 2),
+        single("C", 3, 2, "falls", Right, "shot", 2),
+    ]);
+    let play = |left, right| {
+        let teams = [line(&p, left), line(&p, right)];
+        let r = Record::play(&p, 5, Fight::Climb, ReplayId(186), 178, teams).unwrap();
+        assert_eq!(Record::load(&p, &r.save()).unwrap(), r);
+        r.report().winner
+    };
+    assert_eq!(play("PD", "RC"), play("RC", "PD").map(|side| 1 - side));
+}
