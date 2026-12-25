@@ -1381,3 +1381,23 @@ Silence lands. With Missile on ↓ instead, the hit waits until the target
 tries to cast Heal and Silence stops it. If the target never tries to
 cast, only the ↑ placement delivers a hit. What counts as one activation
 in a branching graph remains open.
+
+### First constellation playtest vocabulary · 2026-12-25
+
+**Maks agreed to freeze the working vocabulary** ([games#173](https://github.com/makscee/games/issues/173)).
+Use the [twelve triggers](#shared-triggers-and-status-charges--2026-12-25)
+and these fifteen abilities for the first pass. Add another part when a
+specific build we want cannot be expressed with these.
+
+- Betray, Bomb, Bone Cannon, Curse, Expose
+- Feast, Heal, Missile, Plague, Revive
+- Shield, Silence, Swap, Thorns, Treant
+
+The ten-House draft gives us a way to test variety. The
+[House decisions](#house-abilities--2026-12-25) still apply. The split
+of eight shared and four signature triggers is provisional.
+
+Work through the remaining outputs, fusion choices, status ownership,
+repeat protection and readable symbols before testing a roster of roughly
+30–40 units. This sets the scope of the study. Individual units, balance
+and adoption in the live game remain open.
