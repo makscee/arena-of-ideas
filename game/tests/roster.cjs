@@ -49,10 +49,17 @@ async function check(browser,width){
     all.push(...names);
     for(const h of names) {
       const tag=await page.locator('article').filter({has:page.locator('[data-hero="'+h+'"]')}).locator('small').first().innerText();
+      if(h==='Digger'||h==='Detective')assert.match(tag,/effect/);
+      if(h==='Mesmerist'||h==='Trickster'){
+        const card=await page.locator('article').filter({has:page.locator('[data-hero="'+h+'"]')}).innerText();
+        assert.match(card,h==='Mesmerist'?/2× power/:/up to 1 slot/);
+      }
       assert.equal(tag==='Role kept',['Caster','Deceptor','Virus'].includes(h),h);
     }
     for(const h of width===960?names:names.filter((h,i)=>!i||h==='Bat'||h==='Gnat')){
       await press('[data-hero="'+h+'"]');
+      if(h==='Mesmerist')assert.match(await read('read'),/2× .*power/);
+      if(h==='Trickster')assert.match(await read('read'),/up to 1 (slot|in total)/);
       if(h==='Bat'||h==='Gnat'){
         assert.match(await read('about'),/Feast up to 2 HP/);
         const amount=h==='Bat'?2:1;
@@ -112,9 +119,23 @@ async function check(browser,width){
     const bone=page.locator('#numbers table').filter({hasText:'By turn 2'});
     assert.equal(await bone.locator('tbody tr').count(),5);
     for(const row of await bone.locator('tbody tr').all()){
-      const [,wins,early,five,host]=(await row.locator('td').allInnerTexts()).map(Number);
-      assert.ok(early>0 && early<=wins && wins<=128 && five>0 && five<=128 && host>=0 && host<=128);
+      const [,wins,first,early,five,host]=(await row.locator('td').allInnerTexts()).map(Number);
+      assert.ok(first>=0 && first<=early && early>0 && early<=wins && wins<=128 && five>0 && five<=128 && host>=0 && host<=128);
     }
+    const shards=page.locator('#numbers table').filter({hasText:'Vs named reply'});
+    assert.equal(await shards.locator('tbody tr').count(),5);
+    assert.match(await shards.innerText(),/Ritualist ×3 \+ Protector\s+63 → 22\s+128 → 124\s+128 → 112\s+28 → 20/);
+    const offers=page.locator('#numbers table').filter({hasText:'Duel pick W/L/D'});
+    assert.match(await offers.innerText(),/177–304\s+41\/33\/54\s+\d+\/\d+\/\d+\s+82\s+105\s+27\s+11/);
+    const opening=page.locator('details').filter({hasText:'Opening duels'});
+    await opening.locator('summary').click();
+    const duels=opening.locator('tbody tr');
+    assert.equal(await duels.count(),10);
+    for(const row of await duels.all()){
+      const [,wins,losses,draws]=(await row.locator('td').allInnerTexts()).map(Number);
+      assert.equal(wins+losses+draws,10);
+    }
+    await opening.locator('summary').click();
     const access=page.locator('#numbers table').filter({hasText:'Focus buys'});
     assert.equal(await access.locator('tbody tr').count(),13);
     assert.ok(await access.evaluate(t=>t.rows[1].cells[0].offsetWidth+t.rows[1].cells[1].offsetWidth<=t.parentElement.clientWidth));
@@ -171,9 +192,27 @@ async function check(browser,width){
     for(let i=1;i<=9;i++){
       await page.selectOption('#example',{index:i});
       assert.ok(await page.locator('#fight').isVisible(),await read('about'));
+      if(i===4){
+        while(await page.locator('#step').isEnabled()&&!(await read('team')).includes('Carried'))await press('#step');
+        assert.match(await read('team'),/→ Missile 4\s+Caster\s+#\d+ · Carried/);
+      }
       if(i===6){
         assert.match(await read('foes'),/Virus \(foe\)/);
         assert.doesNotMatch(await read('team'),/\(foe\)/);
+        // A Skeleton can carry a branch from its creator and separately catch Plague.
+        const seek=async n=>page.locator('#progress').fill(String(n));
+        await seek(2);
+        assert.doesNotMatch(await read('foes'),/Treant 1 · Planter/);
+        await seek(16);
+        assert.match(await read('team'),/Skeleton 15/);
+        assert.doesNotMatch(await read('team'),/Plague/);
+        await seek(17);
+        assert.match(await read('team'),/Plague 1\s+Virus \(foe\)/);
+        await seek(20);
+        const marks=await read('team');
+        assert.equal((marks.match(/Plague 1\s+Virus \(foe\)/g)||[]).length,2);
+        assert.equal((marks.match(/Starts next turn/g)||[]).length,1);
+        await shot('skeleton');
       }
       await press('#end');
       console.log(i,await read('score'),await read('count'));
@@ -192,6 +231,45 @@ async function check(browser,width){
     await press('#end');
     assert.match(await read('score'),/first payoff — · 0 raw damage · 0 HP removed/);
     console.log(10,await read('score'),await read('count'));
+  }
+  if(width===960||width===320){
+    await press('#reset');
+    await page.selectOption('#hero','Virus');
+    await page.selectOption('#position','Front');
+    for(const [id,hero] of Object.entries({ally1:'Nurse',ally2:'Gnat',enemy1:'Virus',enemy2:'Nurse',enemy3:'Gnat'})){
+      await page.selectOption('#'+id,hero);
+    }
+    await page.fill('#seed','9358');
+    await page.locator('#seed').blur();
+    await page.locator('#progress').fill('90');
+    // Check both ends, then traverse every row against the native beat.
+    for(const [side,first,last,sum] of [['team',2,3296,969782],['foes',1,3504,1015436]]){
+      const list=page.locator('#'+side+' .marks');
+      const choose=async row=>phone?row.tap():row.click();
+      await choose(list.locator('button').first());
+      assert.match(await read(side),new RegExp('#'+first+' · .* → '));
+      if(phone)await list.evaluate(el=>el.scrollTop=el.scrollHeight);
+      else await list.locator('button').first().press('End');
+      await choose(list.locator('[data-mark="'+last+'"]'));
+      assert.match(await read(side),new RegExp('#'+last+' · .* → '));
+      const ids=await list.evaluate(el=>{
+        const found=new Set();
+        for(let top=0;top<el.scrollHeight;top+=el.clientHeight){
+          el.scrollTop=top;
+          el.dispatchEvent(new Event('scroll'));
+          for(const row of el.querySelectorAll('button')){
+            if(row.scrollHeight>row.clientHeight)throw Error('Clipped mark '+row.dataset.mark);
+            found.add(Number(row.dataset.mark));
+          }
+        }
+        return [...found];
+      });
+      assert.equal(ids.length,438);
+      assert.equal(ids.reduce((n,id)=>n+id,0),sum);
+      assert.ok(await list.locator('button').count()<10);
+    }
+    await page.locator('#team .marks').evaluate(el=>el.scrollIntoView({block:'center'}));
+    await shot('dense');
   }
   await press('#reset');
   assert.match(await read('about'),/Passer.*177/s);

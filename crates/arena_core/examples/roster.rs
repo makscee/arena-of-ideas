@@ -242,6 +242,7 @@ struct Floor {
     replacements: u32,
     keep_better: u32,
     promote_better: u32,
+    mirror_draws: u32,
     shield_foes: u32,
     shield_wins: u32,
     shield_draws: u32,
@@ -347,7 +348,14 @@ fn shops(avoid_shield: bool) -> Vec<Floor> {
             let winner = run.last().unwrap().report().winner;
             row.wins += u32::from(winner == Some(0));
             row.draws += u32::from(winner.is_none());
-            if run.last().unwrap().teams()[1]
+            let teams = run.last().unwrap().teams();
+            if winner.is_none()
+                && run.shop().floor == 1
+                && teams[0][0].body.hero == teams[1][0].body.hero
+            {
+                row.mirror_draws += 1;
+            }
+            if teams[1]
                 .iter()
                 .any(|u| u.graph.nodes.iter().any(|n| n.key == "shield"))
             {
@@ -360,6 +368,63 @@ fn shops(avoid_shield: bool) -> Vec<Floor> {
         }
     }
     rows
+}
+
+// A duel matrix supplies a fixed pick rule. Never use the tower opponent
+// when picking. Separately replay every offer to measure hindsight only.
+fn openings() -> Value {
+    let heroes = field(1);
+    let mut scores = BTreeMap::new();
+    let mut duels = Vec::new();
+    for hero in &heroes {
+        let mut wins = 0;
+        let mut draws = 0;
+        for foe in &heroes {
+            let result = fight([&[hero.unit(1)], &[foe.unit(10)]], SEED).unwrap();
+            wins += u32::from(result.winner == Some(0));
+            draws += u32::from(result.winner.is_none());
+        }
+        scores.insert(hero.hero, wins);
+        duels.push(json!({"hero":hero.hero,"wins":wins,"draws":draws,"fights":heroes.len()}));
+    }
+    let pool = Pool::new(templates(), FLOORS).unwrap();
+    let batches = [SEED, 5000].map(|start| {
+        let (mut changed, mut winnable, mut all_draw, mut draw_to_win) = (0, 0, 0, 0);
+        let mut totals = [[0u32; 3]; 2];
+        for seed in start..start + N {
+            let run = Run::start(pool.clone(), seed, "en").unwrap();
+            let offers = &run.shop().offers;
+            let pick = (0..offers.len())
+                .min_by_key(|&i| {
+                    std::cmp::Reverse(scores[offers[i].as_ref().unwrap().unit.body.hero.as_str()])
+                })
+                .unwrap();
+            let mut enemy = None;
+            let mut outcomes = Vec::new();
+            for i in 0..offers.len() {
+                let mut trial = run.clone();
+                trial.apply(Action::Shop(Edit::Buy(i))).unwrap();
+                trial.apply(Action::Fight(Fight::Climb)).unwrap();
+                let record = trial.last().unwrap();
+                assert_eq!(
+                    enemy.get_or_insert_with(|| record.teams()[1].clone()),
+                    &record.teams()[1]
+                );
+                outcomes.push(record.report().winner.unwrap_or(2));
+            }
+            for (row, i) in totals.iter_mut().zip([0, pick]) {
+                row[outcomes[i]] += 1;
+            }
+            let win = outcomes.contains(&0);
+            changed += u32::from(outcomes.iter().any(|&v| v != outcomes[0]));
+            winnable += u32::from(win);
+            all_draw += u32::from(outcomes.iter().all(|&v| v == 2));
+            draw_to_win += u32::from(outcomes[0] == 2 && win);
+        }
+        json!({"start":start,"totals":totals,"changed":changed,"winnable":winnable,
+               "all_draw":all_draw,"draw_to_win":draw_to_win})
+    });
+    json!({"duels":duels,"batches":batches})
 }
 
 fn pair_audit() -> Value {
@@ -456,7 +521,7 @@ fn main() {
     println!(
         "{}",
         json!({
-            "sheet": sheet, "tiers": tiers, "shops": shops(true), "open": shops(false),
+            "sheet": sheet, "tiers": tiers, "openings": openings(), "shops": shops(true), "open": shops(false),
             "rivals": outliers::rivals::snapshot(), "access": outliers::access(),
             "orders": redirector_order(), "outliers": outliers::compare(),
             "sustain": sustain::compare(), "virus": virus::compare(), "mirror": virus::mirror(),

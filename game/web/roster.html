@@ -56,6 +56,12 @@ article p{font-size:14px}
 #beat{display:flex;justify-content:space-between;align-items:center}
 #result{color:var(--ice)}
 @media(max-width:700px){.split,.cards{grid-template-columns:minmax(0,1fr)}header{gap:12px}nav{width:100%}.panel,article{padding:10px}.unit{font-size:13px;padding:6px}button{padding:7px 9px;font-size:14px}#stage{order:-1}nav button{padding:6px}.row{gap:6px}}
+.marks{overflow:auto;overscroll-behavior:contain}
+.marks>div{position:relative}
+.marks button{position:absolute;width:100%;padding:3px 5px;text-align:left;font-size:12px;line-height:15px;overflow-wrap:anywhere}
+.marks button:focus-visible{outline-offset:-3px}
+.marks button[aria-pressed=true] em{color:inherit}
+.inspect:not(:empty){border-left:2px solid var(--gold);padding:5px;margin-top:3px}
 </style>
 <main>
 <header>
@@ -149,7 +155,67 @@ function preset(i){
  const [hero,allies,enemy,front,equal,fused,seed=177]=scenarios[i];
  load({hero,allies,enemy,front,equal,fused,seed},i);
 }
-const effectText=(key,amount)=>label(key)+(key==='feast'?' up to '+amount+' HP':' '+amount);
+function effectText(key,amount){
+ if(key==='feast')return 'Feast up to '+amount+' HP';
+ if(key==='betray')return 'Betray '+amount+'× power';
+ if(key==='swap')return 'Swap up to '+amount+' slot'+(amount===1?'':'s');
+ return label(key)+' '+amount;
+}
+// Keep each application in replay order, including identical marks. The
+// viewport contains only the visible rows and one neighbor on either side.
+function statusList(host,statuses,carriers,fresh,node,names){
+ const rows=statuses.filter(s=>!carriers.has(s.id)||s.remaining.length);
+ if(!rows.length)return;
+ const height=92,visible=Math.min(rows.length,3);
+ host.innerHTML=`<small>${rows.length} mark${rows.length===1?'':'s'} · inspect</small>
+   <div class="marks" style="height:${visible*height}px"><div style="height:${rows.length*height}px"></div></div>
+   <small class="inspect" role="status"></small>`;
+ const view=host.querySelector('.marks'),track=view.firstElementChild,info=host.lastElementChild;
+ let selected=-1,start=-1;
+ function render(){
+   const top=Math.max(0,Math.floor(view.scrollTop/height)-1);
+   if(top===start)return;
+   start=top;
+   track.replaceChildren();
+   for(let i=top;i<Math.min(rows.length,top+visible+3);i++){
+     const s=rows[i],key=node(s.source,s.root).key;
+     const carried=carriers.has(s.id);
+     const timing=carried?'Carried':key==='plague'&&fresh.has(s.id)?'Starts next turn':'Active';
+     const branches=s.remaining.map(id=>{
+       const part=node(s.source,id);
+       return arrow[part.parent[1]]+' '+effectText(part.key,part.amount);
+     });
+     const effect=carried?branches.join(' · '):effectText(key,s.charges);
+     const source=names[s.source];
+     const button=document.createElement('button');
+     button.dataset.mark=s.id;
+     button.dataset.index=i;
+     button.style.cssText=`top:${i*height}px;height:${height-3}px`;
+     button.innerHTML=`<em>${effect}</em><br>${source}<br>#${s.id} · ${timing}`;
+     button.setAttribute('aria-pressed',selected===i);
+     button.onclick=()=>{
+       stop();
+       selected=i;
+       for(const other of track.children)other.setAttribute('aria-pressed',other===button);
+       const follow=carried?'':' · '+(branches.join(' · ')||'No remaining branches');
+       info.textContent=`#${s.id} · ${source} → ${names[s.bearer]} · ${effect} · ${timing}${follow}`;
+     };
+     track.append(button);
+   }
+ }
+ view.onscroll=render;
+ view.onkeydown=e=>{
+   const i=Number(e.target.dataset.index);
+   const target={Home:0,End:rows.length-1,ArrowDown:i+1,ArrowUp:i-1}[e.key];
+   if(target===undefined)return;
+   e.preventDefault();
+   const j=Math.max(0,Math.min(rows.length-1,target));
+   view.scrollTop=j*height;
+   render();
+   track.querySelector('[data-index="'+j+'"]').focus({preventScroll:true});
+ };
+ render();
+}
 const signed=n=>n>0?'+'+n:String(n);
 function show(index){
  beat=index;
@@ -161,9 +227,15 @@ function show(index){
  for(const u of lines[1]){
    if(lines[0].some(ally=>ally.body.hero===u.body.hero))names[u.graph.owner]+=' (foe)';
  }
- for(const prior of replay.beats.slice(0,index))for(const e of prior.waves.flat()){
+ const carriers=new Set(),fresh=new Set();
+ for(let i=0;i<index;i++)for(const wave of replay.beats[i].waves)for(const e of wave){
    const kind=details[e.id].kind;
-   if(['Treant','Skeleton'].includes(kind))names[e.target]=kind+' '+e.target;
+   if(['Treant','Skeleton'].includes(kind)){
+     names[e.target]=kind+' '+e.target;
+     for(const id of details[e.id].granted)carriers.add(id);
+   }else if(kind==='Grant'&&frames[i].turn===frame.turn){
+     for(const id of details[e.id].granted)fresh.add(id);
+   }
  }
  const hp=b?Object.fromEntries(b.hp):{};
  const node=(source,id)=>units[source]?.graph.nodes.find(n=>n.id===id);
@@ -171,11 +243,14 @@ function show(index){
  formations.forEach((line,i)=>{
    $(i?'foes':'team').innerHTML=line.map(id=>{
      const u=units[id],health=hp[id]??u?.body.health;
-     const marks=(b?.statuses||[]).filter(s=>s.bearer===id).map(s=>`<small>${effectText(node(s.source,s.root).key,s.charges)} · ${names[s.source]}</small>`).join('');
      const changes=(b?.waves.flat()||[]).filter(e=>e.target===id&&e.hp_delta).map(e=>signed(e.hp_delta)).join(' ');
-     return `<div class="unit ${id===1?'focus':''}"><strong>${u?.body.power??1}/${health}</strong>${names[id]}<small>${u?label(u.graph.nodes[0].key):'Summon'} <b>${changes}</b></small>${marks}</div>`;
+     return `<div class="unit ${id===1?'focus':''}"><strong>${u?.body.power??1}/${health}</strong>${names[id]}<small>${u?label(u.graph.nodes[0].key):'Summon'} <b>${changes}</b></small><div data-bearer="${id}"></div></div>`;
    }).join('')||'<small>Empty</small>';
  });
+ for(const host of document.querySelectorAll('[data-bearer]')){
+   const id=Number(host.dataset.bearer);
+   statusList(host,(b?.statuses||[]).filter(s=>s.bearer===id),carriers,fresh,node,names);
+ }
  const last=index===replay.beats.length;
  $('count').textContent=`Beat ${index} / ${replay.beats.length}`;
  $('turn').textContent=b?`Turn ${frame.turn} · ${b.key==='strike'?'Strike':label(b.key)}`:'Opening formation';
@@ -226,7 +301,7 @@ function run(){
  $('progress').max=fight.report.replay.beats.length;show(0);
 }
 
-const effectChanges=new Set(['Spore','Victim','Trickster','Bat','Cursed','Physician','Planter','Ritualist','Syren','Morbid','Gnat','Nurse','Henchman','Pit','Vixen','Hypnotist','Balista','Redirector','Sexton']);
+const effectChanges=new Set(['Digger','Detective','Spore','Victim','Trickster','Bat','Cursed','Physician','Planter','Ritualist','Syren','Morbid','Gnat','Nurse','Henchman','Pit','Vixen','Hypnotist','Balista','Redirector','Sexton']);
 const triggerChanges=new Set(['Passer','Spore','Digger','Victim','Rose','Trickster','Cursed','Physician','Guardian','Planter','Ritualist','Syren','Injector','Gnat','Protector','Nurse','Henchman','Pit','Vixen','Hypnotist','Balista','Gardener','Redirector','Sexton','Wizard','Detective','Mesmerist']);
 let peakMode='hp';
 function table(headers,rows){
@@ -310,8 +385,11 @@ function render(){
  <small>Each response also costs 10g. Its partners come from the same shuffle, skipping its donors. A named response can still lose. Against Nurse, Spore ×3 on Protector won only 19 of 128 fights with the revised rules. See the second set of replies below. Back-row Shield can beat the burst that defeats a front-row healer.</small>
  <small>Majority replies counts how many distinct 10g layouts beat the focus in at least 7 of 12 fights on seeds 9000–9011. Count front and back separately. This short sample estimates how rare a counter is among layouts. Shop access is measured below. Any unfinished fight hides the estimate for that row.</small>
  <h3>Bone Cannon ×3 · early wins</h3>
- <p>Each row gives wins out of 128 against unfused teams. By turn 2 counts early 3v3 wins. Host alone keeps the same 3v3 allies and slot, replacing the fusion with the printed host. Compare the equal-cost responses above.</p>
- ${table(['Triple + donor','3v3 wins','By turn 2','5v5 wins','Host alone'],data.outliers.filter(r=>['Ritualist','Pit'].includes(r.focus.triple)).map(r=>[pairName(r.focus),r.totals[0].wins,r.quick,r.five,r.host_wins]))}
+ <p>Each row gives wins out of 128 against unfused teams. Turn 1 and By turn 2 count early 3v3 wins. The second count includes the first. Host alone keeps the same 3v3 allies and slot, replacing the fusion with the printed host. Compare the equal-cost responses above.</p>
+ ${table(['Triple + donor','3v3 wins','Turn 1','By turn 2','5v5 wins','Host alone'],data.outliers.filter(r=>['Ritualist','Pit'].includes(r.focus.triple)).map(r=>[pairName(r.focus),r.totals[0].wins,r.first_turn,r.quick,r.five,r.host_wins]))}
+ <h3>Shard damage · 4 versus 3</h3>
+ <p>Each cell shows wins at 4 damage, then at 3. Only the focus fusion changes. It still costs 10g. The first two columns use unfused enemies. Burst and the named response cost 10g each. The 3-damage version is a test only.</p>
+ ${table(['Triple + donor','Turn 1','3v3 wins','Burst','Vs named reply'],data.outliers.filter(r=>['Ritualist','Pit'].includes(r.focus.triple)).map(r=>[pairName(r.focus),r.first_turn+' → '+r.lower_first,...r.totals.map((v,i)=>v.wins+' → '+r.lower_wins[i])]))}
  <h3>Can you buy the pair?</h3>
  <p>Each recipe gets 128 separate climbs. The first line counts purchases on the unlock floor / by floor 7. Both counts use all 128 starts. The example gives the earliest purchase.</p>
  <p><b>By floor 7 includes purchases in runs eliminated before floor 7.</b> Bought then out counts those runs. Reached counts everyone who arrived at floors 3 · 5 · 7, including players who never bought the pair.</p>
@@ -338,6 +416,13 @@ function render(){
  <div class="panel stack"><h3>Shop access · first seven floors</h3>
  <p>${data.n} tower runs per strategy with the same seeds. Buy copies first, then new bodies. Take the first complete fusion. A draw costs a life. Triple and fusion counts include only runs reaching the floor.</p>
  <p>With every offer allowed, the first floor produced ${data.open[0].wins} wins, ${data.open[0].reached-data.open[0].wins-data.open[0].draws} losses and ${data.open[0].draws} draws. That cost a life in ${data.open[0].reached-data.open[0].wins} of ${data.open[0].reached} openings.</p>
+ <p>Of the ${data.open[0].draws} draws, ${data.open[0].mirror_draws} put the same hero on both sides. The other ${data.open[0].draws-data.open[0].mirror_draws} came from different heroes.</p>
+ <p>Buy the first offer or pick the hero with the most wins in the duel table below. Break ties left to right. Neither strategy sees the opponent.</p>
+ ${table(['Seeds','First W/L/D','Duel pick W/L/D','Any win','Choice matters','Draw to win','All draw'],data.openings.batches.map(r=>[r.start+'–'+(r.start+data.n-1),...r.totals.map(a=>a.join('/')),r.winnable,r.changed,r.draw_to_win,r.all_draw]))}
+ <small>The final four columns use hindsight. Try all four offers against the same team. Count openings with a winning pick, different outcomes, a first-slot draw avoidable by winning, or four draws.</small>
+ <details><summary>Opening duels · one copy each</summary>
+ <p>Each starter fights every starter once, including itself, on seed ${data.seed}. This gives each opponent equal weight, independent of shop offers.</p>
+ ${table(['Starter','Wins','Losses','Draws'],data.openings.duels.map(r=>[r.hero,r.wins,r.fights-r.wins-r.draws,r.draws]))}</details>
  <b>Skip Shield</b>${shops(data.shops)}
  <b>Allow every offer</b>${shops(data.open)}
  <small>Vs Shield counts teams with a Shield node, even if it never fired. W/L/D means wins, losses and draws.</small>

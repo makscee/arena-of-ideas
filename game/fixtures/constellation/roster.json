@@ -2,7 +2,7 @@
   "Passer":["Return Missile on a debuff","A surviving wound replaces the debuff. Betray can make an ally the attacker.","Trade into small blows","Expose before the shot","Kill in one blow","Needs personal risk"],
   "Spore":["Leave a thorny Treant on death","Plain blocker replaces the thorny tree.","Leave a screen after trading","Arm the tree with Thorns","Silence before lethal","Simple death insurance"],
   "Deceptor":["Force the struck foe to attack neighbors","Same surviving strike and victim.","Turn front power on the back line","Infect each neighbor hit","Use a lone front","Needs a neighbor"],
-  "Digger":["Extend an exposed enemy each turn","Mark a personal attacker instead.","Set up the next hit","Double an immediate Missile","Burst before the mark","Delayed unless fused"],
+  "Digger":["Extend an exposed enemy each turn","Mark a personal attacker. Each charge now doubles one hit instead of adding 1 damage.","Set up the next hit","Double an immediate Missile","Burst before the mark","Delayed unless fused"],
   "Victim":["Call a shielded Angel before death","Return once instead of summoning an Angel.","Get a second swing","Shield the rescuer on return","Silence before lethal","One fragile return"],
   "Rose":["Give self Thorns after striking","Requires a wound instead.","Punish repeated chip damage","Shoot back on retaliation","Use a lethal opener","The first wound is free"],
   "Trickster":["Rob the opponent before striking","Displace after striking instead of stealing.","Pull a support to the front","Shoot the replacement","Leave no partner","Movement needs a line"],
@@ -31,7 +31,7 @@
   "Redirector":["Erase effects on an ally’s killer","Movement replaces erasure.","Rotate after a gap closes. Try Ritualist then Sexton ahead of Redirector","Protect the exchange partner","Leave it alone in line","Repeated gap closures can feed a fused Treant"],
   "Sexton":["Every third allied death calls an Angel","Return each fallen ally once.","Recover a high-power attacker","Shield the rescuer","Silence or kill the rescuer","One fragile body can rescue multiple teammates"],
   "Wizard":["Shoot a random enemy each turn","Answer allied wounds instead.","Fire from behind multiple allies","Expose before the shot","Remove allies or silence the observer","Repeats even on lethal wounds"],
-  "Detective":["Expose every enemy at battle start","Mark each attacker hurting an ally.","Amplify a team’s next hit","Missile on grant or consumption","Lose the attacker in the trade","Amplifies reserve follow-ups"],
+  "Detective":["Expose every enemy at battle start","Mark each attacker hurting an ally. Each charge now doubles one hit instead of adding 1 damage.","Amplify a team’s next hit","Missile on grant or consumption","Lose the attacker in the trade","Amplifies reserve follow-ups"],
   "Virus":["Infect own attacker on damage","Survive the wound to answer it.","Infect a durable attacker","Use a Skeleton to deliver Missile","Kill with a single blow","Raised Skeletons can start another exchange"],
   "Mesmerist":["Make a random enemy attack neighbors at the start","Force a living summoner to attack instead.","Turn summoners against their tokens","Hit each injured neighbor","Use death summons","Double power against adjacent targets"]
 }

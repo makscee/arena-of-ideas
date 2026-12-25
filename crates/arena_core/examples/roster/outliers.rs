@@ -321,6 +321,9 @@ pub(super) fn compare() -> Vec<Value> {
         let unit = focus.unit(1);
         let counter = response.unit(10);
         let mut totals = [Stats::default(); 3];
+        let mut first_turn = 0;
+        let mut lower_wins = [0; 3];
+        let mut lower_first = 0;
         let mut quick_wins = 0;
         let mut full_wins = 0;
         let mut host_wins = 0;
@@ -336,11 +339,34 @@ pub(super) fn compare() -> Vec<Value> {
             for (i, foe) in opposition.iter().enumerate() {
                 let report = fight([&team, foe], seed).unwrap();
                 totals[i].record(&report, SourceId(1));
-                if i == 0 && report.winner == Some(0) && report.frames.last().unwrap().turn <= 2 {
-                    quick_wins += 1;
+                if i == 0 && report.winner == Some(0) {
+                    let turn = report.frames.last().unwrap().turn;
+                    first_turn += u32::from(turn == 1);
+                    quick_wins += u32::from(turn <= 2);
                 }
             }
             if focus.triple == "Ritualist" || focus.triple == "Pit" {
+                // Sensitivity check only. Change one value in the focus
+                // graph, keeping the price, bodies, partners and replies.
+                let mut lower = team.clone();
+                let shard = lower
+                    .iter_mut()
+                    .find(|u| u.graph.owner == SourceId(1))
+                    .unwrap()
+                    .graph
+                    .nodes
+                    .iter_mut()
+                    .find(|n| n.key == "bone")
+                    .unwrap();
+                assert_eq!(shard.amount, 4);
+                shard.amount -= 1;
+                for (i, foe) in opposition.iter().enumerate() {
+                    let report = fight([&lower, foe], seed).unwrap();
+                    if report.winner == Some(0) {
+                        lower_wins[i] += 1;
+                        lower_first += u32::from(i == 0 && report.frames.last().unwrap().turn == 1);
+                    }
+                }
                 let mut host = team.clone();
                 let index = host
                     .iter()
@@ -371,7 +397,7 @@ pub(super) fn compare() -> Vec<Value> {
         }
         rows.push(
             json!({"floor":FLOORS[usize::from(tier-1)],"focus":focus.description(&unit),
-                         "quick":quick_wins, "five":full_wins, "host_wins":host_wins,"response":response.description(&counter),"totals":totals, "alternate":alternate(focus,&unit,tier)}),
+                         "lower_wins":lower_wins,"lower_first":lower_first,"first_turn":first_turn, "quick":quick_wins, "five":full_wins, "host_wins":host_wins,"response":response.description(&counter),"totals":totals, "alternate":alternate(focus,&unit,tier)}),
         );
     }
     rows
@@ -611,4 +637,107 @@ fn delayed_treant_cannot_restart_its_summoner_on_fatigue() {
         }
         assert!(delayed_hit && independent);
     }
+}
+
+// Shop seed 1. Buy through the ordinary shop, including all six climbs,
+// before matching these separately purchased teams on a fixed battle seed.
+#[cfg(test)]
+fn shielded_lineup(pool: &Pool, nurse: u16, gnat: u16) -> Vec<Unit> {
+    let mut run = Run::start(pool.clone(), 1, "en").unwrap();
+    let buys: &[&[usize]] = &[
+        &[0],
+        &[0],
+        &[0, 1],
+        &[2],
+        &[0],
+        if gnat >= 2 { &[3] } else { &[] },
+    ];
+    for slots in buys {
+        for &slot in *slots {
+            run.apply(Action::Shop(Edit::Buy(slot))).unwrap();
+        }
+        run.apply(Action::Fight(Fight::Climb)).unwrap();
+        run.apply(Action::Settle).unwrap();
+    }
+    assert_eq!((run.shop().floor, run.lives()), (7, 3));
+    for _ in 0..4 {
+        run.apply(Action::Shop(Edit::Sell(1))).unwrap();
+    }
+    for roll in 1..=10 {
+        run.apply(Action::Shop(Edit::Reroll)).unwrap();
+        let slots: &[usize] = match roll {
+            1 if nurse >= 2 => &[0],
+            3 if nurse == 4 => &[1, 5],
+            3 if nurse == 3 => &[1],
+            4 => &[4, 5, 2],
+            6 if gnat == 3 => &[1],
+            10 => &[3],
+            _ => &[],
+        };
+        for &slot in slots {
+            run.apply(Action::Shop(Edit::Buy(slot))).unwrap();
+        }
+    }
+    let team = &run.shop().team;
+    let build = build("Guardian", "Nurse", Single, Back, Triple, Up, Fork(Right));
+    let graph = build.assemble(&team[1], &team[3]).graph;
+    run.apply(Action::Shop(Edit::Fuse {
+        left: 1,
+        right: 3,
+        graph,
+    }))
+    .unwrap();
+    assert_eq!(Run::load(pool.clone(), &run.save()).unwrap(), run);
+    let team = run.shop().active();
+    assert_eq!(team.len(), 3);
+    for (slot, hero, copies) in [
+        (0, "Virus", 1),
+        (1, "Guardian", 3),
+        (1, "Nurse", nurse),
+        (2, "Gnat", gnat),
+    ] {
+        assert_eq!(team[slot].donor(hero).unwrap().copies, copies);
+    }
+    team.to_vec()
+}
+
+#[test]
+fn buy_shielded_nurse_mirror_variants_and_reload() {
+    let pool = Pool::new(templates(), FLOORS).unwrap();
+    for (nurse, gnat) in [(1, 1), (2, 1), (3, 1), (3, 2), (4, 1), (4, 2), (3, 3)] {
+        shielded_lineup(&pool, nurse, gnat);
+    }
+}
+
+#[test]
+fn shielded_nurse_in_virus_mirrors_finishes() {
+    let pool = Pool::new(templates(), FLOORS).unwrap();
+    let a = shielded_lineup(&pool, 3, 2);
+    let b = shielded_lineup(&pool, 4, 1);
+    let mut failures = Vec::new();
+    for (seed, teams) in [
+        (177, [&a, &a]),
+        (9358, [&b, &b]),
+        (177, [&a, &b]),
+        (177, [&b, &a]),
+    ] {
+        if let Err(error) = Record::play(
+            &pool,
+            7,
+            Fight::Climb,
+            ReplayId(186),
+            seed,
+            teams.map(Clone::clone),
+        ) {
+            failures.push((
+                seed,
+                teams.map(|t| t[1].donor("Nurse").unwrap().copies),
+                error,
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "(seed, Nurse counts, error) {failures:?}"
+    );
 }
