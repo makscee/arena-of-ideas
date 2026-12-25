@@ -1067,3 +1067,61 @@ fn bomb_keeps_its_grant_path_when_another_branch_kills_the_bearer() {
         },
     );
 }
+
+#[test]
+fn virus_treant_plague_seed_178() {
+    complete_both(Battle {
+        id: ReplayId(186),
+        seed: 178,
+        teams: [
+            vec![
+                unit(2, 2, 3, "wound L0expose"),
+                unit(3, 2, 3, "falls D0revive"),
+                unit(1, 1, 2, "wound R0summon:4 U1plague"),
+            ],
+            vec![
+                unit(10, 2, 4, "strike R0plague"),
+                unit(11, 2, 4, "strike R0betray"),
+                unit(12, 2, 4, "strike U0summon"),
+            ],
+        ],
+    });
+}
+
+#[test]
+fn guardian_and_caster_treants() {
+    for strength in [1, 2] {
+        complete_both(Battle {
+            id: ReplayId(186),
+            seed: 180,
+            teams: [
+                vec![
+                    unit(2, 2, 4, "strike R0swap"),
+                    unit(3, 3, 4, "arrive R0bomb:4"),
+                    unit(1, 2, 4, &format!("slain R0shield:4 D1summon:{strength}")),
+                ],
+                vec![
+                    unit(10, 3, 2, "death R0bomb:3"),
+                    unit(11, 2, 3, "wound R0heal"),
+                    unit(12, 2, 4, "strike U0summon"),
+                ],
+            ],
+        });
+    }
+    complete_both(Battle {
+        id: ReplayId(186),
+        seed: 296,
+        teams: [
+            vec![
+                unit(2, 3, 3, "falls R0feast:2"),
+                unit(3, 1, 2, "wound L0plague"),
+                unit(1, 3, 2, "falls U0summon R1shot:4"),
+            ],
+            vec![
+                unit(10, 3, 4, "recovery R0thorn:3"),
+                unit(11, 2, 3, "wound L0expose"),
+                unit(12, 3, 4, "arrive R0bomb:4"),
+            ],
+        ],
+    });
+}
