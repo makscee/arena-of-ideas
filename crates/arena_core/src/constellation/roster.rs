@@ -1,0 +1,158 @@
+//! Candidate pool for the isolated constellation playtest. No fixture, save or shop state.
+use super::{
+    Direction::{self, *},
+    Graph, Node, NodeId, SourceId,
+    graph::{Body, Donor, Unit},
+};
+use serde::Serialize;
+
+pub const FLOORS: [u32; 4] = [1, 3, 5, 7];
+
+#[derive(Debug, Serialize)]
+pub struct Entry {
+    pub tier: u8,
+    pub hero: &'static str,
+    pub power: u16,
+    pub health: u16,
+    pub trigger: &'static str,
+    pub direction: Direction,
+    pub ability: &'static str,
+    pub strength: u16,
+}
+
+macro_rules! roster {
+    ($($tier:literal $hero:literal $power:literal / $health:literal $trigger:literal $direction:ident $ability:literal $strength:literal;)+) => {
+        &[$(Entry {tier:$tier,hero:$hero,power:$power,health:$health,trigger:$trigger,direction:$direction,ability:$ability,strength:$strength}),+]
+    };
+}
+
+pub const POOL: &[Entry] = roster! {
+    1 "Passer"     2/4 "hurt"   Right "shot"    1;
+    1 "Spore"      2/2 "death"  Down  "summon"  2;
+    1 "Deceptor"   2/4 "strike" Right "betray"  1;
+    1 "Digger"     2/4 "hurt"   Right "expose"  1;
+    1 "Victim"     3/1 "death"  Down  "revive"  1;
+    1 "Rose"       2/4 "hurt"   Up    "thorn"   1;
+    1 "Trickster"  2/4 "strike" Right "swap"    1;
+    1 "Bat"        3/3 "falls"  Right "feast"   2;
+    1 "Cursed"     3/2 "death"  Right "bomb"    3;
+    1 "Physician"  2/3 "hurt"   Up    "heal"    1;
+
+    2 "Caster"     3/2 "falls"  Right "shot"    2;
+    2 "Guardian"   2/4 "slain"  Right "shield"  2;
+    2 "Planter"    2/4 "strike" Up    "summon"  1;
+    2 "Ritualist"  3/4 "strike" Up    "bone"    2;
+    2 "Syren"      2/4 "strike" Right "silence" 1;
+    2 "Redirector" 3/3 "move"   Up    "swap"    1;
+    2 "Injector"   2/4 "strike" Right "plague"  1;
+    2 "Morbid"     3/3 "falls"  Right "curse"   2;
+
+    3 "Protector"  2/3 "wound"  Right "shield"  1;
+    3 "Nurse"      2/3 "wound"  Right "heal"    1;
+    3 "Sexton"     2/3 "falls"  Down  "revive"  1;
+    3 "Henchman"   3/4 "arrive" Right "bomb"    4;
+    3 "Pit"        3/3 "join"   Right "bone"    2;
+    3 "Vixen"      2/5 "hurt"   Right "curse"   2;
+    3 "Hypnotist"  3/4 "arrive" Left  "silence" 2;
+    3 "Gnat"       2/4 "blood"  Right "feast"   2;
+
+    4 "Wizard"     1/2 "wound"  Left  "shot"    1;
+    4 "Detective"  2/3 "wound"  Left  "expose"  1;
+    4 "Virus"      1/2 "wound"  Left  "plague"  1;
+    4 "Balista"    3/4 "shatter" Left "shot"    3;
+    4 "Gardener"   3/4 "recovery" Right "thorn" 3;
+    4 "Mesmerist"  3/4 "arrive" Left "betray"   2;
+};
+
+impl Entry {
+    /// Local template IDs. A lab match supplies small distinct slots. The run remaps both IDs.
+    pub fn unit(&self, slot: u16) -> Unit {
+        let root = NodeId(u32::from(slot) * 2);
+        let node = NodeId(root.0 + 1);
+        Unit {
+            graph: Graph {
+                owner: SourceId(slot.into()),
+                nodes: vec![
+                    Node {
+                        id: root,
+                        key: self.trigger.into(),
+                        parent: None,
+                        amount: 1,
+                    },
+                    Node {
+                        id: node,
+                        key: self.ability.into(),
+                        parent: Some((root, self.direction)),
+                        amount: self.strength,
+                    },
+                ],
+            },
+            body: Body {
+                hero: self.hero.into(),
+                power: self.power,
+                health: self.health,
+            },
+            donors: vec![Donor {
+                hero: self.hero.into(),
+                node,
+                copies: 1,
+            }],
+        }
+    }
+
+    pub fn house(&self) -> &'static str {
+        match self.ability {
+            "shot" => "Mages",
+            "shield" | "revive" => "Paladins",
+            "summon" | "thorn" => "Druids",
+            "expose" => "Assassins",
+            "heal" => "Medics",
+            "swap" | "betray" => "Meta",
+            "bone" | "bomb" => "Warlocks",
+            "plague" => "Death Knights",
+            "feast" => "Vampires",
+            "curse" | "silence" => "Witches",
+            _ => unreachable!(),
+        }
+    }
+}
+
+pub fn templates() -> Vec<(u8, Unit)> {
+    POOL.iter().map(|e| (e.tier, e.unit(1))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    #[test]
+    fn catalog_and_library() {
+        let catalog = include_str!("../../../../game/assets/visuals/catalog.rs");
+        let mut heroes = BTreeSet::new();
+        let mut houses = BTreeMap::<_, BTreeSet<_>>::new();
+        let mut triggers = BTreeSet::new();
+        let mut abilities = BTreeMap::<_, BTreeSet<_>>::new();
+        for e in POOL {
+            assert!(heroes.insert(e.hero) && catalog.contains(&format!("name: \"{}\"", e.hero)));
+            assert!((1..=4).contains(&e.tier) && e.health > 0);
+            e.unit(1).validate().unwrap();
+            assert_ne!(
+                (e.trigger, e.direction, e.ability),
+                ("strike", Up, "shield")
+            );
+            houses.entry(e.house()).or_default().insert(e.ability);
+            abilities.entry(e.ability).or_default().insert(e.trigger);
+            triggers.insert(e.trigger);
+        }
+        assert!((30..=40).contains(&heroes.len()));
+        assert_eq!(
+            (houses.len(), triggers.len(), abilities.len()),
+            (10, 12, 15)
+        );
+        assert!(houses.values().all(|a| a.len() <= 2));
+        assert!(abilities.values().all(|t| t.len() >= 2));
+        assert!(houses["Assassins"].contains("expose"));
+        assert!(houses["Medics"].contains("heal"));
+    }
+}
