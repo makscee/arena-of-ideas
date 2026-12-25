@@ -179,6 +179,7 @@ function show(index){
  $('result').textContent=last?(report.winner===null?'Draw':report.winner===0?'Win':'Loss'):'';
  $('events').innerHTML=b?b.waves.flat().map(e=>{
    const d=details[e.id],part=node(e.source,e.node);
+   if(d.kind==='Death')return `<div><em>${names[e.target]}</em> died${d.actor?' · killed by '+names[d.actor]:''}</div>`;
    if(d.kind==='Displaced')return `<div><em>${names[e.target]}</em> changed slots</div>`;
    const actual=d.kind==='Steal'&&e.hp_delta===0?' · 0 HP transferred':e.hp_delta<0&&d.hp_lost!==-e.hp_delta?' · '+d.hp_lost+' HP removed':'';
    const from=d.actor&&d.actor!==e.source?' via '+names[d.actor]:'';
@@ -271,7 +272,7 @@ function render(){
  <div class="panel stack"><h3>All unlocked units · printed bodies</h3>
  <p>Body wins and draws replay the same fights with only the focus ability removed. Its trigger stays. Ability only counts wins lost when removing the ability. Body only counts wins gained by removing it. Similar win totals can hide both.</p>${statsTable(t.units,t.blank)}
  <h3>With a chosen teammate</h3>
- <p>Keep the same 128 opposing teams and focus position. Put the named partner first among allies, then fill the other slot from the same shuffle. Compare the number of fights with a payoff and wins that depend on the ability.</p>
+ <p>Keep the same 128 opposing teams and focus position. Put the named partner first among allies, except for Protector. Place Protector second so a front ally can earn Shield. Fill the other slot from the same shuffle. Compare the number of fights with a payoff and wins that depend on the ability.</p>
  ${table(['Focus','Partner','Payoff','With partner','Wins','Body wins','Ability only','Body only'],Object.entries(t.partners).map(([hero,[friend,s,b]])=>[hero,friend,t.units[hero].useful,s.useful,s.wins,b.wins,b.ability_only,b.body_only]))}</div>
  <div class="panel stack"><h3>Same self target · Treant 1</h3>
  <p>Controlled 2/4 bodies. Death uses fallen self. Watch for Ally Hurt, Ally Death and Displaced feeding on fresh blockers. Shatter needs another ally’s Shield to break. Recovery needs Heal.</p>
@@ -287,7 +288,11 @@ function render(){
  <div class="panel stack"><h3>Fusion outliers · 10g each</h3>
  <p>These eight builds stood out in earlier trials. Each row shows the first team’s wins, losses and draws in 128 fights using the unlock pool. You start with 4g. A 10g build needs at least floor 2. Keep the same two allies. Try random unfused enemies, a front Passer triple with Digger, then the named response. A repeated trigger means two branches.</p>
  ${table(['Focus','Random','Burst','Response','Vs response'],data.outliers.map(r=>[`F${r.floor} pool<br>${recipe(r.focus)}`,outcomes(r.totals[0]),outcomes(r.totals[1]),recipe(r.response),outcomes(r.totals[2])]))}
- <small>Each response also costs 10g. Its partners come from the same shuffle, skipping its donors. The sample shows one answer to each layout. Back-row Shield can beat the burst that defeats a front-row healer.</small></div>
+ <small>Each response also costs 10g. Its partners come from the same shuffle, skipping its donors. The sample shows one answer to each layout. Back-row Shield can beat the burst that defeats a front-row healer.</small>
+ <h3>Reserve Shield · other responses</h3>
+ <p>These 10g responses use no Shield or Treant in the fusion. The numbers are still wins, losses and draws for the Shield team. Compare the original seeds with 128 new ones.</p>
+ ${table(['Shield host','Response','177–304','5000–5127'],data.outliers.filter(r=>r.alternate).map(r=>[r.focus.host,recipe(r.alternate.build),...r.alternate.samples.map(outcomes)]))}
+ <small>Ally Hurt points up to shield the host. Nurse heals the wounded ally on the right branch. Detective exposes the attacker and Wizard shoots it on the left branch.</small></div>
  <div class="panel stack"><h3>Self-Shield and Heal · 10g each</h3>
  <p>Each pair keeps the same front body and both abilities. Shield or Heal goes above the trigger. Switch which donor gets three copies. Each row uses 128 seeds at unlock, independent of the selected slot.</p>
  ${table(['Floor','Host','Support','Triple','Random W/L/D','Burst W/L/D'],data.sustain.map(r=>[r.floor,r.host,r.support,r.triple,...[r.random,r.counter].map(outcomes)]))}
@@ -299,6 +304,7 @@ function render(){
  <p>Hurt goes from five bodies to six. Ally Hurt drops from five to four. All twelve triggers remain. Each Virus pairing still fits on either root except for Injector, which already carries Plague.</p></div>
  <div class="panel stack"><h3>Shop access · first seven floors</h3>
  <p>${data.n} tower runs per strategy with the same seeds. Buy copies first, then new bodies. Take the first complete fusion. A draw costs a life. Triple and fusion counts include only runs reaching the floor.</p>
+ <p>With every offer allowed, the first floor produced ${data.open[0].wins} wins, ${data.open[0].reached-data.open[0].wins-data.open[0].draws} losses and ${data.open[0].draws} draws. That cost a life in ${data.open[0].reached-data.open[0].wins} of ${data.open[0].reached} openings.</p>
  <b>Skip Shield</b>${shops(data.shops)}
  <b>Allow every offer</b>${shops(data.open)}
  <small>Vs Shield counts teams with a Shield node, even if it never fired. W/L/D means wins, losses and draws.</small>

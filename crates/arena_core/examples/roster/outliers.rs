@@ -103,6 +103,41 @@ impl Build {
     }
 }
 
+// Keep the reserve host, allies, opponent selection and seed stream from
+// the main table. Test a second response without a Shield or Treant donor.
+fn alternate(focus: Build, unit: &Unit, tier: u8) -> Option<Value> {
+    let answer = match (focus.triple, focus.single) {
+        ("Guardian", "Nurse") => build(
+            "Gnat",
+            "Trickster",
+            Single,
+            Front,
+            Single,
+            Right,
+            Chain(Right),
+        ),
+        ("Guardian", "Detective") => {
+            build("Bat", "Sexton", Triple, Back, Single, Down, Fork(Right))
+        }
+        ("Guardian", "Wizard") => build("Vixen", "Digger", Single, Front, Triple, Right, Chain(Up)),
+        _ => return None,
+    };
+    assert!(entry(answer.single).tier.max(entry(answer.triple).tier) <= tier);
+    let enemy = answer.unit(10);
+    let samples = [SEED, 5000].map(|start| {
+        let mut stats = Stats::default();
+        for seed in start..start + N {
+            let mut pool = field(tier);
+            Rng::derive(seed, 186, tier.into()).shuffle(&mut pool);
+            let team = focus.team(unit, &pool[3..]);
+            let opposition = answer.team(&enemy, &pool);
+            stats.record(&fight([&team, &opposition], seed).unwrap(), SourceId(1));
+        }
+        stats
+    });
+    Some(json!({"build":answer.description(&enemy),"samples":samples}))
+}
+
 pub(super) fn compare() -> Vec<Value> {
     let burst = build("Passer", "Digger", Triple, Front, Single, Right, Chain(Up));
     let pass = burst.unit(10);
@@ -169,7 +204,7 @@ pub(super) fn compare() -> Vec<Value> {
                 Back,
                 Triple,
                 Up,
-                Fork(Right),
+                Fork(Left),
             ),
             screen,
         ),
@@ -210,10 +245,32 @@ pub(super) fn compare() -> Vec<Value> {
         }
         rows.push(
             json!({"floor":FLOORS[usize::from(tier-1)],"focus":focus.description(&unit),
-                         "response":response.description(&counter),"totals":totals}),
+                         "response":response.description(&counter),"totals":totals, "alternate":alternate(focus,&unit,tier)}),
         );
     }
     rows
+}
+
+#[test]
+fn reserve_shields_target_the_right_ally_or_attacker() {
+    for case in compare() {
+        let focus = &case["focus"];
+        if focus["triple"] != "Guardian" {
+            continue;
+        }
+        assert_eq!(focus["nodes"][1]["parent"][1], "Up");
+        let last = &focus["nodes"][2];
+        let expected = if focus["host"] == "Nurse" {
+            "Right"
+        } else {
+            "Left"
+        };
+        assert_eq!(last["parent"][1], expected, "{}", focus["host"]);
+        assert_eq!(last["parent"][0], focus["nodes"][0]["id"]);
+        for sample in case["alternate"]["samples"].as_array().unwrap() {
+            assert_eq!(sample["fights"], N);
+        }
+    }
 }
 
 #[test]

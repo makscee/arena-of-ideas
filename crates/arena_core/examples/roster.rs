@@ -102,7 +102,7 @@ fn matchups(tier: u8, front: bool) -> Value {
                 "Digger" => Some("Cursed"),
                 "Hypnotist" | "Gnat" => Some("Deceptor"),
                 "Redirector" => Some("Ritualist"),
-                "Balista" => Some("Guardian"),
+                "Balista" => Some("Protector"),
                 "Gardener" => Some("Physician"),
                 _ => None,
             };
@@ -110,7 +110,12 @@ fn matchups(tier: u8, front: bool) -> Value {
                 let (ally, full, control) = partners_test
                     .entry(e.hero)
                     .or_insert_with(|| (friend, Stats::default(), BodyControl::default()));
-                compare([entry(ally), partners(&[e.hero, friend])[0]], full, control);
+                let mut lineup = [entry(ally), partners(&[e.hero, friend])[0]];
+                // Protector needs an ally in front to shield before Shatter can fire.
+                if friend == "Protector" {
+                    lineup.swap(0, 1);
+                }
+                compare(lineup, full, control);
             }
             let setup = || {
                 json!({

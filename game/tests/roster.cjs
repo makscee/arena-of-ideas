@@ -71,6 +71,14 @@ async function check(browser,width){
     const pairs=page.locator('#numbers table').filter({hasText:'Partner'});
     assert.equal(await pairs.locator('tbody tr').count(),6);
     assert.match(await pairs.innerText(),/Hypnotist\s+Deceptor/);
+    assert.match(await pairs.innerText(),/Balista\s+Protector/);
+    const answers=page.locator('#numbers table').filter({hasText:'Shield host'});
+    assert.equal(await answers.locator('tbody tr').count(),3);
+    for(const result of await answers.locator('td:nth-child(n+3)').allInnerTexts()){
+      const [wins,losses,draws]=result.split('/').map(Number);
+      assert.equal(wins+losses+draws,128);
+      assert.ok(losses>wins);
+    }
     const outliers=page.locator('#numbers table').filter({hasText:'Vs response'});
     assert.equal(await outliers.locator('tbody tr').count(),8);
     assert.ok(await outliers.evaluate(t=>t.rows[1].cells[0].offsetWidth+100<=t.parentElement.clientWidth));
@@ -78,6 +86,7 @@ async function check(browser,width){
       await outliers.evaluate(t=>t.scrollIntoView({block:'start'}));
       await shot('outliers');
     }
+    assert.match(await outliers.innerText(),/Guardian ×3 \+ Detective\s+Back · Detective\s+Ally Hurt ↑ Shield 4 · Ally Hurt ← Expose 1/);
     assert.match(await outliers.innerText(),/Guardian ×3 \+ Nurse\s+Back · Nurse/);
     for(const result of await outliers.locator('td:nth-child(5)').allInnerTexts()){
       assert.equal(result.split('/').reduce((n,v)=>n+Number(v),0),128);
@@ -118,6 +127,7 @@ async function check(browser,width){
       if((await read('events')).includes('Bat Strike → Hypnotist'))break;
     }
     assert.match(await page.locator('#team .focus').innerText(),/3\/1\s*Bat/);
+    assert.match(await read('events'),/Hypnotist died · killed by Bat/);
     assert.equal((await read('events')).match(/0 HP transferred/g)?.length,3);
     await press('#end');
     assert.match(await read('score'),/first payoff — · 0 raw damage · 0 HP removed/);
