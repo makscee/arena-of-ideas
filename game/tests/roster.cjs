@@ -20,7 +20,7 @@ async function check(browser,width){
   await page.waitForSelector('#duel:visible',{timeout:20000});
   assert.match(await read('about'),/Passer.*Hurt.*Missile 1/);
   await shot('opening');
-  for(const seed of ['-1','','1.5','4294967296']){
+  for(const seed of ['-1','','1.5','4294967296','1e2','-0']){
     await page.fill('#seed',seed);
     await page.locator('#seed').blur();
     assert.match(await read('about'),/whole seed/);
@@ -47,10 +47,15 @@ async function check(browser,width){
     await press('#sheet [data-tier="'+tier+'"]');
     const names=await page.locator('#cards button').evaluateAll(bs=>bs.map(b=>b.dataset.hero));
     all.push(...names);
+    for(const h of names) {
+      const tag=await page.locator('article').filter({has:page.locator('[data-hero="'+h+'"]')}).locator('small').first().innerText();
+      assert.equal(tag==='Role kept',['Caster','Deceptor','Virus'].includes(h),h);
+    }
     for(const h of width===960?names:names.slice(0,1)){
       await press('[data-hero="'+h+'"]');
       await press('#end');
       assert.match(await read('score'),new RegExp(h+' · [1-9].*first payoff [1-9]'));
+      if(h==='Bat'||h==='Gnat')assert.match(await read('score'),/Feast gave .* \+[1-9]\d* HP .*· [1-9]\d* HP removed/);
       await press('[data-tab="sheet"]');
     }
   }
@@ -64,12 +69,18 @@ async function check(browser,width){
     assert.equal(await page.locator('#numbers table').first().locator('tbody tr').count(),8);
     assert.match(await read('numbers'),/0 unfinished trials/);
   }
-  const peak=await page.locator('[data-peak]').first().innerText();
-  await press('[data-peak]');
-  await press('#end');
-  const [,amount,hp,result]=peak.match(/(\d+) raw · (\d+) HP · (win|loss|draw)/);
-  assert.ok((await read('score')).endsWith(amount+' raw damage · '+hp+' HP removed'));
-  assert.equal((await read('result')).toLowerCase(),result);
+  for(const mode of ['hp','raw']){
+    await press('[data-rank="'+mode+'"]');
+    const peaks=await page.locator('[data-peak]').allInnerTexts();
+    const ranks=peaks.map(text=>Number(text.match(/(\d+) raw · (\d+) HP/)[mode==='hp'?2:1]));
+    assert.deepEqual(ranks,[...ranks].sort((a,b)=>b-a));
+    await press('[data-peak]');
+    await press('#end');
+    const [,amount,hp,result]=peaks[0].match(/(\d+) raw · (\d+) HP · (win|loss|draw)/);
+    assert.ok((await read('score')).endsWith(amount+' raw damage · '+hp+' HP removed'));
+    assert.equal((await read('result')).toLowerCase(),result);
+    if(mode==='hp')await press('[data-tab="results"]');
+  }
   if(width===960){
     for(const h of all){
       await page.selectOption('#ally1','');

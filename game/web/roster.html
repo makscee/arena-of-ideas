@@ -70,7 +70,7 @@ article p{font-size:14px}
 <label>Focus<select id="hero"></select></label><label>Position<select id="position"><option>Front</option><option>Back</option></select></label>
 <label>Ally 1<select id="ally1"></select></label><label>Ally 2<select id="ally2"></select></label>
 <label>Opponent 1<select id="enemy1"></select></label><label>Opponent 2<select id="enemy2"></select></label>
-<label>Opponent 3<select id="enemy3"></select></label><label>Seed<input id="seed" type="number" required min="0" max="4294967295" value="177"></label>
+<label>Opponent 3<select id="enemy3"></select></label><label>Seed<input id="seed" type="text" inputmode="numeric" required pattern="[0-9]+" value="177"></label>
 </div>
 <small>Change any pick to replay immediately. All tiers are available for experiments. Reload or reset to clear.</small>
 <div id="read"></div>
@@ -94,7 +94,7 @@ article p{font-size:14px}
 <p>Ten starters, then eight, eight and six more. Shield requires a kill at first. Reliable reserve support waits until floor 5. Keep triggers shared.</p>
 <p>Changes since the first test · Gnat joins the first spell counters. Gardener and Balista now unlock beside Heal and Shield support. Sexton and Redirector wait until floor 7 because they can repeat from reserve. Virus must take a wound itself. Wizard now has 2/3 and Detective 2/4. Hypnotist silences enemies hurt by abilities.</p>
 <p>Pit counts as the killer of its own sacrifice. Its allied Caster can shoot it and an opposing Guardian can shield it. Betray can turn Passer’s Missile against a teammate. Try both in Matchup.</p>
-<small>Every adaptation is provisional. Changes of House or signature effect are marked for a decision. A hero keeps its 2024 name and portrait key.</small></div>
+<small>Every adaptation is provisional. The sheet flags changes to House, signature effect or trigger. Role kept means all three carry over under the new combat rules. A hero keeps its 2024 name and portrait key.</small></div>
 <div class="row tiers"></div><div class="cards" id="cards"></div>
 </section>
 <section id="results" hidden>
@@ -183,7 +183,12 @@ function show(index){
    const spent=(e.consumed||[]).map(c=>` · spent ${c.charges} #${c.status}${c.absorbed?' · blocked '+c.absorbed:''}`).join('');
    return `<div><em>${names[e.source]}</em> ${part?label(part.key)+' · ':''}${d.kind}${from} → ${names[e.target]} <b>${e.hp_delta?signed(e.hp_delta):''}</b>${actual}${spent}</div>`;
  }).join(''):'Step through the first clash. A wound must cost HP. Hurt requires survival. Ally Hurt can answer a lethal wound to a teammate.';
- $('score').innerHTML=last?`<b>${names[1]}</b> · ${stats.casts} casts · ${stats.misses} missed · ${stats.stopped} stopped · first payoff ${stats.first_sum||'—'} · ${stats.raw_damage} raw damage · ${stats.removed} HP removed`:'';
+ const gains=new Map();
+ if(last)for(const beat of replay.beats)for(const e of beat.waves.flat()){
+   if(e.source===1&&details[e.id].kind==='Steal'&&e.hp_delta>0)gains.set(e.target,(gains.get(e.target)||0)+e.hp_delta);
+ }
+ const feast=Array.from(gains,([id,hp])=>' · Feast gave '+names[id]+' +'+hp+' HP').join('');
+ $('score').innerHTML=last?`<b>${names[1]}</b> · ${stats.casts} casts · ${stats.misses} missed · ${stats.stopped} stopped · first payoff ${stats.first_sum||'—'}${feast} · ${stats.raw_damage} raw damage · ${stats.removed} HP removed`:'';
  if(last){stop();$('play').textContent='Replay'}
 }
 function run(){
@@ -198,7 +203,7 @@ function run(){
  $('combo').textContent=fused?'Unfuse':missile?'Fuse Digger':'Fuse Planter';
  $('read').textContent=book[hero].text;
  const request={hero,allies:[a,b].filter(Boolean),enemy:[c,d,e].filter(Boolean),front:!$('position').selectedIndex,seed:Number($('seed').value),equal:equal&&missile,fused:fused&&!$('combo').hidden};
- if(!$('seed').checkValidity()){
+ if(!$('seed').checkValidity()||request.seed>4294967295){
    $('fight').hidden=true;
    $('about').textContent='Enter a whole seed from 0 to 4294967295.';
    return;
@@ -213,7 +218,9 @@ function run(){
  $('progress').max=fight.report.replay.beats.length;show(0);
 }
 
-const conflict=new Set(['Virus','Physician','Spore','Planter','Bat','Gnat','Nurse','Passer','Wizard','Trickster','Victim','Cursed','Ritualist','Syren','Redirector','Sexton','Henchman','Pit','Vixen','Hypnotist','Balista']);
+const effectChanges=new Set(['Spore','Victim','Trickster','Bat','Cursed','Physician','Planter','Ritualist','Syren','Morbid','Gnat','Nurse','Henchman','Pit','Vixen','Hypnotist','Redirector','Sexton']);
+const triggerChanges=new Set(['Passer','Spore','Digger','Victim','Rose','Trickster','Cursed','Physician','Guardian','Planter','Ritualist','Syren','Injector','Gnat','Protector','Nurse','Henchman','Pit','Vixen','Hypnotist','Balista','Gardener','Redirector','Sexton','Wizard','Detective','Mesmerist']);
+let peakMode='hp';
 function table(headers,rows){
  return `<div class="scroll" tabindex="0"><table><thead><tr>${headers.map(h=>'<th>'+h+'</th>').join('')}</tr></thead><tbody>${rows.map(row=>'<tr>'+row.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')}</tbody></table></div>`;
 }
@@ -227,20 +234,23 @@ function render(){
    row.innerHTML=data.tiers.map(x=>`<button aria-pressed="${x.tier===tier}" data-tier="${x.tier}">T${x.tier} · F${x.floor}</button>`).join('');
  }
  $('cards').innerHTML=data.sheet.filter(r=>r.entry.tier===tier).map(({entry:e,notes:n,house,original,text,target})=>{
-   const flag=original!==house||conflict.has(e.hero);
-   return `<article><div class="row"><span class="tag">${house}</span><small>${flag?'<span class="danger">Identity decision</span>':'Adaptation'}</small></div>
+   const changes=[original!==house&&'House',effectChanges.has(e.hero)&&'effect',triggerChanges.has(e.hero)&&'trigger'].filter(Boolean);
+   return `<article><div class="row"><span class="tag">${house}</span><small>${changes.length?'<span class="danger">Review '+changes.join(' · ')+'</span>':'Role kept'}</small></div>
     <div class="row"><h2>${e.hero} · ${e.power}/${e.health}</h2><button data-hero="${e.hero}">Try</button></div>
     <div><em>${label(e.trigger)} ${arrow[e.direction]} ${label(e.ability)} ${e.strength}</em> · ${target}</div>
     <p>${text}</p><p><b>2024 · ${original}</b> ${n[0]}. ${n[1]}</p>
     <p><b>Job</b> ${n[2]}. <b>Fuse</b> ${n[3]}.</p>
     <p><b>Counter</b> ${n[4]}. <b>Tier ${tier}</b> · ${n[5]}.</p></article>`;
  }).join('');
- const peaks=Object.entries(t.units).filter(([k,s])=>s.peak).sort((a,b)=>b[1].peak-a[1].peak).slice(0,4);
+ const byHP=peakMode==='hp';
+ const metric=byHP?'peak_hp':'peak';
+ const peaks=Object.entries(byHP?t.impacts:t.units).filter(([,s])=>s[metric]).sort((a,b)=>b[1][metric]-a[1][metric]).slice(0,4);
  const missing=Object.keys(t.treant).flatMap(a=>Object.keys(t.treant).filter(b=>a!==b&&!t.witnesses[a+'>'+b]).map(b=>label(a)+' without '+label(b)));
  $('numbers').innerHTML=`<div class="panel stack">
  <h2>Floor ${floor.floor} · ${Object.keys(t.units).length} unlocked</h2>
  <p>${data.n} matched 3v3 trials per row. Seeds ${data.seed}–${data.seed+data.n-1}. Each position uses the same opposing line and partners. Opponents and teammates come from the unlocked pool. Controlled probes can borrow later triggers.</p>
  <div class="row"><button data-slot="front" aria-pressed="${slot==='front'}">Front</button><button data-slot="back" aria-pressed="${slot==='back'}">Back</button></div>
+ <div class="row"><b>Peaks</b><button data-rank="hp" aria-pressed="${byHP}">HP removed</button><button data-rank="raw" aria-pressed="${!byHP}">Raw damage</button></div>
  <div class="row">${peaks.map(([hero,s])=>`<button data-peak="${hero}">${hero} · ${s.peak} raw · ${s.peak_hp} HP · ${s.peak_result}</button>`).join('')}</div>
  <small>Replay a peak ability damage result above. Raw damage includes overkill after absorption. HP removed counts only HP actually taken, including HP restored in the same wave. Both exclude normal strikes, including those by summons.</small>
  <h3>Same attacker · Missile 1</h3>
@@ -260,7 +270,7 @@ function render(){
  <p>Across 512 matched five-unit setups, ${Object.keys(data.contrasts.first).length} of 132 directions have an earlier activation. ${data.contrasts.limits} unfinished trials excluded. Six focused exchanges check individual waves.</p>
  <p>A sacrifice earns Ally Death. A new Treant can activate observers on either team. A Heal earns Recovery. A full block can earn Shatter and After Strike. None of those events alone earns a wound reaction. Earlier injuries can still set them up.</p>
  <details><summary>Fusion limits · ${data.fusions.total} pairs</summary>
- <p>${data.fusions.duplicates} pairs share an ability. Every other pair has a solution. In ${data.fusions.blocked.length} pairs only one trigger fits. Ritualist’s Bone Cannon points down into the trigger, leaving no room there for Revive.</p>
+ <p>${data.fusions.duplicates} pairs share an ability. Every other pair has a solution. In ${data.fusions.blocked.length} pairs only one trigger fits. In 36 pairs Revive lacks a fallen target. In two others, Ritualist’s Bone Cannon points down into the occupied trigger, blocking Revive. In the last two, Cursed cannot give Bone Cannon a living ally.</p>
  ${table(['First','Second','Blocked body'],data.fusions.blocked)}</details></div>
  <div class="panel stack"><h3>Self-Shield and Heal · 10g each</h3>
  <p>Each pair keeps the same front body and both abilities. Shield or Heal goes above the trigger. Switch which donor gets three copies. Each row uses 128 seeds at unlock, independent of the selected slot.</p>
@@ -284,7 +294,11 @@ document.addEventListener('click',event=>{
  if(d.tab)tab(d.tab);
  if(d.tier){tier=Number(d.tier);render()}
  if(d.slot){slot=d.slot;render()}
- if(d.peak)load(data.tiers[tier-1][slot].spikes[d.peak]);
+ if(d.rank){peakMode=d.rank;render()}
+ if(d.peak){
+   const t=data.tiers[tier-1][slot];
+   load(peakMode==='hp'?t.impacts[d.peak].setup:t.spikes[d.peak]);
+ }
  if(d.hero){
    const h=d.hero;
    const front=['hurt','death','strike'].includes(book[h].entry.trigger);

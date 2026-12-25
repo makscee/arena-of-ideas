@@ -34,6 +34,8 @@ fn matchups(tier: u8, front: bool) -> Value {
     let mut limits = vec![];
     let mut witnesses = BTreeMap::new();
     let mut spikes = BTreeMap::new();
+    let mut impacts = BTreeMap::new();
+    let mut best_loss = BTreeMap::new();
     let mut demos = BTreeMap::new();
     let triggers: BTreeSet<_> = POOL.iter().map(|e| e.trigger).collect();
     for i in 0..N {
@@ -67,8 +69,7 @@ fn matchups(tier: u8, front: bool) -> Value {
         for e in &pool {
             let partner = partners(&[e.hero]);
             let stats = regular.entry(e.hero).or_insert(Stats::default());
-            let peak = stats.peak;
-            let useful = stats.useful;
+            let before = *stats;
             probe(e.unit(1), partner, stats).unwrap();
             let mut body = e.unit(1);
             body.graph.nodes.truncate(1);
@@ -85,10 +86,25 @@ fn matchups(tier: u8, front: bool) -> Value {
                     "seed":seed,"front":front,"fused":false,"equal":false
                 })
             };
-            if stats.peak > peak {
+            if stats.peak > before.peak {
                 spikes.insert(e.hero, setup());
             }
-            if stats.useful > useful {
+            let removed = stats.removed - before.removed;
+            let best = best_loss.entry(e.hero).or_insert(0);
+            if removed > *best {
+                *best = removed;
+                let outcome = if stats.wins > before.wins {
+                    "win"
+                } else if stats.draws > before.draws {
+                    "draw"
+                } else {
+                    "loss"
+                };
+                impacts.insert(e.hero, json!({
+                    "setup": setup(), "peak_hp": removed, "peak": stats.raw_damage - before.raw_damage, "peak_result": outcome
+                }));
+            }
+            if stats.useful > before.useful && (e.ability != "feast" || removed > 0) {
                 demos.entry(e.hero).or_insert_with(setup);
             }
         }
@@ -133,7 +149,7 @@ fn matchups(tier: u8, front: bool) -> Value {
             }
         }
     }
-    json!({"demos":demos,"blank":blank,"units":regular,"missiles":pairs,"treant":controls,"witnesses":witnesses,"spikes":spikes,"limits":limits})
+    json!({"demos":demos,"blank":blank,"units":regular,"missiles":pairs,"treant":controls,"witnesses":witnesses,"spikes":spikes,"impacts":impacts,"limits":limits})
 }
 
 // Search all two-ability layouts, including reversed ability order and both parents.
@@ -383,6 +399,15 @@ mod tests {
                     assert_eq!(stats["raw_damage"], row["peak"], "{hero}");
                     assert_eq!(stats["removed"], row["peak_hp"], "{hero}");
                     assert_eq!(stats["peak_result"], row["peak_result"], "{hero}");
+                }
+                for (hero, impact) in report["impacts"].as_object().unwrap() {
+                    let result =
+                        play(serde_json::from_value(impact["setup"].clone()).unwrap()).unwrap();
+                    let stats = &result["stats"];
+                    assert_eq!(stats["raw_damage"], impact["peak"], "{hero}");
+                    assert_eq!(stats["removed"], impact["peak_hp"], "{hero}");
+                    assert_eq!(stats["peak_result"], impact["peak_result"], "{hero}");
+                    assert!(stats["removed"].as_u64() >= report["units"][hero]["peak_hp"].as_u64());
                 }
                 for (hero, setup) in report["demos"].as_object().unwrap() {
                     let result = play(serde_json::from_value(setup.clone()).unwrap()).unwrap();
