@@ -194,25 +194,34 @@ impl Arena {
             if !self.field.alive(thief) {
                 continue;
             }
+            // Spend only the HP left by the strike. Gains from the opposite
+            // strike stay in changes until both fronts have finished.
+            let mut remaining = self.field.bodies[&prey].hp;
             for s in self.active(start, prey, "feast") {
                 if start.side(s.source) != start.side(thief) {
                     continue;
                 }
                 let link = Link::new(thief).after(event).through(&s);
-                let e = self.record(&link, Kind::Steal, Some(thief), prey, -i32::from(s.charges));
+                let taken = remaining.min(s.charges);
+                remaining -= taken;
+                let e = self.record(&link, Kind::Steal, Some(thief), prey, -i32::from(taken));
+                // The mark is spent even if the strike left nothing to steal.
                 self.consume(e, &s, s.charges, 0);
+                if taken == 0 {
+                    continue;
+                }
                 let gain = self.record(
                     &link.after(e),
                     Kind::Steal,
                     Some(thief),
                     thief,
-                    s.charges.into(),
+                    taken.into(),
                 );
                 self.branch(&link.after(gain), &[(Up, prey), (Right, thief)]);
-                *changes.entry(thief).or_default() += i64::from(s.charges);
-                *changes.entry(prey).or_default() -= i64::from(s.charges);
+                *changes.entry(thief).or_default() += i64::from(taken);
+                *changes.entry(prey).or_default() -= i64::from(taken);
                 let body = self.field.bodies.get_mut(&thief).unwrap();
-                body.max = body.max.saturating_add(s.charges);
+                body.max = body.max.saturating_add(taken);
                 self.wave
                     .wounds
                     .entry(prey)
