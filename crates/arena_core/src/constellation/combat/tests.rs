@@ -1125,3 +1125,91 @@ fn guardian_and_caster_treants() {
         ],
     });
 }
+
+#[test]
+fn plague_paths_are_per_application() {
+    both(
+        [
+            vec![
+                unit(1, 1, 6, "falls"),
+                unit(2, 1, 2, "wound R0summon:4 U1plague"),
+                unit(3, 1, 4, "wound U0heal"),
+            ],
+            vec![unit(4, 1, 8, "strike R0plague")],
+        ],
+        |a| {
+            // A wound calls Virus, who summons and infects Treant 5.
+            a.drain("impact", vec![hit(4, 1, 1)]).unwrap();
+            let treant = Id(5);
+            a.drain("other", vec![cast(4, 1, 5)]).unwrap();
+            assert!(a.ticks().is_empty());
+            a.turn += 1;
+            a.drain("plague", a.ticks()).unwrap();
+            assert_eq!(a.field.bodies[&treant].hp, 2);
+            let ticks: Vec<_> = events(&a.report)
+                .filter(|e| a.report.details[&e.id].kind == Kind::Plague)
+                .collect();
+            assert_eq!(ticks.len(), 2);
+            for tick in ticks {
+                let grant = events(&a.report)
+                    .find(|e| Some(e.id) == tick.cause)
+                    .unwrap();
+                assert_eq!(
+                    a.report.details[&grant.id].granted,
+                    [a.report.details[&tick.id].application.unwrap()]
+                );
+                let answers: Vec<_> = events(&a.report)
+                    .filter(|e| {
+                        e.cause == Some(tick.id) && a.report.details[&e.id].kind == Kind::Activate
+                    })
+                    .map(|e| e.source)
+                    .collect();
+                if tick.source == Id(2) {
+                    assert_eq!(answers, [Id(3)]);
+                } else {
+                    assert_eq!(answers, [Id(2), Id(3)]);
+                }
+            }
+        },
+    );
+}
+
+#[test]
+fn fresh_strike_and_fatigue_still_trigger_virus_on_its_treant() {
+    for fatigue in [false, true] {
+        both(
+            [
+                vec![
+                    unit(1, 1, 6, "falls"),
+                    unit(2, 1, 2, "wound R0summon:4 U1plague"),
+                ],
+                vec![unit(3, 1, 8, "falls")],
+            ],
+            |a| {
+                a.drain("impact", vec![hit(3, 1, 1)]).unwrap();
+                let treant = Id(4);
+                a.turn = if fatigue { 21 } else { 2 };
+                if fatigue {
+                    a.drain(
+                        "fatigue",
+                        vec![Work {
+                            link: Link::new(treant),
+                            target: treant,
+                            action: Action::Hit(Kind::Fatigue, None, 1),
+                        }],
+                    )
+                    .unwrap();
+                } else {
+                    a.strike().unwrap();
+                }
+                assert_eq!(a.field.bodies[&treant].hp, 3);
+                let fresh = events(&a.report)
+                    .find(|e| e.target == treant && e.hp_delta < 0)
+                    .unwrap();
+                assert!(events(&a.report).any(|e| e.cause == Some(fresh.id)
+                    && e.source == Id(2)
+                    && a.report.details[&e.id].kind == Kind::Activate));
+            },
+        );
+    }
+}

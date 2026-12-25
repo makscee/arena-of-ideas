@@ -97,6 +97,8 @@ struct Body {
 struct Mark {
     view: Status,
     turn: u16,
+    // A tick continues its grant across turns, including that grant's reaction path.
+    tick: Option<Link>,
     // A Plague application carried by a Skeleton only retains strike/death.
     skeleton: bool,
 }
@@ -398,7 +400,8 @@ impl Arena {
     }
 
     fn drain(&mut self, mut phase: &str, mut work: Vec<Work>) -> Result<(), Error> {
-        // Each strike, timed damage or fatigue starts a fresh causal path.
+        // Summon and blast origins apply within one resolution. A later
+        // strike or fatigue starts fresh. Plague supplies its own tick link.
         self.summons.clear();
         self.bombs.clear();
         for _ in 0..MAX_WAVES {
