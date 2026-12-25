@@ -74,6 +74,18 @@ pub fn with_alpha(c: Color32, alpha: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a)
 }
 
+/// Desaturate a color toward neutral grey for spent status state language.
+pub fn desaturate(c: Color32, amount: f32) -> Color32 {
+    let t = amount.clamp(0.0, 1.0);
+    let lum = 0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32;
+    let mix = |ch: u8| {
+        ((ch as f32) * (1.0 - t) + lum * t)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    Color32::from_rgba_unmultiplied(mix(c.r()), mix(c.g()), mix(c.b()), c.a())
+}
+
 thread_local! {
     static FONTS_READY: Cell<bool> = const { Cell::new(false) };
 }
@@ -243,6 +255,17 @@ pub fn paint_icon(
 /// `(text, x0, y0, x1, y1, panel_x0, panel_y0, panel_x1, panel_y1)`
 pub type TextRectEntry = (String, f32, f32, f32, f32, f32, f32, f32, f32);
 
+/// Structural & visual telemetry recorded per painted graph for walk assertions.
+#[derive(Serialize, Clone, Debug)]
+pub struct GraphMetric {
+    pub nodes: usize,
+    pub painted_edges: usize,
+    pub filled_nodes: Vec<u32>,
+    pub active_nodes: Vec<u32>,
+    pub circle_d: f32,
+    pub bounds: [f32; 4],
+}
+
 /// Read-only probe exported every frame to `window.arenaReview`.
 #[derive(Serialize, Default)]
 pub struct Probe {
@@ -251,9 +274,16 @@ pub struct Probe {
     pub text_rects: Vec<TextRectEntry>,
     /// `(label, cx, cy, radius)` for graph and inventory circles
     pub node_circles: Vec<(String, f32, f32, f32)>,
+    pub graphs: Vec<GraphMetric>,
+    /// Exact square well rects on Scale screen (`[x0, y0, x1, y1]`).
+    pub scale_wells: Vec<[f32; 4]>,
+    /// `(circle_diameter, painted_edges)` for the 4 pairs in Scale's smallest-readable-size strip.
+    pub scale_size_strip: Vec<(f32, usize)>,
     pub focused: Option<String>,
     #[serde(skip)]
     panel_stack: Vec<Rect>,
+    #[serde(skip)]
+    pub pending_focus: Option<String>,
 }
 
 impl Probe {
@@ -316,8 +346,13 @@ pub fn panel(ui: &Ui, r: Rect, fill: Color32, stroke: Color32, radius: f32) {
 
 pub fn hit(ui: &mut Ui, probe: &mut Probe, id: &str, r: Rect, sense: Sense) -> Response {
     probe.record_control(id, r);
+    let egui_id = Id::new(("constellation", id));
+    if probe.pending_focus.as_deref() == Some(id) {
+        ui.memory_mut(|m| m.request_focus(egui_id));
+        probe.pending_focus = None;
+    }
     let resp = ui
-        .interact(r, Id::new(("constellation", id)), sense)
+        .interact(r, egui_id, sense)
         .on_hover_cursor(CursorIcon::PointingHand);
     if resp.has_focus() {
         probe.focused = Some(id.into());
@@ -520,12 +555,26 @@ pub fn button(
     if let Some(ref v) = resp {
         focus_ring(ui, r, 8.0, v);
     }
-    let font_size = if r.width() < 76.0 { 13.0 } else { 14.0 };
-    let font = if filled {
-        font_bold(font_size)
-    } else {
-        font_regular(font_size)
+    let mut font_size = if r.width() < 76.0 { 13.0 } else { 14.0 };
+    let make_font = |sz: f32| {
+        if filled {
+            font_bold(sz)
+        } else {
+            font_regular(sz)
+        }
     };
+    let max_lbl_w = (r.width() - 8.0).max(20.0);
+    while font_size > 10.5 {
+        let w = ui
+            .fonts_mut(|f| f.layout_no_wrap(label.into(), make_font(font_size), ink))
+            .size()
+            .x;
+        if w <= max_lbl_w {
+            break;
+        }
+        font_size = (font_size - 0.5).max(10.5);
+    }
+    let font = make_font(font_size);
     probe.push_panel(r);
     paint_text(
         ui,
@@ -573,6 +622,15 @@ pub fn toggle_button(
         Stroke::new(if pressed || hover { 1.3 } else { 1.0 }, border),
         StrokeKind::Inside,
     );
+    if pressed {
+        // Active tab/toggle underline so selected state reads clearly without colour alone.
+        let inset = (r.width() * 0.16).clamp(6.0, 14.0);
+        let y = r.bottom() - 3.0;
+        ui.painter().line_segment(
+            [pos2(r.left() + inset, y), pos2(r.right() - inset, y)],
+            Stroke::new(2.2, GOLD),
+        );
+    }
     focus_ring(ui, r, 8.0, &resp);
     let size = if r.width() < 74.0 { 12.5 } else { 13.5 };
     probe.push_panel(r);

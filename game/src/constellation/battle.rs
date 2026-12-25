@@ -1,17 +1,21 @@
-//! Battle screen with wave-accurate playback, cause+result beat lighting,
-//! game-rendered unit portraits, compact status fragments, and responsive inspection.
+//! Battle screen with wave-accurate playback, strict Pause freeze, source-to-target
+//! wave pulses/arrows, unified state language, ATK/HP badges, and responsive inspection.
 use super::Session;
 use super::graph::{self, GraphSpec};
 use super::read;
 use super::rules;
 use super::theme::{self, Probe};
-use arena_core::constellation::{Beat, Graph, NodeId, SourceId, Status};
+use arena_core::constellation::{Beat, Event, Graph, NodeId, SourceId, Status};
 use bevy_egui::egui::{
-    Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    Align2, Color32, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2,
+    vec2,
 };
 
 pub const BEAT_SECONDS: f32 = 3.0;
-const WAVE0_SECONDS: f32 = 1.4;
+pub const WAVE0_SECONDS: f32 = 1.4;
+/// Elapsed timestamp representing a settled beat (past wave 0 and past the 300ms pulse).
+pub const SETTLED_ELAPSED: f32 = 1.9;
+const PULSE_SECONDS: f32 = 0.30;
 
 struct UnitMeta {
     role: &'static str,
@@ -44,67 +48,170 @@ struct CombatNumber {
     color: Color32,
 }
 
-struct BeatView {
-    hp: Vec<(SourceId, u16)>,
-    statuses: Vec<Status>,
-    /// Lit cause + result nodes.
-    active: Vec<NodeId>,
-    /// Nodes still armed on a unit (stay fully readable).
-    armed: Vec<NodeId>,
-    /// Spent nodes/statuses (strong dimming).
-    spent: Vec<NodeId>,
-    /// Primary damage/heal number placed on the unit itself (same side for every unit).
-    numbers: Vec<CombatNumber>,
-    /// Absorbed hit badge (`Blocked 1`) shown below Front ally portrait.
-    blocked: Vec<(SourceId, u16)>,
+#[derive(Clone, Debug)]
+struct WaveArrow {
+    source: SourceId,
+    target: SourceId,
+    color: Color32,
 }
 
-/// Compute the live wave-accurate view during playback, or settled view when paused/stepped.
+struct BeatView {
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    wave_index: usize,
+    wave_elapsed: f32,
+    hp: Vec<(SourceId, u16)>,
+    statuses: Vec<Status>,
+    /// Statuses consumed down to zero charges and gone after the visible wave(s).
+    spent_statuses: Vec<Status>,
+    /// Nodes firing in the visible wave(s) (solid fill + halo).
+    active: Vec<NodeId>,
+    /// Live armed status roots on units (double-ring outline, never filled).
+    armed: Vec<NodeId>,
+    /// Roots of spent statuses (dimmed/desaturated + diagonal slash).
+    spent: Vec<NodeId>,
+    /// Distinct source -> target arrows for the visible wave.
+    arrows: Vec<WaveArrow>,
+    /// Primary damage/heal number placed beside the HP badge.
+    numbers: Vec<CombatNumber>,
+    /// Absorbed hit badge (`Blocked 1`) shown below Front ally badges.
+    blocked: Vec<(SourceId, u16)>,
+    narration: &'static str,
+}
+
+/// Derive statuses consumed in `events` that are no longer present in `remaining`.
+pub fn spent_statuses_for<'a>(
+    prev: Option<&Beat>,
+    events: impl Iterator<Item = &'a Event>,
+    remaining: &[Status],
+) -> Vec<Status> {
+    let mut out: Vec<Status> = Vec::new();
+    let Some(prev_beat) = prev else {
+        return out;
+    };
+    for ev in events {
+        for c in &ev.consumed {
+            if !remaining.iter().any(|s| s.id == c.status)
+                && let Some(old) = prev_beat.statuses.iter().find(|s| s.id == c.status)
+                && !out.iter().any(|s| s.id == old.id)
+            {
+                out.push(old.clone());
+            }
+        }
+    }
+    out
+}
+
+fn narration_for(beat_key: &str, in_wave0: bool) -> &'static str {
+    match beat_key {
+        "wound" => "Front ally loses 1 HP. Ally Hurt fires from Support.",
+        "grant" if in_wave0 => "Support grants Shield 2 to Front ally.",
+        "grant" => "Shield 2 grants Thorns 1. Both stay separate under Front ally.",
+        "block" if in_wave0 => "Attacker strikes Front ally. Shield blocks 1 damage.",
+        "block" => {
+            "Shield blocks 1, so Heal +1 HP and Expose fire together. No HP lost, so Thorns waits."
+        }
+        _ => "Missile 2 spends Expose 1 for 4 damage. Shield 1 and Thorns 1 remain.",
+    }
+}
+
+fn wave_arrows(events: &[Event], f: &super::model::Fixture) -> Vec<WaveArrow> {
+    let mut out: Vec<WaveArrow> = Vec::new();
+    for ev in events {
+        if ev.source == ev.target {
+            continue;
+        }
+        if out
+            .iter()
+            .any(|a| a.source == ev.source && a.target == ev.target)
+        {
+            continue;
+        }
+        let color = ev
+            .node
+            .map_or(theme::FOE_RING, |nid| theme::key_color(&f.node(nid).key));
+        out.push(WaveArrow {
+            source: ev.source,
+            target: ev.target,
+            color,
+        });
+    }
+    out
+}
+
+/// Compute the visible wave state strictly from `(beat, elapsed)`, independent of `s.playing`.
 fn build_beat_view(s: &Session) -> BeatView {
     let beat_idx = s.run.beat;
     let beat = &s.f.beats[beat_idx];
     let prev: Option<&Beat> = beat_idx.checked_sub(1).map(|i| &s.f.beats[i]);
     let graph = s.run.graph(&s.f);
-    let in_wave0 = s.playing && beat.waves.len() > 1 && s.elapsed < WAVE0_SECONDS;
+    let in_wave0 = beat.waves.len() > 1 && s.elapsed < WAVE0_SECONDS;
 
     if !in_wave0 {
+        let wave_index = beat.waves.len().saturating_sub(1);
+        let wave_elapsed = if beat.waves.len() > 1 {
+            (s.elapsed - WAVE0_SECONDS).max(0.0)
+        } else {
+            s.elapsed.max(0.0)
+        };
+        let statuses = beat.statuses.to_vec();
+        let spent_statuses = spent_statuses_for(prev, beat.waves.iter().flatten(), &statuses);
+        let spent: Vec<NodeId> = spent_statuses.iter().map(|st| st.root).collect();
+
         let mut active: Vec<NodeId> = beat.waves.iter().flatten().filter_map(|e| e.node).collect();
-        if beat.key == "wound" {
+        // If a beat has a direct non-node wound event that wasn't absorbed, the Support trigger fires.
+        if beat
+            .waves
+            .iter()
+            .flatten()
+            .any(|e| e.node.is_none() && e.hp_delta < 0)
+            && !active.contains(&graph.nodes[0].id)
+        {
             active.push(graph.nodes[0].id);
         }
-        // Light the cause status root too (Shield on Block, Expose on Hit).
+        // Light consumed status roots ONLY if the status is still live (not spent).
         for ev in beat.waves.iter().flatten() {
             for c in &ev.consumed {
                 if let Some(root) = status_root_by_id(prev, beat, c.status)
+                    && !spent.contains(&root)
                     && !active.contains(&root)
                 {
                     active.push(root);
                 }
             }
         }
-        let armed = armed_nodes(&beat.statuses);
-        let spent = spent_nodes(beat);
+        let armed = armed_nodes(&statuses);
+        let arrows = beat
+            .waves
+            .last()
+            .map_or_else(Vec::new, |w| wave_arrows(w, &s.f));
         let (numbers, blocked) = combat_readouts(beat.waves.iter().flatten(), &s.f);
         return BeatView {
+            wave_index,
+            wave_elapsed,
             hp: beat.hp.clone(),
-            statuses: beat.statuses.clone(),
+            statuses,
+            spent_statuses,
             active,
             armed,
             spent,
+            arrows,
             numbers,
             blocked,
+            narration: narration_for(&beat.key, false),
         };
     }
 
     // Wave 0 of a multi-wave beat: start from previous beat's state and apply only wave 0.
     let mut hp = prev.map_or_else(|| beat.hp.clone(), |p| p.hp.clone());
-    let mut statuses = prev.map_or_else(Vec::new, |p| p.statuses.clone());
+    let mut statuses = prev.map_or_else(Vec::new, |p| p.statuses.to_vec());
     let mut active = Vec::new();
     let wave0 = &beat.waves[0];
 
     for ev in wave0 {
         if let Some(nid) = ev.node {
-            active.push(nid);
+            if !active.contains(&nid) {
+                active.push(nid);
+            }
             if let Some(granted) = beat
                 .statuses
                 .iter()
@@ -121,25 +228,52 @@ fn build_beat_view(s: &Session) -> BeatView {
         }
         for c in &ev.consumed {
             if let Some(st) = statuses.iter_mut().find(|st| st.id == c.status) {
-                if !active.contains(&st.root) {
+                let remaining_charges = st.charges.saturating_sub(c.charges);
+                if remaining_charges > 0 && !active.contains(&st.root) {
                     active.push(st.root);
                 }
-                st.charges = st.charges.saturating_sub(c.charges);
+                st.charges = remaining_charges;
             }
             statuses.retain(|st| st.charges > 0);
         }
     }
+    let spent_statuses = spent_statuses_for(prev, wave0.iter(), &statuses);
+    let spent: Vec<NodeId> = spent_statuses.iter().map(|st| st.root).collect();
     let armed = armed_nodes(&statuses);
+    let arrows = wave_arrows(wave0, &s.f);
     let (numbers, blocked) = combat_readouts(wave0.iter(), &s.f);
     BeatView {
+        wave_index: 0,
+        wave_elapsed: s.elapsed.max(0.0),
         hp,
         statuses,
+        spent_statuses,
         active,
         armed,
-        spent: Vec::new(),
+        spent,
+        arrows,
         numbers,
         blocked,
+        narration: narration_for(&beat.key, true),
     }
+}
+
+/// Serializable read-only snapshot of the visible battle wave for walk verification.
+#[cfg(target_arch = "wasm32")]
+pub fn probe_snapshot(s: &Session) -> serde_json::Value {
+    let view = build_beat_view(s);
+    serde_json::json!({
+        "beat": s.run.beat,
+        "wave_index": view.wave_index,
+        "wave_elapsed": (view.wave_elapsed * 1000.0).round() / 1000.0,
+        "hp": view.hp.iter().map(|(u, h)| [u.0, u32::from(*h)]).collect::<Vec<_>>(),
+        "status_ids": view.statuses.iter().map(|st| [st.id.0, st.bearer.0, st.root.0, u32::from(st.charges)]).collect::<Vec<_>>(),
+        "spent_status_ids": view.spent_statuses.iter().map(|st| [st.id.0, st.bearer.0, st.root.0]).collect::<Vec<_>>(),
+        "active": view.active.iter().map(|n| n.0).collect::<Vec<_>>(),
+        "spent": view.spent.iter().map(|n| n.0).collect::<Vec<_>>(),
+        "arrows": view.arrows.iter().map(|a| [a.source.0, a.target.0]).collect::<Vec<_>>(),
+        "narration": view.narration,
+    })
 }
 
 fn status_root_by_id(
@@ -153,8 +287,6 @@ fn status_root_by_id(
 }
 
 fn armed_nodes(statuses: &[Status]) -> Vec<NodeId> {
-    // Only the armed status roots themselves (e.g. Shield 1, Thorns 1) get the armed
-    // opacity; their not-yet-fired branches stay in the middle waiting tier.
     let mut out = Vec::new();
     for st in statuses {
         if !out.contains(&st.root) {
@@ -164,17 +296,8 @@ fn armed_nodes(statuses: &[Status]) -> Vec<NodeId> {
     out
 }
 
-fn spent_nodes(beat: &Beat) -> Vec<NodeId> {
-    if beat.key == "impact" {
-        // Expose has spent its only charge and left Attacker; Shield 1 and Thorns 1 remain armed.
-        Vec::new()
-    } else {
-        Vec::new()
-    }
-}
-
 fn combat_readouts<'a>(
-    events: impl Iterator<Item = &'a arena_core::constellation::Event>,
+    events: impl Iterator<Item = &'a Event>,
     f: &super::model::Fixture,
 ) -> (Vec<CombatNumber>, Vec<(SourceId, u16)>) {
     let mut numbers = Vec::new();
@@ -261,15 +384,15 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect
         paint_compact_inspect_bar(ui, s, probe, bar_r);
         paint_transport(ui, s, probe, ctrl_r);
     } else {
-        // 375x667 and 390x720: one column; field holds full >=22px compact Shield + Thorns,
+        // 375x667 and 390x720: one column; field holds >=22px compact Shield + Thorns + badges + wave arrows,
         // and the inspect panel below holds the generated `read.rs` lines + quiet Open button.
         let ctrl_h = 44.0;
         let beats_h = 40.0;
         let narr_h = 38.0;
         let field_h = if bounds.height() < 630.0 {
-            262.0
+            290.0
         } else {
-            280.0
+            298.0
         };
         let gap = 6.0;
 
@@ -345,27 +468,37 @@ fn paint_field(
     let view = build_beat_view(s);
     let graph = s.run.graph(&s.f);
     let col_w = field_r.width() / 3.0;
-    // Desktop uses larger portraits and larger compact graphs (up to ~132px width).
     let portrait_d = if wide {
-        76.0
+        70.0
     } else if tiny {
-        48.0
+        42.0
     } else {
-        56.0
+        44.0
     };
-    let max_compact = if wide { 1.38 } else { 1.0 };
+    let max_compact = if wide { 1.32 } else { 1.0 };
 
-    // Thin divider between Front ally and Attacker
+    // Dedicated top corridor inside field_r for Support -> Attacker wave arc (clears role names).
+    let arc_lane_h = if tiny {
+        14.0
+    } else if wide {
+        18.0
+    } else {
+        15.0
+    };
+    let role_y = field_r.top() + arc_lane_h + 7.0;
+    let portrait_y = role_y + if tiny { 10.0 } else { 12.0 } + portrait_d * 0.5;
+
+    // Thin divider between Front ally and Attacker (below the top arc lane).
     let div_x = field_r.left() + col_w * 2.0;
     ui.painter().line_segment(
         [
-            pos2(div_x, field_r.top() + 12.0),
-            pos2(div_x, field_r.bottom() - 12.0),
+            pos2(div_x, field_r.top() + arc_lane_h + 4.0),
+            pos2(div_x, field_r.bottom() - 10.0),
         ],
         Stroke::new(1.0, theme::DIVIDER),
     );
 
-    let is_impact = s.f.beats[s.run.beat].key == "impact";
+    let mut unit_centers: Vec<(SourceId, Pos2)> = Vec::with_capacity(view.hp.len());
 
     for (i, &(unit, hp)) in view.hp.iter().enumerate() {
         let col_r = Rect::from_min_size(
@@ -380,34 +513,34 @@ fn paint_field(
         theme::paint_text(
             ui,
             probe,
-            pos2(cx, col_r.top() + 13.0),
+            pos2(cx, role_y),
             Align2::CENTER_CENTER,
             meta.role,
-            theme::font_regular(if wide { 13.5 } else { 12.0 }),
+            theme::font_regular(if wide { 13.0 } else { 11.5 }),
             theme::MUTED,
         );
 
-        // Portrait circle with embedded 160px RGBA render + colored ring + PWR/HP badges
-        let p_center = pos2(cx, col_r.top() + 28.0 + portrait_d * 0.5);
-        paint_unit_portrait(
+        // Portrait circle with embedded 160px RGBA render + colored ring (unobstructed!)
+        let p_center = pos2(cx, portrait_y);
+        unit_centers.push((unit, p_center));
+        paint_unit_portrait(ui, s, i, p_center, portrait_d * 0.5, meta.ring);
+
+        // Explicit ATK / HP badges below portrait + combat number beside HP badge, clear of art.
+        let combat_num = view.numbers.iter().find(|n| n.target == unit);
+        let badge_row_y = p_center.y + portrait_d * 0.5 + if wide { 14.0 } else { 11.5 };
+        let badge_row_bot = paint_unit_stat_row(
             ui,
-            s,
             probe,
-            i,
-            p_center,
-            portrait_d * 0.5,
+            col_r,
+            badge_row_y,
             meta.power,
             hp,
-            meta.ring,
+            combat_num,
+            wide,
+            tiny,
         );
 
-        // Big bold damage/heal number with dark outline over upper-right of portrait (no box);
-        // source shares the small line under the portrait with "Blocked 1" when both apply.
-        let combat_num = view.numbers.iter().find(|n| n.target == unit);
-        if let Some(num) = combat_num {
-            paint_combat_number(ui, probe, col_r, p_center, portrait_d * 0.5, num, wide);
-        }
-
+        // Source / Blocked subline directly under the stat row.
         let blocked_amt = view
             .blocked
             .iter()
@@ -421,41 +554,36 @@ fn paint_field(
             (None, Some(num)) => Some((num.source.to_string(), theme::TEXT)),
             (None, None) => None,
         };
-        if let Some((text, col)) = &subline {
+        let sub_bot = if let Some((text, col)) = &subline {
             let sub_font = if tiny {
-                theme::font_regular(10.0)
+                theme::font_regular(9.5)
             } else if wide {
-                theme::font_bold(12.0)
+                theme::font_bold(11.5)
             } else {
-                theme::font_regular(11.5)
+                theme::font_regular(11.0)
             };
-            theme::paint_text(
+            let sr = theme::paint_text(
                 ui,
                 probe,
-                pos2(cx, p_center.y + portrait_d * 0.5 + 15.0),
+                pos2(cx, badge_row_bot + 8.0),
                 Align2::CENTER_CENTER,
                 text,
                 sub_font,
                 *col,
             );
-        }
+            sr.bottom()
+        } else {
+            badge_row_bot
+        };
 
-        let under_top = p_center.y
-            + portrait_d * 0.5
-            + if subline.is_some() {
-                27.0
-            } else if wide {
-                16.0
-            } else {
-                15.0
-            };
-        let under_bottom = col_r.bottom() - 6.0;
+        let under_top = sub_bot + if tiny { 4.0 } else { 6.0 };
+        let under_bottom = col_r.bottom() - 4.0;
         let pad_x = if tiny { 2.0 } else { 6.0 };
 
         // Support: full compact build
         if unit == graph.owner {
             let nat = graph::compact_natural_size(&graph) * max_compact;
-            let box_h = (nat.y + 24.0).clamp(44.0, (under_bottom - under_top).max(44.0));
+            let box_h = (nat.y + 22.0).clamp(44.0, (under_bottom - under_top).max(44.0));
             let box_r = Rect::from_min_size(
                 pos2(col_r.left() + pad_x, under_top),
                 vec2(col_r.width() - pad_x * 2.0, box_h),
@@ -481,7 +609,6 @@ fn paint_field(
                 || {
                     s.focus = None;
                     s.inspect_spent_expose = false;
-                    s.playing = false;
                     if tiny {
                         s.inspect_sheet = true;
                     }
@@ -489,7 +616,8 @@ fn paint_field(
             );
         }
 
-        // Bearers: every status separately, never merged, with only remaining branches & charge
+        // Bearers: every status separately, never merged, with only remaining branches & charge.
+        // Only mark nodes active inside a fragment if that status actually fired in the visible wave.
         let unit_statuses: Vec<&Status> = view
             .statuses
             .iter()
@@ -501,12 +629,12 @@ fn paint_field(
             let frag = rules::fragment_graph(&graph, status.root, &status.remaining);
             let nat = graph::compact_natural_size(&frag) * max_compact;
             let remain_after = unit_statuses.len().saturating_sub(si + 1);
-            let reserve = remain_after as f32 * if wide { 62.0 } else { 50.0 };
-            let avail_h = (under_bottom - y - reserve).max(42.0);
+            let reserve = remain_after as f32 * if wide { 56.0 } else { 44.0 };
+            let avail_h = (under_bottom - y - reserve).max(40.0);
             let target_h = if status.remaining.is_empty() {
-                (if wide { 56.0_f32 } else { 46.0_f32 }).min(avail_h)
+                (if wide { 52.0_f32 } else { 42.0_f32 }).min(avail_h)
             } else {
-                (nat.y + 24.0).clamp(44.0, avail_h)
+                (nat.y + 22.0).clamp(44.0, avail_h)
             };
             let box_r = Rect::from_min_size(
                 pos2(col_r.left() + pad_x, y),
@@ -515,6 +643,11 @@ fn paint_field(
             let selected = s.focus == Some(status.id);
             let caption = format!("{} {}", rules::display_name(&node.key), status.charges);
             let cap_col = theme::key_color(&node.key);
+            let frag_active: &[NodeId] = if view.active.contains(&status.root) {
+                &view.active
+            } else {
+                &[]
+            };
             paint_fragment_box(
                 ui,
                 probe,
@@ -524,10 +657,12 @@ fn paint_field(
                 |ui, probe, content| {
                     let mut spec = GraphSpec::compact(&frag);
                     spec.status_root = true;
-                    spec.active = &view.active;
+                    spec.active = frag_active;
                     spec.armed = &view.armed;
-                    spec.spent = &view.spent;
-                    spec.dim_inactive = true;
+                    // Live bearer fragments keep their remaining branches unslashed; spent slashes
+                    // appear on the spent status itself and on Support's full build.
+                    spec.spent = &[];
+                    spec.dim_inactive = !frag_active.is_empty();
                     spec.max_compact_scale = max_compact;
                     graph::paint_graph(ui, probe, &mut s.assets, content, &spec);
                 },
@@ -536,23 +671,24 @@ fn paint_field(
                 || {
                     s.focus = Some(status.id);
                     s.inspect_spent_expose = false;
-                    s.playing = false;
                     if tiny {
                         s.inspect_sheet = true;
                     }
                 },
             );
-            y = box_r.bottom() + 6.0;
+            y = box_r.bottom() + if tiny { 3.0 } else { 5.0 };
         }
 
-        // On Beat 4 (Hit), show a muted spent Expose chip under Attacker (strong dimming = spent only).
-        if i == 2 && is_impact && unit_statuses.is_empty() {
+        // Spent statuses on this unit (derived from consumed statuses that left the unit).
+        for spent_st in view.spent_statuses.iter().filter(|st| st.bearer == unit) {
+            let root_node = s.f.node(spent_st.root);
             let box_r = Rect::from_min_size(
                 pos2(col_r.left() + pad_x, y),
                 vec2(col_r.width() - pad_x * 2.0, 44.0),
             );
             let selected = s.inspect_spent_expose;
-            let resp = theme::hit(ui, probe, "inspect-expose", box_r, Sense::click());
+            let cid = format!("inspect-{}", root_node.key);
+            let resp = theme::hit(ui, probe, &cid, box_r, Sense::click());
             ui.painter().rect(
                 box_r,
                 CornerRadius::same(8),
@@ -578,101 +714,147 @@ fn paint_field(
                 probe,
                 box_r.center(),
                 Align2::CENTER_CENTER,
-                "Expose · spent",
-                theme::font_regular(if box_r.width() < 104.0 { 10.5 } else { 12.0 }),
+                format!("{} · spent", rules::display_name(&root_node.key)),
+                theme::font_regular(if box_r.width() < 104.0 { 10.0 } else { 11.5 }),
                 theme::MUTED,
             );
             probe.pop_panel();
             if resp.clicked() {
                 s.focus = None;
                 s.inspect_spent_expose = true;
-                s.playing = false;
                 if tiny {
                     s.inspect_sheet = true;
                 }
             }
+            y = box_r.bottom() + 4.0;
         }
         probe.pop_panel();
     }
-}
 
-/// Paint bold 20–22px damage/heal number over the upper-right of the unit portrait
-/// with a crisp dark outline (no box hiding the portrait), clamped cleanly inside `col_r`.
-fn paint_combat_number(
-    ui: &Ui,
-    probe: &mut Probe,
-    col_r: Rect,
-    p_center: Pos2,
-    p_radius: f32,
-    num: &CombatNumber,
-    wide: bool,
-) {
-    let num_font = theme::font_bold(if wide {
-        22.0
-    } else if col_r.width() < 110.0 {
-        19.0
-    } else {
-        20.0
-    });
-    let num_sz = ui
-        .fonts_mut(|f| f.layout_no_wrap(num.value.clone(), num_font.clone(), num.color))
-        .size();
-
-    // Anchor on the upper-right rim of the portrait so portrait, PWR and HP badges stay visible.
-    let anchor_x = (p_center.x + p_radius * 0.92)
-        .min(col_r.right() - num_sz.x * 0.5 - 3.0)
-        .max(col_r.left() + num_sz.x * 0.5 + 3.0);
-    let anchor_y = (p_center.y - p_radius * 0.72)
-        .max(col_r.top() + 21.0 + num_sz.y * 0.5)
-        .min(p_center.y + p_radius * 0.15);
-    let center = pos2(anchor_x, anchor_y);
-
-    // Dark outline behind the number for legibility against the portrait rim.
-    let outline = theme::BG;
-    for (ox, oy) in [
-        (-1.6, 0.0),
-        (1.6, 0.0),
-        (0.0, -1.6),
-        (0.0, 1.6),
-        (-1.2, -1.2),
-        (1.2, -1.2),
-        (-1.2, 1.2),
-        (1.2, 1.2),
-    ] {
-        ui.painter().text(
-            center + vec2(ox, oy),
-            Align2::CENTER_CENTER,
-            &num.value,
-            num_font.clone(),
-            outline,
-        );
-    }
-    theme::paint_text(
+    // Paint wave source -> target arrows (and 300ms travelling pulse when not reduced-motion).
+    paint_wave_arrows(
         ui,
-        probe,
-        center,
-        Align2::CENTER_CENTER,
-        num.value.clone(),
-        num_font,
-        num.color,
+        field_r,
+        &unit_centers,
+        portrait_d * 0.5,
+        role_y,
+        &view.arrows,
+        view.wave_elapsed,
+        s.reduced_motion,
     );
 }
 
 #[allow(clippy::too_many_arguments)]
+fn paint_wave_arrows(
+    ui: &Ui,
+    field_r: Rect,
+    unit_centers: &[(SourceId, Pos2)],
+    p_radius: f32,
+    role_y: f32,
+    arrows: &[WaveArrow],
+    wave_elapsed: f32,
+    reduced_motion: bool,
+) {
+    let painter = ui.painter();
+    let show_pulse = !reduced_motion && wave_elapsed < PULSE_SECONDS;
+    let pulse_t = (wave_elapsed / PULSE_SECONDS).clamp(0.0, 1.0);
+
+    for arrow in arrows {
+        let Some(src_idx) = unit_centers.iter().position(|(u, _)| *u == arrow.source) else {
+            continue;
+        };
+        let Some(dst_idx) = unit_centers.iter().position(|(u, _)| *u == arrow.target) else {
+            continue;
+        };
+        if src_idx == dst_idx {
+            continue;
+        }
+        let src_c = unit_centers[src_idx].1;
+        let dst_c = unit_centers[dst_idx].1;
+        let line_col = theme::with_alpha(arrow.color, 0.72);
+        let head_col = theme::with_alpha(arrow.color, 0.92);
+
+        if src_idx.abs_diff(dst_idx) == 1 {
+            // Adjacent units: clean straight arrow between portrait rings, clear of role names & badges.
+            let dir = if dst_c.x > src_c.x { 1.0 } else { -1.0 };
+            let y = src_c.y - p_radius * 0.14;
+            let p0 = pos2(src_c.x + dir * (p_radius + 6.0), y);
+            let p1 = pos2(dst_c.x - dir * (p_radius + 6.0), y);
+            if (p1.x - p0.x).abs() < 8.0 {
+                continue;
+            }
+            let head_len = 6.5;
+            let head_w = 3.8;
+            let shaft_end = pos2(p1.x - dir * head_len * 0.85, y);
+            painter.line_segment([p0, shaft_end], Stroke::new(1.6, line_col));
+            let tri = vec![
+                p1,
+                pos2(p1.x - dir * head_len, y - head_w),
+                pos2(p1.x - dir * head_len, y + head_w),
+            ];
+            painter.add(Shape::convex_polygon(tri, head_col, Stroke::NONE));
+
+            if show_pulse {
+                let pt = p0.lerp(p1, pulse_t);
+                painter.circle_filled(pt, 7.5, theme::with_alpha(arrow.color, 0.28));
+                painter.circle_filled(pt, 3.8, arrow.color);
+            }
+        } else {
+            // Skip pair (e.g. Support -> Attacker): smooth quadratic arc in the clear top corridor
+            // above all role names and well clear of Front ally.
+            let start_y = role_y - 8.5;
+            let p0 = pos2(src_c.x + 6.0, start_y);
+            let p2 = pos2(dst_c.x - 6.0, start_y);
+            let apex_y = field_r.top() + 3.5;
+            // Control point so curve midpoint (0.25*p0 + 0.5*ctrl + 0.25*p2) hits `apex_y`.
+            let ctrl = pos2((p0.x + p2.x) * 0.5, 2.0 * apex_y - start_y);
+            let eval = |t: f32| -> Pos2 {
+                let mt = 1.0 - t;
+                pos2(
+                    mt * mt * p0.x + 2.0 * mt * t * ctrl.x + t * t * p2.x,
+                    mt * mt * p0.y + 2.0 * mt * t * ctrl.y + t * t * p2.y,
+                )
+            };
+            let steps = 20;
+            let mut pts = Vec::with_capacity(steps + 1);
+            for k in 0..=steps {
+                pts.push(eval(k as f32 / steps as f32));
+            }
+            painter.add(Shape::line(pts.clone(), Stroke::new(1.6, line_col)));
+
+            let prev_pt = pts[steps - 1];
+            let end_pt = pts[steps];
+            let tangent = (end_pt - prev_pt).normalized();
+            let perp = vec2(-tangent.y, tangent.x);
+            let head_len = 6.5;
+            let head_w = 3.8;
+            let tri = vec![
+                end_pt,
+                end_pt - tangent * head_len + perp * head_w,
+                end_pt - tangent * head_len - perp * head_w,
+            ];
+            painter.add(Shape::convex_polygon(tri, head_col, Stroke::NONE));
+
+            if show_pulse {
+                let pt = eval(pulse_t);
+                painter.circle_filled(pt, 7.5, theme::with_alpha(arrow.color, 0.28));
+                painter.circle_filled(pt, 3.8, arrow.color);
+            }
+        }
+    }
+}
+
 fn paint_unit_portrait(
     ui: &Ui,
     s: &mut Session,
-    probe: &mut Probe,
     unit_idx: usize,
     center: Pos2,
     radius: f32,
-    power: u16,
-    hp: u16,
     ring_col: Color32,
 ) {
     ui.painter().circle_filled(
         center,
-        radius + 3.0,
+        radius + 2.5,
         Color32::from_rgba_unmultiplied(52, 64, 82, 90),
     );
     ui.painter().circle_filled(center, radius, Color32::BLACK);
@@ -687,43 +869,147 @@ fn paint_unit_portrait(
     }
     ui.painter()
         .circle_stroke(center, radius, Stroke::new(2.0, ring_col));
+}
 
-    let badge_r = (radius * 0.35).clamp(10.0, 13.0);
-    let badge_font = if badge_r >= 12.0 { 13.0 } else { 11.5 };
-    let pwr_pos = center + vec2(-radius * 0.78, radius * 0.72);
-    let hp_pos = center + vec2(radius * 0.78, radius * 0.72);
+/// Render explicit `ATK X` and `HP Y` pills below the portrait, with any combat delta number
+/// sitting cleanly beside the `HP` badge, completely clear of portrait art and column edges.
+#[allow(clippy::too_many_arguments)]
+fn paint_unit_stat_row(
+    ui: &Ui,
+    probe: &mut Probe,
+    col_r: Rect,
+    center_y: f32,
+    power: u16,
+    hp: u16,
+    combat_num: Option<&CombatNumber>,
+    wide: bool,
+    tiny: bool,
+) -> f32 {
+    let badge_font = theme::font_bold(if wide {
+        11.5
+    } else if tiny {
+        9.0
+    } else {
+        10.0
+    });
+    let badge_h = if wide {
+        21.0
+    } else if tiny {
+        17.0
+    } else {
+        19.0
+    };
+    let pad_x = if wide {
+        7.0
+    } else if tiny {
+        3.5
+    } else {
+        4.5
+    };
+    let atk_txt = format!("ATK {power}");
+    let hp_txt = format!("HP {hp}");
+    let atk_sz = ui
+        .fonts_mut(|f| f.layout_no_wrap(atk_txt.clone(), badge_font.clone(), theme::PWR_GOLD))
+        .size();
+    let hp_sz = ui
+        .fonts_mut(|f| f.layout_no_wrap(hp_txt.clone(), badge_font.clone(), theme::HP_RED))
+        .size();
+    let atk_w = atk_sz.x + pad_x * 2.0;
+    let hp_w = hp_sz.x + pad_x * 2.0;
+    let gap = if wide {
+        5.0
+    } else if tiny {
+        2.5
+    } else {
+        3.5
+    };
 
-    ui.painter().circle(
-        pwr_pos,
-        badge_r,
+    let num_font = theme::font_bold(if wide {
+        20.0
+    } else if tiny {
+        15.0
+    } else {
+        17.0
+    });
+    let num_w = combat_num.map_or(0.0, |n| {
+        ui.fonts_mut(|f| f.layout_no_wrap(n.value.clone(), num_font.clone(), n.color))
+            .size()
+            .x
+    });
+    let num_gap = if combat_num.is_some() {
+        if wide {
+            6.0
+        } else if tiny {
+            3.0
+        } else {
+            4.0
+        }
+    } else {
+        0.0
+    };
+
+    let total_w = atk_w + gap + hp_w + num_gap + num_w;
+    let start_x = (col_r.center().x - total_w * 0.5)
+        .max(col_r.left() + 2.0)
+        .min((col_r.right() - 2.0 - total_w).max(col_r.left() + 2.0));
+
+    let atk_r = Rect::from_min_size(
+        pos2(start_x, center_y - badge_h * 0.5),
+        vec2(atk_w, badge_h),
+    );
+    ui.painter().rect(
+        atk_r,
+        CornerRadius::same(6),
         theme::FIELD_BG,
-        Stroke::new(1.6, theme::PWR_GOLD),
+        Stroke::new(1.3, theme::PWR_GOLD),
+        StrokeKind::Inside,
     );
     theme::paint_text(
         ui,
         probe,
-        pwr_pos,
+        atk_r.center(),
         Align2::CENTER_CENTER,
-        power.to_string(),
-        theme::font_bold(badge_font),
+        atk_txt,
+        badge_font.clone(),
         theme::PWR_GOLD,
     );
 
-    ui.painter().circle(
-        hp_pos,
-        badge_r,
+    let hp_r = Rect::from_min_size(
+        pos2(atk_r.right() + gap, center_y - badge_h * 0.5),
+        vec2(hp_w, badge_h),
+    );
+    ui.painter().rect(
+        hp_r,
+        CornerRadius::same(6),
         theme::FIELD_BG,
-        Stroke::new(1.6, theme::HP_RED),
+        Stroke::new(1.3, theme::HP_RED),
+        StrokeKind::Inside,
     );
     theme::paint_text(
         ui,
         probe,
-        hp_pos,
+        hp_r.center(),
         Align2::CENTER_CENTER,
-        hp.to_string(),
-        theme::font_bold(badge_font),
+        hp_txt,
+        badge_font,
         theme::HP_RED,
     );
+
+    let mut row_bottom = hp_r.bottom();
+    if let Some(num) = combat_num {
+        let num_cx = (hp_r.right() + num_gap + num_w * 0.5).min(col_r.right() - num_w * 0.5 - 2.0);
+        let nr = theme::paint_text(
+            ui,
+            probe,
+            pos2(num_cx, center_y),
+            Align2::CENTER_CENTER,
+            num.value.clone(),
+            num_font,
+            num.color,
+        );
+        row_bottom = row_bottom.max(nr.bottom());
+    }
+    row_bottom
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -792,7 +1078,6 @@ fn paint_beats(ui: &mut Ui, s: &mut Session, probe: &mut Probe, r: Rect, tiny: b
     let gap = 4.0;
     let n = s.f.beats.len();
     let bw = (r.width() - gap * (n - 1) as f32) / n as f32;
-    // Fourth beat is "Hit" at all sizes (unified vocabulary).
     let labels = if tiny {
         ["1 Wound", "2 Grant", "3 Block", "4 Hit"]
     } else {
@@ -815,21 +1100,15 @@ fn paint_beats(ui: &mut Ui, s: &mut Session, probe: &mut Probe, r: Rect, tiny: b
 }
 
 fn paint_narration(ui: &mut Ui, s: &Session, probe: &mut Probe, r: Rect, tiny: bool) {
-    let beat = &s.f.beats[s.run.beat];
-    let text = match beat.key.as_str() {
-        "wound" => "Front ally loses 1 HP. Ally Hurt fires from Support.",
-        "grant" => "Shield 2 grants Thorns 1. Both stay separate under Front ally.",
-        "block" => "Shield blocks 1, so Heal +1 HP and Expose fire. No HP lost, so Thorns waits.",
-        _ => "Missile 2 spends Expose 1 for 4 damage. Shield 1 and Thorns 1 remain.",
-    };
+    let view = build_beat_view(s);
     probe.push_panel(r);
     theme::paint_wrapped(
         ui,
         probe,
         pos2(r.left() + 2.0, r.top() + 2.0),
         r.width() - 4.0,
-        text,
-        theme::font_regular(if tiny { 12.0 } else { 13.0 }),
+        view.narration,
+        theme::font_regular(if tiny { 11.5 } else { 12.5 }),
         theme::TEXT,
     );
     probe.pop_panel();
@@ -839,7 +1118,6 @@ fn paint_transport(ui: &mut Ui, s: &mut Session, probe: &mut Probe, r: Rect) {
     let last = s.run.beat + 1 == s.f.beats.len();
     let gap = 6.0;
     if last {
-        // Next shop is the single primary accent button on Battle; Replay stays quiet.
         let next_w = (r.width() - gap) * 0.60;
         let rep_w = r.width() - gap - next_w;
         let next_r = Rect::from_min_size(r.min, vec2(next_w, r.height()));
@@ -888,6 +1166,7 @@ fn paint_transport(ui: &mut Ui, s: &mut Session, probe: &mut Probe, r: Rect) {
             true,
             false,
         ) {
+            // Pause freezes `s.elapsed` and the visible wave identically; Resume continues from there.
             s.playing = !s.playing;
         }
         if theme::button(ui, probe, b1, "step", "Step", theme::TEXT, true, false) {
@@ -900,21 +1179,49 @@ fn paint_transport(ui: &mut Ui, s: &mut Session, probe: &mut Probe, r: Rect) {
     }
 }
 
-/// Resolve currently inspected target: `(title, graph, status_key, spent)`.
-fn inspected_target(s: &Session) -> (String, Graph, Option<String>, bool) {
-    let beat = &s.f.beats[s.run.beat];
+struct Inspected {
+    title: String,
+    graph: Graph,
+    status_key: Option<String>,
+    state_label: Option<&'static str>,
+    spent: bool,
+    active: Vec<NodeId>,
+    spent_nodes: Vec<NodeId>,
+    fired_muted: Vec<NodeId>,
+}
+
+fn inspected_target(s: &Session, view: &BeatView) -> Inspected {
     let full = s.run.graph(&s.f);
-    if s.inspect_spent_expose && beat.key == "impact" {
-        let frag = rules::fragment_graph(&full, NodeId(4), &[NodeId(5)]);
-        return (
-            "Attacker · Expose · spent".into(),
-            frag,
-            Some("expose".into()),
-            true,
-        );
+    if s.inspect_spent_expose
+        && let Some(spent_st) = view.spent_statuses.first()
+    {
+        let root_node = s.f.node(spent_st.root);
+        // Include immediate fired child(ren) of the spent status from the full build.
+        let child_ids: Vec<NodeId> = full
+            .nodes
+            .iter()
+            .filter(|n| n.parent.is_some_and(|(p, _)| p == spent_st.root))
+            .map(|n| n.id)
+            .collect();
+        let frag = rules::fragment_graph(&full, spent_st.root, &child_ids);
+        let bearer = match spent_st.bearer.0 {
+            1 => "Support",
+            2 => "Front ally",
+            _ => "Attacker",
+        };
+        return Inspected {
+            title: format!("{bearer} · {} · spent", rules::display_name(&root_node.key)),
+            graph: frag,
+            status_key: Some(root_node.key.clone()),
+            state_label: Some("spent"),
+            spent: true,
+            active: Vec::new(),
+            spent_nodes: vec![spent_st.root],
+            fired_muted: child_ids,
+        };
     }
     if let Some(sid) = s.focus
-        && let Some(st) = beat.statuses.iter().find(|t| t.id == sid)
+        && let Some(st) = view.statuses.iter().find(|t| t.id == sid)
     {
         let root_node = s.f.node(st.root);
         let bearer = match st.bearer.0 {
@@ -926,18 +1233,37 @@ fn inspected_target(s: &Session) -> (String, Graph, Option<String>, bool) {
         if let Some(first) = frag.nodes.first_mut() {
             first.amount = st.charges;
         }
-        return (
-            format!(
+        let is_firing = view.active.contains(&st.root);
+        let frag_active = if is_firing {
+            view.active.clone()
+        } else {
+            Vec::new()
+        };
+        return Inspected {
+            title: format!(
                 "{bearer} · {} {}",
                 rules::display_name(&root_node.key),
                 st.charges
             ),
-            frag,
-            Some(root_node.key.clone()),
-            false,
-        );
+            graph: frag,
+            status_key: Some(root_node.key.clone()),
+            state_label: Some(if is_firing { "firing" } else { "live" }),
+            spent: false,
+            active: frag_active,
+            spent_nodes: Vec::new(),
+            fired_muted: Vec::new(),
+        };
     }
-    ("Support · Full build".into(), full, None, false)
+    Inspected {
+        title: "Support · Full build".into(),
+        graph: full,
+        status_key: None,
+        state_label: None,
+        spent: false,
+        active: view.active.clone(),
+        spent_nodes: view.spent.clone(),
+        fired_muted: Vec::new(),
+    }
 }
 
 fn paint_inspect_panel(
@@ -950,36 +1276,57 @@ fn paint_inspect_panel(
     theme::panel(ui, r, theme::FIELD_BG, theme::BORDER, 12.0);
     probe.push_panel(r);
     let view = build_beat_view(s);
-    let (title, target_graph, status_key, spent) = inspected_target(s);
+    let insp = inspected_target(s, &view);
     let pad = 10.0;
 
-    let lines = read::inspect_lines(&target_graph, status_key.as_deref(), spent);
-    let text_font = theme::font_regular(if r.width() < 380.0 { 12.0 } else { 12.5 });
     let text_w = r.width() - pad * 2.0;
-    let measured_text_h = theme::measure_read_lines(ui, text_w, &lines, &text_font);
+    let body_top = r.top() + 46.0;
+    let avail_h = (r.bottom() - body_top - pad).max(40.0);
+
+    let mut lines = read::inspect_lines(
+        &insp.graph,
+        insp.status_key.as_deref(),
+        insp.state_label,
+        insp.spent,
+        false,
+    );
+    let mut text_font = theme::font_regular(if r.width() < 380.0 { 11.5 } else { 12.0 });
+    let mut measured_text_h = theme::measure_read_lines(ui, text_w, &lines, &text_font);
+    if allow_open_sheet && measured_text_h > avail_h {
+        text_font = theme::font_regular(10.5);
+        measured_text_h = theme::measure_read_lines(ui, text_w, &lines, &text_font);
+    }
+
+    let min_graph_h = graph::full_min_height(&insp.graph);
+    let fits_large = !allow_open_sheet
+        && text_w >= graph::full_min_width(&insp.graph)
+        && avail_h >= min_graph_h + measured_text_h + 12.0;
+
+    // On desktop Full build (no single status root), include the first ability's shared effect line if room permits.
+    if fits_large && insp.status_key.is_none() {
+        let with_eff = read::inspect_lines(&insp.graph, None, None, false, true);
+        let eff_h = theme::measure_read_lines(ui, text_w, &with_eff, &text_font);
+        if avail_h >= min_graph_h + eff_h + 16.0 {
+            lines = with_eff;
+            measured_text_h = eff_h;
+        }
+    }
 
     let mut header_right_x = r.right() - pad;
-    let body_top = r.top() + 48.0;
-    let avail_h = (r.bottom() - body_top - pad).max(40.0);
-    let min_graph_h = graph::full_min_height(&target_graph);
-    let fits_large = !allow_open_sheet
-        && text_w >= graph::full_min_width(&target_graph)
-        && avail_h >= min_graph_h + measured_text_h + 16.0;
-
-    let two_buttons = allow_open_sheet && !fits_large && status_key.is_some();
+    let two_buttons = allow_open_sheet && !fits_large && insp.status_key.is_some();
     let short_title = if two_buttons && r.width() < 410.0 {
-        title
+        insp.title
             .split_once(" · ")
-            .map_or(title.as_str(), |(_, rest)| rest)
+            .map_or(insp.title.as_str(), |(_, rest)| rest)
             .to_string()
     } else {
-        title.clone()
+        insp.title.clone()
     };
 
     theme::paint_text(
         ui,
         probe,
-        pos2(r.left() + pad, r.top() + 24.0),
+        pos2(r.left() + pad, r.top() + 23.0),
         Align2::LEFT_CENTER,
         short_title,
         theme::font_bold(if two_buttons && r.width() < 410.0 {
@@ -990,7 +1337,6 @@ fn paint_inspect_panel(
         theme::GOLD,
     );
 
-    // Quiet style for Open and Full build buttons.
     if allow_open_sheet && !fits_large {
         let open_r =
             Rect::from_min_size(pos2(header_right_x - 66.0, r.top() + 4.0), vec2(66.0, 40.0));
@@ -1009,7 +1355,7 @@ fn paint_inspect_panel(
             s.playing = false;
         }
     }
-    if status_key.is_some() {
+    if insp.status_key.is_some() {
         let full_w = 96.0;
         let full_r = Rect::from_min_size(
             pos2(header_right_x - full_w, r.top() + 4.0),
@@ -1036,12 +1382,13 @@ fn paint_inspect_panel(
             pos2(r.left() + pad, body_top),
             pos2(r.right() - pad, text_top - 8.0),
         );
-        let mut spec = GraphSpec::full(&target_graph);
-        spec.status_root = status_key.is_some();
-        spec.active = &view.active;
+        let mut spec = GraphSpec::full(&insp.graph);
+        spec.status_root = insp.status_key.is_some();
+        spec.active = &insp.active;
         spec.armed = &view.armed;
-        spec.spent = &view.spent;
-        spec.dim_inactive = true;
+        spec.spent = &insp.spent_nodes;
+        spec.fired_muted = &insp.fired_muted;
+        spec.dim_inactive = !insp.active.is_empty();
         graph::paint_graph(ui, probe, &mut s.assets, graph_r, &spec);
 
         theme::paint_read_lines(
@@ -1054,7 +1401,6 @@ fn paint_inspect_panel(
             theme::TEXT,
         );
     } else {
-        // 390 and 375: render the exact generated hanging-indent text right inside the inspect panel!
         theme::paint_read_lines(
             ui,
             probe,
@@ -1071,7 +1417,8 @@ fn paint_inspect_panel(
 fn paint_compact_inspect_bar(ui: &mut Ui, s: &mut Session, probe: &mut Probe, r: Rect) {
     theme::panel(ui, r, theme::PANEL, theme::BORDER, 9.0);
     probe.push_panel(r);
-    let (title, _, _, _) = inspected_target(s);
+    let view = build_beat_view(s);
+    let insp = inspected_target(s, &view);
     let open_r = Rect::from_min_size(
         pos2(r.right() - 72.0, r.top() + 2.0),
         vec2(70.0, r.height() - 4.0),
@@ -1081,7 +1428,7 @@ fn paint_compact_inspect_bar(ui: &mut Ui, s: &mut Session, probe: &mut Probe, r:
         probe,
         pos2(r.left() + 10.0, r.center().y),
         Align2::LEFT_CENTER,
-        title,
+        insp.title,
         theme::font_bold(12.5),
         theme::GOLD,
     );
@@ -1103,10 +1450,10 @@ fn paint_compact_inspect_bar(ui: &mut Ui, s: &mut Session, probe: &mut Probe, r:
 
 fn paint_inspect_sheet(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect, tiny: bool) {
     let view = build_beat_view(s);
-    let (title, target_graph, status_key, spent) = inspected_target(s);
+    let insp = inspected_target(s, &view);
 
     let sheet_r = if tiny {
-        Rect::from_min_max(pos2(bounds.left(), bounds.top() + 48.0), bounds.max)
+        Rect::from_min_max(pos2(bounds.left(), bounds.top() + 40.0), bounds.max)
     } else {
         bounds
     };
@@ -1125,8 +1472,8 @@ fn paint_inspect_sheet(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: 
         probe,
         pos2(sheet_r.left() + pad, sheet_r.top() + 24.0),
         Align2::LEFT_CENTER,
-        title,
-        theme::font_bold(14.0),
+        insp.title,
+        theme::font_bold(13.5),
         theme::GOLD,
     );
     let close_r = Rect::from_min_size(
@@ -1146,8 +1493,14 @@ fn paint_inspect_sheet(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: 
         s.inspect_sheet = false;
     }
 
-    let lines = read::inspect_lines(&target_graph, status_key.as_deref(), spent);
-    let text_font = theme::font_regular(12.0);
+    let lines = read::inspect_lines(
+        &insp.graph,
+        insp.status_key.as_deref(),
+        insp.state_label,
+        insp.spent,
+        false,
+    );
+    let text_font = theme::font_regular(11.5);
     let text_w = sheet_r.width() - pad * 2.0;
     let measured_text_h = theme::measure_read_lines(ui, text_w, &lines, &text_font);
 
@@ -1158,12 +1511,13 @@ fn paint_inspect_sheet(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: 
         pos2(sheet_r.right() - pad, text_top - 8.0),
     );
 
-    let mut spec = GraphSpec::full(&target_graph);
-    spec.status_root = status_key.is_some();
-    spec.active = &view.active;
+    let mut spec = GraphSpec::full(&insp.graph);
+    spec.status_root = insp.status_key.is_some();
+    spec.active = &insp.active;
     spec.armed = &view.armed;
-    spec.spent = &view.spent;
-    spec.dim_inactive = true;
+    spec.spent = &insp.spent_nodes;
+    spec.fired_muted = &insp.fired_muted;
+    spec.dim_inactive = !insp.active.is_empty();
     spec.edge_captions = true;
     graph::paint_graph(ui, probe, &mut s.assets, graph_r, &spec);
 
@@ -1177,4 +1531,39 @@ fn paint_inspect_sheet(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: 
         theme::TEXT,
     );
     probe.pop_panel();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Session;
+
+    #[test]
+    fn pause_freezes_wave_and_spent_derives_without_key_hardcode() {
+        let mut s = Session::new("block", "");
+        s.run.beat = 2; // Block (2 waves)
+        s.elapsed = 0.4;
+        s.playing = true;
+        let playing_w0 = build_beat_view(&s);
+        assert_eq!(playing_w0.wave_index, 0);
+        assert!(!playing_w0.narration.contains("Heal"));
+        assert!(!playing_w0.narration.contains("Expose"));
+
+        // Pausing must freeze the exact same wave state (never jump to wave 1).
+        s.playing = false;
+        let paused_w0 = build_beat_view(&s);
+        assert_eq!(paused_w0.wave_index, 0);
+        assert_eq!(paused_w0.hp, playing_w0.hp);
+        assert_eq!(paused_w0.statuses, playing_w0.statuses);
+        assert_eq!(paused_w0.active, playing_w0.active);
+        assert_eq!(paused_w0.narration, playing_w0.narration);
+
+        // Beat 3 (Hit): Expose (status 13, root 4) is derived as spent, NOT active,
+        // while Missile (node 5) is active and Shield 1 + Thorns 1 remain armed.
+        s.select_beat(3);
+        let hit = build_beat_view(&s);
+        assert_eq!(hit.spent, vec![NodeId(4)]);
+        assert_eq!(hit.active, vec![NodeId(5)]);
+        assert_eq!(hit.armed, vec![NodeId(1), NodeId(2)]);
+    }
 }

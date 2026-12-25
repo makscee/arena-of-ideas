@@ -23,9 +23,9 @@ pub fn show_shop(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
         paint_prepared_units(ui, s, probe, right, bought, true);
     } else {
         let tiny = bounds.width() < 340.0 || bounds.height() < 540.0;
-        let pad = if tiny { 4.0 } else { 8.0 };
+        let pad = if tiny { 4.0 } else { 6.0 };
         let cta_h = if tiny { 44.0 } else { 46.0 };
-        let offer_h = if tiny { 74.0 } else { 108.0 };
+        let offer_h = if tiny { 74.0 } else { 86.0 };
         let offer_r = Rect::from_min_size(bounds.min, vec2(bounds.width(), offer_h));
         paint_offer_card(ui, s, probe, offer_r, cost, copies, bought);
 
@@ -58,7 +58,7 @@ pub fn show_shop(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
             probe,
             cta_r,
             "buy",
-            &format!("Stack third copy · {cost}g"),
+            &format!("Stack third copy · {cost} gold"),
             theme::GOLD,
             true,
             true,
@@ -119,7 +119,7 @@ fn paint_offer_column(
         probe,
         cta_r,
         "buy",
-        &format!("Stack third copy · {cost}g"),
+        &format!("Stack third copy · {cost} gold"),
         theme::GOLD,
         true,
         true,
@@ -140,7 +140,7 @@ fn paint_offer_card(
     theme::panel(ui, r, theme::PANEL, theme::BORDER, 10.0);
     probe.push_panel(r);
     let cx = r.center().x;
-    let ultra = r.height() < 86.0;
+    let ultra = r.height() < 82.0;
     let tight = r.height() < 120.0;
     theme::paint_text(
         ui,
@@ -151,7 +151,7 @@ fn paint_offer_card(
                 + if ultra {
                     13.0
                 } else if tight {
-                    14.0
+                    12.0
                 } else {
                     18.0
                 },
@@ -170,7 +170,7 @@ fn paint_offer_card(
                 + if ultra {
                     13.0
                 } else if tight {
-                    14.0
+                    12.0
                 } else {
                     18.0
                 },
@@ -189,7 +189,7 @@ fn paint_offer_card(
                 + if ultra {
                     35.0
                 } else if tight {
-                    38.0
+                    34.0
                 } else {
                     52.0
                 },
@@ -230,7 +230,7 @@ fn paint_offer_card(
         theme::paint_text(
             ui,
             probe,
-            pos2(cx, r.top() + if tight { 60.0 } else { 82.0 }),
+            pos2(cx, r.top() + if tight { 54.0 } else { 82.0 }),
             Align2::CENTER_CENTER,
             format!("{total}/3 copies · Lv {total} · Missile {missile_amt}"),
             theme::font_regular(12.5),
@@ -239,7 +239,7 @@ fn paint_offer_card(
         theme::paint_text(
             ui,
             probe,
-            pos2(cx, r.top() + if tight { 80.0 } else { 110.0 }),
+            pos2(cx, r.top() + if tight { 73.0 } else { 110.0 }),
             Align2::CENTER_CENTER,
             if bought {
                 "One ready triple"
@@ -284,6 +284,7 @@ fn paint_prepared_units(
         (s.f.support(), "Shield + Thorns + Heal"),
     ];
 
+    let show_headers = wide;
     if wide {
         let gap = 10.0;
         let card_w = (cards_area.width() - gap) * 0.5;
@@ -295,18 +296,18 @@ fn paint_prepared_units(
                 ),
                 vec2(card_w, cards_area.height()),
             );
-            paint_prepared_card(ui, s, probe, card, g, sub);
+            paint_prepared_card(ui, s, probe, card, g, sub, show_headers);
         }
     } else {
-        // Uneven split: 2-row After Strike gets ~40%, 3-row Ally Hurt gets ~60% so every arrow
-        // and caption on both cards renders cleanly even at 320x568.
+        // Uneven split: 2-row After Strike gets ~39%, 3-row Ally Hurt gets ~61% so every arrow
+        // and caption on both cards renders cleanly even at 320x568. Both cards match header state.
         let gap = if tiny { 4.0 } else { 6.0 };
-        let ratio = if tiny { 0.40 } else { 0.41 };
+        let ratio = if tiny { 0.40 } else { 0.39 };
         let h0 = ((cards_area.height() - gap) * ratio).round();
         let c0 = Rect::from_min_size(cards_area.min, vec2(cards_area.width(), h0));
         let c1 = Rect::from_min_max(pos2(cards_area.left(), c0.bottom() + gap), cards_area.max);
-        paint_prepared_card(ui, s, probe, c0, &pair[0].0, pair[0].1);
-        paint_prepared_card(ui, s, probe, c1, &pair[1].0, pair[1].1);
+        paint_prepared_card(ui, s, probe, c0, &pair[0].0, pair[0].1, show_headers);
+        paint_prepared_card(ui, s, probe, c1, &pair[1].0, pair[1].1, show_headers);
     }
 }
 
@@ -317,11 +318,11 @@ fn paint_prepared_card(
     card: Rect,
     g: &arena_core::constellation::Graph,
     sub: &str,
+    show_header: bool,
 ) {
     theme::panel(ui, card, theme::FIELD_BG, theme::BORDER, 10.0);
     probe.push_panel(card);
-    let tight = card.height() < 245.0;
-    if !tight {
+    if show_header {
         theme::paint_text(
             ui,
             probe,
@@ -341,7 +342,7 @@ fn paint_prepared_card(
             theme::MUTED,
         );
     }
-    let top_off = if tight { 4.0 } else { 26.0 };
+    let top_off = if show_header { 26.0 } else { 4.0 };
     let graph_area = Rect::from_min_max(
         pos2(card.left() + 6.0, card.top() + top_off),
         pos2(card.right() - 6.0, card.bottom() - 4.0),
@@ -377,8 +378,8 @@ pub fn show_next(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
             probe,
             pos2(left.right() - 14.0, left.top() + 22.0),
             Align2::RIGHT_CENTER,
-            "Ally Hurt · Support · 4 / 1",
-            theme::font_regular(13.5),
+            "Ally Hurt · Support · ATK 4 · HP 1",
+            theme::font_regular(13.0),
             theme::TEXT,
         );
         let graph_area = Rect::from_min_max(
@@ -430,7 +431,7 @@ pub fn show_next(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
             if s.run.fourth_copy {
                 "Missile stacked to 3"
             } else {
-                "Stack Missile to 3 · 2g"
+                "Stack Missile to 3 · 2 gold"
             },
             if s.run.fourth_copy {
                 theme::TEXT
@@ -506,8 +507,8 @@ pub fn show_next(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
             probe,
             pos2(bounds.center().x, bounds.top() + 34.0),
             Align2::CENTER_CENTER,
-            "Ally Hurt · Support · 4 / 1",
-            theme::font_regular(12.5),
+            "Ally Hurt · Support · ATK 4 · HP 1",
+            theme::font_regular(12.0),
             theme::TEXT,
         );
         let replay_r = Rect::from_min_size(
@@ -535,9 +536,9 @@ pub fn show_next(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
             stack_r,
             "stack-next",
             if s.run.fourth_copy {
-                "Fourth copy stacked · 0g"
+                "Fourth copy stacked · 0 gold"
             } else {
-                "Stack Missile to 3 · 2g"
+                "Stack Missile to 3 · 2 gold"
             },
             if s.run.fourth_copy {
                 theme::TEXT

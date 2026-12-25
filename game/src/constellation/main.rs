@@ -19,6 +19,7 @@ use theme::{AssetCache, Probe};
 #[wasm_bindgen::prelude::wasm_bindgen]
 unsafe extern "C" {
     fn arenaReviewScenario() -> String;
+    fn arenaReviewReducedMotion() -> bool;
     fn arenaReviewLoad() -> String;
     fn arenaReviewFrame(frame: &str, save: &str);
 }
@@ -53,9 +54,12 @@ pub struct Session {
     pub inspect_sheet: bool,
     pub read_open: bool,
     pub credits_open: bool,
+    pub scale_sizes_tab: bool,
+    pub reduced_motion: bool,
     pub playing: bool,
     pub elapsed: f32,
     pub message: Option<(String, bool)>,
+    pub pending_focus: Option<String>,
     pub assets: AssetCache,
 }
 
@@ -63,6 +67,10 @@ impl Session {
     pub fn new(scenario: &str, save: &str) -> Self {
         let f = Fixture::load();
         let run = Run::restore(&f, scenario, save);
+        #[cfg(target_arch = "wasm32")]
+        let reduced_motion = arenaReviewReducedMotion();
+        #[cfg(not(target_arch = "wasm32"))]
+        let reduced_motion = false;
         let mut s = Self {
             f,
             run,
@@ -75,9 +83,12 @@ impl Session {
             inspect_sheet: false,
             read_open: false,
             credits_open: false,
+            scale_sizes_tab: false,
+            reduced_motion,
             playing: false,
-            elapsed: 0.0,
+            elapsed: battle::SETTLED_ELAPSED,
             message: None,
+            pending_focus: None,
             assets: AssetCache::default(),
         };
         if s.run.screen == Screen::Battle {
@@ -105,25 +116,23 @@ impl Session {
     pub fn select_beat(&mut self, idx: usize) {
         self.run.beat = idx;
         self.playing = false;
-        self.elapsed = 0.0;
+        self.elapsed = battle::SETTLED_ELAPSED;
         self.apply_default_beat_focus();
     }
 
     pub fn apply_default_beat_focus(&mut self) {
-        let key = self.f.beats[self.run.beat].key.as_str();
-        match key {
-            "grant" | "block" => {
-                self.focus = Some(StatusId(11));
-                self.inspect_spent_expose = false;
-            }
-            "impact" => {
-                self.focus = None;
-                self.inspect_spent_expose = true;
-            }
-            _ => {
-                self.focus = None;
-                self.inspect_spent_expose = false;
-            }
+        let prev = self.run.beat.checked_sub(1).map(|i| &self.f.beats[i]);
+        let beat = &self.f.beats[self.run.beat];
+        let spent = battle::spent_statuses_for(prev, beat.waves.iter().flatten(), &beat.statuses);
+        if !spent.is_empty() {
+            self.focus = None;
+            self.inspect_spent_expose = true;
+        } else if let Some(primary) = beat.statuses.first() {
+            self.focus = Some(primary.id);
+            self.inspect_spent_expose = false;
+        } else {
+            self.focus = None;
+            self.inspect_spent_expose = false;
         }
     }
 }
@@ -196,6 +205,7 @@ fn draw(
     }
     let s = &mut *session;
     let mut probe = Probe::default();
+    probe.pending_focus = s.pending_focus.take();
 
     if s.playing {
         s.elapsed += time.delta_secs();
@@ -336,6 +346,9 @@ fn draw(
                 Screen::Next => shop::show_next(ui, s, &mut probe, body_r),
                 Screen::Scale => scale::show_scale(ui, s, &mut probe, body_r),
             }
+            if s.pending_focus.is_some() {
+                ctx.request_repaint();
+            }
             probe.pop_panel();
         });
 
@@ -348,6 +361,7 @@ fn draw(
             .iter()
             .map(|(_, _, k)| k.as_str())
             .collect();
+        let battle_view = (s.run.screen == Screen::Battle).then(|| battle::probe_snapshot(s));
         let frame = serde_json::json!({
             "state": s.run,
             "app_frames": counters.app_frames,
@@ -357,9 +371,14 @@ fn draw(
             "control_rects": probe.control_rects,
             "text_rects": probe.text_rects,
             "node_circles": probe.node_circles,
+            "graphs": probe.graphs,
+            "scale_wells": probe.scale_wells,
+            "scale_size_strip": probe.scale_size_strip,
             "focused": probe.focused,
             "viewport": viewport,
             "playing": s.playing,
+            "elapsed": s.elapsed,
+            "battle_view": battle_view,
             "focus": s.focus,
             "inspect_spent_expose": s.inspect_spent_expose,
             "picked": s.picked,

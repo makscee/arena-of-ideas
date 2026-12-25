@@ -16,6 +16,8 @@ p{position:absolute;top:44%;width:100%;text-align:center;font:16px system-ui}
   // starts fresh, even in a sandbox without access to origin storage.
   const prefix = '#arena-review-v2=';
   globalThis.arenaReviewScenario = () => 'REVIEW_START';
+  globalThis.arenaReviewReducedMotion = () =>
+    Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
   globalThis.arenaReviewLoad = () => {
     try { return location.hash.startsWith(prefix) ? decodeURIComponent(location.hash.slice(prefix.length)) : ''; }
     catch { return ''; }

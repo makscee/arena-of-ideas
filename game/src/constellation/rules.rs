@@ -234,6 +234,19 @@ pub fn display_name(key: &str) -> &'static str {
     }
 }
 
+/// One shared effect sentence per ability, checked against `arena_core::constellation::combat`,
+/// used across Fusion inspect, picked-ability preview, Read, and Battle inspect.
+pub fn effect_sentence(key: &str) -> &'static str {
+    match key {
+        "shield" => "Blocks 1 damage per charge; block branches fire again while charges remain.",
+        "thorn" => "Returns its number in damage only when the bearer loses HP.",
+        "heal" => "Restores up to its number in missing HP.",
+        "expose" => "Doubles the next hit, then leaves.",
+        "shot" => "Deals its number in direct damage.",
+        _ => "",
+    }
+}
+
 /// Short two-line caption rendered on filled edges of full-size graphs.
 /// Returns `(event_or_target, optional_second_line)` with no dangling separator dot.
 pub fn edge_caption_lines(parent_key: &str, dir: Direction) -> (&'static str, &'static str) {
@@ -486,6 +499,26 @@ impl Draft {
             ));
         }
         Ok(next)
+    }
+
+    /// Number of placed circles removed when returning `target_idx` (including itself).
+    pub fn branch_count(&self, target_idx: usize) -> usize {
+        if target_idx == 0 || target_idx > self.edges.len() {
+            return 0;
+        }
+        self.edges
+            .len()
+            .saturating_sub(self.remove_branch(target_idx).edges.len())
+    }
+
+    /// Blocked outputs of `node_idx`: `(direction, blocker_key)`.
+    pub fn blocked_outputs_for(&self, node_idx: usize) -> Vec<(Direction, String)> {
+        let (_, blocked) = self.open_and_blocked();
+        blocked
+            .into_iter()
+            .filter(|b| b.parent == node_idx)
+            .map(|b| (b.dir, b.blocker_key))
+            .collect()
     }
 
     /// Remove `target_idx` and all of its descendants from the draft.
