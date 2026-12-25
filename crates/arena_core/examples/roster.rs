@@ -43,6 +43,25 @@ impl BodyControl {
     }
 }
 
+fn matchup_field(tier: u8, seed: u64) -> (Vec<&'static Entry>, Vec<Unit>) {
+    let mut pool = field(tier);
+    Rng::derive(seed, 186, tier.into()).shuffle(&mut pool);
+    let enemy = pool[..3]
+        .iter()
+        .enumerate()
+        .map(|(i, e)| e.unit(i as u16 + 10))
+        .collect();
+    (pool, enemy)
+}
+
+fn teammates(pool: &[&'static Entry], exclude: &[&str]) -> [&'static Entry; 2] {
+    let mut candidates = pool[3..]
+        .iter()
+        .copied()
+        .filter(|e| !exclude.contains(&e.hero));
+    [candidates.next().unwrap(), candidates.next().unwrap()]
+}
+
 fn matchups(tier: u8, front: bool) -> Value {
     let mut regular = BTreeMap::new();
     let mut blank = BTreeMap::new();
@@ -58,21 +77,8 @@ fn matchups(tier: u8, front: bool) -> Value {
     let triggers: BTreeSet<_> = POOL.iter().map(|e| e.trigger).collect();
     for i in 0..N {
         let seed = SEED + i;
-        let mut pool = field(tier);
-        Rng::derive(seed, 186, tier.into()).shuffle(&mut pool);
-        let enemy: Vec<_> = pool
-            .iter()
-            .take(3)
-            .enumerate()
-            .map(|(i, e)| e.unit(i as u16 + 10))
-            .collect();
-        let partners = |exclude: &[&str]| {
-            let mut candidates = pool[3..]
-                .iter()
-                .copied()
-                .filter(|e| !exclude.contains(&e.hero));
-            [candidates.next().unwrap(), candidates.next().unwrap()]
-        };
+        let (pool, enemy) = matchup_field(tier, seed);
+        let partners = |exclude: &[&str]| teammates(&pool, exclude);
         let ally = partners(&["Digger", "Passer", "Wizard", "Planter"]);
 
         let probe = |unit: Unit, partner: [&Entry; 2], stats: &mut Stats| {
@@ -575,24 +581,78 @@ mod tests {
     }
 
     #[test]
+    fn printed_matchups_survive_opponent_id_remapping() {
+        let pool = Pool::new(templates(), FLOORS).unwrap();
+        let mut mismatches = 0;
+        for (i, floor) in FLOORS.into_iter().enumerate() {
+            for seed in SEED..SEED + N {
+                let (entries, enemy) = matchup_field(i as u8 + 1, seed);
+                let play = |teams| {
+                    Record::play(&pool, floor, Fight::Climb, ReplayId(186), seed, teams)
+                        .unwrap()
+                        .report()
+                        .winner
+                };
+                for focus in &entries {
+                    let [a, b] = teammates(&entries, &[focus.hero]);
+                    let mut line = vec![focus.unit(1), a.unit(2), b.unit(3)];
+                    for _ in 0..2 {
+                        let forward = play([line.clone(), enemy.clone()]);
+                        let reverse = play([enemy.clone(), line.clone()]);
+                        if forward != reverse.map(|n| 1 - n) {
+                            mismatches += 1;
+                            eprintln!(
+                                "F{floor} seed {seed} {:?} vs {:?} {forward:?} {reverse:?}",
+                                line.iter().map(|u| &u.body.hero).collect::<Vec<_>>(),
+                                enemy.iter().map(|u| &u.body.hero).collect::<Vec<_>>()
+                            );
+                        }
+                        line.rotate_left(1);
+                    }
+                }
+            }
+        }
+        assert_eq!(mismatches, 0);
+    }
+
+    #[test]
     fn swapping_recorded_teams_preserves_the_winning_lineup() {
         let pool = Pool::new(templates(), FLOORS).unwrap();
         let a = vec![entry("Passer").unit(2), entry("Deceptor").unit(3)];
         let b = vec![entry("Ritualist").unit(10), entry("Caster").unit(11)];
-        // Recreate the record from the original units in EACH orientation.
-        // Simply swapping the simulated sides preserves the old owner IDs.
-        let play = |teams| {
-            let record = Record::play(&pool, 5, Fight::Climb, ReplayId(186), 178, teams).unwrap();
+        // Recreate each recording so the opponent receives new owner IDs.
+        let play = |teams, seed| {
+            let record = Record::play(&pool, 5, Fight::Climb, ReplayId(186), seed, teams).unwrap();
             let loaded = Record::load(&pool, &record.save()).unwrap();
             assert_eq!(loaded, record);
-            loaded
-                .report()
+            let report = loaded.report();
+            let acted = |hero: &str, kind| {
+                let owner = loaded
+                    .teams()
+                    .iter()
+                    .flatten()
+                    .find(|u| u.body.hero == hero)
+                    .unwrap()
+                    .graph
+                    .owner;
+                report
+                    .replay
+                    .beats
+                    .iter()
+                    .flat_map(|b| b.waves.iter().flatten())
+                    .any(|e| e.source == owner && report.details[&e.id].kind == kind)
+            };
+            assert!(acted("Passer", combat::Kind::Hit));
+            assert!(acted("Ritualist", combat::Kind::Sacrifice));
+            report
                 .winner
                 .map(|side| loaded.teams()[side][0].body.hero.clone())
         };
-        let forward = play([a.clone(), b.clone()]);
-        let reversed = play([b, a]);
-        assert_eq!(forward, reversed);
+        for seed in SEED..SEED + N {
+            let forward = play([a.clone(), b.clone()], seed);
+            let reversed = play([b.clone(), a.clone()], seed);
+            assert_eq!(forward, reversed, "seed {seed}");
+        }
     }
 
     #[test]
