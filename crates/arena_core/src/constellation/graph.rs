@@ -298,3 +298,6 @@ fn read_children(nodes: &[Node], parent: &Node, depth: usize, text: &mut String)
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
