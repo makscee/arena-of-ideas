@@ -131,6 +131,7 @@ impl Arena {
             },
         );
         self.field.lines[side].insert(pos, id);
+        self.summons.insert(id, l.path.clone());
         let event = self.record(l, kind, Some(l.owner), id, 0);
         let arrival = l.after(event);
         self.wave.movement[side].push(arrival.clone());
@@ -167,12 +168,15 @@ impl Arena {
     }
 
     fn grant(&mut self, l: &Link, target: Id) {
-        let via = self.arm(l, target, false);
+        let event = self.record(l, Kind::Grant, Some(l.owner), target, 0);
+        let via = self.arm(&l.after(event), target, false);
+        if self.node(l).key == "bomb" {
+            self.bombs.insert(via, l.path.clone());
+        }
         let grant = Link {
             via: Some(via),
             ..l.clone()
         };
-        let event = self.record(l, Kind::Grant, Some(l.owner), target, 0);
         self.report
             .details
             .get_mut(&event)
@@ -213,8 +217,10 @@ impl Arena {
             charges: root.amount,
             remaining,
         };
+        let tick = (!skeleton && root.key == "plague").then(|| l.through(&view));
         self.next_status = id.0;
         self.field.marks.push(Mark {
+            tick,
             view,
             turn: self.turn,
             skeleton,
@@ -271,11 +277,13 @@ impl Arena {
         self.field
             .marks
             .iter()
-            .filter(|m| !m.skeleton && m.turn < self.turn && self.key(&m.view) == "plague")
-            .map(|m| Work {
-                link: Link::new(m.view.source).through(&m.view),
-                target: m.view.bearer,
-                action: Action::Hit(Kind::Plague, None, m.view.charges),
+            .filter(|m| m.turn < self.turn)
+            .filter_map(|m| {
+                Some(Work {
+                    link: m.tick.clone()?,
+                    target: m.view.bearer,
+                    action: Action::Hit(Kind::Plague, None, m.view.charges),
+                })
             })
             .collect()
     }

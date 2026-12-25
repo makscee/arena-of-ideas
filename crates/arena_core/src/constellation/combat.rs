@@ -97,6 +97,8 @@ struct Body {
 struct Mark {
     view: Status,
     turn: u16,
+    // A tick continues its grant across turns, including that grant's reaction path.
+    tick: Option<Link>,
     // A Plague application carried by a Skeleton only retains strike/death.
     skeleton: bool,
 }
@@ -212,6 +214,10 @@ struct Arena {
     rng: [Rng; 2],
     // Kept until gap closure, even across intervening reaction waves.
     fallen: BTreeMap<Id, Link>,
+    // A blast and its victim can come from different branches of one
+    // resolution. Keep both origins per instance, never per caster.
+    summons: BTreeMap<Id, Path>,
+    bombs: BTreeMap<StatusId, Path>,
 }
 
 const MAX_WAVES: usize = 256;
@@ -297,6 +303,8 @@ impl Arena {
             next_status: 0,
             rng: [Rng::new(seed); 2],
             fallen: BTreeMap::new(),
+            summons: BTreeMap::new(),
+            bombs: BTreeMap::new(),
         })
     }
 
@@ -392,6 +400,10 @@ impl Arena {
     }
 
     fn drain(&mut self, mut phase: &str, mut work: Vec<Work>) -> Result<(), Error> {
+        // Summon and blast origins apply within one resolution. A later
+        // strike or fatigue starts fresh. Plague supplies its own tick link.
+        self.summons.clear();
+        self.bombs.clear();
         for _ in 0..MAX_WAVES {
             if work.is_empty() {
                 if self.fallen.is_empty() {
