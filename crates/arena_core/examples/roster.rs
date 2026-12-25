@@ -145,6 +145,7 @@ fn visit_fusions(a: &Unit, b: &Unit, mut accept: impl FnMut(&Unit) -> bool) -> O
                 let last = draft.inventory()[0].id;
                 for parent in [root, &first] {
                     for q in graph::outputs(&parent.key).unwrap() {
+                        let mut draft = draft.clone();
                         if draft.place(last, parent.id, q.direction).is_ok() {
                             let unit = draft.confirm().unwrap();
                             if accept(&unit) {
