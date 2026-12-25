@@ -1554,3 +1554,11 @@ causes no wound, gain or continuation. Feast never triggers Recovery.
 - In a mutual exchange the fronts have 3 and 2 HP after striking. The
   first takes 2 then 0 with two Feast 3 marks. The second takes 1 with
   Feast 1. Neither can steal a gain from this wave. They finish at 4 and 1.
+
+**A returned Treant · seed 182** ([reaction loops](#reactions-and-pacing)).
+Sexton has Ally Death ↓ Treant ↓ Revive. On turn 5 a strike kills a
+Treant and its Bomb kills a different ally. Sexton can answer both deaths.
+The first Treant returns once, then Balista kills it again in the same
+resolution. This second death depends on Sexton’s rescue, so it cannot
+earn Sexton another summon. Other eligible observers can still respond.
+A later strike or fatigue starts a fresh path.
