@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "seed": 177,
+  "replay": 17701,
+  "offer": {"node": 5, "copies": 2, "amount_before": 1, "cost": 2},
+  "other_parent": {
+    "owner": 4,
+    "nodes": [
+      {"id": 7, "key": "strike", "parent": null, "amount": 0},
+      {"id": 4, "key": "expose", "parent": [7, "Right"], "amount": 1},
+      {"id": 5, "key": "shot", "parent": [4, "Up"], "amount": 1}
+    ]
+  },
+  "build": {
+    "owner": 1,
+    "nodes": [
+      {"id": 0, "key": "wound", "parent": null, "amount": 0},
+      {"id": 1, "key": "shield", "parent": [0, "Right"], "amount": 2},
+      {"id": 2, "key": "thorn", "parent": [1, "Up"], "amount": 1},
+      {"id": 3, "key": "heal", "parent": [1, "Down"], "amount": 1},
+      {"id": 4, "key": "expose", "parent": [1, "Right"], "amount": 1},
+      {"id": 5, "key": "shot", "parent": [4, "Up"], "amount": 2}
+    ]
+  },
+  "beats": [
+    {
+      "key":"wound", "hp":[[1,1],[2,2],[3,6]], "statuses":[],
+      "waves":[[
+        {"id":1,"cause":null,"source":3,"target":2,"node":null,"hp_delta":-1}
+      ]]
+    },
+    {
+      "key":"grant", "hp":[[1,1],[2,2],[3,6]],
+      "statuses":[
+        {"id":11,"source":1,"bearer":2,"root":1,"charges":2,"remaining":[3,4,5]},
+        {"id":12,"source":1,"bearer":2,"root":2,"charges":1,"remaining":[]}
+      ],
+      "waves":[
+        [{"id":2,"cause":1,"source":1,"target":2,"node":1,"hp_delta":0}],
+        [{"id":3,"cause":2,"source":1,"target":2,"node":2,"hp_delta":0}]
+      ]
+    },
+    {
+      "key":"block", "hp":[[1,1],[2,3],[3,6]],
+      "statuses":[
+        {"id":11,"source":1,"bearer":2,"root":1,"charges":1,"remaining":[3,4,5]},
+        {"id":12,"source":1,"bearer":2,"root":2,"charges":1,"remaining":[]},
+        {"id":13,"source":1,"bearer":3,"root":4,"charges":1,"remaining":[]}
+      ],
+      "waves":[
+        [{"id":4,"cause":null,"source":3,"target":2,"node":null,"hp_delta":0}],
+        [{"id":5,"cause":4,"source":1,"target":2,"node":3,"hp_delta":1},
+         {"id":6,"cause":4,"source":1,"target":3,"node":4,"hp_delta":0}]
+      ]
+    },
+    {
+      "key":"impact", "hp":[[1,1],[2,3],[3,2]],
+      "statuses":[
+        {"id":11,"source":1,"bearer":2,"root":1,"charges":1,"remaining":[3,4,5]},
+        {"id":12,"source":1,"bearer":2,"root":2,"charges":1,"remaining":[]}
+      ],
+      "waves":[[{"id":7,"cause":6,"source":1,"target":3,"node":5,"hp_delta":-4}]]
+    }
+  ]
+}
