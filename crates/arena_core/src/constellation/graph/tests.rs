@@ -621,3 +621,12 @@ fn equal_triggers_still_keep_distinct_bodies_and_donor_levels() {
     assert!(result.triple_ready());
     assert_eq!(result.donor("hero-1"), a.donor("hero-1"));
 }
+
+#[test]
+fn reader_limits_feast_to_hp_left_after_strikes() {
+    let mut g = graph("falls R0feast R1shield");
+    g.nodes[1].amount = 2;
+    let text = describe(&g).unwrap();
+    assert!(text.contains("up to 2 HP left after strikes"));
+    assert!(text.contains("when HP is stolen"));
+}

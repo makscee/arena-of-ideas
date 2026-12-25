@@ -193,8 +193,10 @@ pub(super) fn part(key: &str) -> Option<Part> {
             Right Shard EnemyHit Foe Contact, Down Sacrifice FallenAlly Ally Dead)
         }
         "heal" => part!(Live, "Heal", "restore {X} HP to @"),
-        "feast" => part!(Live, "Feast", "mark @ so the next ally striking it steals {X} HP",
-            Up Theft Prey Same Live, Right Theft Thief Ally Live),
+        "feast" => {
+            part!(Live, "Feast", "mark @ so the next surviving ally striking it steals up to {X} HP left after strikes",
+            Up Theft Prey Same Live, Right Theft Thief Ally Live)
+        }
         "betray" => part!(Live, "Betray", "force @ to attack its neighbors",
             Up ForcedHit ForcedAttacker Same Live, Right ForcedHit NeighborHit Same Contact),
         "bomb" => {

@@ -28,7 +28,15 @@ impl Arena {
                 b.returned = true;
                 b.max = b.max.max(x);
                 let e = self.record(&l, Kind::Revive, Some(owner), t, x.into());
-                self.branch(&l.after(e), &[(Left, owner)]);
+                // A delayed Revive can come from an older summon. Its
+                // rescuer need not be on the path of today's killing hit.
+                let mut returned = l.after(e);
+                returned.path.insert(owner);
+                self.body_origins
+                    .entry(t)
+                    .or_default()
+                    .extend(&returned.path);
+                self.branch(&returned, &[(Left, owner)]);
             }
         } else if key == "summon" {
             self.spawn(&l, t, &[])?;
@@ -131,7 +139,7 @@ impl Arena {
             },
         );
         self.field.lines[side].insert(pos, id);
-        self.summons.insert(id, l.path.clone());
+        self.body_origins.insert(id, l.path.clone());
         let event = self.record(l, kind, Some(l.owner), id, 0);
         let arrival = l.after(event);
         self.wave.movement[side].push(arrival.clone());

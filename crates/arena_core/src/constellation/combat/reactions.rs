@@ -155,9 +155,9 @@ impl Arena {
             }
         }
         for (&target, links) in &mut std::mem::take(&mut self.wave.wounds) {
-            // A summon cannot trigger its own summoner again just because
-            // the killing hit came from a neighboring unit's Bomb.
-            if let Some(origin) = self.summons.get(&target) {
+            // A wound can depend on both a hit and the summon or return
+            // that made this particular body available to hit.
+            if let Some(origin) = self.body_origins.get(&target) {
                 for link in links.iter_mut() {
                     link.path.extend(origin);
                 }

@@ -1459,7 +1459,7 @@ fn overkill_does_not_repeat_plague_or_curse_wound_branches() {
 }
 
 #[test]
-fn overkill_feast_reports_post_strike_loss_per_application() {
+fn mutual_feast_uses_independent_post_strike_pools() {
     both(
         [
             vec![unit(1, 1, 4, "falls R0feast:3")],
@@ -1474,13 +1474,234 @@ fn overkill_feast_reports_post_strike_loss_per_application() {
                 .filter(|e| r.details[&e.id].kind == Kind::Steal && e.hp_delta < 0)
                 .map(|e| (e.target, e.hp_delta, r.details[&e.id].hp_lost))
                 .collect();
-            // The simultaneous theft restores 1 to unit 2's remaining 2 HP.
-            assert_eq!(losses, [(Id(2), -3, 3), (Id(2), -3, 0), (Id(1), -1, 1)]);
+            // Post-strike pools are 3 and 2. A gain cannot refill either pool.
+            assert_eq!(losses, [(Id(2), -2, 2), (Id(1), -1, 1)]);
+            assert_eq!(
+                (a.field.bodies[&Id(1)].hp, a.field.bodies[&Id(1)].max),
+                (4, 6)
+            );
+            assert_eq!(
+                (a.field.bodies[&Id(2)].hp, a.field.bodies[&Id(2)].max),
+                (1, 4)
+            );
+            assert!(a.field.marks.is_empty());
             assert!(
                 events(r)
                     .filter(|e| e.hp_delta > 0)
                     .all(|e| r.details[&e.id].hp_lost == 0)
             );
+        },
+    );
+}
+
+#[test]
+fn feast_seed_191_bat_cannot_steal_from_fallen_hypnotist() {
+    let report = complete_both(Battle {
+        id: ReplayId(186),
+        seed: 191,
+        teams: [
+            vec![
+                unit(1, 1, 5, "hurt R0curse:2"),
+                unit(2, 3, 1, "death D0summon:2"),
+                unit(3, 3, 3, "falls R0feast:2"),
+            ],
+            vec![
+                unit(10, 2, 4, "blood R0silence:2"),
+                unit(11, 1, 5, "strike R0betray"),
+                unit(12, 2, 3, "wound R0heal"),
+            ],
+        ],
+    });
+    let sixth = report.frames.iter().position(|f| f.turn == 6).unwrap();
+    let beat = &report.replay.beats[sixth];
+    assert!(beat.hp.contains(&(Id(3), 1)), "{:?}", beat.hp);
+    let wave = &beat.waves[0];
+    let strike = wave
+        .iter()
+        .find(|e| e.source == Id(3) && report.details[&e.id].kind == Kind::Strike)
+        .unwrap();
+    let death = wave
+        .iter()
+        .find(|e| e.target == Id(10) && report.details[&e.id].kind == Kind::Death)
+        .unwrap();
+    assert_eq!(death.cause, Some(strike.id));
+    assert_eq!(report.details[&death.id].contributors, [strike.id]);
+    let steals: Vec<_> = wave
+        .iter()
+        .filter(|e| report.details[&e.id].kind == Kind::Steal)
+        .collect();
+    assert_eq!(steals.len(), 3);
+    assert!(steals.iter().all(|e| e.hp_delta == 0 && e.target == Id(10)));
+}
+
+#[test]
+fn feast_marks_transfer_only_remaining_hp_in_application_order() {
+    for remaining in [0, 3] {
+        both(
+            [
+                vec![
+                    unit(1, 1, 4, "falls"),
+                    unit(2, 0, 4, "falls R0feast:2 R1shield U1summon"),
+                    unit(3, 0, 4, "recovery U0shield"),
+                    unit(4, 0, 4, "blood U0shield"),
+                ],
+                vec![unit(5, 1, remaining + 1, "falls")],
+            ],
+            |a| {
+                a.drain("mark", vec![cast(2, 1, 5); 3]).unwrap();
+                strike(a);
+                let body = &a.field.bodies[&Id(1)];
+                assert_eq!((body.hp, body.max), (3 + remaining, 4 + remaining));
+                let r = &a.report;
+                let steals: Vec<_> = events(r)
+                    .filter(|e| r.details[&e.id].kind == Kind::Steal && e.target == Id(5))
+                    .collect();
+                assert_eq!(steals.len(), 3);
+                let expected = if remaining == 0 { [0, 0, 0] } else { [2, 1, 0] };
+                for (i, (loss, n)) in steals.iter().zip(expected).enumerate() {
+                    let app = StatusId(i as u32 + 1);
+                    let detail = &r.details[&loss.id];
+                    assert_eq!(
+                        (loss.source, detail.actor, detail.application),
+                        (Id(2), Some(Id(1)), Some(app))
+                    );
+                    assert_eq!((loss.hp_delta, detail.hp_lost), (-(n as i16), n));
+                    assert_eq!(
+                        loss.consumed,
+                        [Consumption {
+                            status: app,
+                            charges: 2,
+                            absorbed: 0
+                        }]
+                    );
+                    let gain = events(r)
+                        .find(|e| e.cause == Some(loss.id) && r.details[&e.id].kind == Kind::Steal);
+                    if n == 0 {
+                        assert!(gain.is_none());
+                        assert!(!events(r).any(|e| e.cause == Some(loss.id)));
+                        continue;
+                    }
+                    let gain = gain.unwrap();
+                    assert_eq!(
+                        (gain.target, gain.hp_delta, r.details[&gain.id].application),
+                        (Id(1), n as i16, Some(app))
+                    );
+                    for kind in [Kind::Grant, Kind::Treant] {
+                        assert!(events(r).any(|e| e.cause == Some(gain.id)
+                            && r.details[&e.id].kind == kind
+                            && r.details[&e.id].application == Some(app)));
+                    }
+                }
+                let activations = |id| {
+                    events(r)
+                        .filter(|e| e.source == Id(id) && r.details[&e.id].kind == Kind::Activate)
+                        .count()
+                };
+                assert_eq!(activations(3), 0);
+                assert_eq!(activations(4), if remaining == 0 { 0 } else { 2 });
+            },
+        );
+    }
+}
+
+fn sexton_battle(treant_hp: u16, full: bool) -> Battle {
+    let (victim, balista) = if full { (4, 5) } else { (2, 3) };
+    let mut allies = vec![];
+    let mut foes = vec![unit(10, 2, 3, "slain R0shield:2")];
+    if full {
+        allies.extend([
+            unit(2, 2, 4, "blood R0silence:2"),
+            unit(3, 1, 5, "strike R0betray"),
+        ]);
+        foes.extend([
+            unit(11, 2, 3, "wound R0shield"),
+            unit(12, 1, 5, "hurt R0curse:2"),
+            unit(13, 3, 3, "arrive R0bomb:4"),
+            unit(14, 2, 3, "wound R0heal"),
+        ]);
+    } else {
+        foes.push(unit(11, 3, 3, "arrive R0bomb:4"));
+    }
+    allies.extend([
+        unit(victim, 2, 1, "death D0revive"),
+        unit(balista, 3, 3, "shatter L0shot:3"),
+        unit(1, 1, 2, &format!("falls D0summon:{treant_hp} D1revive")),
+    ]);
+    Battle {
+        id: ReplayId(186),
+        seed: 182,
+        teams: [allies, foes],
+    }
+}
+
+#[test]
+fn sexton_seed_182_completes_with_both_donors_and_lineups() {
+    for hp in [4, 3] {
+        for full in [false, true] {
+            complete_both(sexton_battle(hp, full));
+        }
+    }
+}
+
+#[test]
+fn sexton_answers_independent_deaths_but_not_its_own_return() {
+    both(sexton_battle(4, false).teams, |a| {
+        for _ in 0..5 {
+            strike(a);
+        }
+        let r = &a.report;
+        let turn: Vec<_> = r
+            .frames
+            .iter()
+            .zip(&r.replay.beats)
+            .filter(|(f, _)| f.turn == 5)
+            .flat_map(|(_, b)| b.waves.iter().flatten())
+            .collect();
+        let returned = turn
+            .iter()
+            .find(|e| r.details[&e.id].kind == Kind::Revive)
+            .unwrap();
+        assert_eq!(returned.source, Id(1));
+        let deaths: Vec<_> = turn
+            .iter()
+            .filter(|e| r.details[&e.id].kind == Kind::Death)
+            .collect();
+        assert_eq!(deaths.len(), 3);
+        assert_eq!(deaths[0].target, returned.target);
+        assert_ne!(deaths[1].target, returned.target);
+        assert_eq!(deaths[2].target, returned.target);
+        assert_eq!(r.details[&deaths[2].id].actor, Some(Id(3)));
+        // A strike kills one Treant and its Bomb kills a different one.
+        // Balista then kills the first Treant again after Sexton revives it.
+        let answers: Vec<_> = turn
+            .iter()
+            .filter(|e| e.source == Id(1) && r.details[&e.id].kind == Kind::Activate)
+            .map(|e| e.cause)
+            .collect();
+        assert_eq!(answers, [Some(deaths[0].id), Some(deaths[1].id)]);
+    });
+}
+
+#[test]
+fn sexton_can_answer_a_fresh_strike_after_a_return() {
+    both(
+        [
+            vec![unit(1, 0, 1, "falls"), unit(2, 0, 4, "falls D0revive")],
+            vec![unit(3, 1, 4, "falls")],
+        ],
+        |a| {
+            strike(a);
+            assert!(a.field.alive(Id(1)));
+            strike(a);
+            assert!(!a.field.alive(Id(1)));
+            let r = &a.report;
+            let count = |kind| {
+                events(r)
+                    .filter(|e| e.source == Id(2) && r.details[&e.id].kind == kind)
+                    .count()
+            };
+            assert_eq!(count(Kind::Activate), 2);
+            assert_eq!(count(Kind::Revive), 1);
         },
     );
 }
