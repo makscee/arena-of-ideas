@@ -18,13 +18,18 @@ p.add_argument("--tier", type=int)
 p.add_argument("--no-open", action="store_true", help="build only and print the HTML path")
 p.add_argument("--shots", type=Path, help="walk screenshot directory")
 args = p.parse_args()
-if args.scene == "roster":
-    # Slice 9 registers its tier/case -> scenario mapping here.
-    p.error("no roster scenarios registered yet")
-if args.case != "shield-counter" or args.tier is not None:
-    p.error("expected --case shield-counter without --tier")
-if (args.scene == "battle" and args.beat != "block") or (args.scene != "battle" and args.beat):
-    p.error("use battle --beat block, or omit --beat for other scenes")
+# Register a roster case as ("roster", case, None, tier): "roster-slug".
+# The slug is passed to the game's scenario adapter and names its standalone page.
+starts = {
+    ("shop", "shield-counter", None, None): "shop",
+    ("fusion", "shield-counter", None, None): "fusion",
+    ("battle", "shield-counter", "block", None): "block",
+    ("reset", "shield-counter", None, None): "shop",
+    ("walk", "shield-counter", None, None): "shop",
+}
+scene = starts.get((args.scene, args.case, args.beat, args.tier))
+if scene is None:
+    p.error("unregistered scenario. Use shield-counter and add --beat block for battle")
 
 target = Path(os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
 out = target / "arena-review"
@@ -39,8 +44,7 @@ template = (root / "game/web/review.html").read_text()
 js = base64.b64encode((out / "review.js").read_bytes()).decode()
 data = base64.b64encode(gzip.compress((out / "review_bg.wasm").read_bytes(), mtime=0)).decode()
 page = template.replace("BINDGEN_JS", js).replace("GZIP_WASM", data)
-scene = {"battle": "block", "reset": "shop", "walk": "shop"}.get(args.scene, args.scene)
-for start in ("shop", "fusion", "block"):
+for start in sorted(set(starts.values()) if args.scene == "walk" else {scene}):
     (out / f"{start}.html").write_text(page.replace("REVIEW_START", start))
 path = out / f"{scene}.html"
 print(path, flush=True)

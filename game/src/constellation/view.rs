@@ -293,13 +293,25 @@ impl Board<'_> {
             self.panel(area, LINE);
             self.graph(area.shrink(8.), &s.run.graph(&s.f), &[], false, None);
             if next {
-                self.line(
-                    h - 141.,
-                    "Last fight   ·   Shield 1   +   Thorns 1",
-                    15.,
+                if self.button(
+                    self.row(h - 163., 42., 0, 1),
+                    "stack-next",
+                    if s.run.fourth_copy {
+                        "Fourth copy stacked   ·   0 gold"
+                    } else {
+                        "Stack Missile to 3   ·   2g"
+                    },
                     MINT,
+                    !s.run.fourth_copy,
+                ) {
+                    s.run.fourth_copy = true;
+                }
+                self.line(
+                    h - 100.,
+                    "Last fight   ·   Missile dealt 4   ·   2 HP left",
+                    14.,
+                    TEXT,
                 );
-                self.line(h - 114., "Missile dealt 4   ·   Attacker 2 HP", 14., TEXT);
                 if self.button(
                     self.row(h - 80., 48., 0, 1),
                     "replay",
@@ -557,7 +569,7 @@ impl Board<'_> {
         if beat.key == "wound" {
             active.push(graph.nodes[0].id);
         }
-        let field_h = (h - 328.).min(282.);
+        let field_h = (h - 357.).min(282.);
         for (i, (unit, hp)) in beat.hp.iter().enumerate() {
             let r = self.row(62., field_h, i, 3);
             self.panel(r, LINE);
@@ -602,13 +614,13 @@ impl Board<'_> {
                     GOLD,
                 );
             }
-            let mut top = y + 75.;
+            let mut top = y + 70.;
             for status in beat.statuses.iter().filter(|v| v.bearer == *unit) {
                 let node = s.f.node(status.root);
                 let height = if status.remaining.is_empty() {
                     43.
                 } else {
-                    (field_h - 132.).min(125.)
+                    (field_h - 126.).min(125.)
                 };
                 let box_r =
                     Rect::from_min_size(pos2(r.left() + 3., top), vec2(r.width() - 6., height));
@@ -673,7 +685,7 @@ impl Board<'_> {
         self.line(y + 63., a, 16., TEXT);
         self.line(y + 85., b, 14., MUTED);
         let focus = beat.statuses.iter().find(|t| Some(t.id) == s.focus);
-        let lens = self.row(y + 108., 80., 0, 1);
+        let lens = self.row(y + 99., 73., 0, 1);
         self.panel(lens, LINE);
         let (title, first, second) = match focus.map(|t| s.f.node(t.root).key.as_str()) {
             Some("shield") => (
@@ -697,9 +709,9 @@ impl Board<'_> {
                 "and exposes. Expose fires Missile.",
             ),
         };
-        self.line(y + 125., title, 15., GOLD);
-        self.line(y + 148., first, 14., TEXT);
-        self.line(y + 168., second, 14., TEXT);
+        self.line(y + 114., title, 15., GOLD);
+        self.line(y + 136., first, 14., TEXT);
+        self.line(y + 156., second, 14., TEXT);
         let last = s.run.beat + 1 == s.f.beats.len();
         if self.button(
             self.row(h - 101., 42., 0, 3),

@@ -12,7 +12,8 @@ if (shots) fs.mkdirSync(shots, {recursive: true});
 
 async function walk(browser, origin, phone) {
   const size = phone ? {width: 390, height: 720} : {width: 960, height: 600};
-  const page = await browser.newPage({viewport: size, hasTouch: phone, isMobile: phone});
+  const recordVideo = phone && shots ? {dir: shots, size} : undefined;
+  const page = await browser.newPage({viewport: size, hasTouch: phone, isMobile: phone, recordVideo});
   const device = phone ? 'phone' : 'desktop';
   const errors = [];
   page.on('pageerror', e => errors.push(e.message.slice(0, 180)));
@@ -121,6 +122,7 @@ async function walk(browser, origin, phone) {
       [[1,1,2,[3,4,5]],[2,1,2,[]],[4,1,3,[]]]);
     assert.deepEqual(beat.waves[1].map(e=>[e.node,e.hp_delta]),[[3,1],[4,0]]);
     await shot('block');
+    assert.deepEqual(beat.waves[0][0].consumed, [{status:11,charges:1,absorbed:1}]);
     await press('inspect-thorn');
     assert.equal((await state()).focus,12);
     await press('step');
@@ -128,6 +130,7 @@ async function walk(browser, origin, phone) {
     assert.equal(result.state.beat,3);
     assert.deepEqual(result.replay.beats[3].hp,[[1,1],[2,3],[3,2]]);
     assert.equal(result.replay.beats[3].waves[0][0].hp_delta,-4);
+    assert.deepEqual(result.replay.beats[3].waves[0][0].consumed, [{status:13,charges:1,absorbed:0}]);
     await shot('impact');
     await press('replay');
     assert.equal((await state()).state.beat,0);
@@ -139,6 +142,9 @@ async function walk(browser, origin, phone) {
     await ready('Next');
     assert.deepEqual((await state()).graph,fixture.build);
     await shot('reload');
+    await press('stack-next');
+    assert.equal((await state()).graph.nodes[5].amount,3);
+    assert.deepEqual((await state()).replay,result.replay);
     await press('replay');
     await press('impact');
     assert.equal((await state()).state.beat,3);
@@ -153,7 +159,10 @@ async function walk(browser, origin, phone) {
     await shot('failure');
     console.error(device, errors, (await state())?.state);
     throw e;
-  } finally { await page.close(); }
+  } finally {
+    await page.close();
+    if (recordVideo) await page.video().saveAs(path.join(shots,'phone.webm'));
+  }
 }
 
 async function main() {

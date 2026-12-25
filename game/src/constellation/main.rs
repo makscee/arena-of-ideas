@@ -96,7 +96,13 @@ fn draw(mut contexts: EguiContexts, mut session: ResMut<Session>, time: Res<Time
         s.picked = None;
     }
     view::show(ctx, s, &mut controls);
-    #[cfg(target_arch="wasm32")]
-    arenaReviewFrame(&serde_json::json!({"state":s.run,"controls":controls,"playing":s.playing,"focus":s.focus,"graph":s.run.graph(&s.f),"replay":s.run.recording(&s.f)}).to_string(),&s.run.save(&s.f));
+    #[cfg(target_arch = "wasm32")]
+    {
+        let frame = serde_json::json!({
+            "state": s.run, "controls": controls, "playing": s.playing, "focus": s.focus,
+            "graph": s.run.graph(&s.f), "replay": s.run.recording(&s.f)
+        });
+        arenaReviewFrame(&frame.to_string(), &s.run.save(&s.f));
+    }
     Ok(())
 }

@@ -79,6 +79,7 @@ pub struct Run {
     pub beat: usize,
     pub replaying: bool,
     pub advanced: bool,
+    pub fourth_copy: bool,
 }
 
 impl Run {
@@ -126,6 +127,7 @@ impl Run {
         }
     }
 
+    #[cfg(any(test, target_arch = "wasm32"))]
     pub fn save(&self, f: &Fixture) -> String {
         serde_json::to_string(&(f.version, f.seed, f.replay, self)).unwrap()
     }
@@ -194,6 +196,13 @@ impl Run {
         let mut g = f.build.clone();
         g.nodes
             .retain(|n| n.parent.is_none() || self.placed.contains(&n.id));
+        if self.screen == Screen::Next && self.fourth_copy {
+            for n in &mut g.nodes {
+                if n.id == f.offer.node {
+                    n.amount += 1;
+                }
+            }
+        }
         g
     }
 
@@ -203,11 +212,13 @@ impl Run {
         self.replaying = replay;
     }
 
+    #[cfg(any(test, target_arch = "wasm32"))]
     pub fn recording(&self, f: &Fixture) -> Option<Replay> {
         matches!(self.screen, Screen::Battle | Screen::Next).then(|| Replay {
             id: f.replay,
             seed: f.seed,
-            graphs: vec![self.graph(f)],
+            // Later shop purchases cannot rewrite the recorded fight.
+            graphs: vec![f.build.clone()],
             beats: f.beats.clone(),
         })
     }
