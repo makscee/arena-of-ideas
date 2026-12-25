@@ -32,8 +32,8 @@ pub fn show_fusion(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect
     } else {
         let tight = bounds.height() < 540.0;
         let trig_h = if tight { 44.0 } else { 50.0 };
-        let msg_h = if tight { 52.0 } else { 66.0 };
-        let inv_h = if tight { 88.0 } else { 104.0 };
+        let msg_h = if tight { 62.0 } else { 74.0 };
+        let inv_h = if tight { 80.0 } else { 100.0 };
         let act_h = 44.0;
         let conf_h = 44.0;
         let gaps = if tight { 3.0 } else { 6.0 };
@@ -142,19 +142,24 @@ fn paint_fusion_parts(
     paint_dot_grid(ui, board_r);
     probe.push_panel(board_r);
 
+    let tiny_board = board_r.width() < 340.0;
     let mut extra_cells = Vec::new();
     for slot in &open_slots {
         let p = &placed_nodes[slot.parent];
         let (dx, dy) = rules::dir_delta(slot.dir);
-        let ex = if dx != 0 {
-            p.x as f32 + dx as f32 * 0.85
+        let ex = if dx < 0 {
+            p.x as f32 + dx as f32 * if tiny_board { 0.50 } else { 0.78 }
+        } else if dx > 0 {
+            p.x as f32 + dx as f32 * 0.78
+        } else if tiny_board && dy < 0 && p.x >= 2 {
+            p.x as f32 + 0.30
         } else {
             p.x as f32
         };
         let ey = if dy < 0 {
-            p.y as f32 - 0.82
+            p.y as f32 - if tiny_board { 0.78 } else { 0.62 }
         } else if dy > 0 {
-            p.y as f32 + 0.92
+            p.y as f32 + 0.68
         } else {
             p.y as f32
         };
@@ -163,8 +168,10 @@ fn paint_fusion_parts(
     let mut spec = GraphSpec::full(&view_graph);
     spec.edge_captions = true;
     spec.extra_cells = extra_cells;
+    spec.room_for_ring = true;
     let board_pad = if board_r.height() < 230.0 { 2.0 } else { 6.0 };
-    let layout = graph::paint_graph(ui, probe, &mut s.assets, board_r.shrink(board_pad), &spec);
+    let board_area = board_r.shrink(board_pad);
+    let layout = graph::layout_graph(board_area, &spec);
 
     // Currently active ability being placed (dragged or picked)
     let active_key: Option<String> = s
@@ -174,7 +181,8 @@ fn paint_fusion_parts(
         .map(|d| d.key.clone())
         .or_else(|| s.picked.clone());
 
-    // Precompute open pill rects with 44px touch target height and clear >= 6px gap from nodes.
+    // Precompute open pill rects with 44px touch target height and clear gaps from nodes,
+    // selection rings, and node labels before painting the graph so edge captions avoid them.
     struct PillInfo {
         slot_id: String,
         parent: usize,
@@ -184,14 +192,20 @@ fn paint_fusion_parts(
         legal: bool,
         reason: Option<String>,
     }
-    let pill_h = 44.0f32;
+    let pill_h = if wide { 46.0f32 } else { 44.0f32 };
     let mut pills: Vec<PillInfo> = Vec::with_capacity(open_slots.len());
     for slot in &open_slots {
         let p_node = &placed_nodes[slot.parent];
         let p_pos = layout.grid_to_screen(p_node.x as f32, p_node.y as f32);
         let p_is_trigger = slot.parent == 0;
-        let p_extent = layout.radius + if p_is_trigger { 4.5 } else { 1.0 };
-        let p_label_extra = if layout.radius < 17.0 { 18.0 } else { 22.0 };
+        let p_extent = layout.radius + if p_is_trigger { 5.5 } else { 4.8 };
+        let p_label_extra = if layout.radius < 17.0 {
+            21.0
+        } else if layout.radius >= 24.0 {
+            27.0
+        } else {
+            24.0
+        };
         let (dx, dy) = rules::dir_delta(slot.dir);
         let (l1, l2) = rules::pill_caption(&slot.parent_key, slot.dir);
         let longest = if l2.is_empty() {
@@ -200,22 +214,44 @@ fn paint_fusion_parts(
             (l1.len() + 2).max(l2.len())
         };
         let tiny_board = board_r.width() < 340.0;
-        let char_w = if tiny_board { 4.8 } else { 6.4 };
+        let char_w = if tiny_board {
+            4.8
+        } else if wide {
+            6.8
+        } else {
+            6.3
+        };
         let text_need = longest as f32 * char_w + if tiny_board { 6.0 } else { 12.0 };
         let pill_w = if tiny_board {
             if l2.is_empty() {
-                text_need.clamp(46.0, 52.0)
+                text_need.clamp(44.0, 48.0)
             } else {
-                text_need.clamp(50.0, 68.0)
+                text_need.clamp(50.0, 64.0)
             }
+        } else if l2.is_empty() {
+            if wide {
+                text_need.clamp(58.0, 78.0)
+            } else {
+                text_need.clamp(48.0, 62.0)
+            }
+        } else if wide {
+            (layout.step.x * 0.68)
+                .clamp(74.0, 106.0)
+                .max(text_need.min(108.0))
         } else {
             (layout.step.x * 0.72)
-                .clamp(56.0, 92.0)
-                .max(text_need.min(96.0))
+                .clamp(60.0, 90.0)
+                .max(text_need.min(92.0))
         };
-        let gap = if tiny_board { 4.0 } else { 6.0 };
+        let gap = if tiny_board {
+            5.0
+        } else if wide {
+            8.0
+        } else {
+            6.5
+        };
 
-        let cx = if dx != 0 {
+        let mut cx = if dx != 0 {
             let off = (p_extent + gap + pill_w * 0.5).max(layout.step.x * 0.56);
             p_pos.x + dx as f32 * off
         } else {
@@ -228,7 +264,19 @@ fn paint_fusion_parts(
             let off = (p_extent + p_label_extra + gap + pill_h * 0.5).max(layout.step.y * 0.62);
             p_pos.y + off
         } else {
-            p_pos.y
+            // Keep Left/Right pills vertically above the parent node's label row,
+            // while never intruding into the label of a node directly above.
+            let mut y = p_pos.y.min(p_pos.y + layout.radius + 4.5 - pill_h * 0.5);
+            if let Some(upper) = placed_nodes
+                .iter()
+                .find(|n| n.x == p_node.x && n.y == p_node.y - 1)
+            {
+                let u_pos = layout.grid_to_screen(upper.x as f32, upper.y as f32);
+                let upper_label_bot =
+                    u_pos.y + layout.radius + if layout.radius < 17.0 { 19.5 } else { 23.0 };
+                y = y.max(upper_label_bot + pill_h * 0.5);
+            }
+            y
         };
         let mut r = Rect::from_center_size(pos2(cx, cy), vec2(pill_w, pill_h));
         if r.left() < board_r.left() + 2.0 {
@@ -242,6 +290,35 @@ fn paint_fusion_parts(
         }
         if r.bottom() > board_r.bottom() - 2.0 {
             r = r.translate(vec2(0.0, board_r.bottom() - 2.0 - r.bottom()));
+        }
+        // If clamping against the top edge pushed a Left/Right pill down into its parent's label row
+        // (e.g. top-row Thorns on 320px), shift it horizontally past the parent's label width.
+        if dx != 0 && r.bottom() > p_pos.y + layout.radius + 3.5 {
+            let amt = s.f.amount_for_key(&p_node.key, s.run.bought, false);
+            let label_chars = if amt > 0 {
+                rules::display_name(&p_node.key).len() + 2
+            } else {
+                rules::display_name(&p_node.key).len()
+            };
+            let lbl_char_w = if layout.radius < 17.0 { 6.8 } else { 8.0 };
+            let label_half_w = label_chars as f32 * lbl_char_w * 0.5 + 3.5;
+            if dx > 0 {
+                let min_left = p_pos.x + label_half_w;
+                if r.left() < min_left {
+                    let shift =
+                        (min_left - r.left()).min((board_r.right() - 2.0 - r.right()).max(0.0));
+                    r = r.translate(vec2(shift, 0.0));
+                }
+            } else {
+                let max_right = p_pos.x - label_half_w;
+                if r.right() > max_right {
+                    let shift =
+                        (r.right() - max_right).min((r.left() - (board_r.left() + 2.0)).max(0.0));
+                    r = r.translate(vec2(-shift, 0.0));
+                }
+            }
+            cx = r.center().x;
+            let _ = cx;
         }
 
         let (legal, reason) = if let Some(ref k) = active_key {
@@ -359,6 +436,11 @@ fn paint_fusion_parts(
         }
     }
 
+    // Now paint the graph with knowledge of every open pill rect so captions never overlap pills.
+    spec.avoid_rects = pills.iter().map(|p| p.rect).collect();
+    let layout =
+        graph::paint_graph_with_layout(ui, probe, &mut s.assets, board_area, &spec, layout);
+
     // Update active drag pointer position and determine nearest legal pill within 40px.
     let mut drag_target_pill: Option<usize> = None;
     let mut drag_invalid_pill: Option<usize> = None;
@@ -399,12 +481,12 @@ fn paint_fusion_parts(
     }
 
     // 4. Show blocked `×` markers ONLY while an ability is held (picked or dragged),
-    // positioned outside the node circle so they never collide with circles or labels.
+    // positioned outside the node circle and clear of open pills.
     if active_key.is_some() {
         for blk in &blocked_slots {
             let p_node = &placed_nodes[blk.parent];
             let p_pos = layout.grid_to_screen(p_node.x as f32, p_node.y as f32);
-            let clear = layout.radius + 9.0;
+            let clear = layout.radius + 10.5;
             let pos = match blk.dir {
                 Direction::Down => p_pos + vec2(-clear * 0.92, clear * 0.42),
                 Direction::Up => p_pos + vec2(0.0, -clear),
@@ -412,6 +494,9 @@ fn paint_fusion_parts(
                 Direction::Left => p_pos + vec2(-clear, 0.0),
             };
             let r = Rect::from_center_size(pos, vec2(14.0, 14.0));
+            if pills.iter().any(|p| rects_overlap(r, p.rect)) {
+                continue;
+            }
             ui.painter().rect_filled(r, 4.0, theme::BOARD_BG);
             theme::paint_text(
                 ui,
@@ -548,7 +633,7 @@ fn paint_fusion_parts(
     // 6. Interactive hitboxes on placed nodes (`node-<key>`)
     let mut hovered_node_key: Option<String> = None;
     let mut node_rects: Vec<(usize, String, Rect)> = Vec::new();
-    let node_hit_half = layout.radius.clamp(15.5, 22.0);
+    let node_hit_half = (layout.radius * 0.90).clamp(14.0, 24.0);
     for (idx, p_node) in placed_nodes.iter().enumerate() {
         let pos = layout.grid_to_screen(p_node.x as f32, p_node.y as f32);
         let mut r = Rect::from_center_size(pos, Vec2::splat(node_hit_half * 2.0));
@@ -571,15 +656,16 @@ fn paint_fusion_parts(
         if is_selected {
             ui.painter().circle_stroke(
                 pos,
-                layout.radius + 4.0,
-                Stroke::new(2.0, theme::key_color(&p_node.key)),
+                layout.radius + 3.0,
+                Stroke::new(1.8, theme::key_color(&p_node.key)),
             );
+            probe.record_circle(&format!("{}-ring", p_node.key), pos, layout.radius + 4.0);
         }
         if resp.has_focus() {
             ui.painter().circle_stroke(
                 pos,
-                layout.radius + 5.5,
-                Stroke::new(2.0, theme::FOCUS_RING),
+                layout.radius + 4.8,
+                Stroke::new(1.8, theme::FOCUS_RING),
             );
         }
         if resp.clicked() {
@@ -603,9 +689,9 @@ fn paint_fusion_parts(
                 s.selected_node = None;
                 s.message = Some((
                     format!(
-                        "{}: {}",
+                        "{}:\n{}",
                         rules::display_name(&p_node.key),
-                        read::output_lines(&p_node.key).join("  ")
+                        read::output_lines(&p_node.key).join("\n")
                     ),
                     false,
                 ));
@@ -870,22 +956,23 @@ fn paint_inventory(
     );
     probe.push_panel(inv_r);
     let placed_count = STUDY_ABILITIES.len() - stock.len();
+    let inv_hdr_y = inv_r.top() + if inv_r.height() < 84.0 { 8.0 } else { 10.0 };
     theme::paint_text(
         ui,
         probe,
-        pos2(inv_r.left() + 10.0, inv_r.top() + 10.0),
+        pos2(inv_r.left() + 10.0, inv_hdr_y),
         Align2::LEFT_CENTER,
         "Inventory",
-        theme::font_bold(11.5),
+        theme::font_bold(if inv_r.height() < 84.0 { 10.5 } else { 11.5 }),
         theme::MUTED,
     );
     theme::paint_text(
         ui,
         probe,
-        pos2(inv_r.right() - 10.0, inv_r.top() + 10.0),
+        pos2(inv_r.right() - 10.0, inv_hdr_y),
         Align2::RIGHT_CENTER,
         format!("{placed_count} / {} placed", STUDY_ABILITIES.len()),
-        theme::font_regular(11.5),
+        theme::font_regular(if inv_r.height() < 84.0 { 10.5 } else { 11.5 }),
         theme::MUTED,
     );
 
@@ -907,8 +994,11 @@ fn paint_inventory(
     }
 
     let inner = Rect::from_min_max(
-        pos2(inv_r.left() + 4.0, inv_r.top() + 19.0),
-        pos2(inv_r.right() - 4.0, inv_r.bottom() - 3.0),
+        pos2(
+            inv_r.left() + 4.0,
+            inv_r.top() + if inv_r.height() < 84.0 { 16.5 } else { 19.0 },
+        ),
+        pos2(inv_r.right() - 4.0, inv_r.bottom() - 2.0),
     );
     let gap = if stock.len() >= 5 && inner.width() < 340.0 {
         2.0
@@ -948,15 +1038,26 @@ fn paint_inventory(
         }
         theme::focus_ring(ui, r, 8.0, &resp);
 
+        probe.push_panel(r);
         // Layout vertically with explicit clearance so neither circles nor ↓ ticks ever collide with the name.
-        let circle_r = if r.height() < 78.0 {
-            12.5
+        let circle_r = if r.height() < 64.0 {
+            11.0
+        } else if r.height() < 68.0 {
+            11.5
+        } else if r.height() < 78.0 {
+            13.0
         } else if r.height() < 88.0 {
             14.5
         } else {
             17.0
         };
-        let top_tick_room = 12.0;
+        let top_tick_room = if r.height() < 64.0 {
+            9.5
+        } else if r.height() < 68.0 {
+            10.5
+        } else {
+            12.0
+        };
         let center = pos2(r.center().x, r.top() + top_tick_room + circle_r);
         ui.painter()
             .circle(center, circle_r, theme::FIELD_BG, Stroke::new(1.5, col));
@@ -973,7 +1074,14 @@ fn paint_inventory(
 
         // Direction ticks around circle on hover, focus, or selection (clear of circle & name)
         if active_preview {
-            let tick_dist = circle_r + 7.0;
+            let tick_dist = circle_r
+                + if r.height() < 64.0 {
+                    5.5
+                } else if r.height() < 68.0 {
+                    6.0
+                } else {
+                    7.0
+                };
             for port in rules::outputs_of(key) {
                 let (dx, dy) = rules::dir_delta(port.dir);
                 let tick_pos = center + vec2(dx as f32 * tick_dist, dy as f32 * tick_dist);
@@ -983,7 +1091,7 @@ fn paint_inventory(
                     tick_pos,
                     Align2::CENTER_CENTER,
                     rules::dir_arrow(port.dir),
-                    theme::font_bold(9.5),
+                    theme::font_bold(if r.height() < 68.0 { 8.5 } else { 9.5 }),
                     col,
                 );
             }
@@ -991,7 +1099,16 @@ fn paint_inventory(
 
         let amt = s.f.amount_for_key(key, s.run.bought, false);
         let label = format!("{} {amt}", rules::display_name(key));
-        let label_y = (center.y + circle_r + 22.0).min(r.bottom() - 7.0);
+        let label_y = (center.y
+            + circle_r
+            + if r.height() < 64.0 {
+                18.5
+            } else if r.height() < 68.0 {
+                19.5
+            } else {
+                22.0
+            })
+        .min(r.bottom() - 6.0);
         let font_sz = if item_w < 64.0 {
             9.5
         } else if item_w < 74.0 {
@@ -1008,6 +1125,7 @@ fn paint_inventory(
             theme::font_regular(font_sz),
             if selected { col } else { theme::TEXT },
         );
+        probe.pop_panel();
 
         if resp.clicked() {
             s.selected_node = None;
@@ -1066,7 +1184,11 @@ fn paint_message_band(
     let mut top_section_bottom = r.top() + pad;
 
     if let Some(sel_key) = s.selected_node.clone() {
-        let btn_w = 74.0;
+        let btn_w = if !wide && r.width() < 340.0 {
+            70.0
+        } else {
+            74.0
+        };
         let btn_h = 44.0f32.min(r.height() - 10.0);
         let btn_y = if wide {
             r.top() + 8.0
@@ -1098,30 +1220,34 @@ fn paint_message_band(
         top_section_bottom = btn_r.bottom();
     }
 
+    let format_outputs = |key: &str, with_amt: bool| -> String {
+        let amt = if with_amt {
+            s.f.amount_for_key(key, s.run.bought, false)
+        } else {
+            0
+        };
+        let head = if amt > 0 {
+            format!("{} {amt}", rules::display_name(key))
+        } else {
+            rules::display_name(key).to_string()
+        };
+        let outs = read::output_lines(key);
+        format!("{head}:\n{}", outs.join("\n"))
+    };
+
     let (body, color) = if let Some((msg, err)) = &s.message {
         (msg.clone(), if *err { theme::EXPOSE } else { theme::TEXT })
     } else if let Some(ref sel_key) = s.selected_node {
-        let outs = read::output_lines(sel_key);
-        let formatted = if outs.len() >= 3 && !wide {
-            format!("{}:\n{}", rules::display_name(sel_key), outs.join("  "))
-        } else {
-            format!("{}: {}", rules::display_name(sel_key), outs.join("  "))
-        };
-        (formatted, theme::key_color(sel_key))
-    } else if let Some(preview_key) = s.picked.as_deref().or(hovered_item).or(hovered_node) {
-        let amt = s.f.amount_for_key(preview_key, s.run.bought, false);
-        let head = if amt > 0 {
-            format!("{} {amt}", rules::display_name(preview_key))
-        } else {
-            rules::display_name(preview_key).to_string()
-        };
-        let outs = read::output_lines(preview_key);
-        (format!("{head}: {}", outs.join("  ")), theme::TEXT)
+        (format_outputs(sel_key, false), theme::key_color(sel_key))
+    } else if let Some(ref picked_key) = s.picked {
+        (format_outputs(picked_key, true), theme::TEXT)
     } else if stock.is_empty() {
         (
             "All five placed. Tap a circle to inspect or return, or Fuse.".into(),
             theme::HEAL,
         )
+    } else if let Some(preview_key) = hovered_item.or(hovered_node) {
+        (format_outputs(preview_key, true), theme::TEXT)
     } else {
         (
             "Drag a circle to a bright +, or tap both. Tap a placed circle to inspect.".into(),
@@ -1130,13 +1256,13 @@ fn paint_message_band(
     };
 
     let msg_font_size = if !wide && r.width() < 340.0 {
-        11.0
+        10.5
     } else if !wide {
         11.5
     } else {
         12.5
     };
-    let msg_top_pad = if r.height() < 56.0 { 4.5 } else { 7.0 };
+    let msg_top_pad = if !wide && r.width() < 340.0 { 4.0 } else { 6.0 };
     let msg_rect = theme::paint_wrapped(
         ui,
         probe,
