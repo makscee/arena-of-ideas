@@ -130,6 +130,55 @@ fn normal_offers_are_unforced_tiered_and_paid() {
 }
 
 #[test]
+fn dead_end_submission_preserves_shop_and_ready_triple() {
+    let templates = pool(vec![
+        single("A", 2, 4, "strike", Right, "plague", 1),
+        single("B", 1, 3, "death", Down, "revive", 1),
+        single("C", 1, 2, "hurt", Up, "heal", 1),
+    ]);
+    let mut r = Run::start(templates, SEED, "en").unwrap();
+    buy(&mut r, &[2]); // A
+    climb(&mut r);
+    buy(&mut r, &[1, 3]); // B twice
+    climb(&mut r);
+    buy(&mut r, &[1]); // B unlocks fusion
+    assert!(r.shop.team[0].triple_ready());
+
+    let before = r.clone();
+    let mut draft = r.shop.draft(1, 0).unwrap();
+    let root = draft.graph().nodes[0].id;
+    let plague = draft.graph().nodes[1].id;
+    let revive = draft.inventory()[0].id;
+    let submit = |draft: &Fusion| {
+        EditShop(Fuse {
+            left: 1,
+            right: 0,
+            graph: draft.graph().clone(),
+        })
+    };
+
+    // Above the trigger, Plague's corpse output points back into it.
+    draft.clear();
+    assert_eq!(
+        draft.place(plague, root, Up),
+        Ok(graph::Completion::Impossible)
+    );
+    assert_eq!(
+        r.apply(submit(&draft)),
+        Err(Error::Graph(graph::Error::Impossible))
+    );
+    assert_eq!(r, before);
+    assert!(reload(&r).shop.team[0].triple_ready());
+
+    draft.remove(plague).unwrap();
+    draft.place(plague, root, Right).unwrap();
+    draft.place(revive, plague, Down).unwrap();
+    r.apply(submit(&draft)).unwrap();
+    assert_eq!(r.shop.team.len(), 1);
+    assert!(!r.shop.team[0].triple_ready());
+}
+
+#[test]
 fn two_triples_reload_and_copy_four() {
     let mut r = Run::start(roster(), SEED, "en").unwrap();
     buy(&mut r, &[2]); // A
