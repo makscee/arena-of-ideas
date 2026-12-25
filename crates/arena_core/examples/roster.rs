@@ -580,6 +580,48 @@ mod tests {
         );
     }
 
+    fn recorded_mirror(pool: &Pool, names: &[&str], seed: u64) -> Option<usize> {
+        let team: Vec<_> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| entry(name).unit(i as u16 + 1))
+            .collect();
+        let replay = Record::play(
+            pool,
+            7,
+            Fight::Climb,
+            ReplayId(186),
+            seed,
+            [team.clone(), team],
+        )
+        .unwrap();
+        assert_eq!(Record::load(pool, &replay.save()).unwrap(), replay);
+        replay.report().winner
+    }
+
+    #[test]
+    fn virus_nurse_gnat_mirror_finishes_and_reloads() {
+        let pool = Pool::new(templates(), FLOORS).unwrap();
+        for names in [["Virus", "Nurse", "Gnat"], ["Virus", "Gnat", "Nurse"]] {
+            recorded_mirror(&pool, &names, 9358);
+        }
+    }
+
+    #[test]
+    fn identical_recorded_lineups_can_win_from_either_seat() {
+        // After remapping these teams have no distinguishing identity.
+        // The seed can pick either side. Each replay must remain stable.
+        let pool = Pool::new(templates(), FLOORS).unwrap();
+        let team = ["Spore", "Pit", "Physician", "Caster", "Passer"];
+        let mut winners = BTreeSet::new();
+        for seed in 1676..1676 + N {
+            if let Some(side) = recorded_mirror(&pool, &team, seed) {
+                winners.insert(side);
+            }
+        }
+        assert_eq!(winners, BTreeSet::from([0, 1]));
+    }
+
     #[test]
     fn printed_matchups_survive_opponent_id_remapping() {
         let pool = Pool::new(templates(), FLOORS).unwrap();
