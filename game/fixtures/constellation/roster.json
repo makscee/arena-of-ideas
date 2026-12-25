@@ -1,0 +1,37 @@
+{
+  "Passer":["Return Missile on a debuff","A surviving wound replaces the debuff. Betray can make an ally the attacker.","Trade into small blows","Expose before the shot","Kill in one blow","Needs personal risk"],
+  "Spore":["Leave a thorny Treant on death","Plain blocker replaces the thorny tree.","Leave a screen after trading","Arm the tree with Thorns","Silence before lethal","Simple death insurance"],
+  "Deceptor":["Force the struck foe to attack neighbors","Same surviving strike and victim.","Turn front power on the back line","Infect each neighbor hit","Use a lone front","Needs a neighbor"],
+  "Digger":["Extend an exposed enemy each turn","Mark a personal attacker. Each charge now doubles one hit instead of adding 1 damage.","Set up the next hit","Double an immediate Missile","Burst before the mark","Delayed unless fused"],
+  "Victim":["Call a shielded Angel before death","Return once instead of summoning an Angel.","Get a second swing","Shield the rescuer on return","Silence before lethal","One fragile return"],
+  "Rose":["Give self Thorns after striking","Requires a wound instead.","Punish repeated chip damage","Shoot back on retaliation","Use a lethal opener","The first wound is free"],
+  "Trickster":["Rob the opponent before striking","Displace after striking instead of stealing.","Pull a support to the front","Shoot the replacement","Leave no partner","Movement needs a line"],
+  "Bat":["Drain an ally’s killer","Mark for a later theft instead.","Help the next striker survive","Fire after theft","Trade both fronts","Needs a surviving killer"],
+  "Cursed":["Weaken own killer on death","Arm a delayed blast instead.","Threaten the killer’s neighbor","Infect a blast victim","Trade or isolate the killer","Light first hit leaves a killer to mark"],
+  "Physician":["Mend allies with Vitality each turn","Self repair on a wound instead.","Outlast chip hits","Heal after a block","Lead with three power","Cannot repair a lethal hit"],
+
+  "Caster":["Fire at an ally’s killer","Same retaliation, even against an allied Pit.","Finish a wounded killer","Infect even on lethal impact","Trade both fronts","Reliable backline burst after a loss"],
+  "Guardian":["Periodically shield an unshielded ally","Protect the killer, even an enemy Pit.","Reward a winning trade","Retaliate on absorption","Force a mutual kill","First Shield needs a kill"],
+  "Planter":["Open with a thorny tree","Survive a strike to plant a plain tree.","Screen repeated strikes","Shield the new tree","Kill on contact","Repeated blockers delay access"],
+  "Ritualist":["Sacrifice self and a neighbor for a Doomguard","Spend only self for shards after striking.","Lead with Ritualist to scatter damage from spare HP. Late sacrifices can cost the fight","Infect each shard victim","Strip HP with a heavy front","Shards scale with enemy width"],
+  "Syren":["Weaken the opponent before striking","Silence after surviving instead.","Stop the next cast","Hit on prevention","Use a trigger already earned","First strike leaves a 2 HP Death unit alive to silence"],
+  "Injector":["Infect the victim on damage","Surviving strikes include blocked hits.","Grow a Skeleton from a durable front","Missile on Skeleton strike","Trade immediately","Adds a second body on a kill"],
+  "Morbid":["Decay an ally’s killer","Curse waits for a successful cast.","Tax a repeat caster","Fire when Curse deals damage","Keep the killer idle","Conditional reserve punishment"],
+  "Gnat":["Drain a random enemy each turn","Non-strike HP loss primes theft.","Turn spell damage into sustain","Shoot after theft","Deny spell damage or trade","First spell engines can supply repeated hits"],
+
+  "Protector":["Shield the front at battle start","Wait for a teammate to lose HP.","Buy another swing for a survivor","Expose the attacker on block","Kill outright or hit past Shield","Repeated cover from safety"],
+  "Nurse":["Give adjacent allies Vitality at the start","Heal only the wounded ally.","Repair a durable front","Repair on Shield absorption","Burst through remaining HP","Repeated healing enables Recovery"],
+  "Henchman":["Doom self for a delayed Doomguard","Arm an enemy arrival instead.","Make enemy screens explosive","Shoot a blast victim","Avoid summons","Large blast against developed lines"],
+  "Pit":["Ritual on a hostile debuff","Spend an allied summon for shards.","Convert a token into burst","Return the sacrifice","Deny summons or run a narrow line","Turns a Skeleton into four shots"],
+  "Vixen":["Weaken two random enemies after a strike","Curse one attacker on injury.","Punish casters hitting repeatedly","Shoot when Curse resolves","Use an idle attacker","Needs a caster that lives to activate"],
+  "Hypnotist":["Erase effects on the struck enemy","Silence an enemy wounded outside a strike instead.","Stop repeat casters after spell hits. Try Deceptor in front","Mark on Silence application","Deny spell damage","Needs a spell engine and a surviving victim"],
+  "Balista":["Hit all shielded enemies at the end of each turn","Fire at the breaker of allied Shield.","Convert a broken Shield to burst","Infect the breaker on impact","Avoid breaking small Shields separately","Opens with repeating Shield support"],
+  "Gardener":["Give the front Thorns each turn","Wait for genuine healing.","Punish attacks on a repaired ally","Fire on retaliation","Burst through Heal or deny it","Opens alongside reserve Heal"],
+
+  "Redirector":["Erase effects on an ally’s killer","Movement replaces erasure.","Rotate after a gap closes. Try Ritualist then Sexton ahead of Redirector","Protect the exchange partner","Leave it alone in line","Repeated gap closures can feed a fused Treant"],
+  "Sexton":["Every third allied death calls an Angel","Return each fallen ally once.","Recover a high-power attacker","Shield the rescuer","Silence or kill the rescuer","One fragile body can rescue multiple teammates"],
+  "Wizard":["Shoot a random enemy each turn","Answer allied wounds instead.","Fire from behind multiple allies","Expose before the shot","Remove allies or silence the observer","Repeats even on lethal wounds"],
+  "Detective":["Expose every enemy at battle start","Mark each attacker hurting an ally. Each charge now doubles one hit instead of adding 1 damage.","Amplify a team’s next hit","Missile on grant or consumption","Lose the attacker in the trade","Amplifies reserve follow-ups"],
+  "Virus":["Infect own attacker on damage","Survive the wound to answer it.","Infect a durable attacker","Use a Skeleton to deliver Missile","Kill with a single blow","Raised Skeletons can start another exchange"],
+  "Mesmerist":["Make a random enemy attack neighbors at the start","Force a living summoner to attack instead.","Turn summoners against their tokens","Hit each injured neighbor","Use death summons","Double power against adjacent targets"]
+}

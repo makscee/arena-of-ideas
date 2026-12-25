@@ -123,11 +123,12 @@ impl Session {
     pub fn apply_default_beat_focus(&mut self) {
         let prev = self.run.beat.checked_sub(1).map(|i| &self.f.beats[i]);
         let beat = &self.f.beats[self.run.beat];
-        let spent = battle::spent_statuses_for(prev, beat.waves.iter().flatten(), &beat.statuses);
+        let spent =
+            battle::spent_statuses_for(prev, beat.waves.iter().flatten(), &beat.statuses.to_vec());
         if !spent.is_empty() {
             self.focus = None;
             self.inspect_spent_expose = true;
-        } else if let Some(primary) = beat.statuses.first() {
+        } else if let Some(primary) = beat.statuses.iter().next() {
             self.focus = Some(primary.id);
             self.inspect_spent_expose = false;
         } else {
@@ -142,6 +143,9 @@ fn main() {
     let (scenario, save) = (arenaReviewScenario(), arenaReviewLoad());
     #[cfg(not(target_arch = "wasm32"))]
     let (scenario, save) = (std::env::args().nth(1).unwrap_or_default(), String::new());
+    if scenario.starts_with("roster-") {
+        return;
+    }
     App::new()
         .insert_resource(Session::new(&scenario, &save))
         .init_resource::<ReviewCounters>()
@@ -393,4 +397,14 @@ fn draw(
     }
     let _ = viewport;
     Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn roster_fight(input: &str) -> String {
+    serde_json::from_str(input)
+        .map_err(|e| e.to_string())
+        .and_then(arena_core::constellation::roster::lab::play)
+        .unwrap_or_else(|error| serde_json::json!({"error":error}))
+        .to_string()
 }

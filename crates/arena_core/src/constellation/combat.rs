@@ -204,6 +204,9 @@ struct Work {
 
 #[derive(Default)]
 struct Wave {
+    // Marks are appended during a wave, then pruned at settlement. Cache
+    // positions only for this wave, keeping grants out until the next one.
+    active: BTreeMap<(Id, &'static str), std::collections::VecDeque<usize>>,
     events: Vec<Event>,
     next: Vec<Work>,
     // Damage and healing are combined before clamping or testing survival.
@@ -231,6 +234,7 @@ struct Arena {
     report: Report,
     wave: Wave,
     turn: u16,
+    replay_bytes: u64,
     next_unit: u32,
     next_status: u32,
     rng: [Rng; 2],
@@ -244,7 +248,10 @@ struct Arena {
 }
 
 const MAX_WAVES: usize = 256;
-const MAX_EVENTS: usize = 100_000;
+// Stop a runaway reaction independently of the size of prior turns.
+// Long finite fights are bounded by retained history across all turns.
+const MAX_RESOLUTION_EVENTS: usize = 100_000;
+const REPLAY_BUDGET: u64 = 64 * 1024 * 1024;
 
 /// Run an isolated match. No opening casts. Limits report failure, never a winner.
 pub fn simulate(input: Battle) -> Result<Report, Error> {
@@ -318,6 +325,22 @@ fn side_order(teams: &[Vec<Fighter>; 2]) -> [usize; 2] {
     }
 }
 
+impl Replay {
+    fn status_key(&self, status: &Status) -> &str {
+        let graph = self
+            .graphs
+            .iter()
+            .find(|g| g.owner == status.source)
+            .unwrap();
+        &graph
+            .nodes
+            .iter()
+            .find(|n| n.id == status.root)
+            .unwrap()
+            .key
+    }
+}
+
 impl Arena {
     fn new(input: Battle) -> Result<Self, Error> {
         let Battle { id, seed, teams } = input;
@@ -362,6 +385,7 @@ impl Arena {
                 winner: None,
             },
             turn: 0,
+            replay_bytes: 0,
             wave: Wave::default(),
             next_unit,
             next_status: 0,
@@ -404,9 +428,6 @@ impl Arena {
             .find(|n| Some(n.id) == link.node)
             .unwrap()
     }
-    fn key(&self, s: &Status) -> &str {
-        &self.node(&Link::new(s.source).through(s)).key
-    }
 
     fn record(
         &mut self,
@@ -441,9 +462,35 @@ impl Arena {
         id
     }
 
-    fn snapshot(&mut self, key: &str) {
+    fn snapshot(&mut self, key: &str) -> Result<(), Error> {
         if self.wave.events.is_empty() {
-            return;
+            return Ok(());
+        }
+        let (statuses, status_bytes) = Statuses::snapshot(
+            &self.field.marks,
+            |m| &m.view,
+            self.report.replay.beats.last().map(|b| &b.statuses),
+        );
+        // Fixed estimates for a beat + frame, HP and formation, event +
+        // indexed detail, and variable-length payloads. Never use native
+        // pointer widths, allocation capacities or reference counts here.
+        self.replay_bytes += 192
+            + status_bytes
+            + 8 * self.field.bodies.len() as u64
+            + 4 * self
+                .field
+                .lines
+                .iter()
+                .map(|line| line.len() as u64)
+                .sum::<u64>();
+        for event in &self.wave.events {
+            let detail = &self.report.details[&event.id];
+            self.replay_bytes += 224
+                + 16 * event.consumed.len() as u64
+                + 4 * (detail.granted.len() + detail.contributors.len()) as u64;
+        }
+        if self.replay_bytes > REPLAY_BUDGET {
+            return Err(Error::LimitExceeded);
         }
         self.report.replay.beats.push(Beat {
             key: key.into(),
@@ -454,17 +501,19 @@ impl Arena {
                 .iter()
                 .map(|(&id, b)| (id, b.hp))
                 .collect(),
-            statuses: self.field.marks.iter().map(|m| m.view.clone()).collect(),
+            statuses,
         });
         self.report.frames.push(Frame {
             turn: self.turn,
             lines: self.field.lines.clone(),
         });
+        Ok(())
     }
 
     fn drain(&mut self, mut phase: &str, mut work: Vec<Work>) -> Result<(), Error> {
         // Body and blast origins apply within one resolution. A later
         // strike or fatigue starts fresh. Plague supplies its own tick link.
+        let initial_events = self.report.details.len();
         self.body_origins.clear();
         self.bombs.clear();
         let fatigue = match work.first().map(|w| &w.action) {
@@ -518,14 +567,18 @@ impl Arena {
                     (rank, caster.side != self.sides[first], caster.birth)
                 });
                 for w in work.drain(..) {
-                    if self.report.details.len() >= MAX_EVENTS {
+                    if self.report.details.len() - initial_events >= MAX_RESOLUTION_EVENTS {
                         return Err(Error::LimitExceeded);
                     }
                     self.resolve(&start, w)?;
                 }
                 self.settle(&start);
             }
-            self.snapshot(phase);
+            // Settlement itself can emit many thefts or death events.
+            if self.report.details.len() - initial_events > MAX_RESOLUTION_EVENTS {
+                return Err(Error::LimitExceeded);
+            }
+            self.snapshot(phase)?;
             work = std::mem::take(&mut self.wave).next;
             phase = "reaction";
         }

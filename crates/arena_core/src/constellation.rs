@@ -2,7 +2,9 @@
 //! IDs are assigned once, never inferred from vector order, coordinates or display names.
 //! A replay scopes all IDs below it. A source is a unit instance, even after it moves.
 pub mod graph;
+mod statuses;
 use serde::{Deserialize, Serialize};
+pub use statuses::Statuses;
 
 macro_rules! id {
     ($name:ident) => {
@@ -79,7 +81,7 @@ pub struct Beat {
     /// Groups simultaneous events independently of presentation order.
     pub waves: Vec<Vec<Event>>,
     pub hp: Vec<(SourceId, u16)>,
-    pub statuses: Vec<Status>,
+    pub statuses: Statuses,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -91,4 +93,5 @@ pub struct Replay {
 }
 
 pub mod combat;
+pub mod roster;
 pub mod run;

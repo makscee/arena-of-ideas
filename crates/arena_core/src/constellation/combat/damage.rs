@@ -62,9 +62,11 @@ impl Arena {
         if n == 0 {
             return 0;
         }
-        let shields = self.active(start, t, "shield");
-        let exposed = self.active(start, t, "expose");
+        let exposed = self.active(start, t, "expose", usize::MAX);
         let amplified = self.amplify(hit, t, exposed, n);
+        // Each live Shield stops at least one damage. One additional
+        // application distinguishes a spent prefix from a full Shatter.
+        let shields = self.active(start, t, "shield", usize::from(amplified) + 1);
         self.absorb(hit, t, actor, shields, amplified)
     }
 
@@ -109,7 +111,7 @@ impl Arena {
     }
 
     fn retaliate(&mut self, start: &Field, hit: &Link, t: Id, actor: Option<Id>) {
-        for s in self.active(start, t, "thorn") {
+        for s in self.active(start, t, "thorn", usize::MAX) {
             if hit.path.contains(&t) {
                 continue;
             }
@@ -125,7 +127,7 @@ impl Arena {
             }
         }
         if let Some(attacker) = actor {
-            for s in self.active(start, t, "summon") {
+            for s in self.active(start, t, "summon", usize::MAX) {
                 self.branch(&hit.through(&s), &[(Right, attacker)]);
             }
         }

@@ -1,0 +1,15 @@
+[
+  {"layouts":2216,"limits":0,"majority":10,"pair":["Spore","Bat"]},
+  {"layouts":8836,"limits":0,"majority":70,"pair":["Deceptor","Ritualist"]},
+  {"layouts":21664,"limits":0,"majority":142,"pair":["Spore","Protector"]},
+  {"layouts":21664,"limits":0,"majority":65,"pair":["Deceptor","Pit"]},
+  {"layouts":21664,"limits":0,"majority":178,"pair":["Guardian","Nurse"]},
+  {"layouts":33528,"limits":0,"majority":311,"pair":["Guardian","Detective"]},
+  {"layouts":33528,"limits":0,"majority":528,"pair":["Guardian","Wizard"]},
+  {"layouts":33528,"limits":0,"majority":798,"pair":["Spore","Detective"]},
+  {"layouts":8836,"limits":0,"majority":11,"pair":["Ritualist","Syren"]},
+  {"layouts":8836,"limits":0,"majority":12,"pair":["Ritualist","Trickster"]},
+  {"layouts":8836,"limits":0,"majority":10,"pair":["Ritualist","Digger"]},
+  {"layouts":21664,"limits":0,"majority":31,"pair":["Pit","Syren"]},
+  {"layouts":21664,"limits":0,"majority":10,"pair":["Ritualist","Protector"]}
+]
