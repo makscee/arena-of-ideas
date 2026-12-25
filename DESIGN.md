@@ -1520,3 +1520,14 @@ damages the Treant. The tick continues the application that Virus caused,
 so Virus cannot summon another Treant from its own tick. Another eligible
 observer can answer it. A different caster’s Plague on that same Treant
 keeps its own path. A new strike or fatigue can also earn Virus a response.
+
+**Who delivered the hit · seed 177** ([Maks’s sacrifice and Betray decisions](https://github.com/makscee/games/issues/177#issuecomment-8072663471)).
+A killer or attacker can be on either side. Keep the ability’s source and
+the unit that actually hit the target separate.
+
+- Spore dies and leaves a Treant. Pit sacrifices it with Bone Cannon.
+  Pit is the killer, so its ally Caster fires a Missile at Pit for 2 and
+  the opposing Guardian grants Pit Shield 2.
+- Deceptor forces Physician to hit its own ally Passer. Deceptor owns
+  Betray. Physician delivered the blow, so the surviving Passer fires
+  its Missile at Physician.

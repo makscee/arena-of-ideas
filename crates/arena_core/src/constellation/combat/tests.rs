@@ -1214,42 +1214,140 @@ fn fresh_strike_and_fatigue_still_trigger_virus_on_its_treant() {
     }
 }
 
-#[test]
-fn planter_treant_thorns_seed_203() {
-    complete_both(Battle {
-        id: ReplayId(186),
-        seed: 203,
-        teams: [
-            vec![
-                unit(1, 2, 4, "strike R0summon:3 R1thorn"),
-                unit(2, 3, 3, "hurt R0expose"),
-                unit(3, 2, 3, "wound R0heal"),
-            ],
-            vec![
-                unit(10, 1, 5, "strike R0betray"),
-                unit(11, 1, 5, "strike R0silence"),
-                unit(12, 3, 1, "death D0summon:2"),
-            ],
-        ],
-    });
+// The six Planter cases use both front fighters and either Thorns donor.
+// The last two use Rose with each possible triple (Spore or Rose).
+fn planter_fusions() -> [Fighter; 3] {
+    [
+        unit(1, 2, 4, "strike R0summon:3 R1thorn"),
+        unit(1, 1, 4, "hurt R0summon:3 R1thorn"),
+        unit(1, 2, 4, "strike R0summon:3 R1thorn:3"),
+    ]
 }
 
 #[test]
-fn rose_treant_thorns_seed_185() {
-    complete_both(Battle {
-        id: ReplayId(186),
-        seed: 185,
-        teams: [
+fn treant_thorns_seed_203() {
+    for front in planter_fusions() {
+        complete_both(Battle {
+            id: ReplayId(186),
+            seed: 203,
+            teams: [
+                vec![
+                    front,
+                    unit(2, 3, 3, "hurt R0expose"),
+                    unit(3, 2, 3, "wound R0heal"),
+                ],
+                vec![
+                    unit(10, 1, 5, "strike R0betray"),
+                    unit(11, 1, 5, "strike R0silence"),
+                    unit(12, 3, 1, "death D0summon:2"),
+                ],
+            ],
+        });
+    }
+}
+
+#[test]
+fn treant_thorns_seed_185() {
+    for front in planter_fusions().into_iter().chain([
+        unit(1, 1, 4, "hurt R0summon:4 R1thorn"),
+        unit(1, 1, 4, "hurt R0summon:2 R1thorn:3"),
+    ]) {
+        complete_both(Battle {
+            id: ReplayId(186),
+            seed: 185,
+            teams: [
+                vec![
+                    front,
+                    unit(2, 3, 3, "join R0bone:2"),
+                    unit(3, 2, 3, "wound R0heal"),
+                ],
+                vec![
+                    unit(10, 2, 4, "slain R0shield:2"),
+                    unit(11, 2, 4, "strike R0plague"),
+                    unit(12, 1, 2, "falls D0revive"),
+                ],
+            ],
+        });
+    }
+}
+
+#[test]
+fn actual_attacker_pit_kills_its_own_treant() {
+    both(
+        [
             vec![
-                unit(1, 1, 4, "hurt R0summon:4 R1thorn"),
+                unit(1, 3, 1, "death D0summon:2"),
                 unit(2, 3, 3, "join R0bone:2"),
-                unit(3, 2, 3, "wound R0heal"),
+                unit(3, 3, 2, "falls R0shot:2"),
             ],
             vec![
-                unit(10, 2, 4, "slain R0shield:2"),
-                unit(11, 2, 4, "strike R0plague"),
-                unit(12, 1, 2, "falls D0revive"),
+                unit(10, 1, 6, "strike R0swap"),
+                unit(11, 2, 4, "slain R0shield:2"),
+                unit(12, 1, 4, "hurt U0thorn"),
             ],
         ],
-    });
+        |a| {
+            strike(a);
+            let r = &a.report;
+            let sacrifice = events(r)
+                .find(|e| r.details[&e.id].kind == Kind::Sacrifice)
+                .unwrap();
+            assert_eq!((sacrifice.source, sacrifice.target), (Id(2), Id(13)));
+            let death = events(r)
+                .find(|e| e.cause == Some(sacrifice.id) && r.details[&e.id].kind == Kind::Death)
+                .unwrap();
+            assert_eq!(r.details[&death.id].actor, Some(Id(2)));
+            for (owner, kind) in [(Id(3), Kind::Hit), (Id(11), Kind::Grant)] {
+                let trigger = events(r)
+                    .find(|e| e.cause == Some(death.id) && e.source == owner)
+                    .unwrap();
+                let effect = events(r)
+                    .find(|e| e.cause == Some(trigger.id) && r.details[&e.id].kind == kind)
+                    .unwrap();
+                assert_eq!(effect.target, Id(2));
+                if kind == Kind::Hit {
+                    assert_eq!(effect.hp_delta, -2);
+                } else {
+                    assert!(
+                        a.field
+                            .marks
+                            .iter()
+                            .any(|m| r.details[&effect.id].granted.contains(&m.view.id)
+                                && m.view.charges == 2)
+                    );
+                }
+            }
+        },
+    );
+}
+
+#[test]
+fn actual_attacker_betray_turns_passers_missile_against_physician() {
+    both(
+        [
+            vec![unit(1, 2, 3, "hurt U0heal"), unit(2, 2, 4, "hurt R0shot")],
+            vec![unit(10, 1, 5, "strike R0betray")],
+        ],
+        |a| {
+            strike(a);
+            let r = &a.report;
+            let forced = events(r)
+                .find(|e| e.target == Id(2) && r.details[&e.id].kind == Kind::Hit)
+                .unwrap();
+            assert_eq!(
+                (forced.source, r.details[&forced.id].actor),
+                (Id(10), Some(Id(1)))
+            );
+            let reply = events(r)
+                .find(|e| e.cause == Some(forced.id) && e.source == Id(2))
+                .unwrap();
+            let missile = events(r)
+                .find(|e| e.cause == Some(reply.id) && r.details[&e.id].kind == Kind::Hit)
+                .unwrap();
+            assert_eq!(
+                (missile.source, missile.target, missile.hp_delta),
+                (Id(2), Id(1), -1)
+            );
+        },
+    );
 }
