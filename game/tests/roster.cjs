@@ -81,6 +81,17 @@ async function check(browser,width){
     }
     const outliers=page.locator('#numbers table').filter({hasText:'Vs response'});
     assert.equal(await outliers.locator('tbody tr').count(),13);
+    let unfinished=0;
+    for(const text of await outliers.locator('td:nth-child(6)').allInnerTexts()){
+      if(/^\d+ unfinished$/.test(text)){
+        unfinished+=parseInt(text,10);
+        continue;
+      }
+      const [,wins,total,pct]=text.match(/^(\d+) \/ (\d+)\s+([0-9.]+)%$/);
+      assert.ok(+wins<=+total && +total>0);
+      assert.equal(pct,(100*wins/total).toFixed(2));
+    }
+    assert.ok((await read('numbers')).includes('additional fights between fusions · '+unfinished+' unfinished'));
     const bone=page.locator('#numbers table').filter({hasText:'By turn 2'});
     assert.equal(await bone.locator('tbody tr').count(),5);
     for(const row of await bone.locator('tbody tr').all()){

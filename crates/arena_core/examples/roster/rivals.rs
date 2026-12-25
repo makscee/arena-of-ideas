@@ -67,7 +67,7 @@ fn count(focus: Build) -> Value {
         "{} + {}: {majority}/{layouts}, {limits} unfinished",
         focus.triple, focus.single
     );
-    json!({"pair":[focus.triple,focus.single],"layouts":layouts,"majority":majority,"limits":limits})
+    json!({"pair":[focus.triple,focus.single],"layouts":layouts,"majority":(limits==0).then_some(majority),"limits":limits})
 }
 
 pub(crate) fn run() {
@@ -84,6 +84,23 @@ pub(crate) fn run() {
             }
         });
     }
+    // Emit diagnostic rows even on failure. Never publish a partial win count.
+    println!("[");
+    for (i, row) in rows.iter().enumerate() {
+        let comma = if i + 1 == rows.len() { "" } else { "," };
+        println!("  {row}{comma}");
+    }
+    println!("]");
     assert!(rows.iter().all(|r| r["limits"] == 0));
-    println!("{}", serde_json::to_string_pretty(&rows).unwrap());
+}
+
+// Keep the multi-million-fight sweep off the interactive launch path.
+pub(crate) fn snapshot() -> Vec<Value> {
+    let rows: Vec<Value> = serde_json::from_str(include_str!("rivals.json")).unwrap();
+    assert_eq!(rows.len(), cases().len());
+    for (row, (focus, _)) in rows.iter().zip(cases()) {
+        assert_eq!(row["pair"], json!([focus.triple, focus.single]));
+        assert_eq!(row["majority"].is_null(), row["limits"] != 0);
+    }
+    rows
 }

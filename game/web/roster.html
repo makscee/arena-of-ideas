@@ -246,6 +246,9 @@ function availability(r,i){
  return r.at_unlock[i]+' / '+r.counts[i]+'<br><small>Reached '+r.reached[i].join(' · ')+'</small>'+(first?'<br><small>F'+first[0]+' · seed '+first[1]+'</small>':'');
 }
 const pairName=r=>`<div class="pair">${r.triple} ×3 + ${r.single}</div>`;
+function majority(r){
+ return r.limits?r.limits+' unfinished':r.majority+' / '+r.layouts+'<br><small>'+ (100*r.majority/r.layouts).toFixed(2)+'%</small>';
+}
 const outcomes=s=>[s.wins,s.fights-s.wins-s.draws,s.draws].join('/');
 function render(){
  const floor=data.tiers[tier-1], t=floor[slot];
@@ -264,6 +267,8 @@ function render(){
  const byHP=peakMode==='hp';
  const metric=byHP?'peak_hp':'peak';
  const peaks=Object.entries(byHP?t.impacts:t.units).filter(([,s])=>s[metric]).sort((a,b)=>b[1][metric]-a[1][metric]).slice(0,4);
+ const rivalLimits=data.rivals.reduce((n,r)=>n+r.limits,0);
+ const rivalFights=data.rivals.reduce((n,r)=>n+12*r.layouts,0);
  const missing=Object.keys(t.treant).flatMap(a=>Object.keys(t.treant).filter(b=>a!==b&&!t.witnesses[a+'>'+b]).map(b=>label(a)+' without '+label(b)));
  $('numbers').innerHTML=`<div class="panel stack">
  <h2>Floor ${floor.floor} · ${Object.keys(t.units).length} unlocked</h2>
@@ -299,8 +304,10 @@ function render(){
  ${table(['First','Second','Blocked body'],data.fusions.blocked)}</details></div>
  <div class="panel stack"><h3>Fusion outliers · 10g each</h3>
  <p>These ${data.outliers.length} builds stood out in earlier trials. Each row shows the first team’s wins, losses and draws in 128 fights using the unlock pool. You start with 4g. A 10g build needs at least floor 2. Keep the same two allies. Try random unfused enemies, a front Passer triple with Digger, then the named response. A repeated trigger means two branches.</p>
- ${table(['Focus','Random','Burst','Response','Vs response'],data.outliers.map(r=>[`F${r.floor} pool<br>${recipe(r.focus)}`,outcomes(r.totals[0]),outcomes(r.totals[1]),recipe(r.response),outcomes(r.totals[2])]))}
+ <p class="${rivalLimits?'danger':''}">${rivalFights.toLocaleString('en-US')} additional fights between fusions · ${rivalLimits} unfinished. Scroll right for the share of winning replies.</p>
+ ${table(['Focus','Random','Burst','Response','Vs response','Majority replies'],data.outliers.map((r,i)=>[`F${r.floor} pool<br>${recipe(r.focus)}`,outcomes(r.totals[0]),outcomes(r.totals[1]),recipe(r.response),outcomes(r.totals[2]),majority(data.rivals[i])]))}
  <small>Each response also costs 10g. Its partners come from the same shuffle, skipping its donors. The sample shows one answer to each layout. Back-row Shield can beat the burst that defeats a front-row healer.</small>
+ <small>Majority replies counts how many distinct 10g layouts beat the focus in at least 7 of 12 fights on seeds 9000–9011. Count front and back separately. This short sample estimates how rare a counter is among layouts. Shop access is measured below. Any unfinished fight hides the estimate for that row.</small>
  <h3>Bone Cannon ×3 · early wins</h3>
  <p>Each row gives wins out of 128 against unfused teams. By turn 2 counts early 3v3 wins. Host alone keeps the same 3v3 allies and slot, replacing the fusion with the printed host. Compare the equal-cost responses above.</p>
  ${table(['Triple + donor','3v3 wins','By turn 2','5v5 wins','Host alone'],data.outliers.filter(r=>['Ritualist','Pit'].includes(r.focus.triple)).map(r=>[pairName(r.focus),r.totals[0].wins,r.quick,r.five,r.host_wins]))}

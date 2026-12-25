@@ -450,7 +450,7 @@ fn main() {
     println!(
         "{}",
         json!({"sheet":sheet,"tiers":tiers,"shops":shops(true),"open":shops(false),
-    "access":outliers::access(),"orders":redirector_order(),"outliers":outliers::compare(), "sustain":sustain::compare(), "virus":virus::compare(), "contrasts":contrasts::contrasts(),"fusions":pair_audit(),"n":N,"seed":SEED})
+    "rivals":outliers::rivals::snapshot(),"access":outliers::access(),"orders":redirector_order(),"outliers":outliers::compare(), "sustain":sustain::compare(), "virus":virus::compare(), "contrasts":contrasts::contrasts(),"fusions":pair_audit(),"n":N,"seed":SEED})
     );
 }
 
