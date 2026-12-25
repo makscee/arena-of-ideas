@@ -1286,12 +1286,13 @@ except that Recovery belongs outside Vampires.
 | Bloodletting | An enemy loses HP outside a strike. |
 | Recovery | An ally regains HP. |
 
-**Displaced proposal from Maks.** Follow the previous occupant of the
-destination slot. With A, B, C from the front, swapping A and B pairs B
-with A and A with B. C stays put. If A dies instead and the gap closes,
-B moves into A’s slot and C into B’s. Both moved. B’s partner is dead A.
-C’s partner is living B. Which edge carries a dead partner, how to handle
-several moves in a wave and what happens after a gap closes remain open.
+**Displaced** ([games#170](https://github.com/makscee/games/issues/170)).
+Maks dropped the dead previous occupant branch because it was too hard
+to predict. In the movement example, A, B and C stand in order from the
+front. Swapping A and B pairs B with A and A with B. C stays put.
+If A dies instead and the gap closes, B and C both move. B has no living
+previous occupant to target. C can still target B. Multiple moves in one
+wave and the timing of reactions to closing gaps remain open.
 
 **Shatter example.** Shield 2 absorbs two separate hits for 1. Its own
 absorption branches react twice. Shatter observes only the second hit.
@@ -1304,8 +1305,56 @@ execution. The former needs too much setup and the latter is hard to read.
 Avoid pure stat changes such as Strength in this library. Rob remains
 uncertain because its value depends on the opponent bringing a status to steal.
 
-**Open experiments.** Test doubling the next damage taken and blocking
-one entire hit. Consider whether a second application should have any effect
-while one is active and which application’s branches survive. A full block
-would change the Shield rule above. Keep the existing point-based Shield
-for now. No change to live combat, the roster or fusion follows from this list.
+### Shared triggers and status charges · 2026-12-25
+
+**Maks’s direction for the study** ([games#170](https://github.com/makscee/games/issues/170)).
+Keep all twelve triggers. Ordinary triggers such as After Strike are
+available across Houses so units in one House can play differently.
+Which triggers are exclusive remains open. Global availability has no
+effect on who fires. After Strike still requires the striker to survive.
+
+| Group | Triggers |
+|---|---|
+| Combat | After Strike, Hurt, Ally Hurt |
+| Death | Death, Ally Death, Enemy Death |
+| Summons | Ally Summoned, Enemy Summoned |
+| Other events | Displaced, Shatter, Bloodletting, Recovery |
+
+**Keep charges in the study.** What a charge buys depends on the status.
+
+- **Shield** keeps point absorption for now. Each point stops one damage.
+  Keep the absorption branches and Shatter timing above.
+- **Expose** doubles damage for one hit per charge from each applying
+  unit. Repeated applications by one unit extend duration. Different
+  units multiply their effects on the same hit.
+- **Curse** damages the bearer on its next ability activation. Stack
+  damage. The exact scaling and interaction with Silence remain open.
+- **Silence** prevents the next ability activation. How to count an
+  activation in a branching graph remains open.
+
+**Expose example.** On an unshielded target, A applies two charges and B
+applies one. Three successive hits for 2 deal 8, 4 and 2. Both sources
+spend a charge on the first hit. Only A remains for the second. Three
+charges from A alone would deal 4, 4 and 4. Handling simultaneous hits,
+the order with Shield and attribution after a change of carrier remain open.
+
+Drop Dodge because moving a unit to avoid a hit is too complex. Drop the
+proposed damage-reflecting Mirror status because it is too strong.
+
+**Roster constraint for the study.** No unfused unit should start with
+After Strike ↑ Shield. Repeated self-protection risks making Shield a
+requirement for viable teams. The current Ability Chains build still has
+Keeper with this combination. Its replacement and whether to constrain
+fusion are open.
+
+**Fusion check in the current build.** Keep Planter’s 2/4 body and
+After Strike on self. Order Shield before Summon. Three Apostates and
+one Planter cost 10 gold before rerolls. Against Zombie_Bat followed by
+Wizard (seed 42), Planter survives the first strike at 1 HP. Shield 3
+absorbs the second hit for 3 and Planter renews it. Tripling Planter
+instead leaves Shield 1 and Planter dies on that second strike. This
+checks access to self-protection in the linear build. The constellation
+layout spends Shield’s ↓ on the incoming edge from the unit, so this
+example does not establish the same follow-up summon in the study.
+
+No change to the live roster, fusion or combat follows from this study.
