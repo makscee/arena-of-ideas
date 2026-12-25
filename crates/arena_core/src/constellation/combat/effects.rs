@@ -233,10 +233,14 @@ impl Arena {
             charges: root.amount,
             remaining,
         };
-        let tick = (!skeleton && root.key == "plague").then(|| l.through(&view));
+        let delayed = match root.key.as_str() {
+            "plague" if !skeleton => Some(Delayed::Plague(l.through(&view))),
+            "feast" => Some(Delayed::Feast(l.through(&view))),
+            _ => None,
+        };
         self.next_status = id.0;
         self.field.marks.push(Mark {
-            tick,
+            delayed,
             view,
             turn: self.turn,
             skeleton,
@@ -295,8 +299,11 @@ impl Arena {
             .iter()
             .filter(|m| m.turn < self.turn)
             .filter_map(|m| {
+                let Delayed::Plague(tick) = m.delayed.as_ref()? else {
+                    return None;
+                };
                 Some(Work {
-                    link: m.tick.clone()?,
+                    link: tick.clone(),
                     target: m.view.bearer,
                     action: Action::Hit(Kind::Plague, None, m.view.charges),
                 })

@@ -100,11 +100,17 @@ struct Body {
 }
 
 #[derive(Clone)]
+enum Delayed {
+    Plague(Link),
+    Feast(Link),
+}
+
+#[derive(Clone)]
 struct Mark {
     view: Status,
     turn: u16,
-    // A tick continues its grant across turns, including that grant's reaction path.
-    tick: Option<Link>,
+    // Ticks and thefts can continue a grant from an earlier turn.
+    delayed: Option<Delayed>,
     // A Plague application carried by a Skeleton only retains strike/death.
     skeleton: bool,
 }
