@@ -149,6 +149,7 @@ function preset(i){
  const [hero,allies,enemy,front,equal,fused,seed=177]=scenarios[i];
  load({hero,allies,enemy,front,equal,fused,seed},i);
 }
+const effectText=(key,amount)=>label(key)+(key==='feast'?' up to '+amount+' HP':' '+amount);
 const signed=n=>n>0?'+'+n:String(n);
 function show(index){
  beat=index;
@@ -170,7 +171,7 @@ function show(index){
  formations.forEach((line,i)=>{
    $(i?'foes':'team').innerHTML=line.map(id=>{
      const u=units[id],health=hp[id]??u?.body.health;
-     const marks=(b?.statuses||[]).filter(s=>s.bearer===id).map(s=>`<small>${label(node(s.source,s.root).key)} ${s.charges} · ${names[s.source]}</small>`).join('');
+     const marks=(b?.statuses||[]).filter(s=>s.bearer===id).map(s=>`<small>${effectText(node(s.source,s.root).key,s.charges)} · ${names[s.source]}</small>`).join('');
      const changes=(b?.waves.flat()||[]).filter(e=>e.target===id&&e.hp_delta).map(e=>signed(e.hp_delta)).join(' ');
      return `<div class="unit ${id===1?'focus':''}"><strong>${u?.body.power??1}/${health}</strong>${names[id]}<small>${u?label(u.graph.nodes[0].key):'Summon'} <b>${changes}</b></small>${marks}</div>`;
    }).join('')||'<small>Empty</small>';
@@ -185,9 +186,9 @@ function show(index){
    const d=details[e.id],part=node(e.source,e.node);
    if(d.kind==='Death')return `<div><em>${names[e.target]}</em> died${d.actor?' · killed by '+names[d.actor]:''}</div>`;
    if(d.kind==='Displaced')return `<div><em>${names[e.target]}</em> changed slots</div>`;
-   const actual=d.kind==='Steal'&&e.hp_delta===0?' · 0 HP transferred':e.hp_delta<0&&d.hp_lost!==-e.hp_delta?' · '+d.hp_lost+' HP removed':'';
+   const actual=d.kind==='Steal'&&e.hp_delta<=0?' · '+d.hp_lost+' HP transferred':e.hp_delta<0&&d.hp_lost!==-e.hp_delta?' · '+d.hp_lost+' HP removed':'';
    const from=d.actor&&d.actor!==e.source?' via '+names[d.actor]:'';
-   const spent=(e.consumed||[]).map(c=>` · spent ${c.charges} #${c.status}${c.absorbed?' · blocked '+c.absorbed:''}`).join('');
+   const spent=(e.consumed||[]).map(c=>d.kind==='Steal'?` · mark #${c.status} spent (max ${c.charges} HP)`:` · spent ${c.charges} #${c.status}${c.absorbed?' · blocked '+c.absorbed:''}`).join('');
    return `<div><em>${names[e.source]}</em> ${part?label(part.key)+' · ':''}${d.kind}${from} → ${names[e.target]} <b>${e.hp_delta?signed(e.hp_delta):''}</b>${actual}${spent}</div>`;
  }).join(''):'Step through the first clash. A wound must cost HP. Hurt requires survival. Ally Hurt can answer a lethal wound to a teammate.';
  const gains=new Map();
@@ -220,7 +221,7 @@ function run(){
  if(fight.error){$('about').textContent=fight.error==='LimitExceeded'?'Combat reached its limit. No result. Change the lineup.':fight.error;return;}
  const u=fight.lines[0].find(u=>u.graph.owner===1);
  $('read').textContent=fight.description;
- const recipe=u.graph.nodes.map((n,i)=>i?arrow[n.parent[1]]+' '+label(n.key)+' '+n.amount:label(n.key)).join(' ');
+ const recipe=u.graph.nodes.map((n,i)=>i?arrow[n.parent[1]]+' '+effectText(n.key,n.amount):label(n.key)).join(' ');
  $('about').innerHTML=`<h2>${hero} · ${recipe}</h2><small>${request.equal?'Controlled 2/4 body':'Printed body'}${request.fused?' · '+(missile?'Digger ×3':'Caster ×3')+' · 10g before rerolls':''} · Seed ${request.seed}</small>`;
  $('progress').max=fight.report.replay.beats.length;show(0);
 }
@@ -237,7 +238,7 @@ function shops(rows){
 }
 function recipe(r){
  const [root,a,b]=r.nodes;
- const edge=n=>arrow[n.parent[1]]+' '+label(n.key)+' '+n.amount;
+ const edge=n=>arrow[n.parent[1]]+' '+effectText(n.key,n.amount);
  const split=b.parent[0]===root.id?' · '+label(root.key):'';
  return `<div class="recipe"><b>${r.triple} ×3 + ${r.single}</b><br>${r.front?'Front':'Back'} · ${r.host}<br>${label(root.key)} ${edge(a)}${split} ${edge(b)}</div>`;
 }
@@ -259,7 +260,7 @@ function render(){
    const changes=[original!==house&&'House',effectChanges.has(e.hero)&&'effect',triggerChanges.has(e.hero)&&'trigger'].filter(Boolean);
    return `<article><div class="row"><span class="tag">${house}</span><small>${changes.length?'<span class="danger">Review '+changes.join(' · ')+'</span>':'Role kept'}</small></div>
     <div class="row"><h2>${e.hero} · ${e.power}/${e.health}</h2><button data-hero="${e.hero}">Try</button></div>
-    <div><em>${label(e.trigger)} ${arrow[e.direction]} ${label(e.ability)} ${e.strength}</em> · ${target}</div>
+    <div><em>${label(e.trigger)} ${arrow[e.direction]} ${effectText(e.ability,e.strength)}</em> · ${target}</div>
     <p>${text}</p><p><b>2024 · ${original}</b> ${n[0]}. ${n[1]}</p>
     <p><b>Job</b> ${n[2]}. <b>Fuse</b> ${n[3]}.</p>
     <p><b>Counter</b> ${n[4]}. <b>Tier ${tier}</b> · ${n[5]}.</p></article>`;

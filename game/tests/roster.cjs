@@ -51,9 +51,23 @@ async function check(browser,width){
       const tag=await page.locator('article').filter({has:page.locator('[data-hero="'+h+'"]')}).locator('small').first().innerText();
       assert.equal(tag==='Role kept',['Caster','Deceptor','Virus'].includes(h),h);
     }
-    for(const h of width===960?names:names.slice(0,1)){
+    for(const h of width===960?names:names.filter((h,i)=>!i||h==='Bat'||h==='Gnat')){
       await press('[data-hero="'+h+'"]');
-      await press('#end');
+      if(h==='Bat'||h==='Gnat'){
+        assert.match(await read('about'),/Feast up to 2 HP/);
+        const amount=h==='Bat'?2:1;
+        const transfer=new RegExp(amount+String.raw` HP transferred · mark #\d+ spent \(max 2 HP\)`);
+        while(await page.locator('#step').isEnabled()){
+          await press('#step');
+          if(transfer.test(await read('events')))break;
+        }
+        assert.match(await read('events'),transfer);
+        if(h==='Gnat'){
+          await page.locator('#events').evaluate(e=>e.scrollIntoView({block:'center'}));
+          await shot('partial-feast');
+        }
+      }
+      if(await page.locator('#end').isEnabled())await press('#end');
       assert.match(await read('score'),new RegExp(h+' · [1-9].*first payoff [1-9]'));
       if(h==='Bat'||h==='Gnat')assert.match(await read('score'),/Feast gave .* \+[1-9]\d* HP .*· [1-9]\d* HP removed/);
       await press('[data-tab="sheet"]');
