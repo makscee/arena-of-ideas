@@ -630,3 +630,48 @@ fn reader_limits_feast_to_hp_left_after_strikes() {
     assert!(text.contains("up to 2 HP left after strikes"));
     assert!(text.contains("when HP is stolen"));
 }
+
+#[test]
+fn describe_scaled_swap() {
+    let mut g = graph("strike R0swap");
+    for amount in 1..=3 {
+        g.nodes[1].amount = amount;
+        assert!(describe(&g).unwrap().ends_with(&format!(
+            "→ Swap · move the opponent just struck one slot per swap, up to {amount} in total, stopping at the edge"
+        )));
+    }
+}
+
+#[test]
+fn describe_scaled_betray() {
+    let mut g = graph("strike R0betray");
+    for amount in 1..=3 {
+        g.nodes[1].amount = amount;
+        assert!(describe(&g).unwrap().ends_with(&format!(
+            "→ Betray · force the opponent just struck to hit each adjacent ally once for {amount}× the forced attacker’s power"
+        )));
+    }
+}
+
+#[test]
+fn describe_scaled_remaining_branches() {
+    let mut g = graph("wound R0shield R1swap D1betray");
+    let shield = Status {
+        id: crate::constellation::StatusId(11),
+        source: g.owner,
+        bearer: SourceId(2),
+        root: NodeId(1),
+        charges: 1,
+        remaining: vec![NodeId(2), NodeId(3)],
+    };
+    for distance in 1..=3 {
+        let multiplier = 4 - distance;
+        g.nodes[2].amount = distance;
+        g.nodes[3].amount = multiplier;
+        let text = describe_status(&g, &shield).unwrap();
+        assert_eq!(text, format!("Shield 1
+  on each absorption
+    → Swap · move the attacker one slot per swap, up to {distance} in total, stopping at the edge
+    ↓ Betray · force the shield bearer to hit each adjacent ally once for {multiplier}× the forced attacker’s power"));
+    }
+}
