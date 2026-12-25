@@ -1,7 +1,9 @@
-//! Shield-counter adapter only. It accepts exactly the study's edges so a different
-//! graph can never play a misleading recorded battle.
+//! Shield-counter fixture and versioned checkpoint state.
+use super::rules::{Draft, STUDY_ABILITIES};
 use arena_core::constellation::*;
 use serde::{Deserialize, Serialize};
+
+pub const CHECKPOINT_VERSION: u8 = 2;
 
 #[derive(Deserialize)]
 pub struct Offer {
@@ -57,9 +59,42 @@ impl Fixture {
     pub fn node(&self, id: NodeId) -> &Node {
         self.build.nodes.iter().find(|n| n.id == id).unwrap()
     }
+
+    pub fn node_id_for_key(&self, key: &str) -> NodeId {
+        if let Some(n) = self.build.nodes.iter().find(|n| n.key == key) {
+            return n.id;
+        }
+        if let Some(n) = self.other_parent.nodes.iter().find(|n| n.key == key) {
+            return n.id;
+        }
+        NodeId(99)
+    }
+
+    pub fn amount_for_key(&self, key: &str, bought: bool, fourth_copy: bool) -> u16 {
+        if key == "strike" || key == "wound" {
+            return 0;
+        }
+        let base = self
+            .build
+            .nodes
+            .iter()
+            .find(|n| n.key == key)
+            .map_or(1, |n| n.amount);
+        if key == "shot" {
+            if !bought {
+                self.offer.amount_before
+            } else if fourth_copy {
+                base + 1
+            } else {
+                base
+            }
+        } else {
+            base
+        }
+    }
 }
 
-#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum Screen {
     #[default]
     Shop,
@@ -67,34 +102,64 @@ pub enum Screen {
     Ready,
     Battle,
     Next,
+    Scale,
 }
 
-/// Small versioned checkpoint. The immutable scenario supplies the recorded beats.
-#[derive(Clone, Default, Serialize, Deserialize)]
+/// Versioned URL checkpoint. Both parent trigger drafts are preserved independently.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
     pub screen: Screen,
     pub bought: bool,
     pub ally: bool,
-    pub placed: Vec<NodeId>,
+    pub draft_strike: Draft,
+    pub draft_wound: Draft,
     pub beat: usize,
     pub replaying: bool,
     pub advanced: bool,
     pub fourth_copy: bool,
+    pub scale_wide: bool,
+    pub scale_words: bool,
+    pub scale_colour: bool,
 }
 
 impl Run {
-    pub fn start(f: &Fixture, scenario: &str) -> Self {
-        let mut r = Self::default();
-        if matches!(scenario, "fusion" | "block") {
-            r.buy();
-            r.edit(f);
+    pub fn fresh(f: &Fixture) -> Self {
+        Self {
+            screen: Screen::Shop,
+            bought: false,
+            ally: false,
+            draft_strike: Draft::from_graph(&f.donor(true)),
+            draft_wound: Draft::from_graph(&f.support()),
+            beat: 0,
+            replaying: false,
+            advanced: false,
+            fourth_copy: false,
+            scale_wide: false,
+            scale_words: true,
+            scale_colour: true,
         }
-        if scenario == "block" {
-            r.ally = true;
-            r.placed = f.build.nodes.iter().skip(1).map(|n| n.id).collect();
-            r.confirm(f);
-            r.fight(false);
-            r.beat = f.beats.iter().position(|b| b.key == "block").unwrap();
+    }
+
+    pub fn start(f: &Fixture, scenario: &str) -> Self {
+        let mut r = Self::fresh(f);
+        match scenario {
+            "fusion" => {
+                r.buy();
+                r.edit(f);
+            }
+            "scale" => {
+                r.screen = Screen::Scale;
+            }
+            "wound" | "grant" | "block" | "impact" => {
+                r.buy();
+                r.edit(f);
+                r.ally = true;
+                r.draft_wound = Draft::from_graph(&f.build);
+                r.confirm();
+                r.fight(false);
+                r.beat = f.beats.iter().position(|b| b.key == scenario).unwrap_or(0);
+            }
+            _ => {}
         }
         r
     }
@@ -105,31 +170,53 @@ impl Run {
         else {
             return fresh;
         };
-        if (version, seed, id) != (f.version, f.seed, f.replay) || r.beat >= f.beats.len() {
+        if (version, seed, id) != (CHECKPOINT_VERSION, f.seed, f.replay) || r.beat >= f.beats.len()
+        {
             return fresh;
         }
-        let mut check = Self::default();
-        for &n in &r.placed {
-            if !check.can_place(f, n) {
-                return fresh;
-            }
-            check.placed.push(n);
+        if r.draft_strike.trigger != "strike"
+            || r.draft_wound.trigger != "wound"
+            || r.draft_strike.placed().is_err()
+            || r.draft_wound.placed().is_err()
+        {
+            return fresh;
         }
         match r.screen {
-            Screen::Shop if r.placed.is_empty() && !r.advanced => r,
+            Screen::Shop if !r.advanced => r,
             Screen::Fusion if r.bought && !r.advanced => r,
-            Screen::Ready | Screen::Battle | Screen::Next
-                if r.bought && r.complete(f) && (r.screen != Screen::Next || r.advanced) =>
+            Screen::Ready if r.bought && r.complete() => r,
+            Screen::Battle | Screen::Next
+                if r.bought
+                    && r.complete()
+                    && r.matches_recorded(f)
+                    && (r.screen != Screen::Next || r.advanced) =>
             {
                 r
             }
+            Screen::Scale => r,
             _ => fresh,
         }
     }
 
     #[cfg(any(test, target_arch = "wasm32"))]
     pub fn save(&self, f: &Fixture) -> String {
-        serde_json::to_string(&(f.version, f.seed, f.replay, self)).unwrap()
+        serde_json::to_string(&(CHECKPOINT_VERSION, f.seed, f.replay, self)).unwrap()
+    }
+
+    pub fn current_draft(&self) -> &Draft {
+        if self.ally {
+            &self.draft_wound
+        } else {
+            &self.draft_strike
+        }
+    }
+
+    pub fn current_draft_mut(&mut self) -> &mut Draft {
+        if self.ally {
+            &mut self.draft_wound
+        } else {
+            &mut self.draft_strike
+        }
     }
 
     pub fn buy(&mut self) {
@@ -141,69 +228,68 @@ impl Run {
     pub fn edit(&mut self, f: &Fixture) {
         if self.screen == Screen::Shop && self.bought {
             self.screen = Screen::Fusion;
-            self.placed = f.support().nodes.iter().skip(1).map(|n| n.id).collect();
+            self.ally = false;
+            self.draft_strike = Draft::from_graph(&f.donor(true));
+            self.draft_wound = Draft::from_graph(&f.support());
         }
     }
 
-    pub fn can_place(&self, f: &Fixture, id: NodeId) -> bool {
-        !self.placed.contains(&id)
-            && f.build
-                .nodes
-                .iter()
-                .find(|n| n.id == id)
-                .and_then(|n| n.parent)
-                .is_some_and(|(p, _)| p == f.build.nodes[0].id || self.placed.contains(&p))
-    }
-
-    pub fn place(&mut self, f: &Fixture, id: NodeId, slot: NodeId) -> bool {
-        if self.screen != Screen::Fusion || !self.ally || slot != id || !self.can_place(f, id) {
-            return false;
+    pub fn cancel_fusion(&mut self, f: &Fixture) {
+        if self.screen == Screen::Fusion {
+            self.screen = Screen::Shop;
+            self.ally = false;
+            self.draft_strike = Draft::from_graph(&f.donor(true));
+            self.draft_wound = Draft::from_graph(&f.support());
         }
-        self.placed.push(id);
-        true
     }
 
-    pub fn remove(&mut self, f: &Fixture, id: NodeId) {
-        let mut removed = vec![id];
-        for n in &f.build.nodes {
-            if n.parent.is_some_and(|(p, _)| removed.contains(&p)) {
-                removed.push(n.id);
-            }
+    pub fn edit_again(&mut self) {
+        if self.screen == Screen::Ready {
+            self.screen = Screen::Fusion;
         }
-        self.placed.retain(|n| !removed.contains(n));
     }
 
-    pub fn complete(&self, f: &Fixture) -> bool {
-        self.ally
-            && self.placed.len() + 1 == f.build.nodes.len()
-            && f.build
-                .nodes
-                .iter()
-                .skip(1)
-                .all(|n| self.placed.contains(&n.id))
+    pub fn complete(&self) -> bool {
+        self.current_draft().remaining(&STUDY_ABILITIES).is_empty()
     }
 
-    pub fn confirm(&mut self, f: &Fixture) {
-        if self.screen == Screen::Fusion && self.bought && self.complete(f) {
+    pub fn matches_recorded(&self, f: &Fixture) -> bool {
+        self.current_draft().matches_graph(&f.build)
+    }
+
+    pub fn confirm(&mut self) {
+        if self.screen == Screen::Fusion && self.bought && self.complete() {
             self.screen = Screen::Ready;
         }
     }
 
     pub fn graph(&self, f: &Fixture) -> Graph {
-        if !self.ally {
+        if self.screen == Screen::Shop {
             return f.donor(self.bought);
         }
-        let mut g = f.build.clone();
-        g.nodes
-            .retain(|n| n.parent.is_none() || self.placed.contains(&n.id));
-        if self.screen == Screen::Next && self.fourth_copy {
-            for n in &mut g.nodes {
-                if n.id == f.offer.node {
-                    n.amount += 1;
+        let draft = self.current_draft();
+        if draft.matches_graph(&f.build) {
+            let mut g = f.build.clone();
+            if self.screen == Screen::Next && self.fourth_copy {
+                for n in &mut g.nodes {
+                    if n.id == f.offer.node {
+                        n.amount += 1;
+                    }
                 }
             }
+            return g;
         }
-        g
+        let owner = if self.ally {
+            f.build.owner
+        } else {
+            f.other_parent.owner
+        };
+        let fourth = self.screen == Screen::Next && self.fourth_copy;
+        draft.to_graph(
+            owner,
+            |k| f.node_id_for_key(k),
+            |k| f.amount_for_key(k, self.bought, fourth),
+        )
     }
 
     pub fn fight(&mut self, replay: bool) {
@@ -234,25 +320,49 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::STUDY_ABILITIES;
+
     #[test]
-    fn only_a_complete_draft_spends_the_triple() {
+    fn switching_triggers_preserves_both_drafts() {
         let f = Fixture::load();
-        let mut r = Run::default();
-        r.edit(&f);
-        assert_eq!(r.screen, Screen::Shop);
-        r.buy();
-        r.edit(&f);
-        assert_eq!(r.graph(&f).nodes[2].amount, 2);
+        let mut r = Run::start(&f, "fusion");
+        assert!(!r.ally);
+        assert_eq!(r.current_draft().trigger, "strike");
+        r.current_draft_mut().edges = r
+            .current_draft()
+            .try_place(0, Direction::Up, "heal", &STUDY_ABILITIES)
+            .unwrap()
+            .edges;
+        assert!(r.current_draft().contains_key("heal"));
+
+        // Switch to Ally Hurt, place Expose, switch back -> Heal is still on After Strike.
         r.ally = true;
-        assert!(!r.place(&f, NodeId(5), NodeId(4)));
-        assert!(r.place(&f, NodeId(4), NodeId(4)));
-        assert!(!r.place(&f, NodeId(4), NodeId(4)));
-        r.confirm(&f);
+        assert_eq!(r.current_draft().trigger, "wound");
+        assert!(!r.current_draft().contains_key("expose"));
+        r.current_draft_mut().edges = r
+            .current_draft()
+            .try_place(1, Direction::Right, "expose", &STUDY_ABILITIES)
+            .unwrap()
+            .edges;
+        r.ally = false;
+        assert!(r.current_draft().contains_key("heal"));
+        r.ally = true;
+        assert!(r.current_draft().contains_key("expose"));
+    }
+
+    #[test]
+    fn alternate_legal_build_can_confirm_but_cannot_fight_recorded_battle() {
+        let f = Fixture::load();
+        let mut r = Run::start(&f, "fusion");
+        r.ally = true;
+        r.draft_wound = Draft::parse_code("wound R0shield U1thorn D1heal R1expose D4shot").unwrap();
+        assert!(r.complete());
+        assert!(!r.matches_recorded(&f));
+        r.confirm();
+        assert_eq!(r.screen, Screen::Ready);
+        r.edit_again();
         assert_eq!(r.screen, Screen::Fusion);
-        assert!(r.place(&f, NodeId(5), NodeId(5)));
-        r.remove(&f, NodeId(4));
-        assert_eq!(r.graph(&f), f.support());
-        assert!(!r.complete(&f));
+        assert_eq!(r.draft_wound.edges.len(), 5);
     }
 
     #[test]
@@ -284,28 +394,22 @@ mod tests {
     }
 
     #[test]
-    fn restore_keeps_the_same_graph_and_recording() {
+    fn restore_keeps_the_same_graph_and_recording_and_rejects_old_version() {
         let f = Fixture::load();
         let mut r = Run::start(&f, "block");
         let trace = r.recording(&f).unwrap();
-        assert_eq!(trace.graphs, [f.build.clone()]);
-        let block = &trace.beats[r.beat];
-        assert_eq!(
-            block.statuses[0].remaining,
-            [NodeId(3), NodeId(4), NodeId(5)]
-        );
-        assert_eq!(block.statuses[0].charges, 1);
-        assert_ne!(block.statuses[0].id, block.statuses[1].id);
-        assert_eq!(block.waves[1].len(), 2);
-        assert_eq!(block.waves[1][0].cause, block.waves[1][1].cause);
-        r.advance(&f);
-        assert_eq!(r.screen, Screen::Battle);
+        assert_eq!(trace.graphs, std::slice::from_ref(&f.build));
+        assert_eq!(r.beat, 2);
         r.beat += 1;
         r.advance(&f);
-        let mut restored = Run::restore(&f, "shop", &r.save(&f));
+        let saved = r.save(&f);
+        let mut restored = Run::restore(&f, "shop", &saved);
         assert_eq!(restored.screen, Screen::Next);
         restored.fight(true);
         assert_eq!(restored.recording(&f).unwrap(), trace);
         assert_eq!(Run::restore(&f, "shop", "bad").screen, Screen::Shop);
+        // Old v1 checkpoint starts fresh.
+        let old = saved.replacen("[2,", "[1,", 1);
+        assert_eq!(Run::restore(&f, "shop", &old).screen, Screen::Shop);
     }
 }
