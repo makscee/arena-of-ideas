@@ -1358,3 +1358,17 @@ layout spends Shield’s ↓ on the incoming edge from the unit, so this
 example does not establish the same follow-up summon in the study.
 
 No change to the live roster, fusion or combat follows from this study.
+
+### House abilities · 2026-12-25
+
+**Maks’s decisions for the constellation study** ([games#171](https://github.com/makscee/games/issues/171)).
+Each House has at most two abilities. A House can have just one.
+Shared triggers still let units from the same House play differently.
+Expose belongs to Assassins. Heal goes to a separate support House.
+Which support House gets Heal and the remaining assignments are open.
+
+**Open timing example.** A unit receives Silence with Missile attached.
+Later it tries to cast Heal. Silence stops Heal. If Missile follows
+application, it hits the unit when Silence lands. If it follows spending
+a charge, it hits the unit when Heal is stopped. In the second version,
+a unit that never tries to cast never takes the Missile.
