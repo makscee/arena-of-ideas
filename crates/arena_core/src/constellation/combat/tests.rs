@@ -1756,8 +1756,9 @@ fn fatigue_seed_177_guardian_planter_victim() {
 #[test]
 fn fatigue_seed_177_guardian_planter_without_revive() {
     let r = complete_and_reload(guardian_vs_deceptor("slain U0shield:4 D0summon"));
-    assert_eq!(r.winner, None);
-    assert_eq!(r.frames.last().unwrap().turn, 27);
+    // Previously a turn 27 draw. The replacement now takes turn 21 fatigue.
+    assert_eq!(r.winner, Some(0));
+    assert_eq!(r.frames.last().unwrap().turn, 21);
 }
 
 // The helpers and rival positions come from the equal-cost fusion sweep.
@@ -1835,6 +1836,105 @@ fn recovery_keeps_independent_heals_and_ignores_full_hp() {
                 .collect();
             assert_eq!(causes.len(), 2);
             assert_eq!(sources, [(Id(2), causes[0]), (Id(3), causes[1])]);
+        },
+    );
+}
+
+#[test]
+fn recovery_shares_only_the_initial_gap_in_queue_order() {
+    for hit_first in [true, false] {
+        for (hp, max, heals, end) in [
+            (1, 2, vec![(Id(2), 1)], 1),
+            (2, 2, vec![], 1),
+            (1, 4, vec![(Id(2), 1), (Id(3), 2)], 3),
+        ] {
+            let attacker = if hit_first { 5 } else { 7 };
+            both(
+                [
+                    vec![
+                        unit(1, 1, max, "falls"),
+                        unit(2, 1, 4, "falls U0heal"),
+                        unit(3, 1, 4, "falls U0heal:3"),
+                        unit(4, 1, 4, "recovery R0shield"),
+                    ],
+                    vec![
+                        unit(5, 1, 4, "falls"),
+                        unit(6, 1, 4, "falls"),
+                        unit(7, 1, 4, "falls"),
+                    ],
+                ],
+                |a| {
+                    a.field.bodies.get_mut(&Id(1)).unwrap().hp = hp;
+
+                    a.drain(
+                        "reaction",
+                        vec![cast(3, 1, 1), hit(attacker, 1, 1), cast(2, 1, 1)],
+                    )
+                    .unwrap();
+                    assert_eq!(a.field.bodies[&Id(1)].hp, end);
+                    let r = &a.report;
+                    let actual: Vec<_> = events(r)
+                        .filter(|e| r.details[&e.id].kind == Kind::Heal)
+                        .map(|e| (e.source, e.hp_delta))
+                        .collect();
+                    assert_eq!(actual, heals);
+                    assert_eq!(a.field.marks.len(), heals.len());
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn fatigue_keeps_independent_arrivals_on_their_own_paths() {
+    both(
+        [
+            vec![unit(1, 1, 8, "slain D0summon")],
+            vec![
+                unit(2, 1, 1, "falls"),
+                unit(3, 1, 1, "falls"),
+                unit(4, 1, 8, "wound R0summon"),
+            ],
+        ],
+        |a| {
+            a.turn = 21;
+            let hits = (1..=4)
+                .map(|id| Work {
+                    link: Link::new(Id(id)),
+                    target: Id(id),
+                    action: Action::Hit(Kind::Fatigue, None, 1),
+                })
+                .collect();
+            a.drain("fatigue", hits).unwrap();
+            let r = &a.report;
+            let by_id: BTreeMap<_, _> = events(r).map(|e| (e.id, e)).collect();
+            let waves: Vec<_> = r
+                .replay
+                .beats
+                .iter()
+                .filter(|b| b.key == "fatigue")
+                .map(|b| {
+                    b.waves[0]
+                        .iter()
+                        .filter(|e| r.details[&e.id].kind == Kind::Fatigue)
+                        .count()
+                })
+                .collect();
+            // Two deaths each earn two summons. Each summoner can answer
+            // the other's tree once. The third generation has spent both.
+            assert_eq!(waves, [4, 4, 4]);
+            let mut seen = BTreeSet::new();
+            for e in events(r).filter(|e| r.details[&e.id].kind == Kind::Fatigue) {
+                assert!(seen.insert(e.target));
+                assert_eq!(r.details[&e.id].actor, None);
+                if e.target.0 > 4 {
+                    let arrival = by_id[&e.cause.unwrap()];
+                    assert_eq!(r.details[&arrival.id].kind, Kind::Treant);
+                    assert_eq!(arrival.target, e.target);
+                }
+            }
+            assert_eq!(a.field.bodies[&Id(1)].hp, 7);
+            assert_eq!(a.field.bodies[&Id(4)].hp, 7);
         },
     );
 }
