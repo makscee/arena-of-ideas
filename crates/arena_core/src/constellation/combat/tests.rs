@@ -2120,3 +2120,21 @@ fn feast_wound_keeps_each_grant_path_and_strike() {
         },
     );
 }
+
+#[test]
+fn identical_pit_lineups_keep_the_winner_with_fixed_ids() {
+    let line = |base| {
+        vec![
+            unit(base, 3, 1, "death D0summon:2"),
+            unit(base + 1, 3, 3, "join R0bone:2"),
+            unit(base + 2, 2, 3, "hurt U0heal"),
+            unit(base + 3, 3, 2, "falls R0shot:2"),
+            unit(base + 4, 2, 4, "hurt R0shot"),
+        ]
+    };
+    let r = complete_both(Battle {
+        seed: 1676,
+        ..battle([line(1), line(12)])
+    });
+    assert!(r.winner.is_some());
+}

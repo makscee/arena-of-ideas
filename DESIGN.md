@@ -1596,3 +1596,34 @@ first, the hit or the Heals. At 2/2 neither Heal works and it ends on 1/2.
 At 1/4, Heal 1 then Heal 3 restore 1 and 2. Both earn Recovery. This keeps
 Gardener’s Thorns and Nurse from earning two grants on seed 9000 for the
 same missing point.
+
+**Opposing reactions at equal rank** ([Maks’s ruling](https://github.com/makscee/games/issues/177#issuecomment-8075008648)).
+Keep the front-to-back order within each side. Both reactions at the same
+rank fire. Use the battle seed to order the opposing sources for that wave
+and rank. This draw leaves random targeting alone. Compare the starting
+lineups by their stats and ordered ability graphs so assigning new IDs to
+the away team cannot give it priority.
+
+Passer’s Hurt Missile and Ritualist’s After Strike sacrifice can both
+claim Ritualist’s last HP. If the Missile gets there first, Caster targets
+Passer. If the sacrifice gets there first, Caster’s target is already dead.
+Both orders are possible across seeds. The same seed preserves the outcome
+when the teams switch seats. This also applies when Planter summons while
+Trickster swaps.
+
+Exact copies have no distinguishing lineup after a recording reassigns
+IDs. They still use the seeded tie-break. In a Spore, Pit, Physician,
+Caster and Passer mirror, the two Pits can each sacrifice a Treant and
+hit the other one. The first Pit can earn both kills. Either side can
+win across seeds. With fixed fighter identities, swapping seats moves
+the winner with its team. Reloading a recording repeats the same result.
+
+**Feast paths · seed 9358** ([reaction rule](https://github.com/makscee/games/issues/142),
+[example](https://github.com/makscee/games/issues/181#issuecomment-8075133185)).
+Gnat grants Feast after Plague wounds Virus. The next strike spends that
+mark. A positive theft is a wound, but still follows the mark’s original
+path. It cannot grant the same Gnat another activation on that path.
+Other observers can respond. Keep separate paths for separate marks and
+keep the strike independent. The replay identifies both the strike and
+the mark. With Virus, Nurse and Gnat on both sides, the two lines now
+draw on turn 27.

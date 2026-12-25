@@ -649,7 +649,14 @@ fn feast_seed_9358_virus_gnat_nurse_and_variants_finish() {
     ] {
         mirrored_records(&p, seed, team, team);
     }
-    mirrored_records(&p, 9358, "VNG", "VNGR");
+    for (seed, team, opponent) in [
+        (9358, "VNG", "VNGR"),
+        (12818, "WVGMN", "WVGMR"),
+        (24566, "BPVGN", "BPVGR"),
+        (26924, "VNGCF", "VNGCR"),
+    ] {
+        mirrored_records(&p, seed, team, opponent);
+    }
 }
 
 #[test]
