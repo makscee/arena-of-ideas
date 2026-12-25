@@ -154,12 +154,17 @@ impl Arena {
                 }
             }
         }
-        for (&target, links) in &mut std::mem::take(&mut self.wave.wounds) {
+        // Preserve the order of the first landed hit on each body. Owner
+        // IDs are local to the recording, so map iteration is not an order.
+        let mut wounds: Vec<_> = std::mem::take(&mut self.wave.wounds).into_iter().collect();
+        wounds.sort_by_key(|(_, links)| links[0].cause);
+        for (target, links) in &mut wounds {
+            let target = *target;
             // A wound can depend on both a hit and the summon or return
             // that made this particular body available to hit.
             if let Some(origin) = self.body_origins.get(&target) {
                 for link in links.iter_mut() {
-                    link.path.extend(origin);
+                    link.path.extend(&origin.path);
                 }
             }
             self.observe_wounds(target, links);
@@ -176,7 +181,7 @@ impl Arena {
                 self.field.lines[side].retain(|&v| v != id);
             }
         }
-        for side in self.side_order() {
+        for side in self.sides {
             let causes = std::mem::take(&mut self.wave.movement[side]);
             self.displaced(side, &start.lines[side], &causes);
         }
@@ -273,17 +278,8 @@ impl Arena {
         }
     }
 
-    fn side_order(&self) -> [usize; 2] {
-        let [a, b] = &self.field.lines;
-        if a.first() < b.first() {
-            [0, 1]
-        } else {
-            [1, 0]
-        }
-    }
-
     pub(super) fn close_gaps(&mut self) {
-        for side in self.side_order() {
+        for side in self.sides {
             let before = self.field.lines[side].clone();
             let causes: Vec<_> = before
                 .iter()
