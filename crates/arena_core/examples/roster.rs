@@ -1,6 +1,8 @@
 //! Reproducible matchup and access report. JSON is embedded in the offline lab.
 #[path = "roster/contrasts.rs"]
 mod contrasts;
+#[path = "roster/sweep.rs"]
+mod sweep;
 #[path = "roster/virus.rs"]
 mod virus;
 use arena_core::{
@@ -125,6 +127,11 @@ fn matchups(tier: u8, front: bool) -> Value {
 
 // Search all two-ability layouts, including reversed ability order and both parents.
 fn fusion(a: &Unit, b: &Unit) -> Option<Unit> {
+    visit_fusions(a, b, |_| true)
+}
+
+// Stop at the first accepted layout or enumerate all for the stress probe.
+fn visit_fusions(a: &Unit, b: &Unit, mut accept: impl FnMut(&Unit) -> bool) -> Option<Unit> {
     let mut base = Fusion::new(a, b).ok()?;
     for _ in 0..2 {
         base.clear();
@@ -139,7 +146,10 @@ fn fusion(a: &Unit, b: &Unit) -> Option<Unit> {
                 for parent in [root, &first] {
                     for q in graph::outputs(&parent.key).unwrap() {
                         if draft.place(last, parent.id, q.direction).is_ok() {
-                            return draft.confirm().ok();
+                            let unit = draft.confirm().unwrap();
+                            if accept(&unit) {
+                                return Some(unit);
+                            }
                         }
                     }
                 }
@@ -305,6 +315,9 @@ fn pair_audit() -> Value {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("sweep") {
+        return sweep::run();
+    }
     let sheet: Vec<_> = POOL
         .iter()
         .map(|e| {
