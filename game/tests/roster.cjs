@@ -71,6 +71,17 @@ async function check(browser,width){
     const pairs=page.locator('#numbers table').filter({hasText:'Partner'});
     assert.equal(await pairs.locator('tbody tr').count(),6);
     assert.match(await pairs.innerText(),/Hypnotist\s+Deceptor/);
+    const outliers=page.locator('#numbers table').filter({hasText:'Vs response'});
+    assert.equal(await outliers.locator('tbody tr').count(),8);
+    assert.ok(await outliers.evaluate(t=>t.rows[1].cells[0].offsetWidth+100<=t.parentElement.clientWidth));
+    if(slot==='back'){
+      await outliers.evaluate(t=>t.scrollIntoView({block:'start'}));
+      await shot('outliers');
+    }
+    assert.match(await outliers.innerText(),/Guardian ×3 \+ Nurse\s+Back · Nurse/);
+    for(const result of await outliers.locator('td:nth-child(5)').allInnerTexts()){
+      assert.equal(result.split('/').reduce((n,v)=>n+Number(v),0),128);
+    }
   }
   for(const mode of ['hp','raw']){
     await press('[data-rank="'+mode+'"]');
@@ -100,6 +111,17 @@ async function check(browser,width){
       if(i===6||i===7)assert.equal(await page.inputValue('#seed'),i===6?'234':'296');
       assert.match(await read('score'),/first payoff [1-9]/);
     }
+    await page.selectOption('#example',{index:10});
+    assert.equal(await page.inputValue('#seed'),'191');
+    while(await page.locator('#step').isEnabled()){
+      await press('#step');
+      if((await read('events')).includes('Bat Strike → Hypnotist'))break;
+    }
+    assert.match(await page.locator('#team .focus').innerText(),/3\/1\s*Bat/);
+    assert.equal((await read('events')).match(/0 HP transferred/g)?.length,3);
+    await press('#end');
+    assert.match(await read('score'),/first payoff — · 0 raw damage · 0 HP removed/);
+    console.log(10,await read('score'),await read('count'));
   }
   await press('#reset');
   assert.match(await read('about'),/Passer.*177/s);

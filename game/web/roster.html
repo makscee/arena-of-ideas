@@ -47,6 +47,7 @@ table{width:100%;font-size:13px;white-space:nowrap;border-collapse:collapse;font
 td,th{text-align:right;border-bottom:1px solid var(--line);padding:8px}
 th:first-child,td:first-child{position:sticky;left:0;text-align:left;background:#101e31;color:var(--ice)}
 .scroll{overflow:auto}
+.recipe{width:clamp(110px,35vw,230px);white-space:normal;text-align:left;line-height:1.45}
 article{display:grid;gap:8px}
 article .row{justify-content:space-between}
 article p{font-size:14px}
@@ -62,7 +63,7 @@ article p{font-size:14px}
 </header>
 <div id="loading" role="status">Preparing seed 177…</div>
 <section id="duel" hidden>
-<div class="row"><select id="example" aria-label="Worked example" style="flex:1"><option>Missile against the attacker</option><option>Heal and Recovery</option><option>Shield and Shatter</option><option>Treant and Bone Cannon</option><option>Treant repeat</option><option>Shield after a kill</option><option>Virus mirror · 234</option><option>Treant against Bomb · 296</option><option>Pit counts as the killer</option><option>Betray turns a Missile</option><option>Custom matchup</option></select><button id="reset">Reset</button></div>
+<div class="row"><select id="example" aria-label="Worked example" style="flex:1"><option>Missile against the attacker</option><option>Heal and Recovery</option><option>Shield and Shatter</option><option>Treant and Bone Cannon</option><option>Treant repeat</option><option>Shield after a kill</option><option>Virus mirror · 234</option><option>Treant against Bomb · 296</option><option>Pit counts as the killer</option><option>Betray turns a Missile</option><option>Feast after lethal · 191</option><option>Custom matchup</option></select><button id="reset">Reset</button></div>
 <div class="split">
 <div class="panel stack">
 <div class="row"><span class="tag">Test lineup</span><small>Front first</small></div>
@@ -92,7 +93,7 @@ article p{font-size:14px}
 <section id="sheet" hidden>
 <div class="panel stack"><h2>32 candidates · 10 Houses</h2>
 <p>Ten starters, then eight, eight and six more. Shield requires a kill at first. Reliable reserve support waits until floor 5. Keep triggers shared.</p>
-<p>Changes since the first test · Gnat joins the first spell counters. Gardener and Balista now unlock beside Heal and Shield support. Sexton and Redirector wait until floor 7 because they can repeat from reserve. Virus must take a wound itself. Wizard now has 2/3 and Detective 2/4. Hypnotist silences enemies hurt by abilities.</p>
+<p>Changes since the first test · Deceptor drops to 1/4. Digger moves to 1/5 so Expose can set up a second hit. Gnat joins the first spell counters. Gardener and Balista now unlock beside Heal and Shield support. Sexton and Redirector wait until floor 7 because they can repeat from reserve. Virus must take a wound itself. Wizard now has 2/3 and Detective 2/4. Hypnotist silences enemies hurt by abilities.</p>
 <p>Pit counts as the killer of its own sacrifice. Its allied Caster can shoot it and an opposing Guardian can shield it. Betray can turn Passer’s Missile against a teammate. Try both in Matchup.</p>
 <small>Every adaptation is provisional. The sheet flags changes to House, signature effect or trigger. Role kept means all three carry over under the new combat rules. A hero keeps its 2024 name and portrait key.</small></div>
 <div class="row tiers"></div><div class="cards" id="cards"></div>
@@ -123,7 +124,8 @@ const scenarios=[
  ['Virus',['Pit','Spore'],['Planter','Wizard','Virus'],false,false,false,234],
  ['Caster',['Bat','Virus'],['Gardener','Detective','Henchman'],false,false,true,296],
  ['Caster',['Spore','Pit'],['Trickster','Guardian','Rose'],false,false,false],
- ['Passer',['Physician'],['Deceptor'],false,false,false]
+ ['Passer',['Physician'],['Deceptor'],false,false,false],
+ ['Bat',['Vixen','Spore'],['Hypnotist','Deceptor','Nurse'],false,false,false,191]
 ];
 const selects=['hero','ally1','ally2','enemy1','enemy2','enemy3'];
 function stop(){clearInterval(timer);timer=null;$('play').textContent='Play'}
@@ -228,6 +230,13 @@ const statsTable=(rows,blank)=>table(['Focus','Fights','Wins','Draws',...(blank?
 function shops(rows){
  return table(['Floor','Reached','Triple','Fused','Wins','Draws','Vs Shield W/L/D','Bench tests','Keep wins','Swap wins'],rows.map((s,i)=>[i+1,s.reached,s.triples,s.fused,s.wins,s.draws,[s.shield_wins,s.shield_foes-s.shield_wins-s.shield_draws,s.shield_draws].join("/"),s.replacements,s.keep_better,s.promote_better]));
 }
+function recipe(r){
+ const [root,a,b]=r.nodes;
+ const edge=n=>arrow[n.parent[1]]+' '+label(n.key)+' '+n.amount;
+ const split=b.parent[0]===root.id?' · '+label(root.key):'';
+ return `<div class="recipe"><b>${r.triple} ×3 + ${r.single}</b><br>${r.front?'Front':'Back'} · ${r.host}<br>${label(root.key)} ${edge(a)}${split} ${edge(b)}</div>`;
+}
+const outcomes=s=>[s.wins,s.fights-s.wins-s.draws,s.draws].join('/');
 function render(){
  const floor=data.tiers[tier-1], t=floor[slot];
  for(const row of document.querySelectorAll('.tiers')){
@@ -275,9 +284,13 @@ function render(){
  <details><summary>Fusion limits · ${data.fusions.total} pairs</summary>
  <p>${data.fusions.duplicates} pairs share an ability. Every other pair has a solution. In ${data.fusions.blocked.length} pairs only one trigger fits. In 36 pairs Revive lacks a fallen target. In two others, Ritualist’s Bone Cannon points down into the occupied trigger, blocking Revive. In the last two, Cursed cannot give Bone Cannon a living ally.</p>
  ${table(['First','Second','Blocked body'],data.fusions.blocked)}</details></div>
+ <div class="panel stack"><h3>Fusion outliers · 10g each</h3>
+ <p>These eight builds stood out in earlier trials. Each row shows the first team’s wins, losses and draws in 128 fights using the unlock pool. You start with 4g. A 10g build needs at least floor 2. Keep the same two allies. Try random unfused enemies, a front Passer triple with Digger, then the named response. A repeated trigger means two branches.</p>
+ ${table(['Focus','Random','Burst','Response','Vs response'],data.outliers.map(r=>[`F${r.floor} pool<br>${recipe(r.focus)}`,outcomes(r.totals[0]),outcomes(r.totals[1]),recipe(r.response),outcomes(r.totals[2])]))}
+ <small>Each response also costs 10g. Its partners come from the same shuffle, skipping its donors. The sample shows one answer to each layout. Back-row Shield can beat the burst that defeats a front-row healer.</small></div>
  <div class="panel stack"><h3>Self-Shield and Heal · 10g each</h3>
  <p>Each pair keeps the same front body and both abilities. Shield or Heal goes above the trigger. Switch which donor gets three copies. Each row uses 128 seeds at unlock, independent of the selected slot.</p>
- ${table(['Floor','Host','Support','Triple','Random W/L/D','Burst W/L/D'],data.sustain.map(r=>[r.floor,r.host,r.support,r.triple,...[r.random,r.counter].map(s=>[s.wins,s.fights-s.wins-s.draws,s.draws].join('/'))]))}
+ ${table(['Floor','Host','Support','Triple','Random W/L/D','Burst W/L/D'],data.sustain.map(r=>[r.floor,r.host,r.support,r.triple,...[r.random,r.counter].map(outcomes)]))}
  <small>Random teams have no fusions. Burst leads with a 10g Passer triple and Digger. Hurt applies Expose before Missile 3. This tests one counter, not a limit on legal fusions.</small></div>
  <div class="panel stack"><h3>Virus · fixed back slot</h3>
  <p>The 2024 Virus infected its own attacker. The first draft watched a teammate instead. Compare the same lineups from that draft, changing only your Virus. Each cell shows beats / casts / outcome.</p>

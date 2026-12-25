@@ -2,7 +2,8 @@
 //! into the late pools too, where new observers can create reaction loops.
 use super::*;
 
-pub(super) fn run() {
+pub(super) fn run(size: usize) {
+    let trials = if size == 5 { 72 } else { 32 };
     let mut layouts = 0;
     let mut fights = 0;
     let mut failed = 0;
@@ -32,16 +33,28 @@ pub(super) fn run() {
                 if tier != unlock && !(tokens && tier >= 3) {
                     continue;
                 }
-                for seed in SEED..SEED + 32 {
+                for seed in SEED..SEED + trials {
                     let mut pool = field(tier);
                     Rng::derive(seed, 186, tier.into()).shuffle(&mut pool);
-                    let enemy = [pool[0].unit(10), pool[1].unit(11), pool[2].unit(12)];
-                    let mut rest = pool[3..]
+                    let enemy: Vec<_> = pool[..size]
                         .iter()
-                        .filter(|e| ![triple.hero, other.hero].contains(&e.hero));
-                    let allies = [rest.next().unwrap().unit(2), rest.next().unwrap().unit(3)];
+                        .enumerate()
+                        .map(|(i, e)| e.unit(10 + i as u16))
+                        .collect();
+                    // Tier 1 has just ten heroes. In a full formation allow a
+                    // mirror before reusing a donor or duplicating a teammate.
+                    let allies: Vec<_> = pool[size..]
+                        .iter()
+                        .chain(&pool[..size])
+                        .filter(|e| ![triple.hero, other.hero].contains(&e.hero))
+                        .take(size - 1)
+                        .enumerate()
+                        .map(|(i, e)| e.unit(2 + i as u16))
+                        .collect();
+                    assert_eq!(allies.len(), size - 1);
                     for unit in &candidates {
-                        let mut team = [unit.clone(), allies[0].clone(), allies[1].clone()];
+                        let mut team = vec![unit.clone()];
+                        team.extend_from_slice(&allies);
                         if (seed - SEED) % 2 == 1 {
                             team.rotate_left(1);
                         }
@@ -52,8 +65,8 @@ pub(super) fn run() {
                                 "{error:?} T{tier} seed {seed} {} ×3 + {} {:?} vs {:?} {:?}",
                                 triple.hero,
                                 other.hero,
-                                team.each_ref().map(|u| &u.body.hero),
-                                enemy.each_ref().map(|u| &u.body.hero),
+                                team.iter().map(|u| &u.body.hero).collect::<Vec<_>>(),
+                                enemy.iter().map(|u| &u.body.hero).collect::<Vec<_>>(),
                                 unit.graph.nodes
                             );
                         }
@@ -62,6 +75,6 @@ pub(super) fn run() {
             }
         }
     }
-    println!("{layouts} layouts, {fights} fights, {failed} unfinished");
+    println!("{size}v{size}: {layouts} layouts, {fights} fights, {failed} unfinished");
     assert_eq!(failed, 0);
 }

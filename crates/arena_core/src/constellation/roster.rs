@@ -29,8 +29,8 @@ macro_rules! roster {
 pub const POOL: &[Entry] = roster! {
     1 "Passer"     2/4 "hurt"   Right "shot"    1;
     1 "Spore"      3/1 "death"  Down  "summon"  2;
-    1 "Deceptor"   1/5 "strike" Right "betray"  1;
-    1 "Digger"     3/3 "hurt"   Right "expose"  1;
+    1 "Deceptor"   1/4 "strike" Right "betray"  1;
+    1 "Digger"     1/5 "hurt"   Right "expose"  1;
     1 "Victim"     2/1 "death"  Down  "revive"  1;
     1 "Rose"       1/4 "hurt"   Up    "thorn"   1;
     1 "Trickster"  1/6 "strike" Right "swap"    1;

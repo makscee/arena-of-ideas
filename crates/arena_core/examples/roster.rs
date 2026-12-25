@@ -1,6 +1,8 @@
 //! Reproducible matchup and access report. JSON is embedded in the offline lab.
 #[path = "roster/contrasts.rs"]
 mod contrasts;
+#[path = "roster/outliers.rs"]
+mod outliers;
 #[path = "roster/sustain.rs"]
 mod sustain;
 #[path = "roster/sweep.rs"]
@@ -385,8 +387,10 @@ fn pair_audit() -> Value {
 }
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("sweep") {
-        return sweep::run();
+    match std::env::args().nth(1).as_deref() {
+        Some("sweep") => return sweep::run(3),
+        Some("sweep5") => return sweep::run(5),
+        _ => {}
     }
     let sheet: Vec<_> = POOL
         .iter()
@@ -407,7 +411,7 @@ fn main() {
     println!(
         "{}",
         json!({"sheet":sheet,"tiers":tiers,"shops":shops(true),"open":shops(false),
-    "sustain":sustain::compare(), "virus":virus::compare(), "contrasts":contrasts::contrasts(),"fusions":pair_audit(),"n":N,"seed":SEED})
+    "outliers":outliers::compare(), "sustain":sustain::compare(), "virus":virus::compare(), "contrasts":contrasts::contrasts(),"fusions":pair_audit(),"n":N,"seed":SEED})
     );
 }
 
@@ -463,6 +467,46 @@ mod tests {
             }
         }
         assert_eq!(demonstrated.len(), POOL.len());
+    }
+
+    #[test]
+    fn three_feast_marks_cannot_drain_a_lethal_strike() {
+        let line = [
+            entry("Vixen").unit(2),
+            entry("Spore").unit(3),
+            entry("Bat").unit(1),
+        ];
+        let enemy = [
+            entry("Hypnotist").unit(10),
+            entry("Deceptor").unit(11),
+            entry("Nurse").unit(12),
+        ];
+        let report = fight([&line, &enemy], 191).unwrap();
+        let (before, clash) = report
+            .replay
+            .beats
+            .windows(2)
+            .map(|pair| (&pair[0], &pair[1]))
+            .find(|(_, beat)| {
+                beat.waves.iter().flatten().any(|e| {
+                    e.source == SourceId(1)
+                        && e.target == SourceId(10)
+                        && report.details[&e.id].kind == combat::Kind::Strike
+                })
+            })
+            .unwrap();
+        assert_eq!(
+            before
+                .statuses
+                .iter()
+                .filter(|s| s.source == SourceId(1) && s.bearer == SourceId(10) && s.charges == 2)
+                .count(),
+            3
+        );
+        assert!(clash.hp.contains(&(SourceId(1), 1)), "{:?}", clash.hp);
+        let mut stats = Stats::default();
+        stats.record(&report, SourceId(1));
+        assert_eq!((stats.removed, stats.useful), (0, 0));
     }
 
     #[test]

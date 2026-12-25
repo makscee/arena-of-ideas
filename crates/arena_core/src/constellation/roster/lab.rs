@@ -57,6 +57,10 @@ impl Stats {
         for (frame, beat) in r.frames.iter().zip(beats) {
             for e in beat.waves.iter().flatten() {
                 let d = &r.details[&e.id];
+                // Spending a Feast mark on an exhausted victim transfers nothing.
+                if d.kind == Kind::Steal && e.hp_delta == 0 {
+                    continue;
+                }
                 // A dying caster can spend Curse on Death without taking damage.
                 // Count its actual Hit, never the consumption on Activate.
                 if d.kind != Kind::Activate
