@@ -1,4 +1,4 @@
-# Shield counter · internal baseline
+# Shield counter · UI direction
 
 This fixture runs only in the Arena package's opt-in `arena-review` binary.
 Use the normal Arena web prerequisites (Rust with wasm32-unknown-unknown,
@@ -9,7 +9,11 @@ choose one command. Each opens a fresh self-contained HTML page.
 |---|---|
 | `./scripts/arena-review shop --case shield-counter` | 2 gold, two copies, Missile 1, two prepared units |
 | `./scripts/arena-review fusion --case shield-counter` | Purchased, After Strike selected, triple available |
-| `./scripts/arena-review battle --case shield-counter --beat block` | Paused after Shield absorbs 1, before Missile |
+| `./scripts/arena-review battle --case shield-counter --beat wound` | Paused after the front ally loses 1 HP |
+| `./scripts/arena-review battle --case shield-counter --beat grant` | Paused with Shield 2 and Thorns 1 on the front ally |
+| `./scripts/arena-review battle --case shield-counter --beat block` | Paused after Shield blocks 1, before Missile |
+| `./scripts/arena-review battle --case shield-counter --beat impact` | Paused after Missile hits for 4, shown as Hit |
+| `./scripts/arena-review scale --case shield-counter` | Full build and status fragments at 132, 96 and 66 px, with words and colour switches |
 | `./scripts/arena-review reset` | Fresh first shop, also available via Reset in every screen |
 
 Use `--no-open` to print the page path without opening a browser. Reload the current
@@ -17,15 +21,22 @@ URL to restore its checkpoint. The URL fragment holds the draft, purchases, beat
 screen and replay identity. No credentials, account, ordinary save or server are used.
 Returning to the original link starts fresh. A restored fight is paused.
 
-Stack, fuse, switch to Ally Hurt. Keep Shield with Thorns above and Heal below.
-Drag Expose to Attacker or tap the two in turn. Put Missile on On apply above
-Expose. Confirm, fight, pause, step and inspect Shield and Thorns. After impact
-replay, visit the next shop, reload and replay again. The attacker has 2 HP,
+Stack, fuse, switch to Ally Hurt. Each trigger keeps its own draft. Keep Shield
+with Thorns above and Heal below. Drag Expose to On block · attacker, right of
+Shield, or tap the two in turn. Put Missile on On apply above Expose. Tapping a
+placed circle lists its outputs and offers Return. A placement that would leave an
+ability with nowhere to go is refused with the reason. Fuse, fight, pause, step
+and inspect Shield and Thorns. After the hit, replay, visit the next shop, reload and replay again. The attacker has 2 HP,
 the front ally has 3 HP, Shield 1 and Thorns 1. No kill or win is implied.
 
 With Node and Playwright Chromium available, `./scripts/arena-review walk` runs the
-desktop and phone checks through real pointer inputs. Add `--shots DIR` for PNGs
-and a phone WebM. The temporary server binds only to loopback and exits with the test.
+desktop (960×600), phone (390×720 at 1× and 2×, 375×667, 320×568) and
+keyboard-only checks in parallel through real input. Each press is sent once, and
+the walk waits for the review build's input and frame counters before it asserts
+the exact state. It fails on text that leaves its panel or meets other text, a
+circle or a control. Add `--shots DIR` for PNGs and a phone WebM. For a 2× check
+use the browser's `--force-device-scale-factor`. Emulated density reports the
+wrong canvas size. The temporary server binds only to loopback and exits with the test.
 To add a roster case, register a tier/case in `scripts/arena-review` and handle its
 slug in the review entry. Unregistered combinations fail rather than opening a shop.
 
@@ -54,10 +65,12 @@ slug in the review entry. Unregistered combinations fail rather than opening a s
 |---|---|
 | One guided graph, a draft retained on switch, donor and triple flags | 3 rules, 7 editor |
 | Recorded wave snapshots and fixed four-beat timing | 4 combat, 8 battle and replay |
-| Initials in circles and fixed study layouts | 2 direction, 5 licensed icons, 6 renderer |
+| Study-only graph painter and layout in `game/src/constellation` | 6 renderer |
 | Prepared units and example amounts | 9 roster |
 | URL checkpoint, fixed offers, direct advance after impact, no tower | 10 run and persistence, 11 shop surfaces |
 | Standalone entry and remaining fixture wiring | 12 integration |
 
-Existing game modes, languages and saves remain unchanged. Baseline captures
-come from this game build. They are for internal comparison before design review.
+Icons and their credits come from `game/assets/icons/constellation`. Portraits are
+raw 160×160 RGBA captures of this game's own units.
+
+Existing game modes, languages and saves remain unchanged.
