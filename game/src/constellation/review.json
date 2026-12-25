@@ -1,0 +1,16 @@
+{
+  "battle": {
+    "strike_hold": 0.5,
+    "wave_hold": 0.6,
+    "speed": 1.0,
+    "punch": 0.075,
+    "fade": 0.15,
+    "number_scale": 1.0,
+    "number_ink": "#092410",
+    "waiting": "#858585",
+    "graph_pitch": 134,
+    "graph_rise": 57,
+    "graph_radius": 16,
+    "label_size": 12
+  }
+}

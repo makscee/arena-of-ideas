@@ -301,7 +301,7 @@ fn paint_wells(
             note,
             theme::font_regular(11.0),
             if use_colour {
-                theme::EXPOSE
+                theme::BATTLE_GOLD
             } else {
                 Color32::WHITE
             },
@@ -421,8 +421,8 @@ fn paint_fragments(
     let thorn_frag = rules::fragment_graph(&s.f.build, NodeId(2), &[]);
     let expose_frag = rules::fragment_graph(&s.f.build, NodeId(4), &[NodeId(5)]);
     let items: [(&arena_core::constellation::Graph, &str, Color32, bool); 3] = [
-        (&shield_frag, "Shield 1", theme::SHIELD, false),
-        (&thorn_frag, "Thorns 1", theme::THORNS, false),
+        (&shield_frag, "Shield 1", theme::key_ink("shield"), false),
+        (&thorn_frag, "Thorns 1", theme::key_ink("thorn"), false),
         (&expose_frag, "Expose · spent", theme::MUTED, true),
     ];
     let gap = 5.0;

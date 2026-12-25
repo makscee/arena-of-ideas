@@ -276,58 +276,6 @@ fn visit_bfs(
     }
 }
 
-/// Structured lines for battle inspection (uses shared effect sentences and state labels:
-/// `"live"`, `"firing"`, `"spent"`).
-pub fn inspect_lines(
-    g: &Graph,
-    status_key: Option<&str>,
-    state_label: Option<&str>,
-    spent: bool,
-    include_all_effects: bool,
-) -> Vec<ReadLine> {
-    if spent && let Some(key) = status_key {
-        let root_amt = g.nodes.first().map_or(1, |n| n.amount.max(1));
-        let mut lines = vec![ReadLine {
-            depth: 0,
-            text: format!("{} {root_amt} (spent)", rules::display_name(key)),
-        }];
-        let eff = rules::effect_sentence(key);
-        if !eff.is_empty() {
-            lines.push(ReadLine {
-                depth: 0,
-                text: eff.into(),
-            });
-        }
-        if let Some(fired_child) = g.nodes.get(1) {
-            let amt = if fired_child.amount > 0 {
-                format!(" {}", fired_child.amount)
-            } else {
-                String::new()
-            };
-            lines.push(ReadLine {
-                depth: 1,
-                text: format!(
-                    "on apply ↑ {}{amt} fired and spent the only charge.",
-                    rules::display_name(&fired_child.key)
-                ),
-            });
-        }
-        return lines;
-    }
-
-    let mut lines = if status_key.is_some() {
-        describe_lines(g, true)
-    } else if include_all_effects {
-        describe_lines_with_effects(g, false)
-    } else {
-        describe_lines(g, false)
-    };
-    if let (Some(_), Some(tag), Some(first)) = (status_key, state_label, lines.first_mut()) {
-        first.text = format!("{} ({tag})", first.text);
-    }
-    lines
-}
-
 /// Short single-node output list for the Fusion message/preview band (no blocked info).
 pub fn output_lines(key: &str) -> Vec<String> {
     let ports = rules::outputs_of(key);

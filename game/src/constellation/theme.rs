@@ -12,7 +12,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 // Palette tuned to near-black navy field, thin circles, colour per ability, calm.
-// Every text colour below exceeds 4.5:1 contrast against BG, FIELD_BG, BOARD_BG and PANEL.
 
 /// Central design tokens for battle, graphs, live interaction strip, and inspect cards.
 /// Every size, colour, spacing, opacity, and pacing constant lives here so tuning happens in one place.
@@ -28,12 +27,7 @@ pub mod tokens {
     pub const DIVIDER: Color32 = Color32::from_rgb(41, 49, 66); // #293142
     pub const LINE: Color32 = Color32::from_rgb(142, 158, 185); // #8e9eb9
 
-    pub const GOLD: Color32 = Color32::from_rgb(245, 210, 142); // #f5d28e trigger
-    pub const SHIELD: Color32 = Color32::from_rgb(255, 226, 148); // #ffe294
-    pub const HEAL: Color32 = Color32::from_rgb(104, 225, 188); // #68e1bc
-    pub const THORNS: Color32 = Color32::from_rgb(255, 144, 136); // #ff9088
-    pub const EXPOSE: Color32 = Color32::from_rgb(255, 147, 136); // #ff9388
-    pub const MISSILE: Color32 = Color32::from_rgb(119, 206, 255); // #77ceff
+    pub const GOLD: Color32 = Color32::from_rgb(245, 210, 142); // primary controls
 
     pub const TEXT: Color32 = Color32::from_rgb(238, 243, 251); // #eef3fb
     pub const MUTED: Color32 = Color32::from_rgb(174, 188, 210); // #aebcd2
@@ -410,18 +404,12 @@ pub mod tokens {
     pub const TINY_GRAPH_PAD: f32 = 5.;
 
     // --- Battle pacing & highlighting ---
-    /// 0.35x of the ordinary game's default speed is 1x in constellation battle.
-    pub const BATTLE_BASE_PACE: f32 = 0.35;
-    pub const BATTLE_END_SETTLE_SECS: f32 = 0.45;
     pub const SPEED_PRESETS: [f32; 3] = [0.5, 1.0, 2.0];
     /// Opacity of units (spirits, orbs, under-unit graphs) not involved in the firing wave.
     pub const MIN_BADGE_ALPHA: f32 = 0.55;
     pub const BADGE_CUTOFF: f32 = 0.01;
     pub const GRAPH_CUTOFF: f32 = 0.02;
-    pub const FALLBACK_UNIT_TINT: [u8; 3] = [200, 220, 240];
     pub const INACTIVE_UNIT_ALPHA: f32 = 0.42;
-    /// Subtle glow boost applied to the GPU spirit ring when a unit is actively participating.
-    pub const ACTIVE_UNIT_CAST_GLOW: f32 = 0.07;
 
     // --- Graph & resting under-unit status row sizes ---
     pub const MIN_FULL_CIRCLE_PX: f32 = 15.0;
@@ -433,31 +421,15 @@ pub mod tokens {
     pub const RESTING_STATUS_NAME_FONT_PHONE: f32 = 11.0;
     pub const RESTING_STATUS_TOP_GAP_DESKTOP: f32 = 14.0;
     pub const RESTING_STATUS_TOP_GAP_PHONE: f32 = 12.0;
-    pub const RESTING_STATUS_ROW_GAP: f32 = 4.0;
+    pub const RESTING_STATUS_ROW_GAP: f32 = 1.0;
     pub const RESTING_STATUS_ROW_PAD_X: f32 = 2.0;
     pub const RESTING_STATUS_ROW_PAD_Y: f32 = 2.5;
     pub const RESTING_STATUS_ICON_TEXT_GAP: f32 = 5.0;
     pub const RESTING_ROW_CORNER_RADIUS: f32 = 6.0;
     pub const RESTING_ROW_HOVER_BG: Color32 = rgba(28, 36, 50, 165);
 
-    // Interaction chain: node radius, column pitch, half the branch height, font.
-    pub const CHAIN_DESKTOP: (f32, f32, f32, f32) = (18., 120., 42., 13.);
-    pub const CHAIN_PHONE: (f32, f32, f32, f32) = (16., 90., 36., 12.);
-    pub const CHAIN_TINY: (f32, f32, f32, f32) = (14., 78., 30., 11.);
-    pub const CHAIN_ROOT_SCALE: f32 = 1.22;
-    pub const CHAIN_BASELINE: f32 = 0.43;
-    pub const CHAIN_HIT_PITCH_SCALE: f32 = 0.90;
-    pub const CHAIN_HIT_HEIGHT_SCALE: f32 = 0.78;
-    pub const CHAIN_HIT_OFFSET: f32 = 24.;
-    pub const CHAIN_HIT_LIFT: f32 = 8.;
+    // Clearance between the exchange and the unit row.
     pub const CHAIN_CLEARANCE: f32 = 1.18;
-    pub const CHAIN_SETTLED_ALPHA: f32 = 0.82;
-    pub const CHAIN_LABEL_GAP: f32 = 10.;
-    pub const CHAIN_LINE: Color32 = Color32::from_gray(138);
-    pub const CHAIN_EDGE_INSET: f32 = 6.;
-    pub const CHAIN_STROKE: f32 = 1.6;
-    pub const CHAIN_HEAD_LENGTH: f32 = 9.;
-    pub const CHAIN_HEAD_WIDTH: f32 = 5.;
     pub const ACTIVE_HALO_SCALE: f32 = 1.48;
     pub const SPENT_DESATURATION: f32 = 0.72;
     pub const TINY_GAP_RATIO: f32 = 0.8;
@@ -465,20 +437,14 @@ pub mod tokens {
 
     // --- Expanded inspect card (desktop hover/click) & bottom sheet (phone tap) ---
     pub const TOUCH_SIZE: f32 = 40.;
-    pub const CLOSE_WIDTH: f32 = 60.;
     pub const RESTING_NAME_OPACITY: f32 = 0.88;
     pub const INSPECT_SCRIM: Color32 = rgba(0, 0, 0, 165);
-    pub const INSPECT_HEADER: f32 = TOUCH_SIZE + HUD_GAP * 2.;
     pub const INSPECT_ANCHOR_GAP: f32 = 18.;
     pub const INSPECT_CARD_BG: Color32 = Color32::from_gray(16);
     pub const INSPECT_CARD_BORDER: Color32 = Color32::from_gray(65);
     pub const INSPECT_CARD_WIDTH_DESKTOP: f32 = 388.0;
-    pub const INSPECT_CARD_PAD: f32 = 12.0;
     pub const INSPECT_CARD_RADIUS: f32 = 10.0;
-    pub const INSPECT_TITLE_FONT: f32 = 13.0;
     pub const INSPECT_RULE_FONT: f32 = 11.5;
-    pub const INSPECT_GRAPH_H_DESKTOP: f32 = 170.0;
-    pub const INSPECT_GRAPH_H_PHONE: f32 = 156.0;
 
     // --- Battle HUD layout ---
     pub const BATTLE_TOP_PAD: f32 = 10.0;
@@ -506,14 +472,100 @@ const PORTRAIT_ALLY: &[u8] = include_bytes!("../../fixtures/constellation/portra
 const PORTRAIT_ATTACKER: &[u8] =
     include_bytes!("../../fixtures/constellation/portraits/attacker.rgba");
 
+/// Move this table into the constellation roster at integration. The review
+/// uses one House for both the hero's UnitColor and its starting ability.
+struct House {
+    name: &'static str,
+    abilities: &'static [&'static str],
+    rgb: [u8; 3],
+}
+
+const HOUSES: &[House] = &[
+    House {
+        name: "Paladins",
+        abilities: &["shield", "revive"],
+        rgb: [0xf0, 0x62, 0x92],
+    },
+    House {
+        name: "Druids",
+        abilities: &["thorn", "summon"],
+        rgb: [0xef, 0x6c, 0x00],
+    },
+    House {
+        name: "Medics",
+        abilities: &["heal"],
+        rgb: [0x2e, 0xd9, 0xc3],
+    },
+    House {
+        name: "Mages",
+        abilities: &["shot"],
+        rgb: [0x1e, 0x88, 0xe5],
+    },
+    House {
+        name: "Assassins",
+        abilities: &["expose"],
+        rgb: [0xff, 0xd6, 0x00],
+    },
+    House {
+        name: "Meta",
+        abilities: &["swap", "betray"],
+        rgb: [0xea, 0x80, 0xfc],
+    },
+    House {
+        name: "Witches",
+        abilities: &["curse", "silence"],
+        rgb: [0x9a, 0x8c, 0xff],
+    },
+    House {
+        name: "Warlocks",
+        abilities: &["bone", "bomb"],
+        rgb: [0x7b, 0x1f, 0xa2],
+    },
+    House {
+        name: "Death Knights",
+        abilities: &["plague"],
+        rgb: [0x65, 0x8d, 0x1b],
+    },
+    House {
+        name: "Vampires",
+        abilities: &["feast"],
+        rgb: [0xba, 0x00, 0x2f],
+    },
+];
+
+fn house(key: &str) -> &'static House {
+    HOUSES
+        .iter()
+        .find(|h| h.abilities.contains(&key))
+        .unwrap_or_else(|| panic!("no House for ability {key}"))
+}
+
+pub fn house_rgb(key: &str) -> [u8; 3] {
+    house(key).rgb
+}
+
+pub fn rgb([r, g, b]: [u8; 3]) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
+
+fn key_house(key: &str) -> Option<&'static House> {
+    (!super::rules::entry_spec(key).is_some_and(|e| e.is_trigger)).then(|| house(key))
+}
+
+const TRIGGER: Color32 = Color32::from_gray(0xf2);
+
 pub fn key_color(key: &str) -> Color32 {
-    match key {
-        "shield" => SHIELD,
-        "heal" | "revive" => HEAL,
-        "thorn" | "bomb" => THORNS,
-        "expose" => EXPOSE,
-        "shot" => MISSILE,
-        _ => GOLD,
+    key_house(key).map_or(TRIGGER, |h| rgb(h.rgb))
+}
+
+/// Keep solid fills exact, even when the ink needs lifting on black.
+pub fn key_ink(key: &str) -> Color32 {
+    match key_house(key) {
+        Some(h) if matches!(h.name, "Warlocks" | "Vampires") => {
+            rgb(arena_core::director::text_srgb(h.rgb))
+        }
+        Some(h) => rgb(h.rgb),
+        None => TRIGGER,
     }
 }
 
@@ -538,6 +590,13 @@ thread_local! {
     static FONTS_READY: Cell<bool> = const { Cell::new(false) };
 }
 
+pub fn title_font(size: f32) -> FontId {
+    if arena::ui_fonts::fonts_ready() {
+        FontId::new(size, FontFamily::Name("merri".into()))
+    } else {
+        FontId::proportional(size)
+    }
+}
 pub fn font_regular(size: f32) -> FontId {
     FontId::new(size, FontFamily::Proportional)
 }
@@ -585,6 +644,14 @@ pub fn ensure_fonts(ctx: &Context) {
         Arc::new(FontData::from_static(FONT_SYMBOLS)),
     );
 
+    defs.font_data.insert(
+        "merri".into(),
+        Arc::new(FontData::from_static(include_bytes!(
+            "../../assets/fonts/Merriweather_24pt-Medium.ttf"
+        ))),
+    );
+    defs.families
+        .insert(FontFamily::Name("merri".into()), vec!["merri".into()]);
     let mut regular = vec!["arena_type".to_owned(), "arena_symbols".to_owned()];
     regular.extend(fallback.iter().cloned());
     let mut bold = vec!["arena_type_bold".to_owned(), "arena_symbols".to_owned()];
@@ -720,6 +787,8 @@ pub struct GraphMetric {
 /// Read-only probe exported every frame to `window.arenaReview`.
 #[derive(Serialize, Default)]
 pub struct Probe {
+    pub numbers: Vec<(u32, String, f32, f32, f32)>,
+    pub exchange: Vec<(String, f32, f32, f32)>,
     pub controls: Vec<(String, f32, f32)>,
     pub control_rects: Vec<(String, f32, f32, f32, f32)>,
     pub text_rects: Vec<TextRectEntry>,
@@ -1234,6 +1303,39 @@ pub fn hud_button(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_node_status_and_card_uses_the_study_ability_house() {
+        for row in arena_core::constellation::roster::POOL {
+            assert_eq!(house(row.ability).name, row.house());
+        }
+        for (key, entry) in &crate::rules::study().entries {
+            let houses: Vec<_> = HOUSES
+                .iter()
+                .filter(|h| h.abilities.contains(&key.as_str()))
+                .collect();
+            if entry.is_trigger {
+                assert!(houses.is_empty());
+                assert_eq!(key_color(key), TRIGGER);
+                assert_eq!(key_ink(key), TRIGGER);
+            } else {
+                assert_eq!(houses.len(), 1, "{key}");
+                let h = houses[0];
+                assert_eq!(key_color(key), rgb(h.rgb), "node fill for {key}");
+                let ink = match h.name {
+                    "Warlocks" | "Vampires" => arena_core::director::text_srgb(h.rgb),
+                    _ => h.rgb,
+                };
+                assert_eq!(key_ink(key), rgb(ink), "status and card ink for {key}");
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "no House for ability")]
+    fn unknown_ability_has_no_fallback_colour() {
+        key_color("missing");
+    }
 
     #[test]
     fn embedded_rgba_portraits_match_160px_and_are_non_blank() {

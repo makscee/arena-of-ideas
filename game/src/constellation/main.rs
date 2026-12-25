@@ -1,8 +1,10 @@
 mod battle;
+mod captions;
 mod card;
 mod fusion;
 mod graph;
 mod model;
+mod pace;
 mod read;
 mod rules;
 mod scale;
@@ -13,7 +15,7 @@ use arena::{
     battle_curves::{BattleCurveMaterial, CurveSlot, setup_curve_pool, sync_ribbons},
     expression,
     hero_visual::visual_linear,
-    spirit_render::{Spirit, ensure_battle_hero_shader, ensure_fallback_spirit_shader},
+    spirit_render::{Spirit, ensure_fallback_spirit_shader, ensure_tinted_hero_shader},
 };
 use arena_core::{constellation::SourceId, director::srgb_to_linear, tier_one::Slot};
 use bevy::{prelude::*, sprite_render::Material2dPlugin};
@@ -60,6 +62,11 @@ struct BattleSpirit {
 
 #[derive(Resource)]
 pub struct Session {
+    pub card_key: Option<String>,
+    pub card_rules: bool,
+    pub tune: bool,
+    pub muted: bool,
+    pub volume: f32,
     pub f: Fixture,
     pub run: Run,
     pub battle: battle::BattleEngine,
@@ -101,6 +108,11 @@ impl Session {
             f,
             run,
             battle,
+            card_key: None,
+            card_rules: false,
+            tune: false,
+            muted: false,
+            volume: 0.75,
             battle_time,
             battle_speed: 1.0,
             battle_inspect: None,
@@ -153,6 +165,7 @@ fn main() {
         .insert_resource(ClearColor(Color::BLACK))
         .insert_resource(Session::new(&scenario, &save))
         .init_resource::<ReviewCounters>()
+        .init_resource::<arena::audio::AudioEngine>()
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
@@ -190,7 +203,11 @@ fn setup_battle_scene(
 
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
     for info in battle::BATTLE_UNITS {
-        let hero_idx = ensure_battle_hero_shader(&mut shaders, info.hero_name);
+        let hero_idx = ensure_tinted_hero_shader(
+            &mut shaders,
+            info.hero_name,
+            Some(battle::unit_visual_srgb(info.slot)),
+        );
         let [r, g, b] = visual_linear(battle::unit_visual_srgb(info.slot));
         let facing = if info.slot.0 == 0 { 1.0 } else { -1.0 };
         let ring = battle::unit_ring_linear(info.slot);
@@ -232,7 +249,7 @@ fn sync_battle_spirits(
         &mut Visibility,
     )>,
 ) {
-    let show = session.run.screen == Screen::Battle && !session.credits_open;
+    let show = session.run.screen == Screen::Battle && !session.credits_open && !session.tune;
     if !show {
         camera.translation.y = 0.0;
         for (_, _, _, mut vis) in &mut spirits {
@@ -276,10 +293,14 @@ fn sync_battle_spirits(
 
         if let Some(mat) = materials.get_mut(&mat_handle.0) {
             if mat.hero.is_none() {
-                mat.hero = ensure_battle_hero_shader(&mut shaders, unit.hero_name);
+                mat.hero = ensure_tinted_hero_shader(
+                    &mut shaders,
+                    unit.hero_name,
+                    Some(battle::unit_visual_srgb(unit.slot)),
+                );
             }
             let dim = moment.unit_dim_alpha(unit.source_id);
-            let firing = moment.unit_is_firing(unit.source_id);
+
             let ring = battle::unit_ring_linear(unit.slot);
             let rgb = srgb_to_linear(sample.accent_color);
 
@@ -290,14 +311,7 @@ fn sync_battle_spirits(
             // because statuses are rendered by our under-unit constellation graphs.
             mat.frame_color = Vec4::new(ring[0], ring[1], ring[2], 1.0);
             mat.status_a = Vec4::ZERO;
-            // Keep the white frame crisp. Only the participating units get a
-            // rim light. A queued cast must not light the following wave early.
-            let glow = if firing {
-                tokens::ACTIVE_UNIT_CAST_GLOW
-            } else {
-                0.0
-            };
-            mat.status_b = Vec4::new(0.0, 0.0, glow, sample.pain_flash);
+            mat.status_b = Vec4::new(0.0, 0.0, sample.cast_glow, sample.pain_flash);
             mat.accent = Vec4::new(rgb[0], rgb[1], rgb[2], sample.buff_ring);
             mat.strike = Vec4::new(
                 sample.flash,
@@ -321,7 +335,7 @@ fn sync_battle_curves(
         &mut Visibility,
     )>,
 ) {
-    let show = session.run.screen == Screen::Battle && !session.credits_open;
+    let show = session.run.screen == Screen::Battle && !session.credits_open && !session.tune;
     if !show {
         for (_, _, _, mut vis) in &mut query {
             vis.set_if_neq(Visibility::Hidden);
@@ -356,6 +370,7 @@ fn draw(
     mut session: ResMut<Session>,
     mut counters: ResMut<ReviewCounters>,
     time: Res<Time>,
+    mut audio: ResMut<arena::audio::AudioEngine>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     theme::ensure_fonts(ctx);
@@ -391,11 +406,37 @@ fn draw(
     let mut probe = Probe::default();
     probe.pending_focus = s.pending_focus.take();
 
-    if s.run.screen == Screen::Battle && s.playing && !s.credits_open {
+    if saw_release || saw_key {
+        audio.unlock();
+    }
+    if ctx.input(|i| i.key_pressed(Key::M)) {
+        s.muted = !s.muted;
+        if s.muted {
+            audio.stop_all();
+        }
+    }
+    if s.run.screen == Screen::Battle && s.playing && !s.tune && !s.credits_open {
         let step = time.delta_secs().min(tokens::MAX_FRAME_SECONDS)
-            * tokens::BATTLE_BASE_PACE
+            * s.battle.settings.speed
             * s.battle_speed;
+        let previous = s.battle_time;
         s.battle_time = (s.battle_time + step).min(s.battle.total_duration);
+        let from = if previous == 0. {
+            -f32::EPSILON
+        } else {
+            s.battle.clock.game(previous)
+        };
+        for cue in s
+            .battle
+            .timeline
+            .cues_in(from, s.battle.clock.game(s.battle_time))
+        {
+            let cue = arena::audio::map_cue(cue);
+            if cue == arena::audio::Cue::Windup {
+                audio.stop_for_replay();
+            }
+            audio.play(cue, s.battle.spec.weight, s.muted, s.volume);
+        }
         let m = s.battle.moment_at(s.battle_time);
         s.run.beat = m.beat_index;
         if s.battle_time >= s.battle.total_duration {
@@ -405,7 +446,9 @@ fn draw(
     }
 
     if ctx.input(|i| i.key_pressed(Key::Escape)) {
-        if s.credits_open {
+        if s.tune {
+            s.tune = false;
+        } else if s.credits_open {
             s.credits_open = false;
         } else if s.read_open {
             s.read_open = false;
@@ -440,7 +483,14 @@ fn draw(
         }
 
         if s.run.screen == Screen::Battle {
-            battle::show_battle(ui, s, &mut probe, screen);
+            if s.tune {
+                pace::tune(ui, s, &mut probe, screen);
+                if s.muted {
+                    audio.stop_all();
+                }
+            } else {
+                battle::show_battle(ui, s, &mut probe, screen);
+            }
             if s.pending_focus.is_some() {
                 ctx.request_repaint();
             }
@@ -574,6 +624,13 @@ fn draw(
             "playing": s.playing,
             "battle_time": (s.battle_time * 1000.0).round() / 1000.0,
             "battle_view": battle_view,
+            "card_key": s.card_key,
+            "card_rules": s.card_rules,
+            "card": s.battle_inspect_rect.map(|r| [r.left(), r.top(), r.right(), r.bottom()]),
+            "numbers": probe.numbers,
+            "exchange": probe.exchange,
+            "muted": s.muted,
+            "tune": s.tune,
             "picked": s.picked,
             "selected_node": s.selected_node,
             "placed": placed_keys,

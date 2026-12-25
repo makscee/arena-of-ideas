@@ -16,6 +16,10 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug)]
 pub struct GraphSpec<'a> {
     pub graph: &'a Graph,
+    /// Top grid row and the clearance to leave for names under the other rows.
+    pub name_space: Option<(f32, f32)>,
+    /// Already fired nodes and the neutral colour for waiting nodes in an exchange.
+    pub history: Option<(&'a [NodeId], Color32)>,
     /// Nodes firing in the visible wave (solid fill + halo). Nothing else is ever filled.
     pub active: &'a [NodeId],
     /// Live armed status roots on units (double-ring outline, never filled).
@@ -52,6 +56,8 @@ impl<'a> GraphSpec<'a> {
     pub fn full(graph: &'a Graph) -> Self {
         Self {
             graph,
+            name_space: None,
+            history: None,
             active: &[],
             armed: &[],
             spent: &[],
@@ -76,6 +82,8 @@ impl<'a> GraphSpec<'a> {
     pub fn compact(graph: &'a Graph) -> Self {
         Self {
             graph,
+            name_space: None,
+            history: None,
             active: &[],
             armed: &[],
             spent: &[],
@@ -462,7 +470,9 @@ pub fn paint_graph_with_layout(
             t::MONO_INK
         }
     };
-    let line_base = if spec.use_colour {
+    let line_base = if let Some((_, grey)) = spec.history {
+        grey
+    } else if spec.use_colour {
         theme::LINE
     } else {
         t::MONO_INK
@@ -517,6 +527,15 @@ pub fn paint_graph_with_layout(
             }
         }
 
+        if let Some((top, pad)) = spec.name_space {
+            if dir == Direction::Down {
+                if coords[&pid].y > top {
+                    gap_start += pad;
+                }
+            } else if dir == Direction::Up && coords[&n.id].y > top {
+                gap_end += pad;
+            }
+        }
         // Never drop a connection: ensure at least 5.2px of visible arrow shaft + head fits.
         let min_mark = t::MIN_ARROW_MARK;
         if dist < gap_start + gap_end + min_mark {
@@ -937,7 +956,14 @@ pub fn paint_graph_with_layout(
             active_nodes.push(n.id.0);
         }
 
-        let raw_col = color_for(&n.key);
+        let raw_col = if let Some((fired, grey)) = spec.history
+            && !is_firing
+            && !fired.contains(&n.id)
+        {
+            grey
+        } else {
+            color_for(&n.key)
+        };
         let base_col = if is_spent {
             theme::desaturate(raw_col, t::SPENT_DESATURATION)
         } else if is_fired_muted {

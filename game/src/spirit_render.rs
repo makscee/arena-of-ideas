@@ -84,11 +84,24 @@ impl Material2d for Spirit {
 
 /// Compile and register a hero's `.expr` visual into `spirit.wgsl` with `BATTLE_HERO`.
 pub fn ensure_battle_hero_shader(shaders: &mut Assets<Shader>, visual_name: &str) -> Option<u16> {
+    ensure_tinted_hero_shader(shaders, visual_name, None)
+}
+
+/// UnitColor is baked into the compiled form. Each renderer supplies one
+/// stable palette per hero for the lifetime of its shader cache.
+pub fn ensure_tinted_hero_shader(
+    shaders: &mut Assets<Shader>,
+    visual_name: &str,
+    house: Option<[u8; 3]>,
+) -> Option<u16> {
     let idx = hero_visual::visual_index(visual_name)? as u16;
     let handle = battle_shader_handle(idx);
     if !shaders.contains(handle.id()) {
-        let form = hero_visual::compile_hero_form(hero_visual::VISUALS[idx as usize], None)
-            .expect("validated hero expression");
+        let mut visual = hero_visual::VISUALS[idx as usize];
+        if let Some(rgb) = house {
+            visual.srgb = rgb;
+        }
+        let form = hero_visual::compile_hero_form(visual, None).expect("validated hero expression");
         let source = include_str!("spirit.wgsl").replace("// LAB_FUNCTIONS", &form);
         shaders
             .insert(

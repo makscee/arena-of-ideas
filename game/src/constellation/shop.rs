@@ -46,7 +46,7 @@ pub fn show_shop(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
                 cta_r,
                 "fuse",
                 "Fuse prepared units",
-                theme::HEAL,
+                theme::BATTLE_MINT,
                 true,
                 true,
             ) {
@@ -107,7 +107,7 @@ fn paint_offer_column(
             cta_r,
             "fuse",
             "Fuse prepared units",
-            theme::HEAL,
+            theme::BATTLE_MINT,
             true,
             true,
         ) {
@@ -207,7 +207,11 @@ fn paint_offer_card(
         } else {
             17.5
         }),
-        if bought { theme::HEAL } else { theme::TEXT },
+        if bought {
+            theme::BATTLE_MINT
+        } else {
+            theme::TEXT
+        },
     );
     let total = copies + u8::from(bought);
     let missile_amt = s.f.donor(bought).nodes[2].amount;
@@ -405,7 +409,7 @@ pub fn show_next(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
             },
             theme::font_bold(15.0),
             if s.run.fourth_copy {
-                theme::HEAL
+                theme::BATTLE_MINT
             } else {
                 theme::TEXT
             },
@@ -436,7 +440,7 @@ pub fn show_next(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
             if s.run.fourth_copy {
                 theme::TEXT
             } else {
-                theme::HEAL
+                theme::BATTLE_MINT
             },
             !s.run.fourth_copy,
             !s.run.fourth_copy,
@@ -543,7 +547,7 @@ pub fn show_next(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) 
             if s.run.fourth_copy {
                 theme::TEXT
             } else {
-                theme::HEAL
+                theme::BATTLE_MINT
             },
             !s.run.fourth_copy,
             !s.run.fourth_copy,

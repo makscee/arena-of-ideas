@@ -1171,7 +1171,11 @@ fn paint_trigger_choice(ui: &mut Ui, s: &mut Session, probe: &mut Probe, r: Rect
             Align2::LEFT_CENTER,
             sub,
             theme::font_regular(if seg.width() < 158.0 { 9.5 } else { 11.0 }),
-            if chosen { theme::HEAL } else { theme::MUTED },
+            if chosen {
+                theme::BATTLE_MINT
+            } else {
+                theme::MUTED
+            },
         );
         probe.pop_panel();
 
@@ -1230,7 +1234,7 @@ fn paint_inventory(
             Align2::RIGHT_CENTER,
             format!("{placed_count} / {} placed", STUDY_ABILITIES.len()),
             theme::font_bold(11.0),
-            theme::HEAL,
+            theme::BATTLE_MINT,
         );
         probe.pop_panel();
         return (None, None);
@@ -1267,7 +1271,7 @@ fn paint_inventory(
             Align2::CENTER_CENTER,
             "All five abilities placed",
             theme::font_bold(13.5),
-            theme::HEAL,
+            theme::BATTLE_MINT,
         );
         probe.pop_panel();
         return (None, None);
@@ -1459,7 +1463,7 @@ fn paint_message_band(
         r,
         theme::FIELD_BG,
         if is_error {
-            theme::EXPOSE
+            theme::BATTLE_GOLD
         } else {
             theme::BORDER
         },
@@ -1506,7 +1510,7 @@ fn paint_message_band(
             btn_r,
             "return",
             &ret_label,
-            theme::THORNS,
+            theme::BATTLE_INK,
             true,
             false,
         ) && sel_idx > 0
@@ -1547,7 +1551,14 @@ fn paint_message_band(
     };
 
     let (body, color) = if let Some((msg, err)) = &s.message {
-        (msg.clone(), if *err { theme::EXPOSE } else { theme::TEXT })
+        (
+            msg.clone(),
+            if *err {
+                theme::BATTLE_GOLD
+            } else {
+                theme::TEXT
+            },
+        )
     } else if let Some(pill_desc) = hovered_pill {
         (pill_desc.to_string(), theme::GOLD)
     } else if let Some(ref sel_key) = s.selected_node {
@@ -1561,7 +1572,7 @@ fn paint_message_band(
     } else if stock.is_empty() {
         (
             "All five placed. Tap a circle to inspect or return, or Fuse.".into(),
-            theme::HEAL,
+            theme::BATTLE_MINT,
         )
     } else if let Some(preview_key) = hovered_item.or(hovered_node) {
         let idx = hovered_node.and_then(|k| s.run.current_draft().index_of_key(k));
@@ -1729,7 +1740,7 @@ fn paint_action_bars(
         conf_r,
         "confirm",
         &confirm_label,
-        theme::HEAL,
+        theme::BATTLE_MINT,
         complete,
         complete,
     ) {
@@ -1905,7 +1916,11 @@ pub fn show_ready(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
             right.width() - 8.0,
             msg,
             theme::font_regular(13.5),
-            if can_fight { theme::HEAL } else { theme::GOLD },
+            if can_fight {
+                theme::BATTLE_MINT
+            } else {
+                theme::GOLD
+            },
         );
         probe.pop_panel();
 
@@ -2012,7 +2027,11 @@ pub fn show_ready(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
             Align2::CENTER_CENTER,
             msg,
             theme::font_regular(12.0),
-            if can_fight { theme::HEAL } else { theme::GOLD },
+            if can_fight {
+                theme::BATTLE_MINT
+            } else {
+                theme::GOLD
+            },
         );
         probe.pop_panel();
 
@@ -2154,7 +2173,7 @@ fn paint_ready_unit_previews(
             Align2::CENTER_CENTER,
             "Shield 2",
             theme::font_regular(11.5),
-            theme::SHIELD,
+            theme::key_ink("shield"),
         );
         y = cap_r.bottom() + 6.0;
 

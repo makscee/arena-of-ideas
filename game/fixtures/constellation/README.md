@@ -29,6 +29,13 @@ ability with nowhere to go is refused with the reason. Fuse, fight, pause, step
 and inspect Shield and Thorns. After the hit, replay, visit the next shop, reload and replay again. The attacker has 2 HP,
 the front ally has 3 HP, Shield 1 and Thorns 1. No kill or win is implied.
 
+At 1× the recorded fight uses normal game motion with a short hold after
+each strike and each wave. Tune adjusts both holds independently. M toggles
+sound. Hover or tap a unit or status to inspect it. Click to keep a card open,
+select a node for its effect, or open Rules for the whole tree. Esc closes it.
+The recording supplies stats and actions. Its three battle portraits use
+Protector, Caster and Bat from the playtest roster.
+
 With Node and Playwright Chromium available, `./scripts/arena-review walk` runs the
 desktop (960×600), phone (390×720 at 1× and 2×, 375×667, 320×568),
 keyboard-only and mid-wave pause checks in parallel through real mouse, touch

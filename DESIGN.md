@@ -1472,6 +1472,26 @@ does not retaliate. The support unit keeps its complete build.
 and how to distinguish several applications. The study sets no new
 limits on graph width or status count.
 
+### Reading the recorded battle · 2026-12-26
+
+(Maks, via T3) In the [review fight](https://github.com/makscee/games/issues/179),
+keep the ordinary strike, effects and sound at game speed. Leave time to
+read each result between actions. Keep the whole constellation in place,
+grey until it fires. On inspection, show when each arrow fires and who
+receives the effect. Put damage and healing on the body of the unit hit.
+
+Use the same House colour for a hero and its own ability, including
+the trail, status and card. A fused unit keeps the host’s body colour
+and the parent gradient on its frame. Triggers are neutral white diamonds.
+Medics use teal to distinguish Heal from Missile. Witches use a lighter
+violet to distinguish their effects from the Warlocks’ Bone and Bomb.
+
+For example, after a strike wounds Caster, Protector’s Ally Hurt lights
+white, then Shield pink and Thorns orange. On the next strike Shield
+blocks the hit. Heal and Expose light together, then Missile fires.
+Protector stays pink throughout. The green healing badge belongs to the
+HP change and the teal node belongs to Heal.
+
 ### Constellation combat · 2026-12-25
 
 [Maks’s status and movement decisions](https://github.com/makscee/games/issues/177#issuecomment-8070759158)

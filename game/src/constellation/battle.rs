@@ -1,29 +1,24 @@
-//! Constellation battle screen powered by the real Arena battle engine:
-//! `BattleTimeline::compile`, `Field`, live GPU `Spirit` + `BattleCurveMaterial`,
-//! `unit_visual::paint_stats`, and `battle_fx_draw::draw_columns`.
-//!
-//! Only status presentation, activation highlighting, center-screen live interaction
-//! strip, and hover/tap inspection differ from today's battle, plus 0.35x base pace.
-use super::Session;
+//! The recorded exchange uses the arena timeline and a separate presentation clock.
 use super::graph::{self, GraphSpec};
 use super::model::Fixture;
-use super::read;
+
 use super::rules;
 use super::theme::{self, Probe, hud_button, tokens};
+use super::{
+    Session,
+    pace::{Clock, Settings},
+};
 use arena::{
-    battle_fx_draw::{self, PlacedLine},
     field_layout::{Field, Lineup},
-    hero_visual::{VISUALS, visual_index},
+    strike_fx,
     unit_visual::{self, BADGE_OFFSET, BADGE_RADIUS, rarity_linear},
 };
 use arena_core::{
     constellation::{Graph, NodeId, SourceId, Status, StatusId},
-    director::{BattleConfig, TextLook},
+    director::BattleConfig,
     duel::{self, Outcome, Teams},
     tier_one::{Board, Effect, Reaction, Round, Slot, State, Status as CoreStatus, Wave},
-    timeline::{
-        ActiveCurve, ActiveText, BattleTimeline, BeatKind, StrikeSpec, TextKind, UnitSample,
-    },
+    timeline::{ActiveCurve, BattleTimeline, BeatKind, StrikeSpec, TextKind, UnitSample},
 };
 use bevy::prelude::Vec2 as BevyVec2;
 use bevy_egui::egui::{
@@ -42,11 +37,21 @@ pub struct UnitSlotInfo {
     pub max_hp: u16,
 }
 
+impl UnitSlotInfo {
+    pub fn ability(&self) -> &'static str {
+        arena_core::constellation::roster::POOL
+            .iter()
+            .find(|e| e.hero == self.hero_name)
+            .expect("recorded hero must belong to the playtest roster")
+            .ability
+    }
+}
+
 pub const BATTLE_UNITS: [UnitSlotInfo; 3] = [
     UnitSlotInfo {
         source_id: SourceId(2),
         slot: Slot(0, 0),
-        hero_name: "Apostate",
+        hero_name: "Caster",
         label: "Front ally",
         power: 2,
         max_hp: 3,
@@ -54,7 +59,7 @@ pub const BATTLE_UNITS: [UnitSlotInfo; 3] = [
     UnitSlotInfo {
         source_id: SourceId(1),
         slot: Slot(0, 1),
-        hero_name: "Caster",
+        hero_name: "Protector",
         label: "Support",
         power: 4,
         max_hp: 1,
@@ -62,7 +67,7 @@ pub const BATTLE_UNITS: [UnitSlotInfo; 3] = [
     UnitSlotInfo {
         source_id: SourceId(3),
         slot: Slot(1, 0),
-        hero_name: "Hypnotist",
+        hero_name: "Bat",
         label: "Attacker",
         power: 1,
         max_hp: 6,
@@ -76,33 +81,6 @@ pub enum InspectTarget {
     Unit(SourceId),
     Status(StatusId),
     SpentStatus(StatusId),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StripNodeState {
-    Settled,
-    Firing,
-    Spent,
-}
-
-#[derive(Clone, Debug)]
-pub struct StripNode {
-    pub key: &'static str,
-    pub label: &'static str,
-    pub state: StripNodeState,
-}
-
-#[derive(Clone, Debug)]
-pub enum StripLayout {
-    /// Linear chain: `Ally Hurt`, `Ally Hurt -> Shield 2`, `Ally Hurt -> Shield 2 -> Thorns 1`, or `Block`.
-    Linear(Vec<StripNode>),
-    /// Branched chain: `Block -> [ Heal +1 / Expose 1 ]` or `Block -> [ Heal +1 / Expose 1 -> Missile 2 ]`.
-    Branched {
-        root: StripNode,
-        top: StripNode,
-        bottom: StripNode,
-        after_bottom: Option<StripNode>,
-    },
 }
 
 /// Pure, deterministic view of the battle at one exact timeline timestamp `t`.
@@ -119,8 +97,7 @@ pub struct BattleMoment {
     pub spent: Vec<NodeId>,
     /// Units involved in the currently firing wave. Empty at rest -> all units at full brightness.
     pub active_units: Vec<SourceId>,
-    /// Center-screen live interaction strip (present ONLY while something fires).
-    pub strip: Option<StripLayout>,
+    pub fired: Vec<NodeId>,
 }
 
 impl BattleMoment {
@@ -131,14 +108,12 @@ impl BattleMoment {
             tokens::INACTIVE_UNIT_ALPHA
         }
     }
-
-    pub fn unit_is_firing(&self, id: SourceId) -> bool {
-        !self.active.is_empty() && self.active_units.contains(&id)
-    }
 }
 
 /// Compiled `BattleTimeline` + extracted keyframe timestamps for the guided shield-counter fight.
 pub struct BattleEngine {
+    pub clock: Clock,
+    pub settings: Settings,
     pub timeline: BattleTimeline,
     pub spec: StrikeSpec,
     pub config: BattleConfig,
@@ -148,6 +123,7 @@ pub struct BattleEngine {
     pub r0_w0_flight_t: f32,
     pub r0_w0_impact_t: f32,
     pub r0_w1_flight_t: f32,
+    pub r0_end_t: f32,
     pub r1_start_t: f32,
     pub r1_contact_t: f32,
     pub r1_w0_flight_t: f32,
@@ -290,12 +266,33 @@ fn recorded_rounds(f: &Fixture) -> (Teams, Vec<Round>, Vec<Applications>) {
     (teams, rounds, applications)
 }
 
+// The timeline stores native effect colours as pulse identifiers, including
+// a separate id for a Mend arrival. Resolve the visible colour from the House.
+fn house_accent(native: [u8; 3]) -> [u8; 3] {
+    use arena_core::director as id;
+    theme::house_rgb(match native {
+        id::COLOR_SHIELD => "shield",
+        id::COLOR_THORNS => "thorn",
+        id::COLOR_VITALITY | id::COLOR_HEAL => "heal",
+        id::COLOR_EXPOSE => "expose",
+        id::COLOR_MAGIC_MISSILE => "shot",
+        _ => panic!("unmapped battle pulse {native:?}"),
+    })
+}
+
 impl BattleEngine {
     pub fn compile(f: &Fixture) -> Self {
+        Self::with_settings(f, Settings::default())
+    }
+    pub fn with_settings(f: &Fixture, settings: Settings) -> Self {
         let spec = StrikeSpec::default();
         let config = BattleConfig::default();
         let (teams, rounds, waves) = recorded_rounds(f);
         let mut timeline = BattleTimeline::compile(&teams, BATTLE_LINEUP, &rounds, spec, config);
+
+        for curve in &mut timeline.curves {
+            curve.color = house_accent(curve.color);
+        }
 
         // The sandbox adds caster power to Mend and adds Expose to damage.
         // Here the recording already supplies actual HP deltas. Preserve the
@@ -317,8 +314,9 @@ impl BattleEngine {
         });
         assert!(deltas.next().is_none());
 
+        let clock = Clock::new(&timeline.beats, &settings);
         let find_beat = |round: usize, kind: BeatKind| {
-            timeline
+            clock
                 .beats
                 .iter()
                 .find(|b| b.round == round && b.kind == kind)
@@ -348,7 +346,7 @@ impl BattleEngine {
 
         // Match every application and consumption to the strike or impact
         // that caused it, including charges spent before a response flies.
-        let contacts: Vec<_> = timeline
+        let contacts: Vec<_> = clock
             .beats
             .iter()
             .filter(|b| {
@@ -361,9 +359,11 @@ impl BattleEngine {
             .collect();
         assert_eq!(contacts.len(), waves.len());
         let applications = contacts.into_iter().zip(waves).collect();
-        let total_duration = timeline.total + tokens::BATTLE_END_SETTLE_SECS;
+        let total_duration = clock.presentation(timeline.total);
 
         Self {
+            clock,
+            settings,
             timeline,
             spec,
             config,
@@ -373,6 +373,7 @@ impl BattleEngine {
             r0_w0_flight_t: r0_w0_flight.start,
             r0_w0_impact_t: r0_w0_impact.start,
             r0_w1_flight_t: r0_w1_flight.start,
+            r0_end_t: r0_w1_impact.end,
             r1_start_t: r1_windup.start,
             r1_contact_t: r1_contact.start,
             r1_w0_flight_t: r1_w0_flight.start,
@@ -401,18 +402,17 @@ impl BattleEngine {
     }
 
     pub fn sample_unit(&self, slot: Slot, t: f32) -> UnitSample {
-        let clamped = t.clamp(0.0, self.timeline.total);
-        self.timeline.sample_unit(slot.0, slot.1, clamped)
+        let clamped = self.clock.game(t).clamp(0.0, self.timeline.total);
+        let mut sample = self.timeline.sample_unit(slot.0, slot.1, clamped);
+        if sample.cast_glow > 0. || sample.buff_ring > 0. {
+            sample.accent_color = house_accent(sample.accent_color);
+        }
+        sample
     }
 
     pub fn active_curves(&self, t: f32) -> Vec<ActiveCurve> {
-        let clamped = t.clamp(0.0, self.timeline.total);
+        let clamped = self.clock.game(t).clamp(0.0, self.timeline.total);
         self.timeline.sample_curves(clamped)
-    }
-
-    pub fn active_texts(&self, t: f32) -> Vec<ActiveText> {
-        let clamped = t.clamp(0.0, self.timeline.total);
-        self.timeline.sample_texts(clamped)
     }
 
     pub fn pose_sample(&self, slot: Slot, time: f32, reduced_motion: bool) -> UnitSample {
@@ -425,6 +425,8 @@ impl BattleEngine {
             s.hop = 0.0;
             s.jitter_y = 0.0;
             s.flash = 0.0;
+            s.lunge_trail = 0.;
+            s.cast_glow = 0.;
             s.pain_flash = 0.0;
             s.buff_ring = 0.0;
             s.hp_punch = 0.0;
@@ -438,7 +440,7 @@ impl BattleEngine {
         if reduced_motion {
             return 0.0;
         }
-        let clamped = t.clamp(0.0, self.timeline.total);
+        let clamped = self.clock.game(t).clamp(0.0, self.timeline.total);
         self.timeline.sample_impact(clamped).shake_y
     }
 
@@ -484,137 +486,30 @@ impl BattleEngine {
             .map(|(_, a)| a.clone())
             .unwrap_or_default();
 
-        // Firing nodes, involved units, and center-screen interaction strip.
-        // Nodes light at the moment their trail launches or their number lands.
-        // Strip clears when the next strike starts and at rest.
-        let (active, active_units, strip) = if t < self.r0_contact_t || t >= self.r1_w1_end_t {
-            // Initial rest / windup or post-battle settled rest: minimal view, all units full brightness.
-            (Vec::new(), Vec::new(), None)
+        // Keep the entire build in place. History belongs to the current
+        // exchange and resets during the interval before the next windup.
+        let (active, active_units, fired) = if t < self.r0_contact_t || t >= self.r1_w1_end_t {
+            (vec![], vec![], vec![])
         } else if t < self.r0_w0_flight_t {
-            // Strike 1 contact: Front ally loses 1 HP, Ally Hurt triggers!
-            (
-                vec![NodeId(0)],
-                vec![SourceId(3), SourceId(2), SourceId(1)],
-                Some(StripLayout::Linear(vec![StripNode {
-                    key: "wound",
-                    label: "Ally Hurt",
-                    state: StripNodeState::Firing,
-                }])),
-            )
+            (vec![0], vec![3, 2, 1], vec![])
         } else if t < self.r0_w1_flight_t {
-            // Grant wave 0: Support grants Shield 2 to Front ally (Attacker dims!).
-            (
-                vec![NodeId(1)],
-                vec![SourceId(1), SourceId(2)],
-                Some(StripLayout::Linear(vec![
-                    StripNode {
-                        key: "wound",
-                        label: "Ally Hurt",
-                        state: StripNodeState::Settled,
-                    },
-                    StripNode {
-                        key: "shield",
-                        label: "Shield 2",
-                        state: StripNodeState::Firing,
-                    },
-                ])),
-            )
+            (vec![1], vec![1, 2], vec![0])
+        } else if t < self.r0_end_t {
+            (vec![2], vec![1, 2], vec![0, 1])
         } else if t < self.r1_start_t {
-            // Grant wave 1: Shield 2 grants Thorns 1 on Front ally (Attacker dims!).
-            (
-                vec![NodeId(2)],
-                vec![SourceId(1), SourceId(2)],
-                Some(StripLayout::Linear(vec![
-                    StripNode {
-                        key: "wound",
-                        label: "Ally Hurt",
-                        state: StripNodeState::Settled,
-                    },
-                    StripNode {
-                        key: "shield",
-                        label: "Shield 2",
-                        state: StripNodeState::Settled,
-                    },
-                    StripNode {
-                        key: "thorn",
-                        label: "Thorns 1",
-                        state: StripNodeState::Firing,
-                    },
-                ])),
-            )
+            (vec![], vec![], vec![])
         } else if t < self.r1_contact_t {
-            // Next strike starts: strip clears! Front ally & Attacker lunge, Support dims.
-            (Vec::new(), vec![SourceId(3), SourceId(2)], None)
+            (vec![], vec![3, 2], vec![])
         } else if t < self.r1_w0_flight_t {
-            // Block wave 0: Shield absorbs 1 from Attacker's strike (Support dims).
-            (
-                vec![NodeId(1)],
-                vec![SourceId(3), SourceId(2)],
-                Some(StripLayout::Linear(vec![StripNode {
-                    key: "shield",
-                    label: "Block",
-                    state: StripNodeState::Firing,
-                }])),
-            )
+            (vec![1], vec![3, 2], vec![])
         } else if t < self.r1_w1_flight_t {
-            // Block wave 1: Front ally's Shield triggers Heal +1 (Front ally) & Expose 1 (Attacker); Support dims!
-            (
-                vec![NodeId(3), NodeId(4)],
-                vec![SourceId(2), SourceId(3)],
-                Some(StripLayout::Branched {
-                    root: StripNode {
-                        key: "shield",
-                        label: "Block",
-                        state: StripNodeState::Firing,
-                    },
-                    top: StripNode {
-                        key: "heal",
-                        label: "Heal +1",
-                        state: StripNodeState::Firing,
-                    },
-                    bottom: StripNode {
-                        key: "expose",
-                        label: "Expose 1",
-                        state: StripNodeState::Firing,
-                    },
-                    after_bottom: None,
-                }),
-            )
+            (vec![3, 4], vec![2, 3], vec![1])
         } else {
-            // Hit (impact): Missile 2 spends Expose 1 on Attacker (-4 HP). Front ally dims!
-            let expose_state = if t >= self.r1_w1_impact_t {
-                StripNodeState::Spent
-            } else {
-                StripNodeState::Settled
-            };
-            (
-                vec![NodeId(5)],
-                vec![SourceId(1), SourceId(3)],
-                Some(StripLayout::Branched {
-                    root: StripNode {
-                        key: "shield",
-                        label: "Block",
-                        state: StripNodeState::Settled,
-                    },
-                    top: StripNode {
-                        key: "heal",
-                        label: "Heal +1",
-                        state: StripNodeState::Settled,
-                    },
-                    bottom: StripNode {
-                        key: "expose",
-                        label: "Expose 1",
-                        state: expose_state,
-                    },
-                    after_bottom: Some(StripNode {
-                        key: "shot",
-                        label: "Missile 2",
-                        state: StripNodeState::Firing,
-                    }),
-                }),
-            )
+            (vec![5], vec![1, 3], vec![1, 3, 4])
         };
-
+        let active = active.into_iter().map(NodeId).collect();
+        let active_units = active_units.into_iter().map(SourceId).collect();
+        let fired = fired.into_iter().map(NodeId).collect();
         let mut armed = Vec::new();
         for st in &statuses {
             if !armed.contains(&st.root) {
@@ -634,7 +529,7 @@ impl BattleEngine {
             armed,
             spent,
             active_units,
-            strip,
+            fired,
         }
     }
 
@@ -675,16 +570,8 @@ pub fn unit_info_for_source(id: SourceId) -> Option<&'static UnitSlotInfo> {
     BATTLE_UNITS.iter().find(|u| u.source_id == id)
 }
 
-pub fn unit_visual_idx(slot: Slot) -> Option<usize> {
-    let info = unit_info_for_slot(slot)?;
-    visual_index(info.hero_name)
-}
-
 pub fn unit_visual_srgb(slot: Slot) -> [u8; 3] {
-    unit_visual_idx(slot)
-        .and_then(|i| VISUALS.get(i))
-        .map(|v| v.srgb)
-        .unwrap_or(tokens::FALLBACK_UNIT_TINT)
+    theme::house_rgb(unit_info_for_slot(slot).expect("recorded hero").ability())
 }
 
 pub fn unit_ring_linear(_slot: Slot) -> [f32; 3] {
@@ -696,81 +583,42 @@ pub fn battle_field(stage: BevyVec2) -> Field {
 }
 
 /// Build a status's remaining fragment graph (keeping exact node positions & directions).
-fn status_fragment_graph(full_build: &Graph, st: &Status, include_fired_children: bool) -> Graph {
-    let mut keep: Vec<NodeId> = vec![st.root];
-    if include_fired_children {
-        // For a spent status (e.g. Expose), include its direct descendant(s) in the full build.
-        for n in &full_build.nodes {
-            if n.parent.is_some_and(|(p, _)| p == st.root) && !keep.contains(&n.id) {
-                keep.push(n.id);
-            }
-        }
-    } else {
-        for &nid in &st.remaining {
-            if !keep.contains(&nid) {
-                keep.push(nid);
-            }
-        }
-    }
-    let mut nodes: Vec<arena_core::constellation::Node> = full_build
-        .nodes
-        .iter()
-        .filter(|n| keep.contains(&n.id))
-        .cloned()
-        .collect();
-    if let Some(root) = nodes.iter_mut().find(|n| n.id == st.root) {
-        root.parent = None;
-        root.amount = st.charges.max(1);
-    }
-    Graph {
-        owner: st.bearer,
-        nodes,
-    }
+fn status_fragment_graph(full: &Graph, st: &Status, spent: bool) -> Graph {
+    let mut graph = rules::fragment_graph(full, st.root, if spent { &[] } else { &st.remaining });
+    graph.owner = st.bearer;
+    graph.nodes[0].amount = st.charges;
+    graph
 }
 
 /// Serializable read-only snapshot exported in `window.arenaReview.battle_view`.
 #[cfg(target_arch = "wasm32")]
 pub fn probe_snapshot(s: &Session) -> serde_json::Value {
     let m = s.battle.moment_at(s.battle_time);
-    let strip_nodes: Vec<serde_json::Value> = match &m.strip {
-        None => Vec::new(),
-        Some(StripLayout::Linear(nodes)) => nodes
+    let strip_nodes: Vec<_> =
+        s.f.build
+            .nodes
             .iter()
-            .map(|n| {
+            .map(|node| {
                 serde_json::json!({
-                    "key": n.key,
-                    "label": n.label,
-                    "firing": n.state == StripNodeState::Firing,
-                    "spent": n.state == StripNodeState::Spent,
+                    "key": node.key,
+                    "firing": m.active.contains(&node.id),
+                    "fired": m.fired.contains(&node.id),
                 })
             })
-            .collect(),
-        Some(StripLayout::Branched {
-            root,
-            top,
-            bottom,
-            after_bottom,
-        }) => {
-            let mut list = vec![root, top, bottom];
-            if let Some(ab) = after_bottom {
-                list.push(ab);
-            }
-            list.into_iter()
-                .map(|n| {
-                    serde_json::json!({
-                        "key": n.key,
-                        "label": n.label,
-                        "firing": n.state == StripNodeState::Firing,
-                        "spent": n.state == StripNodeState::Spent,
-                    })
-                })
-                .collect()
-        }
-    };
+            .collect();
+    let game = s.battle.clock.game(s.battle_time);
+    let impact = s.battle.timeline.sample_impact(game);
     serde_json::json!({
         "time": (m.time * 1000.0).round() / 1000.0,
         "total": (s.battle.total_duration * 1000.0).round() / 1000.0,
         "speed": s.battle_speed,
+        "clock": game,
+        "fx": {
+            "hitstop": impact.in_hitstop && !s.reduced_motion,
+            "contact": impact.active && !s.reduced_motion,
+            "streak": BATTLE_UNITS.iter().any(|u| s.battle.pose_sample(u.slot, s.battle_time, s.reduced_motion).lunge_trail > 0.01)
+        },
+        "holds":[s.battle.settings.strike_hold,s.battle.settings.wave_hold],
         "mid_flight": [s.battle.mid_grant_time(), s.battle.mid_block_time()],
         "reduced_motion": s.reduced_motion,
         "beat": m.beat_index,
@@ -794,6 +642,10 @@ fn open_inspect(s: &mut Session, target: InspectTarget, pinned: bool) {
     if s.battle_inspect.is_none() {
         s.battle_was_playing_before_inspect = s.playing;
     }
+    if s.battle_inspect != Some(target) {
+        s.card_key = None;
+        s.card_rules = false;
+    }
     s.playing = false;
     s.battle_inspect = Some(target);
     if pinned {
@@ -804,6 +656,8 @@ fn open_inspect(s: &mut Session, target: InspectTarget, pinned: bool) {
 /// Helper to close inspection cleanly (resuming ONLY if it was playing beforehand).
 pub fn close_inspect(s: &mut Session) {
     if s.battle_inspect.is_some() {
+        s.card_rules = false;
+        s.card_key = None;
         s.battle_inspect = None;
         s.battle_inspect_pinned = false;
         if s.battle_was_playing_before_inspect {
@@ -863,7 +717,31 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
     //    with active-unit dimming applied consistently.
     let mut unit_hit_rects: Vec<(SourceId, Pos2, f32)> = Vec::new();
     let mut unit_resting_x: Vec<(SourceId, f32, f32, f32)> = Vec::new();
-    let mut status_occupied: Vec<Rect> = Vec::new();
+    if !s.reduced_motion {
+        for info in BATTLE_UNITS.iter().filter(|u| u.slot.1 == 0) {
+            let sample = s.battle.sample_unit(info.slot, s.battle_time);
+            if let Some(pose) = field.pose_for_sample(info.slot.0, &sample, s.battle.spec.weight) {
+                strike_fx::lunge(
+                    ui.painter(),
+                    &field,
+                    info.slot.0,
+                    pose,
+                    &sample,
+                    s.battle.spec.weight,
+                    theme::key_color(info.ability()),
+                );
+            }
+        }
+        strike_fx::contact(
+            ui.painter(),
+            &field,
+            stage,
+            s.battle
+                .timeline
+                .sample_impact(s.battle.clock.game(s.battle_time)),
+            s.battle.spec.anticipation,
+        );
+    }
 
     for info in BATTLE_UNITS {
         let sample = s
@@ -873,6 +751,13 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
             continue;
         };
         let dim = moment.unit_dim_alpha(info.source_id);
+        if info.source_id == s.f.build.owner {
+            let parents = [
+                theme::key_color(info.ability()),
+                theme::key_color(&s.f.other_parent.nodes[1].key),
+            ];
+            exchange::paint_fused_frame(ui, pose, parents, dim * sample.alpha);
+        }
         if sample.stat_alpha > tokens::BADGE_CUTOFF {
             let badge_alpha =
                 sample.stat_alpha * sample.alpha.clamp(tokens::MIN_BADGE_ALPHA, 1.0) * dim;
@@ -1014,8 +899,8 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                 spec.armed = &moment.armed;
                 spec.spent = &moment.spent;
                 spec.dim_inactive = !moment.active.is_empty();
-                let lay = graph::paint_graph(ui, probe, &mut s.assets, area, &spec);
-                status_occupied.push(lay.node_bounds);
+                graph::paint_graph(ui, probe, &mut s.assets, area, &spec);
+
                 cursor_y = hit_r.bottom() + tokens::RESTING_STATUS_ROW_GAP;
 
                 if resp.clicked() {
@@ -1049,7 +934,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                 };
                 (
                     format!("{name} {}", st.charges),
-                    theme::with_alpha(theme::key_color(key), alpha * fade_alpha),
+                    theme::with_alpha(theme::key_ink(key), alpha * fade_alpha),
                     InspectTarget::Status(st.id),
                     format!("status-{}", st.id.0),
                 )
@@ -1072,7 +957,6 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
             if let Some((row_rect, clicked, hovered)) =
                 paint_resting_status_row(ui, probe, &mut s.assets, row, &moment)
             {
-                status_occupied.push(row_rect);
                 cursor_y = row_rect.bottom() + tokens::RESTING_STATUS_ROW_GAP;
                 if clicked {
                     clicked_target = Some(target);
@@ -1083,21 +967,16 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         }
     }
 
-    // 5. Real game floating HP numbers (`-1`, `+1`, `-4`) via shared `battle_fx_draw::draw_columns`.
-    paint_battle_hp_numbers(ui, s, &field, header_bottom, stage, status_occupied);
-
-    // 6. Center-screen live interaction strip above units (ONLY while something fires; no sentences).
-    if let Some(ref strip) = moment.strip {
-        paint_interaction_strip(
-            ui,
-            probe,
-            &mut s.assets,
-            strip,
-            screen,
-            header_bottom,
-            field.center.y - field.radius * tokens::CHAIN_CLEARANCE,
-        );
-    }
+    paint_battle_hp_numbers(ui, s, probe, &unit_hit_rects);
+    let area = Rect::from_min_max(
+        pos2(screen.left(), header_bottom),
+        pos2(
+            screen.right(),
+            (field.center.y - field.radius * tokens::CHAIN_CLEARANCE)
+                .min(header_bottom + if screen.height() < 600. { 124. } else { 154. }),
+        ),
+    );
+    paint_exchange(ui, probe, s, &moment, area);
 
     // 7. Hover (desktop) / click / tap inspection state machine.
     if let Some(target) = clicked_target {
@@ -1106,7 +985,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         } else {
             open_inspect(s, target, true);
         }
-    } else if wide && !s.battle_inspect_pinned {
+    } else if wide && (!s.battle_inspect_pinned || hovered_any_target.is_some()) {
         if let Some(target) = hovered_any_target {
             open_inspect(s, target, false);
         } else if s.battle_inspect.is_some() {
@@ -1120,10 +999,27 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         }
     }
 
-    // 8. Paint expanded inspect card (desktop beside unit) or bottom sheet (phone).
+    // 8. Anchor beyond the entire field, including rows and the exchange.
     s.battle_inspect_rect = None;
     if let Some(target) = s.battle_inspect {
-        let anchor = anchor_for_target(target, &unit_hit_rects, &moment);
+        let right_edge = probe
+            .control_rects
+            .iter()
+            .filter(|(id, ..)| {
+                id.starts_with("unit-") || id.starts_with("status-") || id.starts_with("spent-")
+            })
+            .map(|v| v.3)
+            .fold(0., f32::max);
+        let strip_bottom = probe
+            .exchange
+            .iter()
+            .map(|(_, _, y, r)| y + r * tokens::ACTIVE_HALO_SCALE)
+            .fold(0., f32::max);
+        let strip_right = probe
+            .exchange
+            .iter()
+            .map(|(_, x, _, _)| x + 38.)
+            .fold(0., f32::max);
         // Probe the upper layer independently of the field it covers.
         let mut overlay = Probe::default();
         let card_rect = paint_inspect_overlay(
@@ -1136,7 +1032,8 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
             screen,
             header_bottom,
             seek_top,
-            anchor,
+            right_edge.max(strip_right),
+            strip_bottom,
             wide,
         );
         if s.battle_inspect.is_some() {
@@ -1144,31 +1041,6 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
             *probe = overlay;
         }
     }
-}
-
-fn anchor_for_target(
-    target: InspectTarget,
-    unit_hits: &[(SourceId, Pos2, f32)],
-    moment: &BattleMoment,
-) -> (Pos2, f32) {
-    let sid = match target {
-        InspectTarget::Unit(u) => u,
-        InspectTarget::Status(id) => moment
-            .statuses
-            .iter()
-            .find(|st| st.id == id)
-            .map_or(SourceId(2), |st| st.bearer),
-        InspectTarget::SpentStatus(id) => moment
-            .spent_statuses
-            .iter()
-            .find(|st| st.id == id)
-            .map_or(SourceId(3), |st| st.bearer),
-    };
-    unit_hits
-        .iter()
-        .find(|(u, _, _)| *u == sid)
-        .map(|&(_, c, r)| (c, r))
-        .expect("inspection target is on the field")
 }
 
 struct StatusRow<'a> {
@@ -1228,7 +1100,10 @@ fn paint_resting_status_row(
         let cx = unit_cx.clamp(lane_l + inline_w * 0.5, lane_r - inline_w * 0.5);
         let left = cx - inline_w * 0.5;
         let gr = Rect::from_min_size(pos2(left + pad_x, top_y + (h - nat.y) * 0.5), nat);
-        let tp = pos2(gr.right() + gap, top_y + h * 0.5);
+        let tp = pos2(
+            gr.right() + gap,
+            top_y + h * 0.5 + (h - tokens::TOUCH_SIZE).max(0.) * 0.5,
+        );
         (inline_w, h, gr, tp, Align2::LEFT_CENTER, node_r)
     } else {
         let g_scale = ((lane_w - pad_x * 2.0) / nat.x).min(1.0);
@@ -1261,10 +1136,7 @@ fn paint_resting_status_row(
 
     // Keep resting rows clean and borderless on the black field; show subtle pill only on hover.
     if resp.hovered() {
-        let root_col = frag
-            .nodes
-            .first()
-            .map_or(theme::GOLD, |n| theme::key_color(&n.key));
+        let root_col = theme::key_ink(&frag.nodes[0].key);
         ui.painter().rect(
             hit_rect,
             CornerRadius::same(tokens::RESTING_ROW_CORNER_RADIUS as u8),
@@ -1302,184 +1174,8 @@ fn paint_resting_status_row(
     Some((hit_rect, resp.clicked(), resp.hovered()))
 }
 
-fn paint_battle_hp_numbers(
-    ui: &Ui,
-    s: &Session,
-    field: &Field,
-    header_bottom: f32,
-    stage: BevyVec2,
-    status_occupied: Vec<Rect>,
-) {
-    let active_texts = s.battle.active_texts(s.battle_time);
-    if active_texts.is_empty() {
-        return;
-    }
-    let look: TextLook = s.battle.config.text;
-    let placed: Vec<PlacedLine> = active_texts
-        .into_iter()
-        .map(|item| {
-            let sample = s.battle.sample_unit(item.slot, item.spawn_t);
-            let anchor = field.rank_pos(item.slot.0, sample.rank);
-            let cur_visible = s.battle.sample_unit(item.slot, s.battle_time).visible;
-            PlacedLine {
-                slot: item.slot,
-                at: pos2(anchor.x, anchor.y),
-                visible: cur_visible,
-                item,
-            }
-        })
-        .collect();
-    battle_fx_draw::draw_columns(
-        ui.painter(),
-        placed,
-        field,
-        stage,
-        header_bottom,
-        &look,
-        status_occupied,
-    );
-}
-
-fn paint_interaction_strip(
-    ui: &Ui,
-    probe: &mut Probe,
-    assets: &mut theme::AssetCache,
-    strip: &StripLayout,
-    screen: Rect,
-    header_bottom: f32,
-    units_top_y: f32,
-) {
-    use tokens as t;
-    let wide = screen.width() >= t::WIDE_LAYOUT;
-    let tiny = screen.width() < t::TINY_LAYOUT;
-    let (radius, pitch, spread, font_size) = if wide {
-        t::CHAIN_DESKTOP
-    } else if tiny {
-        t::CHAIN_TINY
-    } else {
-        t::CHAIN_PHONE
-    };
-    let root_radius = radius * t::CHAIN_ROOT_SCALE;
-    let font = theme::font_bold(font_size);
-    let mut node = |n: &StripNode, p: Pos2, r: f32, right: bool| {
-        let firing = n.state == StripNodeState::Firing;
-        let spent = n.state == StripNodeState::Spent;
-        let color = theme::key_color(n.key);
-        let style = graph::NodeStyle {
-            compact: false,
-            filled: firing,
-            live: false,
-            spent,
-            use_colour: true,
-            color: if spent {
-                theme::desaturate(color, t::SPENT_DESATURATION)
-            } else {
-                color
-            },
-            alpha: if firing {
-                1.0
-            } else if spent {
-                t::SPENT_NODE_ALPHA
-            } else {
-                t::CHAIN_SETTLED_ALPHA
-            },
-            global_alpha: 1.0,
-        };
-        graph::paint_node(ui, probe, assets, n.key, p, r, style);
-        let (at, align) = if right {
-            (p + vec2(r + t::CHAIN_LABEL_GAP, 0.0), Align2::LEFT_CENTER)
-        } else {
-            (
-                p + vec2(0.0, r + t::CHAIN_LABEL_GAP + font_size * 0.5),
-                Align2::CENTER_CENTER,
-            )
-        };
-        theme::paint_text(
-            ui,
-            probe,
-            at,
-            align,
-            n.label,
-            font.clone(),
-            if firing { color } else { t::BATTLE_SUB },
-        );
-    };
-    let arrow = |a: Pos2, b: Pos2, r: f32| {
-        let dir = (b - a).normalized();
-        let normal = vec2(-dir.y, dir.x);
-        let head = b - dir * (radius + t::CHAIN_EDGE_INSET);
-        let back = head - dir * t::CHAIN_HEAD_LENGTH;
-        let wing = normal * t::CHAIN_HEAD_WIDTH;
-        ui.painter().line_segment(
-            [a + dir * (r + t::CHAIN_EDGE_INSET), back],
-            Stroke::new(t::CHAIN_STROKE, t::CHAIN_LINE),
-        );
-        ui.painter().add(Shape::convex_polygon(
-            vec![head, back - wing, back + wing],
-            t::CHAIN_LINE,
-            Stroke::NONE,
-        ));
-    };
-    // Centre the nodes above the field. Reserve the lower edge for HP numbers.
-    let center = pos2(
-        screen.center().x,
-        header_bottom + (units_top_y - header_bottom) * t::CHAIN_BASELINE,
-    );
-    match strip {
-        StripLayout::Linear(nodes) => {
-            let mut p = center - vec2(pitch * (nodes.len() - 1) as f32 * 0.5, 0.0);
-            for (i, n) in nodes.iter().enumerate() {
-                if i > 0 {
-                    arrow(p - vec2(pitch, 0.0), p, radius);
-                }
-                node(n, p, radius, false);
-                p.x += pitch;
-            }
-        }
-        StripLayout::Branched {
-            root,
-            top,
-            bottom,
-            after_bottom,
-        } => {
-            let hit = after_bottom.is_some();
-            let step = if hit {
-                pitch * t::CHAIN_HIT_PITCH_SCALE
-            } else {
-                pitch
-            };
-            let mut origin = center
-                - vec2(
-                    if hit {
-                        step + t::CHAIN_HIT_OFFSET
-                    } else {
-                        step * 0.5
-                    },
-                    0.0,
-                );
-            let half = if hit {
-                spread * t::CHAIN_HIT_HEIGHT_SCALE
-            } else {
-                spread
-            };
-            if hit {
-                origin.y -= t::CHAIN_HIT_LIFT;
-            }
-            let up = origin + vec2(step, -half);
-            let down = origin + vec2(step, half);
-            arrow(origin, up, root_radius);
-            arrow(origin, down, root_radius);
-            node(root, origin, root_radius, false);
-            node(top, up, radius, true);
-            node(bottom, down, radius, !hit);
-            if let Some(last) = after_bottom {
-                let end = down + vec2(step, 0.0);
-                arrow(down, end, radius);
-                node(last, end, radius, true);
-            }
-        }
-    }
-}
+mod exchange;
+use exchange::{paint_battle_hp_numbers, paint_exchange};
 
 fn step(s: &mut Session, forward: bool) {
     close_inspect(s);
@@ -1516,9 +1212,14 @@ fn paint_battle_header(
         x -= gap;
         r
     };
-    let replay = place(tokens::PLAYBACK_WIDTH);
-    let pause = place(tokens::PLAYBACK_WIDTH);
-    let speed = place(tokens::SPEED_WIDTH);
+    let play_width = if screen.width() < tokens::TINY_LAYOUT {
+        62.
+    } else {
+        tokens::PLAYBACK_WIDTH
+    };
+    let replay = place(play_width);
+    let pause = place(play_width);
+    let speed = place(if wide { 54. } else { tokens::SPEED_WIDTH });
     let reset = Rect::from_min_size(pos2(screen.left() + pad, y), vec2(tokens::RESET_WIDTH, h));
     if hud_button(
         ui,
@@ -1531,6 +1232,10 @@ fn paint_battle_header(
     ) {
         *s = Session::new("shop", "");
         return reset.bottom();
+    }
+    let tune = place(if wide { 54. } else { tokens::SPEED_WIDTH });
+    if hud_button(ui, probe, tune, "tune", "Tune", tokens::BATTLE_SUB, !wide) {
+        s.tune = true;
     }
     let ended = s.battle_time >= s.battle.total_duration;
     let label = if ended {
@@ -1671,7 +1376,7 @@ fn paint_battle_seekbar(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen:
         resp.hovered(),
         s.battle_time / total,
         total,
-        &s.battle.timeline.beats,
+        &s.battle.clock.beats,
     );
     let beat = s.battle.moment_at(s.battle_time).beat_index;
     let name = ["Wound", "Grant", "Block", "Hit"][beat];
@@ -1690,11 +1395,7 @@ fn paint_battle_seekbar(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen:
         probe,
         pos2(track.right(), cy),
         Align2::RIGHT_CENTER,
-        format!(
-            "{:.1}s / {:.1}s",
-            s.battle_time / tokens::BATTLE_BASE_PACE,
-            total / tokens::BATTLE_BASE_PACE
-        ),
+        format!("{:.1}s / {:.1}s", s.battle_time, total),
         theme::font_regular(tokens::SEEK_FONT),
         tokens::BATTLE_SUB,
     );
@@ -1702,8 +1403,6 @@ fn paint_battle_seekbar(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen:
     bar.top()
 }
 
-/// Expanded inspect card beside the unit (desktop) or bottom sheet (phone).
-/// Always paints its graph with `allow_tiny = false` (`>= 15px` circles!) and our shared vocabulary rules.
 #[allow(clippy::too_many_arguments)]
 fn paint_inspect_overlay(
     ui: &mut Ui,
@@ -1711,135 +1410,84 @@ fn paint_inspect_overlay(
     probe: &mut Probe,
     target: InspectTarget,
     moment: &BattleMoment,
-    full_build: &Graph,
+    full: &Graph,
     screen: Rect,
-    header_bottom: f32,
+    header: f32,
     seek_top: f32,
-    (anchor_center, anchor_r): (Pos2, f32),
+    right: f32,
+    strip_bottom: f32,
     wide: bool,
 ) -> Rect {
-    let (title, graph_opt, status_key, spent, lines) = match target {
-        InspectTarget::Unit(sid) => {
-            let info = unit_info_for_source(sid);
-            let name = info.map_or("Unit", |u| u.label);
-            let hp = moment
-                .hp
+    let unit = matches!(target, InspectTarget::Unit(_));
+    let sid = match target {
+        InspectTarget::Unit(id) => id,
+        InspectTarget::Status(id) | InspectTarget::SpentStatus(id) => {
+            moment
+                .statuses
                 .iter()
-                .find(|(u, _)| *u == sid)
-                .map_or(0, |(_, h)| *h);
-            let pwr = info.map_or(0, |u| u.power);
-            let title = format!("{name} · Pwr {pwr} · HP {hp}");
-            if full_build.owner == sid {
-                let owned = full_build.clone();
-                let lines = read::inspect_lines(&owned, None, None, false, true);
-                (title, Some(owned), None, false, lines)
-            } else if let Some(st) = moment.statuses.iter().find(|st| st.bearer == sid) {
-                let frag = status_fragment_graph(full_build, st, false);
-                let key = s.f.node(st.root).key.as_str();
-                let is_firing = frag.nodes.iter().any(|n| moment.active.contains(&n.id));
-                let tag = if is_firing { "firing" } else { "live" };
-                let lines = read::inspect_lines(&frag, Some(key), Some(tag), false, false);
-                (title, Some(frag), Some(key), false, lines)
-            } else if let Some(st) = moment.spent_statuses.iter().find(|st| st.bearer == sid) {
-                let frag = status_fragment_graph(full_build, st, true);
-                let key = s.f.node(st.root).key.as_str();
-                let lines = read::inspect_lines(&frag, Some(key), Some("spent"), true, false);
-                (title, Some(frag), Some(key), true, lines)
-            } else {
-                let lines = vec![read::ReadLine {
-                    depth: 0,
-                    text: "No active ability or status.".into(),
-                }];
-                (title, None, None, false, lines)
-            }
-        }
-        InspectTarget::Status(id) => {
-            if let Some(st) = moment.statuses.iter().find(|st| st.id == id) {
-                let frag = status_fragment_graph(full_build, st, false);
-                let key = s.f.node(st.root).key.as_str();
-
-                let is_firing = frag.nodes.iter().any(|n| moment.active.contains(&n.id));
-                let tag = if is_firing { "firing" } else { "live" };
-                let title = format!("{} {} · {tag}", rules::display_name(key), st.charges);
-                let lines = read::inspect_lines(&frag, Some(key), Some(tag), false, false);
-                (title, Some(frag), Some(key), false, lines)
-            } else {
-                close_inspect(s);
-                return Rect::NOTHING;
-            }
-        }
-        InspectTarget::SpentStatus(id) => {
-            if let Some(st) = moment.spent_statuses.iter().find(|st| st.id == id) {
-                let frag = status_fragment_graph(full_build, st, true);
-                let key = s.f.node(st.root).key.as_str();
-
-                let title = format!("{} · spent", rules::display_name(key));
-                let lines = read::inspect_lines(&frag, Some(key), Some("spent"), true, false);
-                (title, Some(frag), Some(key), true, lines)
-            } else {
-                close_inspect(s);
-                return Rect::NOTHING;
-            }
+                .chain(&moment.spent_statuses)
+                .find(|st| st.id == id)
+                .unwrap()
+                .bearer
         }
     };
-
-    let fired_muted: Vec<_> = graph_opt
+    let info = unit_info_for_source(sid).unwrap();
+    let statuses: Vec<_> = moment
+        .statuses
         .iter()
-        .filter(|_| spent)
-        .flat_map(|g| g.nodes.iter().skip(1).map(|n| n.id))
+        .chain(&moment.spent_statuses)
+        .filter(|st| st.bearer == sid)
         .collect();
-    let graph = graph_opt.as_ref().map(|g| {
-        let mut spec = GraphSpec::full(g);
-        spec.status_root = status_key.is_some() && !spent;
-        spec.active = if spent { &[] } else { &moment.active };
-        spec.armed = if spent { &[] } else { &moment.armed };
-        spec.spent = &moment.spent;
-        spec.fired_muted = &fired_muted;
-        spec.dim_inactive = !moment.active.is_empty();
-        spec.edge_captions = false;
-        spec
-    });
-    let card = super::card::Card {
-        title: &title,
-        ink: status_key.map_or(tokens::BATTLE_GOLD, theme::key_color),
-        graph,
-        lines: &lines,
+    let current = match target {
+        InspectTarget::Unit(_) => statuses.first().copied(),
+        InspectTarget::Status(id) | InspectTarget::SpentStatus(id) => {
+            statuses.iter().find(|st| st.id == id).copied()
+        }
     };
-    let inset = tokens::HUD_GAP;
-    let width = if wide {
-        tokens::INSPECT_CARD_WIDTH_DESKTOP
+    let owned = unit && full.owner == sid;
+    let graph = if owned {
+        Some(full.clone())
     } else {
-        screen.width() - inset * 2.0
+        current.map(|st| status_fragment_graph(full, st, moment.spent_statuses.contains(st)))
     };
-    let height = card.height(ui, width, wide);
-    let pos = if wide {
-        let right = anchor_center.x + anchor_r + tokens::INSPECT_ANCHOR_GAP;
-        let left = anchor_center.x - anchor_r - tokens::INSPECT_ANCHOR_GAP - width;
-        let x = if right + width <= screen.right() - inset {
-            right
-        } else {
-            left.max(screen.left() + inset)
-        };
-        let top = header_bottom + inset;
-        let y = (anchor_center.y - height * 0.5).clamp(top, (seek_top - height - inset).max(top));
-        pos2(x, y)
+    let gap = tokens::HUD_GAP;
+    let rect = if wide {
+        let left =
+            (right + gap * 2.).max(screen.right() - tokens::INSPECT_CARD_WIDTH_DESKTOP - gap);
+        Rect::from_min_max(
+            pos2(left, header + gap),
+            pos2(screen.right() - gap, seek_top - gap),
+        )
     } else {
-        pos2(screen.left() + inset, screen.bottom() - height - inset)
+        let half = gap * 0.5;
+        Rect::from_min_max(
+            pos2(half, strip_bottom + half),
+            screen.max - Vec2::splat(half),
+        )
     };
-    let rect = Rect::from_min_size(pos, vec2(width, height));
-    // The topmost card owns its interactions. The covered field has already
-    // been painted and checked separately, and must not receive taps through it.
     if !wide {
-        ui.painter().rect_filled(screen, 0.0, tokens::INSPECT_SCRIM);
         let backdrop = Rect::from_min_max(screen.min, pos2(screen.right(), rect.top()));
+        ui.painter()
+            .rect_filled(backdrop, 0., tokens::INSPECT_SCRIM);
         if theme::hit(ui, probe, "inspect-backdrop", backdrop, Sense::click()).clicked() {
             close_inspect(s);
             return rect;
         }
     }
     ui.interact(rect, ui.id().with("inspect-body"), Sense::click());
-    if card.paint(ui, probe, &mut s.assets, rect, wide) {
-        close_inspect(s);
+    let card = super::card::Card {
+        unit,
+        info,
+        graph: graph.as_ref(),
+        statuses,
+        current,
+        moment,
+        wide,
+    };
+    match card.paint(ui, probe, s, rect) {
+        super::card::Action::Close => close_inspect(s),
+        super::card::Action::Inspect(target) => open_inspect(s, target, true),
+        super::card::Action::None => {}
     }
     rect
 }
@@ -1847,6 +1495,62 @@ fn paint_inspect_overlay(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn heroes_use_the_house_of_their_roster_ability() {
+        let f = Fixture::load();
+        for (u, (hero, key)) in BATTLE_UNITS.iter().zip([
+            ("Caster", "shot"),
+            ("Protector", "shield"),
+            ("Bat", "feast"),
+        ]) {
+            assert_eq!(u.hero_name, hero);
+            assert!(arena::hero_visual::visual_index(hero).is_some());
+            assert_eq!(unit_visual_srgb(u.slot), theme::house_rgb(key));
+            assert_eq!(u.ability(), key);
+            let row = arena_core::constellation::roster::POOL
+                .iter()
+                .find(|e| e.hero == hero)
+                .unwrap();
+            assert_eq!(
+                row.trigger,
+                if u.source_id == f.build.owner {
+                    "wound"
+                } else {
+                    "falls"
+                }
+            );
+            if u.source_id == f.build.owner {
+                assert_eq!(f.build.nodes[1].key, key);
+            }
+        }
+    }
+
+    #[test]
+    fn every_wave_uses_its_own_house_on_flight_and_arrival() {
+        let engine = BattleEngine::compile(&Fixture::load());
+        let keys = ["shield", "thorn", "expose", "shot"];
+        assert_eq!(engine.timeline.curves.len(), keys.len());
+        for (curve, key) in engine.timeline.curves.iter().zip(keys) {
+            assert_eq!(curve.color, theme::house_rgb(key));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for i in 0..(engine.total_duration * 120.) as usize {
+            for hero in BATTLE_UNITS {
+                let s = engine.sample_unit(hero.slot, i as f32 / 120.);
+                if s.cast_glow > 0. || s.buff_ring > 0. {
+                    seen.insert(s.accent_color);
+                }
+            }
+        }
+        assert_eq!(
+            seen,
+            keys.into_iter()
+                .chain(["heal"])
+                .map(theme::house_rgb)
+                .collect()
+        );
+    }
 
     #[test]
     fn cards_and_resting_graphs_fit_at_each_checkpoint() {
@@ -1884,6 +1588,7 @@ mod tests {
                         .map(|st| Some(InspectTarget::SpentStatus(st.id))),
                 );
                 for case in cases {
+                    s.card_key = None;
                     s.battle_inspect = case;
                     s.battle_inspect_pinned = case.is_some();
                     let mut probe = Probe::default();
@@ -1912,16 +1617,31 @@ mod tests {
                     for (label, x, y, x1, y1, l, t, r, b) in &probe.text_rects {
                         let bounds = Rect::from_min_max(pos2(*x, *y), pos2(*x1, *y1));
                         let panel = Rect::from_min_max(pos2(*l, *t), pos2(*r, *b));
-                        assert!(
-                            panel.expand(1.5).contains_rect(bounds) && screen.contains_rect(bounds),
-                            "{w} {beat} {case:?} {label}: {bounds:?} in {panel:?}"
-                        );
+                        if !panel.expand(1.5).contains_rect(bounds) || !screen.contains_rect(bounds)
+                        {
+                            panic!("clipped {w} {label:?} {bounds:?} in {panel:?}");
+                        }
+                        for (other, a, b, c, d, ..) in &probe.text_rects {
+                            let other_rect = Rect::from_min_max(pos2(*a, *b), pos2(*c, *d));
+                            if bounds != other_rect && bounds.shrink(0.5).intersects(other_rect) {
+                                panic!(
+                                    "collision {w} {label:?} {bounds:?} {other:?} {other_rect:?}"
+                                );
+                            }
+                        }
                         for (key, cx, cy, radius) in &probe.node_circles {
                             let center = pos2(*cx, *cy);
-                            assert!(
-                                (center - bounds.clamp(center)).length() >= radius - 1.0,
-                                "{w} {beat} {case:?} {label} overlaps {key}"
-                            );
+                            if (center - bounds.clamp(center)).length() < radius - 1.0 {
+                                panic!(
+                                    "overlaps {w} {label:?} {bounds:?} {key} {center:?} {radius}"
+                                );
+                            }
+                        }
+                        for (key, a, b, c, d) in &probe.control_rects {
+                            let ctl = Rect::from_min_max(pos2(*a, *b), pos2(*c, *d));
+                            if ctl != panel && bounds.shrink(0.6).intersects(ctl) {
+                                panic!("overlaps control {w} {label:?} {bounds:?} {key} {ctl:?}");
+                            }
                         }
                     }
                 }
@@ -1967,7 +1687,7 @@ mod tests {
         // Round 1 strike windup: center strip clears when next strike starts!
         let windup = eng.moment_at(eng.r1_start_t + 0.02);
         assert!(
-            windup.strip.is_none(),
+            windup.active.is_empty() && windup.fired.is_empty(),
             "strip must clear when next strike starts"
         );
 
@@ -1991,14 +1711,7 @@ mod tests {
         );
         assert_eq!(m2.statuses.len(), 3);
         assert_eq!(m2.active, vec![NodeId(3), NodeId(4)]);
-        assert!(matches!(
-            m2.strip,
-            Some(StripLayout::Branched {
-                after_bottom: None,
-                ..
-            })
-        ));
-
+        assert_eq!(m2.fired, vec![NodeId(1)]);
         // Beat 3 (impact / Hit): Attacker HP 6->2, Expose spent, Missile 2 firing, Front ally dims!
         let m3 = eng.moment_at(eng.beat_focus[3]);
         assert_eq!(m3.beat_index, 3);
@@ -2013,17 +1726,10 @@ mod tests {
         assert_eq!(m3.unit_dim_alpha(SourceId(2)), tokens::INACTIVE_UNIT_ALPHA);
         assert_eq!(m3.unit_dim_alpha(SourceId(1)), 1.0);
         assert_eq!(m3.unit_dim_alpha(SourceId(3)), 1.0);
-        assert!(matches!(
-            m3.strip,
-            Some(StripLayout::Branched {
-                after_bottom: Some(_),
-                ..
-            })
-        ));
-
+        assert_eq!(m3.fired, vec![NodeId(1), NodeId(3), NodeId(4)]);
         // Post-battle settled rest: strip clears, all living units at full brightness.
         let end = eng.moment_at(eng.total_duration);
-        assert!(end.strip.is_none());
+        assert!(end.fired.is_empty());
         assert!(end.active.is_empty());
         assert_eq!(end.unit_dim_alpha(SourceId(2)), 1.0);
     }

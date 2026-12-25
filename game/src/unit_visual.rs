@@ -3,7 +3,7 @@
 //! HP circle at (+0.9, -0.9) (#FF3D00), with digits centered inside each badge.
 use arena_core::{fusion::FusedUnit, tier_one::HeroPool};
 use bevy::prelude::*;
-use bevy_egui::egui::{Align2, Color32, Painter, pos2};
+use bevy_egui::egui::{self, Align2, Color32, FontId, Painter, Pos2, Stroke, pos2};
 
 /// Exact 2024 `RARITY_COLORS` from `src/resources/rarity.rs` at `aaa319acf`.
 pub const RARITY_SRGB: [[u8; 3]; 4] = [
@@ -27,6 +27,48 @@ pub const TIER_SRGB: [[u8; 3]; 5] = [
 pub const TIER_ROMAN: [&str; 5] = ["I", "II", "III", "IV", "V"];
 
 /// Exact 2024 stat colors from `assets/ron/unit.rep.ron` at `aaa319acf`.
+pub const BG_ORB: Color32 = Color32::from_rgb(0x0C, 0x0A, 0x08);
+pub const ORB_PWR: Color32 = Color32::from_rgb(0xE6, 0xA5, 0x1A);
+pub const ORB_PWR_TEXT: Color32 = Color32::from_rgb(0xFF, 0xCA, 0x3C);
+pub const ORB_HP: Color32 = Color32::from_rgb(0xE2, 0x2C, 0x11);
+
+#[allow(clippy::too_many_arguments)]
+pub fn paint_orb(
+    painter: &egui::Painter,
+    center: Pos2,
+    radius: f32,
+    ring_col: Color32,
+    text: &str,
+    font: FontId,
+    text_col: Color32,
+    underline: bool,
+) {
+    let border_w = (radius * 0.17).max(1.3);
+    painter.circle_stroke(
+        center,
+        radius + border_w * 0.4,
+        Stroke::new(border_w * 2.2, with_alpha(ring_col, 0.24)),
+    );
+    painter.circle_filled(center, radius, BG_ORB);
+    painter.circle_stroke(
+        center,
+        radius - border_w * 0.6,
+        Stroke::new(border_w * 1.4, with_alpha(ring_col, 0.26)),
+    );
+    painter.circle_stroke(center, radius, Stroke::new(border_w, ring_col));
+    let galley = painter.layout_no_wrap(text.to_owned(), font, text_col);
+    let text_pos = center - galley.size() * 0.5;
+    painter.galley(text_pos, galley.clone(), text_col);
+    if underline {
+        let y = text_pos.y + galley.size().y - 0.5;
+        let hw = galley.size().x * 0.48;
+        painter.line_segment(
+            [pos2(center.x - hw, y), pos2(center.x + hw, y)],
+            Stroke::new(1.0, text_col),
+        );
+    }
+}
+
 pub const PWR_COLOR: Color32 = Color32::from_rgb(0xFB, 0xC0, 0x2D); // #FBC02D
 pub const HP_RING_COLOR: Color32 = Color32::from_rgb(0xFF, 0x3D, 0x00); // #FF3D00
 pub const HP_FULL_COLOR: Color32 = Color32::WHITE; // #FFFFFF when undamaged
@@ -121,6 +163,15 @@ pub fn badge_font(radius: f32) -> f32 {
 pub fn with_alpha(color: Color32, alpha: f32) -> Color32 {
     let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
     Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), a)
+}
+
+/// Sample a fused frame from left to right across its parent Houses.
+pub fn parent_gradient(colors: &[Color32], t: f32) -> Color32 {
+    debug_assert!(colors.len() >= 2);
+    let scaled = t * (colors.len() - 1) as f32;
+    let idx = (scaled.floor() as usize).min(colors.len() - 2);
+    let frac = scaled - idx as f32;
+    mix_color(colors[idx], colors[idx + 1], frac)
 }
 
 pub fn mix_color(a: Color32, b: Color32, t: f32) -> Color32 {

@@ -64,6 +64,10 @@ if args.scene == "roster":
     template = template.replace("ROSTER_DATA", json.dumps(report, ensure_ascii=False))
 else:
     template = (root / "game/web/review.html").read_text()
+    # Include the same user-gesture gate, stereo playback and voice choking.
+    audio = (root / "game/web/index.html").read_text().split("// BEGIN ARENA AUDIO")[1]
+    audio, _ = audio.split("// END ARENA AUDIO")
+    template = template.replace("// ARENA AUDIO", audio)
 js = base64.b64encode((out / "review.js").read_bytes()).decode()
 data = base64.b64encode(gzip.compress((out / "review_bg.wasm").read_bytes(), mtime=0)).decode()
 page = template.replace("BINDGEN_JS", js).replace("GZIP_WASM", data)

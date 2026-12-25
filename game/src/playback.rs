@@ -15,7 +15,7 @@ use arena::{
     tier_one::{self, Round, Slot, Wave},
     timeline::{
         ActiveCurve, ActiveText, BattleTimeline, Beat, BeatKind, StrikeImpactSample, StrikeSpec,
-        TimelineCue, UnitSample,
+        UnitSample,
     },
 };
 use bevy::prelude::*;
@@ -258,24 +258,6 @@ impl Phase {
             Self::StepUp => "Next unit up",
             Self::Settled => "Settled",
         }
-    }
-}
-
-fn map_cue(cue: TimelineCue) -> Cue {
-    match cue {
-        TimelineCue::Windup => Cue::Windup,
-        TimelineCue::Impact { survived } => Cue::Impact { survived },
-        TimelineCue::Absorb => Cue::Absorb,
-        TimelineCue::RemoteAttack => Cue::RemoteAttack,
-        TimelineCue::FaceHit => Cue::FaceHit,
-        TimelineCue::Pain => Cue::Pain,
-        TimelineCue::Buff => Cue::Buff,
-        TimelineCue::StatusAdd => Cue::Status,
-        TimelineCue::StatusRemove => Cue::StatusRemove,
-        TimelineCue::Merge => Cue::Merge,
-        TimelineCue::Death { double } => Cue::Death { double },
-        TimelineCue::Survive => Cue::Survive,
-        TimelineCue::StepUp => Cue::StepUp,
     }
 }
 
@@ -701,7 +683,7 @@ impl Duel {
         let prev = self.time;
         let next = (prev + dt * self.speed).min(tl.total);
         for c in tl.cues_in(prev, next) {
-            cues.push(map_cue(c));
+            cues.push(crate::audio::map_cue(c));
         }
         self.time = next;
         if self.time >= tl.total - 1e-6 {

@@ -1,4 +1,4 @@
-mod audio;
+use arena::audio;
 mod battle_vfx;
 mod chains_battle_hud;
 mod chains_ui;
