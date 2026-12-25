@@ -1,3 +1,4 @@
+pub mod constellation_icons;
 #[cfg(not(target_arch = "wasm32"))]
 pub use arena_core::bot;
 pub use arena_core::chains;
