@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Build a self-contained, fresh constellation review session, never the hosted game."""
+import argparse
+import base64
+import gzip
+import os
+from pathlib import Path
+import subprocess
+import webbrowser
+
+root = Path(__file__).resolve().parents[1]
+os.chdir(root)
+p = argparse.ArgumentParser(description=__doc__)
+p.add_argument("scene", choices=["shop", "fusion", "battle", "reset", "walk", "roster"])
+p.add_argument("--case", default="shield-counter")
+p.add_argument("--beat")
+p.add_argument("--tier", type=int)
+p.add_argument("--no-open", action="store_true", help="build only and print the HTML path")
+p.add_argument("--shots", type=Path, help="walk screenshot directory")
+args = p.parse_args()
+if args.scene == "roster":
+    # Slice 9 registers its tier/case -> scenario mapping here.
+    p.error("no roster scenarios registered yet")
+if args.case != "shield-counter" or args.tier is not None:
+    p.error("expected --case shield-counter without --tier")
+if (args.scene == "battle" and args.beat != "block") or (args.scene != "battle" and args.beat):
+    p.error("use battle --beat block, or omit --beat for other scenes")
+
+target = Path(os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
+out = target / "arena-review"
+out.mkdir(parents=True, exist_ok=True)
+wasm = target / "wasm32-unknown-unknown/web/arena-review.wasm"
+build = ["cargo", "build", "--locked", "-p", "arena", "--features", "arena-review",
+         "--bin", "arena-review", "--profile", "web", "--target", "wasm32-unknown-unknown"]
+subprocess.run(build, check=True)
+subprocess.run(["wasm-bindgen", "--target", "web", "--no-typescript", "--out-name", "review",
+                "--out-dir", out, wasm], check=True)
+template = (root / "game/web/review.html").read_text()
+js = base64.b64encode((out / "review.js").read_bytes()).decode()
+data = base64.b64encode(gzip.compress((out / "review_bg.wasm").read_bytes(), mtime=0)).decode()
+page = template.replace("BINDGEN_JS", js).replace("GZIP_WASM", data)
+scene = {"battle": "block", "reset": "shop", "walk": "shop"}.get(args.scene, args.scene)
+for start in ("shop", "fusion", "block"):
+    (out / f"{start}.html").write_text(page.replace("REVIEW_START", start))
+path = out / f"{scene}.html"
+print(path, flush=True)
+if args.scene == "walk":
+    subprocess.run(["node", "game/tests/constellation_walk.cjs", out,
+                    str(args.shots) if args.shots else ""], check=True, timeout=240)
+elif not args.no_open and not webbrowser.open(path.as_uri()):
+    raise SystemExit("Open the HTML path above in a WebGL2 browser")

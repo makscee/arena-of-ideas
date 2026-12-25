@@ -48,7 +48,7 @@
         {"id":13,"source":1,"bearer":3,"root":4,"charges":1,"remaining":[]}
       ],
       "waves":[
-        [{"id":4,"cause":null,"source":3,"target":2,"node":null,"hp_delta":0}],
+        [{"id":4,"cause":null,"source":3,"target":2,"node":null,"hp_delta":0,"consumed":[{"status":11,"charges":1,"absorbed":1}]}],
         [{"id":5,"cause":4,"source":1,"target":2,"node":3,"hp_delta":1},
          {"id":6,"cause":4,"source":1,"target":3,"node":4,"hp_delta":0}]
       ]
@@ -59,7 +59,7 @@
         {"id":11,"source":1,"bearer":2,"root":1,"charges":1,"remaining":[3,4,5]},
         {"id":12,"source":1,"bearer":2,"root":2,"charges":1,"remaining":[]}
       ],
-      "waves":[[{"id":7,"cause":6,"source":1,"target":3,"node":5,"hp_delta":-4}]]
+      "waves":[[{"id":7,"cause":6,"source":1,"target":3,"node":5,"hp_delta":-4,"consumed":[{"status":13,"charges":1,"absorbed":0}]}]]
     }
   ]
 }

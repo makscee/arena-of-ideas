@@ -53,6 +53,14 @@ pub struct Status {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Consumption {
+    pub status: StatusId,
+    pub charges: u16,
+    /// Damage stopped by this application. Expose consumes a charge but absorbs zero.
+    pub absorbed: u16,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Event {
     pub id: EventId,
     pub cause: Option<EventId>,
@@ -60,6 +68,8 @@ pub struct Event {
     pub target: SourceId,
     pub node: Option<NodeId>,
     pub hp_delta: i16,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub consumed: Vec<Consumption>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
