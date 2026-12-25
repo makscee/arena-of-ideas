@@ -128,7 +128,7 @@ def generate_credits_md(manifest: dict) -> str:
             f"| `{icon['key']}` | {icon['kind']} | {icon['name']} | "
             f"{icon['title']} | {icon['creator']} | {lic} | {src} | {icon['changes']} |"
         )
-    lines.extend(["", "## Attribution Summary (CC BY 3.0)", ""])
+    lines.extend(["", "## Attribution Summary (CC BY 3.0 / CC0)", ""])
     for icon in manifest["icons"]:
         lines.append(
             f"- **{icon['name']}** (`{icon['key']}`): *{icon['title']}* by **{icon['creator']}** — "

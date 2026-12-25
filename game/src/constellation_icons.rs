@@ -46,12 +46,23 @@ pub struct IconCredit {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ReplacedCandidate {
+    pub key: String,
+    pub rejected_title: String,
+    pub rejected_creator: String,
+    pub rejected_source_url: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct IconManifest {
     pub schema: u8,
     pub library: String,
     pub source: String,
     pub license_notice: String,
     pub icons: Vec<IconCredit>,
+    #[serde(default)]
+    pub replaced_candidates: Vec<ReplacedCandidate>,
 }
 
 /// Monochrome alpha mask ready to upload as a white RGBA texture and tint in egui/Bevy.
@@ -144,6 +155,7 @@ pub fn format_in_game_credits(keys: Option<&[&str]>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
     use std::path::Path;
 
     const WALK_KEYS: [&str; 7] = [
@@ -151,10 +163,38 @@ mod tests {
     ];
 
     #[test]
-    fn walk_subset_is_credited_and_has_valid_masks() {
-        for key in WALK_KEYS {
-            let entry = credit(key).unwrap_or_else(|| panic!("missing credit for {key}"));
-            assert!(entry.walk_subset, "{key} should be marked walk_subset");
+    fn covers_all_27_study_triggers_and_abilities_with_distinct_sources() {
+        let study: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/constellation/study.json"))
+                .expect("valid study.json");
+        let ports = study["ports"].as_array().expect("ports array");
+        assert_eq!(ports.len(), 27, "expected 12 triggers + 15 abilities");
+        assert_eq!(all_credits().len(), 27, "expected 27 credited icons");
+
+        let mut seen_urls = BTreeSet::new();
+        let mut triggers = 0usize;
+        let mut abilities = 0usize;
+
+        for port in ports {
+            let key = port["key"].as_str().expect("port key");
+            let kind = port["kind"].as_str().expect("port kind");
+            let entry = credit(key).unwrap_or_else(|| panic!("missing icon credit for {key}"));
+            match kind {
+                "trigger" => {
+                    assert_eq!(entry.kind, IconKind::Trigger, "{key} kind mismatch");
+                    triggers += 1;
+                }
+                "ability" => {
+                    assert_eq!(entry.kind, IconKind::Ability, "{key} kind mismatch");
+                    abilities += 1;
+                }
+                other => panic!("unexpected port kind {other}"),
+            }
+            assert!(
+                seen_urls.insert(entry.source_url.as_str()),
+                "duplicate Game-icons source URL reused across icons: {}",
+                entry.source_url
+            );
             assert!(!entry.title.is_empty(), "{key} missing title");
             assert!(!entry.creator.is_empty(), "{key} missing creator");
             assert!(
@@ -181,6 +221,10 @@ mod tests {
                     "{key} small={small} coverage out of bounds: {coverage:.3}"
                 );
             }
+        }
+        assert_eq!((triggers, abilities), (12, 15));
+        for key in WALK_KEYS {
+            assert!(credit(key).unwrap().walk_subset);
         }
     }
 
@@ -210,18 +254,24 @@ mod tests {
                 );
             }
         }
+        assert!(
+            repo_root
+                .join("game/assets/icons/constellation/CREDITS.md")
+                .is_file()
+        );
     }
 
     #[test]
-    fn in_game_credits_include_all_required_cc_fields() {
-        let text = format_in_game_credits(Some(&WALK_KEYS));
-        for key in WALK_KEYS {
-            let entry = credit(key).unwrap();
-            assert!(text.contains(&entry.title));
-            assert!(text.contains(&entry.creator));
-            assert!(text.contains(&entry.source_url));
-            assert!(text.contains(&entry.license_url));
-            assert!(text.contains(&entry.changes));
+    fn in_game_credits_include_all_required_cc_fields_and_no_private_paths() {
+        let text = format_in_game_credits(None);
+        assert!(!text.contains("/Users/"));
+        assert!(!text.contains("/tmp/"));
+        for icon in all_credits() {
+            assert!(text.contains(&icon.title));
+            assert!(text.contains(&icon.creator));
+            assert!(text.contains(&icon.source_url));
+            assert!(text.contains(&icon.license_url));
+            assert!(text.contains(&icon.changes));
         }
     }
 }

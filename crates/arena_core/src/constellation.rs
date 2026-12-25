@@ -1,6 +1,7 @@
 //! Shared, serializable views for the constellation playtest. No fixture or UI dependencies.
 //! IDs are assigned once, never inferred from vector order, coordinates or display names.
 //! A replay scopes all IDs below it. A source is a unit instance, even after it moves.
+pub mod graph;
 use serde::{Deserialize, Serialize};
 
 macro_rules! id {
@@ -88,3 +89,6 @@ pub struct Replay {
     pub graphs: Vec<Graph>,
     pub beats: Vec<Beat>,
 }
+
+pub mod combat;
+pub mod run;

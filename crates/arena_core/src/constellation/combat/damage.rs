@@ -1,0 +1,199 @@
+use super::*;
+
+impl Arena {
+    pub(super) fn hit(
+        &mut self,
+        start: &Field,
+        l: &Link,
+        target: Id,
+        kind: Kind,
+        actor: Option<Id>,
+        amount: u16,
+    ) {
+        let event = self.record(l, kind, actor, target, 0);
+        let hit = l.after(event);
+        let damage = self.damage(start, &hit, target, actor, amount);
+        let e = self
+            .wave
+            .events
+            .iter_mut()
+            .rev()
+            .find(|e| e.id == event)
+            .unwrap();
+        e.hp_delta = -(damage.min(i16::MAX as u16) as i16);
+        *self.wave.delta.get_mut(&target).unwrap() -= i64::from(damage);
+        if damage > 0 {
+            self.wave.damage.insert(event, damage.into());
+            self.wave
+                .wounds
+                .entry(target)
+                .or_default()
+                .push(hit.clone());
+            self.retaliate(start, &hit, target, actor);
+        }
+        if l.node.is_none() {
+            return;
+        }
+        match self.node(l).key.as_str() {
+            "shot" => self.contact(&hit, Up, target),
+            "betray" => {
+                self.branch(&hit, &[(Up, actor.unwrap())]);
+                self.contact(&hit, Right, target);
+            }
+            "bone" | "bomb" | "thorn" => self.contact(&hit, Right, target),
+            "curse" if damage > 0 => self.branch(&hit, &[(Down, target)]),
+            "plague" if damage > 0 => self.branch(&hit, &[(Up, target)]),
+            _ => {}
+        }
+    }
+
+    fn damage(&mut self, start: &Field, hit: &Link, t: Id, actor: Option<Id>, n: u16) -> u16 {
+        if n == 0 {
+            return 0;
+        }
+        let shields = self.active(start, t, "shield");
+        let exposed = self.active(start, t, "expose");
+        let amplified = self.amplify(hit, t, exposed, n);
+        self.absorb(hit, t, actor, shields, amplified)
+    }
+
+    fn amplify(&mut self, hit: &Link, t: Id, exposed: Vec<Status>, mut n: u16) -> u16 {
+        let mut sources = BTreeSet::new();
+        for s in exposed {
+            if sources.insert(s.source) {
+                n = n.saturating_mul(2);
+                self.consume(hit.cause.unwrap(), &s, 1, 0);
+                self.branch(&hit.through(&s), &[(Down, t)]);
+            }
+        }
+        n
+    }
+
+    fn absorb(
+        &mut self,
+        hit: &Link,
+        t: Id,
+        actor: Option<Id>,
+        shields: Vec<Status>,
+        mut n: u16,
+    ) -> u16 {
+        let count = shields.len();
+        for (i, s) in shields.into_iter().enumerate() {
+            if n == 0 {
+                break;
+            }
+            let spent = s.charges.min(n);
+            self.consume(hit.cause.unwrap(), &s, spent, spent);
+            n -= spent;
+            let mut roles = vec![(Down, t)];
+            if let Some(attacker) = actor {
+                roles.push((Right, attacker));
+            }
+            self.branch(&hit.through(&s), &roles);
+            if i + 1 == count && spent == s.charges {
+                self.trigger("shatter", hit, t, actor);
+            }
+        }
+        n
+    }
+
+    fn retaliate(&mut self, start: &Field, hit: &Link, t: Id, actor: Option<Id>) {
+        for s in self.active(start, t, "thorn") {
+            if hit.path.contains(&t) {
+                continue;
+            }
+            let mut link = hit.through(&s);
+            link.path.insert(t);
+            self.branch(&link, &[(Down, t)]);
+            if let Some(attacker) = actor {
+                self.wave.next.push(Work {
+                    link,
+                    target: attacker,
+                    action: Action::Hit(Kind::Hit, Some(t), s.charges),
+                });
+            }
+        }
+        if let Some(attacker) = actor {
+            for s in self.active(start, t, "summon") {
+                self.branch(&hit.through(&s), &[(Right, attacker)]);
+            }
+        }
+    }
+
+    pub(super) fn observe_wounds(&mut self, t: Id, links: &[Link]) {
+        for l in links {
+            let d = &self.report.details[&l.cause.unwrap()];
+            let (kind, actor) = (d.kind, d.actor);
+            if kind == Kind::Sacrifice {
+                continue;
+            }
+            self.trigger("hurt", l, t, actor);
+            self.trigger("wound", l, t, actor);
+            if kind != Kind::Strike {
+                self.trigger("blood", l, t, actor);
+            }
+        }
+    }
+
+    pub(super) fn killing_blow(&self, start: &Field, id: Id, links: &[Link]) -> (Link, Option<Id>) {
+        // Count healing in the wave's HP budget. Keep every contributor's
+        // path even though just one ordered hit supplies the killer.
+        let mut hp = i64::from(start.bodies[&id].hp) + self.wave.delta[&id];
+        for l in links {
+            hp += self.wave.damage[&l.cause.unwrap()];
+        }
+        let mut cause = links[0].clone();
+        for l in links {
+            let id = l.cause.unwrap();
+            hp -= self.wave.damage[&id];
+            if hp <= 0 || self.report.details[&id].kind == Kind::Sacrifice {
+                cause = l.clone();
+                break;
+            }
+        }
+        cause
+            .path
+            .extend(links.iter().flat_map(|l| l.path.iter().copied()));
+        let killer = self.report.details[&cause.cause.unwrap()].actor;
+        (cause, killer)
+    }
+
+    pub(super) fn feast(&mut self, start: &Field, strikes: &[(Id, Id, EventId)]) {
+        // Both thefts read post-strike HP before either changes it.
+        let mut changes = BTreeMap::<Id, i64>::new();
+        for &(thief, prey, event) in strikes {
+            if !self.field.alive(thief) {
+                continue;
+            }
+            for s in self.active(start, prey, "feast") {
+                if start.side(s.source) != start.side(thief) {
+                    continue;
+                }
+                let link = Link::new(thief).after(event).through(&s);
+                let e = self.record(&link, Kind::Steal, Some(thief), prey, -i32::from(s.charges));
+                self.consume(e, &s, s.charges, 0);
+                let gain = self.record(
+                    &link.after(e),
+                    Kind::Steal,
+                    Some(thief),
+                    thief,
+                    s.charges.into(),
+                );
+                self.branch(&link.after(gain), &[(Up, prey), (Right, thief)]);
+                *changes.entry(thief).or_default() += i64::from(s.charges);
+                *changes.entry(prey).or_default() -= i64::from(s.charges);
+                let body = self.field.bodies.get_mut(&thief).unwrap();
+                body.max = body.max.saturating_add(s.charges);
+                self.wave
+                    .wounds
+                    .entry(prey)
+                    .or_default()
+                    .push(link.after(e));
+            }
+        }
+        for (id, delta) in changes {
+            let b = self.field.bodies.get_mut(&id).unwrap();
+            b.hp = (i64::from(b.hp) + delta).clamp(0, b.max.into()) as u16;
+        }
+    }
+}
