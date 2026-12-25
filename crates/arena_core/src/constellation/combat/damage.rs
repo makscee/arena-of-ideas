@@ -23,13 +23,26 @@ impl Arena {
         e.hp_delta = -(damage.min(i16::MAX as u16) as i16);
         *self.wave.delta.get_mut(&target).unwrap() -= i64::from(damage);
         if damage > 0 {
-            self.wave.damage.insert(event, damage.into());
+            self.report.details.get_mut(&event).unwrap().hp_lost = damage;
             self.wave
                 .wounds
                 .entry(target)
                 .or_default()
                 .push(hit.clone());
+            // Preserve earned order relative to contact branches. Heal can
+            // still change which hits take HP until the entire wave lands.
+            let first = self.wave.next.len();
             self.retaliate(start, &hit, target, actor);
+            if l.node.is_some() {
+                match self.node(l).key.as_str() {
+                    "curse" => self.branch(&hit, &[(Down, target)]),
+                    "plague" => self.branch(&hit, &[(Up, target)]),
+                    _ => {}
+                }
+            }
+            for index in first..self.wave.next.len() {
+                self.wave.loss_required.insert(index, event);
+            }
         }
         if l.node.is_none() {
             return;
@@ -41,8 +54,6 @@ impl Arena {
                 self.contact(&hit, Right, target);
             }
             "bone" | "bomb" | "thorn" => self.contact(&hit, Right, target),
-            "curse" if damage > 0 => self.branch(&hit, &[(Down, target)]),
-            "plague" if damage > 0 => self.branch(&hit, &[(Up, target)]),
             _ => {}
         }
     }
@@ -124,7 +135,7 @@ impl Arena {
         for l in links {
             let d = &self.report.details[&l.cause.unwrap()];
             let (kind, actor) = (d.kind, d.actor);
-            if kind == Kind::Sacrifice {
+            if d.hp_lost == 0 || kind == Kind::Sacrifice {
                 continue;
             }
             self.trigger("hurt", l, t, actor);
@@ -135,22 +146,40 @@ impl Arena {
         }
     }
 
-    pub(super) fn killing_blow(&self, start: &Field, id: Id, links: &[Link]) -> (Link, Option<Id>) {
-        // Count healing in the wave's HP budget. Keep every contributor's
-        // path even though just one ordered hit supplies the killer.
-        let mut hp = i64::from(start.bodies[&id].hp) + self.wave.delta[&id];
-        for l in links {
-            hp += self.wave.damage[&l.cause.unwrap()];
-        }
-        let mut cause = links[0].clone();
-        for l in links {
-            let id = l.cause.unwrap();
-            hp -= self.wave.damage[&id];
-            if hp <= 0 || self.report.details[&id].kind == Kind::Sacrifice {
-                cause = l.clone();
-                break;
+    pub(super) fn settle_losses(&mut self, start: &Field) {
+        for (target, links) in &self.wave.wounds {
+            // Recover starting HP plus this wave's healing from the net
+            // change. Each hit can only spend what earlier hits left.
+            let mut hp = i64::from(start.bodies[target].hp) + self.wave.delta[target];
+            for link in links {
+                hp += i64::from(self.report.details[&link.cause.unwrap()].hp_lost);
+            }
+            for link in links {
+                let d = self.report.details.get_mut(&link.cause.unwrap()).unwrap();
+                d.hp_lost = i64::from(d.hp_lost).min(hp) as u16;
+                hp -= i64::from(d.hp_lost);
+                if d.kind == Kind::Sacrifice {
+                    hp = 0;
+                }
             }
         }
+        let mut index = 0;
+        self.wave.next.retain(|_| {
+            let required = self.wave.loss_required.get(&index);
+            index += 1;
+            required.is_none_or(|event| self.report.details[event].hp_lost > 0)
+        });
+    }
+
+    pub(super) fn killing_blow(&self, links: &[Link]) -> (Link, Option<Id>) {
+        // Keep every contributor's path even though just one hit took
+        // the final HP. Later contact must not change the killer.
+        let mut cause = links
+            .iter()
+            .rev()
+            .find(|l| self.report.details[&l.cause.unwrap()].hp_lost > 0)
+            .expect("a death must take HP")
+            .clone();
         cause
             .path
             .extend(links.iter().flat_map(|l| l.path.iter().copied()));
