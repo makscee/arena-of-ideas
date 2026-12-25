@@ -113,6 +113,26 @@ struct Save {
 }
 
 impl Run {
+    /// Entry for the playtest host. Ordinary launches must not even probe
+    /// storage. A failed restore leaves the original bytes for the caller.
+    pub fn open_local(
+        enabled: bool,
+        pool: Pool,
+        seed: u64,
+        language: impl Into<String>,
+        read: impl FnOnce(&str) -> Option<String>,
+    ) -> Result<Option<Self>, Error> {
+        if !enabled {
+            return Ok(None);
+        }
+        match read(SAVE_KEY) {
+            Some(data) => Self::load(pool, &data),
+            None => Self::start(pool, seed, language),
+        }
+        .map(Some)
+    }
+
+    /// Explicit fresh run and tower, including a full playtest reset.
     pub fn start(pool: Pool, seed: u64, language: impl Into<String>) -> Result<Self, Error> {
         Ok(Self {
             shop: Shop::new(seed, &pool),
@@ -159,7 +179,9 @@ impl Run {
         self.tower.last().unwrap().boss.as_deref().unwrap()
     }
     pub fn can_challenge(&self) -> bool {
-        self.shop.floor >= FLOOR_BOSS_MIN && self.shop.floor < self.height()
+        self.phase == Phase::Shop
+            && self.shop.floor >= FLOOR_BOSS_MIN
+            && self.shop.floor < self.height()
     }
 
     /// Seeking a previous fight from a later shop never settles it again.

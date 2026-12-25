@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 /// IDs are local. Only the exact body key identifies a shop duplicate.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Pool {
-    entries: Vec<(u8, Unit)>,
+    pub(super) entries: Vec<(u8, Unit)>,
     economy: ChainEconomy,
 }
 
