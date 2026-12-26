@@ -1537,7 +1537,14 @@ async function walk(origin, cfg) {
     await h.press('pause');
     assert.equal((await h.state()).playing, false);
     // Rewind to initial rest and step forward to the Wound focus.
+    // On a busy machine the pause can land after the first contact. One step
+    // back then stops on that contact and a second one reaches the start.
     await h.press('prev-beat');
+    const rewound = (await h.state()).battle_view;
+    if (rewound.time > 0) {
+      assert.equal(rewound.beat, 0, 'one step back reaches the first contact');
+      await h.press('prev-beat');
+    }
     assert.equal((await h.state()).battle_view.time, 0);
     await h.press('next-beat');
     await h.waitState(() => window.arenaReview?.battle_view?.beat === 0, null, 'beat 0 wound');
