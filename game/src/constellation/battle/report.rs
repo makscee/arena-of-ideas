@@ -100,6 +100,9 @@ pub(super) fn recorded_rounds(f: &Fixture) -> (Teams, Vec<Round>, Vec<Action>) {
     // A grant can disappear in the same settlement that kills its bearer.
     // Keep application identity even across that death and its last reaction.
     let mut applications = std::collections::BTreeMap::new();
+    // A grant can create another grant (Shield -> Expose -> Missile).
+    // Remember the actual ancestry, since another Shield can share every node.
+    let mut parents = std::collections::BTreeMap::new();
     for (i, beat) in f.beats().iter().enumerate() {
         let mut reactions = Vec::new();
         let mut action = Action {
@@ -126,6 +129,9 @@ pub(super) fn recorded_rounds(f: &Fixture) -> (Teams, Vec<Round>, Vec<Action>) {
                 }
             }
             for &id in &detail.granted {
+                if let Some(parent) = detail.application {
+                    parents.insert(id, parent);
+                }
                 let node = f.node(event.node.unwrap());
                 action
                     .application_nodes
@@ -180,14 +186,14 @@ pub(super) fn recorded_rounds(f: &Fixture) -> (Teams, Vec<Round>, Vec<Action>) {
                                     && a.highlights(st.id).contains(&st.root)
                             }) || detail.actor == Some(st.bearer) && detail.kind == Kind::Hit
                         });
-                    if carrier.is_none()
-                        && let Some(application) = detail.application
-                    {
-                        action
-                            .application_nodes
-                            .entry(application)
-                            .or_default()
-                            .push(id);
+                    // fire() marks the carrier itself. Also light this node
+                    // in any surviving fragments that still show its branch.
+                    let mut ancestor = detail.application;
+                    while let Some(app) = ancestor {
+                        if carrier.is_none_or(|st| st.id != app) {
+                            action.application_nodes.entry(app).or_default().push(id);
+                        }
+                        ancestor = parents.get(&app).copied();
                     }
                     let owner = action.fire(event.source, id, carrier);
                     action.units.push(target);
@@ -278,6 +284,29 @@ pub(super) fn recorded_rounds(f: &Fixture) -> (Teams, Vec<Round>, Vec<Action>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missile_lights_the_shield_branch_that_granted_expose() {
+        let f = Fixture::load();
+        let (_, _, actions) = recorded_rounds(&f);
+        let impact = &actions[5];
+        let shield = impact
+            .live
+            .iter()
+            .find(|st| f.node(st.root).key == "shield")
+            .unwrap();
+        let missile = *shield
+            .remaining
+            .iter()
+            .find(|&&id| f.node(id).key == "shot")
+            .unwrap();
+        assert_eq!(impact.highlights(shield.id), &[missile]);
+        for st in &impact.live {
+            if st.id != shield.id {
+                assert!(!impact.highlights(st.id).contains(&missile));
+            }
+        }
+    }
 
     #[test]
     fn only_the_absorbing_application_lights_up() {
