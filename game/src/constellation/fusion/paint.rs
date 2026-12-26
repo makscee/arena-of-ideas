@@ -82,7 +82,9 @@ impl Board {
     pub(super) fn paint(&self, ui: &mut Ui, s: &mut Session, p: &mut Probe, now: f64) {
         let grid = &self.grid;
         let page = &self.page;
-        let drag = s.drag.clone().filter(|d| d.active);
+        let gesture = s.drag.as_ref().filter(|d| d.active);
+        let home = gesture.is_some_and(at_home);
+        let drag = gesture.filter(|_| !home).cloned();
         let key = drag.as_ref().map(|d| d.key.as_str());
         let target = drag.as_ref().and_then(|d| self.snap(s, &d.key, tip(d)));
         let proposal = key
@@ -516,19 +518,63 @@ impl Board {
             .map(|b| (&b.parent_key, rules::dir_code(b.dir), &b.blocker_key))
             .collect::<Vec<_>>();
         s.editor.probe = serde_json::json!({"preview":preview,"shown":shown,"arcs":arcs,"doomed":doomed,
-        "impossible":impossible,"drag":drag.is_some(),"shelving":shelving,"swap":swap,"invalid":invalid,
+        "impossible":impossible,"drag":drag.is_some() || home,"home":home,"shelving":shelving,"swap":swap,"invalid":invalid,
         "falling":falling,"target":target.map(|t|t.id()),"lit":active,"pitch":[grid.pitch.x,grid.pitch.y],
         "board":[grid.area.left(),grid.area.top(),grid.area.right(),grid.area.bottom()]});
         s.editor.last_positions = scene.at;
     }
 }
-fn details(
-    d: &Draft,
-    scene: &tree::Scene,
-    k: &str,
-    n: u16,
-    doomed: bool,
-) -> Vec<(String, Color32)> {
+#[derive(Clone)]
+struct Detail {
+    arrow: &'static str,
+    moment: &'static str,
+    text: String,
+    color: Color32,
+}
+impl Detail {
+    fn plain(text: String, color: Color32) -> Self {
+        Self {
+            arrow: "",
+            moment: "",
+            text,
+            color,
+        }
+    }
+    fn gap(&self) -> f32 {
+        if self.arrow.is_empty() {
+            t::tree_hint_gap()
+        } else {
+            t::tree_port_gap()
+        }
+    }
+    fn indent(&self, size: f32, ui: &Ui) -> f32 {
+        if self.arrow.is_empty() {
+            return 0.;
+        }
+        let mut width = t::tree_port_indent();
+        if !self.moment.is_empty() {
+            width += ui
+                .painter()
+                .layout_no_wrap(
+                    format!("{} ", self.moment),
+                    theme::font_bold(size),
+                    self.color,
+                )
+                .size()
+                .x;
+        }
+        width
+    }
+    fn font(&self, size: f32) -> bevy_egui::egui::FontId {
+        if self.color == t::tree_white() {
+            theme::font_bold(size)
+        } else {
+            theme::font_regular(size)
+        }
+    }
+}
+
+fn details(d: &Draft, scene: &tree::Scene, k: &str, n: u16, doomed: bool) -> Vec<Detail> {
     let mut rows = Vec::new();
     let on = d.index_of_key(k);
     let summary = if k == d.trigger {
@@ -540,7 +586,7 @@ fn details(
     } else {
         rules::effect_sentence(k, n)
     };
-    rows.push((summary, t::tree_white()));
+    rows.push(Detail::plain(summary, t::tree_white()));
     if let Some(line) = card::together(
         k,
         d.edges
@@ -548,10 +594,10 @@ fn details(
             .filter(|(p, _, _)| Some(*p) == on)
             .map(|(_, dir, _)| *dir),
     ) {
-        rows.push((line.into(), t::tree_note()));
+        rows.push(Detail::plain(line.into(), t::tree_note()));
     }
     if doomed {
-        rows.push(("no place left".into(), t::tree_red()));
+        rows.push(Detail::plain("no place left".into(), t::tree_red()));
         return rows;
     }
     let (open, blocked) = d.open_and_blocked();
@@ -559,31 +605,41 @@ fn details(
         if rules::port_spec(k, dir).is_none() {
             continue;
         }
-        let mut label = rules::dir_arrow(dir).to_owned();
-        if k != d.trigger {
-            label += &format!(" {}", captions::words(k, dir).0);
-        }
-        if let Some(b) = blocked.iter().find(|b| b.parent_key == k && b.dir == dir) {
+        let (text, color) = if let Some(b) =
+            blocked.iter().find(|b| b.parent_key == k && b.dir == dir)
+        {
             if b.parent != 0 && d.index_of_key(&b.blocker_key) == Some(d.edges[b.parent - 1].0) {
                 continue;
             }
-            rows.push((
-                format!("{label} blocked by {}", display_name(&b.blocker_key)),
+            (
+                format!("blocked by {}", display_name(&b.blocker_key)),
                 t::tree_red(),
-            ));
+            )
         } else if on.is_none() {
-            rows.push((
-                format!("{label} {}", captions::recipient(k, dir, "same unit")),
+            (
+                captions::recipient(k, dir, "same unit").into(),
                 t::tree_note(),
-            ));
+            )
         } else if d.edges.len() < STUDY_ABILITIES.len()
             && open.iter().any(|o| o.parent_key == k && o.dir == dir)
         {
-            rows.push((
-                format!("{label} to {}", captions::recipient(k, dir, scene.who[k])),
+            (
+                format!("to {}", captions::recipient(k, dir, scene.who[k])),
                 t::tree_note(),
-            ));
-        }
+            )
+        } else {
+            continue;
+        };
+        rows.push(Detail {
+            arrow: rules::dir_arrow(dir),
+            moment: if k == d.trigger {
+                ""
+            } else {
+                captions::words(k, dir).0
+            },
+            text,
+            color,
+        });
     }
     rows
 }
@@ -594,7 +650,7 @@ fn callout(
     scene: &tree::Scene,
     k: &str,
     keep: &[String],
-    rows: &[(String, Color32)],
+    rows: &[Detail],
 ) -> Rect {
     let at = scene.at[k];
     let col = if k == "hurt" || k == "wound" {
@@ -603,6 +659,13 @@ fn callout(
         theme::key_color(k)
     };
     let pad = t::tree_detail_pad();
+    let radius = if keep.is_empty() {
+        t::tree_shelf_radius()[page.size]
+    } else if k == "wound" || k == "hurt" {
+        scene.icons[0].1.width() / 2.
+    } else {
+        t::tree_radius()[page.size]
+    };
     let mut area = page.board.shrink(t::tree_cross());
     if !keep.is_empty() {
         area.max.y = page.shelf.bottom() - t::tree_cross();
@@ -630,33 +693,46 @@ fn callout(
         15,
     ] {
         let mut wrapped = Vec::new();
-        for (text, c) in rows {
-            let mut line = String::new();
-            for w in text.split_whitespace() {
-                if line.chars().count() + w.chars().count() > columns && !line.is_empty() {
-                    wrapped.push((line, *c));
-                    line = String::new();
+        for row in rows {
+            let mut line = row.clone();
+            line.text.clear();
+            let mut used = if row.arrow.is_empty() {
+                0
+            } else {
+                row.moment.len() + 2
+            };
+            for word in row.text.split_whitespace() {
+                if used + word.chars().count() > columns && !line.text.is_empty() {
+                    wrapped.push(line);
+                    line = Detail::plain(String::new(), row.color);
+                    used = 0;
                 }
-                if !line.is_empty() {
-                    line.push(' ');
+                if !line.text.is_empty() {
+                    line.text.push(' ');
                 }
-                line += w;
+                line.text += word;
+                used += word.chars().count() + 1;
             }
-            wrapped.push((line, *c));
+            wrapped.push(line);
         }
         let width = wrapped
             .iter()
-            .map(|(line, _)| {
-                ui.painter()
-                    .layout_no_wrap(line.clone(), theme::font_bold(size), col)
+            .map(|line| {
+                let text = ui
+                    .painter()
+                    .layout_no_wrap(line.text.clone(), line.font(size), line.color)
                     .size()
-                    .x
+                    .x;
+                text + line.indent(size, ui)
             })
             .fold(0., f32::max);
-        let dim = vec2(
-            width + pad * 2.,
-            pad * 1.6 + (size + t::tree_hint_gap()) * wrapped.len() as f32,
-        );
+        let height = size
+            + wrapped
+                .iter()
+                .skip(1)
+                .map(|row| size + row.gap())
+                .sum::<f32>();
+        let dim = vec2(width + (pad + t::thin()) * 2., height + pad * 2.);
         let range = area.shrink2(dim * 0.5);
         if !range.is_positive() {
             continue;
@@ -667,10 +743,13 @@ fn callout(
                 let center = range.clamp(range.min + vec2(x as f32, y as f32) * step);
                 let r = Rect::from_center_size(center, dim);
                 let gap = r.distance_to_pos(at);
-                if gap < t::tree_radius()[page.size] + pad {
+                if gap < radius + pad {
                     continue;
                 }
                 let mut cost = gap + at.distance(center) * 0.07 + wrapped.len() as f32 * 2.;
+                if k == "wound" || k == "hurt" {
+                    cost += (at.x - center.x).abs() * 0.25;
+                }
                 if cost >= score {
                     continue;
                 }
@@ -698,34 +777,59 @@ fn callout(
         return best;
     }
     let end = best.shrink(t::tree_cross()).clamp(at);
-    let r = if k == "wound" || k == "hurt" {
-        scene.icons[0].1.width() / 2.
-    } else {
-        t::tree_radius()[page.size]
-    };
-    ui.painter().line_segment(
-        [at + (end - at).normalized() * r, end],
-        Stroke::new(t::tree_arrow(), col),
-    );
+    // If the stem would cross the piece's own name, start it beyond the text.
+    let dir = (end - at).normalized();
+    let mut start = at + dir * radius;
+    if let Some(label) = scene.labels.get(k) {
+        let padded = label.expand(t::thin());
+        let mut point = end;
+        while point.distance(end) < at.distance(end) - radius {
+            if padded.contains(point) {
+                start = point + dir * t::thin();
+                break;
+            }
+            point -= dir;
+        }
+    }
+    ui.painter()
+        .line_segment([start, end], Stroke::new(t::tree_arrow(), col));
     theme::panel(ui, best, t::tree_lift(), col, t::tree_corner());
     p.push_panel(best);
-    for (i, (line, c)) in lines.iter().enumerate() {
+    let mut at = best.min + vec2(pad + t::thin(), pad + size * 0.5);
+    for (i, line) in lines.iter().enumerate() {
+        if i > 0 {
+            at.y += size + line.gap();
+        }
+        if !line.arrow.is_empty() {
+            theme::paint_text(
+                ui,
+                p,
+                at,
+                Align2::LEFT_CENTER,
+                line.arrow,
+                theme::font_regular(size),
+                t::tree_note(),
+            );
+            if !line.moment.is_empty() {
+                theme::paint_text(
+                    ui,
+                    p,
+                    at + vec2(t::tree_port_indent(), 0.),
+                    Align2::LEFT_CENTER,
+                    line.moment,
+                    theme::font_bold(size),
+                    col,
+                );
+            }
+        }
         theme::paint_text(
             ui,
             p,
-            best.min
-                + vec2(
-                    pad,
-                    pad * 0.8 + (i as f32 + 0.5) * (size + t::tree_hint_gap()),
-                ),
+            at + vec2(line.indent(size, ui), 0.),
             Align2::LEFT_CENTER,
-            line,
-            if *c == t::tree_white() {
-                theme::font_bold(size)
-            } else {
-                theme::font_regular(size)
-            },
-            *c,
+            &line.text,
+            line.font(size),
+            line.color,
         );
     }
     p.pop_panel();
@@ -764,6 +868,8 @@ mod sweep {
         trees: usize,
         hovers: usize,
         holds: usize,
+        detached: usize,
+        distant: usize,
         rim: usize,
         lab: usize,
         off: usize,
@@ -794,14 +900,34 @@ mod sweep {
                 carry: hold,
                 ..Default::default()
             };
-            tree::paint(
+            let frame = tree::paint(
                 ui,
                 &mut p,
                 &mut s.assets,
                 &graph::GraphSpec::full(e.graph()),
                 &grid,
                 &view,
-            )
+            );
+            if hold.is_none() {
+                for n in nodes.iter().skip(1) {
+                    let name = card::name(&n.key, s.f.amount_for_key(&n.key, true, false));
+                    let (_, x, y, x1, y1, ..) = p.text_rects.iter().find(|r| r.0 == name).unwrap();
+                    let rect = Rect::from_min_max(pos2(*x, *y), pos2(*x1, *y1));
+                    let at = frame.at[&n.key];
+                    assert!(
+                        frame.at.iter().all(|(key, pos)| key == &n.key
+                            || rect.center().distance(*pos) > rect.center().distance(at)),
+                        "{name} nearer another node in {d:?}"
+                    );
+                    let label = frame.labels[&n.key];
+                    assert!(
+                        (rect.center().x - at.x).abs() < 0.1
+                            || (rect.right() - label.right()).abs() < 0.1,
+                        "{name} misaligned in {d:?}"
+                    );
+                }
+            }
+            frame
         };
         let scene = paint(d, None);
         let moment_hits = |g: &tree::Scene| {
@@ -830,7 +956,41 @@ mod sweep {
             c.holds += 1;
             c.hold += moment_hits(&paint(&rest, Some(k)));
         }
+        for (k, r) in &scene.moments {
+            let shaft = scene
+                .shafts
+                .iter()
+                .find(|(key, _)| key == k)
+                .unwrap()
+                .1
+                .shrink(t::tree_arrow());
+            let gap = shaft.distance_to_pos(r.clamp(shaft.center()));
+            if gap > 12.001 {
+                c.distant += 1;
+            }
+        }
         for (k, r) in &scene.labels {
+            if k != &d.trigger {
+                let at = scene.at[k];
+                let own = r.center().distance(at);
+                let nearest = scene
+                    .at
+                    .iter()
+                    .all(|(other, pos)| other == k || r.center().distance(*pos) > own);
+                let below = nodes
+                    .iter()
+                    .any(|node| scene.at[&node.key].distance(at + vec2(0., grid.pitch.y)) < 0.1);
+                let aligned = (r.center().x - at.x).abs() < 0.1
+                    || (below
+                        && (t::tree_cross() - 0.1..=t::touch_size() * 0.5 + 0.1)
+                            .contains(&(at.x - r.right())));
+                let clear = scene.labels.iter().all(|(other, b)| {
+                    other == k || !b.intersects(Rect::from_two_pos(at, r.center()))
+                });
+                if !nearest || !aligned || !clear {
+                    c.detached += 1;
+                }
+            }
             if !page.board.expand(0.5).contains_rect(*r) {
                 c.off += 1;
             }
@@ -909,20 +1069,35 @@ mod sweep {
                     });
                 });
             }
+            let mut chain = Counts::default();
+            let d = Draft::parse_code("wound L0heal R0shield R2thorn R3expose U4shot").unwrap();
+            let _ = ctx.run(input.clone(), |ctx| {
+                CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                    check(&mut s, ui, &page, &d, &mut chain);
+                });
+            });
+            println!("{w} chain {chain:?}");
             println!("{w} {c:?}");
             assert_eq!(c.trees, 160);
-            assert_eq!(c.lab + c.arr + c.hold + c.cover + c.off + c.rim, 0, "{c:?}");
-            assert!(
-                c.far
-                    <= if w == 960. {
-                        0
-                    } else if w == 390. {
-                        9
-                    } else {
-                        24
-                    },
-                "{c:?}"
-            );
+            for counts in [&c, &chain] {
+                assert_eq!(counts.detached + counts.distant, 0, "{w} {counts:?}");
+                assert_eq!(
+                    counts.lab + counts.arr + counts.hold + counts.cover + counts.off + counts.rim,
+                    0,
+                    "{w} {counts:?}"
+                );
+                assert!(
+                    counts.far
+                        <= if w == 960. {
+                            0
+                        } else if w == 390. {
+                            9
+                        } else {
+                            24
+                        },
+                    "{w} {counts:?}"
+                );
+            }
         }
     }
 }

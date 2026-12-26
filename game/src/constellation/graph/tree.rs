@@ -1,5 +1,6 @@
 //! Readable trees. Reserve the actual icon and shaft footprints first, then
-//! place moment words, the trigger caption and ability labels in that order.
+//! anchor words to their shafts and names to their own circles. The trigger
+//! caption can use whichever corner remains free.
 use super::{
     grid::{Grid, direction},
     *,
@@ -46,6 +47,9 @@ impl Scene {
             .chain(self.labels.iter().map(|(k, r)| (k.as_str(), *r)))
     }
     fn place(&self, area: Rect, size: Vec2, choices: &[Pos2]) -> Rect {
+        self.place_near(area, size, choices, None)
+    }
+    fn place_near(&self, area: Rect, size: Vec2, choices: &[Pos2], shaft: Option<Rect>) -> Rect {
         let mut best = Rect::NOTHING;
         let mut cost = f32::INFINITY;
         let mut consider = |c: Pos2, penalty: f32| {
@@ -60,11 +64,23 @@ impl Scene {
                 ),
             );
             let r = Rect::from_center_size(center, size);
+            if let Some(line) = shaft
+                && line.distance_to_pos(r.clamp(line.center())) > t::tree_moment_gap() + 0.001
+            {
+                return false;
+            }
             let mut score = penalty + c.distance(center);
             for (_, b) in self.obstacles() {
                 if r.intersects(b) {
                     let overlap = r.intersect(b).size().max(Vec2::ZERO);
-                    score += 500. + overlap.x * overlap.y;
+                    score += if shaft.is_some() && overlap.min_elem() < 1. {
+                        overlap.min_elem()
+                    } else if shaft.is_some() {
+                        // Balance a tight fit between both adjacent touch targets.
+                        500. * overlap.min_elem().powi(2)
+                    } else {
+                        500. + overlap.x * overlap.y
+                    };
                 }
             }
             if score < cost {
@@ -79,7 +95,12 @@ impl Scene {
             }
         }
         for step in 1..=24 {
-            let d = step as f32 * t::tree_step();
+            let d = step as f32
+                * if shaft.is_some() {
+                    t::thin()
+                } else {
+                    t::tree_step()
+                };
             for c in choices {
                 for offset in [
                     vec2(d, 0.),
@@ -96,6 +117,9 @@ impl Scene {
                     }
                 }
             }
+        }
+        if !best.is_positive() && shaft.is_some() {
+            return self.place(area, size, choices);
         }
         best
     }
@@ -217,7 +241,7 @@ impl Edge<'_> {
             .shafts
             .push((self.key.into(), Rect::from_two_pos(a, b).expand(w)));
     }
-    fn words(&self, ui: &Ui, p: &mut Probe, scene: &mut Scene, grid: &Grid) {
+    fn words(&self, ui: &Ui, p: &mut Probe, scene: &mut Scene, grid: &Grid, at_rest: bool) {
         if is_trigger_key(self.parent) {
             return;
         }
@@ -225,19 +249,24 @@ impl Edge<'_> {
         let size = t::tree_sub()[grid.size];
         let u = direction(self.dir);
         let mid = self.start.lerp(self.end, 0.5)
-            - u * if grid.pitch.x < t::tree_split() && u.x != 0. {
+            - u * if (grid.pitch.x < t::tree_split() || (at_rest && grid.size != 2)) && u.x != 0. {
                 0.
             } else {
                 t::tree_cross()
             };
-        let short = grid.size != 2 || grid.bare;
+        let short = grid.bare
+            || (grid.size != 2
+                && (u.x != 0. || grid.pitch.y >= t::touch_size() + t::tree_sub()[0] * 2.));
         let parts = if short { text.rsplit_once(' ') } else { None };
         let (first, last) = parts.unwrap_or((text, ""));
         let dim = measure(ui, first, size).max(measure(ui, last, size));
         let color = fade(self.source, self.alpha);
         let gap = t::tree_gap();
         let side = u.x != 0.;
-        let split = side && short && grid.pitch.x < t::tree_split() && !last.is_empty();
+        let split = side
+            && short
+            && (grid.pitch.x < t::tree_split() || (!grid.bare && at_rest))
+            && !last.is_empty();
         let height = if last.is_empty() { dim.y } else { dim.y * 2. };
         let dx = vec2(gap + dim.x * 0.5, 0.);
         let dy = vec2(0., height * 0.5 + t::tree_cross());
@@ -248,10 +277,16 @@ impl Edge<'_> {
             [c + dx, c - dx]
         };
         let area = grid.area;
+        let near = (!grid.bare && at_rest).then(|| Rect::from_two_pos(self.start, self.end));
         if split {
+            let mid = if let Some(to) = scene.at.get(self.key).filter(|_| near.is_some()) {
+                scene.at[self.parent].lerp(*to, 0.5)
+            } else {
+                mid
+            };
             for (sign, word) in [(-1., first), (1., last)] {
                 let c = mid + vec2(0., sign * (dim.y * 0.5 + t::tree_cross()));
-                let r = scene.place(area, measure(ui, word, size), &[c]);
+                let r = scene.place_near(area, measure(ui, word, size), &[c], near);
                 theme::paint_text(
                     ui,
                     p,
@@ -264,7 +299,7 @@ impl Edge<'_> {
                 scene.moments.push((self.key.into(), r));
             }
         } else {
-            let r = scene.place(area, vec2(dim.x, height), &positions);
+            let r = scene.place_near(area, vec2(dim.x, height), &positions, near);
             for (i, word) in [first, last]
                 .iter()
                 .enumerate()
@@ -273,10 +308,12 @@ impl Edge<'_> {
                 let y = r.top() + dim.y * (i as f32 + 0.5);
                 let (x, align) = if side {
                     (r.center().x, Align2::CENTER_CENTER)
+                } else if r.center().x < mid.x {
+                    (r.right(), Align2::RIGHT_CENTER)
                 } else {
                     (r.left(), Align2::LEFT_CENTER)
                 };
-                theme::paint_text(
+                let word_rect = theme::paint_text(
                     ui,
                     p,
                     pos2(x, y),
@@ -285,8 +322,8 @@ impl Edge<'_> {
                     theme::font_bold(size),
                     color,
                 );
+                scene.moments.push((self.key.into(), word_rect));
             }
-            scene.moments.push((self.key.into(), r));
         }
     }
 }
@@ -394,10 +431,8 @@ pub fn paint(
                 source: ink(parent),
             });
             captions::recipient(parent, dir, scene.who[parent])
-        } else if is_trigger_key(k) {
-            "self"
         } else {
-            "bearer"
+            captions::root_recipient(k)
         };
         scene.who.insert(k.clone(), who);
     }
@@ -469,7 +504,7 @@ pub fn paint(
             .push((k.clone(), Rect::from_two_pos(a, center).expand(z)));
     }
     for e in edges.iter().filter(|_| spec.show_words) {
-        e.words(ui, p, &mut scene, grid);
+        e.words(ui, p, &mut scene, grid, view.carry.is_none());
     }
     let sub = t::tree_sub()[grid.size];
     for (o, at, r, c) in spots {
@@ -493,7 +528,7 @@ pub fn paint(
             scene.moments.push((o.parent_key.clone(), text));
         }
     }
-    for n in &g.nodes {
+    for n in g.nodes.iter().rev() {
         let k = &n.key;
         let at = scene.at[k];
         let a = alpha(k);
@@ -552,6 +587,11 @@ pub fn paint(
             let mut choices = vec![at - dx - dy, at + dx - dy, at - dx + dy, at + dx + dy];
             if !coords.values().any(|v| *v == Vec2::Y) {
                 choices.insert(0, down);
+                if !grid.bare && grid.pitch.x <= t::tree_narrow() {
+                    // In a narrow row, clear the two adjacent names before
+                    // trying a corner that might read as a different trigger.
+                    choices.insert(1, down + vec2(0., dim.y * 2.));
+                }
             }
             let rect = scene.place(grid.area, sz, &choices);
             for (i, line) in lines.into_iter().enumerate() {
@@ -573,7 +613,10 @@ pub fn paint(
         let title = measure(ui, &name, size);
         let who = scene.who[k];
         let carry = view.carry.is_some() && !view.snapped && grid.size < 2;
-        let prefix = if grid.size == 0 || grid.pitch.x < t::tree_narrow() {
+        let prefix = if grid.size == 0
+            || grid.pitch.x <= t::tree_narrow()
+            || (grid.size == 1 && measure(ui, &format!("to {who}"), sub).x > t::tree_narrow())
+        {
             ""
         } else {
             "to "
@@ -587,20 +630,72 @@ pub fn paint(
         let v = coords[&n.id];
         let above = coords.values().any(|a| *a == v - Vec2::Y);
         let below = coords.values().any(|a| *a == v + Vec2::Y);
-        let up = !above && (below || n.parent.is_some_and(|(_, d)| d == Direction::Up));
+        let stagger = !grid.bare
+            && grid.pitch.x < t::tree_narrow()
+            && v.x >= 2.
+            && coords.values().any(|a| *a == v + Vec2::X);
+        let up = !above && (below || stagger || n.parent.is_some_and(|(_, d)| d == Direction::Up));
+        let side = above && below;
         let dy = vec2(0., r + t::tree_ring() + sz.y / 2.) * if up { -1. } else { 1. };
         let dx = vec2(sz.x / 2. + t::tree_gap(), 0.);
-        let side = above && below;
-        let mut choices = vec![at + dy, at + dy - dx, at + dy + dx];
-        if side {
-            choices.swap(0, 1);
-            choices.insert(1, at + dy - dx + vec2(0., t::tree_cross()));
-            choices.insert(2, at + dy - dx + vec2(0., t::tree_gap()))
+        let preferred = if side { at + dy - dx } else { at + dy };
+        // Stay on the node axis. Only stacked nodes need a right-aligned
+        // label beside the lower shaft. Prefer a small collision to a name
+        // crossing the midpoint into another node's cell.
+        let mut best = (f32::INFINITY, Rect::NOTHING);
+        for (shift, sign) in [
+            (0., 1.),
+            (0., -1.),
+            (-t::tree_cross(), 1.),
+            (t::tree_cross(), 1.),
+            (t::touch_size() * 0.5 - t::tree_gap(), 1.),
+        ] {
+            if shift != 0. && !side {
+                continue;
+            }
+            if sign < 0. && (above || below) {
+                continue;
+            }
+            for step in [0., 1., 2., 3., 4., -1., -2., -3., -4.] {
+                let center = preferred + dy * (sign - 1.) + vec2(-shift, step * t::tree_step());
+                let rect = Rect::from_center_size(center, sz);
+                let mut cost = step.abs() + if sign < 0. { 6. } else { 0. };
+                if !grid.area.expand(0.1).contains_rect(rect) {
+                    cost += 10000.;
+                }
+                if scene
+                    .at
+                    .iter()
+                    .any(|(other, p)| other != k && center.distance(*p) <= center.distance(at))
+                {
+                    cost += 5000.;
+                }
+                for (_, other) in scene.obstacles() {
+                    let overlap = rect.intersect(other);
+                    if overlap.is_positive() {
+                        cost += 20. + overlap.area();
+                    }
+                }
+                if cost < best.0 {
+                    best = (cost, rect);
+                }
+                if cost < 20. {
+                    break;
+                }
+            }
+            if best.0 < 20. {
+                break;
+            }
         }
-        if !above && !below {
-            choices.push(at - dy);
-        }
-        let rect = scene.place(grid.area, sz, &choices);
+        let rect = if best.0 >= 20. && (grid.bare || view.carry.is_some()) {
+            scene.place(
+                grid.area,
+                sz,
+                &[preferred, at + dy, at + dy - dx, at + dy + dx],
+            )
+        } else {
+            best.1
+        };
         if carry
             && (scene.obstacles().any(|(_, b)| rect.intersects(b))
                 || rect.center().distance(at) > r + sz.length())
@@ -611,14 +706,26 @@ pub fn paint(
         theme::paint_text(
             ui,
             p,
-            center - vec2(0., second.y / 2.),
-            Align2::CENTER_CENTER,
+            center - vec2(0., second.y / 2.) + vec2(if side { sz.x / 2. } else { 0. }, 0.),
+            if side {
+                Align2::RIGHT_CENTER
+            } else {
+                Align2::CENTER_CENTER
+            },
             name,
             theme::font_bold(size),
             fade(ink(k), a),
         );
         if second.y > 0. {
-            let where_at = center + vec2(-second.x / 2., title.y / 2.);
+            let where_at = center
+                + vec2(
+                    if side {
+                        sz.x / 2. - second.x
+                    } else {
+                        -second.x / 2.
+                    },
+                    title.y / 2.,
+                );
             let x = if prefix.is_empty() {
                 where_at
             } else {

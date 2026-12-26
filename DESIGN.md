@@ -1494,8 +1494,11 @@ parent. Hold the board still until release and move it only as needed.
 
 A drop on another ability swaps them. A gold ring marks each piece that
 would return to the shelf. An impossible swap explains why and leaves the
-tree intact. Dropping away from a destination shelves the whole branch.
-Both triggers keep a draft. Undo reverses one gesture or one trigger switch.
+tree intact. Releasing a drag within 28 px of the press returns the piece
+without an undo step. Measure from the finger or pointer before applying
+the touch lift. Beyond that radius a drop away from a destination shelves
+the whole branch. Both triggers keep a draft. Undo reverses one gesture
+or one trigger switch.
 
 For example, move Missile from the shelf onto Shield while Thorns and Heal
 are attached. Missile keeps Thorns above it, but has no downward output.

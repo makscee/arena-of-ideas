@@ -21,13 +21,21 @@ pub fn words(key: &str, dir: Direction) -> (&'static str, &'static str) {
     };
     let who = match port.recipient.as_str() {
         "the hurt ally" => "that ally",
-        "the shield bearer" => "bearer",
+        "the shield bearer" => "this unit",
         "the attacker who hurt the ally" | "the attacker who broke the Shield" => "attacker",
         "the opponent just struck" => "opponent",
         "the living previous occupant" => "previous occupant",
         other => other.trim_start_matches("the "),
     };
     (when, who)
+}
+
+pub fn root_recipient(key: &str) -> &'static str {
+    if rules::entry_spec(key).is_some_and(|e| e.is_trigger) {
+        "self"
+    } else {
+        "this unit"
+    }
 }
 
 pub fn recipient(parent: &str, dir: Direction, who: &'static str) -> &'static str {

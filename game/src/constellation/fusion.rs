@@ -312,6 +312,9 @@ impl Board {
                     if phase == "up" {
                         let drag = s.drag.take().unwrap();
                         if drag.active {
+                            if at_home(&drag) {
+                                return;
+                            }
                             let key = &drag.key;
                             let dest = self.snap(s, key, tip(&drag)).unwrap_or(Target::Shelf);
                             if let Ok(next) = self.change(&s.f, key, &dest) {
@@ -332,13 +335,17 @@ impl Board {
         }
     }
 }
+// Measure from the press itself. The lifted touch icon can be a whole row away.
+fn at_home(d: &DragState) -> bool {
+    d.start_pos.distance(d.current_pos) <= t::drag_home()
+}
 fn tip(d: &DragState) -> Pos2 {
     d.current_pos - vec2(0., if d.is_touch { t::touch_lift() } else { 0. })
 }
 fn held(s: &Session) -> Option<&str> {
     s.drag
         .as_ref()
-        .filter(|d| d.active)
+        .filter(|d| d.active && !at_home(d))
         .map(|d| d.key.as_str())
         .or(s.picked.as_deref())
 }

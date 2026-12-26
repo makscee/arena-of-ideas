@@ -1,8 +1,10 @@
 //! Plain-text reading of any constellation graph or status fragment, generated
-//! directly from the graph and `study.json` outputs using one shared vocabulary:
-//! grant, block, apply, hit. Effects are listed breadth-first in firing order.
-use super::rules::{self, DIRS};
-use arena_core::constellation::{Direction, Graph, NodeId};
+//! with the same targets and moments as the tree, in breadth-first firing order.
+use super::{
+    captions, card,
+    rules::{self, DIRS},
+};
+use arena_core::constellation::{Direction, Graph, Node};
 use std::collections::VecDeque;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -30,48 +32,12 @@ fn trigger_sentence(key: &str) -> &'static str {
     }
 }
 
-/// Normalize `study.json` event wording into the player-facing vocabulary
-/// (grant, block, apply, hit).
-fn moment_label(parent_key: &str, raw_moment: &str) -> String {
-    match (parent_key, raw_moment) {
-        (_, "on application") => "at once".into(),
-        (_, "on each absorption") => "on block".into(),
-        (_, "on impact") => "on hit".into(),
-        (_, "after each amplified hit") => "after hit".into(),
-        (_, "when Thorns hits") => "on hit".into(),
-        (_, "when the bearer loses HP") => "on HP loss".into(),
-        (_, other) => other.to_string(),
-    }
-}
-
-fn recipient_label(raw_recipient: &str) -> &str {
-    match raw_recipient {
-        "the shield bearer" => "the bearer",
-        "the opponent just struck" => "the opponent",
-        "the attacker who hurt the ally" => "the attacker",
-        other => other,
-    }
-}
-
-fn target_phrase(child_key: &str, raw_recipient: &str) -> String {
-    let who = recipient_label(raw_recipient);
-    if child_key == "shot" {
-        format!("at {who}")
-    } else {
-        format!("on {who}")
-    }
-}
-
-/// Ordering key for moments of one parent so immediate grant/apply precedes delayed block/hit,
-/// and within one shared moment (`on block`) Heal (Down) precedes Expose (Right) matching combat order.
-fn moment_order(parent_key: &str, moment: &str) -> u8 {
-    match (parent_key, moment) {
-        (_, "") => 0,
-        (_, "at once") => 1,
-        (_, "on block") => 2,
-        (_, "on hit") => 2,
-        (_, "after hit") => 3,
-        (_, "on HP loss") => 3,
+fn moment_order(moment: &str) -> u8 {
+    match moment {
+        "" => 0,
+        "at once" => 1,
+        "on block" | "on hit" => 2,
+        "after hit" | "on HP loss" => 3,
         _ => 4,
     }
 }
@@ -129,7 +95,7 @@ pub fn describe_lines(g: &Graph, status_root: bool) -> Vec<ReadLine> {
     }
 
     let first_depth = usize::from(status_root);
-    visit_bfs(g, root.id, &root.key, first_depth, &mut lines);
+    visit_bfs(g, root, first_depth, &mut lines);
     lines
 }
 
@@ -172,91 +138,52 @@ pub fn describe_graph(g: &Graph, status_root: bool) -> String {
         .join("\n")
 }
 
-fn visit_bfs(
-    g: &Graph,
-    root_id: NodeId,
-    root_key: &str,
-    first_depth: usize,
-    lines: &mut Vec<ReadLine>,
-) {
-    let mut queue: VecDeque<(NodeId, String, usize)> = VecDeque::new();
-    queue.push_back((root_id, root_key.to_string(), first_depth));
-
-    while let Some((parent_id, parent_key, depth)) = queue.pop_front() {
-        // Gather all direct children of `parent_id`, grouped by normalized moment in firing order.
-        let mut children: Vec<(Direction, String, &arena_core::constellation::Node, String)> =
-            Vec::new();
+fn visit_bfs(g: &Graph, root: &Node, first_depth: usize, lines: &mut Vec<ReadLine>) {
+    let mut queue = VecDeque::from([(root, captions::root_recipient(&root.key), first_depth)]);
+    while let Some((parent, who, depth)) = queue.pop_front() {
+        let mut children = Vec::new();
         for dir in DIRS {
-            if let Some(child) = g.nodes.iter().find(|n| n.parent == Some((parent_id, dir))) {
-                let port = rules::port_spec(&parent_key, dir);
-                let moment = port
-                    .map(|p| moment_label(&parent_key, &p.moment))
-                    .unwrap_or_default();
-                let raw_rec = port.map_or("target", |p| p.recipient.as_str());
-                let target = target_phrase(&child.key, raw_rec);
-                children.push((dir, moment, child, target));
+            if let Some(child) = g.nodes.iter().find(|n| n.parent == Some((parent.id, dir))) {
+                let moment = if depth == 0 {
+                    ""
+                } else {
+                    captions::words(&parent.key, dir).0
+                };
+                children.push((dir, moment, child));
             }
         }
-        children.sort_by_key(|(dir, m, _, _)| (moment_order(&parent_key, m), dir_wave_order(*dir)));
+        children.sort_by_key(|(dir, m, _)| (moment_order(m), dir_wave_order(*dir)));
 
-        // Group contiguous children with the same moment.
-        let mut idx = 0;
-        while idx < children.len() {
-            let moment = children[idx].1.clone();
-            let mut end = idx + 1;
-            while end < children.len() && children[end].1 == moment {
-                end += 1;
-            }
-            let group = &children[idx..end];
-            if group.len() > 1 {
-                let header = if moment.is_empty() {
-                    "together:".into()
-                } else {
-                    format!("{moment} (together):")
-                };
+        for group in children.chunk_by(|a, b| a.1 == b.1) {
+            let moment = group[0].1;
+            let together = group.len() > 1;
+            if together {
                 lines.push(ReadLine {
                     depth,
-                    text: header,
-                });
-                for (dir, _, child, target) in group {
-                    let amt = if child.amount > 0 {
-                        format!(" {}", child.amount)
+                    text: if moment.is_empty() {
+                        "together:".into()
                     } else {
-                        String::new()
-                    };
-                    lines.push(ReadLine {
-                        depth: depth + 1,
-                        text: format!(
-                            "{} {}{amt} {target}",
-                            rules::dir_arrow(*dir),
-                            rules::display_name(&child.key),
-                        ),
-                    });
-                    queue.push_back((child.id, child.key.clone(), depth + 1));
-                }
-            } else {
-                let (dir, _, child, target) = &group[0];
-                let amt = if child.amount > 0 {
-                    format!(" {}", child.amount)
-                } else {
-                    String::new()
-                };
-                let prefix = if moment.is_empty() {
-                    String::new()
-                } else {
-                    format!("{moment} ")
-                };
-                lines.push(ReadLine {
-                    depth,
-                    text: format!(
-                        "{prefix}{} {}{amt} {target}",
-                        rules::dir_arrow(*dir),
-                        rules::display_name(&child.key),
-                    ),
+                        format!("{moment} (together):")
+                    },
                 });
-                queue.push_back((child.id, child.key.clone(), depth + 1));
             }
-            idx = end;
+            // The group heading occupies a level, including for all descendants.
+            let line_depth = depth + usize::from(together);
+            let prefix = if together || moment.is_empty() {
+                String::new()
+            } else {
+                format!("{moment} ")
+            };
+            for &(dir, _, child) in group {
+                let target = captions::recipient(&parent.key, dir, who);
+                let arrow = rules::dir_arrow(dir);
+                let name = card::name(&child.key, child.amount);
+                lines.push(ReadLine {
+                    depth: line_depth,
+                    text: format!("{prefix}{arrow} {name} to {target}"),
+                });
+                queue.push_back((child, target, line_depth + 1));
+            }
         }
     }
 }
@@ -265,7 +192,7 @@ fn visit_bfs(
 mod tests {
     use super::*;
     use crate::rules::Draft;
-    use arena_core::constellation::SourceId;
+    use arena_core::constellation::{NodeId, SourceId};
 
     #[test]
     fn guided_counter_reads_breadth_first_with_together_and_effects() {
@@ -285,13 +212,22 @@ mod tests {
         );
         let expected = "\
 When another ally loses HP
-→ Shield 2 on the hurt ally
-  at once ↑ Thorns 1 on the bearer
+→ Shield 2 to that ally
+  at once ↑ Thorns 1 to that ally
   on block (together):
-    ↓ Heal 1 on the bearer
-    → Expose 1 on the attacker
-    at once ↑ Missile 2 at the exposed unit";
+    ↓ Heal 1 to that ally
+    → Expose 1 to attacker
+      at once ↑ Missile 2 to attacker";
         assert_eq!(describe_graph(&g, false), expected);
+
+        let status =
+            rules::fragment_graph(&g, NodeId(1), &[NodeId(1), NodeId(3), NodeId(4), NodeId(5)]);
+        let status_text = describe_graph(&status, true);
+        assert!(
+            status_text.contains("↓ Heal 1 to this unit"),
+            "{status_text}"
+        );
+        assert!(status_text.contains("at once ↑ Missile 2 to attacker"));
 
         // Breadth-first check: Heal and Expose appear together BEFORE Missile.
         let heal_pos = expected.find("Heal 1").unwrap();

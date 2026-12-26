@@ -957,7 +957,7 @@ async function exerciseEditor(page, h, phone, device) {
     if (phone) await touch('Start',from);
     else { await page.mouse.move(...from); await page.mouse.down(); }
     const move = xy => phone ? touch('Move',xy) : page.mouse.move(...xy);
-    await move([from[0]+12,from[1]-15]);
+    await move([from[0]+12,from[1]-28]);
     await h.waitState(() => window.arenaReview.editor.drag,null,'lift '+id);
     if (kind === 'snapped') await h.shot('holding-'+id);
     const onePiece = s => assert.equal(s.node_circles.filter(([key]) => key === heldKey).length, 1, device+' duplicate '+heldKey);
@@ -965,7 +965,10 @@ async function exerciseEditor(page, h, phone, device) {
     onePiece(lifted);
     assert.deepEqual(lifted.editor.pitch,before.editor.pitch,'board remains still on lift');
     // Aim off centre, including on the two independently reachable half-spots.
-    const aim = [to[0]+(typeof dest==='string'?5:0),to[1]+(phone?64:0)+4];
+    // On the 320 board, touch lift puts an upward swap close to the press.
+    // Aim a few pixels past the centre to leave the return zone.
+    const dy = phone && kind === 'impossible' ? -6 : 4;
+    const aim = [to[0]+(typeof dest==='string'?5:0),to[1]+(phone?64:0)+dy];
     for (let step=1;step<=5;step++) {
       await move(from.map((v,i)=>v+(aim[i]-v)*step/5));
     }
@@ -1040,6 +1043,31 @@ async function exerciseEditor(page, h, phone, device) {
   await h.shot('hover');
   await h.pressKey('Escape','clear pick');
   if (['desktop','phone','tiny'].includes(device)) {
+    // A small slip or a return to the press is a no-op, even with touch lift.
+    for (const [id, dx] of [['node-thorn',12], ['node-shield',28], ['item-expose',13]]) {
+      const before = await h.state();
+      const [x,y] = await h.at(id);
+      if (phone) await touch('Start',[x,y]);
+      else { await page.mouse.move(x,y); await page.mouse.down(); }
+      const move = xy => phone ? touch('Move',xy) : page.mouse.move(...xy);
+      if (id === 'node-shield') {
+        await move([12,14]);
+        await h.waitState(() => window.arenaReview.editor.shelving,null,'away from press');
+      }
+      await move([x+dx,y]);
+      await h.waitState(() => window.arenaReview.editor.home,null,'near press '+id);
+      const near = await h.state();
+      assert.equal(near.editor.shelving,false);
+      assert.equal(near.editor.target,null);
+      assert.ok(!near.text_rects.some(([line])=>line.includes('let go to shelve')));
+      assert.deepEqual(near.editor.shown,draft(before));
+      if (phone) await touch('End');
+      else await page.mouse.up();
+      await h.waitState(() => !window.arenaReview.editor.drag,null,'release near press '+id);
+      const after = await h.state();
+      assert.deepEqual(after.state,before.state,id+' goes home');
+      assert.equal(after.undo,before.undo,'no undo step for '+id);
+    }
     await drag('node-heal','node-thorn','swap');
     await drag('item-expose','node-shield','replace');
     await drag('node-shield',[12,14],'shelve');
@@ -1440,8 +1468,14 @@ async function walk(origin, cfg) {
     // Read states the rules a player needs before the fight, at every size.
     await h.press('read-build');
     await h.check('fusion-read');
-    const readText = (await h.state()).text_rects.map((r) => r[0]).join(' ').replace(/\s+/g, ' ');
+    const readRows = (await h.state()).text_rects;
+    const readText = readRows.map((r) => r[0]).join(' ').replace(/\s+/g, ' ');
+    const indent = prefix => readRows.find(([line]) => line.startsWith(prefix))[1];
+    assert.ok(indent('at once ↑ Missile') > indent('→ Expose'), 'Missile belongs under Expose');
     for (const rule of [
+      '→ Shield 3 to that ally',
+      '↓ Heal 1 to that ally',
+      'at once ↑ Missile 3 to attacker',
       'Doubles the next 3 hits.',
       'Deals 3 back on HP loss.',
       'Blocks the next 3 damage.',
@@ -1607,6 +1641,7 @@ async function walk(origin, cfg) {
     );
     const stInsp = await h.state();
     assert.ok(stInsp.graphs.length >= 1 && stInsp.graphs[0].circle_d >= 15.0, 'expanded status graph >= 15px');
+    assert.ok(stInsp.text_rects.some(([line]) => line === 'this unit'), 'Shield heals this unit');
     await h.check('battle-block-status-inspect');
     await h.shot('block-status-inspect');
     await h.press('close-inspect');

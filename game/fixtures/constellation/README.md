@@ -42,9 +42,11 @@ can be edited or replaced with the guided build on Team.
   The spot from Thorns fires on hit. The spot from Expose fires at once.
 - Drop on another ability to swap. Gold rings show which children would
   return to the shelf. A red × on the held piece means the swap cannot
-  work and release changes nothing. Drop elsewhere to shelve a whole
-  branch or double-click its root. You can also select a piece and then
-  its destination. Use Tab and Enter to pick and place, or Delete to shelve.
+  work and release changes nothing. Bring your finger or pointer back
+  within 28 px of the press to cancel a drag without adding an undo step.
+  Drop elsewhere to shelve a whole branch or double-click its root.
+  You can also select a piece and then its destination. Use Tab and Enter
+  to pick and place, or Delete to shelve.
 - Escape, right-click, pointer cancellation, a second touch or leaving the
   window cancels a drag. Undo reverses a whole edit, including a trigger
   switch. Each parent keeps a separate draft. Cancel preserves the purchase.
@@ -103,9 +105,11 @@ With Node and Playwright Chromium available, `./scripts/arena-review walk` runs 
 desktop (960×600 and 1280×760 with reduced motion), phone (390×720 at 1× and 2×, 375×667, 320×568),
 both fights, keyboard-only and mid-wave pause checks in parallel through real mouse, touch
 and keyboard input. The walk checks previews against committed drafts, blocked
-ports, both shared spots, single-piece previews, branch returns, rejected swaps,
-swaps that shelve children, cancellation and impossible drafts. The native
-`seeded_editor_geometry` test also checks 160 legal trees at each of three sizes. Scale leaves
+ports, both shared spots, single-piece previews, small slips, branch returns,
+rejected swaps, swaps that shelve children, cancellation and impossible drafts.
+The native `seeded_editor_geometry` test checks 160 legal trees and a five-column
+chain at each of three sizes. Names stay closest to their own circles and each
+line of arrow text stays within 12 px of its shaft. Scale leaves
 a dashed well empty when its graph would require circles below 15 px. Each press is sent once, and
 the walk waits for the review build's input and frame counters before it asserts
 the exact state. It fails on text that leaves its panel or meets other text, a
