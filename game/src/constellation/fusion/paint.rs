@@ -109,7 +109,7 @@ impl Board {
             .copied()
             .filter(|k| {
                 impossible
-                    && !self.slots.iter().any(|o| {
+                    && !self.d.open_and_blocked().0.iter().any(|o| {
                         base.preview(s.node(k).id, s.node(&o.parent_key).id, o.dir)
                             .is_ok()
                     })
@@ -197,7 +197,7 @@ impl Board {
             view.spots = &spots;
         }
         if invalid.is_some() && matches!(target, Some(Target::Port(_))) {
-            view.spots = &self.slots;
+            view.spots = &spots;
         } else if let Some(Target::Port(o)) = &target {
             view.alternate = spots.iter().find(|q| q.x == o.x && q.y == o.y && *q != o);
             if view.alternate.is_some() {
@@ -218,7 +218,11 @@ impl Board {
         view.snapped = preview.is_some();
         view.focus = if view.snapped { key } else { focus };
         view.hide = invalid.and(key);
-        view.rejected = invalid.and_then(|_| target.as_ref().and_then(Target::key));
+        if invalid.is_some()
+            && let Some(Target::Board(other)) = &target
+        {
+            view.rejected = Some(other);
+        }
         if s.editor
             .settle
             .as_ref()
@@ -349,27 +353,35 @@ impl Board {
                     theme::font_bold(t::tree_shelf_title()),
                     t::tree_white(),
                 );
-                scene.moments.push(("shelf".into(), bounds));
+                scene
+                    .moments
+                    .push(("shelf".into(), bounds.expand(t::tree_cross())));
             }
             if !note.is_empty() {
-                let tiny = page.size == 0;
-                let bounds = theme::paint_text(
-                    ui,
-                    p,
-                    if tiny {
-                        shelf.right_top() + vec2(-10., 30.)
-                    } else {
-                        shelf.min + vec2(64., 16.)
-                    },
-                    if tiny {
-                        Align2::RIGHT_CENTER
-                    } else {
-                        Align2::LEFT_CENTER
-                    },
-                    note,
-                    theme::font_bold(t::tree_when()[1]),
-                    t::gold(),
-                );
+                let font = theme::font_bold(t::tree_when()[1]);
+                let (at, align) = if page.size > 0 {
+                    (shelf.min + vec2(64., 16.), Align2::LEFT_CENTER)
+                } else if self.shelf.len() + falling.len() <= 2 {
+                    (shelf.right_top() + vec2(-10., 30.), Align2::RIGHT_CENTER)
+                } else {
+                    // A third shelf item occupies the tiny layout's message area.
+                    let dim = ui
+                        .painter()
+                        .layout_no_wrap(note.clone(), font.clone(), t::gold())
+                        .size();
+                    let area = page.board.shrink(t::tree_cross());
+                    let row = scene.place(
+                        area,
+                        dim,
+                        &[
+                            area.center_bottom(),
+                            area.right_bottom(),
+                            area.left_bottom(),
+                        ],
+                    );
+                    (row.center(), Align2::CENTER_CENTER)
+                };
+                let bounds = theme::paint_text(ui, p, at, align, note, font, t::gold());
                 scene.moments.push(("shelf".into(), bounds));
             }
         }
@@ -747,6 +759,16 @@ fn callout(
             )
         })
         .collect::<Vec<_>>();
+    // A clear panel can still point straight through its neighbour on the shelf.
+    let crosses_icon = |panel: Rect| {
+        let end = panel.shrink(t::tree_cross()).clamp(at);
+        let span = Rect::from_two_pos(at, end);
+        let dir = (end - at).normalized();
+        scene
+            .icons
+            .iter()
+            .any(|(key, icon)| key != k && icon.intersects(span) && icon.intersects_ray(at, dir))
+    };
     for columns in [
         if page.size == 2 {
             36
@@ -810,7 +832,10 @@ fn callout(
                 if gap < radius + pad {
                     continue;
                 }
-                let mut cost = gap + at.distance(center) * 0.07 + wrapped.len() as f32 * 2.;
+                // Keep the preview anchored even if that means covering a dimmed branch.
+                let distance_penalty = if gap > radius + 60. { 3000. } else { 0. };
+                let mut cost =
+                    distance_penalty + gap + at.distance(center) * 0.07 + wrapped.len() as f32 * 2.;
                 if is_trigger(k) {
                     cost += (at.x - center.x).abs() * 0.25;
                 }
@@ -822,9 +847,12 @@ fn callout(
                         cost += if *lit {
                             10000. + r.intersect(*b).area()
                         } else {
-                            6.
+                            100. + r.intersect(*b).area()
                         };
                     }
+                }
+                if cost < score && crosses_icon(r) {
+                    cost += 2000.;
                 }
                 if cost < score {
                     best = r;
@@ -855,8 +883,10 @@ fn callout(
             point -= dir;
         }
     }
-    ui.painter()
-        .line_segment([start, end], Stroke::new(t::tree_arrow(), col));
+    if !crosses_icon(best) {
+        ui.painter()
+            .line_segment([start, end], Stroke::new(t::tree_arrow(), col));
+    }
     theme::panel(ui, best, t::tree_lift(), col, t::tree_corner());
     p.push_panel(best);
     let mut at = best.min + vec2(pad + t::thin(), pad + size * 0.5);

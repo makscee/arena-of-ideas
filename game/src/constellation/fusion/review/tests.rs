@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::model::Fixture;
 use arena_core::constellation::{Direction::*, graph::Error};
@@ -180,6 +179,11 @@ fn shelf_detail_clears_the_rescuer_and_its_label() {
                     .show(ui, &mut p, &mut assets, screen, vec![], true);
             });
         });
+        assert!(
+            p.text_rects.iter().any(|r| r.0 == "Revive 3"),
+            "{width} {:?}",
+            p.text_rects
+        );
         let (_, _, _, _, _, x, y, right, bottom) = *p
             .text_rects
             .iter()

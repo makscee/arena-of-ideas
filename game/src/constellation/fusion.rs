@@ -68,7 +68,7 @@ impl Board {
     fn new(s: &mut Workspace, r: Rect) -> Self {
         let d = Draft::from_graph(s.fusion.graph());
         let shelf = d.remaining(&s.keys());
-        let (slots, _) = d.open_and_blocked();
+        let (mut slots, _) = d.open_and_blocked();
         let page = Page::with_shelf(r, s.pieces.len());
         let grid = match &s.editor.camera {
             Some((prior, grid)) if *prior == d && grid.area == page.board => grid.clone(),
@@ -85,6 +85,12 @@ impl Board {
                 grid
             }
         };
+        // Picking a branch cannot target itself or one of its descendants.
+        // Keep the other ports in the same order for painting and hit testing.
+        if let Some(i) = s.picked.as_deref().and_then(|k| d.index_of_key(k)) {
+            let rest = d.remove_branch(i);
+            slots.retain(|o| rest.contains_key(&o.parent_key));
+        }
         let mut targets = Vec::new();
         for n in d.placed_unchecked() {
             targets.push((
@@ -100,7 +106,8 @@ impl Board {
         }
         let mut tray = page.shelf;
         if !shelf.is_empty() {
-            tray.min.x = page.shelf_cell(shelf.len() - 1).right();
+            let last = page.shelf_cell(shelf.len() - 1);
+            tray.min = last.right_top();
         }
         if tray.width() >= t::touch_size() {
             targets.push((Target::Shelf, tray));

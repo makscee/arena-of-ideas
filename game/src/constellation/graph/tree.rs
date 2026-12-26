@@ -57,7 +57,7 @@ impl Scene {
                     .map(|(k, r)| (k.as_str(), r.expand2(vec2(self.label_gap, 0.)))),
             )
     }
-    fn place(&self, area: Rect, size: Vec2, choices: &[Pos2]) -> Rect {
+    pub(crate) fn place(&self, area: Rect, size: Vec2, choices: &[Pos2]) -> Rect {
         self.place_near(area, size, choices, None)
     }
     fn place_near(&self, area: Rect, size: Vec2, choices: &[Pos2], shaft: Option<Rect>) -> Rect {
@@ -280,6 +280,7 @@ impl Edge<'_> {
         let gap = t::tree_gap();
         let side = u.x != 0.;
         let split = side
+            && (!self.dashed || at_rest)
             && short
             && (grid.pitch.x < t::tree_split() || (!grid.bare && at_rest))
             && !last.is_empty();
@@ -366,6 +367,8 @@ pub fn paint(
         painted_edges: 0,
         label_gap: if grid.bare {
             t::tree_step() + t::thin()
+        } else if view.carry.is_some() && !view.snapped {
+            t::tree_cross()
         } else {
             0.
         },

@@ -145,8 +145,9 @@ impl Workspace {
         }
         let now = ui.input(|i| i.time);
         let mut board = Board::new(self, screen);
+        let picked = self.picked.clone();
         board.input(ui, self, p, events, now);
-        if !board.d.matches_graph(self.fusion.graph()) {
+        if self.picked != picked || !board.d.matches_graph(self.fusion.graph()) {
             board = Board::new(self, screen);
         }
         board.paint(ui, self, assets, p, now);

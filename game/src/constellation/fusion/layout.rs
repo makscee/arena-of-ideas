@@ -208,7 +208,7 @@ impl Page {
                 .size()
                 .x;
             let mut fit = font.clone();
-            fit.size *= ((r.right() - x - 3.) / measured).min(1.);
+            fit.size *= ((r.right() - x - 7.) / measured).min(1.);
             theme::paint_text(
                 ui,
                 p,

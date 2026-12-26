@@ -108,6 +108,7 @@ async function exercise(browser, width, height) {
     assert.ok((await state()).editor.impossible);
     const bad = await drag('item-revive','slot-hurt-R');
     assert.equal(bad.editor.invalid,'Wrong recipient');
+    assert.ok(bad.text_rects.some(([line])=>line==='WHEN'));
     await press('cancel');
     assert.equal((await state()).fusion.outcome,'cancelled');
     await press('continue');
@@ -125,6 +126,7 @@ async function exercise(browser, width, height) {
     assert.deepEqual(next.fusion.graph,first.graph);
     await press('item-summon');
     await shot('rescuer');
+    assert.ok((await check()).text_rects.some(([line])=>line==='Revive 3'));
     await press('slot-revive-L');
     await press('read-build');
     assert.ok((await state()).text_rects.some(([line])=>line.includes('rescuer')));
@@ -156,7 +158,15 @@ async function exercise(browser, width, height) {
     await open('links');
     for (const [slot,parent,beats] of [['slot-expose-U',[9,'Up'],6],['slot-thorn-R',[11,'Right'],8]]) {
       await press('wound');
+      if (beats===6) {
+        await press('node-thorn');
+        assert.ok(!(await state()).controls.some(([key])=>key==='slot-thorn-R'));
+        await shot('picked-thorns');
+        await press('hurt');
+        await press('wound');
+      }
       await press('item-expose');
+      await shot('expose-source');
       await press('slot-shield-R');
       await drag('item-shot',slot,true);
       const snap = await drag('item-shot',slot);
@@ -169,6 +179,11 @@ async function exercise(browser, width, height) {
       await press('hurt');
       await press('wound');
       assert.deepEqual((await state()).fusion.graph,snap.editor.graph);
+      if (beats===8) {
+        await press('node-expose');
+        await shot('expose-blocked');
+        assert.ok(!(await state()).controls.some(([key])=>key==='slot-expose-D'));
+      }
       assert.deepEqual((await confirm()).beats,[beats]);
       await shot('result-'+beats);
       await press('continue');
