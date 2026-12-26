@@ -1795,7 +1795,10 @@ fn paint_inspect_overlay(
         let room = screen.right() - right - 3. * gap;
         let max_width = tokens::inspect_card_width_desktop();
         let min_width = tokens::unit_width() + tokens::touch_size() + tokens::card_pad();
-        let (x, w) = if room >= tokens::unit_width() {
+        // Longer trees need the full label gutter on both sides.
+        let compact = graph.as_ref().is_some_and(|g| g.nodes.len() <= 2);
+        let fits = room >= tokens::narrow_card() || (compact && room >= tokens::unit_width());
+        let (x, w) = if s.f.live_record && fits {
             let w = room.clamp(min_width, max_width);
             (screen.right() - gap - w, w)
         } else if info.slot.0 == 0 {
