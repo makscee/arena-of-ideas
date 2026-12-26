@@ -22,6 +22,7 @@ use crate::{
     unit_visual::{mix_color, tier_color32, tier_roman, tier_text_color, with_alpha},
 };
 use arena::{
+    shop_interaction::HoverState,
     chains::{
         fusion::{BodyChoice, ChainFusionChoice, ChainOrder, ChainUnit},
         roster::{AbilityColor, CastingCondition, ChainHero, ConditionTarget, ConditionTrigger, TeamUpgrade},
@@ -112,8 +113,6 @@ struct DragState {
     origin: Pos2,
     active: bool,
 }
-
-use arena::shop_interaction::HoverState;
 
 #[derive(Resource, Default)]
 pub struct ChainsSession {

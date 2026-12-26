@@ -11,6 +11,7 @@ use crate::{
 pub(crate) use arena::unit_visual::paint_orb;
 use arena::unit_visual::{ORB_HP, ORB_PWR, ORB_PWR_TEXT};
 use arena::{
+    shop_interaction::HoverState,
     fusion::{FusedUnit, FusionChoice},
     run::{Fight, ResultKind, Run, Tower},
     shop::{PLAYTEST, Shop, ShopAction as NetShopAction, matches},
@@ -428,8 +429,6 @@ struct DragState {
     origin: Pos2,
     active: bool,
 }
-
-use arena::shop_interaction::HoverState;
 
 #[derive(Resource)]
 pub struct Session {

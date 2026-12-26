@@ -1719,3 +1719,25 @@ on Protector from 4 to 3 cut Ritualist’s turn-one wins from 63 to 22.
 Against Physician ×3 on Digger it won only 28 at 4 and 20 at 3. That
 comparison left both single-copy heroes unchanged. Keep their tested
 strength and compare equal-cost opposition during playtesting.
+
+### Ordinary desktop shop · 2026-12-26
+
+(Maks, via T3, [games#190](https://github.com/makscee/games/issues/190))
+“The starting few floors should just be about getting units and finding
+the best synergy, then fusion should be a natural progression of that.”
+On his first run, several offers felt like pieces waiting for one particular
+partner. The first playtest keeps the roster, draws and prices fixed so we
+can see what becomes interesting once the player can read the fight.
+
+Keep the formation in sight while comparing offers. Show the trigger,
+recipient and effect with the nodes. Let the player buy, freeze or move
+someone directly. In seed 3, buy Victim, then Cursed and Passer. Moving
+Cursed ahead of Passer lets the mark land before Passer kills the enemy.
+The same three units turn a loss into a win.
+
+Show the immediate benefit of the next copy and who gets it, even when
+the ability has moved to another body. In seed 1, buy Rose, then three
+Physicians for 3 + 2 + 2 gold. The last copy raises Heal to 3. Either
+Rose or Physician can start the draft because Physician supplies the
+triple. Only list partners that can actually open a draft. The player
+can keep fighting with the two units separately.
