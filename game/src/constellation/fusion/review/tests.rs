@@ -214,7 +214,14 @@ fn for_each_viewport(r: &mut Review, check: impl Fn(f32, &Probe)) {
     use bevy_egui::egui::{CentralPanel, Context, Frame, RawInput};
     let ctx = Context::default();
     let mut assets = theme::AssetCache::default();
-    for (width, height) in [(320., 568.), (375., 667.), (390., 720.), (960., 600.)] {
+    for (width, height) in [
+        (320., 568.),
+        (375., 667.),
+        (390., 720.),
+        (568., 320.),
+        (720., 390.),
+        (960., 600.),
+    ] {
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(width, height));
         let input = RawInput {
             screen_rect: Some(screen),
