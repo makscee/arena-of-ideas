@@ -141,6 +141,8 @@ impl Action {
 }
 
 mod log;
+#[cfg(test)]
+mod presentation;
 mod report;
 use report::{Cast, recorded_actions};
 

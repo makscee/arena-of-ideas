@@ -41,7 +41,7 @@ fn activation(f: &Fixture, i: usize, e: &Event) -> String {
     unknown.into()
 }
 
-fn change(f: &Fixture, i: usize, e: &Event) -> String {
+pub(super) fn change(f: &Fixture, i: usize, e: &Event) -> String {
     let d = &f.report.details[&e.id];
     let absorbed: u32 = e.consumed.iter().map(|c| u32::from(c.absorbed)).sum();
     match d.kind {
