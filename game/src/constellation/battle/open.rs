@@ -73,6 +73,8 @@ fn panels(s: &Session, index: usize, field: &Field, area: Rect, side: usize) -> 
         }
         if field.stacked {
             casts.retain(|c| s.f.unit(c.actor).slot.0 == side);
+        }
+        if field.stacked || s.f.live_record {
             // A new actor may join the same row while its neighbours
             // continue. Reserve its slot before those neighbours settle.
             if let Some(next) = actions.get(i + 1)
@@ -83,9 +85,11 @@ fn panels(s: &Session, index: usize, field: &Field, area: Rect, side: usize) -> 
                     .any(|c| next.casts.iter().any(|n| n.actor == c.actor))
             {
                 for n in &next.casts {
-                    if s.f.unit(n.actor).slot.0 == side
+                    if (!field.stacked || s.f.unit(n.actor).slot.0 == side)
                         && n.application.is_none()
-                        && !casts.iter().any(|c| c.actor == n.actor)
+                        && !casts
+                            .iter()
+                            .any(|c| c.actor == n.actor && c.source == n.source)
                     {
                         casts.push(n);
                     }

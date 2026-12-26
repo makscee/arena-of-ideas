@@ -58,6 +58,14 @@ async function play(browser, width, height) {
     await page.mouse.click(x, (t + b) / 2);
     return afterInput(s, 'pointer_releases');
   }
+  function checkBounds(s) {
+    for (const [key, x, y, r] of s.exchange) {
+      assert.ok(
+        x - r >= 0 && x + r <= width && y - r >= 0 && y + r <= height,
+        width + ' clips ' + key + ' at ' + s.state.beat,
+      );
+    }
+  }
   const visible = (s) => ['hp', 'status_ids', 'active', 'casts', 'events'].map((k) => s.battle_view[k]);
   try {
     let s = await load('sources');
@@ -82,9 +90,21 @@ async function play(browser, width, height) {
     s = await key(']');
     assert.ok(s.battle_view.events.some(([, d]) => d.kind === 'Heal'));
     assert.ok(s.battle_view.events.some(([, d]) => d.kind === 'Hit'));
+    checkBounds(s);
+    assert.ok(s.exchange.some(([key]) => key === 'swap'));
+    assert.ok(s.exchange.some(([key]) => key === 'expose'));
     await shot('two-branches');
     s = await load('shield-counter');
     const { focus, landings } = s.battle_view;
+    assert.equal(s.battle_time, 0);
+    const first = await key(']');
+    await page.reload();
+    assert.deepEqual(visible(await wait()), visible(first));
+    await press('reset');
+    await page.reload();
+    const reset = await wait();
+    assert.equal(reset.battle_time, 0);
+    assert.deepEqual(reset.battle_view.hp, s.battle_view.hp);
     for (let i = 0; i < 6; i++) {
       const beat = await key(']');
       assert.equal(beat.battle_view.casts.length, 1, 'Shield actor ' + i);
@@ -127,6 +147,7 @@ async function play(browser, width, height) {
       for (let i = 0; i < n; i++) {
         const step = await key(']');
         assert.equal(step.state.beat, i, name + ' forward');
+        checkBounds(step);
         seen.push(visible(step));
         if (name === 'crowd')
           assert.equal(step.battle_view.casts.length, [0, 4, 3, 0, 0, 3, 2, 2, 0, 1, 2, 0][i]);

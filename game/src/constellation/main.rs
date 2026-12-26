@@ -710,7 +710,16 @@ fn draw(
             "graph": if s.f.live_record {s.f.report.replay.graphs[0].clone()} else {s.run.graph(&s.f)},
             "replay": s.run.recording(&s.f),
         });
-        arenaReviewFrame(&frame.to_string(), &s.run.save(&s.f));
+        // The unplayed formation and first contact both use beat zero.
+        // An empty fragment restores the unplayed start on these pages.
+        let at_start = (s.record_case || (s.f.crowd && !s.f.live_record))
+            && !s.battle.landed(0, s.battle_time);
+        let save = if at_start {
+            String::new()
+        } else {
+            s.run.save(&s.f)
+        };
+        arenaReviewFrame(&frame.to_string(), &save);
     }
     let _ = viewport;
     Ok(())

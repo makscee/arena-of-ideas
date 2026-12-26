@@ -510,7 +510,14 @@ mod records {
                     continue;
                 }
                 s.battle_time = s.battle.beat_focus_time(i);
-                for (w, h) in [(320., 568.), (568., 320.), (720., 390.), (960., 600.)] {
+                for (w, h) in [
+                    (320., 568.),
+                    (375., 667.),
+                    (390., 720.),
+                    (568., 320.),
+                    (720., 390.),
+                    (960., 600.),
+                ] {
                     let screen = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
                     let mut probe = Probe::default();
                     let _ = ctx.run(
@@ -526,6 +533,12 @@ mod records {
                             });
                         },
                     );
+                    for (k, x, y, r) in &probe.exchange {
+                        assert!(
+                            screen.shrink(*r).contains(pos2(*x, *y)),
+                            "{w} {name} beat {i} clips {k} at {x},{y} r={r}"
+                        );
+                    }
                     if name == "sources" && i == 1 {
                         let controls: Vec<_> = probe
                             .controls
