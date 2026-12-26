@@ -8,6 +8,7 @@ pub struct Page {
     pub shelf: Rect,
     pub size: usize,
     columns: usize,
+    compact_rail: bool,
 }
 impl Page {
     #[cfg(test)]
@@ -15,21 +16,28 @@ impl Page {
         Self::with_shelf(screen, 5)
     }
     pub fn with_shelf(screen: Rect, count: usize) -> Self {
-        let size = size(screen);
-        let x = if size == 2 { t::tree_rail() } else { 0. };
+        // The short phone header and footer leave only 98 px at 568×320.
+        // Stack the controls beside the graph when a full shelf row still fits.
+        let rail = 2. * t::tree_small_button()[0] + 3. * t::tree_gap();
+        let compact_rail = screen.height() < 480. && screen.width() >= rail + 5. * 62.;
+        let size = if compact_rail { 0 } else { size(screen) };
+        let (x, top, footer) = if compact_rail {
+            (rail, 0., 0.)
+        } else if size == 2 {
+            (t::tree_rail(), t::tree_top()[size], 0.)
+        } else {
+            (0., t::tree_top()[size], 60.)
+        };
         let columns = (((screen.width() - x) / 62.) as usize)
             .max(5)
             .min(count.max(5));
-        let y = screen.height()
-            - t::tree_shelf()[size]
+        let y = screen.height() - t::tree_shelf()[size] + if compact_rail { 60. } else { 0. }
             - (count.saturating_sub(1) / columns) as f32 * 60.;
-        let board = Rect::from_min_max(pos2(x, t::tree_top()[size]), pos2(screen.width(), y));
-        let shelf = Rect::from_min_max(
-            board.left_bottom(),
-            screen.max - vec2(0., if size == 2 { 0. } else { 60. }),
-        );
+        let board = Rect::from_min_max(pos2(x, top), pos2(screen.width(), y));
+        let shelf = Rect::from_min_max(board.left_bottom(), screen.max - vec2(0., footer));
         Self {
             screen,
+            compact_rail,
             columns,
             board,
             shelf,
@@ -77,7 +85,13 @@ impl Page {
         let phone = size < 2;
         let gap = t::tree_gap();
         let width = (self.screen.width() - gap * 3.) / 2.;
-        let r = if phone {
+        let r = if self.compact_rail {
+            let height = t::tree_starter_height()[size];
+            Rect::from_min_size(
+                pos2(gap, t::tree_starter_y()[size] + i * (height + gap)),
+                vec2(self.board.left() - 2. * gap, height),
+            )
+        } else if phone {
             Rect::from_min_size(
                 pos2(gap + (gap + width) * i, t::tree_starter_y()[size]),
                 vec2(width, t::tree_starter_height()[size]),
@@ -296,6 +310,12 @@ impl Page {
         let nav_h = t::tree_nav_height()[self.size];
         let x = inset + 2. * (small + gap);
         let (x, y, width, height) = match id {
+            "confirm" if self.compact_rail => (
+                inset,
+                main_y,
+                self.board.left() - inset - gap,
+                t::tree_main(),
+            ),
             "confirm" if phone => (x, main_y, w - x - gap, t::tree_main()),
             "confirm" => (inset, main_y, t::tree_rail_width(), t::tree_main()),
             "undo" | "clear" => {
@@ -304,11 +324,26 @@ impl Page {
                 } else {
                     inset + small + gap
                 };
-                if phone {
+                if self.compact_rail {
+                    (x, main_y - gap - t::tree_main(), small, t::tree_main())
+                } else if phone {
                     (x, main_y, small, t::tree_main())
                 } else {
                     (x, main_y - gap - nav_h, small, nav_h)
                 }
+            }
+            _ if self.compact_rail => {
+                let x = if id == "cancel" {
+                    inset + small + gap
+                } else {
+                    inset
+                };
+                (
+                    x,
+                    main_y - 2. * (gap + t::tree_main()),
+                    small,
+                    t::tree_main(),
+                )
             }
             _ => {
                 let right = w - if phone { gap } else { t::tree_detail_pad() };
