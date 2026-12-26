@@ -97,12 +97,11 @@ pub(super) fn show(
     let shop = h.run.shop();
     let over = h.run.phase() == Phase::Over;
     let summit = shop.floor == h.run.height();
-    let info = format!(
-        "Shop {:02}   {} gold   {} lives",
-        shop.floor,
-        shop.gold,
-        h.run.lives()
-    );
+    let lives = match h.run.lives() {
+        1 => "1 life".to_owned(),
+        n => format!("{n} lives"),
+    };
+    let info = format!("Shop {:02}   {} gold   {lives}", shop.floor, shop.gold);
     let mut action = None;
     let menu = |i: usize| {
         if wide {
@@ -132,7 +131,7 @@ pub(super) fn show(
             ui,
             p,
             menu(1),
-            format!("{} gold · {} lives", shop.gold, h.run.lives()),
+            format!("{} gold · {lives}", shop.gold),
             t::choice(),
             15.,
         );
@@ -415,6 +414,31 @@ pub(super) fn show(
             };
             let at = pos2(content.center().x, content.top() + header + radius);
             portraits.push((SourceId(index as u32), at, radius, 1.));
+            // The body always uses the host shader. Only the frame blends donor Houses.
+            let stroke = (radius * 0.055).max(1.5);
+            if unit.donors.len() > 1 {
+                let colors = unit
+                    .donors
+                    .iter()
+                    .map(|d| theme::rgb(entry(&d.hero).tint()))
+                    .collect::<Vec<_>>();
+                let step = std::f32::consts::TAU / 64.;
+                for i in 0..64 {
+                    let a = i as f32 * step;
+                    let color = arena::unit_visual::parent_gradient(
+                        &colors,
+                        0.5 + 0.5 * (a + step * 0.5).cos(),
+                    );
+                    let at_angle = |theta| at + egui::Vec2::angled(theta) * radius;
+                    ui.painter().line_segment(
+                        [at_angle(a), at_angle(a + step)],
+                        Stroke::new(stroke, color),
+                    );
+                }
+            } else {
+                ui.painter()
+                    .circle_stroke(at, radius, Stroke::new(stroke, theme::rgb(e.tint())));
+            }
             shop::stats(
                 ui,
                 UnitSlotInfo {

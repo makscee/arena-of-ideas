@@ -66,6 +66,7 @@ struct BattleSpirit {
 pub struct Session {
     pub ordinary: Option<ordinary::Host>,
     pub inspection: card::Inspection,
+    pub shop_inspect: Option<SourceId>,
     pub scale_inspect: bool,
     pub scale_houses: bool,
     pub tuning: serde_json::Value,
@@ -131,6 +132,7 @@ impl Session {
             run,
             battle,
             inspection: Default::default(),
+            shop_inspect: None,
             scale_inspect: false,
             scale_houses: scenario == "houses",
             volume: tuning["audio"]["volume"].as_f64().unwrap() as f32,
@@ -349,7 +351,12 @@ fn sync_battle_spirits(
                     -1.,
                     0.,
                 );
-                mat.frame_color = Vec4::ONE;
+                // Shop tiles draw their own ring and stat orbs, including donor gradients.
+                mat.frame_color = if session.ordinary.is_some() {
+                    Vec4::ZERO
+                } else {
+                    Vec4::ONE
+                };
                 mat.status_a = Vec4::ZERO;
                 mat.status_b = Vec4::ZERO;
                 mat.accent = Vec4::ZERO;
@@ -566,6 +573,8 @@ fn draw(
             s.credits_open = false;
         } else if s.read_open {
             s.read_open = false;
+        } else if s.shop_inspect.is_some() {
+            s.shop_inspect = None;
         } else if s.scale_inspect {
             s.scale_inspect = false;
         } else if s.battle_inspect.is_some() {

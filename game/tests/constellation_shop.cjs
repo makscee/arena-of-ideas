@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
-const [, , file, shots] = process.argv;
+const [, , file, shots, guided] = process.argv;
 const url = pathToFileURL(path.resolve(file)).href;
 if (shots) fs.mkdirSync(shots, { recursive: true });
 
@@ -73,9 +73,26 @@ async function play(browser, width, height) {
     await ready();
     assert.deepEqual((await state()).state, before);
   };
+  if (guided) {
+    await page.goto(pathToFileURL(path.resolve(guided)).href);
+    await ready();
+    assert.match(await labels(), /Passer · Missile 2 → 3/);
+    await press('shop-unit-4');
+    assert.match(await labels(), /Assassins/);
+    await press('close-inspect');
+    await press('buy');
+    await reload();
+    assert(await has('fuse'));
+    await press('shop-unit-4');
+    assert.match(await labels(), /Missile 3/);
+    assert.match(await labels(), /Assassins/);
+    await shot('passer');
+    await press('close-inspect');
+  }
   await page.goto(url);
   await ready();
   await shot('opening');
+  assert((await state()).graphs.length >= 2);
   if (!touch) {
     for (let i = 0; i < 12 && (await state()).focused !== 'offer-0'; i++) {
       await page.keyboard.press('Tab');
@@ -104,6 +121,7 @@ async function play(browser, width, height) {
     for (const i of slots) {
       await select('offer', i);
       if (floor === 1) {
+        assert.match(await labels(), /HP and survives/);
         await shot('physician');
         await press('card-rules');
         await shot('rules');
@@ -171,6 +189,7 @@ async function play(browser, width, height) {
   const end = (await state()).state;
   assert.equal(end.floor, 5);
   assert.equal(end.lives, 1);
+  assert.match(await labels(), /1 life/);
   await shot('shop5');
   await member('Bat');
   await press('back');
