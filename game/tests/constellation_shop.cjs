@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
-const [, , file, shots, guided] = process.argv;
+const [, , file, shots, guided, seedOne] = process.argv;
 const url = pathToFileURL(path.resolve(file)).href;
 if (shots) fs.mkdirSync(shots, { recursive: true });
 
@@ -30,7 +30,7 @@ async function play(browser, width, height) {
       );
     }
     for (const g of snap.graphs) assert(g.circle_d >= 14.99);
-    if (shots) await page.screenshot({ path: path.join(shots, width + '-' + name + '.png') });
+    if (shots) await page.screenshot({ path: path.join(shots, page.viewportSize().width + '-' + name + '.png') });
   };
   const has = async (id) => (await state()).controls.some((c) => c[0] === id);
   const press = async (id) => {
@@ -51,6 +51,38 @@ async function play(browser, width, height) {
     }
     await page.waitForFunction((n) => window.arenaReview.pointer_releases > n, snap.pointer_releases);
     await advance();
+  };
+  const center = async (id) => {
+    const target = (await state()).controls.find(([name]) => name === id);
+    assert(target, 'Missing ' + id);
+    return target.slice(1);
+  };
+  const hover = async (id, text) => {
+    await page.mouse.move(...await center(id));
+    await page.waitForFunction(
+      (word) => arenaReview.text_rects.some(([s]) => s.includes(word)), text,
+    );
+    await advance();
+  };
+  const drag = async (from, to) => {
+    const before = (await state()).state;
+    const start = await center('team-' + from);
+    const end = await center('team-' + to);
+    await page.mouse.move(...start);
+    await advance();
+    await page.mouse.down();
+    await advance();
+    await page.mouse.move(...end, { steps: 8 });
+    await advance();
+    // The neighbour has already shifted into the vacated slot, but no edit was saved.
+    assert.deepEqual((await state()).state, before);
+    assert.deepEqual(await center('team-' + to), start);
+    await shot('insertion');
+    await page.mouse.up();
+    await advance();
+    const expected = before.team.slice();
+    expected.splice(to, 0, expected.splice(from, 1)[0]);
+    assert.deepEqual((await state()).state.team, expected);
   };
   const select = async (row, i) => {
     const id = row + '-' + i;
@@ -110,6 +142,46 @@ async function play(browser, width, height) {
     await shot('passer');
     await press('close-inspect');
   }
+  if (!touch && seedOne) {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto(pathToFileURL(path.resolve(seedOne)).href);
+    await ready();
+    await press('buy-0');
+    assert.equal((await state()).state.team[0].body.hero, 'Rose');
+    await press('fight');
+    await page.waitForFunction(() => window.arenaReview?.battle_view);
+    await press('exit');
+    await press('buy-0');
+    assert.equal((await state()).state.gold, 4);
+    assert.match(await labels(), /1\/3 · Heal 1/);
+    assert.match(await labels(), /Stack 2g/);
+    await press('buy-1');
+    assert.equal((await state()).state.gold, 2);
+    assert.match(await labels(), /2\/3 · Heal 2/);
+    assert(!(await has('partner-0-1')));
+    await hover('offer-2', 'Can fuse with Rose');
+    assert.match(await labels(), /Physician ×2 → ×3/);
+    assert.match(await labels(), /Heal 2 → 3/);
+    await shot('unlock');
+    await press('buy-2');
+    const readyTeam = (await state()).state;
+    assert.equal(readyTeam.gold, 0);
+    assert.equal(readyTeam.team[0].graph.nodes[1].amount, 3);
+    assert.match(await labels(), /Fusion ready/);
+    assert(!(await has('buy-3')), 'cannot overspend');
+    await shot('ready');
+    for (const [left, right] of [[0, 1], [1, 0]]) {
+      await press('team-' + left);
+      assert(await has('fuse'));
+      await press('partner-' + left + '-' + right);
+      assert.deepEqual((await state()).state.pair, [left, right]);
+      await press('cancel');
+      assert.deepEqual((await state()).state, readyTeam);
+    }
+    await drag(0, 1);
+    await reload();
+    await page.setViewportSize({ width, height });
+  }
   await page.goto(url);
   await ready();
   await shot('opening');
@@ -131,11 +203,35 @@ async function play(browser, width, height) {
     assert(await has('buy'));
     await page.keyboard.press('Escape');
     await advance();
+    const opening = (await state()).state;
+    const before = await center('offer-0');
+    await hover('offer-2', 'adjacent ally');
+    assert.match(await labels(), /After Strike → opponent/);
+    assert.deepEqual(await center('offer-0'), before);
+    await press('offer-0');
+    await hover('offer-1', 'steals up to');
+    assert.deepEqual((await state()).state, opening);
+    assert(await has('buy-0'));
+    assert(!(await has('buy')), 'hover must not redirect a pinned purchase');
+    await shot('compare');
+    await page.mouse.move(1, 1);
+    await advance();
+    assert.match(await labels(), /Restores up to/);
+    await press('freeze-1');
+    assert.match(await labels(), /Unfreeze/);
+  } else {
+    await select('offer', 1);
+    await press('freeze');
   }
-  await select('offer', 1);
-  await press('freeze');
   await press('reroll');
   assert.deepEqual((await state()).state.offers[1], ['Bat', true]);
+  if (!touch) {
+    assert.match(await labels(), /Unfreeze/);
+    await shot('frozen');
+    await press('freeze-1');
+    assert.deepEqual((await state()).state.offers[1], ['Bat', false]);
+    assert.doesNotMatch(await labels(), /Unfreeze/);
+  }
   await press('reset');
   await press('fresh');
   for (const [floor, slots, gold, beats] of [
@@ -146,7 +242,7 @@ async function play(browser, width, height) {
   ]) {
     assert.equal((await state()).state.floor, floor);
     for (const i of slots) {
-      await select('offer', i);
+      if (touch || floor === 1 || (floor === 3 && i === 3)) await select('offer', i);
       if (floor === 1) {
         assert.match(await labels(), /HP and survives/);
         await shot('physician');
@@ -159,9 +255,15 @@ async function play(browser, width, height) {
         assert.match(await labels(), /Revive 2 → 3 · Fuse · 3 gold left/);
         await shot('third');
       }
-      await press('buy');
+      await press(touch ? 'buy' : 'buy-' + i);
+      assert.equal((await state()).state.offers[i], null);
     }
     assert.equal((await state()).state.gold, gold);
+    if (!touch && floor === 2) {
+      await drag(0, 1);
+      await reload();
+      await drag(1, 0);
+    }
     if (floor === 3) {
       const start = (await state()).state.team;
       const pair = async () => {
@@ -204,6 +306,10 @@ async function play(browser, width, height) {
         assert.match(await labels(), /Victim .*pick partner/);
         assert.match(await labels(), /Can fuse/);
         assert.match(await labels(), /Unavailable/);
+        if (!touch) {
+          assert.match(await labels(), /Offers/);
+          assert(!(await has('freeze-4')), 'picker keeps offers visible and inactive');
+        }
       };
       await checkPicker();
       if (touch) {

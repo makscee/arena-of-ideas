@@ -1,5 +1,6 @@
 use super::*;
-use crate::{battle::UnitSlotInfo, graph, rules::display_name, shop};
+use crate::{battle::UnitSlotInfo, captions, graph, rules::display_name, shop};
+use arena::shop_interaction::{HoverState, display_order, nearest_slot};
 use arena_core::{
     chains::ChainEconomy,
     constellation::{SourceId, run::Shop},
@@ -13,6 +14,7 @@ type Portrait = (SourceId, Pos2, f32, f32);
 pub(super) struct Preview {
     pub(super) unit: Unit,
     recipient: String,
+    offer_line: String,
     pub(super) change: String,
     ability: String,
 }
@@ -56,9 +58,17 @@ pub(super) fn preview(shop: &Shop, i: usize) -> Preview {
     } else {
         "New front".into()
     };
+    let offer_line = if purchase.target.is_none() {
+        recipient.clone()
+    } else if &unit.body.hero == hero {
+        format!("{hero} ×{count} → ×{}", count + 1)
+    } else {
+        format!("×{count} → ×{} on {}", count + 1, unit.body.hero)
+    };
     Preview {
         unit,
         recipient,
+        offer_line,
         change,
         ability,
     }
@@ -73,8 +83,131 @@ fn position(shop: &Shop, i: usize) -> String {
     }
 }
 
+pub(super) fn desktop(r: Rect) -> bool {
+    r.width() >= 800. && r.height() >= 490.
+}
+
 fn columns(width: f32) -> usize {
     ((width + 6.) / 124.).floor().clamp(2., COLUMNS as f32) as usize
+}
+
+fn team_progress(unit: &Unit) -> String {
+    if unit.donors.len() == 1 {
+        let n = unit.donors[0].copies;
+        let node = &unit.graph.nodes[1];
+        if unit.triple_ready() {
+            return format!("×{n} · Fusion ready");
+        }
+        return format!("{n}/3 · {}", card::name(&node.key, node.amount));
+    }
+    let counts = unit
+        .donors
+        .iter()
+        .map(|d| d.copies.to_string())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let label = if unit.triple_ready() {
+        "Fusion ready"
+    } else {
+        "Copies"
+    };
+    format!("{label} {counts}")
+}
+
+fn trigger_target(unit: &Unit) -> String {
+    let root = &unit.graph.nodes[0];
+    let name = display_name(&root.key);
+    if unit.graph.nodes.len() != 2 {
+        return name.into();
+    }
+    let (_, dir) = unit.graph.nodes[1].parent.unwrap();
+    let target = captions::recipient(&root.key, dir, captions::root_recipient(&root.key));
+    format!("{name} → {target}")
+}
+
+fn tile_button(
+    ui: &mut Ui,
+    p: &mut Probe,
+    r: Rect,
+    id: &str,
+    text: &str,
+    ink: Color32,
+    enabled: bool,
+) -> bool {
+    let response = enabled.then(|| theme::hit(ui, p, id, r, Sense::click()));
+    let hovered = response
+        .as_ref()
+        .is_some_and(|v| v.hovered() || v.has_focus());
+    theme::panel(
+        ui,
+        r,
+        if hovered {
+            t::hover_bg()
+        } else {
+            t::battle_btn_bg()
+        },
+        if hovered { ink } else { t::rule_line() },
+        t::corner(),
+    );
+    p.push_panel(r);
+    label(
+        ui,
+        p,
+        r.shrink(3.),
+        text,
+        if enabled { ink } else { t::disabled() },
+        13.,
+    );
+    p.pop_panel();
+    response.is_some_and(|v| v.clicked())
+}
+
+fn legal_partners(shop: &Shop, first: usize) -> Vec<usize> {
+    (0..shop.team.len())
+        .filter(|&j| shop.draft(first, j).is_ok())
+        .collect()
+}
+
+// The strip starts from the pinned unit, or the first ready unit on the board.
+// Draft legality includes consumed triples and abilities repeated across parents.
+fn partners(
+    ui: &mut Ui,
+    p: &mut Probe,
+    r: Rect,
+    shop: &Shop,
+    first: usize,
+    legal: &[usize],
+) -> Option<(usize, usize)> {
+    let mut picked = None;
+    let mut slots = r.shrink2(vec2(0., 4.));
+    slots.min.x += 115.;
+    slots.max.x = slots.right().min(slots.left() + 175. * legal.len() as f32);
+    let mut title = r;
+    title.max.x = slots.left() - 4.;
+    label(
+        ui,
+        p,
+        title,
+        format!("{} +", shop.team[first].body.hero),
+        t::choice(),
+        14.,
+    );
+    for (n, &j) in legal.iter().enumerate() {
+        let name = &shop.team[j].body.hero;
+        let button = column(slots, n, legal.len());
+        if tile_button(
+            ui,
+            p,
+            button,
+            &format!("partner-{first}-{j}"),
+            &format!("Fuse with {name}"),
+            t::choice(),
+            true,
+        ) {
+            picked = Some((first, j));
+        }
+    }
+    picked
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -87,12 +220,12 @@ pub(super) fn show(
     credits: &mut bool,
     r: Rect,
 ) {
-    let wide = r.width() >= 800. && r.height() >= 460.;
+    let wide = desktop(r);
     let short = r.height() < 490.;
     let mut rows = r;
     let mut rail = r;
     if wide {
-        rail.min.x = r.right() - 170.;
+        rail.min.x = r.right() - (r.width() * 0.31).clamp(298., 360.);
         rows.max.x = rail.left() - 12.;
     } else {
         rail.max.y = r.top() + 88.;
@@ -107,9 +240,17 @@ pub(super) fn show(
     };
     let info = format!("Shop {:02}  {} gold  {lives}", shop.floor, shop.gold);
     let mut action = None;
+    let picking = h.partner_for.is_some();
     let menu = |i: usize| {
         if wide {
-            band(rail, i as f32 * 48., 40.)
+            match i {
+                0 => band(rail, 0., 26.),
+                1 => band(rail, 26., 20.),
+                3 if picking => band(rail, 48., 32.).split_left_right_at_fraction(0.72).0,
+                3..=6 => column(band(rail, 48., 32.), i - 3, 4),
+                7..=8 => column(band(rail, 84., 28.), i - 7, 3),
+                _ => column(band(rail, 84., 28.), 2, 3),
+            }
         } else if i == 0 {
             let mut a = band(rail, 0., 40.);
             a.max.x -= 116.;
@@ -127,25 +268,22 @@ pub(super) fn show(
             ui,
             p,
             menu(0),
-            format!("Shop {:02} / {}", shop.floor, h.run.height()),
-            t::paper(),
-            19.,
+            format!(
+                "Shop {:02}/{} · {} gold · {lives}",
+                shop.floor,
+                h.run.height(),
+                shop.gold
+            ),
+            t::choice(),
+            16.,
         );
         label(
             ui,
             p,
             menu(1),
-            format!("{} gold · {lives}", shop.gold),
-            t::choice(),
-            15.,
-        );
-        label(
-            ui,
-            p,
-            menu(2),
             format!("Streak {} · Regen {}", h.run.streak(), h.run.recoveries()),
             t::quiet(),
-            13.,
+            12.,
         );
     } else {
         label(ui, p, menu(0), info, t::choice(), 13.);
@@ -192,7 +330,11 @@ pub(super) fn show(
             p,
             menu(3),
             "reroll",
-            &format!("Roll −{}", ChainEconomy::default().reroll_cost),
+            &if wide {
+                format!("Reroll {}g", ChainEconomy::default().reroll_cost)
+            } else {
+                format!("Roll −{}", ChainEconomy::default().reroll_cost)
+            },
             !over && shop.can_reroll(),
         ) {
             action = Some(Action::Shop(Edit::Reroll));
@@ -236,14 +378,7 @@ pub(super) fn show(
         }
     }
     if wide {
-        label(
-            ui,
-            p,
-            band(rail, 430., 18.),
-            format!("Seed {}", h.seed),
-            t::quiet(),
-            12.,
-        );
+        label(ui, p, menu(2), format!("Seed {}", h.seed), t::quiet(), 12.);
     }
     if short && h.partner_for.is_none() {
         let tabs = band(rows, 0., t::touch_size());
@@ -262,14 +397,21 @@ pub(super) fn show(
         rows.min.y += t::touch_size() + 4.;
     }
     let mut selected = None;
+    let mut hovered = None;
+    let mut fusion_pair = None;
+    let mut ghost = None;
+    let pointer = ui.input(|k| k.pointer.interact_pos());
+    if !wide || h.partner_for.is_some() || over || pointer.is_none() {
+        h.drag = None;
+    }
     for row in 0..2 {
         let team = row == 1;
-        if h.partner_for.is_some() && !team
+        if !wide && h.partner_for.is_some() && !team
             || h.partner_for.is_none() && short && h.team_tab != team
         {
             continue;
         }
-        let area = if short || h.partner_for.is_some() {
+        let area = if short || (!wide && h.partner_for.is_some()) {
             rows
         } else {
             let height = (rows.height() - 8.) * 0.5;
@@ -292,6 +434,10 @@ pub(super) fn show(
             title.max.x -= 96.;
             let mut buttons = head;
             buttons.min.x = buttons.right() - 88.;
+            let dragging_over = |n| {
+                team && h.drag.is_some()
+                    && pointer.is_some_and(|pt| column(buttons, n, 2).contains(pt))
+            };
             if button(
                 ui,
                 p,
@@ -299,7 +445,8 @@ pub(super) fn show(
                 &format!("{prefix}-more"),
                 "←",
                 *page < last,
-            ) {
+            ) || (dragging_over(0) && *page < last)
+            {
                 *page += 1;
             }
             if button(
@@ -309,7 +456,8 @@ pub(super) fn show(
                 &format!("{prefix}-prev"),
                 "→",
                 *page > 0,
-            ) {
+            ) || (dragging_over(1) && *page > 0)
+            {
                 *page -= 1;
             }
         }
@@ -323,7 +471,21 @@ pub(super) fn show(
         } else {
             format!("Offers · {}–{} of {len}", start + 1, len.min(start + count))
         };
-        label(ui, p, title, caption, t::paper(), 15.);
+        if team
+            && wide
+            && !over
+            && h.partner_for.is_none()
+            && let Some(first) = match h.subject {
+                Some(Subject::Team(i)) => Some(i),
+                _ => shop.team.iter().position(Unit::triple_ready),
+            }
+            && let legal = legal_partners(shop, first)
+            && !legal.is_empty()
+        {
+            fusion_pair = partners(ui, p, title, shop, first, &legal);
+        } else {
+            label(ui, p, title, caption, t::paper(), 15.);
+        }
         let body = band(area, 42., area.height() - 42.);
         if len == 0 {
             theme::dashed(ui, body, t::rule_line());
@@ -331,15 +493,49 @@ pub(super) fn show(
                 ui,
                 p,
                 body,
-                "Inspect an offer to recruit your front.",
+                if wide {
+                    "Buy a hero to start · Front →"
+                } else {
+                    "Inspect an offer to recruit your front."
+                },
                 t::quiet(),
                 13.,
             );
         }
         let cell = |j| column(body, count - 1 - j, count);
-        for j in 0..count.min(len.saturating_sub(start)) {
-            let i = start + j;
-            let r = cell(j);
+        let visible = count.min(len.saturating_sub(start));
+        let drag = if team && let (Some(from), Some(pt)) = (h.drag, pointer) {
+            let slots: Vec<_> = (0..visible).map(|j| (start + j, cell(j))).collect();
+            nearest_slot(&slots, pt, len).map(|to| (from, to))
+        } else {
+            None
+        };
+        let order = display_order(len, drag);
+        for j in 0..visible {
+            let i = order[start + j];
+            let mut r = cell(j);
+            if let Some((from, to)) = drag
+                && i == from
+            {
+                theme::dashed(ui, r, t::choice());
+                label(
+                    ui,
+                    p,
+                    band(r, 4., 20.),
+                    position(shop, to),
+                    t::choice(),
+                    14.,
+                );
+                ghost = Some((i, row * COLUMNS + j));
+                continue;
+            }
+            let buttons = if wide && !team {
+                let b = band(r, r.height() - 32., 32.);
+                r.max.y -= 36.;
+                Some(b)
+            } else {
+                None
+            };
             let unit = if team {
                 &shop.team[i]
             } else if let Some(o) = &shop.offers[i] {
@@ -349,29 +545,80 @@ pub(super) fn show(
                 label(ui, p, r, "Sold", t::quiet(), 14.);
                 continue;
             };
-            let source = h.partner_for == Some(i);
-            let allowed = h.partner_for.is_none_or(|a| shop.draft(a, i).is_ok());
+            let source = team && h.partner_for == Some(i);
+            let allowed = h
+                .partner_for
+                .is_none_or(|a| team && shop.draft(a, i).is_ok());
             let id = format!("{prefix}-{i}");
             let resp = if allowed {
                 theme::hit(ui, p, &id, r, Sense::click_and_drag())
             } else {
                 ui.interact(r, ui.id().with(&id), Sense::hover())
             };
-            let ink = if source {
+            let subject = if team {
+                Subject::Team(i)
+            } else {
+                Subject::Offer(i)
+            };
+            let frozen = !team && shop.offers[i].as_ref().unwrap().frozen;
+            if resp.hovered() && wide && allowed && h.partner_for.is_none() {
+                hovered = Some(subject);
+            }
+            let ice = Color32::from_rgb(0xA7, 0xD8, 0xFF);
+            // Shader portraits are behind egui. Tint the frame without hiding them.
+            if wide && frozen {
+                ui.painter()
+                    .rect_filled(r, t::corner(), theme::with_alpha(ice, 0.12));
+            }
+            let ink = if wide && frozen {
+                ice
+            } else if source {
                 t::paper()
-            } else if allowed && (h.partner_for.is_some() || resp.hovered()) {
+            } else if allowed
+                && (h.partner_for.is_some() || resp.hovered() || h.subject == Some(subject))
+            {
                 t::choice()
             } else {
                 t::rule_line()
             };
-            ui.painter()
-                .rect_stroke(r, t::corner(), Stroke::new(1., ink), StrokeKind::Inside);
+            ui.painter().rect_stroke(
+                r,
+                t::corner(),
+                Stroke::new(if frozen && wide { 2. } else { 1. }, ink),
+                StrokeKind::Inside,
+            );
             theme::focus_ring(ui, r, t::corner(), &resp);
+            if let Some(b) = buttons {
+                let a = shop.purchase(i).unwrap();
+                let verb = if a.target.is_some() { "Stack" } else { "Buy" };
+                if tile_button(
+                    ui,
+                    p,
+                    column(b, 0, 2),
+                    &format!("buy-{i}"),
+                    &format!("{verb} {}g", a.price),
+                    t::choice(),
+                    allowed && !over && a.price <= shop.gold,
+                ) {
+                    action = Some(Action::Shop(Edit::Buy(i)));
+                }
+                if tile_button(
+                    ui,
+                    p,
+                    column(b, 1, 2),
+                    &format!("freeze-{i}"),
+                    if frozen { "Unfreeze" } else { "Freeze" },
+                    if frozen { ice } else { t::paper() },
+                    allowed && !over,
+                ) {
+                    action = Some(Action::Shop(Edit::Freeze(i)));
+                }
+            }
             let index = row * COLUMNS + j;
             let e = entry(&unit.body.hero);
             h.cells[index] = e;
             p.push_panel(r);
-            let compact = r.height() < 156.;
+            let compact = !wide && r.height() < 156.;
             let content = r.shrink(4.);
             let accent = theme::key_ink(e.ability);
             label(ui, p, band(content, 0., 20.), e.hero, accent, 16.);
@@ -382,6 +629,8 @@ pub(super) fn show(
                     "Unavailable".to_owned()
                 } else if h.partner_for.is_some() {
                     "Can fuse".to_owned()
+                } else if wide {
+                    team_progress(unit)
                 } else if unit.triple_ready() {
                     "Fusion ready".to_string()
                 } else if unit.donors.len() > 1 {
@@ -393,26 +642,35 @@ pub(super) fn show(
                         card::name(e.ability, unit.graph.nodes[1].amount)
                     )
                 };
-                (desc, position(shop, i), i >= shop.active().len())
-            } else {
-                let a = shop.purchase(i).unwrap();
-                let tag = if shop.offers[i].as_ref().unwrap().frozen {
-                    "Held"
-                } else if a.target.is_some() {
-                    "Stack"
-                } else {
-                    "Buy"
-                };
                 (
-                    preview(shop, i).change,
-                    format!("{tag} · {} gold", a.price),
-                    false,
+                    desc,
+                    position(shop, start + j),
+                    start + j >= shop.active().len(),
                 )
+            } else {
+                let projected = preview(shop, i);
+                let caption = if wide {
+                    projected.offer_line
+                } else {
+                    let a = shop.purchase(i).unwrap();
+                    let tag = if frozen {
+                        "Held"
+                    } else if a.target.is_some() {
+                        "Stack"
+                    } else {
+                        "Buy"
+                    };
+                    format!("{tag} · {} gold", a.price)
+                };
+                (projected.change, caption, false)
             };
             let lower = content.height() - 38.;
-            let radius = ((lower - 24.) * 0.22)
-                .clamp(14., 38.)
-                .min(content.width() * 0.27);
+            let radius = if wide {
+                ((lower - if r.height() >= 220. { 106. } else { 88. }) * 0.5).clamp(14., 38.)
+            } else {
+                ((lower - 24.) * 0.22).clamp(14., 38.)
+            }
+            .min(content.width() * 0.27);
             let header = if r.height() >= 220. {
                 label(
                     ui,
@@ -478,7 +736,7 @@ pub(super) fn show(
             );
             let top = at.y + radius + 7.;
             let footer = content.top() + lower;
-            let name_h = if footer - top > 65. || compact {
+            let name_h = if wide || footer - top > 65. || compact {
                 18.
             } else {
                 0.
@@ -488,7 +746,11 @@ pub(super) fn show(
                     ui,
                     p,
                     band(content, lower - name_h, name_h),
-                    display_name(&unit.graph.nodes[0].key),
+                    if wide {
+                        trigger_target(unit)
+                    } else {
+                        display_name(&unit.graph.nodes[0].key).to_owned()
+                    },
                     t::quiet(),
                     12.,
                 );
@@ -497,7 +759,7 @@ pub(super) fn show(
                 pos2(content.left(), top),
                 pos2(content.right(), footer - name_h),
             );
-            if !compact && well.height() >= 40. {
+            if !compact && well.height() >= if wide { 24. } else { 40. } {
                 let mut spec = GraphSpec::compact(&unit.graph);
                 spec.max_compact_scale = 1.4;
                 let layout = graph::layout_graph(well, &spec);
@@ -507,7 +769,20 @@ pub(super) fn show(
                     label(ui, p, well, "View graph", t::quiet(), 12.);
                 }
             }
-            label(ui, p, band(content, lower, 18.), line, t::paper(), 13.);
+            label(
+                ui,
+                p,
+                band(content, lower, 18.),
+                line,
+                if wide
+                    && (unit.triple_ready() || (!team && shop.purchase(i).unwrap().unlocks_fusion))
+                {
+                    t::choice()
+                } else {
+                    t::paper()
+                },
+                13.,
+            );
             label(
                 ui,
                 p,
@@ -543,63 +818,127 @@ pub(super) fn show(
                 h.touch_drag = ui.input(|k| k.any_touches());
             }
             if resp.clicked() {
-                selected = Some(if team {
-                    Subject::Team(i)
-                } else {
-                    Subject::Offer(i)
-                });
+                selected = Some(subject);
             }
             if team
+                && wide
                 && !over
                 && h.partner_for.is_none()
-                && resp.dragged()
                 && !h.touch_drag
-                && let Some(pt) = resp.interact_pointer_pos()
-                && let Some(to) = (0..count.min(len - start)).find(|&k| cell(k).contains(pt))
+                && resp.drag_started()
             {
-                let dest = cell(to);
-                ui.painter().rect_stroke(
-                    dest,
-                    t::corner(),
-                    Stroke::new(2., t::choice()),
-                    StrokeKind::Inside,
-                );
+                h.drag = Some(i);
             }
             if let Some(delta) = resp.total_drag_delta() {
                 h.swipe = delta.x;
             }
-            if resp.drag_stopped() {
-                if team && !over && h.partner_for.is_none() && !h.touch_drag {
-                    if let Some(pt) = resp.interact_pointer_pos()
-                        && let Some(to) =
-                            (0..count.min(len - start)).find(|&k| cell(k).contains(pt))
-                        && start + to != i
-                    {
-                        action = Some(Action::Shop(Edit::Reorder {
-                            from: i,
-                            to: start + to,
-                        }));
-                    }
-                } else if h.swipe.abs() > 30. {
-                    *page = if h.swipe > 0. {
-                        (*page + 1).min(last)
-                    } else {
-                        page.saturating_sub(1)
-                    };
-                }
+            if resp.drag_stopped() && h.drag.is_none() && h.swipe.abs() > 30. {
+                *page = if h.swipe > 0. {
+                    (*page + 1).min(last)
+                } else {
+                    page.saturating_sub(1)
+                };
             }
         }
+        if let Some((from, to)) = drag
+            && !ui.input(|k| k.pointer.primary_down())
+        {
+            if from != to && ui.input(|k| k.pointer.primary_released()) {
+                action = Some(Action::Shop(Edit::Reorder { from, to }));
+            }
+            h.drag = None;
+        }
+    }
+    if let (Some((i, slot)), Some(pt)) = (ghost, pointer) {
+        let u = &shop.team[i];
+        let e = entry(&u.body.hero);
+        h.cells[slot] = e;
+        let r = Rect::from_center_size(r.shrink(54.).clamp(pt), vec2(108., 108.));
+        ui.painter().rect_stroke(
+            r,
+            t::corner(),
+            Stroke::new(1., t::choice()),
+            StrokeKind::Inside,
+        );
+        let at = r.center() - vec2(0., 10.);
+        portraits.push((SourceId(slot as u32), at, 34., 1.));
+        ui.painter()
+            .circle_stroke(at, 34., Stroke::new(2., theme::rgb(e.tint())));
+        shop::stats(
+            ui,
+            UnitSlotInfo {
+                slot: Slot(0, slot),
+                source_id: u.graph.owner,
+                hero_name: e.hero,
+            },
+            at,
+            34.,
+        );
+        label(
+            ui,
+            p,
+            band(r, 82., 20.),
+            e.hero,
+            theme::key_ink(e.ability),
+            14.,
+        );
     }
     if let Some(Subject::Team(right)) = selected
         && let Some(left) = h.partner_for.take()
     {
+        fusion_pair = Some((left, right));
+    }
+    if let Some((left, right)) = fusion_pair {
         h.pair = Some((left, right));
         h.workspace = Some(fusion::Workspace::new(shop.draft(left, right).unwrap()));
+        h.subject = None;
+        h.hover = None;
+    } else if let Some(a) = action {
+        h.apply(a);
+        return;
     } else if let Some(subject) = selected {
         h.inspect(subject);
     }
-    if let Some(a) = action {
-        h.apply(a);
+    if wide && h.workspace.is_none() && h.partner_for.is_none() && h.drag.is_none() {
+        let peek = hovered.filter(|&target| {
+            HoverState::elapsed(&mut h.hover, target, ui.input(|k| k.time)) >= 0.34
+        });
+        if hovered.is_none() {
+            h.hover = None;
+        }
+        let detail = Rect::from_min_max(pos2(rail.left(), rail.top() + 120.), rail.max);
+        if let Some(subject) = peek.or(h.subject) {
+            inspect(ui, p, h, assets, detail, subject, Some(rows.width()));
+        } else {
+            label(
+                ui,
+                p,
+                band(detail, 4., 24.),
+                "Hover to compare · Click to inspect",
+                t::quiet(),
+                13.,
+            );
+            label(
+                ui,
+                p,
+                band(detail, 30., 24.),
+                "Drag to reorder · Front units strike together",
+                t::quiet(),
+                12.,
+            );
+            if !h.run.shop().team.is_empty() && !over {
+                label(
+                    ui,
+                    p,
+                    band(detail, 56., 24.),
+                    "3 copies unlock fusion · Either unit can be ready",
+                    t::quiet(),
+                    12.,
+                );
+            }
+        }
+    } else {
+        h.hover = None;
     }
 }
 
@@ -610,8 +949,19 @@ pub(super) fn inspect(
     assets: &mut theme::AssetCache,
     area: Rect,
     subject: Subject,
+    board_width: Option<f32>,
 ) {
     let shop = h.run.shop();
+    let wide = board_width.is_some();
+    // A hover may temporarily cover a pinned card. Never switch its selected donor
+    // or expose purchase/sell controls that would change target en route to the rail.
+    let pinned = h.subject == Some(subject);
+    let mut temporary = card::Inspection::default();
+    let inspection = if pinned {
+        &mut h.inspection
+    } else {
+        &mut temporary
+    };
     let r = Rect::from_center_size(area.center(), vec2(area.width().min(760.), area.height()));
     let landscape = r.height() < 360. && r.width() >= 510.;
     let mut bounds = r;
@@ -637,35 +987,64 @@ pub(super) fn inspect(
             let a = shop.purchase(i).unwrap();
             let o = shop.offers[i].as_ref().unwrap();
             projected = preview(shop, i);
+            if wide && a.unlocks_fusion {
+                let mut after = shop.clone();
+                let target = a.target.unwrap();
+                after.team[target] = projected.unit.clone();
+                let partners = legal_partners(&after, target)
+                    .into_iter()
+                    .map(|j| after.team[j].body.hero.as_str())
+                    .collect::<Vec<_>>();
+                let hint = if partners.is_empty() {
+                    "No legal partner yet".into()
+                } else {
+                    format!("Can fuse with {}", partners.join(", "))
+                };
+                bounds.max.y -= 22.;
+                label(
+                    ui,
+                    p,
+                    band(r, r.height() - 98., 24.),
+                    hint,
+                    t::choice(),
+                    13.,
+                );
+            }
             let remaining = if a.price <= shop.gold {
                 format!("{} gold left", shop.gold - a.price)
             } else {
                 format!("Need {} gold", a.price - shop.gold)
             };
-            let buy = if a.target.is_some() { "Stack" } else { "Buy" };
-            if button(
-                ui,
-                p,
-                control(0, 2),
-                "freeze",
-                if o.frozen { "Unfreeze" } else { "Freeze" },
-                h.run.phase() == Phase::Shop,
-            ) {
-                edit = Some(Edit::Freeze(i));
+            if pinned {
+                let buy = if a.target.is_some() { "Stack" } else { "Buy" };
+                if button(
+                    ui,
+                    p,
+                    control(0, 2),
+                    "freeze",
+                    if o.frozen { "Unfreeze" } else { "Freeze" },
+                    h.run.phase() == Phase::Shop,
+                ) {
+                    edit = Some(Edit::Freeze(i));
+                }
+                if theme::button(
+                    ui,
+                    p,
+                    control(1, 2),
+                    "buy",
+                    &if wide {
+                        format!("{buy} {}g", a.price)
+                    } else {
+                        format!("{buy} · {}", a.price)
+                    },
+                    t::choice(),
+                    a.price <= shop.gold && h.run.phase() == Phase::Shop,
+                    true,
+                ) {
+                    edit = Some(Edit::Buy(i));
+                }
             }
-            if theme::button(
-                ui,
-                p,
-                control(1, 2),
-                "buy",
-                &format!("{buy} · {}", a.price),
-                t::choice(),
-                a.price <= shop.gold && h.run.phase() == Phase::Shop,
-                true,
-            ) {
-                edit = Some(Edit::Buy(i));
-            }
-            h.inspection
+            inspection
                 .key
                 .get_or_insert_with(|| projected.ability.clone());
             (
@@ -680,48 +1059,50 @@ pub(super) fn inspect(
         }
         Subject::Team(i) => {
             let u = &shop.team[i];
-            let live = h.run.phase() == Phase::Shop;
-            // Start on the current team page when it has a legal partner.
-            // Only choose a page on entry, so the player can still browse.
-            let page_size = columns(area.width()).min(5);
-            let len = shop.team.len();
-            let start = (h.pages[1] * page_size).min(len);
-            let partner = (start..len)
-                .chain(0..start)
-                .find(|&j| shop.draft(i, j).is_ok());
-            if button(
-                ui,
-                p,
-                control(0, 4),
-                "back",
-                "← Back",
-                live && i + 1 < shop.team.len(),
-            ) {
-                edit = Some(Edit::Reorder { from: i, to: i + 1 });
-            }
-            if button(ui, p, control(1, 4), "front", "Front →", live && i > 0) {
-                edit = Some(Edit::Reorder { from: i, to: i - 1 });
-            }
-            if button(
-                ui,
-                p,
-                control(2, 4),
-                "fuse",
-                "Fuse",
-                live && partner.is_some(),
-            ) && let Some(j) = partner
-            {
-                pair = Some((i, j / page_size));
-            }
-            if button(
-                ui,
-                p,
-                control(3, 4),
-                "sell",
-                &format!("Sell +{}", ChainEconomy::default().sell_refund),
-                live && shop.can_sell(i),
-            ) {
-                edit = Some(Edit::Sell(i));
+            if pinned {
+                let live = h.run.phase() == Phase::Shop;
+                // Start on the current team page when it has a legal partner.
+                // Only choose a page on entry, so the player can still browse.
+                let page_size = columns(board_width.unwrap_or(area.width())).min(5);
+                let len = shop.team.len();
+                let start = (h.pages[1] * page_size).min(len);
+                let partner = (start..len)
+                    .chain(0..start)
+                    .find(|&j| shop.draft(i, j).is_ok());
+                if button(
+                    ui,
+                    p,
+                    control(0, 4),
+                    "back",
+                    "← Back",
+                    live && i + 1 < shop.team.len(),
+                ) {
+                    edit = Some(Edit::Reorder { from: i, to: i + 1 });
+                }
+                if button(ui, p, control(1, 4), "front", "Front →", live && i > 0) {
+                    edit = Some(Edit::Reorder { from: i, to: i - 1 });
+                }
+                if button(
+                    ui,
+                    p,
+                    control(2, 4),
+                    "fuse",
+                    "Fuse",
+                    live && partner.is_some(),
+                ) && let Some(j) = partner
+                {
+                    pair = Some((i, j / page_size));
+                }
+                if button(
+                    ui,
+                    p,
+                    control(3, 4),
+                    "sell",
+                    &format!("Sell +{}", ChainEconomy::default().sell_refund),
+                    live && shop.can_sell(i),
+                ) {
+                    edit = Some(Edit::Sell(i));
+                }
             }
             let e = entry(&u.body.hero);
             let donor = u
@@ -731,7 +1112,7 @@ pub(super) fn inspect(
                     u.graph
                         .nodes
                         .iter()
-                        .any(|n| n.id == d.node && Some(&n.key) == h.inspection.key.as_ref())
+                        .any(|n| n.id == d.node && Some(&n.key) == inspection.key.as_ref())
                 })
                 .unwrap_or_else(|| {
                     u.donors
@@ -755,6 +1136,16 @@ pub(super) fn inspect(
         }
     };
     let e = entry(&unit.body.hero);
+    if !pinned {
+        label(
+            ui,
+            p,
+            row,
+            "Click the card to keep it open",
+            t::quiet(),
+            13.,
+        );
+    }
     if landscape {
         theme::paint_wrapped(
             ui,
@@ -784,10 +1175,10 @@ pub(super) fn inspect(
         statuses: &[],
         current: None,
         ended: None,
-        wide: bounds.width() > 600.,
+        wide: wide || bounds.width() > 600.,
     };
     if matches!(
-        card.paint(ui, p, assets, &mut h.inspection, bounds),
+        card.paint(ui, p, assets, inspection, bounds),
         card::Action::Close
     ) {
         h.subject = None;

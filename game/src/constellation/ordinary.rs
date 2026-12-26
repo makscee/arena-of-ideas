@@ -33,6 +33,8 @@ pub struct Host {
     failed: bool,
     message: Option<String>,
     subject: Option<Subject>,
+    hover: Option<arena::shop_interaction::HoverState<Subject>>,
+    drag: Option<usize>,
     inspection: card::Inspection,
     partner_for: Option<usize>,
     workspace: Option<fusion::Workspace>,
@@ -73,6 +75,8 @@ impl Host {
             failed,
             pair: None,
             subject: None,
+            hover: None,
+            drag: None,
             inspection: Default::default(),
             partner_for: None,
             workspace: None,
@@ -96,6 +100,8 @@ impl Host {
         self.viewing = self.run.phase() == Phase::Battle;
         self.checkpoint = self.run.save();
         self.subject = None;
+        self.hover = None;
+        self.drag = None;
         self.message = None;
         if new_floor {
             self.pages = [0; 2];
@@ -119,6 +125,8 @@ impl Host {
         self.subject = Some(subject);
     }
     fn back(&mut self) {
+        self.hover = None;
+        self.drag = None;
         if self.reset {
             self.reset = false;
         } else if self.subject.is_some() {
@@ -224,8 +232,10 @@ pub fn show(
                     Some(fusion::Outcome::Cancelled) => h.finish_fusion(None),
                     None => {}
                 }
-            } else if let Some(subject) = h.subject {
-                market::inspect(ui, p, h, &mut s.assets, r, subject);
+            } else if let Some(subject) = h.subject
+                && !market::desktop(r)
+            {
+                market::inspect(ui, p, h, &mut s.assets, r, subject, None);
             } else {
                 market::show(
                     ui,
