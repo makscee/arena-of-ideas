@@ -66,11 +66,52 @@ async function route(browser,width,height) {
     await page.waitForFunction(n=>arenaReview.pointer_releases>n,s.pointer_releases);
     await page.waitForFunction(n=>arenaReview.app_frames>=n,(await state()).app_frames+3);
   };
+  const shot = async name => {
+    if (shots) await page.screenshot({path:path.join(shots,width+'-'+name+'.png')});
+  };
+  const inspect = async (name,id,keys,amount) => {
+    const before = await state();
+    await press(id);
+    const card = await state();
+    await shot(name+'-card');
+    const footer = card.control_rects.find(([id])=>id==='card-rules')[2];
+    for (const key of keys) {
+      const row = card.control_rects.find(([id])=>id==='inspect-'+key);
+      if (!row || row[4]>footer) errors.push(name+' clipped '+key);
+    }
+    const key = keys.at(-1);
+    await press('inspect-'+key);
+    const picked = await state();
+    if (picked.card_key!==key || !picked.text_rects.some(([text])=>text===amount)) {
+      errors.push(name+' cannot read '+amount);
+    }
+    await press('card-rules');
+    await shot(name+'-rules');
+    const rules = await state();
+    assert.ok(rules.card_rules && rules.text_rects.some(([text])=>text.startsWith('When ')));
+    await press('close-inspect');
+    assert.deepEqual((await state()).state,before.state);
+  };
   const capture = async name => {
     const s = await state();
-    if (shots) await page.screenshot({path:path.join(shots,width+'-'+name+'.png')});
+    await shot(name);
     const shop = s.state.screen==='Shop';
-    if (shop || ['Ready','Next'].includes(s.state.screen)) {
+    if (s.state.screen==='Fusion') {
+      const [left,top,right,bottom] = s.editor.board;
+      for (const {bounds:[x,y,r,b],circle_d,nodes,painted_edges} of s.graphs) {
+        assert.ok(x>=left && y>=top && r<=right && b<=bottom && circle_d>=15,name);
+        assert.equal(painted_edges,nodes-1,name);
+      }
+      for (const [id,x,y,r,b] of s.control_rects) {
+        if (!id.startsWith('slot-') && !id.startsWith('node-')) {
+          assert.ok(r<=left || x>=right || b<=top || y>=bottom,name+' '+id);
+        }
+      }
+    } else if (s.state.screen==='Battle') {
+      assert.ok(s.replay && s.controls.some(([id])=>id==='next'));
+      assert.ok(s.graphs.some(g=>g.nodes===6 && g.painted_edges===5 && g.circle_d>=15));
+    } else {
+      assert.ok(shop || ['Ready','Next'].includes(s.state.screen));
       const targets = shop ? [['Protector','shop-unit-1'],['Digger','shop-unit-4']]
         : [['Morbid','shop-unit-2'],['Protector','shop-unit-1']];
       const graphs = shop ? [['shop-unit-1',4],['shop-unit-4',3]] : [['shop-graph-1',6]];
@@ -87,27 +128,41 @@ async function route(browser,width,height) {
   try {
     await page.goto(pathToFileURL(path.resolve(file)).href);
     await page.waitForFunction(()=>window.arenaReview?.app_frames>6);
+    const support = ['wound','shield','thorn','heal'];
+    const donor = ['hurt','expose','shot'];
+    const team = [...support,'expose','shot'];
     await capture('shop');
+    await inspect('support','shop-unit-1',support,'Heal 1');
+    await inspect('donor','shop-unit-4',donor,'Missile 2');
     await press('buy');
     await capture('bought');
+    await inspect('bought','shop-unit-4',donor,'Missile 3');
     await press('fuse');
     await capture('hurt');
     await press('wound');
     await capture('ally');
     await press('item-expose');
     await press('slot-shield-R');
+    await capture('expose');
     await press('item-shot');
     await press('slot-expose-U');
-    await capture('complete');
+    const complete = await capture('complete');
+    assert.deepEqual(complete.graph.nodes.at(-1).parent,[9,'Up']);
     await press('confirm');
-    await capture('team');
+    const ready = await capture('team');
+    assert.ok(ready.can_fight);
+    await inspect('team','shop-graph-1',team,'Missile 3');
     await press('fight');
     await page.waitForFunction(()=>arenaReview.controls.some(([id])=>id==='next'),null,{timeout:45000});
     await capture('battle');
     await press('next');
-    await capture('next');
+    const next = await capture('next');
+    assert.deepEqual(next.graph,ready.graph);
+    await inspect('next','shop-unit-1',team,'Missile 3');
     await press('stack-next');
-    await capture('stacked');
+    const stacked = await capture('stacked');
+    assert.deepEqual(stacked.replay,next.replay);
+    await inspect('stacked','shop-graph-1',team,'Missile 4');
     assert.deepEqual(errors,[]);
     console.log(width+'×'+height,'guided Shop → Fusion → Team → Fight → Shop 02 OK');
   } finally {await page.context().close();}
