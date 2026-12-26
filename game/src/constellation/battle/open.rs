@@ -342,6 +342,7 @@ pub(super) fn paint_exchange(
     m: &BattleMoment,
     area: Rect,
     field: &Field,
+    full_width: bool,
 ) -> Option<(SourceId, SourceId, String, bool)> {
     if m.active.is_empty() {
         return None;
@@ -489,7 +490,8 @@ pub(super) fn paint_exchange(
     // the free flank when the nodes themselves leave room for a compact card.
     let caption_right =
         area.right() - tokens::hud_gap() - compact_inspect_width() - tokens::lane_margin();
-    let reserve_card = s.f.live_record
+    let reserve_card = full_width
+        && s.f.live_record
         && !field.stacked
         && area.width() >= tokens::wide_layout()
         && probe
