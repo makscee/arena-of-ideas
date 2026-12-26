@@ -2,7 +2,6 @@
 use super::{
     Session,
     battle::{BattleMoment, InspectTarget, UnitSlotInfo},
-    captions::Label,
     graph::{self, GraphSpec},
     read, rules,
     theme::{self, Probe, tokens as t},
@@ -35,6 +34,17 @@ pub fn name(key: &str, n: u16) -> String {
     }
 }
 
+pub fn effect(k: &str, n: u16) -> String {
+    match k {
+        "shield" => format!("Blocks the next {n} damage."),
+        "thorn" => format!("Deals {n} back on HP loss."),
+        "heal" => format!("Restores up to {n} missing HP."),
+        "expose" if n == 1 => "Doubles the next hit.".into(),
+        "expose" => format!("Doubles the next {n} hits."),
+        "shot" => format!("Deals {n} damage."),
+        _ => rules::effect_sentence(k).into(),
+    }
+}
 fn detail(graph: Option<&Graph>, key: &str) -> &'static str {
     match key {
         "shield" => {
@@ -287,8 +297,7 @@ impl Card<'_> {
                 spec.quiet_edges = &self.moment.blocking;
                 spec.spent = &self.moment.spent;
                 spec.armed = &self.moment.armed;
-                spec.edge_captions = false;
-                spec.show_words = false;
+
                 diagram(ui, p, &mut s.assets, &spec, body, selected, self.wide);
             }
             ui.painter().line_segment(
@@ -331,125 +340,27 @@ fn diagram(
     selected: &mut String,
     wide: bool,
 ) {
-    let coords = graph::compute_coords(spec.graph);
-    let (min, max) = coords
-        .values()
-        .fold((Vec2::ZERO, Vec2::ZERO), |(lo, hi), &v| {
-            (lo.min(v), hi.max(v))
-        });
-    let span = max - min;
-    let margin = if area.width() >= t::diagram_medium_width() {
-        t::diagram_margin()
-    } else if area.width() >= t::narrow_card() {
-        t::diagram_medium_margin()
-    } else {
-        t::diagram_small_margin()
-    };
-    let radius = if area.height() < t::diagram_short_height() {
-        t::diagram_small()
-    } else if area.width() >= t::diagram_large_width() && area.height() > t::diagram_large_height()
-    {
-        t::diagram_large()
-    } else if area.width() >= t::narrow_card() {
-        t::diagram_medium()
-    } else {
-        t::diagram_small()
-    };
-    let pitch = ((area.width() - margin * 2.) / span.x.max(1.))
-        .clamp(t::diagram_min_pitch(), t::diagram_max_pitch());
-    let width = (pitch * span.x + 2. * margin).max(area.width());
+    let width = area.width();
     let mut sub = ui.new_child(egui::UiBuilder::new().max_rect(area));
     egui::ScrollArea::horizontal()
         .id_salt("card-graph")
         .show(&mut sub, |ui| {
             let (view, _) = ui.allocate_exact_size(vec2(width, area.height()), Sense::hover());
-            let mut layout = graph::layout_graph(view, spec);
-            let rise = ((view.height()
-                - 2. * radius
-                - if pitch < t::diagram_short_pitch() {
-                    t::diagram_narrow_pad()
-                } else if view.height() < t::diagram_short_height() {
-                    t::diagram_short_pad()
-                } else {
-                    t::diagram_pad()
-                })
-                / span.y.max(1.))
-            .clamp(t::diagram_min_rise(), t::diagram_max_rise());
-            layout.min_grid = min;
-            layout.step = vec2(pitch, rise);
-            layout.origin = view.center() - span * layout.step * 0.5;
-            layout.radius = radius;
-            let loc = |id| {
-                let v = coords[&id];
-                layout.grid_to_screen(v.x, v.y)
-            };
-            let mut drawing = spec.clone();
-            drawing.name_space = Some((
-                min.y,
-                if pitch < t::diagram_short_pitch() {
-                    t::diagram_name_pad()
-                } else {
-                    t::diagram_large()
-                },
-            ));
-            graph::paint_graph_with_layout(ui, p, assets, view, &drawing, layout.clone());
-            let size = if pitch < t::diagram_label_pitch()
-                || rise < t::diagram_label_rise()
-                || view.width() < t::narrow_card()
-            {
-                t::note_size()
-            } else {
-                t::body_size()
-            };
+            let grid = graph::grid::Grid::display(view, spec.graph);
+            let radius = grid.radius;
+            let scene = graph::tree::paint(ui, p, assets, spec, &grid, &Default::default());
             for node in &spec.graph.nodes {
-                let at = loc(node.id);
+                let at = scene.at[&node.key];
                 let hit = Rect::from_center_size(at, Vec2::splat(t::touch_size().max(radius * 2.)));
                 let response =
                     theme::hit(ui, p, &format!("inspect-{}", node.key), hit, Sense::click());
                 if response.clicked() || (wide && response.hovered()) || response.gained_focus() {
                     selected.clone_from(&node.key);
                 }
-                let above = coords[&node.id].y == min.y && span.y > 0.;
-                let dy = (radius
-                    + if pitch < t::diagram_short_pitch() {
-                        t::diagram_name_gap()
-                    } else {
-                        t::body_size()
-                    })
-                    * if above { -1. } else { 1. };
-                theme::paint_text(
-                    ui,
-                    p,
-                    at + vec2(0., dy),
-                    Align2::CENTER_CENTER,
-                    name(&node.key, node.amount),
-                    theme::font_bold(size),
-                    theme::key_ink(&node.key),
-                );
-                if let Some((parent, dir)) = node.parent {
-                    let key = &spec
-                        .graph
-                        .nodes
-                        .iter()
-                        .find(|n| n.id == parent)
-                        .unwrap()
-                        .key;
-                    Label {
-                        key,
-                        dir,
-                        from: loc(parent),
-                        to: at,
-                        size,
-                        radius,
-                        pitch,
-                        leftmost: loc(parent).x <= view.left() + t::diagram_left_margin(),
-                    }
-                    .paint(ui, p);
-                }
             }
             if let Some(n) = spec.graph.nodes.iter().find(|n| n.key == *selected) {
                 ui.painter().circle_stroke(
-                    loc(n.id),
+                    scene.at[&n.key],
                     radius + t::card_inset(),
                     Stroke::new(t::mark_width(), t::mono_ink()),
                 );

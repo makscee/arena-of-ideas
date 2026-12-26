@@ -34,12 +34,11 @@ fn trigger_sentence(key: &str) -> &'static str {
 /// (grant, block, apply, hit).
 fn moment_label(parent_key: &str, raw_moment: &str) -> String {
     match (parent_key, raw_moment) {
-        ("shield", "on application") => "on grant".into(),
-        (_, "on application") => "on apply".into(),
+        (_, "on application") => "at once".into(),
         (_, "on each absorption") => "on block".into(),
         (_, "on impact") => "on hit".into(),
         (_, "after each amplified hit") => "after hit".into(),
-        (_, "when Thorns hits") => "Thorns hits".into(),
+        (_, "when Thorns hits") => "on hit".into(),
         (_, "when the bearer loses HP") => "on HP loss".into(),
         (_, other) => other.to_string(),
     }
@@ -68,12 +67,10 @@ fn target_phrase(child_key: &str, raw_recipient: &str) -> String {
 fn moment_order(parent_key: &str, moment: &str) -> u8 {
     match (parent_key, moment) {
         (_, "") => 0,
-        ("shield", "on grant") => 1,
-        (_, "on apply") => 1,
+        (_, "at once") => 1,
         (_, "on block") => 2,
         (_, "on hit") => 2,
         (_, "after hit") => 3,
-        (_, "Thorns hits") => 3,
         (_, "on HP loss") => 3,
         _ => 4,
     }
@@ -289,11 +286,11 @@ mod tests {
         let expected = "\
 When another ally loses HP
 → Shield 2 on the hurt ally
-  on grant ↑ Thorns 1 on the bearer
+  at once ↑ Thorns 1 on the bearer
   on block (together):
     ↓ Heal 1 on the bearer
     → Expose 1 on the attacker
-    on apply ↑ Missile 2 at the exposed unit";
+    at once ↑ Missile 2 at the exposed unit";
         assert_eq!(describe_graph(&g, false), expected);
 
         // Breadth-first check: Heal and Expose appear together BEFORE Missile.

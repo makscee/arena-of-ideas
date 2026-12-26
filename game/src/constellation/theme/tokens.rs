@@ -56,6 +56,64 @@ pub fn install(doc: &Value) {
 }
 
 profile! {
+    tree {
+        tree_white: Color32,
+        tree_grey: Color32,
+        tree_red: Color32,
+        tree_idle: Color32,
+        tree_lift: Color32,
+        tree_button: Color32,
+        tree_note: Color32,
+        tree_muted: Color32,
+        tree_dim: f32,
+        tree_past: f32,
+        tree_phone: f32,
+        tree_short: f32,
+        tree_radius: [f32;3],
+        tree_shelf_radius: [f32;3],
+        tree_font: [f32;3],
+        tree_sub: [f32;3],
+        tree_when: [f32;3],
+        tree_hint: [f32;3],
+        tree_top: [f32;3],
+        tree_shelf: [f32;3],
+        tree_pitch: [f32;3],
+        tree_rise: [f32;3],
+        tree_lead: [f32;3],
+        tree_tail: [f32;3],
+        tree_above: [f32;3],
+        tree_below: [f32;3],
+        tree_caption: [f32;3],
+        tree_rail: f32,
+        tree_well: f32,
+        tree_future: Vec2,
+        tree_split: f32,
+        tree_narrow: f32,
+        tree_start: [f32;3],
+        tree_diamond: f32,
+        tree_arrow: f32,
+        tree_first: f32,
+        tree_head: Vec2,
+        tree_ring: f32,
+        tree_stroke: f32,
+        tree_marker: f32,
+        tree_cross: f32,
+        tree_spot: f32,
+        tree_corner: f32,
+        tree_swap: f32,
+        tree_replay: f32,
+        tree_delay: f32,
+        tree_sidebar: [f32;3],
+        tree_tray_x: [f32;3],
+        tree_tray_y: [f32;3],
+        tree_spacing: [f32;3],
+        tree_gap: f32,
+        tree_main: f32,
+        tree_button_font: f32,
+        tree_detail_pad: f32,
+        tree_title: [f32;3],
+        tree_step: f32,
+    }
     credits {
         credits_gap: f32,
         credits_line_gap: f32,
@@ -177,16 +235,7 @@ profile! {
 
     graph {
         wide_layout: f32,
-        caption_inset: f32,
-        caption_x_pad: f32,
-        caption_gap: f32,
-        caption_alpha: f32,
-        caption_chord_gap: f32,
-        caption_label_gap: f32,
         caption_pair_gap: f32,
-        caption_side: f32,
-        caption_em: f32,
-        caption_clearance: f32,
         node_halo_alpha: f32,
         spent_node_alpha: f32,
         fired_muted_alpha: f32,
@@ -197,7 +246,6 @@ profile! {
         label_em: f32,
         node_pad: f32,
         min_row_pitch: f32,
-        ring_clear: f32,
         node_clear: f32,
         min_arrow_mark: f32,
         shaft_threshold: f32,
@@ -268,28 +316,6 @@ profile! {
     }
 
     card {
-        diagram_left_margin: f32,
-        diagram_name_gap: f32,
-        diagram_label_rise: f32,
-        diagram_label_pitch: f32,
-        diagram_name_pad: f32,
-        diagram_max_rise: f32,
-        diagram_min_rise: f32,
-        diagram_pad: f32,
-        diagram_short_pad: f32,
-        diagram_narrow_pad: f32,
-        diagram_short_pitch: f32,
-        diagram_max_pitch: f32,
-        diagram_min_pitch: f32,
-        diagram_medium: f32,
-        diagram_large: f32,
-        diagram_large_height: f32,
-        diagram_large_width: f32,
-        diagram_short_height: f32,
-        diagram_small_margin: f32,
-        diagram_medium_margin: f32,
-        diagram_margin: f32,
-        diagram_medium_width: f32,
         card_footer: f32,
         card_short_footer: f32,
         card_tab_gap: f32,
@@ -300,18 +326,6 @@ profile! {
         diagram_small: f32,
         card_inset: f32,
         card_short_height: f32,
-        caption_wrap_gap: f32,
-        caption_wide_pitch: f32,
-        caption_text_inset: f32,
-        caption_end_gap: f32,
-        caption_inner_gap: f32,
-        caption_outer_gap: f32,
-        caption_down_rise: f32,
-        caption_above: f32,
-        caption_below: f32,
-        caption_compact_rise: f32,
-        recipient_ink: Color32,
-        event_ink: Color32,
         ability_title_y: f32,
         ability_rule_y: f32,
         narrow_card: f32,
@@ -342,44 +356,16 @@ profile! {
     }
 
     editor {
-        board_label_space:f32,cell_width_limit:f32,cell_height_limit:f32,
-        node_size: f32,
-        small_node_size: f32,
-        name_size: f32,
-        arrow_width: f32,
-        light_up_time: f32,
         magnet_distance: f32,
         touch_lift: f32,
-        slot_faintness: f32,
         drag_threshold: f32,
         settle_time: f32,
-        ghost_alpha: f32,
-        slot_size: f32,
-        slot_mobile: f32,
-        side_width: f32,
         side_max_width: f32,
-        rail_gap: f32,
-        shelf_height: f32,
-        shelf_mobile: f32,
-        shelf_tiny: f32,
-        shelf_cell: f32,
         parent_height: f32,
         parent_phone: f32,
-        parent_small: f32,
-        board_step: f32,
-        board_rise: f32,
-        arc_gap: f32,
-        arc_width: f32,
-        arc_span: f32,
-        arc_bar: f32,
         mark_width: f32,
-        pointer_scale: f32,
         preview_alpha: f32,
-        swap_size: f32,
         small_header: f32,
-        shelf_label: f32,
-        node_label_gap: f32,
-        slot_word: f32,
         tap_interval: f32,
     }
 
@@ -404,7 +390,6 @@ profile! {
         button_curve: f32,
         pill_curve: f32,
         editor_wide: f32,
-        short_height: f32,
         portrait_small: f32,
         portrait_radius: f32,
         unit_title: f32,
@@ -420,8 +405,6 @@ profile! {
         read_width: f32,
         well_inset: f32,
         slot_pad: f32,
-        info_height: f32,
-        header_side: f32,
     }
 
     chrome {
@@ -431,7 +414,6 @@ profile! {
         quiet: Color32,
         paper: Color32,
         secondary: Color32,
-        danger: Color32,
         disabled: Color32,
         slot_line: Color32,
     }
@@ -449,34 +431,6 @@ profile! {
         house_vampires: [u8; 3],
         trigger: Color32,
     }
-}
-
-pub fn caption_sizes(radius: f32) -> [f32; 4] {
-    let first = if radius >= 24.5 {
-        12.5
-    } else if radius >= 22.5 {
-        12.
-    } else {
-        11.5
-    };
-    [first, 11.5, 11., 10.5]
-}
-pub fn caption_offsets(radius: f32, single: bool) -> (f32, f32) {
-    if radius >= 24. {
-        (11.5, 12.)
-    } else {
-        (if single { 8.5 } else { 9.5 }, 10.)
-    }
-}
-pub fn caption_pads(clear: f32) -> [f32; 6] {
-    [
-        9.5,
-        caption_side(),
-        4.5,
-        clear + 2.5,
-        clear + 12.,
-        clear + 20.,
-    ]
 }
 
 pub fn compact_size(cols: f32, rows: f32) -> Vec2 {
@@ -639,36 +593,6 @@ pub fn label_font_for(radius: f32, step_x: f32) -> f32 {
         13.5
     } else {
         14.5
-    }
-}
-
-pub fn label_offset_for(radius: f32, is_trigger: bool) -> f32 {
-    if is_trigger {
-        if radius < 16.5 {
-            11.5
-        } else if radius >= 24.0 {
-            16.5
-        } else {
-            14.5
-        }
-    } else if radius < 16.5 {
-        10.5
-    } else if radius >= 24.0 {
-        15.5
-    } else {
-        13.5
-    }
-}
-
-pub fn label_clear_for(radius: f32) -> f32 {
-    if radius <= 15.0 {
-        15.5
-    } else if radius < 17.0 {
-        19.0
-    } else if radius >= 24.0 {
-        25.5
-    } else {
-        22.0
     }
 }
 

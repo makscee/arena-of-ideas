@@ -291,7 +291,6 @@ pub(super) fn paint_exchange(
         spec.quiet_edges = &quiet;
         spec.history = Some((&m.fired, Color32::from_hex(&cfg.waiting).unwrap()));
         spec.show_words = false;
-        spec.edge_captions = false;
         let mut layout = graph::layout_graph(p.area, &spec);
         layout.step = p.step;
         layout.radius = p.radius;

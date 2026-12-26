@@ -127,7 +127,6 @@ pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
     let mut full_spec = GraphSpec::full(&full_graph);
     full_spec.show_words = show_words;
     full_spec.use_colour = use_colour;
-    full_spec.edge_captions = show_words;
     let top_layout = graph::paint_graph(ui, probe, &mut s.assets, full_inner, &full_spec);
     if show_words && top_layout.captions_omitted {
         theme::paint_text(

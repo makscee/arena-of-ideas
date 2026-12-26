@@ -13,7 +13,8 @@ use crate::{
 };
 use arena_core::constellation::{Direction, Graph, graph::Completion};
 use bevy_egui::egui::{Align2, Color32, Key, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
-use layout::{Grid, Page, word};
+use graph::{grid::Grid, tree};
+use layout::Page;
 use std::collections::BTreeMap;
 
 pub type Pointer = (String, f32, f32, bool);
@@ -22,7 +23,9 @@ pub struct Editor {
     pub probe: serde_json::Value,
     last_tap: Option<(String, f64)>,
     settle: Option<(f64, BTreeMap<String, Pos2>)>,
-    lift: Option<f64>,
+    camera: Option<(Draft, Grid)>,
+    playback: Option<(f64, bool)>,
+    last_positions: BTreeMap<String, Pos2>,
 }
 
 #[derive(Clone, Debug)]
@@ -58,15 +61,31 @@ struct Board {
     shelf: Vec<&'static str>,
 }
 impl Board {
-    fn new(s: &Session, r: Rect) -> Self {
+    fn new(s: &mut Session, r: Rect) -> Self {
         let d = s.run.current_draft().clone();
         let shelf = d.remaining(&STUDY_ABILITIES);
         let (slots, _) = d.open_and_blocked();
-        let page = Page::new(r, &d, &slots);
-        let grid = Grid::new(page.board, &d, &slots, true);
+        let page = Page::new(r.expand(t::page_pad()));
+        let grid = match &s.editor.camera {
+            Some((prior, grid)) if *prior == d && grid.area == page.board => grid.clone(),
+            prior => {
+                let next = Grid::editor(page.board, page.size, &d, &slots);
+                let grid = prior
+                    .as_ref()
+                    .filter(|(old, g)| {
+                        !d.edges.is_empty() && old.trigger == d.trigger && g.fits(&next)
+                    })
+                    .map_or(next, |(_, grid)| grid.clone());
+                s.editor.camera = Some((d.clone(), grid.clone()));
+                grid
+            }
+        };
         let mut targets = Vec::new();
         for n in d.placed_unchecked() {
-            targets.push((Target::Board(n.key.clone()), grid.hit(&n)));
+            targets.push((
+                Target::Board(n.key.clone()),
+                Rect::from_center_size(grid.at(n.x, n.y), Vec2::splat(t::touch_size())),
+            ));
         }
         for o in &slots {
             targets.push((Target::Port(o.clone()), grid.slot(o, &slots)));
@@ -103,22 +122,31 @@ impl Board {
             .find(|(t, r)| self.visible(t, held) && r.contains(pos))
             .map(|(t, _)| t)
     }
-    fn snap(&self, s: &Session, key: &str, pos: Pos2) -> Option<&Target> {
-        if let Some(t) = self.hit(pos, Some(key)) {
-            return Some(t);
-        }
-        self.targets
-            .iter()
-            .filter_map(|(target, r)| {
-                if !matches!(target, Target::Port(_)) {
-                    return None;
-                }
-                let dist = ((pos - r.center()) / self.grid.pitch).length();
-                (dist <= t::magnet_distance() && self.change(&s.f, key, target).is_ok())
-                    .then_some((dist, target))
-            })
+    fn snap(&self, s: &Session, key: &str, pos: Pos2) -> Option<Target> {
+        let rest = self.detached(key);
+        let slots = rest.open_and_blocked().0;
+        let distance = |at: Pos2| ((pos - at) / self.grid.pitch).length();
+        let spots = slots.iter().filter_map(|o| {
+            let dist = distance(self.grid.slot(o, &slots).center());
+            let target = Target::Port(o.clone());
+            (dist < t::magnet_distance() && self.change(&s.f, key, &target).is_ok())
+                .then_some((dist, target))
+        });
+        let swaps = self.targets.iter().filter_map(|(target, r)| {
+            let dist = distance(r.center());
+            (matches!(target,Target::Board(k) if k!=key) && dist < t::tree_swap())
+                .then(|| (dist, target.clone()))
+        });
+        spots
+            .chain(swaps)
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, target)| target)
+    }
+    fn detached(&self, key: &str) -> Draft {
+        self.d
+            .index_of_key(key)
+            .map(|i| self.d.remove_branch(i))
+            .unwrap_or_else(|| self.d.clone())
     }
     fn change(&self, f: &Fixture, key: &str, target: &Target) -> Result<Draft, String> {
         let next = match target {
@@ -139,15 +167,10 @@ impl Board {
             s.undo.push(s.run.clone());
             *s.run.current_draft_mut() = d;
             if !s.reduced_motion {
-                let positions = self
-                    .targets
-                    .iter()
-                    .filter_map(|(t, r)| match t {
-                        Target::Board(k) | Target::Item(k) => Some((k.clone(), r.center())),
-                        _ => None,
-                    })
-                    .collect();
-                s.editor.settle = Some((now, positions));
+                s.editor.settle = Some((now, s.editor.last_positions.clone()));
+                s.editor.playback = (self.d.edges.len() < STUDY_ABILITIES.len()
+                    && s.run.current_draft().edges.len() == STUDY_ABILITIES.len())
+                .then_some((now + t::tree_delay() as f64, false));
             }
             if keyboard {
                 s.pending_focus = Some(
@@ -208,7 +231,7 @@ impl Board {
             Target::Board(k) | Target::Item(k) => {
                 s.picked = Some(k.clone());
                 s.selected_node = self.d.contains_key(k).then(|| k.clone());
-                s.editor.lift = Some(now);
+                s.editor.playback = None;
                 if keyboard {
                     s.pending_focus = self
                         .targets
@@ -256,6 +279,8 @@ impl Board {
             match phase.as_str() {
                 "down" => {
                     let Some(target) = self.hit(pos, held(s)) else {
+                        s.picked = None;
+                        s.selected_node = None;
                         continue;
                     };
                     let key = match target {
@@ -281,18 +306,16 @@ impl Board {
                         && drag.start_pos.distance(pos) > t::drag_threshold()
                     {
                         drag.active = true;
-                        s.editor.lift = Some(now);
+                        s.editor.playback = None;
                     }
                     if phase == "up" {
                         let drag = s.drag.take().unwrap();
                         if drag.active {
                             let key = &drag.key;
-                            let dest = self.snap(s, key, pos).unwrap_or(&Target::Shelf);
-                            let next = self
-                                .change(&s.f, key, dest)
-                                .or_else(|_| self.change(&s.f, key, &Target::Shelf))
-                                .expect("returning a branch is legal");
-                            self.commit(s, next, now, false);
+                            let dest = self.snap(s, key, tip(&drag)).unwrap_or(Target::Shelf);
+                            if let Ok(next) = self.change(&s.f, key, &dest) {
+                                self.commit(s, next, now, false);
+                            }
                         } else if let Some(target) = self.hit(drag.start_pos, held(s))
                             && self
                                 .hit(pos, held(s))
@@ -307,6 +330,9 @@ impl Board {
             }
         }
     }
+}
+fn tip(d: &DragState) -> Pos2 {
+    d.current_pos - vec2(0., if d.is_touch { t::touch_lift() } else { 0. })
 }
 fn held(s: &Session) -> Option<&str> {
     s.drag
@@ -327,50 +353,14 @@ pub fn show_fusion(ui: &mut Ui, s: &mut Session, p: &mut Probe, r: Rect, events:
     board.controls(ui, s, p, now);
 }
 pub fn display(ui: &Ui, s: &mut Session, p: &mut Probe, r: Rect, g: &Graph) {
-    let d = Draft::from_graph(g);
-    let grid = Grid::new(r, &d, &[], false);
-    paint::draw_graph(ui, s, p, &grid, g, &graph::EditStyle::default());
-    layout::labels(
-        ui,
-        p,
-        &grid,
-        &d.placed_unchecked(),
-        g,
-        Vec::new(),
-        false,
-        None,
-    );
+    graph::paint_graph(ui, p, &mut s.assets, r, &graph::GraphSpec::full(g));
 }
-
 impl Board {
     fn controls(&self, ui: &mut Ui, s: &mut Session, p: &mut Probe, now: f64) {
         let page = &self.page;
-        let pad = t::section_gap();
-        if theme::button(ui, p, page.tune, "tune", "Tune", t::paper(), true, false) {
-            s.tune = true;
-        }
-        let show_details =
-            page.inspect == page.parents && (held(s).is_some() || s.selected_node.is_some());
-        if show_details
-            && theme::hit(ui, p, "dismiss-ability", page.inspect, Sense::click()).clicked()
-        {
-            s.selected_node = None;
-            s.picked = None;
-            s.message = None;
-        }
-        let width = (page.parents.width() - pad) * 0.5;
-        for (i, (ally, unit)) in [(true, BATTLE_UNITS[1]), (false, shop::DIGGER)]
-            .into_iter()
-            .enumerate()
-        {
-            let r = Rect::from_min_size(
-                page.parents.min + vec2(i as f32 * (width + pad), 0.),
-                vec2(width, page.parents.height()),
-            );
-            if show_details {
-                continue;
-            }
-            if shop::portrait(ui, s, p, r, unit, Some(ally == s.run.ally)) && ally != s.run.ally {
+        page.heading(ui, p);
+        for ally in [true, false] {
+            if page.starter(ui, p, s, ally) {
                 s.undo.push(s.run.clone());
                 s.run.ally = ally;
                 s.clear_fusion_ephemeral();
@@ -380,32 +370,16 @@ impl Board {
         let primary = if count == 0 {
             "Fuse".into()
         } else {
-            format!("Fuse · {count} to place")
+            format!("{count} left to place")
         };
-        let area = page.actions;
-        for (i, (id, label, enabled)) in [
+        for (id, label, enabled) in [
             ("confirm", primary.as_str(), count == 0),
             ("undo", "Undo", !s.undo.is_empty()),
             ("clear", "Clear", count < STUDY_ABILITIES.len()),
             ("read-build", "Rules", true),
             ("cancel", "Cancel", true),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let (row, col, cols) = if i == 0 {
-                (0, 0, 1)
-            } else if page.wide {
-                (1 + (i - 1) / 2, (i - 1) % 2, 2)
-            } else {
-                (1, i - 1, 4)
-            };
-            let pitch = (area.width() + pad) / cols as f32;
-            let r = Rect::from_min_size(
-                area.min + vec2(col as f32 * pitch, row as f32 * (t::touch_size() + pad)),
-                vec2(pitch - pad, t::touch_size()),
-            );
-            if theme::button(ui, p, r, id, label, t::paper(), enabled, i == 0) {
+        ] {
+            if page.button(ui, p, id, label, enabled) {
                 match id {
                     "confirm" => {
                         if s.f.editor(&self.d).and_then(|e| e.confirm()).is_ok() {
@@ -455,16 +429,12 @@ mod tests {
             (960., 600.),
             (1280., 760.),
         ] {
-            let page = Page::new(
-                Rect::from_min_size(Pos2::ZERO, vec2(w, h)).shrink(t::page_pad()),
-                d,
-                &slots,
-            );
-            let grid = Grid::new(page.board, d, &slots, true);
+            let page = Page::new(Rect::from_min_size(Pos2::ZERO, vec2(w, h)));
+            let grid = Grid::editor(page.board, page.size, d, &slots);
             let mut used = Vec::new();
             for cell in nodes
                 .iter()
-                .map(|n| grid.hit(n))
+                .map(|n| Rect::from_center_size(grid.at(n.x, n.y), Vec2::splat(t::touch_size())))
                 .chain(slots.iter().map(|slot| grid.slot(slot, &slots)))
             {
                 assert!(
@@ -551,10 +521,10 @@ mod rendering {
                     );
                 }
                 if d.matches_graph(&s.f.build) {
-                    for event in ["grant", "block", "apply"] {
+                    for event in ["once", "block"] {
                         assert_eq!(
-                            text.iter().filter(|w| **w == event).count(),
-                            if event == "block" { 2 } else { 1 },
+                            text.iter().filter(|w| w.ends_with(event)).count(),
+                            2,
                             "{w} {code} {event}: {text:?}"
                         );
                     }

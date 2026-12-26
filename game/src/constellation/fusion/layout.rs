@@ -1,479 +1,267 @@
-//! Stable cell centres for the duration of a gesture. A new draft is fitted
-//! only after release, so a preview cannot move its own hit target.
 use super::*;
+use bevy_egui::egui::StrokeKind;
+use graph::grid::size;
+
 pub struct Page {
-    pub wide: bool,
-    pub head: Rect,
+    pub screen: Rect,
     pub board: Rect,
     pub shelf: Rect,
-    pub parents: Rect,
-    pub inspect: Rect,
-    pub actions: Rect,
-    pub tune: Rect,
+    pub size: usize,
 }
 impl Page {
-    pub fn new(r: Rect, d: &Draft, slots: &[OpenSlot]) -> Self {
-        let wide = r.width() > t::editor_wide();
-        let small = r.height() < t::short_height();
-        let gap = t::section_gap();
-        let mut field = r;
-        let mut rail = r;
-        let mut head = r;
-        let mut actions = r;
-        let mut shelf = r;
-        let mut inspect = r;
-        let mut parents = r;
-        if wide {
-            rail.min.x = r.right() - t::side_width();
-            field.max.x = rail.left() - 2. * t::rail_gap();
-            head.max.x = field.right();
-            parents = rail;
-            parents.min.y += t::intro_height();
-            parents.max.y = parents.top() + t::parent_height();
-            actions = rail;
-            actions.min.y = actions.bottom() - 3. * t::touch_size() - 2. * gap;
-            inspect = rail;
-            inspect.min.y = parents.bottom() + t::rail_gap();
-            inspect.max.y = actions.top() - gap;
-            shelf = field;
-            shelf.min.y = field.bottom() - t::shelf_height();
-        } else {
-            parents.min.y += t::touch_size();
-            parents.max.y = parents.top()
-                + if small {
-                    t::parent_small()
-                } else {
-                    t::parent_phone()
-                };
-            actions.min.y = actions.bottom() - 2. * t::touch_size() - gap;
-            shelf.max.y = actions.top() - gap;
-            shelf.min.y = shelf.bottom()
-                - if small {
-                    t::shelf_tiny()
-                } else {
-                    t::shelf_mobile()
-                };
-            inspect.max.y = shelf.top() - t::well_inset();
-            inspect.min.y = inspect.bottom() - t::parent_small();
-        }
-        let ys = d
-            .placed_unchecked()
-            .into_iter()
-            .map(|n| n.y)
-            .chain(slots.iter().map(|o| o.y));
-        let rows = (ys.clone().max().unwrap() - ys.min().unwrap() + 1) as f32;
-        // Deep chains on a short phone need all five or six touch rows.
-        // Show the inspector in the parent row while holding a node.
-        if !wide
-            && (small
-                || rows * t::touch_size() + t::shelf_label() > inspect.top() - parents.bottom())
-        {
-            inspect = parents;
-        }
-        head.max.y = head.top() + t::touch_size();
-        let board = Rect::from_min_max(
-            if wide {
-                head.left_bottom()
-            } else {
-                parents.left_bottom()
-            },
-            if wide || inspect == parents {
-                shelf.right_top()
-            } else {
-                inspect.right_top()
-            },
-        );
-        let tune = Rect::from_min_size(
-            head.right_top() - vec2(t::header_side(), 0.),
-            vec2(t::header_side(), t::touch_size()),
+    pub fn new(screen: Rect) -> Self {
+        let size = size(screen);
+        let x = if size == 2 { t::tree_rail() } else { 0. };
+        let y = screen.height() - t::tree_shelf()[size];
+        let board = Rect::from_min_max(pos2(x, t::tree_top()[size]), pos2(screen.width(), y));
+        let shelf = Rect::from_min_max(
+            board.left_bottom(),
+            screen.max - vec2(0., if size == 2 { 0. } else { 60. }),
         );
         Self {
-            wide,
-            head,
+            screen,
             board,
             shelf,
-            parents,
-            inspect,
-            actions,
-            tune,
+            size,
         }
     }
     pub fn shelf_cell(&self, i: usize) -> Rect {
-        let r = self.shelf;
-        let gap = if self.wide {
-            t::rail_gap()
-        } else {
-            t::well_inset()
-        };
-        let step = ((r.width() + gap) / STUDY_ABILITIES.len() as f32).min(t::shelf_cell() + gap);
-        let span =
-            (step - gap).min(r.height() - t::shelf_label() - t::heading_size() - t::well_inset());
-        let center = r.min
+        let step = t::tree_spacing()[self.size].min(self.shelf.width() / 5.);
+        let at = self.shelf.min
             + vec2(
-                step * (i as f32 + 0.5) - gap * 0.5,
-                t::shelf_label() + span * 0.5,
+                t::tree_tray_x()[self.size].min(self.shelf.width() - 4. * step - 30.)
+                    + step * i as f32,
+                t::tree_tray_y()[self.size],
             );
-        Rect::from_center_size(center, Vec2::splat(span))
-    }
-}
-pub struct Grid {
-    pub area: Rect,
-    pub origin: Pos2,
-    pub pitch: Vec2,
-    pub radius: f32,
-}
-impl Grid {
-    pub fn new(area: Rect, d: &Draft, slots: &[OpenSlot], interactive: bool) -> Self {
-        let nodes = d.placed_unchecked();
-        let (lo, hi) = nodes
-            .iter()
-            .map(|n| (n.x, n.y))
-            .chain(slots.iter().map(|n| (n.x, n.y)))
-            .fold((Vec2::ZERO, Vec2::ZERO), |(lo, hi), (x, y)| {
-                let v = vec2(x as f32, y as f32);
-                (lo.min(v), hi.max(v))
-            });
-        let mut span = hi - lo;
-        let mut middle = (hi + lo) * 0.5;
-        let center_build = interactive
-            && d.edges.len() == STUDY_ABILITIES.len()
-            && !slots
-                .iter()
-                .enumerate()
-                .any(|(i, a)| slots[..i].iter().any(|b| a.x == b.x && a.y == b.y));
-        if center_build {
-            // Centre the finished constellation, reserving equal space for
-            // the ports that become visible again when a node is lifted.
-            let (left, right) = nodes.iter().fold((Vec2::ZERO, Vec2::ZERO), |(lo, hi), n| {
-                let cell = vec2(n.x as f32, n.y as f32);
-                (lo.min(cell), hi.max(cell))
-            });
-            let core = (left + right) * 0.5;
-            let fit = (hi - core).max(core - lo) * 2.;
-            if fit.x * t::board_label_space() <= area.width() - t::touch_size() {
-                span.x = fit.x;
-                middle.x = core.x;
-            }
-            if fit.y * t::parent_small() <= area.height() - t::touch_size() {
-                span.y = fit.y;
-                middle.y = core.y;
-            }
-        }
-        let wide = area.width() > t::side_max_width() * 2.;
-        let xpad = if center_build && !wide {
-            t::shelf_label()
-        } else if wide {
-            t::touch_size()
-        } else {
-            t::intro_height()
-        };
-        let ypad = if !wide && center_build {
-            t::slot_mobile()
-        } else {
-            t::board_label_space()
-        };
-        let min = if interactive {
-            t::touch_size()
-        } else {
-            t::min_full_circle_px() + t::shelf_label()
-        };
-        let x = ((area.width() - xpad * 2.) / span.x.max(1.)).clamp(min, t::board_step());
-        let y = ((area.height() - ypad.min(area.height() - span.y * min)) / span.y.max(1.))
-            .clamp(min, t::board_rise());
-        let pitch = vec2(x, y);
-        let dims = if wide {
-            t::node_size()
-        } else {
-            t::small_node_size()
-        };
-        let radius = (dims * 0.5)
-            .min(x * t::cell_width_limit())
-            .min(y * t::cell_height_limit())
-            .max(t::min_full_circle_px() * 0.5);
-        let center = area.center()
-            - vec2(
-                0.,
-                (if wide {
-                    t::section_gap()
-                } else {
-                    t::slot_pad()
-                })
-                .min(((area.height() - span.y * y - min) * 0.5).max(0.)),
-            );
-        Self {
-            area,
-            origin: center - middle * pitch,
-            pitch,
-            radius,
-        }
-    }
-    pub fn at(&self, x: i32, y: i32) -> Pos2 {
-        self.origin + vec2(x as f32, y as f32) * self.pitch
-    }
-    pub fn node(&self, n: &PlacedNode) -> Pos2 {
-        self.at(n.x, n.y)
-    }
-    pub fn slot(&self, slot: &OpenSlot, others: &[OpenSlot]) -> Rect {
-        let center = self.at(slot.x, slot.y);
-        let room = self.pitch.min_elem();
-        let mut size = room.min(if self.area.width() > t::side_max_width() * 2. {
-            t::slot_size()
-        } else {
-            t::slot_mobile()
-        });
-        let mut offset = Vec2::ZERO;
-        let mut along_x = false;
-        let same = others
-            .iter()
-            .filter(|o| o.x == slot.x && o.y == slot.y)
-            .collect::<Vec<_>>();
-        if same.len() > 1 {
-            // Two ports can point into one cell. Split it on its longer axis.
-            let space = vec2(
-                (center.x - self.area.left()).min(self.area.right() - center.x),
-                (center.y - self.area.top()).min(self.area.bottom() - center.y),
-            );
-            along_x = self.pitch.x.min(space.x * 2.) >= self.pitch.y.min(space.y * 2.);
-            let index = same.iter().position(|o| **o == *slot).unwrap();
-            let step = t::touch_size();
-            size = step;
-            let delta = step * (index as f32 - (same.len() - 1) as f32 * 0.5);
-            offset = if along_x {
-                vec2(delta, 0.)
-            } else {
-                vec2(0., delta)
-            };
-        }
-        let safe = self.area.shrink(size * 0.5);
-        let half = (same.len() - 1) as f32 * size * 0.5;
-        let mid = safe
-            .shrink2(vec2(
-                if along_x { half } else { 0. },
-                if !along_x { half } else { 0. },
-            ))
-            .clamp(center);
-        Rect::from_center_size(mid + offset, Vec2::splat(size))
-    }
-    pub fn hit(&self, n: &PlacedNode) -> Rect {
         Rect::from_center_size(
-            self.node(n),
-            Vec2::splat(t::touch_size().max(self.radius * 2.)),
+            at,
+            Vec2::splat(t::touch_size().max(t::tree_shelf_radius()[self.size] * 2.)),
         )
     }
-}
-
-pub fn word(key: &str, dir: Direction) -> &'static str {
-    let (event, to) = captions::words(key, dir);
-    match event {
-        "another ally loses HP" | "loses HP" => to,
-        "Thorns hits" => "hits",
-        "after hit" => "after hit",
-        _ => event.trim_start_matches("on "),
-    }
-}
-
-/// Find space around the node or shaft, measuring the actual font including
-/// the fallback symbols. Reserve slots, arrows, rims and previously laid text.
-struct Labels {
-    area: Rect,
-    taken: Vec<Rect>,
-}
-impl Labels {
-    #[allow(clippy::too_many_arguments)]
-    fn place(
-        &mut self,
-        ui: &Ui,
-        p: &mut Probe,
-        text: &str,
-        options: &[(Pos2, Align2)],
-        size: f32,
-        ink: Color32,
-        title: bool,
-    ) -> bool {
-        for sz in [size, t::small_size()] {
-            let font = if title {
-                theme::title_font(sz)
-            } else {
-                theme::font_regular(sz)
-            };
-            let measured = ui
-                .painter()
-                .layout_no_wrap(text.into(), font.clone(), ink)
-                .size();
-            for &(at, anchor) in options {
-                let rect = anchor.anchor_size(at, measured);
-                if self.area.contains_rect(rect)
-                    && !self.taken.iter().any(|r| r.shrink(0.25).intersects(rect))
-                {
-                    let r = theme::paint_text(ui, p, at, anchor, text, font, ink);
-                    self.taken.push(r);
-                    return true;
-                }
-            }
-        }
-        false
-    }
-}
-#[allow(clippy::too_many_arguments)]
-pub fn labels(
-    ui: &Ui,
-    p: &mut Probe,
-    grid: &Grid,
-    nodes: &[PlacedNode],
-    g: &Graph,
-    mut taken: Vec<Rect>,
-    interactive: bool,
-    highlight: Option<&str>,
-) {
-    let r = grid.radius;
-    let wide = grid.area.width() > t::side_max_width() * 2.;
-    let size = if wide {
-        t::name_size()
-    } else {
-        t::name_size().min(t::note_size())
-    };
-    let gap = if interactive {
-        r.max(t::touch_size() * 0.5)
-    } else {
-        r
-    } + t::slot_pad();
-    for n in nodes {
-        let at = grid.node(n);
-        taken.push(Rect::from_center_size(
-            at,
-            Vec2::splat((gap - t::well_inset()) * 2.),
-        ));
-        if let Some((parent, _)) = n.parent {
-            taken.push(Rect::from_two_pos(at, grid.node(&nodes[parent])).expand(t::well_inset()));
-        }
-    }
-    let mut labels = Labels {
-        area: grid.area,
-        taken,
-    };
-    for n in nodes {
-        let at = grid.node(n);
-        let key = &n.key;
-        let text = card::name(key, g.nodes[n.index].amount);
-        let gap = gap + if n.index == 0 { t::trigger_extra() } else { 0. };
-        let below = (at + vec2(0., gap), Align2::CENTER_TOP);
-        let above = (at - vec2(0., gap), Align2::CENTER_BOTTOM);
-        let left = (at - vec2(gap, 0.), Align2::RIGHT_CENTER);
-        let right = (at + vec2(gap, 0.), Align2::LEFT_CENTER);
-        let mut options = if wide && interactive && n.index != 0 {
-            vec![left, below, right, above]
+    pub fn starter(&self, ui: &mut Ui, p: &mut Probe, s: &mut Session, ally: bool) -> bool {
+        let (key, title, unit, who) = if ally {
+            ("wound", "Protector", BATTLE_UNITS[1], "another ally")
         } else {
-            vec![below, above, left, right]
+            ("hurt", "Digger", shop::DIGGER, "this unit")
         };
-        for sign in [-1., 1.] {
-            let anchor = if sign < 0. {
-                Align2::RIGHT_CENTER
-            } else {
-                Align2::LEFT_CENTER
-            };
-            for dy in [gap, -gap] {
-                options.push((
-                    at + vec2(sign * t::slot_pad(), dy.signum() * (gap + size * 0.5)),
-                    anchor,
-                ));
-            }
-        }
-        // On tightly stacked branches, use a free corner beside the rim.
-        for sign in [-1., 1.] {
-            for dy in [gap, -gap] {
-                options.push((
-                    at + vec2(sign * (gap + t::section_gap()), dy),
-                    Align2::CENTER_CENTER,
-                ));
-            }
-        }
-        for sign in [-1., 1.] {
-            for dy in [gap, -gap] {
-                options.push((
-                    at + vec2(sign * t::arrow_width() * 2., dy),
-                    if sign < 0. {
-                        Align2::RIGHT_CENTER
-                    } else {
-                        Align2::LEFT_CENTER
-                    },
-                ));
-            }
-        }
-        labels.place(ui, p, &text, &options, size, theme::key_ink(key), true);
-    }
-    for n in nodes {
-        let Some((parent, dir)) = n.parent else {
-            continue;
-        };
-        let a = grid.node(&nodes[parent]);
-        let b = grid.node(n);
-        let mid = a.lerp(b, 0.5);
-        let key = &nodes[parent].key;
-        let (when, who) = captions::words(key, dir);
-        let preview = highlight == Some(&n.key);
-        let font = if wide {
-            t::slot_word()
+        let i = usize::from(!ally) as f32;
+        let size = self.size;
+        let phone = size < 2;
+        let gap = t::tree_gap();
+        let width = (self.screen.width() - gap * 3.) / 2.;
+        let r = if phone {
+            Rect::from_min_size(
+                pos2(gap + (gap + width) * i, [47., 66.][size]),
+                vec2(width, [43., 62.][size]),
+            )
         } else {
-            t::small_size()
+            Rect::from_min_size(pos2(12., 44. + i * 90.), vec2(196., 82.))
         };
-        let col = if preview { t::choice() } else { t::quiet() };
-        let mut options = vec![];
-        for f in [0.5, 0.36, 0.64, 0.8, 0.2] {
-            let at = a.lerp(b, f);
-            for pad in [
-                t::section_gap(),
-                t::shelf_label(),
-                t::touch_size(),
-                t::parent_small(),
-            ] {
-                if a.x == b.x {
-                    options.extend([
-                        (at + vec2(pad, 0.), Align2::LEFT_CENTER),
-                        (at - vec2(pad, 0.), Align2::RIGHT_CENTER),
-                    ]);
-                } else {
-                    options.extend([
-                        (at - vec2(0., pad), Align2::CENTER_BOTTOM),
-                        (at + vec2(0., pad), Align2::CENTER_TOP),
-                    ]);
-                }
-            }
+        let resp = theme::hit(ui, p, key, r, Sense::click());
+        let on = ally == s.run.ally;
+        let border = if on {
+            t::tree_white()
+        } else {
+            t::tree_button()
+        };
+        ui.painter().rect_stroke(
+            r,
+            t::tree_corner(),
+            Stroke::new(if on { t::tree_arrow() } else { t::thin() }, border),
+            StrokeKind::Inside,
+        );
+        theme::focus_ring(ui, r, t::tree_corner(), &resp);
+        let iw = t::tree_sidebar()[size];
+        let at = r.left_center() + vec2(5. + iw / 2., 0.);
+        s.portraits
+            .push((unit.source_id, at, iw * 0.49, if on { 1. } else { 0.7 }));
+        let tx = r.left() + iw + if phone { 10. } else { 14. };
+        let y = r.top() + [16., 33., 42.][size];
+        let col = if on { t::tree_white() } else { t::tree_note() };
+        let size_text = [11., 11.5, 12.5][size];
+        let font = if on {
+            theme::font_bold(size_text)
+        } else {
+            theme::font_regular(size_text)
+        };
+        let body = Rect::from_min_max(pos2(tx - gap, r.top() + 2.), r.max - vec2(2., 2.));
+        ui.painter().rect_filled(
+            body,
+            t::tree_corner(),
+            if on { t::tree_lift() } else { t::tree_idle() },
+        );
+        graph::paint_diamond(
+            ui,
+            pos2(tx + 4., y),
+            6.,
+            if on {
+                t::tree_white()
+            } else {
+                Color32::TRANSPARENT
+            },
+            Stroke::new(t::thin(), t::tree_white()),
+        );
+        p.push_panel(r);
+        if size != 0 {
+            theme::paint_text(
+                ui,
+                p,
+                pos2(tx, r.top() + if phone { 15. } else { 19. }),
+                Align2::LEFT_CENTER,
+                title,
+                theme::title_font(if phone { 13.5 } else { 16. }),
+                theme::with_alpha(theme::key_color(unit.ability()), if on { 1. } else { 0.75 }),
+            );
         }
-        let short = word(key, dir);
-        let text = if !interactive && wide {
-            when
-        } else if grid.pitch.x < t::shelf_cell() + t::section_gap() && short == "that ally" {
+        let text = if size > 0 {
+            who
+        } else if ally {
             "ally"
         } else {
-            short
+            "self"
         };
-        if !labels.place(ui, p, text, &options, font, col, false) {
-            labels.place(
+        theme::paint_text(
+            ui,
+            p,
+            pos2(tx + 16., y),
+            Align2::LEFT_CENTER,
+            text,
+            font.clone(),
+            col,
+        );
+        theme::paint_text(
+            ui,
+            p,
+            pos2(
+                tx + if size > 0 { 16. } else { 1. },
+                y + if phone { 14. } else { 16. },
+            ),
+            Align2::LEFT_CENTER,
+            "loses HP",
+            font,
+            col,
+        );
+        p.pop_panel();
+        resp.clicked() && !on
+    }
+    pub fn heading(&self, ui: &Ui, p: &mut Probe) {
+        let size = self.size;
+        let phone = size < 2;
+        let y = [23., 28., 23.][size];
+        theme::paint_text(
+            ui,
+            p,
+            pos2(if phone { 10. } else { 228. }, y),
+            Align2::LEFT_CENTER,
+            "Fuse",
+            theme::font_bold(t::tree_title()[size]),
+            t::tree_white(),
+        );
+        if size != 0 {
+            theme::paint_text(
                 ui,
                 p,
-                short,
-                &[
-                    (mid - vec2(0., gap), Align2::CENTER_BOTTOM),
-                    (mid + vec2(0., gap), Align2::CENTER_TOP),
-                ],
-                font,
-                col,
-                false,
+                if phone { pos2(10., 56.) } else { pos2(12., y) },
+                Align2::LEFT_CENTER,
+                "Starts when",
+                theme::font_regular(if phone { 12. } else { 13. }),
+                t::tree_muted(),
             );
         }
-        if preview || (!interactive && wide) {
-            labels.place(
+        if !phone {
+            theme::paint_text(
                 ui,
                 p,
-                who,
-                &[
-                    (b + vec2(gap, 0.), Align2::LEFT_CENTER),
-                    (b - vec2(gap, 0.), Align2::RIGHT_CENTER),
+                pos2(276., y),
+                Align2::LEFT_CENTER,
+                "Protector + Digger",
+                theme::font_regular(t::tree_button_font()),
+                t::tree_muted(),
+            );
+            let x = t::tree_rail();
+            ui.painter().line_segment(
+                [
+                    pos2(x, t::tree_gap()),
+                    pos2(x, self.screen.height() - t::tree_gap()),
                 ],
-                font,
-                col,
-                false,
+                Stroke::new(t::thin(), t::hover_bg()),
             );
         }
+    }
+    pub fn button(&self, ui: &mut Ui, p: &mut Probe, id: &str, label: &str, enabled: bool) -> bool {
+        let phone = self.size < 2;
+        let (w, h) = (self.screen.width(), self.screen.height());
+        let main = id == "confirm";
+        let (x, y, width, height) = match (phone, id) {
+            (true, "confirm") => (172., h - 52., w - 180., t::tree_main()),
+            (true, "undo" | "clear") => (
+                if id == "undo" { 8. } else { 90. },
+                h - 52.,
+                74.,
+                t::tree_main(),
+            ),
+            (true, _) => (
+                if id == "cancel" { w - 82. } else { w - 160. },
+                if self.size == 0 { 9. } else { 13. },
+                if id == "cancel" { 74. } else { 72. },
+                28.,
+            ),
+            (false, "confirm") => (12., h - 56., 196., t::tree_main()),
+            (false, "undo" | "clear") => (if id == "undo" { 12. } else { 114. }, h - 98., 94., 34.),
+            (false, _) => (
+                if id == "cancel" { w - 90. } else { w - 176. },
+                6.,
+                80.,
+                34.,
+            ),
+        };
+        let r = Rect::from_min_size(pos2(x, y), vec2(width, height));
+        let stroke = if main {
+            if enabled {
+                t::gold()
+            } else {
+                Color32::TRANSPARENT
+            }
+        } else {
+            t::tree_button()
+        };
+        let corner = if main { t::tree_corner() } else { height * 0.5 };
+        ui.painter().rect(
+            r,
+            corner,
+            if main { t::battle_btn_bg() } else { t::bg() },
+            Stroke::new(t::thin(), stroke),
+            StrokeKind::Inside,
+        );
+        let font = if main {
+            theme::font_bold(t::tree_button_font())
+        } else {
+            theme::font_regular(t::tree_button_font())
+        };
+        theme::paint_text(
+            ui,
+            p,
+            r.center(),
+            Align2::CENTER_CENTER,
+            label,
+            font,
+            if main {
+                if enabled { t::gold() } else { t::tree_grey() }
+            } else {
+                t::paper()
+            },
+        );
+        if !enabled {
+            return false;
+        }
+        let resp = theme::hit(
+            ui,
+            p,
+            id,
+            Rect::from_center_size(r.center(), vec2(width, height.max(t::touch_size()))),
+            Sense::click(),
+        );
+        theme::focus_ring(ui, r, corner, &resp);
+        resp.clicked()
     }
 }

@@ -239,34 +239,12 @@ pub fn display_name(key: &str) -> &'static str {
 /// used across Fusion inspect, picked-ability preview, Read, and Battle inspect.
 pub fn effect_sentence(key: &str) -> &'static str {
     match key {
-        "shield" => "Blocks 1 damage per charge; block branches fire again while charges remain.",
+        "shield" => "Blocks 1 damage per charge. Each block fires the attached block branches.",
         "thorn" => "Returns its number in damage only when the bearer loses HP.",
         "heal" => "Restores up to its number in missing HP.",
-        "expose" => "Doubles the next hit, then leaves.",
+        "expose" => "Doubles one hit per charge.",
         "shot" => "Deals its number in direct damage.",
         _ => "",
-    }
-}
-
-/// Short two-line caption rendered on filled edges of full-size graphs.
-/// Returns `(event_or_target, optional_second_line)` with no dangling separator dot.
-pub fn edge_caption_lines(parent_key: &str, dir: Direction) -> (&'static str, &'static str) {
-    match (parent_key, dir) {
-        ("wound", Direction::Up) => ("self", ""),
-        ("wound", Direction::Right) => ("hurt ally", ""),
-        ("wound", Direction::Left) => ("attacker", ""),
-        ("strike" | "hurt", Direction::Up) => ("self", ""),
-        ("hurt", Direction::Right) => ("attacker", ""),
-        ("strike", Direction::Right) => ("opponent", ""),
-        ("shield", Direction::Up) => ("on grant", ""),
-        ("shield", Direction::Right) => ("on block", "attacker"),
-        ("shield", Direction::Down) => ("on block", "bearer"),
-        ("expose", Direction::Up) => ("on apply", ""),
-        ("expose", Direction::Down) => ("after hit", ""),
-        ("shot", Direction::Up) => ("on hit", ""),
-        ("thorn", Direction::Right) => ("Thorns hits", "attacker"),
-        ("thorn", Direction::Down) => ("on HP loss", "bearer"),
-        _ => ("", ""),
     }
 }
 
@@ -497,7 +475,7 @@ impl Draft {
         let dest = self.index_of_key(target).ok_or("Missing destination")?;
         let source = self.index_of_key(key);
         if dest == 0 || source == Some(0) {
-            return Err("Keep a trigger above the board".into());
+            return Err("the start stays put".into());
         }
         if source == Some(dest) {
             return Ok(self.clone());
@@ -512,7 +490,20 @@ impl Draft {
         indices[0] = Some(0);
         let next = self.keep_children(Self::empty(&self.trigger), indices, &keys);
         if !next.contains_key(key) || (source.is_some() && !next.contains_key(target)) {
-            return Err("Swap would break the branch".into());
+            for (i, (p, dir, _)) in self.edges.iter().enumerate() {
+                if *p > 0
+                    && !next.contains_key(keys[i])
+                    && next.contains_key(keys[p - 1])
+                    && port_spec(keys[p - 1], *dir).is_none()
+                {
+                    return Err(format!(
+                        "{} has no {}",
+                        display_name(keys[p - 1]),
+                        dir_arrow(*dir)
+                    ));
+                }
+            }
+            return Err("no room".into());
         }
         Ok(next)
     }
@@ -888,4 +879,54 @@ mod tests {
         let occupied = d.attach_single(1, Direction::Up, "heal").unwrap_err();
         assert!(occupied.contains("Thorns"));
     }
+}
+
+#[test]
+fn expose_three_doubles_exactly_three_hits() {
+    use arena_core::constellation::{
+        ReplayId,
+        combat::{Battle, Fighter, simulate},
+    };
+    // The front unit dies on the first strike. Its one death-triggered
+    // application cannot refresh during the following four strikes.
+    let fighter = |owner, power, hp, code: &str| {
+        let draft = Draft::parse_code(code).unwrap();
+        Fighter {
+            graph: draft.to_graph(
+                SourceId(owner),
+                |k| NodeId(draft.index_of_key(k).unwrap() as u32),
+                |k| if k == "expose" { 3 } else { 1 },
+            ),
+            power,
+            hp,
+        }
+    };
+    let report = simulate(Battle {
+        id: ReplayId(1),
+        seed: 1,
+        teams: [
+            vec![
+                fighter(1, 0, 1, "death R0expose"),
+                fighter(2, 1, 6, "falls"),
+            ],
+            vec![fighter(3, 1, 10, "falls")],
+        ],
+    })
+    .unwrap();
+    let hits = report
+        .replay
+        .beats
+        .iter()
+        .flat_map(|b| b.waves.iter().flatten())
+        .filter(|e| e.source == SourceId(2) && e.target == SourceId(3) && e.hp_delta < 0)
+        .take(4)
+        .map(|e| {
+            (
+                e.hp_delta,
+                e.consumed.iter().map(|c| c.charges).sum::<u16>(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(hits, [(-2, 1), (-2, 1), (-2, 1), (-1, 0)]);
+    assert_eq!(crate::card::effect("expose", 3), "Doubles the next 3 hits.");
 }
