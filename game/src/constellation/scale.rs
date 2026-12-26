@@ -1,7 +1,7 @@
 //! Scale study screen:
 //! - Top full-size graph (3 or 5 columns) invariant to Words and Colour switches.
 //! - True 132, 96, and 66 px square compact wells with separate circle-size captions
-//!   and "too small to read" below the 15 px minimum circle.
+//!   and a tap to inspect below the 15 px minimum circle.
 //! - Compact "Smallest readable size" strip showing connected (Expose -> Missile)
 //!   at exact 30, 22, 18, and 15 px circle diameters.
 //! - Status fragments (Shield 1 live, Thorns 3 live, Expose 1 spent) using State Language B.
@@ -13,17 +13,66 @@ use arena_core::constellation::SourceId;
 use bevy_egui::egui::{Align2, Color32, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 
 pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) {
-    let study = rules::study();
-    let code_idx = usize::from(s.run.scale_wide).min(study.scale.len().saturating_sub(1));
-    let draft = Draft::parse_code(&study.scale[code_idx]).expect("valid study scale code");
-    let full_graph = draft.to_graph(
-        SourceId(1),
-        |k| s.f.node_id_for_key(k),
-        |k| s.f.amount_for_key(k, true, false),
-    );
+    let index = usize::from(s.run.scale_wide);
+    let full_graph = if s.scale_houses {
+        // Placement-only comparison with both separated pairs, no simulated fight.
+        let code = [
+            "wound R0shield U1curse D1heal R1shot U4bomb",
+            "wound L0shot U1curse R0shield R3bomb R4heal",
+        ][index];
+        let keys = ["wound", "shield", "curse", "heal", "shot", "bomb"];
+        Draft::parse_code(code).unwrap().to_graph(
+            SourceId(1),
+            |k| {
+                arena_core::constellation::NodeId(
+                    keys.iter().position(|&key| key == k).unwrap() as u32
+                )
+            },
+            |k| match k {
+                "shield" | "shot" => 3,
+                "curse" => 2,
+                "bomb" => 4,
+                _ => 1,
+            },
+        )
+    } else {
+        Draft::parse_code(&rules::study().scale[index])
+            .unwrap()
+            .to_graph(
+                SourceId(1),
+                |k| s.f.node_id_for_key(k),
+                |k| s.f.amount_for_key(k, true, false),
+            )
+    };
     let show_words = s.run.scale_words;
     let use_colour = s.run.scale_colour;
     let wide = bounds.width() >= theme::scale_wide();
+
+    if s.scale_inspect {
+        let mut spec = GraphSpec::full(&full_graph);
+        spec.use_colour = use_colour;
+        let card = crate::card::Card {
+            title: if s.run.scale_wide {
+                "5 columns"
+            } else {
+                "3 columns"
+            },
+            ink: theme::mono_ink(),
+            stats: None,
+            subtitle: "",
+            graph: Some(spec),
+            statuses: &[],
+            current: None,
+            ended: None,
+            wide,
+        };
+        if let crate::card::Action::Close =
+            card.paint(ui, probe, &mut s.assets, &mut s.inspection, bounds)
+        {
+            s.scale_inspect = false;
+        }
+        return;
+    }
 
     // Top control strip: 3 cols | 5 cols | Words | Colour (active tabs underlined)
     let ctrl_h = theme::section_height();
@@ -125,7 +174,33 @@ pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
     let mut full_spec = GraphSpec::full(&full_graph);
     full_spec.show_words = show_words;
     full_spec.use_colour = use_colour;
-    graph::paint_graph(ui, probe, &mut s.assets, full_inner, &full_spec);
+    let layout = graph::paint_graph(ui, probe, &mut s.assets, full_inner, &full_spec);
+    if theme::hit(
+        ui,
+        probe,
+        "inspect-scale",
+        full_panel,
+        bevy_egui::egui::Sense::click(),
+    )
+    .clicked()
+    {
+        let pos = ui.input(|i| i.pointer.interact_pos());
+        s.inspection = crate::card::Inspection {
+            key: pos.and_then(|at| {
+                full_graph
+                    .nodes
+                    .iter()
+                    .min_by(|a, b| {
+                        layout.centers[&a.id]
+                            .distance(at)
+                            .total_cmp(&layout.centers[&b.id].distance(at))
+                    })
+                    .map(|n| n.key.clone())
+            }),
+            rules: false,
+        };
+        s.scale_inspect = true;
+    }
     probe.pop_panel();
 
     let lower_top = full_panel.bottom()
@@ -279,6 +354,18 @@ fn paint_wells(
             Stroke::new(theme::thin(), theme::rule_line()),
             StrokeKind::Inside,
         );
+        if theme::hit(
+            ui,
+            probe,
+            &format!("inspect-well-{w}"),
+            well,
+            bevy_egui::egui::Sense::click(),
+        )
+        .clicked()
+        {
+            s.inspection = Default::default();
+            s.scale_inspect = true;
+        }
         let mut spec = GraphSpec::compact(graph);
         spec.show_words = false;
         spec.use_colour = use_colour;
@@ -289,6 +376,17 @@ fn paint_wells(
         if layout.radius * 2. < graph::min_circle_px() {
             too_small_widths.push(w as i32);
             theme::dashed(ui, inside, theme::slot_line());
+            probe.push_panel(well);
+            theme::paint_text(
+                ui,
+                probe,
+                well.center(),
+                Align2::CENTER_CENTER,
+                "Inspect",
+                theme::font_bold(theme::note_size()),
+                theme::mono_ink(),
+            );
+            probe.pop_panel();
             x += w + scale_gap;
             continue;
         }
@@ -318,10 +416,10 @@ fn paint_wells(
 
     if show_words && !too_small_widths.is_empty() {
         let note = if too_small_widths.len() == 1 {
-            format!("{} px well: too small to read", too_small_widths[0])
+            format!("{} px well · tap to inspect", too_small_widths[0])
         } else {
             let list: Vec<String> = too_small_widths.iter().map(|w| format!("{w}")).collect();
-            format!("{} px wells: too small to read", list.join(" / "))
+            format!("{} px wells · tap to inspect", list.join(" / "))
         };
         theme::paint_text(
             ui,

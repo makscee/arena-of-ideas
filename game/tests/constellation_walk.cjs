@@ -1237,6 +1237,10 @@ async function walk(origin, cfg) {
       await h.check('scale-after-credits');
     }
 
+    await h.press('scale-5');
+    await h.press('colour');
+    await require('./constellation_renderer.cjs')(h);
+
     // 2. Direct battle beat open + reset
     await h.open('block', 'Battle');
     assert.equal((await h.state()).state.beat, 4);
@@ -1916,7 +1920,7 @@ async function landscape(origin, width, height) {
 
 async function main() {
   const server = http.createServer((req, res) => {
-    if (!/^\/(shop|fusion|wound|shield|grant|absorb|block|impact|crowd|scale)\.html$/.test(req.url))
+    if (!/^\/(shop|fusion|wound|shield|grant|absorb|block|impact|crowd|scale|houses)\.html$/.test(req.url))
       return res.writeHead(204).end();
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     fs.createReadStream(path.join(directory, req.url)).pipe(res);

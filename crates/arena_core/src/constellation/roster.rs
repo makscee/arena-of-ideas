@@ -102,20 +102,40 @@ impl Entry {
     }
 
     pub fn house(&self) -> &'static str {
-        match self.ability {
-            "shot" => "Mages",
-            "shield" | "revive" => "Paladins",
-            "summon" | "thorn" => "Druids",
-            "expose" => "Assassins",
-            "heal" => "Medics",
-            "swap" | "betray" => "Meta",
-            "bone" | "bomb" => "Warlocks",
-            "plague" => "Death Knights",
-            "feast" => "Vampires",
-            "curse" | "silence" => "Witches",
-            _ => unreachable!(),
-        }
+        ability_house(self.ability).expect("roster ability").name
     }
+
+    /// The host keeps its original House even when a donor supplies the first effect.
+    pub fn tint(&self) -> [u8; 3] {
+        ability_house(self.ability).expect("roster ability").srgb
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct House {
+    pub name: &'static str,
+    pub srgb: [u8; 3],
+}
+
+pub const TRIGGER_SRGB: [u8; 3] = [0xf2; 3];
+
+/// Current constellation affiliations, independent of the historical portrait catalog.
+/// Triggers and unknown keys have no House.
+pub fn ability_house(key: &str) -> Option<House> {
+    let (name, srgb) = match key {
+        "shot" => ("Mages", [0x1e, 0x88, 0xe5]),
+        "shield" | "revive" => ("Paladins", [0xf0, 0x62, 0x92]),
+        "summon" | "thorn" => ("Druids", [0xef, 0x6c, 0x00]),
+        "expose" => ("Assassins", [0xff, 0xd6, 0x00]),
+        "heal" => ("Medics", [0x2e, 0xd9, 0xc3]),
+        "swap" | "betray" => ("Meta", [0xea, 0x80, 0xfc]),
+        "bone" | "bomb" => ("Warlocks", [0x7b, 0x1f, 0xa2]),
+        "plague" => ("Death Knights", [0x65, 0x8d, 0x1b]),
+        "feast" => ("Vampires", [0xba, 0x00, 0x2f]),
+        "curse" | "silence" => ("Witches", [0x9a, 0x8c, 0xff]),
+        _ => return None,
+    };
+    Some(House { name, srgb })
 }
 
 /// Supply this same ordered pool to Run::start, Run::load and Record::load.

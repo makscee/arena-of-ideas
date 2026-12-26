@@ -344,7 +344,7 @@ impl Run {
                 r.buy();
                 r.edit(f);
             }
-            "scale" => {
+            "scale" | "houses" => {
                 r.screen = Screen::Scale;
             }
             "crowd" | "wound" | "shield" | "grant" | "absorb" | "block" | "impact" => {

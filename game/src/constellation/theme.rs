@@ -1,6 +1,7 @@
 //! Shared palette, fonts, Game-icons textures, credits, and probe helpers.
 use super::read::ReadLine;
 use arena::constellation_icons;
+use arena_core::constellation::roster;
 use bevy_egui::egui::{
     Align2, Color32, ColorImage, Context, CursorIcon, FontData, FontDefinitions, FontFamily,
     FontId, Id, Pos2, Rect, Response, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui,
@@ -14,6 +15,7 @@ use std::sync::Arc;
 pub mod tokens;
 pub use tokens::*;
 
+#[cfg(test)]
 pub const WALK_ICON_KEYS: [&str; 7] =
     ["hurt", "wound", "shield", "thorn", "heal", "expose", "shot"];
 
@@ -34,98 +36,31 @@ const PORTRAIT_ALLY: &[u8] = include_bytes!("../../fixtures/constellation/portra
 const PORTRAIT_ATTACKER: &[u8] =
     include_bytes!("../../fixtures/constellation/portraits/attacker.rgba");
 
-/// Move this table into the constellation roster at integration. The review
-/// uses one House for both the hero's UnitColor and its starting ability.
-struct House {
-    name: &'static str,
-    abilities: &'static [&'static str],
-    rgb: fn() -> [u8; 3],
-}
-
-const HOUSES: &[House] = &[
-    House {
-        name: "Paladins",
-        abilities: &["shield", "revive"],
-        rgb: house_paladins,
-    },
-    House {
-        name: "Druids",
-        abilities: &["thorn", "summon"],
-        rgb: house_druids,
-    },
-    House {
-        name: "Medics",
-        abilities: &["heal"],
-        rgb: house_medics,
-    },
-    House {
-        name: "Mages",
-        abilities: &["shot"],
-        rgb: house_mages,
-    },
-    House {
-        name: "Assassins",
-        abilities: &["expose"],
-        rgb: house_assassins,
-    },
-    House {
-        name: "Meta",
-        abilities: &["swap", "betray"],
-        rgb: house_meta,
-    },
-    House {
-        name: "Witches",
-        abilities: &["curse", "silence"],
-        rgb: house_witches,
-    },
-    House {
-        name: "Warlocks",
-        abilities: &["bone", "bomb"],
-        rgb: house_warlocks,
-    },
-    House {
-        name: "Death Knights",
-        abilities: &["plague"],
-        rgb: house_death_knights,
-    },
-    House {
-        name: "Vampires",
-        abilities: &["feast"],
-        rgb: house_vampires,
-    },
-];
-
-fn house(key: &str) -> &'static House {
-    HOUSES
-        .iter()
-        .find(|h| h.abilities.contains(&key))
-        .unwrap_or_else(|| panic!("no House for ability {key}"))
-}
-
 pub fn house_rgb(key: &str) -> [u8; 3] {
-    (house(key).rgb)()
+    roster::ability_house(key)
+        .unwrap_or_else(|| panic!("no House for ability {key}"))
+        .srgb
 }
 
 pub fn rgb([r, g, b]: [u8; 3]) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-fn key_house(key: &str) -> Option<&'static House> {
-    (!super::rules::entry_spec(key).is_some_and(|e| e.is_trigger)).then(|| house(key))
-}
-
 pub fn key_color(key: &str) -> Color32 {
-    key_house(key).map_or(trigger(), |h| rgb((h.rgb)()))
+    if super::rules::entry_spec(key).is_some_and(|e| e.is_trigger) {
+        rgb(roster::TRIGGER_SRGB)
+    } else {
+        rgb(house_rgb(key))
+    }
 }
 
 /// Keep solid fills exact, even when the ink needs lifting on black.
 pub fn key_ink(key: &str) -> Color32 {
-    match key_house(key) {
+    match roster::ability_house(key) {
         Some(h) if matches!(h.name, "Warlocks" | "Vampires") => {
-            rgb(arena_core::director::text_srgb((h.rgb)()))
+            rgb(arena_core::director::text_srgb(h.srgb))
         }
-        Some(h) => rgb((h.rgb)()),
-        None => trigger(),
+        _ => key_color(key),
     }
 }
 
@@ -740,76 +675,41 @@ pub fn show_credits_modal(ui: &mut Ui, probe: &mut Probe, screen: Rect, open: &m
         *open = false;
     }
 
-    let mut y = box_r.top() + tokens::credits_body_top();
-    let max_w = box_r.width() - pad * 2.0;
-    let f1 = font_regular(if narrow {
-        tokens::note_size()
-    } else {
-        tokens::credits_font()
-    });
-    let f2 = font_regular(if narrow {
-        tokens::small_size()
-    } else {
-        tokens::credits_url_font()
-    });
-    let notice = paint_wrapped(
-        ui,
-        probe,
-        pos2(box_r.left() + pad, y),
-        max_w,
-        "Game-icons.net assets used in this prototype:",
-        f1.clone(),
-        muted(),
+    let body = Rect::from_min_max(
+        pos2(box_r.left() + pad, box_r.top() + tokens::credits_body_top()),
+        box_r.max - Vec2::splat(pad),
     );
-    y = notice.bottom()
-        + if narrow {
-            tokens::credits_small_gap()
-        } else {
-            tokens::section_gap()
-        };
-
-    let credits = constellation_icons::credits_for_keys(&WALK_ICON_KEYS);
-    for c in credits {
-        let line1 = format!(
-            "{} — \"{}\" by {} ({})",
-            c.name, c.title, c.creator, c.license
-        );
-        let h1 = ui
-            .fonts_mut(|f| f.layout(line1.clone(), f1.clone(), text(), max_w))
-            .size()
-            .y;
-        let h2 = ui
-            .fonts_mut(|f| f.layout(c.source_url.clone(), f2.clone(), muted(), max_w))
-            .size()
-            .y;
-        if y + h1 + 2.0 + h2 > box_r.bottom() - tokens::slot_pad() {
-            break;
-        }
-        let r1 = paint_wrapped(
-            ui,
-            probe,
-            pos2(box_r.left() + pad, y),
-            max_w,
-            line1,
-            f1.clone(),
-            text(),
-        );
-        let r2 = paint_wrapped(
-            ui,
-            probe,
-            pos2(box_r.left() + pad, r1.bottom() + 1.5),
-            max_w,
-            &c.source_url,
-            f2.clone(),
-            muted(),
-        );
-        y = r2.bottom()
-            + if narrow {
-                tokens::credits_line_gap()
+    let mut sub = ui.new_child(bevy_egui::egui::UiBuilder::new().max_rect(body));
+    bevy_egui::egui::ScrollArea::vertical()
+        .id_salt("icon-credits")
+        .show(&mut sub, |ui| {
+            let font = font_regular(if narrow {
+                tokens::credits_url_font()
             } else {
-                tokens::credits_gap()
-            };
-    }
+                tokens::credits_font()
+            });
+            let width = ui.available_width() - tokens::credits_small_gap();
+            for line in constellation_icons::format_in_game_credits(None).lines() {
+                if line.is_empty() {
+                    continue;
+                }
+                let galley = ui
+                    .painter()
+                    .layout(line.to_owned(), font.clone(), text(), width);
+                let (r, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
+                if ui.is_rect_visible(r) {
+                    ui.painter().galley(r.min, galley, text());
+                    if body.contains_rect(r) {
+                        probe.record_text(line, r);
+                    }
+                }
+                ui.add_space(if narrow {
+                    tokens::credits_line_gap()
+                } else {
+                    tokens::credits_gap()
+                });
+            }
+        });
     probe.pop_panel();
 }
 
@@ -843,28 +743,16 @@ mod tests {
 
     #[test]
     fn every_node_status_and_card_uses_the_study_ability_house() {
-        for row in arena_core::constellation::roster::POOL {
-            assert_eq!(house(row.ability).name, row.house());
-        }
         for (key, entry) in &crate::rules::study().entries {
-            let houses: Vec<_> = HOUSES
-                .iter()
-                .filter(|h| h.abilities.contains(&key.as_str()))
-                .collect();
-            if entry.is_trigger {
-                assert!(houses.is_empty());
-                assert_eq!(key_color(key), trigger());
-                assert_eq!(key_ink(key), trigger());
-            } else {
-                assert_eq!(houses.len(), 1, "{key}");
-                let h = houses[0];
-                assert_eq!(key_color(key), rgb((h.rgb)()), "node fill for {key}");
-                let ink = match h.name {
-                    "Warlocks" | "Vampires" => arena_core::director::text_srgb((h.rgb)()),
-                    _ => (h.rgb)(),
-                };
-                assert_eq!(key_ink(key), rgb(ink), "status and card ink for {key}");
-            }
+            let house = roster::ability_house(key);
+            assert_eq!(house.is_none(), entry.is_trigger, "{key}");
+            let fill = house.map_or(roster::TRIGGER_SRGB, |h| h.srgb);
+            assert_eq!(key_color(key), rgb(fill), "node fill for {key}");
+            let ink = match house.map(|h| h.name) {
+                Some("Warlocks" | "Vampires") => arena_core::director::text_srgb(fill),
+                _ => fill,
+            };
+            assert_eq!(key_ink(key), rgb(ink), "status and card ink for {key}");
         }
     }
 

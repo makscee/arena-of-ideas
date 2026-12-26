@@ -63,8 +63,9 @@ struct BattleSpirit {
 
 #[derive(Resource)]
 pub struct Session {
-    pub card_key: Option<String>,
-    pub card_rules: bool,
+    pub inspection: card::Inspection,
+    pub scale_inspect: bool,
+    pub scale_houses: bool,
     pub tuning: serde_json::Value,
     pub editor: fusion::Editor,
     pub portraits: Vec<(SourceId, Pos2, f32, f32)>,
@@ -118,8 +119,9 @@ impl Session {
             f,
             run,
             battle,
-            card_key: None,
-            card_rules: false,
+            inspection: Default::default(),
+            scale_inspect: false,
+            scale_houses: scenario == "houses",
             volume: tuning["audio"]["volume"].as_f64().unwrap() as f32,
             tuning,
             editor: Default::default(),
@@ -149,6 +151,8 @@ impl Session {
     }
 
     pub fn clear_fusion_ephemeral(&mut self) {
+        self.scale_inspect = false;
+        self.inspection = Default::default();
         self.editor = Default::default();
         self.picked = None;
         self.selected_node = None;
@@ -206,6 +210,18 @@ fn main() {
         .run();
 }
 
+/// Shop portraits and field spirits use the same material, including mirrored opponents.
+fn portrait(
+    shaders: &mut Assets<Shader>,
+    entry: &arena_core::constellation::roster::Entry,
+    side: usize,
+) -> (Option<u16>, Vec4) {
+    let tint = entry.tint();
+    let hero = ensure_tinted_hero_shader(shaders, entry.hero, Some(tint));
+    let [r, g, b] = visual_linear(tint);
+    (hero, Vec4::new(r, g, b, if side == 0 { 1. } else { -1. }))
+}
+
 fn setup_battle_scene(
     session: Res<Session>,
     mut commands: Commands,
@@ -225,13 +241,7 @@ fn setup_battle_scene(
         .copied()
         .chain((!session.f.crowd).then_some(shop::DIGGER))
     {
-        let hero_idx = ensure_tinted_hero_shader(
-            &mut shaders,
-            info.hero_name,
-            Some(theme::house_rgb(info.ability())),
-        );
-        let [r, g, b] = visual_linear(theme::house_rgb(info.ability()));
-        let facing = if info.slot.0 == 0 { 1.0 } else { -1.0 };
+        let (hero_idx, tint_and_facing) = portrait(&mut shaders, info.entry(), info.slot.0);
         let ring = battle::unit_ring_linear(info.slot);
         commands.spawn((
             BattleSpirit {
@@ -242,7 +252,7 @@ fn setup_battle_scene(
             Mesh2d(quad.clone()),
             MeshMaterial2d(spirit_materials.add(Spirit {
                 hero: hero_idx,
-                tint_and_facing: Vec4::new(r, g, b, facing),
+                tint_and_facing,
                 focus: Vec4::new(0.0, 1.0, -1.0, 0.0),
                 strike: Vec4::new(0.0, 0.0, 0.0, 1.0),
                 frame_color: Vec4::new(ring[0], ring[1], ring[2], 1.0),
@@ -298,7 +308,7 @@ fn sync_battle_spirits(
                     mat.hero = ensure_tinted_hero_shader(
                         &mut shaders,
                         unit.hero_name,
-                        Some(theme::house_rgb(shop::info(unit.source_id).ability())),
+                        Some(shop::info(unit.source_id).entry().tint()),
                     );
                 }
                 mat.focus = Vec4::new(
@@ -362,7 +372,7 @@ fn sync_battle_spirits(
                 mat.hero = ensure_tinted_hero_shader(
                     &mut shaders,
                     unit.hero_name,
-                    Some(theme::house_rgb(session.f.unit(unit.source_id).ability())),
+                    Some(session.f.unit(unit.source_id).entry().tint()),
                 );
             }
             let dim = moment.unit_dim_alpha(unit.source_id);
@@ -524,6 +534,8 @@ fn draw(
             s.credits_open = false;
         } else if s.read_open {
             s.read_open = false;
+        } else if s.scale_inspect {
+            s.scale_inspect = false;
         } else if s.battle_inspect.is_some() {
             battle::close_inspect(s);
         } else if s.drag.is_some() {
@@ -603,8 +615,8 @@ fn draw(
             "playing": s.playing,
             "battle_time": (s.battle_time * 1000.0).round() / 1000.0,
             "battle_view": battle_view,
-            "card_key": s.card_key,
-            "card_rules": s.card_rules,
+            "card_key": s.inspection.key,
+            "card_rules": s.inspection.rules,
             "card": s.battle_inspect_rect.map(|r| [r.left(), r.top(), r.right(), r.bottom()]),
             "numbers": probe.numbers,
             "orbs": probe.orbs,
@@ -636,3 +648,6 @@ pub fn roster_fight(input: &str) -> String {
         .unwrap_or_else(|error| serde_json::json!({"error":error}))
         .to_string()
 }
+
+#[cfg(test)]
+mod renderer_tests;

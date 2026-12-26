@@ -17,7 +17,7 @@ pub fn trigger_sentence(key: &str) -> &'static str {
     match key {
         "wound" => "When another ally loses HP",
         "strike" => "After surviving a strike",
-        "hurt" => "When this unit loses HP",
+        "hurt" => "When this unit loses HP and survives",
         "falls" => "When another ally dies",
         "death" => "When this unit dies",
         "arrive" => "When an enemy is summoned",
@@ -26,7 +26,7 @@ pub fn trigger_sentence(key: &str) -> &'static str {
         "move" => "When this unit changes slots",
         "shatter" => "When another ally loses its last Shield point",
         "blood" => "When an enemy loses HP outside a strike",
-        "recovery" => "When another ally regains HP",
+        "recovery" => "When Heal restores HP to another ally",
         _ => rules::display_name(key),
     }
 }
@@ -90,7 +90,11 @@ fn describe_lines(g: &Graph, reading: Reading, groups: &[Vec<usize>]) -> Vec<Rea
 fn card_groups(g: &Graph) -> Vec<Vec<usize>> {
     let mut groups = vec![vec![0]];
     for parent in &g.nodes {
-        let mut previous = None;
+        // A player can place two responses to the same event on either
+        // side of an unrelated branch. Preserve the first occurrence of
+        // each moment and the placement order within it.
+        let mut moments = Vec::new();
+        let start = groups.len();
         for (i, node) in g.nodes.iter().enumerate() {
             let Some((id, dir)) = node.parent else {
                 continue;
@@ -99,11 +103,12 @@ fn card_groups(g: &Graph) -> Vec<Vec<usize>> {
                 continue;
             }
             let event = &rules::port_spec(&parent.key, dir).unwrap().moment;
-            if previous != Some(event) {
+            let index = moments.iter().position(|m| m == &event).unwrap_or_else(|| {
+                moments.push(event);
                 groups.push(Vec::new());
-                previous = Some(event);
-            }
-            groups.last_mut().unwrap().push(i);
+                moments.len() - 1
+            });
+            groups[start + index].push(i);
         }
     }
     groups

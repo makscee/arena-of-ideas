@@ -192,7 +192,7 @@ fn panels(s: &Session, index: usize, field: &Field, area: Rect, side: usize) -> 
         let mut order: Vec<_> = (0..placed.len()).collect();
         order.sort_by(|&a, &b| placed[a].anchor.x.total_cmp(&placed[b].anchor.x));
         let width: f32 = placed.iter().map(|p| p.area.width()).sum();
-        compact = action.casts.len() >= 4 || width > area.width();
+        compact = action.casts.len() >= 4;
         if width > area.width() {
             // Reserve enough columns for nodes that open on the next beat.
             // Only tighten the pitch of new trees, never move an open one.
@@ -327,10 +327,9 @@ pub(super) fn paint_exchange(
     for p in placed {
         let cast = action.casts.iter().find(|c| c.actor == p.actor).unwrap();
         let mut g = cast.graph(&s.f, &s.battle, m.beat_index);
+        let coords = graph::compute_coords(&g);
         if compact {
-            let root = g.nodes[0].id;
-            g.nodes
-                .retain(|n| n.id == root || cast.nodes.contains(&n.id));
+            graph::retain_firing(&mut g, &cast.nodes);
         }
         let mut spec = GraphSpec::full(&g);
         spec.active = &cast.nodes;
@@ -346,6 +345,12 @@ pub(super) fn paint_exchange(
         layout.radius = p.radius;
         layout.origin = p.origin;
         layout.min_grid = Vec2::ZERO;
+        // A firing grandchild keeps its cell even when its parent is hidden.
+        layout.centers = g
+            .nodes
+            .iter()
+            .map(|n| (n.id, p.origin + coords[&n.id] * p.step))
+            .collect();
         let start = probe.node_circles.len();
         let painted =
             graph::paint_graph_with_layout(ui, probe, &mut s.assets, p.area, &spec, layout);

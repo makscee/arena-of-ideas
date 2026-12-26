@@ -161,7 +161,7 @@ pub fn icon(
     style: NodeStyle,
 ) -> bool {
     if is_trigger_key(k) {
-        let c = fade(t::tree_white(), style.alpha);
+        let c = fade(theme::key_color(k), style.alpha);
         let width = if style.filled {
             t::tree_stroke()
         } else {
@@ -589,7 +589,12 @@ pub fn paint(
                 "wound" => ["WHEN", "another ally", "loses HP"],
                 "hurt" => ["WHEN", "this unit", "loses HP"],
                 "shatter" => ["WHEN", "ally Shield", "breaks"],
-                "recovery" => ["WHEN", "another ally", "regains HP"],
+                "recovery" => ["WHEN", "Heal restores", "ally HP"],
+                "death" => ["WHEN", "this unit", "dies"],
+                "slain" => ["WHEN", "an enemy", "dies"],
+                "arrive" => ["WHEN", "an enemy", "is summoned"],
+                "join" => ["WHEN", "another ally", "is summoned"],
+                "blood" => ["WHEN", "enemy wounded", "outside strike"],
                 "falls" => ["WHEN", "another ally", "dies"],
                 "strike" => ["AFTER", "this unit", "strikes"],
                 "move" => ["WHEN", "this unit", "changes slots"],
