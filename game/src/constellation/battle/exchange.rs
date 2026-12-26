@@ -57,13 +57,28 @@ pub(super) fn paint_badges(
                     (amount, theme::key_color(key), dark)
                 }
             };
-            let pair = badges.len() > 1;
-            let base = radius * if pair { 0.39 } else { 0.52 } * cfg.number_scale;
+            // A doubled hit keeps its number full size in the centre. The
+            // multiplier sits on the rim, away from the stat orbs.
+            let doubled = badges.iter().any(|(_, b)| matches!(b, Badge::Double(_)));
+            let pair = badges.len() > 1 && !doubled;
+            let on_rim = matches!(badge, Badge::Double(_));
+            let share = match (pair, on_rim) {
+                (true, _) => 0.39,
+                (_, true) => 0.36,
+                _ => 0.52,
+            };
+            let base = radius * share * cfg.number_scale;
             let mut p = center
-                + vec2(
-                    (i as f32 - (badges.len() - 1) as f32 * 0.5) * base * 2.48,
-                    if pair { -0.1 * radius } else { 0. },
-                );
+                + if on_rim {
+                    vec2(0.86, -0.76) * radius * cfg.number_scale
+                } else if pair {
+                    vec2(
+                        (i as f32 - (badges.len() - 1) as f32 * 0.5) * base * 2.48,
+                        -0.1 * radius,
+                    )
+                } else {
+                    Vec2::ZERO
+                };
             let mut r = base * pop;
             let fade_end = (action.land + cfg.punch + cfg.badge_hold + cfg.drop_time + cfg.fade)
                 .min(action.end);

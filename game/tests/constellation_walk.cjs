@@ -625,10 +625,18 @@ async function runPauseWaveProof(origin) {
       assert.deepEqual(row.numbers.map(n => n[1]), labels[i], 'badges for landing ' + i);
       for (const [id, label, x, y, radius] of row.numbers) {
         const [, ux, uy] = row.units.find(c => c[0] === 'unit-' + id);
-        assert.ok(Math.hypot(x - ux, y - uy) <= (i === 5 ? radius * 1.4 : 1) && radius >= 10,
-          label + ' should land on the bearer');
+        const off = Math.hypot(x - ux, y - uy);
+        if (label === '×2') {
+          // The multiplier sits on the upper-right rim beside a full-size number.
+          assert.ok(x > ux && y < uy && off <= row.numbers[0][4] * 2.4 && radius >= 10,
+            '×2 should sit on the bearer’s rim');
+        } else {
+          assert.ok(off <= 1 && radius >= 10, label + ' should land on the bearer');
+        }
       }
     }
+    const size = i => samples.find(({ time }) => time >= samples[0].landings[i] + 0.2).numbers[0][4];
+    assert.ok(size(5) >= size(0) * 0.95, 'the doubled hit keeps a full-size number');
     assert.ok(events.some(e => e.cue === 'death_single'), 'the game played Redirector’s death cue');
     assert.ok(events.length >= 5 && events.every(e => e.channels === 2 && e.peak > 0),
       'game audio, ' + JSON.stringify(events));

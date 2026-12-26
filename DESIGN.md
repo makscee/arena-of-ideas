@@ -1498,7 +1498,7 @@ Ally Hurt lights white, then Shield pink and Thorns orange. On the second
 strike, Morbid’s Shield absorbs 2. A broken ring distinguishes the block
 from a gain. Heal and Expose light together, then Missile fires. The
 green +1 marks HP restored by the teal Heal ability. Redirector shows
-−6 beside the Expose ×2 badge before dissolving.
+−6 at full size, with Expose ×2 on its rim, before dissolving.
 
 ### Constellation combat · 2026-12-25
 
