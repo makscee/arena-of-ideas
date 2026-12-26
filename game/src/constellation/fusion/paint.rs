@@ -31,37 +31,6 @@ fn animated(s: &Session, key: &str, to: Pos2, now: f64) -> Pos2 {
     }
     to
 }
-fn steps(d: &Draft) -> Vec<Vec<usize>> {
-    let nodes = d.placed_unchecked();
-    let mut groups = vec![vec![0]];
-    let mut i = 0;
-    while i < groups.len() {
-        for parent in groups[i].clone() {
-            let mut events = BTreeMap::new();
-            for n in &nodes {
-                if let Some((p, dir)) = n.parent
-                    && p == parent
-                {
-                    let k = &nodes[p].key;
-                    let moment = if p == 0 {
-                        ""
-                    } else {
-                        captions::words(k, dir).0
-                    };
-                    let rank = match moment {
-                        "" | "at once" => 0,
-                        "on hit" | "on block" => 1,
-                        _ => 2,
-                    };
-                    events.entry(rank).or_insert_with(Vec::new).push(n.index);
-                }
-            }
-            groups.extend(events.into_values());
-        }
-        i += 1;
-    }
-    groups
-}
 fn focus_path(nodes: &[PlacedNode], k: &str) -> Vec<String> {
     let Some(mut n) = nodes.iter().find(|n| n.key == k) else {
         return vec![];
@@ -164,7 +133,7 @@ impl Board {
             ..Default::default()
         };
         if let Some((time, looping)) = s.editor.playback {
-            let groups = steps(shown);
+            let groups = crate::read::waves(g);
             let elapsed = ((now - time) / t::tree_replay() as f64) as f32;
             let index = (elapsed + 1. - t::tree_replay_first()).floor() as usize;
             if elapsed > groups.len() as f32 + 1.6 {
@@ -427,7 +396,10 @@ impl Board {
                             + t::tree_gap() * 2.,
                         t::tree_reason_height(),
                     );
-                    let rect = page.board.shrink2(size * 0.5);
+                    let rect = Rect::from_center_size(
+                        page.board.center(),
+                        (page.board.size() - size).max(Vec2::ZERO),
+                    );
                     let low = drag.is_touch && dest.y > grid.at(0, 0).y;
                     let center = [
                         if low {

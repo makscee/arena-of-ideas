@@ -33,6 +33,12 @@ impl Action {
         actor
     }
 
+    fn track_consumption(&mut self, st: &Status) {
+        if !self.live.iter().chain(&self.spent).any(|s| s.id == st.id) {
+            self.spent.push(st.clone());
+        }
+    }
+
     fn result(&mut self, id: SourceId, delta: i16) {
         if let Some((_, Badge::Hp(total))) = self
             .badges
@@ -113,7 +119,7 @@ pub(super) fn recorded_rounds(f: &Fixture) -> (Teams, Vec<Round>, Vec<Action>) {
                         .push((target, Badge::Block(st.root, cost.absorbed)));
                 } else {
                     action.badges.push((target, Badge::Double(st.root)));
-                    action.spent.push(st.clone());
+                    action.track_consumption(st);
                 }
             }
             for &id in &detail.granted {
@@ -255,6 +261,26 @@ pub(super) fn recorded_rounds(f: &Fixture) -> (Teams, Vec<Round>, Vec<Action>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_partial_spend_keeps_its_live_application() {
+        let f = Fixture::load();
+        let exposed = f.beats()[4]
+            .statuses
+            .iter()
+            .find(|s| f.node(s.root).key == "expose")
+            .unwrap();
+        let mut action = Action::default();
+        let mut remaining = exposed.clone();
+        remaining.charges -= 1;
+        action.live.push(remaining);
+        action.track_consumption(exposed);
+        assert!(action.spent.is_empty());
+        action.live.clear();
+        action.track_consumption(exposed);
+        action.track_consumption(exposed);
+        assert_eq!(action.spent.len(), 1);
+    }
 
     #[test]
     fn simultaneous_flights_and_landings_match_the_report() {

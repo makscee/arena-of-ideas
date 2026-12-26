@@ -41,12 +41,16 @@ p{position:absolute;top:44%;width:100%;text-align:center;font:16px system-ui}
         active = e.pointerId;
       }
       if (e.pointerId !== active) return;
+      // Captured pointers keep sending events outside the canvas.
+      if (e.clientX < 0 || e.clientY < 0 ||
+          e.clientX >= innerWidth || e.clientY >= innerHeight) return cancel();
       pointers.push([phase.slice(7), e.clientX, e.clientY, e.pointerType === 'touch']);
       if (phase === 'pointerup') active = null;
     }, true);
   }
   window.addEventListener('pointercancel', cancel, true);
   window.addEventListener('blur', cancel);
+  window.addEventListener('resize', cancel);
   document.documentElement.addEventListener('pointerleave', cancel);
   window.addEventListener('contextmenu', e => { cancel(); e.preventDefault(); });
   globalThis.arenaReviewPointers = () => JSON.stringify(pointers.splice(0));

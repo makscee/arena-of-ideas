@@ -36,15 +36,25 @@ pub struct Scene {
     pub moments: Vec<(String, Rect)>,
     pub shafts: Vec<(String, Rect)>,
     pub icons: Vec<(String, Rect)>,
+    label_gap: f32,
+    painted_edges: usize,
 }
 impl Scene {
     pub fn obstacles(&self) -> impl Iterator<Item = (&str, Rect)> {
         self.icons
             .iter()
-            .chain(&self.moments)
             .chain(&self.shafts)
             .map(|(k, r)| (k.as_str(), *r))
-            .chain(self.labels.iter().map(|(k, r)| (k.as_str(), *r)))
+            .chain(
+                self.moments
+                    .iter()
+                    .map(|(k, r)| (k.as_str(), r.expand2(vec2(self.label_gap, 0.)))),
+            )
+            .chain(
+                self.labels
+                    .iter()
+                    .map(|(k, r)| (k.as_str(), r.expand2(vec2(self.label_gap, 0.)))),
+            )
     }
     fn place(&self, area: Rect, size: Vec2, choices: &[Pos2]) -> Rect {
         self.place_near(area, size, choices, None)
@@ -149,7 +159,7 @@ pub fn icon(
     at: Pos2,
     r: f32,
     style: NodeStyle,
-) {
+) -> bool {
     if is_trigger_key(k) {
         let c = fade(t::tree_white(), style.alpha);
         let width = if style.filled {
@@ -179,8 +189,9 @@ pub fn icon(
         diamond(r, c, Stroke::NONE);
         theme::paint_icon(ui, assets, at, r, k, false, fade(t::bg(), style.alpha));
         p.record_circle(k, at, r / t::tree_diamond());
+        style.filled
     } else {
-        paint_node(ui, p, assets, k, at, r, style);
+        let (_, filled) = paint_node(ui, p, assets, k, at, r, style);
         if !style.filled {
             ui.painter().circle_stroke(
                 at,
@@ -188,6 +199,7 @@ pub fn icon(
                 Stroke::new(t::tree_stroke(), fade(style.color, style.alpha)),
             );
         }
+        filled
     }
 }
 fn measure(ui: &Ui, text: &str, size: f32) -> Vec2 {
@@ -237,6 +249,9 @@ impl Edge<'_> {
             col,
             Stroke::NONE,
         ));
+        if !self.dashed {
+            scene.painted_edges += 1;
+        }
         scene
             .shafts
             .push((self.key.into(), Rect::from_two_pos(a, b).expand(w)));
@@ -347,6 +362,12 @@ pub fn paint(
         moments: vec![],
         shafts: vec![],
         icons: vec![],
+        painted_edges: 0,
+        label_gap: if grid.bare && !view.interactive {
+            t::tree_step() + t::thin()
+        } else {
+            0.
+        },
     };
     let radius = |k: &str| {
         if is_trigger_key(k) {
@@ -389,7 +410,9 @@ pub fn paint(
         } else {
             t::touch_size() * 0.5
         };
-        let extent = if view.focus == Some(k) || spec.armed.contains(&n.id) {
+        let extent = if view.interactive && grid.bare && is_trigger_key(k) {
+            r + t::card_inset() + t::mark_width()
+        } else if view.focus == Some(k) || spec.armed.contains(&n.id) {
             r + t::tree_ring()
         } else {
             r + t::thin()
@@ -528,6 +551,7 @@ pub fn paint(
             scene.moments.push((o.parent_key.clone(), text));
         }
     }
+    let mut filled_nodes = vec![];
     for n in g.nodes.iter().rev() {
         let k = &n.key;
         let at = scene.at[k];
@@ -550,7 +574,9 @@ pub fn paint(
             },
             global_alpha: a,
         };
-        icon(ui, p, assets, k, at, radius(k), style);
+        if icon(ui, p, assets, k, at, radius(k), style) {
+            filled_nodes.push(n.id.0);
+        }
         if view.focus == Some(k) && !is_trigger_key(k) {
             ring(ui, at, grid.radius, ink(k));
         }
@@ -566,6 +592,7 @@ pub fn paint(
                 "recovery" => ["WHEN", "another ally", "regains HP"],
                 "falls" => ["WHEN", "another ally", "dies"],
                 "strike" => ["AFTER", "this unit", "strikes"],
+                "move" => ["WHEN", "this unit", "changes slots"],
                 _ => ["WHEN", rules::display_name(k), ""],
             };
             let size = t::tree_when()[grid.size];
@@ -754,6 +781,7 @@ pub fn paint(
     }
     let b = scene.nodes;
     scene.bounds = scene.obstacles().fold(b, |all, (_, r)| all.union(r));
+    filled_nodes.reverse();
     let active = g
         .nodes
         .iter()
@@ -762,13 +790,36 @@ pub fn paint(
         .collect::<Vec<_>>();
     p.graphs.push(GraphMetric {
         nodes: g.nodes.len(),
-        painted_edges: g.nodes.len() - 1,
-        filled_nodes: active.clone(),
+        painted_edges: scene.painted_edges,
+        filled_nodes,
         active_nodes: active,
         circle_d: grid.radius * 2.,
         bounds: [b.left(), b.top(), b.right(), b.bottom()],
     });
     scene
+}
+
+#[test]
+fn drawn_edges_and_fills_match_the_graph() {
+    use bevy_egui::egui::{CentralPanel, Context, Frame, RawInput};
+    let mut s = crate::Session::new("scale", "");
+    let ctx = Context::default();
+    let _ = ctx.run(RawInput::default(), theme::ensure_fonts);
+    let g = &s.f.build;
+    let active = [g.nodes[1].id, g.nodes[2].id];
+    let mut spec = GraphSpec::full(g);
+    spec.active = &active;
+    let _ = ctx.run(RawInput::default(), |ctx| {
+        CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+            let mut probe = Probe::default();
+            let rect = Rect::from_min_size(Pos2::ZERO, vec2(390., 360.));
+            probe.push_panel(rect);
+            super::paint_graph(ui, &mut probe, &mut s.assets, rect, &spec);
+            let metric = &probe.graphs[0];
+            assert_eq!(metric.painted_edges, g.nodes.len() - 1);
+            assert_eq!(metric.filled_nodes, metric.active_nodes);
+        });
+    });
 }
 
 #[test]

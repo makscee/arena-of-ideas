@@ -32,7 +32,6 @@ pub struct UnitSlotInfo {
     pub source_id: SourceId,
     pub slot: Slot,
     pub hero_name: &'static str,
-    pub label: &'static str,
 }
 
 impl UnitSlotInfo {
@@ -49,19 +48,16 @@ pub const BATTLE_UNITS: [UnitSlotInfo; 3] = [
         source_id: SourceId(2),
         slot: Slot(0, 0),
         hero_name: "Morbid",
-        label: "Front ally",
     },
     UnitSlotInfo {
         source_id: SourceId(1),
         slot: Slot(0, 1),
         hero_name: "Protector",
-        label: "Support",
     },
     UnitSlotInfo {
         source_id: SourceId(3),
         slot: Slot(1, 0),
         hero_name: "Redirector",
-        label: "Attacker",
     },
 ];
 
@@ -86,7 +82,6 @@ pub struct BattleMoment {
     /// The blocking status. It fires without its trigger, so its arrow stays quiet.
     pub blocking: Vec<NodeId>,
     pub armed: Vec<NodeId>,
-    pub spent: Vec<NodeId>,
     /// Units involved in the currently firing wave. Empty at rest -> all units at full brightness.
     pub active_units: Vec<SourceId>,
     pub fired: Vec<NodeId>,
@@ -125,6 +120,7 @@ enum Badge {
 
 #[derive(Default)]
 struct Action {
+    cast: f32,
     launch: f32,
     land: f32,
     end: f32,
@@ -218,6 +214,10 @@ impl BattleEngine {
                     (phase(BeatKind::WaveFlight { wave }).start, hit.end)
                 }
                 _ => unreachable!(),
+            };
+            action.cast = match hit.kind {
+                BeatKind::WaveImpact { wave } => phase(BeatKind::WaveCast { wave }).start,
+                _ => action.launch,
             };
             assert_eq!(action.shift, hit.kind == BeatKind::StepUp);
             assert_eq!(action.strike, hit.kind == BeatKind::StrikeContact);
@@ -326,8 +326,8 @@ impl BattleEngine {
     pub fn moment_at(&self, t: f32) -> BattleMoment {
         let t = t.clamp(0.0, self.total_duration);
 
-        let launched = self.actions.partition_point(|a| a.launch <= t);
-        let beat_index = launched.saturating_sub(1);
+        let started = self.actions.partition_point(|a| a.cast <= t);
+        let beat_index = started.saturating_sub(1);
         let action = &self.actions[beat_index];
         let mut hp: Vec<_> = self
             .units
@@ -350,12 +350,12 @@ impl BattleEngine {
         let mut active = Vec::new();
         let mut active_units = Vec::new();
         let mut blocking = Vec::new();
-        if launched > 0
+        if started > 0
             && !action.shift
             && (t < action.end
                 || self
                     .actions
-                    .get(launched)
+                    .get(started)
                     .is_some_and(|a| !a.strike && !a.shift))
         {
             active.clone_from(&action.active);
@@ -375,7 +375,6 @@ impl BattleEngine {
                 armed.push(st.root);
             }
         }
-        let spent: Vec<NodeId> = spent_statuses.iter().map(|st| st.root).collect();
 
         BattleMoment {
             time: t,
@@ -387,7 +386,6 @@ impl BattleEngine {
             active,
             blocking,
             armed,
-            spent,
             active_units,
             fired,
         }
@@ -422,10 +420,32 @@ pub fn unit_ring_linear(_slot: Slot) -> [f32; 3] {
     rarity_linear(0)
 }
 
+fn short_stage(height: f32) -> bool {
+    height < tokens::phone_inspect_height() + tokens::touch_size() * 2.
+}
+
+// Equal widths can round the left and right limits in opposite directions.
+fn lane_center(x: f32, l: f32, r: f32, width: f32) -> f32 {
+    let room = ((r - l - width) * 0.5).max(0.);
+    let mid = (l + r) * 0.5;
+    x.clamp(mid - room, mid + room)
+}
+
 impl BattleEngine {
     pub fn field(&self, stage: BevyVec2) -> Field {
+        let ordinary = Field::new(stage, &Lineup(self.lineup));
+        if ordinary.stacked {
+            return ordinary;
+        }
         if self.lineup[0] <= 2 {
-            return Field::new(stage, &Lineup(self.lineup));
+            if short_stage(stage.y) {
+                return Field::row(
+                    stage * BevyVec2::new(0.5, 0.56),
+                    ordinary.radius.min(stage.y * 0.105),
+                    self.lineup,
+                );
+            }
+            return ordinary;
         }
         // Keep both teams on one baseline so every actor has open space above.
         use arena::field_layout::{MARGIN, PITCH};
@@ -442,7 +462,7 @@ impl BattleEngine {
 fn status_fragment_graph(full: &Graph, st: &Status, spent: bool) -> Graph {
     let mut graph = rules::fragment_graph(full, st.root, if spent { &[] } else { &st.remaining });
     graph.owner = st.bearer;
-    graph.nodes[0].amount = st.charges;
+    graph.nodes[0].amount = if spent { 0 } else { st.charges };
     graph
 }
 
@@ -484,13 +504,14 @@ pub fn probe_snapshot(s: &Session) -> serde_json::Value {
         "pending":s.battle.pending_statuses(m.time).first().map(|id|id.0),
         "pending_ids":s.battle.pending_statuses(m.time),
         "casts": s.battle.actions[m.beat_index].casts.iter().filter(|_|!m.active.is_empty()).map(|c| (c.actor,c.source,&c.nodes)).collect::<Vec<_>>(),
+        "cast_starts":s.battle.actions.iter().map(|a|a.cast).collect::<Vec<_>>(),
         "launches":s.battle.actions.iter().map(|a|a.launch).collect::<Vec<_>>(),
         "focus":s.battle.actions.iter().map(|a|a.focus).collect::<Vec<_>>(),
         "status_ids": m.statuses.iter().map(|st| [st.id.0, st.bearer.0, st.root.0, u32::from(st.charges)]).collect::<Vec<_>>(),
         "spent_status_ids": m.spent_statuses.iter().map(|st| [st.id.0, st.bearer.0, st.root.0]).collect::<Vec<_>>(),
         "active": m.active.iter().map(|n| n.0).collect::<Vec<_>>(),
         "armed": m.armed.iter().map(|n| n.0).collect::<Vec<_>>(),
-        "spent": m.spent.iter().map(|n| n.0).collect::<Vec<_>>(),
+        "spent": m.spent_statuses.iter().map(|st| st.root.0).collect::<Vec<_>>(),
         "active_units": m.active_units.iter().map(|u| u.0).collect::<Vec<_>>(),
         "strip_nodes": strip_nodes,
         "inspect_open": s.battle_inspect.is_some(),
@@ -566,11 +587,17 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
 
     let wide = screen.width() >= tokens::wide_layout();
 
-    let header_bottom = paint_battle_header(ui, s, probe, screen, wide);
+    let steps_below = field.stacked && !wide;
+    let header_bottom = paint_battle_header(ui, s, probe, screen, wide, steps_below);
     if s.run.screen != super::model::Screen::Battle {
         return;
     }
-    let seek_top = paint_battle_seekbar(ui, s, probe, screen);
+    let seek_top = paint_battle_seekbar(ui, s, probe, screen)
+        - if steps_below {
+            tokens::battle_btn_h_phone() + tokens::hud_gap()
+        } else {
+            0.
+        };
     // A seek or step must change the graph, stats, and shader sample on this frame.
     let moment = s.battle.moment_at(s.battle_time);
     s.run.beat = moment.beat_index;
@@ -623,6 +650,17 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         if sample.stat_alpha > tokens::badge_cutoff() {
             let badge_alpha =
                 sample.stat_alpha * sample.alpha.clamp(tokens::min_badge_alpha(), 1.0) * dim;
+            if field.stacked {
+                // In the small rings the shader rim can run underneath the
+                // digits, particularly while contact stretches the sprite.
+                for point in pose.badge_centers() {
+                    ui.painter().circle_filled(
+                        pos2(point.x, point.y),
+                        pose.radius * BADGE_RADIUS * 0.83,
+                        theme::with_alpha(unit_visual::BG_ORB, sample.stat_alpha * sample.alpha),
+                    );
+                }
+            }
             unit_visual::paint_battle_stats(ui.painter(), pose, &sample, badge_alpha);
             for p in pose.badge_centers() {
                 probe.orbs.push((
@@ -648,16 +686,16 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
 
     // Compute non-overlapping Voronoi horizontal lanes for the moving slots so under-unit graphs
     // and status rows NEVER collide with neighbors or leave the screen at 320..1280.
-    unit_resting_x.sort_by(|a, b| a.1.total_cmp(&b.1));
+    unit_resting_x.sort_by(|a, b| a.2.total_cmp(&b.2).then(a.1.total_cmp(&b.1)));
     let mut lane_for_unit: Vec<(SourceId, f32, f32, f32, f32, f32)> = Vec::new();
     for i in 0..unit_resting_x.len() {
         let (sid, cx, orb_bot, alpha) = unit_resting_x[i];
-        let left = if i == 0 {
+        let left = if i == 0 || unit_resting_x[i - 1].2 != orb_bot {
             screen.left() + tokens::lane_margin()
         } else {
             (unit_resting_x[i - 1].1 + cx) * 0.5 + tokens::lane_gap()
         };
-        let right = if i + 1 == unit_resting_x.len() {
+        let right = if i + 1 == unit_resting_x.len() || unit_resting_x[i + 1].2 != orb_bot {
             screen.right() - tokens::lane_margin()
         } else {
             (cx + unit_resting_x[i + 1].1) * 0.5 - tokens::lane_gap()
@@ -677,7 +715,10 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
     for &(sid, center, r) in &unit_hit_rects {
         let mut hit_r =
             Rect::from_center_size(center, Vec2::splat((r * 2.0).max(tokens::touch_size())));
-        for &(_, other, _) in &unit_hit_rects {
+        for &(_, other, other_r) in &unit_hit_rects {
+            if (other.y - center.y).abs() > r + other_r {
+                continue;
+            }
             let mid = (center.x + other.x) * 0.5;
             if other.x < center.x {
                 hit_r.min.x = hit_r.min.x.max(mid);
@@ -721,24 +762,53 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         }
         let lane_w = lane_r - lane_l;
         let mut cursor_y = orb_bot + top_gap;
-        if s.f.crowd {
+        if s.f.crowd && !field.stacked {
             cursor_y = cursor_y.max(field.center.y + tokens::touch_size() * 0.5 + top_gap);
         }
 
         // 4a. Every unit that owns an ability shows its own tiny nodes under its resting slot.
         {
-            let owned_graph = s.f.graph(sid);
+            let full = s.f.graph(sid);
             let mut r_eff = unit_node_r;
-            while graph::tiny_natural_size(owned_graph, r_eff).x > lane_w && r_eff > 1.0 {
-                r_eff -= 0.25;
+            let fits = |graph: &Graph, r| {
+                let size = graph::tiny_natural_size(graph, r);
+                let limit = if field.stacked && orb_bot < field.center.y {
+                    field.center.y - field.radius * 3.
+                } else {
+                    seek_top - tokens::lane_margin()
+                };
+                size.x <= lane_w && cursor_y + size.y <= limit
+            };
+            while !fits(full, r_eff) && r_eff > tokens::min_resting_radius() {
+                r_eff = (r_eff - 0.25).max(tokens::min_resting_radius());
             }
+            // Keep a tappable trigger when the full tree would be illegible.
+            let mut short;
+            let owned_graph = if fits(full, r_eff) {
+                full
+            } else {
+                short = full.clone();
+                short.nodes.truncate(2);
+                if !fits(&short, r_eff) {
+                    short.nodes.truncate(1);
+                }
+                &short
+            };
             let sz = graph::tiny_natural_size(owned_graph, r_eff);
-            let gx = cx.clamp(
-                lane_l + sz.x.min(lane_w) * 0.5,
-                lane_r - sz.x.min(lane_w) * 0.5,
-            );
+            let gx = lane_center(cx, lane_l, lane_r, sz.x);
             let area = Rect::from_min_size(pos2(gx - sz.x * 0.5, cursor_y), sz);
-            if area.bottom() <= seek_top - tokens::lane_margin() {
+            // In the two-row formation the front units pass through the
+            // resting diagrams on their way to and from contact.
+            let occluded = field.stacked
+                && unit_hit_rects.iter().any(|(_, center, r)| {
+                    let passing = (center.y - field.center.y).abs() < 4.5 * field.radius;
+                    area.distance_to_pos(*center) < r * if passing { 2.45 } else { 1.25 }
+                });
+            if occluded {
+                cursor_y = area.bottom()
+                    + tokens::resting_status_row_pad_y()
+                    + tokens::resting_status_row_gap();
+            } else if fits(owned_graph, r_eff) {
                 let box_r = area.expand2(vec2(
                     tokens::resting_status_row_pad_x(),
                     tokens::resting_status_row_pad_y(),
@@ -776,7 +846,6 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                 spec.active = &moment.active;
                 spec.quiet_edges = &moment.blocking;
                 spec.armed = &moment.armed;
-                spec.spent = &moment.spent;
                 spec.dim_inactive = !moment.active.is_empty();
                 graph::paint_graph(ui, probe, &mut s.assets, area, &spec);
 
@@ -836,17 +905,27 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
             let mut destination = Pos2::ZERO;
             let row = StatusRow {
                 compact,
+                tight: compact && field.stacked,
                 destination: pending.contains(&st.id).then_some(&mut destination),
                 frag: &frag,
                 label: &label,
                 control_id: &control_id,
-                unit_cx: cx,
+                unit_cx: if field.stacked
+                    && lane_r == screen.right() - tokens::lane_margin()
+                    && orb_bot < field.center.y
+                {
+                    lane_r - tokens::touch_size() * 0.5
+                } else {
+                    cx
+                },
                 lane: Rect::from_min_max(
                     pos2(lane_l, cursor_y),
                     pos2(lane_r, seek_top - tokens::lane_margin()),
                 ),
                 node_r: if compact {
-                    status_node_r.min(lane_w * 0.24)
+                    status_node_r
+                        .min(lane_w * 0.24)
+                        .max(tokens::min_resting_radius())
                 } else {
                     status_node_r
                 },
@@ -874,8 +953,12 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
 
     exchange::paint_badges(ui, s, probe, &unit_hit_rects, &destinations);
     // The ordinary impact rings use a minimum accent radius even on phones.
-    let bottom = field.center.y
-        - field.radius.max(tokens::exchange_min_clearance()) * tokens::chain_clearance();
+    let bottom = if short_stage(screen.height()) {
+        field.center.y - field.radius * 1.4
+    } else {
+        field.center.y
+            - field.radius.max(tokens::exchange_min_clearance()) * tokens::chain_clearance()
+    };
     let height = if s.f.crowd {
         bottom - header_bottom
     } else if screen.height() < tokens::exchange_tall_screen() {
@@ -889,7 +972,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
     );
     if let Some((actor, key, pin)) = paint_exchange(ui, probe, s, &moment, area, &field) {
         let target = InspectTarget::Cast(actor);
-        if pin || wide {
+        if pin || (wide && !s.battle_inspect_pinned) {
             open_inspect(s, target, pin);
             s.card_key = Some(key);
             if !pin {
@@ -905,7 +988,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         } else {
             open_inspect(s, target, true);
         }
-    } else if wide && (!s.battle_inspect_pinned || hovered_any_target.is_some()) {
+    } else if wide && !s.battle_inspect_pinned {
         if let Some(target) = hovered_any_target {
             open_inspect(s, target, false);
         } else if s.battle_inspect.is_some() {
@@ -964,6 +1047,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
 
 struct StatusRow<'a> {
     compact: bool,
+    tight: bool,
     destination: Option<&'a mut Pos2>,
     frag: &'a Graph,
     label: &'a str,
@@ -986,6 +1070,7 @@ fn paint_resting_status_row(
 ) -> Option<(Rect, bool, bool)> {
     let StatusRow {
         compact,
+        tight,
         destination,
         frag,
         label,
@@ -1024,11 +1109,12 @@ fn paint_resting_status_row(
     // on very narrow lanes (e.g. multi-branch status at 320px), stack name cleanly directly under the tiny graph.
     let stacked = inline_w > lane_w;
     let (row_w, row_h, graph_r, text_pos, text_align, r_draw) = if !stacked {
-        let h = (nat.y.max(text_sz.y) + pad_y * 2.0).max(tokens::touch_size());
+        let h =
+            (nat.y.max(text_sz.y) + pad_y * 2.0).max(if tight { 0. } else { tokens::touch_size() });
         if top_y + h > max_bottom {
             return None;
         }
-        let cx = unit_cx.clamp(lane_l + inline_w * 0.5, lane_r - inline_w * 0.5);
+        let cx = lane_center(unit_cx, lane_l, lane_r, inline_w);
         let left = cx - inline_w * 0.5;
         let gr = Rect::from_min_size(pos2(left + pad_x, top_y + (h - nat.y) * 0.5), nat);
         let tp = pos2(
@@ -1045,7 +1131,7 @@ fn paint_resting_status_row(
         if top_y + h > max_bottom {
             return None;
         }
-        let cx = unit_cx.clamp(lane_l + w * 0.5, lane_r - w * 0.5);
+        let cx = lane_center(unit_cx, lane_l, lane_r, w);
         let gr = Rect::from_min_size(pos2(cx - g_sz.x * 0.5, top_y + pad_y), g_sz);
         let tp = pos2(
             cx,
@@ -1065,7 +1151,7 @@ fn paint_resting_status_row(
             false,
         ));
     }
-    let cx = unit_cx.clamp(lane_l + row_w * 0.5, lane_r - row_w * 0.5);
+    let cx = lane_center(unit_cx, lane_l, lane_r, row_w);
     let row_rect = Rect::from_min_size(pos2(cx - row_w * 0.5, top_y), vec2(row_w, row_h));
     let hit_rect = Rect::from_center_size(
         row_rect.center(),
@@ -1104,7 +1190,9 @@ fn paint_resting_status_row(
     spec.status_root = !is_spent;
     spec.active = if is_spent { &[] } else { &moment.active };
     spec.armed = if is_spent { &[] } else { &moment.armed };
-    spec.spent = &moment.spent;
+    if is_spent {
+        spec.spent = std::slice::from_ref(&frag.nodes[0].id);
+    }
     spec.fired_muted = &fired_muted;
     spec.dim_inactive = !moment.active.is_empty();
     graph::paint_graph(ui, probe, assets, graph_r, &spec);
@@ -1139,6 +1227,7 @@ fn paint_battle_header(
     probe: &mut Probe,
     screen: Rect,
     wide: bool,
+    steps_below: bool,
 ) -> f32 {
     let pad = tokens::battle_top_pad();
     let gap = tokens::hud_gap();
@@ -1155,7 +1244,8 @@ fn paint_battle_header(
         x -= gap;
         r
     };
-    let play_width = if screen.width() < tokens::tiny_layout() {
+    let single_row = wide || (short_stage(screen.height()) && screen.width() >= 560.);
+    let play_width = if screen.width() < tokens::tiny_layout() || (single_row && !wide) {
         tokens::wide_play_width()
     } else {
         tokens::playback_width()
@@ -1240,9 +1330,15 @@ fn paint_battle_header(
     ) {
         restart(s);
     }
-    let step_y = if wide { y } else { y + h + gap };
+    let step_y = if steps_below {
+        screen.bottom() - tokens::battle_seek_margin() - tokens::bar_height() - h - gap
+    } else if single_row {
+        y
+    } else {
+        y + h + gap
+    };
     let prev = Rect::from_min_size(pos2(reset.left(), step_y), vec2(tokens::step_width(), h));
-    let prev = if wide {
+    let prev = if single_row {
         prev.translate(vec2(reset.width() + gap, 0.0))
     } else {
         prev
@@ -1273,7 +1369,14 @@ fn paint_battle_header(
     if !s.f.crowd && s.battle_time >= s.battle.actions.last().unwrap().land {
         let shop = Rect::from_min_size(
             pos2(next.right() + gap, step_y),
-            vec2(tokens::next_width(), h),
+            vec2(
+                if single_row {
+                    tokens::next_width().min(x - next.right() - gap)
+                } else {
+                    tokens::next_width()
+                },
+                h,
+            ),
         );
         if hud_button(
             ui,
@@ -1290,7 +1393,11 @@ fn paint_battle_header(
             s.run.advance(&s.f);
         }
     }
-    next.bottom()
+    if steps_below {
+        reset.bottom()
+    } else {
+        next.bottom()
+    }
 }
 
 fn paint_battle_seekbar(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect) -> f32 {
@@ -1428,7 +1535,11 @@ fn paint_inspect_overlay(
         })
     };
     let gap = tokens::hud_gap();
-    let rect = if wide && s.f.crowd {
+    let rect = if short_stage(screen.height()) {
+        // Keep the close button and footer fixed. The graph and rules
+        // scroll independently between them, even after a rotation.
+        screen.shrink(gap)
+    } else if wide && s.f.crowd {
         let w = tokens::inspect_card_width_desktop();
         let x = if info.slot.0 == 0 {
             screen.right() - gap - w
@@ -1448,10 +1559,9 @@ fn paint_inspect_overlay(
         Rect::from_min_max(
             pos2(
                 half,
-                (strip_bottom + half).clamp(
-                    header + gap,
-                    screen.bottom() - tokens::phone_inspect_height(),
-                ),
+                (strip_bottom + half)
+                    .max(header + gap)
+                    .min(screen.bottom() - tokens::phone_inspect_height()),
             ),
             screen.max - Vec2::splat(half),
         )
@@ -1552,6 +1662,28 @@ mod tests {
     }
 
     #[test]
+    fn wave_cast_changes_the_beat_before_flight() {
+        for crowd in [false, true] {
+            let engine = BattleEngine::compile(&Fixture::scenario(crowd));
+            for (i, action) in engine
+                .actions
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| !a.strike && !a.shift)
+            {
+                assert!(action.cast < action.launch);
+                let m = engine.moment_at(action.cast);
+                assert_eq!(m.beat_index, i);
+                assert_eq!(m.active, action.active);
+                for c in &action.casts {
+                    assert_eq!(m.unit_dim_alpha(c.actor), 1.);
+                }
+                assert_eq!(engine.moment_at(action.cast - 0.001).beat_index, i - 1);
+            }
+        }
+    }
+
+    #[test]
     fn cards_and_resting_graphs_fit_at_each_checkpoint() {
         use bevy_egui::egui::{CentralPanel, Context, Frame, RawInput};
         for (w, h) in [
@@ -1611,6 +1743,21 @@ mod tests {
                                 show_battle(ui, &mut s, &mut probe, screen);
                             });
                         });
+                        let expected = match case {
+                            Some(InspectTarget::SpentStatus(_)) => 1,
+                            Some(_) => 0,
+                            None => m.spent_statuses.len(),
+                        };
+                        assert_eq!(
+                            probe.slashes.len(),
+                            expected,
+                            "spent slashes {w} {scenario} {beat} {case:?}"
+                        );
+                        assert!(
+                            m.spent_statuses
+                                .iter()
+                                .all(|st| !m.statuses.iter().any(|live| live.id == st.id))
+                        );
                         if let Some(card) = s.battle_inspect_rect {
                             assert!(screen.contains_rect(card), "{w} {case:?}: {card:?}");
                             for (_, x, y, r) in strip.iter().filter(|_| !s.f.crowd) {
@@ -1642,7 +1789,15 @@ mod tests {
                                 let n = s.f.node(id);
                                 if n.parent.is_some() {
                                     let name = crate::card::name(&n.key, n.amount);
-                                    assert!(probe.text_rects.iter().any(|(label,_,y,..)|label==&name && *y<h*0.5),"missing {name} {w} beat {beat} {:?}",probe.exchange);
+                                    assert!(
+                                        probe
+                                            .text_rects
+                                            .iter()
+                                            .any(|(label, _, y, ..)| label == &name
+                                                && *y < h - tokens::bar_height()),
+                                        "missing {name} {w} beat {beat} {:?}",
+                                        probe.exchange
+                                    );
                                 }
                             }
                             assert_eq!(
@@ -1652,7 +1807,9 @@ mod tests {
                                     .filter(|u| s.battle.sample_unit(u.slot, s.battle_time).visible)
                                     .count()
                                     + m.statuses.len()
-                                    + m.spent_statuses.len()
+                                    + m.spent_statuses.len(),
+                                "{w} {scenario} {beat} {:?}",
+                                probe.controls
                             );
                         }
                         for (label, x, y, x1, y1, l, t, r, b) in &probe.text_rects {

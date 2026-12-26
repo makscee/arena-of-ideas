@@ -247,7 +247,14 @@ impl Board {
             Target::Shelf => s.selected_node = None,
         }
     }
-    fn input(&self, ui: &mut Ui, s: &mut Session, p: &mut Probe, events: Vec<Pointer>, now: f64) {
+    fn input(
+        &mut self,
+        ui: &mut Ui,
+        s: &mut Session,
+        p: &mut Probe,
+        events: Vec<Pointer>,
+        now: f64,
+    ) {
         let mut activated = None;
         let enter = ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space));
         for (target, r) in &self.targets {
@@ -275,6 +282,9 @@ impl Board {
             self.tap(s, &Target::Shelf, now, true);
             return;
         }
+        self.pointers(s, events, now);
+    }
+    fn pointers(&mut self, s: &mut Session, events: Vec<Pointer>, now: f64) {
         for (phase, x, y, touch) in events {
             let pos = pos2(x, y);
             match phase.as_str() {
@@ -313,7 +323,7 @@ impl Board {
                         let drag = s.drag.take().unwrap();
                         if drag.active {
                             if at_home(&drag) {
-                                return;
+                                continue;
                             }
                             let key = &drag.key;
                             let dest = self.snap(s, key, tip(&drag)).unwrap_or(Target::Shelf);
@@ -327,7 +337,10 @@ impl Board {
                         {
                             self.tap(s, target, now, false);
                         }
-                        return;
+                        // A second gesture may already be queued for this frame.
+                        if *s.run.current_draft() != self.d {
+                            *self = Self::new(s, self.page.screen.shrink(t::page_pad()));
+                        }
                     }
                 }
                 _ => s.drag = None,

@@ -104,8 +104,9 @@ pub(super) fn paint_badges(
             }
             if let Badge::Gain(_, _, id) = badge
                 && !s.reduced_motion
+                // No room for this row? Keep the grant on the unit.
+                && let Some(destination) = destinations.get(id)
             {
-                let destination = destinations[id];
                 let t = (1. - (action.deposit(cfg) - now) / cfg.drop_time).max(0.);
                 // Paired grants peel off on opposite sides, then turn into
                 // their own rows. Narrow channels between stat orbs admit a

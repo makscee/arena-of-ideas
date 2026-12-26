@@ -109,6 +109,7 @@ pub struct GraphLayout {
     pub node_bounds: Rect,
     /// Number of connections painted (always `nodes.len().saturating_sub(1)`).
     pub painted_edges: usize,
+    pub arrowheads: Vec<Rect>,
 }
 
 impl GraphLayout {
@@ -357,6 +358,7 @@ pub fn layout_graph(area: Rect, spec: &GraphSpec<'_>) -> GraphLayout {
         visual_bounds: Rect::NOTHING,
         node_bounds: Rect::NOTHING,
         painted_edges: 0,
+        arrowheads: vec![],
     }
 }
 
@@ -497,6 +499,9 @@ pub fn paint_graph_with_layout(
             b - u * head_len + perp * head_w,
             b - u * head_len - perp * head_w,
         ];
+        if !spec.compact {
+            layout.arrowheads.push(Rect::from_points(&tri));
+        }
         painter.add(Shape::convex_polygon(tri, edge_col, Stroke::NONE));
         painted_edges += 1;
     }
@@ -548,8 +553,8 @@ pub fn paint_graph_with_layout(
             alpha,
             global_alpha: g_alpha,
         };
-        let outer_extent = paint_node(ui, probe, assets, &n.key, p, radius, style);
-        if style.filled {
+        let (outer_extent, painted_fill) = paint_node(ui, probe, assets, &n.key, p, radius, style);
+        if painted_fill {
             filled_nodes.push(n.id.0);
         }
         let nr = Rect::from_center_size(p, Vec2::splat(outer_extent * 2.0));
@@ -610,7 +615,7 @@ pub fn paint_node(
     p: Pos2,
     radius: f32,
     style: NodeStyle,
-) -> f32 {
+) -> (f32, bool) {
     let NodeStyle {
         compact,
         filled,
@@ -638,10 +643,13 @@ pub fn paint_node(
         }
     }
 
-    let fill_col = if filled {
-        c
+    let (fill_col, painted_fill) = if filled {
+        (c, true)
     } else {
-        theme::with_alpha(idle, alpha.max(t::idle_fill_alpha() * g_alpha))
+        (
+            theme::with_alpha(idle, alpha.max(t::idle_fill_alpha() * g_alpha)),
+            false,
+        )
     };
     let stroke_w = t::node_stroke(compact, filled, radius);
     let outer_extent = if is_trigger {
@@ -690,6 +698,8 @@ pub fn paint_node(
 
     // Spent status root: diagonal slash through the root (readable with Colour off).
     if is_spent {
+        #[cfg(test)]
+        probe.slashes.push(p);
         let s = radius * t::slash_extent();
         let slash_w = if compact {
             t::compact_slash_width()
@@ -710,7 +720,7 @@ pub fn paint_node(
         );
     }
 
-    outer_extent
+    (outer_extent, painted_fill)
 }
 
 pub fn paint_diamond(ui: &Ui, center: Pos2, half: f32, fill: Color32, stroke: Stroke) {

@@ -114,7 +114,11 @@ function checkGeometry(snap, context) {
     for (let j = i + 1; j < texts.length; j++) {
       const [bText, bx0, by0, bx1, by1] = texts[j];
       const overlap =
-        ax0 < bx1 - 0.5 && bx0 < ax1 - 0.5 && ay0 < by1 - 0.5 && by0 < ay1 - 0.5;
+        ax0 < bx1 && bx0 < ax1 && ay0 < by1 && by0 < ay1;
+      if (snap.state.screen === 'Scale' && snap.state.scale_wide &&
+          ay0 < by1 && by0 < ay1 && ax0 !== bx0) {
+        assert.ok(Math.max(bx0 - ax1, ax0 - bx1) >= 4, `Tight labels in ${context}: ${aText} / ${bText}`);
+      }
       assert.ok(
         !overlap,
         `Text rects overlap in ${context}: "${aText}" [${ax0.toFixed(1)},${ay0.toFixed(1)},${ax1.toFixed(1)},${ay1.toFixed(1)}] vs "${bText}" [${bx0.toFixed(1)},${by0.toFixed(1)},${bx1.toFixed(1)},${by1.toFixed(1)}]`,
@@ -160,9 +164,11 @@ function checkGeometry(snap, context) {
   for (const [key, x, y, r] of circles) {
     assert.ok(x - r >= 0 && x + r <= vw && y - r >= 0 && y + r <= vh, `${key} clipped in ${context}`);
     if (snap.battle_view.inspect_open) assert.ok(r * 2 >= 15, `Small ${key} in ${context}`);
-    else if (y < vh / 2) assert.ok(r * 2 >= 24, `Small chain node ${key} in ${context}`);
+    else assert.ok(r * 2 >= 8, `Small resting node ${key} in ${context}`);
   }
   if (snap.battle_view.inspect_open) return;
+  for (const [key,,,r] of snap.exchange) assert.ok(r * 2 >= 24, `Small chain node ${key} in ${context}`);
+  for (const g of resting) assert.ok(g.circle_d >= 8, `Small diagram in ${context}`);
   const bv = snap.battle_view;
   const crowd = snap.replay.id === 17702;
   assert.equal(snap.graphs.length, bv.casts.length, 'One graph per actor in ' + context);
@@ -980,6 +986,11 @@ async function exerciseEditor(page, h, phone, device) {
     checkPorts(over);
     assert.deepEqual(draft(over),draft(before),'preview never mutates the draft');
     if (kind) await h.shot(kind === 'snapped' ? kind+'-'+id : kind);
+    if (cancel === 'leave') {
+      await move([-10, aim[1]]);
+      await move(aim);
+      await h.waitState(() => !window.arenaReview.editor.drag, null, 'left viewport');
+    }
     if (cancel === 'escape') await h.pressKey('Escape','cancel drag');
     if (cancel === 'pointer' && !phone) {
       await page.evaluate(() => document.querySelector('canvas').dispatchEvent(new PointerEvent('pointercancel',{bubbles:true})));
@@ -1079,6 +1090,23 @@ async function exerciseEditor(page, h, phone, device) {
       await drag('item-expose',[12,14],'miss');
       await drag('node-thorn','slot-shield-R',null,'escape');
       await drag('node-shield',[12,14],null,'pointer');
+      if (!phone) {
+        await drag('node-thorn','node-heal',null,'leave');
+        const before = await h.state();
+        // Queue both clicks synchronously, before the next animation frame.
+        await page.evaluate(([clientX, clientY]) => {
+          const canvas = document.querySelector('canvas');
+          for (const type of ['pointerdown','pointerup','pointerdown','pointerup']) {
+            canvas.dispatchEvent(new PointerEvent(type, {
+              bubbles: true, isPrimary: true, pointerId: 1, pointerType: 'mouse', clientX, clientY,
+            }));
+          }
+        }, await h.at('node-thorn'));
+        await h.waitPlaced(['shield','heal'], 'two clicks in one frame shelve Thorns');
+        assert.equal((await h.state()).undo, before.undo + 1);
+        await h.press('undo');
+        assert.deepEqual((await h.state()).state, before.state);
+      }
       await drag('node-shield','slot-wound-L','move-branch');
     }
   }
@@ -1471,11 +1499,11 @@ async function walk(origin, cfg) {
     const readRows = (await h.state()).text_rects;
     const readText = readRows.map((r) => r[0]).join(' ').replace(/\s+/g, ' ');
     const indent = prefix => readRows.find(([line]) => line.startsWith(prefix))[1];
-    assert.ok(indent('at once ↑ Missile') > indent('→ Expose'), 'Missile belongs under Expose');
+    assert.ok(indent('Expose at once ↑ Missile') > indent('→ Expose'), 'Missile belongs under Expose');
     for (const rule of [
       '→ Shield 3 to that ally',
       '↓ Heal 1 to that ally',
-      'at once ↑ Missile 3 to attacker',
+      'Expose at once ↑ Missile 3 to attacker',
       'Doubles the next 3 hits.',
       'Deals 3 back on HP loss.',
       'Blocks the next 3 damage.',
@@ -1609,6 +1637,17 @@ async function walk(origin, cfg) {
     assert.equal(unitInsp.card_key,'shield');
     await h.check('battle-block-unit-inspect');
     await h.shot('block-unit-inspect');
+    if (!phone) {
+      for (const pos of ['unit-2','status-1'].map(id => block.controls.find(c => c[0] === id).slice(1))
+        .concat([block.exchange.find(c => c[0] === 'heal').slice(1,3)])) {
+        await page.mouse.move(...pos);
+        await h.waitNextAppFrame((await h.state()).app_frames, 'hover while pinned');
+        const pinned = await h.state();
+        assert.ok(pinned.battle_view.inspect_pinned);
+        assert.equal(pinned.card_key, 'shield');
+        assert.ok(pinned.text_rects.some(([text]) => text === 'Protector'));
+      }
+    }
     if (phone) await h.press('inspect-shot');
     else await page.mouse.move(...await h.at('inspect-shot'));
     await h.waitState(() => window.arenaReview?.card_key === 'shot', null, 'Missile selected');
@@ -1686,6 +1725,13 @@ async function walk(origin, cfg) {
     await h.press('spent-3');
     await h.waitState(() => window.arenaReview?.battle_view?.inspect_open === true, null, 'spent-3 inspect open');
     await h.check('battle-impact-spent-inspect');
+    for (const rules of [false, true]) {
+      if (rules) await h.press('card-rules');
+      const text = (await h.state()).text_rects.map(row => row[0]).join(' ');
+      assert.match(text, /on Redirector/);
+      assert.match(text, /Doubled the hit/);
+      assert.doesNotMatch(text, /Expose 3|Doubles the next/);
+    }
     await h.press('close-inspect');
     await h.waitState(() => window.arenaReview?.battle_view?.inspect_open === false, null, 'spent-3 inspect closed');
     await h.press('next-beat');
@@ -1770,6 +1816,76 @@ async function walk(origin, cfg) {
   }
 }
 
+// Separate real-time soak so a normal walk stays short. Rotate the same
+// canvas with the pointer down and with each kind of inspection pinned.
+async function landscape(origin, width, height) {
+  const size = {width, height};
+  const browser = await chromium.launch({ args: windowArgs(size) });
+  const page = await browser.newPage({ viewport: null, hasTouch: true });
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const h = await createHelpers(page, origin, 'rotate-' + width, true);
+  async function resize(width, height) {
+    await page.setViewportSize({width, height});
+    await h.waitState(([w,h]) => {
+      const v = window.arenaReview.viewport;
+      return v[0] === w && v[1] === h;
+    }, [width, height], 'resize');
+    await h.waitNextAppFrame((await h.state()).app_frames, 'after resize');
+  }
+  try {
+    for (const [scene, target] of [['crowd','unit-1'], ['block','unit-1'], ['block','cast'], ['fusion','drag']]) {
+      await h.open(scene, scene === 'fusion' ? 'Fusion' : 'Battle');
+      const before = await h.state();
+      if (target === 'drag') {
+        await page.mouse.move(...await h.at('item-shield'));
+        await page.mouse.down();
+        await page.mouse.move(160,280,{ steps: 6 });
+        await h.waitState(() => window.arenaReview.editor.drag, null, 'held at rotation');
+      } else if (target === 'cast') {
+        await page.touchscreen.tap(...before.exchange.find(c => c[0] === 'heal').slice(1,3));
+        await h.waitState(() => window.arenaReview.battle_view.inspect_pinned, null, 'inspect cast');
+      } else await h.press(target);
+      for (const [w,hgt] of [[568,320], [width,height]]) {
+        await resize(w,hgt);
+        const after = await h.state();
+        if (target === 'drag') {
+          assert.equal(after.editor.drag, false);
+          assert.deepEqual(after.state, before.state);
+          assert.equal(after.undo, before.undo);
+        } else {
+          assert.ok(after.battle_view.inspect_pinned);
+          const [l,t,r,b] = after.card;
+          assert.ok(l >= 0 && t >= 0 && r <= w && b <= hgt);
+        }
+        await h.shot(scene + '-' + target + '-' + w);
+      }
+      if (target === 'drag') {
+        await page.mouse.up();
+        await h.waitNextAppFrame((await h.state()).app_frames, 'release after resize');
+        assert.deepEqual((await h.state()).state, before.state);
+        assert.equal((await h.state()).undo, before.undo);
+      }
+    }
+    await resize(height, width);
+    for (const scene of ['wound','crowd']) {
+      await h.open(scene, 'Battle');
+      await h.press('replay');
+      await h.waitState(() => window.arenaReview.playing, null, 'real-time replay');
+      await h.waitState(() => {
+        const s = window.arenaReview;
+        return !s.playing && s.battle_time >= s.battle_view.total - 0.005;
+      }, null, 'end of ' + scene, 45000);
+      await h.waitNextAppFrame((await h.state()).app_frames, 'after playback');
+      await h.shot(scene + '-end');
+    }
+    console.log(height + 'x' + width + ' rotations and both real-time replays OK');
+  } finally {
+    await browser.close();
+    assert.deepEqual(errors, []);
+  }
+}
+
 async function main() {
   const server = http.createServer((req, res) => {
     if (!/^\/(shop|fusion|wound|shield|grant|absorb|block|impact|crowd|scale)\.html$/.test(req.url))
@@ -1780,6 +1896,10 @@ async function main() {
   try {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const origin = 'http://127.0.0.1:' + server.address().port;
+    if (process.argv[4] === '--landscape') {
+      await Promise.all([landscape(origin, 320, 568), landscape(origin, 390, 720)]);
+      return;
+    }
     const viewports = [
       { device: 'desktop', size: { width: 960, height: 600 }, phone: false, fullSuite: true },
       { device: 'phone', size: { width: 390, height: 720 }, phone: true, fullSuite: true },

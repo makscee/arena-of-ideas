@@ -35,7 +35,7 @@ struct Panel {
     anchor: Pos2,
 }
 
-fn panels(s: &Session, index: usize, field: &Field, area: Rect) -> (Vec<Panel>, bool) {
+fn panels(s: &Session, index: usize, field: &Field, area: Rect, side: usize) -> (Vec<Panel>, bool) {
     let actions = &s.battle.actions;
     let start = actions[..=index].iter().rposition(|a| a.strike).unwrap();
     let cfg = &s.battle.settings;
@@ -59,6 +59,27 @@ fn panels(s: &Session, index: usize, field: &Field, area: Rect) -> (Vec<Panel>, 
                 }
             }
         }
+        if field.stacked {
+            casts.retain(|c| s.f.unit(c.actor).slot.0 == side);
+            // A new actor may join the same row while its neighbours
+            // continue. Reserve its slot before those neighbours settle.
+            if let Some(next) = actions.get(i + 1)
+                && !next.strike
+                && !next.shift
+                && casts
+                    .iter()
+                    .any(|c| next.casts.iter().any(|n| n.actor == c.actor))
+            {
+                for n in &next.casts {
+                    if s.f.unit(n.actor).slot.0 == side
+                        && n.application.is_none()
+                        && !casts.iter().any(|c| c.actor == n.actor)
+                    {
+                        casts.push(n);
+                    }
+                }
+            }
+        }
         let fixed = placed.len();
         casts.sort_by_key(|c| {
             (
@@ -72,7 +93,7 @@ fn panels(s: &Session, index: usize, field: &Field, area: Rect) -> (Vec<Panel>, 
                 continue;
             }
             let mut graph = cast.graph(&s.f, &s.battle, i);
-            let mut medium = simultaneous > 1;
+            let mut medium = simultaneous > 1 || field.stacked;
             for (j, a) in actions.iter().enumerate().skip(i + 1) {
                 if a.strike {
                     break;
@@ -105,19 +126,37 @@ fn panels(s: &Session, index: usize, field: &Field, area: Rect) -> (Vec<Panel>, 
                 cfg.graph_radius
                     .min((area.height() / 10.).max(tokens::exchange_min_radius()))
             };
+            let radius = if field.stacked {
+                radius.min(
+                    ((area.height() - tokens::crowd_gap() * span.y) / (span.y + 1.) * 0.5)
+                        .max(graph::min_circle_px() * 0.5),
+                )
+            } else {
+                radius
+            };
             let side = if medium {
                 radius + tokens::crowd_gap()
             } else {
                 tokens::exchange_right_pad()
             };
+            // Spend vertical space on the nodes first, then on captions.
+            let min_pitch = radius * 2. + tokens::crowd_gap();
+            let spare = (area.height() - radius * 2. - span.y * min_pitch).max(0.);
+            let bottom = radius
+                + tokens::exchange_name_pad().min(if field.stacked {
+                    (spare - tokens::exchange_name_pad()).max(0.)
+                } else {
+                    spare * 0.5
+                });
             let top = radius
-                + if medium {
+                + (spare - (bottom - radius)).min(if medium {
                     tokens::exchange_name_pad()
                 } else {
                     tokens::exchange_caption_pad()
-                };
-            let bottom = radius + tokens::exchange_name_pad();
-            let pitch = if medium {
+                });
+            let pitch = if field.stacked && simultaneous <= 2 {
+                tokens::crowd_pitch() * 1.5
+            } else if medium {
                 tokens::crowd_pitch()
             } else {
                 cfg.graph_pitch
@@ -130,7 +169,8 @@ fn panels(s: &Session, index: usize, field: &Field, area: Rect) -> (Vec<Panel>, 
             };
             let step = vec2(
                 pitch.min((area.width() - side * 2.) / span.x.max(1.)),
-                rise.min((area.height() - top - bottom) / span.y.max(1.)),
+                rise.min((area.height() - top - bottom) / span.y.max(1.))
+                    .max(min_pitch),
             );
             let size = span * step + vec2(side * 2., top + bottom);
             let rect = Rect::from_min_size(pos2(0., area.bottom() - size.y), size);
@@ -172,8 +212,10 @@ fn panels(s: &Session, index: usize, field: &Field, area: Rect) -> (Vec<Panel>, 
             }
         }
         let total: f32 = placed.iter().map(|p| p.area.width()).sum();
-        let gap = ((area.width() - total) / (placed.len().saturating_sub(1).max(1) as f32))
-            .clamp(0., tokens::exchange_label_gap() * 2. - tokens::crowd_gap());
+        let gap = ((area.width() - total) / (placed.len().saturating_sub(1).max(1) as f32)).clamp(
+            0.,
+            (tokens::exchange_label_gap() * 2. - tokens::crowd_gap()).max(0.),
+        );
         let mut right = area.right();
         for &j in order.iter().rev() {
             let p = &mut placed[j];
@@ -193,7 +235,7 @@ fn panels(s: &Session, index: usize, field: &Field, area: Rect) -> (Vec<Panel>, 
                 // Leave air between neighbouring trigger diamonds when even
                 // the compact row has used up the horizontal gutters.
                 if compact && gap < tokens::crowd_gap() && rank % 2 == 1 {
-                    let rise = (p.step.y * 0.75).min(p.area.top() - area.top());
+                    let rise = (p.step.y * 0.75).min((p.area.top() - area.top()).max(0.));
                     p.area = p.area.translate(vec2(0., -rise));
                     p.origin.y -= rise;
                 }
@@ -232,7 +274,7 @@ impl Stem {
 fn handoff(s: &Session, m: &BattleMoment, actor: SourceId) -> f32 {
     let actions = &s.battle.actions;
     let a = &actions[m.beat_index];
-    if s.reduced_motion || a.strike || a.land <= a.launch || m.time >= a.land {
+    if s.reduced_motion || a.strike || a.land <= a.launch || m.time < a.launch || m.time >= a.land {
         return 0.;
     }
     let previous = &actions[m.beat_index - 1].casts;
@@ -261,12 +303,20 @@ pub(super) fn paint_exchange(
     if m.active.is_empty() {
         return None;
     }
-    let (panels, compact) = panels(
-        s,
-        m.beat_index,
-        field,
-        area.shrink2(vec2(tokens::lane_margin(), 0.)),
-    );
+    let row_area = |side: usize| {
+        let mut row = area;
+        if field.stacked {
+            row.max.y = field.fronts[side].y - field.radius * 1.7;
+            if side == 1 {
+                row.min.y = field.center.y + tokens::lane_margin();
+            }
+        }
+        row.shrink2(vec2(tokens::lane_margin(), 0.))
+    };
+    let (mut placed, compact) = panels(s, m.beat_index, field, row_area(0), 0);
+    if field.stacked {
+        placed.extend(panels(s, m.beat_index, field, row_area(1), 1).0);
+    }
     let action = &s.battle.actions[m.beat_index];
     let cfg = &s.battle.settings;
     let mut response = None;
@@ -274,7 +324,7 @@ pub(super) fn paint_exchange(
     let mut titles = Vec::new();
     let mut words = Vec::new();
     let mut stems = Vec::new();
-    for p in panels {
+    for p in placed {
         let cast = action.casts.iter().find(|c| c.actor == p.actor).unwrap();
         let mut g = cast.graph(&s.f, &s.battle, m.beat_index);
         if compact {
@@ -297,7 +347,11 @@ pub(super) fn paint_exchange(
         layout.origin = p.origin;
         layout.min_grid = Vec2::ZERO;
         let start = probe.node_circles.len();
-        graph::paint_graph_with_layout(ui, probe, &mut s.assets, p.area, &spec, layout);
+        let painted =
+            graph::paint_graph_with_layout(ui, probe, &mut s.assets, p.area, &spec, layout);
+        #[cfg(test)]
+        probe.cast_heads.extend(&painted.arrowheads);
+        obstacles.extend(painted.arrowheads.iter().map(|r| r.expand(tokens::thin())));
         let circles = &probe.node_circles[start..];
         probe.exchange.extend_from_slice(circles);
         let bottom = circles.iter().map(|(_, _, y, r)| y + r).fold(0., f32::max);
@@ -384,11 +438,13 @@ pub(super) fn paint_exchange(
             .layout_no_wrap(text.into(), font.clone(), color)
             .size()
             .ceil();
+        let room = row_area(s.f.unit(actor).slot.0).shrink2(size * 0.5);
+        if !room.is_positive() {
+            return;
+        }
         for &offset in offsets {
             let center = at + offset * (size * 0.5 + Vec2::splat(tokens::caption_pair_gap()));
-            let center = area
-                .shrink2(size * 0.5 + vec2(tokens::lane_margin(), 0.))
-                .clamp(center);
+            let center = room.clamp(center);
             let rect = Rect::from_center_size(center, size);
             if !obstacles.iter().any(|r| r.intersects(rect))
                 && !stems.iter().any(|stem| {
@@ -430,7 +486,7 @@ pub(super) fn paint_exchange(
         label(
             actor,
             mid,
-            &[v, -v],
+            &[v, -v, v * 1.5, v * -1.5],
             word,
             theme::font_regular(tokens::exchange_small_font()),
             color,
@@ -464,6 +520,8 @@ mod tests {
     #[test]
     fn stems_clear_other_trees_and_continuing_nodes_stay_put() {
         for (w, h) in [
+            (568., 320.),
+            (720., 390.),
             (320., 568.),
             (375., 667.),
             (390., 720.),
@@ -496,6 +554,25 @@ mod tests {
                         s.battle.actions[beat].casts.len(),
                         "{at}"
                     );
+                    for (_, label) in &probe.cast_labels {
+                        assert!(
+                            probe.cast_heads.iter().all(|head| !head.intersects(*label)),
+                            "{at} caption crosses arrowhead"
+                        );
+                    }
+                    for (i, (k, x, y, r)) in probe.exchange.iter().enumerate() {
+                        assert!(screen.contains(pos2(*x, *y)), "{at} {k} offscreen");
+                        for (other, xx, yy, rr) in &probe.exchange[..i] {
+                            assert!((x - xx).hypot(y - yy) >= r + rr, "{at} {k} covers {other}");
+                        }
+                        for (id, l, t, bottom_x, b) in &probe.control_rects {
+                            let rect = Rect::from_min_max(pos2(*l, *t), pos2(*bottom_x, *b));
+                            assert!(
+                                rect.distance_to_pos(pos2(*x, *y)) >= *r,
+                                "{at} {k} covers {id}"
+                            );
+                        }
+                    }
                     let mut positions = BTreeMap::new();
                     let mut nodes = probe.exchange.iter();
                     for (&(actor, _, _), g) in probe.cast_stems.iter().zip(&probe.graphs) {

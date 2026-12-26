@@ -14,7 +14,6 @@ pub const DIGGER: UnitSlotInfo = UnitSlotInfo {
     source_id: SourceId(4),
     slot: Slot(0, 2),
     hero_name: "Digger",
-    label: "Donor",
 };
 pub fn info(id: SourceId) -> UnitSlotInfo {
     if id == DIGGER.source_id {

@@ -124,7 +124,15 @@ impl Grid {
                     t::tree_pitch()[size],
                 )
             } else if bare {
-                (t::tree_well(), t::tree_well(), t::tree_rise()[size])
+                // A five-column row needs a second line below the moment
+                // labels, even on the shortest Scale panel.
+                let extra =
+                    if cells.iter().any(|c| c[0] >= 3) && area.width() < t::tree_narrow() * 4. {
+                        t::tree_step() * 4.
+                    } else {
+                        0.
+                    };
+                (t::tree_well(), t::tree_well() + extra, t::tree_rise()[size])
             } else {
                 (
                     t::tree_above()[size],
@@ -315,9 +323,15 @@ impl Grid {
             at += (off * b - v * a) * (self.radius * 1.15).max(t::tree_spot());
         }
         let pad = Vec2::splat(t::touch_size() * 0.5);
-        Rect::from_center_size(self.area.shrink2(pad).clamp(at), pad * 2.)
+        Rect::from_center_size(self.slot_range().clamp(at), pad * 2.)
     }
 
+    fn slot_range(&self) -> Rect {
+        Rect::from_center_size(
+            self.area.center(),
+            (self.area.size() - Vec2::splat(t::touch_size())).max(Vec2::ZERO),
+        )
+    }
     pub fn slot(&self, o: &OpenSlot, slots: &[OpenSlot]) -> Rect {
         // Resolve tight corners against both the existing hit areas and
         // earlier ports, so two parents never own the same touch target.
@@ -329,7 +343,7 @@ impl Grid {
             .filter(|[x, y]| !slots.iter().any(|q| q.x == *x && q.y == *y))
             .map(|[x, y]| self.at(*x, *y))
             .collect::<Vec<_>>();
-        let range = self.area.shrink2(size * 0.5);
+        let range = self.slot_range();
         for q in slots {
             let goal = self.preferred(q, slots).center();
             let free = |at: Pos2| {

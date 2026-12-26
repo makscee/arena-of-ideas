@@ -11,7 +11,7 @@ pub fn words(key: &str, dir: Direction) -> (&'static str, &'static str) {
         "shatter" => "Shield breaks",
         "falls" => "ally dies",
         "recovery" => "ally heals",
-        "move" => "on move",
+        "move" => "this unit changes slots",
         "shield" | "expose" if dir == Direction::Up => "at once",
         "shield" => "on block",
         "expose" => "after hit",

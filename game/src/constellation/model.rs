@@ -131,11 +131,6 @@ impl Fixture {
                     source_id: id,
                     slot: arena_core::tier_one::Slot(side, index),
                     hero_name: hero,
-                    label: if crowd {
-                        hero
-                    } else {
-                        crate::battle::unit_info_for_source(id).unwrap().label
-                    },
                 });
             }
         }

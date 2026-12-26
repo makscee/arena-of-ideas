@@ -110,13 +110,21 @@ rejected swaps, swaps that shelve children, cancellation and impossible drafts.
 The native `seeded_editor_geometry` test checks 160 legal trees and a five-column
 chain at each of three sizes. Names stay closest to their own circles and each
 line of arrow text stays within 12 px of its shaft. Scale leaves
-a dashed well empty when its graph would require circles below 15 px. Each press is sent once, and
+a dashed well empty when its graph would require circles below 15 px. Resting
+diagrams under battle units can use circles down to 8 px in diameter. If a
+tree still cannot fit, its trigger opens the full diagram on tap or hover.
+Each press is sent once, and
 the walk waits for the review build's input and frame counters before it asserts
 the exact state. It fails on text that leaves its panel or meets other text, a
 circle or a control, on dropped graph connections, or on filled circles that do
 not match the visible wave. Add `--shots DIR` for PNGs and a phone WebM. For a 2× check
 use the browser's `--force-device-scale-factor`. Emulated density reports the
 wrong canvas size. The temporary server binds only to loopback and exits with the test.
+For the real-time rotation check, run the walk once to build the pages, then
+run `node game/tests/constellation_walk.cjs "${CARGO_TARGET_DIR:-target}/arena-review" DIR --landscape`.
+It replays both fights at 568×320 and 720×390 and rotates during inspection
+and while holding a Fusion piece.
+
 To add a roster case, register a tier/case in `scripts/arena-review` and handle its
 slug in the review entry. Unregistered combinations fail rather than opening a shop.
 

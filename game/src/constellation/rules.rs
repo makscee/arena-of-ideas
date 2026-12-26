@@ -245,11 +245,26 @@ pub fn effect_sentence(k: &str, n: u16) -> String {
         "expose" if n == 1 => "Doubles the next hit.".into(),
         "expose" => format!("Doubles the next {n} hits."),
         "shot" => format!("Deals {n} damage."),
+        "swap" if n == 1 => "Swaps the target with a neighbour if possible.".into(),
+        "swap" => format!("Moves the target up to {n} slots by swapping neighbours."),
+        "curse" => format!("Deals {n} damage on the target's next activation."),
+        "summon" => format!("Summons a Treant with 1 power and {n} HP."),
+        "plague" => format!("Deals {n} per turn and raises a Skeleton on death."),
+        "revive" => format!("Revives the target once with {n} HP."),
+        "bone" => format!("Sacrifices the target to fire a {n}-damage shard per HP."),
+        "feast" => format!("The next surviving ally to strike steals up to {n} HP."),
+        "betray" => format!("Forces a hit on each neighbour at {n}× power."),
+        "bomb" => format!("Deals {n} damage to neighbours on death."),
+        "silence" if n == 1 => "Prevents the next activation.".into(),
+        "silence" => format!("Prevents the next {n} activations."),
         "wound" => "When another ally loses HP. Fully blocked hits do not count.".into(),
         "hurt" => "When this unit loses HP.".into(),
         "falls" => "When another ally dies.".into(),
         "recovery" => "When another ally regains HP.".into(),
         "shatter" => "When another ally loses its last Shield point.".into(),
+        "strike" | "death" | "arrive" | "join" | "slain" | "move" | "blood" => {
+            format!("{}.", crate::read::trigger_sentence(k))
+        }
         _ => String::new(),
     }
 }
@@ -1010,4 +1025,13 @@ fn shield_spends_damage_and_thorns_waits_for_hp_loss() {
         ]
     );
     assert!(effects[5..8].contains(&("thorn", -3, 0)));
+}
+
+#[test]
+fn roster_has_effects_and_trigger_sentences() {
+    for entry in arena_core::constellation::roster::POOL {
+        for k in [entry.ability, entry.trigger] {
+            assert!(!effect_sentence(k, entry.strength).is_empty(), "{k}");
+        }
+    }
 }

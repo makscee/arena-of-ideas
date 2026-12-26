@@ -1,11 +1,8 @@
 //! Plain-text reading of any constellation graph or status fragment, generated
 //! with the same targets and moments as the tree, in breadth-first firing order.
-use super::{
-    captions, card,
-    rules::{self, DIRS},
-};
+use super::{captions, card, rules};
 use arena_core::constellation::{Direction, Graph, Node};
-use std::collections::VecDeque;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReadLine {
@@ -14,7 +11,7 @@ pub struct ReadLine {
     pub text: String,
 }
 
-fn trigger_sentence(key: &str) -> &'static str {
+pub fn trigger_sentence(key: &str) -> &'static str {
     match key {
         "wound" => "When another ally loses HP",
         "strike" => "After surviving a strike",
@@ -138,52 +135,92 @@ pub fn describe_graph(g: &Graph, status_root: bool) -> String {
         .join("\n")
 }
 
-fn visit_bfs(g: &Graph, root: &Node, first_depth: usize, lines: &mut Vec<ReadLine>) {
-    let mut queue = VecDeque::from([(root, captions::root_recipient(&root.key), first_depth)]);
-    while let Some((parent, who, depth)) = queue.pop_front() {
-        let mut children = Vec::new();
-        for dir in DIRS {
-            if let Some(child) = g.nodes.iter().find(|n| n.parent == Some((parent.id, dir))) {
-                let moment = if depth == 0 {
-                    ""
+/// A wave settles every parent before it schedules its children. Resolve
+/// immediate continuations before waiting for a later hit or block.
+pub fn waves(g: &Graph) -> Vec<Vec<usize>> {
+    let mut groups = vec![vec![0]];
+    let mut index = 0;
+    while index < groups.len() {
+        let mut next = BTreeMap::<_, Vec<usize>>::new();
+        for &parent in &groups[index] {
+            let node = &g.nodes[parent];
+            let mut children = g
+                .nodes
+                .iter()
+                .enumerate()
+                .filter_map(|(i, n)| {
+                    let (id, dir) = n.parent?;
+                    (id == node.id).then_some((dir, i))
+                })
+                .collect::<Vec<_>>();
+            children.sort_by_key(|(dir, _)| dir_wave_order(*dir));
+            for (dir, i) in children {
+                let moment = captions::words(&node.key, dir).0;
+                let rank = if rules::entry_spec(&node.key).is_some_and(|e| e.is_trigger) {
+                    0
                 } else {
-                    captions::words(&parent.key, dir).0
+                    moment_order(moment)
                 };
-                children.push((dir, moment, child));
+                next.entry(rank).or_default().push(i);
             }
         }
-        children.sort_by_key(|(dir, m, _)| (moment_order(m), dir_wave_order(*dir)));
+        groups.extend(next.into_values());
+        index += 1;
+    }
+    groups
+}
 
-        for group in children.chunk_by(|a, b| a.1 == b.1) {
-            let moment = group[0].1;
-            let together = group.len() > 1;
-            if together {
-                lines.push(ReadLine {
-                    depth,
-                    text: if moment.is_empty() {
-                        "together:".into()
-                    } else {
-                        format!("{moment} (together):")
-                    },
-                });
-            }
-            // The group heading occupies a level, including for all descendants.
-            let line_depth = depth + usize::from(together);
-            let prefix = if together || moment.is_empty() {
+fn visit_bfs(g: &Graph, root: &Node, first_depth: usize, lines: &mut Vec<ReadLine>) {
+    let mut parents = BTreeMap::from([(
+        root.id,
+        (root, captions::root_recipient(&root.key), first_depth),
+    )]);
+    for wave in waves(g).into_iter().skip(1) {
+        let together = wave.len() > 1;
+        let mut children = Vec::new();
+        for i in wave {
+            let child = &g.nodes[i];
+            let (id, dir) = child.parent.unwrap();
+            let (parent, who, depth) = parents[&id];
+            let moment = if depth == 0 {
+                ""
+            } else {
+                captions::words(&parent.key, dir).0
+            };
+            let condition = if moment.is_empty() {
                 String::new()
             } else {
-                format!("{moment} ")
+                format!("{} {moment}", rules::display_name(&parent.key))
             };
-            for &(dir, _, child) in group {
-                let target = captions::recipient(&parent.key, dir, who);
-                let arrow = rules::dir_arrow(dir);
-                let name = card::name(&child.key, child.amount);
-                lines.push(ReadLine {
-                    depth: line_depth,
-                    text: format!("{prefix}{arrow} {name} to {target}"),
-                });
-                queue.push_back((child, target, line_depth + 1));
-            }
+            let target = captions::recipient(&parent.key, dir, who);
+            children.push((condition, depth, dir, child, target));
+        }
+        let shared = children.iter().all(|c| c.0 == children[0].0);
+        if together {
+            let title = if shared && !children[0].0.is_empty() {
+                format!("{} (together):", children[0].0)
+            } else {
+                "together:".into()
+            };
+            lines.push(ReadLine {
+                depth: children[0].1,
+                text: title,
+            });
+        }
+        for (condition, depth, dir, child, target) in children {
+            let depth = depth + usize::from(together);
+            let prefix = if (shared && together) || condition.is_empty() {
+                String::new()
+            } else {
+                format!("{condition} ")
+            };
+            let arrow = rules::dir_arrow(dir);
+            let name = card::name(&child.key, child.amount);
+            lines.push(ReadLine {
+                depth,
+                text: format!("{prefix}{arrow} {name} to {target}"),
+            });
+            parents.insert(child.id, (child, target, depth + 1));
         }
     }
 }
@@ -193,6 +230,64 @@ mod tests {
     use super::*;
     use crate::rules::Draft;
     use arena_core::constellation::{NodeId, SourceId};
+
+    #[test]
+    fn parallel_preview_matches_combat() {
+        use arena_core::constellation::{
+            ReplayId,
+            combat::{self, Battle, Fighter, Kind},
+        };
+        let f = crate::model::Fixture::load();
+        let draft = Draft::parse_code("wound R0shield U1thorn D1heal L0expose U4shot").unwrap();
+        let g = f.editor(&draft).unwrap().graph().clone();
+        let fighter = |graph| Fighter {
+            graph,
+            power: 2,
+            hp: 20,
+        };
+        let report = combat::simulate(Battle {
+            id: ReplayId(1),
+            seed: 177,
+            teams: [
+                vec![fighter(f.graph(SourceId(2)).clone()), fighter(g.clone())],
+                vec![fighter(f.graph(SourceId(3)).clone())],
+            ],
+        })
+        .unwrap();
+        let mut seen = std::collections::BTreeSet::new();
+        let actual: Vec<_> = report
+            .replay
+            .beats
+            .iter()
+            .flat_map(|b| &b.waves)
+            .map(|events| {
+                let mut ids = events
+                    .iter()
+                    .filter(|e| e.source == g.owner && report.details[&e.id].kind != Kind::Activate)
+                    .filter_map(|e| e.node)
+                    .filter(|id| seen.insert(*id))
+                    .collect::<Vec<_>>();
+                ids.sort();
+                ids
+            })
+            .filter(|v| !v.is_empty())
+            .collect();
+        let preview = waves(&g)
+            .into_iter()
+            .skip(1)
+            .map(|group| {
+                let mut ids = group.iter().map(|&i| g.nodes[i].id).collect::<Vec<_>>();
+                ids.sort();
+                ids
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(preview, actual);
+        let text = describe_graph(&g, false);
+        assert!(text.contains("Shield at once ↑ Thorns"));
+        assert!(
+            text.find("Expose at once ↑ Missile").unwrap() < text.find("Shield on block").unwrap()
+        );
+    }
 
     #[test]
     fn guided_counter_reads_breadth_first_with_together_and_effects() {
@@ -213,11 +308,11 @@ mod tests {
         let expected = "\
 When another ally loses HP
 → Shield 2 to that ally
-  at once ↑ Thorns 1 to that ally
-  on block (together):
+  Shield at once ↑ Thorns 1 to that ally
+  Shield on block (together):
     ↓ Heal 1 to that ally
     → Expose 1 to attacker
-      at once ↑ Missile 2 to attacker";
+      Expose at once ↑ Missile 2 to attacker";
         assert_eq!(describe_graph(&g, false), expected);
 
         let status =

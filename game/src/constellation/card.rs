@@ -73,6 +73,10 @@ impl Card<'_> {
         if theme::hud_button(ui, p, close, "close-inspect", "×", t::battle_ink(), true) {
             action = Action::Close;
         }
+        let ended = self
+            .current
+            .filter(|st| !self.unit && self.moment.spent_statuses.contains(st))
+            .map(|st| spent_effect(&s.f, self.moment.beat_index, st));
         let (title, ink) = if self.unit {
             (
                 self.info.hero_name.to_string(),
@@ -132,7 +136,7 @@ impl Card<'_> {
                 p,
                 title.right_center() + vec2(t::card_charge_gap(), 0.),
                 Align2::LEFT_CENTER,
-                format!("on {}", self.info.label),
+                format!("on {}", self.info.hero_name),
                 theme::font_regular(t::note_size()),
                 t::battle_sub(),
             );
@@ -191,7 +195,11 @@ impl Card<'_> {
                     p,
                     chip,
                     &format!("application-{}", st.id.0),
-                    &name(key, st.charges),
+                    &if self.moment.spent_statuses.contains(st) {
+                        format!("{} ×", rules::display_name(key))
+                    } else {
+                        name(key, st.charges)
+                    },
                     if selected {
                         theme::key_ink(key)
                     } else {
@@ -255,17 +263,28 @@ impl Card<'_> {
                 s.card_rules = !s.card_rules;
             }
             if s.card_rules {
-                let lines = read::describe_lines_with_effects(
-                    g,
-                    !rules::entry_spec(&g.nodes[0].key).is_some_and(|e| e.is_trigger),
-                );
+                let lines = if let Some(text) = ended {
+                    vec![read::ReadLine {
+                        depth: 0,
+                        text: text.into(),
+                    }]
+                } else {
+                    read::describe_lines_with_effects(
+                        g,
+                        !rules::entry_spec(&g.nodes[0].key).is_some_and(|e| e.is_trigger),
+                    )
+                };
                 scroll_rules(ui, p, body, &lines, t::inspect_rule_font());
             } else {
                 let mut spec = GraphSpec::full(g);
                 spec.active = &self.moment.active;
                 spec.quiet_edges = &self.moment.blocking;
-                spec.spent = &self.moment.spent;
-                spec.armed = &self.moment.armed;
+                if ended.is_some() {
+                    spec.spent = std::slice::from_ref(&g.nodes[0].id);
+                    spec.active = &[];
+                } else {
+                    spec.armed = &self.moment.armed;
+                }
 
                 diagram(ui, p, &mut s.assets, &spec, body, selected, self.wide);
             }
@@ -278,7 +297,7 @@ impl Card<'_> {
                 .iter()
                 .find(|n| n.key == *selected)
                 .unwrap_or(&g.nodes[first]);
-            footer_detail(ui, p, footer, small, node, g);
+            footer_detail(ui, p, footer, small, node, g, ended);
         } else {
             theme::paint_text(
                 ui,
@@ -306,10 +325,11 @@ fn diagram(
 ) {
     let width = area.width();
     let mut sub = ui.new_child(egui::UiBuilder::new().max_rect(area));
-    egui::ScrollArea::horizontal()
+    egui::ScrollArea::both()
         .id_salt("card-graph")
         .show(&mut sub, |ui| {
-            let (view, _) = ui.allocate_exact_size(vec2(width, area.height()), Sense::hover());
+            let height = area.height().max(t::touch_size() * 4.);
+            let (view, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             let grid = graph::grid::Grid::display(view, spec.graph);
             let radius = grid.radius;
             let scene = graph::tree::paint(
@@ -333,11 +353,20 @@ fn diagram(
                 }
             }
             if let Some(n) = spec.graph.nodes.iter().find(|n| n.key == *selected) {
-                ui.painter().circle_stroke(
-                    scene.at[&n.key],
-                    radius + t::card_inset(),
-                    Stroke::new(t::mark_width(), t::mono_ink()),
-                );
+                let at = scene.at[&n.key];
+                let stroke = Stroke::new(t::mark_width(), t::mono_ink());
+                if rules::entry_spec(&n.key).is_some_and(|e| e.is_trigger) {
+                    graph::paint_diamond(
+                        ui,
+                        at,
+                        grid.diamond + t::card_inset(),
+                        egui::Color32::TRANSPARENT,
+                        stroke,
+                    );
+                } else {
+                    ui.painter()
+                        .circle_stroke(at, radius + t::card_inset(), stroke);
+                }
             }
         });
 }
@@ -362,6 +391,23 @@ fn scroll_rules(ui: &mut Ui, p: &mut Probe, body: Rect, lines: &[read::ReadLine]
         });
 }
 
+fn spent_effect(f: &crate::model::Fixture, beat: usize, st: &Status) -> &'static str {
+    // A grant can disappear with its bearer in the same settlement. Only
+    // attribute damage to it when the report records a consumption.
+    let consumed = f.beats()[beat]
+        .waves
+        .iter()
+        .flatten()
+        .flat_map(|event| &event.consumed)
+        .any(|cost| cost.status == st.id);
+    match (f.node(st.root).key.as_str(), consumed) {
+        ("expose", true) => "Doubled the hit. Expose has ended.",
+        ("expose", false) => "The bearer fell before Expose doubled a hit.",
+        ("shield", false) => "The bearer fell before Shield blocked damage.",
+        _ => "This effect has ended.",
+    }
+}
+
 fn footer_detail(
     ui: &Ui,
     p: &mut Probe,
@@ -369,10 +415,20 @@ fn footer_detail(
     small: bool,
     node: &arena_core::constellation::Node,
     g: &Graph,
+    ended: Option<&str>,
 ) {
     let key = &node.key;
-    let label = name(key, node.amount);
-    let mut rule = rules::effect_sentence(key, node.amount);
+    let (label, mut rule) = if let Some(text) = ended {
+        (
+            format!("{} · spent", rules::display_name(key)),
+            text.to_owned(),
+        )
+    } else {
+        (
+            name(key, node.amount),
+            rules::effect_sentence(key, node.amount),
+        )
+    };
     if let Some(line) = together(
         key,
         g.nodes
@@ -467,4 +523,18 @@ pub fn rules_sheet(ui: &mut Ui, s: &mut Session, p: &mut Probe, r: Rect) {
         &lines,
         if wide { t::read_font() } else { t::note_size() },
     );
+}
+
+#[test]
+fn spent_descriptions_follow_actual_consumption() {
+    for (crowd, beat, expected) in [
+        (false, 5, "Doubled the hit"),
+        (true, 1, "before Shield"),
+        (true, 10, "before Expose"),
+    ] {
+        let f = crate::model::Fixture::scenario(crowd);
+        let b = crate::battle::BattleEngine::compile(&f);
+        let m = b.moment_at(b.beat_focus_time(beat));
+        assert!(spent_effect(&f, beat, &m.spent_statuses[0]).contains(expected));
+    }
 }

@@ -237,7 +237,7 @@
     "tiny_layout": 360.0,
     "lane_margin": 4.0,
     "lane_gap": 2.0,
-    "min_resting_radius": 3.6,
+    "min_resting_radius": 4.0,
     "stacked_label_gap": 2.0,
     "row_stroke": 1.0,
     "unit_border_alpha": 0.75,
