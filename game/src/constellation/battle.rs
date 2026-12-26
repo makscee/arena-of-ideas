@@ -2115,6 +2115,8 @@ mod tests {
             (320., 568.),
             (375., 667.),
             (390., 720.),
+            (640., 600.),
+            (800., 600.),
             (960., 600.),
             (1280., 760.),
         ] {
@@ -2185,6 +2187,15 @@ mod tests {
                         );
                         if let Some(card) = s.battle_inspect_rect {
                             assert!(screen.contains_rect(card), "{w} {case:?}: {card:?}");
+                            if !s.f.crowd && w >= tokens::wide_layout() {
+                                for (label, l, _, r, ..) in &probe.text_rects {
+                                    assert!(
+                                        *l >= card.left() + tokens::hud_gap()
+                                            && *r <= card.right() - tokens::hud_gap(),
+                                        "{w} {case:?}: {label} {l}..{r} touches {card:?}"
+                                    );
+                                }
+                            }
                             for (_, x, y, r) in strip.iter().filter(|_| !s.f.crowd) {
                                 let center = pos2(*x, *y);
                                 assert!(

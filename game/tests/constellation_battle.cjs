@@ -183,6 +183,37 @@ async function play(browser, width, height) {
         assert.deepEqual(closed.orbs, s.orbs);
         assert.equal(closed.battle_time, s.battle_time);
       }
+      await page.goto(pathToFileURL(path.join(root, 'impact.html')).href);
+      await wait();
+      for (const w of [800, 960, 640]) {
+        await page.setViewportSize({ width: w, height });
+        s = await wait((await read()).app_frames);
+        const missile = node('shot');
+        await page.mouse.move(missile[1], missile[2]);
+        const hover = await wait((await read()).app_frames);
+        await shot('impact-hover-' + w);
+        const pinned = await tapNode(missile);
+        await shot('impact-pin-' + w);
+        assert.ok(pinned.battle_view.inspect_pinned);
+        assert.deepEqual(pinned.card, hover.card);
+        const [left, , right] = pinned.card;
+        for (const view of [hover, pinned]) {
+          assert.equal(view.graphs[0].nodes, 6);
+          assert.match(words(view), /another ally/);
+          const labels = view.text_rects.filter(([t]) => ['another ally', 'on block', 'on', 'block'].includes(t));
+          assert.ok(labels.length >= 3);
+          for (const [i, [text, l, t, r, b]] of labels.entries()) {
+            assert.ok(l >= left + 6 && r <= right - 6, w + ' guided label at edge: ' + text);
+            for (const [, x, y, x1, y1] of labels.slice(0, i))
+              assert.ok(x1 <= l || r <= x || y1 <= t || b <= y, w + ' colliding ' + text);
+          }
+        }
+        for (const [, label, x, , r] of s.numbers) assert.ok(x + r < left, w + ' hidden ' + label);
+        await press('close-inspect');
+        const closed = await wait((await read()).app_frames);
+        assert.deepEqual(closed.orbs, s.orbs);
+        assert.deepEqual(closed.exchange, s.exchange);
+      }
       await page.setViewportSize({ width, height });
     }
     if ([320, 375, 390, 960].includes(width)) {
