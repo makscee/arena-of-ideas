@@ -105,19 +105,27 @@ fn captions_clear_circles_and_use_the_source_house() {
     let (_, l, t, b, d, ..) = p.text_rects.iter().find(|(k, ..)| k == "Heal 1").unwrap();
     let gap = Rect::from_min_max(pos2(*l, *t), pos2(*b, *d)).distance_to_pos(pos2(*x, *y)) - r;
     assert!(gap >= 4., "Heal {gap}");
-    let (p, lines) = frame("record-sources", 3, 390., 720., false);
-    let (_, x, _, _) = p.exchange.iter().find(|(k, ..)| k == "heal").unwrap();
-    assert!(
-        p.text_rects
-            .iter()
-            .any(|(word, _, _, right, ..)| word == "on block" && right < x)
-    );
-    assert!(
-        lines
-            .iter()
-            .any(|(word, c)| word == "on block" && *c == theme::key_ink("shield")),
-        "{lines:?}"
-    );
+    for (w, h) in [(320., 568.), (390., 720.)] {
+        let (p, lines) = frame("record-sources", 3, w, h, false);
+        let (_, x, y, _) = p.exchange.iter().find(|(k, ..)| k == "heal").unwrap();
+        for word in ["on block", "Heal 3"] {
+            assert!(
+                p.text_rects.iter().any(|(s, l, t, r, _, ..)| s == word
+                    && ((l + r) * 0.5 - x).abs() < 1.
+                    && ((*t > *y) == (word == "Heal 3"))),
+                "{w} {word} @ {x}/{y}: {:?}",
+                p.text_rects
+                    .iter()
+                    .map(|(s, l, t, r, _, ..)| (s, (l + r) * 0.5, t))
+                    .collect::<Vec<_>>()
+            );
+        }
+        assert!(
+            lines
+                .iter()
+                .any(|(word, c)| word == "on block" && *c == theme::key_ink("shield"))
+        );
+    }
 }
 
 #[test]

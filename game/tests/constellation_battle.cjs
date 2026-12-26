@@ -104,6 +104,12 @@ async function play(browser, width, height) {
       return afterInput(before, 'pointer_releases');
     };
     const words = (card) => card.text_rects.map(([text]) => text).join(' ');
+    if (width === 320 || width === 390) {
+      const [, healX] = node('heal');
+      for (const word of ['Heal 3', 'on block'])
+        assert.ok(s.text_rects.some(([text, l, , r]) =>
+          text === word && Math.abs((l + r) / 2 - healX) < 1), word + ' drifted onto a different branch');
+    }
     if (width === 390) {
       const [, cx] = s.controls.find(([id]) => id === 'unit-1');
       for (const [id, bearer] of s.battle_view.status_ids) {
@@ -183,6 +189,11 @@ async function play(browser, width, height) {
       await page.waitForFunction(() => arenaReview.text_rects.some(([t]) => t.includes('↑')));
       await shot('crowd-scrolled');
       await press('close-inspect');
+    }
+    if (width === 320) {
+      await page.goto(pathToFileURL(path.join(root, 'block.html')).href);
+      await wait();
+      await shot('block');
     }
     s = await load('shield-counter');
     const { focus, landings } = s.battle_view;

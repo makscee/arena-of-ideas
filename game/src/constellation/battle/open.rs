@@ -479,7 +479,9 @@ pub(super) fn paint_exchange(
                     "death" => "death",
                     _ => crate::captions::words(key, dir).0,
                 };
-                words.push((p.actor, mid, *x == px, theme::key_ink(key), word));
+                let above = (*x == px && py < *y && cast.application.is_some())
+                    .then_some((pos2(px, py), circles[j].3));
+                words.push((p.actor, mid, *x == px, above, theme::key_ink(key), word));
             }
         }
     }
@@ -496,9 +498,11 @@ pub(super) fn paint_exchange(
             .layout_no_wrap(text.into(), font.clone(), color)
             .size()
             .ceil();
-        let room = row_area(s.f.unit(actor).slot.0).shrink2(size * 0.5);
+        let mut room = row_area(s.f.unit(actor).slot.0).shrink2(size * 0.5);
+        // Labels may use the small gutter between the graph and its stem.
+        room.max.y += tokens::crowd_gap();
         if !room.is_positive() {
-            return;
+            return false;
         }
         for &offset in offsets {
             let center = at + offset * (size * 0.5 + Vec2::splat(clearance));
@@ -520,9 +524,10 @@ pub(super) fn paint_exchange(
                 #[cfg(test)]
                 probe.cast_labels.push((actor.0, painted));
                 obstacles.push(painted.expand(1.));
-                break;
+                return true;
             }
         }
+        false
     };
     for (actor, pos, r, color, name) in titles {
         label(
@@ -544,7 +549,23 @@ pub(super) fn paint_exchange(
             color,
         );
     }
-    for (actor, mid, vertical, color, word) in words {
+    for (actor, mid, vertical, above, color, word) in words {
+        // A bearer can have multiple adjacent reactions. Keep the condition
+        // over its own status instead of over the neighbouring branch.
+        let font = theme::font_regular(tokens::exchange_small_font());
+        if let Some((parent, radius)) = above
+            && label(
+                actor,
+                parent,
+                radius + tokens::caption_pair_gap(),
+                &[-Vec2::Y],
+                word,
+                font.clone(),
+                color,
+            )
+        {
+            continue;
+        }
         let v = if vertical { -Vec2::X } else { -Vec2::Y };
         label(
             actor,
@@ -552,7 +573,7 @@ pub(super) fn paint_exchange(
             tokens::caption_pair_gap(),
             &[v, -v, v * 1.5, v * -1.5, v * 2., v * -2.],
             word,
-            theme::font_regular(tokens::exchange_small_font()),
+            font,
             color,
         );
     }
