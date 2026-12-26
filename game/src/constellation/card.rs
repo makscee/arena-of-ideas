@@ -1,27 +1,43 @@
 //! An inspection sheet with fixed controls. Only the graph or rules can scroll.
 use super::{
     Session,
-    battle::{BattleMoment, InspectTarget, UnitSlotInfo},
     graph::{self, GraphSpec},
     read, rules,
     theme::{self, Probe, tokens as t},
 };
 use arena::unit_visual::{ORB_HP, ORB_PWR, ORB_PWR_TEXT, paint_orb};
-use arena_core::constellation::{Graph, Status};
+use arena_core::constellation::{Status, StatusId};
 use bevy_egui::egui::{self, Align2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 
 pub enum Action {
     None,
     Close,
-    Inspect(InspectTarget),
+    Inspect(StatusId),
 }
+
+#[derive(Default)]
+pub struct Inspection {
+    pub key: Option<String>,
+    pub rules: bool,
+}
+
+pub struct Application<'a> {
+    pub status: &'a Status,
+    pub key: &'a str,
+    pub spent: bool,
+}
+
+/// Presentation only. The caller resolves the body, current stats, replay
+/// targets and charges. The same view can inspect a draft without a battle.
 pub struct Card<'a> {
-    pub unit: bool,
-    pub info: &'a UnitSlotInfo,
-    pub graph: Option<&'a Graph>,
-    pub statuses: Vec<&'a Status>,
-    pub current: Option<&'a Status>,
-    pub moment: &'a BattleMoment,
+    pub title: &'a str,
+    pub ink: egui::Color32,
+    pub stats: Option<(u16, u16)>,
+    pub subtitle: &'a str,
+    pub graph: Option<GraphSpec<'a>>,
+    pub statuses: &'a [Application<'a>],
+    pub current: Option<StatusId>,
+    pub ended: Option<&'a str>,
     pub wide: bool,
 }
 
@@ -46,7 +62,14 @@ pub fn together(
         .then_some("On block, ↓ and → fire together.")
 }
 impl Card<'_> {
-    pub fn paint(&self, ui: &mut Ui, p: &mut Probe, s: &mut Session, r: Rect) -> Action {
+    pub fn paint(
+        &self,
+        ui: &mut Ui,
+        p: &mut Probe,
+        assets: &mut theme::AssetCache,
+        state: &mut Inspection,
+        r: Rect,
+    ) -> Action {
         theme::panel(
             ui,
             r,
@@ -73,27 +96,8 @@ impl Card<'_> {
         if theme::hud_button(ui, p, close, "close-inspect", "×", t::battle_ink(), true) {
             action = Action::Close;
         }
-        let ended = self
-            .current
-            .filter(|st| !self.unit && self.moment.spent_statuses.contains(st))
-            .map(|st| spent_effect(&s.f, self.moment.beat_index, st));
-        let (title, ink) = if self.unit {
-            (
-                self.info.hero_name.to_string(),
-                theme::key_ink(self.info.ability()),
-            )
-        } else {
-            let st = self.current.unwrap();
-            let key = &s.f.node(st.root).key;
-            (
-                if self.moment.spent_statuses.contains(st) {
-                    format!("{} · spent", rules::display_name(key))
-                } else {
-                    name(key, st.charges)
-                },
-                theme::key_ink(key),
-            )
-        };
+        let ended = self.ended;
+        let (title, ink) = (self.title, self.ink);
         let title = theme::paint_text(
             ui,
             p,
@@ -107,16 +111,21 @@ impl Card<'_> {
             }),
             ink,
         );
-        if self.unit {
-            let hp = self
-                .moment
-                .hp
-                .iter()
-                .find(|(id, _)| *id == self.info.source_id)
-                .unwrap()
-                .1;
+        let inline = self.stats.is_none()
+            && title.right()
+                + t::card_charge_gap()
+                + ui.painter()
+                    .layout_no_wrap(
+                        self.subtitle.into(),
+                        theme::font_regular(t::note_size()),
+                        t::battle_sub(),
+                    )
+                    .size()
+                    .x
+                < close.left();
+        if let Some((power, hp)) = self.stats {
             for (i, n, ring, ink, underline) in [
-                (0., self.info.entry().power, ORB_PWR, ORB_PWR_TEXT, true),
+                (0., power, ORB_PWR, ORB_PWR_TEXT, true),
                 (1., hp, ORB_HP, t::mono_ink(), false),
             ] {
                 paint_orb(
@@ -130,18 +139,24 @@ impl Card<'_> {
                     underline,
                 );
             }
-        } else {
+        } else if inline {
             theme::paint_text(
                 ui,
                 p,
                 title.right_center() + vec2(t::card_charge_gap(), 0.),
                 Align2::LEFT_CENTER,
-                format!("on {}", self.info.hero_name),
+                self.subtitle,
                 theme::font_regular(t::note_size()),
                 t::battle_sub(),
             );
         }
-        if !self.wide && small && self.unit && self.graph.is_some() && !s.card_rules {
+        if !self.wide
+            && small
+            && self.stats.is_some()
+            && self.graph.is_some()
+            && !state.rules
+            && r.width() > t::narrow_card()
+        {
             theme::paint_text(
                 ui,
                 p,
@@ -152,36 +167,23 @@ impl Card<'_> {
                 t::battle_sub(),
             );
         }
-        let mut top = head.bottom();
-        if self.unit {
-            let beat = &s.f.beats()[self.moment.beat_index];
-            let hits = beat
-                .waves
-                .iter()
-                .flatten()
-                .filter(|e| e.target == self.info.source_id && e.hp_delta != 0)
-                .map(|e| {
-                    let actor = s.f.report.details[&e.id].actor.unwrap_or(e.source);
-                    format!("{} {:+}", s.f.unit(actor).hero_name, e.hp_delta)
-                })
-                .collect::<Vec<_>>();
-            if !matches!(s.battle_inspect, Some(InspectTarget::Cast(_)))
-                && !hits.is_empty()
-                && s.battle.landed(self.moment.beat_index, s.battle_time)
-            {
-                theme::paint_text(
-                    ui,
-                    p,
-                    pos2(inner.left(), top),
-                    Align2::LEFT_TOP,
-                    hits.join("  →  "),
-                    theme::font_regular(t::note_size()),
-                    t::battle_ink(),
-                );
-                top += t::card_title();
-            }
+        let mut top = head.bottom().ceil();
+        if !inline && !self.subtitle.is_empty() {
+            theme::paint_text(
+                ui,
+                p,
+                pos2(inner.left(), top),
+                Align2::LEFT_TOP,
+                self.subtitle,
+                theme::font_regular(t::note_size()),
+                t::battle_ink(),
+            );
+            top += t::card_title();
         }
-        if self.statuses.len() > 1 || (self.unit && !self.statuses.is_empty()) {
+        if self.statuses.len() > 1 || (self.stats.is_some() && !self.statuses.is_empty()) {
+            if !small {
+                top = top.max(close.bottom() + t::card_tab_gap());
+            }
             // Keep the landscape sheet's close target clear without taking
             // any more height from the scrollable diagram.
             let right = if r.width() > r.height() && top < close.bottom() + t::card_tab_gap() {
@@ -189,40 +191,66 @@ impl Card<'_> {
             } else {
                 inner.right()
             };
-            let w = (right - inner.left()) / self.statuses.len() as f32;
-            for (i, st) in self.statuses.iter().enumerate() {
-                let key = &s.f.node(st.root).key;
-                let selected = self.current.is_some_and(|c| c.id == st.id);
-                let chip = Rect::from_min_size(
-                    pos2(inner.left() + w * i as f32, top),
-                    vec2(w - t::card_tab_gap(), t::touch_size()),
-                );
-                if theme::hud_button(
-                    ui,
-                    p,
-                    chip,
-                    &format!("application-{}", st.id.0),
-                    &if self.moment.spent_statuses.contains(st) {
-                        format!("{} ×", rules::display_name(key))
-                    } else {
-                        name(key, st.charges)
-                    },
-                    if selected {
-                        theme::key_ink(key)
-                    } else {
-                        t::battle_sub()
-                    },
-                    true,
-                ) {
-                    action = Action::Inspect(if self.moment.spent_statuses.contains(st) {
-                        InspectTarget::SpentStatus(st.id)
-                    } else {
-                        InspectTarget::Status(st.id)
-                    });
-                }
-            }
+            let strip = Rect::from_min_size(
+                pos2(inner.left(), top),
+                vec2(right - inner.left(), t::touch_size()),
+            );
+            let mut sub = ui.new_child(egui::UiBuilder::new().max_rect(strip));
+            let w = (strip.width() / self.statuses.len() as f32)
+                .max(t::toolbar_width() + t::card_tab_gap());
+            egui::ScrollArea::horizontal()
+                .id_salt(("applications", self.statuses[0].status.bearer))
+                .show(&mut sub, |ui| {
+                    let (row, _) = ui.allocate_exact_size(
+                        vec2(w * self.statuses.len() as f32, t::touch_size()),
+                        Sense::hover(),
+                    );
+                    let visible = ui.clip_rect().intersect(strip);
+                    let first = ((visible.left() - row.left()) / w).floor() as usize;
+                    let last = ((visible.right() - row.left()) / w).ceil() as usize;
+                    for i in first..last.min(self.statuses.len()) {
+                        let Application {
+                            status: st,
+                            key,
+                            spent,
+                        } = &self.statuses[i];
+                        let chip = Rect::from_min_size(
+                            row.min + vec2(i as f32 * w, 0.),
+                            vec2(w - t::card_tab_gap(), t::touch_size()),
+                        );
+                        let label = if *spent {
+                            format!("{} ×", rules::display_name(key))
+                        } else {
+                            name(key, st.charges)
+                        };
+                        let ink = if self.current == Some(st.id) {
+                            theme::key_ink(key)
+                        } else {
+                            t::battle_sub()
+                        };
+                        // Edge chips remain visible as scroll cues. Only expose
+                        // completely reachable targets to automation.
+                        let mut partial = Probe::default();
+                        let probe = if visible.expand(0.5).contains_rect(chip) {
+                            &mut *p
+                        } else {
+                            &mut partial
+                        };
+                        if theme::hud_button(
+                            ui,
+                            probe,
+                            chip,
+                            &format!("application-{}", st.id.0),
+                            &label,
+                            ink,
+                            true,
+                        ) {
+                            action = Action::Inspect(st.id);
+                        }
+                    }
+                });
             top += t::touch_size();
-        } else if !self.wide && !small && !s.card_rules {
+        } else if !self.wide && !small && !state.rules {
             theme::paint_text(
                 ui,
                 p,
@@ -234,13 +262,13 @@ impl Card<'_> {
             );
             top += t::card_title();
         }
-        if let Some(g) = self.graph {
-            let first = if self.unit && g.owner == self.info.source_id && g.nodes.len() > 1 {
-                1
-            } else {
-                0
-            };
-            let selected = s.card_key.get_or_insert_with(|| g.nodes[first].key.clone());
+        if let Some(spec) = &self.graph {
+            let g = spec.graph;
+            let first = usize::from(!spec.status_root && g.nodes.len() > 1);
+            let selected = state.key.get_or_insert_with(|| g.nodes[first].key.clone());
+            if !g.nodes.iter().any(|n| n.key == *selected) {
+                selected.clone_from(&g.nodes[first].key);
+            }
             let footer = Rect::from_min_max(
                 pos2(
                     inner.left(),
@@ -263,13 +291,13 @@ impl Card<'_> {
                 p,
                 toggle,
                 "card-rules",
-                if s.card_rules { "Graph" } else { "Rules" },
+                if state.rules { "Graph" } else { "Rules" },
                 t::battle_ink(),
                 true,
             ) {
-                s.card_rules = !s.card_rules;
+                state.rules = !state.rules;
             }
-            if s.card_rules {
+            if state.rules {
                 let lines = if let Some(text) = ended {
                     vec![read::ReadLine {
                         depth: 0,
@@ -283,17 +311,7 @@ impl Card<'_> {
                 };
                 scroll_rules(ui, p, body, &lines, t::inspect_rule_font());
             } else {
-                let mut spec = GraphSpec::full(g);
-                spec.active = &self.moment.active;
-                spec.quiet_edges = &self.moment.blocking;
-                if ended.is_some() {
-                    spec.spent = std::slice::from_ref(&g.nodes[0].id);
-                    spec.active = &[];
-                } else {
-                    spec.armed = &self.moment.armed;
-                }
-
-                diagram(ui, p, &mut s.assets, &spec, body, selected, self.wide);
+                diagram(ui, p, assets, spec, body, selected, self.wide);
             }
             ui.painter().line_segment(
                 [footer.left_top(), footer.right_top()],
@@ -304,7 +322,7 @@ impl Card<'_> {
                 .iter()
                 .find(|n| n.key == *selected)
                 .unwrap_or(&g.nodes[first]);
-            footer_detail(ui, p, footer, small, node, g, ended);
+            footer_detail(ui, p, footer, small, node, spec, ended);
         } else {
             theme::paint_text(
                 ui,
@@ -330,12 +348,26 @@ fn diagram(
     selected: &mut String,
     wide: bool,
 ) {
-    let width = area.width();
+    // Give large graphs a scrollable canvas instead of squeezing cells
+    // below a touch target or dropping off-screen branches.
+    let coords = graph::compute_coords(spec.graph);
+    let (lo, hi) = coords
+        .values()
+        .fold((Vec2::ZERO, Vec2::ZERO), |(lo, hi), &v| {
+            (lo.min(v), hi.max(v))
+        });
+    let span = hi - lo;
+    let width = area
+        .width()
+        .max(span.x * (t::touch_size() + t::tree_gap()) + t::tree_well() * 2.);
+    let height = area
+        .height()
+        .max(t::touch_size() * 4.)
+        .max(span.y * (t::touch_size() + t::tree_cross()) + t::touch_size() * 2.);
     let mut sub = ui.new_child(egui::UiBuilder::new().max_rect(area));
     egui::ScrollArea::both()
-        .id_salt("card-graph")
+        .id_salt(("card-graph", spec.graph.owner, spec.graph.nodes[0].id))
         .show(&mut sub, |ui| {
-            let height = area.height().max(t::touch_size() * 4.);
             let (view, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             let grid = graph::grid::Grid::display(view, spec.graph);
             let radius = grid.radius;
@@ -398,7 +430,7 @@ fn scroll_rules(ui: &mut Ui, p: &mut Probe, body: Rect, lines: &[read::ReadLine]
         });
 }
 
-fn spent_effect(f: &crate::model::Fixture, beat: usize, st: &Status) -> &'static str {
+pub fn spent_effect(f: &crate::model::Fixture, beat: usize, st: &Status) -> &'static str {
     // A grant can disappear with its bearer in the same settlement. Only
     // attribute damage to it when the report records a consumption.
     let consumed = f.beats()[beat]
@@ -421,9 +453,10 @@ fn footer_detail(
     r: Rect,
     small: bool,
     node: &arena_core::constellation::Node,
-    g: &Graph,
+    spec: &graph::GraphSpec<'_>,
     ended: Option<&str>,
 ) {
+    let g = spec.graph;
     let key = &node.key;
     let (label, mut rule) = if let Some(text) = ended {
         (
@@ -452,7 +485,11 @@ fn footer_detail(
         Align2::LEFT_CENTER,
         label,
         theme::font_bold(t::primary_size()),
-        theme::key_ink(key),
+        if spec.use_colour {
+            theme::key_ink(key)
+        } else {
+            t::mono_ink()
+        },
     );
     theme::paint_wrapped(
         ui,

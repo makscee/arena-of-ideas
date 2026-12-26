@@ -50,12 +50,22 @@ impl Grid {
         grid
     }
     pub fn editor(area: Rect, size: usize, d: &Draft, slots: &[OpenSlot]) -> Self {
+        Self::editor_with_inventory(area, size, d, slots, &rules::STUDY_ABILITIES)
+    }
+
+    pub fn editor_with_inventory(
+        area: Rect,
+        size: usize,
+        d: &Draft,
+        slots: &[OpenSlot],
+        abilities: &[&str],
+    ) -> Self {
         let cells = d
             .placed_unchecked()
             .iter()
             .map(|n| [n.x, n.y])
             .collect::<Vec<_>>();
-        let rest = d.remaining(&rules::STUDY_ABILITIES);
+        let rest = d.remaining(abilities);
         let immediate = slots.iter().map(|o| [o.x, o.y]).collect::<Vec<_>>();
         let mut reserve = immediate.clone();
         if rest.len() < 3 {

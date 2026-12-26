@@ -115,7 +115,9 @@ function checkGeometry(snap, context) {
       const [bText, bx0, by0, bx1, by1] = texts[j];
       const overlap =
         ax0 < bx1 && bx0 < ax1 && ay0 < by1 && by0 < ay1;
-      if (snap.state.screen === 'Scale' && snap.state.scale_wide &&
+      // A grey preposition and its white recipient are two runs of one label.
+      const samePhrase = aText === 'to ' && ax1 === bx0 && ay0 === by0;
+      if (snap.state.screen === 'Scale' && snap.state.scale_wide && !samePhrase &&
           ay0 < by1 && by0 < ay1 && ax0 !== bx0) {
         assert.ok(Math.max(bx0 - ax1, ax0 - bx1) >= 4, `Tight labels in ${context}: ${aText} / ${bText}`);
       }
@@ -1165,6 +1167,7 @@ async function walk(origin, cfg) {
 
     // Toggle Words OFF and assert graph bounds are identical (no jump or resize!).
     await h.press('words');
+    await h.waitState(() => !window.arenaReview.state.scale_words, null, 'hide words');
     await h.check('scale-no-words');
     const scaleNoWords = await h.state();
     assert.equal(
@@ -1182,6 +1185,7 @@ async function walk(origin, cfg) {
     }
     // Toggle Words back ON, Colour OFF -> capture Colour-off 3-col shot (with strip on desktop)
     await h.press('words');
+    await h.waitState(() => window.arenaReview.state.scale_words, null, 'restore words');
     await h.press('colour');
     await h.check('scale-3-mono');
     await h.shot('scale-3-mono');
@@ -1216,6 +1220,7 @@ async function walk(origin, cfg) {
 
     // Switch to 5 columns (Colour off) -> assert all ability names appear with Words on, capture shot
     await h.press('scale-5');
+    await h.waitState(() => window.arenaReview.state.scale_wide, null, 'five columns');
     await h.check('scale-5-mono');
     const scale5Texts = (await h.state()).text_rects.map((r) => r[0]);
     for (const expectedLbl of ['Shield 3', 'Thorns 3', 'Heal 1', 'Expose 3', 'Missile 3']) {
@@ -1236,6 +1241,12 @@ async function walk(origin, cfg) {
       await h.press('close-credits');
       await h.check('scale-after-credits');
     }
+
+    await h.press('scale-5');
+    await h.waitState(() => window.arenaReview.state.scale_wide, null, 'five columns for inspection');
+    await h.press('colour');
+    await h.waitState(() => !window.arenaReview.state.scale_colour, null, 'inspect in Mono');
+    await require('./constellation_renderer.cjs')(h);
 
     // 2. Direct battle beat open + reset
     await h.open('block', 'Battle');
@@ -1916,7 +1927,7 @@ async function landscape(origin, width, height) {
 
 async function main() {
   const server = http.createServer((req, res) => {
-    if (!/^\/(shop|fusion|wound|shield|grant|absorb|block|impact|crowd|scale)\.html$/.test(req.url))
+    if (!/^\/(shop|fusion|wound|shield|grant|absorb|block|impact|crowd|scale|houses)\.html$/.test(req.url))
       return res.writeHead(204).end();
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     fs.createReadStream(path.join(directory, req.url)).pipe(res);

@@ -155,7 +155,6 @@ slug in the review entry. Unregistered combinations fail rather than opening a s
 |---|---|
 | One guided graph, a draft retained on switch, donor and triple flags | 3 rules, 7 editor |
 | Timeline adapter for the guided fight | 4 combat, 8 battle and replay |
-| Study-only graph painter and layout in `game/src/constellation` | 6 renderer |
 | Prepared roster lineup | 9 roster |
 | URL checkpoint, fixed offers, direct advance after impact, no tower | 10 run and persistence, 11 shop surfaces |
 | Standalone entry and remaining fixture wiring | 12 integration |
@@ -163,3 +162,50 @@ slug in the review entry. Unregistered combinations fail rather than opening a s
 Icons and their credits come from `game/assets/icons/constellation`. Unit cards and the battle use the game's live spirit renderer.
 
 Existing game modes, languages and saves remain unchanged.
+
+## Shared renderer
+
+Run `./scripts/arena-review scale` to compare the Shield example with three
+and five columns. Turn Colour off. Tap the large diagram or any well to
+inspect, select a node, then open Rules. At five columns, 66 and 96 px
+cannot hold 15 px circles and arrows. These wells open the same full tree.
+At 15 px the small licensed mask occupies a 10.8 px square before transparent
+padding. Use inspection to identify small glyphs. Credits scrolls through
+all 27 assets, including authors, licences, source links and edits.
+
+`./scripts/arena-review scale --case houses` compares Heal with Missile
+and Curse with Bomb in a placement example. Change columns to see both
+pairs again. The sizes and status strip still uses the Shield example.
+Both commands open a fresh three-column view. Reopen to reset.
+
+Inside the opt-in binary, use these interfaces in `game/src/constellation`.
+
+- Pass a valid, parent-first core Graph to `graph::GraphSpec::full` or
+  `::compact`. Set active, armed, spent and quiet_edges by NodeId. Pass the
+  spec to `graph::paint_graph` with the UI, probe, asset cache and rectangle.
+  `layout_graph` gives the same centers by NodeId in logical pixels before
+  paint. Reserve a cast's full footprint before filtering to firing nodes.
+  Keep the original coordinates and omit links to hidden parents.
+- Fusion uses `graph::grid::Grid::editor_with_inventory` with the draft,
+  candidate slots and ability keys. Pass the result to `graph::tree::paint`.
+  Its View supplies drag positions, open and blocked ports and focus.
+  `captions::words` and `recipient` supply timing and the inherited target.
+  `read::describe_lines_with_effects` reads the build or a remaining branch.
+  The guided editor's simulated preview is specific to its two parents.
+- Resolve each Status against its source graph with
+  `graph::status_fragment_graph(full, status, spent)`. The returned graph
+  belongs to the bearer. Keep the original StatusId, source and bearer on
+  the application. Filter active nodes by the grant or consumption's
+  StatusId before setting the fragment spec. Two grants can share a root.
+  Use one `card::Application` per entry and select by ID.
+  The chip row scrolls horizontally. Only visible chips are painted.
+- Supply `card::Card` with the title, ink, optional current (power, HP),
+  subtitle, graph spec, applications, current ID, optional ended text and
+  desktop flag. Use the actual actor and target from the replay for the
+  subtitle. Pass UI, probe, assets, a persistent `card::Inspection` and
+  bounds to `paint`. Handle Close or Inspect(id) in the host and clear the
+  inspection state on a new subject. Set status_root for a fragment.
+- Use `arena_core::constellation::roster::Entry::tint()` for both the
+  host's shader and its uniform on either team. `roster::ability_house`
+  supplies each donor effect's own House. `theme::key_color` also handles
+  neutral triggers. Use `key_ink` for text on dark backgrounds.

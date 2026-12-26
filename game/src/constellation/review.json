@@ -360,59 +360,6 @@
     "slot_line": "#929292",
     "backdrop": "#04070de0"
   },
-  "houses": {
-    "house_paladins": [
-      240,
-      98,
-      146
-    ],
-    "house_druids": [
-      239,
-      108,
-      0
-    ],
-    "house_medics": [
-      46,
-      217,
-      195
-    ],
-    "house_mages": [
-      30,
-      136,
-      229
-    ],
-    "house_assassins": [
-      255,
-      214,
-      0
-    ],
-    "house_meta": [
-      234,
-      128,
-      252
-    ],
-    "house_witches": [
-      154,
-      140,
-      255
-    ],
-    "house_warlocks": [
-      123,
-      31,
-      162
-    ],
-    "house_death_knights": [
-      101,
-      141,
-      27
-    ],
-    "house_vampires": [
-      186,
-      0,
-      47
-    ],
-    "trigger": "#f2f2f2"
-  },
   "scale": {
     "scale_wide": 720.0,
     "scale_inset": 4.0,

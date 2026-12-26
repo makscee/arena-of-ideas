@@ -451,19 +451,7 @@ profile! {
         slot_line: Color32,
     }
 
-    houses {
-        house_paladins: [u8; 3],
-        house_druids: [u8; 3],
-        house_medics: [u8; 3],
-        house_mages: [u8; 3],
-        house_assassins: [u8; 3],
-        house_meta: [u8; 3],
-        house_witches: [u8; 3],
-        house_warlocks: [u8; 3],
-        house_death_knights: [u8; 3],
-        house_vampires: [u8; 3],
-        trigger: Color32,
-    }
+
 }
 
 pub fn compact_size(cols: f32, rows: f32) -> Vec2 {

@@ -258,9 +258,9 @@ pub fn effect_sentence(k: &str, n: u16) -> String {
         "silence" if n == 1 => "Prevents the next activation.".into(),
         "silence" => format!("Prevents the next {n} activations."),
         "wound" => "When another ally loses HP. Fully blocked hits do not count.".into(),
-        "hurt" => "When this unit loses HP.".into(),
+        "hurt" => "When this unit loses HP and survives.".into(),
         "falls" => "When another ally dies.".into(),
-        "recovery" => "When another ally regains HP.".into(),
+        "recovery" => "When Heal restores HP to another ally. Feast does not count.".into(),
         "shatter" => "When another ally loses its last Shield point.".into(),
         "strike" | "death" | "arrive" | "join" | "slain" | "move" | "blood" => {
             format!("{}.", crate::read::trigger_sentence(k))

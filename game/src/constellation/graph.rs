@@ -13,6 +13,32 @@ use arena_core::constellation::{Direction, Graph, NodeId};
 use bevy_egui::egui::{Color32, Pos2, Rect, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use std::collections::BTreeMap;
 
+/// Build a status's remaining fragment graph (keeping exact node positions & directions).
+pub fn status_fragment_graph(
+    full: &Graph,
+    st: &arena_core::constellation::Status,
+    spent: bool,
+) -> Graph {
+    let mut graph = rules::fragment_graph(full, st.root, if spent { &[] } else { &st.remaining });
+    graph.owner = st.bearer;
+    graph.nodes[0].amount = if spent { 0 } else { st.charges };
+    graph
+}
+
+/// Temporary four-actor display only. Do not invent a direct trigger
+/// edge when the firing node's actual parent is hidden.
+pub fn retain_firing(graph: &mut Graph, active: &[NodeId]) {
+    let root = graph.nodes[0].id;
+    graph
+        .nodes
+        .retain(|n| n.id == root || active.contains(&n.id));
+    for n in &mut graph.nodes {
+        n.parent = n
+            .parent
+            .filter(|(id, _)| *id == root || active.contains(id));
+    }
+}
+
 pub mod grid;
 pub mod tree;
 #[derive(Clone, Debug)]
@@ -50,6 +76,47 @@ pub struct GraphSpec<'a> {
 }
 
 impl<'a> GraphSpec<'a> {
+    /// A firing application replaces its armed ring with a fill in every view.
+    pub(super) fn node_style(
+        &self,
+        i: usize,
+        color: Color32,
+        idle: Color32,
+        alpha: f32,
+        global_alpha: f32,
+    ) -> NodeStyle {
+        let id = self.graph.nodes[i].id;
+        let filled = self.active.contains(&id);
+        let spent = self.spent.contains(&id);
+        let muted = self.fired_muted.contains(&id);
+        let live = !filled
+            && !spent
+            && !muted
+            && (self.armed.contains(&id) || (i == 0 && self.status_root));
+        let color = match self.history {
+            Some((fired, grey)) if !filled && !fired.contains(&id) => grey,
+            _ => color,
+        };
+        let color = if spent {
+            theme::desaturate(color, t::spent_desaturation())
+        } else if muted {
+            theme::desaturate(color, t::spent_graph_desaturation())
+        } else {
+            color
+        };
+        NodeStyle {
+            compact: self.compact,
+            filled,
+            live,
+            spent,
+            use_colour: self.use_colour,
+            color,
+            idle,
+            alpha,
+            global_alpha,
+        }
+    }
+
     pub fn full(graph: &'a Graph) -> Self {
         Self {
             graph,
@@ -99,6 +166,8 @@ impl<'a> GraphSpec<'a> {
 
 #[derive(Clone, Debug)]
 pub struct GraphLayout {
+    /// Actual logical pixels for overlays, trails and hit testing, keyed by replay node.
+    pub centers: BTreeMap<NodeId, Pos2>,
     pub origin: Pos2,
     pub min_grid: Vec2,
     pub step: Vec2,
@@ -171,8 +240,7 @@ pub fn tiny_natural_size(graph: &Graph, fixed_r: f32) -> Vec2 {
     vec2((max_x - min_x) * step + pad, (max_y - min_y) * step + pad)
 }
 
-/// Compute graph layout geometry without painting, so interactive overlays
-/// (such as Fusion open pills) can be placed and passed in `spec.avoid_rects`.
+/// Compute node centers before painting, for overlays and motion targets.
 /// Geometry is strictly invariant to `spec.show_words` and `spec.use_colour`.
 pub fn layout_graph(area: Rect, spec: &GraphSpec<'_>) -> GraphLayout {
     let coords = compute_coords(spec.graph);
@@ -350,7 +418,8 @@ pub fn layout_graph(area: Rect, spec: &GraphSpec<'_>) -> GraphLayout {
         }
     }
 
-    GraphLayout {
+    let mut layout = GraphLayout {
+        centers: BTreeMap::new(),
         origin,
         min_grid: vec2(min_x, min_y),
         step,
@@ -359,7 +428,24 @@ pub fn layout_graph(area: Rect, spec: &GraphSpec<'_>) -> GraphLayout {
         node_bounds: Rect::NOTHING,
         painted_edges: 0,
         arrowheads: vec![],
+    };
+    if !spec.compact && spec.history.is_none() {
+        let grid = grid::Grid::display(area, spec.graph);
+        layout.origin = grid.at(0, 0);
+        layout.min_grid = Vec2::ZERO;
+        layout.step = grid.pitch;
+        layout.radius = grid.radius;
+        layout.centers = coords
+            .iter()
+            .map(|(&id, c)| (id, grid.at(c.x as i32, c.y as i32)))
+            .collect();
+        return layout;
     }
+    layout.centers = coords
+        .iter()
+        .map(|(&id, c)| (id, layout.grid_to_screen(c.x, c.y)))
+        .collect();
+    layout
 }
 
 /// Paint any constellation graph (full or compact) and return geometry for interaction/captions.
@@ -383,21 +469,25 @@ pub fn paint_graph_with_layout(
     mut layout: GraphLayout,
 ) -> GraphLayout {
     if !spec.compact && spec.history.is_none() {
-        let grid = grid::Grid::display(area, spec.graph);
-        let scene = tree::paint(ui, probe, assets, spec, &grid, &Default::default());
-        layout.radius = grid.radius;
+        let mut grid = grid::Grid::display(area, spec.graph);
+        grid.radius = layout.radius;
+        let view = tree::View {
+            positions: spec
+                .graph
+                .nodes
+                .iter()
+                .map(|n| (n.key.clone(), layout.centers[&n.id]))
+                .collect(),
+            ..Default::default()
+        };
+        let scene = tree::paint(ui, probe, assets, spec, &grid, &view);
         layout.node_bounds = scene.nodes;
         layout.visual_bounds = scene.bounds;
         layout.painted_edges = scene.shafts.len();
         return layout;
     }
-    let coords = compute_coords(spec.graph);
     let radius = layout.radius;
-
-    let mut positions = BTreeMap::new();
-    for (&id, &c) in &coords {
-        positions.insert(id, layout.grid_to_screen(c.x, c.y));
-    }
+    let positions = &layout.centers;
 
     let has_active = !spec.active.is_empty();
     let g_alpha = spec.global_alpha.clamp(0.0, 1.0);
@@ -514,45 +604,16 @@ pub fn paint_graph_with_layout(
 
     for (i, n) in spec.graph.nodes.iter().enumerate() {
         let p = positions[&n.id];
-        let is_firing = spec.active.contains(&n.id);
-        let is_spent = spec.spent.contains(&n.id);
-        let is_fired_muted = spec.fired_muted.contains(&n.id);
-        let is_live_root = !is_firing
-            && !is_spent
-            && !is_fired_muted
-            && (spec.armed.contains(&n.id) || (i == 0 && spec.status_root));
-
-        if is_firing {
+        let style = spec.node_style(
+            i,
+            color_for(&n.key),
+            t::node_fill_idle(),
+            opacity_for(n.id),
+            g_alpha,
+        );
+        if style.filled {
             active_nodes.push(n.id.0);
         }
-
-        let raw_col = if let Some((fired, grey)) = spec.history
-            && !is_firing
-            && !fired.contains(&n.id)
-        {
-            grey
-        } else {
-            color_for(&n.key)
-        };
-        let base_col = if is_spent {
-            theme::desaturate(raw_col, t::spent_desaturation())
-        } else if is_fired_muted {
-            theme::desaturate(raw_col, t::spent_graph_desaturation())
-        } else {
-            raw_col
-        };
-        let alpha = opacity_for(n.id);
-        let style = NodeStyle {
-            compact: spec.compact,
-            filled: is_firing,
-            live: is_live_root,
-            spent: is_spent,
-            use_colour: spec.use_colour,
-            color: base_col,
-            idle: t::node_fill_idle(),
-            alpha,
-            global_alpha: g_alpha,
-        };
         let (outer_extent, painted_fill) = paint_node(ui, probe, assets, &n.key, p, radius, style);
         if painted_fill {
             filled_nodes.push(n.id.0);

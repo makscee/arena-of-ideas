@@ -1,5 +1,5 @@
 //! The recorded exchange uses the arena timeline and a separate presentation clock.
-use super::graph::{self, GraphSpec};
+use super::graph::{self, GraphSpec, status_fragment_graph};
 use super::model::Fixture;
 
 use super::rules;
@@ -128,6 +128,9 @@ struct Action {
     strike: bool,
     shift: bool,
     casts: Vec<Cast>,
+    // Cast panels group by actor. Separate grants can share both that actor
+    // and a root node, so fragment highlights need their own identity.
+    application_nodes: std::collections::BTreeMap<StatusId, Vec<NodeId>>,
     label: &'static str,
     active: Vec<NodeId>,
     blocking: Vec<NodeId>,
@@ -138,6 +141,10 @@ struct Action {
 }
 
 impl Action {
+    fn highlights(&self, id: StatusId) -> &[NodeId] {
+        self.application_nodes.get(&id).map_or(&[], Vec::as_slice)
+    }
+
     fn deposit(&self, cfg: &Settings) -> f32 {
         (self.land + cfg.punch + cfg.badge_hold + cfg.drop_time).min(self.end - 0.02)
     }
@@ -458,14 +465,6 @@ impl BattleEngine {
     }
 }
 
-/// Build a status's remaining fragment graph (keeping exact node positions & directions).
-fn status_fragment_graph(full: &Graph, st: &Status, spent: bool) -> Graph {
-    let mut graph = rules::fragment_graph(full, st.root, if spent { &[] } else { &st.remaining });
-    graph.owner = st.bearer;
-    graph.nodes[0].amount = if spent { 0 } else { st.charges };
-    graph
-}
-
 /// Serializable read-only snapshot exported in `window.arenaReview.battle_view`.
 #[cfg(target_arch = "wasm32")]
 pub fn probe_snapshot(s: &Session) -> serde_json::Value {
@@ -527,8 +526,7 @@ fn open_inspect(s: &mut Session, target: InspectTarget, pinned: bool) {
         s.battle_was_playing_before_inspect = s.playing;
     }
     if s.battle_inspect != Some(target) {
-        s.card_key = None;
-        s.card_rules = false;
+        s.inspection = Default::default();
     }
     s.playing = false;
     s.battle_inspect = Some(target);
@@ -540,8 +538,7 @@ fn open_inspect(s: &mut Session, target: InspectTarget, pinned: bool) {
 /// Helper to close inspection cleanly (resuming ONLY if it was playing beforehand).
 pub fn close_inspect(s: &mut Session) {
     if s.battle_inspect.is_some() {
-        s.card_rules = false;
-        s.card_key = None;
+        s.inspection = Default::default();
         s.battle_inspect = None;
         s.battle_inspect_pinned = false;
         if s.battle_was_playing_before_inspect {
@@ -878,6 +875,11 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
             .enumerate()
         {
             let mut frag = status_fragment_graph(s.f.graph(st.source), st, is_spent);
+            let highlights = if moment.active.is_empty() || is_spent {
+                &[][..]
+            } else {
+                s.battle.actions[moment.beat_index].highlights(st.id)
+            };
             let mark = short && !is_spent;
             let compact = mark
                 || s.f.crowd
@@ -896,7 +898,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                     format!("spent-{}", st.id.0),
                 )
             } else {
-                let lit = frag.nodes.iter().any(|n| moment.active.contains(&n.id));
+                let lit = frag.nodes.iter().any(|n| highlights.contains(&n.id));
                 let alpha = if lit {
                     1.
                 } else {
@@ -947,6 +949,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                 tight: mark || (compact && field.stacked),
                 destination: pending.contains(&st.id).then_some(&mut destination),
                 frag: &frag,
+                highlights,
                 label: &label,
                 control_id: &control_id,
                 unit_cx: if mark {
@@ -1018,7 +1021,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         let target = InspectTarget::Cast(actor);
         if pin || (wide && !s.battle_inspect_pinned) {
             open_inspect(s, target, pin);
-            s.card_key = Some(key);
+            s.inspection.key = Some(key);
             if !pin {
                 hovered_any_target = Some(target);
             }
@@ -1094,6 +1097,7 @@ struct StatusRow<'a> {
     tight: bool,
     destination: Option<&'a mut Pos2>,
     frag: &'a Graph,
+    highlights: &'a [NodeId],
     label: &'a str,
     control_id: &'a str,
     unit_cx: f32,
@@ -1117,6 +1121,7 @@ fn paint_resting_status_row(
         tight,
         destination,
         frag,
+        highlights,
         label,
         control_id,
         unit_cx,
@@ -1235,7 +1240,7 @@ fn paint_resting_status_row(
     spec.allow_tiny = true;
     spec.global_alpha = fade_alpha;
     spec.status_root = !is_spent;
-    spec.active = if is_spent { &[] } else { &moment.active };
+    spec.active = highlights;
     spec.armed = if is_spent { &[] } else { &moment.armed };
     if is_spent {
         spec.spent = std::slice::from_ref(&frag.nodes[0].id);
@@ -1567,7 +1572,7 @@ fn paint_inspect_overlay(
                     && let Some(n) = g.nodes.iter().find(|n| n.key == "thorn")
                 {
                     // Retaliation and the Shield fragment are separate grants.
-                    if s.card_key.as_deref() == Some("thorn") {
+                    if s.inspection.key.as_deref() == Some("thorn") {
                         return rules::fragment_graph(&g, n.id, &[]);
                     }
                     g.nodes.retain(|n| n.key != "thorn");
@@ -1623,19 +1628,98 @@ fn paint_inspect_overlay(
         }
     }
     ui.interact(rect, ui.id().with("inspect-body"), Sense::click());
-    let card = super::card::Card {
-        unit,
-        info,
-        graph: graph.as_ref(),
-        statuses,
-        current,
-        moment,
+    use super::card::{self, Application};
+    let spent = |st: &Status| moment.spent_statuses.iter().any(|s| s.id == st.id);
+    let ended = current
+        .filter(|st| !unit && spent(st))
+        .map(|st| card::spent_effect(&s.f, moment.beat_index, st));
+    let (title, ink, stats, subtitle) = if unit {
+        let hp = moment.hp.iter().find(|(id, _)| *id == sid).unwrap().1;
+        let hits = if !matches!(target, InspectTarget::Cast(_))
+            && s.battle.landed(moment.beat_index, s.battle_time)
+        {
+            s.f.beats()[moment.beat_index]
+                .waves
+                .iter()
+                .flatten()
+                .filter(|e| e.target == sid && e.hp_delta != 0)
+                .map(|e| {
+                    let actor = s.f.report.details[&e.id].actor.unwrap_or(e.source);
+                    format!("{} {:+}", s.f.unit(actor).hero_name, e.hp_delta)
+                })
+                .collect::<Vec<_>>()
+                .join("  →  ")
+        } else {
+            String::new()
+        };
+        (
+            info.hero_name.to_owned(),
+            theme::key_ink(info.ability()),
+            Some((info.entry().power, hp)),
+            hits,
+        )
+    } else {
+        let st = current.unwrap();
+        let key = &s.f.node(st.root).key;
+        let label = if ended.is_some() {
+            format!("{} · spent", rules::display_name(key))
+        } else {
+            card::name(key, st.charges)
+        };
+        let source = s.f.unit(st.source).hero_name;
+        (
+            label,
+            theme::key_ink(key),
+            None,
+            format!("on {} · from {source}", info.hero_name),
+        )
+    };
+    let applications: Vec<_> = statuses
+        .iter()
+        .map(|st| Application {
+            status: st,
+            key: &s.f.node(st.root).key,
+            spent: spent(st),
+        })
+        .collect();
+    let spec = graph.as_ref().map(|g| {
+        let mut spec = GraphSpec::full(g);
+        spec.status_root = !rules::entry_spec(&g.nodes[0].key).is_some_and(|e| e.is_trigger);
+        if ended.is_some() {
+            spec.spent = std::slice::from_ref(&g.nodes[0].id);
+        } else {
+            spec.active = if let Some(st) = current.filter(|_| !unit && !moment.active.is_empty()) {
+                s.battle.actions[moment.beat_index].highlights(st.id)
+            } else {
+                &moment.active
+            };
+            spec.quiet_edges = &moment.blocking;
+            spec.armed = &moment.armed;
+        }
+        spec
+    });
+    let card = card::Card {
+        title: &title,
+        ink,
+        stats,
+        subtitle: &subtitle,
+        graph: spec,
+        statuses: &applications,
+        current: current.map(|st| st.id),
+        ended,
         wide,
     };
-    match card.paint(ui, probe, s, rect) {
-        super::card::Action::Close => close_inspect(s),
-        super::card::Action::Inspect(target) => open_inspect(s, target, true),
-        super::card::Action::None => {}
+    match card.paint(ui, probe, &mut s.assets, &mut s.inspection, rect) {
+        card::Action::Close => close_inspect(s),
+        card::Action::Inspect(id) => {
+            let target = if moment.spent_statuses.iter().any(|st| st.id == id) {
+                InspectTarget::SpentStatus(id)
+            } else {
+                InspectTarget::Status(id)
+            };
+            open_inspect(s, target, true);
+        }
+        card::Action::None => {}
     }
     rect
 }
@@ -1778,7 +1862,7 @@ mod tests {
                             .map(|st| Some(InspectTarget::SpentStatus(st.id))),
                     );
                     for case in cases {
-                        s.card_key = None;
+                        s.inspection.key = None;
                         s.battle_inspect = case;
                         s.battle_inspect_pinned = case.is_some();
                         let mut probe = Probe::default();

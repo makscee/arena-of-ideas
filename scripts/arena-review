@@ -32,6 +32,7 @@ starts = {
     ("battle", "shield-counter", "block", None): "block",
     ("battle", "shield-counter", "impact", None): "impact",
     ("scale", "shield-counter", None, None): "scale",
+    ("scale", "houses", None, None): "houses",
     ("reset", "shield-counter", None, None): "shop",
     ("walk", "shield-counter", None, None): "shop",
 }
@@ -40,7 +41,7 @@ if args.scene == "roster":
         starts[("roster", "same-effect", None, tier)] = f"roster-{tier}"
 scene = starts.get((args.scene, args.case, args.beat, args.tier))
 if scene is None:
-    p.error("unregistered scenario. Use shield-counter (with --beat wound|shield|grant|absorb|block|impact for battle), battle --case crowd, or roster --tier 2 --case same-effect")
+    p.error("unregistered scenario. Use shield-counter (with --beat wound|shield|grant|absorb|block|impact for battle), battle --case crowd, scale --case houses, or roster --tier 2 --case same-effect")
 
 target = Path(os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
 out = target / "arena-review"

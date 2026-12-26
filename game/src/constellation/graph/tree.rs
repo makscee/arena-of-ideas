@@ -161,7 +161,7 @@ pub fn icon(
     style: NodeStyle,
 ) -> bool {
     if is_trigger_key(k) {
-        let c = fade(t::tree_white(), style.alpha);
+        let c = fade(theme::key_color(k), style.alpha);
         let width = if style.filled {
             t::tree_stroke()
         } else {
@@ -363,7 +363,7 @@ pub fn paint(
         shafts: vec![],
         icons: vec![],
         painted_edges: 0,
-        label_gap: if grid.bare && !view.interactive {
+        label_gap: if grid.bare {
             t::tree_step() + t::thin()
         } else {
             0.
@@ -381,6 +381,13 @@ pub fn paint(
             t::tree_white()
         } else {
             theme::key_color(k)
+        }
+    };
+    let text_ink = |k: &str| {
+        if spec.use_colour {
+            theme::key_ink(k)
+        } else {
+            t::tree_white()
         }
     };
     let alpha = |k: &str| {
@@ -410,7 +417,7 @@ pub fn paint(
         } else {
             t::touch_size() * 0.5
         };
-        let extent = if view.interactive && grid.bare && is_trigger_key(k) {
+        let extent = if view.interactive && grid.bare {
             r + t::card_inset() + t::mark_width()
         } else if view.focus == Some(k) || spec.armed.contains(&n.id) {
             r + t::tree_ring()
@@ -451,7 +458,7 @@ pub fn paint(
                 } else {
                     t::tree_grey()
                 },
-                source: ink(parent),
+                source: text_ink(parent),
             });
             captions::recipient(parent, dir, scene.who[parent])
         } else {
@@ -482,7 +489,7 @@ pub fn paint(
             dashed: true,
             ink: t::tree_grey(),
             alpha: if view.snapped { 0.4 } else { 0.9 },
-            source: ink(parent),
+            source: text_ink(parent),
         });
         scene.icons.push((
             parent.clone(),
@@ -552,28 +559,21 @@ pub fn paint(
         }
     }
     let mut filled_nodes = vec![];
-    for n in g.nodes.iter().rev() {
+    for (i, n) in g.nodes.iter().enumerate().rev() {
         let k = &n.key;
         let at = scene.at[k];
         let a = alpha(k);
         if view.hide == Some(k) {
             continue;
         }
-        let style = NodeStyle {
-            compact: false,
-            filled: spec.active.contains(&n.id),
-            live: spec.armed.contains(&n.id),
-            spent: spec.spent.contains(&n.id),
-            use_colour: spec.use_colour,
-            color: ink(k),
-            idle: t::tree_idle(),
-            alpha: if spec.spent.contains(&n.id) {
-                t::spent_node_alpha()
-            } else {
-                a
-            },
-            global_alpha: a,
+        let opacity = if spec.spent.contains(&n.id) {
+            t::spent_node_alpha()
+        } else if spec.fired_muted.contains(&n.id) {
+            t::fired_muted_alpha()
+        } else {
+            1.
         };
+        let style = spec.node_style(i, ink(k), t::tree_idle(), a * opacity, a);
         if icon(ui, p, assets, k, at, radius(k), style) {
             filled_nodes.push(n.id.0);
         }
@@ -589,7 +589,12 @@ pub fn paint(
                 "wound" => ["WHEN", "another ally", "loses HP"],
                 "hurt" => ["WHEN", "this unit", "loses HP"],
                 "shatter" => ["WHEN", "ally Shield", "breaks"],
-                "recovery" => ["WHEN", "another ally", "regains HP"],
+                "recovery" => ["WHEN", "Heal restores", "ally HP"],
+                "death" => ["WHEN", "this unit", "dies"],
+                "slain" => ["WHEN", "an enemy", "dies"],
+                "arrive" => ["WHEN", "an enemy", "is summoned"],
+                "join" => ["WHEN", "another ally", "is summoned"],
+                "blood" => ["WHEN", "enemy wounded", "outside strike"],
                 "falls" => ["WHEN", "another ally", "dies"],
                 "strike" => ["AFTER", "this unit", "strikes"],
                 "move" => ["WHEN", "this unit", "changes slots"],
@@ -741,7 +746,7 @@ pub fn paint(
             },
             name,
             theme::font_bold(size),
-            fade(ink(k), a),
+            fade(text_ink(k), a),
         );
         if second.y > 0. {
             let where_at = center

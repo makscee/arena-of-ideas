@@ -10,13 +10,37 @@ pub fn words(key: &str, dir: Direction) -> (&'static str, &'static str) {
         "strike" => "after strike",
         "shatter" => "Shield breaks",
         "falls" => "ally dies",
-        "recovery" => "ally heals",
+        "recovery" => "Heal restores HP",
+        "death" => "this unit dies",
+        "slain" => "enemy dies",
+        "arrive" => "enemy summoned",
+        "join" => "ally summoned",
+        "blood" => "enemy wounded outside strike",
         "move" => "this unit changes slots",
         "shield" | "expose" if dir == Direction::Up => "at once",
         "shield" => "on block",
         "expose" => "after hit",
         "thorn" if dir == Direction::Down => "on HP loss",
         "thorn" | "shot" => "on hit",
+        "silence" | "curse" if dir == Direction::Up => "at once",
+        "silence" => "on prevention",
+        "curse" => "on damage",
+        "summon" => match dir {
+            Direction::Up | Direction::Left => "on arrival",
+            Direction::Right => "on HP loss",
+            Direction::Down => "on death",
+        },
+        "plague" => match dir {
+            Direction::Up => "on damage",
+            Direction::Right => "Skeleton strikes",
+            _ => "Skeleton dies",
+        },
+        "revive" => "on return",
+        "feast" => "on theft",
+        "bone" if dir == Direction::Right => "shard hits",
+        "betray" => "forced hit",
+        "bomb" if dir == Direction::Right => "blast hits",
+        "bomb" => "on death",
         _ => &port.moment,
     };
     let who = match port.recipient.as_str() {
@@ -25,6 +49,13 @@ pub fn words(key: &str, dir: Direction) -> (&'static str, &'static str) {
         "the attacker who hurt the ally" | "the attacker who broke the Shield" => "attacker",
         "the opponent just struck" => "opponent",
         "the living previous occupant" => "previous occupant",
+        "the ally whose Shield broke" => "that ally",
+        "the unit that cast Revive" => "rescuer",
+        "the unit that summoned it" => "summoner",
+        "the ally who stole HP" => "thief",
+        "the neighbor" => "neighbour",
+        "the neighbor hit" => "neighbour hit",
+        "the opponent it struck" => "its opponent",
         other => other.trim_start_matches("the "),
     };
     (when, who)
@@ -42,13 +73,13 @@ pub fn recipient(parent: &str, dir: Direction, who: &'static str) -> &'static st
     match (parent, dir) {
         ("wound" | "hurt", Direction::Up) => "self",
         ("shield" | "thorn", Direction::Right) => {
-            if who == "attacker" {
+            if matches!(who, "attacker" | "opponent" | "its opponent") {
                 "its attacker"
             } else {
                 "attacker"
             }
         }
-        ("shield" | "thorn" | "shot" | "expose", _) => who,
+        ("shield" | "thorn" | "shot" | "expose" | "curse" | "silence", _) => who,
         _ => words(parent, dir).1,
     }
 }
