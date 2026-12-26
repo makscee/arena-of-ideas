@@ -99,6 +99,12 @@ function checkGeometry(snap, context) {
         Math.abs(py0 - cy0) <= 2.5 &&
         Math.abs(px1 - cx1) <= 2.5 &&
         Math.abs(py1 - cy1) <= 2.5;
+      // The entire portrait and graph are one shop inspection target.
+      // Graph labels use the screen panel. Reject labels crossing the target
+      // edge, and keep checking every other control, circle and text pair.
+      const shopLabel = /^shop-(unit|graph)-[0-9]+$/.test(cid) &&
+        x0 >= cx0 - tol && y0 >= cy0 - tol && x1 <= cx1 + tol && y1 <= cy1 + tol;
+      if (shopLabel) continue;
       // A drop zone is an invisible hit area until a piece is carried.
       if (ownsText || cid.startsWith('slot-') || cid === 'return') continue;
       const overlap =
