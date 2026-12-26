@@ -183,6 +183,37 @@ async function play(browser, width, height) {
         assert.deepEqual(closed.orbs, s.orbs);
         assert.equal(closed.battle_time, s.battle_time);
       }
+      await page.goto(pathToFileURL(path.join(root, 'impact.html')).href);
+      await wait();
+      for (const w of [800, 960, 640]) {
+        await page.setViewportSize({ width: w, height });
+        s = await wait((await read()).app_frames);
+        const missile = node('shot');
+        await page.mouse.move(missile[1], missile[2]);
+        const hover = await wait((await read()).app_frames);
+        await shot('impact-hover-' + w);
+        const pinned = await tapNode(missile);
+        await shot('impact-pin-' + w);
+        assert.ok(pinned.battle_view.inspect_pinned);
+        assert.deepEqual(pinned.card, hover.card);
+        const [left, , right] = pinned.card;
+        for (const view of [hover, pinned]) {
+          assert.equal(view.graphs[0].nodes, 6);
+          assert.match(words(view), /another ally/);
+          const labels = view.text_rects.filter(([t]) => ['another ally', 'on block', 'on', 'block'].includes(t));
+          assert.ok(labels.length >= 3);
+          for (const [i, [text, l, t, r, b]] of labels.entries()) {
+            assert.ok(l >= left + 6 && r <= right - 6, w + ' guided label at edge: ' + text);
+            for (const [, x, y, x1, y1] of labels.slice(0, i))
+              assert.ok(x1 <= l || r <= x || y1 <= t || b <= y, w + ' colliding ' + text);
+          }
+        }
+        for (const [, label, x, , r] of s.numbers) assert.ok(x + r < left, w + ' hidden ' + label);
+        await press('close-inspect');
+        const closed = await wait((await read()).app_frames);
+        assert.deepEqual(closed.orbs, s.orbs);
+        assert.deepEqual(closed.exchange, s.exchange);
+      }
       await page.setViewportSize({ width, height });
     }
     if ([320, 375, 390, 960].includes(width)) {
@@ -227,6 +258,46 @@ async function play(browser, width, height) {
     for (let i = 0; i < 6; i++) {
       const beat = await key(']');
       assert.equal(beat.battle_view.casts.length, 1, 'Shield actor ' + i);
+      if (width === 960 && i >= 4) {
+        for (const w of [800, 960, 640, 820, 1024]) {
+          await page.setViewportSize({ width: w, height });
+          const field = await wait((await read()).app_frames);
+          const missile = field.exchange.find(([k]) => k === 'shot');
+          await shot('shield-field-' + w + '-' + i);
+          await page.mouse.move(missile[1], missile[2]);
+          const hover = await wait((await read()).app_frames);
+          assert.equal(hover.card_key, 'shot');
+          await shot('shield-hover-' + w + '-' + i);
+          const pinned = await tapNode(missile);
+          assert.ok(pinned.battle_view.inspect_pinned);
+          assert.deepEqual(pinned.card, hover.card);
+          await shot('shield-pin-' + w + '-' + i);
+          const [l, t, r, b] = pinned.card;
+          const clear = (x, label) => assert.ok(x < l, w + ' beat ' + i + ': ' + label + ' at ' + x + ' under ' + l);
+          for (const [id, , , right] of field.control_rects)
+            if (/^(unit|status|spent)-/.test(id)) clear(right, id);
+          for (const [x, , radius] of field.orbs) clear(x + radius, 'orb');
+          for (const [k, x, , radius] of field.exchange) clear(x + radius, k);
+          for (const [, label, x, , radius] of field.numbers) clear(x + radius, label);
+          assert.ok(field.controls.some(([id]) => id === 'unit-16'));
+          assert.ok(field.controls.some(([id]) => id === (i === 4 ? 'status-3' : 'spent-3')));
+          if (i === 5) assert.deepEqual(field.numbers.map((n) => n[1]), ['−6', '×2']);
+          for (const view of [hover, pinned]) {
+            const graph = view.graphs[0];
+            assert.equal(graph.nodes, i === 4 ? 4 : 6);
+            const [x0, y0, x1, y1] = graph.bounds;
+            assert.ok(x0 >= l && y0 >= t && x1 <= r && y1 <= b, w + ' clipped Shield tree ' + graph.bounds);
+            assert.match(words(view), /Missile 3/);
+          }
+          await press('close-inspect');
+          const closed = await wait((await read()).app_frames);
+          assert.deepEqual(closed.exchange, field.exchange);
+          assert.deepEqual(closed.orbs, field.orbs);
+          assert.equal(closed.battle_time, field.battle_time);
+        }
+        await page.setViewportSize({ width, height });
+        await wait((await read()).app_frames);
+      }
     }
     for (const i of [2, 4]) {
       const mid = await seek(landings[i] + 0.18);
