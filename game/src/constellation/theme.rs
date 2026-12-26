@@ -731,6 +731,10 @@ pub fn hud_button(
         })
         .inner;
     probe.record_control(id, resp.rect);
+    if resp.has_focus() {
+        probe.focused = Some(id.into());
+        focus_ring(ui, resp.rect, tokens::corner(), &resp);
+    }
     probe.push_panel(resp.rect);
     probe.record_text(label, resp.rect);
     probe.pop_panel();

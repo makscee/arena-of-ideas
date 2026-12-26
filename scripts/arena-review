@@ -12,7 +12,8 @@ import webbrowser
 root = Path(__file__).resolve().parents[1]
 os.chdir(root)
 p = argparse.ArgumentParser(description=__doc__)
-p.add_argument("scene", choices=["shop", "fusion", "battle", "scale", "reset", "walk", "roster"])
+p.add_argument("scene", choices=["run", "shop", "fusion", "battle", "scale", "reset", "walk", "roster"])
+p.add_argument("--seed", type=int, help="ordinary run seed (default 372)")
 p.add_argument("--case", default="shield-counter")
 p.add_argument("--beat")
 p.add_argument("--tier", type=int)
@@ -44,6 +45,13 @@ if args.all_cases and args.scene == "roster":
 if args.scene == "roster":
     for tier in range(1, 5):
         starts[("roster", "same-effect", None, tier)] = f"roster-{tier}"
+if args.scene == "run":
+    seed = 372 if args.seed is None else args.seed
+    if not 0 <= seed < 2**64:
+        p.error("seed must fit an unsigned 64-bit integer")
+    starts[("run", "shield-counter", None, None)] = f"run-{seed}"
+elif args.seed is not None:
+    p.error("--seed is only available for run")
 scene = starts.get((args.scene, args.case, args.beat, args.tier))
 if scene is None:
     p.error("unregistered scenario. Use shield-counter (with --beat wound|shield|grant|absorb|block|impact for battle), battle --case crowd|record-{shield-counter,crowd,sources,summon,return,effects,dense,historical}, scale --case houses, or roster --tier 2 --case same-effect")

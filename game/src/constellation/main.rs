@@ -4,6 +4,7 @@ mod card;
 mod fusion;
 mod graph;
 mod model;
+mod ordinary;
 mod pace;
 mod read;
 mod rules;
@@ -63,7 +64,9 @@ struct BattleSpirit {
 
 #[derive(Resource)]
 pub struct Session {
+    pub ordinary: Option<ordinary::Host>,
     pub inspection: card::Inspection,
+    pub shop_inspect: Option<SourceId>,
     pub scale_inspect: bool,
     pub scale_houses: bool,
     pub tuning: serde_json::Value,
@@ -106,7 +109,15 @@ impl Session {
         } else {
             Fixture::load()
         };
-        let run = Run::restore(&f, scenario, save);
+        let ordinary = scenario
+            .strip_prefix("run-")
+            .and_then(|seed| seed.parse().ok())
+            .map(|seed| ordinary::Host::open(seed, save));
+        let run = if ordinary.is_some() {
+            Run::fresh(&f)
+        } else {
+            Run::restore(&f, scenario, save)
+        };
         let battle = battle::BattleEngine::compile(&f);
         let battle_time = if run.screen == Screen::Battle && !(f.crowd && save.is_empty()) {
             battle.beat_focus_time(run.beat)
@@ -120,10 +131,12 @@ impl Session {
         let mut session = Self {
             battle_exit: false,
             record_case: false,
+            ordinary,
             f,
             run,
             battle,
             inspection: Default::default(),
+            shop_inspect: None,
             scale_inspect: false,
             scale_houses: scenario == "houses",
             volume: tuning["audio"]["volume"].as_f64().unwrap() as f32,
@@ -290,25 +303,37 @@ fn refresh_lineup(
     mut shaders: ResMut<Assets<Shader>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut spirit_materials: ResMut<Assets<Spirit>>,
-    mut previous: Local<Vec<battle::UnitSlotInfo>>,
+    mut previous: Local<(bool, Vec<battle::UnitSlotInfo>)>,
     spirits: Query<Entity, With<BattleSpirit>>,
 ) {
-    if *previous == session.f.units {
+    let shop_cells = session.ordinary.is_some() && session.run.screen != Screen::Battle;
+    if previous.0 == shop_cells && previous.1 == session.f.units {
         return;
     }
-    previous.clone_from(&session.f.units);
+    previous.0 = shop_cells;
+    previous.1.clone_from(&session.f.units);
     for entity in &spirits {
         commands.entity(entity).despawn();
     }
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
-    for info in session
+    let guided = session
         .f
         .units
         .iter()
         .copied()
-        .chain((!session.f.crowd && !session.f.live_record).then_some(shop::DIGGER))
+        .chain((!session.f.crowd && !session.f.live_record).then_some(shop::DIGGER));
+    // The host keeps its shop when it hands a record to the battle field.
+    let cells = (0..ordinary::CELLS).map(|i| battle::UnitSlotInfo {
+        slot: Slot(0, i),
+        source_id: SourceId(i as u32),
+        hero_name: "",
+    });
+    for info in guided
+        .filter(|_| !shop_cells)
+        .chain(cells.filter(|_| shop_cells))
     {
         let (hero_idx, tint_and_facing) = match info.hero_name {
+            "" => (None, Vec4::ONE),
             "Treant" | "Skeleton" => {
                 let tint = theme::house_rgb(info.ability());
                 let [r, g, b] = visual_linear(tint);
@@ -319,7 +344,11 @@ fn refresh_lineup(
             }
             _ => portrait(&mut shaders, info.entry(), info.slot.0),
         };
-        let ring = battle::unit_ring_linear(info.slot);
+        let ring = if shop_cells {
+            [1.; 3]
+        } else {
+            battle::unit_ring_linear(info.slot)
+        };
         commands.spawn((
             BattleSpirit {
                 slot: info.slot,
@@ -381,7 +410,12 @@ fn sync_battle_spirits(
             tf.rotation = Quat::IDENTITY;
             tf.scale = Vec3::new(4. * r, 4. * r, 1.);
             if let Some(mat) = materials.get_mut(&handle.0) {
-                if mat.hero.is_none() {
+                if let Some(host) = &session.ordinary
+                    && session.run.screen != Screen::Battle
+                {
+                    let entry = host.cells[unit.slot.1];
+                    (mat.hero, mat.tint_and_facing) = portrait(&mut shaders, entry, 0);
+                } else if mat.hero.is_none() {
                     mat.hero = ensure_tinted_hero_shader(
                         &mut shaders,
                         unit.hero_name,
@@ -398,7 +432,12 @@ fn sync_battle_spirits(
                     -1.,
                     0.,
                 );
-                mat.frame_color = Vec4::ONE;
+                // Shop tiles draw their own ring and stat orbs, including donor gradients.
+                mat.frame_color = if session.ordinary.is_some() {
+                    Vec4::ZERO
+                } else {
+                    Vec4::ONE
+                };
                 mat.status_a = Vec4::ZERO;
                 mat.status_b = Vec4::ZERO;
                 mat.accent = Vec4::ZERO;
@@ -574,6 +613,10 @@ fn draw(
             audio.stop_all();
         }
     }
+    if s.ordinary.is_some() && s.run.screen != Screen::Battle {
+        ordinary::show(ctx, s, &mut probe, &counters);
+        return Ok(());
+    }
     if s.run.screen == Screen::Battle && s.playing && !s.tune && !s.credits_open {
         let step = time.delta_secs().min(tokens::max_frame_seconds())
             * s.battle.settings.speed
@@ -611,6 +654,8 @@ fn draw(
             s.credits_open = false;
         } else if s.read_open {
             s.read_open = false;
+        } else if s.shop_inspect.is_some() {
+            s.shop_inspect = None;
         } else if s.scale_inspect {
             s.scale_inspect = false;
         } else if s.battle_inspect.is_some() {
@@ -714,7 +759,7 @@ fn draw(
         // An empty fragment restores the unplayed start on these pages.
         let at_start = (s.record_case || (s.f.crowd && !s.f.live_record))
             && !s.battle.landed(0, s.battle_time);
-        let save = if at_start {
+        let save = if at_start || s.ordinary.is_some() {
             String::new()
         } else {
             s.run.save(&s.f)

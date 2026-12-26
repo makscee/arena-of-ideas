@@ -15,8 +15,13 @@ p{position:absolute;top:44%;width:100%;text-align:center;font:16px system-ui}
   // ARENA AUDIO
   // A checkpoint belongs to this tab's URL. Opening the original link always
   // starts fresh, even in a sandbox without access to origin storage.
-  const prefix = '#arena-review-v2=';
   globalThis.arenaReviewScenario = () => 'REVIEW_START';
+  const ordinary = arenaReviewScenario().startsWith('run-');
+  const prefix = ordinary ? '#' + arenaReviewScenario() + '.arena.constellation.run.v1=' : '#arena-review-v2=';
+  if (ordinary) {
+    document.title = 'Arena of Ideas · ' + arenaReviewScenario();
+    document.querySelector('#arena').setAttribute('aria-label', document.title);
+  }
   if (['crowd', 'houses', 'scale'].includes(arenaReviewScenario())) {
     document.title = 'Arena of Ideas · ' + ({crowd: 'Crowd', houses: 'House colours', scale: 'Scale'})[arenaReviewScenario()];
     document.querySelector('#arena').setAttribute('aria-label', document.title);
@@ -25,7 +30,7 @@ p{position:absolute;top:44%;width:100%;text-align:center;font:16px system-ui}
     Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
   globalThis.arenaReviewLoad = () => {
     try { return location.hash.startsWith(prefix) ? decodeURIComponent(location.hash.slice(prefix.length)) : ''; }
-    catch { return ''; }
+    catch { return ordinary ? 'invalid' : ''; }
   };
   // Keep the entire gesture even when down, move and up arrive in one app frame.
   const pointers = [];
@@ -57,7 +62,7 @@ p{position:absolute;top:44%;width:100%;text-align:center;font:16px system-ui}
   let previous = '';
   globalThis.arenaReviewFrame = (frame, save) => {
     globalThis.arenaReview = JSON.parse(frame);
-    if (save === previous) return;
+    if ((ordinary && !save) || save === previous) return;
     previous = save;
     const hash = prefix + encodeURIComponent(save);
     try { history.replaceState(null, '', hash); }

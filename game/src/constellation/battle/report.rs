@@ -539,6 +539,12 @@ mod records {
                             "{w} {name} beat {i} clips {k} at {x},{y} r={r}"
                         );
                     }
+                    if matches!(name, "summon" | "return") && i == 1 {
+                        assert!(
+                            probe.text_rects.iter().any(|t| t.0 == "death"),
+                            "{name} {w} lost death caption"
+                        );
+                    }
                     if name == "sources" && i == 1 {
                         let controls: Vec<_> = probe
                             .controls

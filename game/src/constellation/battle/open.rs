@@ -548,7 +548,7 @@ pub(super) fn paint_exchange(
         label(
             actor,
             mid,
-            &[v, -v, v * 1.5, v * -1.5],
+            &[v, -v, v * 1.5, v * -1.5, v * 2., v * -2.],
             word,
             theme::font_regular(tokens::exchange_small_font()),
             color,
