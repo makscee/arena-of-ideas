@@ -6,7 +6,7 @@ use super::{
     theme::{self, Probe, tokens as t},
 };
 use arena::unit_visual::{ORB_HP, ORB_PWR, ORB_PWR_TEXT, paint_orb};
-use arena_core::constellation::{Graph, Status, StatusId};
+use arena_core::constellation::{Status, StatusId};
 use bevy_egui::egui::{self, Align2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 
 pub enum Action {
@@ -311,7 +311,7 @@ impl Card<'_> {
                 .iter()
                 .find(|n| n.key == *selected)
                 .unwrap_or(&g.nodes[first]);
-            footer_detail(ui, p, footer, small, node, g, ended);
+            footer_detail(ui, p, footer, small, node, spec, ended);
         } else {
             theme::paint_text(
                 ui,
@@ -348,7 +348,7 @@ fn diagram(
     let span = hi - lo;
     let width = area
         .width()
-        .max(span.x * t::tree_stack_pitch()[0] + t::touch_size() * 2.);
+        .max(span.x * (t::touch_size() + t::tree_gap()) + t::tree_well() * 2.);
     let height = area
         .height()
         .max(t::touch_size() * 4.)
@@ -442,9 +442,10 @@ fn footer_detail(
     r: Rect,
     small: bool,
     node: &arena_core::constellation::Node,
-    g: &Graph,
+    spec: &graph::GraphSpec<'_>,
     ended: Option<&str>,
 ) {
+    let g = spec.graph;
     let key = &node.key;
     let (label, mut rule) = if let Some(text) = ended {
         (
@@ -473,7 +474,11 @@ fn footer_detail(
         Align2::LEFT_CENTER,
         label,
         theme::font_bold(t::primary_size()),
-        theme::key_ink(key),
+        if spec.use_colour {
+            theme::key_ink(key)
+        } else {
+            t::mono_ink()
+        },
     );
     theme::paint_wrapped(
         ui,

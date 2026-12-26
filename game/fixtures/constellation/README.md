@@ -155,7 +155,6 @@ slug in the review entry. Unregistered combinations fail rather than opening a s
 |---|---|
 | One guided graph, a draft retained on switch, donor and triple flags | 3 rules, 7 editor |
 | Timeline adapter for the guided fight | 4 combat, 8 battle and replay |
-| Study-only graph painter and layout in `game/src/constellation` | 6 renderer |
 | Prepared roster lineup | 9 roster |
 | URL checkpoint, fixed offers, direct advance after impact, no tower | 10 run and persistence, 11 shop surfaces |
 | Standalone entry and remaining fixture wiring | 12 integration |
@@ -196,7 +195,9 @@ Inside the opt-in binary, use these interfaces in `game/src/constellation`.
 - Resolve each Status against its source graph with
   `graph::status_fragment_graph(full, status, spent)`. The returned graph
   belongs to the bearer. Keep the original StatusId, source and bearer on
-  the application. Use one `card::Application` per entry and select by ID.
+  the application. Filter active nodes by the grant or consumption's
+  StatusId before setting the fragment spec. Two grants can share a root.
+  Use one `card::Application` per entry and select by ID.
   The chip row scrolls horizontally. Only visible chips are painted.
 - Supply `card::Card` with the title, ink, optional current (power, HP),
   subtitle, graph spec, applications, current ID, optional ended text and

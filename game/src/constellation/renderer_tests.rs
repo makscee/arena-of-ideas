@@ -335,3 +335,52 @@ fn hidden_parent_does_not_move_a_firing_grandchild_or_invent_a_link() {
     assert_eq!(g.nodes[1].parent, None);
     assert_eq!(coords[&g.nodes[1].id], vec2(2., -1.));
 }
+
+#[test]
+fn narrow_inspection_keeps_the_fifth_column_and_its_text_in_view() {
+    use crate::card::{Card, Inspection};
+    let ctx = Context::default();
+    let _ = ctx.run(RawInput::default(), theme::ensure_fonts);
+    let g = graph(&rules::study().scale[1]);
+    let mut assets = theme::AssetCache::default();
+    let mut state = Inspection::default();
+    let card = Card {
+        title: "5 columns",
+        ink: theme::mono_ink(),
+        stats: None,
+        subtitle: "",
+        graph: Some(GraphSpec::full(&g)),
+        statuses: &[],
+        current: None,
+        ended: None,
+        wide: false,
+    };
+    for w in [304., 359., 374., 944.] {
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(w, 490.));
+        let mut p = theme::Probe::default();
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                card.paint(ui, &mut p, &mut assets, &mut state, area);
+            });
+        });
+        for (key, x, y, r, b) in p.control_rects {
+            assert!(
+                area.contains_rect(Rect::from_min_max(Pos2::new(x, y), Pos2::new(r, b))),
+                "{key} outside {w}"
+            );
+        }
+        for (i, (key, x, y, r, b, ..)) in p.text_rects.iter().enumerate() {
+            let rect = Rect::from_min_max(Pos2::new(*x, *y), Pos2::new(*r, *b));
+            assert!(area.expand(0.5).contains_rect(rect), "{key} outside {w}");
+            for (prev, l, t, right, bottom, ..) in &p.text_rects[..i] {
+                assert!(
+                    !rect.shrink(0.5).intersects(Rect::from_min_max(
+                        Pos2::new(*l, *t),
+                        Pos2::new(*right, *bottom)
+                    )),
+                    "{key} overlaps {prev} at {w}"
+                );
+            }
+        }
+    }
+}

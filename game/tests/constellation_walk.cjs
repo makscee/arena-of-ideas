@@ -115,7 +115,9 @@ function checkGeometry(snap, context) {
       const [bText, bx0, by0, bx1, by1] = texts[j];
       const overlap =
         ax0 < bx1 && bx0 < ax1 && ay0 < by1 && by0 < ay1;
-      if (snap.state.screen === 'Scale' && snap.state.scale_wide &&
+      // A grey preposition and its white recipient are two runs of one label.
+      const samePhrase = aText === 'to ' && ax1 === bx0 && ay0 === by0;
+      if (snap.state.screen === 'Scale' && snap.state.scale_wide && !samePhrase &&
           ay0 < by1 && by0 < ay1 && ax0 !== bx0) {
         assert.ok(Math.max(bx0 - ax1, ax0 - bx1) >= 4, `Tight labels in ${context}: ${aText} / ${bText}`);
       }

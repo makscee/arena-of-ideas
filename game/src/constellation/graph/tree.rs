@@ -363,7 +363,7 @@ pub fn paint(
         shafts: vec![],
         icons: vec![],
         painted_edges: 0,
-        label_gap: if grid.bare && !view.interactive {
+        label_gap: if grid.bare {
             t::tree_step() + t::thin()
         } else {
             0.
@@ -381,6 +381,13 @@ pub fn paint(
             t::tree_white()
         } else {
             theme::key_color(k)
+        }
+    };
+    let text_ink = |k: &str| {
+        if spec.use_colour {
+            theme::key_ink(k)
+        } else {
+            t::tree_white()
         }
     };
     let alpha = |k: &str| {
@@ -410,7 +417,7 @@ pub fn paint(
         } else {
             t::touch_size() * 0.5
         };
-        let extent = if view.interactive && grid.bare && is_trigger_key(k) {
+        let extent = if view.interactive && grid.bare {
             r + t::card_inset() + t::mark_width()
         } else if view.focus == Some(k) || spec.armed.contains(&n.id) {
             r + t::tree_ring()
@@ -451,7 +458,7 @@ pub fn paint(
                 } else {
                     t::tree_grey()
                 },
-                source: ink(parent),
+                source: text_ink(parent),
             });
             captions::recipient(parent, dir, scene.who[parent])
         } else {
@@ -482,7 +489,7 @@ pub fn paint(
             dashed: true,
             ink: t::tree_grey(),
             alpha: if view.snapped { 0.4 } else { 0.9 },
-            source: ink(parent),
+            source: text_ink(parent),
         });
         scene.icons.push((
             parent.clone(),
@@ -746,7 +753,7 @@ pub fn paint(
             },
             name,
             theme::font_bold(size),
-            fade(ink(k), a),
+            fade(text_ink(k), a),
         );
         if second.y > 0. {
             let where_at = center

@@ -128,6 +128,9 @@ struct Action {
     strike: bool,
     shift: bool,
     casts: Vec<Cast>,
+    // Cast panels group by actor. Separate grants can share both that actor
+    // and a root node, so fragment highlights need their own identity.
+    application_nodes: std::collections::BTreeMap<StatusId, Vec<NodeId>>,
     label: &'static str,
     active: Vec<NodeId>,
     blocking: Vec<NodeId>,
@@ -138,6 +141,10 @@ struct Action {
 }
 
 impl Action {
+    fn highlights(&self, id: StatusId) -> &[NodeId] {
+        self.application_nodes.get(&id).map_or(&[], Vec::as_slice)
+    }
+
     fn deposit(&self, cfg: &Settings) -> f32 {
         (self.land + cfg.punch + cfg.badge_hold + cfg.drop_time).min(self.end - 0.02)
     }
@@ -868,6 +875,11 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
             .enumerate()
         {
             let mut frag = status_fragment_graph(s.f.graph(st.source), st, is_spent);
+            let highlights = if moment.active.is_empty() || is_spent {
+                &[][..]
+            } else {
+                s.battle.actions[moment.beat_index].highlights(st.id)
+            };
             let mark = short && !is_spent;
             let compact = mark
                 || s.f.crowd
@@ -886,7 +898,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                     format!("spent-{}", st.id.0),
                 )
             } else {
-                let lit = frag.nodes.iter().any(|n| moment.active.contains(&n.id));
+                let lit = frag.nodes.iter().any(|n| highlights.contains(&n.id));
                 let alpha = if lit {
                     1.
                 } else {
@@ -937,6 +949,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                 tight: mark || (compact && field.stacked),
                 destination: pending.contains(&st.id).then_some(&mut destination),
                 frag: &frag,
+                highlights,
                 label: &label,
                 control_id: &control_id,
                 unit_cx: if mark {
@@ -1084,6 +1097,7 @@ struct StatusRow<'a> {
     tight: bool,
     destination: Option<&'a mut Pos2>,
     frag: &'a Graph,
+    highlights: &'a [NodeId],
     label: &'a str,
     control_id: &'a str,
     unit_cx: f32,
@@ -1107,6 +1121,7 @@ fn paint_resting_status_row(
         tight,
         destination,
         frag,
+        highlights,
         label,
         control_id,
         unit_cx,
@@ -1225,7 +1240,7 @@ fn paint_resting_status_row(
     spec.allow_tiny = true;
     spec.global_alpha = fade_alpha;
     spec.status_root = !is_spent;
-    spec.active = if is_spent { &[] } else { &moment.active };
+    spec.active = highlights;
     spec.armed = if is_spent { &[] } else { &moment.armed };
     if is_spent {
         spec.spent = std::slice::from_ref(&frag.nodes[0].id);
@@ -1673,7 +1688,11 @@ fn paint_inspect_overlay(
         if ended.is_some() {
             spec.spent = std::slice::from_ref(&g.nodes[0].id);
         } else {
-            spec.active = &moment.active;
+            spec.active = if let Some(st) = current.filter(|_| !unit && !moment.active.is_empty()) {
+                s.battle.actions[moment.beat_index].highlights(st.id)
+            } else {
+                &moment.active
+            };
             spec.quiet_edges = &moment.blocking;
             spec.armed = &moment.armed;
         }

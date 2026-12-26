@@ -15,6 +15,10 @@ module.exports = async function checkRenderer(h) {
     const labels = card.text_rects.map(([s]) => s);
     for (const label of ['WHEN', 'attacker', 'that ally', 'hit', 'block', 'its attacker'])
       assert.ok(labels.includes(label), label + ' missing on ' + width);
+    await h.check('wide-inspect-' + width);
+    await h.press('inspect-heal');
+    await h.waitState(() => window.arenaReview.card_key === 'heal', null, 'read far column');
+    await h.check('wide-heal-' + width);
     await h.press('inspect-shot');
     await h.waitState(() => window.arenaReview.card_key === 'shot', null, 'read Missile');
     if (width === 66) {

@@ -14,6 +14,9 @@ pub(super) struct Cast {
 impl Action {
     fn fire(&mut self, source: SourceId, node: NodeId, carrier: Option<&Status>) -> SourceId {
         let actor = carrier.map_or(source, |st| st.bearer);
+        if let Some(st) = carrier {
+            self.application_nodes.entry(st.id).or_default().push(node);
+        }
         self.active.push(node);
         self.units.push(actor);
         if let Some(cast) = self
@@ -124,6 +127,11 @@ pub(super) fn recorded_rounds(f: &Fixture) -> (Teams, Vec<Round>, Vec<Action>) {
             }
             for &id in &detail.granted {
                 let node = f.node(event.node.unwrap());
+                action
+                    .application_nodes
+                    .entry(id)
+                    .or_default()
+                    .push(node.id);
                 if !action.live.iter().any(|st| st.id == id) {
                     action.spent.push(Status {
                         id,
@@ -167,11 +175,20 @@ pub(super) fn recorded_rounds(f: &Fixture) -> (Teams, Vec<Round>, Vec<Action>) {
                         .filter(|st| {
                             // On-grant and on-apply continue at the caster. A block
                             // response or retaliation leaves the bearer instead.
-                            actions
-                                .last()
-                                .is_some_and(|a| a.blocking.contains(&st.root))
-                                || detail.actor == Some(st.bearer) && detail.kind == Kind::Hit
+                            actions.last().is_some_and(|a| {
+                                a.blocking.contains(&st.root)
+                                    && a.highlights(st.id).contains(&st.root)
+                            }) || detail.actor == Some(st.bearer) && detail.kind == Kind::Hit
                         });
+                    if carrier.is_none()
+                        && let Some(application) = detail.application
+                    {
+                        action
+                            .application_nodes
+                            .entry(application)
+                            .or_default()
+                            .push(id);
+                    }
                     let owner = action.fire(event.source, id, carrier);
                     action.units.push(target);
                     let (label, effect) = match node.key.as_str() {
@@ -261,6 +278,27 @@ pub(super) fn recorded_rounds(f: &Fixture) -> (Teams, Vec<Round>, Vec<Action>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_absorbing_application_lights_up() {
+        let f = Fixture::load();
+        let older = f
+            .beats()
+            .iter()
+            .flat_map(|b| &b.statuses)
+            .find(|st| f.node(st.root).key == "shield")
+            .unwrap();
+        let mut newer = older.clone();
+        newer.id = StatusId(older.id.0 + 1);
+        let mut action = Action::default();
+        action.live.extend([older.clone(), newer.clone()]);
+        action.fire(older.source, older.root, Some(older));
+        assert_eq!(action.highlights(older.id), &[older.root]);
+        assert!(action.highlights(newer.id).is_empty());
+        action.fire(newer.source, newer.root, Some(&newer));
+        assert_eq!(action.highlights(newer.id), &[newer.root]);
+        assert_eq!(action.highlights(older.id), &[older.root]);
+    }
 
     #[test]
     fn a_partial_spend_keeps_its_live_application() {
