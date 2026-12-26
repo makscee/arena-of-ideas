@@ -461,22 +461,26 @@ fn footer_detail(
     let g = spec.graph;
     let key = &node.key;
     let (label, mut rule) = if let Some(text) = ended {
-        (
-            format!("{} · spent", rules::display_name(key)),
-            text.to_owned(),
-        )
+        let label = if node.id == g.nodes[0].id {
+            format!("{} · spent", rules::display_name(key))
+        } else {
+            name(key, node.amount)
+        };
+        (label, text.to_owned())
     } else {
         (
             name(key, node.amount),
             rules::effect_sentence(key, node.amount),
         )
     };
-    if let Some(line) = together(
-        key,
-        g.nodes
-            .iter()
-            .filter_map(|n| n.parent.filter(|(id, _)| *id == node.id).map(|(_, d)| d)),
-    ) {
+    if ended.is_none()
+        && let Some(line) = together(
+            key,
+            g.nodes
+                .iter()
+                .filter_map(|n| n.parent.filter(|(id, _)| *id == node.id).map(|(_, d)| d)),
+        )
+    {
         rule.push(' ');
         rule += line;
     }
