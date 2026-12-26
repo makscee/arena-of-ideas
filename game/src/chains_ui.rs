@@ -113,11 +113,7 @@ struct DragState {
     active: bool,
 }
 
-#[derive(Clone, Copy)]
-struct HoverState {
-    target: InspectTarget,
-    since: f64,
-}
+use arena::shop_interaction::HoverState;
 
 #[derive(Resource, Default)]
 pub struct ChainsSession {
@@ -132,7 +128,7 @@ pub struct ChainsSession {
     boss_confirm_open: bool,
     fusion_modal: Option<FusionModalState>,
     drag: Option<DragState>,
-    hover: Option<HoverState>,
+    hover: Option<HoverState<InspectTarget>>,
     offers_scroll_key: Option<(u32, usize, u8)>,
     offers_scroll_init: u8,
     team_scroll_key: Option<(u32, usize, u8)>,
@@ -1599,16 +1595,9 @@ impl ChainsSession {
                 if drag.active && drag.from < shop.team.len() {
                     // Pick live destination index by nearest occupied team slot center X
                     // (works smoothly even when dragging slightly above/below or past row edges).
-                    if let Some((nearest, _)) = team_slot_rects
-                        .iter()
-                        .filter(|(slot_pos, _)| *slot_pos < shop.team.len())
-                        .min_by(|(_, a), (_, b)| {
-                            (a.center().x - pos.x)
-                                .abs()
-                                .total_cmp(&(b.center().x - pos.x).abs())
-                        })
-                        .copied()
-                    {
+                    if let Some(nearest) = arena::shop_interaction::nearest_slot(
+                        &team_slot_rects, pos, shop.team.len(),
+                    ) {
                         drag.hover_to = nearest;
                     }
 
@@ -1692,11 +1681,7 @@ impl ChainsSession {
         let bg_tile_end = tiles.len();
         if !modal_open && !layout.phone && self.drag.is_none() {
             if let Some((target, anchor)) = hovered_this_frame {
-                match self.hover {
-                    Some(prev) if prev.target == target => {}
-                    _ => self.hover = Some(HoverState { target, since: now }),
-                }
-                let elapsed = now - self.hover.unwrap().since;
+                let elapsed = HoverState::elapsed(&mut self.hover, target, now);
                 if elapsed < 0.34 {
                     ctx.request_repaint_after(Duration::from_millis(50));
                 } else {
@@ -2902,12 +2887,10 @@ impl ChainsSession {
         let active_drag = self
             .drag
             .filter(|d| d.active && d.from < shop.team.len());
-        let mut display_order: Vec<usize> = (0..shop.team.len()).collect();
-        if let Some(drag) = active_drag {
-            let dst = drag.hover_to.min(shop.team.len().saturating_sub(1));
-            let moved = display_order.remove(drag.from);
-            display_order.insert(dst, moved);
-        }
+        let display_order = arena::shop_interaction::display_order(
+            shop.team.len(),
+            active_drag.map(|drag| (drag.from, drag.hover_to)),
+        );
 
         scroll.show(ui, |ui| {
             ui.horizontal_top(|ui| {

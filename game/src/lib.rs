@@ -6,6 +6,7 @@ pub mod constellation_icons;
 pub mod expression;
 pub mod field_layout;
 pub mod hero_visual;
+pub mod shop_interaction;
 pub mod spirit_render;
 pub mod strike_fx;
 pub mod tag;
