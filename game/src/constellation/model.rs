@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 use arena_core::constellation::{
     combat::{self, Kind, Report},
     graph::{Fusion, Unit},
-    roster::lab::entry,
 };
 pub const CHECKPOINT_VERSION: u8 = 3;
 
@@ -22,33 +21,11 @@ pub struct Fixture {
     pub offer: Offer,
     pub other_parent: Graph,
     pub build: Graph,
-    pub report: Report,
+    pub report: std::sync::Arc<Report>,
+    pub teams: [Vec<Unit>; 2],
+    pub live_record: bool,
     pub units: Vec<crate::battle::UnitSlotInfo>,
     pub crowd: bool,
-}
-
-fn stack(name: &str, slot: u16, copies: usize) -> Unit {
-    let mut u = entry(name).unit(slot);
-    for _ in 1..copies {
-        u.stack(name).unwrap();
-    }
-    u
-}
-
-fn fuse(host: &Unit, donor: &Unit, edges: &[(&str, &str, Direction)]) -> Unit {
-    let mut draft = Fusion::new(host, donor).unwrap();
-    for &(child, parent, dir) in edges {
-        let node = donor.donor(child).unwrap().node;
-        let parent = host
-            .donor(parent)
-            .or_else(|| donor.donor(parent))
-            .unwrap()
-            .node;
-        draft.place(node, parent, dir).unwrap();
-    }
-    let unit = draft.confirm().unwrap();
-    unit.validate().unwrap();
-    unit
 }
 
 impl Fixture {
@@ -56,88 +33,26 @@ impl Fixture {
         Self::scenario(false)
     }
     pub fn scenario(crowd: bool) -> Self {
-        use Direction::*;
-        let [protector, rose, nurse, digger, passer] = if crowd {
-            [51, 52, 53, 54, 55]
-        } else {
-            [1, 5, 6, 4, 7]
-        };
-        let host = fuse(
-            &stack("Protector", protector, 3),
-            &stack("Rose", rose, 3),
-            &[("Rose", "Protector", Up)],
-        );
-        let host = fuse(
-            &host,
-            &stack("Nurse", nurse, 1),
-            &[("Nurse", "Protector", Down)],
-        );
-        let mut donor = fuse(
-            &stack("Digger", digger, 3),
-            &stack("Passer", passer, 2),
-            &[("Passer", "Digger", Up)],
-        );
+        let (host, donor, teams) = showcase::prepared(crowd);
+        let build = teams[0][if crowd { 3 } else { 1 }].graph.clone();
         let passer = donor.donor("Passer").unwrap();
         let offer = Offer {
             node: passer.node,
-            copies: passer.copies as u8,
+            copies: passer.copies as u8 - 1,
             amount_before: donor
                 .graph
                 .nodes
                 .iter()
                 .find(|n| n.id == passer.node)
                 .unwrap()
-                .amount,
+                .amount
+                - 1,
             cost: 2,
         };
-        debug_assert!(!host.triple_ready() && !donor.triple_ready());
-        donor.stack("Passer").unwrap();
-        debug_assert!(donor.triple_ready());
-        let result = fuse(
-            &host,
-            &donor,
-            &[("Digger", "Protector", Right), ("Passer", "Digger", Up)],
-        );
-        let build = result.graph.clone();
-        let teams = if crowd {
-            [
-                vec![
-                    stack("Balista", 1, 1),
-                    stack("Caster", 2, 3),
-                    stack("Wizard", 3, 2),
-                    result,
-                    stack("Physician", 5, 2),
-                ],
-                vec![
-                    stack("Nurse", 11, 1),
-                    stack("Digger", 12, 2),
-                    stack("Gardener", 13, 1),
-                    stack("Wizard", 14, 3),
-                    stack("Caster", 15, 2),
-                ],
-            ]
-        } else {
-            [
-                vec![entry("Morbid").unit(2), result],
-                vec![entry("Redirector").unit(3)],
-            ]
-        };
-        let mut units = Vec::new();
-        for (side, team) in teams.iter().enumerate() {
-            for (index, u) in team.iter().enumerate() {
-                let hero = entry(&u.body.hero).hero;
-                let id = u.graph.owner;
-                units.push(crate::battle::UnitSlotInfo {
-                    source_id: id,
-                    slot: arena_core::tier_one::Slot(side, index),
-                    hero_name: hero,
-                });
-            }
-        }
         let report = combat::simulate(combat::Battle {
             id: ReplayId(if crowd { 17702 } else { 17701 }),
             seed: 177,
-            teams: teams.map(|team| {
+            teams: teams.clone().map(|team| {
                 team.into_iter()
                     .map(|u| combat::Fighter {
                         graph: u.graph,
@@ -148,12 +63,15 @@ impl Fixture {
             }),
         })
         .expect("valid roster fight");
+        let units = playback::bodies(&teams, &report);
         Self {
             fusion: Fusion::new(&host, &donor).unwrap(),
             offer,
             other_parent: donor.graph,
             build,
-            report,
+            report: report.into(),
+            teams,
+            live_record: false,
             units,
             crowd,
         }
@@ -515,7 +433,8 @@ impl Run {
 
     #[cfg(any(test, target_arch = "wasm32"))]
     pub fn recording(&self, f: &Fixture) -> Option<Replay> {
-        matches!(self.screen, Screen::Battle | Screen::Next).then(|| f.report.replay.clone())
+        (!f.live_record && matches!(self.screen, Screen::Battle | Screen::Next))
+            .then(|| f.report.replay.clone())
     }
 
     pub fn advance(&mut self, f: &Fixture) {
@@ -529,6 +448,7 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use arena_core::constellation::showcase::stack;
 
     #[test]
     fn roster_fusion_and_simulated_fight() {

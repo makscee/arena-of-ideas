@@ -1,0 +1,177 @@
+//! Only the displayed wave is read. Never flatten a whole replay for the HUD.
+use super::*;
+use arena_core::constellation::Event;
+use bevy_egui::egui::{self, RichText};
+
+fn change(f: &Fixture, e: &Event) -> String {
+    let d = &f.report.details[&e.id];
+    let absorbed: u32 = e.consumed.iter().map(|c| u32::from(c.absorbed)).sum();
+    match d.kind {
+        Kind::Strike | Kind::Hit | Kind::Plague | Kind::Fatigue | Kind::Sacrifice => {
+            let damage = u32::from(e.hp_delta.unsigned_abs()) + absorbed;
+            let block = if absorbed > 0 {
+                format!(" · Shield −{absorbed}")
+            } else {
+                String::new()
+            };
+            format!("{damage} damage{block} · −{} HP", d.hp_lost)
+        }
+        Kind::Steal if e.hp_delta <= 0 => format!("Stole {} HP", d.hp_lost),
+        Kind::Heal | Kind::Revive | Kind::Steal => format!("+{} HP", e.hp_delta),
+        Kind::Death => d.actor.map_or_else(
+            || "No killer".into(),
+            |u| format!("Killed by {}", f.unit(u).hero_name),
+        ),
+        Kind::Prevent => "Silence stopped trigger".into(),
+        Kind::Displaced => "Changed position".into(),
+        _ => String::new(),
+    }
+}
+
+pub(super) fn summary(f: &Fixture, i: usize, id: SourceId) -> String {
+    let mut changes = f.beats()[i]
+        .waves
+        .iter()
+        .flatten()
+        .filter(|e| e.target == id)
+        .map(|e| change(f, e))
+        .filter(|s| !s.is_empty());
+    let Some(first) = changes.next() else {
+        return String::new();
+    };
+    if first.len() > 30 {
+        first.replace("damage", "hit")
+    } else {
+        first
+    }
+}
+
+pub(super) fn paint(
+    ui: &mut Ui,
+    s: &mut Session,
+    p: &mut Probe,
+    screen: Rect,
+    m: &BattleMoment,
+) -> Rect {
+    let rect = Rect::from_center_size(screen.center(), screen.size().min(vec2(490., 580.)))
+        .shrink(tokens::hud_gap());
+    theme::panel(
+        ui,
+        rect,
+        tokens::inspect_card_bg(),
+        tokens::inspect_card_border(),
+        tokens::inspect_card_radius(),
+    );
+    ui.interact(rect, ui.id().with("event-log"), Sense::click());
+    let inner = rect.shrink(10.);
+    let close = Rect::from_min_size(inner.right_top() - vec2(40., 0.), Vec2::splat(40.));
+    if hud_button(
+        ui,
+        p,
+        close,
+        "close-inspect",
+        "×",
+        tokens::battle_ink(),
+        true,
+    ) {
+        close_inspect(s);
+    }
+    let i = m.beat_index;
+    let landed = s.battle.landed(i, m.time);
+    let frame = &s.f.report.frames[i];
+    let title = format!(
+        "Turn {}   ·   {}{}",
+        frame.turn,
+        s.battle.actions[i].label,
+        if landed { "" } else { " · pending" }
+    );
+    theme::paint_text(
+        ui,
+        p,
+        inner.left_top() + vec2(0., 20.),
+        Align2::LEFT_CENTER,
+        title,
+        theme::font_bold(15.),
+        tokens::battle_mint(),
+    );
+    let list = Rect::from_min_max(inner.min + vec2(0., 44.), inner.max);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
+    let mut inspect = None;
+    let events = &s.f.beats()[i].waves[0];
+    egui::ScrollArea::vertical()
+        .id_salt(("trace", s.f.report.replay.id, i))
+        .show_rows(&mut child, 94., events.len(), |ui, range| {
+            for j in range {
+                let e = &events[j];
+                let d = &s.f.report.details[&e.id];
+                let key = e.node.map(|node| s.f.node(node).key.as_str());
+                let name = |id| format!("{} #{}", s.f.unit(id).hero_name, id.0);
+                let who = if matches!(d.kind, Kind::Fatigue) {
+                    "Arena".into()
+                } else {
+                    name(e.source)
+                };
+                let kind = match d.kind {
+                    Kind::Prevent => "Prevent".into(),
+                    Kind::Death => "Death".into(),
+                    Kind::Displaced => "Move".into(),
+                    _ => key.map_or_else(
+                        || format!("{:?}", d.kind),
+                        |k| rules::display_name(k).to_string(),
+                    ),
+                };
+                let ink = key.map_or(tokens::battle_ink(), theme::key_ink);
+                let (r, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 94.), Sense::hover());
+                let mut row = ui.new_child(egui::UiBuilder::new().max_rect(r));
+                row.spacing_mut().item_spacing = vec2(4., 2.);
+                row.label(
+                    RichText::new(format!("{}   {kind}  →  {}", e.id.0, name(e.target)))
+                        .color(ink)
+                        .strong(),
+                );
+                if !landed {
+                    row.label("In progress");
+                    continue;
+                }
+                let mut origin = format!("From {who}");
+                if let Some(actor) = d.actor.filter(|&v| {
+                    v != e.source && matches!(d.kind, Kind::Hit | Kind::Steal | Kind::Strike)
+                }) {
+                    origin += &format!(" · by {}", name(actor));
+                }
+                if let Some(app) = d.application {
+                    origin += &format!(" · mark {}", app.0);
+                }
+                row.label(RichText::new(origin).color(tokens::battle_sub()));
+                let text = change(&s.f, e);
+                if !text.is_empty() {
+                    row.label(RichText::new(text).color(tokens::battle_ink()));
+                }
+                let marks = e
+                    .consumed
+                    .iter()
+                    .map(|c| format!("#{} −{}", c.status.0, c.charges))
+                    .chain(d.granted.iter().map(|id| format!("+ #{}", id.0)))
+                    .collect::<Vec<_>>();
+                if !marks.is_empty() {
+                    row.label(format!("Marks {}", marks.join("  ")));
+                }
+                if ui
+                    .interact(r, ui.id().with(("event", e.id)), Sense::click())
+                    .clicked()
+                {
+                    inspect = Some(InspectTarget::Unit(e.source));
+                }
+                ui.painter().hline(
+                    r.x_range(),
+                    r.bottom(),
+                    Stroke::new(1., tokens::rule_line()),
+                );
+            }
+        });
+    if let Some(target) = inspect {
+        open_inspect(s, target, true);
+    }
+    rect
+}

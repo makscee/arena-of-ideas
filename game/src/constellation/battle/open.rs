@@ -12,14 +12,20 @@ impl Cast {
             .iter()
             .rev()
             .flat_map(|a| &a.live)
-            .find(|st| st.id == id)
-            .expect("carrier application");
+            .find(|st| st.id == id);
+        let Some(st) = st else { return full.clone() };
         let mut branch = status_fragment_graph(full, st, false);
         // The bearer may retaliate with an independently granted Thorns in
         // the same wave. Retain its original connection on the Shield tree.
         for n in &full.nodes {
             if self.nodes.contains(&n.id) && !branch.nodes.iter().any(|b| b.id == n.id) {
-                branch.nodes.push(n.clone());
+                if n.parent
+                    .is_some_and(|(id, _)| branch.nodes.iter().any(|b| b.id == id))
+                {
+                    branch.nodes.push(n.clone());
+                } else {
+                    return full.clone();
+                }
             }
         }
         branch
@@ -27,6 +33,7 @@ impl Cast {
 }
 
 struct Panel {
+    source: SourceId,
     actor: SourceId,
     area: Rect,
     origin: Pos2,
@@ -42,7 +49,12 @@ fn panels(s: &Session, index: usize, field: &Field, area: Rect, side: usize) -> 
     let mut placed: Vec<Panel> = Vec::new();
     let mut compact = false;
     for (i, action) in actions.iter().enumerate().take(index + 1).skip(start) {
-        placed.retain(|p| action.casts.iter().any(|c| c.actor == p.actor));
+        placed.retain(|p| {
+            action
+                .casts
+                .iter()
+                .any(|c| c.actor == p.actor && c.source == p.source)
+        });
         let mut casts: Vec<_> = action.casts.iter().collect();
         // At contact a bearer may be about to fire beside the original
         // caster. Reserve both footprints before anchoring the bearer.
@@ -89,7 +101,10 @@ fn panels(s: &Session, index: usize, field: &Field, area: Rect, side: usize) -> 
         });
         let simultaneous = casts.len();
         for cast in casts {
-            if placed.iter().any(|p| p.actor == cast.actor) {
+            if placed
+                .iter()
+                .any(|p| p.actor == cast.actor && p.source == cast.source)
+            {
                 continue;
             }
             let mut graph = cast.graph(&s.f, &s.battle, i);
@@ -98,9 +113,14 @@ fn panels(s: &Session, index: usize, field: &Field, area: Rect, side: usize) -> 
                 if a.strike {
                     break;
                 }
-                let Some(next) = a.casts.iter().find(|c| c.actor == cast.actor) else {
+                let Some(next) = a
+                    .casts
+                    .iter()
+                    .find(|c| c.actor == cast.actor && c.source == cast.source)
+                else {
                     break;
                 };
+
                 medium |= a.casts.len() > 1;
                 let next = next.graph(&s.f, &s.battle, j);
                 for n in next.nodes {
@@ -177,6 +197,7 @@ fn panels(s: &Session, index: usize, field: &Field, area: Rect, side: usize) -> 
             let origin = rect.min + vec2(side, top) - lo * step;
             placed.push(Panel {
                 area: rect,
+                source: cast.source,
                 actor: cast.actor,
                 origin,
                 step,
@@ -192,7 +213,13 @@ fn panels(s: &Session, index: usize, field: &Field, area: Rect, side: usize) -> 
         let mut order: Vec<_> = (0..placed.len()).collect();
         order.sort_by(|&a, &b| placed[a].anchor.x.total_cmp(&placed[b].anchor.x));
         let width: f32 = placed.iter().map(|p| p.area.width()).sum();
-        compact = action.casts.len() >= 4;
+        compact = action
+            .casts
+            .iter()
+            .map(|c| c.actor)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            >= 4;
         if width > area.width() {
             // Reserve enough columns for nodes that open on the next beat.
             // Only tighten the pitch of new trees, never move an open one.
@@ -243,7 +270,12 @@ fn panels(s: &Session, index: usize, field: &Field, area: Rect, side: usize) -> 
             left = p.area.right() + gap;
         }
     }
-    placed.retain(|p| actions[index].casts.iter().any(|c| c.actor == p.actor));
+    placed.retain(|p| {
+        actions[index]
+            .casts
+            .iter()
+            .any(|c| c.actor == p.actor && c.source == p.source)
+    });
     (placed, compact)
 }
 
@@ -299,7 +331,7 @@ pub(super) fn paint_exchange(
     m: &BattleMoment,
     area: Rect,
     field: &Field,
-) -> Option<(SourceId, String, bool)> {
+) -> Option<(SourceId, SourceId, String, bool)> {
     if m.active.is_empty() {
         return None;
     }
@@ -324,8 +356,16 @@ pub(super) fn paint_exchange(
     let mut titles = Vec::new();
     let mut words = Vec::new();
     let mut stems = Vec::new();
-    for p in placed {
-        let cast = action.casts.iter().find(|c| c.actor == p.actor).unwrap();
+    for mut p in placed {
+        let u = s.f.unit(p.actor);
+        p.anchor.x = field
+            .rank_pos(u.slot.0, s.battle.sample_unit(u.slot, m.time).rank)
+            .x;
+        let cast = action
+            .casts
+            .iter()
+            .find(|c| c.actor == p.actor && c.source == p.source)
+            .unwrap();
         let mut g = cast.graph(&s.f, &s.battle, m.beat_index);
         let coords = graph::compute_coords(&g);
         if compact {
@@ -404,7 +444,7 @@ pub(super) fn paint_exchange(
                 )
                 .on_hover_cursor(bevy_egui::egui::CursorIcon::PointingHand);
             if resp.clicked() || resp.hovered() {
-                response = Some((p.actor, n.key.clone(), resp.clicked()));
+                response = Some((p.actor, p.source, n.key.clone(), resp.clicked()));
             }
             if !cast.nodes.contains(&n.id)
                 || rules::entry_spec(&n.key).is_some_and(|e| e.is_trigger)

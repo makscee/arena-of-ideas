@@ -42,7 +42,7 @@ struct Recording {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Record {
     input: Recording,
-    report: Report,
+    report: std::sync::Arc<Report>,
 }
 
 impl Record {
@@ -96,7 +96,10 @@ impl Record {
             seed,
             teams,
         };
-        Ok(Self { input, report })
+        Ok(Self {
+            input,
+            report: report.into(),
+        })
     }
 
     pub fn floor(&self) -> u32 {
@@ -110,6 +113,10 @@ impl Record {
     }
     pub fn report(&self) -> &Report {
         &self.report
+    }
+    /// Playback may outlive this run's last fight. Share the immutable trace.
+    pub fn shared_report(&self) -> std::sync::Arc<Report> {
+        self.report.clone()
     }
     pub fn at(&self, index: usize) -> Option<(&Beat, &Frame)> {
         Some((

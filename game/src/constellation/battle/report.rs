@@ -1,6 +1,4 @@
-//! Adapt report snapshots to native choreography without replaying combat rules.
-//! All effects of a beat share the same flight and impact. Displacements belong
-//! to the timeline's StepUp, even when they inherit a damaging node as cause.
+//! Keep graph, bearer, activation and transferred-mark identities across waves.
 use super::*;
 
 #[derive(Clone)]
@@ -17,14 +15,18 @@ impl Action {
         if let Some(st) = carrier {
             self.application_nodes.entry(st.id).or_default().push(node);
         }
-        self.active.push(node);
+        if !self.active.contains(&node) {
+            self.active.push(node);
+        }
         self.units.push(actor);
         if let Some(cast) = self
             .casts
             .iter_mut()
             .find(|c| c.actor == actor && c.source == source)
         {
-            cast.nodes.push(node);
+            if !cast.nodes.contains(&node) {
+                cast.nodes.push(node);
+            }
         } else {
             self.casts.push(Cast {
                 actor,
@@ -36,79 +38,32 @@ impl Action {
         actor
     }
 
-    fn track_consumption(&mut self, st: &Status) {
-        if !self.live.iter().chain(&self.spent).any(|s| s.id == st.id) {
-            self.spent.push(st.clone());
-        }
-    }
-
     fn result(&mut self, id: SourceId, delta: i16) {
-        if let Some((_, Badge::Hp(total))) = self
-            .badges
-            .iter_mut()
-            .find(|(u, b)| *u == id && matches!(b, Badge::Hp(_)))
-        {
-            *total += delta;
+        if let Some((_, Badge::Hp(total))) = self.badges.iter_mut().find(|(u, b)| {
+            *u == id && matches!(b, Badge::Hp(n) if n.signum()==i64::from(delta.signum()))
+        }) {
+            *total += i64::from(delta);
         } else {
-            self.badges.push((id, Badge::Hp(delta)));
+            self.badges.push((id, Badge::Hp(i64::from(delta))));
         }
     }
 }
 
-fn snapshot(f: &Fixture, hp: &[(SourceId, u16)], statuses: &[Status]) -> Board {
-    let mut units = [Vec::new(), Vec::new()];
-    for u in &f.units {
-        let mut effects = CoreStatus::default();
-        for st in statuses.iter().filter(|st| st.bearer == u.source_id) {
-            match f.node(st.root).key.as_str() {
-                "shield" => effects.shield += st.charges,
-                "thorn" => effects.thorns += st.charges,
-                "expose" => effects.expose += st.charges,
-                _ => unreachable!("unknown recorded status"),
-            }
-        }
-        let health = hp
-            .iter()
-            .find(|(id, _)| *id == u.source_id)
-            .map_or(u.entry().health, |v| v.1);
-        units[u.slot.0].push(State::from_chain_snapshot(
-            u.entry().power,
-            u.entry().health,
-            health,
-            effects,
-        ));
-    }
-    Board {
-        order: [0, 1].map(|i| (0..units[i].len()).collect()),
-        units,
-        summons_created: 0,
-        summons_created_by_side: [0, 0],
-    }
-}
-
-pub(super) fn recorded_rounds(f: &Fixture) -> (Teams, Vec<Round>, Vec<Action>) {
-    let teams: Teams = [0, 1].map(|side| {
-        f.units
-            .iter()
-            .filter(|u| u.slot.0 == side)
-            .map(|u| duel::Unit::plain(u.slot.1, u.entry().power, u.entry().health))
-            .collect()
-    });
-    let mut board = snapshot(f, &[], &[]);
+pub(super) fn recorded_actions(f: &Fixture, flights: &[Vec<playback::Flight>]) -> Vec<Action> {
+    use std::collections::{BTreeMap, BTreeSet};
     let mut actions: Vec<Action> = Vec::new();
-    let mut rounds: Vec<Round> = Vec::new();
-    // A grant can disappear in the same settlement that kills its bearer.
-    // Keep application identity even across that death and its last reaction.
-    let mut applications = std::collections::BTreeMap::new();
-    // A grant can create another grant (Shield -> Expose -> Missile).
-    // Remember the actual ancestry, since another Shield can share every node.
-    let mut parents = std::collections::BTreeMap::new();
+    let mut applications = BTreeMap::<StatusId, Status>::new();
+    let mut parents = BTreeMap::new();
     for (i, beat) in f.beats().iter().enumerate() {
-        let mut reactions = Vec::new();
         let mut action = Action {
-            live: beat.statuses.iter().cloned().collect(),
+            live: beat.statuses.clone(),
+            shift: beat.key == "close",
+            strike: beat.key == "strike",
             ..Default::default()
         };
+        let live: BTreeMap<_, _> = beat.statuses.iter().map(|s| (s.id, s)).collect();
+        let mut spent = BTreeSet::new();
+        let mut launches = flights[i].iter();
         for event in beat.waves.iter().flatten() {
             let detail = &f.report.details[&event.id];
             let target = event.target;
@@ -116,78 +71,100 @@ pub(super) fn recorded_rounds(f: &Fixture) -> (Teams, Vec<Round>, Vec<Action>) {
                 action.result(target, event.hp_delta);
             }
             for cost in &event.consumed {
-                let st: &Status = &applications[&cost.status];
-                if cost.absorbed > 0 {
-                    action.fire(st.source, st.root, Some(st));
-                    action.blocking.push(st.root);
-                    action
-                        .badges
-                        .push((target, Badge::Block(st.root, cost.absorbed)));
-                } else {
-                    action.badges.push((target, Badge::Double(st.root)));
-                    action.track_consumption(st);
+                let st = &applications[&cost.status];
+                if !live.contains_key(&st.id) && spent.insert(st.id) {
+                    action.spent.push(st.clone());
+                }
+                match f.node(st.root).key.as_str() {
+                    "shield" => {
+                        action.fire(st.source, st.root, Some(st));
+                        action.blocking.push(st.root);
+                        action
+                            .badges
+                            .push((target, Badge::Block(st.root, cost.absorbed)));
+                    }
+                    "expose" => action.badges.push((target, Badge::Double(st.root))),
+                    _ => {
+                        if detail.kind != Kind::Steal || event.hp_delta != 0 {
+                            action.fire(st.source, st.root, Some(st));
+                        }
+                        action
+                            .badges
+                            .push((target, Badge::Block(st.root, cost.charges)));
+                    }
                 }
             }
             for &id in &detail.granted {
                 if let Some(parent) = detail.application {
                     parents.insert(id, parent);
                 }
-                let node = f.node(event.node.unwrap());
-                action
-                    .application_nodes
-                    .entry(id)
-                    .or_default()
-                    .push(node.id);
-                if !action.live.iter().any(|st| st.id == id) {
-                    action.spent.push(Status {
+                let st = if let Some(&st) = live.get(&id) {
+                    st.clone()
+                } else {
+                    let node = f.node(event.node.unwrap());
+                    let value = Status {
                         id,
                         source: event.source,
                         bearer: target,
                         root: node.id,
                         charges: node.amount,
                         remaining: vec![],
-                    });
-                }
+                    };
+                    if spent.insert(id) {
+                        action.spent.push(value.clone());
+                    }
+                    value
+                };
+                action
+                    .application_nodes
+                    .entry(id)
+                    .or_default()
+                    .push(st.root);
                 action
                     .badges
-                    .push((target, Badge::Gain(node.id, node.amount, id)));
+                    .push((st.bearer, Badge::Gain(st.root, st.charges, id)));
+                applications.insert(id, st);
             }
             match detail.kind {
-                Kind::Strike => {
-                    action.strike = true;
-                    action.units.extend([event.source, target]);
-                }
-                Kind::Displaced => {
-                    action.shift = true;
-                    action.label = "Close gaps";
-                }
+                Kind::Strike => action.units.extend([event.source, target]),
                 Kind::Activate => {
-                    // Keep the guided contact cue. In a crowd the trigger itself
-                    // can be the only event a unit gets, with no living recipient.
-                    let cue = if !f.crowd {
+                    let cue = if !f.crowd
+                        && actions.last().is_some_and(|a| a.strike)
+                        && beat.waves[0]
+                            .iter()
+                            .filter(|e| f.report.details[&e.id].kind == Kind::Activate)
+                            .count()
+                            == 1
+                    {
                         actions.last_mut().unwrap()
                     } else {
                         &mut action
                     };
                     cue.fire(event.source, event.node.unwrap(), None);
                 }
-                Kind::Death => {} // Native timeline schedules the dissolve.
-                Kind::Grant | Kind::Heal | Kind::Hit => {
+                Kind::Displaced | Kind::Death | Kind::Prevent | Kind::Steal | Kind::Fatigue => {
+                    action.units.push(target);
+                }
+                Kind::Grant
+                | Kind::Heal
+                | Kind::Hit
+                | Kind::Sacrifice
+                | Kind::Treant
+                | Kind::Skeleton
+                | Kind::Revive
+                | Kind::Swap
+                | Kind::Plague => {
+                    let flight = launches.next().unwrap();
+                    debug_assert_eq!(flight.event, event.id);
                     let id = event.node.unwrap();
-                    let node = f.node(id);
                     let carrier = detail
                         .application
-                        .map(|id| &applications[&id])
+                        .and_then(|app| applications.get(&app))
                         .filter(|st| {
-                            // On-grant and on-apply continue at the caster. A block
-                            // response or retaliation leaves the bearer instead.
-                            actions.last().is_some_and(|a| {
-                                a.blocking.contains(&st.root)
-                                    && a.highlights(st.id).contains(&st.root)
-                            }) || detail.actor == Some(st.bearer) && detail.kind == Kind::Hit
+                            st.bearer == flight.from
+                                && st.source == event.source
+                                && (flight.from != event.source || st.root == id)
                         });
-                    // fire() marks the carrier itself. Also light this node
-                    // in any surviving fragments that still show its branch.
                     let mut ancestor = detail.application;
                     while let Some(app) = ancestor {
                         if carrier.is_none_or(|st| st.id != app) {
@@ -195,92 +172,54 @@ pub(super) fn recorded_rounds(f: &Fixture) -> (Teams, Vec<Round>, Vec<Action>) {
                         }
                         ancestor = parents.get(&app).copied();
                     }
-                    let owner = action.fire(event.source, id, carrier);
-                    action.units.push(target);
-                    let (label, effect) = match node.key.as_str() {
-                        "shield" => ("Shield", Effect::Shield(node.amount)),
-                        "thorn" if detail.kind == Kind::Hit => {
-                            ("Thorns", Effect::ThornsRetaliation(node.amount))
-                        }
-                        "thorn" => ("Grant", Effect::Thorns(node.amount)),
-                        "heal" => ("Block", Effect::Mend(node.amount)),
-                        "expose" => ("Block", Effect::Expose(node.amount)),
-                        "shot" => ("Hit", Effect::MagicMissile(node.amount)),
-                        _ => unreachable!("unknown recorded ability"),
-                    };
-                    action.label = label;
-                    reactions.push(Reaction {
-                        owner: f.unit(owner).slot,
-                        target: f.unit(target).slot,
-                        effect,
-                    });
+                    action.fire(event.source, id, carrier);
+                    action.units.extend([flight.from, target]);
+                    action.label = match f.node(id).key.as_str() {
+                        "shield" => "Shield",
+                        "thorn" if detail.kind == Kind::Hit => "Thorns",
+                        "thorn" => "Grant",
+                        "heal" | "expose" => "Block",
+                        "shot" => "Hit",
+                        key => rules::display_name(key),
+                    }
+                    .to_owned();
                 }
-                other => unreachable!("unexpected event in review fight: {other:?}"),
             }
         }
         for st in &action.live {
-            applications.insert(st.id, st.clone());
+            if let Some(old) = applications.get_mut(&st.id) {
+                old.charges = st.charges;
+            }
         }
         action
             .badges
             .sort_by_key(|(_, b)| !matches!(b, Badge::Hp(_)));
-        if action.strike {
-            action.label = if !action.blocking.is_empty() {
-                "Absorb"
-            } else if f.crowd {
-                "Strike"
-            } else {
-                "Wound"
-            };
-        } else if !action.shift && f.crowd {
-            action.label = match action.casts.len() {
-                1 => "1 acting",
-                2 => "2 acting",
-                3 => "3 acting",
-                _ => "4 acting",
-            };
-        }
-        let after = snapshot(f, &beat.hp, &action.live);
-        if action.strike {
-            let front = [0, 1].map(|side| f.unit(f.report.frames[i].lines[side][0]).slot.1);
-            let pair = |b: &Board| [0, 1].map(|side| b[side][front[side]].stats());
-            let before_pair = pair(&board);
-            let after_pair = pair(&after);
-            rounds.push(Round {
-                front,
-                outcome: Outcome {
-                    before: before_pair,
-                    after: after_pair,
-                    damage: [0, 1].map(|i| before_pair[i].health - after_pair[i].health),
-                    fell: after_pair.map(|u| u.health == 0),
-                    stepped_up: [false, false],
-                },
-                before: board,
-                struck: after.clone(),
-                waves: Vec::new(),
-                stalled: false,
-            });
-        } else if !action.shift {
-            rounds.last_mut().unwrap().waves.push(Wave {
-                reactions,
-                after: after.clone(),
-                shared_kill: false,
-                summoned: Vec::new(),
-                transformed: Vec::new(),
-                fatigue_level: None,
-                turn_end_tick: false,
-            });
-        }
-        board = after;
+        action.label = match beat.key.as_str() {
+            "close" => "Close gaps".into(),
+            "strike" if !action.blocking.is_empty() => "Absorb".into(),
+            "strike" if !f.crowd && !f.live_record => "Wound".into(),
+            "strike" => "Strike".into(),
+            "fatigue" => "Fatigue".into(),
+            "plague" => "Plague".into(),
+            _ if f.crowd || f.live_record => format!(
+                "{} acting",
+                action
+                    .casts
+                    .iter()
+                    .map(|c| c.actor)
+                    .collect::<BTreeSet<_>>()
+                    .len()
+            ),
+            _ => action.label,
+        };
         actions.push(action);
     }
     for a in &mut actions {
         a.units.sort();
         a.units.dedup();
     }
-    (teams, rounds, actions)
+    actions
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,7 +227,7 @@ mod tests {
     #[test]
     fn missile_lights_the_shield_branch_that_granted_expose() {
         let f = Fixture::load();
-        let (_, _, actions) = recorded_rounds(&f);
+        let actions = recorded_actions(&f, &playback::flights(&f.report));
         let impact = &actions[5];
         let shield = impact
             .live
@@ -320,7 +259,7 @@ mod tests {
         let mut newer = older.clone();
         newer.id = StatusId(older.id.0 + 1);
         let mut action = Action::default();
-        action.live.extend([older.clone(), newer.clone()]);
+        action.live = vec![older.clone(), newer.clone()].into();
         action.fire(older.source, older.root, Some(older));
         assert_eq!(action.highlights(older.id), &[older.root]);
         assert!(action.highlights(newer.id).is_empty());
@@ -337,16 +276,19 @@ mod tests {
             .iter()
             .find(|s| f.node(s.root).key == "expose")
             .unwrap();
-        let mut action = Action::default();
-        let mut remaining = exposed.clone();
-        remaining.charges -= 1;
-        action.live.push(remaining);
-        action.track_consumption(exposed);
-        assert!(action.spent.is_empty());
-        action.live.clear();
-        action.track_consumption(exposed);
-        action.track_consumption(exposed);
-        assert_eq!(action.spent.len(), 1);
+        let actions = recorded_actions(&f, &playback::flights(&f.report));
+        let impact = &actions[5];
+        assert_eq!(
+            impact.spent.iter().filter(|s| s.id == exposed.id).count(),
+            1
+        );
+        assert!(
+            actions[3]
+                .live
+                .iter()
+                .any(|st| st.charges == 1 && f.node(st.root).key == "shield")
+        );
+        assert!(actions[3].spent.is_empty());
     }
 
     #[test]
@@ -361,7 +303,7 @@ mod tests {
                 for event in beat.waves.iter().flatten() {
                     let detail = &f.report.details[&event.id];
                     if event.hp_delta != 0 {
-                        *hp.entry(event.target).or_insert(0) += event.hp_delta;
+                        *hp.entry(event.target).or_insert(0) += i64::from(event.hp_delta);
                     }
                     for &id in &detail.granted {
                         let node = f.node(event.node.unwrap());
@@ -470,6 +412,111 @@ mod tests {
             let m = engine.moment_at(a.focus);
             assert_eq!(m.hp, b.hp, "beat {i}");
             assert!(m.statuses.iter().eq(b.statuses.iter()));
+        }
+    }
+}
+
+#[cfg(test)]
+mod records {
+    use super::*;
+    use arena_core::constellation::{roster, run::Record, showcase};
+    use bevy_egui::egui::{CentralPanel, Context, Frame, RawInput};
+    #[test]
+    fn playback_and_reloaded_seek() {
+        let pool = roster::pool().unwrap();
+        let mut s = Session::new("shop", "");
+        for name in [
+            "shield-counter",
+            "crowd",
+            "summon",
+            "sources",
+            "return",
+            "dense",
+        ] {
+            let record = showcase::record(name).unwrap();
+            let saved = record.save();
+            s.open_record(&record, false, None);
+            assert!(s.playing);
+            assert!(std::sync::Arc::ptr_eq(&s.f.report, &record.shared_report()));
+            let loaded = Record::load(&pool, &saved).unwrap();
+            let last = loaded.report().frames.len() - 1;
+            s.open_record(&loaded, true, Some(last));
+            assert!(!s.playing);
+            assert_eq!(s.run.beat, last);
+            for (i, b) in s.f.beats().iter().enumerate().rev() {
+                let m = s.battle.moment_at(s.battle.beat_focus_time(i));
+                assert_eq!(m.beat_index, i);
+                assert_eq!(m.hp, b.hp, "{name} {i}");
+                assert!(m.statuses.iter().eq(b.statuses.iter()));
+            }
+            assert_eq!(record.save(), saved);
+            if name == "sources" {
+                let b = &s.f.beats()[1];
+                assert_eq!(b.statuses.len(), 3);
+                let keys: Vec<_> = b
+                    .statuses
+                    .iter()
+                    .filter(|st| s.f.node(st.root).key == "shield")
+                    .map(|st| s.f.node(st.remaining[0]).key.as_str())
+                    .collect();
+                assert_eq!(keys, ["heal", "shot"]);
+            }
+        }
+    }
+    #[test]
+    fn replay_draws_at_rotated_sizes() {
+        for name in [
+            "summon",
+            "sources",
+            "return",
+            "historical",
+            "effects",
+            "dense",
+            "crowd",
+            "shield-counter",
+        ] {
+            let mut s = Session::new(&format!("record-{name}"), "");
+            let ctx = Context::default();
+            let _ = ctx.run(Default::default(), theme::ensure_fonts);
+            for i in (0..s.f.beats().len()).rev() {
+                if name == "historical" && ![0, 172, 175, 176, 177, 178].contains(&i) {
+                    continue;
+                }
+                if name == "dense" && ![0, 87, 89, 118].contains(&i) {
+                    continue;
+                }
+                s.battle_time = s.battle.beat_focus_time(i);
+                for (w, h) in [(320., 568.), (568., 320.), (720., 390.), (960., 600.)] {
+                    let screen = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
+                    let mut probe = Probe::default();
+                    let _ = ctx.run(
+                        RawInput {
+                            screen_rect: Some(screen),
+                            ..Default::default()
+                        },
+                        |ctx| {
+                            CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                                probe = Probe::default();
+                                probe.push_panel(screen);
+                                show_battle(ui, &mut s, &mut probe, screen);
+                            });
+                        },
+                    );
+                    if name == "sources" && i == 1 {
+                        let controls: Vec<_> = probe
+                            .controls
+                            .iter()
+                            .filter(|(k, _, _)| k.starts_with("status-"))
+                            .collect();
+                        assert_eq!(controls.len(), 3, "{w} {controls:?}");
+                        assert_ne!(
+                            (controls[1].1, controls[1].2),
+                            (controls[2].1, controls[2].2),
+                            "{w}"
+                        );
+                    }
+                }
+            }
         }
     }
 }

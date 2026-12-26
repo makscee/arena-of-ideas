@@ -36,6 +36,8 @@ starts = {
     ("reset", "shield-counter", None, None): "shop",
     ("walk", "shield-counter", None, None): "shop",
 }
+for case in ("summon","sources","dense","return","effects","historical","shield-counter","crowd"):
+    starts[("battle", "record-"+case, None, None)] = "record-"+case
 if args.scene == "roster":
     for tier in range(1, 5):
         starts[("roster", "same-effect", None, tier)] = f"roster-{tier}"
