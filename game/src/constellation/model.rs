@@ -317,7 +317,6 @@ impl Run {
         }
     }
 
-    #[cfg(any(test, target_arch = "wasm32"))]
     pub fn save(&self, f: &Fixture) -> String {
         serde_json::to_string(&(
             CHECKPOINT_VERSION,

@@ -594,7 +594,7 @@ pub(super) fn show(
         && let Some(left) = h.partner_for.take()
     {
         h.pair = Some((left, right));
-        h.draft = Some(shop.draft(left, right).unwrap());
+        h.workspace = Some(fusion::Workspace::new(shop.draft(left, right).unwrap()));
     } else if let Some(subject) = selected {
         h.inspect(subject);
     }

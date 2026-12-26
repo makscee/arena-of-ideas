@@ -901,6 +901,18 @@ async function runPauseWaveProof(origin) {
     const flight = await seekFlight(2);
     await seekFlight(0);
     assert.deepEqual(await seekFlight(2), flight);
+    // A cast and its landing share a beat. Restoring only the beat would
+    // grant the Heal and Expose early, even though the game is paused.
+    for (let reload = 0; reload < 2; reload++) {
+      await page.reload();
+      await h.ready('Battle');
+      const restored = await h.state();
+      assert.equal(restored.playing, false);
+      for (const key of ['time', 'beat', 'active', 'hp', 'status_ids', 'events']) {
+        assert.deepEqual(restored.battle_view[key], flight[key], 'paused reload: ' + key);
+      }
+      assert.equal(await page.evaluate(() => arenaAudioLog.events.length), 0);
+    }
     // Hover alone pauses, leaving resumes. No click is required on desktop.
     await h.press('pause');
     await page.mouse.move(...await h.at('status-1'));
@@ -956,13 +968,18 @@ async function exerciseEditor(page, h, phone, device) {
     const from = await h.at(id), to = typeof dest === 'string' ? await h.at(dest) : dest;
     const heldKey = id.split('-')[1];
     await page.evaluate(key => {
-      const trace = window.dragTrace = { errors: [], frames: 0 };
+      const trace = window.dragTrace = { errors: [], frames: 0, waves: [] };
       function sample() {
         const { editor, node_circles, app_frames } = window.arenaReview;
         if (editor.drag) {
           trace.frames++;
           const copies = node_circles.filter(([k]) => k === key).length;
           if (copies !== 1) trace.errors.push({ key, copies, app_frames });
+        } else if (trace.frames && editor.lit.length) {
+          // Capture the preview from release, even if the driver is still
+          // waiting for the drop to settle when the first highlight ends.
+          const wave = editor.lit.join(',');
+          if (trace.waves.at(-1) !== wave) trace.waves.push(wave);
         }
         trace.pending = requestAnimationFrame(sample);
       }
@@ -1007,11 +1024,16 @@ async function exerciseEditor(page, h, phone, device) {
     else await page.mouse.up();
     await h.waitState(() => !window.arenaReview.editor.drag,null,'release '+id);
     await h.waitNextAppFrame((await h.state()).app_frames,'settle '+id);
+    const preview = kind === 'snapped' && id === 'item-shot';
+    if (preview) {
+      await h.waitState(() => window.dragTrace.waves.length >= 5, null, 'guided firing order');
+    }
     const after = await h.state();
     const trace = await page.evaluate(() => {
       cancelAnimationFrame(window.dragTrace.pending);
       return window.dragTrace;
     });
+    if (preview) assert.deepEqual(trace.waves, ['2', '3', '11', '13,9', '15']);
     assert.ok(trace.frames > 0, 'sampled drag '+id);
     assert.deepEqual(trace.errors, [], 'each drag frame has one '+heldKey);
     checkPorts(after);
@@ -1411,9 +1433,6 @@ async function walk(origin, cfg) {
       await drag('item-shot','slot-thorn-R','shared-hit');
       await drag('item-shot','slot-expose-U','snapped');
       assert.equal((await h.state()).can_fight,true);
-      for (const group of [[2],[3],[11],[13,9],[15]]) {
-        await h.waitState(ids=>JSON.stringify(arenaReview.editor.lit)===JSON.stringify(ids),group,'replay '+group);
-      }
       await drag('node-shield','node-thorn','impossible');
       await drag('node-heal','node-expose','swap-lost');
       await h.press('undo');

@@ -1,6 +1,7 @@
 mod battle;
 mod captions;
 mod card;
+mod checkpoint;
 mod fusion;
 mod graph;
 mod model;
@@ -33,6 +34,7 @@ unsafe extern "C" {
     fn arenaReviewPointers() -> String;
     fn arenaReviewLoad() -> String;
     fn arenaReviewFrame(frame: &str, save: &str);
+    fn arenaReviewCheckpoint(save: &str);
 }
 
 #[derive(Clone, Debug)]
@@ -108,13 +110,15 @@ impl Session {
             .strip_prefix("run-")
             .and_then(|seed| seed.parse().ok())
             .map(|seed| ordinary::Host::open(seed, save));
+        let (position, save) = checkpoint::split(save);
         let run = if ordinary.is_some() || fusion_review.is_some() {
             Run::fresh(&f)
         } else {
             Run::restore(&f, scenario, save)
         };
         let battle = battle::BattleEngine::compile(&f);
-        let battle_time = if run.screen == Screen::Battle && !(f.crowd && save.is_empty()) {
+        let unplayed_crowd = f.crowd && run.save(&f) != save;
+        let battle_time = if run.screen == Screen::Battle && !unplayed_crowd {
             battle.beat_focus_time(run.beat)
         } else {
             0.0
@@ -169,6 +173,14 @@ impl Session {
             session.open_record(&record, true, beat);
             session.record_case = true;
             session.playing = false;
+        }
+        // An invalid or foreign checkpoint falls back to the scenario start.
+        // Never apply its time to the fallback fight.
+        if let Some(at) = position
+            && session.run.screen == Screen::Battle
+            && session.run.save(&session.f) == save
+        {
+            session.pause_at(at);
         }
         session
     }
@@ -604,8 +616,8 @@ fn draw(
             audio.stop_all();
         }
     }
-    if s.ordinary.is_some() && s.run.screen != Screen::Battle {
-        ordinary::show(ctx, s, &mut probe, &counters);
+    if s.ordinary.is_some() && s.run.screen != Screen::Battle && !s.enter_ordinary_battle(ctx) {
+        ordinary::show(ctx, s, &mut probe, &counters, events);
         return Ok(());
     }
     if s.run.screen == Screen::Battle && s.playing && !s.tune && !s.credits_open {
@@ -710,6 +722,19 @@ fn draw(
         probe.pop_panel();
     });
 
+    if let Some(host) = &mut s.ordinary {
+        if s.battle_exit {
+            audio.stop_all();
+            host.exit_battle();
+            #[cfg(target_arch = "wasm32")]
+            arenaReviewCheckpoint(host.checkpoint());
+            s.run.screen = Screen::Shop;
+            s.battle_exit = false;
+            ctx.request_repaint();
+            return Ok(());
+        }
+        host.checkpoint_battle(s.run.beat, s.battle_time, s.playing);
+    }
     #[cfg(target_arch = "wasm32")]
     {
         let placed_keys: Vec<&str> = s
@@ -762,16 +787,12 @@ fn draw(
             "graph": if s.f.live_record {s.f.report.replay.graphs[0].clone()} else {s.run.graph(&s.f)},
             "replay": s.run.recording(&s.f),
         });
-        // The unplayed formation and first contact both use beat zero.
-        // An empty fragment restores the unplayed start on these pages.
-        let at_start = (s.record_case || (s.f.crowd && !s.f.live_record))
-            && !s.battle.landed(0, s.battle_time);
-        let save = if at_start || s.ordinary.is_some() || s.fusion_review.is_some() {
-            String::new()
+        let frame = frame.to_string();
+        if let Some(host) = &s.ordinary {
+            arenaReviewFrame(&frame, host.checkpoint());
         } else {
-            s.run.save(&s.f)
-        };
-        arenaReviewFrame(&frame.to_string(), &save);
+            arenaReviewFrame(&frame, &s.guided_checkpoint());
+        }
     }
     let _ = viewport;
     Ok(())

@@ -18,14 +18,13 @@ p{position:absolute;top:44%;width:100%;text-align:center;font:16px system-ui}
   globalThis.arenaReviewScenario = () => 'REVIEW_START';
   const ordinary = arenaReviewScenario().startsWith('run-');
   const prefix = ordinary ? '#' + arenaReviewScenario() + '.arena.constellation.run.v1=' : '#arena-review-v2=';
-  if (ordinary) {
-    document.title = 'Arena of Ideas · ' + arenaReviewScenario();
-    document.querySelector('#arena').setAttribute('aria-label', document.title);
-  }
-  if (['crowd', 'houses', 'scale'].includes(arenaReviewScenario())) {
-    document.title = 'Arena of Ideas · ' + ({crowd: 'Crowd', houses: 'House colours', scale: 'Scale'})[arenaReviewScenario()];
-    document.querySelector('#arena').setAttribute('aria-label', document.title);
-  }
+  const scene = arenaReviewScenario();
+  const title = {
+    crowd: 'Crowd', houses: 'House colours', scale: 'Scale',
+    rescue: 'Fusion · Rescue', links: 'Fusion · Shared cell', twins: 'Fusion · Two Hurt triggers',
+  }[scene] ?? (ordinary ? scene : scene.startsWith('record-') ? 'Battle · ' + scene.slice(7) : 'Shield counter');
+  document.title = 'Arena of Ideas · ' + title;
+  document.querySelector('#arena').setAttribute('aria-label', document.title);
   globalThis.arenaReviewReducedMotion = () =>
     Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
   globalThis.arenaReviewLoad = () => {
@@ -62,6 +61,9 @@ p{position:absolute;top:44%;width:100%;text-align:center;font:16px system-ui}
   let previous = '';
   globalThis.arenaReviewFrame = (frame, save) => {
     globalThis.arenaReview = JSON.parse(frame);
+    arenaReviewCheckpoint(save);
+  };
+  globalThis.arenaReviewCheckpoint = (save) => {
     if ((ordinary && !save) || save === previous) return;
     previous = save;
     const hash = prefix + encodeURIComponent(save);

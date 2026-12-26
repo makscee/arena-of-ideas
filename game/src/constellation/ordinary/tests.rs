@@ -1,5 +1,6 @@
 use super::*;
 use arena_core::constellation::Direction::*;
+use arena_core::constellation::graph::Fusion;
 
 fn reload(h: &Host) -> Host {
     let other = Host::open(h.seed, &h.checkpoint);
@@ -150,4 +151,85 @@ fn exact_copy_readers() {
             unit.stack(hero).unwrap();
         }
     }
+}
+
+#[test]
+fn paused_fight_settles_once_and_history_preserves_the_shop() {
+    let mut h = Host::open(372, "");
+    h.edit(Edit::Buy(0));
+    h.apply(Action::Fight(Fight::Climb));
+    h.exit_battle();
+    for slot in [0, 1] {
+        h.edit(Edit::Buy(slot));
+    }
+    h.apply(Action::Fight(Fight::Climb));
+    h.checkpoint_battle(1, 1.25, true);
+    h.checkpoint_battle(1, 1.5, false);
+    let mut h = reload(&reload(&h));
+    assert!(h.viewing);
+    assert_eq!(h.playhead, Some((1, 1.5)));
+    h.exit_battle();
+    assert_eq!(h.run.shop().floor, 3);
+    h.edit(Edit::Buy(2));
+    let before = h.checkpoint.clone();
+    h.viewing = true;
+    h.checkpoint_battle(3, 4., false);
+    let mut h = reload(&reload(&h));
+    assert!(h.viewing);
+    assert_eq!(h.playhead.unwrap().1, 4.);
+    h.exit_battle();
+    assert_eq!(h.checkpoint, before);
+    assert!(!reload(&h).viewing);
+    for value in ["-1", "inf", "NaN", ""] {
+        let invalid = Host::open(372, &format!("watch:{value}:{before}"));
+        assert!(invalid.failed && invalid.checkpoint.is_empty());
+    }
+    let fresh = Host::open(372, "");
+    assert!(Host::open(372, &format!("watch:1:{}", fresh.checkpoint)).failed);
+}
+
+#[test]
+fn shield_walk_reloads_in_both_seats_with_remapped_opponents() {
+    use arena_core::constellation::{ReplayId, run::Record, showcase};
+    let pool = roster::pool().unwrap();
+    let mut teams = showcase::prepared(false).2;
+    let mut traces = Vec::new();
+    for side in [0, 1] {
+        let rec = Record::play(&pool, 7, Fight::Climb, ReplayId(177), 177, teams.clone()).unwrap();
+        assert_eq!(rec.report().winner, Some(side));
+        let copy = Record::load(&pool, &rec.save()).unwrap();
+        let hero = |id| {
+            rec.teams()
+                .iter()
+                .flatten()
+                .find(|u| u.graph.owner == id)
+                .unwrap()
+                .body
+                .hero
+                .clone()
+        };
+        let mut trace = Vec::new();
+        assert_eq!(rec.report().frames.len(), 6);
+        for i in (0..6).rev() {
+            assert_eq!(rec.at(i), copy.at(i));
+            let (beat, _) = rec.at(i).unwrap();
+            let mut hp = beat
+                .hp
+                .iter()
+                .map(|&(id, left)| (hero(id), left))
+                .collect::<Vec<_>>();
+            hp.sort();
+            let hits = beat
+                .waves
+                .iter()
+                .flatten()
+                .filter(|e| e.hp_delta != 0)
+                .map(|e| (hero(e.source), hero(e.target), e.hp_delta))
+                .collect::<Vec<_>>();
+            trace.push((hp, hits));
+        }
+        traces.push(trace);
+        teams.swap(0, 1);
+    }
+    assert_eq!(traces[0], traces[1]);
 }
