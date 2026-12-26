@@ -18,6 +18,7 @@ pub struct Offer {
 }
 
 pub struct Fixture {
+    pub fusion: Fusion,
     pub offer: Offer,
     pub other_parent: Graph,
     pub build: Graph,
@@ -107,6 +108,7 @@ impl Fixture {
         })
         .expect("valid roster fight");
         Self {
+            fusion: Fusion::new(&host, &donor).unwrap(),
             offer,
             other_parent: donor.graph,
             build,
@@ -138,6 +140,29 @@ impl Fixture {
                 })
             })
             .expect("known battle start")
+    }
+
+    /// Rebuild the editor state using the original units and stable roster IDs.
+    /// This also validates restored checkpoints before they reach the UI.
+    pub fn editor(&self, draft: &Draft) -> Result<Fusion, graph::Error> {
+        let mut editor = self.fusion.clone();
+        if draft.trigger == "hurt" {
+            editor.switch();
+        }
+        if draft.trigger != editor.graph().nodes[0].key {
+            return Err(graph::Error::MissingTrigger);
+        }
+        editor.clear();
+        for (parent, dir, key) in &draft.edges {
+            let at = editor
+                .graph()
+                .nodes
+                .get(*parent)
+                .ok_or(graph::Error::UnknownParent)?
+                .id;
+            editor.place(self.node_id_for_key(key), at, *dir)?;
+        }
+        Ok(editor)
     }
 
     pub fn donor(&self, bought: bool) -> Graph {
@@ -283,8 +308,8 @@ impl Run {
         }
         if r.draft_hurt.trigger != "hurt"
             || r.draft_wound.trigger != "wound"
-            || r.draft_hurt.placed().is_err()
-            || r.draft_wound.placed().is_err()
+            || f.editor(&r.draft_hurt).is_err()
+            || f.editor(&r.draft_wound).is_err()
         {
             return fresh;
         }
@@ -435,7 +460,6 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::STUDY_ABILITIES;
 
     #[test]
     fn roster_fusion_and_simulated_fight() {
@@ -537,7 +561,7 @@ mod tests {
         assert_eq!(r.current_draft().trigger, "hurt");
         r.current_draft_mut().edges = r
             .current_draft()
-            .try_place(0, Direction::Up, "heal", &STUDY_ABILITIES)
+            .attach_single(0, Direction::Up, "heal")
             .unwrap()
             .edges;
         assert!(r.current_draft().contains_key("heal"));
@@ -548,7 +572,7 @@ mod tests {
         assert!(!r.current_draft().contains_key("expose"));
         r.current_draft_mut().edges = r
             .current_draft()
-            .try_place(1, Direction::Right, "expose", &STUDY_ABILITIES)
+            .attach_single(1, Direction::Right, "expose")
             .unwrap()
             .edges;
         r.ally = false;

@@ -13,9 +13,16 @@ use arena_core::constellation::{Direction, Graph, NodeId};
 use bevy_egui::egui::{Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use std::collections::BTreeMap;
 
+#[derive(Default, Debug)]
+pub struct EditStyle {
+    pub positions: BTreeMap<String, Pos2>,
+    pub dim: Vec<String>,
+    pub highlight: Option<String>,
+}
 #[derive(Clone, Debug)]
 pub struct GraphSpec<'a> {
     pub graph: &'a Graph,
+    pub edit: Option<&'a EditStyle>,
     /// Top grid row and the clearance to leave for names under the other rows.
     pub name_space: Option<(f32, f32)>,
     /// Already fired nodes and the neutral colour for waiting nodes in an exchange.
@@ -40,7 +47,7 @@ pub struct GraphSpec<'a> {
     pub fill_well: bool,
     /// Optional exact circle radius (used by Scale's 30/22/18/15px strip and resting tiny battle graphs).
     pub fixed_radius: Option<f32>,
-    /// True ONLY for resting battle under-unit tiny graphs (where circles may be below `MIN_CIRCLE_PX`).
+    /// True ONLY for resting battle under-unit tiny graphs (where circles may be below `min_circle_px()`).
     pub allow_tiny: bool,
     /// Global opacity multiplier (used for dimming uninvolved battle units & death fade).
     pub global_alpha: f32,
@@ -58,6 +65,7 @@ impl<'a> GraphSpec<'a> {
     pub fn full(graph: &'a Graph) -> Self {
         Self {
             graph,
+            edit: None,
             name_space: None,
             history: None,
             active: &[],
@@ -85,6 +93,7 @@ impl<'a> GraphSpec<'a> {
     pub fn compact(graph: &'a Graph) -> Self {
         Self {
             graph,
+            edit: None,
             name_space: None,
             history: None,
             active: &[],
@@ -150,27 +159,6 @@ pub fn compute_coords(graph: &Graph) -> BTreeMap<NodeId, Vec2> {
     coords
 }
 
-/// Natural pixel size of a compact graph at true 32×31 step / 22px circles.
-pub fn compact_natural_size(graph: &Graph) -> Vec2 {
-    let coords = compute_coords(graph);
-    let mut min_x = f32::INFINITY;
-    let mut max_x = f32::NEG_INFINITY;
-    let mut min_y = f32::INFINITY;
-    let mut max_y = f32::NEG_INFINITY;
-    for v in coords.values() {
-        min_x = min_x.min(v.x);
-        max_x = max_x.max(v.x);
-        min_y = min_y.min(v.y);
-        max_y = max_y.max(v.y);
-    }
-    if !min_x.is_finite() {
-        return Vec2::splat(t::EMPTY_GRAPH);
-    }
-    let cols = max_x - min_x;
-    let rows = max_y - min_y;
-    t::compact_size(cols, rows)
-}
-
 fn is_trigger_key(key: &str) -> bool {
     rules::study()
         .entries
@@ -179,7 +167,7 @@ fn is_trigger_key(key: &str) -> bool {
 }
 
 /// Smallest circle a graph may show in full. Below it, use a summary that opens.
-pub const MIN_CIRCLE_PX: f32 = t::MIN_FULL_CIRCLE_PX;
+pub use super::theme::tokens::min_full_circle_px as min_circle_px;
 
 /// Natural pixel size of a tiny battle graph at exact `fixed_r`.
 pub fn tiny_natural_size(graph: &Graph, fixed_r: f32) -> Vec2 {
@@ -196,13 +184,13 @@ pub fn tiny_natural_size(graph: &Graph, fixed_r: f32) -> Vec2 {
     }
     if !min_x.is_finite() {
         return vec2(
-            fixed_r * 2.0 + t::TINY_GRAPH_PAD,
-            fixed_r * 2.0 + t::TINY_GRAPH_PAD,
+            fixed_r * 2.0 + t::tiny_graph_pad(),
+            fixed_r * 2.0 + t::tiny_graph_pad(),
         );
     }
-    let gap = (fixed_r * t::TINY_GAP_RATIO).max(t::TINY_MIN_GAP);
+    let gap = (fixed_r * t::tiny_gap_ratio()).max(t::tiny_min_gap());
     let step = fixed_r * 2.0 + gap;
-    let pad = fixed_r * 2.0 + t::TINY_GRAPH_PAD;
+    let pad = fixed_r * 2.0 + t::tiny_graph_pad();
     vec2((max_x - min_x) * step + pad, (max_y - min_y) * step + pad)
 }
 
@@ -265,12 +253,12 @@ pub fn layout_graph(area: Rect, spec: &GraphSpec<'_>) -> GraphLayout {
         if let Some(fixed_r) = spec.fixed_radius {
             if spec.allow_tiny {
                 // Resting battle tiny graph: tight step with sharp visible arrow gap.
-                let gap = (fixed_r * t::TINY_GAP_RATIO).max(t::TINY_MIN_GAP);
+                let gap = (fixed_r * t::tiny_gap_ratio()).max(t::tiny_min_gap());
                 let step_d = fixed_r * 2.0 + gap;
                 (vec2(step_d, step_d), fixed_r, 0.0)
             } else {
                 // Exact circle diameter mode (Scale smallest-readable-size strip): guarantee >= 9px arrow.
-                let step_d = (fixed_r * 2.0 + t::FIXED_GAP).max(t::FIXED_MIN_STEP);
+                let step_d = (fixed_r * 2.0 + t::fixed_gap()).max(t::fixed_min_step());
                 (vec2(step_d, step_d), fixed_r, 0.0)
             }
         } else {
@@ -284,7 +272,7 @@ pub fn layout_graph(area: Rect, spec: &GraphSpec<'_>) -> GraphLayout {
                 let raw = sx.min(sy).min(cap);
                 // Never shrink below 1.0 (22px circle) for a 3-column graph when >= 96px wide.
                 if cols <= 2.01
-                    && area.width() >= t::THREE_COL_WIDTH
+                    && area.width() >= t::three_col_width()
                     && area.height() >= nat_h - 1.0
                 {
                     raw.max(1.0)
@@ -292,22 +280,22 @@ pub fn layout_graph(area: Rect, spec: &GraphSpec<'_>) -> GraphLayout {
                     raw
                 }
             };
-            let st = t::COMPACT_PITCH * scale;
-            let mut r = t::COMPACT_RADIUS * scale;
+            let st = t::compact_pitch() * scale;
+            let mut r = t::compact_radius() * scale;
             // Shrink circles relative to step when needed so a visible directional mark >= 5px ALWAYS fits.
-            let min_mark_gap = t::COMPACT_MARK_GAP;
+            let min_mark_gap = t::compact_mark_gap();
             if has_h_edge && st.x - r * 2.0 < min_mark_gap {
-                r = r.min(((st.x - min_mark_gap) * 0.5).max(t::MIN_COMPACT_RADIUS));
+                r = r.min(((st.x - min_mark_gap) * 0.5).max(t::min_compact_radius()));
             }
             if has_v_edge && st.y - r * 2.0 < min_mark_gap {
-                r = r.min(((st.y - min_mark_gap) * 0.5).max(t::MIN_COMPACT_RADIUS));
+                r = r.min(((st.y - min_mark_gap) * 0.5).max(t::min_compact_radius()));
             }
             // Hold the smallest approved circle whenever this space can carry it.
-            let min_r = MIN_CIRCLE_PX * 0.5;
-            let min_step = MIN_CIRCLE_PX + min_mark_gap;
+            let min_r = min_circle_px() * 0.5;
+            let min_step = min_circle_px() + min_mark_gap;
             if r < min_r
-                && cols * min_step + MIN_CIRCLE_PX + t::COMPACT_PAD <= area.width()
-                && rows * min_step + MIN_CIRCLE_PX + t::COMPACT_PAD <= area.height()
+                && cols * min_step + min_circle_px() + t::compact_pad() <= area.width()
+                && rows * min_step + min_circle_px() + t::compact_pad() <= area.height()
             {
                 (vec2(min_step, min_step), min_r, 0.0)
             } else {
@@ -323,15 +311,15 @@ pub fn layout_graph(area: Rect, spec: &GraphSpec<'_>) -> GraphLayout {
         if node_rows > 0.01 {
             let fit_for = |rad: f32| -> f32 {
                 let (top, bottom) = t::node_padding(rad, has_top_extra, has_bot_extra);
-                ((area.height() - top - bottom) / node_rows).max(t::MIN_ROW_PITCH)
+                ((area.height() - top - bottom) / node_rows).max(t::min_row_pitch())
             };
             let fitted = step_y.min(fit_for(r));
             r = t::fitted_radius(fitted, r, has_top_extra, area.width());
             step_y = step_y.min(fit_for(r));
         }
         // Guarantee horizontal/vertical arrow space >= 6px even on tight full graphs.
-        if has_h_edge && step_x - r * 2.0 < t::FULL_MARK_GAP {
-            r = r.min(((step_x - t::FULL_MARK_GAP) * 0.5).max(t::MIN_FULL_RADIUS));
+        if has_h_edge && step_x - r * 2.0 < t::full_mark_gap() {
+            r = r.min(((step_x - t::full_mark_gap()) * 0.5).max(t::min_full_radius()));
         }
         let y_shift = t::label_bias(r);
         (vec2(step_x, step_y), r, y_shift)
@@ -356,8 +344,8 @@ pub fn layout_graph(area: Rect, spec: &GraphSpec<'_>) -> GraphLayout {
         }
         let bot_node_y = origin.y + (max_node_y - min_y) * step.y;
         let lowest_label_y = bot_node_y + bottom_label_ext;
-        if lowest_label_y > area.bottom() - t::GRAPH_BOTTOM_GAP {
-            let shift = lowest_label_y - (area.bottom() - t::GRAPH_BOTTOM_GAP);
+        if lowest_label_y > area.bottom() - t::graph_bottom_gap() {
+            let shift = lowest_label_y - (area.bottom() - t::graph_bottom_gap());
             let cur_top_node_y = origin.y + (min_node_y - min_y) * step.y;
             let max_shift = (cur_top_node_y - top_node_min_y).max(0.0);
             origin.y -= shift.min(max_shift);
@@ -365,16 +353,16 @@ pub fn layout_graph(area: Rect, spec: &GraphSpec<'_>) -> GraphLayout {
 
         // Horizontal clamping for leftmost/rightmost node circles + labels.
         let lbl_sz = t::label_font_for(radius, step.x);
-        let char_w = lbl_sz * t::LABEL_EM;
+        let char_w = lbl_sz * t::label_em();
         let mut left_over = 0.0f32;
         let mut right_over = 0.0f32;
         for n in &spec.graph.nodes {
             let c = coords[&n.id];
             let px = origin.x + (c.x - min_x) * step.x;
             let chars = rules::display_name(&n.key).len() + if n.amount > 0 { 2 } else { 0 };
-            let half = (chars as f32 * char_w * 0.5).max(radius + t::NODE_PAD);
-            left_over = left_over.max((area.left() + t::GRAPH_SIDE_GAP) - (px - half));
-            right_over = right_over.max((px + half) - (area.right() - t::GRAPH_SIDE_GAP));
+            let half = (chars as f32 * char_w * 0.5).max(radius + t::node_pad());
+            left_over = left_over.max((area.left() + t::graph_side_gap()) - (px - half));
+            right_over = right_over.max((px + half) - (area.right() - t::graph_side_gap()));
         }
         if left_over > 0.0 && right_over == 0.0 {
             origin.x += left_over;
@@ -449,19 +437,26 @@ pub fn paint_graph_with_layout(
         positions.insert(id, layout.grid_to_screen(c.x, c.y));
     }
 
+    if let Some(edit) = spec.edit {
+        for n in &spec.graph.nodes {
+            if let Some(at) = edit.positions.get(&n.key) {
+                positions.insert(n.id, *at);
+            }
+        }
+    }
     let has_active = !spec.active.is_empty();
     let g_alpha = spec.global_alpha.clamp(0.0, 1.0);
     let opacity_for = |id: NodeId| -> f32 {
         let base = if spec.spent.contains(&id) {
-            t::SPENT_NODE_ALPHA
+            t::spent_node_alpha()
         } else if spec.fired_muted.contains(&id) {
-            t::FIRED_MUTED_ALPHA
+            t::fired_muted_alpha()
         } else if spec.active.contains(&id) {
             1.0
         } else if spec.armed.contains(&id) {
-            t::ARMED_NODE_ALPHA
+            t::armed_node_alpha()
         } else if spec.dim_inactive && has_active {
-            t::DIM_INACTIVE_NODE_ALPHA
+            t::dim_inactive_node_alpha()
         } else {
             1.0
         };
@@ -471,15 +466,17 @@ pub fn paint_graph_with_layout(
         if spec.use_colour {
             theme::key_color(key)
         } else {
-            t::MONO_INK
+            t::mono_ink()
         }
     };
-    let line_base = if let Some((_, grey)) = spec.history {
+    let line_base = if spec.edit.is_some() {
+        t::slot_line()
+    } else if let Some((_, grey)) = spec.history {
         grey
     } else if spec.use_colour {
-        theme::LINE
+        theme::line()
     } else {
-        t::MONO_INK
+        t::mono_ink()
     };
 
     let painter = ui.painter();
@@ -487,9 +484,9 @@ pub fn paint_graph_with_layout(
     let label_clear = t::label_clear_for(radius);
     let clear_r = radius
         + if spec.room_for_ring {
-            t::RING_CLEAR
+            t::ring_clear()
         } else {
-            t::NODE_CLEAR
+            t::node_clear()
         };
 
     // 1. Paint EVERY edge (never drop a connection; always >= 5px directional mark).
@@ -541,7 +538,7 @@ pub fn paint_graph_with_layout(
             }
         }
         // Never drop a connection: ensure at least 5.2px of visible arrow shaft + head fits.
-        let min_mark = t::MIN_ARROW_MARK;
+        let min_mark = t::min_arrow_mark();
         if dist < gap_start + gap_end + min_mark {
             let max_sum = (dist - min_mark).max(0.0);
             let sum = (gap_start + gap_end).max(0.001);
@@ -556,22 +553,32 @@ pub fn paint_graph_with_layout(
         let lit = spec.active.contains(&n.id) && !spec.quiet_edges.contains(&n.id);
         let from_spent = spec.spent.contains(&pid) || spec.fired_muted.contains(&n.id);
         let edge_alpha = if from_spent {
-            t::SPENT_EDGE_ALPHA * g_alpha
+            t::spent_edge_alpha() * g_alpha
         } else {
             opacity_for(pid).max(opacity_for(n.id))
         };
-        let raw_col = if lit {
+        let raw_col = if spec
+            .edit
+            .is_some_and(|e| e.highlight.as_ref() == Some(&n.key))
+        {
+            t::choice()
+        } else if lit {
             color_for(&n.key)
         } else if from_spent {
-            theme::desaturate(line_base, t::SPENT_EDGE_DESATURATION)
+            theme::desaturate(line_base, t::spent_edge_desaturation())
         } else {
             line_base
         };
         let edge_col = theme::with_alpha(raw_col, edge_alpha);
 
         let (head_len, head_w, stroke_w) = t::edge_style(spec.compact, lit, radius, avail_len);
-        let shaft_end = b - u * (head_len * t::HEAD_OVERLAP);
-        if (shaft_end - a).dot(u) > t::SHAFT_THRESHOLD {
+        let stroke_w = if spec.edit.is_some() {
+            t::arrow_width()
+        } else {
+            stroke_w
+        };
+        let shaft_end = b - u * (head_len * t::head_overlap());
+        if (shaft_end - a).dot(u) > t::shaft_threshold() {
             painter.line_segment([a, shaft_end], Stroke::new(stroke_w, edge_col));
         }
         let tri = vec![
@@ -582,7 +589,12 @@ pub fn paint_graph_with_layout(
         painter.add(Shape::convex_polygon(tri, edge_col, Stroke::NONE));
         painted_edges += 1;
 
-        let (l1, l2) = rules::edge_caption_lines(parent_key, dir);
+        let (when, who) = crate::captions::words(parent_key, dir);
+        let (l1, l2) = if parent_is_trigger {
+            (who, "")
+        } else {
+            (when, who)
+        };
         edge_infos.push(EdgeDrawInfo {
             pid,
             nid: n.id,
@@ -618,7 +630,7 @@ pub fn paint_graph_with_layout(
             let is_trigger = is_trigger_key(&n.key);
             let text = label_text_for(n);
             let sz = ui
-                .fonts_mut(|f| f.layout_no_wrap(text, lbl_font.clone(), t::MONO_INK))
+                .fonts_mut(|f| f.layout_no_wrap(text, lbl_font.clone(), t::mono_ink()))
                 .size();
             let ly = p.y + radius + t::label_offset_for(radius, is_trigger);
             node_label_rects.push(Rect::from_center_size(pos2(p.x, ly), sz));
@@ -635,15 +647,15 @@ pub fn paint_graph_with_layout(
             let mut plan: Vec<PlannedCaption> = Vec::new();
 
             let rect_clear = |cand: Rect, prior: &[Rect]| -> bool {
-                if cand.left() < area.left() + t::CAPTION_INSET
-                    || cand.right() > area.right() - t::CAPTION_INSET
-                    || cand.top() < area.top() + t::CAPTION_INSET
-                    || cand.bottom() > area.bottom() - t::CAPTION_INSET
+                if cand.left() < area.left() + t::caption_inset()
+                    || cand.right() > area.right() - t::caption_inset()
+                    || cand.top() < area.top() + t::caption_inset()
+                    || cand.bottom() > area.bottom() - t::caption_inset()
                 {
                     return false;
                 }
                 for avoid in spec.avoid_rects.iter().chain(node_label_rects.iter()) {
-                    let ex = avoid.expand(t::CAPTION_GAP);
+                    let ex = avoid.expand(t::caption_gap());
                     if cand.left() < ex.right()
                         && ex.left() < cand.right()
                         && cand.top() < ex.bottom()
@@ -653,7 +665,7 @@ pub fn paint_graph_with_layout(
                     }
                 }
                 for avoid in prior.iter() {
-                    let ex = avoid.expand2(vec2(t::CAPTION_X_PAD, t::CAPTION_GAP));
+                    let ex = avoid.expand2(vec2(t::caption_x_pad(), t::caption_gap()));
                     if cand.left() < ex.right()
                         && ex.left() < cand.right()
                         && cand.top() < ex.bottom()
@@ -680,11 +692,11 @@ pub fn paint_graph_with_layout(
                 let l2 = if with_recipients { e.l2 } else { "" };
                 let cap_col = theme::with_alpha(
                     if spec.use_colour {
-                        theme::MUTED
+                        theme::muted()
                     } else {
-                        t::MONO_INK
+                        t::mono_ink()
                     },
-                    e.edge_alpha.max(t::CAPTION_ALPHA),
+                    e.edge_alpha.max(t::caption_alpha()),
                 );
                 let s1 = ui
                     .fonts_mut(|f| f.layout_no_wrap(l1.into(), font.clone(), cap_col))
@@ -700,14 +712,14 @@ pub fn paint_graph_with_layout(
                     Direction::Right | Direction::Left => {
                         let half_dx = (e.end.x - e.start.x).abs() * 0.5;
                         let clear_y = |w: f32, h: f32, base: f32| -> f32 {
-                            let dx_to_node = (half_dx - w * 0.5 - t::CAPTION_GAP).max(0.0);
+                            let dx_to_node = (half_dx - w * 0.5 - t::caption_gap()).max(0.0);
                             if dx_to_node >= clear_r {
                                 base
                             } else {
                                 let chord_y = (clear_r * clear_r - dx_to_node * dx_to_node)
                                     .max(0.0)
                                     .sqrt();
-                                base.max(chord_y + h * 0.5 + t::CAPTION_CHORD_GAP)
+                                base.max(chord_y + h * 0.5 + t::caption_chord_gap())
                             }
                         };
                         let (dy1_base, dy2_base) = t::caption_offsets(radius, l2.is_empty());
@@ -716,9 +728,9 @@ pub fn paint_graph_with_layout(
                         if l2.is_empty() {
                             let cands = [
                                 e.mid.y - dy1_clear,
-                                e.mid.y - (dy1_clear + t::CAPTION_LABEL_GAP),
+                                e.mid.y - (dy1_clear + t::caption_label_gap()),
                                 e.mid.y + dy1_clear,
-                                e.mid.y + (dy1_clear + t::CAPTION_LABEL_GAP),
+                                e.mid.y + (dy1_clear + t::caption_label_gap()),
                             ];
                             let mut chosen = None;
                             for cy in cands {
@@ -743,12 +755,16 @@ pub fn paint_graph_with_layout(
                                 // Preferred: event above arrow, recipient below arrow.
                                 (e.mid.y - dy1_clear, e.mid.y + dy2_clear),
                                 (
-                                    e.mid.y - (dy1_clear + t::CAPTION_PAIR_GAP),
-                                    e.mid.y + (dy2_clear + t::CAPTION_PAIR_GAP),
+                                    e.mid.y - (dy1_clear + t::caption_pair_gap()),
+                                    e.mid.y + (dy2_clear + t::caption_pair_gap()),
                                 ),
                                 // Fallback: both stacked cleanly above the arrow.
                                 (
-                                    e.mid.y - dy2_clear - s2.y * 0.5 - s1.y * 0.5 - t::CAPTION_GAP,
+                                    e.mid.y
+                                        - dy2_clear
+                                        - s2.y * 0.5
+                                        - s1.y * 0.5
+                                        - t::caption_gap(),
                                     e.mid.y - dy2_clear,
                                 ),
                             ];
@@ -796,10 +812,11 @@ pub fn paint_graph_with_layout(
                         let has_right_sibling = coords.values().any(|c| c.x > gx + 0.5)
                             || spec.extra_cells.iter().any(|&(ex, _)| ex > gx + 0.4);
                         let est_w = s1.x.max(s2.x);
-                        let right_room = area.right() - (e.mid.x + t::CAPTION_SIDE);
-                        let left_room = (e.mid.x - t::CAPTION_SIDE) - area.left();
-                        let right_free = !right_node && right_room >= est_w + t::CAPTION_CLEARANCE;
-                        let left_free = !left_node && left_room >= est_w + t::CAPTION_CLEARANCE;
+                        let right_room = area.right() - (e.mid.x + t::caption_side());
+                        let left_room = (e.mid.x - t::caption_side()) - area.left();
+                        let right_free =
+                            !right_node && right_room >= est_w + t::caption_clearance();
+                        let left_free = !left_node && left_room >= est_w + t::caption_clearance();
                         let has_right_down_sibling = e.dir == Direction::Down
                             && coords
                                 .values()
@@ -823,13 +840,13 @@ pub fn paint_graph_with_layout(
                         let label_bot = top_node_y
                             + radius
                             + t::label_offset_for(radius, upper_is_trig)
-                            + label_font_size * t::CAPTION_EM
-                            + t::CAPTION_LABEL_GAP;
-                        let lower_top = bot_node_y - clear_r - t::CAPTION_CLEARANCE;
+                            + label_font_size * t::caption_em()
+                            + t::caption_label_gap();
+                        let lower_top = bot_node_y - clear_r - t::caption_clearance();
                         let total_h = if l2.is_empty() {
                             s1.y
                         } else {
-                            s1.y + s2.y + t::CAPTION_GAP
+                            s1.y + s2.y + t::caption_gap()
                         };
                         let box_w = if l2.is_empty() { s1.x } else { est_w };
 
@@ -842,8 +859,8 @@ pub fn paint_graph_with_layout(
                             mid_top,
                             label_bot,
                             (lower_top - total_h).max(top_node_y),
-                            top_node_y + radius + t::CAPTION_CLEARANCE,
-                            bot_node_y - radius - total_h - t::CAPTION_CLEARANCE,
+                            top_node_y + radius + t::caption_clearance(),
+                            bot_node_y - radius - total_h - t::caption_clearance(),
                         ];
                         let sides = [pref_right, !pref_right];
                         let pads = t::caption_pads(clear_r);
@@ -889,7 +906,7 @@ pub fn paint_graph_with_layout(
                             color: cap_col,
                         });
                         if !l2.is_empty() {
-                            let y2_top = top + s1.y + t::CAPTION_GAP;
+                            let y2_top = top + s1.y + t::caption_gap();
                             let r2 = if put_right {
                                 Rect::from_min_size(pos2(ax, y2_top), s2)
                             } else {
@@ -969,13 +986,17 @@ pub fn paint_graph_with_layout(
             color_for(&n.key)
         };
         let base_col = if is_spent {
-            theme::desaturate(raw_col, t::SPENT_DESATURATION)
+            theme::desaturate(raw_col, t::spent_desaturation())
         } else if is_fired_muted {
-            theme::desaturate(raw_col, t::SPENT_GRAPH_DESATURATION)
+            theme::desaturate(raw_col, t::spent_graph_desaturation())
         } else {
             raw_col
         };
-        let alpha = opacity_for(n.id);
+        let alpha = if spec.edit.is_some_and(|e| e.dim.contains(&n.key)) {
+            t::ghost_alpha()
+        } else {
+            opacity_for(n.id)
+        };
         let c = theme::with_alpha(base_col, alpha);
 
         let style = NodeStyle {
@@ -985,6 +1006,11 @@ pub fn paint_graph_with_layout(
             spent: is_spent,
             use_colour: spec.use_colour,
             color: base_col,
+            idle: if spec.edit.is_some() {
+                t::bg()
+            } else {
+                t::node_fill_idle()
+            },
             alpha,
             global_alpha: g_alpha,
         };
@@ -1013,7 +1039,8 @@ pub fn paint_graph_with_layout(
     }
 
     if !visual_bounds.is_positive() {
-        visual_bounds = Rect::from_center_size(area.center(), Vec2::splat(t::MIN_FULL_RADIUS * 2.));
+        visual_bounds =
+            Rect::from_center_size(area.center(), Vec2::splat(t::min_full_radius() * 2.));
     }
     if !node_bounds.is_positive() {
         node_bounds = visual_bounds;
@@ -1053,6 +1080,7 @@ pub struct NodeStyle {
     pub spent: bool,
     pub use_colour: bool,
     pub color: Color32,
+    pub idle: Color32,
     pub alpha: f32,
     pub global_alpha: f32,
 }
@@ -1073,6 +1101,7 @@ pub fn paint_node(
         spent: is_spent,
         use_colour,
         color: base_col,
+        idle,
         alpha,
         global_alpha: g_alpha,
     } = style;
@@ -1080,13 +1109,13 @@ pub fn paint_node(
     let is_trigger = is_trigger_key(key);
     if filled {
         let halo_r = if compact {
-            radius + (t::COMPACT_HALO * (radius / t::COMPACT_RADIUS)).max(t::MIN_HALO)
+            radius + (t::compact_halo() * (radius / t::compact_radius())).max(t::min_halo())
         } else {
-            radius * t::ACTIVE_HALO_SCALE
+            radius * t::active_halo_scale()
         };
-        let halo_col = theme::with_alpha(base_col, t::NODE_HALO_ALPHA * g_alpha);
+        let halo_col = theme::with_alpha(base_col, t::node_halo_alpha() * g_alpha);
         if is_trigger {
-            paint_diamond(ui, p, halo_r + t::TRIGGER_HALO, halo_col, Stroke::NONE);
+            paint_diamond(ui, p, halo_r + t::trigger_halo(), halo_col, Stroke::NONE);
         } else {
             ui.painter().circle_filled(p, halo_r, halo_col);
         }
@@ -1095,15 +1124,15 @@ pub fn paint_node(
     let fill_col = if filled {
         c
     } else {
-        theme::with_alpha(t::NODE_FILL_IDLE, alpha.max(t::IDLE_FILL_ALPHA * g_alpha))
+        theme::with_alpha(idle, alpha.max(t::idle_fill_alpha() * g_alpha))
     };
     let stroke_w = t::node_stroke(compact, filled, radius);
     let outer_extent = if is_trigger {
         let d = radius
             + if compact {
-                t::COMPACT_TRIGGER_EXTRA * (radius / t::COMPACT_RADIUS)
+                t::compact_trigger_extra() * (radius / t::compact_radius())
             } else {
-                t::TRIGGER_EXTRA
+                t::trigger_extra()
             };
         paint_diamond(ui, p, d, fill_col, Stroke::new(stroke_w, c));
         probe.record_circle(key, p, radius);
@@ -1114,15 +1143,15 @@ pub fn paint_node(
         // Live armed status root: outline plus a second thin outer ring (never filled).
         if is_live_root {
             let ring_gap = if compact {
-                (t::COMPACT_ARM_GAP * (radius / t::COMPACT_RADIUS))
-                    .clamp(t::ARM_GAP_RANGE.0, t::ARM_GAP_RANGE.1)
+                (t::compact_arm_gap() * (radius / t::compact_radius()))
+                    .clamp(t::arm_gap_range().0, t::arm_gap_range().1)
             } else {
-                t::ARM_GAP
+                t::arm_gap()
             };
             let ring_w = if compact {
-                t::COMPACT_ARM_WIDTH
+                t::compact_arm_width()
             } else {
-                t::ARM_WIDTH
+                t::arm_width()
             };
             ui.painter()
                 .circle_stroke(p, radius + ring_gap, Stroke::new(ring_w, c));
@@ -1131,28 +1160,32 @@ pub fn paint_node(
         radius
     };
     let glyph_tint = if filled {
-        theme::with_alpha(theme::DARK_GLYPH, alpha)
+        theme::with_alpha(theme::dark_glyph(), alpha)
     } else {
         c
     };
     let icon_size = if compact {
-        radius * t::COMPACT_GLYPH_SCALE
+        radius * t::compact_glyph_scale()
     } else {
-        radius * t::GLYPH_SCALE
+        radius * t::glyph_scale()
     };
     theme::paint_icon(ui, assets, p, icon_size, key, compact, glyph_tint);
 
     // Spent status root: diagonal slash through the root (readable with Colour off).
     if is_spent {
-        let s = radius * t::SLASH_EXTENT;
+        let s = radius * t::slash_extent();
         let slash_w = if compact {
-            t::COMPACT_SLASH_WIDTH
+            t::compact_slash_width()
         } else {
-            t::SLASH_WIDTH
+            t::slash_width()
         };
         let slash_col = theme::with_alpha(
-            if use_colour { theme::TEXT } else { t::MONO_INK },
-            t::SLASH_ALPHA * g_alpha,
+            if use_colour {
+                theme::text()
+            } else {
+                t::mono_ink()
+            },
+            t::slash_alpha() * g_alpha,
         );
         ui.painter().line_segment(
             [p + vec2(-s, -s), p + vec2(s, s)],

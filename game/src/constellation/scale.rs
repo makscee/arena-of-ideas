@@ -12,8 +12,6 @@ use super::theme::{self, Probe};
 use arena_core::constellation::SourceId;
 use bevy_egui::egui::{Align2, Color32, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 
-const SIZE_STRIP_DIAMETERS: [f32; 4] = [30.0, 22.0, 18.0, 15.0];
-
 pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect) {
     let study = rules::study();
     let code_idx = usize::from(s.run.scale_wide).min(study.scale.len().saturating_sub(1));
@@ -25,12 +23,12 @@ pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
     );
     let show_words = s.run.scale_words;
     let use_colour = s.run.scale_colour;
-    let wide = bounds.width() >= 720.0;
+    let wide = bounds.width() >= theme::scale_wide();
 
     // Top control strip: 3 cols | 5 cols | Words | Colour (active tabs underlined)
-    let ctrl_h = 44.0;
-    let gap = 6.0;
-    let cw = (bounds.width() - gap * 3.0) / 4.0;
+    let ctrl_h = theme::section_height();
+    let gap = theme::slot_pad();
+    let cw = (bounds.width() - gap * 3.0) / theme::scale_inset();
     let ctrl_r = |i: usize| {
         Rect::from_min_size(
             pos2(bounds.left() + i as f32 * (cw + gap), bounds.top()),
@@ -42,7 +40,7 @@ pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
         probe,
         ctrl_r(0),
         "scale-3",
-        if bounds.width() < 360.0 {
+        if bounds.width() < theme::scale_narrow() {
             "3 col"
         } else {
             "3 columns"
@@ -56,7 +54,7 @@ pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
         probe,
         ctrl_r(1),
         "scale-5",
-        if bounds.width() < 360.0 {
+        if bounds.width() < theme::scale_narrow() {
             "5 col"
         } else {
             "5 columns"
@@ -65,7 +63,7 @@ pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
     ) {
         s.run.scale_wide = true;
     }
-    let words_label = if cw < 96.0 {
+    let words_label = if cw < theme::toggle_narrow() {
         if show_words { "Words" } else { "No txt" }
     } else if show_words {
         "Words: on"
@@ -75,7 +73,7 @@ pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
     if theme::toggle_button(ui, probe, ctrl_r(2), "words", words_label, show_words) {
         s.run.scale_words = !s.run.scale_words;
     }
-    let colour_label = if cw < 96.0 {
+    let colour_label = if cw < theme::toggle_narrow() {
         if use_colour { "Colour" } else { "Mono" }
     } else if use_colour {
         "Colour: on"
@@ -86,26 +84,42 @@ pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
         s.run.scale_colour = !s.run.scale_colour;
     }
 
-    let tiny = !wide && bounds.height() < 540.0;
-    let body_top = bounds.top() + ctrl_h + if tiny { 6.0 } else { 8.0 };
-    let body_h = (bounds.bottom() - body_top).max(160.0);
+    let tiny = !wide && bounds.height() < theme::scale_short();
+    let body_top = bounds.top()
+        + ctrl_h
+        + if tiny {
+            theme::slot_pad()
+        } else {
+            theme::section_gap()
+        };
+    let body_h = (bounds.bottom() - body_top).max(theme::scale_min_height());
 
     // Top panel: Full build large (ALWAYS full-size for both 3 and 5 columns at every viewport!).
     // Fixed 16px footer reserved inside full_panel so toggling Words never shifts or resizes the graph.
     let full_h = if wide {
-        (body_h * 0.51).clamp(236.0, 254.0)
+        (body_h * 0.51).clamp(theme::scale_wide_min(), theme::scale_wide_max())
     } else if tiny {
-        (body_h * 0.46).clamp(206.0, 214.0)
+        (body_h * 0.46).clamp(theme::scale_short_min(), theme::scale_short_max())
     } else {
-        (body_h * 0.48).clamp(238.0, 252.0)
+        (body_h * 0.48).clamp(theme::scale_phone_min(), theme::scale_phone_max())
     };
     let full_panel =
         Rect::from_min_size(pos2(bounds.left(), body_top), vec2(bounds.width(), full_h));
-    theme::panel(ui, full_panel, theme::FIELD_BG, theme::BORDER, 10.0);
+    theme::panel(
+        ui,
+        full_panel,
+        theme::field_bg(),
+        theme::rule_line(),
+        theme::card_pad(),
+    );
     probe.push_panel(full_panel);
 
-    let footer_h = 16.0;
-    let pad = if tiny { 4.0 } else { 8.0 };
+    let footer_h = theme::scale_footer();
+    let pad = if tiny {
+        theme::scale_inset()
+    } else {
+        theme::section_gap()
+    };
     let full_inner = Rect::from_min_max(
         pos2(full_panel.left() + pad, full_panel.top() + pad),
         pos2(full_panel.right() - pad, full_panel.bottom() - footer_h),
@@ -119,27 +133,35 @@ pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
         theme::paint_text(
             ui,
             probe,
-            pos2(full_panel.center().x, full_panel.bottom() - 8.5),
+            pos2(
+                full_panel.center().x,
+                full_panel.bottom() - theme::scale_note_offset(),
+            ),
             Align2::CENTER_CENTER,
             "Edge captions omitted at this width",
-            theme::font_regular(10.5),
+            theme::font_regular(theme::scale_note_font()),
             if use_colour {
-                theme::MUTED
+                theme::quiet()
             } else {
-                Color32::WHITE
+                theme::mono_ink()
             },
         );
     }
     probe.pop_panel();
 
-    let lower_top = full_panel.bottom() + if tiny { 5.0 } else { 8.0 };
+    let lower_top = full_panel.bottom()
+        + if tiny {
+            theme::scale_gap()
+        } else {
+            theme::section_gap()
+        };
     let lower_r = Rect::from_min_max(pos2(bounds.left(), lower_top), bounds.max);
 
     if wide {
         // Desktop: 3 panels side by side — Square wells | Smallest readable size | Status fragments.
-        let g = 8.0;
-        let wells_w = 342.0;
-        let strip_w = 304.0;
+        let g = theme::section_gap();
+        let wells_w = theme::scale_wells_width();
+        let strip_w = theme::scale_strip_width();
         let wells_r = Rect::from_min_size(lower_r.min, vec2(wells_w, lower_r.height()));
         let strip_r = Rect::from_min_size(
             pos2(wells_r.right() + g, lower_r.top()),
@@ -152,8 +174,8 @@ pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
     } else {
         // Phones (390, 375, 320): 2-tab switch so true 132/96/66 squares AND exact 30/22/18/15 strip
         // + fragments each have clean room at every size without shrinking any target.
-        let tab_h = 40.0;
-        let tab_gap = 6.0;
+        let tab_h = theme::touch_size();
+        let tab_gap = theme::slot_pad();
         let tw = (lower_r.width() - tab_gap) * 0.5;
         let t0 = Rect::from_min_size(lower_r.min, vec2(tw, tab_h));
         let t1 = Rect::from_min_size(pos2(t0.right() + tab_gap, lower_r.top()), vec2(tw, tab_h));
@@ -178,18 +200,32 @@ pub fn show_scale(ui: &mut Ui, s: &mut Session, probe: &mut Probe, bounds: Rect)
             s.scale_sizes_tab = true;
         }
         let content_r = Rect::from_min_max(
-            pos2(lower_r.left(), t0.bottom() + if tiny { 5.0 } else { 6.0 }),
+            pos2(
+                lower_r.left(),
+                t0.bottom()
+                    + if tiny {
+                        theme::scale_gap()
+                    } else {
+                        theme::slot_pad()
+                    },
+            ),
             lower_r.max,
         );
         if !s.scale_sizes_tab {
             paint_wells(ui, s, probe, content_r, &full_graph, show_words, use_colour);
         } else {
-            let strip_h = (content_r.height() * 0.54).clamp(116.0, 148.0);
+            let strip_h = (content_r.height() * 0.48)
+                .clamp(theme::scale_strip_min(), theme::scale_strip_max());
             let strip_r = Rect::from_min_size(content_r.min, vec2(content_r.width(), strip_h));
             let frags_r = Rect::from_min_max(
                 pos2(
                     content_r.left(),
-                    strip_r.bottom() + if tiny { 5.0 } else { 6.0 },
+                    strip_r.bottom()
+                        + if tiny {
+                            theme::scale_gap()
+                        } else {
+                            theme::slot_pad()
+                        },
                 ),
                 content_r.max,
             );
@@ -210,19 +246,29 @@ fn paint_wells(
     show_words: bool,
     use_colour: bool,
 ) {
-    theme::panel(ui, area, theme::PANEL, theme::BORDER, 10.0);
+    theme::panel(
+        ui,
+        area,
+        theme::panel_fill(),
+        theme::rule_line(),
+        theme::card_pad(),
+    );
     probe.push_panel(area);
     let mut widths: Vec<f32> = rules::study().widths.iter().map(|&w| w as f32).collect();
     widths.sort_by(|a, b| b.total_cmp(a)); // 132, 96, 66
     let total_w: f32 = widths.iter().sum(); // 294px
-    let side_pad = if area.width() < 316.0 { 3.0 } else { 8.0 };
+    let side_pad = if area.width() < theme::scale_narrow_wells() {
+        3.0
+    } else {
+        theme::section_gap()
+    };
     let avail = (area.width() - side_pad * 2.0).max(total_w);
-    let scale_gap = ((avail - total_w) / 2.0).clamp(3.0, 14.0);
+    let scale_gap = ((avail - total_w) / 2.0).clamp(3.0, theme::scale_well_heading());
     let mut x = area.left() + ((area.width() - (total_w + scale_gap * 2.0)) * 0.5).max(2.0);
 
     // Fixed header and baseline regardless of `show_words` so toggling Words never moves graphs.
-    let header_y = area.top() + 14.0;
-    let well_top = area.top() + 26.0;
+    let header_y = area.top() + theme::scale_well_heading();
+    let well_top = area.top() + theme::scale_well_top();
     let mut too_small_widths: Vec<i32> = Vec::new();
 
     for w in widths {
@@ -239,32 +285,37 @@ fn paint_wells(
                 pos2(well.center().x, header_y),
                 Align2::CENTER_CENTER,
                 format!("{} px", w as i32),
-                theme::font_bold(11.5),
+                theme::font_bold(theme::scale_label_size()),
                 if use_colour {
-                    theme::TEXT
+                    theme::text()
                 } else {
-                    Color32::WHITE
+                    theme::mono_ink()
                 },
             );
         }
         ui.painter().rect(
             well,
-            6.0,
-            theme::FIELD_BG,
-            Stroke::new(1.0, Color32::from_rgb(79, 101, 124)),
+            theme::slot_pad(),
+            theme::field_bg(),
+            Stroke::new(theme::thin(), theme::rule_line()),
             StrokeKind::Inside,
         );
         let mut spec = GraphSpec::compact(graph);
         spec.show_words = false;
         spec.use_colour = use_colour;
         spec.fill_well = true;
-        let layout = graph::paint_graph(ui, probe, &mut s.assets, well.shrink(2.0), &spec);
+        let inside = well.shrink(theme::well_inset());
+        let layout = graph::layout_graph(inside, &spec);
         let diam = (layout.radius * 2.0).round() as i32;
-        if diam < graph::MIN_CIRCLE_PX as i32 {
+        if layout.radius * 2. < graph::min_circle_px() {
             too_small_widths.push(w as i32);
+            theme::dashed(ui, inside, theme::slot_line());
+            x += w + scale_gap;
+            continue;
         }
+        graph::paint_graph_with_layout(ui, probe, &mut s.assets, inside, &spec, layout);
         if show_words {
-            let cap = if w < 72.0 {
+            let cap = if w < theme::scale_short_well() {
                 format!("○ {diam}px")
             } else {
                 format!("circle {diam}px")
@@ -272,14 +323,14 @@ fn paint_wells(
             theme::paint_text(
                 ui,
                 probe,
-                pos2(well.center().x, well.bottom() + 11.0),
+                pos2(well.center().x, well.bottom() + theme::note_size()),
                 Align2::CENTER_CENTER,
                 cap,
-                theme::font_regular(11.0),
+                theme::font_regular(theme::note_size()),
                 if use_colour {
-                    theme::MUTED
+                    theme::quiet()
                 } else {
-                    Color32::WHITE
+                    theme::mono_ink()
                 },
             );
         }
@@ -296,14 +347,14 @@ fn paint_wells(
         theme::paint_text(
             ui,
             probe,
-            pos2(area.center().x, area.bottom() - 12.0),
+            pos2(area.center().x, area.bottom() - theme::section_gap()),
             Align2::CENTER_CENTER,
             note,
-            theme::font_regular(11.0),
+            theme::font_regular(theme::note_size()),
             if use_colour {
-                theme::BATTLE_GOLD
+                theme::quiet()
             } else {
-                Color32::WHITE
+                theme::mono_ink()
             },
         );
     }
@@ -320,22 +371,35 @@ fn paint_size_strip(
     show_words: bool,
     use_colour: bool,
 ) {
-    theme::panel(ui, area, theme::PANEL, theme::BORDER, 10.0);
+    theme::panel(
+        ui,
+        area,
+        theme::panel_fill(),
+        theme::rule_line(),
+        theme::card_pad(),
+    );
     probe.push_panel(area);
-    let title_h = 18.0;
-    let cap_h = 16.0;
-    if show_words {
+    let title_h = if area.height() < theme::scale_title_min() {
+        0.
+    } else {
+        theme::scale_caption_height()
+    };
+    let cap_h = theme::scale_footer();
+    if show_words && title_h > 0. {
         theme::paint_text(
             ui,
             probe,
-            pos2(area.left() + 10.0, area.top() + 10.0),
+            pos2(
+                area.left() + theme::card_pad(),
+                area.top() + theme::card_pad(),
+            ),
             Align2::LEFT_CENTER,
             "Smallest readable size",
-            theme::font_bold(11.5),
+            theme::font_bold(theme::scale_label_size()),
             if use_colour {
-                theme::MUTED
+                theme::quiet()
             } else {
-                Color32::WHITE
+                theme::mono_ink()
             },
         );
     }
@@ -346,17 +410,26 @@ fn paint_size_strip(
         &[s.f.node_id_for_key("shot")],
     );
     let inner = Rect::from_min_max(
-        pos2(area.left() + 6.0, area.top() + title_h + 2.0),
-        pos2(area.right() - 6.0, area.bottom() - 4.0),
+        pos2(area.left() + theme::slot_pad(), area.top() + title_h + 2.0),
+        pos2(
+            area.right() - theme::slot_pad(),
+            area.bottom() - theme::scale_inset(),
+        ),
     );
-    let gap = 5.0;
-    let col_w = (inner.width() - gap * 3.0) / 4.0;
-    for (i, &diam) in SIZE_STRIP_DIAMETERS.iter().enumerate() {
+    let gap = theme::scale_gap();
+    let col_w = (inner.width() - gap * 3.0) / theme::scale_inset();
+    for (i, &diam) in theme::strip_diameters().iter().enumerate() {
         let cell = Rect::from_min_size(
             pos2(inner.left() + i as f32 * (col_w + gap), inner.top()),
             vec2(col_w, inner.height()),
         );
-        theme::panel(ui, cell, theme::FIELD_BG, theme::BORDER, 7.0);
+        theme::panel(
+            ui,
+            cell,
+            theme::field_bg(),
+            theme::rule_line(),
+            theme::corner(),
+        );
         probe.push_panel(cell);
         let g_area = Rect::from_min_max(
             pos2(cell.left() + 2.0, cell.top() + 2.0),
@@ -368,7 +441,7 @@ fn paint_size_strip(
         spec.fixed_radius = Some(diam * 0.5);
         let layout = graph::paint_graph(ui, probe, &mut s.assets, g_area, &spec);
         probe.scale_size_strip.push((
-            (layout.radius * 2.0 * 10.0).round() / 10.0,
+            (layout.radius * 2.0 * 10.).round() / 10.,
             layout.painted_edges,
         ));
 
@@ -379,11 +452,11 @@ fn paint_size_strip(
                 pos2(cell.center().x, cell.bottom() - 9.0),
                 Align2::CENTER_CENTER,
                 format!("{}px", diam as i32),
-                theme::font_regular(11.0),
+                theme::font_regular(theme::note_size()),
                 if use_colour {
-                    theme::TEXT
+                    theme::text()
                 } else {
-                    Color32::WHITE
+                    theme::mono_ink()
                 },
             );
         }
@@ -402,21 +475,34 @@ fn paint_fragments(
     show_words: bool,
     use_colour: bool,
 ) {
-    theme::panel(ui, area, theme::PANEL, theme::BORDER, 10.0);
+    theme::panel(
+        ui,
+        area,
+        theme::panel_fill(),
+        theme::rule_line(),
+        theme::card_pad(),
+    );
     probe.push_panel(area);
-    let title_h = 20.0;
-    if show_words {
+    let title_h = if area.height() < theme::scale_title_min() {
+        0.
+    } else {
+        theme::scale_title_height()
+    };
+    if show_words && title_h > 0. {
         theme::paint_text(
             ui,
             probe,
-            pos2(area.left() + 10.0, area.top() + 11.0),
+            pos2(
+                area.left() + theme::card_pad(),
+                area.top() + theme::note_size(),
+            ),
             Align2::LEFT_CENTER,
             "Status fragments (compact)",
-            theme::font_bold(11.5),
+            theme::font_bold(theme::scale_label_size()),
             if use_colour {
-                theme::MUTED
+                theme::quiet()
             } else {
-                Color32::WHITE
+                theme::mono_ink()
             },
         );
     }
@@ -438,27 +524,39 @@ fn paint_fragments(
     let items: [(&arena_core::constellation::Graph, &str, Color32, bool); 3] = [
         (&shield_frag, "Shield 1", theme::key_ink("shield"), false),
         (&thorn_frag, "Thorns 3", theme::key_ink("thorn"), false),
-        (&expose_frag, "Expose · spent", theme::MUTED, true),
+        (&expose_frag, "Expose · spent", theme::quiet(), true),
     ];
-    let gap = 5.0;
+    let gap = theme::scale_gap();
     let inner = Rect::from_min_max(
-        pos2(area.left() + 6.0, area.top() + title_h + 2.0),
-        pos2(area.right() - 6.0, area.bottom() - 4.0),
+        pos2(area.left() + theme::slot_pad(), area.top() + title_h + 2.0),
+        pos2(
+            area.right() - theme::slot_pad(),
+            area.bottom() - theme::scale_inset(),
+        ),
     );
     let col_w = (inner.width() - gap * 2.0) / 3.0;
-    let cap_h = 18.0;
+    let cap_h = theme::scale_caption_height();
     for (i, (frag, caption, col, is_spent)) in items.iter().enumerate() {
         let box_r = Rect::from_min_size(
             pos2(inner.left() + i as f32 * (col_w + gap), inner.top()),
             vec2(col_w, inner.height()),
         );
-        theme::panel(ui, box_r, theme::FIELD_BG, theme::BORDER, 8.0);
+        theme::panel(
+            ui,
+            box_r,
+            theme::field_bg(),
+            theme::rule_line(),
+            theme::section_gap(),
+        );
         probe.push_panel(box_r);
         let g_area = Rect::from_min_max(
             pos2(box_r.left() + 2.0, box_r.top() + 3.0),
             pos2(box_r.right() - 2.0, box_r.bottom() - cap_h),
         );
         let mut spec = GraphSpec::compact(frag);
+        if graph::layout_graph(g_area, &spec).radius * 2. < graph::min_circle_px() {
+            spec.fixed_radius = Some(graph::min_circle_px() * 0.5);
+        }
         spec.status_root = true;
         spec.use_colour = use_colour;
         let spent_arr = [s.f.node_id_for_key("expose")];
@@ -469,15 +567,20 @@ fn paint_fragments(
         }
         let layout = graph::paint_graph(ui, probe, &mut s.assets, g_area, &spec);
         if show_words {
-            let cap_y = (layout.visual_bounds.bottom() + 10.0).min(box_r.bottom() - 9.0);
+            let cap_y =
+                (layout.visual_bounds.bottom() + theme::card_pad()).min(box_r.bottom() - 9.0);
             theme::paint_text(
                 ui,
                 probe,
                 pos2(box_r.center().x, cap_y),
                 Align2::CENTER_CENTER,
                 *caption,
-                theme::font_regular(if box_r.width() < 92.0 { 10.0 } else { 11.5 }),
-                if use_colour { *col } else { Color32::WHITE },
+                theme::font_regular(if box_r.width() < theme::scale_short_caption() {
+                    theme::card_pad()
+                } else {
+                    theme::scale_label_size()
+                }),
+                if use_colour { *col } else { theme::mono_ink() },
             );
         }
         probe.pop_panel();

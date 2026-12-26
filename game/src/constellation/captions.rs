@@ -4,12 +4,13 @@ use super::{
     theme::{self, Probe},
 };
 use arena_core::constellation::Direction;
-use bevy_egui::egui::{Align2, Color32, Pos2, Ui, vec2};
+use bevy_egui::egui::{Align2, Pos2, Ui, vec2};
 
 pub fn words(key: &str, dir: Direction) -> (&'static str, &'static str) {
     let port = rules::port_spec(key, dir).expect("a placed edge has a port");
     let when = match key {
         "wound" => "another ally loses HP",
+        "hurt" => "loses HP",
         "strike" => "after strike",
         "move" => "on move",
         "thorn" if dir == Direction::Down => "on HP loss",
@@ -72,7 +73,7 @@ impl Label<'_> {
             // recipient's touch target. Tight rows use the outer node's side.
             let down = self.dir == Direction::Down;
             let rise = (self.from.y - self.to.y).abs();
-            let compact = rise < 90.;
+            let compact = rise < theme::tokens::caption_compact_rise();
             let far = if down {
                 self.from.y.max(self.to.y)
             } else {
@@ -81,16 +82,19 @@ impl Label<'_> {
             let y = if compact {
                 far + (mid.y - far) * 0.16
             } else if down {
-                mid.y + 13.
+                mid.y + theme::tokens::caption_below()
             } else {
-                mid.y - 3.
+                mid.y - theme::tokens::caption_above()
             };
-            let dx = if compact || (down && rise < 112.) {
-                self.radius + 12.
+            let dx = if compact || (down && rise < theme::tokens::caption_down_rise()) {
+                self.radius + theme::tokens::caption_outer_gap()
             } else {
-                9.
+                theme::tokens::caption_inner_gap()
             };
-            let at = Pos2::new(mid.x + if self.leftmost { dx } else { -dx }, y - 2.);
+            let at = Pos2::new(
+                mid.x + if self.leftmost { dx } else { -dx },
+                y - theme::tokens::well_inset(),
+            );
             (
                 at,
                 at,
@@ -104,16 +108,24 @@ impl Label<'_> {
                 } else {
                     Align2::RIGHT_TOP
                 },
-                ((self.pitch - dx - self.radius - 5.) / em).floor() as usize,
+                ((self.pitch - dx - self.radius - theme::tokens::caption_end_gap()) / em).floor()
+                    as usize,
             )
         } else {
-            let padding = vec2(0., 4.);
+            let padding = vec2(0., theme::tokens::caption_text_inset());
             (
                 mid - padding,
                 mid + padding,
                 Align2::CENTER_BOTTOM,
                 Align2::CENTER_TOP,
-                ((self.pitch - 2. * self.radius - if self.pitch >= 130. { 9. } else { 14. }) / em)
+                ((self.pitch
+                    - self.radius * 2_f32
+                    - if self.pitch >= theme::tokens::caption_wide_pitch() {
+                        theme::tokens::caption_inner_gap()
+                    } else {
+                        theme::tokens::caption_wrap_gap()
+                    })
+                    / em)
                     .floor() as usize,
             )
         };
@@ -124,7 +136,7 @@ impl Label<'_> {
             align1,
             wrapped(when, columns),
             theme::font_bold(self.size),
-            Color32::from_gray(237),
+            theme::event_ink(),
         );
         theme::paint_text(
             ui,
@@ -133,7 +145,7 @@ impl Label<'_> {
             align2,
             wrapped(&who, columns),
             theme::font_regular(self.size),
-            Color32::from_gray(178),
+            theme::recipient_ink(),
         );
     }
 }
@@ -174,7 +186,7 @@ mod tests {
                         for p in [from, to] {
                             let target = Rect::from_center_size(
                                 p,
-                                Vec2::splat(theme::TOUCH_SIZE.max(radius * 2.)),
+                                Vec2::splat(theme::touch_size().max(radius * 2.)),
                             );
                             assert!(
                                 !text.intersects(target),

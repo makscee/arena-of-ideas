@@ -1472,6 +1472,21 @@ does not retaliate. The support unit keeps its complete build.
 and how to distinguish several applications. The study sets no new
 limits on graph width or status count.
 
+### Editing the review constellation · 2026-12-26
+
+(Maks, via T3) In [the playable study](https://github.com/makscee/games/issues/179),
+use the shop’s dashed slots for open directions and the shelf. Mark blocked
+outputs on their own rim with a red arc and a bar. Keep the board quiet until
+the player hovers, taps or drags. A preview shows who receives the effect and
+which branches would fall off. A drop on another ability swaps them. A drop
+away from a destination shelves the whole branch. Undo restores one gesture.
+
+For example, move Missile from the shelf onto Shield while Thorns and Heal
+are attached. Missile keeps Thorns above it, but has no downward output.
+Shield and Heal return to the shelf together. Let players try a legal placement
+even when the remaining abilities cannot fit. Show the problem on the shelf
+and keep Fuse unavailable until the build is complete.
+
 ### Reading the review battle · 2026-12-26
 
 (Maks, via T3) In the [review fight](https://github.com/makscee/games/issues/179),

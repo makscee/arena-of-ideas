@@ -1,7 +1,7 @@
 //! Plain-text reading of any constellation graph or status fragment, generated
 //! directly from the graph and `study.json` outputs using one shared vocabulary:
 //! grant, block, apply, hit. Effects are listed breadth-first in firing order.
-use super::rules::{self, DIRS, Draft};
+use super::rules::{self, DIRS};
 use arena_core::constellation::{Direction, Graph, NodeId};
 use std::collections::VecDeque;
 
@@ -51,18 +51,6 @@ fn recipient_label(raw_recipient: &str) -> &str {
         "the opponent just struck" => "the opponent",
         "the attacker who hurt the ally" => "the attacker",
         other => other,
-    }
-}
-
-fn short_recipient(raw_recipient: &str) -> &str {
-    match recipient_label(raw_recipient) {
-        "the bearer" => "bearer",
-        "the attacker" => "attacker",
-        "the exposed unit" => "exposed",
-        "the hurt ally" => "hurt ally",
-        "the opponent" => "opponent",
-        "the unit hit" => "unit hit",
-        other => other.trim_start_matches("the "),
     }
 }
 
@@ -274,56 +262,6 @@ fn visit_bfs(
             idx = end;
         }
     }
-}
-
-/// Short single-node output list for the Fusion message/preview band (no blocked info).
-pub fn output_lines(key: &str) -> Vec<String> {
-    let ports = rules::outputs_of(key);
-    if ports.is_empty() {
-        return vec!["No outputs".into()];
-    }
-    ports
-        .iter()
-        .map(|p| {
-            let m = moment_label(key, &p.moment);
-            let who = short_recipient(&p.recipient);
-            if m.is_empty() {
-                format!("{} {who}", rules::dir_arrow(p.dir))
-            } else {
-                format!("{} {m} · {who}", rules::dir_arrow(p.dir))
-            }
-        })
-        .collect()
-}
-
-/// Output list for a placed node in Fusion inspect, reporting blocked outputs inline
-/// (e.g. `"↓ blocked by Shield"`) instead of floating `×` markers.
-pub fn output_lines_for_placed(draft: &Draft, node_idx: usize, key: &str) -> Vec<String> {
-    let ports = rules::outputs_of(key);
-    if ports.is_empty() {
-        return vec!["No outputs".into()];
-    }
-    let blocked = draft.blocked_outputs_for(node_idx);
-    ports
-        .iter()
-        .map(|p| {
-            if let Some((_, blocker_key)) = blocked.iter().find(|(d, _)| *d == p.dir) {
-                format!(
-                    "{} blocked by {}",
-                    rules::dir_arrow(p.dir),
-                    rules::display_name(blocker_key)
-                )
-            } else {
-                let m = moment_label(key, &p.moment);
-                let who = short_recipient(&p.recipient);
-                if m.is_empty() {
-                    format!("{} {who}", rules::dir_arrow(p.dir))
-                } else {
-                    format!("{} {m} · {who}", rules::dir_arrow(p.dir))
-                }
-            }
-        })
-        .collect()
 }
 
 #[cfg(test)]

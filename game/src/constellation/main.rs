@@ -19,7 +19,7 @@ use arena::{
 };
 use arena_core::{constellation::SourceId, director::srgb_to_linear, tier_one::Slot};
 use bevy::{prelude::*, sprite_render::Material2dPlugin};
-use bevy_egui::egui::{Align2, CentralPanel, Frame, Key, Pos2, Rect, pos2, vec2};
+use bevy_egui::egui::{CentralPanel, Frame, Key, Pos2, Rect};
 use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 use model::{Fixture, Run, Screen};
 use theme::{AssetCache, Probe, tokens};
@@ -29,6 +29,7 @@ use theme::{AssetCache, Probe, tokens};
 unsafe extern "C" {
     fn arenaReviewScenario() -> String;
     fn arenaReviewReducedMotion() -> bool;
+    fn arenaReviewPointers() -> String;
     fn arenaReviewLoad() -> String;
     fn arenaReviewFrame(frame: &str, save: &str);
 }
@@ -64,6 +65,9 @@ struct BattleSpirit {
 pub struct Session {
     pub card_key: Option<String>,
     pub card_rules: bool,
+    pub tuning: serde_json::Value,
+    pub editor: fusion::Editor,
+    pub portraits: Vec<(SourceId, Pos2, f32, f32)>,
     pub tune: bool,
     pub muted: bool,
     pub volume: f32,
@@ -92,6 +96,8 @@ pub struct Session {
 
 impl Session {
     pub fn new(scenario: &str, save: &str) -> Self {
+        let tuning = tokens::defaults();
+        tokens::install(&tuning);
         let f = Fixture::load();
         let run = Run::restore(&f, scenario, save);
         let battle = battle::BattleEngine::compile(&f);
@@ -110,9 +116,13 @@ impl Session {
             battle,
             card_key: None,
             card_rules: false,
+            volume: tuning["audio"]["volume"].as_f64().unwrap() as f32,
+            tuning,
+            editor: Default::default(),
+            portraits: Vec::new(),
             tune: false,
             muted: false,
-            volume: 0.75,
+
             battle_time,
             battle_speed: 1.0,
             battle_inspect: None,
@@ -135,6 +145,7 @@ impl Session {
     }
 
     pub fn clear_fusion_ephemeral(&mut self) {
+        self.editor = Default::default();
         self.picked = None;
         self.selected_node = None;
         self.drag = None;
@@ -202,13 +213,13 @@ fn setup_battle_scene(
     ensure_fallback_spirit_shader(&mut shaders);
 
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
-    for info in battle::BATTLE_UNITS {
+    for info in battle::BATTLE_UNITS.into_iter().chain([shop::DIGGER]) {
         let hero_idx = ensure_tinted_hero_shader(
             &mut shaders,
             info.hero_name,
-            Some(battle::unit_visual_srgb(info.slot)),
+            Some(theme::house_rgb(info.ability())),
         );
-        let [r, g, b] = visual_linear(battle::unit_visual_srgb(info.slot));
+        let [r, g, b] = visual_linear(theme::house_rgb(info.ability()));
         let facing = if info.slot.0 == 0 { 1.0 } else { -1.0 };
         let ring = battle::unit_ring_linear(info.slot);
         commands.spawn((
@@ -237,6 +248,8 @@ fn setup_battle_scene(
 
 #[allow(clippy::too_many_arguments)]
 fn sync_battle_spirits(
+    mut clear: ResMut<ClearColor>,
+    time: Res<Time>,
     session: Res<Session>,
     window: Single<&Window>,
     mut shaders: ResMut<Assets<Shader>>,
@@ -250,14 +263,52 @@ fn sync_battle_spirits(
     )>,
 ) {
     let show = session.run.screen == Screen::Battle && !session.credits_open && !session.tune;
+    let bg = tokens::bg();
+    clear.0 = if session.run.screen == Screen::Battle {
+        Color::BLACK
+    } else {
+        Color::srgb_u8(bg.r(), bg.g(), bg.b())
+    };
     if !show {
-        camera.translation.y = 0.0;
-        for (_, _, _, mut vis) in &mut spirits {
-            vis.set_if_neq(Visibility::Hidden);
+        camera.translation.y = 0.;
+        for (unit, handle, mut tf, mut vis) in &mut spirits {
+            let Some((_, p, r, a)) = session.portraits.iter().find(|e| e.0 == unit.source_id)
+            else {
+                vis.set_if_neq(Visibility::Hidden);
+                continue;
+            };
+            vis.set_if_neq(Visibility::Visible);
+            tf.translation =
+                ((Vec2::new(p.x, p.y) - window.size() * 0.5) * Vec2::new(1., -1.)).extend(0.);
+            tf.rotation = Quat::IDENTITY;
+            tf.scale = Vec3::new(4. * r, 4. * r, 1.);
+            if let Some(mat) = materials.get_mut(&handle.0) {
+                if mat.hero.is_none() {
+                    mat.hero = ensure_tinted_hero_shader(
+                        &mut shaders,
+                        unit.hero_name,
+                        Some(theme::house_rgb(shop::info(unit.source_id).ability())),
+                    );
+                }
+                mat.focus = Vec4::new(
+                    0.,
+                    if session.reduced_motion {
+                        1.
+                    } else {
+                        time.elapsed_secs()
+                    },
+                    -1.,
+                    0.,
+                );
+                mat.frame_color = Vec4::ONE;
+                mat.status_a = Vec4::ZERO;
+                mat.status_b = Vec4::ZERO;
+                mat.accent = Vec4::ZERO;
+                mat.strike = Vec4::new(0., 0., 0., *a);
+            }
         }
         return;
     }
-
     let size = window.size();
     let field = battle::battle_field(size);
     camera.translation.y = session
@@ -272,6 +323,10 @@ fn sync_battle_spirits(
     };
 
     for (unit, mat_handle, mut tf, mut vis) in &mut spirits {
+        if unit.source_id == shop::DIGGER.source_id {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        }
         let sample =
             session
                 .battle
@@ -403,6 +458,12 @@ fn draw(
         ctx.request_repaint();
     }
     let s = &mut *session;
+    s.portraits.clear();
+    #[cfg(target_arch = "wasm32")]
+    let events: Vec<fusion::Pointer> =
+        serde_json::from_str(&arenaReviewPointers()).unwrap_or_default();
+    #[cfg(not(target_arch = "wasm32"))]
+    let events = Vec::new();
     let mut probe = Probe::default();
     probe.pending_focus = s.pending_focus.take();
 
@@ -416,7 +477,7 @@ fn draw(
         }
     }
     if s.run.screen == Screen::Battle && s.playing && !s.tune && !s.credits_open {
-        let step = time.delta_secs().min(tokens::MAX_FRAME_SECONDS)
+        let step = time.delta_secs().min(tokens::max_frame_seconds())
             * s.battle.settings.speed
             * s.battle_speed;
         let previous = s.battle_time;
@@ -456,7 +517,6 @@ fn draw(
             battle::close_inspect(s);
         } else if s.drag.is_some() {
             s.drag = None;
-            s.picked = None;
         } else {
             s.picked = None;
             s.selected_node = None;
@@ -464,13 +524,7 @@ fn draw(
     }
 
     let mut viewport = [0.0f32, 0.0f32];
-    let frame = if s.run.screen == Screen::Battle && !s.credits_open {
-        // Transparent over ClearColor(Color::BLACK) so live GPU spirits & curves show directly.
-        Frame::NONE
-    } else {
-        Frame::NONE.fill(theme::BG)
-    };
-
+    let frame = Frame::NONE;
     CentralPanel::default().frame(frame).show(ctx, |ui| {
         let screen = ui.max_rect();
         viewport = [screen.width(), screen.height()];
@@ -482,113 +536,27 @@ fn draw(
             return;
         }
 
-        if s.run.screen == Screen::Battle {
-            if s.tune {
-                pace::tune(ui, s, &mut probe, screen);
-                if s.muted {
-                    audio.stop_all();
+        let body = screen.shrink(tokens::page_pad());
+        if s.tune {
+            pace::tune(ui, s, &mut probe, screen);
+            if s.muted {
+                audio.stop_all();
+            }
+        } else if s.read_open {
+            card::rules_sheet(ui, s, &mut probe, body);
+        } else {
+            match s.run.screen {
+                Screen::Battle => battle::show_battle(ui, s, &mut probe, screen),
+                Screen::Fusion => fusion::show_fusion(ui, s, &mut probe, body, events),
+                screen => {
+                    let body = shop::header(ui, s, &mut probe, body, screen);
+                    if screen == Screen::Scale {
+                        scale::show_scale(ui, s, &mut probe, body);
+                    } else {
+                        shop::show(ui, s, &mut probe, body);
+                    }
                 }
-            } else {
-                battle::show_battle(ui, s, &mut probe, screen);
             }
-            if s.pending_focus.is_some() {
-                ctx.request_repaint();
-            }
-            probe.pop_panel();
-            return;
-        }
-
-        let pad = if screen.width() < 360.0 { 6.0 } else { 12.0 };
-        let outer = screen.shrink(pad);
-        let header_h = 44.0;
-        let header_r = Rect::from_min_size(outer.min, vec2(outer.width(), header_h));
-        let body_r = Rect::from_min_max(
-            pos2(
-                outer.left(),
-                header_r.bottom() + if screen.width() < 360.0 { 4.0 } else { 6.0 },
-            ),
-            outer.max,
-        );
-
-        let title = match s.run.screen {
-            Screen::Shop | Screen::Next => "SHOP",
-            Screen::Ready => "TEAM",
-            Screen::Fusion => "FUSION",
-            Screen::Battle => "BATTLE",
-            Screen::Scale => "SCALE",
-        };
-        probe.push_panel(header_r);
-        theme::paint_text(
-            ui,
-            &mut probe,
-            pos2(header_r.left() + 4.0, header_r.center().y),
-            Align2::LEFT_CENTER,
-            title,
-            theme::font_bold(if screen.width() < 360.0 { 16.0 } else { 18.0 }),
-            theme::GOLD,
-        );
-
-        let reset_w = 68.0;
-        let credits_w = 78.0;
-        let btn_h = 44.0;
-        let btn_y = header_r.center().y - btn_h * 0.5;
-        let reset_r = Rect::from_min_size(
-            pos2(header_r.right() - reset_w, btn_y),
-            vec2(reset_w, btn_h),
-        );
-        let credits_r = Rect::from_min_size(
-            pos2(reset_r.left() - 6.0 - credits_w, btn_y),
-            vec2(credits_w, btn_h),
-        );
-        if screen.width() >= 360.0 {
-            let mid_x = (header_r.left() + 86.0 + credits_r.left()) * 0.5;
-            theme::paint_text(
-                ui,
-                &mut probe,
-                pos2(mid_x, header_r.center().y),
-                Align2::CENTER_CENTER,
-                format!("Study · {}", s.f.report.replay.seed),
-                theme::font_regular(13.0),
-                theme::MUTED,
-            );
-        }
-
-        if theme::button(
-            ui,
-            &mut probe,
-            credits_r,
-            "credits",
-            "Credits",
-            theme::TEXT,
-            true,
-            false,
-        ) {
-            s.credits_open = true;
-        }
-        if theme::button(
-            ui,
-            &mut probe,
-            reset_r,
-            "reset",
-            "Reset",
-            theme::TEXT,
-            true,
-            false,
-        ) {
-            *s = Session::new("shop", "");
-            probe.pop_panel();
-            probe.pop_panel();
-            return;
-        }
-        probe.pop_panel();
-
-        match s.run.screen {
-            Screen::Shop => shop::show_shop(ui, s, &mut probe, body_r),
-            Screen::Fusion => fusion::show_fusion(ui, s, &mut probe, body_r),
-            Screen::Ready => fusion::show_ready(ui, s, &mut probe, body_r),
-            Screen::Battle => {}
-            Screen::Next => shop::show_next(ui, s, &mut probe, body_r),
-            Screen::Scale => scale::show_scale(ui, s, &mut probe, body_r),
         }
         if s.pending_focus.is_some() {
             ctx.request_repaint();
@@ -635,6 +603,8 @@ fn draw(
             "picked": s.picked,
             "selected_node": s.selected_node,
             "placed": placed_keys,
+            "editor": s.editor.probe,
+            "undo":s.undo.len(),
             "message": s.message.as_ref().map(|(m, _)| m),
             "can_fight": s.run.matches_recorded(&s.f),
             "graph": s.run.graph(&s.f),

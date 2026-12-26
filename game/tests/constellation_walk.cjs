@@ -146,7 +146,15 @@ function checkGeometry(snap, context) {
       `Filled nodes do not equal visible active nodes in ${context} graph#${gi}: filled=${JSON.stringify(g.filled_nodes)} active=${JSON.stringify(g.active_nodes)}`,
     );
   }
-  if (!snap.battle_view) return;
+  if (!snap.battle_view) {
+    for (const [k,,,r] of circles) assert.ok(2*r >= 14.99, context+' small circle '+k);
+    for (const [id,x,y,x1,y1] of rects) {
+      assert.ok(x>=-tol && y>=-tol && x1<=vw+tol && y1<=vh+tol,context+' clipped '+id);
+      assert.ok(x1-x>=39.9 && y1-y>=39.9,context+' small target '+id);
+    }
+    if (snap.state.screen === 'Fusion' && snap.editor?.arcs) checkPorts(snap);
+    return;
+  }
   for (const g of snap.graphs) assert.ok(g.circle_d >= 15, `Small expanded node in ${context}`);
   for (const [key, x, y, r] of circles) {
     assert.ok(x - r >= 0 && x + r <= vw && y - r >= 0 && y + r <= vh, `${key} clipped in ${context}`);
@@ -400,6 +408,7 @@ async function createHelpers(page, origin, device, phone) {
     if (shots) await page.screenshot({ path: path.join(shots, `${device}-${key}.png`) });
   }
   async function check(label) {
+    if ((await state()).state.screen === 'Fusion') await page.waitForTimeout(145);
     checkGeometry(await state(), `${device}/${label}`);
   }
   const contains = async (id) => (await state()).controls.some(([name]) => name === id);
@@ -457,6 +466,14 @@ async function runKeyboardFusion(origin) {
     await h.waitDraft(true, ['heal', 'shield', 'thorn'], 'kbd switched to Ally Hurt');
 
     // Test Escape clears selection via keyboard
+    await focusAndEnter('node-heal');
+    await focusAndEnter('node-thorn');
+    assert.equal(draft(await h.state()).edges[1][2],'heal');
+    await focusAndEnter('undo');
+    await focusAndEnter('node-shield');
+    await h.pressKey('Delete','shelve branch');
+    await h.waitPlaced([],'keyboard shelve');
+    await focusAndEnter('undo');
     await focusAndEnter('item-expose');
     await h.waitPicked('expose', 'kbd selected Expose');
     await h.pressKey('Escape', 'clear-selection');
@@ -809,6 +826,119 @@ async function runPauseWaveProof(origin) {
   }
 }
 
+// Derive occupied ports independently of the rendered red arcs, including
+// outputs pointing back at a parent and two ports leading to the same cell.
+function checkPorts(snapshot) {
+  const d = snapshot.editor.preview ?? draft(snapshot);
+  const delta = { U:[0,-1], R:[1,0], D:[0,1], L:[-1,0] };
+  const ports = { wound:'URL', hurt:'UR', shield:'URD', thorn:'RD', heal:'', expose:'UD', shot:'U' };
+  const nodes = [[d.trigger, 0, 0]];
+  for (const [parent, dir, key] of d.edges) {
+    const [,x,y] = nodes[parent], [dx,dy] = delta[dir[0]];
+    nodes.push([key, x+dx, y+dy]);
+  }
+  const expected = [];
+  nodes.forEach(([key,x,y], index) => {
+    for (const dir of ports[key]) {
+      if (d.edges.some(([i,d]) => i === index && d[0] === dir)) continue;
+      const [dx,dy] = delta[dir];
+      const other = nodes.find(([,cx,cy]) => cx === x+dx && cy === y+dy);
+      if (other) expected.push([key,dir,other[0]]);
+    }
+  });
+  assert.deepEqual(snapshot.editor.arcs.sort(), expected.sort(), 'Exactly the blocked directions have arcs');
+}
+function draft(s) { return s.state.ally ? s.state.draft_wound : s.state.draft_hurt; }
+
+async function exerciseEditor(page, h, phone, device) {
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, point) => cdp.send('Input.dispatchTouchEvent', {
+    type: 'touch' + type, touchPoints:point ? [{x:point[0], y:point[1],id:1}] : [],
+  });
+  const drag = async (id, dest, kind, cancel) => {
+    const before = await h.state();
+    const from = await h.at(id), to = typeof dest === 'string' ? await h.at(dest) : dest;
+    if (phone) await touch('Start',from);
+    else { await page.mouse.move(...from); await page.mouse.down(); }
+    const move = xy => phone ? touch('Move',xy) : page.mouse.move(...xy);
+    await move([from[0]+12,from[1]-15]);
+    await h.waitState(() => window.arenaReview.editor.drag,null,'lift '+id);
+    if (kind === 'snapped') await h.shot('holding');
+    await move(to);
+    if (typeof dest === 'string') {
+      await h.waitState(t => window.arenaReview.editor.target === t,dest,'preview '+dest);
+    } else await h.waitNextAppFrame((await h.state()).app_frames,'off board');
+    const over = await h.state();
+    checkPorts(over);
+    assert.deepEqual(draft(over),draft(before),'preview never mutates the draft');
+    if (kind) await h.shot(kind);
+    if (cancel === 'escape') await h.pressKey('Escape','cancel drag');
+    if (cancel === 'pointer' && !phone) {
+      await page.evaluate(() => document.querySelector('canvas').dispatchEvent(new PointerEvent('pointercancel',{bubbles:true})));
+    }
+    if (phone) await touch(cancel === 'pointer' ? 'Cancel':'End');
+    else await page.mouse.up();
+    await h.waitState(() => !window.arenaReview.editor.drag,null,'release '+id);
+    await h.waitNextAppFrame((await h.state()).app_frames,'settle '+id);
+    const after = await h.state();
+    checkPorts(after);
+    if (cancel || kind === 'miss') {
+      assert.deepEqual(after.state,before.state,'cancel or missed shelf item');
+      assert.equal(after.undo,before.undo);
+      return;
+    }
+    if (typeof dest === 'string') {
+      assert.ok(over.editor.preview,'legal preview for '+dest);
+      assert.deepEqual(draft(after),over.editor.preview,'drop matches preview');
+      assert.equal(over.editor.swap,dest.startsWith('node-'));
+    } else {
+      assert.equal(over.editor.shelving, true);
+      assert.deepEqual(after.placed, [], 'Shield and its whole branch return together');
+    }
+    if (kind === 'replace') {
+      assert.deepEqual(over.editor.falling, ['shield']);
+      assert.deepEqual(after.placed.slice().sort(), ['expose', 'heal', 'thorn']);
+    }
+    if (kind === 'move-branch') {
+      assert.equal(draft(after).edges[0][1], 'Left');
+      assert.deepEqual(after.placed, before.placed, 'moving the root carries both children');
+    }
+    assert.equal(after.undo,before.undo+1,'one undo step per gesture');
+    if (kind !== 'snapped') {
+      await h.press('undo');
+      assert.deepEqual((await h.state()).state,before.state,'undo restores '+id);
+    }
+  };
+  await h.shot('rest');
+  await h.press('node-thorn');
+  await h.waitSelected('thorn','inspect Thorns');
+  await h.check('fusion-inspect');
+  assert.ok((await h.state()).text_rects.some(t=>t[0].includes('blocked by Shield')));
+  await h.shot('hover');
+  await h.pressKey('Escape','clear pick');
+  if (['desktop','phone','tiny'].includes(device)) {
+    await drag('node-heal','node-thorn','swap');
+    await drag('item-expose','node-shield','replace');
+    await drag('node-shield',[12,14],'shelve');
+    await h.press('node-heal');
+    await h.press('node-thorn');
+    assert.equal(draft(await h.state()).edges[1][2],'heal');
+    await h.press('undo');
+    if (device !== 'tiny') {
+      await drag('item-expose',[12,14],'miss');
+      await drag('node-thorn','slot-shield-R',null,'escape');
+      await drag('node-shield',[12,14],null,'pointer');
+      await drag('node-shield','slot-wound-L','move-branch');
+    }
+  }
+  await h.press('item-shot');
+  await h.press('slot-wound-U');
+  await h.waitPlaced(['shield','shot','thorn','heal'],'Missile on self');
+  await h.check('fusion-shot-on-self');
+  await h.press('undo');
+  return drag;
+}
+
 async function walk(origin, cfg) {
   const { device, size, phone, fullSuite, dpr2 } = cfg;
   const browser = await chromium.launch({ args: windowArgs(size, dpr2 ? 2 : 1) });
@@ -953,11 +1083,11 @@ async function walk(origin, cfg) {
     assert.equal((await h.state()).graph.nodes[2].amount, 2);
     await h.check('shop');
     const shopTexts = (await h.state()).text_rects.map((r) => r[0]);
-    for (const expectedCap of ['attacker', 'on apply', 'hurt ally', 'on grant', 'on block']) {
-      assert.ok(
-        shopTexts.includes(expectedCap),
-        `${device}/shop should render edge caption "${expectedCap}", got: ${JSON.stringify(shopTexts)}`,
-      );
+    for (const name of ['Protector','Digger','Shield 3','Thorns 3','Heal 1','Expose 3','Missile 2']) {
+      assert.ok(shopTexts.includes(name), device+' shop missing '+name+' '+shopTexts);
+    }
+    for (const word of ['attacker', 'grant', 'apply', 'that ally', 'block']) {
+      assert.ok(shopTexts.includes(word), device + ' missing shop caption ' + word);
     }
     await h.shot('shop');
     await h.press('buy');
@@ -984,20 +1114,12 @@ async function walk(origin, cfg) {
     await h.waitPlaced(['expose', 'heal', 'shot'], 'Heal placed on Hurt');
     await h.press('wound');
     await h.waitDraft(true, ['heal', 'shield', 'thorn'], 'switched to Ally Hurt');
-    assert.equal(
-      (await h.state()).message,
-      'Hurt draft kept',
-      `${device}: switching from non-empty Hurt should show draft kept message`,
-    );
     await h.press('hurt');
     await h.waitDraft(false, ['expose', 'heal', 'shot'], 'Hurt draft preserved after switch');
-    assert.equal(
-      (await h.state()).message,
-      'Ally Hurt draft kept',
-      `${device}: switching from non-empty Ally Hurt should show draft kept message`,
-    );
-
-    // 6. Dead-end refusal on Hurt (keeps selection & explains why)
+    await h.press('undo');
+    await h.waitDraft(true,['shield','heal','thorn'],'undo switch');
+    await h.press('hurt');
+    // 6. A legal local placement may strand the remaining Shield.
     if (fullSuite) {
       await h.press('clear');
       await h.waitPlaced([], 'clear Hurt draft');
@@ -1017,18 +1139,14 @@ async function walk(origin, cfg) {
       await h.press('item-thorn');
       await h.waitPicked('thorn', 'pick Thorns for dead-end test');
       await h.press('slot-hurt-U');
-      await h.waitState(
-        () => window.arenaReview?.picked === 'thorn' && window.arenaReview?.message?.includes('Shield'),
-        null,
-        'dead-end refusal message naming Shield',
-      );
-      const deadSnap = await h.state();
-      assert.equal(deadSnap.picked, 'thorn', 'dead-end refusal keeps selection');
-      assert.ok(
-        deadSnap.message && deadSnap.message.includes('Shield'),
-        `dead-end refusal should name remaining ability, got: ${deadSnap.message}`,
-      );
-      assert.ok(!deadSnap.placed.includes('thorn'), 'dead-end placement did not attach');
+      await h.waitPlaced(['expose','heal','shot','thorn'],'dead end kept');
+      const dead = await h.state();
+      assert.equal(dead.editor.impossible,true);
+      assert.deepEqual(dead.editor.doomed,['shield']);
+      assert.equal(await h.contains('confirm'),false);
+      await h.press('item-shield');
+      assert.ok((await h.state()).text_rects.some(t=>t[0].includes('no place left')));
+      await h.shot('dead-end');
       await h.check('fusion-dead-end');
     }
 
@@ -1037,47 +1155,7 @@ async function walk(origin, cfg) {
     await h.waitDraft(true, ['heal', 'shield', 'thorn'], 'switched back to Ally Hurt');
     await h.check('fusion-wound');
 
-    // Inspect placed Shield at 3 of 5 ("Return branch · 3"), then hold Expose & Missile, and test Missile on Self
-    await h.press('node-shield');
-    await h.waitSelected('shield', 'tapped Shield at 3 of 5');
-    assert.ok(await h.contains('return'), 'Return button visible when Shield selected');
-    assert.ok(
-      (await h.state()).text_rects.some((r) => r[0] === 'Return branch · 3'),
-      `${device}: Shield at 3/5 should label Return button "Return branch · 3"`,
-    );
-    await h.check('fusion-tap-shield');
-    if (phone) await h.shot('tap-shield');
-
-    await h.press('item-expose');
-    await h.waitPicked('expose', 'picked Expose at 3 of 5');
-    await h.check('fusion-3of5-hold-expose');
-    await h.shot('pick-expose');
-
-    // 7. Hold Missile at 3 of 5, test invalid drop on occupied node, then place Missile on Self
-    await h.press('item-shot');
-    await h.waitPicked('shot', 'picked Missile at 3 of 5');
-    await h.check('fusion-3of5-hold-shot');
-
-    await h.press('node-thorn');
-    await h.waitState(
-      () => window.arenaReview?.picked === 'shot' && window.arenaReview?.message?.includes('Thorns'),
-      null,
-      'invalid drop refusal naming Thorns',
-    );
-    const invSnap = await h.state();
-    assert.equal(invSnap.picked, 'shot', 'invalid drop keeps selection');
-    assert.ok(
-      invSnap.message && invSnap.message.includes('Thorns'),
-      `invalid drop should explain with name, got: ${invSnap.message}`,
-    );
-    await h.check('fusion-invalid-drop');
-
-    // Place Missile on Self (Wound ↑), verify geometry, then Undo back to 3 of 5
-    await h.press('slot-wound-U');
-    await h.waitPlaced(['heal', 'shield', 'shot', 'thorn'], 'Missile placed on Self');
-    await h.check('fusion-shot-on-self');
-    await h.press('undo');
-    await h.waitPlaced(['heal', 'shield', 'thorn'], 'Undo reverted Missile on Self');
+    const drag = await exerciseEditor(page,h,phone,device);
 
     // Clear + Undo restores Ally Hurt draft
     await h.press('clear');
@@ -1130,76 +1208,18 @@ async function walk(origin, cfg) {
     await h.waitPlaced(['heal', 'shield', 'thorn'], 'Undo restored Ally Hurt draft');
     await h.shot('fusion');
 
-    // 8. Place Expose on Shield → (4 of 5) via real touch drag on 390/375 or mouse drag on desktop
-    if (device === 'phone' || device === 'se') {
-      // Touch drag onto an occupied circle (Shield) must be refused with "already sits there"
-      await h.touchDrag('item-expose', 'node-shield');
-      await h.waitState(
-        () =>
-          window.arenaReview?.picked === 'expose' &&
-          window.arenaReview?.message?.includes('already sits there'),
-        null,
-        'touch drag onto occupied Shield refused',
-      );
-      await h.touchDrag('item-expose', 'slot-shield-R');
-    } else if (phone) {
-      await h.press('item-expose');
-      await h.waitPicked('expose', 'picked Expose for Shield R');
-      await h.press('slot-shield-R');
-    } else {
-      const [x, y] = await h.at('item-expose');
-      const [u, v] = await h.at('slot-shield-R');
-      await page.mouse.move(x, y);
-      await page.mouse.down();
-      await page.mouse.move(u, v, { steps: 14 });
-      await h.waitNextAppFrame((await h.state()).app_frames ?? 0, 'drag-hover-expose');
-      const beforeUp = await h.state();
-      await page.mouse.up();
-      await h.waitPointerRelease(
-        'drag-slot-shield-R',
-        beforeUp.pointer_releases ?? 0,
-        beforeUp.app_frames ?? 0,
-      );
-    }
-    await h.waitPlaced(['expose', 'heal', 'shield', 'thorn'], 'Expose placed on Shield R (4 of 5)');
-    assert.equal(await h.contains('confirm'), false);
+    await drag('item-expose','slot-shield-R','snapped');
+    await h.waitPlaced(['shield','heal','thorn','expose'],'place Expose');
+    assert.equal(await h.contains('confirm'),false);
     await h.check('fusion-4of5');
-
     await h.press('node-shield');
-    await h.waitSelected('shield', 'Shield tapped at 4 of 5');
-    assert.ok(await h.contains('return'), 'Return visible when Shield tapped at 4 of 5');
-    assert.ok(
-      (await h.state()).text_rects.some((r) => r[0] === 'Return branch · 4'),
-      `${device}: Shield at 4/5 should label Return button "Return branch · 4"`,
-    );
+    await h.waitSelected('shield','inspect branch');
     await h.check('fusion-4of5-shield-tapped');
-    await h.shot('4of5-shield');
-
     await h.press('return');
-    await h.waitPlaced([], 'Return on Shield clears its whole subtree');
+    await h.waitPlaced([],'shelve whole Shield branch');
     await h.check('fusion-after-return');
     await h.press('undo');
-    await h.waitPlaced(['expose', 'heal', 'shield', 'thorn'], 'Undo restored 4 of 5 after Return');
-
-    // 9. Drag cancel with Escape (desktop)
-    if (!phone && fullSuite) {
-      const [x, y] = await h.at('item-shot');
-      const [u, v] = await h.at('slot-expose-U');
-      await page.mouse.move(x, y);
-      await page.mouse.down();
-      await page.mouse.move(u, v, { steps: 10 });
-      await h.waitNextAppFrame((await h.state()).app_frames ?? 0, 'drag-hover-shot');
-      await h.pressKey('Escape', 'drag-cancel');
-      const beforeUp = await h.state();
-      await page.mouse.up();
-      await h.waitPointerRelease(
-        'drag-cancel-up',
-        beforeUp.pointer_releases ?? 0,
-        beforeUp.app_frames ?? 0,
-      );
-      await h.waitPlaced(['expose', 'heal', 'shield', 'thorn'], 'Escape cancelled drag');
-    }
-
+    await h.waitPlaced(['shield','heal','thorn','expose'],'undo branch removal');
     // 10. A different legal build has no recorded fight, but never dead-ends: edit again, or use the recorded build
     if (fullSuite) {
       await h.press('item-shot');
@@ -1269,77 +1289,19 @@ async function walk(origin, cfg) {
     await h.check('fusion-placed');
     const placedSnap = await h.state();
     const placedCaps = placedSnap.text_rects.map((r) => r[0]);
-    for (const cap of ['hurt ally', 'on grant', 'on apply']) {
-      assert.ok(
-        placedCaps.includes(cap),
-        `${device}/fusion-placed missing edge caption "${cap}" in ${JSON.stringify(placedCaps)}`,
-      );
+    for (const label of ['Ally Hurt','Shield 3','Heal 1','Thorns 3','Missile 3','Expose 3']) {
+      assert.ok(placedCaps.includes(label),device+' missing '+label+': '+placedCaps);
     }
-    const onBlockCount = placedCaps.filter((t) => t === 'on block').length;
-    assert.equal(
-      onBlockCount,
-      2,
-      `${device}/fusion-placed should show "on block" twice, got ${onBlockCount} in ${JSON.stringify(placedCaps)}`,
-    );
+    assert.equal(placedSnap.controls.some(([id]) => id.startsWith('slot-')), false);
+    assert.ok(placedCaps.includes('grant') && placedCaps.includes('apply'));
+    assert.equal(placedCaps.filter(word => word === 'block').length, 2);
     if (!phone) {
-      // Desktop 5/5 Fusion: whole drawing (nodes, labels, pills) stays centered with >= 12px margin on every side.
-      const rootRow = placedSnap.text_rects.find((r) => r[0] === 'Shield 3');
-      assert.ok(rootRow, 'desktop/fusion-placed missing Shield 3 label');
-      const [, , , , , bx0, by0, bx1, by1] = rootRow;
-      let minX = Infinity,
-        maxX = -Infinity,
-        minY = Infinity,
-        maxY = -Infinity;
-      for (const [text, x0, y0, x1, y1, px0, py0, px1, py1] of placedSnap.text_rects) {
-        if (
-          Math.abs(px0 - bx0) <= 1.5 &&
-          Math.abs(py0 - by0) <= 1.5 &&
-          Math.abs(px1 - bx1) <= 1.5 &&
-          Math.abs(py1 - by1) <= 1.5
-        ) {
-          assert.ok(
-            x0 >= bx0 + 11.5 && x1 <= bx1 - 11.5 && y0 >= by0 + 11.5 && y1 <= by1 - 11.5,
-            `desktop/fusion-placed text "${text}" within 12px of board edge: [${x0.toFixed(1)},${y0.toFixed(1)},${x1.toFixed(1)},${y1.toFixed(1)}] board [${bx0.toFixed(1)},${by0.toFixed(1)},${bx1.toFixed(1)},${by1.toFixed(1)}]`,
-          );
-          minX = Math.min(minX, x0);
-          maxX = Math.max(maxX, x1);
-          minY = Math.min(minY, y0);
-          maxY = Math.max(maxY, y1);
-        }
-      }
-      for (const [cid, cx0, cy0, cx1, cy1] of placedSnap.control_rects) {
-        if (cid.startsWith('slot-') || cid.startsWith('node-')) {
-          assert.ok(
-            cx0 >= bx0 + 11.5 && cx1 <= bx1 - 11.5 && cy0 >= by0 + 11.5 && cy1 <= by1 - 11.5,
-            `desktop/fusion-placed control ${cid} within 12px of board edge: [${cx0.toFixed(1)},${cy0.toFixed(1)},${cx1.toFixed(1)},${cy1.toFixed(1)}] board [${bx0.toFixed(1)},${by0.toFixed(1)},${bx1.toFixed(1)},${by1.toFixed(1)}]`,
-          );
-          minX = Math.min(minX, cx0);
-          maxX = Math.max(maxX, cx1);
-          minY = Math.min(minY, cy0);
-          maxY = Math.max(maxY, cy1);
-        }
-      }
-      const leftMargin = minX - bx0;
-      const rightMargin = bx1 - maxX;
-      assert.ok(
-        Math.abs(leftMargin - rightMargin) <= 10.0,
-        `desktop/fusion-placed drawing not centered horizontally: left=${leftMargin.toFixed(1)} right=${rightMargin.toFixed(1)}`,
-      );
+      const [l,t,r,b] = placedSnap.editor.board;
+      const [x,y,x1,y1] = placedSnap.graphs[0].bounds;
+      assert.ok(x>=l+12 && x1<=r-12 && y>=t+12 && y1<=b-12,'board margin');
+      assert.ok(Math.abs((x-l)-(r-x1))<=10,'centred build');
     }
     await h.shot('placed');
-
-    if (!phone) {
-      const placedTexts = (await h.state()).text_rects.map((r) => r[0]).join('\n');
-      assert.ok(
-        placedTexts.includes('All five placed. Tap a circle to inspect or return, or Fuse.'),
-        'Desktop Fusion shows All five placed message once complete',
-      );
-      assert.ok(
-        placedTexts.includes('When another ally loses HP') &&
-          placedTexts.includes('Missile 3 at the exposed unit'),
-        'Desktop Fusion shows live read.rs text in message panel',
-      );
-    }
     // Read states the rules a player needs before the fight, at every size.
     await h.press('read-build');
     await h.check('fusion-read');

@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arena of Ideas · Shield counter</title>
 <style>
-html,body{height:100%;margin:0;overflow:hidden;background:#080e18;color:#ffe4a3}
+html,body{height:100%;margin:0;overflow:hidden;background:#090909;color:#ffe4a3}
 canvas{display:block;touch-action:none;outline:none}
 p{position:absolute;top:44%;width:100%;text-align:center;font:16px system-ui}
 </style>
@@ -23,6 +23,29 @@ p{position:absolute;top:44%;width:100%;text-align:center;font:16px system-ui}
     try { return location.hash.startsWith(prefix) ? decodeURIComponent(location.hash.slice(prefix.length)) : ''; }
     catch { return ''; }
   };
+  // Keep the entire gesture even when down, move and up arrive in one app frame.
+  const pointers = [];
+  let active;
+  const cancel = () => {
+    if (active != null) pointers.push(['cancel', 0, 0, false]);
+    active = null;
+  };
+  for (const phase of ['pointerdown', 'pointermove', 'pointerup']) {
+    window.addEventListener(phase, e => {
+      if (phase === 'pointerdown') {
+        if (active != null || !e.isPrimary || e.button !== 0) return cancel();
+        active = e.pointerId;
+      }
+      if (e.pointerId !== active) return;
+      pointers.push([phase.slice(7), e.clientX, e.clientY, e.pointerType === 'touch']);
+      if (phase === 'pointerup') active = null;
+    }, true);
+  }
+  window.addEventListener('pointercancel', cancel, true);
+  window.addEventListener('blur', cancel);
+  document.documentElement.addEventListener('pointerleave', cancel);
+  window.addEventListener('contextmenu', e => { cancel(); e.preventDefault(); });
+  globalThis.arenaReviewPointers = () => JSON.stringify(pointers.splice(0));
   let previous = '';
   globalThis.arenaReviewFrame = (frame, save) => {
     globalThis.arenaReview = JSON.parse(frame);

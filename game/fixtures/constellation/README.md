@@ -16,19 +16,36 @@ choose one command. Each opens a fresh self-contained HTML page.
 | `./scripts/arena-review battle --case shield-counter --beat block` | Heal 1 and Expose 3 land together |
 | `./scripts/arena-review battle --case shield-counter --beat impact` | Expose doubles Missile 3 to 6, killing Redirector |
 | `./scripts/arena-review scale --case shield-counter` | Full build, square 132, 96 and 66 px wells, 30/22/18/15 px size strip and status fragments, with words and colour switches |
-| `./scripts/arena-review reset` | Fresh first shop, also available via Reset in every screen |
+| `./scripts/arena-review reset` | Fresh first shop, also available via Reset in Shop, Team, Scale and Battle |
 
 Use `--no-open` to print the page path without opening a browser. Reload the current
 URL to restore its checkpoint. The URL fragment holds the draft, purchases, beat,
 screen and replay identity. No credentials, account, ordinary save or server are used.
 Returning to the original link starts fresh. A restored fight is paused.
 
-Stack, fuse, switch to Ally Hurt. Each trigger keeps its own draft. Keep Shield
-with Thorns above and Heal below. Drag Expose to On block · attacker, right of
-Shield, or tap the two in turn. Put Missile on On apply above Expose. Tapping a
-placed circle lists its outputs and offers Return. A placement that would leave an
-ability with nowhere to go is refused with the reason. Fuse, fight, pause, step
-and inspect Shield and Thorns. After the hit, replay, visit the next shop, reload and replay again. Morbid survives with 3 HP, Shield 1 and Thorns 3.
+Stack the third copy, choose Fuse and keep Protector’s Ally Hurt. Keep
+Shield with Thorns above and Heal below. Drag Expose to the block output
+right of Shield. Place Missile above Expose on apply. Fuse and Fight.
+Morbid survives with 3 HP, Shield 1 and Thorns 3. Other complete builds
+can be edited or replaced with the guided build on Team.
+
+- Hover or tap a circle to inspect it. A barred red arc marks a blocked
+  direction, including one facing the parent. Rules reads the entire build.
+- Drag a circle or select it and then select a destination. Dropping on
+  another ability swaps them. Children stay only where their connections
+  still work. Dropping outside a destination shelves the branch. Double-click
+  a placed circle to shelve it. Use Tab and Enter to pick and place, or
+  Delete to shelve a selection.
+- Escape, right-click, pointer cancellation, a second touch or leaving the
+  window cancels a drag. Undo reverses a whole edit, including a trigger
+  switch. Each parent keeps a separate draft. Cancel preserves the purchase.
+- The core accepts a legal placement even if the remaining abilities cannot
+  all fit. Inspect a marked shelf circle for “no place left”. Undo or move
+  a branch to make room. Fuse requires all five abilities.
+- Tune edits the active review profile. Copy JSON exports the full document,
+  including battle and sound settings. Its defaults live in
+  `game/src/constellation/review.json`. Reset in Tune restores those defaults.
+  The arena outside this review ignores the profile.
 
 At 1× the recorded fight uses normal game motion with a short hold after
 each strike and each wave. Tune adjusts both holds independently, along with badge size and the times for pop, hold and drop. M toggles
@@ -40,7 +57,9 @@ report on each replay, even after the next shop upgrades Missile.
 With Node and Playwright Chromium available, `./scripts/arena-review walk` runs the
 desktop (960×600 and 1280×760 with reduced motion), phone (390×720 at 1× and 2×, 375×667, 320×568),
 keyboard-only and mid-wave pause checks in parallel through real mouse, touch
-and keyboard input. Each press is sent once, and
+and keyboard input. The walk checks previews against committed drafts, blocked
+ports, branch returns, swaps, cancellation and impossible drafts. Scale leaves
+a dashed well empty when its graph would require circles below 15 px. Each press is sent once, and
 the walk waits for the review build's input and frame counters before it asserts
 the exact state. It fails on text that leaves its panel or meets other text, a
 circle or a control, on dropped graph connections, or on filled circles that do
@@ -82,7 +101,6 @@ slug in the review entry. Unregistered combinations fail rather than opening a s
 | URL checkpoint, fixed offers, direct advance after impact, no tower | 10 run and persistence, 11 shop surfaces |
 | Standalone entry and remaining fixture wiring | 12 integration |
 
-Icons and their credits come from `game/assets/icons/constellation`. Portraits are
-raw 160×160 RGBA captures of this game's own units.
+Icons and their credits come from `game/assets/icons/constellation`. Unit cards and the battle use the game's live spirit renderer.
 
 Existing game modes, languages and saves remain unchanged.

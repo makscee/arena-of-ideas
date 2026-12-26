@@ -98,83 +98,123 @@ use super::{
 use bevy_egui::egui::{self, Align2, Rect, Ui, pos2, vec2};
 
 pub fn tune(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect) {
+    use tokens as t;
     let rect = Rect::from_center_size(
         screen.center(),
-        vec2((screen.width() - 20.).min(380.), 470.),
-    );
-    theme::panel(
-        ui,
-        rect,
-        tokens::BATTLE_BAR_BG,
-        tokens::BATTLE_BAR_BORDER,
-        tokens::HUD_RADIUS,
-    );
-    let inner = rect.shrink(14.);
+        screen.size().min(vec2(t::tune_width(), t::tune_height())),
+    )
+    .shrink(t::page_pad());
+    theme::panel(ui, rect, t::inspect_card_bg(), t::rule_line(), t::corner());
+    let inner = rect.shrink(t::card_pad());
     theme::paint_text(
         ui,
         probe,
         inner.min,
         Align2::LEFT_TOP,
-        "Tune battle",
-        theme::font_bold(17.),
-        tokens::BATTLE_GOLD,
+        "Tune",
+        theme::font_bold(t::heading_size()),
+        t::paper(),
     );
-    let mut settings = s.battle.settings.clone();
     let mut changed = false;
-    let mut y = inner.top() + 32.;
-    for (label, val, range) in [
-        ("Strike hold (s)", &mut settings.strike_hold, 0.0..=1.5),
-        ("Wave hold (s)", &mut settings.wave_hold, 0.0..=1.5),
-        ("Pace", &mut settings.speed, 0.5..=2.),
-        ("Badge pop (s)", &mut settings.punch, 0.02..=0.2),
-        ("Badge hold (s)", &mut settings.badge_hold, 0.1..=0.8),
-        ("Badge drop (s)", &mut settings.drop_time, 0.08..=0.4),
-        ("Badge size", &mut settings.number_scale, 0.8..=1.25),
-        ("Volume", &mut s.volume, 0.0..=1.0),
-    ] {
-        let r = Rect::from_min_size(pos2(inner.left(), y), vec2(inner.width(), 40.));
-        theme::paint_text(
-            ui,
-            probe,
-            r.left_center(),
-            Align2::LEFT_CENTER,
-            label,
-            theme::font_regular(12.),
-            tokens::BATTLE_INK,
-        );
-        let sr = Rect::from_min_max(pos2(r.right() - 154., y), r.max);
-        changed |= ui
-            .put(sr, egui::Slider::new(val, range).fixed_decimals(2))
-            .changed();
-        y += 40.;
-    }
+    let y = inner.bottom() - t::touch_size() * 2. - t::section_gap();
+    let controls = Rect::from_min_max(
+        inner.min + vec2(0., t::intro_height()),
+        pos2(inner.right(), y - t::section_gap()),
+    );
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(controls));
+    egui::ScrollArea::vertical().show(&mut child, |ui| {
+        for (group, key, label, range) in [
+            ("editor", "node_size", "Node size", 32.0..=72.),
+            ("editor", "small_node_size", "Small node", 15.0..=42.),
+            ("editor", "name_size", "Name size", 10.0..=16.),
+            ("editor", "arrow_width", "Arrow width", 1.0..=3.),
+            ("editor", "ghost_alpha", "Dim level", 0.1..=0.75),
+            ("editor", "light_up_time", "Light-up (s)", 0.0..=0.4),
+            ("editor", "magnet_distance", "Magnet (cells)", 0.35..=0.85),
+            ("editor", "touch_lift", "Touch lift", 0.0..=75.),
+            ("editor", "slot_faintness", "Slot opacity", 0.2..=1.),
+            ("battle", "speed", "Battle speed", 0.5..=2.),
+            ("battle", "strike_hold", "Strike hold (s)", 0.0..=1.5),
+            ("battle", "wave_hold", "Wave hold (s)", 0.0..=1.5),
+            ("battle", "punch", "Badge pop (s)", 0.02..=0.2),
+            ("battle", "badge_hold", "Badge hold (s)", 0.1..=0.8),
+            ("battle", "drop_time", "Badge drop (s)", 0.08..=0.4),
+            ("battle", "number_scale", "Badge size", 0.8..=1.25),
+            ("audio", "volume", "Volume", 0.0..=1.),
+        ] {
+            let val = &mut s.tuning[group][key];
+            let mut value = val.as_f64().unwrap();
+            ui.allocate_ui_with_layout(
+                vec2(ui.available_width(), t::touch_size()),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_min_height(t::touch_size());
+                    ui.spacing_mut().interact_size.y = t::touch_size();
+                    ui.spacing_mut().slider_width =
+                        controls.width() - t::unit_width() - t::toolbar_width();
+                    ui.add_sized(
+                        vec2(t::unit_width() - t::intro_height(), t::touch_size()),
+                        egui::Label::new(
+                            egui::RichText::new(label)
+                                .font(theme::font_regular(t::hint_size()))
+                                .color(t::paper()),
+                        ),
+                    );
+                    if ui
+                        .add(egui::Slider::new(&mut value, range).max_decimals(3))
+                        .changed()
+                    {
+                        *val = serde_json::json!(value);
+                        changed = true;
+                    }
+                },
+            );
+        }
+    });
     let ctx = ui.ctx().clone();
     let mut button = |index: usize, count: usize, row: f32, id: &str, label: &str| {
-        let width = (inner.width() + 6.) / count as f32;
+        let width = (inner.width() + t::section_gap()) / count as f32;
         let r = Rect::from_min_size(
             pos2(inner.left() + index as f32 * width, row),
-            vec2(width - 6., 40.),
+            vec2(width - t::section_gap(), t::touch_size()),
         );
-        theme::hud_button(ui, probe, r, id, label, tokens::BATTLE_INK, true)
+        theme::hud_button(ui, probe, r, id, label, tokens::battle_ink(), true)
     };
     if button(0, 2, y, "mute", if s.muted { "Unmute" } else { "Mute" }) {
         s.muted = !s.muted;
     }
     if button(1, 2, y, "reset-tune", "Reset") {
-        settings = Settings::default();
+        s.tuning = t::defaults();
         s.muted = false;
-        s.volume = 0.75;
+
         changed = true;
     }
-    if button(0, 2, y + 46., "copy-tune", "Copy JSON") {
-        let doc = serde_json::json!({"battle":settings});
-        ctx.copy_text(serde_json::to_string_pretty(&doc).unwrap());
+    if button(
+        0,
+        2,
+        y + t::touch_size() + t::section_gap(),
+        "copy-tune",
+        "Copy JSON",
+    ) {
+        let doc = &s.tuning;
+        ctx.copy_text(serde_json::to_string_pretty(doc).unwrap());
     }
-    if button(1, 2, y + 46., "close-tune", "Done") {
+    if button(
+        1,
+        2,
+        y + t::touch_size() + t::section_gap(),
+        "close-tune",
+        "Done",
+    ) {
         s.tune = false;
     }
     if changed {
-        let tuned = BattleEngine::with_settings(&s.f, settings);
+        t::install(&s.tuning);
+        s.volume = s.tuning["audio"]["volume"].as_f64().unwrap() as f32;
+        let tuned = BattleEngine::with_settings(
+            &s.f,
+            serde_json::from_value(s.tuning["battle"].clone()).unwrap(),
+        );
         // All frames of a reading pause map to one game timestamp. Keep the
         // exact presentation frame when tuning badges, pace or audio.
         if tuned.clock.holds != s.battle.clock.holds {

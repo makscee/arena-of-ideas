@@ -39,7 +39,7 @@ pub(super) fn paint_badges(
                 Badge::Hp(delta) if delta < 0 => (
                     format!("−{}", -delta),
                     theme::rgb(arena_core::director::COLOR_DAMAGE),
-                    Color32::WHITE,
+                    tokens::mono_ink(),
                 ),
                 Badge::Hp(delta) => (
                     format!("+{delta}"),
@@ -73,7 +73,7 @@ pub(super) fn paint_badges(
                     vec2(0.86, -0.76) * radius * cfg.number_scale
                 } else if pair {
                     vec2(
-                        (i as f32 - (badges.len() - 1) as f32 * 0.5) * base * 2.48,
+                        (i as f32 - (badges.len() - 1) as f32 * 0.5) * base * tokens::badge_pitch(),
                         -0.1 * radius,
                     )
                 } else {
@@ -92,7 +92,7 @@ pub(super) fn paint_badges(
                 let across = ((t - 0.58) / 0.42).max(0.);
                 p.x += (destination.x - p.x) * across;
                 p.y += (destination.y - p.y) * t;
-                r += (5. - r) * (t * 2.).min(1.);
+                r += (tokens::badge_landing_radius() - r) * (t * 2.).min(1.);
                 alpha = 1.;
             }
             let fill = theme::with_alpha(bg, alpha);
@@ -172,11 +172,13 @@ pub(super) fn paint_exchange(
     spec.show_words = false;
     spec.edge_captions = false;
     let mut layout = graph::layout_graph(area, &spec);
-    let r = cfg.graph_radius.min((area.height() / 10.).max(12.));
+    let r = cfg
+        .graph_radius
+        .min((area.height() / 10.).max(tokens::exchange_min_radius()));
     let step = vec2(
         cfg.graph_pitch.min(area.width() * 0.32),
         cfg.graph_rise
-            .min((area.height() - 2. * r - 18.) * 0.5)
+            .min((area.height() - 2. * r - tokens::exchange_name_pad()) * 0.5)
             .max(3. * r),
     );
     layout.step = step;
@@ -186,7 +188,7 @@ pub(super) fn paint_exchange(
     let start = probe.node_circles.len();
     graph::paint_graph_with_layout(ui, probe, &mut s.assets, area, &spec, layout);
     probe.exchange = probe.node_circles[start..].to_vec();
-    let font = theme::font_bold(cfg.label_size.min(step.x / 8.));
+    let font = theme::font_bold(cfg.label_size.min(step.x / tokens::exchange_label_gap()));
     for (index, n) in graph.nodes.iter().enumerate() {
         let (_, x, y, _) = probe.exchange[index];
         let at = pos2(x, y);
@@ -201,9 +203,21 @@ pub(super) fn paint_exchange(
             format!("{} {}", rules::display_name(&n.key), n.amount)
         };
         let (pos, align) = match n.key.as_str() {
-            "thorn" | "heal" | "shot" => (at - vec2(r + 8., 0.), Align2::RIGHT_CENTER),
-            "shield" => (at + vec2(-11., r + 9.), Align2::RIGHT_CENTER),
-            _ => (at + vec2(0., r + 12.), Align2::CENTER_CENTER),
+            "thorn" | "heal" | "shot" => (
+                at - vec2(r + tokens::exchange_label_gap(), 0.),
+                Align2::RIGHT_CENTER,
+            ),
+            "shield" => (
+                at + vec2(
+                    -tokens::exchange_near_gap(),
+                    r + tokens::exchange_shield_gap(),
+                ),
+                Align2::RIGHT_CENTER,
+            ),
+            _ => (
+                at + vec2(0., r + tokens::exchange_min_radius()),
+                Align2::CENTER_CENTER,
+            ),
         };
         theme::paint_text(ui, probe, pos, align, name, font.clone(), color);
         if let Some((parent, dir)) = n.parent
@@ -214,10 +228,20 @@ pub(super) fn paint_exchange(
             let (_, px, py, _) = probe.exchange[i];
             let mid = at.lerp(pos2(px, py), 0.5);
             let (pos, align) = if x == px {
-                (mid + vec2(7., 0.), Align2::LEFT_CENTER)
+                (
+                    mid + vec2(tokens::exchange_caption_pad(), 0.),
+                    Align2::LEFT_CENTER,
+                )
             } else {
                 (
-                    mid - vec2(0., if i == 0 { 15. } else { 11. }),
+                    mid - vec2(
+                        0.,
+                        if i == 0 {
+                            tokens::exchange_first_gap()
+                        } else {
+                            tokens::exchange_near_gap()
+                        },
+                    ),
                     Align2::CENTER_CENTER,
                 )
             };
@@ -232,7 +256,11 @@ pub(super) fn paint_exchange(
                 } else {
                     word
                 },
-                theme::font_regular(font.size.min(if step.y < 39. { 10.5 } else { 11. })),
+                theme::font_regular(font.size.min(if step.y < tokens::exchange_compact_rise() {
+                    tokens::exchange_small_font()
+                } else {
+                    tokens::exchange_near_gap()
+                })),
                 color,
             );
         }

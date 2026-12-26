@@ -98,7 +98,7 @@ impl BattleMoment {
         if self.active_units.is_empty() || self.active_units.contains(&id) {
             1.0
         } else {
-            tokens::INACTIVE_UNIT_ALPHA
+            tokens::inactive_unit_alpha()
         }
     }
 }
@@ -526,7 +526,7 @@ impl BattleEngine {
 
     /// Step to the previous or next timeline beat focus (matches `< Beat` / `Beat >`).
     pub fn step_fixture_beat(&self, current_t: f32, forward: bool) -> (usize, f32) {
-        let eps = tokens::BEAT_STEP_TOLERANCE;
+        let eps = tokens::beat_step_tolerance();
         if forward {
             for (idx, ft) in self.actions.iter().map(|a| a.focus).enumerate() {
                 if ft > current_t + eps {
@@ -695,7 +695,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
     let stage = BevyVec2::new(screen.width(), screen.height());
     let field = battle_field(stage);
 
-    let wide = screen.width() >= tokens::WIDE_LAYOUT;
+    let wide = screen.width() >= tokens::wide_layout();
 
     let header_bottom = paint_battle_header(ui, s, probe, screen, wide);
     if s.run.screen != super::model::Screen::Battle {
@@ -751,9 +751,9 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
             ];
             exchange::paint_fused_frame(ui, pose, parents, dim * sample.alpha);
         }
-        if sample.stat_alpha > tokens::BADGE_CUTOFF {
+        if sample.stat_alpha > tokens::badge_cutoff() {
             let badge_alpha =
-                sample.stat_alpha * sample.alpha.clamp(tokens::MIN_BADGE_ALPHA, 1.0) * dim;
+                sample.stat_alpha * sample.alpha.clamp(tokens::min_badge_alpha(), 1.0) * dim;
             unit_visual::paint_battle_stats(ui.painter(), pose, &sample, badge_alpha);
             for p in pose.badge_centers() {
                 probe.orbs.push((
@@ -784,14 +784,14 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
     for i in 0..unit_resting_x.len() {
         let (sid, cx, orb_bot, alpha) = unit_resting_x[i];
         let left = if i == 0 {
-            screen.left() + tokens::LANE_MARGIN
+            screen.left() + tokens::lane_margin()
         } else {
-            (unit_resting_x[i - 1].1 + cx) * 0.5 + tokens::LANE_GAP
+            (unit_resting_x[i - 1].1 + cx) * 0.5 + tokens::lane_gap()
         };
         let right = if i + 1 == unit_resting_x.len() {
-            screen.right() - tokens::LANE_MARGIN
+            screen.right() - tokens::lane_margin()
         } else {
-            (cx + unit_resting_x[i + 1].1) * 0.5 - tokens::LANE_GAP
+            (cx + unit_resting_x[i + 1].1) * 0.5 - tokens::lane_gap()
         };
         lane_for_unit.push((sid, cx, orb_bot, alpha, left, right));
     }
@@ -807,7 +807,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
     // Unit circle hit areas (recorded as controls `unit-1`, `unit-2`, `unit-3`).
     for &(sid, center, r) in &unit_hit_rects {
         let mut hit_r =
-            Rect::from_center_size(center, Vec2::splat((r * 2.0).max(tokens::TOUCH_SIZE)));
+            Rect::from_center_size(center, Vec2::splat((r * 2.0).max(tokens::touch_size())));
         for &(_, other, _) in &unit_hit_rects {
             let mid = (center.x + other.x) * 0.5;
             if other.x < center.x {
@@ -827,28 +827,28 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
 
     let full_build = s.run.graph(&s.f);
     let top_gap = if wide {
-        tokens::RESTING_STATUS_TOP_GAP_DESKTOP
+        tokens::resting_status_top_gap_desktop()
     } else {
-        tokens::RESTING_STATUS_TOP_GAP_PHONE
+        tokens::resting_status_top_gap_phone()
     };
     let name_font_sz = if wide {
-        tokens::RESTING_STATUS_NAME_FONT_DESKTOP
+        tokens::resting_status_name_font_desktop()
     } else {
-        tokens::RESTING_STATUS_NAME_FONT_PHONE
+        tokens::resting_status_name_font_phone()
     };
     let unit_node_r = if wide {
-        tokens::RESTING_UNIT_NODE_RADIUS_DESKTOP
+        tokens::resting_unit_node_radius_desktop()
     } else {
-        tokens::RESTING_UNIT_NODE_RADIUS_PHONE
+        tokens::resting_unit_node_radius_phone()
     };
     let status_node_r = if wide {
-        tokens::RESTING_STATUS_NODE_RADIUS_DESKTOP
+        tokens::resting_status_node_radius_desktop()
     } else {
-        tokens::RESTING_STATUS_NODE_RADIUS_PHONE
+        tokens::resting_status_node_radius_phone()
     };
 
     for &(sid, cx, orb_bot, fade_alpha, lane_l, lane_r) in &lane_for_unit {
-        if fade_alpha <= tokens::GRAPH_CUTOFF {
+        if fade_alpha <= tokens::graph_cutoff() {
             continue;
         }
         let lane_w = lane_r - lane_l;
@@ -859,14 +859,14 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
             let owned_graph = &full_build;
             let nat = graph::tiny_natural_size(owned_graph, unit_node_r);
             let scale = (lane_w / nat.x).min(1.0);
-            let r_eff = (unit_node_r * scale).max(tokens::MIN_RESTING_RADIUS);
+            let r_eff = (unit_node_r * scale).max(tokens::min_resting_radius());
             let sz = graph::tiny_natural_size(owned_graph, r_eff);
             let gx = cx.clamp(lane_l + sz.x * 0.5, lane_r - sz.x * 0.5);
             let area = Rect::from_min_size(pos2(gx - sz.x * 0.5, cursor_y), sz);
-            if area.bottom() <= seek_top - tokens::LANE_MARGIN {
+            if area.bottom() <= seek_top - tokens::lane_margin() {
                 let box_r = area.expand2(vec2(
-                    tokens::RESTING_STATUS_ROW_PAD_X,
-                    tokens::RESTING_STATUS_ROW_PAD_Y,
+                    tokens::resting_status_row_pad_x(),
+                    tokens::resting_status_row_pad_y(),
                 ));
                 let hit_r = box_r.intersect(Rect::from_min_max(
                     pos2(lane_l, box_r.top()),
@@ -882,13 +882,13 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                 if resp.hovered() {
                     ui.painter().rect(
                         hit_r,
-                        CornerRadius::same(tokens::RESTING_ROW_CORNER_RADIUS as u8),
-                        tokens::RESTING_ROW_HOVER_BG,
+                        CornerRadius::same(tokens::resting_row_corner_radius() as u8),
+                        tokens::resting_row_hover_bg(),
                         Stroke::new(
-                            tokens::ROW_STROKE,
+                            tokens::row_stroke(),
                             theme::with_alpha(
-                                theme::BORDER,
-                                tokens::UNIT_BORDER_ALPHA * fade_alpha,
+                                theme::border(),
+                                tokens::unit_border_alpha() * fade_alpha,
                             ),
                         ),
                         StrokeKind::Inside,
@@ -905,7 +905,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                 spec.dim_inactive = !moment.active.is_empty();
                 graph::paint_graph(ui, probe, &mut s.assets, area, &spec);
 
-                cursor_y = hit_r.bottom() + tokens::RESTING_STATUS_ROW_GAP;
+                cursor_y = hit_r.bottom() + tokens::resting_status_row_gap();
 
                 if resp.clicked() {
                     clicked_target = Some(InspectTarget::Unit(sid));
@@ -925,7 +925,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
             let (label, text_col, target, control_id) = if is_spent {
                 (
                     format!("{name} · spent"),
-                    theme::with_alpha(theme::MUTED, tokens::SPENT_LABEL_ALPHA * fade_alpha),
+                    theme::with_alpha(theme::muted(), tokens::spent_label_alpha() * fade_alpha),
                     InspectTarget::SpentStatus(st.id),
                     format!("spent-{}", st.id.0),
                 )
@@ -934,7 +934,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                 let alpha = if lit {
                     1.
                 } else {
-                    tokens::RESTING_NAME_OPACITY
+                    tokens::resting_name_opacity()
                 };
                 (
                     format!("{name} {}", st.charges),
@@ -951,7 +951,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                 unit_cx: cx,
                 lane: Rect::from_min_max(
                     pos2(lane_l, cursor_y),
-                    pos2(lane_r, seek_top - tokens::LANE_MARGIN),
+                    pos2(lane_r, seek_top - tokens::lane_margin()),
                 ),
                 node_r: status_node_r,
                 font_sz: name_font_sz,
@@ -962,7 +962,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
             if let Some((row_rect, clicked, hovered)) =
                 paint_resting_status_row(ui, probe, &mut s.assets, row, &moment)
             {
-                cursor_y = row_rect.bottom() + tokens::RESTING_STATUS_ROW_GAP;
+                cursor_y = row_rect.bottom() + tokens::resting_status_row_gap();
                 if clicked {
                     clicked_target = Some(target);
                 } else if wide && hovered {
@@ -974,8 +974,13 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
 
     exchange::paint_badges(ui, s, probe, &unit_hit_rects, destination);
     // The ordinary impact rings use a minimum accent radius even on phones.
-    let bottom = field.center.y - field.radius.max(42.) * tokens::CHAIN_CLEARANCE;
-    let height = if screen.height() < 600. { 124. } else { 154. };
+    let bottom = field.center.y
+        - field.radius.max(tokens::exchange_min_clearance()) * tokens::chain_clearance();
+    let height = if screen.height() < tokens::exchange_tall_screen() {
+        tokens::exchange_short_height()
+    } else {
+        tokens::exchange_height()
+    };
     let area = Rect::from_min_max(
         pos2(screen.left(), header_bottom.max(bottom - height)),
         pos2(screen.right(), bottom),
@@ -996,7 +1001,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
             // Keep open while pointer is over the inspect card itself; otherwise close & resume iff playing.
             let over_card = s
                 .battle_inspect_rect
-                .is_some_and(|r| ui.rect_contains_pointer(r.expand(tokens::INSPECT_ANCHOR_GAP)));
+                .is_some_and(|r| ui.rect_contains_pointer(r.expand(tokens::inspect_anchor_gap())));
             if !over_card {
                 close_inspect(s);
             }
@@ -1017,12 +1022,12 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         let strip_bottom = probe
             .exchange
             .iter()
-            .map(|(_, _, y, r)| y + r * tokens::ACTIVE_HALO_SCALE)
+            .map(|(_, _, y, r)| y + r * tokens::active_halo_scale())
             .fold(0., f32::max);
         let strip_right = probe
             .exchange
             .iter()
-            .map(|(_, x, _, _)| x + 38.)
+            .map(|(_, x, _, _)| x + tokens::exchange_right_pad())
             .fold(0., f32::max);
         // Probe the upper layer independently of the field it covers.
         let mut overlay = Probe::default();
@@ -1088,9 +1093,9 @@ fn paint_resting_status_row(
     let text_sz = ui
         .fonts_mut(|f| f.layout_no_wrap(label.into(), font.clone(), text_col))
         .size();
-    let pad_x = tokens::RESTING_STATUS_ROW_PAD_X;
-    let pad_y = tokens::RESTING_STATUS_ROW_PAD_Y;
-    let gap = tokens::RESTING_STATUS_ICON_TEXT_GAP;
+    let pad_x = tokens::resting_status_row_pad_x();
+    let pad_y = tokens::resting_status_row_pad_y();
+    let gap = tokens::resting_status_icon_text_gap();
 
     let nat = graph::tiny_natural_size(frag, node_r);
     let inline_w = nat.x + gap + text_sz.x + pad_x * 2.0;
@@ -1099,7 +1104,7 @@ fn paint_resting_status_row(
     // on very narrow lanes (e.g. multi-branch status at 320px), stack name cleanly directly under the tiny graph.
     let stacked = inline_w > lane_w;
     let (row_w, row_h, graph_r, text_pos, text_align, r_draw) = if !stacked {
-        let h = (nat.y.max(text_sz.y) + pad_y * 2.0).max(tokens::TOUCH_SIZE);
+        let h = (nat.y.max(text_sz.y) + pad_y * 2.0).max(tokens::touch_size());
         if top_y + h > max_bottom {
             return None;
         }
@@ -1108,15 +1113,15 @@ fn paint_resting_status_row(
         let gr = Rect::from_min_size(pos2(left + pad_x, top_y + (h - nat.y) * 0.5), nat);
         let tp = pos2(
             gr.right() + gap,
-            top_y + h * 0.5 + (h - tokens::TOUCH_SIZE).max(0.) * 0.5,
+            top_y + h * 0.5 + (h - tokens::touch_size()).max(0.) * 0.5,
         );
         (inline_w, h, gr, tp, Align2::LEFT_CENTER, node_r)
     } else {
         let g_scale = ((lane_w - pad_x * 2.0) / nat.x).min(1.0);
-        let r_eff = (node_r * g_scale).max(tokens::MIN_RESTING_RADIUS);
+        let r_eff = (node_r * g_scale).max(tokens::min_resting_radius());
         let g_sz = graph::tiny_natural_size(frag, r_eff);
         let w = (g_sz.x.max(text_sz.x) + pad_x * 2.0).min(lane_w);
-        let h = g_sz.y + tokens::STACKED_LABEL_GAP + text_sz.y + pad_y * 2.0;
+        let h = g_sz.y + tokens::stacked_label_gap() + text_sz.y + pad_y * 2.0;
         if top_y + h > max_bottom {
             return None;
         }
@@ -1124,7 +1129,7 @@ fn paint_resting_status_row(
         let gr = Rect::from_min_size(pos2(cx - g_sz.x * 0.5, top_y + pad_y), g_sz);
         let tp = pos2(
             cx,
-            gr.bottom() + tokens::STACKED_LABEL_GAP + text_sz.y * 0.5,
+            gr.bottom() + tokens::stacked_label_gap() + text_sz.y * 0.5,
         );
         (w, h, gr, tp, Align2::CENTER_CENTER, r_eff)
     };
@@ -1141,7 +1146,7 @@ fn paint_resting_status_row(
     let hit_rect = Rect::from_center_size(
         row_rect.center(),
         vec2(
-            row_rect.width().max(tokens::TOUCH_SIZE).min(lane_w),
+            row_rect.width().max(tokens::touch_size()).min(lane_w),
             row_rect.height(),
         ),
     );
@@ -1152,11 +1157,11 @@ fn paint_resting_status_row(
         let root_col = theme::key_ink(&frag.nodes[0].key);
         ui.painter().rect(
             hit_rect,
-            CornerRadius::same(tokens::RESTING_ROW_CORNER_RADIUS as u8),
-            tokens::RESTING_ROW_HOVER_BG,
+            CornerRadius::same(tokens::resting_row_corner_radius() as u8),
+            tokens::resting_row_hover_bg(),
             Stroke::new(
-                tokens::ROW_STROKE,
-                theme::with_alpha(root_col, tokens::HOVER_BORDER_ALPHA * fade_alpha),
+                tokens::row_stroke(),
+                theme::with_alpha(root_col, tokens::hover_border_alpha() * fade_alpha),
             ),
             StrokeKind::Inside,
         );
@@ -1210,12 +1215,12 @@ fn paint_battle_header(
     screen: Rect,
     wide: bool,
 ) -> f32 {
-    let pad = tokens::BATTLE_TOP_PAD;
-    let gap = tokens::HUD_GAP;
+    let pad = tokens::battle_top_pad();
+    let gap = tokens::hud_gap();
     let h = if wide {
-        tokens::BATTLE_BTN_H_DESKTOP
+        tokens::battle_btn_h_desktop()
     } else {
-        tokens::BATTLE_BTN_H_PHONE
+        tokens::battle_btn_h_phone()
     };
     let y = screen.top() + pad;
     let mut x = screen.right() - pad;
@@ -1225,29 +1230,37 @@ fn paint_battle_header(
         x -= gap;
         r
     };
-    let play_width = if screen.width() < tokens::TINY_LAYOUT {
-        62.
+    let play_width = if screen.width() < tokens::tiny_layout() {
+        tokens::wide_play_width()
     } else {
-        tokens::PLAYBACK_WIDTH
+        tokens::playback_width()
     };
     let replay = place(play_width);
     let pause = place(play_width);
-    let speed = place(if wide { 54. } else { tokens::SPEED_WIDTH });
-    let reset = Rect::from_min_size(pos2(screen.left() + pad, y), vec2(tokens::RESET_WIDTH, h));
+    let speed = place(if wide {
+        tokens::wide_tool_width()
+    } else {
+        tokens::speed_width()
+    });
+    let reset = Rect::from_min_size(pos2(screen.left() + pad, y), vec2(tokens::reset_width(), h));
     if hud_button(
         ui,
         probe,
         reset,
         "reset",
         "Reset",
-        tokens::BATTLE_SUB,
+        tokens::battle_sub(),
         !wide,
     ) {
         *s = Session::new("shop", "");
         return reset.bottom();
     }
-    let tune = place(if wide { 54. } else { tokens::SPEED_WIDTH });
-    if hud_button(ui, probe, tune, "tune", "Tune", tokens::BATTLE_SUB, !wide) {
+    let tune = place(if wide {
+        tokens::wide_tool_width()
+    } else {
+        tokens::speed_width()
+    });
+    if hud_button(ui, probe, tune, "tune", "Tune", tokens::battle_sub(), !wide) {
         s.tune = true;
     }
     let ended = s.battle_time >= s.battle.total_duration;
@@ -1264,17 +1277,25 @@ fn paint_battle_header(
         speed,
         "speed",
         &format!("{}x", s.battle_speed),
-        tokens::BATTLE_MINT,
+        tokens::battle_mint(),
         !wide,
     ) {
-        let speeds = tokens::SPEED_PRESETS;
+        let speeds = tokens::speed_presets();
         let current = speeds
             .iter()
             .position(|v| *v == s.battle_speed)
             .unwrap_or_default();
         s.battle_speed = speeds[(current + 1) % speeds.len()];
     }
-    if hud_button(ui, probe, pause, "pause", label, tokens::BATTLE_INK, !wide) {
+    if hud_button(
+        ui,
+        probe,
+        pause,
+        "pause",
+        label,
+        tokens::battle_ink(),
+        !wide,
+    ) {
         if ended {
             restart(s);
         } else {
@@ -1289,13 +1310,13 @@ fn paint_battle_header(
         replay,
         "replay",
         "Replay",
-        tokens::BATTLE_INK,
+        tokens::battle_ink(),
         !wide,
     ) {
         restart(s);
     }
     let step_y = if wide { y } else { y + h + gap };
-    let prev = Rect::from_min_size(pos2(reset.left(), step_y), vec2(tokens::STEP_WIDTH, h));
+    let prev = Rect::from_min_size(pos2(reset.left(), step_y), vec2(tokens::step_width(), h));
     let prev = if wide {
         prev.translate(vec2(reset.width() + gap, 0.0))
     } else {
@@ -1308,7 +1329,7 @@ fn paint_battle_header(
         prev,
         "prev-beat",
         "< Beat",
-        tokens::BATTLE_SUB,
+        tokens::battle_sub(),
         !wide,
     ) {
         step(s, false);
@@ -1319,7 +1340,7 @@ fn paint_battle_header(
         next,
         "next-beat",
         "Beat >",
-        tokens::BATTLE_SUB,
+        tokens::battle_sub(),
         !wide,
     ) {
         step(s, true);
@@ -1327,7 +1348,7 @@ fn paint_battle_header(
     if s.battle_time >= s.battle.actions.last().unwrap().land {
         let shop = Rect::from_min_size(
             pos2(next.right() + gap, step_y),
-            vec2(tokens::NEXT_WIDTH, h),
+            vec2(tokens::next_width(), h),
         );
         if hud_button(
             ui,
@@ -1335,7 +1356,7 @@ fn paint_battle_header(
             shop,
             "next",
             "Next shop",
-            tokens::BATTLE_GOLD,
+            tokens::battle_gold(),
             !wide,
         ) {
             close_inspect(s);
@@ -1348,29 +1369,29 @@ fn paint_battle_header(
 }
 
 fn paint_battle_seekbar(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect) -> f32 {
-    let margin = tokens::BATTLE_SEEK_MARGIN;
+    let margin = tokens::battle_seek_margin();
     let bar = Rect::from_min_size(
         pos2(
             screen.left() + margin,
-            screen.bottom() - margin - tokens::BAR_HEIGHT,
+            screen.bottom() - margin - tokens::bar_height(),
         ),
-        vec2(screen.width() - margin * 2.0, tokens::BAR_HEIGHT),
+        vec2(screen.width() - margin * 2.0, tokens::bar_height()),
     );
     theme::panel(
         ui,
         bar,
-        tokens::BATTLE_BAR_BG,
-        tokens::BATTLE_BAR_BORDER,
-        tokens::HUD_RADIUS,
+        tokens::battle_bar_bg(),
+        tokens::battle_bar_border(),
+        tokens::hud_radius(),
     );
     probe.push_panel(bar);
     let track = Rect::from_min_max(
         pos2(
-            bar.left() + tokens::SEEK_INSET,
-            bar.bottom() - tokens::BATTLE_SEEK_H - margin * 0.5,
+            bar.left() + tokens::seek_inset(),
+            bar.bottom() - tokens::battle_seek_h() - margin * 0.5,
         ),
         pos2(
-            bar.right() - tokens::SEEK_INSET,
+            bar.right() - tokens::seek_inset(),
             bar.bottom() - margin * 0.5,
         ),
     );
@@ -1400,8 +1421,8 @@ fn paint_battle_seekbar(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen:
         pos2(track.left(), cy),
         Align2::LEFT_CENTER,
         name,
-        theme::font_bold(tokens::SEEK_FONT),
-        tokens::BATTLE_MINT,
+        theme::font_bold(tokens::seek_font()),
+        tokens::battle_mint(),
     );
     theme::paint_text(
         ui,
@@ -1409,8 +1430,8 @@ fn paint_battle_seekbar(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen:
         pos2(track.right(), cy),
         Align2::RIGHT_CENTER,
         format!("{:.1}s / {:.1}s", s.battle_time, total),
-        theme::font_regular(tokens::SEEK_FONT),
-        tokens::BATTLE_SUB,
+        theme::font_regular(tokens::seek_font()),
+        tokens::battle_sub(),
     );
     probe.pop_panel();
     bar.top()
@@ -1463,10 +1484,10 @@ fn paint_inspect_overlay(
     } else {
         current.map(|st| status_fragment_graph(full, st, moment.spent_statuses.contains(st)))
     };
-    let gap = tokens::HUD_GAP;
+    let gap = tokens::hud_gap();
     let rect = if wide {
         let left =
-            (right + gap * 2.).max(screen.right() - tokens::INSPECT_CARD_WIDTH_DESKTOP - gap);
+            (right + gap * 2.).max(screen.right() - tokens::inspect_card_width_desktop() - gap);
         Rect::from_min_max(
             pos2(left, header + gap),
             pos2(screen.right() - gap, seek_top - gap),
@@ -1474,14 +1495,17 @@ fn paint_inspect_overlay(
     } else {
         let half = gap * 0.5;
         Rect::from_min_max(
-            pos2(half, (strip_bottom + half).min(screen.bottom() - 368.)),
+            pos2(
+                half,
+                (strip_bottom + half).min(screen.bottom() - tokens::phone_inspect_height()),
+            ),
             screen.max - Vec2::splat(half),
         )
     };
     if !wide {
         let backdrop = Rect::from_min_max(screen.min, pos2(screen.right(), rect.top()));
         ui.painter()
-            .rect_filled(backdrop, 0., tokens::INSPECT_SCRIM);
+            .rect_filled(backdrop, 0., tokens::inspect_scrim());
         if theme::hit(ui, probe, "inspect-backdrop", backdrop, Sense::click()).clicked() {
             close_inspect(s);
             return rect;
@@ -1635,7 +1659,7 @@ mod tests {
                             probe
                                 .graphs
                                 .iter()
-                                .all(|g| g.circle_d >= graph::MIN_CIRCLE_PX)
+                                .all(|g| g.circle_d >= graph::min_circle_px())
                         );
                     } else {
                         strip.clone_from(&probe.exchange);

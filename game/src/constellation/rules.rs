@@ -1,8 +1,9 @@
 //! Constellation placement rules loaded from `study.json`.
-//! Kept behind a small API so slice #180 can swap in the full shared graph engine.
+//! Core layout owns geometry and recipients. The editor owns rearrangement policy.
+use arena_core::constellation::graph as core_graph;
 use arena_core::constellation::{Direction, Graph, Node, NodeId, SourceId};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 
 pub const DIRS: [Direction; 4] = [
@@ -269,27 +270,6 @@ pub fn edge_caption_lines(parent_key: &str, dir: Direction) -> (&'static str, &'
     }
 }
 
-/// Pill label (primary line, optional secondary timing/who line) shown on open outputs in Fusion.
-pub fn pill_caption(parent_key: &str, dir: Direction) -> (&'static str, &'static str) {
-    match (parent_key, dir) {
-        ("wound", Direction::Up) => ("Self", ""),
-        ("wound", Direction::Right) => ("Hurt ally", ""),
-        ("wound", Direction::Left) => ("Attacker", ""),
-        ("strike" | "hurt", Direction::Up) => ("Self", ""),
-        ("hurt", Direction::Right) => ("Attacker", ""),
-        ("strike", Direction::Right) => ("Opponent", ""),
-        ("shield", Direction::Up) => ("On grant", "bearer"),
-        ("shield", Direction::Right) => ("On block", "attacker"),
-        ("shield", Direction::Down) => ("On block", "bearer"),
-        ("expose", Direction::Up) => ("On apply", ""),
-        ("expose", Direction::Down) => ("After hit", ""),
-        ("shot", Direction::Up) => ("On hit", ""),
-        ("thorn", Direction::Right) => ("Thorns hits", "attacker"),
-        ("thorn", Direction::Down) => ("On HP loss", "bearer"),
-        _ => ("Open", ""),
-    }
-}
-
 pub fn entry_spec(key: &str) -> Option<&'static EntrySpec> {
     study().entries.get(key)
 }
@@ -314,14 +294,6 @@ pub fn resolve_side(port: &PortSpec, parent_side: Side) -> Side {
         },
         Side::Ally => Side::Ally,
         Side::Foe => Side::Foe,
-    }
-}
-
-pub fn accepts_input(input: InputKind, port: &PortSpec, resolved_side: Side) -> bool {
-    if port.life == Life::Dead {
-        matches!(input, InputKind::Dead | InputKind::Either)
-    } else {
-        input != InputKind::Dead && (input != InputKind::Friendly || resolved_side == Side::Ally)
     }
 }
 
@@ -415,25 +387,52 @@ impl Draft {
 
     /// Resolve placed coordinates and sides for every node in this draft.
     pub fn placed(&self) -> Result<Vec<PlacedNode>, String> {
-        let Some(root_entry) = entry_spec(&self.trigger) else {
-            return Err(format!("Unknown trigger '{}'", self.trigger));
+        let mut graph = Graph {
+            owner: SourceId(0),
+            nodes: vec![Node {
+                id: NodeId(0),
+                key: self.trigger.clone(),
+                amount: 1,
+                parent: None,
+            }],
         };
-        if !root_entry.is_trigger {
-            return Err(format!("'{}' is not a trigger", self.trigger));
+        for (parent, dir, key) in &self.edges {
+            let at = graph.nodes.get(*parent).ok_or("Missing parent")?.id;
+            if graph.nodes.iter().any(|n| n.key == *key) {
+                return Err(format!("{} is already placed", display_name(key)));
+            }
+            graph.nodes.push(Node {
+                id: NodeId(graph.nodes.len() as u32),
+                key: key.clone(),
+                amount: 1,
+                parent: Some((at, *dir)),
+            });
         }
-        let mut nodes = vec![PlacedNode {
-            index: 0,
-            key: self.trigger.clone(),
-            parent: None,
-            side: Side::Ally,
-            x: 0,
-            y: 0,
-        }];
-        for (p_idx, dir, key) in &self.edges {
-            let next = validate_attach(&nodes, *p_idx, *dir, key)?;
-            nodes.push(next);
-        }
-        Ok(nodes)
+        let placed = core_graph::layout(&graph).map_err(|why| match why {
+            core_graph::Error::Occupied(id) => format!(
+                "Blocked by {}",
+                display_name(&graph.nodes[id.0 as usize].key)
+            ),
+            core_graph::Error::WrongRecipient => "Wrong recipient".to_owned(),
+            _ => format!("Unavailable direction ({why:?})"),
+        })?;
+        Ok(placed
+            .into_iter()
+            .zip(graph.nodes)
+            .enumerate()
+            .map(|(index, (at, node))| PlacedNode {
+                index,
+                key: node.key,
+                parent: node.parent.map(|(p, d)| (p.0 as usize, d)),
+                x: at.position.0.into(),
+                y: at.position.1.into(),
+                side: if at.side == core_graph::Side::Ally {
+                    Side::Ally
+                } else {
+                    Side::Foe
+                },
+            })
+            .collect())
     }
 
     pub fn placed_unchecked(&self) -> Vec<PlacedNode> {
@@ -463,63 +462,96 @@ impl Draft {
     }
 
     pub fn attach_single(&self, parent: usize, dir: Direction, key: &str) -> Result<Self, String> {
-        let nodes = self.placed()?;
-        let _ = validate_attach(&nodes, parent, dir, key)?;
         let mut next = self.clone();
         next.edges.push((parent, dir, key.into()));
+        next.placed()?;
         Ok(next)
     }
 
-    /// Place an ability onto `(parent, dir)` and verify that all remaining abilities in `pool`
-    /// can still be legally placed.
-    pub fn try_place(
+    /// Rebuild in parent-first order. If an edge disappears, its whole
+    /// subtree stays on the shelf. Revalidate recipients against their new
+    /// parent, including grandchildren whose side may have changed.
+    fn keep_children(
         &self,
-        parent: usize,
-        dir: Direction,
-        key: &str,
-        pool: &[&str],
-    ) -> Result<Self, String> {
-        let next = self.attach_single(parent, dir, key)?;
-        if !next.can_finish(pool) {
-            let rem = next.remaining(pool);
-            let rem_names: Vec<_> = rem.iter().map(|k| display_name(k)).collect();
-            let rem_list = rem_names.join(", ");
-            if key == "heal" {
-                return Err(format!(
-                    "Heal has no outputs, leaving no room for {rem_list}."
-                ));
+        mut next: Self,
+        mut indices: Vec<Option<usize>>,
+        keys: &[&str],
+    ) -> Self {
+        for (i, (parent, dir, _)) in self.edges.iter().enumerate() {
+            if indices[i + 1].is_some() {
+                continue;
             }
-            if key == "shot" && dir == Direction::Down {
-                let p_name = display_name(&self.placed_unchecked()[parent].key);
-                return Err(format!(
-                    "Missile below {p_name} blocks its ↑ output and leaves no room for {rem_list}."
-                ));
+            if let Some(p) = indices[*parent]
+                && let Ok(attached) = next.attach_single(p, *dir, keys[i])
+            {
+                indices[i + 1] = Some(attached.edges.len());
+                next = attached;
             }
-            return Err(format!(
-                "Placing {} there leaves no way to place {rem_list}.",
-                display_name(key)
-            ));
+        }
+        next
+    }
+
+    /// Swap labels at two positions, never the positions' parent pointers.
+    /// This also handles a shelf replacement and ancestor/descendant swaps.
+    pub fn swap(&self, key: &str, target: &str) -> Result<Self, String> {
+        let dest = self.index_of_key(target).ok_or("Missing destination")?;
+        let source = self.index_of_key(key);
+        if dest == 0 || source == Some(0) {
+            return Err("Keep a trigger above the board".into());
+        }
+        if source == Some(dest) {
+            return Ok(self.clone());
+        }
+        let mut keys: Vec<_> = self.edges.iter().map(|e| e.2.as_str()).collect();
+        if let Some(src) = source {
+            keys.swap(src - 1, dest - 1);
+        } else {
+            keys[dest - 1] = key;
+        }
+        let mut indices = vec![None; keys.len() + 1];
+        indices[0] = Some(0);
+        let next = self.keep_children(Self::empty(&self.trigger), indices, &keys);
+        if !next.contains_key(key) || (source.is_some() && !next.contains_key(target)) {
+            return Err("Swap would break the branch".into());
         }
         Ok(next)
     }
 
-    /// Number of placed circles removed when returning `target_idx` (including itself).
-    pub fn branch_count(&self, target_idx: usize) -> usize {
-        if target_idx == 0 || target_idx > self.edges.len() {
-            return 0;
+    /// Move to a free port by stable parent key. The parent index can change
+    /// when a preceding branch is detached. An illegal root rejects the move.
+    pub fn move_branch(&self, key: &str, parent: &str, dir: Direction) -> Result<Self, String> {
+        let Some(src) = self.index_of_key(key) else {
+            return self.attach_single(
+                self.index_of_key(parent).ok_or("Missing parent")?,
+                dir,
+                key,
+            );
+        };
+        if src == 0 {
+            return Err("Choose a trigger instead".into());
         }
-        self.edges
-            .len()
-            .saturating_sub(self.remove_branch(target_idx).edges.len())
+        if self.edges[src - 1].0 == self.index_of_key(parent).unwrap_or(usize::MAX)
+            && self.edges[src - 1].1 == dir
+        {
+            return Ok(self.clone());
+        }
+        let rest = self.remove_branch(src);
+        let at = rest
+            .index_of_key(parent)
+            .ok_or("Cannot join its own branch")?;
+        let mut indices = vec![None; self.edges.len() + 1];
+        // Unmoved nodes are already in rest. Only the moved root has a mapped index.
+        let next = rest.attach_single(at, dir, key)?;
+        indices[src] = Some(next.edges.len());
+        let keys: Vec<_> = self.edges.iter().map(|e| e.2.as_str()).collect();
+        Ok(self.keep_children(next, indices, &keys))
     }
 
-    /// Blocked outputs of `node_idx`: `(direction, blocker_key)`.
-    pub fn blocked_outputs_for(&self, node_idx: usize) -> Vec<(Direction, String)> {
-        let (_, blocked) = self.open_and_blocked();
-        blocked
-            .into_iter()
-            .filter(|b| b.parent == node_idx)
-            .map(|b| (b.dir, b.blocker_key))
+    pub fn falling<'a>(&'a self, after: &Self) -> Vec<&'a str> {
+        self.edges
+            .iter()
+            .map(|e| e.2.as_str())
+            .filter(|k| !after.contains_key(k))
             .collect()
     }
 
@@ -584,24 +616,6 @@ impl Draft {
         (open, blocked)
     }
 
-    /// Small memoized exhaustive search checking whether all remaining abilities in `pool`
-    /// can be placed from this state.
-    pub fn can_finish(&self, pool: &[&str]) -> bool {
-        let Ok(nodes) = self.placed() else {
-            return false;
-        };
-        let remaining: Vec<&str> = pool
-            .iter()
-            .copied()
-            .filter(|k| !nodes.iter().any(|n| n.key == *k))
-            .collect();
-        if remaining.is_empty() {
-            return true;
-        }
-        let mut memo = HashMap::new();
-        search_finish(&nodes, &remaining, &mut memo)
-    }
-
     /// True if this draft has the exact same trigger and set of `(parent_key, dir, child_key)`
     /// edges as `target`.
     pub fn matches_graph(&self, target: &Graph) -> bool {
@@ -664,131 +678,6 @@ impl Draft {
     }
 }
 
-fn validate_attach(
-    nodes: &[PlacedNode],
-    parent: usize,
-    dir: Direction,
-    key: &str,
-) -> Result<PlacedNode, String> {
-    let Some(p_node) = nodes.get(parent) else {
-        return Err("Missing parent node.".into());
-    };
-    let Some(ability) = entry_spec(key) else {
-        return Err(format!("Unknown ability '{key}'."));
-    };
-    if ability.is_trigger {
-        return Err(format!(
-            "{} is a trigger, not an ability.",
-            display_name(key)
-        ));
-    }
-    if nodes.iter().any(|n| n.key == key) {
-        return Err(format!("{} is already placed.", display_name(key)));
-    }
-    let Some(port) = port_spec(&p_node.key, dir) else {
-        if outputs_of(&p_node.key).is_empty() {
-            return Err(format!("{} has no outputs.", display_name(&p_node.key)));
-        }
-        return Err(format!(
-            "{} has no {} output.",
-            display_name(&p_node.key),
-            dir_arrow(dir)
-        ));
-    };
-    if let Some(existing) = nodes.iter().find(|n| n.parent == Some((parent, dir))) {
-        return Err(format!(
-            "{} already sits there.",
-            display_name(&existing.key)
-        ));
-    }
-    let (dx, dy) = dir_delta(dir);
-    let (x, y) = (p_node.x + dx, p_node.y + dy);
-    if let Some(other) = nodes.iter().find(|n| n.x == x && n.y == y) {
-        return Err(format!("{} already sits there.", display_name(&other.key)));
-    }
-    let side = resolve_side(port, p_node.side);
-    let input = ability.input.unwrap_or(InputKind::Live);
-    if !accepts_input(input, port, side) {
-        return Err(match input {
-            InputKind::Dead => format!("{} only goes on a fallen target.", display_name(key)),
-            InputKind::Friendly => format!("{} only goes on an ally.", display_name(key)),
-            InputKind::Live => format!("{} only goes on a living target.", display_name(key)),
-            InputKind::Either => format!("{} cannot attach there.", display_name(key)),
-        });
-    }
-    Ok(PlacedNode {
-        index: nodes.len(),
-        key: key.into(),
-        parent: Some((parent, dir)),
-        side,
-        x,
-        y,
-    })
-}
-
-fn state_signature(nodes: &[PlacedNode], remaining: &[&str]) -> String {
-    let mut parts: Vec<String> = nodes
-        .iter()
-        .map(|n| format!("{},{},{},{:?}", n.x, n.y, n.key, n.side))
-        .collect();
-    parts.sort();
-    let mut rem: Vec<&str> = remaining.to_vec();
-    rem.sort_unstable();
-    format!("{}|{}", parts.join(";"), rem.join(","))
-}
-
-fn search_finish(
-    nodes: &[PlacedNode],
-    remaining: &[&str],
-    memo: &mut HashMap<String, bool>,
-) -> bool {
-    if remaining.is_empty() {
-        return true;
-    }
-    let sig = state_signature(nodes, remaining);
-    if let Some(&cached) = memo.get(&sig) {
-        return cached;
-    }
-
-    // Fast prune: if any remaining ability needs a dead port, make sure one exists or can be created.
-    let occupied: HashSet<(i32, i32)> = nodes.iter().map(|n| (n.x, n.y)).collect();
-    let mut open_ports = Vec::new();
-    for n in nodes {
-        for port in outputs_of(&n.key) {
-            if nodes.iter().any(|c| c.parent == Some((n.index, port.dir))) {
-                continue;
-            }
-            let (dx, dy) = dir_delta(port.dir);
-            if occupied.contains(&(n.x + dx, n.y + dy)) {
-                continue;
-            }
-            open_ports.push((n.index, port.dir));
-        }
-    }
-    if open_ports.is_empty() {
-        memo.insert(sig, false);
-        return false;
-    }
-
-    for (ri, &key) in remaining.iter().enumerate() {
-        let mut next_rem = Vec::with_capacity(remaining.len() - 1);
-        next_rem.extend_from_slice(&remaining[..ri]);
-        next_rem.extend_from_slice(&remaining[ri + 1..]);
-        for &(p_idx, dir) in &open_ports {
-            if let Ok(placed) = validate_attach(nodes, p_idx, dir, key) {
-                let mut next_nodes = nodes.to_vec();
-                next_nodes.push(placed);
-                if search_finish(&next_nodes, &next_rem, memo) {
-                    memo.insert(sig, true);
-                    return true;
-                }
-            }
-        }
-    }
-    memo.insert(sig, false);
-    false
-}
-
 /// Build a status fragment graph containing `root_id` and its `remaining` descendants,
 /// preserving exact edge directions from `source`.
 pub fn fragment_graph(source: &Graph, root_id: NodeId, remaining: &[NodeId]) -> Graph {
@@ -806,33 +695,6 @@ pub fn fragment_graph(source: &Graph, root_id: NodeId, remaining: &[NodeId]) -> 
         owner: source.owner,
         nodes,
     }
-}
-
-/// Extract a branch rooted at `root_key` (optionally hiding `Up` grant child for Shield after grant).
-pub fn branch_by_key(source: &Graph, root_key: &str, hide_up_child: bool) -> Option<Graph> {
-    let root = source.nodes.iter().find(|n| n.key == root_key)?;
-    let mut kept = HashSet::new();
-    kept.insert(root.id);
-    let mut nodes = vec![Node {
-        parent: None,
-        ..root.clone()
-    }];
-    for n in &source.nodes {
-        if n.id == root.id {
-            continue;
-        }
-        if let Some((pid, dir)) = n.parent
-            && kept.contains(&pid)
-            && !(hide_up_child && pid == root.id && dir == Direction::Up)
-        {
-            kept.insert(n.id);
-            nodes.push(n.clone());
-        }
-    }
-    Some(Graph {
-        owner: source.owner,
-        nodes,
-    })
 }
 
 #[cfg(test)]
@@ -898,37 +760,102 @@ mod tests {
     }
 
     #[test]
-    fn dead_ends_are_detected_and_refused() {
-        // On After Strike: place Expose right (1,0), Heal above Expose (1,-1), Missile below Expose (1,1).
-        // Missile's only output ↑ is blocked by Expose. Heal has no outputs.
-        // Placing Thorns on After Strike ↑ (0,-1) blocks Thorns ↓ with After Strike and Thorns → with Heal,
-        // leaving zero open outputs while Shield is still unplaced -> dead end!
-        let mut d = Draft::empty("strike");
-        d = d
-            .try_place(0, Direction::Right, "expose", &STUDY_ABILITIES)
-            .unwrap();
-        d = d
-            .try_place(1, Direction::Up, "heal", &STUDY_ABILITIES)
-            .unwrap();
-        d = d
-            .try_place(1, Direction::Down, "shot", &STUDY_ABILITIES)
-            .unwrap();
-        let err = d
-            .try_place(0, Direction::Up, "thorn", &STUDY_ABILITIES)
-            .expect_err("must refuse dead end");
-        assert!(
-            err.contains("Shield"),
-            "dead-end reason should name remaining ability: {err}"
-        );
+    fn local_placement_can_leave_an_unfinished_draft() {
+        let d = Draft::parse_code("hurt R0expose U1heal D1shot U0thorn").unwrap();
+        assert_eq!(d.remaining(&STUDY_ABILITIES), ["shield"]);
+        assert!(d.open_and_blocked().0.is_empty());
+        let editor = crate::model::Fixture::load().editor(&d).unwrap();
+        assert_eq!(editor.completion(), core_graph::Completion::Impossible);
+        assert_eq!(editor.confirm().unwrap_err(), core_graph::Error::Impossible);
+    }
 
-        // Shield on After Strike ↑ succeeds because Shield has ↑ and → (blocked) / ↓ (blocked), leaving ↑ open for Thorns!
-        let ok = d
-            .try_place(0, Direction::Up, "shield", &STUDY_ABILITIES)
-            .expect("Shield leaves ↑ open for Thorns");
-        assert!(
-            ok.try_place(4, Direction::Up, "thorn", &STUDY_ABILITIES)
-                .is_ok()
+    #[test]
+    fn swapping_and_moving_keep_only_legal_children() {
+        let d = Draft::parse_code("wound R0shield U1thorn D1heal R1expose U4shot").unwrap();
+        let siblings = d.swap("thorn", "heal").unwrap();
+        assert_eq!(siblings.edges[1].2, "heal");
+        assert_eq!(siblings.swap("heal", "thorn").unwrap(), d);
+        let pair = d.swap("expose", "shot").unwrap();
+        assert_eq!(pair.edges[3].2, "shot");
+        assert_eq!(pair.edges[4].2, "expose");
+        assert!(d.swap("shield", "shot").is_err());
+        let chain = Draft::parse_code("wound R0shield U1expose U2shot").unwrap();
+        assert_eq!(
+            chain.swap("shot", "shield").unwrap(),
+            Draft::parse_code("wound R0shot U1expose U2shield").unwrap()
         );
+        let shelf = Draft::parse_code("wound R0shield U1thorn D1heal").unwrap();
+        let removed = shelf.swap("shot", "shield").unwrap();
+        assert_eq!(removed, Draft::parse_code("wound R0shot U1thorn").unwrap());
+        assert_eq!(shelf.falling(&removed), ["shield", "heal"]);
+        let moved = d.move_branch("shield", "wound", Direction::Up).unwrap();
+        assert_eq!(d.falling(&moved), ["heal"]);
+        assert_eq!(moved.edges.len(), 4);
+        assert!(d.move_branch("shield", "shot", Direction::Up).is_err());
+        assert!(d.swap("heal", "wound").is_err());
+    }
+
+    #[test]
+    fn randomized_gestures_preserve_the_pool_and_undo() {
+        let f = crate::model::Fixture::load();
+        let mut seed = 177u32;
+        let mut pick = |len: usize| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as usize % len
+        };
+        for trigger in ["hurt", "wound"] {
+            let start = Draft::empty(trigger);
+            let mut d = start.clone();
+            let mut undo = Vec::new();
+            for _ in 0..4000 {
+                let key = STUDY_ABILITIES[pick(STUDY_ABILITIES.len())];
+                let nodes = d.placed().unwrap();
+                let target = &nodes[pick(nodes.len())];
+                let result = match pick(6) {
+                    0 => {
+                        if let Some(prev) = undo.pop() {
+                            d = prev;
+                        }
+                        continue;
+                    }
+                    1 => Ok(d.remove_branch(target.index)),
+                    2 | 3 => d.swap(key, &target.key),
+                    _ => {
+                        let open = d.open_and_blocked().0;
+                        if open.is_empty() {
+                            continue;
+                        }
+                        let slot = &open[pick(open.len())];
+                        d.move_branch(key, &slot.parent_key, slot.dir)
+                    }
+                };
+                if let Ok(after) = result
+                    && after != d
+                {
+                    let mut keys: Vec<_> = after
+                        .edges
+                        .iter()
+                        .map(|e| e.2.as_str())
+                        .chain(after.remaining(&STUDY_ABILITIES))
+                        .collect();
+                    keys.sort_unstable();
+                    let mut expected = STUDY_ABILITIES;
+                    expected.sort_unstable();
+                    assert_eq!(keys, expected);
+                    assert!(after.placed().is_ok());
+                    let editor = f.editor(&after).unwrap();
+                    assert!(after.matches_graph(editor.graph()));
+                    if keys.len() == after.edges.len() {
+                        editor.confirm().unwrap().validate().unwrap();
+                    }
+                    undo.push(std::mem::replace(&mut d, after));
+                }
+            }
+            while let Some(prev) = undo.pop() {
+                d = prev;
+            }
+            assert_eq!(d, start);
+        }
     }
 
     #[test]
@@ -956,13 +883,9 @@ mod tests {
     #[test]
     fn blocked_cell_and_duplicate_ability_messages_name_parts() {
         let d = Draft::parse_code("wound R0shield U1thorn").unwrap();
-        let dup = d
-            .try_place(1, Direction::Down, "thorn", &STUDY_ABILITIES)
-            .unwrap_err();
+        let dup = d.attach_single(1, Direction::Down, "thorn").unwrap_err();
         assert!(dup.contains("Thorns"));
-        let occupied = d
-            .try_place(1, Direction::Up, "heal", &STUDY_ABILITIES)
-            .unwrap_err();
+        let occupied = d.attach_single(1, Direction::Up, "heal").unwrap_err();
         assert!(occupied.contains("Thorns"));
     }
 }
