@@ -1474,3 +1474,45 @@ fn deploy_script_never_runs_background_db_reset() {
         String::from_utf8_lossy(&mixed.stderr)
     );
 }
+
+#[tokio::test]
+async fn constellation_edits_cannot_mutate_an_online_run() {
+    use arena_core::constellation::run::{Action, Edit};
+
+    let app = build_router(test_state("", "", PathBuf::new(), false));
+    let (_, cookie, _) = send_json(
+        &app,
+        "POST",
+        "/api/auth/guest",
+        None,
+        Some(json!({"username": "LocalCheck"})),
+    )
+    .await;
+    let cookie = cookie.as_deref().unwrap();
+    let (status, _, started) = send_json(
+        &app,
+        "POST",
+        "/api/run/start",
+        Some(cookie),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let run = &started["run"];
+    let (status, _, _) = send_json(
+        &app,
+        "POST",
+        "/api/run/action",
+        Some(cookie),
+        Some(json!({
+            "runId": run["id"],
+            "expectedRevision": run["revision"],
+            "action": Action::Shop(Edit::Buy(0)),
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _, current) = send_json(&app, "GET", "/api/run", Some(cookie), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(current["run"], *run);
+}

@@ -1,9 +1,9 @@
 //! Faithful 2024 unit frame geometry (`assets/ron/unit.rep.ron` at `aaa319acf`).
 //! Main circle at radius 1.0 (rarity color), PWR circle at (-0.9, -0.9) (#FBC02D),
 //! HP circle at (+0.9, -0.9) (#FF3D00), with digits centered inside each badge.
-use arena::{fusion::FusedUnit, tier_one::HeroPool};
+use arena_core::{fusion::FusedUnit, tier_one::HeroPool};
 use bevy::prelude::*;
-use bevy_egui::egui::{Align2, Color32, Painter, pos2};
+use bevy_egui::egui::{self, Align2, Color32, FontId, Painter, Pos2, Stroke, pos2};
 
 /// Exact 2024 `RARITY_COLORS` from `src/resources/rarity.rs` at `aaa319acf`.
 pub const RARITY_SRGB: [[u8; 3]; 4] = [
@@ -27,6 +27,48 @@ pub const TIER_SRGB: [[u8; 3]; 5] = [
 pub const TIER_ROMAN: [&str; 5] = ["I", "II", "III", "IV", "V"];
 
 /// Exact 2024 stat colors from `assets/ron/unit.rep.ron` at `aaa319acf`.
+pub const BG_ORB: Color32 = Color32::from_rgb(0x0C, 0x0A, 0x08);
+pub const ORB_PWR: Color32 = Color32::from_rgb(0xE6, 0xA5, 0x1A);
+pub const ORB_PWR_TEXT: Color32 = Color32::from_rgb(0xFF, 0xCA, 0x3C);
+pub const ORB_HP: Color32 = Color32::from_rgb(0xE2, 0x2C, 0x11);
+
+#[allow(clippy::too_many_arguments)]
+pub fn paint_orb(
+    painter: &egui::Painter,
+    center: Pos2,
+    radius: f32,
+    ring_col: Color32,
+    text: &str,
+    font: FontId,
+    text_col: Color32,
+    underline: bool,
+) {
+    let border_w = (radius * 0.17).max(1.3);
+    painter.circle_stroke(
+        center,
+        radius + border_w * 0.4,
+        Stroke::new(border_w * 2.2, with_alpha(ring_col, 0.24)),
+    );
+    painter.circle_filled(center, radius, BG_ORB);
+    painter.circle_stroke(
+        center,
+        radius - border_w * 0.6,
+        Stroke::new(border_w * 1.4, with_alpha(ring_col, 0.26)),
+    );
+    painter.circle_stroke(center, radius, Stroke::new(border_w, ring_col));
+    let galley = painter.layout_no_wrap(text.to_owned(), font, text_col);
+    let text_pos = center - galley.size() * 0.5;
+    painter.galley(text_pos, galley.clone(), text_col);
+    if underline {
+        let y = text_pos.y + galley.size().y - 0.5;
+        let hw = galley.size().x * 0.48;
+        painter.line_segment(
+            [pos2(center.x - hw, y), pos2(center.x + hw, y)],
+            Stroke::new(1.0, text_col),
+        );
+    }
+}
+
 pub const PWR_COLOR: Color32 = Color32::from_rgb(0xFB, 0xC0, 0x2D); // #FBC02D
 pub const HP_RING_COLOR: Color32 = Color32::from_rgb(0xFF, 0x3D, 0x00); // #FF3D00
 pub const HP_FULL_COLOR: Color32 = Color32::WHITE; // #FFFFFF when undamaged
@@ -123,6 +165,15 @@ pub fn with_alpha(color: Color32, alpha: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), a)
 }
 
+/// Sample a fused frame from left to right across its parent Houses.
+pub fn parent_gradient(colors: &[Color32], t: f32) -> Color32 {
+    debug_assert!(colors.len() >= 2);
+    let scaled = t * (colors.len() - 1) as f32;
+    let idx = (scaled.floor() as usize).min(colors.len() - 2);
+    let frac = scaled - idx as f32;
+    mix_color(colors[idx], colors[idx + 1], frac)
+}
+
 pub fn mix_color(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let lerp = |x: u8, y: u8| ((x as f32) + ((y as f32) - (x as f32)) * t).round() as u8;
@@ -146,19 +197,66 @@ pub fn paint_stats(
     }
     let [power_pos, health_pos] = pose.badge_centers();
     let font = badge_font(pose.radius);
-    let hp_color = hp_override.unwrap_or(if damaged { HP_RING_COLOR } else { HP_FULL_COLOR });
+    let hp_color = hp_override.unwrap_or(if damaged {
+        HP_RING_COLOR
+    } else {
+        HP_FULL_COLOR
+    });
     painter.text(
         pos2(power_pos.x, power_pos.y),
         Align2::CENTER_CENTER,
         pwr.to_string(),
-        crate::run_ui::font_bold(font * pwr_scale),
+        crate::ui_fonts::font_bold(font * pwr_scale),
         with_alpha(PWR_COLOR, alpha),
     );
     painter.text(
         pos2(health_pos.x, health_pos.y),
         Align2::CENTER_CENTER,
         hp.to_string(),
-        crate::run_ui::font_bold(font * hp_scale),
+        crate::ui_fonts::font_bold(font * hp_scale),
         with_alpha(hp_color, alpha),
+    );
+}
+
+/// Apply the battle's HP punch and survival pulse to the current badges.
+pub fn paint_battle_stats(
+    painter: &Painter,
+    pose: UnitPose,
+    sample: &arena_core::timeline::UnitSample,
+    badge_alpha: f32,
+) {
+    let stats = sample.state.stats();
+    let damaged = stats.health < sample.state.max_hp();
+    let base = if damaged {
+        HP_RING_COLOR
+    } else {
+        HP_FULL_COLOR
+    };
+    let punched = mix_color(
+        base,
+        Color32::from_rgb(255, 235, 224),
+        sample.hp_punch * 0.65,
+    );
+    let final_col = if sample.survive_pulse > 0.01 {
+        mix_color(
+            punched,
+            Color32::from_rgb(255, 220, 110),
+            sample.survive_pulse * 0.55,
+        )
+    } else {
+        punched
+    };
+    let hp_scale = 1.0 + 0.36 * sample.hp_punch + 0.16 * sample.survive_pulse;
+    let pwr_scale = 1.0 + 0.30 * sample.pwr_punch;
+    paint_stats(
+        painter,
+        pose,
+        stats.power as i32,
+        stats.health as i32,
+        damaged,
+        badge_alpha,
+        pwr_scale,
+        hp_scale,
+        Some(final_col),
     );
 }

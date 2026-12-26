@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arena of Ideas · Shield counter</title>
+<style>
+html,body{height:100%;margin:0;overflow:hidden;background:#090909;color:#ffe4a3}
+canvas{display:block;touch-action:none;outline:none}
+p{position:absolute;top:44%;width:100%;text-align:center;font:16px system-ui}
+</style>
+<body>
+<canvas id="arena" tabindex="0" aria-label="Arena of Ideas · Shield counter"></canvas>
+<p id="loading" role="status">Loading Arena…</p>
+<script type="module">
+  // ARENA AUDIO
+  // A checkpoint belongs to this tab's URL. Opening the original link always
+  // starts fresh, even in a sandbox without access to origin storage.
+  globalThis.arenaReviewScenario = () => 'REVIEW_START';
+  const ordinary = arenaReviewScenario().startsWith('run-');
+  const prefix = ordinary ? '#' + arenaReviewScenario() + '.arena.constellation.run.v1=' : '#arena-review-v2=';
+  const scene = arenaReviewScenario();
+  const title = {
+    crowd: 'Crowd', houses: 'House colours', scale: 'Scale',
+    rescue: 'Fusion · Rescue', links: 'Fusion · Shared cell', twins: 'Fusion · Two Hurt triggers',
+  }[scene] ?? (ordinary ? scene : scene.startsWith('record-') ? 'Battle · ' + scene.slice(7) : 'Shield counter');
+  document.title = 'Arena of Ideas · ' + title;
+  document.querySelector('#arena').setAttribute('aria-label', document.title);
+  globalThis.arenaReviewReducedMotion = () =>
+    Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  globalThis.arenaReviewLoad = () => {
+    try { return location.hash.startsWith(prefix) ? decodeURIComponent(location.hash.slice(prefix.length)) : ''; }
+    catch { return ordinary ? 'invalid' : ''; }
+  };
+  // Keep the entire gesture even when down, move and up arrive in one app frame.
+  const pointers = [];
+  let active;
+  const cancel = () => {
+    if (active != null) pointers.push(['cancel', 0, 0, false]);
+    active = null;
+  };
+  for (const phase of ['pointerdown', 'pointermove', 'pointerup']) {
+    window.addEventListener(phase, e => {
+      if (phase === 'pointerdown') {
+        if (active != null || !e.isPrimary || e.button !== 0) return cancel();
+        active = e.pointerId;
+      }
+      if (e.pointerId !== active) return;
+      // Captured pointers keep sending events outside the canvas.
+      if (e.clientX < 0 || e.clientY < 0 ||
+          e.clientX >= innerWidth || e.clientY >= innerHeight) return cancel();
+      pointers.push([phase.slice(7), e.clientX, e.clientY, e.pointerType === 'touch']);
+      if (phase === 'pointerup') active = null;
+    }, true);
+  }
+  window.addEventListener('pointercancel', cancel, true);
+  window.addEventListener('blur', cancel);
+  window.addEventListener('resize', cancel);
+  document.documentElement.addEventListener('pointerleave', cancel);
+  window.addEventListener('contextmenu', e => { cancel(); e.preventDefault(); });
+  globalThis.arenaReviewPointers = () => JSON.stringify(pointers.splice(0));
+  let previous = '';
+  globalThis.arenaReviewFrame = (frame, save) => {
+    globalThis.arenaReview = JSON.parse(frame);
+    arenaReviewCheckpoint(save);
+  };
+  globalThis.arenaReviewCheckpoint = (save) => {
+    if ((ordinary && !save) || save === previous) return;
+    previous = save;
+    const hash = prefix + encodeURIComponent(save);
+    try { history.replaceState(null, '', hash); }
+    catch { location.hash = hash; }
+  };
+  const loading = document.querySelector('#loading');
+  try {
+    const mod = await import('data:text/javascript;base64,BINDGEN_JS');
+    const bytes = Uint8Array.from(atob('GZIP_WASM'), c => c.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    await mod.default({module_or_path: await new Response(stream).arrayBuffer()});
+    loading.remove();
+    document.querySelector('#arena')?.focus();
+  } catch (error) {
+    loading.textContent = 'Arena needs WebGL2. Reload to try again.';
+    console.error(error);
+  }
+</script>
+</body>
+</html>

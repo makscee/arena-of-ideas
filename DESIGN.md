@@ -1462,7 +1462,7 @@ constellation that can still fire. Test this alongside the complete
 constellation so the player can recognize the same branch in both places.
 
 **Worked example.** Ally Hurt grants Shield 2 to the wounded ally. Shield
-has ↑ Thorns, ↓ Heal and → Expose ↑ Missile. Thorns fires on grant and
+has ↑ Thorns, ↓ Heal and → Expose ↑ Missile. Thorns fires at once and
 becomes a separate status under the ally. The Shield there still shows
 ↓ Heal and → Expose ↑ Missile. A hit for 1 leaves Shield 1 with both
 responses available again. The ally lost no HP to that hit, so Thorns
@@ -1471,3 +1471,251 @@ does not retaliate. The support unit keeps its complete build.
 **Open.** How much can fit under a unit, how to expand dense branches
 and how to distinguish several applications. The study sets no new
 limits on graph width or status count.
+
+### Editing the review constellation · 2026-12-26
+
+(Maks, via T3) In [the playable study](https://github.com/makscee/games/issues/179),
+start the tree with a solid white diamond and a caption explaining the
+trigger. Follow the thick white arrows to the first effects. Each circle
+names its ability and amount in its House colour, then the recipient in
+white. Later arrows name only the moment in the source ability’s colour.
+For example, Shield’s ↑ says “at once” and its ↓ and → both say “on block”.
+Expose 3 doubles the next three hits, spending one charge per hit.
+
+Hover or tap for details beside a piece. Keep the path from the trigger
+lit. Show unused directions on the trigger while more pieces can be placed.
+Otherwise the trigger replays the firing order. Finishing the tree plays
+it once. Effects on the same event light together.
+
+Lift a piece to see dashed destinations and recipients. A shared cell has
+a separate spot for each parent. A grey × marks a blocked direction and
+turns red during inspection or dragging. Skip the direction back to the
+parent. Hold the board still until release and move it only as needed.
+
+A drop on another ability swaps them. A gold ring marks each piece that
+would return to the shelf. An impossible swap explains why and leaves the
+tree intact. Releasing a drag within 28 px of the press returns the piece
+without an undo step. Measure from the finger or pointer before applying
+the touch lift. Beyond that radius a drop away from a destination shelves
+the whole branch. Both triggers keep a draft. Undo reverses one gesture
+or one trigger switch.
+
+For example, move Missile from the shelf onto Shield while Thorns and Heal
+are attached. Missile keeps Thorns above it, but has no downward output.
+Shield and Heal return to the shelf together. Let players try a legal placement
+even when the remaining abilities cannot fit. Show the problem on the shelf
+and keep Fuse unavailable until the build is complete.
+
+### Reading the review battle · 2026-12-26
+
+(Maks, via T3) In the [review fight](https://github.com/makscee/games/issues/179),
+keep the ordinary strike, effects and sound at game speed. Leave time to
+read each result between actions. Keep the whole constellation in place,
+grey until it fires. On inspection, show when each arrow fires and who
+receives the effect. Put damage and healing on the body of the unit hit.
+
+Use the same House colour for a hero and its own ability, including
+the trail, status and card. A fused unit keeps the host’s body colour
+and the parent gradient on its frame. Triggers are neutral white diamonds.
+Medics use teal to distinguish Heal from Missile. Witches use a lighter
+violet to distinguish their effects from the Warlocks’ Bone and Bomb.
+
+Both fronts deal damage when they strike. Show the result in the middle
+of each unit. A status gain uses its House colour, icon and amount. After a
+short hold it shrinks into the row below, where the remaining charges stay
+visible. Show simultaneous results side by side, with the HP change first.
+Light each ability when its trail leaves the caster and hold it steady
+through the landing.
+
+In the guided fight, Morbid and Redirector each lose 2 HP. Protector’s
+Ally Hurt lights white, then Shield pink and Thorns orange. On the second
+strike, Morbid’s Shield absorbs 2. A broken ring distinguishes the block
+from a gain. Heal and Expose light together, then Missile fires. The
+green +1 marks HP restored by the teal Heal ability. Redirector shows
+−6 at full size, with Expose ×2 on its rim, before dissolving.
+
+### Constellation combat · 2026-12-25
+
+[Maks’s status and movement decisions](https://github.com/makscee/games/issues/177#issuecomment-8070759158)
+and [hit order](https://github.com/makscee/games/issues/177#issuecomment-8070788123)
+apply to the isolated playtest. These settle the corresponding open study
+questions above.
+
+- **Strike first.** Both fronts earn their blow before either lands. Two
+  1/1 fighters trade, then deaths can trigger reactions. Neither gets After
+  Strike. A surviving striker can react even if Shield absorbed the blow.
+- **One wave, ordered hits.** Collect eligible reactions on the same board.
+  Allies answering one wound hit front to back. Resolve each hit in order
+  so a charge has one identifiable consumer. Combine healing and damage
+  before checking deaths. A survivor on 1/4 receiving Heal 3 and taking 2
+  in that wave ends on 2/4 on either side.
+- **Expose on first hit.** With Expose 1 and no Shield, Missile 1 ahead of
+  Missile 3 deals 2 + 3. Swap those allies and the same wave deals 6 + 1.
+- **Oldest Shield first.** Apply Shield 1 with Heal, then Shield 1 with
+  Missile. A hit for 1 triggers only Heal. A hit for 2 triggers both.
+  Shatter waits for the last point across all applications. Keep the
+  applications distinct even if the same unit granted both.
+- **One activation per trigger.** Silence stops both branches together.
+  Curse waits for the next successful trigger. An earlier Shield still
+  answers a block while its caster is silenced.
+- **Movement shares its cause.** When A falls and the gap closes, B and C
+  react together. B has no living previous occupant, C can target B.
+  A Swap by B cannot make either react again down this path. An independent
+  event can still move them and earn new reactions.
+
+**Hit and healing examples from Maks** ([games#177](https://github.com/makscee/games/issues/177#issuecomment-8071043414)).
+
+- Expose doubles **before** Shield. Hit 1 becomes 2. Shield 1 absorbs
+  one point, the bearer loses 1 HP and both applications are spent.
+- Only Heal earns Recovery. Heal from 2 HP to 3 earns it. Stealing the
+  same point through Feast leaves the thief on 3 without Recovery.
+- A lethal Missile earns Ally Hurt and Bloodletting for surviving
+  observers alongside the death reactions. The fallen unit cannot use
+  Hurt. A branch needing that unit alive can miss.
+- Hits of 1 then 2 kill a unit on 3 HP. Death → Missile goes to the second
+  attacker. Both hits still contribute to repeat protection on that death.
+
+**Worked example · seed 178** ([reaction loops](#reactions-and-pacing)).
+Virus answers Ally Hurt by putting a Treant in front of the wounded ally
+and applying Plague to the Treant. On the next turn that Plague still
+damages the Treant. The tick continues the application that Virus caused,
+so Virus cannot summon another Treant from its own tick. Another eligible
+observer can answer it. A different caster’s Plague on that same Treant
+keeps its own path. A new strike or fatigue can also earn Virus a response.
+
+**Who delivered the hit · seed 177** ([Maks’s sacrifice and Betray decisions](https://github.com/makscee/games/issues/177#issuecomment-8072663471)).
+A killer or attacker can be on either side. Keep the ability’s source and
+the unit that actually hit the target separate.
+
+- Spore dies and leaves a Treant. Pit sacrifices it with Bone Cannon.
+  Pit is the killer, so its ally Caster fires a Missile at Pit for 2 and
+  the opposing Guardian grants Pit Shield 2.
+- Deceptor forces Physician to hit its own ally Passer. Deceptor owns
+  Betray. Physician delivered the blow, so the surviving Passer fires
+  its Missile at Physician.
+
+**Three Thorns hits on a Treant** ([Maks’s HP-loss decision](https://github.com/makscee/games/issues/177#issuecomment-8072716021)).
+A Treant with 1 HP left takes three ordered hits of 1 in a single wave.
+All three land and fire contact effects. Only the first removes HP and
+earns a wound. If Heal restores 1 in that wave, the first two hits remove
+HP and the second kills. Apply this to Treant, Ally Hurt, Bloodletting,
+Thorns, Plague and Curse. For example, on turn 4 of seed 203 the first
+Thorns hit kills the Treant. Its two remaining hits cannot give Planter
+two more Thorns through the Treant’s wound branch.
+
+**Feast after strikes** ([Maks’s ruling](https://github.com/makscee/games/issues/177#issuecomment-8073355158)).
+Resolve both strikes first. A surviving striker takes only HP still on
+the marked prey. Spend eligible marks in application order. Only HP taken
+increases the striker’s HP and maximum HP. A spent mark that takes nothing
+causes no wound, gain or continuation. Feast never triggers Recovery.
+
+- Seed 191, turn 6. Bat kills Hypnotist and survives at 1 HP. All three
+  Feast 2 marks take zero. Bat stays at 1 HP and the strike earns the kill.
+- With 3 HP left on the prey, those marks take 2, 1 and 0. Only the first
+  two fire their branches.
+- In a mutual exchange the fronts have 3 and 2 HP after striking. The
+  first takes 2 then 0 with two Feast 3 marks. The second takes 1 with
+  Feast 1. Neither can steal a gain from this wave. They finish at 4 and 1.
+
+**A returned Treant · seed 182** ([reaction loops](#reactions-and-pacing)).
+Sexton has Ally Death ↓ Treant ↓ Revive. On turn 5 a strike kills a
+Treant and its Bomb kills a different ally. Sexton can answer both deaths.
+The first Treant returns once, then Balista kills it again in the same
+resolution. This second death depends on Sexton’s rescue, so it cannot
+earn Sexton another summon. Other eligible observers can still respond.
+A later strike or fatigue starts a fresh path.
+
+**Fatigue on arrivals** ([Maks’s ruling](https://github.com/makscee/games/issues/177#issuecomment-8074699335)).
+For the constellation playtest, the first fatigue hit of the turn starts
+a fresh path. Let reactions and movement settle. Each surviving summon or
+revived unit that arrived during that resolution now takes the same fatigue
+damage once, together. Repeat for further arrivals. Ordinary survivors have
+already taken their hit. A return starts a new life even on the same unit.
+Each follow-up hit continues the path of its summon or return and has no
+attacker. An independent observer can respond. The same summoner cannot
+repeat on that path. This includes delayed summons. On seed 178,
+Protector’s earlier Shield absorbs fatigue and creates a Treant. The
+Treant’s fatigue hit cannot trigger that Protector’s Ally Hurt again.
+Another observer can answer it. A later strike starts fresh.
+
+On seed 177, Guardian with Planter kills Deceptor and keeps replacing
+fallen enemy Treants. On turn 21 fatigue kills a 1 HP tree. Guardian
+gains Shield 4 and replaces it. The replacement takes 1 from fatigue
+and dies on Guardian’s path. Guardian wins on turn 21. Previously each
+replacement escaped fatigue for the turn and the battle drew on turn 27.
+With Victim’s Revive 3, the returned tree also takes 1, leaving 2 HP.
+That fight ends on turn 22.
+
+**Overlapping Heals** ([Maks’s ruling](https://github.com/makscee/games/issues/177#issuecomment-8074711513)).
+Heals share the HP missing on each target at wave start, in queue order.
+A hit in the same wave cannot increase that amount. Each Heal that restores
+HP earns Recovery, including a partial Heal. Apply the combined healing
+and damage before checking survival.
+
+A Treant on 1/2 gets two Heal 1s and a hit for 1. Only the first Heal
+restores HP and earns Recovery. The Treant ends on 1/2 whichever comes
+first, the hit or the Heals. At 2/2 neither Heal works and it ends on 1/2.
+At 1/4, Heal 1 then Heal 3 restore 1 and 2. Both earn Recovery. This keeps
+Gardener’s Thorns and Nurse from earning two grants on seed 9000 for the
+same missing point.
+
+**Opposing reactions at equal rank** ([Maks’s ruling](https://github.com/makscee/games/issues/177#issuecomment-8075008648)).
+Keep the front-to-back order within each side. Both reactions at the same
+rank fire. Use the battle seed to order the opposing sources for that wave
+and rank. This draw leaves random targeting alone. Compare the starting
+lineups by their stats and ordered ability graphs so assigning new IDs to
+the away team cannot give it priority.
+
+Passer’s Hurt Missile and Ritualist’s After Strike sacrifice can both
+claim Ritualist’s last HP. If the Missile gets there first, Caster targets
+Passer. If the sacrifice gets there first, Caster’s target is already dead.
+Both orders are possible across seeds. The same seed preserves the outcome
+when the teams switch seats. This also applies when Planter summons while
+Trickster swaps.
+
+Exact copies have no distinguishing lineup after a recording reassigns
+IDs. They still use the seeded tie-break. In a Spore, Pit, Physician,
+Caster and Passer mirror, the two Pits can each sacrifice a Treant and
+hit the other one. The first Pit can earn both kills. Either side can
+win across seeds. With fixed fighter identities, swapping seats moves
+the winner with its team. Reloading a recording repeats the same result.
+
+**Feast paths · seed 9358** ([reaction rule](https://github.com/makscee/games/issues/142),
+[example](https://github.com/makscee/games/issues/181#issuecomment-8075133185)).
+Gnat grants Feast after Plague wounds Virus. The next strike spends that
+mark. A positive theft is a wound, but still follows the mark’s original
+path. It cannot grant the same Gnat another activation on that path.
+Other observers can respond. Keep separate paths for separate marks and
+keep the strike independent. The replay identifies both the strike and
+the mark. With Virus, Nurse and Gnat on both sides, the two lines now
+draw on turn 27.
+
+### Accepted constellation playtest roster · 2026-12-26
+
+(Maks, via T3) Adopt the 32 heroes and all flagged adaptations from
+[`ae6894f8b`](https://github.com/makscee/arena-of-ideas/commit/ae6894f8b639162835612d62e8a369f2ee4ffad3)
+for the isolated `mission-177` playtest ([games#186](https://github.com/makscee/games/issues/186)).
+See the [tier sheet and comparisons](game/fixtures/constellation/ROSTER.md).
+Keep the original names and portrait keys. The earlier 40-hero approval
+applies only to Ability Chains.
+
+| Tier | First floor | Heroes |
+|---|---|---|
+| 1 | 1 | Passer, Spore, Deceptor, Digger, Victim, Rose, Trickster, Bat, Cursed, Physician |
+| 2 | 3 | Caster, Guardian, Planter, Ritualist, Syren, Injector, Morbid, Gnat |
+| 3 | 5 | Protector, Nurse, Henchman, Pit, Vixen, Hypnotist, Balista, Gardener |
+| 4 | 7 | Redirector, Sexton, Wizard, Detective, Virus, Mesmerist |
+
+Ten starters give early copies a chance before Shield enters the shop.
+Guardian needs a kill. Repeat protection arrives with counters on floor 5.
+Keep Sexton’s rescues, Redirector’s swaps and Wizard’s reserve fire until
+floor 7. At seed 177, Rose takes the wound and Passer behind her stays
+quiet. Wizard can respond from the same spot. With Digger’s Expose 3,
+Missile 1 hits Physician for 2.
+
+Keep Bone Cannon at **2 damage per shard**, **4 at triple** for Ritualist
+and Pit. In 128 fights against unfused teams, lowering just the triple
+on Protector from 4 to 3 cut Ritualist’s turn-one wins from 63 to 22.
+Against Physician ×3 on Digger it won only 28 at 4 and 20 at 3. That
+comparison left both single-copy heroes unchanged. Keep their tested
+strength and compare equal-cost opposition during playtesting.

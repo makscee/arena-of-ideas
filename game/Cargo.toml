@@ -21,3 +21,11 @@ rodio = { version = "0.20", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
+
+[features]
+arena-review = []
+
+[[bin]]
+name = "arena-review"
+path = "src/constellation/main.rs"
+required-features = ["arena-review"]

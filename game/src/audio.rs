@@ -5,6 +5,7 @@
 //! voice choking, and strict gating behind user input. Background music streams
 //! shuffled tracks from `game/assets/music/game theme 1..9.ogg`.
 
+use arena_core::timeline::TimelineCue;
 use bevy::prelude::Resource;
 use std::f32::consts::TAU;
 use std::io::Cursor;
@@ -647,7 +648,6 @@ impl AudioEngine {
         self.unlocked
     }
 
-    #[cfg(test)]
     pub fn cues_played(&self) -> usize {
         self.cues_played
     }
@@ -1057,6 +1057,24 @@ pub fn synthesize_support(cue: Cue, weight: f32, sample_rate: u32) -> StereoClip
         sample_rate,
         left: mono.clone(),
         right: mono,
+    }
+}
+
+pub fn map_cue(cue: TimelineCue) -> Cue {
+    match cue {
+        TimelineCue::Windup => Cue::Windup,
+        TimelineCue::Impact { survived } => Cue::Impact { survived },
+        TimelineCue::Absorb => Cue::Absorb,
+        TimelineCue::RemoteAttack => Cue::RemoteAttack,
+        TimelineCue::FaceHit => Cue::FaceHit,
+        TimelineCue::Pain => Cue::Pain,
+        TimelineCue::Buff => Cue::Buff,
+        TimelineCue::StatusAdd => Cue::Status,
+        TimelineCue::StatusRemove => Cue::StatusRemove,
+        TimelineCue::Merge => Cue::Merge,
+        TimelineCue::Death { double } => Cue::Death { double },
+        TimelineCue::Survive => Cue::Survive,
+        TimelineCue::StepUp => Cue::StepUp,
     }
 }
 

@@ -81,3 +81,26 @@ Each run produces:
 Under the hood, `scripts/battle_filmstrip.mjs` drives the WebGL2 build through
 `window.arenaInspect` (`loadPreset`, `seekTime`, `setTuning`, `setConfig`, `setHud`,
 `state`) — no fragile pixel-coordinate clicking.
+
+## Constellation recordings
+
+The opt-in review build uses isolated pages and the same sampler as
+`battle_inspect`. See [the scenario list](game/fixtures/constellation/README.md#run-records)
+for controls and seeds. With Playwright, Chromium and Pillow installed, run
+
+```sh
+cargo run --locked -p arena --bin battle_inspect -- --check
+cargo run --locked -p arena --bin battle_inspect -- constellation:sources
+./scripts/arena-review battle --case record-sources --all-cases --no-open
+node game/tests/constellation_battle.cjs .scratch/records
+for size in 320x568 375x667 390x720 960x600; do
+  node scripts/battle_filmstrip.mjs --preset constellation --viewport "$size" --out ".scratch/records/$size"
+done
+./scripts/arena-review walk
+```
+
+The filmstrip follows the guided Shield fight, seeks back from death to
+Block and samples a summon, three independent applications and the first
+four-actor wave. Each new scenario starts its own clock. Each output
+directory contains a contact sheet, individual images and a JSON manifest.
+Set `BATTLE_WIDTH` to 320, 375, 390, 568, 720 or 960 to run one input case.

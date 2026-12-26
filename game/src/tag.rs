@@ -1,7 +1,7 @@
 //! Faithful 2025 `TagWidget` two-tone stat & status pills (`a57f4ea45:client/src/ui/widgets/tag.rs`),
 //! plus canonical 2-letter codes, colors, and definitions for all 14 battle statuses.
-use crate::{run_ui, unit_visual::with_alpha};
-use arena::{
+use crate::{ui_fonts as run_ui, unit_visual::with_alpha};
+use arena_core::{
     director::{
         COLOR_BLESSING, COLOR_DECAY, COLOR_DOOM, COLOR_EXPOSE, COLOR_FEAST, COLOR_GROWTH,
         COLOR_PETRIFY, COLOR_PLAGUE, COLOR_REBIRTH, COLOR_SHIELD, COLOR_SIPHON, COLOR_SIPHONED_OUT,

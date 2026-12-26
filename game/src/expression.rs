@@ -52,7 +52,7 @@ pub fn tokens(s: &str) -> Vec<Token> {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum Expr {
+pub enum Expr {
     Focus(usize, Box<Expr>),
     Number(usize),
     Constant(f32),
@@ -128,7 +128,7 @@ impl Parser<'_> {
     }
 }
 
-pub(crate) fn parse(s: &str, values: &mut Vec<f32>) -> Result<Expr> {
+pub fn parse(s: &str, values: &mut Vec<f32>) -> Result<Expr> {
     let words = tokens(s);
     if words.len() > 350 {
         return Err("Expression too long".into());
@@ -736,7 +736,7 @@ pub fn compile(forms: &[String; 2], library: &str) -> Result<Program> {
     finish(emitter, trees, values)
 }
 
-pub(crate) fn render(trees: [Expr; 2], values: Vec<f32>) -> Result<Program> {
+pub fn render(trees: [Expr; 2], values: Vec<f32>) -> Result<Program> {
     finish(Emitter::default(), trees, values)
 }
 
@@ -750,7 +750,7 @@ fn finish(mut emitter: Emitter, trees: [Expr; 2], values: Vec<f32>) -> Result<Pr
     })
 }
 
-pub(crate) fn fixed_form(name: &str, tree: Expr) -> Result<String> {
+pub fn fixed_form(name: &str, tree: Expr) -> Result<String> {
     let mut emitter = Emitter::default();
     emitter.form(name, tree)?;
     Ok(emitter.code)
