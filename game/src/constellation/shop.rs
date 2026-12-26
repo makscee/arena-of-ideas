@@ -65,6 +65,7 @@ pub fn header(ui: &mut Ui, s: &mut Session, p: &mut Probe, body: Rect, screen: S
                 "tune" => s.tune = true,
                 "credits" => s.credits_open = true,
                 _ => {
+                    s.shop_inspect = None;
                     s.run = crate::model::Run::fresh(&s.f);
                     s.undo.clear();
                     s.clear_fusion_ephemeral();
@@ -193,7 +194,57 @@ pub fn portrait(
     p.pop_panel();
     response.is_some_and(|resp| resp.clicked())
 }
+fn inspect_target(
+    ui: &mut Ui,
+    s: &mut Session,
+    p: &mut Probe,
+    area: Rect,
+    id: SourceId,
+    kind: &str,
+) {
+    let resp = theme::hit(
+        ui,
+        p,
+        &format!("shop-{kind}-{}", id.0),
+        area,
+        Sense::click(),
+    );
+    theme::focus_ring(ui, area, t::corner(), &resp);
+    if resp.clicked() {
+        s.shop_inspect = Some(id);
+        s.inspection = Default::default();
+    }
+}
+
 pub fn show(ui: &mut Ui, s: &mut Session, p: &mut Probe, area: Rect) {
+    if let Some(id) = s.shop_inspect {
+        let unit = info(id).entry();
+        let graph = if id == BATTLE_UNITS[0].source_id {
+            s.f.graph(id).clone()
+        } else if s.run.screen == Screen::Shop && id == BATTLE_UNITS[1].source_id {
+            s.f.support()
+        } else {
+            s.run.graph(&s.f)
+        };
+        let card = crate::card::Card {
+            title: unit.hero,
+            ink: theme::key_ink(unit.ability),
+            stats: Some((unit.power, unit.health)),
+            subtitle: unit.house(),
+            graph: Some(crate::graph::GraphSpec::full(&graph)),
+            statuses: &[],
+            current: None,
+            ended: None,
+            wide: area.width() > t::editor_wide(),
+        };
+        if matches!(
+            card.paint(ui, p, &mut s.assets, &mut s.inspection, area),
+            crate::card::Action::Close
+        ) {
+            s.shop_inspect = None;
+        }
+        return;
+    }
     let ready = s.run.screen == Screen::Ready;
     let next = s.run.screen == Screen::Next;
     let built = ready || next;
@@ -218,10 +269,10 @@ pub fn show(ui: &mut Ui, s: &mut Session, p: &mut Probe, area: Rect) {
     } else {
         let from = s.f.amount_for_key("shot", s.run.bought, s.run.fourth_copy);
         if !next && s.run.bought || next && s.run.fourth_copy {
-            format!("Missile {from} · stacked")
+            format!("Passer · Missile {from} · stacked")
         } else {
             format!(
-                "Missile {from} → {}   ·   {} gold",
+                "Passer · Missile {from} → {} · {} gold",
                 from + 1,
                 s.f.offer.cost
             )
@@ -259,9 +310,11 @@ pub fn show(ui: &mut Ui, s: &mut Session, p: &mut Probe, area: Rect) {
                 vec2(span, row),
             );
             portrait(ui, s, p, r, unit, None);
+            inspect_target(ui, s, p, r, unit.source_id, "unit");
         }
         let well = Rect::from_min_max(body.min + vec2(0., row + pad), body.max);
         fusion::display(ui, s, p, well, &s.run.graph(&s.f));
+        inspect_target(ui, s, p, well, hero.source_id, "graph");
     } else {
         for (i, (unit, g)) in [
             (BATTLE_UNITS[1], s.f.support()),
@@ -299,6 +352,7 @@ pub fn show(ui: &mut Ui, s: &mut Session, p: &mut Probe, area: Rect) {
                 Rect::from_min_max(pos2(portrait_r.right() + pad, r.top()), r.max)
             };
             fusion::display(ui, s, p, area, &g);
+            inspect_target(ui, s, p, r, unit.source_id, "unit");
         }
     }
     let (id, label, secondary) = match s.run.screen {

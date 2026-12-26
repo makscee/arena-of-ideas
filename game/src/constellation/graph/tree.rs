@@ -587,7 +587,7 @@ pub fn paint(
         if is_trigger_key(k) {
             let lines = match k.as_str() {
                 "wound" => ["WHEN", "another ally", "loses HP"],
-                "hurt" => ["WHEN", "this unit", "loses HP"],
+                "hurt" => ["WHEN", "this unit loses", "HP and survives"],
                 "shatter" => ["WHEN", "ally Shield", "breaks"],
                 "recovery" => ["WHEN", "Heal restores", "ally HP"],
                 "death" => ["WHEN", "this unit", "dies"],
@@ -596,7 +596,7 @@ pub fn paint(
                 "join" => ["WHEN", "another ally", "is summoned"],
                 "blood" => ["WHEN", "enemy wounded", "outside strike"],
                 "falls" => ["WHEN", "another ally", "dies"],
-                "strike" => ["AFTER", "this unit", "strikes"],
+                "strike" => ["AFTER", "surviving", "a strike"],
                 "move" => ["WHEN", "this unit", "changes slots"],
                 _ => ["WHEN", rules::display_name(k), ""],
             };
