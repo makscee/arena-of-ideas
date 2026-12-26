@@ -164,7 +164,11 @@ async function exercise(browser, width, height) {
     await checkBoard('Heal 1','Revive 3','WHEN');
     await shot('second');
     await press('read-build');
-    assert.ok((await state()).text_rects.some(([line])=>line.includes('rescuer')));
+    // The graph also says "rescuer". Check the explanation through its final line.
+    const rules = (await check()).text_rects.map(([line])=>line).join(' ');
+    for (const line of ['Heal 1 to killer','Revive on return ← Treant 3 to rescuer','Death: When this unit dies.']) {
+      assert.ok(rules.includes(line),width+' missing rule '+line);
+    }
     await shot('rules');
     await press('close-read');
     const second = await confirm();
