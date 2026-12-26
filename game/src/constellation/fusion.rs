@@ -104,12 +104,7 @@ impl Board {
         for (i, key) in shelf.iter().enumerate() {
             targets.push((Target::Item(key.to_string()), page.shelf_cell(i)));
         }
-        let mut tray = page.shelf;
-        if !shelf.is_empty() {
-            let last = page.shelf_cell(shelf.len() - 1);
-            tray.min = last.right_top();
-        }
-        if tray.width() >= t::touch_size() {
+        if let Some(tray) = page.return_area(shelf.len()) {
             targets.push((Target::Shelf, tray));
         }
         Self {
@@ -513,6 +508,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn return_area_follows_a_full_or_partly_filled_shelf_row() {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(320., 568.));
+        for (total, occupied) in [(6, 5), (7, 6), (11, 10)] {
+            let page = Page::with_shelf(screen, total);
+            let area = page.return_area(occupied).unwrap();
+            assert!(area.contains(page.shelf_cell(occupied).center()));
+            assert!(page.shelf.contains_rect(area));
+            for i in 0..occupied {
+                assert!(!area.intersect(page.shelf_cell(i)).is_positive());
+            }
+        }
+        assert!(Page::new(screen).return_area(5).is_none());
     }
 
     #[test]

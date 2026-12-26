@@ -52,6 +52,17 @@ impl Page {
             Vec2::splat(t::touch_size().max(t::tree_shelf_radius()[self.size] * 2.)),
         )
     }
+    pub fn return_area(&self, occupied: usize) -> Option<Rect> {
+        let mut tray = self.shelf;
+        if occupied > 0 {
+            if occupied.is_multiple_of(self.columns) {
+                tray.min.y = self.shelf_cell(occupied).top();
+            } else {
+                tray.min = self.shelf_cell(occupied - 1).right_top();
+            }
+        }
+        (tray.size().min_elem() >= t::touch_size()).then_some(tray)
+    }
     pub fn starter(&self, ui: &mut Ui, p: &mut Probe, s: &mut Workspace, index: usize) -> bool {
         let (owner, entry) = s.parents[index];
         let key = entry.trigger;
