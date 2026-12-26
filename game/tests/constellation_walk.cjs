@@ -1952,6 +1952,15 @@ async function main() {
       { device: 'se', size: { width: 375, height: 667 }, phone: true, fullSuite: false },
       { device: 'tiny', size: { width: 320, height: 568 }, phone: true, fullSuite: false },
     ];
+    // On shared workers a GPU stall between mouse-down and mouse-up can
+    // turn the first click into a long press. Run each case once in isolation.
+    if (process.env.ARENA_WALK_SERIAL === '1') {
+      for (const vp of viewports) await walk(origin, vp);
+      await runKeyboardFusion(origin);
+      await runWideBattle(origin);
+      await runPauseWaveProof(origin);
+      return;
+    }
     // Keep mouse presses out of the initial WebGL startup burst. Start
     // each mouse case as a shorter case finishes, even if that case fails.
     const keyboard = runKeyboardFusion(origin);

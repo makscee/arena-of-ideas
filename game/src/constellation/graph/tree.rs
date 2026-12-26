@@ -688,7 +688,12 @@ pub fn paint(
             && coords.values().any(|a| *a == v + Vec2::X);
         let up = !above && (below || stagger || n.parent.is_some_and(|(_, d)| d == Direction::Up));
         let side = above && below;
-        let dy = vec2(0., r + t::tree_ring() + sz.y / 2.) * if up { -1. } else { 1. };
+        let ring_gap = if view.focus == Some(k) {
+            t::thin() * 2.
+        } else {
+            0.
+        };
+        let dy = vec2(0., r + t::tree_ring() + ring_gap + sz.y / 2.) * if up { -1. } else { 1. };
         let dx = vec2(sz.x / 2. + t::tree_gap(), 0.);
         let preferred = if side { at + dy - dx } else { at + dy };
         // Stay on the node axis. Only stacked nodes need a right-aligned

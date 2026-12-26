@@ -111,6 +111,9 @@ node game/tests/constellation_fusion.cjs "${CARGO_TARGET_DIR:-target}/arena-revi
 ./scripts/arena-review walk
 ```
 
+On a busy shared GPU, use `ARENA_WALK_SERIAL=1 ./scripts/arena-review walk`
+to run the same eight cases one at a time.
+
 ## Replay the two fights
 
 Both fights use seed 177, with lineups listed front to back. The finished

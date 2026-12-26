@@ -153,32 +153,13 @@ fn unreachable_revive_and_repairable_dead_end_are_different() {
 
 #[test]
 fn shelf_detail_clears_the_rescuer_and_its_label() {
-    use bevy_egui::egui::{CentralPanel, Context, Frame, RawInput};
     let mut r = Review::new("rescue", &Fixture::load()).unwrap();
     r.workspace.fusion.switch();
     place(&mut r.workspace, "heal", "death", Right);
     finish(&mut r);
     r.next_pair();
     r.workspace.picked = Some("summon".into());
-    let ctx = Context::default();
-    let mut assets = theme::AssetCache::default();
-    for (width, height) in [(320., 568.), (375., 667.), (390., 720.), (960., 600.)] {
-        let screen = Rect::from_min_size(Pos2::ZERO, vec2(width, height));
-        let input = RawInput {
-            screen_rect: Some(screen),
-            ..Default::default()
-        };
-        let _ = ctx.run(input.clone(), theme::ensure_fonts);
-        let mut p = Probe::default();
-        let _ = ctx.run(input, |ctx| {
-            theme::ensure_fonts(ctx);
-            CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
-                p = Probe::default();
-                p.push_panel(screen);
-                r.workspace
-                    .show(ui, &mut p, &mut assets, screen, vec![], true);
-            });
-        });
+    for_each_viewport(&mut r, |width, p| {
         assert!(
             p.text_rects.iter().any(|r| r.0 == "Revive 3"),
             "{width} {:?}",
@@ -200,6 +181,57 @@ fn shelf_detail_clears_the_rescuer_and_its_label() {
             !panel.intersects(Rect::from_min_max(pos2(a, b), pos2(c, d))),
             "{width} {panel:?}"
         );
+    });
+}
+
+#[test]
+fn inspecting_blocked_expose_keeps_its_name_and_heal_clear() {
+    let mut r = Review::new("links", &Fixture::load()).unwrap();
+    r.workspace.fusion.switch();
+    place(&mut r.workspace, "expose", "shield", Right);
+    place(&mut r.workspace, "shot", "thorn", Right);
+    r.workspace.picked = Some("expose".into());
+    for_each_viewport(&mut r, |width, p| {
+        let (_, _, _, _, _, x, y, right, bottom) = *p
+            .text_rects
+            .iter()
+            .find(|r| r.0.starts_with("Doubles"))
+            .unwrap();
+        let panel = Rect::from_min_max(pos2(x, y), pos2(right, bottom));
+        for label in ["Expose 3", "Heal 1"] {
+            let Some(&(_, a, b, c, d, ..)) = p.text_rects.iter().find(|r| r.0 == label) else {
+                panic!("{width}: missing {label}")
+            };
+            assert!(
+                !panel.intersects(Rect::from_min_max(pos2(a, b), pos2(c, d))),
+                "{width} {label} {panel:?} {a} {b} {c} {d}"
+            );
+        }
+    });
+}
+
+fn for_each_viewport(r: &mut Review, check: impl Fn(f32, &Probe)) {
+    use bevy_egui::egui::{CentralPanel, Context, Frame, RawInput};
+    let ctx = Context::default();
+    let mut assets = theme::AssetCache::default();
+    for (width, height) in [(320., 568.), (375., 667.), (390., 720.), (960., 600.)] {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(width, height));
+        let input = RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        let _ = ctx.run(input.clone(), theme::ensure_fonts);
+        let mut p = Probe::default();
+        let _ = ctx.run(input, |ctx| {
+            theme::ensure_fonts(ctx);
+            CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                p = Probe::default();
+                p.push_panel(screen);
+                r.workspace
+                    .show(ui, &mut p, &mut assets, screen, vec![], true);
+            });
+        });
+        check(width, &p);
     }
 }
 

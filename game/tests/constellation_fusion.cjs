@@ -182,7 +182,9 @@ async function exercise(browser, width, height) {
       if (beats===8) {
         await press('node-expose');
         await shot('expose-blocked');
-        assert.ok(!(await state()).controls.some(([key])=>key==='slot-expose-D'));
+        const blocked = await check();
+        assert.ok(!blocked.controls.some(([key])=>key==='slot-expose-D'));
+        assert.ok(blocked.text_rects.some(([line])=>line==='Expose 3'));
       }
       assert.deepEqual((await confirm()).beats,[beats]);
       await shot('result-'+beats);

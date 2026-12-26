@@ -833,7 +833,14 @@ fn callout(
                     continue;
                 }
                 // Keep the preview anchored even if that means covering a dimmed branch.
-                let distance_penalty = if gap > radius + 60. { 3000. } else { 0. };
+                let distance_penalty = if gap <= radius + 60. {
+                    0.
+                } else if page.size == 0 {
+                    // A long stem can reach the empty shelf on a short phone.
+                    400.
+                } else {
+                    3000.
+                };
                 let mut cost =
                     distance_penalty + gap + at.distance(center) * 0.07 + wrapped.len() as f32 * 2.;
                 if is_trigger(k) {
