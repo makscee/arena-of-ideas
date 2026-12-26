@@ -359,17 +359,39 @@ impl Board {
             }
             if !note.is_empty() {
                 let font = theme::font_bold(t::tree_when()[1]);
-                let (at, align) = if page.size > 0 {
-                    (shelf.min + vec2(64., 16.), Align2::LEFT_CENTER)
-                } else if self.shelf.len() + falling.len() <= 2 {
-                    (shelf.right_top() + vec2(-10., 30.), Align2::RIGHT_CENTER)
+                let area = page.board.shrink(t::tree_cross());
+                let x = if self.shelf.is_empty() { 10. } else { 64. };
+                let dim = ui
+                    .painter()
+                    .layout(note.clone(), font.clone(), t::gold(), area.width())
+                    .size();
+                let bounds = if page.size > 0 && dim.x <= shelf.width() - x - 8. && dim.y <= 24. {
+                    theme::paint_text(
+                        ui,
+                        p,
+                        shelf.min + vec2(x, 16.),
+                        Align2::LEFT_CENTER,
+                        note,
+                        font,
+                        t::gold(),
+                    )
+                } else if page.size == 0
+                    && self.shelf.len() + falling.len() <= 2
+                    && dim.x <= shelf.width() - 150.
+                    && dim.y <= 24.
+                {
+                    theme::paint_text(
+                        ui,
+                        p,
+                        shelf.right_top() + vec2(-10., 30.),
+                        Align2::RIGHT_CENTER,
+                        note,
+                        font,
+                        t::gold(),
+                    )
                 } else {
-                    // A third shelf item occupies the tiny layout's message area.
-                    let dim = ui
-                        .painter()
-                        .layout_no_wrap(note.clone(), font.clone(), t::gold())
-                        .size();
-                    let area = page.board.shrink(t::tree_cross());
+                    // Keep a crowded tray clear. Long lists of displaced children
+                    // can use more than one line in the free space on the board.
                     let row = scene.place(
                         area,
                         dim,
@@ -379,9 +401,8 @@ impl Board {
                             area.left_bottom(),
                         ],
                     );
-                    (row.center(), Align2::CENTER_CENTER)
+                    theme::paint_wrapped(ui, p, row.min, area.width(), note, font, t::gold())
                 };
-                let bounds = theme::paint_text(ui, p, at, align, note, font, t::gold());
                 scene.moments.push(("shelf".into(), bounds));
             }
         }
@@ -752,6 +773,7 @@ fn callout(
         .map(|(key, r)| {
             (
                 keep.is_empty()
+                    || key == "shelf"
                     || is_trigger(key)
                     || keep.iter().any(|a| a == key)
                     || r.top() >= page.shelf.top(),

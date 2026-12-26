@@ -198,7 +198,7 @@ fn inspecting_blocked_expose_keeps_its_name_and_heal_clear() {
             .find(|r| r.0.starts_with("Doubles"))
             .unwrap();
         let panel = Rect::from_min_max(pos2(x, y), pos2(right, bottom));
-        for label in ["Expose 3", "Heal 1"] {
+        for label in ["Expose 3", "Heal 1", "Thorns 3", "Missile 3"] {
             let Some(&(_, a, b, c, d, ..)) = p.text_rects.iter().find(|r| r.0 == label) else {
                 panic!("{width}: missing {label}")
             };

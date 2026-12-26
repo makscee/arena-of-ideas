@@ -754,7 +754,9 @@ pub fn paint(
             best.1
         };
         if carry
-            && (scene.obstacles().any(|(_, b)| rect.intersects(b))
+            && (scene
+                .obstacles()
+                .any(|(_, b)| rect.intersect(b).is_positive())
                 || rect.center().distance(at) > r + sz.length())
         {
             continue;

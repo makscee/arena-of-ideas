@@ -184,7 +184,9 @@ async function exercise(browser, width, height) {
         await shot('expose-blocked');
         const blocked = await check();
         assert.ok(!blocked.controls.some(([key])=>key==='slot-expose-D'));
-        assert.ok(blocked.text_rects.some(([line])=>line==='Expose 3'));
+        for (const name of ['Expose 3','Thorns 3','Missile 3','Heal 1']) {
+          assert.ok(blocked.text_rects.some(([line])=>line===name),width+' missing '+name);
+        }
       }
       assert.deepEqual((await confirm()).beats,[beats]);
       await shot('result-'+beats);
