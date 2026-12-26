@@ -252,19 +252,16 @@ fn condition(key: &str, dir: Direction) -> &'static str {
 fn check_lines(g: &Graph, groups: &[Vec<usize>], lines: &[ReadLine]) {
     use Direction::*;
     let mut rows = lines.iter().skip(1);
-    let mut depths = vec![0; g.nodes.len()];
     let mut targets = vec!["self"; g.nodes.len()];
     for group in groups.iter().skip(1) {
         let parent = |i: usize| {
             let (id, dir) = g.nodes[i].parent.unwrap();
             (g.nodes.iter().position(|n| n.id == id).unwrap(), dir)
         };
-        let mut depth = group.iter().map(|&i| depths[parent(i).0]).min().unwrap();
         if group.len() > 1 {
             let heading = rows.next().unwrap();
             assert!(heading.text.contains("together"));
-            assert_eq!(heading.depth, depth, "{g:?} {lines:?}");
-            depth += 1;
+            assert_eq!(heading.depth, 0, "{g:?} {lines:?}");
         }
         for &i in group {
             let (p, dir) = parent(i);
@@ -279,8 +276,7 @@ fn check_lines(g: &Graph, groups: &[Vec<usize>], lines: &[ReadLine]) {
             };
             targets[i] = target;
             let row = rows.next().unwrap();
-            assert_eq!(row.depth, depth, "{g:?} {lines:?}");
-            depths[i] = row.depth + 1;
+            assert_eq!(row.depth, usize::from(group.len() > 1), "{g:?} {lines:?}");
             let prefix = if p == 0 {
                 String::new()
             } else {

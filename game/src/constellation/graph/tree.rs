@@ -257,7 +257,8 @@ impl Edge<'_> {
             .shafts
             .push((self.key.into(), Rect::from_two_pos(a, b).expand(w)));
     }
-    fn words(&self, ui: &Ui, p: &mut Probe, scene: &mut Scene, grid: &Grid, at_rest: bool) {
+    fn words(&self, ui: &Ui, p: &mut Probe, scene: &mut Scene, grid: &Grid, view: &View) {
+        let at_rest = view.carry.is_none();
         if is_trigger_key(self.parent) {
             return;
         }
@@ -280,13 +281,22 @@ impl Edge<'_> {
         let gap = t::tree_gap();
         let side = u.x != 0.;
         let split = side
+            && !(grid.bare && view.interactive)
             && (!self.dashed || at_rest)
             && short
             && (grid.pitch.x < t::tree_split() || (!grid.bare && at_rest))
             && !last.is_empty();
         let height = if last.is_empty() { dim.y } else { dim.y * 2. };
         let dx = vec2(gap + dim.x * 0.5, 0.);
-        let dy = vec2(0., height * 0.5 + t::tree_cross());
+        // In a narrow inspector the touch targets and selection rings can
+        // fill the space between nodes. Keep the two words together just
+        // outside the rings, centred over their own arrow.
+        let clearance = if grid.bare && view.interactive && side && grid.pitch.x < t::tree_split() {
+            grid.radius + t::card_inset() + t::mark_width()
+        } else {
+            0.
+        };
+        let dy = vec2(0., height * 0.5 + t::tree_cross() + clearance);
         let positions = if side {
             [mid - dy, mid + dy]
         } else {
@@ -541,8 +551,13 @@ pub fn paint(
             .icons
             .push((k.clone(), Rect::from_two_pos(a, center).expand(z)));
     }
+    // Give horizontal captions first choice of their shaft. Vertical
+    // captions can use either side of the column on a crowded short board.
+    if grid.bare && !view.interactive && grid.pitch.x >= t::tree_split() {
+        edges.sort_by_key(|e| e.start.x == e.end.x);
+    }
     for e in edges.iter().filter(|_| spec.show_words) {
-        e.words(ui, p, &mut scene, grid, view.carry.is_none());
+        e.words(ui, p, &mut scene, grid, view);
     }
     let sub = t::tree_sub()[grid.size];
     for (o, at, r, c) in spots {
