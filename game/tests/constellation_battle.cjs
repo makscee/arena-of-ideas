@@ -129,7 +129,7 @@ async function play(browser, width, height) {
       await press('close-inspect');
     }
     if (width === 960) {
-      for (const [w, h] of [[960, 600], [900, 600], [1024, 640]]) {
+      for (const [w, h] of [[960, 600], [820, 600], [900, 600], [930, 600], [1024, 640]]) {
         await page.setViewportSize({ width: w, height: h });
         s = await wait((await read()).app_frames);
         const missile = node('shot');

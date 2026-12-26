@@ -1784,22 +1784,24 @@ fn paint_inspect_overlay(
         })
     });
     let gap = tokens::hud_gap();
-    // The card can scroll larger trees. Keep room for the name and
-    // both stat orbs, the close control and the card's horizontal padding.
-    let min_card = tokens::unit_width() + tokens::touch_size() + 2. * tokens::card_pad();
     let rect = if short_stage(screen.height()) {
         // Keep the close button and footer fixed. The graph and rules
         // scroll independently between them, even after a rotation.
         screen.shrink(gap)
-    } else if wide && (s.f.crowd || s.f.live_record) && screen.right() - right - 3. * gap < min_card
-    {
-        // Only overlap the opposite flank when a readable card cannot
-        // fit beyond the field. The anchor stays fixed on hover and pin.
-        let w = tokens::inspect_card_width_desktop();
-        let x = if info.slot.0 == 0 {
-            screen.right() - gap - w
+    } else if wide && (s.f.crowd || s.f.live_record) {
+        // Use the free flank before covering a unit. As space tightens,
+        // take back the strip padding first, without jumping across the
+        // hovered node. Full formations still open opposite the actor.
+        let room = screen.right() - right - 3. * gap;
+        let max_width = tokens::inspect_card_width_desktop();
+        let min_width = tokens::unit_width() + tokens::touch_size() + tokens::card_pad();
+        let (x, w) = if room >= tokens::unit_width() {
+            let w = room.clamp(min_width, max_width);
+            (screen.right() - gap - w, w)
+        } else if info.slot.0 == 0 {
+            (screen.right() - gap - max_width, max_width)
         } else {
-            screen.left() + gap
+            (screen.left() + gap, max_width)
         };
         Rect::from_min_max(pos2(x, header + gap), pos2(x + w, seek_top - gap))
     } else if wide {
