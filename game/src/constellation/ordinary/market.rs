@@ -207,7 +207,12 @@ pub(super) fn show(
             action = Some(Action::Fight(Fight::Boss));
         }
         let (name, fight) = if over {
-            ("New run", Action::NewRun(h.seed))
+            // Replay IDs count committed actions across runs on this tower.
+            let id = h.run.last().unwrap().report().replay.id.0;
+            (
+                "New run",
+                Action::NewRun(h.seed.wrapping_add(u64::from(id))),
+            )
         } else if summit {
             ("Crown", Action::Fight(Fight::Champion))
         } else {
@@ -237,7 +242,7 @@ pub(super) fn show(
         );
     }
     if short && h.partner_for.is_none() {
-        let tabs = band(rows, 0., 36.);
+        let tabs = band(rows, 0., t::touch_size());
         for (i, name) in ["Offers", "Team"].iter().enumerate() {
             if button(
                 ui,
@@ -250,7 +255,7 @@ pub(super) fn show(
                 h.team_tab = i == 1;
             }
         }
-        rows.min.y += 38.;
+        rows.min.y += t::touch_size() + 4.;
     }
     let mut selected = None;
     for row in 0..2 {
@@ -344,10 +349,12 @@ pub(super) fn show(
             };
             let allowed = h.partner_for.is_none_or(|a| shop.draft(a, i).is_ok());
             let id = format!("{prefix}-{i}");
-            let resp = theme::hit(ui, p, &id, r, Sense::click_and_drag());
-            let ink = if !allowed {
-                t::quiet()
-            } else if resp.hovered() {
+            let resp = if allowed {
+                theme::hit(ui, p, &id, r, Sense::click_and_drag())
+            } else {
+                ui.interact(r, ui.id().with(&id), Sense::hover())
+            };
+            let ink = if allowed && (h.partner_for.is_some() || resp.hovered()) {
                 t::choice()
             } else {
                 t::rule_line()
@@ -413,7 +420,12 @@ pub(super) fn show(
                 22.
             };
             let at = pos2(content.center().x, content.top() + header + radius);
-            portraits.push((SourceId(index as u32), at, radius, 1.));
+            portraits.push((
+                SourceId(index as u32),
+                at,
+                radius,
+                if allowed { 1. } else { t::preview_alpha() },
+            ));
             // The body always uses the host shader. Only the frame blends donor Houses.
             let stroke = (radius * 0.055).max(1.5);
             if unit.donors.len() > 1 {
@@ -485,8 +497,14 @@ pub(super) fn show(
                 ui,
                 p,
                 band(content, lower + 18., 20.),
-                price,
-                if highlight {
+                if over && !team {
+                    "Run over".to_owned()
+                } else {
+                    price
+                },
+                if over && !team {
+                    t::quiet()
+                } else if highlight {
                     t::tree_red()
                 } else {
                     t::choice()
@@ -494,7 +512,19 @@ pub(super) fn show(
                 14.,
             );
             p.pop_panel();
-            if resp.clicked() && allowed {
+            if !allowed {
+                ui.painter().rect_filled(
+                    r.shrink(1.),
+                    t::corner(),
+                    theme::with_alpha(t::bg(), 0.55),
+                );
+                continue;
+            }
+            if resp.drag_started() {
+                h.swipe = 0.;
+                h.touch_drag = ui.input(|k| k.any_touches());
+            }
+            if resp.clicked() {
                 selected = Some(if team {
                     Subject::Team(i)
                 } else {
@@ -505,7 +535,7 @@ pub(super) fn show(
                 && !over
                 && h.partner_for.is_none()
                 && resp.dragged()
-                && ui.input(|k| !k.any_touches())
+                && !h.touch_drag
                 && let Some(pt) = resp.interact_pointer_pos()
                 && let Some(to) = (0..count.min(len - start)).find(|&k| cell(k).contains(pt))
             {
@@ -517,14 +547,11 @@ pub(super) fn show(
                     StrokeKind::Inside,
                 );
             }
-            if resp.drag_started() {
-                h.swipe = 0.;
-            }
             if let Some(delta) = resp.total_drag_delta() {
                 h.swipe = delta.x;
             }
             if resp.drag_stopped() {
-                if team && !over && h.partner_for.is_none() && !ui.input(|k| k.has_touch_screen()) {
+                if team && !over && h.partner_for.is_none() && !h.touch_drag {
                     if let Some(pt) = resp.interact_pointer_pos()
                         && let Some(to) =
                             (0..count.min(len - start)).find(|&k| cell(k).contains(pt))

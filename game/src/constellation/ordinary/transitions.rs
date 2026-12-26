@@ -12,31 +12,46 @@ pub(super) fn fusion(
     r: Rect,
 ) {
     let d = h.draft.as_mut().unwrap();
-    let top = band(r, 0., 40.);
-    if button(ui, p, column(top, 0, 3), "cancel", "Cancel", true) {
+    let landscape = r.height() < 390. && r.width() >= 510.;
+    let mut bounds = r;
+    let mut tools = r;
+    if landscape {
+        bounds.max.x -= 196.;
+        tools.min.x = bounds.right() + 8.;
+    } else {
+        bounds.min.y += 46.;
+        bounds.max.y -= 94.;
+    }
+    let top = |i: usize| {
+        if landscape {
+            band(tools, 44. * i as f32, 40.)
+        } else {
+            column(band(tools, 0., 40.), i, 3)
+        }
+    };
+    if button(ui, p, top(0), "cancel", "Cancel", true) {
         h.finish_fusion(None);
         return;
     }
-    if button(ui, p, column(top, 1, 3), "switch", "Switch", true) {
+    if button(ui, p, top(1), "switch", "Switch", true) {
         d.switch();
         h.inspection = Default::default();
+        h.piece = 0;
     }
-    if button(ui, p, column(top, 2, 3), "clear", "Clear", true) {
+    if button(ui, p, top(2), "clear", "Clear", true) {
         d.clear();
+        h.piece = 0;
     }
     let g = d.graph();
     let inventory = d.inventory();
     let body = d.body();
     let state = d.completion();
-    let mut bounds = r;
-    bounds.min.y += 46.;
-    bounds.max.y -= 94.;
     let mut place = None;
     let card = card::Card {
         title: &body.hero,
         ink: theme::key_ink(entry(&body.hero).ability),
         stats: Some((body.power, body.health)),
-        subtitle: "Keep body, trigger and all donor levels",
+        subtitle: "Keep body, trigger and donor levels",
         graph: Some(GraphSpec::full(g)),
         statuses: &[],
         current: None,
@@ -50,9 +65,9 @@ pub(super) fn fusion(
         h.finish_fusion(None);
         return;
     }
-    let row = band(r, r.height() - 40., 40.);
-    let hint = band(r, r.height() - 88., 40.);
-    if let Some(item) = inventory.first() {
+    let row = band(tools, tools.height() - 40., 40.);
+    let hint = band(tools, tools.height() - 86., 40.);
+    if let Some(item) = inventory.get(h.piece) {
         let mut options = vec![];
         for node in &g.nodes {
             for port in outputs(&node.key).unwrap_or_default() {
@@ -62,24 +77,34 @@ pub(super) fn fusion(
             }
         }
         let name = card::name(&item.key, item.amount);
+        if inventory.len() > 1 {
+            if button(
+                ui,
+                p,
+                hint,
+                "piece",
+                &format!("{} / {} · {name} →", h.piece + 1, inventory.len()),
+                true,
+            ) {
+                h.piece = (h.piece + 1) % inventory.len();
+            }
+        } else {
+            label(ui, p, hint, format!("Place {name}"), t::choice(), 14.);
+        }
         if options.is_empty() {
             label(
                 ui,
                 p,
-                hint,
-                format!("{name} cannot fit. Switch or clear."),
-                t::choice(),
-                14.,
+                row,
+                if inventory.len() > 1 {
+                    "Tap above to change piece"
+                } else {
+                    "No slot. Switch or clear."
+                },
+                t::paper(),
+                13.,
             );
         } else {
-            label(
-                ui,
-                p,
-                hint,
-                format!("Place {name} · {} left", inventory.len()),
-                t::choice(),
-                14.,
-            );
             let mut sub = ui.new_child(egui::UiBuilder::new().max_rect(row));
             egui::ScrollArea::horizontal()
                 .id_salt(("ports", item.id))
@@ -121,6 +146,7 @@ pub(super) fn fusion(
     }
     if let Some((id, parent, dir)) = place {
         d.place(id, parent, dir).unwrap();
+        h.piece = 0;
     }
 }
 

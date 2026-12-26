@@ -39,6 +39,8 @@ pub struct Host {
     pages: [usize; 2],
     team_tab: bool,
     swipe: f32,
+    touch_drag: bool,
+    piece: usize,
     reset: bool,
 }
 
@@ -67,6 +69,8 @@ impl Host {
             pages: [0; 2],
             team_tab: false,
             swipe: 0.,
+            touch_drag: false,
+            piece: 0,
             reset: false,
             message: None,
             cells: [&roster::POOL[0]; CELLS],
@@ -99,6 +103,7 @@ impl Host {
             self.edit(Edit::Fuse { left, right, graph });
         }
         self.draft = None;
+        self.piece = 0;
     }
     pub fn seek(&mut self, i: usize) {
         if self.run.seek(i).is_ok() {

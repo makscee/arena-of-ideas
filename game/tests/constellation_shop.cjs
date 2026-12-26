@@ -143,6 +143,13 @@ async function play(browser, width, height) {
         await member('Victim');
       };
       await pair();
+      if (width === 320) {
+        await page.setViewportSize({ width: 568, height: 320 });
+        await advance();
+        await shot('landscape');
+        await page.setViewportSize({ width, height });
+        await advance();
+      }
       assert(!(await has('confirm')));
       await press('cancel');
       assert.deepEqual((await state()).state.team, start);
@@ -154,7 +161,21 @@ async function play(browser, width, height) {
     if (floor === 4) {
       await member('Victim');
       await press('fuse');
+      await shot('partners');
       await member('Planter');
+      if (!touch) {
+        // Revive has no port until a later inventory item supplies one.
+        await press('switch');
+        await press('clear');
+        assert(!(await has('confirm')));
+        await press('piece');
+        await press('piece');
+        await press('place-strike-Right');
+        await press('place-summon-Down');
+        await press('place-strike-Up');
+        assert(await has('confirm'));
+        await press('switch');
+      }
       await press('place-revive-Left');
       await press('confirm');
       const team = (await state()).state.team;
