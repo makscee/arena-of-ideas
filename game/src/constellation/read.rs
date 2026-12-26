@@ -31,7 +31,14 @@ pub fn trigger_sentence(key: &str) -> &'static str {
     }
 }
 
-fn describe_lines(g: &Graph, status_root: bool, groups: &[Vec<usize>]) -> Vec<ReadLine> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    Card { status_root: bool },
+    Fusion,
+}
+
+fn describe_lines(g: &Graph, reading: Reading, groups: &[Vec<usize>]) -> Vec<ReadLine> {
+    let status_root = matches!(reading, Reading::Card { status_root: true });
     let Some(root) = g.nodes.first() else {
         return Vec::new();
     };
@@ -73,7 +80,7 @@ fn describe_lines(g: &Graph, status_root: bool, groups: &[Vec<usize>]) -> Vec<Re
     }
 
     let first_depth = usize::from(status_root);
-    visit_groups(g, root, first_depth, groups, &mut lines);
+    visit_groups(g, root, first_depth, groups, reading, &mut lines);
     lines
 }
 
@@ -103,11 +110,12 @@ fn card_groups(g: &Graph) -> Vec<Vec<usize>> {
 }
 
 pub fn describe_lines_with_effects(g: &Graph, status_root: bool) -> Vec<ReadLine> {
-    with_effects(g, status_root, &card_groups(g))
+    with_effects(g, Reading::Card { status_root }, &card_groups(g))
 }
 
-fn with_effects(g: &Graph, status_root: bool, groups: &[Vec<usize>]) -> Vec<ReadLine> {
-    let mut lines = describe_lines(g, status_root, groups);
+fn with_effects(g: &Graph, reading: Reading, groups: &[Vec<usize>]) -> Vec<ReadLine> {
+    let mut lines = describe_lines(g, reading, groups);
+    let status_root = matches!(reading, Reading::Card { status_root: true });
     let mut seen: Vec<&str> = Vec::new();
     let mut effect_rows: Vec<ReadLine> = Vec::new();
     for n in &g.nodes {
@@ -136,7 +144,7 @@ fn with_effects(g: &Graph, status_root: bool, groups: &[Vec<usize>]) -> Vec<Read
 /// Plain indented string representation (2 spaces per depth level).
 #[cfg(test)]
 pub fn describe_graph(g: &Graph, status_root: bool) -> String {
-    describe_lines(g, status_root, &card_groups(g))
+    describe_lines(g, Reading::Card { status_root }, &card_groups(g))
         .into_iter()
         .map(|l| format!("{}{}", "  ".repeat(l.depth), l.text))
         .collect::<Vec<_>>()
@@ -148,46 +156,52 @@ fn visit_groups(
     root: &Node,
     first_depth: usize,
     groups: &[Vec<usize>],
+    reading: Reading,
     lines: &mut Vec<ReadLine>,
 ) {
     let mut parents = BTreeMap::from([(
         root.id,
         (root, captions::root_recipient(&root.key), first_depth),
     )]);
-    for wave in groups.iter().skip(1) {
+    for (step, wave) in groups.iter().enumerate().skip(1) {
         let together = wave.len() > 1;
         let mut children = Vec::new();
         for &i in wave {
             let child = &g.nodes[i];
             let (id, dir) = child.parent.unwrap();
             let (parent, who, depth) = parents[&id];
-            let moment = if depth == 0 {
-                ""
-            } else {
-                captions::words(&parent.key, dir).0
-            };
-            let condition = if moment.is_empty() {
+            let condition = if depth == 0 && step == 1 {
                 String::new()
+            } else if depth == 0 {
+                format!(
+                    "{} ({})",
+                    rules::display_name(&parent.key),
+                    captions::words(&parent.key, dir).0
+                )
             } else {
-                format!("{} {moment}", rules::display_name(&parent.key))
+                format!(
+                    "{} {}",
+                    rules::display_name(&parent.key),
+                    captions::words(&parent.key, dir).0
+                )
             };
             let target = captions::recipient(&parent.key, dir, who);
             children.push((condition, depth, dir, child, target));
         }
-        let shared = children.iter().all(|c| c.0 == children[0].0);
+        // The heading belongs to the whole wave. Different branches can
+        // arrive at the same time from different depths in the tree.
+        let depth = children.iter().map(|c| c.1).min().unwrap();
+        let shared = reading != Reading::Fusion && children.iter().all(|c| c.0 == children[0].0);
         if together {
             let title = if shared && !children[0].0.is_empty() {
                 format!("{} (together):", children[0].0)
             } else {
                 "together:".into()
             };
-            lines.push(ReadLine {
-                depth: children[0].1,
-                text: title,
-            });
+            lines.push(ReadLine { depth, text: title });
         }
-        for (condition, depth, dir, child, target) in children {
-            let depth = depth + usize::from(together);
+        let depth = depth + usize::from(together);
+        for (condition, _, dir, child, target) in children {
             let prefix = if (shared && together) || condition.is_empty() {
                 String::new()
             } else {

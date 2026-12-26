@@ -18,10 +18,19 @@ fn example(g: &Graph) -> Battle {
     if g.nodes[0].key == "hurt" {
         team.swap(0, 1);
     }
+    // Fighters start at full HP, so Heal would have no event for a
+    // healthy back row. An opening Deceptor survives one strike and
+    // makes the front ally hurt its neighbour. With zero power it can't
+    // activate the draft itself. The next opponent wounds both fronts.
+    let opener = Fighter {
+        graph: entry("Deceptor").unit(8).graph,
+        power: 0,
+        hp: 2 * team[0].power,
+    };
     Battle {
         id: ReplayId(1),
         seed: 177,
-        teams: [team, vec![fighter(entry("Deceptor").unit(3).graph)]],
+        teams: [team, vec![opener, fighter(entry("Deceptor").unit(3).graph)]],
     }
 }
 
@@ -42,7 +51,7 @@ impl Preview {
     }
 
     pub fn rules(&mut self, g: &Graph) -> Vec<super::ReadLine> {
-        super::with_effects(g, false, self.waves(g))
+        super::with_effects(g, super::Reading::Fusion, self.waves(g))
     }
 }
 

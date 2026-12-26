@@ -1499,10 +1499,10 @@ async function walk(origin, cfg) {
     const readRows = (await h.state()).text_rects;
     const readText = readRows.map((r) => r[0]).join(' ').replace(/\s+/g, ' ');
     const indent = prefix => readRows.find(([line]) => line.startsWith(prefix))[1];
-    assert.ok(indent('Expose at once ↑ Missile') > indent('→ Expose'), 'Missile belongs under Expose');
+    assert.ok(indent('Expose at once ↑ Missile') > indent('Shield on block → Expose'), 'Missile belongs under Expose');
     for (const rule of [
       '→ Shield 3 to that ally',
-      '↓ Heal 1 to that ally',
+      'Shield on block ↓ Heal 1 to that ally',
       'Expose at once ↑ Missile 3 to attacker',
       'Doubles the next 3 hits.',
       'Deals 3 back on HP loss.',
