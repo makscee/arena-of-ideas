@@ -1705,9 +1705,19 @@ fn paint_inspect_overlay(
         .chain(&moment.spent_statuses)
         .filter(|st| st.bearer == sid)
         .collect();
+    let cast = match target {
+        InspectTarget::Cast(actor, source) => s.battle.actions[moment.beat_index]
+            .casts
+            .iter()
+            .find(|c| c.actor == actor && c.source == source),
+        _ => None,
+    };
     let current = match target {
         InspectTarget::Log => unreachable!(),
-        InspectTarget::Unit(_) | InspectTarget::Cast(..) => statuses.first().copied(),
+        InspectTarget::Unit(_) => statuses.first().copied(),
+        InspectTarget::Cast(..) => cast
+            .and_then(|c| c.application)
+            .and_then(|id| statuses.iter().copied().find(|st| st.id == id)),
         InspectTarget::Status(id) | InspectTarget::SpentStatus(id) => {
             statuses.iter().find(|st| st.id == id).copied()
         }
@@ -1720,27 +1730,20 @@ fn paint_inspect_overlay(
     {
         unit = false;
     }
-    let graph = if let InspectTarget::Cast(actor, source) = target {
-        s.battle.actions[moment.beat_index]
-            .casts
-            .iter()
-            .find(|c| c.actor == actor && c.source == source)
-            .map(|cast| {
-                let mut g = cast.graph(&s.f, &s.battle, moment.beat_index);
-                if cast.application.is_some()
-                    && g.nodes[0].key == "shield"
-                    && let Some(n) = g.nodes.iter().find(|n| n.key == "thorn")
-                {
-                    // Retaliation and the Shield fragment are separate grants.
-                    if s.inspection.key.as_deref() == Some("thorn") {
-                        return rules::fragment_graph(&g, n.id, &[]);
-                    }
-                    if !s.f.live_record {
-                        g.nodes.retain(|n| n.key != "thorn");
-                    }
-                }
-                g
-            })
+    let mut graph = if let Some(cast) = cast {
+        let mut g = cast.graph(&s.f, &s.battle, moment.beat_index);
+        if cast.application.is_some()
+            && g.nodes[0].key == "shield"
+            && let Some(n) = g.nodes.iter().find(|n| n.key == "thorn")
+        {
+            // Retaliation and the Shield fragment are separate grants.
+            if s.inspection.key.as_deref() == Some("thorn") {
+                g = rules::fragment_graph(&g, n.id, &[]);
+            } else if !s.f.live_record {
+                g.nodes.retain(|n| n.key != "thorn");
+            }
+        }
+        Some(g)
     } else if unit {
         s.f.report
             .replay
@@ -1753,12 +1756,41 @@ fn paint_inspect_overlay(
             status_fragment_graph(s.f.graph(st.source), st, moment.spent_statuses.contains(st))
         })
     };
+    // A continuation can fire a wave after its last charge was consumed.
+    // The historical branch explains the response, not a future charge.
+    let response = cast.and_then(|cast| {
+        let id = cast.application?;
+        let g = graph.as_mut()?;
+        let root = &mut g.nodes[0];
+        if root.key != "shield" {
+            return None;
+        }
+        if let Some(st) = moment.statuses.iter().find(|st| st.id == id) {
+            root.amount = st.charges;
+            return None;
+        }
+        root.amount = 0;
+        let effects = g
+            .nodes
+            .iter()
+            .skip(1)
+            .filter(|n| cast.nodes.contains(&n.id))
+            .map(|n| crate::card::name(&n.key, n.amount))
+            .collect::<Vec<_>>();
+        Some(if effects.is_empty() {
+            "Shield was spent on this block.".to_owned()
+        } else {
+            format!("The block triggered {}.", effects.join(" and "))
+        })
+    });
     let gap = tokens::hud_gap();
     let rect = if short_stage(screen.height()) {
         // Keep the close button and footer fixed. The graph and rules
         // scroll independently between them, even after a rotation.
         screen.shrink(gap)
-    } else if wide && (s.f.crowd || s.f.live_record) {
+    } else if wide && (s.f.crowd || s.f.live_record) && screen.right() - right - 3. * gap < 260. {
+        // Only overlap the opposite flank when a readable card cannot
+        // fit beyond the field. The anchor stays fixed on hover and pin.
         let w = tokens::inspect_card_width_desktop();
         let x = if info.slot.0 == 0 {
             screen.right() - gap - w
@@ -1797,12 +1829,18 @@ fn paint_inspect_overlay(
     ui.interact(rect, ui.id().with("inspect-body"), Sense::click());
     use super::card::{self, Application};
     let spent = |st: &Status| moment.spent_statuses.iter().any(|s| s.id == st.id);
-    let ended = current
-        .filter(|st| !unit && spent(st))
-        .map(|st| card::spent_effect(&s.f, moment.beat_index, st));
+    let ended = response.as_deref().or_else(|| {
+        current
+            .filter(|st| !unit && spent(st))
+            .map(|st| card::spent_effect(&s.f, moment.beat_index, st))
+    });
     let (title, ink, stats, subtitle) = if unit {
         let hp = moment.hp.iter().find(|(id, _)| *id == sid).unwrap().1;
-        let hits = if let InspectTarget::Cast(_, source) = target
+        let hits = if let Some(c) = cast
+            && response.is_some()
+        {
+            format!("Shield · spent · from {}", s.f.unit(c.source).hero_name)
+        } else if let InspectTarget::Cast(_, source) = target
             && source != sid
         {
             format!("From {}", s.f.unit(source).hero_name)
@@ -1854,7 +1892,15 @@ fn paint_inspect_overlay(
         let mut spec = GraphSpec::full(g);
         spec.status_root = !rules::entry_spec(&g.nodes[0].key).is_some_and(|e| e.is_trigger);
         if ended.is_some() {
-            spec.spent = std::slice::from_ref(&g.nodes[0].id);
+            let root = std::slice::from_ref(&g.nodes[0].id);
+            if let Some(c) = cast {
+                // In a cast, keep the firing response bright and its
+                // historical source muted. A slash marks a spent row.
+                spec.fired_muted = root;
+                spec.active = &c.nodes;
+            } else {
+                spec.spent = root;
+            }
         } else {
             spec.active = if let Some(st) = current.filter(|_| !unit && !moment.active.is_empty()) {
                 s.battle.actions[moment.beat_index].highlights(st.id)

@@ -118,6 +118,7 @@ async function play(browser, width, height) {
         assert.doesNotMatch(words(card), /Blocks the next/);
       }
       const live = s.battle_view.status_ids.find(([, bearer]) => bearer === 1);
+      assert.ok(live);
       await press('application-' + live[0]);
       const current = await press('card-rules');
       await shot('live-rules');
@@ -134,7 +135,7 @@ async function play(browser, width, height) {
         const missile = node('shot');
         const [, x, y] = missile;
         await page.mouse.move(x, y);
-        const hover = await wait(s.app_frames);
+        const hover = await wait((await read()).app_frames);
         const stable = await wait(hover.app_frames);
         assert.equal(stable.card_key, 'shot');
         assert.deepEqual(stable.card, hover.card);
@@ -146,11 +147,21 @@ async function play(browser, width, height) {
           w + ' card ' + pinned.card + ' overlaps ' + [l, r]);
         for (const [, cx, , r] of [...s.exchange, ...s.orbs]) clear(cx - r, cx + r);
         for (const [id, l, , r] of s.control_rects)
-          if (id === 'unit-1' || id.startsWith('unit-') && !id.includes('graph') && l > w / 2)
-            clear(l, r);
+          if (/^unit-\d+$/.test(id)) clear(l, r);
         await press('close-inspect');
       }
       await page.setViewportSize({ width, height });
+    }
+    if (width === 320 || width === 960) {
+      await page.goto(pathToFileURL(path.join(root, 'crowd.html')).href);
+      await wait();
+      await key(']');
+      const wave = await key(']');
+      assert.equal(wave.exchange.length, 7);
+      assert.equal(wave.battle_view.casts.length, 4);
+      await press('event-log');
+      await shot('crowd-log');
+      await press('close-inspect');
     }
     s = await load('shield-counter');
     const { focus, landings } = s.battle_view;

@@ -3,7 +3,45 @@ use super::*;
 use arena_core::constellation::Event;
 use bevy_egui::egui::{self, RichText};
 
-fn change(f: &Fixture, e: &Event) -> String {
+// A trigger and its effects share a wave. Only explain a missing target
+// when the cause and the preceding settlement identify it unambiguously.
+fn activation(f: &Fixture, i: usize, e: &Event) -> String {
+    use arena_core::constellation::Direction;
+    if f.beats()[i].waves[0]
+        .iter()
+        .any(|child| child.cause == Some(e.id) && child.source == e.source)
+    {
+        return String::new();
+    }
+    let unknown = "Triggered · no follow-up recorded";
+    let graph = f.graph(e.source);
+    let Some(previous) = i.checked_sub(1).map(|j| &f.beats()[j]) else {
+        return unknown.into();
+    };
+    let Some(hit) = previous
+        .waves
+        .iter()
+        .flatten()
+        .find(|hit| Some(hit.id) == e.cause)
+    else {
+        return unknown.into();
+    };
+    let root = &graph.nodes[0];
+    if root.key == "wound"
+        && e.node == Some(root.id)
+        && let Some(attacker) = f.report.details[&hit.id].actor
+        && previous.hp.contains(&(attacker, 0))
+        && graph
+            .nodes
+            .iter()
+            .any(|n| n.parent == Some((root.id, Direction::Left)) && n.key == "shot")
+    {
+        return format!("No Missile · attacker #{} fell", attacker.0);
+    }
+    unknown.into()
+}
+
+fn change(f: &Fixture, i: usize, e: &Event) -> String {
     let d = &f.report.details[&e.id];
     let absorbed: u32 = e.consumed.iter().map(|c| u32::from(c.absorbed)).sum();
     match d.kind {
@@ -22,6 +60,7 @@ fn change(f: &Fixture, e: &Event) -> String {
             || "No killer".into(),
             |u| format!("Killed by {}", f.unit(u).hero_name),
         ),
+        Kind::Activate => activation(f, i, e),
         Kind::Prevent => "Silence stopped trigger".into(),
         Kind::Displaced => "Changed position".into(),
         _ => String::new(),
@@ -56,7 +95,7 @@ pub(super) fn summary(f: &Fixture, i: usize, id: SourceId) -> String {
     events
         .iter()
         .filter(|e| e.target == id)
-        .map(|e| change(f, e))
+        .map(|e| change(f, i, e))
         .find(|s| !s.is_empty())
         .unwrap_or_default()
         .replace("damage", "hit")
@@ -160,7 +199,7 @@ pub(super) fn paint(
                     origin += &format!(" · mark {}", app.0);
                 }
                 row.label(RichText::new(origin).color(tokens::battle_sub()));
-                let text = change(&s.f, e);
+                let text = change(&s.f, i, e);
                 if !text.is_empty() {
                     row.label(RichText::new(text).color(tokens::battle_ink()));
                 }
@@ -202,9 +241,15 @@ mod tests {
         let wave = &f.beats()[1].waves[0];
         let wizard = &wave[0];
         assert_eq!(wizard.source, SourceId(3));
-        assert_eq!(change(&f, wizard), "No Missile · attacker #11 fell");
+        assert_eq!(change(&f, 1, wizard), "No Missile · attacker #11 fell");
+        let mut ambiguous = wizard.clone();
+        ambiguous.cause = None;
+        assert_eq!(
+            change(&f, 1, &ambiguous),
+            "Triggered · no follow-up recorded"
+        );
         // Wizard #14 has an actual Missile, and #3 casts normally next wave.
-        assert_eq!(change(&f, &wave[1]), "");
-        assert_eq!(change(&f, &f.beats()[2].waves[0][2]), "");
+        assert_eq!(change(&f, 1, &wave[1]), "");
+        assert_eq!(change(&f, 2, &f.beats()[2].waves[0][2]), "");
     }
 }
