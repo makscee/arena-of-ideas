@@ -64,13 +64,7 @@ fn hud_btn(
     text_color: Color32,
     compact: bool,
 ) -> egui::Response {
-    let font_sz = if compact { 11.0 } else { 12.0 };
-    let min_sz = if compact { vec2(44.0, 26.0) } else { vec2(54.0, 28.0) };
-    let btn = egui::Button::new(RichText::new(label).font(font_bold(font_sz)).color(text_color))
-        .fill(fill)
-        .stroke(Stroke::new(1.0, LINE))
-        .corner_radius(CornerRadius::same(5))
-        .min_size(min_sz);
+    let btn = arena::battle_hud::button(label, fill, text_color, compact);
     track_control(label, ui.add(btn))
 }
 
@@ -602,55 +596,13 @@ pub fn render(
                         vec2((bar_w - 24.0).max(120.0), 18.0),
                         egui::Sense::click_and_drag(),
                     );
-                    let y = rect.center().y;
-                    let dot = pos2(rect.left() + rect.width() * frac, y);
-                    ui.painter().line_segment(
-                        [rect.left_center(), rect.right_center()],
-                        (3.0, Color32::from_gray(64)),
-                    );
-                    if total > 0.0 {
-                        for beat in duel.beats(tuning) {
-                            let x0 = rect.left() + rect.width() * (beat.start / total).clamp(0.0, 1.0);
-                            let x1 = rect.left() + rect.width() * (beat.end / total).clamp(0.0, 1.0);
-                            let col = match beat.kind {
-                                BeatKind::StrikeWindup
-                                | BeatKind::StrikeContact
-                                | BeatKind::StrikeRecoil => {
-                                    Color32::from_rgba_unmultiplied(255, 209, 127, 150)
-                                }
-                                BeatKind::WaveCast { .. }
-                                | BeatKind::WaveFlight { .. }
-                                | BeatKind::WaveImpact { .. } => {
-                                    Color32::from_rgba_unmultiplied(96, 186, 255, 165)
-                                }
-                                BeatKind::StatusTick => {
-                                    Color32::from_rgba_unmultiplied(139, 195, 74, 175)
-                                }
-                                BeatKind::Fatigue { .. } => {
-                                    Color32::from_rgba_unmultiplied(229, 57, 53, 195)
-                                }
-                                BeatKind::DeathDissolve => {
-                                    Color32::from_rgba_unmultiplied(255, 108, 88, 185)
-                                }
-                                BeatKind::StepUp => {
-                                    Color32::from_rgba_unmultiplied(112, 226, 207, 145)
-                                }
-                                BeatKind::Interval => {
-                                    Color32::from_rgba_unmultiplied(80, 86, 96, 95)
-                                }
-                            };
-                            ui.painter().line_segment(
-                                [pos2(x0, y - 5.5), pos2(x1.max(x0 + 1.5), y - 5.5)],
-                                (2.5, col),
-                            );
-                        }
-                    }
-                    ui.painter()
-                        .line_segment([rect.left_center(), dot], (3.0, MINT));
-                    ui.painter().circle_filled(
-                        dot,
-                        if response.hovered() { 6.5 } else { 4.8 },
-                        MINT,
+                    arena::battle_hud::paint_seekbar(
+                        ui,
+                        rect,
+                        response.hovered(),
+                        frac,
+                        total,
+                        &duel.beats(tuning),
                     );
                     if (response.clicked() || response.dragged())
                         && let Some(p) = response.interact_pointer_pos()

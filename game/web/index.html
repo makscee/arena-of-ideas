@@ -26,6 +26,7 @@
   let selection = '';
   globalThis.arenaSelection = value => { selection = value; };
 
+  // BEGIN ARENA AUDIO
   // Stereo Web Audio playback unlocked strictly after user input, with per-slot
   // voice choking so rapid Replay or Loop never stacks or clips long strike tails.
   let audioCtx = null;
@@ -178,6 +179,7 @@
       if (audioLog.events.length > 64) audioLog.events.shift();
     } catch (_) {}
   };
+  // END ARENA AUDIO
   for (const type of ['copy', 'cut']) {
     document.addEventListener(type, event => {
       if (!selection || !event.clipboardData) return;

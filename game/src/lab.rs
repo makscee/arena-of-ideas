@@ -1,6 +1,7 @@
 mod catalog;
 mod expression_editor;
 pub(crate) mod gallery;
+mod hero_form;
 mod model;
 mod render;
 mod syntax;

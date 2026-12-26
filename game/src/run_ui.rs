@@ -8,6 +8,8 @@ use crate::{
     playback::{Duel, StrikeTuning},
     unit_visual::{fused_tier, mix_color, tier_color32, tier_roman, tier_text_color, with_alpha},
 };
+pub(crate) use arena::unit_visual::paint_orb;
+use arena::unit_visual::{ORB_HP, ORB_PWR, ORB_PWR_TEXT};
 use arena::{
     fusion::{FusedUnit, FusionChoice},
     run::{Fight, ResultKind, Run, Tower},
@@ -20,7 +22,7 @@ use bevy_egui::egui::{
     Id, LayerId, Order, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextFormat,
     Ui, pos2, text::LayoutJob, vec2,
 };
-use std::{cell::Cell, collections::HashSet, sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 // Exact approved palette from Arena-shop.html
 const BG_ARENA: Color32 = Color32::from_rgb(0x09, 0x09, 0x09);
@@ -29,7 +31,6 @@ const BG_TITLE: Color32 = Color32::from_rgb(0x1A, 0x1A, 0x1A);
 const BG_ABILITY: Color32 = Color32::from_rgb(0x10, 0x10, 0x10);
 const BG_DETAIL: Color32 = Color32::from_rgb(0x08, 0x08, 0x08);
 const BG_DIALOG: Color32 = Color32::from_rgb(0x19, 0x19, 0x19);
-const BG_ORB: Color32 = Color32::from_rgb(0x0C, 0x0A, 0x08);
 
 const LINE_OUTER: Color32 = Color32::from_rgb(0x33, 0x33, 0x33);
 const LINE_TITLE: Color32 = Color32::from_rgb(0x34, 0x34, 0x34);
@@ -61,9 +62,6 @@ const BAR_TAR: Color32 = Color32::from_rgb(0xDC, 0x68, 0x14);
 const BAR_EFF: Color32 = Color32::from_rgb(0xDE, 0x1C, 0x1C);
 
 const ORB_LVL: Color32 = Color32::from_rgb(0xCD, 0x62, 0x18);
-const ORB_PWR: Color32 = Color32::from_rgb(0xE6, 0xA5, 0x1A);
-const ORB_PWR_TEXT: Color32 = Color32::from_rgb(0xFF, 0xCA, 0x3C);
-const ORB_HP: Color32 = Color32::from_rgb(0xE2, 0x2C, 0x11);
 
 const STAT_LVL: Color32 = Color32::from_rgb(0xE7, 0x7F, 0xED);
 const STAT_XP: Color32 = Color32::from_rgb(0xCF, 0x85, 0xC7);
@@ -132,12 +130,8 @@ pub fn visual(i: usize) -> lab::Visual {
     }
 }
 
-thread_local! {
-    static SHOP_FONTS_READY: Cell<bool> = const { Cell::new(false) };
-}
-
 pub(crate) fn font_merri(size: f32) -> FontId {
-    if SHOP_FONTS_READY.with(Cell::get) {
+    if arena::ui_fonts::fonts_ready() {
         FontId::new(size, FontFamily::Name("merri".into()))
     } else {
         FontId::proportional(size)
@@ -145,25 +139,17 @@ pub(crate) fn font_merri(size: f32) -> FontId {
 }
 
 pub(crate) fn font_type(size: f32) -> FontId {
-    if SHOP_FONTS_READY.with(Cell::get) {
-        FontId::new(size, FontFamily::Name("type".into()))
-    } else {
-        FontId::monospace(size)
-    }
+    arena::ui_fonts::font_type(size)
 }
 
 pub(crate) fn font_bold(size: f32) -> FontId {
-    if SHOP_FONTS_READY.with(Cell::get) {
-        FontId::new(size, FontFamily::Name("type_bold".into()))
-    } else {
-        FontId::monospace(size)
-    }
+    arena::ui_fonts::font_bold(size)
 }
 
 pub(crate) fn sync_shop_fonts(ctx: &egui::Context) {
     let target = FontFamily::Name("type_bold".into());
     let ready = ctx.fonts_mut(|f| f.families().contains(&target));
-    SHOP_FONTS_READY.with(|cell| cell.set(ready));
+    arena::ui_fonts::set_fonts_ready(ready);
     if ready {
         return;
     }
@@ -4177,10 +4163,7 @@ fn paint_cap_border(painter: &egui::Painter, rect: Rect, u: &FusedUnit) {
     let dx = rect.width() / steps as f32;
     for s in 0..steps {
         let t = (s as f32 + 0.5) / steps as f32;
-        let scaled = t * (colors.len() - 1) as f32;
-        let idx = (scaled.floor() as usize).min(colors.len() - 2);
-        let frac = scaled - idx as f32;
-        let col = mix_color(colors[idx], colors[idx + 1], frac);
+        let col = arena::unit_visual::parent_gradient(&colors, t);
         let x0 = rect.left() + s as f32 * dx;
         let x1 = x0 + dx + 0.5;
         painter.line_segment([pos2(x0, rect.top() + 0.5), pos2(x1, rect.top() + 0.5)], Stroke::new(1.0, col));
@@ -4547,43 +4530,6 @@ fn paint_portrait_in_rect(
         Color32::WHITE,
         false,
     );
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn paint_orb(
-    painter: &egui::Painter,
-    center: Pos2,
-    radius: f32,
-    ring_col: Color32,
-    text: &str,
-    font: FontId,
-    text_col: Color32,
-    underline: bool,
-) {
-    let border_w = (radius * 0.17).max(1.3);
-    painter.circle_stroke(
-        center,
-        radius + border_w * 0.4,
-        Stroke::new(border_w * 2.2, with_alpha(ring_col, 0.24)),
-    );
-    painter.circle_filled(center, radius, BG_ORB);
-    painter.circle_stroke(
-        center,
-        radius - border_w * 0.6,
-        Stroke::new(border_w * 1.4, with_alpha(ring_col, 0.26)),
-    );
-    painter.circle_stroke(center, radius, Stroke::new(border_w, ring_col));
-    let galley = painter.layout_no_wrap(text.to_owned(), font, text_col);
-    let text_pos = center - galley.size() * 0.5;
-    painter.galley(text_pos, galley.clone(), text_col);
-    if underline {
-        let y = text_pos.y + galley.size().y - 0.5;
-        let hw = galley.size().x * 0.48;
-        painter.line_segment(
-            [pos2(center.x - hw, y), pos2(center.x + hw, y)],
-            Stroke::new(1.0, text_col),
-        );
-    }
 }
 
 pub(crate) fn paint_dashed_rect(

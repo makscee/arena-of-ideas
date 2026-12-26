@@ -1,4 +1,4 @@
-# Shield counter · internal baseline
+# Constellation review
 
 This fixture runs only in the Arena package's opt-in `arena-review` binary.
 Use the normal Arena web prerequisites (Rust with wasm32-unknown-unknown,
@@ -7,25 +7,124 @@ choose one command. Each opens a fresh self-contained HTML page.
 
 | Command | Seed 177 starting state |
 |---|---|
-| `./scripts/arena-review shop --case shield-counter` | 2 gold, two copies, Missile 1, two prepared units |
-| `./scripts/arena-review fusion --case shield-counter` | Purchased, After Strike selected, triple available |
-| `./scripts/arena-review battle --case shield-counter --beat block` | Paused after Shield absorbs 1, before Missile |
-| `./scripts/arena-review reset` | Fresh first shop, also available via Reset in every screen |
+| `./scripts/arena-review shop --case shield-counter` | 2 gold, two Passers, Missile 2, two prepared units |
+| `./scripts/arena-review fusion --case shield-counter` | Purchased, Hurt selected, triple available |
+| `./scripts/arena-review battle --case shield-counter --beat wound` | Morbid and Redirector each lose 2 HP |
+| `./scripts/arena-review battle --case shield-counter --beat shield` | Ally Hurt gives Morbid Shield 3 |
+| `./scripts/arena-review battle --case shield-counter --beat grant` | Morbid gains Thorns 3 |
+| `./scripts/arena-review battle --case shield-counter --beat absorb` | Shield absorbs 2 and Redirector drops to 1 HP |
+| `./scripts/arena-review battle --case shield-counter --beat block` | Heal 1 and Expose 3 land together |
+| `./scripts/arena-review battle --case shield-counter --beat impact` | Expose doubles Missile 3 to 6, killing Redirector |
+| `./scripts/arena-review battle --case crowd` | Paused at time zero with both five-unit teams at full HP |
+| `./scripts/arena-review scale --case shield-counter` | Full build, square 132, 96 and 66 px wells, 30/22/18/15 px size strip and status fragments, with words and colour switches |
+| `./scripts/arena-review reset` | Fresh first shop, also available via Reset in Shop, Team, Scale and Battle |
 
 Use `--no-open` to print the page path without opening a browser. Reload the current
 URL to restore its checkpoint. The URL fragment holds the draft, purchases, beat,
 screen and replay identity. No credentials, account, ordinary save or server are used.
 Returning to the original link starts fresh. A restored fight is paused.
 
-Stack, fuse, switch to Ally Hurt. Keep Shield with Thorns above and Heal below.
-Drag Expose to Attacker or tap the two in turn. Put Missile on On apply above
-Expose. Confirm, fight, pause, step and inspect Shield and Thorns. After impact
-replay, visit the next shop, reload and replay again. The attacker has 2 HP,
-the front ally has 3 HP, Shield 1 and Thorns 1. No kill or win is implied.
+Stack the third copy, choose Fuse and switch to Protector’s Ally Hurt. Keep
+Shield with Thorns above and Heal below. Drag Expose to the block output
+right of Shield. Place Missile above Expose to fire at once. Fuse and Fight.
+Morbid survives with 3 HP, Shield 1 and Thorns 3. Other complete builds
+can be edited or replaced with the guided build on Team.
+
+- Follow the white diamond and its first arrows. The other arrows tell you
+  when a branch fires. Each circle names its recipient. Expose 3 doubles
+  the next three hits. In this fight the first one kills Redirector.
+- Hover or tap a piece for details beside it. A × marks a blocked direction
+  except the one back to its parent. Inspect the diamond for free directions
+  or to replay the firing order when no more starts are available. Completing
+  the tree plays it once. Rules reads the entire build.
+- Drag a circle to see dashed spots. On touch the circle sits 64 px above
+  your finger. Aim at one of two spots above Expose to choose the parent.
+  The spot from Thorns fires on hit. The spot from Expose fires at once.
+- Drop on another ability to swap. Gold rings show which children would
+  return to the shelf. A red × on the held piece means the swap cannot
+  work and release changes nothing. Bring your finger or pointer back
+  within 28 px of the press to cancel a drag without adding an undo step.
+  Drop elsewhere to shelve a whole branch or double-click its root.
+  You can also select a piece and then its destination. Use Tab and Enter
+  to pick and place, or Delete to shelve.
+- Escape, right-click, pointer cancellation, a second touch or leaving the
+  window cancels a drag. Undo reverses a whole edit, including a trigger
+  switch. Each parent keeps a separate draft. Cancel preserves the purchase.
+- The core accepts a legal placement even if the remaining abilities cannot
+  all fit. Inspect a marked shelf circle for “no place left”. Undo or move
+  a branch to make room. Fuse requires all five abilities.
+- Tune edits the active review profile. Copy JSON exports the full document,
+  including battle and sound settings. Its defaults live in
+  `game/src/constellation/review.json`. Reset in Tune restores those defaults.
+  The arena outside this review ignores the profile.
+
+At 1× the recorded fight uses normal game motion with a short hold after
+each strike and each wave. Tune adjusts both holds independently, along with badge size and the times for pop, hold and drop. M toggles
+sound. Hover or tap a unit or status to inspect it. Click to keep a card open,
+select a node for its effect, or open Rules for the whole tree. Esc closes it.
+The page simulates the roster fight on load. The timeline samples the same
+report on each replay, even after the next shop upgrades Missile.
+
+## Replay the two fights
+
+Both fights use seed 177, with lineups listed front to back. The finished
+Protector combines Protector ×3, Rose ×3, Nurse ×1, Digger ×3 and Passer ×3.
+It has 2 power and 3 HP. No statuses are present before the opening strike.
+
+- `./scripts/arena-review battle --case shield-counter --beat wound` opens
+  paused on contact. Morbid ×1 (2/4) stands ahead of the finished Protector
+  against Redirector ×1 (2/5). Contact leaves Morbid at 2 HP and Redirector
+  at 3. Reset returns to the first shop. Reopen the command for contact.
+- `./scripts/arena-review battle --case crowd` opens paused before contact.
+  Your team is Balista ×1 (3/3), Caster ×3 (3/2), Wizard ×2 (2/3), the
+  finished Protector and Physician ×2 (2/3). The enemy has Nurse ×1 (2/3),
+  Digger ×2 (1/5), Gardener ×1 (2/4), Wizard ×3 (2/3) and Caster ×2 (3/2).
+  Reset restores this formation at time zero. Protector and Physician survive.
+
+Replay or Space runs the current fight from the beginning. P pauses and
+resumes. Use the bracket keys or the Beat buttons to step. Each number
+below counts distinct units with an open constellation. A plain strike
+or a gap closing alone opens none. A trigger can light even if its target
+has died. The bearer opens the fragment for a block or retaliation.
+
+| Fight | Turn | Open constellations in beat order |
+|---|---|---|
+| Shield counter | 1 | 1, 1, 1 (contact, Shield, Thorns) |
+| Shield counter | 2 | 1, 1, 1 (block, Heal and Expose together, Missile) |
+| Crowd | 1 | 0, 4, 3, 0 (strike, two reactions, close gaps) |
+| Crowd | 2 | 0, 3, 2, 2, 0 (strike, three reactions, close gaps) |
+| Crowd | 3 | 1, 2, 0 (block, retaliation and trigger, close gaps) |
+
+An HP badge sums the wave’s HP changes on one unit, including overkill.
+Inspect that unit to read the individual hits in report order. Each grant
+has its own badge and row. A grant lost on the same landing appears spent
+until the unit dissolves. Narrow lanes show the icon and charges. Tap the
+row for the full name and remaining branch.
 
 With Node and Playwright Chromium available, `./scripts/arena-review walk` runs the
-desktop and phone checks through real pointer inputs. Add `--shots DIR` for PNGs
-and a phone WebM. The temporary server binds only to loopback and exits with the test.
+desktop (960×600 and 1280×760 with reduced motion), phone (390×720 at 1× and 2×, 375×667, 320×568),
+both fights, keyboard-only and mid-wave pause checks in parallel through real mouse, touch
+and keyboard input. The walk checks previews against committed drafts, blocked
+ports, both shared spots, single-piece previews, small slips, branch returns,
+rejected swaps, swaps that shelve children, cancellation and impossible drafts.
+The native `seeded_editor_geometry` test checks 160 legal trees and a five-column
+chain at each of three sizes. Names stay closest to their own circles and each
+line of arrow text stays within 12 px of its shaft. Scale leaves
+a dashed well empty when its graph would require circles below 15 px. Resting
+diagrams under battle units can use circles down to 8 px in diameter. If a
+tree still cannot fit, its trigger opens the full diagram on tap or hover.
+Each press is sent once, and
+the walk waits for the review build's input and frame counters before it asserts
+the exact state. It fails on text that leaves its panel or meets other text, a
+circle or a control, on dropped graph connections, or on filled circles that do
+not match the visible wave. Add `--shots DIR` for PNGs and a phone WebM. For a 2× check
+use the browser's `--force-device-scale-factor`. Emulated density reports the
+wrong canvas size. The temporary server binds only to loopback and exits with the test.
+For the real-time rotation check, run the walk once to build the pages, then
+run `node game/tests/constellation_walk.cjs "${CARGO_TARGET_DIR:-target}/arena-review" DIR --landscape`.
+It replays both fights at 568×320 and 720×390 and rotates during inspection
+and while holding a Fusion piece.
+
 To add a roster case, register a tier/case in `scripts/arena-review` and handle its
 slug in the review entry. Unregistered combinations fail rather than opening a shop.
 
@@ -37,15 +136,17 @@ slug in the review entry. Unregistered combinations fail rather than opening a s
   starting at trigger 0. These indices are local to the reader. The 35 examples,
   30 single-use placements, 11 rejections and three/five-column scale examples
   describe geometry and roles only.
-- `shield-counter.json` v1 supplies the fixed offer, donor, target build and four
-  recorded beats. Amounts are examples independent of copy levels and balance.
-  Its full graph is `wound R0shield U1thorn D1heal R1expose U4shot`.
-  Unit instances 1/2/3/4 are support, front ally, attacker and After Strike donor.
+- `shield-counter.json` v1 remains a core test fixture. The review builds
+  Protector ×3 with Rose ×3 and Nurse ×1, then Digger ×3 with Passer ×2.
+  Buying the third Passer upgrades Missile to 3. The guided fusion is
+  `wound R0shield U1thorn D1heal R1expose U4shot`. The page runs
+  `combat::simulate` with Morbid in front of Protector against Redirector.
+  Checkpoint version 3 separates this six-beat fight from earlier saves.
 - `arena_core::constellation` contains the shared serializable views. Within a
   replay, use IDs across edits and playback. Graph nodes are parent-first.
   Status.root and remaining reference the source graph. Event.cause links across
   waves. Each consumed application records its own status ID, charges and damage
-  absorbed separately from HP change. Applications 11 and 13 spend on events 4 and 7.
+  absorbed separately from HP change. Shield spends two charges on the second strike. Expose doubles the last hit.
   Change the fixture version or replay ID when replacing the recording.
 
 ## Replacement owners
@@ -53,11 +154,12 @@ slug in the review entry. Unregistered combinations fail rather than opening a s
 | Temporary behavior behind the switch | Mission slice |
 |---|---|
 | One guided graph, a draft retained on switch, donor and triple flags | 3 rules, 7 editor |
-| Recorded wave snapshots and fixed four-beat timing | 4 combat, 8 battle and replay |
-| Initials in circles and fixed study layouts | 2 direction, 5 licensed icons, 6 renderer |
-| Prepared units and example amounts | 9 roster |
+| Timeline adapter for the guided fight | 4 combat, 8 battle and replay |
+| Study-only graph painter and layout in `game/src/constellation` | 6 renderer |
+| Prepared roster lineup | 9 roster |
 | URL checkpoint, fixed offers, direct advance after impact, no tower | 10 run and persistence, 11 shop surfaces |
 | Standalone entry and remaining fixture wiring | 12 integration |
 
-Existing game modes, languages and saves remain unchanged. Baseline captures
-come from this game build. They are for internal comparison before design review.
+Icons and their credits come from `game/assets/icons/constellation`. Unit cards and the battle use the game's live spirit renderer.
+
+Existing game modes, languages and saves remain unchanged.

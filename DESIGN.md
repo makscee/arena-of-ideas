@@ -1462,7 +1462,7 @@ constellation that can still fire. Test this alongside the complete
 constellation so the player can recognize the same branch in both places.
 
 **Worked example.** Ally Hurt grants Shield 2 to the wounded ally. Shield
-has ↑ Thorns, ↓ Heal and → Expose ↑ Missile. Thorns fires on grant and
+has ↑ Thorns, ↓ Heal and → Expose ↑ Missile. Thorns fires at once and
 becomes a separate status under the ally. The Shield there still shows
 ↓ Heal and → Expose ↑ Missile. A hit for 1 leaves Shield 1 with both
 responses available again. The ally lost no HP to that hit, so Thorns
@@ -1471,6 +1471,68 @@ does not retaliate. The support unit keeps its complete build.
 **Open.** How much can fit under a unit, how to expand dense branches
 and how to distinguish several applications. The study sets no new
 limits on graph width or status count.
+
+### Editing the review constellation · 2026-12-26
+
+(Maks, via T3) In [the playable study](https://github.com/makscee/games/issues/179),
+start the tree with a solid white diamond and a caption explaining the
+trigger. Follow the thick white arrows to the first effects. Each circle
+names its ability and amount in its House colour, then the recipient in
+white. Later arrows name only the moment in the source ability’s colour.
+For example, Shield’s ↑ says “at once” and its ↓ and → both say “on block”.
+Expose 3 doubles the next three hits, spending one charge per hit.
+
+Hover or tap for details beside a piece. Keep the path from the trigger
+lit. Show unused directions on the trigger while more pieces can be placed.
+Otherwise the trigger replays the firing order. Finishing the tree plays
+it once. Effects on the same event light together.
+
+Lift a piece to see dashed destinations and recipients. A shared cell has
+a separate spot for each parent. A grey × marks a blocked direction and
+turns red during inspection or dragging. Skip the direction back to the
+parent. Hold the board still until release and move it only as needed.
+
+A drop on another ability swaps them. A gold ring marks each piece that
+would return to the shelf. An impossible swap explains why and leaves the
+tree intact. Releasing a drag within 28 px of the press returns the piece
+without an undo step. Measure from the finger or pointer before applying
+the touch lift. Beyond that radius a drop away from a destination shelves
+the whole branch. Both triggers keep a draft. Undo reverses one gesture
+or one trigger switch.
+
+For example, move Missile from the shelf onto Shield while Thorns and Heal
+are attached. Missile keeps Thorns above it, but has no downward output.
+Shield and Heal return to the shelf together. Let players try a legal placement
+even when the remaining abilities cannot fit. Show the problem on the shelf
+and keep Fuse unavailable until the build is complete.
+
+### Reading the review battle · 2026-12-26
+
+(Maks, via T3) In the [review fight](https://github.com/makscee/games/issues/179),
+keep the ordinary strike, effects and sound at game speed. Leave time to
+read each result between actions. Keep the whole constellation in place,
+grey until it fires. On inspection, show when each arrow fires and who
+receives the effect. Put damage and healing on the body of the unit hit.
+
+Use the same House colour for a hero and its own ability, including
+the trail, status and card. A fused unit keeps the host’s body colour
+and the parent gradient on its frame. Triggers are neutral white diamonds.
+Medics use teal to distinguish Heal from Missile. Witches use a lighter
+violet to distinguish their effects from the Warlocks’ Bone and Bomb.
+
+Both fronts deal damage when they strike. Show the result in the middle
+of each unit. A status gain uses its House colour, icon and amount. After a
+short hold it shrinks into the row below, where the remaining charges stay
+visible. Show simultaneous results side by side, with the HP change first.
+Light each ability when its trail leaves the caster and hold it steady
+through the landing.
+
+In the guided fight, Morbid and Redirector each lose 2 HP. Protector’s
+Ally Hurt lights white, then Shield pink and Thorns orange. On the second
+strike, Morbid’s Shield absorbs 2. A broken ring distinguishes the block
+from a gain. Heal and Expose light together, then Missile fires. The
+green +1 marks HP restored by the teal Heal ability. Redirector shows
+−6 at full size, with Expose ×2 on its rim, before dissolving.
 
 ### Constellation combat · 2026-12-25
 

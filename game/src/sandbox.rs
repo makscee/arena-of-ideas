@@ -21,49 +21,7 @@ const POWER: Color32 = Color32::from_rgb(255, 216, 65);
 const HEALTH: Color32 = Color32::from_rgb(255, 81, 93);
 pub(crate) const SPEEDS: [f32; 4] = [1., 2., 0.25, 0.5];
 
-// Keep the full seek hit area clear, including the space above the line.
-// Short windows use a single row of smaller buttons under the timeline.
-pub struct Controls {
-    pub tools_y: f32,
-    pub wrap_presets: bool,
-    pub seek_top: f32,
-}
-
-impl Controls {
-    const MARGIN: f32 = 10.;
-    const BUTTON: f32 = 32.;
-    const PLAY: f32 = 36.;
-    const GAP: f32 = 4.;
-    const SEEK: f32 = 24.;
-
-    pub fn new(stage: Vec2) -> Self {
-        let tools_y = if stage.x < 602. {
-            Self::MARGIN + Self::BUTTON + 5.
-        } else {
-            Self::MARGIN
-        };
-        let wrap_presets = stage.x < 434. && stage.y >= 450.;
-        let extra = if wrap_presets {
-            Self::BUTTON + Self::GAP
-        } else {
-            0.
-        };
-        let seek_top = stage.y - Self::MARGIN - Self::PLAY - Self::GAP - Self::SEEK - extra;
-        Self {
-            tools_y,
-            wrap_presets,
-            seek_top,
-        }
-    }
-
-    pub fn clearance(&self, center: f32) -> f32 {
-        (center - self.header_bottom()).min(self.seek_top - center)
-    }
-
-    pub fn header_bottom(&self) -> f32 {
-        self.tools_y + Self::BUTTON
-    }
-}
+pub use arena::field_layout::Controls;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Setup {
