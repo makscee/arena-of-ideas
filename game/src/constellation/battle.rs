@@ -435,32 +435,65 @@ fn lane_center(x: f32, l: f32, r: f32, width: f32) -> f32 {
 
 impl BattleEngine {
     pub fn field(&self, stage: BevyVec2) -> Field {
+        self.formation(stage).0
+    }
+
+    // Compute the same immutable field for the shader, effects, controls
+    // and inspection. The gutter is present even with the card closed.
+    fn formation(&self, stage: BevyVec2) -> (Field, f32) {
+        use arena::field_layout::{MARGIN, PITCH};
+        use arena_core::timeline::HOME;
+
         let ordinary = Field::new(stage, &Lineup(self.lineup));
         if self.live_record && short_stage(stage.y) {
             let radius = (stage.y * 0.082).min(ordinary.radius);
-            return Field::row(stage * BevyVec2::new(0.5, 0.5), radius, self.lineup);
+            return (
+                Field::row(stage * BevyVec2::new(0.5, 0.5), radius, self.lineup),
+                0.,
+            );
         }
         if ordinary.stacked {
-            return ordinary;
+            return (ordinary, 0.);
         }
         let longest = self.lineup[0].max(self.lineup[1]);
         if longest <= 2 {
             if short_stage(stage.y) {
-                return Field::row(
-                    stage * BevyVec2::new(0.5, 0.56),
-                    ordinary.radius.min(stage.y * 0.105),
-                    self.lineup,
+                return (
+                    Field::row(
+                        stage * BevyVec2::new(0.5, 0.56),
+                        ordinary.radius.min(stage.y * 0.105),
+                        self.lineup,
+                    ),
+                    0.,
                 );
             }
-            return ordinary;
+            if stage.x >= tokens::wide_layout() {
+                // Compact formations have room for a full tree on the right.
+                // Use each team's actual depth rather than mirroring the
+                // longer team into empty space behind the shorter one.
+                let [left, right] = self
+                    .lineup
+                    .map(|n| HOME + MARGIN + n.saturating_sub(1) as f32 * PITCH);
+                let gap = tokens::hud_gap();
+                let card = (stage.x - (left + right) * ordinary.radius - 3. * gap)
+                    .clamp(tokens::narrow_card(), tokens::inspect_card_width_desktop());
+                let gutter = card + 3. * gap;
+                let width = stage.x - gutter;
+                let radius = (width / (left + right)).min(ordinary.radius);
+                let center = BevyVec2::new((width + (left - right) * radius) * 0.5, stage.y * 0.5);
+                return (Field::row(center, radius, self.lineup), gutter);
+            }
+            return (ordinary, 0.);
         }
         // Keep both teams on one baseline so every actor has open space above.
-        use arena::field_layout::{MARGIN, PITCH};
-        let span = 2. * (arena_core::timeline::HOME + MARGIN + (longest - 1) as f32 * PITCH);
-        Field::row(
-            stage * BevyVec2::new(0.5, 0.56),
-            (stage.x * 0.97 / span).min(stage.y * 0.105),
-            self.lineup,
+        let span = 2. * (HOME + MARGIN + (longest - 1) as f32 * PITCH);
+        (
+            Field::row(
+                stage * BevyVec2::new(0.5, 0.56),
+                (stage.x * 0.97 / span).min(stage.y * 0.105),
+                self.lineup,
+            ),
+            0.,
         )
     }
 }
@@ -590,7 +623,8 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
     }
 
     let stage = BevyVec2::new(screen.width(), screen.height());
-    let field = s.battle.field(stage);
+    let (field, gutter) = s.battle.formation(stage);
+    let field_right = screen.right() - gutter;
 
     let wide = screen.width() >= tokens::wide_layout();
 
@@ -729,7 +763,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
             (unit_resting_x[i - 1].1 + cx) * 0.5 + tokens::lane_gap()
         };
         let right = if i + 1 == unit_resting_x.len() || unit_resting_x[i + 1].2 != orb_bot {
-            screen.right() - tokens::lane_margin()
+            field_right - tokens::lane_margin()
         } else {
             (cx + unit_resting_x[i + 1].1) * 0.5 - tokens::lane_gap()
         };
@@ -1122,10 +1156,12 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
     };
     let area = Rect::from_min_max(
         pos2(screen.left(), header_bottom.max(bottom - height)),
-        pos2(screen.right(), bottom),
+        pos2(field_right, bottom),
     );
     let caption_start = probe.text_rects.len();
-    if let Some((actor, source, key, pin)) = paint_exchange(ui, probe, s, &moment, area, &field) {
+    if let Some((actor, source, key, pin)) =
+        paint_exchange(ui, probe, s, &moment, area, &field, gutter == 0.)
+    {
         let target = InspectTarget::Cast(actor, source);
         if pin || (wide && !s.battle_inspect_pinned) {
             open_inspect(s, target, pin);
@@ -1197,7 +1233,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
             screen,
             header_bottom,
             seek_top,
-            right_edge,
+            right_edge.max(if gutter > 0. { field_right } else { 0. }),
             strip,
             left,
             wide,
@@ -2079,6 +2115,8 @@ mod tests {
             (320., 568.),
             (375., 667.),
             (390., 720.),
+            (640., 600.),
+            (800., 600.),
             (960., 600.),
             (1280., 760.),
         ] {
@@ -2149,6 +2187,15 @@ mod tests {
                         );
                         if let Some(card) = s.battle_inspect_rect {
                             assert!(screen.contains_rect(card), "{w} {case:?}: {card:?}");
+                            if !s.f.crowd && w >= tokens::wide_layout() {
+                                for (label, l, _, r, ..) in &probe.text_rects {
+                                    assert!(
+                                        *l >= card.left() + tokens::hud_gap()
+                                            && *r <= card.right() - tokens::hud_gap(),
+                                        "{w} {case:?}: {label} {l}..{r} touches {card:?}"
+                                    );
+                                }
+                            }
                             for (_, x, y, r) in strip.iter().filter(|_| !s.f.crowd) {
                                 let center = pos2(*x, *y);
                                 assert!(

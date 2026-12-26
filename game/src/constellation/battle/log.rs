@@ -3,6 +3,12 @@ use super::*;
 use arena_core::constellation::Event;
 use bevy_egui::egui::{self, RichText};
 
+fn unit_name(f: &Fixture, id: SourceId) -> String {
+    let unit = f.unit(id);
+    let side = if unit.slot.0 == 0 { "Ally" } else { "Enemy" };
+    format!("{side} {} #{}", unit.hero_name, id.0)
+}
+
 // A trigger and its effects share a wave. Only explain a missing target
 // when the cause and the preceding settlement identify it unambiguously.
 fn activation(f: &Fixture, i: usize, e: &Event) -> String {
@@ -36,7 +42,7 @@ fn activation(f: &Fixture, i: usize, e: &Event) -> String {
             .iter()
             .any(|n| n.parent == Some((root.id, Direction::Left)) && n.key == "shot")
     {
-        return format!("No Missile · attacker #{} fell", attacker.0);
+        return format!("No Missile · {} fell", unit_name(f, attacker));
     }
     unknown.into()
 }
@@ -168,11 +174,7 @@ pub(super) fn paint(
                 let e = &events[j];
                 let d = &s.f.report.details[&e.id];
                 let key = e.node.map(|node| s.f.node(node).key.as_str());
-                let name = |id: SourceId| {
-                    let unit = s.f.unit(id);
-                    let side = if unit.slot.0 == 0 { "Ally" } else { "Enemy" };
-                    format!("{side} {} #{}", unit.hero_name, id.0)
-                };
+                let name = |id| unit_name(&s.f, id);
                 let who = if matches!(d.kind, Kind::Fatigue) {
                     "Arena".into()
                 } else {
@@ -283,7 +285,7 @@ mod tests {
         let wave = &f.beats()[1].waves[0];
         let wizard = &wave[0];
         assert_eq!(wizard.source, SourceId(3));
-        assert_eq!(change(&f, 1, wizard), "No Missile · attacker #11 fell");
+        assert_eq!(change(&f, 1, wizard), "No Missile · Enemy Nurse #11 fell");
         let mut ambiguous = wizard.clone();
         ambiguous.cause = None;
         assert_eq!(

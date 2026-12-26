@@ -186,7 +186,13 @@ fn panels(s: &Session, index: usize, field: &Field, area: Rect, side: usize) -> 
                     tokens::exchange_caption_pad()
                 });
             let pitch = if field.stacked && simultaneous <= 2 {
-                tokens::crowd_pitch() * 1.5
+                // In short stacked rows, leave room for active names beside
+                // their circles when there is no vertical label space.
+                if area.width() + 2. * tokens::lane_margin() >= tokens::wide_layout() {
+                    tokens::crowd_pitch() * 2.
+                } else {
+                    tokens::crowd_pitch() * 1.5
+                }
             } else if medium {
                 tokens::crowd_pitch()
             } else {
@@ -342,6 +348,7 @@ pub(super) fn paint_exchange(
     m: &BattleMoment,
     area: Rect,
     field: &Field,
+    full_width: bool,
 ) -> Option<(SourceId, SourceId, String, bool)> {
     if m.active.is_empty() {
         return None;
@@ -489,7 +496,8 @@ pub(super) fn paint_exchange(
     // the free flank when the nodes themselves leave room for a compact card.
     let caption_right =
         area.right() - tokens::hud_gap() - compact_inspect_width() - tokens::lane_margin();
-    let reserve_card = s.f.live_record
+    let reserve_card = full_width
+        && s.f.live_record
         && !field.stacked
         && area.width() >= tokens::wide_layout()
         && probe
