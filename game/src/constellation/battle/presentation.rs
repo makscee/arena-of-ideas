@@ -144,3 +144,56 @@ fn tokens_use_the_existing_animated_expressions() {
         assert!(shader.source.as_str().contains("fn hero_form"));
     }
 }
+
+#[test]
+fn missile_inspection_clears_the_entire_exchange_caption() {
+    let mut s = Session::new("record-sources", "");
+    s.battle_time = s.battle.beat_focus_time(3);
+    let cast = s.battle.actions[3]
+        .casts
+        .iter()
+        .find(|c| c.nodes.iter().any(|id| s.f.node(*id).key == "shot"))
+        .unwrap();
+    let target = InspectTarget::Cast(cast.actor, cast.source);
+    let ctx = Context::default();
+    let _ = ctx.run(RawInput::default(), theme::ensure_fonts);
+
+    for w in [
+        800.,
+        810.,
+        820.,
+        960.,
+        tokens::wide_layout(),
+        700.,
+        750.,
+        780.,
+        790.,
+    ] {
+        let (p, _) = frame("record-sources", 3, w, 600., false);
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(w, 600.));
+        open_inspect(&mut s, target, true);
+        s.inspection.key = Some("shot".into());
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                    let mut overlay = Probe::default();
+                    overlay.push_panel(screen);
+                    show_battle(ui, &mut s, &mut overlay, screen);
+                    assert!(overlay.graphs.iter().any(|g| g.nodes == 2));
+                });
+            },
+        );
+        let card = s.battle_inspect_rect.unwrap();
+        assert!(p.text_rects.iter().any(|(t, ..)| t == "Expose 1"));
+        for (_, rect) in &p.cast_labels {
+            assert!(
+                !rect.expand(2.).intersects(card),
+                "{w} caption {rect:?} under {card:?}"
+            );
+        }
+    }
+}

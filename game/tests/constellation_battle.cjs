@@ -143,7 +143,8 @@ async function play(browser, width, height) {
       await press('close-inspect');
     }
     if (width === 960) {
-      for (const [w, h] of [[960, 600], [820, 600], [900, 600], [930, 600], [1024, 640]]) {
+      for (const [w, h] of [[960, 600], [800, 600], [810, 600], [820, 600],
+        [900, 600], [930, 600], [1024, 640], [640, 600], [790, 600]]) {
         await page.setViewportSize({ width: w, height: h });
         s = await wait((await read()).app_frames);
         const missile = node('shot');
@@ -153,16 +154,29 @@ async function play(browser, width, height) {
         const stable = await wait(hover.app_frames);
         assert.equal(stable.card_key, 'shot');
         assert.deepEqual(stable.card, hover.card);
+        await shot('hover-' + w);
         const pinned = await tapNode(missile);
         assert.ok(pinned.battle_view.inspect_pinned);
         await shot('missile-' + w);
+        assert.deepEqual(pinned.card, hover.card);
         const [left, , right] = pinned.card;
-        const clear = (l, r) => assert.ok(r < left || l > right,
-          w + ' card ' + pinned.card + ' overlaps ' + [l, r]);
-        for (const [, cx, , r] of s.exchange) clear(cx - r, cx + r);
-        for (const [cx, , r] of s.orbs) clear(cx - r, cx + r);
+        const clear = (l, r, name) => assert.ok(r < left || l > right,
+          w + ' card ' + pinned.card + ' overlaps ' + name + ' at ' + [l, r]);
+        for (const [k, cx, , r] of s.exchange) clear(cx - r, cx + r, k);
+        for (const word of ['Heal 3', 'Missile 3', 'Expose 1', 'on block']) {
+          const caption = s.text_rects.find(([t]) => t === word);
+          assert.ok(caption, w + ' missing ' + word);
+          clear(caption[1] - 2, caption[3] + 2, word);
+        }
+        // Below 800 the card may cover the inactive back ranks. Protect
+        // both actors and their health, damage and graph at every width.
         for (const [id, l, , r] of s.control_rects)
-          if (/^unit-\d+$/.test(id)) clear(l, r);
+          if (/^unit-(graph-)?(1|12)$/.test(id) || (w >= 800 && /^unit-\d+$/.test(id)))
+            clear(l, r, id);
+        if (w >= 800)
+          for (const [cx, , r] of s.orbs) clear(cx - r, cx + r, 'orb');
+        for (const [, label, cx, , r] of s.numbers) clear(cx - r, cx + r, label);
+        assert.equal(pinned.graphs[0].nodes, 2);
         await press('close-inspect');
       }
       await page.setViewportSize({ width, height });
