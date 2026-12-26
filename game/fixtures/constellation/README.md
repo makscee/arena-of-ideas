@@ -288,8 +288,11 @@ Back returns to the current shop.
 
 Run `./scripts/arena-review run --seed 372` for a fresh local tower with
 4 gold. The seed changes the real draws, never the rules. Offers start on
-the right. Tap or click a portrait to inspect, or use Tab and Enter. Rules
-reads the same graph. Stack shows the **result** on the recipient, including
+the right. On desktop, hover to compare, click to keep a card open, or
+use Tab and Enter. Buy or Stack below the offer. Freeze keeps it through
+rerolls until you buy or unfreeze it. Drag a teammate to preview the new
+order, then release to move it. On touch, tap a card for its controls.
+Rules reads the same graph. Stack shows the **result** on the recipient, including
 the donor's new amount. On the team, select an ability to see which hero
 upgrades it. Move a unit with Back or Front in its card. The first five
 fight. Use the row arrows for more offers or reserves.
@@ -324,6 +327,8 @@ With Playwright and its Chromium installed, run the ordinary canvas check
 from the repository root before the guided walk.
 
 ```sh
-node game/tests/constellation_shop.cjs "$(./scripts/arena-review run --seed 372 --no-open)" "$TMPDIR/ordinary-shots"
+node game/tests/constellation_shop.cjs "$(./scripts/arena-review run --seed 372 --no-open)" \
+  "$TMPDIR/ordinary-shots" "$(./scripts/arena-review shop --no-open)" \
+  "$(./scripts/arena-review run --seed 1 --no-open)"
 ./scripts/arena-review walk
 ```

@@ -11,6 +11,7 @@ use crate::{
 pub(crate) use arena::unit_visual::paint_orb;
 use arena::unit_visual::{ORB_HP, ORB_PWR, ORB_PWR_TEXT};
 use arena::{
+    shop_interaction::HoverState,
     fusion::{FusedUnit, FusionChoice},
     run::{Fight, ResultKind, Run, Tower},
     shop::{PLAYTEST, Shop, ShopAction as NetShopAction, matches},
@@ -429,12 +430,6 @@ struct DragState {
     active: bool,
 }
 
-#[derive(Clone, Copy)]
-struct HoverState {
-    target: InspectTarget,
-    since: f64,
-}
-
 #[derive(Resource)]
 pub struct Session {
     tower: Tower,
@@ -445,7 +440,7 @@ pub struct Session {
     last: Option<(Fight, ResultKind, u32)>,
     serial: u64,
     drag: Option<DragState>,
-    hover: Option<HoverState>,
+    hover: Option<HoverState<InspectTarget>>,
     offers_scroll_key: Option<(u64, u32, usize, u8)>,
     offers_scroll_init: u8,
     team_scroll_key: Option<(u64, u32, usize, u8)>,
@@ -1483,18 +1478,7 @@ impl Session {
         let phone = screen_rect.width() <= 680.0;
         if !modal_open && !phone && self.selection == Selection::None && self.drag.is_none() {
             if let Some((target, anchor)) = hovered_this_frame {
-                match self.hover {
-                    Some(prev) if prev.target == target => {
-                        self.hover = Some(HoverState {
-                            target,
-                            since: prev.since,
-                        });
-                    }
-                    _ => {
-                        self.hover = Some(HoverState { target, since: now });
-                    }
-                }
-                let elapsed = now - self.hover.unwrap().since;
+                let elapsed = HoverState::elapsed(&mut self.hover, target, now);
                 if elapsed < 0.38 {
                     ctx.request_repaint_after(Duration::from_millis(50));
                 } else if let Some(unit) = self.resolve_target(target) {
