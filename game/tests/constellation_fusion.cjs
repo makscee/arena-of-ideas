@@ -9,7 +9,8 @@ const [, , directory, shots] = process.argv;
 if (shots) fs.mkdirSync(shots, {recursive: true});
 
 async function exercise(browser, width, height) {
-  const phone = width < 700;
+  const landscape = width > height && height < 500;
+  const phone = width < 700 || landscape;
   const page = await browser.newPage({viewport: {width,height}, hasTouch:phone, isMobile:phone});
   const cdp = await page.context().newCDPSession(page);
   const errors = [];
@@ -51,6 +52,25 @@ async function exercise(browser, width, height) {
     }
     assert.deepEqual(errors,[]);
     return s;
+  };
+  // Screen bounds alone miss labels painted under a parent tab or over the shelf.
+  const checkBoard = async (...labels) => {
+    const s = await check();
+    const [left,top,right,bottom] = s.editor.board;
+    for (const label of labels) {
+      const row = s.text_rects.find(([key])=>key===label);
+      assert.ok(row,width+' missing '+label);
+      const [,x,y,r,b] = row;
+      assert.ok(x>=left && y>=top && r<=right && b<=bottom,
+        width+' '+label+' outside board '+s.editor.board+' at '+[x,y,r,b]);
+    }
+    for (const [id,x,y,r,b] of s.control_rects) {
+      if (id.startsWith('node-')) {
+        assert.ok(x>=left && y>=top && r<=right && b<=bottom,width+' outside board '+id);
+      } else if (!id.startsWith('slot-')) {
+        assert.ok(r<=left || x>=right || b<=top || y>=bottom,width+' covers board '+id);
+      }
+    }
   };
   const drag = async (from,to,cancel=false) => {
     const start = await at(from), end = await at(to);
@@ -104,6 +124,17 @@ async function exercise(browser, width, height) {
     assert.ok(start.editor.impossible);
     assert.ok(!start.controls.some(([key])=>key==='confirm'));
     await shot('dead-end');
+    await checkBoard('Heal 1','self','WHEN','this unit loses','HP and survives');
+    if (landscape) {
+      for (const [w,h] of [[height,width],[width,height]]) {
+        await page.setViewportSize({width:w,height:h});
+        await wait(([w,h])=>arenaReview.viewport[0]===w && arenaReview.viewport[1]===h,[w,h]);
+        await frames();
+        assert.deepEqual((await state()).fusion,start.fusion);
+      }
+      await checkBoard('Heal 1','self','WHEN','this unit loses','HP and survives');
+      await shot('rotated');
+    }
     await press('clear');
     assert.ok((await state()).editor.impossible);
     const bad = await drag('item-revive','slot-hurt-R');
@@ -114,6 +145,8 @@ async function exercise(browser, width, height) {
     await press('continue');
     assert.deepEqual((await state()).fusion,start.fusion);
     await press('death');
+    await checkBoard('Revive 3','WHEN');
+    await shot('death');
     await press('item-heal');
     await check();
     await shot('killer');
@@ -128,8 +161,14 @@ async function exercise(browser, width, height) {
     await shot('rescuer');
     assert.ok((await check()).text_rects.some(([line])=>line==='Revive 3'));
     await press('slot-revive-L');
+    await checkBoard('Heal 1','Revive 3','WHEN');
+    await shot('second');
     await press('read-build');
-    assert.ok((await state()).text_rects.some(([line])=>line.includes('rescuer')));
+    // The graph also says "rescuer". Check the explanation through its final line.
+    const rules = (await check()).text_rects.map(([line])=>line).join(' ');
+    for (const line of ['Heal 1 to killer','Revive on return ← Treant 3 to rescuer','Death: When this unit dies.']) {
+      assert.ok(rules.includes(line),width+' missing rule '+line);
+    }
     await shot('rules');
     await press('close-read');
     const second = await confirm();
@@ -152,6 +191,7 @@ async function exercise(browser, width, height) {
     assert.deepEqual((await state()).fusion.graph,passer);
     await press('undo');
     assert.deepEqual((await state()).fusion.graph,digger);
+    await checkBoard('Missile 3','Expose 1','WHEN');
     await shot('same-trigger');
     await confirm();
 
@@ -179,6 +219,8 @@ async function exercise(browser, width, height) {
       await press('hurt');
       await press('wound');
       assert.deepEqual((await state()).fusion.graph,snap.editor.graph);
+      await checkBoard('Expose 3','Thorns 3','Missile 3','Heal 1','WHEN');
+      await shot('link-'+beats);
       if (beats===8) {
         await press('node-expose');
         await shot('expose-blocked');
@@ -207,7 +249,10 @@ async function exercise(browser, width, height) {
     ? ['--use-gl=angle','--use-angle=metal','--enable-gpu']
     : ['--use-gl=angle','--use-angle=swiftshader-webgl','--enable-unsafe-swiftshader']});
   try {
-    const results = await Promise.allSettled([[320,568],[375,667],[390,720],[960,600]].map(size=>exercise(browser,...size)));
+    const landscape = [[568,320],[720,390]];
+    const sizes = process.argv.includes('--landscape') ? landscape
+      : [[320,568],[375,667],[390,720],[960,600],...landscape];
+    const results = await Promise.allSettled(sizes.map(size=>exercise(browser,...size)));
     for (const r of results) if (r.status==='rejected') { console.error(r.reason); process.exitCode=1; }
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});
