@@ -73,6 +73,10 @@ fn position(shop: &Shop, i: usize) -> String {
     }
 }
 
+fn columns(width: f32) -> usize {
+    ((width + 6.) / 124.).floor().clamp(2., COLUMNS as f32) as usize
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn show(
     ui: &mut Ui,
@@ -101,14 +105,14 @@ pub(super) fn show(
         1 => "1 life".to_owned(),
         n => format!("{n} lives"),
     };
-    let info = format!("Shop {:02}   {} gold   {lives}", shop.floor, shop.gold);
+    let info = format!("Shop {:02}  {} gold  {lives}", shop.floor, shop.gold);
     let mut action = None;
     let menu = |i: usize| {
         if wide {
             band(rail, i as f32 * 48., 40.)
         } else if i == 0 {
             let mut a = band(rail, 0., 40.);
-            a.max.x -= 108.;
+            a.max.x -= 116.;
             a
         } else if i < 3 {
             let mut a = band(rail, 0., 40.);
@@ -276,9 +280,7 @@ pub(super) fn show(
         } else {
             shop.offers.len()
         };
-        let count = ((area.width() + 6.) / 124.)
-            .floor()
-            .clamp(2., COLUMNS as f32) as usize;
+        let count = columns(area.width());
         let count = if team { count.min(5) } else { count.min(len) };
         let page = &mut h.pages[row];
         let last = len.saturating_sub(1) / count;
@@ -347,6 +349,7 @@ pub(super) fn show(
                 label(ui, p, r, "Sold", t::quiet(), 14.);
                 continue;
             };
+            let source = h.partner_for == Some(i);
             let allowed = h.partner_for.is_none_or(|a| shop.draft(a, i).is_ok());
             let id = format!("{prefix}-{i}");
             let resp = if allowed {
@@ -354,7 +357,9 @@ pub(super) fn show(
             } else {
                 ui.interact(r, ui.id().with(&id), Sense::hover())
             };
-            let ink = if allowed && (h.partner_for.is_some() || resp.hovered()) {
+            let ink = if source {
+                t::paper()
+            } else if allowed && (h.partner_for.is_some() || resp.hovered()) {
                 t::choice()
             } else {
                 t::rule_line()
@@ -371,7 +376,13 @@ pub(super) fn show(
             let accent = theme::key_ink(e.ability);
             label(ui, p, band(content, 0., 20.), e.hero, accent, 16.);
             let (line, price, highlight) = if team {
-                let desc = if unit.triple_ready() {
+                let desc = if source {
+                    "Selected".to_owned()
+                } else if !allowed {
+                    "Unavailable".to_owned()
+                } else if h.partner_for.is_some() {
+                    "Can fuse".to_owned()
+                } else if unit.triple_ready() {
                     "Fusion ready".to_string()
                 } else if unit.donors.len() > 1 {
                     format!("{} donors", unit.donors.len())
@@ -424,7 +435,11 @@ pub(super) fn show(
                 SourceId(index as u32),
                 at,
                 radius,
-                if allowed { 1. } else { t::preview_alpha() },
+                if allowed || source {
+                    1.
+                } else {
+                    t::preview_alpha()
+                },
             ));
             // The body always uses the host shader. Only the frame blends donor Houses.
             let stroke = (radius * 0.055).max(1.5);
@@ -512,6 +527,9 @@ pub(super) fn show(
                 14.,
             );
             p.pop_panel();
+            if source {
+                continue;
+            }
             if !allowed {
                 ui.painter().rect_filled(
                     r.shrink(1.),
@@ -612,7 +630,7 @@ pub(super) fn inspect(
         }
     };
     let mut edit = None;
-    let mut pair = false;
+    let mut pair = None;
     let projected;
     let (unit, subtitle, summary) = match subject {
         Subject::Offer(i) => {
@@ -663,7 +681,14 @@ pub(super) fn inspect(
         Subject::Team(i) => {
             let u = &shop.team[i];
             let live = h.run.phase() == Phase::Shop;
-            let can_pair = (0..shop.team.len()).any(|j| shop.draft(i, j).is_ok());
+            // Start on the current team page when it has a legal partner.
+            // Only choose a page on entry, so the player can still browse.
+            let page_size = columns(area.width()).min(5);
+            let len = shop.team.len();
+            let start = (h.pages[1] * page_size).min(len);
+            let partner = (start..len)
+                .chain(0..start)
+                .find(|&j| shop.draft(i, j).is_ok());
             if button(
                 ui,
                 p,
@@ -677,7 +702,17 @@ pub(super) fn inspect(
             if button(ui, p, control(1, 4), "front", "Front →", live && i > 0) {
                 edit = Some(Edit::Reorder { from: i, to: i - 1 });
             }
-            pair = button(ui, p, control(2, 4), "fuse", "Fuse", live && can_pair);
+            if button(
+                ui,
+                p,
+                control(2, 4),
+                "fuse",
+                "Fuse",
+                live && partner.is_some(),
+            ) && let Some(j) = partner
+            {
+                pair = Some((i, j / page_size));
+            }
             if button(
                 ui,
                 p,
@@ -709,7 +744,7 @@ pub(super) fn inspect(
                 u,
                 format!("{} · {} · Tier {}", position(shop, i), e.house(), e.tier),
                 format!(
-                    "{} ×{} · {} → {}{}",
+                    "{} ×{} · Next copy · {} → {}{}",
                     donor.hero,
                     donor.copies,
                     card::name(&level.key, level.amount),
@@ -757,8 +792,9 @@ pub(super) fn inspect(
     ) {
         h.subject = None;
     }
-    if pair && let Subject::Team(i) = subject {
+    if let Some((i, page)) = pair {
         h.partner_for = Some(i);
+        h.pages[1] = page;
         h.subject = None;
     }
     if let Some(edit) = edit {

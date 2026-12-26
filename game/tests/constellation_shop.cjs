@@ -93,6 +93,12 @@ async function play(browser, width, height) {
   await page.goto(url);
   await ready();
   await shot('opening');
+  if (width === 320) {
+    const { text_rects, control_rects } = await state();
+    const status = text_rects.find(([s]) => s.includes('4 lives'));
+    const reset = control_rects.find(([id]) => id === 'reset');
+    assert(reset[1] - status[3] >= 8, 'leave space between lives and Reset');
+  }
   assert((await state()).graphs.length >= 2);
   if (!touch) {
     for (let i = 0; i < 12 && (await state()).focused !== 'offer-0'; i++) {
@@ -160,8 +166,31 @@ async function play(browser, width, height) {
       await press('confirm');
     }
     if (floor === 4) {
+      const before = (await state()).state;
       await member('Victim');
       await press('fuse');
+      // Check the first page before member() can auto-page to an offscreen partner.
+      const partner = before.team.findIndex((u) => u.body.hero === 'Planter');
+      const target = 'team-' + partner;
+      const checkPicker = async () => {
+        const tiles = (await state()).controls.map(([id]) => id).filter(id => /^team-\d+$/.test(id));
+        assert.deepEqual(tiles, [target], width + ' must open on the only eligible partner');
+        assert.match(await labels(), /Victim .*pick partner/);
+        assert.match(await labels(), /Can fuse/);
+        assert.match(await labels(), /Unavailable/);
+      };
+      await checkPicker();
+      if (touch) {
+        await press('team-more');
+        assert(!(await has(target)));
+        await shot('source');
+      }
+      assert.match(await labels(), /Selected/);
+      await press('cancel');
+      assert.deepEqual((await state()).state, before);
+      await member('Victim');
+      await press('fuse');
+      await checkPicker();
       await shot('partners');
       await member('Planter');
       if (!touch) {
@@ -195,6 +224,12 @@ async function play(browser, width, height) {
       );
       await member('Victim');
       await shot('fused');
+      assert.match(await labels(), /Victim ×3 · Next copy · Revive 3 → 4/);
+      await press('inspect-heal');
+      assert.match(await labels(), /Physician ×1 · Next copy · Heal 1 → 2/);
+      await shot('donor');
+      await press('inspect-summon');
+      assert.match(await labels(), /Planter ×3 · Next copy · Treant 3 → 4/);
       await press('close-inspect');
     }
     await press('fight');
