@@ -22,4 +22,5 @@ use model::*;
 #[path = "lab/hero_form.rs"]
 mod hero_form;
 pub use hero_form::{VISUALS, compile_hero_form, visual_index, visual_linear};
+pub(crate) use hero_form::Visual;
 pub(crate) use render::reserve_forms;

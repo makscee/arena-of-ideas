@@ -94,10 +94,44 @@ pub fn ensure_tinted_hero_shader(
     visual_name: &str,
     house: Option<[u8; 3]>,
 ) -> Option<u16> {
-    let idx = hero_visual::visual_index(visual_name)? as u16;
+    // Summons use the existing run portraits but are not roster heroes.
+    // Keep their cache slots outside the gallery and the untinted game path.
+    let (idx, mut visual) = if let Some(i) = hero_visual::visual_index(visual_name) {
+        (i as u16, hero_visual::VISUALS[i])
+    } else {
+        let srgb = house?;
+        let (offset, name, source, family, hp) = match visual_name {
+            "Treant" => (
+                1,
+                "Treant",
+                include_str!("../assets/visuals/treant.expr"),
+                "Druids",
+                1,
+            ),
+            "Skeleton" => (
+                2,
+                "Skeleton",
+                include_str!("../assets/visuals/skeleton.expr"),
+                "Death Knights",
+                4,
+            ),
+            _ => return None,
+        };
+        (
+            hero_visual::VISUALS.len() as u16 + offset,
+            hero_visual::Visual {
+                name,
+                house: family,
+                source,
+                srgb,
+                hp,
+                pwr: 1,
+                rarity: 0,
+            },
+        )
+    };
     let handle = battle_shader_handle(idx);
     if !shaders.contains(handle.id()) {
-        let mut visual = hero_visual::VISUALS[idx as usize];
         if let Some(rgb) = house {
             visual.srgb = rgb;
         }

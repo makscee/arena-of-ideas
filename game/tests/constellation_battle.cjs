@@ -104,6 +104,14 @@ async function play(browser, width, height) {
       return afterInput(before, 'pointer_releases');
     };
     const words = (card) => card.text_rects.map(([text]) => text).join(' ');
+    if (width === 390) {
+      const [, cx] = s.controls.find(([id]) => id === 'unit-1');
+      for (const [id, bearer] of s.battle_view.status_ids) {
+        if (bearer !== 1) continue;
+        const [, x] = s.controls.find(([k]) => k === 'status-' + id);
+        assert.ok(Math.abs(x - cx) < 4, 'Trickster chip at ' + x + ' vs ' + cx);
+      }
+    }
     if (width === 320) {
       const [, healX] = node('heal');
       const shield = s.exchange.find(([k, x]) => k === 'shield' && Math.abs(x - healX) < 1);
@@ -153,15 +161,27 @@ async function play(browser, width, height) {
       }
       await page.setViewportSize({ width, height });
     }
-    if (width === 320 || width === 960) {
+    if ([320, 375, 390, 960].includes(width)) {
       await page.goto(pathToFileURL(path.join(root, 'crowd.html')).href);
       await wait();
       await key(']');
       const wave = await key(']');
       assert.equal(wave.exchange.length, 7);
       assert.equal(wave.battle_view.casts.length, 4);
-      await press('event-log');
+      await shot('crowd-rest');
+      if (width === 320 || width === 390) {
+        const card = await press('unit-graph-51');
+        assert.ok(card.graphs.some((g) => g.nodes === 6), JSON.stringify(card.graphs));
+        await shot('protector');
+        await press('close-inspect');
+      }
+      const log = await press('event-log');
+      assert.match(words(log), /Scroll/);
       await shot('crowd-log');
+      await page.mouse.move(width / 2, height / 2);
+      await page.mouse.wheel(0, 900);
+      await page.waitForFunction(() => arenaReview.text_rects.some(([t]) => t.includes('↑')));
+      await shot('crowd-scrolled');
       await press('close-inspect');
     }
     s = await load('shield-counter');
@@ -221,7 +241,7 @@ async function play(browser, width, height) {
         seen.push(visible(step));
         if (name === 'crowd')
           assert.equal(step.battle_view.casts.length, [0, 4, 3, 0, 0, 3, 2, 2, 0, 1, 2, 0][i]);
-        if ([0, 1, 2].includes(i)) await shot(name + '-' + i);
+        if ([0, 1, 2].includes(i) || (name === 'effects' && i === 14)) await shot(name + '-' + i);
       }
       for (let i = n - 2; i >= 0; i--)
         assert.deepEqual(visible(await key('[')), seen[i], name + ' seek ' + i);

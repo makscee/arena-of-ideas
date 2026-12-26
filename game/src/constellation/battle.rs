@@ -831,10 +831,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                 full
             } else {
                 short = full.clone();
-                short.nodes.truncate(2);
-                if !fits(&short, r_eff) {
-                    short.nodes.truncate(1);
-                }
+                short.nodes.truncate(1);
                 &short
             };
             let sz = graph::tiny_natural_size(owned_graph, r_eff);
@@ -856,6 +853,14 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                     tokens::resting_status_row_pad_x(),
                     tokens::resting_status_row_pad_y(),
                 ));
+                let box_r = if owned_graph.nodes.len() < full.nodes.len() {
+                    Rect::from_center_size(
+                        box_r.center(),
+                        box_r.size().max(vec2(tokens::touch_size(), 0.)),
+                    )
+                } else {
+                    box_r
+                };
                 let hit_r = box_r.intersect(Rect::from_min_max(
                     pos2(lane_l, box_r.top()),
                     pos2(lane_r, box_r.bottom()),
@@ -1032,6 +1037,24 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                     row_top
                 };
             }
+            // A lunging front fighter can cross its resting row. Move the
+            // chip only while that path is occupied, within its own lane.
+            let mut unit_cx = if mark { lane.center().x } else { cx };
+            if !mark && field.stacked && orb_bot < field.center.y {
+                for &(_, pos, radius) in &unit_hit_rects {
+                    if pos.y + 1.5 * radius > cursor_y
+                        && pos.y - radius < cursor_y + tokens::touch_size()
+                        && (pos.x - unit_cx).abs() < 2. * radius
+                    {
+                        let sign = if lane_r - pos.x >= pos.x - lane_l {
+                            1.
+                        } else {
+                            -1.
+                        };
+                        unit_cx = pos.x + sign * 2. * radius;
+                    }
+                }
+            }
             let row = StatusRow {
                 compact,
                 tight: mark || (compact && field.stacked),
@@ -1040,16 +1063,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                 highlights,
                 label: &label,
                 control_id: &control_id,
-                unit_cx: if mark {
-                    lane.center().x
-                } else if field.stacked
-                    && lane_r == screen.right() - tokens::lane_margin()
-                    && orb_bot < field.center.y
-                {
-                    lane_r - tokens::touch_size() * 0.5
-                } else {
-                    cx
-                },
+                unit_cx,
                 lane,
                 node_r: if mark {
                     tokens::min_resting_radius()

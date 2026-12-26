@@ -48,11 +48,16 @@ pub(super) fn change(f: &Fixture, i: usize, e: &Event) -> String {
         Kind::Strike | Kind::Hit | Kind::Plague | Kind::Fatigue | Kind::Sacrifice => {
             let damage = u32::from(e.hp_delta.unsigned_abs()) + absorbed;
             let block = if absorbed > 0 {
-                format!(" · Shield −{absorbed}")
+                format!(" · {absorbed} blocked")
             } else {
                 String::new()
             };
-            format!("{damage} damage{block} · −{} HP", d.hp_lost)
+            let excess = e.hp_delta.unsigned_abs().saturating_sub(d.hp_lost);
+            let mut line = format!("{damage} damage{block} · {} HP lost", d.hp_lost);
+            if excess > 0 {
+                line += &format!(" · {excess} overkill");
+            }
+            line
         }
         Kind::Steal if e.hp_delta <= 0 => format!("Stole {} HP", d.hp_lost),
         Kind::Heal | Kind::Revive | Kind::Steal => format!("+{} HP", e.hp_delta),
@@ -108,6 +113,9 @@ pub(super) fn paint(
     screen: Rect,
     m: &BattleMoment,
 ) -> Rect {
+    // Hide the controls under the modal and absorb clicks outside it.
+    ui.painter().rect_filled(screen, 0., Color32::BLACK);
+    ui.interact(screen, ui.id().with("log-backdrop"), Sense::click());
     let rect = Rect::from_center_size(screen.center(), screen.size().min(vec2(490., 580.)))
         .shrink(tokens::hud_gap());
     theme::panel(
@@ -149,18 +157,22 @@ pub(super) fn paint(
         theme::font_bold(15.),
         tokens::battle_mint(),
     );
-    let list = Rect::from_min_max(inner.min + vec2(0., 44.), inner.max);
+    let list = Rect::from_min_max(inner.min + vec2(0., 44.), inner.max - vec2(0., 22.));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
     let mut inspect = None;
     let events = &s.f.beats()[i].waves[0];
-    egui::ScrollArea::vertical()
+    let result = egui::ScrollArea::vertical()
         .id_salt(("trace", s.f.report.replay.id, i))
         .show_rows(&mut child, 94., events.len(), |ui, range| {
             for j in range {
                 let e = &events[j];
                 let d = &s.f.report.details[&e.id];
                 let key = e.node.map(|node| s.f.node(node).key.as_str());
-                let name = |id| format!("{} #{}", s.f.unit(id).hero_name, id.0);
+                let name = |id: SourceId| {
+                    let unit = s.f.unit(id);
+                    let side = if unit.slot.0 == 0 { "Ally" } else { "Enemy" };
+                    format!("{side} {} #{}", unit.hero_name, id.0)
+                };
                 let who = if matches!(d.kind, Kind::Fatigue) {
                     "Arena".into()
                 } else {
@@ -195,8 +207,26 @@ pub(super) fn paint(
                 }) {
                     origin += &format!(" · by {}", name(actor));
                 }
+                // Resolve consumed marks before settlement, including
+                // the last charge that disappeared on this hit.
+                let mark = |id: StatusId| {
+                    let root = s.battle.actions[i]
+                        .spent
+                        .iter()
+                        .chain(s.battle.actions[i].live.iter())
+                        .chain(
+                            i.checked_sub(1)
+                                .into_iter()
+                                .flat_map(|j| s.battle.actions[j].spent.iter()),
+                        )
+                        .find(|st| st.id == id);
+                    root.map_or_else(
+                        || format!("mark #{}", id.0),
+                        |st| format!("{} #{}", rules::display_name(&s.f.node(st.root).key), id.0),
+                    )
+                };
                 if let Some(app) = d.application {
-                    origin += &format!(" · mark {}", app.0);
+                    origin += &format!(" · {}", mark(app));
                 }
                 row.label(RichText::new(origin).color(tokens::battle_sub()));
                 let text = change(&s.f, i, e);
@@ -206,11 +236,11 @@ pub(super) fn paint(
                 let marks = e
                     .consumed
                     .iter()
-                    .map(|c| format!("#{} −{}", c.status.0, c.charges))
-                    .chain(d.granted.iter().map(|id| format!("+ #{}", id.0)))
+                    .map(|c| format!("{} −{}", mark(c.status), c.charges))
+                    .chain(d.granted.iter().map(|&id| format!("Granted {}", mark(id))))
                     .collect::<Vec<_>>();
                 if !marks.is_empty() {
-                    row.label(format!("Marks {}", marks.join("  ")));
+                    row.label(marks.join("  "));
                 }
                 if ui
                     .interact(r, ui.id().with(("event", e.id)), Sense::click())
@@ -225,6 +255,18 @@ pub(super) fn paint(
                 );
             }
         });
+    if result.content_size.y > result.inner_rect.height() {
+        let below = result.state.offset.y + result.inner_rect.height() < result.content_size.y - 1.;
+        theme::paint_text(
+            ui,
+            p,
+            inner.center_bottom(),
+            Align2::CENTER_BOTTOM,
+            if below { "Scroll ↓" } else { "Scroll ↑" },
+            theme::font_bold(12.),
+            tokens::battle_mint(),
+        );
+    }
     if let Some(target) = inspect {
         open_inspect(s, target, true);
     }

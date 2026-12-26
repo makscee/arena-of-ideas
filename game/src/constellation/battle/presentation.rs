@@ -1,5 +1,4 @@
 use super::*;
-use bevy_egui::egui;
 use bevy_egui::egui::{CentralPanel, Context, Frame, RawInput, Shape};
 
 fn frame(case: &str, beat: usize, w: f32, h: f32, log: bool) -> (Probe, Vec<(String, Color32)>) {
@@ -105,7 +104,7 @@ fn captions_clear_circles_and_use_the_source_house() {
     let (_, x, y, r) = p.exchange.iter().find(|(k, ..)| k == "heal").unwrap();
     let (_, l, t, b, d, ..) = p.text_rects.iter().find(|(k, ..)| k == "Heal 1").unwrap();
     let gap = Rect::from_min_max(pos2(*l, *t), pos2(*b, *d)).distance_to_pos(pos2(*x, *y)) - r;
-    assert!(gap >= 3., "Heal {gap}");
+    assert!(gap >= 4., "Heal {gap}");
     let (p, lines) = frame("record-sources", 3, 390., 720., false);
     let (_, x, _, _) = p.exchange.iter().find(|(k, ..)| k == "heal").unwrap();
     assert!(
