@@ -1741,3 +1741,31 @@ Physicians for 3 + 2 + 2 gold. The last copy raises Heal to 3. Either
 Rose or Physician can start the draft because Physician supplies the
 triple. Only list partners that can actually open a draft. The player
 can keep fighting with the two units separately.
+
+### Frequent fusion · 2026-12-26
+
+([games#193](https://github.com/makscee/games/issues/193)) Maks wants fusion
+to be a frequent part of the shop, with a tiny limit, so players can
+experiment with little commitment. These decisions are for the rework. The
+current build keeps its rules until the rework reaches it.
+
+- **Decided. Bodies add up.** The fused unit gets the power and health of
+  both parents. Keeping one body made early fusion a loss. In a rough 3v3
+  test on starters, three separate units won 56%. Fusing two of them won 33%
+  with the best layout under the old rule and 91% with stats added.
+  This replaces “the chosen body’s exact power and health”.
+- **Decided. The same ability cannot appear twice.** Two units that share an
+  ability cannot fuse. This stays as it was.
+- **To test. One battle each.** A unit can fuse once it has fought. Copies
+  then only raise the ability level. This would replace the three-copy
+  requirement.
+
+**Worked example.** Buy Passer (2/4) on floor 1 and Digger (1/5) on floor 2.
+Both have fought by the floor 3 shop. Fuse them into a 3/9 unit with one
+trigger, Missile and Expose. Caster cannot join later because it also
+carries Missile.
+
+**Open. A size limit.** With stats added, one giant unit is the strongest way
+to field four heroes. Using random legal layouts from the first two tiers, it
+beat four separate units 76% of the time, two pairs 79% and a three-plus-one
+split 62%. The ban on repeated abilities slows this down without stopping it.
