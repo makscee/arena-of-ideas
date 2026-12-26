@@ -166,10 +166,10 @@ async function play(browser, width, height) {
       await press('confirm');
     }
     if (floor === 4) {
+      const before = (await state()).state;
       await member('Victim');
       await press('fuse');
-      // Do not use member() here: its automatic paging hid a dead first page.
-      const before = (await state()).state;
+      // Check the first page before member() can auto-page to an offscreen partner.
       const partner = before.team.findIndex((u) => u.body.hero === 'Planter');
       const target = 'team-' + partner;
       const checkPicker = async () => {
@@ -179,7 +179,6 @@ async function play(browser, width, height) {
         assert.match(await labels(), /Can fuse/);
         assert.match(await labels(), /Unavailable/);
       };
-      await shot('partners');
       await checkPicker();
       if (touch) {
         await press('team-more');
@@ -192,7 +191,8 @@ async function play(browser, width, height) {
       await member('Victim');
       await press('fuse');
       await checkPicker();
-      await press(target);
+      await shot('partners');
+      await member('Planter');
       if (!touch) {
         // Revive has no port until a later inventory item supplies one.
         await press('switch');
