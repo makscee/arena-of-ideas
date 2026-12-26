@@ -476,6 +476,7 @@ pub(super) fn paint_exchange(
                     "wound" => "ally hurt",
                     "hurt" => "hurt",
                     "falls" => "ally death",
+                    "death" => "death",
                     _ => crate::captions::words(key, dir).0,
                 };
                 words.push((p.actor, mid, *x == px, color, word));

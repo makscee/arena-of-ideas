@@ -1952,18 +1952,17 @@ async function main() {
       { device: 'se', size: { width: 375, height: 667 }, phone: true, fullSuite: false },
       { device: 'tiny', size: { width: 320, height: 568 }, phone: true, fullSuite: false },
     ];
-    // Keep mouse presses out of the initial WebGL startup burst. Start
-    // each mouse case as a shorter case finishes, even if that case fails.
+    // Keep desktop presses out of the initial WebGL startup burst. A
+    // stalled frame between down and up can turn a click into a long press.
     const keyboard = runKeyboardFusion(origin);
     const after = (first, next) => first.then(next, next);
-    const runs = new Map(viewports.map(vp => {
-      const start = () => walk(origin, vp);
-      return [vp.device, vp.phone ? start() : after(keyboard, start)];
-    }));
+    const runs = new Map(viewports.filter(vp => vp.phone).map(vp => [vp.device, walk(origin, vp)]));
+    const startup = Promise.allSettled([keyboard, runs.get('phone2x'), runs.get('se')]);
+    runs.set('desktop', startup.then(() => walk(origin, viewports.find(vp => vp.device === 'desktop'))));
     const results = await Promise.allSettled([
       ...runs.values(),
       keyboard,
-      after(runs.get('phone2x'), () => runWideBattle(origin)),
+      after(runs.get('phone'), () => runWideBattle(origin)),
       after(runs.get('tiny'), () => runPauseWaveProof(origin)),
     ]);
     const failures = results.filter((r) => r.status === 'rejected');

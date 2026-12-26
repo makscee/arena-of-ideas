@@ -669,6 +669,24 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
                     );
                 }
             }
+            // Feast can grow HP into four digits. Keep the ordinary digit
+            // size on phones and extend only the backing to fit the number.
+            let health = sample.state.stats().health;
+            if health >= 100 {
+                let pos = pose.badge_centers()[1];
+                let font = unit_visual::badge_font(pose.radius)
+                    * (1. + 0.36 * sample.hp_punch + 0.16 * sample.survive_pulse);
+                let width = health.to_string().len() as f32 * font * 0.62;
+                let height = (pose.radius * BADGE_RADIUS * 2.).max(font + 3.);
+                let bounds = Rect::from_center_size(pos2(pos.x, pos.y), vec2(width + 5., height));
+                ui.painter().rect(
+                    bounds,
+                    height * 0.5,
+                    theme::with_alpha(unit_visual::BG_ORB, badge_alpha),
+                    Stroke::new(1., theme::with_alpha(unit_visual::ORB_HP, badge_alpha)),
+                    StrokeKind::Inside,
+                );
+            }
             unit_visual::paint_battle_stats(ui.painter(), pose, &sample, badge_alpha);
             for p in pose.badge_centers() {
                 probe.orbs.push((
@@ -1085,6 +1103,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
         pos2(screen.left(), header_bottom.max(bottom - height)),
         pos2(screen.right(), bottom),
     );
+    let caption_start = probe.text_rects.len();
     if let Some((actor, source, key, pin)) = paint_exchange(ui, probe, s, &moment, area, &field) {
         let target = InspectTarget::Cast(actor, source);
         if pin || (wide && !s.battle_inspect_pinned) {
@@ -1132,6 +1151,7 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
             .exchange
             .iter()
             .map(|(_, _, y, r)| y + r * tokens::active_halo_scale())
+            .chain(probe.text_rects[caption_start..].iter().map(|text| text.4))
             .fold(0., f32::max);
         let strip_right = probe
             .exchange
@@ -1758,9 +1778,9 @@ fn paint_inspect_overlay(
         Rect::from_min_max(
             pos2(
                 half,
-                (strip_bottom + half)
-                    .max(header + gap)
-                    .min(screen.bottom() - tokens::phone_inspect_height()),
+                (strip_bottom + half).max(header + gap).min(
+                    screen.bottom() - tokens::phone_inspect_height() + tokens::exchange_name_pad(),
+                ),
             ),
             screen.max - Vec2::splat(half),
         )

@@ -32,10 +32,17 @@ pub(super) fn summary(f: &Fixture, i: usize, id: SourceId) -> String {
     let events = &f.beats()[i].waves[0];
     let hits = events
         .iter()
-        .filter(|e| e.target == id && e.hp_delta != 0)
+        .filter(|e| {
+            e.target == id && (e.hp_delta != 0 || e.consumed.iter().any(|c| c.absorbed > 0))
+        })
         .map(|e| {
             let actor = f.report.details[&e.id].actor.unwrap_or(e.source);
-            format!("{} {:+}", f.unit(actor).hero_name, e.hp_delta)
+            let name = f.unit(actor).hero_name;
+            if e.hp_delta == 0 {
+                format!("{name} blocked")
+            } else {
+                format!("{name} {:+}", e.hp_delta)
+            }
         })
         .collect::<Vec<_>>();
     if hits.len() > 1 {
