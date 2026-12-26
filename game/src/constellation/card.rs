@@ -414,6 +414,7 @@ fn scroll_rules(ui: &mut Ui, p: &mut Probe, body: Rect, lines: &[read::ReadLine]
     let mut sub = ui.new_child(egui::UiBuilder::new().max_rect(body.shrink(t::section_gap())));
     egui::ScrollArea::vertical()
         .id_salt("card-text")
+        .min_scrolled_height(0.)
         .show(&mut sub, |ui| {
             let font = theme::font_regular(size);
             let width = ui.available_width() - t::card_pad();
@@ -558,9 +559,11 @@ pub fn rules_sheet(
     let body = Rect::from_min_max(head.left_bottom(), inner.max);
     let mut well = body;
     let mut text = body;
-    if wide {
-        well.max.x = body.center().x;
-        text.min.x = body.center().x;
+    // Stacking a full graph above the rules leaves only 22 px of text at
+    // 568×320. Keep phone typography and give the diagram its own column.
+    if wide || (body.width() >= 480. && body.height() < 400.) {
+        well.max.x = body.center().x.max(body.left() + t::narrow_card());
+        text.min.x = well.right();
     } else {
         well.max.y = well.min.y
             + (body.height() * 0.43)
