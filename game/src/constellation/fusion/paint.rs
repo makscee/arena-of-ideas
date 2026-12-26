@@ -340,7 +340,7 @@ impl Board {
                 );
             }
             if page.size > 0 && !self.shelf.is_empty() {
-                theme::paint_text(
+                let bounds = theme::paint_text(
                     ui,
                     p,
                     shelf.min + vec2(10., 16.),
@@ -349,10 +349,11 @@ impl Board {
                     theme::font_bold(t::tree_shelf_title()),
                     t::tree_white(),
                 );
+                scene.moments.push(("shelf".into(), bounds));
             }
             if !note.is_empty() {
                 let tiny = page.size == 0;
-                theme::paint_text(
+                let bounds = theme::paint_text(
                     ui,
                     p,
                     if tiny {
@@ -369,6 +370,7 @@ impl Board {
                     theme::font_bold(t::tree_when()[1]),
                     t::gold(),
                 );
+                scene.moments.push(("shelf".into(), bounds));
             }
         }
         let mut tray = self.shelf.clone();
@@ -411,7 +413,7 @@ impl Board {
                 .min(2. * (at.x - page.shelf.left()))
                 .min(2. * (page.shelf.right() - at.x));
             font.size *= ((space - 3.) / width).clamp(0.65, 1.);
-            theme::paint_text(
+            let bounds = theme::paint_text(
                 ui,
                 p,
                 at + vec2(0., r + t::tree_ring()),
@@ -420,6 +422,9 @@ impl Board {
                 font,
                 fade(theme::key_ink(k), a),
             );
+            scene
+                .icons
+                .push((k.into(), page.shelf_cell(i).union(bounds)));
         }
         if let Some(drag) = &drag {
             let k = &drag.key;
@@ -723,16 +728,24 @@ fn callout(
         t::tree_radius()[page.size]
     };
     let mut area = page.board.shrink(t::tree_cross());
-    if !keep.is_empty() {
-        area.max.y = page.shelf.bottom() - t::tree_cross();
-    }
+    // Also use vacant shelf space. A tall callout (e.g. Treant) would
+    // otherwise cover Revive's only destination and its rescuer label.
+    area.max.y = page.shelf.bottom() - t::tree_cross();
     let size = t::tree_hint()[page.size];
     let mut best = Rect::NOTHING;
     let mut score = f32::INFINITY;
     let mut lines = Vec::new();
     let obstacles = scene
         .obstacles()
-        .map(|(key, r)| (is_trigger(key) || keep.iter().any(|a| a == key), r))
+        .map(|(key, r)| {
+            (
+                keep.is_empty()
+                    || is_trigger(key)
+                    || keep.iter().any(|a| a == key)
+                    || r.top() >= page.shelf.top(),
+                r,
+            )
+        })
         .collect::<Vec<_>>();
     for columns in [
         if page.size == 2 {
