@@ -417,6 +417,11 @@ pub fn unit_ring_linear(_slot: Slot) -> [f32; 3] {
     rarity_linear(0)
 }
 
+// Enough room for the title, stat orbs and close button on a short branch.
+fn compact_inspect_width() -> f32 {
+    tokens::unit_width() + tokens::touch_size() + tokens::card_pad()
+}
+
 fn short_stage(height: f32) -> bool {
     height < tokens::phone_inspect_height() + tokens::touch_size() * 2.
 }
@@ -1167,17 +1172,24 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
             })
             .map(|v| v.3)
             .fold(0., f32::max);
-        let strip_bottom = probe
-            .exchange
-            .iter()
-            .map(|(_, _, y, r)| y + r * tokens::active_halo_scale())
-            .chain(probe.text_rects[caption_start..].iter().map(|text| text.4))
-            .fold(0., f32::max);
-        let strip_right = probe
-            .exchange
-            .iter()
-            .map(|(_, x, _, _)| x + tokens::exchange_right_pad())
-            .fold(0., f32::max);
+        let mut strip = Rect::NOTHING;
+        for &(_, x, y, r) in &probe.exchange {
+            strip = strip.union(Rect::from_center_size(
+                pos2(x, y),
+                Vec2::splat(2. * r * tokens::active_halo_scale()),
+            ));
+        }
+        for &(_, l, top, r, bottom, ..) in &probe.text_rects[caption_start..] {
+            strip = strip.union(Rect::from_min_max(pos2(l, top), pos2(r, bottom)));
+        }
+        // On a narrow desktop the other flank can hold the full card
+        // over inactive ranks. Keep the acting units and their rows clear.
+        let mut left = strip.left();
+        for &(id, center, radius) in &unit_hit_rects {
+            if moment.active_units.contains(&id) {
+                left = left.min(center.x - radius * (BADGE_OFFSET + BADGE_RADIUS));
+            }
+        }
         // Probe the upper layer independently of the field it covers.
         let mut overlay = Probe::default();
         let card_rect = paint_inspect_overlay(
@@ -1189,8 +1201,9 @@ pub fn show_battle(ui: &mut Ui, s: &mut Session, probe: &mut Probe, screen: Rect
             screen,
             header_bottom,
             seek_top,
-            right_edge.max(strip_right),
-            strip_bottom,
+            right_edge,
+            strip,
+            left,
             wide,
         );
         if s.battle_inspect.is_some() {
@@ -1711,7 +1724,8 @@ fn paint_inspect_overlay(
     header: f32,
     seek_top: f32,
     right: f32,
-    strip_bottom: f32,
+    strip: Rect,
+    left: f32,
     wide: bool,
 ) -> Rect {
     if target == InspectTarget::Log {
@@ -1825,15 +1839,20 @@ fn paint_inspect_overlay(
         // Use the free flank before covering a unit. As space tightens,
         // take back the strip padding first, without jumping across the
         // hovered node. Full formations still open opposite the actor.
-        let room = screen.right() - right - 3. * gap;
+        let edge = right.max(strip.right());
+        let room = screen.right() - edge - 3. * gap;
         let max_width = tokens::inspect_card_width_desktop();
-        let min_width = tokens::unit_width() + tokens::touch_size() + tokens::card_pad();
+        let min_width = compact_inspect_width();
         // Longer trees need the full label gutter on both sides.
         let compact = graph.as_ref().is_some_and(|g| g.nodes.len() <= 2);
-        let fits = room >= tokens::narrow_card() || (compact && room >= tokens::unit_width());
+        let fits = room >= tokens::narrow_card()
+            || (compact && screen.right() - gap - min_width >= edge + tokens::lane_margin());
+        let other = left - screen.left() - 3. * gap;
         let (x, w) = if s.f.live_record && fits {
             let w = room.clamp(min_width, max_width);
             (screen.right() - gap - w, w)
+        } else if s.f.live_record && compact && cast.is_some() && other >= min_width {
+            (screen.left() + gap, other.min(max_width))
         } else if info.slot.0 == 0 {
             (screen.right() - gap - max_width, max_width)
         } else {
@@ -1852,7 +1871,7 @@ fn paint_inspect_overlay(
         Rect::from_min_max(
             pos2(
                 half,
-                (strip_bottom + half).max(header + gap).min(
+                (strip.bottom() + half).max(header + gap).min(
                     screen.bottom() - tokens::phone_inspect_height() + tokens::exchange_name_pad(),
                 ),
             ),

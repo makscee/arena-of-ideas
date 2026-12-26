@@ -485,6 +485,17 @@ pub(super) fn paint_exchange(
             }
         }
     }
+    // Use the same clearance before and during hover. Keep captions inside
+    // the free flank when the nodes themselves leave room for a compact card.
+    let caption_right =
+        area.right() - tokens::hud_gap() - compact_inspect_width() - tokens::lane_margin();
+    let reserve_card = s.f.live_record
+        && !field.stacked
+        && area.width() >= tokens::wide_layout()
+        && probe
+            .exchange
+            .iter()
+            .all(|(_, x, _, r)| x + r * tokens::active_halo_scale() <= caption_right);
     // Reserve all names before considering optional arrow captions.
     let mut label = |actor: SourceId,
                      at: Pos2,
@@ -498,7 +509,11 @@ pub(super) fn paint_exchange(
             .layout_no_wrap(text.into(), font.clone(), color)
             .size()
             .ceil();
-        let mut room = row_area(s.f.unit(actor).slot.0).shrink2(size * 0.5);
+        let mut bounds = row_area(s.f.unit(actor).slot.0);
+        if reserve_card {
+            bounds.max.x = caption_right;
+        }
+        let mut room = bounds.shrink2(size * 0.5);
         // Labels may use the small gutter between the graph and its stem.
         room.max.y += tokens::crowd_gap();
         if !room.is_positive() {
