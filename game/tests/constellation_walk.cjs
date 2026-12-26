@@ -901,6 +901,18 @@ async function runPauseWaveProof(origin) {
     const flight = await seekFlight(2);
     await seekFlight(0);
     assert.deepEqual(await seekFlight(2), flight);
+    // A cast and its landing share a beat. Restoring only the beat would
+    // grant the Heal and Expose early, even though the game is paused.
+    for (let reload = 0; reload < 2; reload++) {
+      await page.reload();
+      await h.ready('Battle');
+      const restored = await h.state();
+      assert.equal(restored.playing, false);
+      for (const key of ['time', 'beat', 'active', 'hp', 'status_ids', 'events']) {
+        assert.deepEqual(restored.battle_view[key], flight[key], 'paused reload: ' + key);
+      }
+      assert.equal(await page.evaluate(() => arenaAudioLog.events.length), 0);
+    }
     // Hover alone pauses, leaving resumes. No click is required on desktop.
     await h.press('pause');
     await page.mouse.move(...await h.at('status-1'));
