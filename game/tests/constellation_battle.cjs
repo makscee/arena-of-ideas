@@ -145,7 +145,8 @@ async function play(browser, width, height) {
         const [left, , right] = pinned.card;
         const clear = (l, r) => assert.ok(r < left || l > right,
           w + ' card ' + pinned.card + ' overlaps ' + [l, r]);
-        for (const [, cx, , r] of [...s.exchange, ...s.orbs]) clear(cx - r, cx + r);
+        for (const [, cx, , r] of s.exchange) clear(cx - r, cx + r);
+        for (const [cx, , r] of s.orbs) clear(cx - r, cx + r);
         for (const [id, l, , r] of s.control_rects)
           if (/^unit-\d+$/.test(id)) clear(l, r);
         await press('close-inspect');

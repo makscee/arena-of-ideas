@@ -1784,11 +1784,15 @@ fn paint_inspect_overlay(
         })
     });
     let gap = tokens::hud_gap();
+    // The card can scroll larger trees. Keep room for the name and
+    // both stat orbs, the close control and the card's horizontal padding.
+    let min_card = tokens::unit_width() + tokens::touch_size() + 2. * tokens::card_pad();
     let rect = if short_stage(screen.height()) {
         // Keep the close button and footer fixed. The graph and rules
         // scroll independently between them, even after a rotation.
         screen.shrink(gap)
-    } else if wide && (s.f.crowd || s.f.live_record) && screen.right() - right - 3. * gap < 260. {
+    } else if wide && (s.f.crowd || s.f.live_record) && screen.right() - right - 3. * gap < min_card
+    {
         // Only overlap the opposite flank when a readable card cannot
         // fit beyond the field. The anchor stays fixed on hover and pin.
         let w = tokens::inspect_card_width_desktop();
